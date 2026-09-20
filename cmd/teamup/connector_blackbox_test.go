@@ -77,14 +77,23 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	if err := json.Unmarshal([]byte(membersOutput), &membersEnvelope); err != nil {
 		t.Fatal(err)
 	}
-	memberID := ""
+	memberID, ownerID := "", ""
 	for _, member := range membersEnvelope.Members {
 		if member.DisplayName == "Codex "+threadID[:8] {
 			memberID = member.ID
 		}
+		if member.DisplayName == "Owner" {
+			ownerID = member.ID
+		}
 	}
-	if memberID == "" {
+	if memberID == "" || ownerID == "" {
 		t.Fatalf("Codex member not found: %s", membersOutput)
+	}
+	snapshot, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "room_snapshot", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{},
+	})
+	if err != nil || snapshot.IsError {
+		t.Fatalf("room snapshot failed: err=%v result=%+v", err, snapshot)
 	}
 	channelsOutput := harness.mustRun(t, projectPath, "chat", "channels", "--json")
 	var channelsEnvelope struct {
@@ -105,9 +114,18 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	if channelID == "" {
 		t.Fatalf("global channel not found: %s", channelsOutput)
 	}
-	harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
+	sentOutput := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
 		"--text", "Review the current change.", "--delivery-method", "codex/queue-message",
-		"--contract-version", "1", "--delivery-arguments", "{}")
+		"--contract-version", "1", "--delivery-arguments", "{}", "--json")
+	var sent struct {
+		Message struct {
+			ID               string `json:"id"`
+			AcceptedSequence int64  `json:"accepted_sequence"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(sentOutput), &sent); err != nil || sent.Message.ID == "" || sent.Message.AcceptedSequence < 1 {
+		t.Fatalf("send output = %s, err %v", sentOutput, err)
+	}
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		deliveries := harness.mustRun(t, projectPath, "chat", "deliveries", "--recipient", memberID, "--state", "succeeded", "--json")
@@ -132,6 +150,32 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	if !bytes.Contains(queueArguments, []byte("queue\n--thread\n"+threadID+"\n--message\n")) ||
 		!bytes.Contains(queueArguments, []byte("Review the current change.")) {
 		t.Fatalf("native queue arguments = %q", queueArguments)
+	}
+	inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "inbox", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{"after_sequence": 0, "limit": 10},
+	})
+	if err != nil || inbox.IsError {
+		t.Fatalf("inbox failed: err=%v result=%+v", err, inbox)
+	}
+	acknowledged, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "acknowledge", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{"through_sequence": sent.Message.AcceptedSequence},
+	})
+	if err != nil || acknowledged.IsError {
+		t.Fatalf("acknowledge failed: err=%v result=%+v", err, acknowledged)
+	}
+	replied, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "reply", Meta: mcp.Meta{"threadId": threadID},
+		Arguments: map[string]any{
+			"idempotency_key": "codex-blackbox-reply", "message_id": sent.Message.ID, "channel_id": channelID,
+			"recipient_member_ids": []string{ownerID}, "text": "Acknowledged through Teamup.",
+		},
+	})
+	if err != nil || replied.IsError {
+		t.Fatalf("reply failed: err=%v result=%+v", err, replied)
+	}
+	humanInbox := harness.mustRun(t, projectPath, "chat", "inbox", "--after", "0", "--limit", "10", "--json")
+	if !strings.Contains(humanInbox, "Acknowledged through Teamup.") {
+		t.Fatalf("human inbox omitted reply: %s", humanInbox)
 	}
 	if err := session.Close(); err != nil {
 		t.Fatal(err)

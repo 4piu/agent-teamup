@@ -21,18 +21,32 @@ const (
 	threadIDMetaKey  = "threadId"
 )
 
-// Attachment is the stable Teamup identity created for one native Codex
-// thread. Channel and instruction details are added as the room tools land.
+// Attachment is the stable Teamup identity created for one native Codex thread.
 type Attachment struct {
-	MemberID      string   `json:"member_id"`
-	NativeSubject string   `json:"native_subject"`
-	ChannelIDs    []string `json:"channel_ids"`
+	MemberID      string        `json:"member_id"`
+	NativeSubject string        `json:"native_subject"`
+	ChannelIDs    []string      `json:"channel_ids"`
+	Instructions  []Instruction `json:"instructions"`
+}
+
+type Instruction struct {
+	ChannelID string `json:"channel_id"`
+	Text      string `json:"text"`
+	Revision  int64  `json:"revision"`
 }
 
 // Room is the project chat session owned by this MCP process.
 type Room interface {
 	Attachment() Attachment
 	Close(context.Context) error
+}
+
+type chatRoom interface {
+	Room
+	snapshot(context.Context) (map[string]any, error)
+	history(context.Context, historyRequest, bool) (map[string]any, error)
+	send(context.Context, sendRequest) (map[string]any, error)
+	acknowledge(context.Context, int64) (map[string]any, error)
 }
 
 type roomFactory func(context.Context, string) (Room, error)
@@ -65,6 +79,30 @@ func (connector *Connector) NewServer() *mcp.Server {
 		Name:        "status",
 		Description: "Report the Teamup identity bound to this exact Codex root thread.",
 	}, connector.status)
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "room_snapshot",
+		Description: "List current Teamup members, channels, channel cohorts and instructions, presence, and this caller's inbox cursor.",
+	}, connector.roomSnapshot)
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "history",
+		Description: "Read bounded Teamup room history. All members may read all channels; channel organizes role and topic context.",
+	}, connector.history)
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "inbox",
+		Description: "Read messages explicitly addressed to this Codex member. Use acknowledge after processing them.",
+	}, connector.inbox)
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "send",
+		Description: "Send an immutable Teamup message with explicit channel, recipients, and delivery method. Successful agent delivery means the selected native acceptance boundary, not task completion.",
+	}, connector.send)
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "acknowledge",
+		Description: "Advance this member's addressed-inbox cursor through a processed durable sequence.",
+	}, connector.acknowledge)
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "reply",
+		Description: "Reply to an existing Teamup message while still explicitly selecting the channel, recipients, and any agent delivery method.",
+	}, connector.reply)
 	return server
 }
 
@@ -74,10 +112,11 @@ type attachInput struct {
 }
 
 type attachOutput struct {
-	Attached      bool     `json:"attached"`
-	MemberID      string   `json:"member_id"`
-	NativeSubject string   `json:"native_subject"`
-	ChannelIDs    []string `json:"channel_ids"`
+	Attached      bool          `json:"attached"`
+	MemberID      string        `json:"member_id"`
+	NativeSubject string        `json:"native_subject"`
+	ChannelIDs    []string      `json:"channel_ids"`
+	Instructions  []Instruction `json:"instructions"`
 }
 
 func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolRequest, input attachInput) (*mcp.CallToolResult, attachOutput, error) {
@@ -112,7 +151,8 @@ func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolReq
 	attachment := connector.room.Attachment()
 	return nil, attachOutput{
 		Attached: true, MemberID: attachment.MemberID, NativeSubject: attachment.NativeSubject,
-		ChannelIDs: append([]string(nil), attachment.ChannelIDs...),
+		ChannelIDs:   append([]string(nil), attachment.ChannelIDs...),
+		Instructions: append([]Instruction(nil), attachment.Instructions...),
 	}, nil
 }
 
@@ -143,6 +183,103 @@ func (connector *Connector) status(_ context.Context, request *mcp.CallToolReque
 		Attached: true, MemberID: attachment.MemberID, NativeSubject: attachment.NativeSubject,
 		DeliveryMethod: QueueMethodID,
 	}, nil
+}
+
+type emptyInput struct{}
+
+func (connector *Connector) roomSnapshot(ctx context.Context, request *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
+	room, err := connector.boundChatRoom(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	value, err := room.snapshot(ctx)
+	return nil, value, err
+}
+
+func (connector *Connector) history(ctx context.Context, request *mcp.CallToolRequest, input historyRequest) (*mcp.CallToolResult, any, error) {
+	room, err := connector.boundChatRoom(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	value, err := room.history(ctx, input, false)
+	return nil, value, err
+}
+
+type inboxRequest struct {
+	AfterSequence      *int64 `json:"after_sequence,omitempty" jsonschema:"read addressed messages after this durable sequence"`
+	AtOrBeforeSequence *int64 `json:"at_or_before_sequence,omitempty" jsonschema:"read the newest addressed page at or before this durable sequence"`
+	Limit              int    `json:"limit,omitempty" jsonschema:"page size from 1 through 100"`
+}
+
+func (connector *Connector) inbox(ctx context.Context, request *mcp.CallToolRequest, input inboxRequest) (*mcp.CallToolResult, any, error) {
+	room, err := connector.boundChatRoom(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	value, err := room.history(ctx, historyRequest{
+		AfterSequence: input.AfterSequence, AtOrBeforeSequence: input.AtOrBeforeSequence, Limit: input.Limit,
+	}, true)
+	return nil, value, err
+}
+
+func (connector *Connector) send(ctx context.Context, request *mcp.CallToolRequest, input sendRequest) (*mcp.CallToolResult, any, error) {
+	room, err := connector.boundChatRoom(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	value, err := room.send(ctx, input)
+	return nil, value, err
+}
+
+type acknowledgeInput struct {
+	ThroughSequence int64 `json:"through_sequence" jsonschema:"highest addressed message sequence fully processed"`
+}
+
+func (connector *Connector) acknowledge(ctx context.Context, request *mcp.CallToolRequest, input acknowledgeInput) (*mcp.CallToolResult, any, error) {
+	room, err := connector.boundChatRoom(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	value, err := room.acknowledge(ctx, input.ThroughSequence)
+	return nil, value, err
+}
+
+func (connector *Connector) reply(ctx context.Context, request *mcp.CallToolRequest, input replyRequest) (*mcp.CallToolResult, any, error) {
+	room, err := connector.boundChatRoom(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	if input.MessageID == "" {
+		return nil, nil, errors.New("message_id is required")
+	}
+	value, err := room.send(ctx, sendRequest{
+		IdempotencyKey: input.IdempotencyKey,
+		ChannelID:      input.ChannelID, RecipientMemberIDs: input.RecipientMemberIDs,
+		Text: input.Text, Format: input.Format, Importance: input.Importance,
+		ReplyToMessageID: input.MessageID, CorrelationID: input.CorrelationID,
+		AllowOfflineAgent: input.AllowOfflineAgent, Delivery: input.Delivery,
+	})
+	return nil, value, err
+}
+
+func (connector *Connector) boundChatRoom(request *mcp.CallToolRequest) (chatRoom, error) {
+	trusted, err := trustedThreadID(request)
+	if err != nil {
+		return nil, err
+	}
+	connector.mu.Lock()
+	defer connector.mu.Unlock()
+	if connector.subject == "" || connector.room == nil {
+		return nil, errors.New("this Codex thread is not attached; run the Teamup SessionStart attach hook")
+	}
+	if connector.subject != trusted {
+		return nil, errors.New("Codex-owned thread metadata conflicts with the bound identity")
+	}
+	room, ok := connector.room.(chatRoom)
+	if !ok {
+		return nil, errors.New("the attached Teamup room does not provide chat tools")
+	}
+	return room, nil
 }
 
 func trustedThreadID(request *mcp.CallToolRequest) (string, error) {

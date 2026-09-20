@@ -36,7 +36,17 @@ type bootstrapResponse struct {
 	Member        struct {
 		ID string `json:"id"`
 	} `json:"member"`
-	ChannelIDs []string `json:"channel_ids"`
+	ChannelIDs   []string      `json:"channel_ids"`
+	Instructions []Instruction `json:"instructions"`
+}
+
+type localAPIError struct {
+	status int
+	code   string
+}
+
+func (failure *localAPIError) Error() string {
+	return fmt.Sprintf("Teamup API returned HTTP %d (%s)", failure.status, failure.code)
 }
 
 func newLocalRoom(parent context.Context, subject, codexBinary string) (Room, error) {
@@ -90,8 +100,11 @@ func newLocalRoom(parent context.Context, subject, codexBinary string) (Room, er
 
 	roomCtx, cancel := context.WithCancel(parent)
 	room := &localRoom{
-		attachment: Attachment{MemberID: response.Member.ID, NativeSubject: subject, ChannelIDs: append([]string(nil), response.ChannelIDs...)},
-		handle:     response.SessionHandle, client: client, codexBinary: resolvedCodex, cancel: cancel,
+		attachment: Attachment{
+			MemberID: response.Member.ID, NativeSubject: subject,
+			ChannelIDs: append([]string(nil), response.ChannelIDs...), Instructions: append([]Instruction(nil), response.Instructions...),
+		},
+		handle: response.SessionHandle, client: client, codexBinary: resolvedCodex, cancel: cancel,
 	}
 	room.group.Add(2)
 	go func() {
@@ -108,6 +121,7 @@ func newLocalRoom(parent context.Context, subject, codexBinary string) (Room, er
 func (room *localRoom) Attachment() Attachment {
 	value := room.attachment
 	value.ChannelIDs = append([]string(nil), value.ChannelIDs...)
+	value.Instructions = append([]Instruction(nil), value.Instructions...)
 	return value
 }
 
@@ -169,6 +183,10 @@ func (room *localRoom) Close(ctx context.Context) error {
 }
 
 func localRequest(ctx context.Context, client *http.Client, method, path string, body []byte, handle string, target any) error {
+	return localRequestHeaders(ctx, client, method, path, body, handle, nil, target)
+}
+
+func localRequestHeaders(ctx context.Context, client *http.Client, method, path string, body []byte, handle string, headers map[string]string, target any) error {
 	request, err := http.NewRequestWithContext(ctx, method, "http://teamup.local"+path, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -178,6 +196,9 @@ func localRequest(ctx context.Context, client *http.Client, method, path string,
 	}
 	if handle != "" {
 		request.Header.Set("Authorization", "TeamupSession "+handle)
+	}
+	for name, value := range headers {
+		request.Header.Set(name, value)
 	}
 	response, err := client.Do(request)
 	if err != nil {
@@ -195,12 +216,13 @@ func localRequest(ctx context.Context, client *http.Client, method, path string,
 			} `json:"error"`
 		}
 		_ = json.Unmarshal(data, &envelope)
-		return fmt.Errorf("Teamup API returned HTTP %d (%s)", response.StatusCode, envelope.Error.Code)
+		return &localAPIError{status: response.StatusCode, code: envelope.Error.Code}
 	}
 	if target == nil || response.StatusCode == http.StatusNoContent {
 		return nil
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
 	if err := decoder.Decode(target); err != nil {
 		return err
 	}
