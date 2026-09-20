@@ -119,6 +119,33 @@ func TestR6ExternalManifestEvolution(t *testing.T) {
 	}
 	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
 	project := harness.project(t, "evolving-project")
+	api := harness.api(t, project)
+	operator := api.operator()
+	status, observed := api.request(http.MethodGet, "/v1/plugins/fixture.service", nil, operator)
+	observedPlugin, _ := observed["plugin"].(map[string]any)
+	observedPermissions, _ := observedPlugin["requested_permissions"].([]any)
+	if status != http.StatusOK || len(observedPermissions) != 2 {
+		t.Fatalf("initial plugin observation status=%d response=%#v", status, observed)
+	}
+	mutateExternalManifest(t, manifestPath, func(document map[string]any) {
+		document["requested_permissions"] = []any{"service.commands", "service.publish", "room.read"}
+	})
+	status, staleApproval := api.request(http.MethodPut, "/v1/plugins/fixture.service/enablement", map[string]any{
+		"expected_revision": 0, "startup_mode": "manual", "config_path": configPath,
+		"approved_permissions": observedPermissions,
+	}, operator)
+	staleApprovalError, _ := staleApproval["error"].(map[string]any)
+	if status != http.StatusConflict || staleApprovalError["code"] != "revision_conflict" {
+		t.Fatalf("stale permission approval status=%d response=%#v", status, staleApproval)
+	}
+	status, unchanged := api.request(http.MethodGet, "/v1/plugins/fixture.service", nil, operator)
+	unchangedPlugin, _ := unchanged["plugin"].(map[string]any)
+	if status != http.StatusOK || unchangedPlugin["state"] != "registered" || unchangedPlugin["enabled"] != false {
+		t.Fatalf("stale approval changed enablement status=%d response=%#v", status, unchanged)
+	}
+	mutateExternalManifest(t, manifestPath, func(document map[string]any) {
+		document["requested_permissions"] = []any{"service.commands", "service.publish"}
+	})
 	harness.run(t, project, "plugin", "enable", "fixture.service", "--startup", "manual", "--config", configPath, "--json")
 
 	mutateExternalManifest(t, manifestPath, func(document map[string]any) {
@@ -161,8 +188,6 @@ func TestR6ExternalManifestEvolution(t *testing.T) {
 	}
 	serviceID, _ := approvedPlugin["service_id"].(string)
 	harness.run(t, project, "plugin", "restart", "fixture.service", "--json")
-	api := harness.api(t, project)
-	operator := api.operator()
 	waitServiceAvailability(t, api, operator, serviceID, "ready")
 	harness.run(t, project, "plugin", "stop", "fixture.service", "--json")
 	if data, err := os.ReadFile(marker); err != nil || string(data) != "started\n" {
