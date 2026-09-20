@@ -1,0 +1,352 @@
+package codex
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+const (
+	managedConfigBegin = "# BEGIN TEAMUP CODEX CONNECTOR v1"
+	managedConfigEnd   = "# END TEAMUP CODEX CONNECTOR v1"
+	mcpServerName      = "teamup"
+)
+
+// BootstrapChange is one project-local Codex file mutation.
+type BootstrapChange struct {
+	Path    string
+	Before  []byte
+	After   []byte
+	Existed bool
+	Mode    os.FileMode
+}
+
+// BootstrapPlan is prepared and validated before any project file changes.
+type BootstrapPlan struct {
+	Changes []BootstrapChange
+}
+
+// PlanBootstrap prepares idempotent MCP and hook changes while preserving
+// unrelated project Codex configuration.
+func PlanBootstrap(projectRoot, executable string) (BootstrapPlan, error) {
+	if !filepath.IsAbs(projectRoot) || !filepath.IsAbs(executable) {
+		return BootstrapPlan{}, errors.New("project root and Teamup executable must be absolute paths")
+	}
+	codexDirectory := filepath.Join(projectRoot, ".codex")
+	configPath := filepath.Join(codexDirectory, "config.toml")
+	hooksPath := filepath.Join(codexDirectory, "hooks.json")
+	configBefore, configMode, configExisted, err := readBootstrapFile(configPath)
+	if err != nil {
+		return BootstrapPlan{}, err
+	}
+	hooksBefore, hooksMode, hooksExisted, err := readBootstrapFile(hooksPath)
+	if err != nil {
+		return BootstrapPlan{}, err
+	}
+	configAfter, err := renderCodexConfig(configBefore, executable, true)
+	if err != nil {
+		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", configPath, err)
+	}
+	hooksAfter, err := renderCodexHooks(hooksBefore, true)
+	if err != nil {
+		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", hooksPath, err)
+	}
+	return BootstrapPlan{Changes: []BootstrapChange{
+		{Path: configPath, Before: configBefore, After: configAfter, Existed: configExisted, Mode: configMode},
+		{Path: hooksPath, Before: hooksBefore, After: hooksAfter, Existed: hooksExisted, Mode: hooksMode},
+	}}, nil
+}
+
+// PlanUnbootstrap prepares removal of only the exact Teamup-owned entries.
+func PlanUnbootstrap(projectRoot string) (BootstrapPlan, error) {
+	if !filepath.IsAbs(projectRoot) {
+		return BootstrapPlan{}, errors.New("project root must be an absolute path")
+	}
+	codexDirectory := filepath.Join(projectRoot, ".codex")
+	configPath := filepath.Join(codexDirectory, "config.toml")
+	hooksPath := filepath.Join(codexDirectory, "hooks.json")
+	configBefore, configMode, configExisted, err := readBootstrapFile(configPath)
+	if err != nil {
+		return BootstrapPlan{}, err
+	}
+	hooksBefore, hooksMode, hooksExisted, err := readBootstrapFile(hooksPath)
+	if err != nil {
+		return BootstrapPlan{}, err
+	}
+	configAfter, err := renderCodexConfig(configBefore, "", false)
+	if err != nil {
+		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", configPath, err)
+	}
+	hooksAfter, err := renderCodexHooks(hooksBefore, false)
+	if err != nil {
+		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", hooksPath, err)
+	}
+	return BootstrapPlan{Changes: []BootstrapChange{
+		{Path: configPath, Before: configBefore, After: configAfter, Existed: configExisted, Mode: configMode},
+		{Path: hooksPath, Before: hooksBefore, After: hooksAfter, Existed: hooksExisted, Mode: hooksMode},
+	}}, nil
+}
+
+func readBootstrapFile(path string) ([]byte, os.FileMode, bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, 0o644, false, nil
+	}
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, 0, false, errors.New("refusing to modify a non-regular or symlinked Codex config file")
+	}
+	if info.Size() > 1<<20 {
+		return nil, 0, false, errors.New("Codex config file exceeds 1 MiB")
+	}
+	data, err := os.ReadFile(path)
+	return data, info.Mode().Perm(), true, err
+}
+
+func renderCodexConfig(before []byte, executable string, install bool) ([]byte, error) {
+	base, found, err := removeManagedConfigBlock(before)
+	if err != nil {
+		return nil, err
+	}
+	var document map[string]any
+	if len(bytes.TrimSpace(base)) != 0 {
+		if err := toml.Unmarshal(base, &document); err != nil {
+			return nil, fmt.Errorf("existing TOML is invalid: %w", err)
+		}
+	}
+	if hasTeamupMCPServer(document) {
+		return nil, errors.New("mcp_servers.teamup already exists outside the Teamup-managed block")
+	}
+	if !install {
+		if !found {
+			return append([]byte(nil), before...), nil
+		}
+		return normalizeTrailingNewline(base), nil
+	}
+	encodedExecutable, _ := json.Marshal(executable)
+	block := managedConfigBegin + "\n" +
+		"[mcp_servers." + mcpServerName + "]\n" +
+		"command = " + string(encodedExecutable) + "\n" +
+		"args = [\"connector\", \"codex\", \"mcp\"]\n" +
+		managedConfigEnd + "\n"
+	base = normalizeTrailingNewline(base)
+	if len(base) != 0 && !bytes.HasSuffix(base, []byte("\n\n")) {
+		base = append(base, '\n')
+	}
+	return append(base, block...), nil
+}
+
+func removeManagedConfigBlock(input []byte) ([]byte, bool, error) {
+	text := string(input)
+	beginCount, endCount := strings.Count(text, managedConfigBegin), strings.Count(text, managedConfigEnd)
+	if beginCount == 0 && endCount == 0 {
+		return append([]byte(nil), input...), false, nil
+	}
+	if beginCount != 1 || endCount != 1 {
+		return nil, false, errors.New("Teamup-managed TOML markers are incomplete or duplicated")
+	}
+	begin := strings.Index(text, managedConfigBegin)
+	end := strings.Index(text, managedConfigEnd)
+	if begin > end || begin > 0 && text[begin-1] != '\n' {
+		return nil, false, errors.New("Teamup-managed TOML markers are malformed")
+	}
+	end += len(managedConfigEnd)
+	if end < len(text) {
+		if text[end] != '\n' {
+			return nil, false, errors.New("Teamup-managed TOML end marker is malformed")
+		}
+		end++
+	}
+	return []byte(text[:begin] + text[end:]), true, nil
+}
+
+func hasTeamupMCPServer(document map[string]any) bool {
+	if document == nil {
+		return false
+	}
+	servers, ok := document["mcp_servers"].(map[string]any)
+	if !ok {
+		return false
+	}
+	_, exists := servers[mcpServerName]
+	return exists
+}
+
+func normalizeTrailingNewline(input []byte) []byte {
+	trimmed := bytes.TrimRight(input, "\r\n")
+	if len(trimmed) == 0 {
+		return nil
+	}
+	return append(append([]byte(nil), trimmed...), '\n')
+}
+
+func renderCodexHooks(before []byte, install bool) ([]byte, error) {
+	document := map[string]any{}
+	if len(bytes.TrimSpace(before)) != 0 {
+		decoder := json.NewDecoder(bytes.NewReader(before))
+		decoder.UseNumber()
+		if err := decoder.Decode(&document); err != nil {
+			return nil, fmt.Errorf("existing JSON is invalid: %w", err)
+		}
+		var trailing any
+		if err := decoder.Decode(&trailing); err != io.EOF {
+			return nil, errors.New("existing hooks JSON has trailing data")
+		}
+	}
+	hooks, ok := document["hooks"].(map[string]any)
+	if !ok {
+		if _, exists := document["hooks"]; exists {
+			return nil, errors.New("hooks must be a JSON object")
+		}
+		hooks = map[string]any{}
+		document["hooks"] = hooks
+	}
+	var sessionStart []any
+	if raw, exists := hooks["SessionStart"]; exists {
+		var arrayOK bool
+		sessionStart, arrayOK = raw.([]any)
+		if !arrayOK {
+			return nil, errors.New("hooks.SessionStart must be an array")
+		}
+	}
+	owned := codexAttachHook()
+	found := -1
+	for index, entry := range sessionStart {
+		if reflect.DeepEqual(entry, owned) {
+			if found != -1 {
+				return nil, errors.New("duplicate Teamup SessionStart hooks")
+			}
+			found = index
+			continue
+		}
+		if containsTeamupAttachHandler(entry) {
+			return nil, errors.New("conflicting Teamup attach hook already exists")
+		}
+	}
+	if !install && found == -1 {
+		return append([]byte(nil), before...), nil
+	}
+	if install && found == -1 {
+		sessionStart = append(sessionStart, owned)
+	}
+	if !install && found != -1 {
+		sessionStart = append(sessionStart[:found], sessionStart[found+1:]...)
+	}
+	if len(sessionStart) == 0 {
+		delete(hooks, "SessionStart")
+	} else {
+		hooks["SessionStart"] = sessionStart
+	}
+	encoded, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(encoded, '\n'), nil
+}
+
+func codexAttachHook() map[string]any {
+	return map[string]any{
+		"matcher": "^(startup|resume|clear|compact)$",
+		"hooks": []any{map[string]any{
+			"type": "mcp_tool", "server": mcpServerName, "tool": "attach",
+			"input":   map[string]any{"native_subject": "${session_id}", "source": "${source}"},
+			"timeout": json.Number("30"), "statusMessage": "Connecting this Codex thread to Teamup",
+		}},
+	}
+}
+
+func containsTeamupAttachHandler(entry any) bool {
+	group, ok := entry.(map[string]any)
+	if !ok {
+		return false
+	}
+	handlers, ok := group["hooks"].([]any)
+	if !ok {
+		return false
+	}
+	for _, raw := range handlers {
+		handler, ok := raw.(map[string]any)
+		if ok && handler["type"] == "mcp_tool" && handler["server"] == mcpServerName && handler["tool"] == "attach" {
+			return true
+		}
+	}
+	return false
+}
+
+// ApplyBootstrap writes a prepared plan atomically per file and rolls back
+// earlier files if a later write fails.
+func ApplyBootstrap(plan BootstrapPlan) error {
+	applied := make([]BootstrapChange, 0, len(plan.Changes))
+	for _, change := range plan.Changes {
+		if bytes.Equal(change.Before, change.After) {
+			continue
+		}
+		if err := atomicWriteBootstrap(change.Path, change.After, change.Mode); err != nil {
+			rollbackErr := rollbackBootstrap(applied)
+			return errors.Join(err, rollbackErr)
+		}
+		applied = append(applied, change)
+	}
+	return nil
+}
+
+func rollbackBootstrap(changes []BootstrapChange) error {
+	var result error
+	for index := len(changes) - 1; index >= 0; index-- {
+		change := changes[index]
+		if !change.Existed {
+			if err := os.Remove(change.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				result = errors.Join(result, err)
+			}
+			continue
+		}
+		result = errors.Join(result, atomicWriteBootstrap(change.Path, change.Before, change.Mode))
+	}
+	return result
+}
+
+func atomicWriteBootstrap(path string, data []byte, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	temporary, err := os.CreateTemp(filepath.Dir(path), ".teamup-codex-*")
+	if err != nil {
+		return err
+	}
+	temporaryPath := temporary.Name()
+	defer os.Remove(temporaryPath)
+	if err := temporary.Chmod(mode.Perm()); err != nil {
+		temporary.Close()
+		return err
+	}
+	if _, err := temporary.Write(data); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Sync(); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(temporaryPath, path); err != nil {
+		return err
+	}
+	directory, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	return directory.Sync()
+}
