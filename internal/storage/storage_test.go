@@ -68,8 +68,8 @@ func TestOpenFreshReopenAndSettings(t *testing.T) {
 	if err := reopened.DB().QueryRow("SELECT count(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 4 {
-		t.Fatalf("migration count = %d, want 4", count)
+	if count != 5 {
+		t.Fatalf("migration count = %d, want 5", count)
 	}
 }
 
@@ -338,6 +338,99 @@ FROM delivery_creation_sequences ORDER BY sequence`)
 	}
 	expectConstraint(t, upgraded.DB(), `INSERT INTO delivery_creation_sequences(delivery_id)
 VALUES('del_00000000000000000000000008')`)
+}
+
+func TestServiceCommandSchemaEnforcesStateShapesAndIdentityBindings(t *testing.T) {
+	store := openTestStore(t, testProjectA, privateDBPath(t))
+	db := store.DB()
+	const (
+		serviceID = "svc_00000000000000000000000000"
+		serviceB  = "svc_00000000000000000000000004"
+		sessionID = "ses_00000000000000000000000004"
+		sessionB  = "ses_00000000000000000000000008"
+		commandA  = "cmd_00000000000000000000000000"
+		commandB  = "cmd_00000000000000000000000004"
+	)
+	insertAgentMember(t, db, testMemberA, "command-requester")
+	mustExec(t, db, `INSERT INTO plugin_enablements(
+plugin_id, component_kind, service_id, enabled, startup_mode,
+approved_registration_path, approved_registration_revision, revision,
+created_at_us, updated_at_us
+) VALUES('fixture.service', 'service', ?, 1, 'manual', '/fixture/manifest.json', 1, 1, 1, 1)`, serviceID)
+	mustExec(t, db, `INSERT INTO plugin_enablements(
+plugin_id, component_kind, service_id, enabled, startup_mode,
+approved_registration_path, approved_registration_revision, revision,
+created_at_us, updated_at_us
+) VALUES('fixture.other', 'service', ?, 1, 'manual', '/fixture/other.json', 1, 1, 1, 1)`, serviceB)
+	mustExec(t, db, `INSERT INTO plugin_service_sessions(
+session_id, service_id, enablement_revision, server_instance_id, status,
+issued_at_us, last_renewed_at_us, expires_at_us
+) VALUES(?, ?, 1, 'server-one', 'active', 1, 1, 100)`, sessionID, serviceID)
+	mustExec(t, db, `INSERT INTO plugin_service_sessions(
+session_id, service_id, enablement_revision, server_instance_id, status,
+issued_at_us, last_renewed_at_us, expires_at_us
+) VALUES(?, ?, 1, 'server-one', 'active', 1, 1, 100)`, sessionB, serviceB)
+	insert := `INSERT INTO plugin_service_commands(
+command_id, service_id, service_session_id,
+operation_id, operation_version, operation_destructive, arguments_json,
+result_schema_json, requester_role, requester_scope, idempotency_key,
+request_digest_sha256, state, created_at_us, updated_at_us
+) VALUES(?, ?, ?, 'fixture.echo', 1, 0, '{}', '{}',
+'operator', 'operator', ?, zeroblob(32), 'accepted', 2, 2)`
+	mustExec(t, db, insert, commandA, serviceID, sessionID, "key-a")
+	expectConstraint(t, db, insert, commandB, serviceID, sessionID, "key-a")
+	expectConstraint(t, db, `INSERT INTO plugin_service_commands(
+command_id, service_id, service_session_id,
+operation_id, operation_version, operation_destructive, arguments_json,
+result_schema_json, requester_role, requester_scope, idempotency_key,
+request_digest_sha256, state, created_at_us, updated_at_us, dispatched_at_us
+) VALUES(?, ?, ?, 'fixture.echo', 1, 0, '{}', '{}',
+'operator', 'operator', 'invalid-accepted', zeroblob(32), 'accepted', 2, 2, 2)`,
+		commandB, serviceID, sessionID)
+	expectConstraint(t, db, `INSERT INTO plugin_service_commands(
+command_id, service_id, service_session_id, operation_id, operation_version,
+operation_destructive, arguments_json, result_schema_json, requester_role,
+requester_scope, idempotency_key, request_digest_sha256, state, created_at_us, updated_at_us
+) VALUES(?, ?, ?, 'fixture.echo', 1, 0, '{}', '{}', 'operator',
+'forged-operator', 'forged-operator', zeroblob(32), 'accepted', 2, 2)`, commandB, serviceID, sessionID)
+	expectConstraint(t, db, `INSERT INTO plugin_service_commands(
+command_id, service_id, service_session_id, operation_id, operation_version,
+operation_destructive, arguments_json, result_schema_json, requester_role,
+requester_member_id, requester_scope, idempotency_key, request_digest_sha256,
+state, created_at_us, updated_at_us
+) VALUES(?, ?, ?, 'fixture.echo', 1, 0, '{}', '{}', 'agent', ?,
+'member:forged', 'forged-agent', zeroblob(32), 'accepted', 2, 2)`,
+		commandB, serviceID, sessionID, testMemberA)
+	mustExec(t, db, `UPDATE plugin_service_commands
+SET state = 'dispatched', revision = 2, updated_at_us = 3, dispatched_at_us = 3
+WHERE command_id = ?`, commandA)
+	expectConstraint(t, db, `UPDATE plugin_service_commands
+SET state = 'succeeded', revision = 3, updated_at_us = 4, terminal_at_us = 4,
+terminal_code = 'done', terminal_summary = 'complete'
+WHERE command_id = ?`, commandA)
+	mustExec(t, db, `UPDATE plugin_service_commands
+SET state = 'outcome_unknown', revision = 3, updated_at_us = 4, terminal_at_us = 4,
+terminal_code = 'session_lost', terminal_summary = 'service session ended'
+WHERE command_id = ?`, commandA)
+	expectConstraint(t, db, `UPDATE plugin_service_commands
+SET state = 'succeeded', revision = 4, updated_at_us = 5, terminal_at_us = 5,
+terminal_code = 'late_result', terminal_summary = 'wrong service proof',
+result_json = '{}', reporting_session_id = ?
+WHERE command_id = ?`, sessionB, commandA)
+	mustExec(t, db, `UPDATE plugin_service_commands
+SET state = 'succeeded', revision = 4, updated_at_us = 5, terminal_at_us = 5,
+terminal_code = 'late_result', terminal_summary = 'durable proof supplied',
+result_json = '{}', reporting_session_id = ?
+WHERE command_id = ?`, sessionID, commandA)
+	var state string
+	var revision int
+	if err := db.QueryRow(`SELECT state, revision FROM plugin_service_commands WHERE command_id = ?`, commandA).
+		Scan(&state, &revision); err != nil {
+		t.Fatal(err)
+	}
+	if state != "succeeded" || revision != 4 {
+		t.Fatalf("late terminal state=%q revision=%d", state, revision)
+	}
 }
 
 func TestConnectionSettingsAreAppliedOnEveryPooledConnection(t *testing.T) {
