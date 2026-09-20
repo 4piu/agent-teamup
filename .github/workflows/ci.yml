@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Download and verify dependencies
+        run: |
+          go mod download
+          go mod verify
+      - name: Check formatting
+        shell: bash
+        run: |
+          files="$(gofmt -l .)"
+          if [[ -n "$files" ]]; then
+            echo "The following files need gofmt:"
+            echo "$files"
+            exit 1
+          fi
+      - name: Vet
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: "off"
+          GOSUMDB: "off"
+        run: |
+          go vet ./...
+          (cd conformance/fixture-connector && GOWORK=off go vet ./...)
+      - name: Test
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: "off"
+          GOSUMDB: "off"
+        run: |
+          go test ./...
+          (cd conformance/fixture-connector && GOWORK=off go test ./...)
+      - name: Race-sensitive core tests
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: "off"
+          GOSUMDB: "off"
+        run: |
+          go test -race ./conformance ./internal/chat ./internal/httpapi ./internal/runtime
+          (cd conformance/fixture-connector && GOWORK=off go test -race ./...)
+      - name: CGO-disabled test and static build
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: "off"
+          GOSUMDB: "off"
+          CGO_ENABLED: "0"
+        run: |
+          go test ./...
+          go build -o /tmp/teamup ./cmd/teamup
+          (cd conformance/fixture-connector && GOWORK=off go test ./... && GOWORK=off go build -o /tmp/teamup-fixture-connector .)
