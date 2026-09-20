@@ -36,9 +36,9 @@ type BootstrapPlan struct {
 
 // PlanBootstrap prepares idempotent MCP and hook changes while preserving
 // unrelated project Codex configuration.
-func PlanBootstrap(projectRoot, executable string) (BootstrapPlan, error) {
-	if !filepath.IsAbs(projectRoot) || !filepath.IsAbs(executable) {
-		return BootstrapPlan{}, errors.New("project root and Teamup executable must be absolute paths")
+func PlanBootstrap(projectRoot, executable, codexExecutable string) (BootstrapPlan, error) {
+	if !filepath.IsAbs(projectRoot) || !filepath.IsAbs(executable) || !filepath.IsAbs(codexExecutable) {
+		return BootstrapPlan{}, errors.New("project root, Teamup executable, and Codex executable must be absolute paths")
 	}
 	codexDirectory := filepath.Join(projectRoot, ".codex")
 	configPath := filepath.Join(codexDirectory, "config.toml")
@@ -51,7 +51,7 @@ func PlanBootstrap(projectRoot, executable string) (BootstrapPlan, error) {
 	if err != nil {
 		return BootstrapPlan{}, err
 	}
-	configAfter, err := renderCodexConfig(configBefore, executable, true)
+	configAfter, err := renderCodexConfig(configBefore, executable, codexExecutable, true)
 	if err != nil {
 		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", configPath, err)
 	}
@@ -81,7 +81,7 @@ func PlanUnbootstrap(projectRoot string) (BootstrapPlan, error) {
 	if err != nil {
 		return BootstrapPlan{}, err
 	}
-	configAfter, err := renderCodexConfig(configBefore, "", false)
+	configAfter, err := renderCodexConfig(configBefore, "", "", false)
 	if err != nil {
 		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", configPath, err)
 	}
@@ -113,7 +113,7 @@ func readBootstrapFile(path string) ([]byte, os.FileMode, bool, error) {
 	return data, info.Mode().Perm(), true, err
 }
 
-func renderCodexConfig(before []byte, executable string, install bool) ([]byte, error) {
+func renderCodexConfig(before []byte, executable, codexExecutable string, install bool) ([]byte, error) {
 	base, found, err := removeManagedConfigBlock(before)
 	if err != nil {
 		return nil, err
@@ -134,10 +134,11 @@ func renderCodexConfig(before []byte, executable string, install bool) ([]byte, 
 		return normalizeTrailingNewline(base), nil
 	}
 	encodedExecutable, _ := json.Marshal(executable)
+	encodedCodexExecutable, _ := json.Marshal(codexExecutable)
 	block := managedConfigBegin + "\n" +
 		"[mcp_servers." + mcpServerName + "]\n" +
 		"command = " + string(encodedExecutable) + "\n" +
-		"args = [\"connector\", \"codex\", \"mcp\"]\n" +
+		"args = [\"connector\", \"codex\", \"mcp\", \"--codex-bin\", " + string(encodedCodexExecutable) + "]\n" +
 		managedConfigEnd + "\n"
 	base = normalizeTrailingNewline(base)
 	if len(base) != 0 && !bytes.HasSuffix(base, []byte("\n\n")) {

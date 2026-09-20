@@ -33,7 +33,7 @@ func TestCodexBootstrapPreservesUnrelatedConfigurationAndIsIdempotent(t *testing
 		t.Fatal(err)
 	}
 
-	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "/opt/codex/bin/codex")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestCodexBootstrapPreservesUnrelatedConfigurationAndIsIdempotent(t *testing
 		t.Fatalf("modes = %o %o", configInfo.Mode().Perm(), hooksInfo.Mode().Perm())
 	}
 
-	second, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	second, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "/opt/codex/bin/codex")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,11 +65,11 @@ func TestCodexBootstrapPreservesUnrelatedConfigurationAndIsIdempotent(t *testing
 
 func TestCodexBootstrapUpdatesOwnedExecutableAndUninstallsOnlyOwnedEntries(t *testing.T) {
 	root := t.TempDir()
-	first, err := PlanBootstrap(root, "/old/teamup")
+	first, err := PlanBootstrap(root, "/old/teamup", "/old/codex")
 	if err != nil || ApplyBootstrap(first) != nil {
 		t.Fatalf("first install: %v", err)
 	}
-	update, err := PlanBootstrap(root, "/new/teamup")
+	update, err := PlanBootstrap(root, "/new/teamup", "/new/codex")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestCodexBootstrapRejectsConflictingOrMalformedOwnership(t *testing.T) {
 		"duplicate markers": managedConfigBegin + "\n" + managedConfigEnd + "\n" + managedConfigBegin + "\n" + managedConfigEnd + "\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := renderCodexConfig([]byte(config), "/teamup", true); err == nil {
+			if _, err := renderCodexConfig([]byte(config), "/teamup", "/codex", true); err == nil {
 				t.Fatal("conflicting config accepted")
 			}
 		})
@@ -127,7 +127,7 @@ func TestCodexBootstrapRejectsConflictingOrMalformedOwnership(t *testing.T) {
 }
 
 func TestCodexBootstrapEscapesExecutableAsTOMLString(t *testing.T) {
-	output, err := renderCodexConfig(nil, "/path/with \"quote\"/teamup", true)
+	output, err := renderCodexConfig(nil, "/path/with \"quote\"/teamup", "/path/codex", true)
 	if err != nil {
 		t.Fatal(err)
 	}

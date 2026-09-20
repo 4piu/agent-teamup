@@ -190,8 +190,10 @@ type nopWriteCloser struct{ io.Writer }
 func (nopWriteCloser) Close() error { return nil }
 
 // RunMCP serves the Codex connector over the supplied stdio streams.
-func RunMCP(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
-	connector := newConnector(ctx, newLocalRoom)
+func RunMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary string) error {
+	connector := newConnector(ctx, func(ctx context.Context, subject string) (Room, error) {
+		return newLocalRoom(ctx, subject, codexBinary)
+	})
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), localRequestTimeout)
 		defer cancel()

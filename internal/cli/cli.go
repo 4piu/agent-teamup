@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"syscall"
@@ -93,15 +94,24 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		}
 		return runCodexBootstrap(args[1] == "install", dryRun, stdout, stderr)
 	}
-	if len(args) != 2 || args[1] != "mcp" {
+	if args[1] == "mcp" {
+		codexBinary := "codex"
+		if len(args) == 4 && args[2] == "--codex-bin" {
+			codexBinary = args[3]
+		} else if len(args) != 2 {
+			return usageError(stderr, "usage: teamup connector codex mcp [--codex-bin PATH]")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := codex.RunMCP(ctx, stdin, stdout, codexBinary); err != nil && !errors.Is(err, context.Canceled) {
+			return commandError(stderr, "run Codex connector", err)
+		}
+		return ExitOK
+	}
+	if len(args) != 2 {
 		return usageError(stderr, "usage: teamup connector codex install|uninstall [--dry-run] | mcp")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if err := codex.RunMCP(ctx, stdin, stdout); err != nil && !errors.Is(err, context.Canceled) {
-		return commandError(stderr, "run Codex connector", err)
-	}
-	return ExitOK
+	return usageError(stderr, "usage: teamup connector codex install|uninstall [--dry-run] | mcp")
 }
 
 func runCodexBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
@@ -123,7 +133,15 @@ func runCodexBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 		if err != nil {
 			return commandError(stderr, "resolve Teamup executable", err)
 		}
-		plan, err = codex.PlanBootstrap(selected.Root, executable)
+		codexExecutable, lookupErr := exec.LookPath("codex")
+		if lookupErr != nil {
+			return commandError(stderr, "locate Codex executable", lookupErr)
+		}
+		codexExecutable, err = filepath.Abs(codexExecutable)
+		if err != nil {
+			return commandError(stderr, "resolve Codex executable", err)
+		}
+		plan, err = codex.PlanBootstrap(selected.Root, executable, codexExecutable)
 	} else {
 		plan, err = codex.PlanUnbootstrap(selected.Root)
 	}

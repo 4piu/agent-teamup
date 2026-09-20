@@ -9,22 +9,26 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os/exec"
+	"sync"
 	"time"
 
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
 const (
-	localRequestTimeout = 10 * time.Second
-	heartbeatInterval   = 20 * time.Second
+	localRequestTimeout  = 10 * time.Second
+	heartbeatInterval    = 20 * time.Second
+	deliveryPollInterval = 250 * time.Millisecond
 )
 
 type localRoom struct {
-	attachment Attachment
-	handle     string
-	client     *http.Client
-	cancel     context.CancelFunc
-	done       chan struct{}
+	attachment  Attachment
+	handle      string
+	client      *http.Client
+	codexBinary string
+	cancel      context.CancelFunc
+	group       sync.WaitGroup
 }
 
 type bootstrapResponse struct {
@@ -35,7 +39,11 @@ type bootstrapResponse struct {
 	ChannelIDs []string `json:"channel_ids"`
 }
 
-func newLocalRoom(parent context.Context, subject string) (Room, error) {
+func newLocalRoom(parent context.Context, subject, codexBinary string) (Room, error) {
+	resolvedCodex, err := exec.LookPath(codexBinary)
+	if err != nil {
+		return nil, fmt.Errorf("locate Codex queue executable: %w", err)
+	}
 	ensureCtx, cancelEnsure := context.WithTimeout(parent, localRequestTimeout)
 	status, err := runtimecore.Ensure(ensureCtx, "")
 	cancelEnsure()
@@ -68,21 +76,7 @@ func newLocalRoom(parent context.Context, subject string) (Room, error) {
 		return nil, errors.New("incomplete Teamup agent bootstrap response")
 	}
 
-	statusBody, _ := json.Marshal(map[string]any{
-		"methods": []map[string]any{{
-			"method_id": QueueMethodID, "contract_version": 1,
-			"display_label": "Queue message", "maximum_arguments_bytes": 2,
-			"arguments_schema": map[string]any{"type": "object", "additionalProperties": false},
-			"result_schema": map[string]any{
-				"type": "object", "required": []string{"queued_submission_id"},
-				"properties":           map[string]any{"queued_submission_id": map[string]any{"type": "string", "minLength": 1, "maxLength": 256}},
-				"additionalProperties": false,
-			},
-			"success_boundary": "Codex durably accepted one queued submission for this exact thread; model execution is not implied.",
-		}},
-		"availability": map[string]any{"state": "available", "evidence_at": time.Now().UTC().Format(time.RFC3339Nano)},
-		"work_state":   "unknown",
-	})
+	statusBody := agentStatusBody()
 	statusCtx, cancelStatus := context.WithTimeout(parent, localRequestTimeout)
 	err = localRequest(statusCtx, client, http.MethodPut, "/v1/session/agent-status", statusBody, response.SessionHandle, nil)
 	cancelStatus()
@@ -97,9 +91,17 @@ func newLocalRoom(parent context.Context, subject string) (Room, error) {
 	roomCtx, cancel := context.WithCancel(parent)
 	room := &localRoom{
 		attachment: Attachment{MemberID: response.Member.ID, NativeSubject: subject, ChannelIDs: append([]string(nil), response.ChannelIDs...)},
-		handle:     response.SessionHandle, client: client, cancel: cancel, done: make(chan struct{}),
+		handle:     response.SessionHandle, client: client, codexBinary: resolvedCodex, cancel: cancel,
 	}
-	go room.heartbeat(roomCtx)
+	room.group.Add(2)
+	go func() {
+		defer room.group.Done()
+		room.heartbeat(roomCtx)
+	}()
+	go func() {
+		defer room.group.Done()
+		room.deliveries(roomCtx)
+	}()
 	return room, nil
 }
 
@@ -110,7 +112,6 @@ func (room *localRoom) Attachment() Attachment {
 }
 
 func (room *localRoom) heartbeat(ctx context.Context) {
-	defer close(room.done)
 	ticker := time.NewTicker(heartbeatInterval)
 	defer ticker.Stop()
 	for {
@@ -120,6 +121,9 @@ func (room *localRoom) heartbeat(ctx context.Context) {
 		case <-ticker.C:
 			requestCtx, cancel := context.WithTimeout(ctx, localRequestTimeout)
 			err := localRequest(requestCtx, room.client, http.MethodPost, "/v1/session:heartbeat", nil, room.handle, nil)
+			if err == nil {
+				err = localRequest(requestCtx, room.client, http.MethodPut, "/v1/session/agent-status", agentStatusBody(), room.handle, nil)
+			}
 			cancel()
 			if err != nil {
 				return
@@ -128,10 +132,34 @@ func (room *localRoom) heartbeat(ctx context.Context) {
 	}
 }
 
+func agentStatusBody() []byte {
+	body, _ := json.Marshal(map[string]any{
+		"methods": []map[string]any{{
+			"method_id": QueueMethodID, "contract_version": 1,
+			"display_label": "Queue message", "maximum_arguments_bytes": 2,
+			"arguments_schema": map[string]any{"type": "object", "additionalProperties": false},
+			"result_schema": map[string]any{
+				"type": "object", "required": []string{"queued_submission_id"},
+				"properties":           map[string]any{"queued_submission_id": map[string]any{"type": "string", "minLength": 1, "maxLength": 256}},
+				"additionalProperties": false,
+			},
+			"success_boundary": "Codex durably accepted one queued submission for this exact thread; model execution is not implied.",
+		}},
+		"availability": map[string]any{"state": "available", "evidence_at": time.Now().UTC().Format(time.RFC3339Nano)},
+		"work_state":   "unknown",
+	})
+	return body
+}
+
 func (room *localRoom) Close(ctx context.Context) error {
 	room.cancel()
+	done := make(chan struct{})
+	go func() {
+		room.group.Wait()
+		close(done)
+	}()
 	select {
-	case <-room.done:
+	case <-done:
 	case <-ctx.Done():
 		return ctx.Err()
 	}

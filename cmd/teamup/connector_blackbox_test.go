@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,7 +53,13 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	}
 
 	threadID := "123e4567-e89b-12d3-a456-426614174000"
-	session := connectCodexMCPProcess(t, harness, projectPath)
+	queueLog := filepath.Join(harness.root, "queue-arguments.log")
+	fakeCodex := filepath.Join(harness.root, "fake-codex")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %s\nprintf 'Queued message queue-fixture-1 for thread %%s.\\n' \"$3\"\n", queueLog)
+	if err := os.WriteFile(fakeCodex, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	session := connectCodexMCPProcess(t, harness, projectPath, fakeCodex)
 	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "attach", Meta: mcp.Meta{"threadId": threadID},
 		Arguments: map[string]any{"native_subject": threadID, "source": "startup"},
@@ -63,18 +70,68 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	membersOutput := harness.mustRun(t, projectPath, "chat", "members", "--json")
 	var membersEnvelope struct {
 		Members []struct {
+			ID          string `json:"id"`
 			DisplayName string `json:"display_name"`
 		} `json:"members"`
 	}
 	if err := json.Unmarshal([]byte(membersOutput), &membersEnvelope); err != nil {
 		t.Fatal(err)
 	}
-	found := false
+	memberID := ""
 	for _, member := range membersEnvelope.Members {
-		found = found || member.DisplayName == "Codex "+threadID[:8]
+		if member.DisplayName == "Codex "+threadID[:8] {
+			memberID = member.ID
+		}
 	}
-	if !found {
+	if memberID == "" {
 		t.Fatalf("Codex member not found: %s", membersOutput)
+	}
+	channelsOutput := harness.mustRun(t, projectPath, "chat", "channels", "--json")
+	var channelsEnvelope struct {
+		Channels []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"channels"`
+	}
+	if err := json.Unmarshal([]byte(channelsOutput), &channelsEnvelope); err != nil {
+		t.Fatal(err)
+	}
+	channelID := ""
+	for _, channel := range channelsEnvelope.Channels {
+		if channel.Name == "global" {
+			channelID = channel.ID
+		}
+	}
+	if channelID == "" {
+		t.Fatalf("global channel not found: %s", channelsOutput)
+	}
+	harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
+		"--text", "Review the current change.", "--delivery-method", "codex/queue-message",
+		"--contract-version", "1", "--delivery-arguments", "{}")
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		deliveries := harness.mustRun(t, projectPath, "chat", "deliveries", "--recipient", memberID, "--state", "succeeded", "--json")
+		var envelope struct {
+			Deliveries []json.RawMessage `json:"deliveries"`
+		}
+		if err := json.Unmarshal([]byte(deliveries), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if len(envelope.Deliveries) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("queue delivery did not succeed: %s", deliveries)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	queueArguments, err := os.ReadFile(queueLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(queueArguments, []byte("queue\n--thread\n"+threadID+"\n--message\n")) ||
+		!bytes.Contains(queueArguments, []byte("Review the current change.")) {
+		t.Fatalf("native queue arguments = %q", queueArguments)
 	}
 	if err := session.Close(); err != nil {
 		t.Fatal(err)
@@ -85,7 +142,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		t.Fatalf("running-policy warning missing: %s", uninstalled)
 	}
 	harness.mustRun(t, projectPath, "server", "down", "--force")
-	deniedSession := connectCodexMCPProcess(t, harness, projectPath)
+	deniedSession := connectCodexMCPProcess(t, harness, projectPath, fakeCodex)
 	denied, err := deniedSession.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "attach", Meta: mcp.Meta{"threadId": threadID},
 		Arguments: map[string]any{"native_subject": threadID, "source": "resume"},
@@ -96,9 +153,9 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	_ = deniedSession.Close()
 }
 
-func connectCodexMCPProcess(t *testing.T, harness *runtimeHarness, projectPath string) *mcp.ClientSession {
+func connectCodexMCPProcess(t *testing.T, harness *runtimeHarness, projectPath, codexBinary string) *mcp.ClientSession {
 	t.Helper()
-	command := harness.command(projectPath, nil, "connector", "codex", "mcp")
+	command := harness.command(projectPath, nil, "connector", "codex", "mcp", "--codex-bin", codexBinary)
 	client := mcp.NewClient(&mcp.Implementation{Name: "teamup-blackbox", Version: "1"}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: command}, nil)
