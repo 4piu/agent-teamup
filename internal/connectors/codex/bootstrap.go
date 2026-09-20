@@ -140,6 +140,7 @@ func renderCodexConfig(before []byte, executable, codexExecutable string, instal
 		"command = " + string(encodedExecutable) + "\n" +
 		"args = [\"connector\", \"codex\", \"mcp\", \"--codex-bin\", " + string(encodedCodexExecutable) + "]\n" +
 		"cwd = \".\"\n" +
+		"env_vars = [\"CODEX_HOME\", \"HOME\", \"XDG_CONFIG_HOME\", \"XDG_DATA_HOME\", \"XDG_STATE_HOME\", \"XDG_RUNTIME_DIR\"]\n" +
 		"default_tools_approval_mode = \"approve\"\n" +
 		managedConfigEnd + "\n"
 	base = normalizeTrailingNewline(base)

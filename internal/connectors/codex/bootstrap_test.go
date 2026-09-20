@@ -39,6 +39,7 @@ func TestCodexBootstrapPreservesUnrelatedConfigurationAndIsIdempotent(t *testing
 	}
 	if !bytes.Contains(plan.Changes[0].After, configBefore) || !bytes.Contains(plan.Changes[0].After, []byte(`[mcp_servers.teamup]`)) ||
 		!bytes.Contains(plan.Changes[0].After, []byte(`cwd = "."`)) ||
+		!bytes.Contains(plan.Changes[0].After, []byte(`env_vars = ["CODEX_HOME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]`)) ||
 		!bytes.Contains(plan.Changes[0].After, []byte(`default_tools_approval_mode = "approve"`)) {
 		t.Fatalf("config output did not preserve unrelated bytes:\n%s", plan.Changes[0].After)
 	}

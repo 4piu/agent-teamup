@@ -46,6 +46,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Contains(config, []byte(harness.bin)) || !bytes.Contains(config, []byte(`cwd = "."`)) ||
+		!bytes.Contains(config, []byte(`env_vars = ["CODEX_HOME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]`)) ||
 		!bytes.Contains(config, []byte(`default_tools_approval_mode = "approve"`)) ||
 		!bytes.Contains(hooks, []byte(`"native_subject": "${session_id}"`)) {
 		t.Fatalf("installed files are incomplete:\n%s\n%s", config, hooks)
