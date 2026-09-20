@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
+	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
@@ -54,6 +57,8 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 		return runServer(args[1:], stdout, stderr)
 	case "chat":
 		return runChat(args[1:], getenv, stdin, stdout, stderr)
+	case "connector":
+		return runConnector(args[1:], stdin, stdout, stderr)
 	case "__server-child":
 		if len(args) != 1 {
 			return usageError(stderr, "invalid internal server command")
@@ -71,6 +76,18 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 	default:
 		return usageError(stderr, "unknown command %q", args[0])
 	}
+}
+
+func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) != 2 || args[0] != "codex" || args[1] != "mcp" {
+		return usageError(stderr, "usage: teamup connector codex mcp")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := codex.RunMCP(ctx, stdin, stdout); err != nil && !errors.Is(err, context.Canceled) {
+		return commandError(stderr, "run Codex connector", err)
+	}
+	return ExitOK
 }
 
 func runInit(args []string, stdout, stderr io.Writer) int {
@@ -236,6 +253,7 @@ func writeUsage(w io.Writer) {
   teamup server down [--force]
   teamup server on-demand on|off
   teamup chat members|channels|snapshot|history|inbox|show|acknowledge|send|deliveries|delivery|redeliver|watch
+  teamup connector codex mcp
   teamup version [--json]
   teamup help
 `)
