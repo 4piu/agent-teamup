@@ -484,40 +484,51 @@ func (rejectingSchemaLoader) Load(target string) (any, error) {
 }
 
 func validateSchema(input json.RawMessage) (canonical json.RawMessage, err error) {
+	canonical, _, err = compileSchema(input)
+	return canonical, err
+}
+
+type schemaValidator interface {
+	Validate(any) error
+}
+
+func compileSchema(input json.RawMessage) (canonical json.RawMessage, validator schemaValidator, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			canonical = nil
+			validator = nil
 			err = fmt.Errorf("schema compiler panic: %v", recovered)
 		}
 	}()
 	canonical, err = canonicalJSONObject(input, MaxOperationSchemaBytes)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	decoder := json.NewDecoder(bytes.NewReader(canonical))
 	decoder.UseNumber()
 	var value any
 	if err := decoder.Decode(&value); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := validateSchemaValue(value, 0, new(int)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	document, err := jsonschema.UnmarshalJSON(bytes.NewReader(canonical))
 	if err != nil {
-		return nil, fmt.Errorf("decode schema: %w", err)
+		return nil, nil, fmt.Errorf("decode schema: %w", err)
 	}
 	compiler := jsonschema.NewCompiler()
 	compiler.DefaultDraft(jsonschema.Draft2020)
 	compiler.UseLoader(rejectingSchemaLoader{})
 	const resource = "urn:teamup:plugin-operation-schema"
 	if err := compiler.AddResource(resource, document); err != nil {
-		return nil, fmt.Errorf("add schema: %w", err)
+		return nil, nil, fmt.Errorf("add schema: %w", err)
 	}
-	if _, err := compiler.Compile(resource); err != nil {
-		return nil, fmt.Errorf("compile Draft 2020-12 schema: %w", err)
+	compiled, err := compiler.Compile(resource)
+	if err != nil {
+		return nil, nil, fmt.Errorf("compile Draft 2020-12 schema: %w", err)
 	}
-	return canonical, nil
+	return canonical, compiled, nil
 }
 
 func validateSchemaValue(value any, depth int, nodes *int) error {
