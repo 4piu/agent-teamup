@@ -51,6 +51,32 @@ func TestChatOptionGrammar(t *testing.T) {
 	}
 }
 
+func TestForegroundPluginRunHasNoGenericRequestDeadline(t *testing.T) {
+	transport := &deadlineRecordingTransport{}
+	client := &chatAPIClient{http: &http.Client{Transport: transport}}
+	if _, _, err := client.request(context.Background(), http.MethodPost, "/v1/plugins/fixture.service:run", nil, "handle", nil); err != nil {
+		t.Fatal(err)
+	}
+	if transport.hasDeadline {
+		t.Fatal("foreground plugin run inherited the generic request timeout")
+	}
+	if _, _, err := client.request(context.Background(), http.MethodPost, "/v1/plugins/fixture.service:stop", nil, "handle", nil); err != nil {
+		t.Fatal(err)
+	}
+	if !transport.hasDeadline {
+		t.Fatal("ordinary plugin action lost the generic request timeout")
+	}
+}
+
+type deadlineRecordingTransport struct{ hasDeadline bool }
+
+func (transport *deadlineRecordingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	_, transport.hasDeadline = request.Context().Deadline()
+	return &http.Response{
+		StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("{}")),
+	}, nil
+}
+
 func TestChatStdinAndSSEParsing(t *testing.T) {
 	options, err := parseChat([]string{"send", "--channel", "chn_x", "--to", "mem_x", "--text-file", "-"})
 	if err != nil {

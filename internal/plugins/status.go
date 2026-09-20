@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 )
 
 // PluginState is a process-independent registration/enablement state. Runtime
@@ -39,6 +40,11 @@ type PluginStatus struct {
 	EnablementRevision   int64           `json:"enablement_revision,omitempty"`
 	RegistrationChanged  bool            `json:"registration_changed,omitempty"`
 	ResourceDisclosures  json.RawMessage `json:"resource_disclosures,omitempty"`
+	RuntimeState         RuntimeState    `json:"runtime_state,omitempty"`
+	RuntimeGeneration    uint64          `json:"runtime_generation,omitempty"`
+	RuntimeStartedAt     *time.Time      `json:"runtime_started_at,omitempty"`
+	RuntimeExitedAt      *time.Time      `json:"runtime_exited_at,omitempty"`
+	LastFailure          string          `json:"last_failure,omitempty"`
 }
 
 // Evaluate resolves current disk state without launching or contacting a
@@ -60,20 +66,29 @@ func Evaluate(registration *Registration, enablement *Enablement) PluginStatus {
 		status.State = PluginStateUnavailable
 		return status
 	}
+	return evaluateResolvedManifest(*registration, valueOrZero(enablement), manifest)
+}
+
+func evaluateResolvedManifest(registration Registration, enablement Enablement, manifest Manifest) PluginStatus {
+	var enablementPointer *Enablement
+	if enablement.PluginID != "" {
+		enablementPointer = &enablement
+	}
+	status := statusFromInputs(&registration, enablementPointer)
 	status.ManifestPath = manifest.Path
 	status.ObservedVersion = manifest.PluginVersion
 	status.RequestedPermissions = CanonicalPermissions(manifest.RequestedPermissions)
 	status.ResourceDisclosures = append(json.RawMessage(nil), manifest.ResourceDisclosures...)
-	if !manifestIdentityCompatible(manifest, *registration, enablement) ||
+	if !manifestIdentityCompatible(manifest, registration, enablementPointer) ||
 		manifest.Protocol.Min > PluginProtocolVersion || manifest.Protocol.Max < PluginProtocolVersion {
 		status.State = PluginStateIncompatible
 		return status
 	}
-	if enablement == nil {
+	if enablementPointer == nil {
 		status.State = PluginStateRegistered
 		return status
 	}
-	if err := ValidateEnablement(*enablement); err != nil {
+	if err := ValidateEnablement(enablement); err != nil {
 		status.State = PluginStateIncompatible
 		return status
 	}
@@ -93,6 +108,14 @@ func Evaluate(registration *Registration, enablement *Enablement) PluginStatus {
 	status.EffectivePermissions = effective
 	status.State = PluginStateInactive
 	return status
+}
+
+func valueOrZero[T any](value *T) T {
+	if value == nil {
+		var zero T
+		return zero
+	}
+	return *value
 }
 
 // PermissionsSubset reports whether every requested permission is present in

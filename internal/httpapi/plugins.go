@@ -13,13 +13,16 @@ import (
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
-// PluginAdministration is the narrow project-scoped configuration surface
-// exposed by the public API. Process launch is intentionally absent.
+// PluginAdministration is the narrow project-scoped configuration and
+// exact-owned-process surface exposed by the public API.
 type PluginAdministration interface {
 	Statuses(context.Context) ([]plugins.PluginStatus, error)
 	Status(context.Context, string) (plugins.PluginStatus, error)
 	Enable(context.Context, session.Session, string, plugins.EnableRequest) (plugins.EnablementResult, error)
 	Disable(context.Context, session.Session, string) (plugins.EnablementResult, error)
+	Run(context.Context, session.Session, string) (plugins.ProcessStatus, error)
+	Stop(context.Context, session.Session, string) (plugins.ProcessStatus, error)
+	Restart(context.Context, session.Session, string) (plugins.ProcessStatus, error)
 }
 
 func (server *Server) listPlugins(writer http.ResponseWriter, request *http.Request, snapshot session.Session, _ chatActor) {
@@ -120,7 +123,7 @@ func (server *Server) pluginAction(writer http.ResponseWriter, request *http.Req
 	}
 	value := request.PathValue("plugin_action")
 	index := strings.LastIndexByte(value, ':')
-	if index <= 0 || value[index+1:] != "disable" {
+	if index <= 0 {
 		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
 		return
 	}
@@ -137,17 +140,46 @@ func (server *Server) pluginAction(writer http.ResponseWriter, request *http.Req
 		writeError(writer, invalidRequest(errors.New("invalid plugin ID")))
 		return
 	}
-	result, err := server.pluginAdministration.Disable(request.Context(), snapshot, pluginID)
+	action := value[index+1:]
+	if action == "disable" {
+		result, err := server.pluginAdministration.Disable(request.Context(), snapshot, pluginID)
+		if err != nil {
+			writeError(writer, mapPluginError(err))
+			return
+		}
+		status, err := server.pluginAdministration.Status(request.Context(), result.Enablement.PluginID)
+		if err != nil {
+			writeError(writer, mapPluginError(err))
+			return
+		}
+		writeJSON(writer, http.StatusOK, map[string]any{"changed": result.Changed, "plugin": status})
+		return
+	}
+	var process plugins.ProcessStatus
+	var err error
+	switch action {
+	case "run":
+		server.onForegroundChanged(1)
+		defer server.onForegroundChanged(-1)
+		process, err = server.pluginAdministration.Run(request.Context(), snapshot, pluginID)
+	case "stop":
+		process, err = server.pluginAdministration.Stop(request.Context(), snapshot, pluginID)
+	case "restart":
+		process, err = server.pluginAdministration.Restart(request.Context(), snapshot, pluginID)
+	default:
+		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
+		return
+	}
 	if err != nil {
 		writeError(writer, mapPluginError(err))
 		return
 	}
-	status, err := server.pluginAdministration.Status(request.Context(), result.Enablement.PluginID)
+	status, err := server.pluginAdministration.Status(request.Context(), pluginID)
 	if err != nil {
 		writeError(writer, mapPluginError(err))
 		return
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"changed": result.Changed, "plugin": status})
+	writeJSON(writer, http.StatusOK, map[string]any{"plugin": status, "process": process})
 }
 
 func (server *Server) writePluginStatus(writer http.ResponseWriter, request *http.Request, pluginID string) {

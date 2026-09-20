@@ -36,6 +36,12 @@ func mapPluginError(err error) apiError {
 		return apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: "invalid plugin enablement request"}
 	case errors.Is(err, plugins.ErrInvalidManifest):
 		return apiError{Status: http.StatusConflict, Code: "plugin_unavailable", Message: "the current plugin manifest is unavailable or invalid"}
+	case errors.Is(err, plugins.ErrProcessAlreadyRunning):
+		return apiError{Status: http.StatusConflict, Code: "resource_conflict", Message: "plugin process is already running"}
+	case errors.Is(err, plugins.ErrProcessNotRunning):
+		return apiError{Status: http.StatusConflict, Code: "resource_conflict", Message: "plugin process is not running"}
+	case errors.Is(err, plugins.ErrProcessHostDraining):
+		return apiError{Status: http.StatusServiceUnavailable, Code: "server_stopping", Message: "server is stopping"}
 	default:
 		return mapError(err)
 	}

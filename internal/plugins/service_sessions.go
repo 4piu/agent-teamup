@@ -25,6 +25,7 @@ type ServiceBootstrap struct {
 	ServiceID   string
 	Permissions []Permission
 	ConfigPath  string
+	Entrypoint  Entrypoint
 }
 
 // ServiceSession is a secret-free authenticated service projection.
@@ -54,7 +55,11 @@ func (repository *ProjectRepository) IssueServiceSession(ctx context.Context, pl
 		if err != nil {
 			return err
 		}
-		status := Evaluate(&registration, &enablement)
+		manifest, err := loadManifestForEvaluation(registration.ManifestPath)
+		if err != nil {
+			return ErrServiceNotEnabled
+		}
+		status := evaluateResolvedManifest(registration, enablement, manifest)
 		if !enablement.Enabled || enablement.ComponentKind != ComponentService {
 			return ErrServiceNotEnabled
 		}
@@ -66,7 +71,14 @@ func (repository *ProjectRepository) IssueServiceSession(ctx context.Context, pl
 				return ErrServiceNotEnabled
 			}
 		}
-		return repository.issueServiceSessionLocked(ctx, enablement, status.EffectivePermissions, &bootstrap)
+		if err := repository.issueServiceSessionLocked(ctx, enablement, status.EffectivePermissions, &bootstrap); err != nil {
+			return err
+		}
+		bootstrap.Entrypoint = Entrypoint{
+			Executable: manifest.Entrypoint.Executable,
+			Arguments:  append([]string(nil), manifest.Entrypoint.Arguments...),
+		}
+		return nil
 	})
 	return bootstrap, err
 }
@@ -269,16 +281,50 @@ func (repository *ProjectRepository) RevokeServiceSession(ctx context.Context, s
 	}
 	repository.mu.Lock()
 	defer repository.mu.Unlock()
-	return repository.revokeServiceSessionLocked(ctx, serviceID, code, repository.now().UTC())
+	return repository.revokeServiceSessionLocked(ctx, serviceID, "", code, repository.now().UTC())
 }
 
-func (repository *ProjectRepository) revokeServiceSessionLocked(ctx context.Context, serviceID, code string, now time.Time) error {
+// RevokeServiceSessionIfCurrent fences only the named generation. An exit
+// callback from an older owned process must never revoke its replacement.
+func (repository *ProjectRepository) RevokeServiceSessionIfCurrent(
+	ctx context.Context,
+	serviceID, sessionID, code string,
+) error {
+	if err := identity.Validate(serviceID, "svc"); err != nil {
+		return fmt.Errorf("service ID: %w", err)
+	}
+	if err := identity.Validate(sessionID, "ses"); err != nil {
+		return fmt.Errorf("session ID: %w", err)
+	}
+	if code == "" || len(code) > 64 {
+		return errors.New("service session close code must contain 1 to 64 bytes")
+	}
+	// Fail closed before touching SQLite. If durable fencing is temporarily
+	// unavailable, authentication is already impossible in this process and
+	// the service-session reaper will retry the terminal write.
+	_, _ = repository.serviceSessions.RevokeID(sessionID)
+	repository.mu.Lock()
+	defer repository.mu.Unlock()
+	repository.serviceTerminalCodes[sessionID] = code
+	err := repository.revokeServiceSessionLocked(ctx, serviceID, sessionID, code, repository.now().UTC())
+	if err == nil {
+		repository.serviceTerminals[sessionID] = struct{}{}
+		delete(repository.serviceTerminalCodes, sessionID)
+	}
+	return err
+}
+
+func (repository *ProjectRepository) revokeServiceSessionLocked(
+	ctx context.Context,
+	serviceID, expectedSessionID, code string,
+	now time.Time,
+) error {
 	tx, err := repository.store.BeginWrite(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck -- commit below makes rollback harmless.
-	sessionID, err := repository.fenceCurrentServiceSessionTx(ctx, tx, serviceID, code, now)
+	sessionID, err := repository.fenceCurrentServiceSessionTx(ctx, tx, serviceID, expectedSessionID, code, now)
 	if err != nil {
 		return err
 	}
@@ -295,7 +341,7 @@ func (repository *ProjectRepository) revokeServiceSessionLocked(ctx context.Cont
 func (repository *ProjectRepository) fenceCurrentServiceSessionTx(
 	ctx context.Context,
 	tx *sql.Tx,
-	serviceID, code string,
+	serviceID, expectedSessionID, code string,
 	now time.Time,
 ) (string, error) {
 	if serviceID == "" {
@@ -310,6 +356,9 @@ func (repository *ProjectRepository) fenceCurrentServiceSessionTx(
 	}
 	if err != nil {
 		return "", fmt.Errorf("read current plugin service session: %w", err)
+	}
+	if expectedSessionID != "" && sessionID != expectedSessionID {
+		return "", nil
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM plugin_service_current_sessions WHERE service_id = ?", serviceID); err != nil {
 		return "", fmt.Errorf("clear current plugin service session: %w", err)
@@ -337,10 +386,14 @@ func (repository *ProjectRepository) ReapExpiredServiceSessions(ctx context.Cont
 		if snapshot.Status == session.StatusExpired {
 			code = "lease_expired"
 		}
+		if pending := repository.serviceTerminalCodes[snapshot.ID]; pending != "" {
+			code = pending
+		}
 		if err := repository.persistServiceTerminalLocked(ctx, snapshot, code); err != nil {
 			return err
 		}
 		repository.serviceTerminals[snapshot.ID] = struct{}{}
+		delete(repository.serviceTerminalCodes, snapshot.ID)
 	}
 	return nil
 }
@@ -389,7 +442,7 @@ WHERE s.server_instance_id = ? ORDER BY c.service_id`, repository.serverInstance
 		return err
 	}
 	for _, item := range sessions {
-		if err := repository.revokeServiceSessionLocked(ctx, item.serviceID, "server_shutdown", now); err != nil {
+		if err := repository.revokeServiceSessionLocked(ctx, item.serviceID, item.sessionID, "server_shutdown", now); err != nil {
 			return err
 		}
 	}

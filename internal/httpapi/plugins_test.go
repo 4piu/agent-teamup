@@ -15,6 +15,8 @@ type fixturePluginAdministration struct {
 	enableRequest plugins.EnableRequest
 	enableActor   session.Session
 	disableActor  session.Session
+	processActor  session.Session
+	processAction string
 }
 
 func (fixture *fixturePluginAdministration) Statuses(context.Context) ([]plugins.PluginStatus, error) {
@@ -36,6 +38,25 @@ func (fixture *fixturePluginAdministration) Enable(_ context.Context, actor sess
 func (fixture *fixturePluginAdministration) Disable(_ context.Context, actor session.Session, pluginID string) (plugins.EnablementResult, error) {
 	fixture.disableActor = actor
 	return plugins.EnablementResult{Changed: true, Enablement: fixtureEnablement(pluginID, false)}, nil
+}
+
+func (fixture *fixturePluginAdministration) Run(_ context.Context, actor session.Session, pluginID string) (plugins.ProcessStatus, error) {
+	fixture.processActor, fixture.processAction = actor, "run"
+	return fixtureProcessStatus(pluginID), nil
+}
+
+func (fixture *fixturePluginAdministration) Stop(_ context.Context, actor session.Session, pluginID string) (plugins.ProcessStatus, error) {
+	fixture.processActor, fixture.processAction = actor, "stop"
+	return fixtureProcessStatus(pluginID), nil
+}
+
+func (fixture *fixturePluginAdministration) Restart(_ context.Context, actor session.Session, pluginID string) (plugins.ProcessStatus, error) {
+	fixture.processActor, fixture.processAction = actor, "restart"
+	return fixtureProcessStatus(pluginID), nil
+}
+
+func fixtureProcessStatus(pluginID string) plugins.ProcessStatus {
+	return plugins.ProcessStatus{PluginID: pluginID, ServiceID: "svc_00000000000000000000000000", Generation: 1, State: plugins.RuntimeExited}
 }
 
 func fixtureEnablement(pluginID string, enabled bool) plugins.Enablement {
@@ -61,6 +82,8 @@ func TestPluginAdministrationRoutesRequireOperatorAndStrictBodies(t *testing.T) 
 		ApprovedPermissions:  []plugins.Permission{}, EffectivePermissions: []plugins.Permission{},
 	}}
 	fixture.server.pluginAdministration = administration
+	foregroundDeltas := []int{}
+	fixture.server.onForegroundChanged = func(delta int) { foregroundDeltas = append(foregroundDeltas, delta) }
 	operator, _ := bootstrapOperator(t, fixture, false)
 
 	if response := fixture.request(http.MethodGet, "/v1/plugins", "", operator, nil); response.Code != http.StatusOK {
@@ -91,6 +114,15 @@ func TestPluginAdministrationRoutesRequireOperatorAndStrictBodies(t *testing.T) 
 	response = fixture.request(http.MethodPost, "/v1/plugins/fixture.service:disable", "", operator, nil)
 	if response.Code != http.StatusOK || administration.disableActor.Role != session.RoleOperator {
 		t.Fatalf("disable status=%d actor=%#v body=%s", response.Code, administration.disableActor, response.Body.String())
+	}
+	for _, action := range []string{"run", "stop", "restart"} {
+		response = fixture.request(http.MethodPost, "/v1/plugins/fixture.service:"+action, "", operator, nil)
+		if response.Code != http.StatusOK || administration.processActor.Role != session.RoleOperator || administration.processAction != action {
+			t.Fatalf("%s status=%d action=%q body=%s", action, response.Code, administration.processAction, response.Body.String())
+		}
+	}
+	if len(foregroundDeltas) != 2 || foregroundDeltas[0] != 1 || foregroundDeltas[1] != -1 {
+		t.Fatalf("foreground demand transitions = %v", foregroundDeltas)
 	}
 
 	agentResponse := fixture.request(http.MethodPost, "/v1/sessions/agent",

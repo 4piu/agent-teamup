@@ -337,7 +337,8 @@ func (client *chatAPIClient) close() { client.http.CloseIdleConnections() }
 func (client *chatAPIClient) request(ctx context.Context, method, path string, body []byte, handle string, headers map[string]string) ([]byte, http.Header, error) {
 	requestCtx := ctx
 	var cancel context.CancelFunc
-	if method != http.MethodGet || path != "/v1/events" && !strings.HasPrefix(path, "/v1/events?") {
+	foregroundPluginRun := method == http.MethodPost && strings.HasPrefix(path, "/v1/plugins/") && strings.HasSuffix(path, ":run")
+	if !foregroundPluginRun && (method != http.MethodGet || path != "/v1/events" && !strings.HasPrefix(path, "/v1/events?")) {
 		requestCtx, cancel = context.WithTimeout(ctx, chatRequestTimeout)
 		defer cancel()
 	}
@@ -356,11 +357,17 @@ func (client *chatAPIClient) request(ctx context.Context, method, path string, b
 	}
 	response, err := client.http.Do(request)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
 		return nil, nil, errLocalAPITransport
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, 25<<20))
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
 		return nil, nil, errLocalAPITransport
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {

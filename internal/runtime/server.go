@@ -66,12 +66,14 @@ type childServer struct {
 	manual         bool
 	realDemand     bool
 	fixtureDemand  bool
+	foregroundRuns int
 	state          string
 	idle           *time.Timer
 	idleFire       chan struct{}
 	stop           chan stopRequest
 	repository     *chat.Repository
 	plugins        *plugins.ProjectRepository
+	pluginHost     *plugins.Host
 	api            *httpapi.Server
 	agentBootstrap httpapi.AgentBootstrapPolicy
 	store          *storage.Store
@@ -185,8 +187,9 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 	}
 	api, err := httpapi.New(httpapi.Config{
 		Repository: server.repository, AgentBootstrap: policy,
-		PluginAdministration: server.plugins,
+		PluginAdministration: server.pluginHost,
 		Ready:                server.isReady, OnPresenceChanged: server.refreshDemand,
+		OnForegroundChanged: server.adjustForegroundDemand,
 	})
 	if err != nil {
 		return err
@@ -207,6 +210,9 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 			return
 		}
 		server.setState("ready")
+		if server.pluginHost != nil {
+			go server.pluginHost.StartAutomatic(context.Background())
+		}
 	}()
 	signalContext, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()
@@ -234,7 +240,12 @@ waitForStop:
 				server.beginDrain()
 				break waitForStop
 			}
-			if err := server.plugins.ReapExpiredServiceSessions(context.Background()); err != nil {
+			if server.pluginHost != nil {
+				if err := server.pluginHost.ReapExpired(context.Background()); err != nil {
+					server.beginDrain()
+					break waitForStop
+				}
+			} else if err := server.plugins.ReapExpiredServiceSessions(context.Background()); err != nil {
 				server.beginDrain()
 				break waitForStop
 			}
@@ -334,7 +345,9 @@ func (server *childServer) beginDrain() {
 		if server.repository != nil {
 			server.repository.BeginDrain()
 		}
-		if server.plugins != nil {
+		if server.pluginHost != nil {
+			server.pluginHost.BeginDrain()
+		} else if server.plugins != nil {
 			server.plugins.BeginDrain()
 		}
 		server.setState("stopping")
@@ -432,9 +445,17 @@ func (server *childServer) initializeDomain() error {
 		_ = store.Close()
 		return fmt.Errorf("create project plugin repository: %w", err)
 	}
+	pluginHost, err := plugins.NewHost(pluginRepository, plugins.HostConfig{
+		ProjectID: server.projectID, SocketPath: server.socketPath,
+	})
+	if err != nil {
+		_ = store.Close()
+		return fmt.Errorf("create project plugin host: %w", err)
+	}
 	server.store = store
 	server.repository = repository
 	server.plugins = pluginRepository
+	server.pluginHost = pluginHost
 	server.agentBootstrap = policy
 	server.reapInterval = manager.ReapInterval()
 	server.refreshDemand()
@@ -446,7 +467,9 @@ func (server *childServer) shutdownDomain(ctx context.Context) error {
 		return nil
 	}
 	var pluginErr error
-	if server.plugins != nil {
+	if server.pluginHost != nil {
+		pluginErr = server.pluginHost.Shutdown(ctx)
+	} else if server.plugins != nil {
 		pluginErr = server.plugins.ShutdownServiceSessions(ctx)
 	}
 	return errors.Join(pluginErr, server.repository.ShutdownSessions(ctx))
@@ -556,7 +579,18 @@ func (server *childServer) resetIdleLocked() {
 }
 
 func (server *childServer) effectiveDemandLocked() bool {
-	return server.realDemand || server.fixtureDemand
+	return server.realDemand || server.fixtureDemand || server.foregroundRuns > 0
+}
+
+func (server *childServer) adjustForegroundDemand(delta int) {
+	server.mu.Lock()
+	server.foregroundRuns += delta
+	if server.foregroundRuns < 0 {
+		server.foregroundRuns = 0
+	}
+	server.resetIdleLocked()
+	server.mu.Unlock()
+	server.publishRuntime()
 }
 
 func (server *childServer) refreshDemand() {

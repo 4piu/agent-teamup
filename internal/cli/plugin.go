@@ -8,8 +8,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/plugins"
 )
@@ -17,7 +20,7 @@ import (
 func runPlugin(args []string, stdout, stderr io.Writer) int {
 	jsonRequested := pluginJSONRequested(args)
 	if len(args) == 0 {
-		return pluginUsageError(stderr, jsonRequested, "usage: teamup plugin register|unregister|list")
+		return pluginUsageError(stderr, jsonRequested, "usage: teamup plugin register|unregister|list|status|enable|disable|run|stop|restart")
 	}
 	ctx := context.Background()
 	switch args[0] {
@@ -110,6 +113,18 @@ func runPlugin(args []string, stdout, stderr io.Writer) int {
 			return pluginUsageError(stderr, jsonRequested, parseErr.Error())
 		}
 		return runProjectPluginCommand(ctx, "disable", pluginID, plugins.StartupManual, "", jsonOutput, stdout, stderr)
+	case "run", "stop", "restart":
+		usage := "usage: teamup plugin " + args[0] + " <plugin-id> [--json]"
+		pluginID, jsonOutput, parseErr := parsePluginSingle(args[1:], usage)
+		if parseErr != nil {
+			return pluginUsageError(stderr, jsonRequested, parseErr.Error())
+		}
+		if args[0] == "run" {
+			var stop context.CancelFunc
+			ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+			defer stop()
+		}
+		return runProjectPluginCommand(ctx, args[0], pluginID, plugins.StartupManual, "", jsonOutput, stdout, stderr)
 	default:
 		return pluginUsageError(stderr, jsonRequested, "unknown plugin command")
 	}
@@ -261,8 +276,18 @@ func runProjectPluginCommand(ctx context.Context, operation, pluginID string, st
 			break
 		}
 		err = decodeJSONObject(data, &output)
+	case "run", "stop", "restart":
+		data, _, requestErr := client.request(ctx, http.MethodPost, pluginPath+":"+operation, nil, operator.Handle, nil)
+		if requestErr != nil {
+			err = requestErr
+			break
+		}
+		err = decodeJSONObject(data, &output)
 	}
 	if err != nil {
+		if operation == "run" && errors.Is(err, context.Canceled) {
+			return ExitOK
+		}
 		code, message := "command_failed", "the plugin operation failed"
 		var apiErr *cliAPIError
 		if errors.As(err, &apiErr) {
@@ -312,7 +337,11 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 	}
 	_, _ = fmt.Fprintf(stdout, "Plugin %v %s (state %v, revision %v).\n", plugin["plugin_id"], map[string]string{
 		"enable": "enabled", "disable": "disabled", "status": "status",
+		"run": "run completed", "stop": "stopped", "restart": "restarted",
 	}[operation], plugin["state"], plugin["enablement_revision"])
+	if runtimeState, present := plugin["runtime_state"].(string); present {
+		_, _ = fmt.Fprintf(stdout, "Runtime: %s\n", runtimeState)
+	}
 	if manifestPath, present := plugin["manifest_path"].(string); present && manifestPath != "" {
 		_, _ = fmt.Fprintf(stdout, "Manifest: %s (version %v)\n", manifestPath, plugin["observed_version"])
 	}

@@ -53,6 +53,7 @@ type Config struct {
 	PluginAdministration PluginAdministration
 	Ready                func() bool
 	OnPresenceChanged    func()
+	OnForegroundChanged  func(int)
 	SSEKeepalive         time.Duration
 	SSEWriteTimeout      time.Duration
 	MaxSnapshotBytes     int
@@ -64,6 +65,7 @@ type Server struct {
 	pluginAdministration PluginAdministration
 	ready                func() bool
 	onPresenceChanged    func()
+	onForegroundChanged  func(int)
 	streamContext        context.Context
 	streamCancel         context.CancelFunc
 	stopStreams          sync.Once
@@ -89,6 +91,9 @@ func New(config Config) (*Server, error) {
 	if config.OnPresenceChanged == nil {
 		config.OnPresenceChanged = func() {}
 	}
+	if config.OnForegroundChanged == nil {
+		config.OnForegroundChanged = func(int) {}
+	}
 	if config.SSEKeepalive <= 0 {
 		config.SSEKeepalive = defaultSSEKeepalive
 	}
@@ -105,7 +110,8 @@ func New(config Config) (*Server, error) {
 		repository: config.Repository, agentBootstrap: config.AgentBootstrap,
 		pluginAdministration: config.PluginAdministration,
 		ready:                config.Ready, onPresenceChanged: config.OnPresenceChanged,
-		streamContext: streamContext, streamCancel: streamCancel,
+		onForegroundChanged: config.OnForegroundChanged,
+		streamContext:       streamContext, streamCancel: streamCancel,
 		streamsIdle:  streamsIdle,
 		sseKeepalive: config.SSEKeepalive, sseWriteTimeout: config.SSEWriteTimeout,
 		maxSnapshotBytes: config.MaxSnapshotBytes,

@@ -154,3 +154,26 @@ func TestServiceSessionExpiryAndRestartReconciliation(t *testing.T) {
 		t.Fatalf("post-restart service = %#v, %v", third, err)
 	}
 }
+
+func TestServiceSessionConditionalRevokeCannotFenceReplacement(t *testing.T) {
+	fixture := newProjectRepositoryFixture(t)
+	ctx := context.Background()
+	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
+		StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongSessionID := generatePluginTestID(t, "ses", 0x7f)
+	if err := fixture.repository.RevokeServiceSessionIfCurrent(
+		ctx, bootstrap.ServiceID, wrongSessionID, "stale_process_exit",
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle, PermissionServicePublish); err != nil {
+		t.Fatalf("stale conditional revoke fenced current session: %v", err)
+	}
+}

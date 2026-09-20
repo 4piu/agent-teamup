@@ -19,6 +19,32 @@ import (
 
 const runtimeTestProjectID = "prj_00000000000000000000000000"
 
+func TestForegroundPluginRunCreatesTransientOnDemandHold(t *testing.T) {
+	server := &childServer{idleGrace: time.Hour, idleFire: make(chan struct{}, 1)}
+	server.mu.Lock()
+	server.resetIdleLocked()
+	if server.idle == nil {
+		server.mu.Unlock()
+		t.Fatal("idle server did not arm its shutdown grace")
+	}
+	server.mu.Unlock()
+	server.adjustForegroundDemand(1)
+	server.mu.Lock()
+	if !server.effectiveDemandLocked() || server.idle != nil {
+		server.mu.Unlock()
+		t.Fatal("foreground run did not hold the on-demand server")
+	}
+	server.mu.Unlock()
+	server.adjustForegroundDemand(-1)
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if server.effectiveDemandLocked() || server.idle == nil {
+		t.Fatal("completed foreground run did not restore idle shutdown")
+	}
+	server.idle.Stop()
+	server.idle = nil
+}
+
 func newDrainTestServer(t *testing.T) (*childServer, *storage.Store, chat.BootstrapResult, session.Issued) {
 	t.Helper()
 	store, err := storage.Open(runtimeTestProjectID, filepath.Join(t.TempDir(), "state", "room.sqlite3"))

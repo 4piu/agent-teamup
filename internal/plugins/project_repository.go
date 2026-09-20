@@ -66,6 +66,7 @@ type ProjectRepository struct {
 	onDurableEventCommitted func()
 	serviceSessions         *session.Manager
 	serviceTerminals        map[string]struct{}
+	serviceTerminalCodes    map[string]string
 
 	mu       sync.Mutex
 	draining bool
@@ -103,6 +104,7 @@ func NewProjectRepository(
 		store: store, registry: registry, serverInstanceID: serverInstanceID,
 		now: config.Now, entropy: config.Entropy, onDurableEventCommitted: config.OnDurableEventCommitted,
 		serviceSessions: config.ServiceSessionManager, serviceTerminals: make(map[string]struct{}),
+		serviceTerminalCodes: make(map[string]string),
 	}
 	if err := repository.reconcileServiceSessions(context.Background()); err != nil {
 		return nil, err
@@ -351,7 +353,7 @@ func (repository *ProjectRepository) enableLocked(
 		return EnablementResult{}, err
 	}
 	fencedSessionID, err := repository.fenceCurrentServiceSessionTx(
-		ctx, tx, candidate.ServiceID, "enablement_changed", now,
+		ctx, tx, candidate.ServiceID, "", "enablement_changed", now,
 	)
 	if err != nil {
 		return EnablementResult{}, err
@@ -426,7 +428,7 @@ WHERE plugin_id = ? AND revision = ?`,
 		return EnablementResult{}, ErrEnablementRevisionConflict
 	}
 	fencedSessionID, err := repository.fenceCurrentServiceSessionTx(
-		ctx, tx, candidate.ServiceID, "plugin_disabled", now,
+		ctx, tx, candidate.ServiceID, "", "plugin_disabled", now,
 	)
 	if err != nil {
 		return EnablementResult{}, err
@@ -506,9 +508,18 @@ func (repository *ProjectRepository) BeginDrain() bool {
 	return true
 }
 
+func (repository *ProjectRepository) authorizeOperatorCurrent(ctx context.Context, actor session.Session) error {
+	repository.mu.Lock()
+	defer repository.mu.Unlock()
+	if repository.draining {
+		return ErrEnablementDraining
+	}
+	return repository.authorizeOperator(ctx, repository.store.DB(), actor, repository.now().UTC())
+}
+
 func (repository *ProjectRepository) authorizeOperator(
 	ctx context.Context,
-	tx *sql.Tx,
+	querier projectEnablementQuerier,
 	actor session.Session,
 	now time.Time,
 ) error {
@@ -518,7 +529,7 @@ func (repository *ProjectRepository) authorizeOperator(
 	}
 	var role, status string
 	var memberID sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT role, acting_member_id, status
+	err := querier.QueryRowContext(ctx, `SELECT role, acting_member_id, status
 FROM logical_sessions
 WHERE session_id = ? AND server_instance_id = ? AND expires_at_us > ?`,
 		actor.ID, repository.serverInstanceID, now.UnixMicro()).Scan(&role, &memberID, &status)
