@@ -71,6 +71,7 @@ type childServer struct {
 	stop           chan stopRequest
 	repository     *chat.Repository
 	api            *httpapi.Server
+	agentBootstrap httpapi.AgentBootstrapPolicy
 	store          *storage.Store
 	reapInterval   time.Duration
 	effectDrain    time.Duration
@@ -167,13 +168,17 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
 		mux.HandleFunc("POST /_test/presence", server.testPresence)
 	}
-	policy := httpapi.AgentBootstrapPolicy(httpapi.DenyAgentBootstrap{})
+	policy := server.agentBootstrap
+	if policy == nil {
+		policy = httpapi.DenyAgentBootstrap{}
+	}
 	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
-		policy = httpapi.AgentBootstrapPolicyFunc(func(_ context.Context, request httpapi.AgentBootstrapRequest) error {
-			if request.AdapterID != "fixture.local" {
-				return chat.ErrForbidden
+		productionPolicy := policy
+		policy = httpapi.AgentBootstrapPolicyFunc(func(ctx context.Context, request httpapi.AgentBootstrapRequest) error {
+			if request.AdapterID == "fixture.local" && request.AdapterVersion == "1" && request.SubjectNamespace == "fixture" {
+				return nil
 			}
-			return nil
+			return productionPolicy.AuthorizeAgentBootstrap(ctx, request)
 		})
 	}
 	api, err := httpapi.New(httpapi.Config{
@@ -379,6 +384,14 @@ func (server *childServer) initializeDomain() error {
 	if paths.SocketPath != server.socketPath || paths.LifecycleLock != server.lockPath || paths.DescriptorPath != server.descriptorPath {
 		return errors.New("internal server paths do not match resolved project paths")
 	}
+	config, err := readConfig(filepath.Join(paths.ConfigDir, "config.json"))
+	if err != nil {
+		return fmt.Errorf("read project config: %w", err)
+	}
+	policy, err := httpapi.NewAgentBootstrapAllowlist(config.AgentAdapters)
+	if err != nil {
+		return fmt.Errorf("configure agent bootstrap policy: %w", err)
+	}
 	store, err := storage.Open(server.projectID, filepath.Join(paths.DataDir, "room.sqlite3"))
 	if err != nil {
 		return fmt.Errorf("open project chat database: %w", err)
@@ -399,6 +412,7 @@ func (server *childServer) initializeDomain() error {
 	}
 	server.store = store
 	server.repository = repository
+	server.agentBootstrap = policy
 	server.reapInterval = manager.ReapInterval()
 	server.refreshDemand()
 	return nil
