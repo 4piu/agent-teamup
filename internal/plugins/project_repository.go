@@ -35,6 +35,7 @@ type ProjectRepositoryConfig struct {
 	Now                     func() time.Time
 	Entropy                 io.Reader
 	OnDurableEventCommitted func()
+	ServiceSessionManager   *session.Manager
 }
 
 // EnableRequest is the complete owner-selected project configuration. Revision
@@ -63,6 +64,8 @@ type ProjectRepository struct {
 	now                     func() time.Time
 	entropy                 io.Reader
 	onDurableEventCommitted func()
+	serviceSessions         *session.Manager
+	serviceTerminals        map[string]struct{}
 
 	mu       sync.Mutex
 	draining bool
@@ -86,10 +89,25 @@ func NewProjectRepository(
 	if config.Entropy == nil {
 		config.Entropy = rand.Reader
 	}
-	return &ProjectRepository{
+	if config.ServiceSessionManager == nil {
+		var err error
+		config.ServiceSessionManager, err = session.NewManager(serverInstanceID, session.Config{})
+		if err != nil {
+			return nil, fmt.Errorf("create plugin service-session manager: %w", err)
+		}
+	}
+	if config.ServiceSessionManager.ServerInstanceID() != serverInstanceID {
+		return nil, errors.New("plugin service-session manager belongs to another server instance")
+	}
+	repository := &ProjectRepository{
 		store: store, registry: registry, serverInstanceID: serverInstanceID,
 		now: config.Now, entropy: config.Entropy, onDurableEventCommitted: config.OnDurableEventCommitted,
-	}, nil
+		serviceSessions: config.ServiceSessionManager, serviceTerminals: make(map[string]struct{}),
+	}
+	if err := repository.reconcileServiceSessions(context.Background()); err != nil {
+		return nil, err
+	}
+	return repository, nil
 }
 
 func (repository *ProjectRepository) Get(ctx context.Context, pluginID string) (Enablement, error) {
@@ -332,6 +350,12 @@ func (repository *ProjectRepository) enableLocked(
 	if err := writeProjectEnablement(ctx, tx, candidate, !newRecord); err != nil {
 		return EnablementResult{}, err
 	}
+	fencedSessionID, err := repository.fenceCurrentServiceSessionTx(
+		ctx, tx, candidate.ServiceID, "enablement_changed", now,
+	)
+	if err != nil {
+		return EnablementResult{}, err
+	}
 	if err := repository.appendEnablementEvent(ctx, tx, actor, candidate, now); err != nil {
 		return EnablementResult{}, err
 	}
@@ -340,6 +364,9 @@ func (repository *ProjectRepository) enableLocked(
 	}
 	if err := tx.Commit(); err != nil {
 		return EnablementResult{}, fmt.Errorf("commit plugin enablement: %w", err)
+	}
+	if fencedSessionID != "" {
+		_, _ = repository.serviceSessions.RevokeID(fencedSessionID)
 	}
 	repository.notifyDurableEventCommitted(candidate)
 	return EnablementResult{Enablement: cloneEnablement(candidate), Changed: true}, nil
@@ -398,6 +425,12 @@ WHERE plugin_id = ? AND revision = ?`,
 	if changed != 1 {
 		return EnablementResult{}, ErrEnablementRevisionConflict
 	}
+	fencedSessionID, err := repository.fenceCurrentServiceSessionTx(
+		ctx, tx, candidate.ServiceID, "plugin_disabled", now,
+	)
+	if err != nil {
+		return EnablementResult{}, err
+	}
 	if err := repository.appendEnablementEvent(ctx, tx, actor, candidate, now); err != nil {
 		return EnablementResult{}, err
 	}
@@ -406,6 +439,9 @@ WHERE plugin_id = ? AND revision = ?`,
 	}
 	if err := tx.Commit(); err != nil {
 		return EnablementResult{}, fmt.Errorf("commit plugin disablement: %w", err)
+	}
+	if fencedSessionID != "" {
+		_, _ = repository.serviceSessions.RevokeID(fencedSessionID)
 	}
 	repository.notifyDurableEventCommitted(candidate)
 	return EnablementResult{Enablement: cloneEnablement(candidate), Changed: true}, nil

@@ -27,6 +27,10 @@ type projectRepositoryFixture struct {
 	durableChanges int
 }
 
+type projectRepositoryClock func() time.Time
+
+func (clock projectRepositoryClock) Now() time.Time { return clock() }
+
 func TestProjectRepositoryEnableCASActivityAndStableTombstone(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()
@@ -340,12 +344,23 @@ status, issued_at_us, last_renewed_at_us, expires_at_us, closed_at_us, close_cod
 			Status: session.StatusActive, ExpiresAt: now.Add(time.Hour),
 		},
 	}
+	serviceEntropy := make([]byte, 4096)
+	for index := range serviceEntropy {
+		serviceEntropy[index] = byte(index)
+	}
+	serviceManager, err := session.NewManager(serverInstanceID, session.Config{
+		Clock:   projectRepositoryClock(func() time.Time { return fixture.now }),
+		Entropy: bytes.NewReader(serviceEntropy),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	entropy := make([]byte, 1024)
 	for index := range entropy {
 		entropy[index] = byte(index)
 	}
 	fixture.repository, err = NewProjectRepository(store, registry, serverInstanceID, ProjectRepositoryConfig{
-		Now: func() time.Time { return fixture.now }, Entropy: bytes.NewReader(entropy),
+		Now: func() time.Time { return fixture.now }, Entropy: bytes.NewReader(entropy), ServiceSessionManager: serviceManager,
 		OnDurableEventCommitted: func() { fixture.durableChanges++ },
 	})
 	if err != nil {

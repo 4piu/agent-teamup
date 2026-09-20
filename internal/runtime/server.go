@@ -234,6 +234,10 @@ waitForStop:
 				server.beginDrain()
 				break waitForStop
 			}
+			if err := server.plugins.ReapExpiredServiceSessions(context.Background()); err != nil {
+				server.beginDrain()
+				break waitForStop
+			}
 			server.refreshDemand()
 		case <-signalContext.Done():
 			break waitForStop
@@ -441,7 +445,11 @@ func (server *childServer) shutdownDomain(ctx context.Context) error {
 	if server.repository == nil {
 		return nil
 	}
-	return server.repository.ShutdownSessions(ctx)
+	var pluginErr error
+	if server.plugins != nil {
+		pluginErr = server.plugins.ShutdownServiceSessions(ctx)
+	}
+	return errors.Join(pluginErr, server.repository.ShutdownSessions(ctx))
 }
 
 func testDurationEnvironment(name string, fallback time.Duration) time.Duration {

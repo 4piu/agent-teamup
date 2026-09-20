@@ -40,6 +40,7 @@ type Role string
 const (
 	RoleOperator Role = "operator"
 	RoleAgent    Role = "agent"
+	RoleService  Role = "service"
 )
 
 type Status string
@@ -88,6 +89,7 @@ type Session struct {
 	ServerInstanceID string
 	Role             Role
 	ActingMemberID   string
+	ActingServiceID  string
 	Status           Status
 	IssuedAt         time.Time
 	LastRenewedAt    time.Time
@@ -109,8 +111,9 @@ func (i Issued) String() string {
 func (i Issued) GoString() string { return i.String() }
 
 type IssueRequest struct {
-	Role           Role
-	ActingMemberID string
+	Role            Role
+	ActingMemberID  string
+	ActingServiceID string
 }
 
 type record struct {
@@ -203,8 +206,24 @@ func (m *Manager) String() string {
 func (m *Manager) GoString() string { return m.String() }
 
 func (m *Manager) Issue(request IssueRequest) (Issued, error) {
-	if request.Role != RoleOperator && request.Role != RoleAgent {
-		return Issued{}, errors.New("session role must be operator or agent")
+	switch request.Role {
+	case RoleOperator:
+		if request.ActingServiceID != "" {
+			return Issued{}, errors.New("operator session cannot act as a service")
+		}
+	case RoleAgent:
+		if request.ActingServiceID != "" {
+			return Issued{}, errors.New("agent session cannot act as a service")
+		}
+	case RoleService:
+		if request.ActingMemberID != "" {
+			return Issued{}, errors.New("service session cannot act as a member")
+		}
+		if err := identity.Validate(request.ActingServiceID, "svc"); err != nil {
+			return Issued{}, errors.New("acting service ID must be a valid svc ID")
+		}
+	default:
+		return Issued{}, errors.New("session role must be operator, agent, or service")
 	}
 	if request.Role == RoleAgent || request.ActingMemberID != "" {
 		if err := identity.Validate(request.ActingMemberID, "mem"); err != nil {
@@ -237,6 +256,7 @@ func (m *Manager) Issue(request IssueRequest) (Issued, error) {
 			ServerInstanceID: m.serverInstanceID,
 			Role:             request.Role,
 			ActingMemberID:   request.ActingMemberID,
+			ActingServiceID:  request.ActingServiceID,
 			Status:           StatusActive,
 			IssuedAt:         now,
 			LastRenewedAt:    now,

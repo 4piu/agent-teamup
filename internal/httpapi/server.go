@@ -378,10 +378,11 @@ type AgentBootstrapRequest struct {
 }
 
 type sessionDocument struct {
-	ID             string `json:"id"`
-	Role           string `json:"role"`
-	ActingMemberID string `json:"acting_member_id,omitempty"`
-	ExpiresAt      string `json:"expires_at"`
+	ID              string `json:"id"`
+	Role            string `json:"role"`
+	ActingMemberID  string `json:"acting_member_id,omitempty"`
+	ActingServiceID string `json:"acting_service_id,omitempty"`
+	ExpiresAt       string `json:"expires_at"`
 }
 
 type operatorBootstrapResponse struct {
@@ -546,7 +547,7 @@ func (server *Server) requireReady(writer http.ResponseWriter) bool {
 
 func sessionToDocument(value session.Session) sessionDocument {
 	return sessionDocument{
-		ID: value.ID, Role: string(value.Role), ActingMemberID: value.ActingMemberID,
+		ID: value.ID, Role: string(value.Role), ActingMemberID: value.ActingMemberID, ActingServiceID: value.ActingServiceID,
 		ExpiresAt: value.ExpiresAt.UTC().Format(rfc3339Nano),
 	}
 }

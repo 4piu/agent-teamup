@@ -16,6 +16,7 @@ import (
 var epoch = time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
 
 const testActingMember = "mem_00000000000000000000000000"
+const testActingService = "svc_00000000000000000000000000"
 
 type fakeClock struct {
 	mu  sync.Mutex
@@ -355,8 +356,13 @@ func TestConfigurationAndInputValidation(t *testing.T) {
 		t.Fatal("accepted heartbeat equal to lease")
 	}
 	manager := newTestManager(t, "instance", &fakeClock{now: epoch}, deterministicEntropy(1))
-	if _, err := manager.Issue(IssueRequest{Role: "service"}); err == nil {
-		t.Fatal("accepted service role in core alpha")
+	if _, err := manager.Issue(IssueRequest{Role: RoleService}); err == nil {
+		t.Fatal("accepted service role without a service identity")
+	}
+	serviceID := testActingService
+	service, err := manager.Issue(IssueRequest{Role: RoleService, ActingServiceID: serviceID})
+	if err != nil || service.Session.ActingServiceID != serviceID || service.Session.ActingMemberID != "" {
+		t.Fatalf("service issue = %#v, %v", service, err)
 	}
 	if _, err := manager.Lookup(Credential{value: "secret"}); !errors.Is(err, ErrInvalidAuthorization) {
 		t.Fatalf("malformed credential = %v", err)
