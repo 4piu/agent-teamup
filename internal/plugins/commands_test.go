@@ -84,6 +84,32 @@ func TestServiceCommandAdmissionMatchesPublishedStartingAvailability(t *testing.
 	}
 }
 
+func TestServiceCommandReportFormsAreExclusive(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		request ReportServiceCommandRequest
+	}{
+		{name: "success needs result", request: ReportServiceCommandRequest{Outcome: ServiceCommandSucceeded}},
+		{name: "success forbids failure", request: ReportServiceCommandRequest{Outcome: ServiceCommandSucceeded, Result: json.RawMessage(`{}`), FailureCode: "failed", FailureSummary: "failed"}},
+		{name: "failure needs fields", request: ReportServiceCommandRequest{Outcome: ServiceCommandFailed}},
+		{name: "failure forbids explicit null result", request: ReportServiceCommandRequest{Outcome: ServiceCommandFailed, Result: json.RawMessage(`null`), FailureCode: "failed", FailureSummary: "failed"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := prepareServiceCommandResult(test.request); !errors.Is(err, ErrServiceCommandInvalid) {
+				t.Fatalf("prepare report error = %v", err)
+			}
+		})
+	}
+	for _, request := range []ReportServiceCommandRequest{
+		{Outcome: ServiceCommandSucceeded, Result: json.RawMessage(`{}`)},
+		{Outcome: ServiceCommandFailed, FailureCode: "failed", FailureSummary: "failed"},
+	} {
+		if _, err := prepareServiceCommandResult(request); err != nil {
+			t.Fatalf("valid report %#v: %v", request, err)
+		}
+	}
+}
+
 func TestServiceCommandCancellationAndQueries(t *testing.T) {
 	fixture, host, bootstrap := newServiceCommandFixture(t)
 	ctx := context.Background()

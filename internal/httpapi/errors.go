@@ -46,6 +46,20 @@ func mapPluginError(err error) apiError {
 		return apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: "invalid service health publication"}
 	case errors.Is(err, plugins.ErrServicePublicationFence), errors.Is(err, plugins.ErrServiceSessionFence):
 		return apiError{Status: http.StatusUnauthorized, Code: "unauthenticated", Message: "service session is not authenticated"}
+	case errors.Is(err, plugins.ErrServiceCommandInvalid):
+		return apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: err.Error()}
+	case errors.Is(err, plugins.ErrServiceCommandNotFound):
+		return apiError{Status: http.StatusNotFound, Code: "not_found", Message: "service command was not found"}
+	case errors.Is(err, plugins.ErrServiceCommandUnavailable), errors.Is(err, plugins.ErrServiceNotEnabled):
+		return apiError{Status: http.StatusServiceUnavailable, Code: "service_unavailable", Message: "service operation is unavailable"}
+	case errors.Is(err, plugins.ErrServiceCommandForbidden):
+		return apiError{Status: http.StatusForbidden, Code: "forbidden", Message: "service command is not authorized"}
+	case errors.Is(err, plugins.ErrServiceCommandIdempotencyConflict):
+		return apiError{Status: http.StatusConflict, Code: "idempotency_conflict", Message: "idempotency key conflicts with an earlier service command"}
+	case errors.Is(err, plugins.ErrServiceCommandStateConflict):
+		return apiError{Status: http.StatusConflict, Code: "resource_conflict", Message: "service command state no longer permits the operation"}
+	case errors.Is(err, plugins.ErrServiceCommandResourceLimit):
+		return apiError{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: err.Error()}
 	default:
 		return mapError(err)
 	}

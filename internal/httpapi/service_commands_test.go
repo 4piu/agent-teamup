@@ -1,0 +1,228 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/plugins"
+	"github.com/4piu/agent-teamup/internal/session"
+)
+
+const fixtureCommandID = "cmd_00000000000000000000000000"
+
+type fixtureServiceCommands struct {
+	handle      string
+	command     plugins.ServiceCommand
+	submit      plugins.SubmitServiceCommandRequest
+	claimEmpty  bool
+	report      plugins.ReportServiceCommandRequest
+	cancelledID string
+}
+
+func newFixtureServiceCommands(handle string) *fixtureServiceCommands {
+	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
+	return &fixtureServiceCommands{handle: handle, command: plugins.ServiceCommand{
+		CreationSequence: 1, ID: fixtureCommandID, ServiceID: fixtureServiceID,
+		ServiceSessionID: "ses_00000000000000000000000000",
+		OperationID:      "echo", OperationVersion: 1, Arguments: json.RawMessage(`{"value":"hello"}`),
+		RequesterRole: plugins.CallerOperator, IdempotencyKey: "private-key",
+		State: plugins.ServiceCommandAccepted, Revision: 1, CreatedAt: now, UpdatedAt: now,
+	}}
+}
+
+func (fixture *fixtureServiceCommands) SubmitServiceCommand(
+	_ context.Context,
+	_ session.Session,
+	serviceID string,
+	request plugins.SubmitServiceCommandRequest,
+) (plugins.SubmitServiceCommandResult, error) {
+	fixture.submit = request
+	fixture.command.ServiceID = serviceID
+	return plugins.SubmitServiceCommandResult{Command: fixture.command}, nil
+}
+
+func (fixture *fixtureServiceCommands) ClaimServiceCommand(_ context.Context, credential session.Credential) (*plugins.ServiceCommand, error) {
+	if credential.Value() != fixture.handle {
+		return nil, session.ErrUnauthenticated
+	}
+	if fixture.claimEmpty {
+		return nil, nil
+	}
+	command := fixture.command
+	command.State, command.Revision = plugins.ServiceCommandDispatched, 2
+	return &command, nil
+}
+
+func (fixture *fixtureServiceCommands) CancelServiceCommand(
+	_ context.Context,
+	_ session.Session,
+	commandID string,
+) (plugins.ServiceCommand, error) {
+	fixture.cancelledID = commandID
+	command := fixture.command
+	command.State, command.Revision = plugins.ServiceCommandCancelled, 2
+	return command, nil
+}
+
+func (fixture *fixtureServiceCommands) ReportServiceCommandResult(
+	_ context.Context,
+	credential session.Credential,
+	_ string,
+	request plugins.ReportServiceCommandRequest,
+) (plugins.ServiceCommand, error) {
+	if credential.Value() != fixture.handle {
+		return plugins.ServiceCommand{}, session.ErrUnauthenticated
+	}
+	fixture.report = request
+	command := fixture.command
+	command.State, command.Revision, command.Result = request.Outcome, 3, request.Result
+	return command, nil
+}
+
+func (fixture *fixtureServiceCommands) GetServiceCommand(
+	_ context.Context,
+	_ session.Session,
+	_ string,
+) (plugins.ServiceCommand, error) {
+	return fixture.command, nil
+}
+
+func (fixture *fixtureServiceCommands) ListServiceCommands(
+	_ context.Context,
+	_ session.Session,
+	_ int64,
+	_ int,
+) (plugins.ServiceCommandPage, error) {
+	return plugins.ServiceCommandPage{Commands: []plugins.ServiceCommand{fixture.command}, ThroughSequence: 1}, nil
+}
+
+func TestServiceCommandRoutesSeparateRoomAndServiceAuthentication(t *testing.T) {
+	api := newAPIFixture(t, nil)
+	operator, _ := bootstrapOperator(t, api, false)
+	serviceHandle := strings.Repeat("A", 43)
+	commands := newFixtureServiceCommands(serviceHandle)
+	api.server.serviceCommands = commands
+
+	response := api.request(http.MethodPost, "/v1/services/"+fixtureServiceID+"/commands",
+		`{"operation_id":"echo","operation_version":1,"arguments":{"value":"hello"},"correlation_id":"task-1"}`,
+		operator, map[string]string{"Idempotency-Key": "invoke-1"})
+	if response.Code != http.StatusCreated || commands.submit.IdempotencyKey != "invoke-1" ||
+		commands.submit.OperationID != "echo" || strings.Contains(response.Body.String(), "service_session_id") ||
+		strings.Contains(response.Body.String(), "private-key") {
+		t.Fatalf("submit status=%d request=%#v body=%s", response.Code, commands.submit, response.Body.String())
+	}
+
+	for _, path := range []string{"/v1/service-commands", "/v1/service-commands/" + fixtureCommandID} {
+		response = api.request(http.MethodGet, path, "", operator, nil)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), fixtureCommandID) {
+			t.Fatalf("read %s status=%d body=%s", path, response.Code, response.Body.String())
+		}
+	}
+	response = api.request(http.MethodPost, "/v1/service-commands/"+fixtureCommandID+":cancel", "", operator, nil)
+	if response.Code != http.StatusOK || commands.cancelledID != fixtureCommandID {
+		t.Fatalf("cancel status=%d id=%q body=%s", response.Code, commands.cancelledID, response.Body.String())
+	}
+
+	response = api.request(http.MethodPost, "/v1/service-commands:claim", "", serviceHandle, nil)
+	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("claim status=%d body=%s", response.Code, response.Body.String())
+	}
+	response = api.request(http.MethodPost, "/v1/service-commands/"+fixtureCommandID+":report-result",
+		`{"outcome":"succeeded","result":{"echoed":"hello"}}`, serviceHandle, nil)
+	if response.Code != http.StatusOK || commands.report.Outcome != plugins.ServiceCommandSucceeded {
+		t.Fatalf("report status=%d report=%#v body=%s", response.Code, commands.report, response.Body.String())
+	}
+	if response := api.request(http.MethodPost, "/v1/service-commands:claim", "", operator, nil); response.Code != http.StatusUnauthorized {
+		t.Fatalf("operator claim status=%d body=%s", response.Code, response.Body.String())
+	}
+	if response := api.request(http.MethodPost, "/v1/service-commands/"+fixtureCommandID+":report-result",
+		`{"outcome":"succeeded","result":{"echoed":"hello"}}`, operator, nil); response.Code != http.StatusUnauthorized {
+		t.Fatalf("operator report status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
+func TestServiceCommandClaimEmptyAndStrictRequests(t *testing.T) {
+	api := newAPIFixture(t, nil)
+	operator, _ := bootstrapOperator(t, api, false)
+	serviceHandle := strings.Repeat("A", 43)
+	commands := newFixtureServiceCommands(serviceHandle)
+	commands.claimEmpty = true
+	api.server.serviceCommands = commands
+	if response := api.request(http.MethodPost, "/v1/service-commands:claim", "", serviceHandle, nil); response.Code != http.StatusNoContent {
+		t.Fatalf("empty claim status=%d body=%s", response.Code, response.Body.String())
+	}
+	for _, test := range []struct {
+		method, path, body string
+	}{
+		{http.MethodPost, "/v1/services/" + fixtureServiceID + "/commands", `{"operation_id":"echo","operation_version":1,"arguments":{},"unknown":true}`},
+		{http.MethodPost, "/v1/service-commands/" + fixtureCommandID + ":report-result", `{"outcome":"succeeded","result":{},"unknown":true}`},
+	} {
+		handle := operator
+		if strings.Contains(test.path, "report-result") {
+			handle = serviceHandle
+		}
+		response := api.request(test.method, test.path, test.body, handle, map[string]string{"Idempotency-Key": "strict"})
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("strict request %s status=%d body=%s", test.path, response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestServiceCommandReportFormsAndDrainRouting(t *testing.T) {
+	api := newAPIFixture(t, nil)
+	operator, _ := bootstrapOperator(t, api, false)
+	serviceHandle := strings.Repeat("A", 43)
+	commands := newFixtureServiceCommands(serviceHandle)
+	server, err := New(Config{
+		Repository: api.repo, ServiceCommands: commands,
+		Ready: func() bool { return false },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	server.Register(mux)
+	api.server, api.handler = server, mux
+
+	for _, body := range []string{
+		`{"outcome":"succeeded","result":{"echoed":"hello"}}`,
+		`{"outcome":"failed","failure_code":"rejected","failure_summary":"service rejected the command"}`,
+	} {
+		response := api.request(http.MethodPost, "/v1/service-commands/"+fixtureCommandID+":report-result", body, serviceHandle, nil)
+		if response.Code != http.StatusOK {
+			t.Fatalf("report during drain status=%d body=%s", response.Code, response.Body.String())
+		}
+	}
+	claim := api.request(http.MethodPost, "/v1/service-commands:claim", "", serviceHandle, nil)
+	if claim.Code != http.StatusServiceUnavailable || !bytes.Contains(claim.Body.Bytes(), []byte(`"server_stopping"`)) {
+		t.Fatalf("claim during drain status=%d body=%s", claim.Code, claim.Body.String())
+	}
+	ordinary := api.request(http.MethodGet, "/v1/service-commands", "", operator, nil)
+	if ordinary.Code != http.StatusServiceUnavailable || !bytes.Contains(ordinary.Body.Bytes(), []byte(`"server_stopping"`)) {
+		t.Fatalf("ordinary request during drain status=%d body=%s", ordinary.Code, ordinary.Body.String())
+	}
+}
+
+func TestServiceCommandRoutesPreserveMethodMismatchSemantics(t *testing.T) {
+	api := newAPIFixture(t, nil)
+	operator, _ := bootstrapOperator(t, api, false)
+	api.server.serviceCommands = newFixtureServiceCommands(strings.Repeat("A", 43))
+	for _, test := range []struct{ method, path string }{
+		{http.MethodGet, "/v1/services/" + fixtureServiceID + "/commands"},
+		{http.MethodPost, "/v1/service-commands"},
+		{http.MethodPost, "/v1/service-commands/" + fixtureCommandID},
+		{http.MethodGet, "/v1/service-commands/" + fixtureCommandID + ":cancel"},
+		{http.MethodGet, "/v1/service-commands/" + fixtureCommandID + ":report-result"},
+		{http.MethodGet, "/v1/service-commands:claim"},
+	} {
+		response := api.request(test.method, test.path, "", operator, nil)
+		if response.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s %s status=%d body=%s", test.method, test.path, response.Code, response.Body.String())
+		}
+	}
+}

@@ -878,7 +878,7 @@ func prepareServiceCommandResult(request ReportServiceCommandRequest) (preparedC
 		}
 		return preparedCommandResult{canonical: canonical, value: value}, nil
 	case ServiceCommandFailed:
-		if len(request.Result) != 0 && string(request.Result) != "null" {
+		if len(request.Result) != 0 {
 			return preparedCommandResult{}, fmt.Errorf("%w: failure cannot carry a result", ErrServiceCommandInvalid)
 		}
 		if err := validateTerminalCode(request.FailureCode); err != nil {
@@ -1080,4 +1080,37 @@ func scanServiceCommand(scanner commandScanner) (ServiceCommand, json.RawMessage
 		command.Result = json.RawMessage(resultJSON.String)
 	}
 	return command, json.RawMessage(resultSchema), nil
+}
+
+// The host is the public command facade because invocation must observe its
+// process-local readiness/catalog snapshot. Remaining operations delegate to
+// the repository that owns durable command state.
+func (host *Host) ClaimServiceCommand(ctx context.Context, credential session.Credential) (*ServiceCommand, error) {
+	return host.repository.ClaimServiceCommand(ctx, credential)
+}
+
+func (host *Host) CancelServiceCommand(ctx context.Context, actor session.Session, commandID string) (ServiceCommand, error) {
+	return host.repository.CancelServiceCommand(ctx, actor, commandID)
+}
+
+func (host *Host) ReportServiceCommandResult(
+	ctx context.Context,
+	credential session.Credential,
+	commandID string,
+	request ReportServiceCommandRequest,
+) (ServiceCommand, error) {
+	return host.repository.ReportServiceCommandResult(ctx, credential, commandID, request)
+}
+
+func (host *Host) GetServiceCommand(ctx context.Context, actor session.Session, commandID string) (ServiceCommand, error) {
+	return host.repository.GetServiceCommand(ctx, actor, commandID)
+}
+
+func (host *Host) ListServiceCommands(
+	ctx context.Context,
+	actor session.Session,
+	afterSequence int64,
+	limit int,
+) (ServiceCommandPage, error) {
+	return host.repository.ListServiceCommands(ctx, actor, afterSequence, limit)
 }

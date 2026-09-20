@@ -52,6 +52,7 @@ type Config struct {
 	AgentBootstrap       AgentBootstrapPolicy
 	PluginAdministration PluginAdministration
 	ServiceDirectory     ServiceDirectory
+	ServiceCommands      ServiceCommands
 	Ready                func() bool
 	OnPresenceChanged    func()
 	OnForegroundChanged  func(int)
@@ -65,6 +66,7 @@ type Server struct {
 	agentBootstrap       AgentBootstrapPolicy
 	pluginAdministration PluginAdministration
 	serviceDirectory     ServiceDirectory
+	serviceCommands      ServiceCommands
 	ready                func() bool
 	onPresenceChanged    func()
 	onForegroundChanged  func(int)
@@ -112,6 +114,7 @@ func New(config Config) (*Server, error) {
 		repository: config.Repository, agentBootstrap: config.AgentBootstrap,
 		pluginAdministration: config.PluginAdministration,
 		serviceDirectory:     config.ServiceDirectory,
+		serviceCommands:      config.ServiceCommands,
 		ready:                config.Ready, onPresenceChanged: config.OnPresenceChanged,
 		onForegroundChanged: config.OnForegroundChanged,
 		streamContext:       streamContext, streamCancel: streamCancel,
@@ -207,6 +210,11 @@ func (server *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/services", server.authenticatedNoQuery(server.listServices))
 	mux.HandleFunc("GET /v1/services/{service_id}", server.authenticatedNoQuery(server.getService))
 	mux.HandleFunc("POST /v1/services/{service_action}", server.serviceAction)
+	mux.HandleFunc("POST /v1/services/{service_id}/commands", server.authenticatedNoQuery(server.submitServiceCommand))
+	mux.HandleFunc("GET /v1/service-commands", server.authenticated(server.listServiceCommands))
+	mux.HandleFunc("GET /v1/service-commands/{command_id}", server.authenticatedNoQuery(server.getServiceCommand))
+	mux.HandleFunc("POST /v1/service-commands:claim", server.claimServiceCommand)
+	mux.HandleFunc("POST /v1/service-commands/{command_action}", server.serviceCommandActionRoute)
 	mux.HandleFunc("PUT /v1/session/agent-status", server.authenticatedNoQuery(server.putAgentStatus))
 	mux.HandleFunc("GET /v1/events", server.events)
 
@@ -222,6 +230,8 @@ func (server *Server) Register(mux *http.ServeMux) {
 		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/events",
 		"/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
 		"/v1/services", "/v1/services/{service_id}",
+		"/v1/services/{service_id}/commands", "/v1/service-commands", "/v1/service-commands/{command_id}",
+		"/v1/service-commands:claim",
 	} {
 		mux.HandleFunc(pattern, methodNotAllowed)
 	}

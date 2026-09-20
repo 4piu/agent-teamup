@@ -82,6 +82,12 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/services":                                    {"get"},
 		"/v1/services/{service_id}":                       {"get"},
 		"/v1/services/{service_id}:health-and-operations": {"post"},
+		"/v1/services/{service_id}/commands":              {"post"},
+		"/v1/service-commands":                            {"get"},
+		"/v1/service-commands/{command_id}":               {"get"},
+		"/v1/service-commands:claim":                      {"post"},
+		"/v1/service-commands/{command_id}:cancel":        {"post"},
+		"/v1/service-commands/{command_id}:report-result": {"post"},
 		"/v1/session/agent-status":                        {"put"}, "/v1/events": {"get"},
 		"/health/live": {"get"}, "/health/ready": {"get"},
 	}
@@ -123,10 +129,23 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"Message", "MessageAdmissionResponse", "StartDeliveryResponse", "FinishDeliveryResponse",
 		"RedeliveryResponse", "PublicDurableEvent", "PluginStatus", "PluginMutationResponse", "EnabledService",
 		"PublishedOperation", "ServiceOperation", "ServicePublicationRequest", "ServicePublication", "ServiceView",
+		"ServiceCommand", "ServiceCommandSubmitRequest", "ServiceCommandResponse",
+		"ServiceCommandAdmissionResponse", "ServiceCommandPage",
 	} {
 		schema, ok := schemas[name].(map[string]any)
 		if !ok || schema["additionalProperties"] != false {
 			t.Errorf("new fixed schema %s is missing additionalProperties:false", name)
+		}
+	}
+	reportSchema := schemas["ServiceCommandReportRequest"].(map[string]any)
+	reportBranches, ok := reportSchema["oneOf"].([]any)
+	if !ok || len(reportBranches) != 2 {
+		t.Fatalf("service report schema is not a two-branch union: %#v", reportSchema)
+	}
+	for index, value := range reportBranches {
+		branch, ok := value.(map[string]any)
+		if !ok || branch["additionalProperties"] != false {
+			t.Errorf("service report branch %d is not closed: %#v", index, value)
 		}
 	}
 	method := schemas["DeliveryMethodRequest"].(map[string]any)["properties"].(map[string]any)["method_id"].(map[string]any)
@@ -149,7 +168,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"idempotency_conflict", "revision_conflict", "member_already_online", "member_dismissed",
 		"stale_session", "channel_archived", "recipient_offline", "resource_conflict",
 		"delivery_not_latest", "delivery_not_redeliverable", "delivery_already_started",
-		"plugin_unavailable", "plugin_incompatible",
+		"plugin_unavailable", "plugin_incompatible", "service_unavailable",
 		"rate_limited", "content_too_large", "server_stopping", "internal_error", "storage_unavailable",
 	} {
 		if !errorCodes[code] {

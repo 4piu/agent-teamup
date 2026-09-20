@@ -1,0 +1,316 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/plugins"
+	"github.com/4piu/agent-teamup/internal/session"
+)
+
+type ServiceCommands interface {
+	SubmitServiceCommand(context.Context, session.Session, string, plugins.SubmitServiceCommandRequest) (plugins.SubmitServiceCommandResult, error)
+	ClaimServiceCommand(context.Context, session.Credential) (*plugins.ServiceCommand, error)
+	CancelServiceCommand(context.Context, session.Session, string) (plugins.ServiceCommand, error)
+	ReportServiceCommandResult(context.Context, session.Credential, string, plugins.ReportServiceCommandRequest) (plugins.ServiceCommand, error)
+	GetServiceCommand(context.Context, session.Session, string) (plugins.ServiceCommand, error)
+	ListServiceCommands(context.Context, session.Session, int64, int) (plugins.ServiceCommandPage, error)
+}
+
+const maxServiceCommandBodyBytes = plugins.MaxServiceCommandJSONBytes + 8<<10
+
+type serviceCommandDocument struct {
+	CreationSequence  int64                       `json:"creation_sequence"`
+	ID                string                      `json:"command_id"`
+	ServiceID         string                      `json:"service_id"`
+	OperationID       string                      `json:"operation_id"`
+	OperationVersion  int                         `json:"operation_version"`
+	Destructive       bool                        `json:"destructive"`
+	Arguments         json.RawMessage             `json:"arguments"`
+	RequesterRole     plugins.CallerRole          `json:"requester_role"`
+	RequesterMemberID string                      `json:"requester_member_id,omitempty"`
+	CorrelationID     string                      `json:"correlation_id,omitempty"`
+	State             plugins.ServiceCommandState `json:"state"`
+	Revision          int64                       `json:"revision"`
+	CreatedAt         string                      `json:"created_at"`
+	UpdatedAt         string                      `json:"updated_at"`
+	DispatchedAt      string                      `json:"dispatched_at,omitempty"`
+	TerminalAt        string                      `json:"terminal_at,omitempty"`
+	TerminalCode      string                      `json:"terminal_code,omitempty"`
+	TerminalSummary   string                      `json:"terminal_summary,omitempty"`
+	Result            json.RawMessage             `json:"result,omitempty"`
+}
+
+func serviceCommandToDocument(value plugins.ServiceCommand) serviceCommandDocument {
+	document := serviceCommandDocument{
+		CreationSequence: value.CreationSequence, ID: value.ID, ServiceID: value.ServiceID,
+		OperationID: value.OperationID, OperationVersion: value.OperationVersion,
+		Destructive: value.Destructive, Arguments: value.Arguments,
+		RequesterRole: value.RequesterRole, RequesterMemberID: value.RequesterMemberID,
+		CorrelationID: value.CorrelationID, State: value.State, Revision: value.Revision,
+		CreatedAt: formatTime(value.CreatedAt), UpdatedAt: formatTime(value.UpdatedAt),
+		TerminalCode: value.TerminalCode, TerminalSummary: value.TerminalSummary, Result: value.Result,
+	}
+	if value.DispatchedAt != nil {
+		document.DispatchedAt = formatTime(*value.DispatchedAt)
+	}
+	if value.TerminalAt != nil {
+		document.TerminalAt = formatTime(*value.TerminalAt)
+	}
+	return document
+}
+
+type submitServiceCommandBody struct {
+	OperationID      string          `json:"operation_id"`
+	OperationVersion int             `json:"operation_version"`
+	Arguments        json.RawMessage `json:"arguments"`
+	CorrelationID    string          `json:"correlation_id,omitempty"`
+}
+
+func (server *Server) submitServiceCommand(
+	writer http.ResponseWriter,
+	request *http.Request,
+	snapshot session.Session,
+	_ chat.Actor,
+) {
+	if server.serviceCommands == nil {
+		writeServiceCommandsUnavailable(writer)
+		return
+	}
+	serviceID := request.PathValue("service_id")
+	if err := identity.Validate(serviceID, "svc"); err != nil {
+		writeError(writer, invalidRequest(errors.New("invalid service ID")))
+		return
+	}
+	var body submitServiceCommandBody
+	if err := decodeStrictLimit(request, &body, maxServiceCommandBodyBytes); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	key, err := idempotencyKey(request.Header)
+	if err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	result, err := server.serviceCommands.SubmitServiceCommand(request.Context(), snapshot, serviceID, plugins.SubmitServiceCommandRequest{
+		OperationID: body.OperationID, OperationVersion: body.OperationVersion,
+		Arguments: body.Arguments, CorrelationID: body.CorrelationID,
+		IdempotencyKey: key,
+	})
+	if err != nil {
+		writeError(writer, mapPluginError(err))
+		return
+	}
+	status := http.StatusCreated
+	if result.Replayed {
+		status = http.StatusOK
+	}
+	writeJSON(writer, status, map[string]any{
+		"command": serviceCommandToDocument(result.Command), "idempotency_replayed": result.Replayed,
+	})
+}
+
+func (server *Server) listServiceCommands(
+	writer http.ResponseWriter,
+	request *http.Request,
+	snapshot session.Session,
+	_ chat.Actor,
+) {
+	if server.serviceCommands == nil {
+		writeServiceCommandsUnavailable(writer)
+		return
+	}
+	after, limit, err := serviceCommandPagination(request)
+	if err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	page, err := server.serviceCommands.ListServiceCommands(request.Context(), snapshot, after, limit)
+	if err != nil {
+		writeError(writer, mapPluginError(err))
+		return
+	}
+	documents := make([]serviceCommandDocument, 0, len(page.Commands))
+	for _, command := range page.Commands {
+		documents = append(documents, serviceCommandToDocument(command))
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{
+		"commands": documents, "through_creation_sequence": page.ThroughSequence, "has_more": page.HasMore,
+	})
+}
+
+func serviceCommandPagination(request *http.Request) (int64, int, error) {
+	if err := validateQuery(request, "after_creation_sequence", "limit"); err != nil {
+		return 0, 0, err
+	}
+	query := request.URL.Query()
+	var after int64
+	var limit int
+	var err error
+	if values, present := query["after_creation_sequence"]; present {
+		if len(values) != 1 || values[0] == "" {
+			return 0, 0, errors.New("invalid after_creation_sequence")
+		}
+		after, err = strconv.ParseInt(values[0], 10, 64)
+		if err != nil || after < 0 {
+			return 0, 0, errors.New("invalid after_creation_sequence")
+		}
+	}
+	if values, present := query["limit"]; present {
+		if len(values) != 1 || values[0] == "" {
+			return 0, 0, errors.New("invalid limit")
+		}
+		limit, err = strconv.Atoi(values[0])
+		if err != nil || limit < 1 || limit > 100 {
+			return 0, 0, errors.New("invalid limit")
+		}
+	}
+	return after, limit, nil
+}
+
+func (server *Server) getServiceCommand(
+	writer http.ResponseWriter,
+	request *http.Request,
+	snapshot session.Session,
+	_ chat.Actor,
+) {
+	commandID := request.PathValue("command_id")
+	if prefix, found := strings.CutSuffix(commandID, ":cancel"); found && identity.Validate(prefix, "cmd") == nil {
+		methodNotAllowed(writer, request)
+		return
+	}
+	if prefix, found := strings.CutSuffix(commandID, ":report-result"); found && identity.Validate(prefix, "cmd") == nil {
+		methodNotAllowed(writer, request)
+		return
+	}
+	if server.serviceCommands == nil {
+		writeServiceCommandsUnavailable(writer)
+		return
+	}
+	command, err := server.serviceCommands.GetServiceCommand(request.Context(), snapshot, commandID)
+	if err != nil {
+		writeError(writer, mapPluginError(err))
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"command": serviceCommandToDocument(command)})
+}
+
+func (server *Server) serviceCommandActionRoute(writer http.ResponseWriter, request *http.Request) {
+	value := request.PathValue("command_action")
+	index := strings.LastIndexByte(value, ':')
+	if index < 0 && identity.Validate(value, "cmd") == nil {
+		methodNotAllowed(writer, request)
+		return
+	}
+	if index <= 0 {
+		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
+		return
+	}
+	request.SetPathValue("command_id", value[:index])
+	switch value[index+1:] {
+	case "cancel":
+		server.authenticatedNoQuery(server.cancelServiceCommand)(writer, request)
+	case "report-result":
+		server.reportServiceCommandResult(writer, request)
+	default:
+		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
+	}
+}
+
+func (server *Server) cancelServiceCommand(
+	writer http.ResponseWriter,
+	request *http.Request,
+	snapshot session.Session,
+	_ chat.Actor,
+) {
+	if err := requireEmptyBody(request); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	if server.serviceCommands == nil {
+		writeServiceCommandsUnavailable(writer)
+		return
+	}
+	command, err := server.serviceCommands.CancelServiceCommand(request.Context(), snapshot, request.PathValue("command_id"))
+	if err != nil {
+		writeError(writer, mapPluginError(err))
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"command": serviceCommandToDocument(command)})
+}
+
+func (server *Server) claimServiceCommand(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	if !server.requireReady(writer) {
+		return
+	}
+	if request.URL.RawQuery != "" {
+		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
+		return
+	}
+	if err := requireEmptyBody(request); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	if server.serviceCommands == nil {
+		writeServiceCommandsUnavailable(writer)
+		return
+	}
+	credential, err := session.ParseAuthorizationHeader(request.Header)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	command, err := server.serviceCommands.ClaimServiceCommand(request.Context(), credential)
+	if err != nil {
+		writeError(writer, mapPluginError(err))
+		return
+	}
+	if command == nil {
+		writer.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"command": serviceCommandToDocument(*command)})
+}
+
+func (server *Server) reportServiceCommandResult(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	if request.URL.RawQuery != "" {
+		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
+		return
+	}
+	if server.serviceCommands == nil {
+		writeServiceCommandsUnavailable(writer)
+		return
+	}
+	var body plugins.ReportServiceCommandRequest
+	if err := decodeStrictLimit(request, &body, maxServiceCommandBodyBytes); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	credential, err := session.ParseAuthorizationHeader(request.Header)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	command, err := server.serviceCommands.ReportServiceCommandResult(
+		request.Context(), credential, request.PathValue("command_id"), body,
+	)
+	if err != nil {
+		writeError(writer, mapPluginError(err))
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"command": serviceCommandToDocument(command)})
+}
+
+func writeServiceCommandsUnavailable(writer http.ResponseWriter) {
+	writeError(writer, apiError{
+		Status: http.StatusServiceUnavailable, Code: "plugin_unavailable", Message: "service command broker is unavailable",
+	})
+}

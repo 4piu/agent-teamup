@@ -189,6 +189,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		Repository: server.repository, AgentBootstrap: policy,
 		PluginAdministration: server.pluginHost,
 		ServiceDirectory:     server.pluginHost,
+		ServiceCommands:      server.pluginHost,
 		Ready:                server.isReady, OnPresenceChanged: server.refreshDemand,
 		OnForegroundChanged: server.adjustForegroundDemand,
 	})
