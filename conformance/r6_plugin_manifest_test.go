@@ -3,6 +3,7 @@
 package conformance
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -302,6 +303,135 @@ func TestR6ServerCrashDoesNotReplayServiceEffect(t *testing.T) {
 	harness.run(t, project, "plugin", "stop", "fixture.service", "--json")
 	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
 	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
+}
+
+func TestR6EnableDisableEventSnapshotAndLiveFence(t *testing.T) {
+	harness := newConformanceHarness(t)
+	pluginDirectory := filepath.Join(harness.root, "commit-fixture")
+	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	buildBinary(t, "fixture-plugin", filepath.Join(pluginDirectory, "teamup-fixture-plugin"), ".")
+	manifestData, err := os.ReadFile(filepath.Join("fixture-plugin", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(pluginDirectory, "manifest.json")
+	if err := os.WriteFile(manifestPath, manifestData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fenceProbe := filepath.Join(harness.root, "disable-fence-probe")
+	configPath := filepath.Join(pluginDirectory, "config.json")
+	configData, err := json.Marshal(map[string]any{"fence_probe_file": fenceProbe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
+	project := harness.project(t, "commit-project")
+	api := harness.api(t, project)
+	operator := api.operator()
+	status, initial := api.request(http.MethodGet, "/v1/snapshot", nil, operator)
+	through, ok := initial["through_sequence"].(json.Number)
+	if status != http.StatusOK || !ok || len(snapshotEnabledServices(initial)) != 0 {
+		t.Fatalf("initial snapshot status=%d response=%#v", status, initial)
+	}
+	streamContext, cancelStream := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelStream()
+	streamRequest, err := http.NewRequestWithContext(streamContext, http.MethodGet,
+		"http://teamup.local/v1/events?after_sequence="+through.String(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	streamRequest.Header.Set("Authorization", "TeamupSession "+operator)
+	streamRequest.Header.Set("Accept", "text/event-stream")
+	streamResponse, err := api.client.Do(streamRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer streamResponse.Body.Close()
+	if streamResponse.StatusCode != http.StatusOK {
+		t.Fatalf("event stream status=%d", streamResponse.StatusCode)
+	}
+	stream := bufio.NewReader(streamResponse.Body)
+	if event := readR6SSEEvent(t, stream); !strings.Contains(event, "event: live.snapshot") {
+		t.Fatalf("first event was not a live snapshot: %q", event)
+	}
+
+	enabled := decodeObject(t, harness.run(t, project, "plugin", "enable", "fixture.service",
+		"--startup", "manual", "--config", configPath, "--json"))
+	plugin, _ := enabled["plugin"].(map[string]any)
+	serviceID, _ := plugin["service_id"].(string)
+	if event := readR6DurableEvent(t, stream); !strings.Contains(event, "service.enablement.updated") ||
+		!strings.Contains(event, serviceID) {
+		t.Fatalf("enable event = %q", event)
+	}
+	status, enabledSnapshot := api.request(http.MethodGet, "/v1/snapshot", nil, operator)
+	services := snapshotEnabledServices(enabledSnapshot)
+	if status != http.StatusOK || len(services) != 1 || services[0]["service_id"] != serviceID {
+		t.Fatalf("enabled snapshot status=%d response=%#v", status, enabledSnapshot)
+	}
+
+	harness.run(t, project, "plugin", "restart", "fixture.service", "--json")
+	waitServiceAvailability(t, api, operator, serviceID, "ready")
+	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
+	if event := readR6DurableEvent(t, stream); !strings.Contains(event, "service.enablement.updated") ||
+		!strings.Contains(event, serviceID) {
+		t.Fatalf("disable event = %q", event)
+	}
+	if data, err := os.ReadFile(fenceProbe); err != nil || string(data) != "401\n" {
+		t.Fatalf("live disable did not fence service: data=%q err=%v", data, err)
+	}
+	status, disabledSnapshot := api.request(http.MethodGet, "/v1/snapshot", nil, operator)
+	if status != http.StatusOK || len(snapshotEnabledServices(disabledSnapshot)) != 0 {
+		t.Fatalf("disabled snapshot status=%d response=%#v", status, disabledSnapshot)
+	}
+	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
+	for _, path := range []string{manifestPath, filepath.Join(pluginDirectory, "teamup-fixture-plugin"), configPath} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("cleanup removed external file %s: %v", path, err)
+		}
+	}
+}
+
+func snapshotEnabledServices(snapshot map[string]any) []map[string]any {
+	items, _ := snapshot["enabled_services"].([]any)
+	services := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		if service, ok := item.(map[string]any); ok {
+			services = append(services, service)
+		}
+	}
+	return services
+}
+
+func readR6DurableEvent(t *testing.T, reader *bufio.Reader) string {
+	t.Helper()
+	for attempts := 0; attempts < 8; attempts++ {
+		event := readR6SSEEvent(t, reader)
+		if strings.Contains(event, "event: durable.event") {
+			return event
+		}
+	}
+	t.Fatal("durable event did not arrive within the bounded event window")
+	return ""
+}
+
+func readR6SSEEvent(t *testing.T, reader *bufio.Reader) string {
+	t.Helper()
+	var event strings.Builder
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read event stream: %v; partial=%q", err, event.String())
+		}
+		event.WriteString(line)
+		if line == "\n" {
+			return event.String()
+		}
+	}
 }
 
 func waitEffect(t *testing.T, path, commandID string) {
