@@ -248,6 +248,147 @@ WHERE session_id = ?`, documentSessionID(t, fixture, document.ServiceID)).Scan(&
 	}
 }
 
+func TestServicePublicationIsAuthenticatedManifestBoundedAndFresh(t *testing.T) {
+	fixture, host, paths := newHostFixture(t, StartupManual, false, false)
+	mutateStatusManifest(t, fixture.manifest, func(document map[string]any) {
+		document["requested_permissions"] = []string{"service.commands", "service.publish"}
+		document["operations"] = []any{map[string]any{
+			"id": "fixture.echo", "version": 1, "description": "Echo text", "destructive": false,
+			"allowed_callers": []string{"agent", "operator"},
+			"input_schema":    map[string]any{"type": "object", "additionalProperties": false},
+			"result_schema":   map[string]any{"type": "object", "additionalProperties": false},
+		}}
+	})
+	if _, err := host.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
+		ExpectedRevision: 1, StartupMode: StartupManual,
+		ApprovedPermissions: []Permission{PermissionServiceCommands, PermissionServicePublish},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	document := readHostBootstrap(t, paths.bootstrap)
+	credential := parseServiceCredential(t, document.SessionHandle)
+	status, err := host.Status(context.Background(), projectRepositoryPluginID)
+	if err != nil || status.State != PluginStateInactive || status.ServiceAvailability != ServiceAvailabilityAwaitingHealth {
+		t.Fatalf("awaiting-health plugin status = %#v, %v", status, err)
+	}
+	beforeEvents := queryPluginCount(t, fixture.store, "SELECT count(*) FROM durable_events")
+	publication, err := host.PublishService(context.Background(), credential, document.ServiceID, ServicePublicationRequest{
+		Ready: boolPointer(true), Operations: []PublishedOperation{{
+			ID: "fixture.echo", Version: 1, AllowedCallers: []CallerRole{CallerOperator},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(publication.Operations) != 1 || len(publication.Operations[0].InputSchema) == 0 ||
+		len(publication.Operations[0].AllowedCallers) != 1 || publication.Operations[0].AllowedCallers[0] != CallerOperator {
+		t.Fatalf("bounded publication = %#v", publication)
+	}
+	status, err = host.Status(context.Background(), projectRepositoryPluginID)
+	if err != nil || status.State != PluginStateActive || status.ServiceAvailability != ServiceAvailabilityReady {
+		t.Fatalf("active plugin status = %#v, %v", status, err)
+	}
+	view, err := host.Service(context.Background(), document.ServiceID)
+	if err != nil || !view.Fresh || view.Availability != ServiceAvailabilityReady ||
+		view.EnablementRevision != 2 || len(view.Operations) != 1 {
+		t.Fatalf("service view = %#v, %v", view, err)
+	}
+	mutateStatusManifest(t, fixture.manifest, func(document map[string]any) {
+		operation := document["operations"].([]any)[0].(map[string]any)
+		operation["version"] = float64(2)
+		operation["description"] = "Replacement operation"
+	})
+	fixture.now = fixture.now.Add(30 * time.Second)
+	notReady, err := host.PublishService(context.Background(), credential, document.ServiceID, ServicePublicationRequest{
+		Ready: boolPointer(false), Operations: []PublishedOperation{{
+			ID: "fixture.echo", Version: 1, AllowedCallers: []CallerRole{CallerAgent},
+		}},
+	})
+	if err != nil || notReady.Ready || notReady.Operations[0].Description != "Echo text" ||
+		!notReady.SessionExpiresAt.After(publication.SessionExpiresAt) {
+		t.Fatalf("activation-snapshot publication = %#v, %v", notReady, err)
+	}
+	view, err = host.Service(context.Background(), document.ServiceID)
+	if err != nil || view.Availability != ServiceAvailabilityNotReady {
+		t.Fatalf("not-ready service view = %#v, %v", view, err)
+	}
+	publication, err = host.PublishService(context.Background(), credential, document.ServiceID, ServicePublicationRequest{
+		Ready: boolPointer(true), Operations: []PublishedOperation{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := queryPluginCount(t, fixture.store, "SELECT count(*) FROM durable_events"); got != beforeEvents {
+		t.Fatalf("health publications appended durable events: before=%d after=%d", beforeEvents, got)
+	}
+	if _, err := host.PublishService(context.Background(), credential, document.ServiceID, ServicePublicationRequest{
+		Ready: boolPointer(true), Operations: []PublishedOperation{{
+			ID: "fixture.echo", Version: 1, AllowedCallers: []CallerRole{CallerRole("owner")},
+		}},
+	}); !errors.Is(err, ErrServicePublicationInvalid) {
+		t.Fatalf("broadened catalog error = %v", err)
+	}
+	for name, request := range map[string]ServicePublicationRequest{
+		"missing operations": {Ready: boolPointer(true)},
+		"unknown operation": {Ready: boolPointer(true), Operations: []PublishedOperation{{
+			ID: "fixture.unknown", Version: 1, AllowedCallers: []CallerRole{CallerAgent},
+		}}},
+		"wrong version": {Ready: boolPointer(true), Operations: []PublishedOperation{{
+			ID: "fixture.echo", Version: 2, AllowedCallers: []CallerRole{CallerAgent},
+		}}},
+		"duplicate operation": {Ready: boolPointer(true), Operations: []PublishedOperation{
+			{ID: "fixture.echo", Version: 1, AllowedCallers: []CallerRole{CallerAgent}},
+			{ID: "fixture.echo", Version: 1, AllowedCallers: []CallerRole{CallerOperator}},
+		}},
+		"duplicate caller": {Ready: boolPointer(true), Operations: []PublishedOperation{{
+			ID: "fixture.echo", Version: 1, AllowedCallers: []CallerRole{CallerAgent, CallerAgent},
+		}}},
+	} {
+		if _, err := host.PublishService(context.Background(), credential, document.ServiceID, request); !errors.Is(err, ErrServicePublicationInvalid) {
+			t.Fatalf("%s error = %v", name, err)
+		}
+	}
+	if _, err := host.PublishService(context.Background(), credential,
+		generatePluginTestID(t, "svc", 0x71), ServicePublicationRequest{Ready: boolPointer(true), Operations: []PublishedOperation{}},
+	); !errors.Is(err, ErrEnablementForbidden) {
+		t.Fatalf("cross-service publication error = %v", err)
+	}
+	if _, err := host.PublishService(context.Background(), credential, document.ServiceID, ServicePublicationRequest{
+		Operations: []PublishedOperation{},
+	}); !errors.Is(err, ErrServicePublicationInvalid) {
+		t.Fatalf("missing ready error = %v", err)
+	}
+	fixture.now = publication.FreshUntil
+	status, err = host.Status(context.Background(), projectRepositoryPluginID)
+	if err != nil || status.State != PluginStateUnavailable || status.ServiceAvailability != ServiceAvailabilityStale {
+		t.Fatalf("stale plugin status = %#v, %v", status, err)
+	}
+	view, err = host.Service(context.Background(), document.ServiceID)
+	if err != nil || view.Fresh || view.Availability != ServiceAvailabilityStale {
+		t.Fatalf("stale service view = %#v, %v", view, err)
+	}
+	if _, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	view, err = host.Service(context.Background(), document.ServiceID)
+	if err != nil || view.RuntimeState != RuntimeExited ||
+		view.Availability != ServiceAvailabilityOffline || len(view.Operations) != 0 {
+		t.Fatalf("stopped service view = %#v, %v", view, err)
+	}
+	if _, err := host.PublishService(context.Background(), credential, document.ServiceID, ServicePublicationRequest{
+		Ready: boolPointer(true), Operations: []PublishedOperation{},
+	}); !errors.Is(err, session.ErrSessionRevoked) {
+		t.Fatalf("stopped service publication error = %v", err)
+	}
+}
+
+func boolPointer(value bool) *bool {
+	return &value
+}
+
 type hostTestPaths struct {
 	bootstrap, environment, arguments, starts, socket string
 }
@@ -298,6 +439,7 @@ while :; do sleep 1; done
 	host, err := NewHost(fixture.repository, HostConfig{
 		ProjectID: fixture.store.ProjectID(), SocketPath: paths.socket,
 		StopGrace: 25 * time.Millisecond, BootstrapTimeout: time.Second,
+		Now: func() time.Time { return fixture.now },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -312,12 +454,24 @@ while :; do sleep 1; done
 
 func readHostBootstrap(t *testing.T, path string) bootstrapDocument {
 	t.Helper()
-	data := []byte(waitReadFile(t, path))
-	var document bootstrapDocument
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("decode captured bootstrap: %v", err)
+	deadline := time.Now().Add(3 * time.Second)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			var document bootstrapDocument
+			if err := json.Unmarshal(data, &document); err == nil {
+				return document
+			} else {
+				lastErr = err
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("read captured bootstrap: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
-	return document
+	t.Fatalf("decode captured bootstrap before deadline: %v", lastErr)
+	return bootstrapDocument{}
 }
 
 func waitReadFile(t *testing.T, path string) string {

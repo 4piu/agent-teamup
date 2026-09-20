@@ -42,14 +42,15 @@ const (
 // ProcessStatus deliberately excludes the OS PID, entrypoint arguments, and
 // service credential. Process ownership is proven only by retained handles.
 type ProcessStatus struct {
-	PluginID    string       `json:"plugin_id"`
-	ServiceID   string       `json:"service_id"`
-	SessionID   string       `json:"session_id,omitempty"`
-	Generation  uint64       `json:"generation"`
-	State       RuntimeState `json:"state"`
-	StartedAt   *time.Time   `json:"started_at,omitempty"`
-	ExitedAt    *time.Time   `json:"exited_at,omitempty"`
-	LastFailure string       `json:"last_failure,omitempty"`
+	PluginID     string       `json:"plugin_id"`
+	ServiceID    string       `json:"service_id"`
+	SessionID    string       `json:"session_id,omitempty"`
+	Generation   uint64       `json:"generation"`
+	State        RuntimeState `json:"state"`
+	StartedAt    *time.Time   `json:"started_at,omitempty"`
+	ExitedAt     *time.Time   `json:"exited_at,omitempty"`
+	LastFailure  string       `json:"last_failure,omitempty"`
+	ExpectedStop bool         `json:"-"`
 }
 
 type HostConfig struct {
@@ -79,16 +80,18 @@ type Host struct {
 }
 
 type ownedProcess struct {
-	pluginID   string
-	serviceID  string
-	sessionID  string
-	generation uint64
-	cmd        *exec.Cmd
-	done       chan struct{}
-	waitErr    error
-	state      RuntimeState
-	startedAt  time.Time
-	stopReason string
+	pluginID    string
+	serviceID   string
+	sessionID   string
+	generation  uint64
+	cmd         *exec.Cmd
+	done        chan struct{}
+	waitErr     error
+	state       RuntimeState
+	startedAt   time.Time
+	stopReason  string
+	operations  []Operation
+	publication *ServicePublication
 }
 
 type bootstrapDocument struct {
@@ -300,7 +303,8 @@ func (host *Host) start(ctx context.Context, pluginID string) (ProcessStatus, er
 	process := &ownedProcess{
 		pluginID: pluginID, serviceID: bootstrap.ServiceID, sessionID: bootstrap.Issued.Session.ID,
 		generation: host.nextGeneration, cmd: command, done: make(chan struct{}), state: RuntimeStarting,
-		startedAt: host.now().UTC(),
+		startedAt:  host.now().UTC(),
+		operations: cloneOperations(bootstrap.Operations),
 	}
 	host.processes[pluginID] = process
 	host.mu.Unlock()
@@ -400,6 +404,7 @@ func (host *Host) processStatusLocked(process *ownedProcess, exitedAt time.Time,
 	status := ProcessStatus{
 		PluginID: process.pluginID, ServiceID: process.serviceID, SessionID: process.sessionID,
 		Generation: process.generation, State: process.state, StartedAt: &startedAt, LastFailure: failure,
+		ExpectedStop: process.stopReason != "",
 	}
 	if !exitedAt.IsZero() {
 		value := exitedAt
@@ -427,6 +432,49 @@ func (host *Host) overlayRuntime(status *PluginStatus) {
 	status.RuntimeStartedAt = runtimeStatus.StartedAt
 	status.RuntimeExitedAt = runtimeStatus.ExitedAt
 	status.LastFailure = runtimeStatus.LastFailure
+	if status.Enabled && status.ComponentKind == ComponentService {
+		status.ServiceAvailability = ServiceAvailabilityOffline
+	}
+	if status.State != PluginStateInactive {
+		return
+	}
+	if runtimeStatus.State == RuntimeExited {
+		if !runtimeStatus.ExpectedStop {
+			status.State = PluginStateUnavailable
+		}
+		return
+	}
+	if runtimeStatus.State == RuntimeNotStarted && runtimeStatus.LastFailure != "" {
+		status.State = PluginStateUnavailable
+		return
+	}
+	host.mu.Lock()
+	process := host.processes[status.PluginID]
+	if process == nil || process.state != RuntimeStarting && process.state != RuntimeRunning {
+		host.mu.Unlock()
+		return
+	}
+	if process.publication == nil {
+		status.ServiceAvailability = ServiceAvailabilityAwaitingHealth
+		host.mu.Unlock()
+		return
+	}
+	publication := cloneServicePublication(*process.publication)
+	host.mu.Unlock()
+	if !host.now().UTC().Before(publication.FreshUntil) {
+		status.ServiceAvailability = ServiceAvailabilityStale
+	} else if publication.Ready {
+		status.ServiceAvailability = ServiceAvailabilityReady
+	} else {
+		status.ServiceAvailability = ServiceAvailabilityNotReady
+	}
+	status.HealthPublishedAt = &publication.PublishedAt
+	status.HealthFreshUntil = &publication.FreshUntil
+	if status.ServiceAvailability != ServiceAvailabilityReady {
+		status.State = PluginStateUnavailable
+		return
+	}
+	status.State = PluginStateActive
 }
 
 func (host *Host) Stop(ctx context.Context, actor session.Session, pluginID string) (ProcessStatus, error) {

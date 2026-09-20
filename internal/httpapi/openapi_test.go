@@ -74,12 +74,15 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/members/{member_id}/inbox":        {"get"}, "/v1/members/{member_id}/inbox-cursor": {"get", "put"},
 		"/v1/project": {"get"}, "/v1/snapshot": {"get"},
 		"/v1/plugins": {"get"}, "/v1/plugins/{plugin_id}": {"get"},
-		"/v1/plugins/{plugin_id}/enablement": {"put"},
-		"/v1/plugins/{plugin_id}:disable":    {"post"},
-		"/v1/plugins/{plugin_id}:run":        {"post"},
-		"/v1/plugins/{plugin_id}:stop":       {"post"},
-		"/v1/plugins/{plugin_id}:restart":    {"post"},
-		"/v1/session/agent-status":           {"put"}, "/v1/events": {"get"},
+		"/v1/plugins/{plugin_id}/enablement":              {"put"},
+		"/v1/plugins/{plugin_id}:disable":                 {"post"},
+		"/v1/plugins/{plugin_id}:run":                     {"post"},
+		"/v1/plugins/{plugin_id}:stop":                    {"post"},
+		"/v1/plugins/{plugin_id}:restart":                 {"post"},
+		"/v1/services":                                    {"get"},
+		"/v1/services/{service_id}":                       {"get"},
+		"/v1/services/{service_id}:health-and-operations": {"post"},
+		"/v1/session/agent-status":                        {"put"}, "/v1/events": {"get"},
 		"/health/live": {"get"}, "/health/ready": {"get"},
 	}
 	if len(document.Paths) != len(expected) {
@@ -106,7 +109,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 			t.Errorf("artifact has unexpected method on %s: %v", path, item)
 		}
 	}
-	for _, deferred := range []string{"/v1/messages/search", "/v1/services"} {
+	for _, deferred := range []string{"/v1/messages/search"} {
 		if _, ok := document.Paths[deferred]; ok {
 			t.Errorf("artifact includes deferred route %s", deferred)
 		}
@@ -119,6 +122,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"ErrorDetails", "DeliveryMethodRequest", "InitialDelivery", "Delivery", "DeliveryPage",
 		"Message", "MessageAdmissionResponse", "StartDeliveryResponse", "FinishDeliveryResponse",
 		"RedeliveryResponse", "PublicDurableEvent", "PluginStatus", "PluginMutationResponse", "EnabledService",
+		"PublishedOperation", "ServiceOperation", "ServicePublicationRequest", "ServicePublication", "ServiceView",
 	} {
 		schema, ok := schemas[name].(map[string]any)
 		if !ok || schema["additionalProperties"] != false {

@@ -26,6 +26,7 @@ type ServiceBootstrap struct {
 	Permissions []Permission
 	ConfigPath  string
 	Entrypoint  Entrypoint
+	Operations  []Operation
 }
 
 // ServiceSession is a secret-free authenticated service projection.
@@ -78,6 +79,7 @@ func (repository *ProjectRepository) IssueServiceSession(ctx context.Context, pl
 			Executable: manifest.Entrypoint.Executable,
 			Arguments:  append([]string(nil), manifest.Entrypoint.Arguments...),
 		}
+		bootstrap.Operations = cloneOperations(manifest.Operations)
 		return nil
 	})
 	return bootstrap, err

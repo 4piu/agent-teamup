@@ -5,10 +5,12 @@ package conformance
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestR6ExternalPluginRegistrationCheckpoint(t *testing.T) {
@@ -102,6 +104,10 @@ func TestR6ProjectPluginEnablementCheckpoint(t *testing.T) {
 		t.Fatalf("enablement executed external fixture: %v", err)
 	}
 
+	// Enabling uses the already-running project server. Restart it so the
+	// with-project policy receives its one startup attempt.
+	harness.run(t, project, "server", "down", "--force")
+	harness.run(t, project, "server", "up", "-d")
 	api := harness.api(t, project)
 	operator := api.operator()
 	status, snapshot := api.request("GET", "/v1/snapshot", nil, operator)
@@ -115,6 +121,31 @@ func TestR6ProjectPluginEnablementCheckpoint(t *testing.T) {
 	service, _ := services[0].(map[string]any)
 	if service["plugin_id"] != "fixture.service" || service["service_id"] != plugin["service_id"] || service["startup_mode"] != "with_project" {
 		t.Fatalf("enabled service projection = %#v", service)
+	}
+	serviceID, _ := plugin["service_id"].(string)
+	deadline := time.Now().Add(5 * time.Second)
+	var liveService map[string]any
+	for time.Now().Before(deadline) {
+		status, response := api.request(http.MethodGet, "/v1/services/"+serviceID, nil, operator)
+		liveService, _ = response["service"].(map[string]any)
+		if status == http.StatusOK && liveService["availability"] == "ready" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	operations, _ := liveService["operations"].([]any)
+	if liveService["availability"] != "ready" || len(operations) != 1 {
+		t.Fatalf("automatically started external fixture did not publish a ready catalog: %#v", liveService)
+	}
+	runtimeStatus := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	if runtimeStatus["presence_demand"] != false {
+		t.Fatalf("service process created room presence demand: %#v", runtimeStatus)
+	}
+	harness.run(t, project, "plugin", "stop", "fixture.service", "--json")
+	status, response := api.request(http.MethodGet, "/v1/services/"+serviceID, nil, operator)
+	stoppedService, _ := response["service"].(map[string]any)
+	if status != http.StatusOK || stoppedService["availability"] != "offline" {
+		t.Fatalf("stopped service projection = %#v (status %d)", stoppedService, status)
 	}
 
 	if output, err := harness.runResult(project, "plugin", "unregister", "fixture.service", "--json"); err == nil {

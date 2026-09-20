@@ -51,6 +51,7 @@ type Config struct {
 	Repository           *chat.Repository
 	AgentBootstrap       AgentBootstrapPolicy
 	PluginAdministration PluginAdministration
+	ServiceDirectory     ServiceDirectory
 	Ready                func() bool
 	OnPresenceChanged    func()
 	OnForegroundChanged  func(int)
@@ -63,6 +64,7 @@ type Server struct {
 	repository           *chat.Repository
 	agentBootstrap       AgentBootstrapPolicy
 	pluginAdministration PluginAdministration
+	serviceDirectory     ServiceDirectory
 	ready                func() bool
 	onPresenceChanged    func()
 	onForegroundChanged  func(int)
@@ -109,6 +111,7 @@ func New(config Config) (*Server, error) {
 	return &Server{
 		repository: config.Repository, agentBootstrap: config.AgentBootstrap,
 		pluginAdministration: config.PluginAdministration,
+		serviceDirectory:     config.ServiceDirectory,
 		ready:                config.Ready, onPresenceChanged: config.OnPresenceChanged,
 		onForegroundChanged: config.OnForegroundChanged,
 		streamContext:       streamContext, streamCancel: streamCancel,
@@ -201,6 +204,9 @@ func (server *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/plugins/{plugin_id}", server.authenticatedNoQuery(server.getPlugin))
 	mux.HandleFunc("PUT /v1/plugins/{plugin_id}/enablement", server.authenticatedNoQuery(server.putPluginEnablement))
 	mux.HandleFunc("POST /v1/plugins/{plugin_action}", server.authenticatedNoQuery(server.pluginAction))
+	mux.HandleFunc("GET /v1/services", server.authenticatedNoQuery(server.listServices))
+	mux.HandleFunc("GET /v1/services/{service_id}", server.authenticatedNoQuery(server.getService))
+	mux.HandleFunc("POST /v1/services/{service_action}", server.serviceAction)
 	mux.HandleFunc("PUT /v1/session/agent-status", server.authenticatedNoQuery(server.putAgentStatus))
 	mux.HandleFunc("GET /v1/events", server.events)
 
@@ -215,6 +221,7 @@ func (server *Server) Register(mux *http.ServeMux) {
 		"/v1/members/{member_id}/inbox", "/v1/members/{member_id}/inbox-cursor",
 		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/events",
 		"/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
+		"/v1/services", "/v1/services/{service_id}",
 	} {
 		mux.HandleFunc(pattern, methodNotAllowed)
 	}

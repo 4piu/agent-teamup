@@ -42,6 +42,10 @@ func mapPluginError(err error) apiError {
 		return apiError{Status: http.StatusConflict, Code: "resource_conflict", Message: "plugin process is not running"}
 	case errors.Is(err, plugins.ErrProcessHostDraining):
 		return apiError{Status: http.StatusServiceUnavailable, Code: "server_stopping", Message: "server is stopping"}
+	case errors.Is(err, plugins.ErrServicePublicationInvalid):
+		return apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: "invalid service health publication"}
+	case errors.Is(err, plugins.ErrServicePublicationFence), errors.Is(err, plugins.ErrServiceSessionFence):
+		return apiError{Status: http.StatusUnauthorized, Code: "unauthenticated", Message: "service session is not authenticated"}
 	default:
 		return mapError(err)
 	}
