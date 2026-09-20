@@ -17,12 +17,55 @@ type fakeRoom struct {
 	closed     int
 }
 
-func (room *fakeRoom) Attachment() Attachment { return room.attachment }
+func (room *fakeRoom) Attachment() Attachment                           { return room.attachment }
+func (room *fakeRoom) ensureConnected(context.Context) error            { return nil }
+func (room *fakeRoom) isConnected() bool                                { return true }
+func (room *fakeRoom) attachmentAndAcknowledgeInstructions() Attachment { return room.attachment }
+func (room *fakeRoom) takeInstructionUpdates() []Instruction            { return nil }
+func (room *fakeRoom) snapshot(context.Context) (map[string]any, error) { return map[string]any{}, nil }
+func (room *fakeRoom) history(context.Context, historyRequest, bool) (map[string]any, error) {
+	return map[string]any{}, nil
+}
+func (room *fakeRoom) send(context.Context, sendRequest) (map[string]any, error) {
+	return map[string]any{}, nil
+}
+func (room *fakeRoom) acknowledge(context.Context, int64) (map[string]any, error) {
+	return map[string]any{}, nil
+}
 func (room *fakeRoom) Close(context.Context) error {
 	room.mu.Lock()
 	defer room.mu.Unlock()
 	room.closed++
 	return nil
+}
+
+func TestEveryChatToolRequiresTheBoundTrustedThread(t *testing.T) {
+	room := &fakeRoom{attachment: Attachment{MemberID: "mem_test", NativeSubject: testThreadID}}
+	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
+	client := connectTestMCP(t, connector)
+	attached, err := client.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "attach", Meta: mcp.Meta{"threadId": testThreadID},
+		Arguments: map[string]any{"native_subject": testThreadID, "source": "startup"},
+	})
+	if err != nil || attached.IsError {
+		t.Fatalf("attach failed: %v %+v", err, attached)
+	}
+	arguments := map[string]map[string]any{
+		"room_snapshot": {},
+		"history":       {},
+		"inbox":         {},
+		"send":          {"idempotency_key": "test-send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello"},
+		"acknowledge":   {"through_sequence": 0},
+		"reply":         {"idempotency_key": "test-reply", "message_id": "msg_test", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello"},
+	}
+	for tool, values := range arguments {
+		for _, meta := range []mcp.Meta{nil, {"threadId": "223e4567-e89b-12d3-a456-426614174000"}} {
+			result, callErr := client.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Meta: meta, Arguments: values})
+			if callErr != nil || !result.IsError {
+				t.Errorf("%s with metadata %#v = err %v result %+v", tool, meta, callErr, result)
+			}
+		}
+	}
 }
 
 func TestAttachRequiresMatchingTrustedCanonicalThread(t *testing.T) {

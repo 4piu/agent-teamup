@@ -33,6 +33,7 @@ type Instruction struct {
 	ChannelID string `json:"channel_id"`
 	Text      string `json:"text"`
 	Revision  int64  `json:"revision"`
+	Removed   bool   `json:"removed,omitempty"`
 }
 
 // Room is the project chat session owned by this MCP process.
@@ -43,6 +44,10 @@ type Room interface {
 
 type chatRoom interface {
 	Room
+	ensureConnected(context.Context) error
+	isConnected() bool
+	attachmentAndAcknowledgeInstructions() Attachment
+	takeInstructionUpdates() []Instruction
 	snapshot(context.Context) (map[string]any, error)
 	history(context.Context, historyRequest, bool) (map[string]any, error)
 	send(context.Context, sendRequest) (map[string]any, error)
@@ -93,7 +98,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 	}, connector.inbox)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "send",
-		Description: "Send an immutable Teamup message with explicit channel, recipients, and delivery method. Successful agent delivery means the selected native acceptance boundary, not task completion.",
+		Description: "Send an immutable Teamup message with explicit channel, recipients, and delivery method. Choose a stable idempotency_key and reuse it if this tool call has an uncertain result. Successful agent delivery means the selected native acceptance boundary, not task completion.",
 	}, connector.send)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "acknowledge",
@@ -101,7 +106,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 	}, connector.acknowledge)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "reply",
-		Description: "Reply to an existing Teamup message while still explicitly selecting the channel, recipients, and any agent delivery method.",
+		Description: "Reply to an existing Teamup message while still explicitly selecting the channel, recipients, a stable idempotency_key, and any agent delivery method.",
 	}, connector.reply)
 	return server
 }
@@ -149,6 +154,9 @@ func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolReq
 		connector.room = room
 	}
 	attachment := connector.room.Attachment()
+	if room, ok := connector.room.(chatRoom); ok {
+		attachment = room.attachmentAndAcknowledgeInstructions()
+	}
 	return nil, attachOutput{
 		Attached: true, MemberID: attachment.MemberID, NativeSubject: attachment.NativeSubject,
 		ChannelIDs:   append([]string(nil), attachment.ChannelIDs...),
@@ -159,29 +167,39 @@ func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolReq
 type statusInput struct{}
 
 type statusOutput struct {
-	Attached       bool   `json:"attached"`
-	MemberID       string `json:"member_id,omitempty"`
-	NativeSubject  string `json:"native_subject,omitempty"`
-	DeliveryMethod string `json:"delivery_method,omitempty"`
+	Attached           bool          `json:"attached"`
+	Connected          bool          `json:"connected"`
+	MemberID           string        `json:"member_id,omitempty"`
+	NativeSubject      string        `json:"native_subject,omitempty"`
+	DeliveryMethod     string        `json:"delivery_method,omitempty"`
+	InstructionUpdates []Instruction `json:"instruction_updates,omitempty"`
 }
 
-func (connector *Connector) status(_ context.Context, request *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, statusOutput, error) {
+func (connector *Connector) status(ctx context.Context, request *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, statusOutput, error) {
 	trusted, err := trustedThreadID(request)
 	if err != nil {
 		return nil, statusOutput{}, err
 	}
 	connector.mu.Lock()
-	defer connector.mu.Unlock()
 	if connector.subject == "" || connector.room == nil {
+		connector.mu.Unlock()
 		return nil, statusOutput{}, errors.New("this Codex thread is not attached; run the Teamup SessionStart attach hook")
 	}
 	if connector.subject != trusted {
+		connector.mu.Unlock()
 		return nil, statusOutput{}, errors.New("Codex-owned thread metadata conflicts with the bound identity")
 	}
-	attachment := connector.room.Attachment()
+	room := connector.room
+	connector.mu.Unlock()
+	connected := true
+	if connectedRoom, ok := room.(chatRoom); ok {
+		_ = connectedRoom.ensureConnected(ctx)
+		connected = connectedRoom.isConnected()
+	}
+	attachment := room.Attachment()
 	return nil, statusOutput{
-		Attached: true, MemberID: attachment.MemberID, NativeSubject: attachment.NativeSubject,
-		DeliveryMethod: QueueMethodID,
+		Attached: true, Connected: connected, MemberID: attachment.MemberID, NativeSubject: attachment.NativeSubject,
+		DeliveryMethod: QueueMethodID, InstructionUpdates: takeUpdates(room),
 	}, nil
 }
 
@@ -193,6 +211,7 @@ func (connector *Connector) roomSnapshot(ctx context.Context, request *mcp.CallT
 		return nil, nil, err
 	}
 	value, err := room.snapshot(ctx)
+	decorateUpdates(room, value, err)
 	return nil, value, err
 }
 
@@ -202,6 +221,7 @@ func (connector *Connector) history(ctx context.Context, request *mcp.CallToolRe
 		return nil, nil, err
 	}
 	value, err := room.history(ctx, input, false)
+	decorateUpdates(room, value, err)
 	return nil, value, err
 }
 
@@ -219,6 +239,7 @@ func (connector *Connector) inbox(ctx context.Context, request *mcp.CallToolRequ
 	value, err := room.history(ctx, historyRequest{
 		AfterSequence: input.AfterSequence, AtOrBeforeSequence: input.AtOrBeforeSequence, Limit: input.Limit,
 	}, true)
+	decorateUpdates(room, value, err)
 	return nil, value, err
 }
 
@@ -228,6 +249,7 @@ func (connector *Connector) send(ctx context.Context, request *mcp.CallToolReque
 		return nil, nil, err
 	}
 	value, err := room.send(ctx, input)
+	decorateUpdates(room, value, err)
 	return nil, value, err
 }
 
@@ -241,6 +263,7 @@ func (connector *Connector) acknowledge(ctx context.Context, request *mcp.CallTo
 		return nil, nil, err
 	}
 	value, err := room.acknowledge(ctx, input.ThroughSequence)
+	decorateUpdates(room, value, err)
 	return nil, value, err
 }
 
@@ -259,7 +282,24 @@ func (connector *Connector) reply(ctx context.Context, request *mcp.CallToolRequ
 		ReplyToMessageID: input.MessageID, CorrelationID: input.CorrelationID,
 		AllowOfflineAgent: input.AllowOfflineAgent, Delivery: input.Delivery,
 	})
+	decorateUpdates(room, value, err)
 	return nil, value, err
+}
+
+func decorateUpdates(room chatRoom, value map[string]any, err error) {
+	if err != nil || value == nil {
+		return
+	}
+	if updates := room.takeInstructionUpdates(); len(updates) > 0 {
+		value["instruction_updates"] = updates
+	}
+}
+
+func takeUpdates(room Room) []Instruction {
+	if connected, ok := room.(chatRoom); ok {
+		return connected.takeInstructionUpdates()
+	}
+	return nil
 }
 
 func (connector *Connector) boundChatRoom(request *mcp.CallToolRequest) (chatRoom, error) {

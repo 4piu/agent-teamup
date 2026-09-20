@@ -97,7 +97,7 @@ func (room *localRoom) history(ctx context.Context, input historyRequest, inbox 
 	}
 	path := "/v1/messages"
 	if inbox {
-		path = "/v1/members/" + url.PathEscape(room.attachment.MemberID) + "/inbox"
+		path = "/v1/members/" + url.PathEscape(room.Attachment().MemberID) + "/inbox"
 	}
 	return room.getObject(ctx, path+"?"+query.Encode())
 }
@@ -146,21 +146,14 @@ func (room *localRoom) send(ctx context.Context, input sendRequest) (map[string]
 	}
 	key := input.IdempotencyKey
 	var response map[string]any
-	for attempt := 0; attempt < 2; attempt++ {
-		response = nil
-		err = localRequestHeaders(ctx, room.client, http.MethodPost, "/v1/messages", body, room.handle,
-			map[string]string{"Idempotency-Key": key}, &response)
-		if err == nil {
-			if response == nil {
-				return nil, errors.New("Teamup API returned an empty message response")
-			}
-			response["idempotency_key"] = key
-			return response, nil
+	err = room.request(ctx, http.MethodPost, "/v1/messages", body,
+		map[string]string{"Idempotency-Key": key}, &response)
+	if err == nil {
+		if response == nil {
+			return nil, errors.New("Teamup API returned an empty message response")
 		}
-		var apiError *localAPIError
-		if errors.As(err, &apiError) {
-			break
-		}
+		response["idempotency_key"] = key
+		return response, nil
 	}
 	return nil, err
 }
@@ -171,14 +164,14 @@ func (room *localRoom) acknowledge(ctx context.Context, throughSequence int64) (
 	}
 	body, _ := json.Marshal(map[string]int64{"through_sequence": throughSequence})
 	var response map[string]any
-	err := localRequest(ctx, room.client, http.MethodPut,
-		"/v1/members/"+url.PathEscape(room.attachment.MemberID)+"/inbox-cursor", body, room.handle, &response)
+	err := room.request(ctx, http.MethodPut,
+		"/v1/members/"+url.PathEscape(room.Attachment().MemberID)+"/inbox-cursor", body, nil, &response)
 	return response, err
 }
 
 func (room *localRoom) getObject(ctx context.Context, path string) (map[string]any, error) {
 	var response map[string]any
-	if err := localRequest(ctx, room.client, http.MethodGet, path, nil, room.handle, &response); err != nil {
+	if err := room.request(ctx, http.MethodGet, path, nil, nil, &response); err != nil {
 		return nil, err
 	}
 	return response, nil

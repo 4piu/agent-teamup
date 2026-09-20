@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,6 +115,66 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	if channelID == "" {
 		t.Fatalf("global channel not found: %s", channelsOutput)
 	}
+	runtimeStatus := externalStatus(t, harness, projectPath)
+	apiClient := newExternalAPIClient(runtimeStatus.SocketPath)
+	operatorHandle, _ := externalOperator(t, apiClient, true)
+	code, instructionBody := apiClient.request(t, http.MethodGet, "/v1/channels/"+channelID+"/instructions", "", operatorHandle, nil)
+	var currentInstruction struct {
+		Revision int64 `json:"revision"`
+	}
+	if code == http.StatusNotFound {
+		currentInstruction.Revision = 0
+	} else if code != http.StatusOK || json.Unmarshal(instructionBody, &currentInstruction) != nil {
+		t.Fatalf("read current instruction status=%d body=%s", code, instructionBody)
+	}
+	updatedInstruction := `{"expected_revision":` + fmt.Sprint(currentInstruction.Revision) + `,"text":"Review changes before reporting completion."}`
+	code, instructionBody = apiClient.request(t, http.MethodPut, "/v1/channels/"+channelID+"/instructions", updatedInstruction, operatorHandle, nil)
+	if code != http.StatusOK {
+		t.Fatalf("update instruction status=%d body=%s", code, instructionBody)
+	}
+	code, _ = apiClient.request(t, http.MethodDelete, "/v1/session", "", operatorHandle, nil)
+	if code != http.StatusNoContent {
+		t.Fatalf("close instruction operator status=%d", code)
+	}
+	instructionDeadline := time.Now().Add(3 * time.Second)
+	for {
+		statusResult, statusErr := session.CallTool(context.Background(), &mcp.CallToolParams{
+			Name: "status", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{},
+		})
+		var encoded []byte
+		if statusResult != nil {
+			encoded, _ = json.Marshal(statusResult.StructuredContent)
+		}
+		if statusErr == nil && statusResult != nil && !statusResult.IsError && bytes.Contains(encoded, []byte("Review changes before reporting completion.")) {
+			break
+		}
+		if time.Now().After(instructionDeadline) {
+			t.Fatalf("instruction update was not announced: err=%v result=%s", statusErr, encoded)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	secondThreadID := "223e4567-e89b-12d3-a456-426614174000"
+	secondSession := connectCodexMCPProcess(t, harness, projectPath, fakeCodex)
+	secondAttach, err := secondSession.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "attach", Meta: mcp.Meta{"threadId": secondThreadID},
+		Arguments: map[string]any{"native_subject": secondThreadID, "source": "startup"},
+	})
+	var secondAttachJSON []byte
+	if secondAttach != nil {
+		secondAttachJSON, _ = json.Marshal(secondAttach.StructuredContent)
+	}
+	if err != nil || secondAttach == nil || secondAttach.IsError ||
+		!bytes.Contains(secondAttachJSON, []byte("Review changes before reporting completion.")) {
+		t.Fatalf("second thread did not receive its current instruction: err=%v result=%s", err, secondAttachJSON)
+	}
+	twoMembers := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	if strings.Count(twoMembers, `"native_subject"`) != 0 ||
+		!strings.Contains(twoMembers, "Codex "+threadID[:8]) || !strings.Contains(twoMembers, "Codex "+secondThreadID[:8]) {
+		t.Fatalf("two connector threads were not distinct or leaked native subjects: %s", twoMembers)
+	}
+	if err := secondSession.Close(); err != nil {
+		t.Fatal(err)
+	}
 	sentOutput := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
 		"--text", "Review the current change.", "--delivery-method", "codex/queue-message",
 		"--contract-version", "1", "--delivery-arguments", "{}", "--json")
@@ -173,9 +234,42 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	if err != nil || replied.IsError {
 		t.Fatalf("reply failed: err=%v result=%+v", err, replied)
 	}
+	replayedReply, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "reply", Meta: mcp.Meta{"threadId": threadID},
+		Arguments: map[string]any{
+			"idempotency_key": "codex-blackbox-reply", "message_id": sent.Message.ID, "channel_id": channelID,
+			"recipient_member_ids": []string{ownerID}, "text": "Acknowledged through Teamup.",
+		},
+	})
+	var replayedJSON []byte
+	if replayedReply != nil {
+		replayedJSON, _ = json.Marshal(replayedReply.StructuredContent)
+	}
+	if err != nil || replayedReply == nil || replayedReply.IsError || !bytes.Contains(replayedJSON, []byte(`"idempotency_replayed":true`)) {
+		t.Fatalf("idempotent reply replay failed: err=%v result=%s", err, replayedJSON)
+	}
 	humanInbox := harness.mustRun(t, projectPath, "chat", "inbox", "--after", "0", "--limit", "10", "--json")
-	if !strings.Contains(humanInbox, "Acknowledged through Teamup.") {
+	if strings.Count(humanInbox, "Acknowledged through Teamup.") != 1 {
 		t.Fatalf("human inbox omitted reply: %s", humanInbox)
+	}
+
+	harness.mustRun(t, projectPath, "server", "down", "--force")
+	reconnectDeadline := time.Now().Add(5 * time.Second)
+	for {
+		reconnected, reconnectErr := session.CallTool(context.Background(), &mcp.CallToolParams{
+			Name: "room_snapshot", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{},
+		})
+		if reconnectErr == nil && !reconnected.IsError {
+			break
+		}
+		if time.Now().After(reconnectDeadline) {
+			t.Fatalf("connector did not recover after server restart: err=%v result=%+v", reconnectErr, reconnected)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	membersAfterRestart := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	if !strings.Contains(membersAfterRestart, memberID) || strings.Count(membersAfterRestart, "Codex "+threadID[:8]) != 1 {
+		t.Fatalf("same native subject did not recover as one stable member: %s", membersAfterRestart)
 	}
 	if err := session.Close(); err != nil {
 		t.Fatal(err)

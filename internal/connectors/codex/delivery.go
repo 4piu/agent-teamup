@@ -60,12 +60,12 @@ func (room *localRoom) deliveries(ctx context.Context) {
 }
 
 func (room *localRoom) executePending(ctx context.Context) error {
-	path := "/v1/deliveries?recipient_member_id=" + url.QueryEscape(room.attachment.MemberID) + "&state=pending&limit=100"
+	path := "/v1/deliveries?recipient_member_id=" + url.QueryEscape(room.Attachment().MemberID) + "&state=pending&limit=100"
 	var page struct {
 		Deliveries []deliveryDocument `json:"deliveries"`
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, localRequestTimeout)
-	err := localRequest(requestCtx, room.client, http.MethodGet, path, nil, room.handle, &page)
+	err := room.request(requestCtx, http.MethodGet, path, nil, nil, &page)
 	cancel()
 	if err != nil {
 		return err
@@ -82,7 +82,7 @@ func (room *localRoom) executeDelivery(ctx context.Context, delivery deliveryDoc
 	body, _ := json.Marshal(map[string]any{"expected_revision": delivery.Revision})
 	var started startDeliveryResponse
 	startCtx, cancelStart := context.WithTimeout(ctx, localRequestTimeout)
-	err := localRequest(startCtx, room.client, http.MethodPost, "/v1/deliveries/"+url.PathEscape(delivery.ID)+":start", body, room.handle, &started)
+	err := room.request(startCtx, http.MethodPost, "/v1/deliveries/"+url.PathEscape(delivery.ID)+":start", body, nil, &started)
 	cancelStart()
 	if err != nil || started.Disposition != "execute" {
 		return err
@@ -98,7 +98,7 @@ func (room *localRoom) executeDelivery(ctx context.Context, delivery deliveryDoc
 		outcome.summary = "The connector could not render the Teamup message; no Codex queue process was started."
 		return room.finishDelivery(ctx, started.Delivery, outcome)
 	}
-	outcome = runNativeQueue(ctx, room.codexBinary, room.attachment.NativeSubject, message)
+	outcome = runNativeQueue(ctx, room.codexBinary, room.Attachment().NativeSubject, message)
 	return room.finishDelivery(ctx, started.Delivery, outcome)
 }
 
@@ -192,7 +192,7 @@ func (room *localRoom) finishDelivery(parent context.Context, delivery deliveryD
 	}
 	finishCtx, cancel := context.WithTimeout(ctx, localRequestTimeout)
 	defer cancel()
-	return localRequest(finishCtx, room.client, http.MethodPost, "/v1/deliveries/"+url.PathEscape(delivery.ID)+":finish", body, room.handle, nil)
+	return room.request(finishCtx, http.MethodPost, "/v1/deliveries/"+url.PathEscape(delivery.ID)+":finish", body, nil, nil)
 }
 
 type cappedBuffer struct {
