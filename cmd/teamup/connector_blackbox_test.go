@@ -45,7 +45,8 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(config, []byte(harness.bin)) || !bytes.Contains(config, []byte(`default_tools_approval_mode = "approve"`)) ||
+	if !bytes.Contains(config, []byte(harness.bin)) || !bytes.Contains(config, []byte(`cwd = "."`)) ||
+		!bytes.Contains(config, []byte(`default_tools_approval_mode = "approve"`)) ||
 		!bytes.Contains(hooks, []byte(`"native_subject": "${session_id}"`)) {
 		t.Fatalf("installed files are incomplete:\n%s\n%s", config, hooks)
 	}

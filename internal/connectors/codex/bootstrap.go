@@ -139,6 +139,7 @@ func renderCodexConfig(before []byte, executable, codexExecutable string, instal
 		"[mcp_servers." + mcpServerName + "]\n" +
 		"command = " + string(encodedExecutable) + "\n" +
 		"args = [\"connector\", \"codex\", \"mcp\", \"--codex-bin\", " + string(encodedCodexExecutable) + "]\n" +
+		"cwd = \".\"\n" +
 		"default_tools_approval_mode = \"approve\"\n" +
 		managedConfigEnd + "\n"
 	base = normalizeTrailingNewline(base)
