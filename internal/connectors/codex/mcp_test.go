@@ -12,9 +12,13 @@ import (
 const testThreadID = "123e4567-e89b-12d3-a456-426614174000"
 
 type fakeRoom struct {
-	attachment Attachment
-	mu         sync.Mutex
-	closed     int
+	attachment      Attachment
+	snapshotStarted chan struct{}
+	snapshotRelease chan struct{}
+	snapshotErr     error
+	mu              sync.Mutex
+	closed          int
+	sendCalls       int
 }
 
 func (room *fakeRoom) Attachment() Attachment                           { return room.attachment }
@@ -22,11 +26,29 @@ func (room *fakeRoom) ensureConnected(context.Context) error            { return
 func (room *fakeRoom) isConnected() bool                                { return true }
 func (room *fakeRoom) attachmentAndAcknowledgeInstructions() Attachment { return room.attachment }
 func (room *fakeRoom) takeInstructionUpdates() []Instruction            { return nil }
-func (room *fakeRoom) snapshot(context.Context) (map[string]any, error) { return map[string]any{}, nil }
+func (room *fakeRoom) snapshot(ctx context.Context) (map[string]any, error) {
+	if room.snapshotStarted != nil {
+		close(room.snapshotStarted)
+	}
+	if room.snapshotRelease != nil {
+		select {
+		case <-room.snapshotRelease:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if room.snapshotErr != nil {
+		return nil, room.snapshotErr
+	}
+	return map[string]any{}, nil
+}
 func (room *fakeRoom) history(context.Context, historyRequest, bool) (map[string]any, error) {
 	return map[string]any{}, nil
 }
 func (room *fakeRoom) send(context.Context, sendRequest) (map[string]any, error) {
+	room.mu.Lock()
+	room.sendCalls++
+	room.mu.Unlock()
 	return map[string]any{}, nil
 }
 func (room *fakeRoom) acknowledge(context.Context, int64) (map[string]any, error) {
@@ -167,6 +189,142 @@ func TestFirstModelToolLazilyAttachesWithTrustedThread(t *testing.T) {
 				t.Fatalf("wrong-thread lazy attach: err=%v result=%+v calls=%d", err, wrong, calls)
 			}
 		})
+	}
+}
+
+func TestFirstMutatingToolRequiresOnboardingAttach(t *testing.T) {
+	for tool, arguments := range map[string]map[string]any{
+		"send":        {"idempotency_key": "test-send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello"},
+		"acknowledge": {"through_sequence": 0},
+		"reply":       {"idempotency_key": "test-reply", "message_id": "msg_test", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello"},
+	} {
+		t.Run(tool, func(t *testing.T) {
+			calls := 0
+			connector := newConnector(context.Background(), func(context.Context, string) (Room, error) {
+				calls++
+				return &fakeRoom{attachment: Attachment{MemberID: "mem_test", NativeSubject: testThreadID}}, nil
+			})
+			client := connectTestMCP(t, connector)
+			result, err := client.CallTool(context.Background(), &mcp.CallToolParams{
+				Name: tool, Meta: mcp.Meta{"threadId": testThreadID}, Arguments: arguments,
+			})
+			if err != nil || !result.IsError || calls != 0 {
+				t.Fatalf("first %s mutation: err=%v result=%+v factory calls=%d", tool, err, result, calls)
+			}
+			status, err := client.CallTool(context.Background(), &mcp.CallToolParams{
+				Name: "status", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{},
+			})
+			if err != nil || status.IsError || calls != 1 {
+				t.Fatalf("onboarding status: err=%v result=%+v factory calls=%d", err, status, calls)
+			}
+			result, err = client.CallTool(context.Background(), &mcp.CallToolParams{
+				Name: tool, Meta: mcp.Meta{"threadId": testThreadID}, Arguments: arguments,
+			})
+			if err != nil || result.IsError || calls != 1 {
+				t.Fatalf("attached %s mutation: err=%v result=%+v factory calls=%d", tool, err, result, calls)
+			}
+		})
+	}
+}
+
+func TestFailedReadDoesNotCompleteOnboarding(t *testing.T) {
+	room := &fakeRoom{
+		attachment:  Attachment{MemberID: "mem_test", NativeSubject: testThreadID},
+		snapshotErr: errors.New("snapshot failed"),
+	}
+	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
+	client := connectTestMCP(t, connector)
+
+	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "room_snapshot", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{},
+	})
+	if err != nil || !result.IsError {
+		t.Fatalf("failed snapshot = err %v result %+v", err, result)
+	}
+	result, err = client.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "send", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{
+			"idempotency_key": "test-send", "channel_id": "chn_global",
+			"recipient_member_ids": []string{"mem_other"}, "text": "hello",
+		},
+	})
+	room.mu.Lock()
+	sendCalls := room.sendCalls
+	room.mu.Unlock()
+	if err != nil || !result.IsError || sendCalls != 0 {
+		t.Fatalf("mutation after failed read = err %v result %+v send calls %d", err, result, sendCalls)
+	}
+
+	status, err := client.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "status", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{},
+	})
+	if err != nil || status.IsError {
+		t.Fatalf("status onboarding = err %v result %+v", err, status)
+	}
+	result, err = client.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "send", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{
+			"idempotency_key": "test-send-after-status", "channel_id": "chn_global",
+			"recipient_member_ids": []string{"mem_other"}, "text": "hello",
+		},
+	})
+	room.mu.Lock()
+	sendCalls = room.sendCalls
+	room.mu.Unlock()
+	if err != nil || result.IsError || sendCalls != 1 {
+		t.Fatalf("mutation after status = err %v result %+v send calls %d", err, result, sendCalls)
+	}
+}
+
+func TestConcurrentMutationWaitsForSuccessfulOnboardingRead(t *testing.T) {
+	room := &fakeRoom{
+		attachment:      Attachment{MemberID: "mem_test", NativeSubject: testThreadID},
+		snapshotStarted: make(chan struct{}),
+		snapshotRelease: make(chan struct{}),
+	}
+	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
+	client := connectTestMCP(t, connector)
+
+	type callResult struct {
+		result *mcp.CallToolResult
+		err    error
+	}
+	snapshotResult := make(chan callResult, 1)
+	go func() {
+		result, err := client.CallTool(context.Background(), &mcp.CallToolParams{
+			Name: "room_snapshot", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{},
+		})
+		snapshotResult <- callResult{result: result, err: err}
+	}()
+	<-room.snapshotStarted
+
+	mutation, err := client.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "send", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{
+			"idempotency_key": "test-concurrent-send", "channel_id": "chn_global",
+			"recipient_member_ids": []string{"mem_other"}, "text": "hello",
+		},
+	})
+	room.mu.Lock()
+	sendCalls := room.sendCalls
+	room.mu.Unlock()
+	if err != nil || !mutation.IsError || sendCalls != 0 {
+		t.Fatalf("concurrent mutation = err %v result %+v send calls %d", err, mutation, sendCalls)
+	}
+
+	close(room.snapshotRelease)
+	completed := <-snapshotResult
+	if completed.err != nil || completed.result.IsError {
+		t.Fatalf("snapshot completion = err %v result %+v", completed.err, completed.result)
+	}
+	mutation, err = client.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "send", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{
+			"idempotency_key": "test-send-after-snapshot", "channel_id": "chn_global",
+			"recipient_member_ids": []string{"mem_other"}, "text": "hello",
+		},
+	})
+	room.mu.Lock()
+	sendCalls = room.sendCalls
+	room.mu.Unlock()
+	if err != nil || mutation.IsError || sendCalls != 1 {
+		t.Fatalf("mutation after snapshot = err %v result %+v send calls %d", err, mutation, sendCalls)
 	}
 }
 

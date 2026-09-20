@@ -57,6 +57,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	}
 
 	threadID := "123e4567-e89b-12d3-a456-426614174000"
+	writeCodexSessionMeta(t, harness, threadID, `"exec"`)
 	queueLog := filepath.Join(harness.root, "queue-arguments.log")
 	fakeCodex := filepath.Join(harness.root, "fake-codex")
 	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %s\nprintf 'Queued message queue-fixture-1 for thread %%s.\\n' \"$3\"\n", queueLog)
@@ -69,7 +70,8 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		Arguments: map[string]any{"native_subject": threadID, "source": "startup"},
 	})
 	if err != nil || result.IsError {
-		t.Fatalf("real API attach failed: err=%v result=%+v", err, result)
+		encoded, _ := json.Marshal(result)
+		t.Fatalf("real API attach failed: err=%v result=%s", err, encoded)
 	}
 	membersOutput := harness.mustRun(t, projectPath, "chat", "members", "--json")
 	var membersEnvelope struct {
@@ -157,6 +159,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	secondThreadID := "223e4567-e89b-12d3-a456-426614174000"
+	writeCodexSessionMeta(t, harness, secondThreadID, `"exec"`)
 	secondSession := connectCodexMCPProcess(t, harness, projectPath, fakeCodex)
 	secondAttach, err := secondSession.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "attach", Meta: mcp.Meta{"threadId": secondThreadID},
@@ -177,6 +180,22 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	}
 	if err := secondSession.Close(); err != nil {
 		t.Fatal(err)
+	}
+	subagentThreadID := "323e4567-e89b-12d3-a456-426614174000"
+	writeCodexSessionMeta(t, harness, subagentThreadID, `{"subagent":{"thread_spawn":{"parent_thread_id":"`+threadID+`"}}}`)
+	subagentSession := connectCodexMCPProcess(t, harness, projectPath, fakeCodex)
+	subagentStatus, err := subagentSession.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "status", Meta: mcp.Meta{"threadId": subagentThreadID}, Arguments: map[string]any{},
+	})
+	if err != nil || !subagentStatus.IsError {
+		t.Fatalf("spawned subagent status = err %v result %+v", err, subagentStatus)
+	}
+	if err := subagentSession.Close(); err != nil {
+		t.Fatal(err)
+	}
+	membersAfterSubagent := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	if strings.Contains(membersAfterSubagent, "Codex "+subagentThreadID[:8]) {
+		t.Fatalf("rejected subagent created a Teamup member: %s", membersAfterSubagent)
 	}
 	sentOutput := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
 		"--text", "Review the current change.", "--delivery-method", "codex/queue-message",
@@ -296,7 +315,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 
 func connectCodexMCPProcess(t *testing.T, harness *runtimeHarness, projectPath, codexBinary string) *mcp.ClientSession {
 	t.Helper()
-	command := harness.command(projectPath, nil, "connector", "codex", "mcp", "--codex-bin", codexBinary)
+	command := harness.command(projectPath, []string{"CODEX_HOME=" + filepath.Join(harness.root, "home", ".codex")}, "connector", "codex", "mcp", "--codex-bin", codexBinary)
 	client := mcp.NewClient(&mcp.Implementation{Name: "teamup-blackbox", Version: "1"}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: command}, nil)
@@ -305,4 +324,17 @@ func connectCodexMCPProcess(t *testing.T, harness *runtimeHarness, projectPath, 
 		t.Fatal(err)
 	}
 	return session
+}
+
+func writeCodexSessionMeta(t *testing.T, harness *runtimeHarness, threadID, source string) {
+	t.Helper()
+	directory := filepath.Join(harness.root, "home", ".codex", "sessions", "2026", "09", "20")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"type":"session_meta","payload":{"id":"` + threadID + `","source":` + source + `}}` + "\n"
+	path := filepath.Join(directory, "rollout-2026-09-20T00-00-00-"+threadID+".jsonl")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }

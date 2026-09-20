@@ -55,30 +55,37 @@ type chatRoom interface {
 }
 
 type roomFactory func(context.Context, string) (Room, error)
+type subjectValidator func(string) error
 
 // Connector binds exactly one Codex root thread to one Teamup agent session.
 type Connector struct {
-	ctx     context.Context
-	factory roomFactory
+	ctx      context.Context
+	factory  roomFactory
+	validate subjectValidator
 
-	mu      sync.Mutex
-	subject string
-	room    Room
+	mu        sync.Mutex
+	subject   string
+	room      Room
+	onboarded bool
 }
 
 func newConnector(ctx context.Context, factory roomFactory) *Connector {
 	return &Connector{ctx: ctx, factory: factory}
 }
 
+func newValidatedConnector(ctx context.Context, validate subjectValidator, factory roomFactory) *Connector {
+	return &Connector{ctx: ctx, factory: factory, validate: validate}
+}
+
 // NewServer constructs the profile's stdio-compatible MCP server.
 func (connector *Connector) NewServer() *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "teamup-codex", Version: AdapterVersion}, &mcp.ServerOptions{
-		Instructions: "Teamup is a project chatroom. Recipients are explicit; delivery success is native queue acceptance, not task completion. The first Teamup tool call safely attaches this Codex thread when the SessionStart hook has not already done so.",
+		Instructions: "Teamup is a project chatroom. Recipients are explicit; delivery success is native queue acceptance, not task completion. A read-only Teamup tool safely attaches this Codex thread when the SessionStart hook has not already done so; call status or room_snapshot before mutating chat state.",
 		Capabilities: &mcp.ServerCapabilities{},
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "attach",
-		Description: "Attach this exact Codex root thread to its project Teamup room. Normally invoked by the trusted SessionStart hook; other Teamup tools can safely attach on first use if the hook raced MCP startup.",
+		Description: "Attach this exact Codex root thread to its project Teamup room. Normally invoked by the trusted SessionStart hook; read-only Teamup tools can safely attach on first use if the hook raced MCP startup.",
 	}, connector.attach)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "status",
@@ -148,6 +155,7 @@ func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolReq
 	if room, ok := room.(chatRoom); ok {
 		attachment = room.attachmentAndAcknowledgeInstructions()
 	}
+	connector.markOnboarded()
 	return nil, attachOutput{
 		Attached: true, MemberID: attachment.MemberID, NativeSubject: attachment.NativeSubject,
 		ChannelIDs:   append([]string(nil), attachment.ChannelIDs...),
@@ -181,31 +189,35 @@ func (connector *Connector) status(ctx context.Context, request *mcp.CallToolReq
 		connected = connectedRoom.isConnected()
 	}
 	attachment := room.Attachment()
+	updates := takeUpdates(room)
+	connector.markOnboarded()
 	return nil, statusOutput{
 		Attached: true, Connected: connected, MemberID: attachment.MemberID, NativeSubject: attachment.NativeSubject,
-		DeliveryMethod: QueueMethodID, InstructionUpdates: takeUpdates(room),
+		DeliveryMethod: QueueMethodID, InstructionUpdates: updates,
 	}, nil
 }
 
 type emptyInput struct{}
 
 func (connector *Connector) roomSnapshot(ctx context.Context, request *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
-	room, err := connector.boundChatRoom(request)
+	room, err := connector.boundChatRoom(request, true)
 	if err != nil {
 		return nil, nil, err
 	}
 	value, err := room.snapshot(ctx)
 	decorateUpdates(room, value, err)
+	connector.markOnboardedAfterRead(err)
 	return nil, value, err
 }
 
 func (connector *Connector) history(ctx context.Context, request *mcp.CallToolRequest, input historyRequest) (*mcp.CallToolResult, any, error) {
-	room, err := connector.boundChatRoom(request)
+	room, err := connector.boundChatRoom(request, true)
 	if err != nil {
 		return nil, nil, err
 	}
 	value, err := room.history(ctx, input, false)
 	decorateUpdates(room, value, err)
+	connector.markOnboardedAfterRead(err)
 	return nil, value, err
 }
 
@@ -216,7 +228,7 @@ type inboxRequest struct {
 }
 
 func (connector *Connector) inbox(ctx context.Context, request *mcp.CallToolRequest, input inboxRequest) (*mcp.CallToolResult, any, error) {
-	room, err := connector.boundChatRoom(request)
+	room, err := connector.boundChatRoom(request, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -224,11 +236,12 @@ func (connector *Connector) inbox(ctx context.Context, request *mcp.CallToolRequ
 		AfterSequence: input.AfterSequence, AtOrBeforeSequence: input.AtOrBeforeSequence, Limit: input.Limit,
 	}, true)
 	decorateUpdates(room, value, err)
+	connector.markOnboardedAfterRead(err)
 	return nil, value, err
 }
 
 func (connector *Connector) send(ctx context.Context, request *mcp.CallToolRequest, input sendRequest) (*mcp.CallToolResult, any, error) {
-	room, err := connector.boundChatRoom(request)
+	room, err := connector.boundChatRoom(request, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -242,7 +255,7 @@ type acknowledgeInput struct {
 }
 
 func (connector *Connector) acknowledge(ctx context.Context, request *mcp.CallToolRequest, input acknowledgeInput) (*mcp.CallToolResult, any, error) {
-	room, err := connector.boundChatRoom(request)
+	room, err := connector.boundChatRoom(request, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -252,7 +265,7 @@ func (connector *Connector) acknowledge(ctx context.Context, request *mcp.CallTo
 }
 
 func (connector *Connector) reply(ctx context.Context, request *mcp.CallToolRequest, input replyRequest) (*mcp.CallToolResult, any, error) {
-	room, err := connector.boundChatRoom(request)
+	room, err := connector.boundChatRoom(request, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -286,14 +299,32 @@ func takeUpdates(room Room) []Instruction {
 	return nil
 }
 
-func (connector *Connector) boundChatRoom(request *mcp.CallToolRequest) (chatRoom, error) {
+func (connector *Connector) boundChatRoom(request *mcp.CallToolRequest, attachIfMissing bool) (chatRoom, error) {
 	trusted, err := trustedThreadID(request)
 	if err != nil {
 		return nil, err
 	}
-	room, err := connector.bindTrusted(trusted)
-	if err != nil {
-		return nil, err
+	var room Room
+	if attachIfMissing {
+		room, err = connector.bindTrusted(trusted)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		connector.mu.Lock()
+		if connector.subject != "" && connector.subject != trusted {
+			connector.mu.Unlock()
+			return nil, errors.New("Codex-owned thread metadata conflicts with the bound identity")
+		}
+		room = connector.room
+		onboarded := connector.onboarded
+		connector.mu.Unlock()
+		if room == nil {
+			return nil, errors.New("this Codex thread is not attached; call Teamup status or room_snapshot before mutating chat state")
+		}
+		if !onboarded {
+			return nil, errors.New("Teamup onboarding is not complete; wait for status or a read-only Teamup call to succeed before mutating chat state")
+		}
 	}
 	chat, ok := room.(chatRoom)
 	if !ok {
@@ -311,13 +342,33 @@ func (connector *Connector) bindTrusted(trusted string) (Room, error) {
 	if connector.room != nil {
 		return connector.room, nil
 	}
+	if connector.validate != nil {
+		if err := connector.validate(trusted); err != nil {
+			return nil, fmt.Errorf("validate Codex root thread: %w", err)
+		}
+	}
 	room, err := connector.factory(connector.ctx, trusted)
 	if err != nil {
 		return nil, fmt.Errorf("attach Teamup room: %w", err)
 	}
 	connector.subject = trusted
 	connector.room = room
+	connector.onboarded = false
 	return room, nil
+}
+
+func (connector *Connector) markOnboarded() {
+	connector.mu.Lock()
+	if connector.room != nil {
+		connector.onboarded = true
+	}
+	connector.mu.Unlock()
+}
+
+func (connector *Connector) markOnboardedAfterRead(err error) {
+	if err == nil {
+		connector.markOnboarded()
+	}
 }
 
 func trustedThreadID(request *mcp.CallToolRequest) (string, error) {
@@ -353,6 +404,7 @@ func (connector *Connector) Close(ctx context.Context) error {
 	connector.mu.Lock()
 	room := connector.room
 	connector.room = nil
+	connector.onboarded = false
 	connector.mu.Unlock()
 	if room == nil {
 		return nil
@@ -366,7 +418,7 @@ func (nopWriteCloser) Close() error { return nil }
 
 // RunMCP serves the Codex connector over the supplied stdio streams.
 func RunMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary string) error {
-	connector := newConnector(ctx, func(ctx context.Context, subject string) (Room, error) {
+	connector := newValidatedConnector(ctx, validateCodexRootThread, func(ctx context.Context, subject string) (Room, error) {
 		return newLocalRoom(ctx, subject, codexBinary)
 	})
 	defer func() {
