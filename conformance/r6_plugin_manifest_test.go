@@ -3,6 +3,7 @@
 package conformance
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -13,6 +14,82 @@ import (
 	"testing"
 	"time"
 )
+
+func TestR6ExternalManualForegroundService(t *testing.T) {
+	harness := newConformanceHarness(t)
+	pluginDirectory := filepath.Join(harness.root, "manual-fixture")
+	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	buildBinary(t, "fixture-plugin", filepath.Join(pluginDirectory, "teamup-fixture-plugin"), ".")
+	manifestData, err := os.ReadFile(filepath.Join("fixture-plugin", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(pluginDirectory, "manifest.json")
+	if err := os.WriteFile(manifestPath, manifestData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(harness.root, "manual-started")
+	fenceProbe := filepath.Join(harness.root, "manual-fence-probe")
+	configPath := filepath.Join(pluginDirectory, "config.json")
+	configData, err := json.Marshal(map[string]any{"started_file": marker, "fence_probe_file": fenceProbe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
+	project := harness.project(t, "manual-project")
+	enabled := decodeObject(t, harness.run(t, project, "plugin", "enable", "fixture.service",
+		"--startup", "manual", "--config", configPath, "--json"))
+	plugin, _ := enabled["plugin"].(map[string]any)
+	serviceID, _ := plugin["service_id"].(string)
+	if serviceID == "" {
+		t.Fatalf("manual enablement omitted service ID: %#v", enabled)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("manual enablement launched service: %v", err)
+	}
+
+	run := exec.Command(harness.teamup, "plugin", "run", "fixture.service", "--json")
+	run.Dir, run.Env = project, harness.env
+	var runOutput bytes.Buffer
+	run.Stdout, run.Stderr = &runOutput, &runOutput
+	if err := run.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := false
+	t.Cleanup(func() {
+		if !waited && run.Process != nil {
+			_ = run.Process.Kill()
+		}
+	})
+	api := harness.api(t, project)
+	operator := api.operator()
+	waitServiceAvailability(t, api, operator, serviceID, "ready")
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "started\n" {
+		t.Fatalf("manual run did not launch configured fixture: data=%q err=%v", data, err)
+	}
+	harness.run(t, project, "plugin", "stop", "fixture.service", "--json")
+	done := make(chan error, 1)
+	go func() { done <- run.Wait() }()
+	select {
+	case err := <-done:
+		waited = true
+		if err != nil {
+			t.Fatalf("foreground plugin run: %v\n%s", err, runOutput.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("foreground plugin run did not finish after stop: %s", runOutput.String())
+	}
+	if data, err := os.ReadFile(fenceProbe); err != nil || string(data) != "401\n" {
+		t.Fatalf("manual service fence probe: data=%q err=%v", data, err)
+	}
+	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
+	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
+}
 
 func TestR6ExternalPluginRegistrationCheckpoint(t *testing.T) {
 	root := t.TempDir()
@@ -93,13 +170,14 @@ func TestR6ProjectPluginEnablementCheckpoint(t *testing.T) {
 	marker := filepath.Join(harness.root, "started")
 	effects := filepath.Join(harness.root, "effects.log")
 	claimGate := filepath.Join(harness.root, "claims-enabled")
+	fenceProbe := filepath.Join(harness.root, "fence-probe")
 	if err := os.WriteFile(claimGate, []byte("enabled\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	configPath := filepath.Join(pluginDirectory, "config.json")
 	configData, err := json.Marshal(map[string]any{
 		"started_file": marker, "effects_file": effects,
-		"claim_enable_file": claimGate, "claim_interval_ms": 20,
+		"claim_enable_file": claimGate, "claim_interval_ms": 20, "fence_probe_file": fenceProbe,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -260,6 +338,9 @@ func TestR6ProjectPluginEnablementCheckpoint(t *testing.T) {
 	}
 
 	harness.run(t, project, "plugin", "stop", "fixture.service", "--json")
+	if data, err := os.ReadFile(fenceProbe); err != nil || string(data) != "401\n" {
+		t.Fatalf("fenced service credential probe: data=%q err=%v", data, err)
+	}
 	status, response := api.request(http.MethodGet, "/v1/services/"+serviceID, nil, operator)
 	stoppedService, _ := response["service"].(map[string]any)
 	if status != http.StatusOK || stoppedService["availability"] != "offline" {
@@ -275,7 +356,7 @@ func TestR6ProjectPluginEnablementCheckpoint(t *testing.T) {
 		t.Fatalf("disable result = %#v", disabled)
 	}
 	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
-	for _, path := range []string{manifestPath, filepath.Join(pluginDirectory, "teamup-fixture-plugin"), configPath, effects} {
+	for _, path := range []string{manifestPath, filepath.Join(pluginDirectory, "teamup-fixture-plugin"), configPath, effects, fenceProbe} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("unregister removed external file %s: %v", path, err)
 		}

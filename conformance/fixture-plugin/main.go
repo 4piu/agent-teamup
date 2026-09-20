@@ -41,6 +41,7 @@ type fixtureConfig struct {
 	EffectsFile     string `json:"effects_file,omitempty"`
 	ClaimedFile     string `json:"claimed_file,omitempty"`
 	ClaimEnableFile string `json:"claim_enable_file,omitempty"`
+	FenceProbeFile  string `json:"fence_probe_file,omitempty"`
 	ClaimIntervalMS int64  `json:"claim_interval_ms,omitempty"`
 }
 
@@ -85,6 +86,11 @@ func main() {
 	for {
 		select {
 		case <-ctx.Done():
+			if config.FenceProbeFile != "" {
+				if err := probeFencedSession(client, document, config.FenceProbeFile); err != nil {
+					fatal(err)
+				}
+			}
 			return
 		case <-ticker.C:
 			if err := publish(ctx, client, document); err != nil && ctx.Err() == nil {
@@ -105,6 +111,25 @@ func main() {
 			}
 		}
 	}
+}
+
+func probeFencedSession(client *http.Client, document bootstrapDocument, outputPath string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	body := `{"ready":true,"operations":[]}`
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		"http://teamup.local/v1/services/"+document.ServiceID+":health-and-operations", strings.NewReader(body))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "TeamupSession "+document.SessionHandle)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := client.Do(request)
+	if err != nil {
+		return fmt.Errorf("probe fenced session: %w", err)
+	}
+	response.Body.Close()
+	return os.WriteFile(outputPath, []byte(strconv.Itoa(response.StatusCode)+"\n"), 0o600)
 }
 
 func readConfig(path string) (fixtureConfig, error) {
