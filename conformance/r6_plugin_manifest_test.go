@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -34,7 +35,7 @@ func TestR6ExternalPluginRegistrationCheckpoint(t *testing.T) {
 	environment := append(os.Environ(),
 		"HOME="+filepath.Join(root, "home"),
 		"XDG_CONFIG_HOME="+filepath.Join(root, "config"),
-		"TEAMUP_FIXTURE_STARTED_FILE="+marker,
+		"TEAMUP_FIXTURE_EXECUTION_SENTINEL="+marker,
 	)
 
 	register := exec.Command(teamup, "plugin", "register", manifestPath, "--json")
@@ -90,12 +91,27 @@ func TestR6ProjectPluginEnablementCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(harness.root, "started")
-	harness.env = append(harness.env, "TEAMUP_FIXTURE_STARTED_FILE="+marker)
+	effects := filepath.Join(harness.root, "effects.log")
+	claimGate := filepath.Join(harness.root, "claims-enabled")
+	if err := os.WriteFile(claimGate, []byte("enabled\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(pluginDirectory, "config.json")
+	configData, err := json.Marshal(map[string]any{
+		"started_file": marker, "effects_file": effects,
+		"claim_enable_file": claimGate, "claim_interval_ms": 20,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
 	project := harness.project(t, "project")
 	enabled := decodeObject(t, harness.run(t, project,
-		"plugin", "enable", "fixture.service", "--startup", "with-project", "--json"))
+		"plugin", "enable", "fixture.service", "--startup", "with-project", "--config", configPath, "--json"))
 	plugin, _ := enabled["plugin"].(map[string]any)
 	if enabled["outcome"] != "succeeded" || plugin["state"] != "inactive" || plugin["enabled"] != true || plugin["service_id"] == "" {
 		t.Fatalf("enable result = %#v", enabled)
@@ -137,10 +153,112 @@ func TestR6ProjectPluginEnablementCheckpoint(t *testing.T) {
 	if liveService["availability"] != "ready" || len(operations) != 1 {
 		t.Fatalf("automatically started external fixture did not publish a ready catalog: %#v", liveService)
 	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "started\n" {
+		t.Fatalf("fixture did not receive its explicit config path: data=%q err=%v", data, err)
+	}
 	runtimeStatus := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
 	if runtimeStatus["presence_demand"] != false {
 		t.Fatalf("service process created room presence demand: %#v", runtimeStatus)
 	}
+
+	operationsResult := decodeObject(t, harness.run(t, project, "service", "operations", "fixture.service", "--json"))
+	serviceDocument, _ := operationsResult["service"].(map[string]any)
+	operationList, _ := serviceDocument["operations"].([]any)
+	if operationsResult["outcome"] != "succeeded" || serviceDocument["service_id"] != serviceID || len(operationList) != 1 {
+		t.Fatalf("service operations result = %#v", operationsResult)
+	}
+	invoked := decodeObject(t, harness.run(t, project, "service", "invoke", "fixture.service", "fixture.echo",
+		"--input", `{"text":"hello from C3"}`, "--idempotency-key", "c3-cli-success", "--json"))
+	invokedCommand := serviceCommandDocument(t, invoked)
+	result, _ := invokedCommand["result"].(map[string]any)
+	if invoked["outcome"] != "succeeded" || invokedCommand["state"] != "succeeded" || result["text"] != "hello from C3" {
+		t.Fatalf("service invoke result = %#v", invoked)
+	}
+
+	// Replaying one public admission key returns one command and produces one
+	// out-of-process effect even if the first response could have been lost.
+	request := map[string]any{
+		"operation_id": "fixture.echo", "operation_version": 1,
+		"arguments": map[string]any{"text": "idempotent"},
+	}
+	status, firstAdmission := api.requestHeaders(http.MethodPost, "/v1/services/"+serviceID+"/commands",
+		request, operator, map[string]string{"Idempotency-Key": "c3-idempotent"})
+	if status != http.StatusCreated {
+		t.Fatalf("first command admission status=%d response=%#v", status, firstAdmission)
+	}
+	status, replayedAdmission := api.requestHeaders(http.MethodPost, "/v1/services/"+serviceID+"/commands",
+		request, operator, map[string]string{"Idempotency-Key": "c3-idempotent"})
+	firstCommand := serviceCommandDocument(t, firstAdmission)
+	replayedCommand := serviceCommandDocument(t, replayedAdmission)
+	if status != http.StatusOK || replayedAdmission["idempotency_replayed"] != true ||
+		firstCommand["command_id"] != replayedCommand["command_id"] {
+		t.Fatalf("idempotent replay status=%d first=%#v replay=%#v", status, firstAdmission, replayedAdmission)
+	}
+	idempotentID, _ := firstCommand["command_id"].(string)
+	waitServiceCommandState(t, api, operator, idempotentID, "succeeded")
+	if countEffect(t, effects, idempotentID) != 1 {
+		t.Fatalf("idempotent command effect count != 1: %q", readEffects(t, effects))
+	}
+
+	// With claiming gated off, cancellation is deterministically pre-dispatch
+	// and never reaches the fixture effect ledger.
+	if err := os.Remove(claimGate); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(60 * time.Millisecond)
+	status, cancellable := api.requestHeaders(http.MethodPost, "/v1/services/"+serviceID+"/commands",
+		map[string]any{"operation_id": "fixture.echo", "operation_version": 1, "arguments": map[string]any{"text": "cancel"}},
+		operator, map[string]string{"Idempotency-Key": "c3-cancel"})
+	if status != http.StatusCreated {
+		t.Fatalf("cancellable admission status=%d response=%#v", status, cancellable)
+	}
+	cancellableCommand := serviceCommandDocument(t, cancellable)
+	cancellableID, _ := cancellableCommand["command_id"].(string)
+	status, cancelled := api.request(http.MethodPost, "/v1/service-commands/"+cancellableID+":cancel", nil, operator)
+	if status != http.StatusOK || serviceCommandDocument(t, cancelled)["state"] != "cancelled" || countEffect(t, effects, cancellableID) != 0 {
+		t.Fatalf("cancel result status=%d response=%#v effects=%q", status, cancelled, readEffects(t, effects))
+	}
+	if err := os.WriteFile(claimGate, []byte("enabled\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	failedOutput, failedErr := harness.runResult(project, "service", "invoke", serviceID, "fixture.echo",
+		"--input", `{"text":"fail","behavior":"fail"}`, "--idempotency-key", "c3-fail", "--json")
+	if failedErr == nil || exitCode(failedErr) != 6 {
+		t.Fatalf("definite failure exit=%v output=%s", failedErr, failedOutput)
+	}
+	failed := decodeObject(t, failedOutput)
+	if failed["outcome"] != "failed" || serviceCommandDocument(t, failed)["state"] != "failed" {
+		t.Fatalf("definite failure output=%#v", failed)
+	}
+
+	// The fixture records an effect and exits before reporting. Teamup exposes
+	// uncertainty, never replays it on explicit restart, and an identical-key
+	// retry returns the same record without a second effect.
+	unknownOutput, unknownErr := harness.runResult(project, "service", "invoke", "fixture.service", "fixture.echo",
+		"--input", `{"text":"uncertain","behavior":"exit_after_effect"}`, "--idempotency-key", "c3-unknown", "--json")
+	if unknownErr == nil || exitCode(unknownErr) != 7 {
+		t.Fatalf("unknown outcome exit=%v output=%s", unknownErr, unknownOutput)
+	}
+	unknown := decodeObject(t, unknownOutput)
+	unknownCommand := serviceCommandDocument(t, unknown)
+	unknownID, _ := unknownCommand["command_id"].(string)
+	if unknown["outcome"] != "outcome_unknown" || countEffect(t, effects, unknownID) != 1 {
+		t.Fatalf("unknown outcome=%#v effects=%q", unknown, readEffects(t, effects))
+	}
+	waitServiceAvailability(t, api, operator, serviceID, "offline")
+	harness.run(t, project, "plugin", "restart", "fixture.service", "--json")
+	waitServiceAvailability(t, api, operator, serviceID, "ready")
+	replayOutput, replayErr := harness.runResult(project, "service", "invoke", serviceID, "fixture.echo",
+		"--input", `{"text":"uncertain","behavior":"exit_after_effect"}`, "--idempotency-key", "c3-unknown", "--json")
+	if replayErr == nil || exitCode(replayErr) != 7 {
+		t.Fatalf("unknown replay exit=%v output=%s", replayErr, replayOutput)
+	}
+	unknownReplay := decodeObject(t, replayOutput)
+	if serviceCommandDocument(t, unknownReplay)["command_id"] != unknownID || countEffect(t, effects, unknownID) != 1 {
+		t.Fatalf("unknown replay=%#v effects=%q", unknownReplay, readEffects(t, effects))
+	}
+
 	harness.run(t, project, "plugin", "stop", "fixture.service", "--json")
 	status, response := api.request(http.MethodGet, "/v1/services/"+serviceID, nil, operator)
 	stoppedService, _ := response["service"].(map[string]any)
@@ -157,9 +275,80 @@ func TestR6ProjectPluginEnablementCheckpoint(t *testing.T) {
 		t.Fatalf("disable result = %#v", disabled)
 	}
 	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
-	for _, path := range []string{manifestPath, filepath.Join(pluginDirectory, "teamup-fixture-plugin")} {
+	for _, path := range []string{manifestPath, filepath.Join(pluginDirectory, "teamup-fixture-plugin"), configPath, effects} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("unregister removed external file %s: %v", path, err)
 		}
 	}
+}
+
+func serviceCommandDocument(t *testing.T, envelope map[string]any) map[string]any {
+	t.Helper()
+	command, ok := envelope["command"].(map[string]any)
+	if !ok {
+		t.Fatalf("response omitted service command: %#v", envelope)
+	}
+	return command
+}
+
+func waitServiceCommandState(t *testing.T, api *externalAPI, operator, commandID, want string) map[string]any {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		status, response := api.request(http.MethodGet, "/v1/service-commands/"+commandID, nil, operator)
+		if status == http.StatusOK {
+			command := serviceCommandDocument(t, response)
+			if command["state"] == want {
+				return command
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("service command %s did not reach %s", commandID, want)
+	return nil
+}
+
+func waitServiceAvailability(t *testing.T, api *externalAPI, operator, serviceID, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		status, response := api.request(http.MethodGet, "/v1/services/"+serviceID, nil, operator)
+		service, _ := response["service"].(map[string]any)
+		if status == http.StatusOK && service["availability"] == want {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("service %s did not become %s", serviceID, want)
+}
+
+func readEffects(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func countEffect(t *testing.T, path, commandID string) int {
+	t.Helper()
+	count := 0
+	for _, line := range strings.Split(strings.TrimSpace(readEffects(t, path)), "\n") {
+		if line == commandID {
+			count++
+		}
+	}
+	return count
+}
+
+func exitCode(err error) int {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	return -1
 }

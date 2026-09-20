@@ -37,6 +37,13 @@
           "text": {
             "type": "string",
             "maxLength": 4096
+          },
+          "behavior": {
+            "enum": [
+              "echo",
+              "fail",
+              "exit_after_effect"
+            ]
           }
         },
         "required": [
@@ -62,6 +69,6 @@
   ],
   "resource_disclosures": {
     "network": "Connects only to the project-local Teamup Unix socket supplied at launch.",
-    "files": "Uses no files outside an optional test-owned marker."
+    "files": "Reads the explicitly configured plugin-owned config path and may write only the test-owned paths named there."
   }
 }

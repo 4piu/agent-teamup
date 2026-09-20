@@ -159,6 +159,10 @@ func (harness *conformanceHarness) api(t *testing.T, project string) *externalAP
 }
 
 func (api *externalAPI) request(method, path string, body any, handle string) (int, map[string]any) {
+	return api.requestHeaders(method, path, body, handle, nil)
+}
+
+func (api *externalAPI) requestHeaders(method, path string, body any, handle string, headers map[string]string) (int, map[string]any) {
 	api.t.Helper()
 	var reader io.Reader
 	if body != nil {
@@ -177,6 +181,9 @@ func (api *externalAPI) request(method, path string, body any, handle string) (i
 	}
 	if handle != "" {
 		request.Header.Set("Authorization", "TeamupSession "+handle)
+	}
+	for name, value := range headers {
+		request.Header.Set(name, value)
 	}
 	response, err := api.client.Do(request)
 	if err != nil {
