@@ -4,6 +4,7 @@ package conformance
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -89,6 +90,144 @@ func TestR6ExternalManualForegroundService(t *testing.T) {
 	}
 	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
 	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
+}
+
+func TestR6ExternalManifestEvolution(t *testing.T) {
+	harness := newConformanceHarness(t)
+	pluginDirectory := filepath.Join(harness.root, "evolving-fixture")
+	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	buildBinary(t, "fixture-plugin", filepath.Join(pluginDirectory, "teamup-fixture-plugin"), ".")
+	manifestData, err := os.ReadFile(filepath.Join("fixture-plugin", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(pluginDirectory, "manifest.json")
+	if err := os.WriteFile(manifestPath, manifestData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(harness.root, "evolving-started")
+	configPath := filepath.Join(pluginDirectory, "config.json")
+	configData, err := json.Marshal(map[string]any{"started_file": marker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
+	project := harness.project(t, "evolving-project")
+	harness.run(t, project, "plugin", "enable", "fixture.service", "--startup", "manual", "--config", configPath, "--json")
+
+	mutateExternalManifest(t, manifestPath, func(document map[string]any) {
+		document["plugin_version"] = "1.1.0"
+		document["resource_disclosures"] = map[string]any{
+			"network": "Changed informational disclosure only.", "files": "No additional access.",
+		}
+	})
+	compatible := decodeObject(t, harness.run(t, project, "plugin", "status", "fixture.service", "--json"))
+	compatiblePlugin, _ := compatible["plugin"].(map[string]any)
+	disclosures, _ := compatiblePlugin["resource_disclosures"].(map[string]any)
+	if compatiblePlugin["state"] != "inactive" || compatiblePlugin["observed_version"] != "1.1.0" ||
+		disclosures["network"] != "Changed informational disclosure only." {
+		t.Fatalf("compatible manifest status = %#v", compatible)
+	}
+
+	mutateExternalManifest(t, manifestPath, func(document map[string]any) {
+		document["requested_permissions"] = []any{"service.commands", "service.publish", "room.read"}
+	})
+	needsAccess := decodeObject(t, harness.run(t, project, "plugin", "status", "fixture.service", "--json"))
+	needsAccessPlugin, _ := needsAccess["plugin"].(map[string]any)
+	if needsAccessPlugin["state"] != "needs_access" {
+		t.Fatalf("permission expansion status = %#v", needsAccess)
+	}
+	if output, err := runR6ResultWithin(harness, project, time.Second, "plugin", "run", "fixture.service", "--json"); err == nil ||
+		!bytes.Contains(output, []byte(`"plugin_incompatible"`)) {
+		t.Fatalf("needs-access plugin launch output=%s err=%v", output, err)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("needs-access launch executed plugin: %v", err)
+	}
+	approved := decodeObject(t, harness.run(t, project, "plugin", "enable", "fixture.service", "--startup", "manual", "--config", configPath, "--json"))
+	approvedPlugin, _ := approved["plugin"].(map[string]any)
+	approvedPermissions, _ := approvedPlugin["approved_permissions"].([]any)
+	effectivePermissions, _ := approvedPlugin["effective_permissions"].([]any)
+	wantPermissions := []string{"room.read", "service.commands", "service.publish"}
+	if approvedPlugin["state"] != "inactive" || !stringArrayEquals(approvedPermissions, wantPermissions) ||
+		!stringArrayEquals(effectivePermissions, wantPermissions) {
+		t.Fatalf("expanded permission approval = %#v", approved)
+	}
+	serviceID, _ := approvedPlugin["service_id"].(string)
+	harness.run(t, project, "plugin", "restart", "fixture.service", "--json")
+	api := harness.api(t, project)
+	operator := api.operator()
+	waitServiceAvailability(t, api, operator, serviceID, "ready")
+	harness.run(t, project, "plugin", "stop", "fixture.service", "--json")
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "started\n" {
+		t.Fatalf("approved expansion did not launch: data=%q err=%v", data, err)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+
+	mutateExternalManifest(t, manifestPath, func(document map[string]any) {
+		document["protocol"] = map[string]any{"min": 2, "max": 2}
+	})
+	incompatible := decodeObject(t, harness.run(t, project, "plugin", "status", "fixture.service", "--json"))
+	incompatiblePlugin, _ := incompatible["plugin"].(map[string]any)
+	if incompatiblePlugin["state"] != "incompatible" {
+		t.Fatalf("incompatible protocol status = %#v", incompatible)
+	}
+	if output, err := runR6ResultWithin(harness, project, time.Second, "plugin", "run", "fixture.service", "--json"); err == nil ||
+		!bytes.Contains(output, []byte(`"plugin_incompatible"`)) {
+		t.Fatalf("incompatible plugin launch output=%s err=%v", output, err)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("incompatible launch executed plugin: %v", err)
+	}
+	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
+	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
+}
+
+func runR6ResultWithin(harness *conformanceHarness, directory string, timeout time.Duration, arguments ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	command := exec.CommandContext(ctx, harness.teamup, arguments...)
+	command.Dir, command.Env = directory, harness.env
+	return command.CombinedOutput()
+}
+
+func stringArrayEquals(values []any, want []string) bool {
+	if len(values) != len(want) {
+		return false
+	}
+	for index, value := range values {
+		if value != want[index] {
+			return false
+		}
+	}
+	return true
+}
+
+func mutateExternalManifest(t *testing.T, path string, mutate func(map[string]any)) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	mutate(document)
+	data, err = json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestR6ExternalPluginRegistrationCheckpoint(t *testing.T) {
