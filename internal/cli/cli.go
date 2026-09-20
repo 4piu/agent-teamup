@@ -23,9 +23,14 @@ import (
 
 // Stable process exit codes.
 const (
-	ExitOK      = 0
-	ExitFailure = 1
-	ExitUsage   = 2
+	ExitOK               = 0
+	ExitFailure          = 1
+	ExitUsage            = 2
+	ExitNotFoundConflict = 3
+	ExitUnavailable      = 4
+	ExitForbidden        = 5
+	ExitOperationFailed  = 6
+	ExitOutcomeUnknown   = 7
 )
 
 const testCommandsEnvironment = "TEAMUP_ENABLE_TEST_COMMANDS"
@@ -66,6 +71,8 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 		return runConnector(args[1:], stdin, stdout, stderr)
 	case "plugin":
 		return runPlugin(args[1:], stdout, stderr)
+	case "service":
+		return runService(args[1:], stdin, stdout, stderr)
 	case "__server-child":
 		if len(args) != 1 {
 			return usageError(stderr, "invalid internal server command")
@@ -362,6 +369,8 @@ func writeUsage(w io.Writer) {
   teamup plugin enable <plugin-id> [--startup manual|with-project] [--config PATH] [--json]
   teamup plugin disable <plugin-id> [--json]
   teamup plugin status [plugin-id] [--json]
+  teamup service operations <service> [--json]
+  teamup service invoke <service> <operation-id> [--input JSON] [--idempotency-key KEY] [--correlation-id ID] [--yes] [--json]
   teamup version [--json]
   teamup help
 `)
