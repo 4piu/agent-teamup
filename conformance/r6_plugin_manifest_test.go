@@ -305,6 +305,78 @@ func TestR6ServerCrashDoesNotReplayServiceEffect(t *testing.T) {
 	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
 }
 
+func TestR6OrderlyShutdownDoesNotReplayServiceEffect(t *testing.T) {
+	harness := newConformanceHarness(t)
+	pluginDirectory := filepath.Join(harness.root, "shutdown-fixture")
+	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	buildBinary(t, "fixture-plugin", filepath.Join(pluginDirectory, "teamup-fixture-plugin"), ".")
+	manifestData, err := os.ReadFile(filepath.Join("fixture-plugin", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(pluginDirectory, "manifest.json")
+	if err := os.WriteFile(manifestPath, manifestData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	effects := filepath.Join(harness.root, "shutdown-effects.log")
+	configPath := filepath.Join(pluginDirectory, "config.json")
+	configData, err := json.Marshal(map[string]any{"effects_file": effects, "claim_interval_ms": 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
+	project := harness.project(t, "shutdown-project")
+	enabled := decodeObject(t, harness.run(t, project, "plugin", "enable", "fixture.service",
+		"--startup", "with-project", "--config", configPath, "--json"))
+	plugin, _ := enabled["plugin"].(map[string]any)
+	serviceID, _ := plugin["service_id"].(string)
+	harness.run(t, project, "server", "down", "--force")
+	harness.run(t, project, "server", "up", "-d")
+	api := harness.api(t, project)
+	operator := api.operator()
+	waitServiceAvailability(t, api, operator, serviceID, "ready")
+	request := map[string]any{
+		"operation_id": "fixture.echo", "operation_version": 1,
+		"arguments": map[string]any{"text": "shutdown", "behavior": "hang_after_effect"},
+	}
+	status, admitted := api.requestHeaders(http.MethodPost, "/v1/services/"+serviceID+"/commands",
+		request, operator, map[string]string{"Idempotency-Key": "c3-orderly-shutdown"})
+	if status != http.StatusCreated {
+		t.Fatalf("shutdown command admission status=%d response=%#v", status, admitted)
+	}
+	commandID, _ := serviceCommandDocument(t, admitted)["command_id"].(string)
+	waitEffect(t, effects, commandID)
+	status, beforeShutdown := api.request(http.MethodGet, "/v1/service-commands/"+commandID, nil, operator)
+	if status != http.StatusOK || serviceCommandDocument(t, beforeShutdown)["state"] != "dispatched" {
+		t.Fatalf("command before shutdown status=%d response=%#v", status, beforeShutdown)
+	}
+
+	harness.run(t, project, "server", "down", "--force")
+	harness.run(t, project, "server", "up", "-d")
+	restartedAPI := harness.api(t, project)
+	restartedOperator := restartedAPI.operator()
+	waitServiceAvailability(t, restartedAPI, restartedOperator, serviceID, "ready")
+	status, reconciled := restartedAPI.request(http.MethodGet, "/v1/service-commands/"+commandID, nil, restartedOperator)
+	if status != http.StatusOK || serviceCommandDocument(t, reconciled)["state"] != "outcome_unknown" ||
+		countEffect(t, effects, commandID) != 1 {
+		t.Fatalf("shutdown reconciliation status=%d response=%#v effects=%q", status, reconciled, readEffects(t, effects))
+	}
+	status, replayed := restartedAPI.requestHeaders(http.MethodPost, "/v1/services/"+serviceID+"/commands",
+		request, restartedOperator, map[string]string{"Idempotency-Key": "c3-orderly-shutdown"})
+	if status != http.StatusOK || serviceCommandDocument(t, replayed)["command_id"] != commandID ||
+		countEffect(t, effects, commandID) != 1 {
+		t.Fatalf("post-shutdown replay status=%d response=%#v effects=%q", status, replayed, readEffects(t, effects))
+	}
+	harness.run(t, project, "plugin", "stop", "fixture.service", "--json")
+	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
+	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
+}
+
 func TestR6EnableDisableEventSnapshotAndLiveFence(t *testing.T) {
 	harness := newConformanceHarness(t)
 	pluginDirectory := filepath.Join(harness.root, "commit-fixture")
