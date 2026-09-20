@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -464,6 +465,169 @@ func TestR6EnableDisableEventSnapshotAndLiveFence(t *testing.T) {
 	for _, path := range []string{manifestPath, filepath.Join(pluginDirectory, "teamup-fixture-plugin"), configPath} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("cleanup removed external file %s: %v", path, err)
+		}
+	}
+}
+
+func TestR6ExternalCredentialBoundary(t *testing.T) {
+	harness := newConformanceHarness(t)
+	const ambientSecret = "c3-ambient-secret-must-not-cross-host-boundary"
+	harness.env = append(harness.env, "TEAMUP_C3_AMBIENT_SECRET="+ambientSecret)
+	pluginDirectory := filepath.Join(harness.root, "boundary-fixture")
+	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pluginExecutable := filepath.Join(pluginDirectory, "teamup-fixture-plugin")
+	buildBinary(t, "fixture-plugin", pluginExecutable, ".")
+	manifestData, err := os.ReadFile(filepath.Join("fixture-plugin", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(pluginDirectory, "manifest.json")
+	if err := os.WriteFile(manifestPath, manifestData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	boundaryPath := filepath.Join(pluginDirectory, "boundary-report.json")
+	configPath := filepath.Join(pluginDirectory, "config.json")
+	configData, err := json.Marshal(map[string]any{"boundary_report_file": boundaryPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	registerOutput := harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
+	project := harness.project(t, "boundary-project")
+	enableOutput := harness.run(t, project, "plugin", "enable", "fixture.service",
+		"--startup", "manual", "--config", configPath, "--json")
+	restartOutput := harness.run(t, project, "plugin", "restart", "fixture.service", "--json")
+	api := harness.api(t, project)
+	operator := api.operator()
+	var report struct {
+		PID           int      `json:"pid"`
+		SessionHandle string   `json:"session_handle"`
+		Arguments     []string `json:"arguments"`
+		Environment   []string `json:"environment"`
+		ConfigPath    string   `json:"config_path"`
+	}
+	waitJSONFile(t, boundaryPath, &report)
+	if report.PID <= 1 || report.SessionHandle == "" || report.ConfigPath != configPath {
+		t.Fatalf("invalid fixture boundary report: pid_valid=%t handle_present=%t config_matches=%t",
+			report.PID > 1, report.SessionHandle != "", report.ConfigPath == configPath)
+	}
+	waitServiceAvailability(t, api, operator, serviceIDFromEnablement(t, enableOutput), "ready")
+	arguments := strings.Join(report.Arguments, "\x00")
+	environment := strings.Join(report.Environment, "\x00")
+	handleInArguments := strings.Contains(arguments, report.SessionHandle)
+	handleInEnvironment := strings.Contains(environment, report.SessionHandle)
+	configInArguments := strings.Contains(arguments, configPath)
+	configInEnvironment := strings.Contains(environment, configPath)
+	ambientInEnvironment := strings.Contains(environment, ambientSecret)
+	bootstrapDescriptorPresent := strings.Contains(environment, "TEAMUP_BOOTSTRAP_FD=3")
+	if handleInArguments || handleInEnvironment || configInArguments || configInEnvironment ||
+		ambientInEnvironment || !bootstrapDescriptorPresent {
+		t.Fatalf("invalid fixture process boundary: handle_in_args=%t handle_in_env=%t config_in_args=%t config_in_env=%t ambient_in_env=%t bootstrap_descriptor_present=%t",
+			handleInArguments, handleInEnvironment, configInArguments, configInEnvironment,
+			ambientInEnvironment, bootstrapDescriptorPresent)
+	}
+	procRoot := filepath.Join("/proc", strconv.Itoa(report.PID))
+	procArguments, err := os.ReadFile(filepath.Join(procRoot, "cmdline"))
+	if err != nil {
+		t.Fatalf("read fixture command line: %v", err)
+	}
+	procEnvironment, err := os.ReadFile(filepath.Join(procRoot, "environ"))
+	if err != nil {
+		t.Fatalf("read fixture environment: %v", err)
+	}
+	if bytes.Contains(procArguments, []byte(report.SessionHandle)) || bytes.Contains(procEnvironment, []byte(report.SessionHandle)) ||
+		bytes.Contains(procArguments, []byte(configPath)) || bytes.Contains(procEnvironment, []byte(configPath)) ||
+		bytes.Contains(procEnvironment, []byte(ambientSecret)) {
+		t.Fatal("independent /proc scan found authority outside the inherited bootstrap document")
+	}
+	statusOutput := harness.run(t, project, "plugin", "status", "fixture.service", "--json")
+	serverOutput := harness.run(t, project, "server", "status", "--json")
+	operationsOutput := harness.run(t, project, "service", "operations", "fixture.service", "--json")
+	publicOutput := bytes.Join([][]byte{registerOutput, enableOutput, restartOutput, statusOutput, serverOutput, operationsOutput}, nil)
+	if bytes.Contains(publicOutput, []byte(report.SessionHandle)) {
+		t.Fatal("public CLI/status output exposed the service session handle")
+	}
+	// The fixture-owned report intentionally captures its received credential
+	// for comparison. Teamup-owned trees must never contain that raw value.
+	assertSecretAbsentFromTrees(t, report.SessionHandle,
+		filepath.Join(harness.root, "config"), filepath.Join(harness.root, "data"),
+		filepath.Join(harness.root, "state"), project, harnessEnvironment(harness.env, "XDG_RUNTIME_DIR"))
+	harness.run(t, project, "plugin", "stop", "fixture.service", "--json")
+	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
+	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
+}
+
+func serviceIDFromEnablement(t *testing.T, output []byte) string {
+	t.Helper()
+	document := decodeObject(t, output)
+	plugin, _ := document["plugin"].(map[string]any)
+	serviceID, _ := plugin["service_id"].(string)
+	if serviceID == "" {
+		t.Fatalf("enablement omitted service ID: %#v", document)
+	}
+	return serviceID
+}
+
+func waitJSONFile(t *testing.T, path string, target any) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			if err := json.Unmarshal(data, target); err != nil {
+				t.Fatalf("decode %s: %v", path, err)
+			}
+			return
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("file did not appear: %s", path)
+}
+
+func harnessEnvironment(environment []string, name string) string {
+	prefix := name + "="
+	for index := len(environment) - 1; index >= 0; index-- {
+		if strings.HasPrefix(environment[index], prefix) {
+			return strings.TrimPrefix(environment[index], prefix)
+		}
+	}
+	return ""
+}
+
+func assertSecretAbsentFromTrees(t *testing.T, secret string, roots ...string) {
+	t.Helper()
+	for _, root := range roots {
+		if root == "" {
+			continue
+		}
+		err := filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
+			if errors.Is(walkErr, os.ErrNotExist) {
+				return nil
+			}
+			if walkErr != nil {
+				return walkErr
+			}
+			if !info.Mode().IsRegular() {
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if bytes.Contains(data, []byte(secret)) {
+				return errors.New("service session handle found in " + path)
+			}
+			return nil
+		})
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
 		}
 	}
 }

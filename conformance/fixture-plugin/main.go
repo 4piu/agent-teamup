@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -37,12 +38,13 @@ type bootstrapDocument struct {
 }
 
 type fixtureConfig struct {
-	StartedFile     string `json:"started_file,omitempty"`
-	EffectsFile     string `json:"effects_file,omitempty"`
-	ClaimedFile     string `json:"claimed_file,omitempty"`
-	ClaimEnableFile string `json:"claim_enable_file,omitempty"`
-	FenceProbeFile  string `json:"fence_probe_file,omitempty"`
-	ClaimIntervalMS int64  `json:"claim_interval_ms,omitempty"`
+	StartedFile        string `json:"started_file,omitempty"`
+	EffectsFile        string `json:"effects_file,omitempty"`
+	ClaimedFile        string `json:"claimed_file,omitempty"`
+	ClaimEnableFile    string `json:"claim_enable_file,omitempty"`
+	FenceProbeFile     string `json:"fence_probe_file,omitempty"`
+	BoundaryReportFile string `json:"boundary_report_file,omitempty"`
+	ClaimIntervalMS    int64  `json:"claim_interval_ms,omitempty"`
 }
 
 func main() {
@@ -61,6 +63,11 @@ func main() {
 	config, err := readConfig(document.ConfigPath)
 	if err != nil {
 		fatal(err)
+	}
+	if config.BoundaryReportFile != "" {
+		if err := writeBoundaryReport(config.BoundaryReportFile, document); err != nil {
+			fatal(err)
+		}
 	}
 	client := unixClient(document.SocketPath)
 	defer client.CloseIdleConnections()
@@ -111,6 +118,49 @@ func main() {
 			}
 		}
 	}
+}
+
+func writeBoundaryReport(path string, document bootstrapDocument) error {
+	report := struct {
+		PID           int      `json:"pid"`
+		SessionHandle string   `json:"session_handle"`
+		Arguments     []string `json:"arguments"`
+		Environment   []string `json:"environment"`
+		ConfigPath    string   `json:"config_path"`
+	}{
+		PID: os.Getpid(), SessionHandle: document.SessionHandle,
+		Arguments: append([]string(nil), os.Args...), Environment: append([]string(nil), os.Environ()...),
+		ConfigPath: document.ConfigPath,
+	}
+	data, err := json.Marshal(report)
+	if err != nil {
+		return fmt.Errorf("encode boundary report: %w", err)
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".teamup-boundary-*")
+	if err != nil {
+		return fmt.Errorf("create boundary report: %w", err)
+	}
+	temporaryPath := file.Name()
+	defer os.Remove(temporaryPath)
+	if err := file.Chmod(0o600); err != nil {
+		file.Close()
+		return fmt.Errorf("protect boundary report: %w", err)
+	}
+	if _, err := file.Write(data); err != nil {
+		file.Close()
+		return fmt.Errorf("write boundary report: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		file.Close()
+		return fmt.Errorf("sync boundary report: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("close boundary report: %w", err)
+	}
+	if err := os.Rename(temporaryPath, path); err != nil {
+		return fmt.Errorf("publish boundary report: %w", err)
+	}
+	return nil
 }
 
 func probeFencedSession(client *http.Client, document bootstrapDocument, outputPath string) error {
