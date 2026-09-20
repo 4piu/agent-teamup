@@ -1,0 +1,376 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/session"
+)
+
+const maxPublicEventBytes = 64 << 10
+
+type cohortDocument struct {
+	ChannelID string   `json:"channel_id"`
+	MemberIDs []string `json:"member_ids"`
+}
+
+type callerDocument struct {
+	Role        string `json:"role"`
+	MemberID    string `json:"member_id,omitempty"`
+	InboxCursor *int64 `json:"inbox_cursor,omitempty"`
+}
+
+type snapshotDocument struct {
+	Project         map[string]string     `json:"project"`
+	ThroughSequence int64                 `json:"through_sequence"`
+	Members         []memberDocument      `json:"members"`
+	Channels        []channelDocument     `json:"channels"`
+	Cohorts         []cohortDocument      `json:"cohorts"`
+	Instructions    []instructionDocument `json:"instructions"`
+	Caller          callerDocument        `json:"caller"`
+	Live            chat.LiveSnapshot     `json:"live"`
+}
+
+func (server *Server) getProject(writer http.ResponseWriter, _ *http.Request, _ session.Session, _ chat.Actor) {
+	writeJSON(writer, http.StatusOK, map[string]string{"project_id": server.repository.ProjectID()})
+}
+
+func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Request, caller session.Session, _ chat.Actor) {
+	durable, err := server.repository.ReadDurableSnapshot(request.Context())
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	live, err := server.repository.ReadLiveSnapshot(request.Context())
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	liveByMember := make(map[string]chat.LiveMember, len(live.Members))
+	for _, member := range live.Members {
+		liveByMember[member.MemberID] = member
+	}
+	document := snapshotDocument{
+		Project: map[string]string{"project_id": durable.ProjectID}, ThroughSequence: durable.ThroughSequence,
+		Members: make([]memberDocument, 0, len(durable.Members)), Channels: make([]channelDocument, 0, len(durable.Channels)),
+		Cohorts: make([]cohortDocument, 0, len(durable.Cohorts)), Instructions: instructionsToDocuments(durable.Instructions),
+		Caller: callerDocument{Role: string(caller.Role), MemberID: caller.ActingMemberID}, Live: live,
+	}
+	for _, member := range durable.Members {
+		member.Online = liveByMember[member.ID].Online
+		document.Members = append(document.Members, memberToDocument(member))
+	}
+	for _, channel := range durable.Channels {
+		document.Channels = append(document.Channels, channelToDocument(channel))
+	}
+	for _, cohort := range durable.Cohorts {
+		document.Cohorts = append(document.Cohorts, cohortDocument{ChannelID: cohort.ChannelID, MemberIDs: nonNilStrings(cohort.MemberIDs)})
+	}
+	if caller.ActingMemberID != "" {
+		cursor := durable.InboxCursors[caller.ActingMemberID]
+		document.Caller.InboxCursor = &cursor
+	}
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		writeError(writer, apiError{Status: http.StatusInternalServerError, Code: "internal_error", Message: "could not encode synchronization snapshot"})
+		return
+	}
+	if len(encoded) > server.maxSnapshotBytes {
+		writeError(writer, apiError{Status: http.StatusRequestEntityTooLarge, Code: "content_too_large", Message: "synchronization snapshot exceeds the encoded size limit"})
+		return
+	}
+	writer.Header().Set("Content-Type", "application/json")
+	writer.WriteHeader(http.StatusOK)
+	_, _ = writer.Write(append(encoded, '\n'))
+}
+
+func (server *Server) putAgentStatus(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
+	var body chat.AgentStatusRequest
+	if err := decodeStrictLimit(request, &body, maxAgentStatusBodyBytes); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	credential, err := session.ParseAuthorizationHeader(request.Header)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	status, err := server.repository.PublishAgentStatus(request.Context(), credential, body)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	writeJSON(writer, http.StatusOK, status)
+}
+
+type publicDurableEventDocument struct {
+	Sequence         int64  `json:"sequence"`
+	EventType        string `json:"event_type"`
+	CommittedAt      string `json:"committed_at"`
+	ActorRole        string `json:"actor_role"`
+	ActorMemberID    string `json:"actor_member_id,omitempty"`
+	ResourceType     string `json:"resource_type"`
+	ResourceID       string `json:"resource_id"`
+	ResourceRevision *int64 `json:"resource_revision,omitempty"`
+	CorrelationID    string `json:"correlation_id,omitempty"`
+}
+
+func durableEventDocument(event chat.PublicDurableEvent) publicDurableEventDocument {
+	return publicDurableEventDocument{
+		Sequence: event.Sequence, EventType: event.EventType, CommittedAt: formatTime(event.CommittedAt),
+		ActorRole: event.ActorRole, ActorMemberID: event.ActorMemberID, ResourceType: event.ResourceType,
+		ResourceID: event.ResourceID, ResourceRevision: event.ResourceRevision, CorrelationID: event.CorrelationID,
+	}
+}
+
+func (server *Server) events(writer http.ResponseWriter, request *http.Request) {
+	if !server.requireReady(writer) {
+		return
+	}
+	if request.Header.Get("Accept") != "text/event-stream" {
+		writeError(writer, invalidRequest(errors.New("Accept must be text/event-stream")))
+		return
+	}
+	after, err := eventCursor(request)
+	if err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	credential, err := session.ParseAuthorizationHeader(request.Header)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	registration, auth, err := server.repository.RegisterLive(request.Context(), credential)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	defer server.repository.UnregisterLive(registration)
+	if !server.beginStream() {
+		writeError(writer, apiError{Status: http.StatusServiceUnavailable, Code: "server_stopping", Message: "server is not ready"})
+		return
+	}
+	defer server.endStream()
+	live, err := server.repository.CaptureLive(request.Context(), registration)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	initialLive, err := encodeSSE("", "live.snapshot", live)
+	if err != nil || len(initialLive) > server.maxSnapshotBytes {
+		writeError(writer, apiError{Status: http.StatusRequestEntityTooLarge, Code: "content_too_large", Message: "initial live snapshot exceeds the encoded size limit"})
+		return
+	}
+	buffered, err := server.repository.DrainLive(registration)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	initialBuffered, err := encodeLiveEvents(buffered)
+	if err != nil {
+		writeError(writer, apiError{Status: http.StatusInternalServerError, Code: "internal_error", Message: "could not encode live projection"})
+		return
+	}
+	page, err := server.repository.ListPublicEvents(request.Context(), after, 100)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	if _, ok := writer.(http.Flusher); !ok {
+		writeError(writer, apiError{Status: http.StatusInternalServerError, Code: "internal_error", Message: "streaming is not supported"})
+		return
+	}
+	writer.Header().Set("Content-Type", "text/event-stream")
+	writer.Header().Set("Cache-Control", "no-store")
+	writer.Header().Set("X-Accel-Buffering", "no")
+	writer.WriteHeader(http.StatusOK)
+	if !server.writeSSE(writer, initialLive) || !server.writeSSE(writer, initialBuffered) {
+		return
+	}
+	cursor := after
+	if !server.writeDurablePages(writer, request, &cursor, page) {
+		return
+	}
+
+	keepalive := time.NewTicker(server.sseKeepalive)
+	defer keepalive.Stop()
+	lease := time.NewTimer(time.Until(auth.ExpiresAt))
+	defer lease.Stop()
+	for {
+		select {
+		case <-request.Context().Done():
+			return
+		case <-server.streamContext.Done():
+			return
+		case <-registration.Done():
+			return
+		case <-registration.Wake():
+			values, drainErr := server.repository.DrainLive(registration)
+			if drainErr != nil {
+				return
+			}
+			encoded, encodeErr := encodeLiveEvents(values)
+			if encodeErr != nil || !server.writeSSE(writer, encoded) {
+				return
+			}
+		case <-registration.DurableWake():
+			if !server.scanDurable(writer, request, &cursor) {
+				return
+			}
+		case <-keepalive.C:
+			if !server.scanDurable(writer, request, &cursor) || !server.writeSSE(writer, []byte(": keepalive\n\n")) {
+				return
+			}
+		case <-lease.C:
+			current, lookupErr := server.repository.LookupSession(request.Context(), credential)
+			if lookupErr != nil {
+				return
+			}
+			delay := time.Until(current.ExpiresAt)
+			if delay <= 0 {
+				return
+			}
+			lease.Reset(delay)
+		}
+	}
+}
+
+func eventCursor(request *http.Request) (int64, error) {
+	if err := validateQuery(request, "after_sequence"); err != nil {
+		return 0, err
+	}
+	queryValues, queryPresent := request.URL.Query()["after_sequence"]
+	headerValues := request.Header.Values("Last-Event-ID")
+	if len(headerValues) > 1 {
+		return 0, errors.New("Last-Event-ID must appear at most once")
+	}
+	if !queryPresent && len(headerValues) == 0 {
+		return 0, errors.New("after_sequence or Last-Event-ID is required")
+	}
+	parse := func(value, name string) (int64, error) {
+		if value == "" || strings.TrimSpace(value) != value {
+			return 0, fmt.Errorf("invalid %s", name)
+		}
+		cursor, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || cursor < 0 || strconv.FormatInt(cursor, 10) != value {
+			return 0, fmt.Errorf("invalid %s", name)
+		}
+		return cursor, nil
+	}
+	var queryCursor, headerCursor int64
+	var err error
+	if queryPresent {
+		queryCursor, err = parse(queryValues[0], "after_sequence")
+		if err != nil {
+			return 0, err
+		}
+	}
+	if len(headerValues) == 1 {
+		headerCursor, err = parse(headerValues[0], "Last-Event-ID")
+		if err != nil {
+			return 0, err
+		}
+	}
+	if queryPresent && len(headerValues) == 1 && queryCursor != headerCursor {
+		return 0, errors.New("after_sequence and Last-Event-ID must match")
+	}
+	if queryPresent {
+		return queryCursor, nil
+	}
+	return headerCursor, nil
+}
+
+func encodeSSE(id, event string, value any) ([]byte, error) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var result bytes.Buffer
+	if id != "" {
+		fmt.Fprintf(&result, "id: %s\n", id)
+	}
+	fmt.Fprintf(&result, "event: %s\ndata: %s\n\n", event, data)
+	return result.Bytes(), nil
+}
+
+func encodeLiveEvents(events []chat.LiveEvent) ([]byte, error) {
+	var result bytes.Buffer
+	for _, event := range events {
+		var value any
+		switch event.Kind {
+		case "live.member":
+			value = event.Member
+		case "live.runtime":
+			value = event.Runtime
+		default:
+			return nil, errors.New("invalid live event kind")
+		}
+		encoded, err := encodeSSE("", event.Kind, value)
+		if err != nil {
+			return nil, err
+		}
+		result.Write(encoded)
+	}
+	return result.Bytes(), nil
+}
+
+func (server *Server) scanDurable(writer http.ResponseWriter, request *http.Request, cursor *int64) bool {
+	page, err := server.repository.ListPublicEvents(request.Context(), *cursor, 100)
+	if err != nil {
+		return false
+	}
+	return server.writeDurablePages(writer, request, cursor, page)
+}
+
+func (server *Server) writeDurablePages(writer http.ResponseWriter, request *http.Request, cursor *int64, page chat.PublicEventPage) bool {
+	for {
+		lastWritten := *cursor
+		for _, event := range page.Events {
+			encoded, err := encodeSSE(strconv.FormatInt(event.Sequence, 10), "durable.event", durableEventDocument(event))
+			if err != nil || len(encoded) > maxPublicEventBytes || !server.writeSSE(writer, encoded) {
+				return false
+			}
+			lastWritten = event.Sequence
+		}
+		if page.ThroughSequence > lastWritten {
+			encoded, err := encodeSSE(strconv.FormatInt(page.ThroughSequence, 10), "durable.cursor", map[string]int64{"through_sequence": page.ThroughSequence})
+			if err != nil || !server.writeSSE(writer, encoded) {
+				return false
+			}
+		}
+		*cursor = page.ThroughSequence
+		if !page.HasMore {
+			return true
+		}
+		var err error
+		page, err = server.repository.ListPublicEvents(request.Context(), *cursor, 100)
+		if err != nil {
+			return false
+		}
+	}
+}
+
+func (server *Server) writeSSE(writer http.ResponseWriter, data []byte) bool {
+	if len(data) == 0 {
+		return true
+	}
+	controller := http.NewResponseController(writer)
+	if err := controller.SetWriteDeadline(time.Now().Add(server.sseWriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return false
+	}
+	if _, err := writer.Write(data); err != nil {
+		return false
+	}
+	if err := controller.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return false
+	}
+	return true
+}

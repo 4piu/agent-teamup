@@ -1,0 +1,772 @@
+//go:build linux
+
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/project"
+)
+
+var ErrOnDemandDisabled = errors.New("on-demand activation is disabled")
+
+const stopTimeout = 5 * time.Second
+
+// Status is a non-secret snapshot of one project runtime.
+type Status struct {
+	ProjectID      string `json:"project_id"`
+	State          string `json:"state"`
+	PID            int    `json:"pid"`
+	SocketPath     string `json:"socket_path"`
+	OnDemand       bool   `json:"on_demand"`
+	ManualHold     bool   `json:"manual_hold"`
+	PresenceDemand bool   `json:"presence_demand"`
+}
+
+type resolvedProject struct {
+	project project.Project
+	paths   localruntime.Paths
+	config  projectConfig
+}
+
+type startOptions struct {
+	manual          bool
+	foreground      bool
+	requireOnDemand bool
+	idleGrace       time.Duration
+}
+
+// Init creates or reuses the binding for path.
+func Init(ctx context.Context, path string) (project.Project, error) {
+	if path == "" {
+		var err error
+		path, err = os.Getwd()
+		if err != nil {
+			return project.Project{}, err
+		}
+	}
+	return project.Init(ctx, path)
+}
+
+// SetOnDemand persists the activation preference without changing a server.
+func SetOnDemand(ctx context.Context, start string, enabled bool) (Status, error) {
+	resolved, err := resolve(ctx, start)
+	if err != nil {
+		return Status{}, err
+	}
+	lock, err := localruntime.AcquireLifecycleLock(ctx, resolved.paths.LifecycleLock)
+	if err != nil {
+		return Status{}, err
+	}
+	defer lock.Release()
+	resolved.config, err = readConfig(filepath.Join(resolved.paths.ConfigDir, "config.json"))
+	if err != nil {
+		return Status{}, err
+	}
+	resolved.config.OnDemand = enabled
+	if err := writeConfig(filepath.Join(resolved.paths.ConfigDir, "config.json"), resolved.config); err != nil {
+		return Status{}, err
+	}
+	return statusUnlocked(resolved), nil
+}
+
+// Ensure starts without a manual hold only when on-demand is enabled.
+func Ensure(ctx context.Context, start string) (Status, error) {
+	resolved, err := resolve(ctx, start)
+	if err != nil {
+		return Status{}, err
+	}
+	status, _, err := startOrReuse(ctx, resolved, startOptions{requireOnDemand: true, idleGrace: selectedIdleGrace()})
+	return status, err
+}
+
+// Up starts or reuses a server with an in-memory manual hold. When foreground
+// is true and this call starts the child, Up waits for that child to exit.
+func Up(ctx context.Context, start string, foreground bool) (Status, error) {
+	resolved, err := resolve(ctx, start)
+	if err != nil {
+		return Status{}, err
+	}
+	status, child, err := startOrReuse(ctx, resolved, startOptions{manual: true, foreground: foreground, idleGrace: selectedIdleGrace()})
+	if err != nil || child == nil || !foreground {
+		return status, err
+	}
+	err = child.Wait()
+	if err == nil {
+		status.State = "not_running"
+		status.PID = 0
+		status.ManualHold = false
+	}
+	return status, err
+}
+
+// GetStatus validates descriptor, process identity, socket, and health.
+func GetStatus(ctx context.Context, start string) (Status, error) {
+	resolved, err := resolve(ctx, start)
+	if err != nil {
+		return Status{}, err
+	}
+	lock, err := localruntime.AcquireLifecycleLock(ctx, resolved.paths.LifecycleLock)
+	if err != nil {
+		return Status{}, err
+	}
+	defer lock.Release()
+	return inspectLocked(ctx, resolved, false)
+}
+
+// Down stops the current server without changing on-demand configuration.
+func Down(ctx context.Context, start string, force bool) (Status, error) {
+	resolved, err := resolve(ctx, start)
+	if err != nil {
+		return Status{}, err
+	}
+	lock, err := localruntime.AcquireLifecycleLock(ctx, resolved.paths.LifecycleLock)
+	if err != nil {
+		return Status{}, err
+	}
+	defer lock.Release()
+	status, descriptor, err := inspectDescriptorLocked(ctx, resolved, true)
+	if err != nil {
+		return Status{}, err
+	}
+	if descriptor == nil {
+		status.State = "not_running"
+		return status, nil
+	}
+	activator, err := localruntime.NewActivator(resolved.paths, lock)
+	if err != nil {
+		return Status{}, err
+	}
+	readyDescriptor := *descriptor
+	descriptor.State = localruntime.StateStopping
+	if err := activator.Publish(*descriptor); err != nil {
+		return Status{}, err
+	}
+	requestErr := postControl(ctx, descriptor.SocketPath, "/control/shutdown", true)
+	if requestErr != nil && !force {
+		_ = activator.Publish(readyDescriptor)
+		return Status{}, requestErr
+	}
+	if requestErr != nil && force {
+		if err := signalIdentifiedProcess(*descriptor, syscall.SIGTERM); err != nil {
+			return Status{}, err
+		}
+	}
+	deadline := time.Now().Add(stopTimeout)
+	for processMatches(*descriptor) && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return Status{}, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if processMatches(*descriptor) {
+		if !force {
+			return Status{}, errors.New("server did not stop before timeout; retry with --force")
+		}
+		if err := signalIdentifiedProcess(*descriptor, syscall.SIGKILL); err != nil {
+			return Status{}, err
+		}
+		killDeadline := time.Now().Add(time.Second)
+		for processMatches(*descriptor) && time.Now().Before(killDeadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if err := cleanupPublishedFiles(resolved.paths.SocketPath, resolved.paths.DescriptorPath); err != nil {
+		return Status{}, err
+	}
+	status.State = "not_running"
+	status.PID = 0
+	status.ManualHold = false
+	return status, nil
+}
+
+func resolve(ctx context.Context, start string) (resolvedProject, error) {
+	if start == "" {
+		var err error
+		start, err = os.Getwd()
+		if err != nil {
+			return resolvedProject{}, err
+		}
+	}
+	selected, err := project.Discover(ctx, start)
+	if err != nil {
+		return resolvedProject{}, err
+	}
+	paths, err := localruntime.ResolvePaths(selected.Binding.ProjectID)
+	if err != nil {
+		return resolvedProject{}, err
+	}
+	config, err := readConfig(filepath.Join(paths.ConfigDir, "config.json"))
+	if err != nil {
+		return resolvedProject{}, err
+	}
+	return resolvedProject{project: selected, paths: paths, config: config}, nil
+}
+
+func startOrReuse(ctx context.Context, resolved resolvedProject, options startOptions) (Status, *exec.Cmd, error) {
+	lock, err := localruntime.AcquireLifecycleLock(ctx, resolved.paths.LifecycleLock)
+	if err != nil {
+		return Status{}, nil, err
+	}
+	defer lock.Release()
+	resolved.config, err = readConfig(filepath.Join(resolved.paths.ConfigDir, "config.json"))
+	if err != nil {
+		return Status{}, nil, err
+	}
+	status, descriptor, err := inspectDescriptorLocked(ctx, resolved, true)
+	if err != nil {
+		return Status{}, nil, err
+	}
+	if descriptor != nil {
+		if descriptor.State == localruntime.StateStarting {
+			completed, completeErr := completeStartingLocked(ctx, resolved, lock, *descriptor)
+			if completeErr != nil {
+				return Status{}, nil, completeErr
+			}
+			status = completed
+			descriptor.State = localruntime.StateReady
+		}
+		if descriptor.State == localruntime.StateStopping {
+			return Status{}, nil, errors.New("server is stopping")
+		}
+		if options.manual && !status.ManualHold {
+			if err := postControl(ctx, descriptor.SocketPath, "/control/manual-hold", false); err != nil {
+				return Status{}, nil, err
+			}
+			status.ManualHold = true
+		}
+		return status, nil, nil
+	}
+	if options.requireOnDemand && !resolved.config.OnDemand {
+		return Status{}, nil, ErrOnDemandDisabled
+	}
+	if err := reconcileUnpublishedSocket(ctx, resolved.paths.SocketPath); err != nil {
+		return Status{}, nil, err
+	}
+
+	nonce, err := localruntime.NewInstanceNonce()
+	if err != nil {
+		return Status{}, nil, err
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return Status{}, nil, err
+	}
+	if options.idleGrace <= 0 {
+		options.idleGrace = DefaultIdleGrace
+	}
+	handshakeRead, handshakeWrite, err := os.Pipe()
+	if err != nil {
+		return Status{}, nil, err
+	}
+	defer handshakeRead.Close()
+	handshakeConfirmed := false
+	defer func() {
+		if !handshakeConfirmed {
+			handshakeWrite.Close()
+		}
+	}()
+	command := exec.Command(executable, "__server-child")
+	command.ExtraFiles = []*os.File{handshakeRead}
+	command.Env = append(os.Environ(),
+		childMarkerEnvironment+"=1",
+		childProjectEnvironment+"="+resolved.project.Binding.ProjectID,
+		childNonceEnvironment+"="+nonce,
+		childSocketEnvironment+"="+resolved.paths.SocketPath,
+		childLockEnvironment+"="+resolved.paths.LifecycleLock,
+		childDescEnvironment+"="+resolved.paths.DescriptorPath,
+		childManualEnvironment+"="+boolEnvironment(options.manual),
+		childIdleEnvironment+"="+options.idleGrace.String(),
+		childHandshakeEnvironment+"=3",
+	)
+	command.Stdin = nil
+	command.Stdout = nil
+	command.Stderr = nil
+	if options.foreground {
+		command.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
+	}
+	if err := command.Start(); err != nil {
+		return Status{}, nil, err
+	}
+	handshakeRead.Close()
+	startTicks, err := localruntime.ProcessStartTicks(command.Process.Pid)
+	if err != nil {
+		_ = command.Process.Kill()
+		_ = command.Wait()
+		return Status{}, nil, err
+	}
+	descriptorValue := localruntime.Descriptor{
+		FormatVersion:     localruntime.DescriptorFormatVersion,
+		ProtocolVersion:   localruntime.ProtocolVersion,
+		ProjectID:         resolved.project.Binding.ProjectID,
+		PID:               command.Process.Pid,
+		ProcessStartTicks: startTicks,
+		InstanceNonce:     nonce,
+		SocketPath:        resolved.paths.SocketPath,
+		State:             localruntime.StateStarting,
+	}
+	readyContext, cancel := context.WithTimeout(ctx, localruntime.DefaultReadinessTimeout)
+	defer cancel()
+	var health healthDocument
+	for {
+		health, err = getHealth(readyContext, resolved.paths.SocketPath)
+		if err == nil {
+			err = localruntime.ValidateHealthIdentity(descriptorValue, localruntime.HealthIdentity{
+				ProtocolVersion: health.ProtocolVersion,
+				ProjectID:       health.ProjectID,
+				InstanceNonce:   health.InstanceNonce,
+			})
+		}
+		if err == nil && health.State != "starting" {
+			err = fmt.Errorf("server reported unexpected pre-publication state %q", health.State)
+		}
+		if err == nil {
+			break
+		}
+		if readyContext.Err() != nil || !processMatches(descriptorValue) {
+			abortStarted(command, resolved.paths)
+			return Status{}, nil, fmt.Errorf("server readiness failed: %w", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	activator, err := localruntime.NewActivator(resolved.paths, lock)
+	if err != nil {
+		abortStarted(command, resolved.paths)
+		return Status{}, nil, err
+	}
+	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" && os.Getenv("TEAMUP_TEST_CRASH_BEFORE_PUBLISH") == "1" {
+		os.Exit(87)
+	}
+	if err := activator.Publish(descriptorValue); err != nil {
+		abortStarted(command, resolved.paths)
+		return Status{}, nil, err
+	}
+	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" && os.Getenv("TEAMUP_TEST_CRASH_BEFORE_HANDSHAKE") == "1" {
+		os.Exit(88)
+	}
+	if _, err := handshakeWrite.Write([]byte{1}); err != nil {
+		abortStarted(command, resolved.paths)
+		return Status{}, nil, fmt.Errorf("confirm descriptor publication: %w", err)
+	}
+	_ = handshakeWrite.Close()
+	handshakeConfirmed = true
+	for {
+		health, err = getHealth(readyContext, resolved.paths.SocketPath)
+		if err == nil {
+			err = localruntime.ValidateHealthIdentity(descriptorValue, localruntime.HealthIdentity{
+				ProtocolVersion: health.ProtocolVersion,
+				ProjectID:       health.ProjectID,
+				InstanceNonce:   health.InstanceNonce,
+			})
+		}
+		if err == nil && health.State == "ready" {
+			break
+		}
+		if err == nil {
+			err = fmt.Errorf("server reported post-publication state %q", health.State)
+		}
+		if readyContext.Err() != nil || !processMatches(descriptorValue) {
+			abortStarted(command, resolved.paths)
+			return Status{}, nil, fmt.Errorf("server publication handshake failed: %w", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	descriptorValue.State = localruntime.StateReady
+	if err := activator.Publish(descriptorValue); err != nil {
+		abortStarted(command, resolved.paths)
+		return Status{}, nil, err
+	}
+	status = statusFrom(resolved, descriptorValue, health)
+	if !options.foreground {
+		if err := command.Process.Release(); err != nil {
+			return Status{}, nil, err
+		}
+		return status, nil, nil
+	}
+	return status, command, nil
+}
+
+func inspectLocked(ctx context.Context, resolved resolvedProject, cleanStale bool) (Status, error) {
+	status, _, err := inspectDescriptorLocked(ctx, resolved, cleanStale)
+	return status, err
+}
+
+func inspectDescriptorLocked(ctx context.Context, resolved resolvedProject, cleanStale bool) (Status, *localruntime.Descriptor, error) {
+	base := statusUnlocked(resolved)
+	descriptor, err := localruntime.ReadDescriptor(resolved.paths.DescriptorPath)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) {
+		base.State = "not_running"
+		return base, nil, nil
+	}
+	if err != nil {
+		return Status{}, nil, err
+	}
+	if descriptor.ProjectID != resolved.project.Binding.ProjectID || descriptor.SocketPath != resolved.paths.SocketPath {
+		return Status{}, nil, errors.New("runtime descriptor does not match selected project paths")
+	}
+	if err := localruntime.ValidateLiveProcess(descriptor); err != nil {
+		base.State = "stale"
+		if cleanStale {
+			if err := reconcileStaleSocket(ctx, resolved.paths.SocketPath); err != nil {
+				return Status{}, nil, err
+			}
+			if err := removeDescriptor(resolved.paths.DescriptorPath); err != nil {
+				return Status{}, nil, err
+			}
+			base.State = "not_running"
+		}
+		return base, nil, nil
+	}
+	if err := validateSocket(resolved.paths.SocketPath); err != nil {
+		if cleanStale && descriptor.State == localruntime.StateStarting && errors.Is(err, os.ErrNotExist) {
+			if waitForProcessMismatch(ctx, descriptor, 2*time.Second) {
+				if cleanupErr := cleanupPublishedFiles(resolved.paths.SocketPath, resolved.paths.DescriptorPath); cleanupErr != nil {
+					return Status{}, nil, cleanupErr
+				}
+				base.State = "not_running"
+				return base, nil, nil
+			}
+		}
+		return Status{}, nil, fmt.Errorf("live server has unsafe socket: %w", err)
+	}
+	health, err := getHealth(ctx, resolved.paths.SocketPath)
+	if err != nil {
+		if cleanStale && descriptor.State == localruntime.StateStarting && connectionRefused(err) {
+			if waitForProcessMismatch(ctx, descriptor, 2*time.Second) {
+				if cleanupErr := cleanupPublishedFiles(resolved.paths.SocketPath, resolved.paths.DescriptorPath); cleanupErr != nil {
+					return Status{}, nil, cleanupErr
+				}
+				base.State = "not_running"
+				return base, nil, nil
+			}
+		}
+		return Status{}, nil, fmt.Errorf("live server health is unavailable: %w", err)
+	}
+	if err := localruntime.ValidateHealthIdentity(descriptor, localruntime.HealthIdentity{
+		ProtocolVersion: health.ProtocolVersion,
+		ProjectID:       health.ProjectID,
+		InstanceNonce:   health.InstanceNonce,
+	}); err != nil {
+		return Status{}, nil, err
+	}
+	status := statusFrom(resolved, descriptor, health)
+	return status, &descriptor, nil
+}
+
+func statusUnlocked(resolved resolvedProject) Status {
+	return Status{ProjectID: resolved.project.Binding.ProjectID, State: "not_running", OnDemand: resolved.config.OnDemand}
+}
+
+func statusFrom(resolved resolvedProject, descriptor localruntime.Descriptor, health healthDocument) Status {
+	state := "running"
+	if descriptor.State == localruntime.StateStarting || health.State == "starting" {
+		state = "starting"
+	} else if descriptor.State == localruntime.StateStopping || health.State == "stopping" {
+		state = "stopping"
+	} else if !health.ManualHold && !health.PresenceDemand {
+		state = "idle_grace"
+	}
+	return Status{
+		ProjectID:      resolved.project.Binding.ProjectID,
+		State:          state,
+		PID:            descriptor.PID,
+		SocketPath:     descriptor.SocketPath,
+		OnDemand:       resolved.config.OnDemand,
+		ManualHold:     health.ManualHold,
+		PresenceDemand: health.PresenceDemand,
+	}
+}
+
+func getHealth(ctx context.Context, socketPath string) (healthDocument, error) {
+	if err := validateSocket(socketPath); err != nil {
+		return healthDocument{}, err
+	}
+	client := unixHTTPClient(socketPath)
+	defer client.CloseIdleConnections()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://teamup/health", nil)
+	if err != nil {
+		return healthDocument{}, err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return healthDocument{}, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return healthDocument{}, fmt.Errorf("health returned HTTP %d", response.StatusCode)
+	}
+	var health healthDocument
+	decoder := json.NewDecoder(io.LimitReader(response.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&health); err != nil {
+		return healthDocument{}, err
+	}
+	return health, nil
+}
+
+func postControl(ctx context.Context, socketPath, endpoint string, lockHeld bool) error {
+	if err := validateSocket(socketPath); err != nil {
+		return err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://teamup"+endpoint, nil)
+	if err != nil {
+		return err
+	}
+	if lockHeld {
+		request.Header.Set("X-Teamup-Lifecycle-Lock", "held")
+	}
+	client := unixHTTPClient(socketPath)
+	defer client.CloseIdleConnections()
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return fmt.Errorf("control request returned HTTP %d", response.StatusCode)
+	}
+	return nil
+}
+
+func unixHTTPClient(socketPath string) *http.Client {
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		dialer := net.Dialer{}
+		return dialer.DialContext(ctx, "unix", socketPath)
+	}, DisableKeepAlives: true}
+	return &http.Client{Transport: transport, Timeout: 2 * time.Second}
+}
+
+func validateSocket(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || info.Mode()&os.ModeSocket == 0 || info.Mode()&os.ModeSymlink != 0 || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
+		return errors.New("unsafe Unix socket metadata")
+	}
+	return nil
+}
+
+func cleanupSocket(path string) error {
+	_, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := validateSocket(path); err != nil {
+		return err
+	}
+	return os.Remove(path)
+}
+
+func cleanupPublishedFiles(socketPath, descriptorPath string) error {
+	if err := cleanupSocket(socketPath); err != nil {
+		return err
+	}
+	err := os.Remove(descriptorPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func removeDescriptor(path string) error {
+	err := os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func reconcileUnpublishedSocket(ctx context.Context, path string) error {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		_, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := validateSocket(path); err != nil {
+			return err
+		}
+		probeContext, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		_, healthErr := getHealth(probeContext, path)
+		cancel()
+		if healthErr != nil && connectionRefused(healthErr) {
+			return cleanupSocket(path)
+		}
+		if time.Now().After(deadline) {
+			if healthErr == nil {
+				return errors.New("live server socket exists without a published descriptor")
+			}
+			return fmt.Errorf("ambiguous unpublished server socket: %w", healthErr)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func reconcileStaleSocket(ctx context.Context, path string) error {
+	_, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	probeContext, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	_, healthErr := getHealth(probeContext, path)
+	if healthErr == nil {
+		return errors.New("stale descriptor points at a responding socket; refusing cleanup")
+	}
+	if !connectionRefused(healthErr) {
+		return fmt.Errorf("ambiguous stale server socket: %w", healthErr)
+	}
+	return cleanupSocket(path)
+}
+
+func connectionRefused(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT)
+}
+
+func selectedIdleGrace() time.Duration {
+	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
+		if configured := os.Getenv("TEAMUP_TEST_IDLE_GRACE"); configured != "" {
+			if duration, err := time.ParseDuration(configured); err == nil && duration > 0 {
+				return duration
+			}
+		}
+	}
+	return DefaultIdleGrace
+}
+
+// SetFixturePresence changes the test-only presence demand signal.
+func SetFixturePresence(ctx context.Context, start string, active bool) error {
+	resolved, err := resolve(ctx, start)
+	if err != nil {
+		return err
+	}
+	status, descriptor, err := inspectDescriptorLockedWithoutLock(ctx, resolved)
+	_ = status
+	if err != nil {
+		return err
+	}
+	if descriptor == nil {
+		return errors.New("server is not running")
+	}
+	return postControl(ctx, descriptor.SocketPath, "/_test/presence?active="+boolWord(active), false)
+}
+
+func inspectDescriptorLockedWithoutLock(ctx context.Context, resolved resolvedProject) (Status, *localruntime.Descriptor, error) {
+	lock, err := localruntime.AcquireLifecycleLock(ctx, resolved.paths.LifecycleLock)
+	if err != nil {
+		return Status{}, nil, err
+	}
+	defer lock.Release()
+	return inspectDescriptorLocked(ctx, resolved, false)
+}
+
+func boolWord(value bool) string {
+	if value {
+		return "true"
+	}
+	return "false"
+}
+
+func processMatches(descriptor localruntime.Descriptor) bool {
+	ticks, err := localruntime.ProcessStartTicks(descriptor.PID)
+	return err == nil && ticks == descriptor.ProcessStartTicks
+}
+
+func signalIdentifiedProcess(descriptor localruntime.Descriptor, signal syscall.Signal) error {
+	if !processMatches(descriptor) {
+		return errors.New("refusing to signal process with mismatched start identity")
+	}
+	return syscall.Kill(descriptor.PID, signal)
+}
+
+func boolEnvironment(value bool) string {
+	if value {
+		return "1"
+	}
+	return "0"
+}
+
+func abortStarted(command *exec.Cmd, paths localruntime.Paths) {
+	_ = command.Process.Kill()
+	_ = command.Wait()
+	_ = cleanupPublishedFiles(paths.SocketPath, paths.DescriptorPath)
+}
+
+func completeStartingLocked(ctx context.Context, resolved resolvedProject, lock *localruntime.LifecycleLock, descriptor localruntime.Descriptor) (Status, error) {
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !processMatches(descriptor) {
+			if err := cleanupPublishedFiles(resolved.paths.SocketPath, resolved.paths.DescriptorPath); err != nil {
+				return Status{}, err
+			}
+			return Status{}, errors.New("starting server exited before publication completed")
+		}
+		health, err := getHealth(ctx, descriptor.SocketPath)
+		if err == nil {
+			if identityErr := localruntime.ValidateHealthIdentity(descriptor, localruntime.HealthIdentity{
+				ProtocolVersion: health.ProtocolVersion,
+				ProjectID:       health.ProjectID,
+				InstanceNonce:   health.InstanceNonce,
+			}); identityErr != nil {
+				return Status{}, identityErr
+			}
+			if health.State == "ready" {
+				descriptor.State = localruntime.StateReady
+				activator, err := localruntime.NewActivator(resolved.paths, lock)
+				if err != nil {
+					return Status{}, err
+				}
+				if err := activator.Publish(descriptor); err != nil {
+					return Status{}, err
+				}
+				return statusFrom(resolved, descriptor, health), nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return Status{}, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	return Status{}, errors.New("starting server did not complete publication")
+}
+
+func waitForProcessMismatch(ctx context.Context, descriptor localruntime.Descriptor, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for processMatches(descriptor) && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	return !processMatches(descriptor)
+}

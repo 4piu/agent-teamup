@@ -1,0 +1,664 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/session"
+)
+
+const (
+	maxRequestBodyBytes     = 256 << 10
+	maxAgentStatusBodyBytes = 64 << 10
+	defaultMaxSnapshotBytes = 24 << 20
+	defaultSSEKeepalive     = 15 * time.Second
+	defaultSSEWriteTimeout  = 5 * time.Second
+)
+
+// AgentBootstrapPolicy validates connector-controlled bootstrap context before
+// it can create or attach a durable agent member.
+type AgentBootstrapPolicy interface {
+	AuthorizeAgentBootstrap(context.Context, AgentBootstrapRequest) error
+}
+
+type AgentBootstrapPolicyFunc func(context.Context, AgentBootstrapRequest) error
+
+func (f AgentBootstrapPolicyFunc) AuthorizeAgentBootstrap(ctx context.Context, request AgentBootstrapRequest) error {
+	return f(ctx, request)
+}
+
+// DenyAgentBootstrap is the production default until connector configuration
+// supplies a policy implementation.
+type DenyAgentBootstrap struct{}
+
+func (DenyAgentBootstrap) AuthorizeAgentBootstrap(context.Context, AgentBootstrapRequest) error {
+	return chat.ErrForbidden
+}
+
+type Config struct {
+	Repository        *chat.Repository
+	AgentBootstrap    AgentBootstrapPolicy
+	Ready             func() bool
+	OnPresenceChanged func()
+	SSEKeepalive      time.Duration
+	SSEWriteTimeout   time.Duration
+	MaxSnapshotBytes  int
+}
+
+type Server struct {
+	repository        *chat.Repository
+	agentBootstrap    AgentBootstrapPolicy
+	ready             func() bool
+	onPresenceChanged func()
+	streamContext     context.Context
+	streamCancel      context.CancelFunc
+	stopStreams       sync.Once
+	streamMu          sync.Mutex
+	streamStopped     bool
+	activeStreams     int
+	streamsIdle       chan struct{}
+	sseKeepalive      time.Duration
+	sseWriteTimeout   time.Duration
+	maxSnapshotBytes  int
+}
+
+func New(config Config) (*Server, error) {
+	if config.Repository == nil {
+		return nil, errors.New("HTTP API requires a chat repository")
+	}
+	if config.AgentBootstrap == nil {
+		config.AgentBootstrap = DenyAgentBootstrap{}
+	}
+	if config.Ready == nil {
+		config.Ready = func() bool { return true }
+	}
+	if config.OnPresenceChanged == nil {
+		config.OnPresenceChanged = func() {}
+	}
+	if config.SSEKeepalive <= 0 {
+		config.SSEKeepalive = defaultSSEKeepalive
+	}
+	if config.SSEWriteTimeout <= 0 {
+		config.SSEWriteTimeout = defaultSSEWriteTimeout
+	}
+	if config.MaxSnapshotBytes <= 0 {
+		config.MaxSnapshotBytes = defaultMaxSnapshotBytes
+	}
+	streamContext, streamCancel := context.WithCancel(context.Background())
+	streamsIdle := make(chan struct{})
+	close(streamsIdle)
+	return &Server{
+		repository: config.Repository, agentBootstrap: config.AgentBootstrap,
+		ready: config.Ready, onPresenceChanged: config.OnPresenceChanged,
+		streamContext: streamContext, streamCancel: streamCancel,
+		streamsIdle:  streamsIdle,
+		sseKeepalive: config.SSEKeepalive, sseWriteTimeout: config.SSEWriteTimeout,
+		maxSnapshotBytes: config.MaxSnapshotBytes,
+	}, nil
+}
+
+// StopStreams promptly ends all open event streams before the HTTP server is
+// drained. It is safe to call more than once.
+func (server *Server) StopStreams() {
+	server.stopStreams.Do(func() {
+		server.streamMu.Lock()
+		server.streamStopped = true
+		server.streamMu.Unlock()
+		server.streamCancel()
+	})
+}
+
+// WaitStreams waits until every registered SSE handler has unregistered.
+func (server *Server) WaitStreams(ctx context.Context) error {
+	server.streamMu.Lock()
+	idle := server.streamsIdle
+	server.streamMu.Unlock()
+	select {
+	case <-idle:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (server *Server) beginStream() bool {
+	server.streamMu.Lock()
+	defer server.streamMu.Unlock()
+	if server.streamStopped {
+		return false
+	}
+	if server.activeStreams == 0 {
+		server.streamsIdle = make(chan struct{})
+	}
+	server.activeStreams++
+	return true
+}
+
+func (server *Server) endStream() {
+	server.streamMu.Lock()
+	defer server.streamMu.Unlock()
+	server.activeStreams--
+	if server.activeStreams == 0 {
+		close(server.streamsIdle)
+	}
+}
+
+func (server *Server) Register(mux *http.ServeMux) {
+	mux.HandleFunc("POST /v1/sessions/operator", server.operatorBootstrap)
+	mux.HandleFunc("POST /v1/sessions/agent", server.agentBootstrapHandler)
+	mux.HandleFunc("POST /v1/session:heartbeat", server.heartbeat)
+	mux.HandleFunc("DELETE /v1/session", server.closeSession)
+	mux.HandleFunc("GET /v1/members", server.authenticatedNoQuery(server.listMembers))
+	mux.HandleFunc("GET /v1/members/{member_id}", server.authenticatedNoQuery(server.getMember))
+	mux.HandleFunc("PATCH /v1/members/{member_id}", server.authenticatedNoQuery(server.updateMember))
+	// net/http wildcards must occupy a full path segment. The action routers
+	// preserve the public colon-action spelling while parsing that segment.
+	mux.HandleFunc("POST /v1/members/{member_action}", server.authenticatedNoQuery(server.memberAction))
+	mux.HandleFunc("PUT /v1/members/{member_id}/profile", server.authenticatedNoQuery(server.updateProfile))
+	mux.HandleFunc("GET /v1/channels", server.authenticatedNoQuery(server.listChannels))
+	mux.HandleFunc("POST /v1/channels", server.authenticatedNoQuery(server.createChannel))
+	mux.HandleFunc("GET /v1/channels/{channel_id}", server.authenticatedNoQuery(server.getChannel))
+	mux.HandleFunc("PATCH /v1/channels/{channel_id}", server.authenticatedNoQuery(server.updateChannel))
+	mux.HandleFunc("POST /v1/channels/{channel_action}", server.authenticatedNoQuery(server.channelAction))
+	mux.HandleFunc("GET /v1/channels/{channel_id}/cohort", server.authenticatedNoQuery(server.getCohort))
+	mux.HandleFunc("PUT /v1/channels/{channel_id}/cohort", server.authenticatedNoQuery(server.putCohort))
+	mux.HandleFunc("GET /v1/channels/{channel_id}/instructions", server.authenticatedNoQuery(server.getInstruction))
+	mux.HandleFunc("PUT /v1/channels/{channel_id}/instructions", server.authenticatedNoQuery(server.putInstruction))
+	mux.HandleFunc("POST /v1/messages", server.authenticatedNoQuery(server.createMessage))
+	mux.HandleFunc("GET /v1/messages", server.authenticated(server.listMessages))
+	mux.HandleFunc("GET /v1/messages/{message_id}", server.authenticatedNoQuery(server.getMessage))
+	mux.HandleFunc("POST /v1/messages/{message_id}/deliveries", server.authenticatedNoQuery(server.redeliverMessage))
+	mux.HandleFunc("GET /v1/deliveries", server.authenticated(server.listDeliveries))
+	mux.HandleFunc("GET /v1/deliveries/{delivery_id}", server.authenticatedNoQuery(server.getDelivery))
+	mux.HandleFunc("POST /v1/deliveries/{delivery_action}", server.deliveryActionRoute)
+	mux.HandleFunc("GET /v1/members/{member_id}/inbox", server.authenticated(server.listInbox))
+	mux.HandleFunc("GET /v1/members/{member_id}/inbox-cursor", server.authenticatedNoQuery(server.getInboxCursor))
+	mux.HandleFunc("PUT /v1/members/{member_id}/inbox-cursor", server.authenticatedNoQuery(server.putInboxCursor))
+	mux.HandleFunc("GET /v1/project", server.authenticatedNoQuery(server.getProject))
+	mux.HandleFunc("GET /v1/snapshot", server.authenticatedNoQuery(server.getSnapshot))
+	mux.HandleFunc("PUT /v1/session/agent-status", server.authenticatedNoQuery(server.putAgentStatus))
+	mux.HandleFunc("GET /v1/events", server.events)
+
+	// Methodless twins let the public API keep a JSON error envelope for method
+	// mismatches; the method-qualified patterns above remain more specific.
+	for _, pattern := range []string{
+		"/v1/sessions/operator", "/v1/sessions/agent", "/v1/session:heartbeat", "/v1/session",
+		"/v1/members", "/v1/members/{member_id}", "/v1/members/{member_id}/profile",
+		"/v1/channels", "/v1/channels/{channel_id}", "/v1/channels/{channel_id}/cohort",
+		"/v1/channels/{channel_id}/instructions", "/v1/messages", "/v1/messages/{message_id}",
+		"/v1/messages/{message_id}/deliveries", "/v1/deliveries", "/v1/deliveries/{delivery_id}",
+		"/v1/members/{member_id}/inbox", "/v1/members/{member_id}/inbox-cursor",
+		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/events",
+	} {
+		mux.HandleFunc(pattern, methodNotAllowed)
+	}
+	mux.HandleFunc("/v1/", apiNotFound)
+}
+
+func methodNotAllowed(writer http.ResponseWriter, _ *http.Request) {
+	writeError(writer, apiError{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "method is not allowed for this resource"})
+}
+
+func apiNotFound(writer http.ResponseWriter, _ *http.Request) {
+	writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
+}
+
+func (server *Server) memberAction(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
+	value := request.PathValue("member_action")
+	index := strings.LastIndexByte(value, ':')
+	if index <= 0 {
+		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
+		return
+	}
+	request.SetPathValue("member_id", value[:index])
+	switch value[index+1:] {
+	case "dismiss":
+		server.dismissMember(writer, request, snapshot, actor)
+	case "restore":
+		server.restoreMember(writer, request, snapshot, actor)
+	case "detach-current-session":
+		server.detachMember(writer, request, snapshot, actor)
+	default:
+		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
+	}
+}
+
+func (server *Server) channelAction(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
+	value := request.PathValue("channel_action")
+	index := strings.LastIndexByte(value, ':')
+	if index <= 0 || value[index+1:] != "archive" {
+		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
+		return
+	}
+	request.SetPathValue("channel_id", value[:index])
+	server.archiveChannel(writer, request, snapshot, actor)
+}
+
+func (server *Server) deliveryAction(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
+	value := request.PathValue("delivery_action")
+	index := strings.LastIndexByte(value, ':')
+	if index <= 0 {
+		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
+		return
+	}
+	request.SetPathValue("delivery_id", value[:index])
+	switch value[index+1:] {
+	case "start":
+		server.startDelivery(writer, request, snapshot, actor)
+	case "finish":
+		server.finishDelivery(writer, request, snapshot, actor)
+	default:
+		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
+	}
+}
+
+type authenticatedHandler func(http.ResponseWriter, *http.Request, session.Session, chat.Actor)
+
+func (server *Server) deliveryActionRoute(writer http.ResponseWriter, request *http.Request) {
+	value := request.PathValue("delivery_action")
+	index := strings.LastIndexByte(value, ':')
+	if index > 0 && value[index+1:] == "finish" && identity.Validate(value[:index], "del") == nil {
+		server.authenticatedFinishNoQuery(server.deliveryAction)(writer, request)
+		return
+	}
+	server.authenticatedNoQuery(server.deliveryAction)(writer, request)
+}
+
+func (server *Server) authenticatedNoQuery(next authenticatedHandler) http.HandlerFunc {
+	return server.authenticated(func(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
+		if request.URL.RawQuery != "" {
+			writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
+			return
+		}
+		next(writer, request, snapshot, actor)
+	})
+}
+
+func (server *Server) authenticated(next authenticatedHandler) http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		if !server.requireReady(writer) {
+			return
+		}
+		credential, err := session.ParseAuthorizationHeader(request.Header)
+		if err != nil {
+			writeError(writer, mapError(err))
+			return
+		}
+		snapshot, err := server.repository.Heartbeat(request.Context(), credential)
+		if err != nil {
+			server.onPresenceChanged()
+			writeError(writer, mapError(err))
+			return
+		}
+		setExpiryHeader(writer, snapshot)
+		next(writer, request, snapshot, chat.ActorFromSession(snapshot))
+	}
+}
+
+// authenticatedFinish preserves ordinary heartbeat semantics while ready. If
+// BeginDrain wins the race before that heartbeat enters repository
+// serialization, only ErrServerStopping falls back to a nonrenewing lookup.
+func (server *Server) authenticatedFinishNoQuery(next authenticatedHandler) http.HandlerFunc {
+	return server.authenticatedFinish(func(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
+		if request.URL.RawQuery != "" {
+			writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
+			return
+		}
+		next(writer, request, snapshot, actor)
+	})
+}
+
+func (server *Server) authenticatedFinish(next authenticatedHandler) http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		credential, err := session.ParseAuthorizationHeader(request.Header)
+		if err != nil {
+			writeError(writer, mapError(err))
+			return
+		}
+		var snapshot session.Session
+		if server.ready() {
+			snapshot, err = server.repository.Heartbeat(request.Context(), credential)
+			if err == nil {
+				setExpiryHeader(writer, snapshot)
+				next(writer, request, snapshot, chat.ActorFromSession(snapshot))
+				return
+			}
+			if !errors.Is(err, chat.ErrServerStopping) {
+				server.onPresenceChanged()
+				writeError(writer, mapError(err))
+				return
+			}
+		}
+		if !server.repository.IsDraining() {
+			server.requireReady(writer)
+			return
+		}
+		snapshot, err = server.repository.LookupSession(request.Context(), credential)
+		if err != nil {
+			server.onPresenceChanged()
+			writeError(writer, mapError(err))
+			return
+		}
+		setExpiryHeader(writer, snapshot)
+		next(writer, request, snapshot, chat.ActorFromSession(snapshot))
+	}
+}
+
+type OperatorBootstrapRequest struct {
+	AttachHuman *bool `json:"attach_human"`
+}
+
+type AgentBootstrapRequest struct {
+	AdapterID        string `json:"adapter_id"`
+	AdapterVersion   string `json:"adapter_version"`
+	SubjectNamespace string `json:"subject_namespace"`
+	SubjectValue     string `json:"subject_value"`
+	DisplayName      string `json:"display_name"`
+	Description      string `json:"description,omitempty"`
+}
+
+type sessionDocument struct {
+	ID             string `json:"id"`
+	Role           string `json:"role"`
+	ActingMemberID string `json:"acting_member_id,omitempty"`
+	ExpiresAt      string `json:"expires_at"`
+}
+
+type operatorBootstrapResponse struct {
+	SessionHandle string          `json:"session_handle"`
+	Session       sessionDocument `json:"session"`
+	Member        *memberDocument `json:"member,omitempty"`
+}
+
+type agentBootstrapResponse struct {
+	SessionHandle string                `json:"session_handle"`
+	Session       sessionDocument       `json:"session"`
+	Member        memberDocument        `json:"member"`
+	ChannelIDs    []string              `json:"channel_ids"`
+	Instructions  []instructionDocument `json:"instructions"`
+}
+
+func (server *Server) operatorBootstrap(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	if !server.requireReady(writer) {
+		return
+	}
+	var body OperatorBootstrapRequest
+	if err := decodeStrict(request, &body); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	if request.URL.RawQuery != "" || body.AttachHuman == nil {
+		writeError(writer, invalidRequest(errors.New("attach_human is required and query parameters are not accepted")))
+		return
+	}
+	issued, err := server.repository.IssueOperatorSession(request.Context(), *body.AttachHuman)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	response := operatorBootstrapResponse{
+		SessionHandle: issued.Handle.Value(), Session: sessionToDocument(issued.Session),
+	}
+	if issued.Session.ActingMemberID != "" {
+		member, err := server.repository.GetMember(request.Context(), issued.Session.ActingMemberID)
+		if err != nil {
+			_, _ = server.repository.CloseSession(request.Context(), issued.Handle)
+			writeError(writer, mapError(err))
+			return
+		}
+		document := memberToDocument(member)
+		response.Member = &document
+	}
+	server.onPresenceChanged()
+	writeJSON(writer, http.StatusCreated, response)
+}
+
+func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	if !server.requireReady(writer) {
+		return
+	}
+	var body AgentBootstrapRequest
+	if err := decodeStrict(request, &body); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	if request.URL.RawQuery != "" {
+		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
+		return
+	}
+	if strings.TrimSpace(body.AdapterID) == "" || len(body.AdapterID) > 128 ||
+		strings.TrimSpace(body.AdapterVersion) == "" || len(body.AdapterVersion) > 128 ||
+		strings.TrimSpace(body.SubjectNamespace) == "" || len(body.SubjectNamespace) > 128 ||
+		strings.TrimSpace(body.SubjectValue) == "" || len(body.SubjectValue) > 1024 ||
+		validateDisplayMetadata(body.DisplayName, body.Description) != nil {
+		writeError(writer, invalidRequest(errors.New("invalid agent bootstrap metadata")))
+		return
+	}
+	if err := server.agentBootstrap.AuthorizeAgentBootstrap(request.Context(), body); err != nil {
+		if errors.Is(err, chat.ErrForbidden) {
+			writeError(writer, mapError(err))
+		} else {
+			writeError(writer, apiError{Status: http.StatusInternalServerError, Code: "internal_error", Message: "an internal server error occurred"})
+		}
+		return
+	}
+	attachment, err := server.repository.IssueAgentSession(request.Context(), chat.AgentSessionRequest{
+		Subject:     chat.AgentSubject{Namespace: body.SubjectNamespace, Value: body.SubjectValue},
+		DisplayName: body.DisplayName, Description: body.Description,
+		AdapterID: body.AdapterID, AdapterVersion: body.AdapterVersion,
+	})
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	response := agentBootstrapResponse{
+		SessionHandle: attachment.Issued.Handle.Value(),
+		Session:       sessionToDocument(attachment.Issued.Session),
+		Member:        memberToDocument(attachment.Member),
+		ChannelIDs:    nonNilStrings(attachment.ChannelIDs),
+		Instructions:  instructionsToDocuments(attachment.Instructions),
+	}
+	server.onPresenceChanged()
+	writeJSON(writer, http.StatusCreated, response)
+}
+
+func (server *Server) heartbeat(writer http.ResponseWriter, request *http.Request) {
+	if !server.requireReady(writer) {
+		return
+	}
+	if request.URL.RawQuery != "" {
+		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
+		return
+	}
+	if err := requireEmptyBody(request); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	credential, err := session.ParseAuthorizationHeader(request.Header)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	snapshot, err := server.repository.Heartbeat(request.Context(), credential)
+	if err != nil {
+		server.onPresenceChanged()
+		writeError(writer, mapError(err))
+		return
+	}
+	setExpiryHeader(writer, snapshot)
+	writeJSON(writer, http.StatusOK, map[string]any{"session": sessionToDocument(snapshot)})
+}
+
+func (server *Server) closeSession(writer http.ResponseWriter, request *http.Request) {
+	if !server.requireReady(writer) {
+		return
+	}
+	if request.URL.RawQuery != "" {
+		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
+		return
+	}
+	if err := requireEmptyBody(request); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	credential, err := session.ParseAuthorizationHeader(request.Header)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	if _, err := server.repository.CloseSession(request.Context(), credential); err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	server.onPresenceChanged()
+	writer.WriteHeader(http.StatusNoContent)
+}
+
+func (server *Server) requireReady(writer http.ResponseWriter) bool {
+	if server.ready() {
+		return true
+	}
+	writeError(writer, apiError{Status: http.StatusServiceUnavailable, Code: "server_stopping", Message: "server is not ready"})
+	return false
+}
+
+func sessionToDocument(value session.Session) sessionDocument {
+	return sessionDocument{
+		ID: value.ID, Role: string(value.Role), ActingMemberID: value.ActingMemberID,
+		ExpiresAt: value.ExpiresAt.UTC().Format(rfc3339Nano),
+	}
+}
+
+func setExpiryHeader(writer http.ResponseWriter, value session.Session) {
+	writer.Header().Set("Teamup-Session-Expires-At", value.ExpiresAt.UTC().Format(rfc3339Nano))
+}
+
+func decodeStrict(request *http.Request, target any) error {
+	return decodeStrictLimit(request, target, maxRequestBodyBytes)
+}
+
+func decodeStrictLimit(request *http.Request, target any, maximum int64) error {
+	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return errors.New("Content-Type must be application/json")
+	}
+	data, err := io.ReadAll(io.LimitReader(request.Body, maximum+1))
+	if err != nil {
+		return errors.New("could not read request body")
+	}
+	if int64(len(data)) > maximum {
+		return errBodyTooLarge
+	}
+	if !utf8.Valid(data) {
+		return errors.New("request body is not valid UTF-8")
+	}
+	if err := rejectDuplicateObjectNames(data); err != nil {
+		return err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return fmt.Errorf("invalid JSON request: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return errors.New("request body contains trailing JSON")
+	}
+	return nil
+}
+
+func requireEmptyBody(request *http.Request) error {
+	data, err := io.ReadAll(io.LimitReader(request.Body, maxRequestBodyBytes+1))
+	if err != nil {
+		return errors.New("could not read request body")
+	}
+	if len(data) > maxRequestBodyBytes {
+		return errBodyTooLarge
+	}
+	if strings.TrimSpace(string(data)) != "" {
+		return errors.New("request body must be empty")
+	}
+	return nil
+}
+
+func rejectDuplicateObjectNames(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var visit func() error
+	visit = func() error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delimiter, compound := token.(json.Delim)
+		if !compound {
+			return nil
+		}
+		switch delimiter {
+		case '{':
+			seen := map[string]struct{}{}
+			for decoder.More() {
+				nameToken, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				name, ok := nameToken.(string)
+				if !ok {
+					return errors.New("invalid JSON object member")
+				}
+				if _, duplicate := seen[name]; duplicate {
+					return fmt.Errorf("duplicate JSON field %q", name)
+				}
+				seen[name] = struct{}{}
+				if err := visit(); err != nil {
+					return err
+				}
+			}
+			_, err = decoder.Token()
+			return err
+		case '[':
+			for decoder.More() {
+				if err := visit(); err != nil {
+					return err
+				}
+			}
+			_, err = decoder.Token()
+			return err
+		default:
+			return errors.New("invalid JSON delimiter")
+		}
+	}
+	if err := visit(); err != nil {
+		return fmt.Errorf("invalid JSON request: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return errors.New("request body contains trailing JSON")
+	}
+	return nil
+}
+
+var errBodyTooLarge = errors.New("request body is too large")
+
+const rfc3339Nano = "2006-01-02T15:04:05.999999999Z07:00"
+
+func nonNilStrings(values []string) []string {
+	if values == nil {
+		return []string{}
+	}
+	return values
+}

@@ -1,0 +1,606 @@
+//go:build linux
+
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/httpapi"
+	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/storage"
+)
+
+const (
+	DefaultIdleGrace           = 30 * time.Second
+	DefaultEffectDrain         = 3 * time.Second
+	DefaultChildShutdownBudget = 4 * time.Second
+	defaultStreamDrainWait     = 250 * time.Millisecond
+)
+
+const (
+	childMarkerEnvironment    = "TEAMUP_INTERNAL_SERVER_CHILD"
+	childProjectEnvironment   = "TEAMUP_INTERNAL_PROJECT_ID"
+	childNonceEnvironment     = "TEAMUP_INTERNAL_INSTANCE_NONCE"
+	childSocketEnvironment    = "TEAMUP_INTERNAL_SOCKET_PATH"
+	childLockEnvironment      = "TEAMUP_INTERNAL_LOCK_PATH"
+	childDescEnvironment      = "TEAMUP_INTERNAL_DESCRIPTOR_PATH"
+	childManualEnvironment    = "TEAMUP_INTERNAL_MANUAL_HOLD"
+	childIdleEnvironment      = "TEAMUP_INTERNAL_IDLE_GRACE"
+	childHandshakeEnvironment = "TEAMUP_INTERNAL_HANDSHAKE_FD"
+)
+
+type healthDocument struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	ProjectID       string `json:"project_id"`
+	InstanceNonce   string `json:"instance_nonce"`
+	State           string `json:"state"`
+	ManualHold      bool   `json:"manual_hold"`
+	PresenceDemand  bool   `json:"presence_demand"`
+}
+
+type childServer struct {
+	projectID      string
+	nonce          string
+	socketPath     string
+	lockPath       string
+	descriptorPath string
+	idleGrace      time.Duration
+
+	mu             sync.Mutex
+	manual         bool
+	realDemand     bool
+	fixtureDemand  bool
+	state          string
+	idle           *time.Timer
+	idleFire       chan struct{}
+	stop           chan stopRequest
+	repository     *chat.Repository
+	api            *httpapi.Server
+	store          *storage.Store
+	reapInterval   time.Duration
+	effectDrain    time.Duration
+	shutdownBudget time.Duration
+	drainOnce      sync.Once
+	drainStarted   time.Time
+	draining       bool
+}
+
+type stopRequest struct {
+	external    bool
+	unpublished bool
+}
+
+// RunServerChild runs the hidden server process using protected inherited
+// environment. It is not a general daemon command.
+func RunServerChild() error {
+	if os.Getenv(childMarkerEnvironment) != "1" {
+		return errors.New("internal server child marker is missing")
+	}
+	idleGrace, err := time.ParseDuration(os.Getenv(childIdleEnvironment))
+	if err != nil || idleGrace <= 0 {
+		return errors.New("invalid internal idle grace")
+	}
+	server := &childServer{
+		projectID:      os.Getenv(childProjectEnvironment),
+		nonce:          os.Getenv(childNonceEnvironment),
+		socketPath:     os.Getenv(childSocketEnvironment),
+		lockPath:       os.Getenv(childLockEnvironment),
+		descriptorPath: os.Getenv(childDescEnvironment),
+		idleGrace:      idleGrace,
+		manual:         os.Getenv(childManualEnvironment) == "1",
+		state:          "starting",
+		idleFire:       make(chan struct{}, 1),
+		stop:           make(chan stopRequest, 1),
+		effectDrain:    DefaultEffectDrain,
+		shutdownBudget: DefaultChildShutdownBudget,
+	}
+	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
+		server.effectDrain = testDurationEnvironment("TEAMUP_TEST_EFFECT_DRAIN", server.effectDrain)
+		server.shutdownBudget = testDurationEnvironment("TEAMUP_TEST_SHUTDOWN_BUDGET", server.shutdownBudget)
+	}
+	if server.projectID == "" || server.nonce == "" || server.socketPath == "" || server.lockPath == "" || server.descriptorPath == "" {
+		return errors.New("incomplete internal server environment")
+	}
+	handshakeFD, err := strconv.Atoi(os.Getenv(childHandshakeEnvironment))
+	if err != nil || handshakeFD < 3 {
+		return errors.New("invalid internal publication handshake")
+	}
+	handshake := os.NewFile(uintptr(handshakeFD), "publication-handshake")
+	if handshake == nil {
+		return errors.New("missing internal publication handshake")
+	}
+	defer handshake.Close()
+	return server.run(handshake)
+}
+
+func (server *childServer) run(handshake *os.File) (runErr error) {
+	if err := server.initializeDomain(); err != nil {
+		return err
+	}
+	defer server.store.Close()
+	domainFinalized := false
+	defer func() {
+		if domainFinalized {
+			return
+		}
+		server.beginDrain()
+		shutdownContext, cancel := context.WithDeadline(context.Background(), server.shutdownDeadline())
+		defer cancel()
+		runErr = errors.Join(runErr, server.shutdownDomain(shutdownContext))
+	}()
+
+	oldUmask := syscall.Umask(0o077)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: server.socketPath, Net: "unix"})
+	syscall.Umask(oldUmask)
+	if err != nil {
+		return fmt.Errorf("listen on project socket: %w", err)
+	}
+	defer listener.Close()
+	if err := os.Chmod(server.socketPath, 0o600); err != nil {
+		return err
+	}
+
+	server.mu.Lock()
+	server.resetIdleLocked()
+	server.mu.Unlock()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", server.health)
+	mux.HandleFunc("GET /health/live", server.healthLive)
+	mux.HandleFunc("GET /health/ready", server.healthReady)
+	mux.HandleFunc("POST /control/manual-hold", server.manualHold)
+	mux.HandleFunc("POST /control/shutdown", server.shutdown)
+	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
+		mux.HandleFunc("POST /_test/presence", server.testPresence)
+	}
+	policy := httpapi.AgentBootstrapPolicy(httpapi.DenyAgentBootstrap{})
+	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
+		policy = httpapi.AgentBootstrapPolicyFunc(func(_ context.Context, request httpapi.AgentBootstrapRequest) error {
+			if request.AdapterID != "fixture.local" {
+				return chat.ErrForbidden
+			}
+			return nil
+		})
+	}
+	api, err := httpapi.New(httpapi.Config{
+		Repository: server.repository, AgentBootstrap: policy,
+		Ready: server.isReady, OnPresenceChanged: server.refreshDemand,
+	})
+	if err != nil {
+		return err
+	}
+	server.api = api
+	api.Register(mux)
+	httpServer := &http.Server{Handler: mux, ReadHeaderTimeout: 2 * time.Second}
+	serveResult := make(chan error, 1)
+	go func() { serveResult <- httpServer.Serve(&verifiedListener{UnixListener: listener}) }()
+	go func() {
+		var confirmation [1]byte
+		_, readErr := io.ReadFull(handshake, confirmation[:])
+		if readErr != nil || confirmation[0] != 1 {
+			select {
+			case server.stop <- stopRequest{unpublished: true}:
+			default:
+			}
+			return
+		}
+		server.setState("ready")
+	}()
+	signalContext, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopSignals()
+	reaper := time.NewTicker(server.reapInterval)
+	defer reaper.Stop()
+
+	stopRequest := stopRequest{}
+waitForStop:
+	for {
+		select {
+		case stopRequest = <-server.stop:
+			break waitForStop
+		case <-server.idleFire:
+			server.mu.Lock()
+			idleStillApplies := !server.manual && !server.effectiveDemandLocked()
+			if idleStillApplies {
+				server.idle = nil
+			}
+			server.mu.Unlock()
+			if idleStillApplies {
+				break waitForStop
+			}
+		case <-reaper.C:
+			if _, err := server.repository.ReapExpiredSessions(context.Background()); err != nil {
+				server.beginDrain()
+				break waitForStop
+			}
+			server.refreshDemand()
+		case <-signalContext.Done():
+			break waitForStop
+		case err := <-serveResult:
+			if !errors.Is(err, http.ErrServerClosed) {
+				return err
+			}
+			return nil
+		}
+	}
+
+	// Domain and live drain begins before any lifecycle-lock wait. The Unix
+	// listener stays available for authenticated delivery finishes until the
+	// effect deadline or the final executing delivery commits.
+	server.beginDrain()
+	drainErr := server.completeDomainDrain()
+	domainFinalized = true
+	if stopRequest.external || stopRequest.unpublished {
+		if stopRequest.external && os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
+			if delay, err := time.ParseDuration(os.Getenv("TEAMUP_TEST_SHUTDOWN_DELAY")); err == nil && delay > 0 {
+				if remaining := time.Until(server.shutdownDeadline()); delay > remaining {
+					delay = remaining
+				}
+				if delay > 0 {
+					time.Sleep(delay)
+				}
+			}
+		}
+		return errors.Join(drainErr, server.shutdownHTTP(httpServer))
+	}
+
+	type lockResult struct {
+		lock *localruntime.LifecycleLock
+		err  error
+	}
+	lockContext, cancelLock := context.WithDeadline(context.Background(), server.shutdownDeadline())
+	result := make(chan lockResult, 1)
+	go func() {
+		lock, err := localruntime.AcquireLifecycleLock(lockContext, server.lockPath)
+		result <- lockResult{lock: lock, err: err}
+	}()
+	var acquired lockResult
+	select {
+	case acquired = <-result:
+	case pendingStop := <-server.stop:
+		if !pendingStop.external {
+			acquired = <-result
+			break
+		}
+		cancelLock()
+		acquired = <-result
+		if acquired.lock == nil {
+			return errors.Join(drainErr, server.shutdownHTTP(httpServer))
+		}
+	}
+	cancelLock()
+	if acquired.err != nil {
+		return errors.Join(drainErr, acquired.err, server.shutdownHTTP(httpServer))
+	}
+	lock := acquired.lock
+	defer lock.Release()
+	descriptor, err := localruntime.ReadDescriptor(server.descriptorPath)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) {
+		return errors.Join(drainErr, server.shutdownHTTP(httpServer))
+	}
+	if err != nil || descriptor.PID != os.Getpid() || descriptor.InstanceNonce != server.nonce {
+		return errors.New("runtime descriptor no longer identifies server child")
+	}
+	activator, err := localruntime.NewActivator(localruntime.Paths{
+		ProjectID:      server.projectID,
+		RuntimeDir:     filepathDir(server.descriptorPath),
+		LifecycleLock:  server.lockPath,
+		DescriptorPath: server.descriptorPath,
+		SocketPath:     server.socketPath,
+	}, lock)
+	if err != nil {
+		return err
+	}
+	descriptor.State = localruntime.StateStopping
+	if err := activator.Publish(descriptor); err != nil {
+		return err
+	}
+	shutdownErr := server.shutdownHTTP(httpServer)
+	cleanupErr := cleanupPublishedFiles(server.socketPath, server.descriptorPath)
+	return errors.Join(drainErr, shutdownErr, cleanupErr)
+}
+
+func (server *childServer) beginDrain() {
+	server.drainOnce.Do(func() {
+		server.mu.Lock()
+		server.drainStarted = time.Now()
+		server.draining = true
+		server.mu.Unlock()
+		if server.repository != nil {
+			server.repository.BeginDrain()
+		}
+		server.setState("stopping")
+	})
+}
+
+func (server *childServer) shutdownDeadline() time.Time {
+	server.mu.Lock()
+	started := server.drainStarted
+	budget := server.shutdownBudget
+	server.mu.Unlock()
+	if started.IsZero() {
+		started = time.Now()
+	}
+	return started.Add(budget)
+}
+
+func (server *childServer) completeDomainDrain() error {
+	server.beginDrain()
+	totalDeadline := server.shutdownDeadline()
+	streamDeadline := time.Now().Add(defaultStreamDrainWait)
+	if streamDeadline.After(totalDeadline) {
+		streamDeadline = totalDeadline
+	}
+	if server.api != nil {
+		streamContext, cancel := context.WithDeadline(context.Background(), streamDeadline)
+		_ = server.api.WaitStreams(streamContext)
+		cancel()
+	}
+	effectDeadline := time.Now().Add(server.effectDrain)
+	if effectDeadline.After(totalDeadline) {
+		effectDeadline = totalDeadline
+	}
+	effectContext, cancelEffect := context.WithDeadline(context.Background(), effectDeadline)
+	waitErr := server.repository.WaitForNoExecuting(effectContext)
+	cancelEffect()
+	if errors.Is(waitErr, context.DeadlineExceeded) || errors.Is(waitErr, context.Canceled) {
+		waitErr = nil
+	}
+	finalContext, cancelFinal := context.WithDeadline(context.Background(), totalDeadline)
+	shutdownErr := server.shutdownDomain(finalContext)
+	cancelFinal()
+	return errors.Join(waitErr, shutdownErr)
+}
+
+func (server *childServer) shutdownHTTP(httpServer *http.Server) error {
+	ctx, cancel := context.WithDeadline(context.Background(), server.shutdownDeadline())
+	defer cancel()
+	return httpServer.Shutdown(ctx)
+}
+
+func (server *childServer) initializeDomain() error {
+	paths, err := localruntime.ResolvePaths(server.projectID)
+	if err != nil {
+		return fmt.Errorf("resolve chat paths: %w", err)
+	}
+	if paths.SocketPath != server.socketPath || paths.LifecycleLock != server.lockPath || paths.DescriptorPath != server.descriptorPath {
+		return errors.New("internal server paths do not match resolved project paths")
+	}
+	store, err := storage.Open(server.projectID, filepath.Join(paths.DataDir, "room.sqlite3"))
+	if err != nil {
+		return fmt.Errorf("open project chat database: %w", err)
+	}
+	manager, err := session.NewManager(server.nonce, session.Config{})
+	if err != nil {
+		_ = store.Close()
+		return fmt.Errorf("create logical-session manager: %w", err)
+	}
+	repository, err := chat.New(context.Background(), store, manager, chat.Config{})
+	if err != nil {
+		_ = store.Close()
+		return fmt.Errorf("create chat repository: %w", err)
+	}
+	if _, err := repository.BootstrapProject(context.Background(), "Owner", ""); err != nil {
+		_ = store.Close()
+		return fmt.Errorf("bootstrap project chat: %w", err)
+	}
+	server.store = store
+	server.repository = repository
+	server.reapInterval = manager.ReapInterval()
+	server.refreshDemand()
+	return nil
+}
+
+func (server *childServer) shutdownDomain(ctx context.Context) error {
+	if server.repository == nil {
+		return nil
+	}
+	return server.repository.ShutdownSessions(ctx)
+}
+
+func testDurationEnvironment(name string, fallback time.Duration) time.Duration {
+	value, err := time.ParseDuration(os.Getenv(name))
+	if err != nil || value <= 0 {
+		return fallback
+	}
+	return value
+}
+
+func (server *childServer) health(writer http.ResponseWriter, request *http.Request) {
+	server.mu.Lock()
+	document := healthDocument{
+		ProtocolVersion: localruntime.ProtocolVersion,
+		ProjectID:       server.projectID,
+		InstanceNonce:   server.nonce,
+		State:           server.state,
+		ManualHold:      server.manual,
+		PresenceDemand:  server.effectiveDemandLocked(),
+	}
+	server.mu.Unlock()
+	writeJSON(writer, document)
+}
+
+func (server *childServer) healthLive(writer http.ResponseWriter, _ *http.Request) {
+	writeJSON(writer, map[string]bool{"live": true})
+}
+
+func (server *childServer) healthReady(writer http.ResponseWriter, _ *http.Request) {
+	ready := server.isReady()
+	status := http.StatusOK
+	if !ready {
+		status = http.StatusServiceUnavailable
+	}
+	writer.Header().Set("Content-Type", "application/json")
+	writer.WriteHeader(status)
+	_ = json.NewEncoder(writer).Encode(map[string]bool{"ready": ready})
+}
+
+func (server *childServer) manualHold(writer http.ResponseWriter, request *http.Request) {
+	if server.repository != nil && server.repository.IsDraining() {
+		http.Error(writer, "server is stopping", http.StatusServiceUnavailable)
+		return
+	}
+	server.mu.Lock()
+	if server.draining {
+		server.mu.Unlock()
+		http.Error(writer, "server is stopping", http.StatusServiceUnavailable)
+		return
+	}
+	server.manual = true
+	server.resetIdleLocked()
+	server.mu.Unlock()
+	server.publishRuntime()
+	writeJSON(writer, map[string]bool{"manual_hold": true})
+}
+
+func (server *childServer) shutdown(writer http.ResponseWriter, request *http.Request) {
+	external := request.Header.Get("X-Teamup-Lifecycle-Lock") == "held"
+	server.beginDrain()
+	writeJSON(writer, map[string]string{"state": "stopping"})
+	select {
+	case server.stop <- stopRequest{external: external}:
+	default:
+	}
+}
+
+func (server *childServer) testPresence(writer http.ResponseWriter, request *http.Request) {
+	active, err := strconv.ParseBool(request.URL.Query().Get("active"))
+	if err != nil {
+		http.Error(writer, "invalid active value", http.StatusBadRequest)
+		return
+	}
+	if server.repository != nil && server.repository.IsDraining() {
+		http.Error(writer, "server is stopping", http.StatusServiceUnavailable)
+		return
+	}
+	server.mu.Lock()
+	if server.draining {
+		server.mu.Unlock()
+		http.Error(writer, "server is stopping", http.StatusServiceUnavailable)
+		return
+	}
+	server.fixtureDemand = active
+	server.resetIdleLocked()
+	server.mu.Unlock()
+	server.publishRuntime()
+	writeJSON(writer, map[string]bool{"presence_demand": active})
+}
+
+func (server *childServer) resetIdleLocked() {
+	if server.idle != nil {
+		server.idle.Stop()
+		server.idle = nil
+	}
+	if !server.manual && !server.effectiveDemandLocked() {
+		server.idle = time.AfterFunc(server.idleGrace, func() {
+			select {
+			case server.idleFire <- struct{}{}:
+			default:
+			}
+		})
+	}
+}
+
+func (server *childServer) effectiveDemandLocked() bool {
+	return server.realDemand || server.fixtureDemand
+}
+
+func (server *childServer) refreshDemand() {
+	if server.repository == nil {
+		return
+	}
+	demand, err := server.repository.PresenceDemand(context.Background())
+	if err != nil {
+		server.beginDrain()
+		select {
+		case server.stop <- stopRequest{}:
+		default:
+		}
+		return
+	}
+	server.mu.Lock()
+	server.realDemand = demand
+	server.resetIdleLocked()
+	server.mu.Unlock()
+	server.publishRuntime()
+}
+
+func (server *childServer) isReady() bool {
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	return server.state == "ready" && !server.draining
+}
+
+func (server *childServer) setState(state string) {
+	server.mu.Lock()
+	if state == "ready" && server.draining {
+		server.mu.Unlock()
+		return
+	}
+	changed := server.state != state
+	server.state = state
+	idleGraceActive := server.idle != nil
+	server.mu.Unlock()
+	if changed && server.repository != nil && (state == "ready" || state == "stopping") {
+		_ = server.repository.SetLiveRuntime(state, idleGraceActive)
+	}
+	if state == "stopping" && server.api != nil {
+		server.api.StopStreams()
+	}
+}
+
+func (server *childServer) publishRuntime() {
+	server.mu.Lock()
+	state := server.state
+	idleGraceActive := server.idle != nil
+	server.mu.Unlock()
+	if server.repository != nil && (state == "ready" || state == "stopping") {
+		_ = server.repository.SetLiveRuntime(state, idleGraceActive)
+	}
+}
+
+type verifiedListener struct{ *net.UnixListener }
+
+func (listener *verifiedListener) Accept() (net.Conn, error) {
+	for {
+		connection, err := listener.AcceptUnix()
+		if err != nil {
+			return nil, err
+		}
+		if err := localruntime.VerifyAcceptedPeer(connection); err != nil {
+			connection.Close()
+			continue
+		}
+		return connection, nil
+	}
+}
+
+func writeJSON(writer http.ResponseWriter, value any) {
+	writer.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(writer).Encode(value)
+}
+
+func filepathDir(path string) string {
+	for index := len(path) - 1; index >= 0; index-- {
+		if path[index] == '/' {
+			if index == 0 {
+				return "/"
+			}
+			return path[:index]
+		}
+	}
+	return "."
+}

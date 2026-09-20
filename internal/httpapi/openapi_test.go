@@ -1,0 +1,182 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.T) {
+	data, err := os.ReadFile("../../protocol/openapi-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rejectDuplicateObjectNames(data); err != nil {
+		t.Fatalf("OpenAPI contains duplicate object names: %v", err)
+	}
+	var document struct {
+		OpenAPI string                     `json:"openapi"`
+		Paths   map[string]json.RawMessage `json:"paths"`
+	}
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatalf("invalid OpenAPI JSON: %v", err)
+	}
+	if document.OpenAPI != "3.1.0" {
+		t.Fatalf("OpenAPI version=%q", document.OpenAPI)
+	}
+	var root any
+	if err := json.Unmarshal(data, &root); err != nil {
+		t.Fatal(err)
+	}
+	var checkRefs func(any) error
+	checkRefs = func(value any) error {
+		switch value := value.(type) {
+		case map[string]any:
+			if ref, ok := value["$ref"].(string); ok {
+				if !strings.HasPrefix(ref, "#/") || resolveJSONPointer(root, ref[2:]) == nil {
+					return fmt.Errorf("dangling or external reference %q", ref)
+				}
+			}
+			for _, child := range value {
+				if err := checkRefs(child); err != nil {
+					return err
+				}
+			}
+		case []any:
+			for _, child := range value {
+				if err := checkRefs(child); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if err := checkRefs(root); err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string][]string{
+		"/v1/sessions/operator": {"post"}, "/v1/sessions/agent": {"post"},
+		"/v1/session:heartbeat": {"post"}, "/v1/session": {"delete"},
+		"/v1/members": {"get"}, "/v1/members/{member_id}": {"get", "patch"},
+		"/v1/members/{member_id}:dismiss": {"post"}, "/v1/members/{member_id}:restore": {"post"},
+		"/v1/members/{member_id}:detach-current-session": {"post"}, "/v1/members/{member_id}/profile": {"put"},
+		"/v1/channels": {"get", "post"}, "/v1/channels/{channel_id}": {"get", "patch"},
+		"/v1/channels/{channel_id}:archive": {"post"}, "/v1/channels/{channel_id}/cohort": {"get", "put"},
+		"/v1/channels/{channel_id}/instructions": {"get", "put"},
+		"/v1/messages":                           {"get", "post"}, "/v1/messages/{message_id}": {"get"},
+		"/v1/messages/{message_id}/deliveries": {"post"},
+		"/v1/deliveries":                       {"get"},
+		"/v1/deliveries/{delivery_id}":         {"get"},
+		"/v1/deliveries/{delivery_id}:start":   {"post"},
+		"/v1/deliveries/{delivery_id}:finish":  {"post"},
+		"/v1/members/{member_id}/inbox":        {"get"}, "/v1/members/{member_id}/inbox-cursor": {"get", "put"},
+		"/v1/project": {"get"}, "/v1/snapshot": {"get"},
+		"/v1/session/agent-status": {"put"}, "/v1/events": {"get"},
+		"/health/live": {"get"}, "/health/ready": {"get"},
+	}
+	if len(document.Paths) != len(expected) {
+		t.Fatalf("artifact path count=%d want=%d", len(document.Paths), len(expected))
+	}
+	for path, methods := range expected {
+		var item map[string]json.RawMessage
+		if err := json.Unmarshal(document.Paths[path], &item); err != nil {
+			t.Fatalf("decode path %s: %v", path, err)
+		}
+		for _, method := range methods {
+			if _, ok := item[method]; !ok {
+				t.Errorf("artifact is missing %s %s", method, path)
+			}
+		}
+		methodCount := 0
+		for name := range item {
+			switch name {
+			case "get", "put", "post", "delete", "patch":
+				methodCount++
+			}
+		}
+		if methodCount != len(methods) {
+			t.Errorf("artifact has unexpected method on %s: %v", path, item)
+		}
+	}
+	for _, deferred := range []string{"/v1/messages/search", "/v1/services"} {
+		if _, ok := document.Paths[deferred]; ok {
+			t.Errorf("artifact includes deferred route %s", deferred)
+		}
+	}
+
+	rootObject := root.(map[string]any)
+	components := rootObject["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	for _, name := range []string{
+		"ErrorDetails", "DeliveryMethodRequest", "InitialDelivery", "Delivery", "DeliveryPage",
+		"Message", "MessageAdmissionResponse", "StartDeliveryResponse", "FinishDeliveryResponse",
+		"RedeliveryResponse", "PublicDurableEvent",
+	} {
+		schema, ok := schemas[name].(map[string]any)
+		if !ok || schema["additionalProperties"] != false {
+			t.Errorf("new fixed schema %s is missing additionalProperties:false", name)
+		}
+	}
+	method := schemas["DeliveryMethodRequest"].(map[string]any)["properties"].(map[string]any)["method_id"].(map[string]any)
+	if _, fixed := method["enum"]; fixed || method["pattern"] != "^[a-z0-9._-]+/[a-z0-9._/-]+$" ||
+		method["minLength"] != float64(3) || method["maxLength"] != float64(200) {
+		t.Errorf("connector-defined method_id schema drifted: %#v", method)
+	}
+	eventType := schemas["PublicDurableEvent"].(map[string]any)["properties"].(map[string]any)["event_type"].(map[string]any)
+	events := map[string]bool{}
+	for _, value := range eventType["enum"].([]any) {
+		events[value.(string)] = true
+	}
+	errorCodes := map[string]bool{}
+	errorEnum := schemas["Error"].(map[string]any)["properties"].(map[string]any)["error"].(map[string]any)["properties"].(map[string]any)["code"].(map[string]any)["enum"].([]any)
+	for _, value := range errorEnum {
+		errorCodes[value.(string)] = true
+	}
+	for _, code := range []string{
+		"invalid_request", "unauthenticated", "forbidden", "not_found", "method_not_allowed",
+		"idempotency_conflict", "revision_conflict", "member_already_online", "member_dismissed",
+		"stale_session", "channel_archived", "recipient_offline", "resource_conflict",
+		"delivery_not_latest", "delivery_not_redeliverable", "delivery_already_started",
+		"rate_limited", "content_too_large", "server_stopping", "internal_error", "storage_unavailable",
+	} {
+		if !errorCodes[code] {
+			t.Errorf("Error.code enum is missing HTTP literal %s", code)
+		}
+	}
+	for _, event := range []string{"delivery.created", "delivery.executing", "delivery.succeeded", "delivery.failed", "delivery.outcome_unknown", "delivery.cancelled"} {
+		if !events[event] {
+			t.Errorf("public durable event enum is missing %s", event)
+		}
+	}
+	paths := rootObject["paths"].(map[string]any)
+	for _, endpoint := range []string{"/v1/messages", "/v1/messages/{message_id}/deliveries", "/v1/deliveries/{delivery_id}:start", "/v1/deliveries/{delivery_id}:finish"} {
+		operation := paths[endpoint].(map[string]any)["post"].(map[string]any)
+		responses := operation["responses"].(map[string]any)
+		if _, ok := responses["429"]; !ok {
+			t.Errorf("%s does not document rate_limited", endpoint)
+		}
+		if endpoint != "/v1/messages" {
+			if _, ok := responses["409"]; !ok {
+				t.Errorf("%s does not document delivery conflict errors", endpoint)
+			}
+		}
+	}
+}
+
+func resolveJSONPointer(root any, pointer string) any {
+	value := root
+	for _, segment := range strings.Split(pointer, "/") {
+		segment = strings.ReplaceAll(strings.ReplaceAll(segment, "~1", "/"), "~0", "~")
+		object, ok := value.(map[string]any)
+		if !ok {
+			return nil
+		}
+		value, ok = object[segment]
+		if !ok {
+			return nil
+		}
+	}
+	return value
+}

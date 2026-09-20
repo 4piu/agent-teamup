@@ -1,0 +1,454 @@
+//go:build linux
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/project"
+)
+
+func TestProjectRuntimeBlackBox(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping process lifecycle fixture in short mode")
+	}
+	harness := newRuntimeHarness(t)
+
+	first := harness.newProject(t, "first")
+	second := harness.newProject(t, "second")
+	firstStatus := harness.mustRun(t, first, "server", "up", "-d")
+	secondStatus := harness.mustRun(t, second, "server", "up", "-d")
+	firstPID := statusPID(t, firstStatus)
+	secondPID := statusPID(t, secondStatus)
+	if firstPID == secondPID {
+		t.Fatal("two projects reused one server process")
+	}
+	if statusField(firstStatus, "Socket") == statusField(secondStatus, "Socket") {
+		t.Fatal("two projects reused one socket")
+	}
+	if statusField(firstStatus, "Manual hold") != "true" || statusField(secondStatus, "Manual hold") != "true" {
+		t.Fatal("detached up did not establish manual holds")
+	}
+	harness.deferDown(t, first)
+	harness.deferDown(t, second)
+	harness.mustRun(t, first, "server", "down")
+	secondAfterFirstStop := harness.mustRun(t, second, "server", "status")
+	if statusPID(t, secondAfterFirstStop) != secondPID {
+		t.Fatal("stopping first project affected second project")
+	}
+
+	racing := harness.newProject(t, "racing")
+	const starters = 12
+	outputs := make(chan string, starters)
+	errorsFound := make(chan error, starters)
+	start := make(chan struct{})
+	var group sync.WaitGroup
+	for range starters {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			<-start
+			output, err := harness.run(racing, nil, "server", "up", "-d")
+			if err != nil {
+				errorsFound <- fmt.Errorf("%w: %s", err, output)
+				return
+			}
+			outputs <- output
+		}()
+	}
+	close(start)
+	group.Wait()
+	close(outputs)
+	close(errorsFound)
+	for err := range errorsFound {
+		t.Error(err)
+	}
+	winnerPID := 0
+	for output := range outputs {
+		pid := statusPID(t, output)
+		if winnerPID == 0 {
+			winnerPID = pid
+		}
+		if pid != winnerPID {
+			t.Errorf("racing starter PID = %d, want %d", pid, winnerPID)
+		}
+	}
+	if winnerPID == 0 {
+		t.Fatal("no racing starter succeeded")
+	}
+	harness.deferDown(t, racing)
+
+	if err := syscall.Kill(winnerPID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	waitForProcessExit(t, winnerPID)
+	recovered := harness.mustRun(t, racing, "server", "up", "-d")
+	recoveredPID := statusPID(t, recovered)
+	if recoveredPID == winnerPID {
+		t.Fatal("crashed server PID was reused as healthy")
+	}
+
+	stale := harness.newProject(t, "stale")
+	selected, err := project.Discover(context.Background(), stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, err := localruntime.ResolvePaths(selected.Binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticks, err := localruntime.ProcessStartTicks(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleDescriptor := localruntime.Descriptor{
+		FormatVersion:     localruntime.DescriptorFormatVersion,
+		ProtocolVersion:   localruntime.ProtocolVersion,
+		ProjectID:         selected.Binding.ProjectID,
+		PID:               os.Getpid(),
+		ProcessStartTicks: ticks + 1,
+		InstanceNonce:     strings.Repeat("a", 32),
+		SocketPath:        paths.SocketPath,
+		State:             localruntime.StateReady,
+	}
+	encoded, err := json.Marshal(staleDescriptor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(paths.DescriptorPath, append(encoded, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	staleRecovered := harness.mustRun(t, stale, "server", "up", "-d")
+	if statusPID(t, staleRecovered) == os.Getpid() {
+		t.Fatal("stale PID-start descriptor was adopted")
+	}
+	harness.deferDown(t, stale)
+
+	window := harness.newProject(t, "publication-window")
+	output, err := harness.run(window, []string{"TEAMUP_TEST_CRASH_BEFORE_PUBLISH=1"}, "server", "up", "-d")
+	if err == nil {
+		t.Fatalf("crash-window activator succeeded: %s", output)
+	}
+	windowProject, err := project.Discover(context.Background(), window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	windowPaths, err := localruntime.ResolvePaths(windowProject.Binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForAbsent(t, windowPaths.SocketPath)
+	if _, err := os.Stat(windowPaths.DescriptorPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("pre-publication crash left descriptor: %v", err)
+	}
+	harness.mustRun(t, window, "server", "up", "-d")
+	harness.deferDown(t, window)
+	for attempt := range 5 {
+		ackWindow := harness.newProject(t, fmt.Sprintf("ack-window-%d", attempt))
+		output, err = harness.run(ackWindow, []string{"TEAMUP_TEST_CRASH_BEFORE_HANDSHAKE=1"}, "server", "up", "-d")
+		if err == nil {
+			t.Fatalf("ack-window activator succeeded: %s", output)
+		}
+		ackProject, discoverErr := project.Discover(context.Background(), ackWindow)
+		if discoverErr != nil {
+			t.Fatal(discoverErr)
+		}
+		ackPaths, pathsErr := localruntime.ResolvePaths(ackProject.Binding.ProjectID)
+		if pathsErr != nil {
+			t.Fatal(pathsErr)
+		}
+		waitForAbsent(t, ackPaths.SocketPath)
+		harness.mustRun(t, ackWindow, "server", "up", "-d")
+		harness.deferDown(t, ackWindow)
+	}
+
+	onDemand := harness.newProject(t, "on-demand")
+	harness.mustRun(t, onDemand, "server", "on-demand", "off")
+	held := harness.mustRun(t, onDemand, "server", "up", "-d")
+	heldPID := statusPID(t, held)
+	reusedWhileOff := harness.mustRun(t, onDemand, "server", "ensure")
+	if statusPID(t, reusedWhileOff) != heldPID || statusField(reusedWhileOff, "On-demand") != "false" {
+		t.Fatalf("disabled ensure did not reuse healthy server: %s", reusedWhileOff)
+	}
+	harness.mustRun(t, onDemand, "server", "down")
+	if output, err := harness.run(onDemand, nil, "server", "ensure"); err == nil || !strings.Contains(output, "disabled") {
+		t.Fatalf("cold disabled ensure: err=%v output=%q", err, output)
+	}
+	harness.mustRun(t, onDemand, "server", "on-demand", "on")
+	harness.mustRun(t, onDemand, "server", "ensure")
+	harness.mustRun(t, onDemand, "__test", "presence", "on")
+	time.Sleep(350 * time.Millisecond)
+	presentStatus := harness.mustRun(t, onDemand, "server", "status")
+	if statusField(presentStatus, "State") == "not_running" {
+		t.Fatal("presence did not cancel idle shutdown")
+	}
+	harness.mustRun(t, onDemand, "__test", "presence", "off")
+	waitForState(t, harness, onDemand, "not_running")
+
+	foreground := harness.newProject(t, "foreground")
+	command := harness.command(foreground, nil, "server", "up")
+	var foregroundOutput strings.Builder
+	command.Stdout = &foregroundOutput
+	command.Stderr = &foregroundOutput
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitForState(t, harness, foreground, "running")
+	harness.mustRun(t, foreground, "server", "down")
+	if err := command.Wait(); err != nil {
+		t.Fatalf("foreground up exit: %v; output=%s", err, foregroundOutput.String())
+	}
+	if final := statusField(foregroundOutput.String(), "State"); final != "not_running" {
+		t.Fatalf("foreground final state = %q; output=%s", final, foregroundOutput.String())
+	}
+
+	serialized := harness.newProject(t, "serialized-stop")
+	started, err := harness.run(serialized, []string{"TEAMUP_TEST_SHUTDOWN_DELAY=300ms"}, "server", "up", "-d")
+	if err != nil {
+		t.Fatalf("start delayed-shutdown server: %v\n%s", err, started)
+	}
+	serializedProject, err := project.Discover(context.Background(), serialized)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serializedPaths, err := localruntime.ResolvePaths(serializedProject.Binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	downCommand := harness.command(serialized, nil, "server", "down")
+	var downOutput strings.Builder
+	downCommand.Stdout = &downOutput
+	downCommand.Stderr = &downOutput
+	if err := downCommand.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitForDescriptorState(t, serializedPaths.DescriptorPath, localruntime.StateStopping)
+	upDone := make(chan error, 1)
+	go func() {
+		_, upErr := harness.run(serialized, nil, "server", "up", "-d")
+		upDone <- upErr
+	}()
+	select {
+	case err := <-upDone:
+		t.Fatalf("replacement activation escaped stopping lock: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := downCommand.Wait(); err != nil {
+		t.Fatalf("delayed down: %v\n%s", err, downOutput.String())
+	}
+	select {
+	case err := <-upDone:
+		if err != nil {
+			t.Fatalf("replacement activation after stop: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("replacement activation remained blocked after stop")
+	}
+	harness.deferDown(t, serialized)
+
+	for attempt := range 5 {
+		idleRace := harness.newProject(t, fmt.Sprintf("idle-down-race-%d", attempt))
+		if output, err := harness.run(idleRace, []string{"TEAMUP_TEST_IDLE_GRACE=80ms"}, "server", "ensure"); err != nil {
+			t.Fatalf("start idle-race server: %v\n%s", err, output)
+		}
+		time.Sleep(65 * time.Millisecond)
+		startedAt := time.Now()
+		if output, err := harness.run(idleRace, nil, "server", "down"); err != nil {
+			t.Fatalf("down racing idle shutdown: %v\n%s", err, output)
+		}
+		if elapsed := time.Since(startedAt); elapsed > time.Second {
+			t.Fatalf("down racing idle shutdown took %s", elapsed)
+		}
+	}
+
+	for attempt := range 5 {
+		timerRace := harness.newProject(t, fmt.Sprintf("timer-race-%d", attempt))
+		if output, err := harness.run(timerRace, []string{"TEAMUP_TEST_IDLE_GRACE=100ms"}, "server", "ensure"); err != nil {
+			t.Fatalf("start timer-race server: %v\n%s", err, output)
+		}
+		time.Sleep(80 * time.Millisecond)
+		harness.mustRun(t, timerRace, "__test", "presence", "on")
+		time.Sleep(80 * time.Millisecond)
+		status := harness.mustRun(t, timerRace, "server", "status")
+		if statusField(status, "State") == "not_running" {
+			t.Fatal("queued idle event beat newly active presence")
+		}
+		harness.mustRun(t, timerRace, "server", "down")
+	}
+}
+
+type runtimeHarness struct {
+	root string
+	bin  string
+	env  []string
+}
+
+func newRuntimeHarness(t *testing.T) *runtimeHarness {
+	t.Helper()
+	root, err := os.MkdirTemp("/tmp", "tu-r1-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	bin := filepath.Join(root, "teamup")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = "."
+	build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build teamup: %v\n%s", err, output)
+	}
+	home := filepath.Join(root, "home")
+	runtimeDirectory := filepath.Join(root, "run")
+	for _, directory := range []string{home, runtimeDirectory} {
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := append(os.Environ(),
+		"HOME="+home,
+		"XDG_CONFIG_HOME="+filepath.Join(root, "config"),
+		"XDG_DATA_HOME="+filepath.Join(root, "data"),
+		"XDG_STATE_HOME="+filepath.Join(root, "state"),
+		"XDG_RUNTIME_DIR="+runtimeDirectory,
+		"TEAMUP_ENABLE_TEST_COMMANDS=1",
+		"TEAMUP_TEST_IDLE_GRACE=200ms",
+	)
+	for _, value := range env {
+		parts := strings.SplitN(value, "=", 2)
+		if len(parts) == 2 {
+			t.Setenv(parts[0], parts[1])
+		}
+	}
+	return &runtimeHarness{root: root, bin: bin, env: env}
+}
+
+func (harness *runtimeHarness) newProject(t *testing.T, name string) string {
+	t.Helper()
+	path := filepath.Join(harness.root, name)
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	harness.mustRun(t, harness.root, "init", path)
+	first, err := project.Discover(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness.mustRun(t, harness.root, "init", path)
+	second, err := project.Discover(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Binding.ProjectID != second.Binding.ProjectID {
+		t.Fatal("idempotent init changed project identity")
+	}
+	return path
+}
+
+func (harness *runtimeHarness) command(directory string, extraEnvironment []string, arguments ...string) *exec.Cmd {
+	command := exec.Command(harness.bin, arguments...)
+	command.Dir = directory
+	command.Env = append(append([]string{}, harness.env...), extraEnvironment...)
+	return command
+}
+
+func (harness *runtimeHarness) run(directory string, extraEnvironment []string, arguments ...string) (string, error) {
+	output, err := harness.command(directory, extraEnvironment, arguments...).CombinedOutput()
+	return string(output), err
+}
+
+func (harness *runtimeHarness) mustRun(t *testing.T, directory string, arguments ...string) string {
+	t.Helper()
+	output, err := harness.run(directory, nil, arguments...)
+	if err != nil {
+		t.Fatalf("teamup %v: %v\n%s", arguments, err, output)
+	}
+	return output
+}
+
+func (harness *runtimeHarness) deferDown(t *testing.T, projectPath string) {
+	t.Helper()
+	t.Cleanup(func() { _, _ = harness.run(projectPath, nil, "server", "down", "--force") })
+}
+
+func statusField(output, name string) string {
+	prefix := name + ": "
+	value := ""
+	for _, line := range strings.Split(output, "\n") {
+		if strings.HasPrefix(line, prefix) {
+			value = strings.TrimPrefix(line, prefix)
+		}
+	}
+	return value
+}
+
+func statusPID(t *testing.T, output string) int {
+	t.Helper()
+	pid, err := strconv.Atoi(statusField(output, "PID"))
+	if err != nil || pid <= 0 {
+		t.Fatalf("invalid status PID: %v; output=%s", err, output)
+	}
+	return pid
+}
+
+func waitForProcessExit(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := localruntime.ProcessStartTicks(pid); err != nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("process %d did not exit", pid)
+}
+
+func waitForAbsent(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("path remained after deadline: %s", path)
+}
+
+func waitForState(t *testing.T, harness *runtimeHarness, projectPath, want string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		output, err := harness.run(projectPath, nil, "server", "status")
+		if err == nil && statusField(output, "State") == want {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("project did not reach state %s", want)
+}
+
+func waitForDescriptorState(t *testing.T, path string, want localruntime.RuntimeState) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		descriptor, err := localruntime.ReadDescriptor(path)
+		if err == nil && descriptor.State == want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("descriptor did not reach state %s", want)
+}

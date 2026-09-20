@@ -1,0 +1,389 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/storage"
+)
+
+const apiTestProjectID = "prj_00000000000000000000000000"
+
+type apiFixture struct {
+	t       *testing.T
+	handler http.Handler
+	store   *storage.Store
+	repo    *chat.Repository
+	server  *Server
+}
+
+func newAPIFixture(t *testing.T, policy AgentBootstrapPolicy) *apiFixture {
+	return newAPIFixtureWithSessionConfig(t, policy, session.Config{})
+}
+
+func newAPIFixtureWithSessionConfig(t *testing.T, policy AgentBootstrapPolicy, sessionConfig session.Config) *apiFixture {
+	t.Helper()
+	store, err := storage.Open(apiTestProjectID, filepath.Join(t.TempDir(), "state", "room.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	manager, err := session.NewManager("instance-http-test", sessionConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repository, err := chat.New(context.Background(), store, manager, chat.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.BootstrapProject(context.Background(), "Owner", ""); err != nil {
+		t.Fatal(err)
+	}
+	server, err := New(Config{Repository: repository, AgentBootstrap: policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	server.Register(mux)
+	return &apiFixture{t: t, handler: mux, store: store, repo: repository, server: server}
+}
+
+func (f *apiFixture) request(method, path, body, handle string, headers map[string]string) *httptest.ResponseRecorder {
+	f.t.Helper()
+	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		request.Header.Set("Content-Type", "application/json; charset=utf-8")
+	}
+	if handle != "" {
+		request.Header.Set("Authorization", session.AuthorizationScheme+" "+handle)
+	}
+	for name, value := range headers {
+		request.Header.Set(name, value)
+	}
+	response := httptest.NewRecorder()
+	f.handler.ServeHTTP(response, request)
+	return response
+}
+
+func decodeResponse(t *testing.T, response *httptest.ResponseRecorder, target any) {
+	t.Helper()
+	if err := json.Unmarshal(response.Body.Bytes(), target); err != nil {
+		t.Fatalf("decode response %d: %v; body=%q", response.Code, err, response.Body.String())
+	}
+}
+
+func bootstrapOperator(t *testing.T, fixture *apiFixture, attached bool) (string, string) {
+	t.Helper()
+	response := fixture.request(http.MethodPost, "/v1/sessions/operator", `{"attach_human":`+map[bool]string{true: "true", false: "false"}[attached]+`}`, "", nil)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("bootstrap status=%d body=%s", response.Code, response.Body.String())
+	}
+	var value struct {
+		SessionHandle string `json:"session_handle"`
+		Member        *struct {
+			ID string `json:"id"`
+		} `json:"member"`
+	}
+	decodeResponse(t, response, &value)
+	memberID := ""
+	if value.Member != nil {
+		memberID = value.Member.ID
+	}
+	return value.SessionHandle, memberID
+}
+
+func TestStrictBootstrapAndPublicMemberRedaction(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	for _, body := range []string{
+		`{}`,
+		`{"attach_human":null}`,
+		`{"attach_human":true,"unknown":1}`,
+		`{"attach_human":true,"attach_human":false}`,
+		`{"attach_human":true} {}`,
+	} {
+		response := fixture.request(http.MethodPost, "/v1/sessions/operator", body, "", nil)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("strict body %q status=%d body=%s", body, response.Code, response.Body.String())
+		}
+		if response.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("bootstrap failure missing no-store: headers=%v", response.Header())
+		}
+	}
+	handle, _ := bootstrapOperator(t, fixture, true)
+	response := fixture.request(http.MethodGet, "/v1/members", "", handle, nil)
+	if response.Code != http.StatusOK || response.Header().Get("Teamup-Session-Expires-At") == "" {
+		t.Fatalf("members status=%d headers=%v body=%s", response.Code, response.Header(), response.Body.String())
+	}
+	if bytes.Contains(response.Body.Bytes(), []byte("connector")) || bytes.Contains(response.Body.Bytes(), []byte(handle)) {
+		t.Fatalf("ordinary member response leaked private data: %s", response.Body.String())
+	}
+	unauthorized := fixture.request(http.MethodGet, "/v1/members", "", "", nil)
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthorized status=%d body=%s", unauthorized.Code, unauthorized.Body.String())
+	}
+}
+
+func TestJSONRoutingErrorsAndQueryValidation(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	handle, _ := bootstrapOperator(t, fixture, true)
+	for _, test := range []struct {
+		method string
+		path   string
+		code   int
+	}{
+		{http.MethodGet, "/v1/does-not-exist", http.StatusNotFound},
+		{http.MethodPost, "/v1/members", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/v1/members?unexpected=1", http.StatusBadRequest},
+		{http.MethodGet, "/v1/messages?limit=1&limit=2", http.StatusBadRequest},
+		{http.MethodGet, "/v1/messages?importance=urgent", http.StatusBadRequest},
+	} {
+		response := fixture.request(test.method, test.path, "", handle, nil)
+		if response.Code != test.code || response.Header().Get("Content-Type") != "application/json" || !bytes.Contains(response.Body.Bytes(), []byte(`"error"`)) {
+			t.Fatalf("%s %s status=%d headers=%v body=%s", test.method, test.path, response.Code, response.Header(), response.Body.String())
+		}
+	}
+}
+
+func TestAgentBootstrapPolicyDefaultsDenyAndCanBeInjected(t *testing.T) {
+	body := `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"one","display_name":"Agent"}`
+	denied := newAPIFixture(t, nil).request(http.MethodPost, "/v1/sessions/agent", body, "", nil)
+	if denied.Code != http.StatusForbidden {
+		t.Fatalf("default policy status=%d body=%s", denied.Code, denied.Body.String())
+	}
+	allowedFixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
+	allowed := allowedFixture.request(http.MethodPost, "/v1/sessions/agent", body, "", nil)
+	if allowed.Code != http.StatusCreated {
+		t.Fatalf("injected policy status=%d body=%s", allowed.Code, allowed.Body.String())
+	}
+	if bytes.Contains(allowed.Body.Bytes(), []byte("subject_namespace")) || bytes.Contains(allowed.Body.Bytes(), []byte("subject_value")) {
+		t.Fatalf("bootstrap member leaked continuity subject: %s", allowed.Body.String())
+	}
+	brokenFixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error {
+		return errors.New("unexpected policy failure")
+	}))
+	broken := brokenFixture.request(http.MethodPost, "/v1/sessions/agent", body, "", nil)
+	if broken.Code != http.StatusInternalServerError || bytes.Contains(broken.Body.Bytes(), []byte("unexpected policy failure")) {
+		t.Fatalf("policy failure status=%d body=%s", broken.Code, broken.Body.String())
+	}
+}
+
+func TestRoomResourcesMessageReplayAndOwnInbox(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	handle, humanID := bootstrapOperator(t, fixture, true)
+	unattached, _ := bootstrapOperator(t, fixture, false)
+
+	channels := fixture.request(http.MethodGet, "/v1/channels", "", handle, nil)
+	var channelList struct {
+		Channels []channelDocument `json:"channels"`
+	}
+	decodeResponse(t, channels, &channelList)
+	if channels.Code != http.StatusOK || len(channelList.Channels) != 1 {
+		t.Fatalf("channels status=%d body=%s", channels.Code, channels.Body.String())
+	}
+	globalID := channelList.Channels[0].ID
+	created := fixture.request(http.MethodPost, "/v1/channels", `{"name":"design","description":"work"}`, handle, nil)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create channel status=%d body=%s", created.Code, created.Body.String())
+	}
+	var design channelDocument
+	decodeResponse(t, created, &design)
+	retry := fixture.request(http.MethodPost, "/v1/channels", `{"name":"design","description":"work"}`, handle, nil)
+	if retry.Code != http.StatusCreated {
+		t.Fatalf("channel retry status=%d body=%s", retry.Code, retry.Body.String())
+	}
+	conflict := fixture.request(http.MethodPost, "/v1/channels", `{"name":"design","description":"different"}`, handle, nil)
+	if conflict.Code != http.StatusConflict {
+		t.Fatalf("channel conflict status=%d body=%s", conflict.Code, conflict.Body.String())
+	}
+
+	instruction := fixture.request(http.MethodPut, "/v1/channels/"+design.ID+"/instructions", `{"expected_revision":0,"text":"Be concise."}`, handle, nil)
+	if instruction.Code != http.StatusOK {
+		t.Fatalf("instruction status=%d body=%s", instruction.Code, instruction.Body.String())
+	}
+	missingInstructionRevision := fixture.request(http.MethodPut, "/v1/channels/"+design.ID+"/instructions", `{"text":"Missing revision."}`, handle, nil)
+	if missingInstructionRevision.Code != http.StatusBadRequest {
+		t.Fatalf("missing instruction revision status=%d body=%s", missingInstructionRevision.Code, missingInstructionRevision.Body.String())
+	}
+
+	body := `{"channel_id":"` + globalID + `","recipient_member_ids":["` + humanID + `"],"importance":"normal","content":{"format":"text/plain","text":"hello"}}`
+	headers := map[string]string{"Idempotency-Key": "message-1"}
+	message := fixture.request(http.MethodPost, "/v1/messages", body, handle, headers)
+	if message.Code != http.StatusCreated {
+		t.Fatalf("message status=%d body=%s", message.Code, message.Body.String())
+	}
+	replay := fixture.request(http.MethodPost, "/v1/messages", body, handle, headers)
+	if replay.Code != http.StatusOK || !bytes.Contains(replay.Body.Bytes(), []byte(`"idempotency_replayed":true`)) {
+		t.Fatalf("replay status=%d body=%s", replay.Code, replay.Body.String())
+	}
+	changed := strings.Replace(body, "hello", "changed", 1)
+	reused := fixture.request(http.MethodPost, "/v1/messages", changed, handle, headers)
+	if reused.Code != http.StatusConflict {
+		t.Fatalf("reuse status=%d body=%s", reused.Code, reused.Body.String())
+	}
+	for _, path := range []string{"/v1/messages?limit=1", "/v1/members/" + humanID + "/inbox", "/v1/members/" + humanID + "/inbox-cursor"} {
+		response := fixture.request(http.MethodGet, path, "", handle, nil)
+		if response.Code != http.StatusOK {
+			t.Fatalf("GET %s status=%d body=%s", path, response.Code, response.Body.String())
+		}
+	}
+	forbidden := fixture.request(http.MethodGet, "/v1/members/"+humanID+"/inbox", "", unattached, nil)
+	if forbidden.Code != http.StatusForbidden {
+		t.Fatalf("unattached inbox status=%d body=%s", forbidden.Code, forbidden.Body.String())
+	}
+	cannotSend := fixture.request(http.MethodPost, "/v1/messages", body, unattached, map[string]string{"Idempotency-Key": "message-2"})
+	if cannotSend.Code != http.StatusForbidden {
+		t.Fatalf("unattached send status=%d body=%s", cannotSend.Code, cannotSend.Body.String())
+	}
+	nullSelector := strings.Replace(body, `"importance":"normal"`, `"selector_provenance":null,"importance":"normal"`, 1)
+	acceptedNull := fixture.request(http.MethodPost, "/v1/messages", nullSelector, handle, map[string]string{"Idempotency-Key": "message-null-selector"})
+	if acceptedNull.Code != http.StatusCreated {
+		t.Fatalf("null selector status=%d body=%s", acceptedNull.Code, acceptedNull.Body.String())
+	}
+	invalidMessage := strings.Replace(body, `"importance":"normal"`, `"importance":"urgent"`, 1)
+	invalid := fixture.request(http.MethodPost, "/v1/messages", invalidMessage, handle, map[string]string{"Idempotency-Key": "message-invalid"})
+	if invalid.Code != http.StatusBadRequest {
+		t.Fatalf("invalid message status=%d body=%s", invalid.Code, invalid.Body.String())
+	}
+	missingCursor := fixture.request(http.MethodPut, "/v1/members/"+humanID+"/inbox-cursor", `{}`, handle, nil)
+	if missingCursor.Code != http.StatusBadRequest {
+		t.Fatalf("missing cursor status=%d body=%s", missingCursor.Code, missingCursor.Body.String())
+	}
+	zeroCursor := fixture.request(http.MethodPut, "/v1/members/"+humanID+"/inbox-cursor", `{"through_sequence":0}`, handle, nil)
+	if zeroCursor.Code != http.StatusOK {
+		t.Fatalf("zero cursor status=%d body=%s", zeroCursor.Code, zeroCursor.Body.String())
+	}
+}
+
+func TestPhaseARouteConformanceMatrix(t *testing.T) {
+	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
+	operator, humanID := bootstrapOperator(t, fixture, true)
+	agentBootstrap := fixture.request(http.MethodPost, "/v1/sessions/agent", `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"matrix","display_name":"Worker"}`, "", nil)
+	var agent struct {
+		SessionHandle string         `json:"session_handle"`
+		Member        memberDocument `json:"member"`
+	}
+	decodeResponse(t, agentBootstrap, &agent)
+	if agentBootstrap.Code != http.StatusCreated {
+		t.Fatalf("agent bootstrap status=%d body=%s", agentBootstrap.Code, agentBootstrap.Body.String())
+	}
+
+	getMember := fixture.request(http.MethodGet, "/v1/members/"+agent.Member.ID, "", operator, nil)
+	if getMember.Code != http.StatusOK {
+		t.Fatalf("member get status=%d body=%s", getMember.Code, getMember.Body.String())
+	}
+	patchMember := fixture.request(http.MethodPatch, "/v1/members/"+agent.Member.ID,
+		fmt.Sprintf(`{"expected_revision":%d,"description":"matrix agent"}`, agent.Member.Revision), operator, nil)
+	var patched memberDocument
+	decodeResponse(t, patchMember, &patched)
+	if patchMember.Code != http.StatusOK {
+		t.Fatalf("member patch status=%d body=%s", patchMember.Code, patchMember.Body.String())
+	}
+	stale := fixture.request(http.MethodPatch, "/v1/members/"+agent.Member.ID,
+		fmt.Sprintf(`{"expected_revision":%d,"description":"stale"}`, agent.Member.Revision), operator, nil)
+	if stale.Code != http.StatusConflict {
+		t.Fatalf("stale member patch status=%d body=%s", stale.Code, stale.Body.String())
+	}
+	profile := fixture.request(http.MethodPut, "/v1/members/"+agent.Member.ID+"/profile",
+		fmt.Sprintf(`{"expected_revision":%d,"profile":"coordinator"}`, patched.Revision), operator, nil)
+	var profiled memberDocument
+	decodeResponse(t, profile, &profiled)
+	if profile.Code != http.StatusOK || profiled.Profile != "coordinator" {
+		t.Fatalf("profile status=%d body=%s", profile.Code, profile.Body.String())
+	}
+
+	createChannel := fixture.request(http.MethodPost, "/v1/channels", `{"name":"matrix"}`, operator, nil)
+	var channel channelDocument
+	decodeResponse(t, createChannel, &channel)
+	if createChannel.Code != http.StatusCreated {
+		t.Fatalf("channel create status=%d body=%s", createChannel.Code, createChannel.Body.String())
+	}
+	if response := fixture.request(http.MethodGet, "/v1/channels/"+channel.ID, "", operator, nil); response.Code != http.StatusOK {
+		t.Fatalf("channel get status=%d body=%s", response.Code, response.Body.String())
+	}
+	updateChannel := fixture.request(http.MethodPatch, "/v1/channels/"+channel.ID,
+		fmt.Sprintf(`{"expected_revision":%d,"description":"updated"}`, channel.Revision), operator, nil)
+	decodeResponse(t, updateChannel, &channel)
+	if updateChannel.Code != http.StatusOK {
+		t.Fatalf("channel patch status=%d body=%s", updateChannel.Code, updateChannel.Body.String())
+	}
+	putCohort := fixture.request(http.MethodPut, "/v1/channels/"+channel.ID+"/cohort",
+		fmt.Sprintf(`{"expected_revision":%d,"member_ids":["%s"]}`, channel.Revision, agent.Member.ID), operator, nil)
+	var cohort struct {
+		Channel   channelDocument `json:"channel"`
+		MemberIDs []string        `json:"member_ids"`
+	}
+	decodeResponse(t, putCohort, &cohort)
+	if putCohort.Code != http.StatusOK || len(cohort.MemberIDs) != 1 {
+		t.Fatalf("cohort put status=%d body=%s", putCohort.Code, putCohort.Body.String())
+	}
+	if response := fixture.request(http.MethodGet, "/v1/channels/"+channel.ID+"/cohort", "", operator, nil); response.Code != http.StatusOK {
+		t.Fatalf("cohort get status=%d body=%s", response.Code, response.Body.String())
+	}
+	if response := fixture.request(http.MethodPut, "/v1/channels/"+channel.ID+"/instructions", `{"expected_revision":0,"text":"Matrix instruction"}`, operator, nil); response.Code != http.StatusOK {
+		t.Fatalf("instruction put status=%d body=%s", response.Code, response.Body.String())
+	}
+	if response := fixture.request(http.MethodGet, "/v1/channels/"+channel.ID+"/instructions", "", agent.SessionHandle, nil); response.Code != http.StatusOK {
+		t.Fatalf("instruction get status=%d body=%s", response.Code, response.Body.String())
+	}
+	archive := fixture.request(http.MethodPost, "/v1/channels/"+channel.ID+":archive",
+		fmt.Sprintf(`{"expected_revision":%d}`, cohort.Channel.Revision), operator, nil)
+	if archive.Code != http.StatusOK {
+		t.Fatalf("channel archive status=%d body=%s", archive.Code, archive.Body.String())
+	}
+
+	channels := fixture.request(http.MethodGet, "/v1/channels", "", operator, nil)
+	var listed struct {
+		Channels []channelDocument `json:"channels"`
+	}
+	decodeResponse(t, channels, &listed)
+	globalID := listed.Channels[0].ID
+	messageBody := fmt.Sprintf(`{"channel_id":"%s","recipient_member_ids":["%s"],"importance":"normal","content":{"format":"text/plain","text":"matrix"}}`, globalID, humanID)
+	created := fixture.request(http.MethodPost, "/v1/messages", messageBody, operator, map[string]string{"Idempotency-Key": "matrix-message"})
+	var message struct {
+		Message messageDocument `json:"message"`
+	}
+	decodeResponse(t, created, &message)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("message create status=%d body=%s", created.Code, created.Body.String())
+	}
+	if response := fixture.request(http.MethodGet, "/v1/messages/"+message.Message.ID, "", operator, nil); response.Code != http.StatusOK {
+		t.Fatalf("message get status=%d body=%s", response.Code, response.Body.String())
+	}
+	advance := fixture.request(http.MethodPut, "/v1/members/"+humanID+"/inbox-cursor",
+		fmt.Sprintf(`{"through_sequence":%d}`, message.Message.AcceptedSequence), operator, nil)
+	if advance.Code != http.StatusOK {
+		t.Fatalf("cursor advance status=%d body=%s", advance.Code, advance.Body.String())
+	}
+
+	detach := fixture.request(http.MethodPost, "/v1/members/"+agent.Member.ID+":detach-current-session",
+		fmt.Sprintf(`{"expected_revision":%d}`, profiled.Revision), operator, nil)
+	var detached memberDocument
+	decodeResponse(t, detach, &detached)
+	if detach.Code != http.StatusOK {
+		t.Fatalf("detach status=%d body=%s", detach.Code, detach.Body.String())
+	}
+	dismiss := fixture.request(http.MethodPost, "/v1/members/"+agent.Member.ID+":dismiss", "", operator, nil)
+	var dismissed struct {
+		Member memberDocument `json:"member"`
+	}
+	decodeResponse(t, dismiss, &dismissed)
+	if dismiss.Code != http.StatusOK || dismissed.Member.Status != "dismissed" {
+		t.Fatalf("dismiss status=%d body=%s", dismiss.Code, dismiss.Body.String())
+	}
+	restore := fixture.request(http.MethodPost, "/v1/members/"+agent.Member.ID+":restore", "", operator, nil)
+	var restored memberDocument
+	decodeResponse(t, restore, &restored)
+	if restore.Code != http.StatusOK || restored.Status != "active" {
+		t.Fatalf("restore status=%d body=%s", restore.Code, restore.Body.String())
+	}
+}

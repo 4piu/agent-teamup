@@ -1,0 +1,110 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/session"
+)
+
+type apiError struct {
+	Status  int
+	Code    string
+	Message string
+	Details map[string]any
+}
+
+func invalidRequest(err error) apiError {
+	status := http.StatusBadRequest
+	code := "invalid_request"
+	if errors.Is(err, errBodyTooLarge) {
+		status = http.StatusRequestEntityTooLarge
+		code = "content_too_large"
+	}
+	return apiError{Status: status, Code: code, Message: err.Error()}
+}
+
+func mapError(err error) apiError {
+	switch {
+	case errors.Is(err, chat.ErrServerStopping):
+		return apiError{Status: http.StatusServiceUnavailable, Code: "server_stopping", Message: "server is stopping"}
+	case errors.Is(err, chat.ErrInvalidRequest):
+		return apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: err.Error()}
+	case errors.Is(err, session.ErrInvalidAuthorization), errors.Is(err, session.ErrUnauthenticated),
+		errors.Is(err, session.ErrSessionClosed), errors.Is(err, session.ErrSessionExpired),
+		errors.Is(err, session.ErrSessionRevoked), errors.Is(err, chat.ErrLiveSessionEnded):
+		return apiError{Status: http.StatusUnauthorized, Code: "unauthenticated", Message: "session is not authenticated"}
+	case errors.Is(err, chat.ErrForbidden):
+		return apiError{Status: http.StatusForbidden, Code: "forbidden", Message: "operation is not authorized"}
+	case errors.Is(err, chat.ErrNotFound):
+		return apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"}
+	case errors.Is(err, chat.ErrIdempotencyConflict):
+		return apiError{Status: http.StatusConflict, Code: "idempotency_conflict", Message: "idempotency key conflicts with an earlier request"}
+	case errors.Is(err, chat.ErrStaleRevision):
+		return apiError{Status: http.StatusConflict, Code: "revision_conflict", Message: "resource revision is stale"}
+	case errors.Is(err, chat.ErrDeliveryNotLatest):
+		value := apiError{Status: http.StatusConflict, Code: "delivery_not_latest", Message: "delivery is not the latest attempt"}
+		var detail *chat.DeliveryNotLatestError
+		if errors.As(err, &detail) {
+			value.Details = map[string]any{"latest_delivery_id": detail.LatestID,
+				"latest_state": detail.LatestState, "latest_revision": detail.LatestRevision}
+		}
+		return value
+	case errors.Is(err, chat.ErrDeliveryNotRedeliverable):
+		return apiError{Status: http.StatusConflict, Code: "delivery_not_redeliverable", Message: "delivery cannot be redelivered"}
+	case errors.Is(err, chat.ErrDeliveryAlreadyStarted):
+		return apiError{Status: http.StatusConflict, Code: "delivery_already_started", Message: "delivery is no longer startable"}
+	case errors.Is(err, chat.ErrMemberAlreadyOnline):
+		return apiError{Status: http.StatusConflict, Code: "member_already_online", Message: "member already has a current session"}
+	case errors.Is(err, chat.ErrMemberDismissed):
+		return apiError{Status: http.StatusConflict, Code: "member_dismissed", Message: "member is dismissed"}
+	case errors.Is(err, chat.ErrSessionFence):
+		return apiError{Status: http.StatusConflict, Code: "stale_session", Message: "agent session is no longer current"}
+	case errors.Is(err, chat.ErrChannelArchived):
+		return apiError{Status: http.StatusConflict, Code: "channel_archived", Message: "channel is archived"}
+	case errors.Is(err, chat.ErrAgentOffline):
+		return apiError{Status: http.StatusConflict, Code: "recipient_offline", Message: "an agent recipient is offline"}
+	case errors.Is(err, chat.ErrConflict), errors.Is(err, chat.ErrGlobalChannel):
+		return apiError{Status: http.StatusConflict, Code: "resource_conflict", Message: "resource conflicts with current state"}
+	case errors.Is(err, chat.ErrCursorBeyondWatermark):
+		return apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: "cursor exceeds the current durable watermark"}
+	case errors.Is(err, chat.ErrRateLimited):
+		value := apiError{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "command rate limit reached"}
+		var detail *chat.RateLimitError
+		if errors.As(err, &detail) {
+			retryMillis := (detail.RetryAfter + time.Millisecond - 1) / time.Millisecond
+			value.Details = map[string]any{"scope": detail.Scope, "retry_after_ms": int64(retryMillis)}
+		}
+		return value
+	case errors.Is(err, chat.ErrResourceLimit):
+		return apiError{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: err.Error()}
+	case errors.Is(err, chat.ErrLiveOverflow):
+		return apiError{Status: http.StatusRequestEntityTooLarge, Code: "content_too_large", Message: "live projection buffer exceeds its limit"}
+	case errors.Is(err, chat.ErrInvariant):
+		return apiError{Status: http.StatusInternalServerError, Code: "internal_error", Message: "an internal server error occurred"}
+	default:
+		return apiError{Status: http.StatusInsufficientStorage, Code: "storage_unavailable", Message: "durable storage is unavailable"}
+	}
+}
+
+func writeError(writer http.ResponseWriter, value apiError) {
+	if value.Details == nil {
+		value.Details = map[string]any{}
+	}
+	writeJSON(writer, value.Status, map[string]any{"error": map[string]any{
+		"code": value.Code, "message": value.Message, "details": value.Details,
+	}})
+}
+
+func writeJSON(writer http.ResponseWriter, status int, value any) {
+	writer.Header().Set("Content-Type", "application/json")
+	writer.WriteHeader(status)
+	_ = jsonEncoder(writer, value)
+}
+
+var jsonEncoder = func(writer http.ResponseWriter, value any) error {
+	return json.NewEncoder(writer).Encode(value)
+}

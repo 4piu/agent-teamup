@@ -1,0 +1,691 @@
+package chat
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/storage"
+)
+
+const testProjectID = "prj_00000000000000000000000000"
+
+var testEpoch = time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
+
+type testClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (clock *testClock) Now() time.Time {
+	clock.mu.Lock()
+	defer clock.mu.Unlock()
+	return clock.now
+}
+
+func (clock *testClock) Advance(duration time.Duration) {
+	clock.mu.Lock()
+	defer clock.mu.Unlock()
+	clock.now = clock.now.Add(duration)
+}
+
+type roomFixture struct {
+	ctx      context.Context
+	path     string
+	store    *storage.Store
+	sessions *session.Manager
+	repo     *Repository
+	clock    *testClock
+	boot     BootstrapResult
+	operator session.Issued
+	actor    Actor
+}
+
+func newRoomFixture(t *testing.T) *roomFixture {
+	return newRoomFixtureWithConfig(t, Config{})
+}
+
+func newRoomFixtureWithLimits(t *testing.T, limits Limits) *roomFixture {
+	return newRoomFixtureWithConfig(t, Config{Limits: limits})
+}
+
+func newRoomFixtureWithConfig(t *testing.T, config Config) *roomFixture {
+	t.Helper()
+	ctx := context.Background()
+	clock := &testClock{now: testEpoch}
+	path := filepath.Join(t.TempDir(), "state", "room.sqlite3")
+	store, err := storage.OpenWithOptions(testProjectID, path, storage.Options{Now: clock.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	sessions, err := session.NewManager("instance-a", session.Config{Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.Clock = clock
+	repo, err := New(ctx, store, sessions, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot, err := repo.BootstrapProject(ctx, "Owner", "human boss")
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator, err := repo.IssueOperatorSession(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &roomFixture{
+		ctx: ctx, path: path, store: store, sessions: sessions, repo: repo,
+		clock: clock, boot: boot, operator: operator, actor: ActorFromSession(operator.Session),
+	}
+}
+
+func TestProjectBootstrapIsAtomicAndIdempotent(t *testing.T) {
+	room := newRoomFixture(t)
+	again, err := room.repo.BootstrapProject(room.ctx, "Ignored replacement", "ignored")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Human.ID != room.boot.Human.ID || again.Human.DisplayName != "Owner" {
+		t.Fatalf("bootstrap replaced human: %#v", again.Human)
+	}
+	if again.Global.ID != room.boot.Global.ID || !again.Global.Global || again.Global.Name != "global" {
+		t.Fatalf("bootstrap replaced global: %#v", again.Global)
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM members WHERE kind = 'human'", 1)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM channels WHERE is_global = 1", 1)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type IN ('member.created','channel.created')", 2)
+}
+
+func TestConcurrentAgentFindOrCreateUsesOneSubjectAndGlobalCohort(t *testing.T) {
+	room := newRoomFixture(t)
+	subject := AgentSubject{Namespace: "fixture/local", Value: "conversation-1"}
+	const workers = 24
+	ids := make(chan string, workers)
+	errs := make(chan error, workers)
+	var wait sync.WaitGroup
+	for index := 0; index < workers; index++ {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			member, _, err := room.repo.FindOrCreateAgent(room.ctx, subject, "Worker", "engineer")
+			if err != nil {
+				errs <- err
+				return
+			}
+			ids <- member.ID
+		}()
+	}
+	wait.Wait()
+	close(ids)
+	close(errs)
+	for err := range errs {
+		t.Errorf("FindOrCreateAgent: %v", err)
+	}
+	var first string
+	for id := range ids {
+		if first == "" {
+			first = id
+		}
+		if id != first {
+			t.Fatalf("connector subject created multiple members: %q, %q", first, id)
+		}
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM agent_members", 1)
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM channel_cohort_members
+WHERE member_id = ? AND channel_id = ?`, 1, first, room.boot.Global.ID)
+
+	member, created, err := room.repo.FindOrCreateAgent(room.ctx, subject, "Silently changed", "changed")
+	if err != nil || created {
+		t.Fatalf("reuse = %#v, created=%v, err=%v", member, created, err)
+	}
+	if member.DisplayName != "Worker" || member.Description != "engineer" {
+		t.Fatalf("reuse silently rewrote current metadata: %#v", member)
+	}
+}
+
+func TestLogicalSessionFenceHeartbeatDetachCloseAndExpiry(t *testing.T) {
+	room := newRoomFixture(t)
+	request := testAgentRequest("session-flow")
+	attached, err := room.repo.IssueAgentSession(room.ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !attached.Member.Online || attached.Member.CurrentSessionID != attached.Issued.Session.ID {
+		t.Fatalf("agent not fenced online: %#v", attached.Member)
+	}
+	if len(attached.ChannelIDs) != 1 || attached.ChannelIDs[0] != room.boot.Global.ID {
+		t.Fatalf("default onboarding channels = %v", attached.ChannelIDs)
+	}
+	if _, err := room.repo.IssueAgentSession(room.ctx, request); !errors.Is(err, ErrMemberAlreadyOnline) {
+		t.Fatalf("duplicate attach = %v", err)
+	}
+
+	room.clock.Advance(30 * time.Second)
+	heartbeat, err := room.repo.Heartbeat(room.ctx, attached.Issued.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var durableExpiry int64
+	if err := room.store.DB().QueryRow("SELECT expires_at_us FROM logical_sessions WHERE session_id = ?", heartbeat.ID).Scan(&durableExpiry); err != nil {
+		t.Fatal(err)
+	}
+	if durableExpiry != heartbeat.ExpiresAt.UnixMicro() {
+		t.Fatalf("durable expiry = %d, memory = %d", durableExpiry, heartbeat.ExpiresAt.UnixMicro())
+	}
+
+	detached, err := room.repo.DetachCurrentSession(room.ctx, room.actor, attached.Member.ID, attached.Member.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detached.Online || detached.CurrentSessionID != "" || detached.Revision != attached.Member.Revision+1 {
+		t.Fatalf("detached member = %#v", detached)
+	}
+	if _, err := room.sessions.Authenticate(attached.Issued.Handle); !errors.Is(err, session.ErrSessionRevoked) {
+		t.Fatalf("detached credential remains usable: %v", err)
+	}
+
+	second, err := room.repo.IssueAgentSession(room.ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Member.ID != attached.Member.ID || second.Issued.Session.ID == attached.Issued.Session.ID {
+		t.Fatal("reattach changed member or reused logical session")
+	}
+	closed, err := room.repo.CloseSession(room.ctx, second.Issued.Handle)
+	if err != nil || closed.Status != session.StatusClosed {
+		t.Fatalf("close = %#v, %v", closed, err)
+	}
+	afterClose, err := room.repo.GetMember(room.ctx, attached.Member.ID)
+	if err != nil || afterClose.Online || afterClose.LastOnlineAt.IsZero() {
+		t.Fatalf("presence after close = %#v, %v", afterClose, err)
+	}
+
+	third, err := room.repo.IssueAgentSession(room.ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room.clock.Advance(90 * time.Second)
+	reaped, err := room.repo.ReapExpiredSessions(room.ctx)
+	if err != nil || len(reaped) < 1 {
+		t.Fatalf("reap = %d, %v", len(reaped), err)
+	}
+	afterExpiry, err := room.repo.GetMember(room.ctx, third.Member.ID)
+	if err != nil || afterExpiry.Online {
+		t.Fatalf("presence after expiry = %#v, %v", afterExpiry, err)
+	}
+	assertString(t, room.store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "expired", third.Issued.Session.ID)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type LIKE 'session.%'", 0)
+}
+
+func TestExpiredHeartbeatPersistsTerminalFenceWithoutReaper(t *testing.T) {
+	room := newRoomFixture(t)
+	attached, err := room.repo.IssueAgentSession(room.ctx, testAgentRequest("heartbeat-expiry"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	room.clock.Advance(session.DefaultLeaseDuration)
+	if _, err := room.repo.Heartbeat(room.ctx, attached.Issued.Handle); !errors.Is(err, session.ErrSessionExpired) {
+		t.Fatalf("expired heartbeat = %v", err)
+	}
+	assertString(t, room.store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "expired", attached.Issued.Session.ID)
+	member, err := room.repo.GetMember(room.ctx, attached.Member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if member.Online || member.CurrentSessionID != "" || member.LastOnlineAt.IsZero() {
+		t.Fatalf("expired heartbeat left durable presence/fence: %#v", member)
+	}
+	demand, err := room.repo.PresenceDemand(room.ctx)
+	if err != nil || demand {
+		t.Fatalf("presence demand after expired heartbeat = %t, %v", demand, err)
+	}
+}
+
+func TestConcurrentAgentAttachHasOneCurrentSession(t *testing.T) {
+	room := newRoomFixture(t)
+	request := testAgentRequest("attach-race")
+	if _, _, err := room.repo.FindOrCreateAgent(room.ctx, request.Subject, request.DisplayName, request.Description); err != nil {
+		t.Fatal(err)
+	}
+	const contenders = 20
+	results := make(chan AgentAttachment, contenders)
+	errs := make(chan error, contenders)
+	var wait sync.WaitGroup
+	for index := 0; index < contenders; index++ {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			attached, err := room.repo.IssueAgentSession(room.ctx, request)
+			if err != nil {
+				errs <- err
+				return
+			}
+			results <- attached
+		}()
+	}
+	wait.Wait()
+	close(results)
+	close(errs)
+	var winner AgentAttachment
+	wins := 0
+	for attached := range results {
+		winner = attached
+		wins++
+	}
+	if wins != 1 {
+		t.Fatalf("successful attaches = %d, want 1", wins)
+	}
+	for err := range errs {
+		if !errors.Is(err, ErrMemberAlreadyOnline) {
+			t.Errorf("losing attach = %v", err)
+		}
+	}
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM logical_sessions
+WHERE acting_member_id = ? AND status = 'active'`, 1, winner.Member.ID)
+}
+
+func TestHumanPresenceTracksMultipleOperatorSessions(t *testing.T) {
+	room := newRoomFixture(t)
+	second, err := room.repo.IssueOperatorSession(room.ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.CloseSession(room.ctx, room.operator.Handle); err != nil {
+		t.Fatal(err)
+	}
+	human, err := room.repo.GetMember(room.ctx, room.boot.Human.ID)
+	if err != nil || !human.Online {
+		t.Fatalf("human went offline with another session: %#v, %v", human, err)
+	}
+	room.clock.Advance(time.Second)
+	if _, err := room.repo.CloseSession(room.ctx, second.Handle); err != nil {
+		t.Fatal(err)
+	}
+	human, err = room.repo.GetMember(room.ctx, room.boot.Human.ID)
+	if err != nil || human.Online || human.LastOnlineAt != room.clock.Now() {
+		t.Fatalf("human final presence = %#v, %v", human, err)
+	}
+}
+
+func TestCoordinatorRoomAdministrationAndOwnerOnlyProfile(t *testing.T) {
+	room := newRoomFixture(t)
+	coordinator := mustAttachAgent(t, room, "coordinator")
+	worker := mustAttachAgent(t, room, "worker")
+	updatedWorker, err := room.repo.UpdateMemberMetadata(room.ctx, room.actor, worker.Member.ID,
+		worker.Member.Revision, "Backend worker", "owns the API")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updatedWorker.DisplayName != "Backend worker" || updatedWorker.Description != "owns the API" {
+		t.Fatalf("current member metadata = %#v", updatedWorker)
+	}
+	worker.Member = updatedWorker
+	profiled, err := room.repo.SetAgentProfile(room.ctx, room.actor, coordinator.Member.ID,
+		coordinator.Member.Revision, ProfileCoordinator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coordinatorActor := ActorFromSession(coordinator.Issued.Session)
+	channel, err := room.repo.CreateChannel(room.ctx, coordinatorActor, "engineers", "implementation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cohort, err := room.repo.SetChannelCohort(room.ctx, coordinatorActor, channel.ID,
+		channel.Revision, []string{worker.Member.ID, coordinator.Member.ID, worker.Member.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIDs := []string{coordinator.Member.ID, worker.Member.ID}
+	sort.Strings(wantIDs)
+	if !equalStrings(cohort.MemberIDs, wantIDs) {
+		t.Fatalf("cohort = %v, want %v", cohort.MemberIDs, wantIDs)
+	}
+	if _, err := room.repo.SetChannelCohort(room.ctx, coordinatorActor, room.boot.Global.ID,
+		room.boot.Global.Revision, []string{worker.Member.ID}); !errors.Is(err, ErrGlobalChannel) {
+		t.Fatalf("global cohort mutation = %v", err)
+	}
+	if _, err := room.repo.SetChannelCohort(room.ctx, coordinatorActor, channel.ID,
+		cohort.Channel.Revision, []string{room.boot.Human.ID}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("human cohort membership = %v", err)
+	}
+	instruction, err := room.repo.UpdateInstruction(room.ctx, coordinatorActor, channel.ID, 0, "Review before merging.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if instruction.AuthorMemberID != coordinator.Member.ID || instruction.AuthorRole != session.RoleAgent {
+		t.Fatalf("instruction attribution = %#v", instruction)
+	}
+	if _, err := room.repo.UpdateInstruction(room.ctx, coordinatorActor, channel.ID, instruction.Revision, "   "); err == nil {
+		t.Fatal("blank instruction was accepted")
+	}
+	if _, err := room.repo.UpdateInstruction(
+		room.ctx, coordinatorActor, channel.ID, instruction.Revision, strings.Repeat("x", maxInstructionBytes+1),
+	); err == nil {
+		t.Fatal("oversized instruction was accepted")
+	}
+	if _, err := room.repo.SetAgentProfile(room.ctx, coordinatorActor, worker.Member.ID,
+		worker.Member.Revision, ProfileCoordinator); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("coordinator assigned coordinator: %v", err)
+	}
+	workerActor := ActorFromSession(worker.Issued.Session)
+	if _, err := room.repo.CreateChannel(room.ctx, workerActor, "forbidden", ""); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("worker administered room: %v", err)
+	}
+
+	dismissed, err := room.repo.DismissMember(room.ctx, coordinatorActor, worker.Member.ID)
+	if err != nil || dismissed.Member.Status != MemberDismissed {
+		t.Fatalf("coordinator dismissal = %#v, %v", dismissed, err)
+	}
+	if _, err := room.repo.IssueAgentSession(room.ctx, testAgentRequest("worker")); !errors.Is(err, ErrMemberDismissed) {
+		t.Fatalf("dismissed subject reconnected/replaced: %v", err)
+	}
+	restored, err := room.repo.RestoreMember(room.ctx, coordinatorActor, worker.Member.ID)
+	if err != nil || restored.Status != MemberActive || restored.ID != worker.Member.ID {
+		t.Fatalf("restore = %#v, %v", restored, err)
+	}
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM channel_cohort_members
+WHERE channel_id = ? AND member_id = ?`, 1, room.boot.Global.ID, worker.Member.ID)
+	if _, err := room.repo.ArchiveChannel(room.ctx, coordinatorActor, room.boot.Global.ID, room.boot.Global.Revision); !errors.Is(err, ErrGlobalChannel) {
+		t.Fatalf("global archive = %v", err)
+	}
+	archived, err := room.repo.ArchiveChannel(room.ctx, coordinatorActor, channel.ID, cohort.Channel.Revision)
+	if err != nil || archived.Status != "archived" {
+		t.Fatalf("archive = %#v, %v", archived, err)
+	}
+	if _, err := room.repo.UpdateInstruction(room.ctx, coordinatorActor, channel.ID, instruction.Revision, "changed"); !errors.Is(err, ErrChannelArchived) {
+		t.Fatalf("archived instruction update = %v", err)
+	}
+	if profiled.Profile != ProfileCoordinator {
+		t.Fatal("operator profile assignment did not persist")
+	}
+}
+
+func TestDismissalResolvesDeliveriesAndPreservesHistory(t *testing.T) {
+	room := newRoomFixture(t)
+	agent := mustAttachAgent(t, room, "delivery-dismissal")
+	pendingID := insertDeliveryFixture(t, room, agent, "pending")
+	executingID := insertDeliveryFixture(t, room, agent, "executing")
+
+	dismissed, err := room.repo.DismissMember(room.ctx, room.actor, agent.Member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dismissed.CancelledDeliveries != 1 || dismissed.UnknownDeliveries != 1 {
+		t.Fatalf("dismissal delivery counts = cancelled %d, unknown %d",
+			dismissed.CancelledDeliveries, dismissed.UnknownDeliveries)
+	}
+	assertString(t, room.store.DB(), "SELECT state FROM deliveries WHERE delivery_id = ?", "cancelled", pendingID)
+	assertString(t, room.store.DB(), "SELECT state FROM deliveries WHERE delivery_id = ?", "outcome_unknown", executingID)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM messages WHERE message_id IN (SELECT message_id FROM deliveries WHERE delivery_id IN (?, ?))", 2, pendingID, executingID)
+	if _, err := room.sessions.Authenticate(agent.Issued.Handle); !errors.Is(err, session.ErrSessionRevoked) {
+		t.Fatalf("dismissed session authentication = %v", err)
+	}
+	again, err := room.repo.DismissMember(room.ctx, room.actor, agent.Member.ID)
+	if err != nil || again.CancelledDeliveries != 0 || again.UnknownDeliveries != 0 {
+		t.Fatalf("idempotent dismissal = %#v, %v", again, err)
+	}
+}
+
+func TestDurableAuthorizationRejectsExpiredOrWrongInstanceActor(t *testing.T) {
+	room := newRoomFixture(t)
+	room.clock.Advance(90 * time.Second)
+	if _, err := room.repo.CreateChannel(room.ctx, room.actor, "expired", ""); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expired operator authorized: %v", err)
+	}
+	room.clock.Advance(-90 * time.Second)
+	if _, err := room.store.DB().Exec("UPDATE logical_sessions SET server_instance_id = 'other' WHERE session_id = ?", room.actor.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.CreateChannel(room.ctx, room.actor, "wrong-instance", ""); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("wrong-instance operator authorized: %v", err)
+	}
+}
+
+func TestTerminalPersistenceRetriesAfterTransientDatabaseFailure(t *testing.T) {
+	room := newRoomFixture(t)
+	agent := mustAttachAgent(t, room, "retry-terminal")
+	stream, _, err := room.repo.RegisterLive(room.ctx, agent.Issued.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.store.DB().Exec(`CREATE TRIGGER fail_session_terminal
+BEFORE UPDATE OF status ON logical_sessions
+WHEN OLD.session_id = '` + agent.Issued.Session.ID + `' AND OLD.status = 'active'
+BEGIN SELECT RAISE(ABORT, 'injected terminal failure'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.CloseSession(room.ctx, agent.Issued.Handle); err == nil {
+		t.Fatal("CloseSession succeeded through injected database failure")
+	}
+	select {
+	case <-stream.Done():
+	default:
+		t.Fatal("in-memory close did not terminate live registration after durable failure")
+	}
+	assertString(t, room.store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "active", agent.Issued.Session.ID)
+	if _, err := room.store.DB().Exec("DROP TRIGGER fail_session_terminal"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.ReapExpiredSessions(room.ctx); err != nil {
+		t.Fatalf("retry pending terminal: %v", err)
+	}
+	assertString(t, room.store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "closed", agent.Issued.Session.ID)
+	member, err := room.repo.GetMember(room.ctx, agent.Member.ID)
+	if err != nil || member.Online {
+		t.Fatalf("pending retry did not clear fence: %#v, %v", member, err)
+	}
+}
+
+func TestAdministrativeMutationAndEventRollbackTogether(t *testing.T) {
+	room := newRoomFixture(t)
+	before := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
+	if _, err := room.store.DB().Exec(`CREATE TRIGGER fail_channel_activity
+BEFORE INSERT ON activity_records WHEN NEW.action = 'channel.create'
+BEGIN SELECT RAISE(ABORT, 'injected activity failure'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.CreateChannel(room.ctx, room.actor, "must-rollback", ""); err == nil {
+		t.Fatal("CreateChannel succeeded through injected activity failure")
+	}
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channels WHERE name = ?", 0, "must-rollback")
+	if after := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events"); after != before {
+		t.Fatalf("event committed without mutation: before=%d after=%d", before, after)
+	}
+}
+
+func TestRestartReconciliationClearsDurablePresenceAndFences(t *testing.T) {
+	room := newRoomFixture(t)
+	agent := mustAttachAgent(t, room, "restart")
+	if err := room.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := storage.OpenWithOptions(testProjectID, room.path, storage.Options{Now: room.clock.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	newSessions, err := session.NewManager("instance-b", session.Config{Clock: room.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(room.ctx, store, newSessions, Config{Clock: room.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := restarted.GetMember(room.ctx, agent.Member.ID)
+	if err != nil || member.Online || member.CurrentSessionID != "" || member.LastOnlineAt.IsZero() {
+		t.Fatalf("restart member = %#v, %v", member, err)
+	}
+	assertString(t, store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "revoked", agent.Issued.Session.ID)
+	assertString(t, store.DB(), "SELECT close_code FROM logical_sessions WHERE session_id = ?", "server_restart", agent.Issued.Session.ID)
+	assertCount(t, store.DB(), "SELECT count(*) FROM durable_events WHERE event_type LIKE 'session.%'", 0)
+}
+
+func TestRestartReconciliationClampsClockRegression(t *testing.T) {
+	room := newRoomFixture(t)
+	agent := mustAttachAgent(t, room, "clock-regression")
+	issuedAt := agent.Issued.Session.IssuedAt
+	room.clock.Advance(-time.Hour)
+	if err := room.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.OpenWithOptions(testProjectID, room.path, storage.Options{Now: room.clock.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	newSessions, err := session.NewManager("instance-b", session.Config{Clock: room.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(room.ctx, store, newSessions, Config{Clock: room.clock}); err != nil {
+		t.Fatalf("restart under regressed clock: %v", err)
+	}
+	var closedAt int64
+	if err := store.DB().QueryRow("SELECT closed_at_us FROM logical_sessions WHERE session_id = ?", agent.Issued.Session.ID).Scan(&closedAt); err != nil {
+		t.Fatal(err)
+	}
+	if closedAt < issuedAt.UnixMicro() {
+		t.Fatalf("terminal timestamp regressed: %d < %d", closedAt, issuedAt.UnixMicro())
+	}
+}
+
+func testAgentRequest(subject string) AgentSessionRequest {
+	return AgentSessionRequest{
+		Subject:     AgentSubject{Namespace: "fixture/local", Value: subject},
+		DisplayName: "Worker " + subject, Description: "test worker",
+		AdapterID: "fixture", AdapterVersion: "1",
+	}
+}
+
+func mustAttachAgent(t *testing.T, room *roomFixture, subject string) AgentAttachment {
+	t.Helper()
+	attached, err := room.repo.IssueAgentSession(room.ctx, testAgentRequest(subject))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return attached
+}
+
+func assertCount(t *testing.T, db *sql.DB, query string, want int) {
+	t.Helper()
+	if got := queryCount(t, db, query); got != want {
+		t.Fatalf("count for %q = %d, want %d", query, got, want)
+	}
+}
+
+func assertCountArgs(t *testing.T, db *sql.DB, query string, want int, args ...any) {
+	t.Helper()
+	var got int
+	if err := db.QueryRow(query, args...).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("count for %q = %d, want %d", query, got, want)
+	}
+}
+
+func queryCount(t *testing.T, db *sql.DB, query string) int {
+	t.Helper()
+	var got int
+	if err := db.QueryRow(query).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func assertString(t *testing.T, db *sql.DB, query, want string, args ...any) {
+	t.Helper()
+	var got string
+	if err := db.QueryRow(query, args...).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("value for %q = %q, want %q", query, got, want)
+	}
+}
+
+func equalStrings(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
+}
+
+func insertDeliveryFixture(t *testing.T, room *roomFixture, agent AgentAttachment, state string) string {
+	t.Helper()
+	eventID, err := identity.Generate("evt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	messageID, err := identity.Generate("msg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliveryID, err := identity.Generate("del")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := room.clock.Now().UnixMicro()
+	result, err := room.store.DB().Exec(`INSERT INTO durable_events(
+event_id, event_type, schema_version, committed_at_us, actor_role,
+affected_entity_type, affected_entity_id, payload_json
+) VALUES(?, 'message.accepted', 1, ?, 'system', 'message', ?, '{}')`, eventID, now, messageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sequence, err := result.LastInsertId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.store.DB().Exec(`INSERT INTO messages(
+message_id, accepted_sequence, sender_member_id, channel_id, content_format,
+content_text, importance, created_at_us
+) VALUES(?, ?, ?, ?, 'text/plain', 'work', 'normal', ?)`,
+		messageID, sequence, room.boot.Human.ID, room.boot.Global.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.store.DB().Exec(`INSERT INTO message_recipients(message_id, recipient_member_id)
+VALUES(?, ?)`, messageID, agent.Member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if state == "pending" {
+		if _, err := room.store.DB().Exec(`INSERT INTO deliveries(
+delivery_id, message_id, recipient_member_id, method_id, contract_version,
+arguments_json, state, created_at_us, updated_at_us
+) VALUES(?, ?, ?, 'fixture/queue', 1, '{}', 'pending', ?, ?)`,
+			deliveryID, messageID, agent.Member.ID, now, now); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if _, err := room.store.DB().Exec(`INSERT INTO deliveries(
+delivery_id, message_id, recipient_member_id, method_id, contract_version,
+arguments_json, state, executing_session_id, created_at_us, updated_at_us, started_at_us
+) VALUES(?, ?, ?, 'fixture/queue', 1, '{}', 'executing', ?, ?, ?, ?)`,
+			deliveryID, messageID, agent.Member.ID, agent.Issued.Session.ID, now, now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := room.store.DB().Exec(`INSERT INTO delivery_creation_sequences(delivery_id)
+VALUES(?)`, deliveryID); err != nil {
+		t.Fatal(err)
+	}
+	return deliveryID
+}
