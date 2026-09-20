@@ -1,0 +1,618 @@
+package plugins
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"unicode"
+	"unicode/utf8"
+
+	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+const (
+	jsonSchema2020URI = "https://json-schema.org/draft/2020-12/schema"
+	maxSchemaDepth    = 64
+	maxSchemaNodes    = 8192
+	maxJSONDepth      = 128
+)
+
+var ErrInvalidManifest = errors.New("invalid plugin manifest")
+
+// LoadManifest reads and validates a manifest without executing its
+// entrypoint. The returned manifest and executable paths are canonical and
+// absolute.
+func LoadManifest(path string) (Manifest, error) {
+	canonicalPath, data, err := readManifest(path)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("%w: %v", ErrInvalidManifest, err)
+	}
+	manifest, err := decodeManifest(data)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("%w: plugin manifest %q: %v", ErrInvalidManifest, canonicalPath, err)
+	}
+	manifest.Path = canonicalPath
+	manifest.Entrypoint.Executable, err = resolveExecutable(canonicalPath, manifest.Entrypoint.Executable)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("%w: plugin manifest %q entrypoint: %v", ErrInvalidManifest, canonicalPath, err)
+	}
+	return manifest, nil
+}
+
+func readManifest(path string) (string, []byte, error) {
+	if path == "" || strings.IndexByte(path, 0) >= 0 {
+		return "", nil, errors.New("plugin manifest path is required")
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", nil, fmt.Errorf("resolve plugin manifest path: %w", err)
+	}
+	canonical, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return "", nil, fmt.Errorf("resolve plugin manifest path: %w", err)
+	}
+	canonical = filepath.Clean(canonical)
+	fd, err := syscall.Open(canonical, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return "", nil, fmt.Errorf("open plugin manifest: %w", err)
+	}
+	file := os.NewFile(uintptr(fd), canonical)
+	defer file.Close()
+	var stat syscall.Stat_t
+	if err := syscall.Fstat(fd, &stat); err != nil {
+		return "", nil, fmt.Errorf("inspect plugin manifest: %w", err)
+	}
+	if stat.Mode&syscall.S_IFMT != syscall.S_IFREG {
+		return "", nil, errors.New("plugin manifest is not a regular file")
+	}
+	if stat.Uid != uint32(os.Geteuid()) {
+		return "", nil, errors.New("plugin manifest is not owned by the effective user")
+	}
+	if stat.Mode&0o022 != 0 {
+		return "", nil, errors.New("plugin manifest is group/world writable")
+	}
+	if stat.Size < 1 || stat.Size > MaxManifestBytes {
+		return "", nil, fmt.Errorf("plugin manifest size must be between 1 and %d bytes", MaxManifestBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, MaxManifestBytes+1))
+	if err != nil {
+		return "", nil, fmt.Errorf("read plugin manifest: %w", err)
+	}
+	if len(data) > MaxManifestBytes {
+		return "", nil, fmt.Errorf("plugin manifest exceeds %d bytes", MaxManifestBytes)
+	}
+	if !utf8.Valid(data) {
+		return "", nil, errors.New("plugin manifest is not valid UTF-8")
+	}
+	return canonical, data, nil
+}
+
+func decodeManifest(data []byte) (Manifest, error) {
+	if err := rejectDuplicateNames(data); err != nil {
+		return Manifest{}, err
+	}
+	if err := validateRequiredFields(data); err != nil {
+		return Manifest{}, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var manifest Manifest
+	if err := decoder.Decode(&manifest); err != nil {
+		return Manifest{}, fmt.Errorf("decode strict JSON: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return Manifest{}, errors.New("manifest contains trailing JSON")
+	}
+	if err := validateManifest(&manifest); err != nil {
+		return Manifest{}, err
+	}
+	return manifest, nil
+}
+
+func validateRequiredFields(data []byte) error {
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(data, &root); err != nil {
+		return fmt.Errorf("decode manifest object: %w", err)
+	}
+	if root == nil {
+		return errors.New("manifest must be a JSON object")
+	}
+	for _, name := range []string{
+		"manifest_version", "plugin_id", "component_kind", "display_name", "plugin_version",
+		"protocol", "entrypoint", "startup_modes", "requested_permissions", "operations",
+	} {
+		if _, present := root[name]; !present {
+			return fmt.Errorf("required field %q is missing", name)
+		}
+	}
+	if err := requireObjectFields(root["protocol"], "protocol", "min", "max"); err != nil {
+		return err
+	}
+	if err := requireObjectFields(root["entrypoint"], "entrypoint", "executable", "arguments"); err != nil {
+		return err
+	}
+	var operations []json.RawMessage
+	if err := json.Unmarshal(root["operations"], &operations); err != nil {
+		return nil // The strict typed decode below supplies the more useful type error.
+	}
+	for index, operation := range operations {
+		if err := requireObjectFields(operation, fmt.Sprintf("operations[%d]", index),
+			"id", "version", "description", "destructive", "allowed_callers", "input_schema", "result_schema"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func requireObjectFields(data json.RawMessage, path string, names ...string) error {
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(data, &object); err != nil || object == nil {
+		return nil // The strict typed decode below supplies the more useful type error.
+	}
+	for _, name := range names {
+		if _, present := object[name]; !present {
+			return fmt.Errorf("required field %q is missing from %s", name, path)
+		}
+	}
+	return nil
+}
+
+func validateManifest(manifest *Manifest) error {
+	if manifest.ManifestVersion != ManifestVersion {
+		return fmt.Errorf("manifest_version must be %d", ManifestVersion)
+	}
+	if err := validateIdentifier(manifest.PluginID, MaxPluginIDBytes); err != nil {
+		return fmt.Errorf("plugin_id: %w", err)
+	}
+	switch manifest.ComponentKind {
+	case ComponentService, ComponentConnector, ComponentClient:
+	default:
+		return fmt.Errorf("unsupported component_kind %q", manifest.ComponentKind)
+	}
+	if err := validateLabel(manifest.DisplayName, MaxDisplayNameBytes); err != nil {
+		return fmt.Errorf("display_name: %w", err)
+	}
+	if err := validateLabel(manifest.PluginVersion, MaxPluginVersionBytes); err != nil {
+		return fmt.Errorf("plugin_version: %w", err)
+	}
+	if manifest.Protocol.Min < 1 || manifest.Protocol.Max < manifest.Protocol.Min ||
+		manifest.Protocol.Min > PluginProtocolVersion || manifest.Protocol.Max < PluginProtocolVersion {
+		return fmt.Errorf("protocol range must include version %d", PluginProtocolVersion)
+	}
+	if err := validateEntrypoint(manifest.Entrypoint); err != nil {
+		return err
+	}
+	if err := validateStartupModes(manifest.ComponentKind, manifest.StartupModes); err != nil {
+		return err
+	}
+	if err := validatePermissions(manifest.ComponentKind, manifest.RequestedPermissions); err != nil {
+		return err
+	}
+	if err := validateOperations(manifest.ComponentKind, manifest.Operations); err != nil {
+		return err
+	}
+	if manifest.ComponentKind == ComponentService {
+		permissions := make(map[Permission]struct{}, len(manifest.RequestedPermissions))
+		for _, permission := range manifest.RequestedPermissions {
+			permissions[permission] = struct{}{}
+		}
+		if _, present := permissions[PermissionServicePublish]; !present {
+			return errors.New("services must request service.publish")
+		}
+		if len(manifest.Operations) != 0 {
+			if _, present := permissions[PermissionServiceCommands]; !present {
+				return errors.New("services declaring operations must request service.commands")
+			}
+		}
+	}
+	if manifest.ResourceDisclosures != nil {
+		canonical, err := canonicalJSONObject(manifest.ResourceDisclosures, MaxManifestBytes)
+		if err != nil {
+			return fmt.Errorf("resource_disclosures: %w", err)
+		}
+		manifest.ResourceDisclosures = canonical
+	}
+	return nil
+}
+
+func validateEntrypoint(entrypoint Entrypoint) error {
+	if entrypoint.Executable == "" || !utf8.ValidString(entrypoint.Executable) || strings.IndexByte(entrypoint.Executable, 0) >= 0 {
+		return errors.New("entrypoint.executable must be a non-empty UTF-8 path without NUL")
+	}
+	if entrypoint.Arguments == nil {
+		return errors.New("entrypoint.arguments is required")
+	}
+	if len(entrypoint.Arguments) > MaxEntrypointArguments {
+		return fmt.Errorf("entrypoint.arguments exceeds %d items", MaxEntrypointArguments)
+	}
+	total := 0
+	for index, argument := range entrypoint.Arguments {
+		if !utf8.ValidString(argument) || strings.IndexByte(argument, 0) >= 0 {
+			return fmt.Errorf("entrypoint.arguments[%d] must be UTF-8 without NUL", index)
+		}
+		total += len(argument)
+		if total > MaxEntrypointArgsBytes {
+			return fmt.Errorf("entrypoint.arguments exceeds %d total bytes", MaxEntrypointArgsBytes)
+		}
+	}
+	return nil
+}
+
+func validateStartupModes(kind ComponentKind, modes []StartupMode) error {
+	if modes == nil || len(modes) == 0 {
+		return errors.New("startup_modes must be a non-empty array")
+	}
+	seen := make(map[StartupMode]struct{}, len(modes))
+	for _, mode := range modes {
+		switch mode {
+		case StartupManual:
+		case StartupWithProject:
+			if kind != ComponentService {
+				return errors.New("with_project startup is supported only for services")
+			}
+		default:
+			return fmt.Errorf("unsupported startup mode %q", mode)
+		}
+		if _, exists := seen[mode]; exists {
+			return fmt.Errorf("duplicate startup mode %q", mode)
+		}
+		seen[mode] = struct{}{}
+	}
+	return nil
+}
+
+func validatePermissions(kind ComponentKind, permissions []Permission) error {
+	if permissions == nil {
+		return errors.New("requested_permissions is required")
+	}
+	if len(permissions) > MaxPermissions {
+		return fmt.Errorf("requested_permissions exceeds %d items", MaxPermissions)
+	}
+	if kind != ComponentService && len(permissions) != 0 {
+		return errors.New("only services may request Teamup API permissions")
+	}
+	seen := make(map[Permission]struct{}, len(permissions))
+	for _, permission := range permissions {
+		switch permission {
+		case PermissionServicePublish, PermissionServiceCommands, PermissionRoomRead, PermissionEventsRead:
+		default:
+			return fmt.Errorf("unsupported requested permission %q", permission)
+		}
+		if _, exists := seen[permission]; exists {
+			return fmt.Errorf("duplicate requested permission %q", permission)
+		}
+		seen[permission] = struct{}{}
+	}
+	return nil
+}
+
+func validateOperations(kind ComponentKind, operations []Operation) error {
+	if operations == nil {
+		return errors.New("operations is required")
+	}
+	if len(operations) > MaxOperations {
+		return fmt.Errorf("operations exceeds %d items", MaxOperations)
+	}
+	if kind != ComponentService && len(operations) != 0 {
+		return errors.New("only services may declare operations")
+	}
+	seen := make(map[string]struct{}, len(operations))
+	for index := range operations {
+		operation := &operations[index]
+		if err := validateIdentifier(operation.ID, MaxOperationIDBytes); err != nil {
+			return fmt.Errorf("operations[%d].id: %w", index, err)
+		}
+		if _, exists := seen[operation.ID]; exists {
+			return fmt.Errorf("duplicate operation id %q", operation.ID)
+		}
+		seen[operation.ID] = struct{}{}
+		if operation.Version < 1 {
+			return fmt.Errorf("operations[%d].version must be positive", index)
+		}
+		if err := validateLabel(operation.Description, MaxOperationDescriptionBytes); err != nil {
+			return fmt.Errorf("operations[%d].description: %w", index, err)
+		}
+		if len(operation.AllowedCallers) == 0 {
+			return fmt.Errorf("operations[%d].allowed_callers must be non-empty", index)
+		}
+		callers := make(map[CallerRole]struct{}, len(operation.AllowedCallers))
+		for _, caller := range operation.AllowedCallers {
+			if caller != CallerOperator && caller != CallerAgent {
+				return fmt.Errorf("operations[%d] has unsupported caller %q", index, caller)
+			}
+			if _, exists := callers[caller]; exists {
+				return fmt.Errorf("operations[%d] has duplicate caller %q", index, caller)
+			}
+			callers[caller] = struct{}{}
+		}
+		canonical, err := validateSchema(operation.InputSchema)
+		if err != nil {
+			return fmt.Errorf("operations[%d].input_schema: %w", index, err)
+		}
+		operation.InputSchema = canonical
+		canonical, err = validateSchema(operation.ResultSchema)
+		if err != nil {
+			return fmt.Errorf("operations[%d].result_schema: %w", index, err)
+		}
+		operation.ResultSchema = canonical
+	}
+	return nil
+}
+
+func validateIdentifier(value string, maximum int) error {
+	if value == "" || len(value) > maximum || !utf8.ValidString(value) || value != strings.TrimSpace(value) {
+		return fmt.Errorf("must be a non-empty bounded identifier of at most %d bytes", maximum)
+	}
+	separator := false
+	for index, character := range value {
+		alphanumeric := character >= 'a' && character <= 'z' || character >= '0' && character <= '9'
+		currentSeparator := character == '.' || character == '-' || character == '_'
+		if !alphanumeric && !currentSeparator {
+			return errors.New("must contain only lowercase ASCII letters, digits, '.', '-', and '_'")
+		}
+		if currentSeparator && (index == 0 || separator) {
+			return errors.New("must use non-empty identifier segments")
+		}
+		separator = currentSeparator
+	}
+	if separator {
+		return errors.New("must end with a letter or digit")
+	}
+	return nil
+}
+
+func validateLabel(value string, maximum int) error {
+	if value == "" || len(value) > maximum || !utf8.ValidString(value) || value != strings.TrimSpace(value) {
+		return fmt.Errorf("must be non-empty trimmed UTF-8 of at most %d bytes", maximum)
+	}
+	for _, character := range value {
+		if unicode.IsControl(character) {
+			return errors.New("must not contain control characters")
+		}
+	}
+	return nil
+}
+
+func resolveExecutable(manifestPath, declared string) (string, error) {
+	manifestDirectory := filepath.Dir(manifestPath)
+	candidate := declared
+	relative := !filepath.IsAbs(candidate)
+	if relative {
+		candidate = filepath.Join(manifestDirectory, candidate)
+	}
+	canonical, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", fmt.Errorf("resolve executable: %w", err)
+	}
+	canonical, err = filepath.Abs(canonical)
+	if err != nil {
+		return "", fmt.Errorf("resolve executable: %w", err)
+	}
+	canonical = filepath.Clean(canonical)
+	if relative {
+		rel, err := filepath.Rel(manifestDirectory, canonical)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", errors.New("relative executable resolves outside the manifest directory")
+		}
+	}
+	info, err := os.Lstat(canonical)
+	if err != nil {
+		return "", fmt.Errorf("inspect executable: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return "", errors.New("executable is not a regular file")
+	}
+	if info.Mode().Perm()&0o022 != 0 {
+		return "", errors.New("executable is group/world writable")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return "", errors.New("cannot determine executable ownership")
+	}
+	if !trustedExecutableOwner(stat.Uid, uint32(os.Geteuid())) {
+		return "", errors.New("executable is not owned by the effective user or root")
+	}
+	if !executableByCurrentUser(info.Mode().Perm(), stat) {
+		return "", errors.New("entrypoint is not executable by the effective user")
+	}
+	return canonical, nil
+}
+
+func trustedExecutableOwner(owner, effectiveUser uint32) bool {
+	return owner == effectiveUser || owner == 0
+}
+
+func executableByCurrentUser(mode os.FileMode, stat *syscall.Stat_t) bool {
+	if stat.Uid == uint32(os.Geteuid()) {
+		return mode&0o100 != 0
+	}
+	if stat.Gid == uint32(os.Getegid()) && mode&0o010 != 0 {
+		return true
+	}
+	groups, err := os.Getgroups()
+	if err == nil && mode&0o010 != 0 {
+		for _, group := range groups {
+			if uint32(group) == stat.Gid {
+				return true
+			}
+		}
+	}
+	return mode&0o001 != 0
+}
+
+func canonicalJSONObject(input []byte, maximum int) (json.RawMessage, error) {
+	if len(input) == 0 || len(input) > maximum {
+		return nil, fmt.Errorf("must be a JSON object no larger than %d bytes", maximum)
+	}
+	if err := rejectDuplicateNames(input); err != nil {
+		return nil, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(input))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, fmt.Errorf("decode JSON object: %w", err)
+	}
+	if _, ok := value.(map[string]any); !ok {
+		return nil, errors.New("must be a JSON object")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return nil, errors.New("contains trailing JSON")
+	}
+	canonical, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	if len(canonical) > maximum {
+		return nil, fmt.Errorf("canonical JSON exceeds %d bytes", maximum)
+	}
+	return canonical, nil
+}
+
+type rejectingSchemaLoader struct{}
+
+func (rejectingSchemaLoader) Load(target string) (any, error) {
+	return nil, fmt.Errorf("external schema loading is disabled: %s", target)
+}
+
+func validateSchema(input json.RawMessage) (canonical json.RawMessage, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			canonical = nil
+			err = fmt.Errorf("schema compiler panic: %v", recovered)
+		}
+	}()
+	canonical, err = canonicalJSONObject(input, MaxOperationSchemaBytes)
+	if err != nil {
+		return nil, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(canonical))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	if err := validateSchemaValue(value, 0, new(int)); err != nil {
+		return nil, err
+	}
+	document, err := jsonschema.UnmarshalJSON(bytes.NewReader(canonical))
+	if err != nil {
+		return nil, fmt.Errorf("decode schema: %w", err)
+	}
+	compiler := jsonschema.NewCompiler()
+	compiler.DefaultDraft(jsonschema.Draft2020)
+	compiler.UseLoader(rejectingSchemaLoader{})
+	const resource = "urn:teamup:plugin-operation-schema"
+	if err := compiler.AddResource(resource, document); err != nil {
+		return nil, fmt.Errorf("add schema: %w", err)
+	}
+	if _, err := compiler.Compile(resource); err != nil {
+		return nil, fmt.Errorf("compile Draft 2020-12 schema: %w", err)
+	}
+	return canonical, nil
+}
+
+func validateSchemaValue(value any, depth int, nodes *int) error {
+	if depth > maxSchemaDepth {
+		return fmt.Errorf("schema exceeds maximum depth %d", maxSchemaDepth)
+	}
+	*nodes++
+	if *nodes > maxSchemaNodes {
+		return fmt.Errorf("schema exceeds maximum node count %d", maxSchemaNodes)
+	}
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, child := range typed {
+			switch key {
+			case "$schema":
+				dialect, ok := child.(string)
+				if !ok || dialect != jsonSchema2020URI {
+					return errors.New("$schema must name the canonical Draft 2020-12 dialect")
+				}
+			case "$ref", "$dynamicRef":
+				target, ok := child.(string)
+				if !ok || !strings.HasPrefix(target, "#") {
+					return fmt.Errorf("%s must be a fragment-only local reference", key)
+				}
+			}
+			if err := validateSchemaValue(child, depth+1, nodes); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, child := range typed {
+			if err := validateSchemaValue(child, depth+1, nodes); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func rejectDuplicateNames(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var visit func(int) error
+	visit = func(depth int) error {
+		if depth > maxJSONDepth {
+			return fmt.Errorf("JSON exceeds maximum depth %d", maxJSONDepth)
+		}
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delimiter, compound := token.(json.Delim)
+		if !compound {
+			return nil
+		}
+		switch delimiter {
+		case '{':
+			seen := map[string]struct{}{}
+			for decoder.More() {
+				nameToken, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				name, ok := nameToken.(string)
+				if !ok {
+					return errors.New("invalid JSON object member")
+				}
+				if _, duplicate := seen[name]; duplicate {
+					return fmt.Errorf("duplicate JSON field %q", name)
+				}
+				seen[name] = struct{}{}
+				if err := visit(depth + 1); err != nil {
+					return err
+				}
+			}
+			_, err = decoder.Token()
+			return err
+		case '[':
+			for decoder.More() {
+				if err := visit(depth + 1); err != nil {
+					return err
+				}
+			}
+			_, err = decoder.Token()
+			return err
+		default:
+			return errors.New("invalid JSON delimiter")
+		}
+	}
+	if err := visit(0); err != nil {
+		return fmt.Errorf("invalid JSON: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return errors.New("JSON contains trailing data")
+	}
+	return nil
+}

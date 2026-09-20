@@ -30,6 +30,59 @@ type Paths struct {
 	SocketPath     string
 }
 
+// ResolveUserConfigDir returns the private user-level Teamup configuration
+// directory used for state that is not owned by one project, such as the
+// plugin registration index.
+func ResolveUserConfigDir() (string, error) {
+	configBase, err := xdgBase("XDG_CONFIG_HOME", filepath.Join(".config"))
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(configBase, 0o700); err != nil {
+		return "", fmt.Errorf("local runtime: create user config root: %w", err)
+	}
+	configBase, err = filepath.EvalSymlinks(configBase)
+	if err != nil {
+		return "", fmt.Errorf("local runtime: resolve user config root: %w", err)
+	}
+	configBase = filepath.Clean(configBase)
+	if err := validateUserConfigChain(configBase, os.Geteuid()); err != nil {
+		return "", fmt.Errorf("local runtime: unsafe user config root: %w", err)
+	}
+	directory := filepath.Join(configBase, "teamup")
+	if err := ensureSecureDirectory(directory, os.Geteuid()); err != nil {
+		return "", fmt.Errorf("local runtime: secure user config directory: %w", err)
+	}
+	return directory, nil
+}
+
+func validateUserConfigChain(path string, euid int) error {
+	current := path
+	base := true
+	for {
+		info, err := os.Lstat(current)
+		if err != nil {
+			return err
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%s is not a real directory", current)
+		}
+		if base && stat.Uid != uint32(euid) {
+			return fmt.Errorf("%s is not owned by effective UID %d", current, euid)
+		}
+		if info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
+			return fmt.Errorf("%s permits unsafe group/world writes", current)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return nil
+		}
+		current = parent
+		base = false
+	}
+}
+
 // ResolvePaths resolves XDG paths and creates the secure runtime directories.
 func ResolvePaths(projectID string) (Paths, error) {
 	if err := identity.Validate(projectID, "prj"); err != nil {

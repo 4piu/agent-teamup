@@ -1,0 +1,98 @@
+// Package plugins owns Teamup's generic plugin manifest and host contracts.
+package plugins
+
+import "encoding/json"
+
+const (
+	ManifestVersion              = 1
+	PluginProtocolVersion        = 1
+	MaxManifestBytes             = 256 << 10
+	MaxEntrypointArguments       = 32
+	MaxEntrypointArgsBytes       = 16 << 10
+	MaxPermissions               = 16
+	MaxOperations                = 64
+	MaxOperationDescriptionBytes = 1 << 10
+	MaxOperationSchemaBytes      = 64 << 10
+
+	MaxPluginIDBytes      = 128
+	MaxDisplayNameBytes   = 256
+	MaxPluginVersionBytes = 128
+	MaxOperationIDBytes   = 128
+)
+
+// ComponentKind identifies the kind of one manifest component.
+type ComponentKind string
+
+const (
+	ComponentService   ComponentKind = "service"
+	ComponentConnector ComponentKind = "connector"
+	ComponentClient    ComponentKind = "client"
+)
+
+// StartupMode declares how a component may be launched.
+type StartupMode string
+
+const (
+	StartupManual      StartupMode = "manual"
+	StartupWithProject StartupMode = "with_project"
+)
+
+// Permission is one enforceable Teamup API grant requested by a service.
+type Permission string
+
+const (
+	PermissionServicePublish  Permission = "service.publish"
+	PermissionServiceCommands Permission = "service.commands"
+	PermissionRoomRead        Permission = "room.read"
+	PermissionEventsRead      Permission = "events.read"
+)
+
+// CallerRole is a role permitted to invoke a service operation.
+type CallerRole string
+
+const (
+	CallerOperator CallerRole = "operator"
+	CallerAgent    CallerRole = "agent"
+)
+
+// ProtocolRange is the inclusive Teamup plugin protocol compatibility range.
+type ProtocolRange struct {
+	Min int `json:"min"`
+	Max int `json:"max"`
+}
+
+// Entrypoint describes a literal executable and fixed arguments. LoadManifest
+// replaces Executable with its canonical absolute path. Arguments are never
+// interpreted by a shell.
+type Entrypoint struct {
+	Executable string   `json:"executable"`
+	Arguments  []string `json:"arguments"`
+}
+
+// Operation is the maximum contract a service may publish at runtime.
+type Operation struct {
+	ID             string          `json:"id"`
+	Version        int             `json:"version"`
+	Description    string          `json:"description"`
+	Destructive    bool            `json:"destructive"`
+	AllowedCallers []CallerRole    `json:"allowed_callers"`
+	InputSchema    json.RawMessage `json:"input_schema"`
+	ResultSchema   json.RawMessage `json:"result_schema"`
+}
+
+// Manifest is one validated plugin component. Path is populated by
+// LoadManifest and is not part of the JSON document.
+type Manifest struct {
+	Path                 string          `json:"-"`
+	ManifestVersion      int             `json:"manifest_version"`
+	PluginID             string          `json:"plugin_id"`
+	ComponentKind        ComponentKind   `json:"component_kind"`
+	DisplayName          string          `json:"display_name"`
+	PluginVersion        string          `json:"plugin_version"`
+	Protocol             ProtocolRange   `json:"protocol"`
+	Entrypoint           Entrypoint      `json:"entrypoint"`
+	StartupModes         []StartupMode   `json:"startup_modes"`
+	RequestedPermissions []Permission    `json:"requested_permissions"`
+	Operations           []Operation     `json:"operations"`
+	ResourceDisclosures  json.RawMessage `json:"resource_disclosures,omitempty"`
+}

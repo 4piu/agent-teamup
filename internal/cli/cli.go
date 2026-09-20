@@ -64,6 +64,8 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 		return runChat(args[1:], getenv, stdin, stdout, stderr)
 	case "connector":
 		return runConnector(args[1:], stdin, stdout, stderr)
+	case "plugin":
+		return runPlugin(args[1:], stdout, stderr)
 	case "__server-child":
 		if len(args) != 1 {
 			return usageError(stderr, "invalid internal server command")
@@ -354,6 +356,9 @@ func writeUsage(w io.Writer) {
   teamup chat members|channels|snapshot|history|inbox|show|acknowledge|send|deliveries|delivery|redeliver|watch
   teamup connector codex install|uninstall [--dry-run]
   teamup connector codex mcp
+  teamup plugin register <manifest-path> [--replace] [--json]
+  teamup plugin unregister <plugin-id> [--json]
+  teamup plugin list [--json]
   teamup version [--json]
   teamup help
 `)

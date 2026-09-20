@@ -124,6 +124,70 @@ func TestInvalidXDGRunDirectoryFallsBack(t *testing.T) {
 	t.Cleanup(func() { _ = os.Remove(paths.RuntimeDir) })
 }
 
+func TestResolveUserConfigDirUsesPrivateXDGDirectory(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "config")
+	mustMkdirMode(t, config, 0o700)
+	t.Setenv("XDG_CONFIG_HOME", config)
+	directory, err := ResolveUserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(config, "teamup")
+	if directory != want {
+		t.Fatalf("config directory = %q, want %q", directory, want)
+	}
+	assertMode(t, directory, 0o700)
+}
+
+func TestResolveUserConfigDirRejectsExistingInsecureDirectory(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "config")
+	mustMkdirMode(t, config, 0o700)
+	mustMkdirMode(t, filepath.Join(config, "teamup"), 0o755)
+	t.Setenv("XDG_CONFIG_HOME", config)
+	if _, err := ResolveUserConfigDir(); err == nil {
+		t.Fatal("insecure existing config directory was accepted")
+	}
+}
+
+func TestResolveUserConfigDirCanonicalizesSafeBaseSymlink(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "real-config")
+	mustMkdirMode(t, target, 0o700)
+	link := filepath.Join(root, "config-link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", link)
+	directory, err := ResolveUserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if directory != filepath.Join(target, "teamup") {
+		t.Fatalf("canonical directory = %q", directory)
+	}
+}
+
+func TestResolveUserConfigDirRejectsWritableBaseOrAncestor(t *testing.T) {
+	for _, unsafeBase := range []bool{true, false} {
+		t.Run(map[bool]string{true: "base", false: "ancestor"}[unsafeBase], func(t *testing.T) {
+			root := t.TempDir()
+			parent := filepath.Join(root, "parent")
+			mustMkdirMode(t, parent, 0o770)
+			config := parent
+			if !unsafeBase {
+				config = filepath.Join(parent, "config")
+				mustMkdirMode(t, config, 0o700)
+			}
+			t.Setenv("XDG_CONFIG_HOME", config)
+			if _, err := ResolveUserConfigDir(); err == nil {
+				t.Fatal("unsafe writable path was accepted")
+			}
+		})
+	}
+}
+
 func TestValidateSocketPath(t *testing.T) {
 	if err := ValidateSocketPath("relative.sock"); err == nil {
 		t.Fatal("relative socket path accepted")
