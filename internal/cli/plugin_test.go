@@ -76,6 +76,52 @@ func TestPluginUsageDoesNotCreateRegistry(t *testing.T) {
 	}
 }
 
+func TestProjectPluginCommandGrammar(t *testing.T) {
+	pluginID, startup, configPath, jsonOutput, err := parsePluginEnable([]string{
+		"fixture.service", "--startup", "with-project", "--json",
+	})
+	if err != nil || pluginID != "fixture.service" || startup != "with_project" || configPath != "" || !jsonOutput {
+		t.Fatalf("parsed id=%q startup=%q config=%q json=%t err=%v", pluginID, startup, configPath, jsonOutput, err)
+	}
+	config := filepath.Join(t.TempDir(), "plugin-config.json")
+	if err := os.WriteFile(config, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, canonical, _, err := parsePluginEnable([]string{"fixture.service", "--config", config})
+	if err != nil || canonical != config {
+		t.Fatalf("canonical config=%q err=%v", canonical, err)
+	}
+	for _, arguments := range [][]string{
+		{}, {"--json"}, {"fixture.service", "--startup", "automatic"},
+		{"fixture.service", "--config", "missing"}, {"fixture.service", "--json", "--json"},
+	} {
+		if _, _, _, _, err := parsePluginEnable(arguments); err == nil {
+			t.Fatalf("invalid enable arguments accepted: %v", arguments)
+		}
+	}
+	if value, jsonOutput, err := parsePluginOptional([]string{"fixture.service", "--json"}, "usage"); err != nil || value != "fixture.service" || !jsonOutput {
+		t.Fatalf("optional parse value=%q json=%t err=%v", value, jsonOutput, err)
+	}
+	if _, _, err := parsePluginOptional([]string{"one", "two"}, "usage"); err == nil {
+		t.Fatal("multiple status IDs were accepted")
+	}
+}
+
+func TestProjectPluginHumanOutputLabelsApprovedPermissionsAndDisclosures(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := writeProjectPluginHuman(&stdout, &stderr, "enable", map[string]any{"plugin": map[string]any{
+		"plugin_id": "fixture.service", "state": "inactive", "enablement_revision": float64(1),
+		"manifest_path": "/plugin/manifest.json", "observed_version": "1.0.0", "startup_mode": "manual",
+		"requested_permissions": []any{"service.publish"}, "approved_permissions": []any{"service.publish"},
+		"effective_permissions": []any{"service.publish"}, "resource_disclosures": map[string]any{"network": "local"},
+	}})
+	if code != ExitOK || stderr.Len() != 0 ||
+		!strings.Contains(stdout.String(), "Approved Teamup permissions: service.publish") ||
+		!strings.Contains(stdout.String(), "Resource disclosures (informational):") {
+		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestPluginJSONDiagnosticsAreStructuredAndRedacted(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", filepath.Join(root, "home"))

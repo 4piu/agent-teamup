@@ -48,30 +48,32 @@ func (DenyAgentBootstrap) AuthorizeAgentBootstrap(context.Context, AgentBootstra
 }
 
 type Config struct {
-	Repository        *chat.Repository
-	AgentBootstrap    AgentBootstrapPolicy
-	Ready             func() bool
-	OnPresenceChanged func()
-	SSEKeepalive      time.Duration
-	SSEWriteTimeout   time.Duration
-	MaxSnapshotBytes  int
+	Repository           *chat.Repository
+	AgentBootstrap       AgentBootstrapPolicy
+	PluginAdministration PluginAdministration
+	Ready                func() bool
+	OnPresenceChanged    func()
+	SSEKeepalive         time.Duration
+	SSEWriteTimeout      time.Duration
+	MaxSnapshotBytes     int
 }
 
 type Server struct {
-	repository        *chat.Repository
-	agentBootstrap    AgentBootstrapPolicy
-	ready             func() bool
-	onPresenceChanged func()
-	streamContext     context.Context
-	streamCancel      context.CancelFunc
-	stopStreams       sync.Once
-	streamMu          sync.Mutex
-	streamStopped     bool
-	activeStreams     int
-	streamsIdle       chan struct{}
-	sseKeepalive      time.Duration
-	sseWriteTimeout   time.Duration
-	maxSnapshotBytes  int
+	repository           *chat.Repository
+	agentBootstrap       AgentBootstrapPolicy
+	pluginAdministration PluginAdministration
+	ready                func() bool
+	onPresenceChanged    func()
+	streamContext        context.Context
+	streamCancel         context.CancelFunc
+	stopStreams          sync.Once
+	streamMu             sync.Mutex
+	streamStopped        bool
+	activeStreams        int
+	streamsIdle          chan struct{}
+	sseKeepalive         time.Duration
+	sseWriteTimeout      time.Duration
+	maxSnapshotBytes     int
 }
 
 func New(config Config) (*Server, error) {
@@ -101,7 +103,8 @@ func New(config Config) (*Server, error) {
 	close(streamsIdle)
 	return &Server{
 		repository: config.Repository, agentBootstrap: config.AgentBootstrap,
-		ready: config.Ready, onPresenceChanged: config.OnPresenceChanged,
+		pluginAdministration: config.PluginAdministration,
+		ready:                config.Ready, onPresenceChanged: config.OnPresenceChanged,
 		streamContext: streamContext, streamCancel: streamCancel,
 		streamsIdle:  streamsIdle,
 		sseKeepalive: config.SSEKeepalive, sseWriteTimeout: config.SSEWriteTimeout,
@@ -188,6 +191,10 @@ func (server *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/members/{member_id}/inbox-cursor", server.authenticatedNoQuery(server.putInboxCursor))
 	mux.HandleFunc("GET /v1/project", server.authenticatedNoQuery(server.getProject))
 	mux.HandleFunc("GET /v1/snapshot", server.authenticatedNoQuery(server.getSnapshot))
+	mux.HandleFunc("GET /v1/plugins", server.authenticatedNoQuery(server.listPlugins))
+	mux.HandleFunc("GET /v1/plugins/{plugin_id}", server.authenticatedNoQuery(server.getPlugin))
+	mux.HandleFunc("PUT /v1/plugins/{plugin_id}/enablement", server.authenticatedNoQuery(server.putPluginEnablement))
+	mux.HandleFunc("POST /v1/plugins/{plugin_action}", server.authenticatedNoQuery(server.pluginAction))
 	mux.HandleFunc("PUT /v1/session/agent-status", server.authenticatedNoQuery(server.putAgentStatus))
 	mux.HandleFunc("GET /v1/events", server.events)
 
@@ -201,6 +208,7 @@ func (server *Server) Register(mux *http.ServeMux) {
 		"/v1/messages/{message_id}/deliveries", "/v1/deliveries", "/v1/deliveries/{delivery_id}",
 		"/v1/members/{member_id}/inbox", "/v1/members/{member_id}/inbox-cursor",
 		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/events",
+		"/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
 	} {
 		mux.HandleFunc(pattern, methodNotAllowed)
 	}

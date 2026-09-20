@@ -28,14 +28,22 @@ type callerDocument struct {
 }
 
 type snapshotDocument struct {
-	Project         map[string]string     `json:"project"`
-	ThroughSequence int64                 `json:"through_sequence"`
-	Members         []memberDocument      `json:"members"`
-	Channels        []channelDocument     `json:"channels"`
-	Cohorts         []cohortDocument      `json:"cohorts"`
-	Instructions    []instructionDocument `json:"instructions"`
-	Caller          callerDocument        `json:"caller"`
-	Live            chat.LiveSnapshot     `json:"live"`
+	Project         map[string]string        `json:"project"`
+	ThroughSequence int64                    `json:"through_sequence"`
+	Members         []memberDocument         `json:"members"`
+	Channels        []channelDocument        `json:"channels"`
+	Cohorts         []cohortDocument         `json:"cohorts"`
+	Instructions    []instructionDocument    `json:"instructions"`
+	EnabledServices []enabledServiceDocument `json:"enabled_services"`
+	Caller          callerDocument           `json:"caller"`
+	Live            chat.LiveSnapshot        `json:"live"`
+}
+
+type enabledServiceDocument struct {
+	ServiceID   string `json:"service_id"`
+	PluginID    string `json:"plugin_id"`
+	Revision    int64  `json:"revision"`
+	StartupMode string `json:"startup_mode"`
 }
 
 func (server *Server) getProject(writer http.ResponseWriter, _ *http.Request, _ session.Session, _ chat.Actor) {
@@ -61,7 +69,8 @@ func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Requ
 		Project: map[string]string{"project_id": durable.ProjectID}, ThroughSequence: durable.ThroughSequence,
 		Members: make([]memberDocument, 0, len(durable.Members)), Channels: make([]channelDocument, 0, len(durable.Channels)),
 		Cohorts: make([]cohortDocument, 0, len(durable.Cohorts)), Instructions: instructionsToDocuments(durable.Instructions),
-		Caller: callerDocument{Role: string(caller.Role), MemberID: caller.ActingMemberID}, Live: live,
+		EnabledServices: make([]enabledServiceDocument, 0, len(durable.EnabledServices)),
+		Caller:          callerDocument{Role: string(caller.Role), MemberID: caller.ActingMemberID}, Live: live,
 	}
 	for _, member := range durable.Members {
 		member.Online = liveByMember[member.ID].Online
@@ -72,6 +81,12 @@ func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Requ
 	}
 	for _, cohort := range durable.Cohorts {
 		document.Cohorts = append(document.Cohorts, cohortDocument{ChannelID: cohort.ChannelID, MemberIDs: nonNilStrings(cohort.MemberIDs)})
+	}
+	for _, service := range durable.EnabledServices {
+		document.EnabledServices = append(document.EnabledServices, enabledServiceDocument{
+			ServiceID: service.ServiceID, PluginID: service.PluginID,
+			Revision: service.Revision, StartupMode: service.StartupMode,
+		})
 	}
 	if caller.ActingMemberID != "" {
 		cursor := durable.InboxCursors[caller.ActingMemberID]

@@ -38,20 +38,35 @@ func ResolveUserConfigDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(configBase, 0o700); err != nil {
-		return "", fmt.Errorf("local runtime: create user config root: %w", err)
-	}
-	configBase, err = filepath.EvalSymlinks(configBase)
+	return resolvePrivateUserDirectory(configBase, "config")
+}
+
+// ResolveUserDataDir returns the private user-level Teamup data directory.
+// User-registry reference checks use it to locate project SQLite databases
+// without resolving or creating any one project runtime.
+func ResolveUserDataDir() (string, error) {
+	dataBase, err := xdgBase("XDG_DATA_HOME", filepath.Join(".local", "share"))
 	if err != nil {
-		return "", fmt.Errorf("local runtime: resolve user config root: %w", err)
+		return "", err
 	}
-	configBase = filepath.Clean(configBase)
-	if err := validateUserConfigChain(configBase, os.Geteuid()); err != nil {
-		return "", fmt.Errorf("local runtime: unsafe user config root: %w", err)
+	return resolvePrivateUserDirectory(dataBase, "data")
+}
+
+func resolvePrivateUserDirectory(base, kind string) (string, error) {
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return "", fmt.Errorf("local runtime: create user %s root: %w", kind, err)
 	}
-	directory := filepath.Join(configBase, "teamup")
+	canonical, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return "", fmt.Errorf("local runtime: resolve user %s root: %w", kind, err)
+	}
+	canonical = filepath.Clean(canonical)
+	if err := validateUserConfigChain(canonical, os.Geteuid()); err != nil {
+		return "", fmt.Errorf("local runtime: unsafe user %s root: %w", kind, err)
+	}
+	directory := filepath.Join(canonical, "teamup")
 	if err := ensureSecureDirectory(directory, os.Geteuid()); err != nil {
-		return "", fmt.Errorf("local runtime: secure user config directory: %w", err)
+		return "", fmt.Errorf("local runtime: secure user %s directory: %w", kind, err)
 	}
 	return directory, nil
 }

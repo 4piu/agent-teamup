@@ -37,6 +37,7 @@ var publicEventResources = map[string]struct {
 	"delivery.failed":              {"delivery", "del"},
 	"delivery.outcome_unknown":     {"delivery", "del"},
 	"delivery.cancelled":           {"delivery", "del"},
+	"service.enablement.updated":   {"service", "svc"},
 }
 
 // ListPublicEvents scans at most limit durable rows. Filtering advances

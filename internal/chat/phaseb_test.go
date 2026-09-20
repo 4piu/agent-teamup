@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -129,6 +130,24 @@ affected_entity_type, affected_entity_id, payload_json
 	}
 }
 
+func TestPublicEventProjectionIncludesServiceEnablementChanges(t *testing.T) {
+	serviceID, err := identity.Generate("svc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := int64(2)
+	event, ok := projectPublicEvent(storedPublicEvent{
+		sequence: 1, eventType: "service.enablement.updated", schemaVersion: 1,
+		committedAtUS: time.Now().UnixMicro(), actorRole: "operator",
+		entityType: "service", entityID: serviceID,
+		revision: sql.NullInt64{Int64: revision, Valid: true},
+	})
+	if !ok || event.ResourceType != "service" || event.ResourceID != serviceID ||
+		event.ResourceRevision == nil || *event.ResourceRevision != revision {
+		t.Fatalf("service enablement event = %#v, visible=%t", event, ok)
+	}
+}
+
 func TestTransactionalResourceCaps(t *testing.T) {
 	room := newRoomFixtureWithLimits(t, Limits{MaxMembers: 3, MaxChannels: 2, MaxCohortMembers: 2})
 	firstAgent, _, err := room.repo.FindOrCreateAgent(room.ctx,
@@ -186,6 +205,15 @@ func TestDurableSnapshotAndInclusiveBackwardPagination(t *testing.T) {
 	first := mustSend(t, room, basicMessageRequest(room, "backward-1", []string{room.boot.Human.ID}))
 	second := mustSend(t, room, basicMessageRequest(room, "backward-2", []string{room.boot.Human.ID}))
 	third := mustSend(t, room, basicMessageRequest(room, "backward-3", []string{room.boot.Human.ID}))
+	nowUS := room.clock.Now().UnixMicro()
+	if _, err := room.store.DB().Exec(`INSERT INTO plugin_enablements(
+plugin_id, component_kind, service_id, enabled, startup_mode, config_path,
+approved_registration_path, approved_registration_revision, revision,
+created_at_us, updated_at_us, disabled_at_us
+) VALUES('fixture.service', 'service', 'svc_00000000000000000000000000', 1,
+'manual', NULL, '/fixture/manifest.json', 1, 1, ?, ?, NULL)`, nowUS, nowUS); err != nil {
+		t.Fatal(err)
+	}
 
 	snapshot, err := room.repo.ReadDurableSnapshot(room.ctx)
 	if err != nil {
@@ -197,7 +225,8 @@ func TestDurableSnapshotAndInclusiveBackwardPagination(t *testing.T) {
 	}
 	if snapshot.ProjectID != testProjectID || snapshot.ThroughSequence != watermark ||
 		len(snapshot.Members) == 0 || len(snapshot.Channels) != 2 || len(snapshot.Cohorts) != 2 ||
-		len(snapshot.Instructions) != 1 || snapshot.Instructions[0].Text != "Current instruction" {
+		len(snapshot.Instructions) != 1 || snapshot.Instructions[0].Text != "Current instruction" ||
+		len(snapshot.EnabledServices) != 1 || snapshot.EnabledServices[0].PluginID != "fixture.service" {
 		t.Fatalf("durable snapshot = %#v", snapshot)
 	}
 

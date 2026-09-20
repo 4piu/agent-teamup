@@ -359,6 +359,9 @@ func writeUsage(w io.Writer) {
   teamup plugin register <manifest-path> [--replace] [--json]
   teamup plugin unregister <plugin-id> [--json]
   teamup plugin list [--json]
+  teamup plugin enable <plugin-id> [--startup manual|with-project] [--config PATH] [--json]
+  teamup plugin disable <plugin-id> [--json]
+  teamup plugin status [plugin-id] [--json]
   teamup version [--json]
   teamup help
 `)

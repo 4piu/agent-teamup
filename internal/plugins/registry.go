@@ -84,7 +84,11 @@ func OpenUserRegistry() (*Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewRegistry(directory, projectConfigReferenceChecker{projectsDirectory: filepath.Join(directory, "projects")})
+	dataDirectory, err := localruntime.ResolveUserDataDir()
+	if err != nil {
+		return nil, err
+	}
+	return NewRegistry(directory, projectSQLiteReferenceChecker{projectsDirectory: filepath.Join(dataDirectory, "projects")})
 }
 
 // NewRegistry constructs a registry rooted in an existing private directory.
@@ -203,6 +207,35 @@ func (registry *Registry) Get(ctx context.Context, pluginID string) (Registratio
 	return registrations[index], nil
 }
 
+// WithRegistration holds the user-registry lock while callback observes one
+// registration. Project enablement creation uses this boundary so unregister
+// cannot prove the identity unreferenced until the project config commit is
+// durable. Callback must not call another Registry method.
+func (registry *Registry) WithRegistration(ctx context.Context, pluginID string, callback func(Registration) error) error {
+	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
+		return fmt.Errorf("plugin ID: %w", err)
+	}
+	if callback == nil {
+		return errors.New("plugin registration callback is required")
+	}
+	lock, err := registry.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer lock.release()
+	document, err := registry.read()
+	if err != nil {
+		return err
+	}
+	index := sort.Search(len(document.Registrations), func(index int) bool {
+		return document.Registrations[index].PluginID >= pluginID
+	})
+	if index == len(document.Registrations) || document.Registrations[index].PluginID != pluginID {
+		return fmt.Errorf("%w: %s", ErrRegistrationNotFound, pluginID)
+	}
+	return callback(cloneRegistration(document.Registrations[index]))
+}
+
 // Unregister removes only Teamup's path record. The caller must first prove
 // that no project still enables the plugin; this package never deletes plugin
 // files.
@@ -241,7 +274,7 @@ func registrationFromManifest(manifest Manifest, now time.Time) Registration {
 		PluginID: manifest.PluginID, ManifestPath: manifest.Path,
 		ComponentKind: manifest.ComponentKind, ObservedVersion: manifest.PluginVersion,
 		Protocol: manifest.Protocol, StartupModes: append([]StartupMode(nil), manifest.StartupModes...),
-		RequestedPermissions: append([]Permission(nil), manifest.RequestedPermissions...),
+		RequestedPermissions: append([]Permission{}, manifest.RequestedPermissions...),
 		ResourceDisclosures:  append(json.RawMessage(nil), manifest.ResourceDisclosures...),
 		Revision:             1, RegisteredAt: now, UpdatedAt: now,
 	}
@@ -279,7 +312,7 @@ func slicesEqual[T comparable](left, right []T) bool {
 
 func cloneRegistration(value Registration) Registration {
 	value.StartupModes = append([]StartupMode(nil), value.StartupModes...)
-	value.RequestedPermissions = append([]Permission(nil), value.RequestedPermissions...)
+	value.RequestedPermissions = append([]Permission{}, value.RequestedPermissions...)
 	value.ResourceDisclosures = append(json.RawMessage(nil), value.ResourceDisclosures...)
 	return value
 }

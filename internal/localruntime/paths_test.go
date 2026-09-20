@@ -188,6 +188,22 @@ func TestResolveUserConfigDirRejectsWritableBaseOrAncestor(t *testing.T) {
 	}
 }
 
+func TestResolveUserDataDirUsesPrivateXDGDirectory(t *testing.T) {
+	root := t.TempDir()
+	data := filepath.Join(root, "data")
+	mustMkdirMode(t, data, 0o700)
+	t.Setenv("XDG_DATA_HOME", data)
+	directory, err := ResolveUserDataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(data, "teamup")
+	if directory != want {
+		t.Fatalf("data directory = %q, want %q", directory, want)
+	}
+	assertMode(t, directory, 0o700)
+}
+
 func TestValidateSocketPath(t *testing.T) {
 	if err := ValidateSocketPath("relative.sock"); err == nil {
 		t.Fatal("relative socket path accepted")

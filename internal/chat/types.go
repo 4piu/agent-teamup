@@ -435,6 +435,16 @@ type ChannelCohort struct {
 	MemberIDs []string
 }
 
+// EnabledService is the minimal durable service projection shared in a room
+// snapshot. Manifest compatibility and process health remain plugin-status
+// concerns rather than chat history.
+type EnabledService struct {
+	ServiceID   string
+	PluginID    string
+	Revision    int64
+	StartupMode string
+}
+
 // DurableSnapshot is one SQLite read-transaction view. Transport layers must
 // still project internal member continuity/session fields away.
 type DurableSnapshot struct {
@@ -444,6 +454,7 @@ type DurableSnapshot struct {
 	Channels        []Channel
 	Cohorts         []ChannelCohort
 	Instructions    []Instruction
+	EnabledServices []EnabledService
 	InboxCursors    map[string]int64
 }
 

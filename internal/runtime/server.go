@@ -21,6 +21,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/storage"
 )
@@ -70,6 +71,7 @@ type childServer struct {
 	idleFire       chan struct{}
 	stop           chan stopRequest
 	repository     *chat.Repository
+	plugins        *plugins.ProjectRepository
 	api            *httpapi.Server
 	agentBootstrap httpapi.AgentBootstrapPolicy
 	store          *storage.Store
@@ -183,7 +185,8 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 	}
 	api, err := httpapi.New(httpapi.Config{
 		Repository: server.repository, AgentBootstrap: policy,
-		Ready: server.isReady, OnPresenceChanged: server.refreshDemand,
+		PluginAdministration: server.plugins,
+		Ready:                server.isReady, OnPresenceChanged: server.refreshDemand,
 	})
 	if err != nil {
 		return err
@@ -327,6 +330,9 @@ func (server *childServer) beginDrain() {
 		if server.repository != nil {
 			server.repository.BeginDrain()
 		}
+		if server.plugins != nil {
+			server.plugins.BeginDrain()
+		}
 		server.setState("stopping")
 	})
 }
@@ -410,8 +416,21 @@ func (server *childServer) initializeDomain() error {
 		_ = store.Close()
 		return fmt.Errorf("bootstrap project chat: %w", err)
 	}
+	registry, err := plugins.OpenUserRegistry()
+	if err != nil {
+		_ = store.Close()
+		return fmt.Errorf("open user plugin registry: %w", err)
+	}
+	pluginRepository, err := plugins.NewProjectRepository(store, registry, manager.ServerInstanceID(), plugins.ProjectRepositoryConfig{
+		OnDurableEventCommitted: repository.NotifyDurableEventCommitted,
+	})
+	if err != nil {
+		_ = store.Close()
+		return fmt.Errorf("create project plugin repository: %w", err)
+	}
 	server.store = store
 	server.repository = repository
+	server.plugins = pluginRepository
 	server.agentBootstrap = policy
 	server.reapInterval = manager.ReapInterval()
 	server.refreshDemand()

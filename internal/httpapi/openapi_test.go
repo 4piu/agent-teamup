@@ -73,7 +73,10 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/deliveries/{delivery_id}:finish":  {"post"},
 		"/v1/members/{member_id}/inbox":        {"get"}, "/v1/members/{member_id}/inbox-cursor": {"get", "put"},
 		"/v1/project": {"get"}, "/v1/snapshot": {"get"},
-		"/v1/session/agent-status": {"put"}, "/v1/events": {"get"},
+		"/v1/plugins": {"get"}, "/v1/plugins/{plugin_id}": {"get"},
+		"/v1/plugins/{plugin_id}/enablement": {"put"},
+		"/v1/plugins/{plugin_id}:disable":    {"post"},
+		"/v1/session/agent-status":           {"put"}, "/v1/events": {"get"},
 		"/health/live": {"get"}, "/health/ready": {"get"},
 	}
 	if len(document.Paths) != len(expected) {
@@ -112,7 +115,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	for _, name := range []string{
 		"ErrorDetails", "DeliveryMethodRequest", "InitialDelivery", "Delivery", "DeliveryPage",
 		"Message", "MessageAdmissionResponse", "StartDeliveryResponse", "FinishDeliveryResponse",
-		"RedeliveryResponse", "PublicDurableEvent",
+		"RedeliveryResponse", "PublicDurableEvent", "PluginStatus", "PluginMutationResponse", "EnabledService",
 	} {
 		schema, ok := schemas[name].(map[string]any)
 		if !ok || schema["additionalProperties"] != false {
@@ -139,13 +142,14 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"idempotency_conflict", "revision_conflict", "member_already_online", "member_dismissed",
 		"stale_session", "channel_archived", "recipient_offline", "resource_conflict",
 		"delivery_not_latest", "delivery_not_redeliverable", "delivery_already_started",
+		"plugin_unavailable", "plugin_incompatible",
 		"rate_limited", "content_too_large", "server_stopping", "internal_error", "storage_unavailable",
 	} {
 		if !errorCodes[code] {
 			t.Errorf("Error.code enum is missing HTTP literal %s", code)
 		}
 	}
-	for _, event := range []string{"delivery.created", "delivery.executing", "delivery.succeeded", "delivery.failed", "delivery.outcome_unknown", "delivery.cancelled"} {
+	for _, event := range []string{"delivery.created", "delivery.executing", "delivery.succeeded", "delivery.failed", "delivery.outcome_unknown", "delivery.cancelled", "service.enablement.updated"} {
 		if !events[event] {
 			t.Errorf("public durable event enum is missing %s", event)
 		}

@@ -96,3 +96,9 @@ type Manifest struct {
 	Operations           []Operation     `json:"operations"`
 	ResourceDisclosures  json.RawMessage `json:"resource_disclosures,omitempty"`
 }
+
+// ValidatePluginID validates the public plugin identity grammar without
+// reading a registry or manifest.
+func ValidatePluginID(pluginID string) error {
+	return validateIdentifier(pluginID, MaxPluginIDBytes)
+}

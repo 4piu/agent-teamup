@@ -22,7 +22,7 @@ func (r *Repository) ReadDurableSnapshot(ctx context.Context) (DurableSnapshot, 
 	snapshot := DurableSnapshot{
 		ProjectID: r.store.ProjectID(),
 		Members:   []Member{}, Channels: []Channel{},
-		Cohorts: []ChannelCohort{}, Instructions: []Instruction{}, InboxCursors: map[string]int64{},
+		Cohorts: []ChannelCohort{}, Instructions: []Instruction{}, EnabledServices: []EnabledService{}, InboxCursors: map[string]int64{},
 	}
 	if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(sequence), 0) FROM durable_events").Scan(&snapshot.ThroughSequence); err != nil {
 		return DurableSnapshot{}, fmt.Errorf("read snapshot watermark: %w", err)
@@ -112,6 +112,25 @@ ORDER BY c.is_global DESC, c.name, c.channel_id, cm.member_id`)
 		snapshot.Instructions = append(snapshot.Instructions, instruction)
 	}
 	if err := closeRows(instructionRows, "snapshot instructions"); err != nil {
+		return DurableSnapshot{}, err
+	}
+
+	serviceRows, err := tx.QueryContext(ctx, `SELECT service_id, plugin_id, revision, startup_mode
+FROM plugin_enablements
+WHERE enabled = 1 AND component_kind = 'service'
+ORDER BY service_id`)
+	if err != nil {
+		return DurableSnapshot{}, fmt.Errorf("read snapshot enabled services: %w", err)
+	}
+	for serviceRows.Next() {
+		var service EnabledService
+		if err := serviceRows.Scan(&service.ServiceID, &service.PluginID, &service.Revision, &service.StartupMode); err != nil {
+			serviceRows.Close()
+			return DurableSnapshot{}, fmt.Errorf("scan snapshot enabled service: %w", err)
+		}
+		snapshot.EnabledServices = append(snapshot.EnabledServices, service)
+	}
+	if err := closeRows(serviceRows, "snapshot enabled services"); err != nil {
 		return DurableSnapshot{}, err
 	}
 

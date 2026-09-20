@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/storage"
 )
 
 func TestRegistryRegisterDoesNotExecuteAndUnregisterKeepsFiles(t *testing.T) {
@@ -85,6 +87,40 @@ func TestRegistryReplacementIsExplicit(t *testing.T) {
 	}
 	if replaced.Registration.RegisteredAt.IsZero() || replaced.Registration.UpdatedAt.Before(replaced.Registration.RegisteredAt) {
 		t.Fatalf("replacement timestamps = %#v", replaced.Registration)
+	}
+}
+
+func TestRegistryAcceptsConnectorWithEmptyPermissionSet(t *testing.T) {
+	registry, err := NewRegistry(privateRegistryDirectory(t), noProjectReferences())
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Join(t.TempDir(), "connector")
+	manifestPath, _ := writeRegistryTestManifest(t, directory, "fixture.connector", "1.0.0", "")
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	document["component_kind"] = "connector"
+	document["startup_modes"] = []string{"manual"}
+	document["requested_permissions"] = []string{}
+	data, err = json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifestPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := registry.Register(context.Background(), manifestPath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Registration.RequestedPermissions == nil || len(result.Registration.RequestedPermissions) != 0 {
+		t.Fatalf("permissions = %#v", result.Registration.RequestedPermissions)
 	}
 }
 
@@ -241,10 +277,40 @@ func TestRegistryUnregisterRequiresReferenceProof(t *testing.T) {
 	}
 }
 
+func TestRegistryWithRegistrationValidatesAndReturnsObservation(t *testing.T) {
+	registry, err := NewRegistry(privateRegistryDirectory(t), noProjectReferences())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, _ := writeRegistryTestManifest(t, filepath.Join(t.TempDir(), "plugin"), "fixture.service", "1.0.0", "")
+	registered, err := registry.Register(context.Background(), manifest, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	if err := registry.WithRegistration(context.Background(), "fixture.service", func(value Registration) error {
+		called = true
+		if value.ManifestPath != registered.Registration.ManifestPath || value.Revision != 1 {
+			t.Fatalf("callback registration = %#v", value)
+		}
+		return nil
+	}); err != nil || !called {
+		t.Fatalf("with registration called=%t err=%v", called, err)
+	}
+	if err := registry.WithRegistration(context.Background(), "missing.service", func(Registration) error { return nil }); !errors.Is(err, ErrRegistrationNotFound) {
+		t.Fatalf("missing registration error = %v", err)
+	}
+	if err := registry.WithRegistration(context.Background(), "fixture.service", nil); err == nil {
+		t.Fatal("nil callback was accepted")
+	}
+}
+
 func TestUserRegistryScansProjectPluginReferences(t *testing.T) {
 	root := t.TempDir()
 	configRoot := filepath.Join(root, "config")
+	dataRoot := filepath.Join(root, "data")
 	t.Setenv("XDG_CONFIG_HOME", configRoot)
+	t.Setenv("XDG_DATA_HOME", dataRoot)
 	registry, err := OpenUserRegistry()
 	if err != nil {
 		t.Fatal(err)
@@ -253,16 +319,33 @@ func TestUserRegistryScansProjectPluginReferences(t *testing.T) {
 	if _, err := registry.Register(context.Background(), manifest, false); err != nil {
 		t.Fatal(err)
 	}
-	projectDirectory := filepath.Join(configRoot, "teamup", "projects", "prj_fixture")
-	if err := os.MkdirAll(projectDirectory, 0o700); err != nil {
+	projectID := generatePluginTestID(t, "prj", 0x51)
+	projectDirectory := filepath.Join(dataRoot, "teamup", "projects", projectID)
+	store, err := storage.Open(projectID, filepath.Join(projectDirectory, projectDatabaseName))
+	if err != nil {
 		t.Fatal(err)
 	}
-	config := []byte(`{"format_version":1,"on_demand":true,"plugins":[{"plugin_id":"fixture.service"}]}`)
-	if err := os.WriteFile(filepath.Join(projectDirectory, "config.json"), config, 0o600); err != nil {
+	t.Cleanup(func() { _ = store.Close() })
+	serviceID := generatePluginTestID(t, "svc", 0x52)
+	now := time.Now().UTC().UnixMicro()
+	if _, err := store.DB().Exec(`INSERT INTO plugin_enablements(
+plugin_id, component_kind, service_id, enabled, startup_mode, config_path,
+approved_registration_path, approved_registration_revision, revision,
+created_at_us, updated_at_us, disabled_at_us
+) VALUES('fixture.service', 'service', ?, 1, 'manual', NULL, ?, 1, 1, ?, ?, NULL)`,
+		serviceID, manifest, now, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := registry.Unregister(context.Background(), "fixture.service"); !errors.Is(err, ErrPluginStillEnabled) {
 		t.Fatalf("enabled project reference was not enforced: %v", err)
+	}
+	if _, err := store.DB().Exec(`UPDATE plugin_enablements
+SET enabled = 0, revision = 2, disabled_at_us = ?, updated_at_us = ?
+WHERE plugin_id = 'fixture.service'`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Unregister(context.Background(), "fixture.service"); err != nil {
+		t.Fatalf("disabled tombstone blocked unregister: %v", err)
 	}
 }
 

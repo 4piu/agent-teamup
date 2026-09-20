@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
@@ -15,6 +16,29 @@ type apiError struct {
 	Code    string
 	Message string
 	Details map[string]any
+}
+
+func mapPluginError(err error) apiError {
+	switch {
+	case errors.Is(err, plugins.ErrEnablementNotFound), errors.Is(err, plugins.ErrRegistrationNotFound):
+		return apiError{Status: http.StatusNotFound, Code: "not_found", Message: "plugin was not found"}
+	case errors.Is(err, plugins.ErrEnablementRevisionConflict):
+		return apiError{Status: http.StatusConflict, Code: "revision_conflict", Message: "plugin enablement revision is stale"}
+	case errors.Is(err, plugins.ErrEnablementApprovalConflict):
+		return apiError{Status: http.StatusConflict, Code: "revision_conflict", Message: "plugin permissions changed before approval"}
+	case errors.Is(err, plugins.ErrEnablementForbidden):
+		return apiError{Status: http.StatusForbidden, Code: "forbidden", Message: "operation is not authorized"}
+	case errors.Is(err, plugins.ErrEnablementDraining):
+		return apiError{Status: http.StatusServiceUnavailable, Code: "server_stopping", Message: "server is stopping"}
+	case errors.Is(err, plugins.ErrEnablementComponentConflict):
+		return apiError{Status: http.StatusConflict, Code: "plugin_incompatible", Message: "plugin is incompatible with its project enablement"}
+	case errors.Is(err, plugins.ErrEnablementInvalidRequest):
+		return apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: "invalid plugin enablement request"}
+	case errors.Is(err, plugins.ErrInvalidManifest):
+		return apiError{Status: http.StatusConflict, Code: "plugin_unavailable", Message: "the current plugin manifest is unavailable or invalid"}
+	default:
+		return mapError(err)
+	}
 }
 
 func invalidRequest(err error) apiError {

@@ -44,6 +44,10 @@ type Repository struct {
 
 func (r *Repository) ProjectID() string { return r.store.ProjectID() }
 
+// NotifyDurableEventCommitted wakes event-stream readers after another
+// repository has atomically committed a row to the shared durable event log.
+func (r *Repository) NotifyDurableEventCommitted() { r.live.notifyDurable() }
+
 // New constructs the one repository for a server process and reconciles every
 // active durable session left by a prior in-memory authentication domain.
 func New(ctx context.Context, store *storage.Store, sessions *session.Manager, config Config) (*Repository, error) {
