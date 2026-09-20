@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -125,32 +124,36 @@ type attachOutput struct {
 }
 
 func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolRequest, input attachInput) (*mcp.CallToolResult, attachOutput, error) {
-	trusted, err := trustedThreadID(request)
-	if err != nil {
-		return nil, attachOutput{}, err
-	}
 	asserted, err := canonicalThreadID(input.NativeSubject)
 	if err != nil || asserted != input.NativeSubject {
 		return nil, attachOutput{}, errors.New("native_subject must be a canonical Codex thread UUID")
 	}
-	if trusted != asserted {
+	trusted, present, err := optionalTrustedThreadID(request)
+	if err != nil {
+		return nil, attachOutput{}, err
+	}
+	// Codex omits per-call thread metadata when a local SessionStart MCP hook
+	// invokes this tool. Its ${session_id} argument is still supplied by Codex.
+	// Normal model-initiated calls carry threadId, so keep the stronger equality
+	// check whenever that metadata is available.
+	if present && trusted != asserted {
 		return nil, attachOutput{}, errors.New("native_subject does not match Codex-owned thread metadata")
 	}
-	if input.Source == "" || strings.TrimSpace(input.Source) != input.Source || len(input.Source) > 64 {
+	if !validSessionStartSource(input.Source) {
 		return nil, attachOutput{}, errors.New("invalid SessionStart source")
 	}
 
 	connector.mu.Lock()
 	defer connector.mu.Unlock()
-	if connector.subject != "" && connector.subject != trusted {
+	if connector.subject != "" && connector.subject != asserted {
 		return nil, attachOutput{}, errors.New("this MCP process is already bound to another Codex thread")
 	}
 	if connector.room == nil {
-		room, attachErr := connector.factory(connector.ctx, trusted)
+		room, attachErr := connector.factory(connector.ctx, asserted)
 		if attachErr != nil {
 			return nil, attachOutput{}, fmt.Errorf("attach Teamup room: %w", attachErr)
 		}
-		connector.subject = trusted
+		connector.subject = asserted
 		connector.room = room
 	}
 	attachment := connector.room.Attachment()
@@ -162,6 +165,15 @@ func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolReq
 		ChannelIDs:   append([]string(nil), attachment.ChannelIDs...),
 		Instructions: append([]Instruction(nil), attachment.Instructions...),
 	}, nil
+}
+
+func validSessionStartSource(source string) bool {
+	switch source {
+	case "startup", "resume", "clear", "compact":
+		return true
+	default:
+		return false
+	}
 }
 
 type statusInput struct{}
@@ -323,22 +335,33 @@ func (connector *Connector) boundChatRoom(request *mcp.CallToolRequest) (chatRoo
 }
 
 func trustedThreadID(request *mcp.CallToolRequest) (string, error) {
+	value, present, err := optionalTrustedThreadID(request)
+	if err != nil {
+		return "", err
+	}
+	if !present {
+		return "", errors.New("missing Codex-owned thread metadata")
+	}
+	return value, nil
+}
+
+func optionalTrustedThreadID(request *mcp.CallToolRequest) (string, bool, error) {
 	if request == nil || request.Params == nil {
-		return "", errors.New("missing Codex-owned tool metadata")
+		return "", false, errors.New("missing Codex-owned tool metadata")
 	}
 	raw, ok := request.Params.Meta[threadIDMetaKey]
 	if !ok {
-		return "", errors.New("missing Codex-owned thread metadata")
+		return "", false, nil
 	}
 	value, ok := raw.(string)
 	if !ok {
-		return "", errors.New("invalid Codex-owned thread metadata")
+		return "", true, errors.New("invalid Codex-owned thread metadata")
 	}
 	canonical, err := canonicalThreadID(value)
 	if err != nil || canonical != value {
-		return "", errors.New("Codex-owned thread metadata is not a canonical UUID")
+		return "", true, errors.New("Codex-owned thread metadata is not a canonical UUID")
 	}
-	return canonical, nil
+	return canonical, true, nil
 }
 
 func canonicalThreadID(value string) (string, error) {

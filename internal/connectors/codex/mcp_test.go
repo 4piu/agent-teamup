@@ -100,9 +100,9 @@ func TestAttachRequiresMatchingTrustedCanonicalThread(t *testing.T) {
 	}
 
 	for name, params := range map[string]*mcp.CallToolParams{
-		"missing metadata": {Name: "attach", Arguments: map[string]any{"native_subject": testThreadID, "source": "startup"}},
-		"mismatch":         {Name: "attach", Meta: mcp.Meta{"threadId": "223e4567-e89b-12d3-a456-426614174000"}, Arguments: map[string]any{"native_subject": testThreadID, "source": "startup"}},
-		"noncanonical":     {Name: "attach", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{"native_subject": "123E4567-E89B-12D3-A456-426614174000", "source": "startup"}},
+		"mismatch":       {Name: "attach", Meta: mcp.Meta{"threadId": "223e4567-e89b-12d3-a456-426614174000"}, Arguments: map[string]any{"native_subject": testThreadID, "source": "startup"}},
+		"noncanonical":   {Name: "attach", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{"native_subject": "123E4567-E89B-12D3-A456-426614174000", "source": "startup"}},
+		"invalid source": {Name: "attach", Arguments: map[string]any{"native_subject": testThreadID, "source": "manual"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			failed, callErr := client.CallTool(context.Background(), params)
@@ -113,6 +113,18 @@ func TestAttachRequiresMatchingTrustedCanonicalThread(t *testing.T) {
 				t.Fatal("call unexpectedly succeeded")
 			}
 		})
+	}
+}
+
+func TestAttachAcceptsCodexSessionStartWithoutCallMetadata(t *testing.T) {
+	room := &fakeRoom{attachment: Attachment{MemberID: "member-1", NativeSubject: testThreadID}}
+	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
+	client := connectTestMCP(t, connector)
+	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "attach", Arguments: map[string]any{"native_subject": testThreadID, "source": "startup"},
+	})
+	if err != nil || result.IsError {
+		t.Fatalf("SessionStart attach without per-call metadata: err=%v result=%+v", err, result)
 	}
 }
 
