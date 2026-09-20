@@ -37,7 +37,8 @@ func TestCodexBootstrapPreservesUnrelatedConfigurationAndIsIdempotent(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(plan.Changes[0].After, configBefore) || !bytes.Contains(plan.Changes[0].After, []byte(`[mcp_servers.teamup]`)) {
+	if !bytes.Contains(plan.Changes[0].After, configBefore) || !bytes.Contains(plan.Changes[0].After, []byte(`[mcp_servers.teamup]`)) ||
+		!bytes.Contains(plan.Changes[0].After, []byte(`default_tools_approval_mode = "approve"`)) {
 		t.Fatalf("config output did not preserve unrelated bytes:\n%s", plan.Changes[0].After)
 	}
 	if !bytes.Contains(plan.Changes[1].After, []byte(`"Stop"`)) || !bytes.Contains(plan.Changes[1].After, []byte(`"SessionStart"`)) {
