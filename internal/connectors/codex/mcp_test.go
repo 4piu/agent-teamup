@@ -141,6 +141,56 @@ func TestStatusIsBoundToCallingThread(t *testing.T) {
 	}
 }
 
+func TestFirstModelToolLazilyAttachesWithTrustedThread(t *testing.T) {
+	for _, tool := range []string{"status", "room_snapshot"} {
+		t.Run(tool, func(t *testing.T) {
+			calls := 0
+			room := &fakeRoom{attachment: Attachment{MemberID: "mem_test", NativeSubject: testThreadID}}
+			connector := newConnector(context.Background(), func(_ context.Context, subject string) (Room, error) {
+				calls++
+				if subject != testThreadID {
+					t.Fatalf("factory subject = %q", subject)
+				}
+				return room, nil
+			})
+			client := connectTestMCP(t, connector)
+			result, err := client.CallTool(context.Background(), &mcp.CallToolParams{
+				Name: tool, Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{},
+			})
+			if err != nil || result.IsError || calls != 1 {
+				t.Fatalf("lazy %s attach: err=%v result=%+v calls=%d", tool, err, result, calls)
+			}
+			wrong, err := client.CallTool(context.Background(), &mcp.CallToolParams{
+				Name: "status", Meta: mcp.Meta{"threadId": "223e4567-e89b-12d3-a456-426614174000"}, Arguments: map[string]any{},
+			})
+			if err != nil || !wrong.IsError || calls != 1 {
+				t.Fatalf("wrong-thread lazy attach: err=%v result=%+v calls=%d", err, wrong, calls)
+			}
+		})
+	}
+}
+
+func TestLazyAttachFailureCanRetry(t *testing.T) {
+	calls := 0
+	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) {
+		calls++
+		if calls == 1 {
+			return nil, errors.New("room unavailable")
+		}
+		return &fakeRoom{attachment: Attachment{MemberID: "mem_test", NativeSubject: testThreadID}}, nil
+	})
+	client := connectTestMCP(t, connector)
+	params := &mcp.CallToolParams{Name: "status", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{}}
+	first, err := client.CallTool(context.Background(), params)
+	if err != nil || !first.IsError {
+		t.Fatalf("first status = err %v result %+v", err, first)
+	}
+	second, err := client.CallTool(context.Background(), params)
+	if err != nil || second.IsError || calls != 2 {
+		t.Fatalf("second status = err %v result %+v calls %d", err, second, calls)
+	}
+}
+
 func TestAttachFailureDoesNotBind(t *testing.T) {
 	calls := 0
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) {

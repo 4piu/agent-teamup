@@ -184,7 +184,9 @@ func (room *localRoom) establish(ctx context.Context, observedGeneration uint64,
 		channels = append([]string(nil), response.ChannelIDs...)
 		instructions = append([]Instruction(nil), response.Instructions...)
 	}
-	if room.attachment.MemberID != "" {
+	if room.attachment.MemberID == "" {
+		room.pendingInstructions = append(room.pendingInstructions, instructions...)
+	} else {
 		room.recordInstructionChangesLocked(instructions)
 	}
 	room.attachment = Attachment{

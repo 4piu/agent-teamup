@@ -73,16 +73,16 @@ func newConnector(ctx context.Context, factory roomFactory) *Connector {
 // NewServer constructs the profile's stdio-compatible MCP server.
 func (connector *Connector) NewServer() *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "teamup-codex", Version: AdapterVersion}, &mcp.ServerOptions{
-		Instructions: "Teamup is a project chatroom. Recipients are explicit; delivery success is native queue acceptance, not task completion.",
+		Instructions: "Teamup is a project chatroom. Recipients are explicit; delivery success is native queue acceptance, not task completion. The first Teamup tool call safely attaches this Codex thread when the SessionStart hook has not already done so.",
 		Capabilities: &mcp.ServerCapabilities{},
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "attach",
-		Description: "Attach this exact Codex root thread to its project Teamup room. Normally invoked by the trusted SessionStart hook.",
+		Description: "Attach this exact Codex root thread to its project Teamup room. Normally invoked by the trusted SessionStart hook; other Teamup tools can safely attach on first use if the hook raced MCP startup.",
 	}, connector.attach)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "status",
-		Description: "Report the Teamup identity bound to this exact Codex root thread.",
+		Description: "Attach on first use if necessary, then report the Teamup identity bound to this exact Codex root thread.",
 	}, connector.status)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "room_snapshot",
@@ -140,21 +140,12 @@ func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolReq
 		return nil, attachOutput{}, errors.New("invalid SessionStart source")
 	}
 
-	connector.mu.Lock()
-	defer connector.mu.Unlock()
-	if connector.subject != "" && connector.subject != trusted {
-		return nil, attachOutput{}, errors.New("this MCP process is already bound to another Codex thread")
+	room, err := connector.bindTrusted(trusted)
+	if err != nil {
+		return nil, attachOutput{}, err
 	}
-	if connector.room == nil {
-		room, attachErr := connector.factory(connector.ctx, trusted)
-		if attachErr != nil {
-			return nil, attachOutput{}, fmt.Errorf("attach Teamup room: %w", attachErr)
-		}
-		connector.subject = trusted
-		connector.room = room
-	}
-	attachment := connector.room.Attachment()
-	if room, ok := connector.room.(chatRoom); ok {
+	attachment := room.Attachment()
+	if room, ok := room.(chatRoom); ok {
 		attachment = room.attachmentAndAcknowledgeInstructions()
 	}
 	return nil, attachOutput{
@@ -180,17 +171,10 @@ func (connector *Connector) status(ctx context.Context, request *mcp.CallToolReq
 	if err != nil {
 		return nil, statusOutput{}, err
 	}
-	connector.mu.Lock()
-	if connector.subject == "" || connector.room == nil {
-		connector.mu.Unlock()
-		return nil, statusOutput{}, errors.New("this Codex thread is not attached; run the Teamup SessionStart attach hook")
+	room, err := connector.bindTrusted(trusted)
+	if err != nil {
+		return nil, statusOutput{}, err
 	}
-	if connector.subject != trusted {
-		connector.mu.Unlock()
-		return nil, statusOutput{}, errors.New("Codex-owned thread metadata conflicts with the bound identity")
-	}
-	room := connector.room
-	connector.mu.Unlock()
 	connected := true
 	if connectedRoom, ok := room.(chatRoom); ok {
 		_ = connectedRoom.ensureConnected(ctx)
@@ -307,18 +291,32 @@ func (connector *Connector) boundChatRoom(request *mcp.CallToolRequest) (chatRoo
 	if err != nil {
 		return nil, err
 	}
-	connector.mu.Lock()
-	defer connector.mu.Unlock()
-	if connector.subject == "" || connector.room == nil {
-		return nil, errors.New("this Codex thread is not attached; run the Teamup SessionStart attach hook")
+	room, err := connector.bindTrusted(trusted)
+	if err != nil {
+		return nil, err
 	}
-	if connector.subject != trusted {
-		return nil, errors.New("Codex-owned thread metadata conflicts with the bound identity")
-	}
-	room, ok := connector.room.(chatRoom)
+	chat, ok := room.(chatRoom)
 	if !ok {
 		return nil, errors.New("the attached Teamup room does not provide chat tools")
 	}
+	return chat, nil
+}
+
+func (connector *Connector) bindTrusted(trusted string) (Room, error) {
+	connector.mu.Lock()
+	defer connector.mu.Unlock()
+	if connector.subject != "" && connector.subject != trusted {
+		return nil, errors.New("Codex-owned thread metadata conflicts with the bound identity")
+	}
+	if connector.room != nil {
+		return connector.room, nil
+	}
+	room, err := connector.factory(connector.ctx, trusted)
+	if err != nil {
+		return nil, fmt.Errorf("attach Teamup room: %w", err)
+	}
+	connector.subject = trusted
+	connector.room = room
 	return room, nil
 }
 
