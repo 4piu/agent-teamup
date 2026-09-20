@@ -219,6 +219,9 @@ func claimAndExecute(ctx context.Context, client *http.Client, document bootstra
 		return reportFailure(ctx, client, document, envelope.Command.ID, "fixture_failure", "fixture reported a definite failure")
 	case "exit_after_effect":
 		return errExitAfterEffect
+	case "hang_after_effect":
+		<-ctx.Done()
+		return ctx.Err()
 	default:
 		return reportFailure(ctx, client, document, envelope.Command.ID, "invalid_behavior", "fixture behavior is unsupported")
 	}

@@ -42,7 +42,8 @@
             "enum": [
               "echo",
               "fail",
-              "exit_after_effect"
+              "exit_after_effect",
+              "hang_after_effect"
             ]
           }
         },

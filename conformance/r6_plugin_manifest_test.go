@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -188,6 +189,118 @@ func TestR6ExternalManifestEvolution(t *testing.T) {
 	}
 	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
 	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
+}
+
+func TestR6ServerCrashDoesNotReplayServiceEffect(t *testing.T) {
+	harness := newConformanceHarness(t)
+	pluginDirectory := filepath.Join(harness.root, "crash-fixture")
+	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	buildBinary(t, "fixture-plugin", filepath.Join(pluginDirectory, "teamup-fixture-plugin"), ".")
+	manifestData, err := os.ReadFile(filepath.Join("fixture-plugin", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(pluginDirectory, "manifest.json")
+	if err := os.WriteFile(manifestPath, manifestData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	effects := filepath.Join(harness.root, "crash-effects.log")
+	configPath := filepath.Join(pluginDirectory, "config.json")
+	configData, err := json.Marshal(map[string]any{"effects_file": effects, "claim_interval_ms": 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
+	project := harness.project(t, "crash-project")
+	enabled := decodeObject(t, harness.run(t, project, "plugin", "enable", "fixture.service",
+		"--startup", "with-project", "--config", configPath, "--json"))
+	plugin, _ := enabled["plugin"].(map[string]any)
+	serviceID, _ := plugin["service_id"].(string)
+	harness.run(t, project, "server", "down", "--force")
+	harness.run(t, project, "server", "up", "-d")
+	api := harness.api(t, project)
+	operator := api.operator()
+	waitServiceAvailability(t, api, operator, serviceID, "ready")
+	request := map[string]any{
+		"operation_id": "fixture.echo", "operation_version": 1,
+		"arguments": map[string]any{"text": "crash", "behavior": "hang_after_effect"},
+	}
+	status, admitted := api.requestHeaders(http.MethodPost, "/v1/services/"+serviceID+"/commands",
+		request, operator, map[string]string{"Idempotency-Key": "c3-server-crash"})
+	if status != http.StatusCreated {
+		t.Fatalf("crash command admission status=%d response=%#v", status, admitted)
+	}
+	command := serviceCommandDocument(t, admitted)
+	commandID, _ := command["command_id"].(string)
+	waitEffect(t, effects, commandID)
+	status, beforeCrash := api.request(http.MethodGet, "/v1/service-commands/"+commandID, nil, operator)
+	if status != http.StatusOK || serviceCommandDocument(t, beforeCrash)["state"] != "dispatched" {
+		t.Fatalf("command before crash status=%d response=%#v", status, beforeCrash)
+	}
+
+	runtimeStatus := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	pidNumber, ok := runtimeStatus["pid"].(json.Number)
+	pid64, parseErr := pidNumber.Int64()
+	maxInt := int64(^uint(0) >> 1)
+	if !ok || parseErr != nil || pid64 <= 1 || pid64 > maxInt {
+		t.Fatalf("runtime status omitted pid: %#v", runtimeStatus)
+	}
+	process, err := os.FindProcess(int(pid64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer process.Release()
+	if err := process.Kill(); err != nil {
+		t.Fatalf("kill project server: %v", err)
+	}
+	waitProcessExit(t, process)
+	harness.run(t, project, "server", "up", "-d")
+	restartedAPI := harness.api(t, project)
+	restartedOperator := restartedAPI.operator()
+	waitServiceAvailability(t, restartedAPI, restartedOperator, serviceID, "ready")
+	status, reconciled := restartedAPI.request(http.MethodGet, "/v1/service-commands/"+commandID, nil, restartedOperator)
+	if status != http.StatusOK || serviceCommandDocument(t, reconciled)["state"] != "outcome_unknown" ||
+		countEffect(t, effects, commandID) != 1 {
+		t.Fatalf("reconciled command status=%d response=%#v effects=%q", status, reconciled, readEffects(t, effects))
+	}
+	status, replayed := restartedAPI.requestHeaders(http.MethodPost, "/v1/services/"+serviceID+"/commands",
+		request, restartedOperator, map[string]string{"Idempotency-Key": "c3-server-crash"})
+	if status != http.StatusOK || serviceCommandDocument(t, replayed)["command_id"] != commandID ||
+		countEffect(t, effects, commandID) != 1 {
+		t.Fatalf("post-crash replay status=%d response=%#v effects=%q", status, replayed, readEffects(t, effects))
+	}
+	harness.run(t, project, "plugin", "stop", "fixture.service", "--json")
+	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
+	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
+}
+
+func waitEffect(t *testing.T, path, commandID string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if countEffect(t, path, commandID) == 1 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("effect for command %s was not observed: %q", commandID, readEffects(t, path))
+}
+
+func waitProcessExit(t *testing.T, process *os.Process) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := process.Signal(syscall.Signal(0)); err != nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("project server did not exit after SIGKILL")
 }
 
 func runR6ResultWithin(harness *conformanceHarness, directory string, timeout time.Duration, arguments ...string) ([]byte, error) {
