@@ -21,8 +21,9 @@ const (
 type coreClient struct {
 	httpClient *http.Client
 
-	mu     sync.RWMutex
+	mu     sync.Mutex
 	handle string
+	closed bool
 }
 
 func newCoreClient(socketPath string) *coreClient {
@@ -39,6 +40,13 @@ func newCoreClient(socketPath string) *coreClient {
 func (client *coreClient) bootstrapOperator(ctx context.Context) error {
 	client.mu.Lock()
 	defer client.mu.Unlock()
+	return client.bootstrapOperatorLocked(ctx)
+}
+
+func (client *coreClient) bootstrapOperatorLocked(ctx context.Context) error {
+	if client.closed {
+		return errors.New("Teamup operator client is closed")
+	}
 	if client.handle != "" {
 		return nil
 	}
@@ -84,6 +92,7 @@ func (client *coreClient) close(ctx context.Context) error {
 	client.mu.Lock()
 	handle := client.handle
 	client.handle = ""
+	client.closed = true
 	client.mu.Unlock()
 	if handle == "" {
 		return nil
@@ -106,11 +115,9 @@ func (client *coreClient) close(ctx context.Context) error {
 }
 
 func (client *coreClient) authorizedRequest(ctx context.Context, method, path string, body io.Reader, headers http.Header) (*http.Response, error) {
-	client.mu.RLock()
-	handle := client.handle
-	client.mu.RUnlock()
-	if handle == "" {
-		return nil, errors.New("Teamup operator session is not open")
+	handle, err := client.operatorHandle(ctx)
+	if err != nil {
+		return nil, err
 	}
 	request, err := http.NewRequestWithContext(ctx, method, "http://teamup"+path, body)
 	if err != nil {
@@ -122,7 +129,37 @@ func (client *coreClient) authorizedRequest(ctx context.Context, method, path st
 			request.Header.Add(key, value)
 		}
 	}
-	return client.httpClient.Do(request)
+	response, err := client.httpClient.Do(request)
+	if err == nil && response.StatusCode == http.StatusUnauthorized {
+		// Sessions are intentionally process-local. A restarted core rejects the
+		// old handle; invalidate only the exact handle used for this request so
+		// the next browser read or heartbeat performs a fresh same-UID operator
+		// bootstrap. The rejected request itself is never retried implicitly.
+		client.invalidateRejectedHandle(handle)
+	}
+	return response, err
+}
+
+func (client *coreClient) operatorHandle(ctx context.Context) (string, error) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.closed {
+		return "", errors.New("Teamup operator client is closed")
+	}
+	if client.handle == "" {
+		if err := client.bootstrapOperatorLocked(ctx); err != nil {
+			return "", err
+		}
+	}
+	return client.handle, nil
+}
+
+func (client *coreClient) invalidateRejectedHandle(rejected string) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if !client.closed && client.handle == rejected {
+		client.handle = ""
+	}
 }
 
 func (client *coreClient) heartbeatLoop(ctx context.Context, interval time.Duration) {

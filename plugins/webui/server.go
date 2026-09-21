@@ -154,6 +154,8 @@ func (launcher *launcher) ServeHTTP(writer http.ResponseWriter, request *http.Re
 		launcher.browserBootstrap(writer, request)
 	case request.Method == http.MethodGet && request.URL.Path == "/browser-session" && request.URL.RawQuery == "":
 		launcher.browserSession(writer, request)
+	case request.Method == http.MethodGet && request.URL.Path == "/browser-presence" && request.URL.RawQuery == "":
+		launcher.browserPresence(writer, request)
 	case strings.HasPrefix(request.URL.Path, "/api/"):
 		launcher.proxyAPI(writer, request)
 	default:
@@ -233,6 +235,37 @@ func (launcher *launcher) browserSession(writer http.ResponseWriter, request *ht
 		return
 	}
 	writeBrowserJSON(writer, map[string]string{"csrf_token": launcher.csrfToken})
+}
+
+// browserPresence is a launcher-local tab lease. It deliberately does not
+// depend on the core Unix server: an open browser must be able to keep this
+// client alive while the room is temporarily unavailable and being restarted
+// externally. Core event streams remain separate public-API projections.
+func (launcher *launcher) browserPresence(writer http.ResponseWriter, request *http.Request) {
+	if !launcher.authenticatedBrowser(request) {
+		http.Error(writer, "browser session unavailable", http.StatusUnauthorized)
+		return
+	}
+	if origin := request.Header.Get("Origin"); origin != "" && origin != launcher.origin {
+		http.Error(writer, "invalid browser presence origin", http.StatusForbidden)
+		return
+	}
+	flusher, ok := writer.(http.Flusher)
+	if !ok {
+		http.Error(writer, "browser presence streaming is unavailable", http.StatusInternalServerError)
+		return
+	}
+	launcher.streamOpened()
+	defer launcher.streamClosed()
+	writer.Header().Set("Content-Type", "text/event-stream")
+	writer.Header().Set("X-Accel-Buffering", "no")
+	writer.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(writer, "event: browser.presence\ndata: {}\n\n")
+	flusher.Flush()
+	select {
+	case <-request.Context().Done():
+	case <-launcher.stop:
+	}
 }
 
 func writeBrowserJSON(writer http.ResponseWriter, value any) {

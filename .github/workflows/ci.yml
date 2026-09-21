@@ -17,6 +17,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: plugins/webui/package-lock.json
       - name: Download and verify dependencies
         run: |
           go mod download
@@ -36,6 +41,13 @@ jobs:
             echo "$files"
             exit 1
           fi
+      - name: Build and test Web UI assets
+        working-directory: plugins/webui
+        run: |
+          npm ci --ignore-scripts
+          npm test
+          npm run build
+          git diff --exit-code -- assets
       - name: Vet
         env:
           GOTOOLCHAIN: local

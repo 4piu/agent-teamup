@@ -31,6 +31,7 @@ type coreFixture struct {
 	closes     atomic.Int32
 	messages   atomic.Int32
 	streams    atomic.Int32
+	rejectAuth atomic.Bool
 }
 
 func newCoreFixture(t *testing.T) *coreFixture {
@@ -110,8 +111,38 @@ func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Req
 	}
 }
 
-func (*coreFixture) authorized(request *http.Request) bool {
-	return request.Header.Get("Authorization") == teamupAuthorizationScheme+" "+testCoreHandle
+func (fixture *coreFixture) authorized(request *http.Request) bool {
+	return !fixture.rejectAuth.Load() && request.Header.Get("Authorization") == teamupAuthorizationScheme+" "+testCoreHandle
+}
+
+func TestCoreClientRebootstrapsAfterProcessLocalSessionRejection(t *testing.T) {
+	fixture := newCoreFixture(t)
+	client := newCoreClient(fixture.socketPath)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := client.bootstrapOperator(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	fixture.rejectAuth.Store(true)
+	response, err := client.authorizedRequest(ctx, http.MethodGet, "/v1/snapshot", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("rejected old session status = %s", response.Status)
+	}
+
+	fixture.rejectAuth.Store(false)
+	response, err = client.authorizedRequest(ctx, http.MethodGet, "/v1/snapshot", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK || fixture.bootstraps.Load() != 2 {
+		t.Fatalf("rebootstrapped request status = %s, bootstraps = %d", response.Status, fixture.bootstraps.Load())
+	}
 }
 
 func testBootstrap(t *testing.T, socketPath string) ClientBootstrap {
@@ -442,6 +473,59 @@ func TestSSEFlushesAndFinalStreamGraceTracksAllTabs(t *testing.T) {
 	case <-running.instance.stop:
 	case <-time.After(time.Second):
 		t.Fatal("launcher did not stop after final-stream grace")
+	}
+}
+
+func TestBrowserPresenceKeepsTabAliveAcrossCoreOutage(t *testing.T) {
+	fixture := newCoreFixture(t)
+	running := startTestLauncher(t, fixture, Options{FinalStreamGrace: 60 * time.Millisecond})
+	cookie, _ := bootstrapBrowser(t, running)
+
+	wrongOrigin := browserRequest(t, http.MethodGet, running.baseURL+"/browser-presence", cookie, nil)
+	wrongOrigin.Header.Set("Origin", "http://127.0.0.1:1")
+	response, err := http.DefaultClient.Do(wrongOrigin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusForbidden {
+		t.Fatalf("wrong-origin presence status = %s", response.Status)
+	}
+	_ = response.Body.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/browser-presence", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.AddCookie(cookie)
+	request.Header.Set("Origin", running.baseURL)
+	response, err = http.DefaultClient.Do(request)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(response.Body).ReadString('\n')
+	if err != nil || line != "event: browser.presence\n" {
+		cancel()
+		_ = response.Body.Close()
+		t.Fatalf("first presence line = %q, %v", line, err)
+	}
+	if err := fixture.server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(120 * time.Millisecond)
+	select {
+	case <-running.instance.stop:
+		t.Fatal("launcher stopped while a browser-presence stream remained open")
+	default:
+	}
+
+	cancel()
+	_ = response.Body.Close()
+	select {
+	case <-running.instance.stop:
+	case <-time.After(time.Second):
+		t.Fatal("launcher did not stop after the browser-presence stream closed")
 	}
 }
 
