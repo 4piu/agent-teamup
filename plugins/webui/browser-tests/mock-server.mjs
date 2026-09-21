@@ -1,0 +1,76 @@
+import {createReadStream} from "node:fs";
+import {createServer} from "node:http";
+import {fileURLToPath} from "node:url";
+import {dirname, join} from "node:path";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const prefix = "/test-launch";
+const now = "2026-09-21T12:00:00Z";
+const members = [
+  {id: "human_self", kind: "human", display_name: "Local Boss", status: "active", revision: 1, created_at: now, updated_at: now, online: true},
+  {id: "human_peer", kind: "human", display_name: "Remote Boss", status: "active", revision: 1, created_at: now, updated_at: now, online: false, last_online_at: now}
+];
+const live = {members: [{member_id: "human_self", online: true}, {member_id: "human_peer", online: false}], runtime: {state: "ready", idle_grace_active: false}};
+const snapshot = {
+  project: {project_id: "prj_browser_test"}, through_sequence: 0, members,
+  channels: [{id: "chn_global", name: "global", description: "Room-wide coordination", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
+  cohorts: [], instructions: [{channel_id: "chn_global", text: "Coordinate clearly.", revision: 1, author_role: "operator", author_member_id: "human_self", updated_at: now}],
+  caller: {role: "operator", member_id: "human_self"}, live
+};
+let lastMessage;
+
+const securityHeaders = {
+  "Cache-Control": "no-store",
+  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY"
+};
+
+function json(response, value, status = 200) {
+  response.writeHead(status, {...securityHeaders, "Content-Type": "application/json; charset=utf-8"});
+  response.end(JSON.stringify(value));
+}
+async function body(request) {
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+}
+function asset(response, name, type) {
+  response.writeHead(200, {...securityHeaders, "Content-Type": type});
+  createReadStream(join(root, "assets", name)).pipe(response);
+}
+function events(request, response, event, value) {
+  response.writeHead(200, {...securityHeaders, "Content-Type": "text/event-stream", "X-Accel-Buffering": "no"});
+  response.write(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`);
+  const heartbeat = setInterval(() => response.write(": heartbeat\n\n"), 1000);
+  request.on("close", () => clearInterval(heartbeat));
+}
+
+createServer(async (request, response) => {
+  const url = new URL(request.url ?? "/", "http://127.0.0.1:4179");
+  if (url.pathname === "/health") return json(response, {ok: true});
+  if (url.pathname === "/test/last-message") return json(response, lastMessage ?? null);
+  if (!url.pathname.startsWith(`${prefix}/`)) { response.writeHead(404, securityHeaders); return response.end(); }
+  const path = `/${url.pathname.slice(prefix.length + 1)}`;
+  if (request.method === "GET" && path === "/") return asset(response, "index.html", "text/html; charset=utf-8");
+  if (request.method === "GET" && path === "/app.js") return asset(response, "app.js", "text/javascript; charset=utf-8");
+  if (request.method === "GET" && path === "/app.css") return asset(response, "app.css", "text/css; charset=utf-8");
+  if (request.method === "POST" && path === "/bootstrap") return json(response, {csrf_token: "browser-test-csrf"});
+  if (request.method === "GET" && path === "/browser-session") return json(response, {csrf_token: "browser-test-csrf"});
+  if (request.method === "GET" && path === "/browser-presence") return events(request, response, "browser.presence", {});
+  if (request.method === "GET" && path === "/api/v1/snapshot") return json(response, snapshot);
+  if (request.method === "GET" && path === "/api/v1/messages") return json(response, {messages: [], has_more: false});
+  if (request.method === "GET" && path === "/api/v1/deliveries") return json(response, {deliveries: [], through_creation_sequence: 0, next_after_creation_sequence: null});
+  if (request.method === "GET" && path === "/api/v1/events") return events(request, response, "live.snapshot", live);
+  if (request.method === "GET" && path === "/api/v1/plugins") return json(response, {plugins: []});
+  if (request.method === "GET" && path === "/api/v1/services") return json(response, {services: []});
+  if (request.method === "GET" && path === "/api/v1/service-commands") return json(response, {commands: [], through_creation_sequence: 0, has_more: false});
+  if (request.method === "POST" && path === "/api/v1/messages") {
+    lastMessage = await body(request);
+    const message = {id: "msg_browser", accepted_sequence: 1, sender_member_id: "human_self", ...lastMessage, created_at: now};
+    return json(response, {message, initial_deliveries: [], idempotency_replayed: false}, 201);
+  }
+  response.writeHead(404, securityHeaders); response.end();
+}).listen(4179, "127.0.0.1");

@@ -45,9 +45,12 @@ jobs:
         working-directory: plugins/webui
         run: |
           npm ci --ignore-scripts
+          npm audit --audit-level=high
           npm test
           npm run build
           git diff --exit-code -- assets
+          npx playwright install --with-deps chromium
+          npm run test:browser
       - name: Vet
         env:
           GOTOOLCHAIN: local

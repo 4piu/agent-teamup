@@ -39,6 +39,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .channel-button { width: 100%; padding: .7rem .75rem; text-align: left; border: 0; border-radius: .5rem; background: transparent; color: inherit; cursor: pointer; }
 .channel-button:hover { background: #f0f1ec; }
 .channel-button[data-current="true"] { background: var(--accent-soft); color: #0d513c; font-weight: 700; }
+.channel-button[data-current="true"] small { color: inherit; }
 .channel-button span, .channel-button small { display: block; }
 .channel-button small { margin-top: .2rem; color: var(--muted); font-weight: 400; }
 .conversation { min-width: 0; padding: 1.25rem clamp(1rem, 4vw, 3rem) 3rem; overflow: auto; }
