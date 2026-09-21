@@ -1,0 +1,77 @@
+package operations
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+)
+
+type queryFixture struct {
+	bindings  []store.Binding
+	wantAfter string
+	next      string
+	err       error
+}
+
+func (fixture queryFixture) Get(_ context.Context, id string) (store.Binding, error) {
+	for _, binding := range fixture.bindings {
+		if binding.ID == id {
+			return binding, nil
+		}
+	}
+	return store.Binding{}, store.ErrNotFound
+}
+func (fixture queryFixture) GetByOrigin(_ context.Context, id string) (store.Binding, error) {
+	for _, binding := range fixture.bindings {
+		if binding.OriginCommandID == id {
+			return binding, nil
+		}
+	}
+	return store.Binding{}, store.ErrNotFound
+}
+func (fixture queryFixture) List(_ context.Context, after string, _ int) ([]store.Binding, string, error) {
+	if fixture.err != nil {
+		return nil, "", fixture.err
+	}
+	if after != fixture.wantAfter {
+		return nil, "", errors.New("unexpected cursor")
+	}
+	return append([]store.Binding(nil), fixture.bindings...), fixture.next, nil
+}
+
+func TestInspectProjectsWithoutNativeLocator(t *testing.T) {
+	now := time.Date(2026, 9, 20, 21, 0, 0, 0, time.UTC)
+	binding := store.Binding{ID: testBinding, OriginCommandID: testCommand, ProfileID: "default", AdapterID: "codex-app-server", AdapterVersion: "0.153.4", SubjectNamespace: "codex-root", NativeLocator: "secret-thread", Workspace: "/tmp/project", Revision: 2, BindingState: "creating", ConversationState: "unknown", ControllerState: "starting", TurnState: "unknown", AttachmentState: "pending", AvailabilityCode: "unverified", CreatedAt: now, UpdatedAt: now}
+	fixture := queryFixture{bindings: []store.Binding{binding}}
+	id := testBinding
+	result, err := Inspect(context.Background(), fixture, InspectInput{BindingID: &id})
+	if err != nil || result.BindingID != testBinding || result.NativeConversationRef == nil || *result.NativeConversationRef == "secret-thread" {
+		t.Fatalf("inspect=%+v err=%v", result, err)
+	}
+	origin := testCommand
+	byOrigin, err := Inspect(context.Background(), fixture, InspectInput{OriginCommandID: &origin})
+	if err != nil || byOrigin.BindingID != result.BindingID {
+		t.Fatalf("origin inspect=%+v err=%v", byOrigin, err)
+	}
+}
+
+func TestListUsesOpaqueCursorAndNonNullArray(t *testing.T) {
+	now := time.Date(2026, 9, 20, 21, 0, 0, 0, time.UTC)
+	cursor, err := EncodeCursor(testBinding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := "mem_0123456789abcdefghjkmnpqrs"
+	fixture := queryFixture{wantAfter: testBinding, next: testBinding, bindings: []store.Binding{{ID: testBinding, OriginCommandID: testCommand, ProfileID: "default", MemberID: member, Revision: 3, BindingState: "managed", ConversationState: "available", ControllerState: "ready", TurnState: "idle", AttachmentState: "online", AvailabilityCode: "ready", CreatedAt: now, UpdatedAt: now}}}
+	result, err := List(context.Background(), fixture, ListInput{Limit: 1, Cursor: &cursor})
+	if err != nil || len(result.Bindings) != 1 || result.Bindings[0].MemberID == nil || *result.Bindings[0].MemberID != member || result.NextCursor == nil || *result.NextCursor == testBinding {
+		t.Fatalf("list=%+v err=%v", result, err)
+	}
+	empty, err := List(context.Background(), queryFixture{}, ListInput{Limit: 50})
+	if err != nil || empty.Bindings == nil || len(empty.Bindings) != 0 || empty.NextCursor != nil {
+		t.Fatalf("empty=%+v err=%v", empty, err)
+	}
+}

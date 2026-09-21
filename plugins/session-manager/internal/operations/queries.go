@@ -1,0 +1,100 @@
+package operations
+
+import (
+	"context"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+)
+
+type QueryStore interface {
+	Get(context.Context, string) (store.Binding, error)
+	GetByOrigin(context.Context, string) (store.Binding, error)
+	List(context.Context, string, int) ([]store.Binding, string, error)
+}
+
+type BindingSummary struct {
+	BindingID              string  `json:"binding_id"`
+	OriginCommandID        string  `json:"origin_command_id"`
+	Revision               int64   `json:"revision"`
+	BindingState           string  `json:"binding_state"`
+	ProfileID              string  `json:"profile_id"`
+	MemberID               *string `json:"member_id"`
+	ConversationState      string  `json:"conversation_state"`
+	ControllerState        string  `json:"controller_state"`
+	TurnState              string  `json:"turn_state"`
+	AttachmentState        string  `json:"attachment_state"`
+	AvailabilityCode       string  `json:"availability_code"`
+	AvailabilityObservedAt *string `json:"availability_observed_at"`
+	CreatedAt              string  `json:"created_at"`
+	UpdatedAt              string  `json:"updated_at"`
+}
+
+type ListResult struct {
+	Bindings   []BindingSummary `json:"bindings"`
+	NextCursor *string          `json:"next_cursor"`
+}
+
+func Inspect(ctx context.Context, source QueryStore, input InspectInput) (store.PublicBinding, error) {
+	var binding store.Binding
+	var err error
+	if input.BindingID != nil {
+		binding, err = source.Get(ctx, *input.BindingID)
+	} else {
+		binding, err = source.GetByOrigin(ctx, *input.OriginCommandID)
+	}
+	if err != nil {
+		return store.PublicBinding{}, err
+	}
+	return binding.Projection(), nil
+}
+
+func List(ctx context.Context, source QueryStore, input ListInput) (ListResult, error) {
+	after := ""
+	var err error
+	if input.Cursor != nil {
+		after, err = DecodeCursor(*input.Cursor)
+		if err != nil {
+			return ListResult{}, err
+		}
+	}
+	bindings, next, err := source.List(ctx, after, input.Limit)
+	if err != nil {
+		return ListResult{}, err
+	}
+	result := ListResult{Bindings: make([]BindingSummary, 0, len(bindings))}
+	for _, binding := range bindings {
+		var member *string
+		if binding.MemberID != "" {
+			value := binding.MemberID
+			member = &value
+		}
+		result.Bindings = append(result.Bindings, BindingSummary{
+			BindingID: binding.ID, OriginCommandID: binding.OriginCommandID,
+			Revision: binding.Revision, BindingState: binding.BindingState,
+			ProfileID: binding.ProfileID, MemberID: member,
+			ConversationState: binding.ConversationState, ControllerState: binding.ControllerState,
+			TurnState: binding.TurnState, AttachmentState: binding.AttachmentState,
+			AvailabilityCode:       binding.AvailabilityCode,
+			AvailabilityObservedAt: formatTime(binding.AvailabilityObservedAt),
+			CreatedAt:              binding.CreatedAt.Format(time.RFC3339Nano),
+			UpdatedAt:              binding.UpdatedAt.Format(time.RFC3339Nano),
+		})
+	}
+	if next != "" {
+		cursor, err := EncodeCursor(next)
+		if err != nil {
+			return ListResult{}, err
+		}
+		result.NextCursor = &cursor
+	}
+	return result, nil
+}
+
+func formatTime(value *time.Time) *string {
+	if value == nil {
+		return nil
+	}
+	formatted := value.Format(time.RFC3339Nano)
+	return &formatted
+}
