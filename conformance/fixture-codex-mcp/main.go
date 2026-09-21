@@ -60,6 +60,7 @@ func main() {
 		case "id-mismatch":
 			_ = encoder.Encode(success(json.RawMessage("999"), *memberID, *nativeSubject))
 		case "hang":
+			_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "fixture/hanging"})
 			for {
 				time.Sleep(time.Hour)
 			}

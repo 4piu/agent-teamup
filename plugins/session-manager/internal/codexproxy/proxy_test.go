@@ -55,9 +55,17 @@ func TestProxyCanLaunchBeforeNativeIdentityIsArmed(t *testing.T) {
 	go func() {
 		runResult <- Run(testContext(t), reader, &output, fixtureOptions(t, listener.Path(), "success", 0))
 	}()
-
+	if err := listener.WaitConnected(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
 	if err := listener.Arm(testThreadID); err != nil {
 		t.Fatal(err)
+	}
+	if err := listener.Arm(testThreadID); err != nil {
+		t.Fatalf("same identity was not idempotent: %v", err)
+	}
+	if err := listener.Arm("223e4567-e89b-12d3-a456-426614174000"); err == nil {
+		t.Fatal("listener identity was replaced")
 	}
 	type accepted struct {
 		evidence AttachEvidence
@@ -83,6 +91,36 @@ func TestProxyCanLaunchBeforeNativeIdentityIsArmed(t *testing.T) {
 	acceptedEvidence := <-acceptResult
 	if acceptedEvidence.err != nil || acceptedEvidence.evidence.NativeSubject != testThreadID {
 		t.Fatalf("evidence=%+v err=%v", acceptedEvidence.evidence, acceptedEvidence.err)
+	}
+}
+
+func TestProxyRejectsAttachBeforeNativeIdentityIsArmed(t *testing.T) {
+	runtimeDirectory := privateDirectory(t)
+	listener, err := ListenLifecycle(runtimeDirectory, testBindingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	reader, writer := io.Pipe()
+	runResult := make(chan error, 1)
+	go func() {
+		runResult <- Run(testContext(t), reader, io.Discard, fixtureOptions(t, listener.Path(), "success", 0))
+	}()
+	if err := listener.WaitConnected(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	request := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"attach"}}` + "\n"
+	if _, err := io.WriteString(writer, request); err != nil {
+		t.Fatal(err)
+	}
+	_ = writer.Close()
+	if err := <-runResult; err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if evidence, err := listener.AwaitAttach(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("unarmed attach produced evidence=%+v err=%v", evidence, err)
 	}
 }
 
@@ -132,6 +170,83 @@ func TestProxyDrainsDelayedResponseAfterClientEOF(t *testing.T) {
 	}
 }
 
+func TestLifecycleDrainWaitsForConnectorAndFencesReconnect(t *testing.T) {
+	runtimeDirectory := privateDirectory(t)
+	listener, err := ListenEvidence(runtimeDirectory, testBindingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	reader, writer := io.Pipe()
+	runResult := make(chan error, 1)
+	go func() {
+		runResult <- Run(testContext(t), reader, io.Discard, fixtureOptions(t, listener.Path(), "success", 0))
+	}()
+	if err := listener.WaitConnected(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := listener.Arm(testThreadID); err != nil {
+		t.Fatal(err)
+	}
+	drainCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	drained, err := listener.Drain(drainCtx)
+	if err != nil || !drained.Graceful {
+		t.Fatalf("drain=%+v err=%v", drained, err)
+	}
+	if err := <-runResult; err != nil {
+		t.Fatal(err)
+	}
+	_ = writer.Close()
+
+	options := fixtureOptions(t, listener.Path(), "success", 0)
+	options.ConnectorExecutable = "/nonexistent/connector-must-not-launch"
+	if err := Run(testContext(t), strings.NewReader(""), io.Discard, options); err != nil {
+		t.Fatalf("drain-fenced reconnect launched connector: %v", err)
+	}
+}
+
+func TestLifecycleDrainReportsForcedConnectorStop(t *testing.T) {
+	runtimeDirectory := privateDirectory(t)
+	listener, err := ListenLifecycle(runtimeDirectory, testBindingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	reader, writer := io.Pipe()
+	options := fixtureOptions(t, listener.Path(), "hang", 0)
+	options.DrainTimeout = 50 * time.Millisecond
+	var output lockedBuffer
+	runResult := make(chan error, 1)
+	go func() { runResult <- Run(testContext(t), reader, &output, options) }()
+	if err := listener.WaitConnected(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := listener.Arm(testThreadID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(writer, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"attach"}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for !strings.Contains(output.String(), "fixture/hanging") && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if !strings.Contains(output.String(), "fixture/hanging") {
+		t.Fatal("fixture did not enter its non-graceful state")
+	}
+	drainCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	drained, err := listener.Drain(drainCtx)
+	if err != nil || drained.Graceful {
+		t.Fatalf("forced drain=%+v err=%v", drained, err)
+	}
+	if err := <-runResult; err == nil {
+		t.Fatal("forced connector stop was reported as graceful proxy exit")
+	}
+	_ = writer.Close()
+}
+
 func TestProxyForwardsNonAttachWithoutEvidence(t *testing.T) {
 	runtimeDirectory := privateDirectory(t)
 	listener, err := ListenEvidence(runtimeDirectory, testBindingID)
@@ -139,13 +254,23 @@ func TestProxyForwardsNonAttachWithoutEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
+	var output bytes.Buffer
+	reader, writer := io.Pipe()
+	runResult := make(chan error, 1)
+	go func() {
+		runResult <- Run(testContext(t), reader, &output, fixtureOptions(t, listener.Path(), "success", 0))
+	}()
+	if err := listener.WaitConnected(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
 	if err := listener.Arm(testThreadID); err != nil {
 		t.Fatal(err)
 	}
-	var output bytes.Buffer
-	err = Run(testContext(t), strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`+"\n"), &output,
-		fixtureOptions(t, listener.Path(), "success", 0))
-	if err != nil || !strings.Contains(output.String(), `"result":{}`) {
+	if _, err := io.WriteString(writer, `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = writer.Close()
+	if err := <-runResult; err != nil || !strings.Contains(output.String(), `"result":{}`) {
 		t.Fatalf("non-attach forwarding: %v %s", err, output.String())
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Millisecond)
@@ -162,9 +287,6 @@ func TestProxyCancellationStopsOwnedConnector(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	if err := listener.Arm(testThreadID); err != nil {
-		t.Fatal(err)
-	}
 	reader, writer := io.Pipe()
 	defer writer.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Millisecond)
@@ -173,6 +295,12 @@ func TestProxyCancellationStopsOwnedConnector(t *testing.T) {
 	options.DrainTimeout = 75 * time.Millisecond
 	result := make(chan error, 1)
 	go func() { result <- Run(ctx, reader, io.Discard, options) }()
+	if err := listener.WaitConnected(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := listener.Arm(testThreadID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := io.WriteString(writer, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"attach"}}`+"\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -205,15 +333,6 @@ func TestEvidenceListenerRequiresPrivateOwnedDirectory(t *testing.T) {
 	if err := listener.Arm("not-a-thread"); err == nil {
 		t.Fatal("noncanonical native identity accepted")
 	}
-	if err := listener.Arm(testThreadID); err != nil {
-		t.Fatal(err)
-	}
-	if err := listener.Arm(testThreadID); err != nil {
-		t.Fatalf("same identity was not idempotent: %v", err)
-	}
-	if err := listener.Arm("223e4567-e89b-12d3-a456-426614174000"); err == nil {
-		t.Fatal("listener identity was replaced")
-	}
 }
 
 type fixtureResult struct {
@@ -231,9 +350,6 @@ func runFixture(t *testing.T, mode string, delay time.Duration) fixtureResult {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	if err := listener.Arm(testThreadID); err != nil {
-		t.Fatal(err)
-	}
 	request := `{"jsonrpc":"2.0","id":"attach-1","method":"tools/call","params":{"name":"attach","arguments":{"native_subject":"` + testThreadID + `"}}}` + "\n"
 	var output bytes.Buffer
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
@@ -251,7 +367,22 @@ func runFixture(t *testing.T, mode string, delay time.Duration) fixtureResult {
 		evidence, err := listener.Accept(ctx)
 		acceptResult <- accepted{evidence: evidence, err: err}
 	}()
-	runErr := Run(testContext(t), strings.NewReader(request), &output, fixtureOptions(t, listener.Path(), mode, delay))
+	reader, writer := io.Pipe()
+	runResult := make(chan error, 1)
+	go func() {
+		runResult <- Run(testContext(t), reader, &output, fixtureOptions(t, listener.Path(), mode, delay))
+	}()
+	if err := listener.WaitConnected(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := listener.Arm(testThreadID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(writer, request); err != nil {
+		t.Fatal(err)
+	}
+	_ = writer.Close()
+	runErr := <-runResult
 	acceptedEvidence := <-acceptResult
 	evidence, evidenceErr := acceptedEvidence.evidence, acceptedEvidence.err
 	return fixtureResult{output: output.String(), runErr: runErr, evidence: evidence, evidenceErr: evidenceErr}
@@ -315,4 +446,21 @@ func testContext(t *testing.T) context.Context {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	t.Cleanup(cancel)
 	return ctx
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (buffer *lockedBuffer) Write(value []byte) (int, error) {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return buffer.b.Write(value)
+}
+
+func (buffer *lockedBuffer) String() string {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return buffer.b.String()
 }

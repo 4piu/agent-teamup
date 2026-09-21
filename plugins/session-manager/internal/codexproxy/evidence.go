@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	evidenceVersion = 1
-	maximumEvidence = 4 << 10
+	lifecycleVersion = 1
+	maximumEvidence  = 4 << 10
+	controlTimeout   = 2 * time.Second
 )
 
 var (
@@ -28,7 +29,7 @@ var (
 	threadIDPattern  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
-// AttachEvidence is emitted only after the proxied connector proves a
+// AttachEvidence is accepted only after the proxied connector proves a
 // successful attachment for the native thread armed by the manager. BindingID
 // is correlation metadata and conveys no authority.
 type AttachEvidence struct {
@@ -39,19 +40,46 @@ type AttachEvidence struct {
 	NativeSubject string `json:"native_subject"`
 }
 
-// EvidenceListener receives one binding-scoped evidence record over a private
-// Unix socket. The caller owns the containing runtime directory.
+// DrainResult proves that the proxy's connector child exited. Graceful is
+// false when bounded shutdown required a signal or the child exited with an
+// error, so callers can preserve outcome uncertainty.
+type DrainResult struct {
+	Graceful bool
+}
+
+// EvidenceListener owns one private, binding-scoped lifecycle endpoint. It
+// retains the historical name while attachment evidence and drain control now
+// share one persistent authenticated connection.
 type EvidenceListener struct {
 	listener  *net.UnixListener
 	path      string
 	bindingID string
-	mu        sync.Mutex
-	threadID  string
+
+	mu       sync.Mutex
+	closed   bool
+	draining bool
+	threadID string
+	active   *managerPeer
+	peers    map[*managerPeer]struct{}
+	notify   chan struct{}
+	evidence chan AttachEvidence
+	done     chan struct{}
+	closeOne sync.Once
+	armMu    sync.Mutex
+}
+
+// LifecycleListener is the preferred name for the persistent endpoint.
+// EvidenceListener remains an alias-compatible name for manager integration
+// written against the earlier one-shot seam.
+type LifecycleListener = EvidenceListener
+
+func ListenLifecycle(runtimeDirectory, bindingID string) (*LifecycleListener, error) {
+	return ListenEvidence(runtimeDirectory, bindingID)
 }
 
 // ListenEvidence creates a randomly named socket inside an existing private
-// runtime directory. The directory must be owned by this uid and inaccessible
-// to group and other users.
+// runtime directory and begins accepting proxy lifecycle connections. The
+// directory must be owned by this uid and inaccessible to group and others.
 func ListenEvidence(runtimeDirectory, bindingID string) (*EvidenceListener, error) {
 	if !bindingIDPattern.MatchString(bindingID) {
 		return nil, errors.New("invalid binding correlation")
@@ -61,176 +89,593 @@ func ListenEvidence(runtimeDirectory, bindingID string) (*EvidenceListener, erro
 	}
 	var entropy [16]byte
 	if _, err := rand.Read(entropy[:]); err != nil {
-		return nil, errors.New("generate evidence socket name")
+		return nil, errors.New("generate lifecycle socket name")
 	}
-	path := filepath.Join(runtimeDirectory, "evidence-"+hex.EncodeToString(entropy[:])+".sock")
+	path := filepath.Join(runtimeDirectory, "lifecycle-"+hex.EncodeToString(entropy[:])+".sock")
 	if len(path) > 100 {
-		return nil, errors.New("evidence socket path is too long")
+		return nil, errors.New("lifecycle socket path is too long")
 	}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
-		return nil, errors.New("listen on evidence socket")
+		return nil, errors.New("listen on lifecycle socket")
 	}
 	listener.SetUnlinkOnClose(true)
 	if err := os.Chmod(path, 0o600); err != nil {
 		_ = listener.Close()
-		return nil, errors.New("protect evidence socket")
+		return nil, errors.New("protect lifecycle socket")
 	}
-	return &EvidenceListener{listener: listener, path: path, bindingID: bindingID}, nil
+	result := &EvidenceListener{
+		listener: listener, path: path, bindingID: bindingID,
+		peers: make(map[*managerPeer]struct{}), notify: make(chan struct{}, 1),
+		evidence: make(chan AttachEvidence, 1), done: make(chan struct{}),
+	}
+	go result.acceptLoop()
+	return result, nil
 }
 
 func (listener *EvidenceListener) Path() string { return listener.path }
 
-func (listener *EvidenceListener) Close() error { return listener.listener.Close() }
+// WaitConnected establishes that the request-local proxy reached the manager
+// lifecycle endpoint. It does not establish a native identity or attachment.
+func (listener *EvidenceListener) WaitConnected(ctx context.Context) error {
+	for {
+		listener.mu.Lock()
+		connected, closed := listener.active != nil && listener.active.ready, listener.closed
+		listener.mu.Unlock()
+		if connected {
+			return nil
+		}
+		if closed {
+			return errors.New("lifecycle endpoint is closed")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-listener.notify:
+		case <-listener.done:
+			return errors.New("lifecycle endpoint is closed")
+		}
+	}
+}
 
-// Arm establishes the exact native identity after thread/start has returned
-// and the manager has durably recorded it. It is idempotent only for the same
-// canonical thread UUID.
+// Arm establishes the exact native identity after thread/start or resume has
+// returned and the manager has durably recorded it. It is idempotent only for
+// the same canonical UUID. Arm uses a bounded internal acknowledgement wait;
+// ArmContext is available to callers with a tighter operation deadline.
 func (listener *EvidenceListener) Arm(threadID string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
+	defer cancel()
+	return listener.ArmContext(ctx, threadID)
+}
+
+func (listener *EvidenceListener) ArmContext(ctx context.Context, threadID string) error {
 	if !threadIDPattern.MatchString(threadID) {
 		return errors.New("invalid native thread identity")
 	}
+	listener.armMu.Lock()
+	defer listener.armMu.Unlock()
 	listener.mu.Lock()
-	defer listener.mu.Unlock()
 	if listener.threadID != "" && listener.threadID != threadID {
-		return errors.New("evidence listener is already armed")
+		listener.mu.Unlock()
+		return errors.New("lifecycle endpoint is already armed")
+	}
+	if listener.draining || listener.closed {
+		listener.mu.Unlock()
+		return errors.New("lifecycle endpoint cannot be armed")
 	}
 	listener.threadID = threadID
+	listener.mu.Unlock()
+	if err := listener.WaitConnected(ctx); err != nil {
+		return err
+	}
+	listener.mu.Lock()
+	peer := listener.active
+	listener.mu.Unlock()
+	if peer == nil {
+		return errors.New("proxy lifecycle connection is unavailable")
+	}
+	return peer.arm(ctx, threadID)
+}
+
+// Accept waits for the first exact attachment evidence carried by the active
+// lifecycle session. Mismatched candidates are rejected by the proxy and are
+// never delivered here.
+func (listener *EvidenceListener) Accept(ctx context.Context) (AttachEvidence, error) {
+	return listener.AwaitAttach(ctx)
+}
+
+func (listener *EvidenceListener) AwaitAttach(ctx context.Context) (AttachEvidence, error) {
+	select {
+	case evidence := <-listener.evidence:
+		return evidence, nil
+	case <-ctx.Done():
+		return AttachEvidence{}, ctx.Err()
+	case <-listener.done:
+		return AttachEvidence{}, errors.New("lifecycle endpoint is closed")
+	}
+}
+
+// Drain installs an in-memory fence before requesting shutdown. The fence
+// remains until Close; any reconnect receives an immediate drain instruction
+// before it can launch a connector child.
+func (listener *EvidenceListener) Drain(ctx context.Context) (DrainResult, error) {
+	listener.mu.Lock()
+	if listener.closed {
+		listener.mu.Unlock()
+		return DrainResult{}, errors.New("lifecycle endpoint is closed")
+	}
+	listener.draining = true
+	peer := listener.active
+	ready := peer != nil && peer.ready
+	listener.mu.Unlock()
+	if !ready {
+		return DrainResult{}, errors.New("proxy lifecycle connection is unavailable")
+	}
+	return peer.drain(ctx)
+}
+
+func (listener *EvidenceListener) Close() error {
+	var result error
+	listener.closeOne.Do(func() {
+		listener.mu.Lock()
+		listener.closed = true
+		peers := make([]*managerPeer, 0, len(listener.peers))
+		for peer := range listener.peers {
+			peers = append(peers, peer)
+		}
+		listener.mu.Unlock()
+		result = listener.listener.Close()
+		for _, peer := range peers {
+			_ = peer.close()
+		}
+		close(listener.done)
+		listener.signal()
+	})
+	return result
+}
+
+func (listener *EvidenceListener) acceptLoop() {
+	for {
+		connection, err := listener.listener.AcceptUnix()
+		if err != nil {
+			return
+		}
+		go listener.register(connection)
+	}
+}
+
+func (listener *EvidenceListener) register(connection *net.UnixConn) {
+	if err := validatePeerUID(connection); err != nil {
+		_ = connection.Close()
+		return
+	}
+	_ = connection.SetDeadline(time.Now().Add(controlTimeout))
+	reader := bufio.NewReaderSize(connection, maximumEvidence+1)
+	var hello lifecycleMessage
+	if readEvidenceLine(reader, &hello) != nil || hello.Type != "hello" || hello.Version != lifecycleVersion || hello.BindingID != listener.bindingID || !hello.only("type", "version", "binding_id") {
+		_ = connection.Close()
+		return
+	}
+	listener.mu.Lock()
+	if listener.closed || (!listener.draining && listener.active != nil) {
+		listener.mu.Unlock()
+		_ = connection.Close()
+		return
+	}
+	draining, threadID := listener.draining, listener.threadID
+	peer := newManagerPeer(connection, reader, listener)
+	listener.peers[peer] = struct{}{}
+	if !draining {
+		listener.active = peer
+	}
+	listener.mu.Unlock()
+	if err := peer.write(context.Background(), lifecycleMessage{Type: "ready", Version: lifecycleVersion, Drain: boolPointer(draining)}); err != nil {
+		peer.finish(err)
+		return
+	}
+	_ = connection.SetDeadline(time.Time{})
+	go peer.readLoop()
+	if draining {
+		return
+	}
+	listener.mu.Lock()
+	peer.ready = true
+	listener.mu.Unlock()
+	listener.signal()
+	if threadID != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), controlTimeout)
+		_ = peer.arm(ctx, threadID)
+		cancel()
+	}
+}
+
+func (listener *EvidenceListener) receiveEvidence(peer *managerPeer, message lifecycleMessage) bool {
+	listener.mu.Lock()
+	valid := !listener.closed && peer == listener.active && listener.threadID != "" &&
+		message.Version == lifecycleVersion && message.BindingID == listener.bindingID &&
+		message.ThreadID == listener.threadID && message.NativeSubject == listener.threadID &&
+		validMemberID(message.MemberID) && message.only("type", "version", "binding_id", "thread_id", "member_id", "native_subject")
+	listener.mu.Unlock()
+	if !valid {
+		return false
+	}
+	evidence := AttachEvidence{Version: lifecycleVersion, BindingID: message.BindingID, ThreadID: message.ThreadID, MemberID: message.MemberID, NativeSubject: message.NativeSubject}
+	select {
+	case listener.evidence <- evidence:
+	default:
+	}
+	return true
+}
+
+func (listener *EvidenceListener) remove(peer *managerPeer) {
+	listener.mu.Lock()
+	delete(listener.peers, peer)
+	if listener.active == peer {
+		listener.active = nil
+	}
+	listener.mu.Unlock()
+	listener.signal()
+}
+
+func (listener *EvidenceListener) signal() {
+	select {
+	case listener.notify <- struct{}{}:
+	default:
+	}
+}
+
+type managerPeer struct {
+	connection *net.UnixConn
+	reader     *bufio.Reader
+	listener   *EvidenceListener
+	writeMu    sync.Mutex
+	armMu      sync.Mutex
+	drainMu    sync.Mutex
+	armed      chan string
+	drained    chan DrainResult
+	done       chan struct{}
+	mu         sync.Mutex
+	err        error
+	once       sync.Once
+	ready      bool // guarded by listener.mu
+}
+
+func newManagerPeer(connection *net.UnixConn, reader *bufio.Reader, listener *EvidenceListener) *managerPeer {
+	return &managerPeer{connection: connection, reader: reader, listener: listener, armed: make(chan string, 1), drained: make(chan DrainResult, 1), done: make(chan struct{})}
+}
+
+func (peer *managerPeer) arm(ctx context.Context, threadID string) error {
+	peer.armMu.Lock()
+	defer peer.armMu.Unlock()
+	if err := peer.write(ctx, lifecycleMessage{Type: "arm", Version: lifecycleVersion, ThreadID: threadID}); err != nil {
+		return err
+	}
+	select {
+	case acknowledged := <-peer.armed:
+		if acknowledged != threadID {
+			return errors.New("proxy armed a different native identity")
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-peer.done:
+		return peer.terminalError()
+	}
+}
+
+func (peer *managerPeer) drain(ctx context.Context) (DrainResult, error) {
+	peer.drainMu.Lock()
+	defer peer.drainMu.Unlock()
+	if err := peer.write(ctx, lifecycleMessage{Type: "drain", Version: lifecycleVersion}); err != nil {
+		return DrainResult{}, err
+	}
+	select {
+	case result := <-peer.drained:
+		return result, nil
+	case <-ctx.Done():
+		return DrainResult{}, ctx.Err()
+	case <-peer.done:
+		return DrainResult{}, peer.terminalError()
+	}
+}
+
+func (peer *managerPeer) readLoop() {
+	for {
+		var message lifecycleMessage
+		if err := readEvidenceLine(peer.reader, &message); err != nil {
+			peer.finish(err)
+			return
+		}
+		if message.Version != lifecycleVersion {
+			peer.finish(errors.New("invalid lifecycle version"))
+			return
+		}
+		switch message.Type {
+		case "armed":
+			if !threadIDPattern.MatchString(message.ThreadID) || !message.only("type", "version", "thread_id") {
+				peer.finish(errors.New("invalid arm acknowledgement"))
+				return
+			}
+			select {
+			case peer.armed <- message.ThreadID:
+			default:
+				peer.finish(errors.New("unexpected arm acknowledgement"))
+				return
+			}
+		case "attach":
+			accepted := peer.listener.receiveEvidence(peer, message)
+			if err := peer.write(context.Background(), lifecycleMessage{Type: "attach_ack", Version: lifecycleVersion, Accepted: boolPointer(accepted)}); err != nil {
+				peer.finish(err)
+				return
+			}
+		case "drained":
+			if message.Graceful == nil || !message.only("type", "version", "graceful") {
+				peer.finish(errors.New("invalid drain acknowledgement"))
+				return
+			}
+			select {
+			case peer.drained <- DrainResult{Graceful: *message.Graceful}:
+			default:
+				peer.finish(errors.New("unexpected drain acknowledgement"))
+				return
+			}
+		default:
+			peer.finish(errors.New("unexpected lifecycle message"))
+			return
+		}
+	}
+}
+
+func (peer *managerPeer) write(ctx context.Context, message lifecycleMessage) error {
+	peer.writeMu.Lock()
+	defer peer.writeMu.Unlock()
+	if err := setConnectionDeadline(peer.connection, ctx); err != nil {
+		return err
+	}
+	err := writeEvidenceLine(peer.connection, message)
+	_ = peer.connection.SetWriteDeadline(time.Time{})
+	return err
+}
+
+func (peer *managerPeer) terminalError() error {
+	peer.mu.Lock()
+	defer peer.mu.Unlock()
+	if peer.err != nil {
+		return peer.err
+	}
+	return errors.New("proxy lifecycle connection ended")
+}
+
+func (peer *managerPeer) finish(err error) {
+	peer.once.Do(func() {
+		peer.mu.Lock()
+		peer.err = err
+		peer.mu.Unlock()
+		_ = peer.connection.Close()
+		close(peer.done)
+		peer.listener.remove(peer)
+	})
+}
+
+func (peer *managerPeer) close() error {
+	peer.finish(errors.New("lifecycle endpoint closed"))
 	return nil
 }
 
-// Accept waits for one evidence record. Invalid or mismatched evidence is
-// rejected rather than converted into attachment success.
-func (listener *EvidenceListener) Accept(ctx context.Context) (AttachEvidence, error) {
-	for {
-		if err := ctx.Err(); err != nil {
-			return AttachEvidence{}, err
-		}
-		deadline := time.Now().Add(200 * time.Millisecond)
-		if value, ok := ctx.Deadline(); ok && value.Before(deadline) {
-			deadline = value
-		}
-		if err := listener.listener.SetDeadline(deadline); err != nil {
-			return AttachEvidence{}, errors.New("set evidence accept deadline")
-		}
-		connection, err := listener.listener.AcceptUnix()
-		if err != nil {
-			if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
-				continue
-			}
-			return AttachEvidence{}, errors.New("accept evidence connection")
-		}
-		return listener.read(ctx, connection)
-	}
+type lifecycleClient struct {
+	connection *net.UnixConn
+	reader     *bufio.Reader
+	bindingID  string
+	writeMu    sync.Mutex
+	mu         sync.Mutex
+	threadID   string
+	attachAck  chan bool
+	drain      chan struct{}
+	drainOnce  sync.Once
+	lost       chan error
+	closeOnce  sync.Once
 }
 
-func (listener *EvidenceListener) read(ctx context.Context, connection *net.UnixConn) (AttachEvidence, error) {
-	defer connection.Close()
-	if err := validatePeerUID(connection); err != nil {
-		return AttachEvidence{}, err
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	if value, ok := ctx.Deadline(); ok && value.Before(deadline) {
-		deadline = value
-	}
-	if err := connection.SetDeadline(deadline); err != nil {
-		return AttachEvidence{}, errors.New("set evidence deadline")
-	}
-	reader := bufio.NewReaderSize(connection, maximumEvidence+1)
-	var hello evidenceHello
-	if err := readEvidenceLine(reader, &hello); err != nil || hello.Version != evidenceVersion || hello.BindingID != listener.bindingID {
-		return AttachEvidence{}, errors.New("invalid evidence hello")
-	}
-	listener.mu.Lock()
-	expectedThreadID := listener.threadID
-	listener.mu.Unlock()
-	if expectedThreadID == "" {
-		return AttachEvidence{}, errors.New("evidence listener is not armed")
-	}
-	if err := writeEvidenceLine(connection, evidenceChallenge{Version: evidenceVersion, ExpectedThreadID: expectedThreadID}); err != nil {
-		return AttachEvidence{}, err
-	}
-	var evidence AttachEvidence
-	if err := readEvidenceLine(reader, &evidence); err != nil {
-		return AttachEvidence{}, err
-	}
-	if evidence.Version != evidenceVersion || evidence.BindingID != listener.bindingID ||
-		evidence.ThreadID != expectedThreadID || evidence.NativeSubject != expectedThreadID ||
-		!validMemberID(evidence.MemberID) {
-		return AttachEvidence{}, errors.New("evidence identity mismatch")
-	}
-	return evidence, nil
-}
-
-func sendEvidence(ctx context.Context, socketPath string, evidence AttachEvidence) (bool, error) {
+func connectLifecycle(ctx context.Context, socketPath, bindingID string) (*lifecycleClient, bool, error) {
 	if !filepath.IsAbs(socketPath) || filepath.Clean(socketPath) != socketPath {
-		return false, errors.New("evidence socket path must be canonical and absolute")
+		return nil, false, errors.New("lifecycle socket path must be canonical and absolute")
 	}
 	if err := validatePrivateDirectory(filepath.Dir(socketPath)); err != nil {
-		return false, err
+		return nil, false, err
 	}
-	dialer := net.Dialer{Timeout: 2 * time.Second}
+	dialer := net.Dialer{Timeout: controlTimeout}
 	connection, err := dialer.DialContext(ctx, "unix", socketPath)
 	if err != nil {
-		return false, errors.New("connect to evidence socket")
+		return nil, false, errors.New("connect to lifecycle socket")
 	}
 	unixConnection, ok := connection.(*net.UnixConn)
 	if !ok {
 		_ = connection.Close()
-		return false, errors.New("evidence connection is not Unix")
+		return nil, false, errors.New("lifecycle connection is not Unix")
 	}
-	defer unixConnection.Close()
 	if err := validatePeerUID(unixConnection); err != nil {
-		return false, err
+		_ = unixConnection.Close()
+		return nil, false, err
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	if value, ok := ctx.Deadline(); ok && value.Before(deadline) {
-		deadline = value
+	client := &lifecycleClient{connection: unixConnection, reader: bufio.NewReaderSize(unixConnection, maximumEvidence+1), bindingID: bindingID, attachAck: make(chan bool, 1), drain: make(chan struct{}), lost: make(chan error, 1)}
+	if err := unixConnection.SetDeadline(boundedDeadline(ctx)); err != nil {
+		_ = unixConnection.Close()
+		return nil, false, errors.New("set lifecycle handshake deadline")
 	}
-	if err := unixConnection.SetDeadline(deadline); err != nil {
-		return false, errors.New("set evidence deadline")
+	if err := writeEvidenceLine(unixConnection, lifecycleMessage{Type: "hello", Version: lifecycleVersion, BindingID: bindingID}); err != nil {
+		_ = unixConnection.Close()
+		return nil, false, err
 	}
-	if err := writeEvidenceLine(unixConnection, evidenceHello{Version: evidenceVersion, BindingID: evidence.BindingID}); err != nil {
-		return false, err
+	var ready lifecycleMessage
+	if readEvidenceLine(client.reader, &ready) != nil || ready.Type != "ready" || ready.Version != lifecycleVersion || ready.Drain == nil || !ready.only("type", "version", "drain") {
+		_ = unixConnection.Close()
+		return nil, false, errors.New("invalid lifecycle readiness response")
 	}
-	reader := bufio.NewReaderSize(unixConnection, maximumEvidence+1)
-	var challenge evidenceChallenge
-	if err := readEvidenceLine(reader, &challenge); err != nil || challenge.Version != evidenceVersion || !threadIDPattern.MatchString(challenge.ExpectedThreadID) {
-		return false, errors.New("invalid evidence challenge")
+	_ = unixConnection.SetDeadline(time.Time{})
+	if *ready.Drain {
+		_ = client.write(context.Background(), lifecycleMessage{Type: "drained", Version: lifecycleVersion, Graceful: boolPointer(true)})
+		_ = unixConnection.Close()
+		return nil, true, nil
 	}
-	if evidence.NativeSubject != challenge.ExpectedThreadID {
+	go client.readLoop()
+	return client, false, nil
+}
+
+func (client *lifecycleClient) readLoop() {
+	for {
+		var message lifecycleMessage
+		if err := readEvidenceLine(client.reader, &message); err != nil {
+			client.fail(err)
+			return
+		}
+		if message.Version != lifecycleVersion {
+			client.fail(errors.New("invalid lifecycle version"))
+			return
+		}
+		switch message.Type {
+		case "arm":
+			if !threadIDPattern.MatchString(message.ThreadID) || !message.only("type", "version", "thread_id") {
+				client.fail(errors.New("invalid lifecycle arm"))
+				return
+			}
+			client.mu.Lock()
+			if client.threadID != "" && client.threadID != message.ThreadID {
+				client.mu.Unlock()
+				client.fail(errors.New("native lifecycle identity changed"))
+				return
+			}
+			client.threadID = message.ThreadID
+			client.mu.Unlock()
+			if err := client.write(context.Background(), lifecycleMessage{Type: "armed", Version: lifecycleVersion, ThreadID: message.ThreadID}); err != nil {
+				client.fail(err)
+				return
+			}
+		case "attach_ack":
+			if message.Accepted == nil || !message.only("type", "version", "accepted") {
+				client.fail(errors.New("invalid attach acknowledgement"))
+				return
+			}
+			select {
+			case client.attachAck <- *message.Accepted:
+			default:
+				client.fail(errors.New("unexpected attach acknowledgement"))
+				return
+			}
+		case "drain":
+			if !message.only("type", "version") {
+				client.fail(errors.New("invalid lifecycle drain"))
+				return
+			}
+			client.drainOnce.Do(func() { close(client.drain) })
+		default:
+			client.fail(errors.New("unexpected lifecycle message"))
+			return
+		}
+	}
+}
+
+func (client *lifecycleClient) emitEvidence(ctx context.Context, evidence AttachEvidence) (bool, error) {
+	client.mu.Lock()
+	threadID := client.threadID
+	client.mu.Unlock()
+	if threadID == "" || evidence.NativeSubject != threadID {
 		return false, nil
 	}
-	evidence.ThreadID = challenge.ExpectedThreadID
-	if err := writeEvidenceLine(unixConnection, evidence); err != nil {
+	message := lifecycleMessage{Type: "attach", Version: lifecycleVersion, BindingID: client.bindingID, ThreadID: threadID, MemberID: evidence.MemberID, NativeSubject: evidence.NativeSubject}
+	if err := client.write(ctx, message); err != nil {
 		return false, err
 	}
-	return true, nil
+	select {
+	case accepted := <-client.attachAck:
+		return accepted, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case err := <-client.lost:
+		return false, err
+	}
 }
 
-type evidenceHello struct {
-	Version   int    `json:"version"`
-	BindingID string `json:"binding_id"`
+func (client *lifecycleClient) acknowledgeDrain(ctx context.Context, graceful bool) error {
+	return client.write(ctx, lifecycleMessage{Type: "drained", Version: lifecycleVersion, Graceful: boolPointer(graceful)})
 }
 
-type evidenceChallenge struct {
-	Version          int    `json:"version"`
-	ExpectedThreadID string `json:"expected_thread_id"`
+func (client *lifecycleClient) write(ctx context.Context, message lifecycleMessage) error {
+	client.writeMu.Lock()
+	defer client.writeMu.Unlock()
+	if err := setConnectionDeadline(client.connection, ctx); err != nil {
+		return err
+	}
+	err := writeEvidenceLine(client.connection, message)
+	_ = client.connection.SetWriteDeadline(time.Time{})
+	return err
+}
+
+func (client *lifecycleClient) fail(err error) {
+	client.closeOnce.Do(func() {
+		_ = client.connection.Close()
+		select {
+		case client.lost <- err:
+		default:
+		}
+	})
+}
+
+func (client *lifecycleClient) close() { client.fail(errors.New("proxy lifecycle closed")) }
+
+type lifecycleMessage struct {
+	Type          string `json:"type"`
+	Version       int    `json:"version"`
+	BindingID     string `json:"binding_id,omitempty"`
+	ThreadID      string `json:"thread_id,omitempty"`
+	MemberID      string `json:"member_id,omitempty"`
+	NativeSubject string `json:"native_subject,omitempty"`
+	Drain         *bool  `json:"drain,omitempty"`
+	Accepted      *bool  `json:"accepted,omitempty"`
+	Graceful      *bool  `json:"graceful,omitempty"`
+}
+
+func (message lifecycleMessage) only(fields ...string) bool {
+	allowed := make(map[string]bool, len(fields))
+	for _, field := range fields {
+		allowed[field] = true
+	}
+	return (allowed["type"] || message.Type == "") && (allowed["version"] || message.Version == 0) &&
+		(allowed["binding_id"] || message.BindingID == "") && (allowed["thread_id"] || message.ThreadID == "") &&
+		(allowed["member_id"] || message.MemberID == "") && (allowed["native_subject"] || message.NativeSubject == "") &&
+		(allowed["drain"] || message.Drain == nil) && (allowed["accepted"] || message.Accepted == nil) &&
+		(allowed["graceful"] || message.Graceful == nil)
+}
+
+func boolPointer(value bool) *bool { return &value }
+
+func boundedDeadline(ctx context.Context) time.Time {
+	deadline := time.Now().Add(controlTimeout)
+	if value, ok := ctx.Deadline(); ok && value.Before(deadline) {
+		return value
+	}
+	return deadline
+}
+
+func setConnectionDeadline(connection *net.UnixConn, ctx context.Context) error {
+	if err := connection.SetWriteDeadline(boundedDeadline(ctx)); err != nil {
+		return errors.New("set lifecycle write deadline")
+	}
+	return nil
 }
 
 func readEvidenceLine(reader *bufio.Reader, target any) error {
 	line, err := reader.ReadSlice('\n')
 	if err != nil || len(line) == 0 || len(line) > maximumEvidence {
-		return errors.New("read bounded evidence")
+		return errors.New("read bounded lifecycle message")
 	}
 	decoder := json.NewDecoder(strings.NewReader(string(line)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
-		return errors.New("decode evidence")
+		return errors.New("decode lifecycle message")
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return errors.New("decode evidence trailing data")
+		return errors.New("decode lifecycle trailing data")
 	}
 	return nil
 }
@@ -238,13 +683,13 @@ func readEvidenceLine(reader *bufio.Reader, target any) error {
 func writeEvidenceLine(writer io.Writer, value any) error {
 	data, err := json.Marshal(value)
 	if err != nil || len(data)+1 > maximumEvidence {
-		return errors.New("encode bounded evidence")
+		return errors.New("encode bounded lifecycle message")
 	}
 	payload := append(data, '\n')
 	for len(payload) > 0 {
 		written, err := writer.Write(payload)
 		if err != nil {
-			return errors.New("write evidence")
+			return errors.New("write lifecycle message")
 		}
 		if written == 0 {
 			return io.ErrShortWrite
@@ -256,15 +701,15 @@ func writeEvidenceLine(writer io.Writer, value any) error {
 
 func validatePrivateDirectory(path string) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return errors.New("evidence runtime directory must be canonical and absolute")
+		return errors.New("lifecycle runtime directory must be canonical and absolute")
 	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
-		return errors.New("evidence runtime directory is not private")
+		return errors.New("lifecycle runtime directory is not private")
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || stat.Uid != uint32(os.Getuid()) {
-		return errors.New("evidence runtime directory has the wrong owner")
+		return errors.New("lifecycle runtime directory has the wrong owner")
 	}
 	return nil
 }

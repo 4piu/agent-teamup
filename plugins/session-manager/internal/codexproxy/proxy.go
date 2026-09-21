@@ -26,8 +26,9 @@ const (
 )
 
 const (
-	BindingEnvironment  = "TEAMUP_SESSION_MANAGER_BINDING_ID"
-	EvidenceEnvironment = "TEAMUP_SESSION_MANAGER_EVIDENCE_SOCKET"
+	BindingEnvironment   = "TEAMUP_SESSION_MANAGER_BINDING_ID"
+	EvidenceEnvironment  = "TEAMUP_SESSION_MANAGER_EVIDENCE_SOCKET"
+	LifecycleEnvironment = EvidenceEnvironment
 )
 
 // Options configures one binding-scoped proxy process. BindingID correlates
@@ -60,6 +61,14 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, options Options
 	if options.DrainTimeout == 0 {
 		options.DrainTimeout = defaultDrain
 	}
+	lifecycle, fenced, err := connectLifecycle(ctx, options.EvidenceSocket, options.BindingID)
+	if err != nil {
+		return err
+	}
+	if fenced {
+		return nil
+	}
+	defer lifecycle.close()
 
 	command := exec.Command(options.ConnectorExecutable, options.ConnectorArgs...)
 	command.Dir = options.Directory
@@ -90,12 +99,13 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, options Options
 		inputResult <- err
 	}()
 	go func() {
-		outputResult <- forwardResponses(ctx, childOutput, output, options.MaximumLineBytes, options.EvidenceSocket, observer)
+		outputResult <- forwardResponses(ctx, childOutput, output, options.MaximumLineBytes, lifecycle, observer)
 	}()
 	go func() { waitResult <- command.Wait() }()
 
 	firstInput, firstOutput, firstWait := false, false, false
-	var inputErr, outputErr, waitErr error
+	managerDrain := false
+	var inputErr, outputErr, waitErr, lifecycleErr error
 	select {
 	case inputErr = <-inputResult:
 		firstInput = true
@@ -103,6 +113,9 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, options Options
 		firstOutput = true
 	case waitErr = <-waitResult:
 		firstWait = true
+	case <-lifecycle.drain:
+		managerDrain = true
+	case lifecycleErr = <-lifecycle.lost:
 	case <-ctx.Done():
 		inputErr = ctx.Err()
 	}
@@ -110,14 +123,13 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, options Options
 	_ = childInput.Close()
 	closeReader(input)
 	termSent := false
-	if firstInput && inputErr == nil {
+	if managerDrain || (firstInput && inputErr == nil) {
 		// Client EOF is the graceful MCP shutdown boundary. Give the connector
 		// time to flush its final response before signalling it.
 	} else if !firstWait && command.Process != nil {
 		_ = syscall.Kill(-command.Process.Pid, syscall.SIGTERM)
 		termSent = true
 	}
-
 	timer := time.NewTimer(options.DrainTimeout)
 	defer timer.Stop()
 	for !(firstOutput && firstWait) {
@@ -157,6 +169,22 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, options Options
 			}
 			killTimer.Stop()
 		}
+	}
+	if managerDrain {
+		graceful := waitErr == nil && outputErr == nil
+		ackCtx, cancelAck := context.WithTimeout(context.Background(), options.DrainTimeout)
+		ackErr := lifecycle.acknowledgeDrain(ackCtx, graceful)
+		cancelAck()
+		if ackErr != nil {
+			return ackErr
+		}
+		if !graceful {
+			return errors.New("connector required forced drain")
+		}
+		return nil
+	}
+	if lifecycleErr != nil {
+		return errors.New("proxy lifecycle connection ended")
 	}
 
 	if inputErr != nil && !errors.Is(inputErr, context.Canceled) && !errors.Is(inputErr, context.DeadlineExceeded) {
@@ -203,14 +231,14 @@ func forwardRequests(input io.Reader, child io.Writer, maximum int, observer *rp
 	})
 }
 
-func forwardResponses(ctx context.Context, child io.Reader, output io.Writer, maximum int, evidenceSocket string, observer *rpcObserver) error {
+func forwardResponses(ctx context.Context, child io.Reader, output io.Writer, maximum int, lifecycle *lifecycleClient, observer *rpcObserver) error {
 	return scanLines(child, maximum, func(line []byte) error {
 		evidence, emit := observer.response(line)
 		if err := writeLine(output, line); err != nil {
 			return err
 		}
 		if emit {
-			delivered, err := sendEvidence(ctx, evidenceSocket, evidence)
+			delivered, err := lifecycle.emitEvidence(ctx, evidence)
 			if err != nil {
 				return err
 			}
@@ -340,7 +368,7 @@ func (observer *rpcObserver) response(line []byte) (AttachEvidence, bool) {
 		!validMemberID(result.StructuredContent.MemberID) || !threadIDPattern.MatchString(result.StructuredContent.NativeSubject) {
 		return AttachEvidence{}, false
 	}
-	return AttachEvidence{Version: evidenceVersion, BindingID: observer.bindingID,
+	return AttachEvidence{Version: lifecycleVersion, BindingID: observer.bindingID,
 		MemberID: result.StructuredContent.MemberID, NativeSubject: result.StructuredContent.NativeSubject}, true
 }
 
