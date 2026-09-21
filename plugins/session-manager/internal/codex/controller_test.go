@@ -62,6 +62,10 @@ func TestHappyStartDurableTerminalReadAndResume(t *testing.T) {
 	if durable, err = HasDurableUserItem(read, turn.ID, "different-correlation"); err != nil || durable {
 		t.Fatalf("unmatched correlation=%v err=%v", durable, err)
 	}
+	foundTurn, found, err := FindDurableUserItem(read, "corr-happy")
+	if err != nil || !found || foundTurn.ID != turn.ID || foundTurn.Status != "completed" {
+		t.Fatalf("found durable turn=%+v found=%v err=%v", foundTurn, found, err)
+	}
 	seen := map[string]bool{}
 	for len(seen) < 3 {
 		event, err := controller.NextNotification(testContext(t))
@@ -77,6 +81,11 @@ func TestHappyStartDurableTerminalReadAndResume(t *testing.T) {
 	}
 	if err := controller.Close(testContext(t)); err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case <-controller.Done():
+	case <-time.After(time.Second):
+		t.Fatal("controller exit was not observable")
 	}
 	if err := controller.Close(testContext(t)); err != nil {
 		t.Fatalf("repeated close changed result: %v", err)

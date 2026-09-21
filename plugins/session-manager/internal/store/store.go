@@ -162,6 +162,7 @@ type Patch struct {
 	AvailabilitySummary                                                                            *string
 	Result                                                                                         json.RawMessage
 	FailureCode, FailureSummary                                                                    string
+	RecoveredControllerAbsent                                                                      bool
 }
 
 type Evidence string
@@ -482,7 +483,7 @@ func safeFor(operation string, b Binding) error {
 		if b.ControllerState == "ready" {
 			return ErrAlreadyAcquired
 		}
-		if b.NativeLocator == "" || b.ControllerState != "none" || b.TurnState != "idle" || b.ConversationState != "available" {
+		if b.NativeLocator == "" || b.ControllerState != "none" || b.TurnState != "idle" || (b.ConversationState != "available" && b.ConversationState != "unavailable") {
 			return ErrUnsafeState
 		}
 	}
@@ -659,6 +660,62 @@ func (s *Store) RecordCorrelation(ctx context.Context, commandID, expectedPhase,
 	return tx.Commit()
 }
 
+// RecordMemberEvidence persists the exact connector correlation as soon as it
+// is observed, before later native durability checks. This gives restart
+// reconciliation the stable member needed to prove a completed partial spawn.
+func (s *Store) RecordMemberEvidence(ctx context.Context, commandID, memberID string) error {
+	if !validText(memberID, 132) {
+		return errors.New("valid member ID is required")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	j, found, err := getJournalTx(ctx, tx, commandID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return ErrNotFound
+	}
+	if j.Operation != "worker.spawn" || j.Terminal != "" {
+		return ErrPhase
+	}
+	binding, err := getBindingTx(ctx, tx, j.BindingID)
+	if err != nil {
+		return err
+	}
+	if binding.ActiveCommandID != commandID {
+		return ErrReserved
+	}
+	if binding.MemberID != "" {
+		if binding.MemberID == memberID && j.Phase == "attachment_observed" {
+			return nil
+		}
+		return ErrIdentity
+	}
+	if j.Phase != "onboarding_requested" {
+		return ErrPhase
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	result, err := tx.ExecContext(ctx, `UPDATE bindings SET member_id=?,revision=revision+1,attachment_state='online',updated_at=? WHERE id=? AND revision=? AND active_command_id=? AND member_id IS NULL`, memberID, now, binding.ID, binding.Revision, commandID)
+	if err != nil {
+		return err
+	}
+	if count, _ := result.RowsAffected(); count != 1 {
+		return ErrPhase
+	}
+	result, err = tx.ExecContext(ctx, `UPDATE journals SET phase='attachment_observed',resulting_revision=?,updated_at=? WHERE command_id=? AND phase='onboarding_requested' AND terminal=''`, binding.Revision+1, now, commandID)
+	if err != nil {
+		return err
+	}
+	if count, _ := result.RowsAffected(); count != 1 {
+		return ErrPhase
+	}
+	return tx.Commit()
+}
+
 func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch Patch) (Binding, error) {
 	if terminal != "succeeded" && terminal != "failed" && terminal != "outcome_unknown" {
 		return Binding{}, errors.New("invalid terminal")
@@ -699,6 +756,9 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 		}
 		return Binding{}, ErrCommandConflict
 	}
+	if patch.RecoveredControllerAbsent && (terminal != "succeeded" || j.Operation != "worker.spawn") {
+		return Binding{}, errors.New("recovered controller absence is valid only for successful spawn reconciliation")
+	}
 	if b.ActiveCommandID != commandID {
 		return Binding{}, ErrReserved
 	}
@@ -716,9 +776,14 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 		case "worker.spawn":
 			b.BindingState = "managed"
 			b.ConversationState = "available"
-			b.ControllerState = "ready"
 			b.TurnState = "idle"
-			b.AttachmentState = "online"
+			if patch.RecoveredControllerAbsent {
+				b.ControllerState = "none"
+				b.AttachmentState = "unknown"
+			} else {
+				b.ControllerState = "ready"
+				b.AttachmentState = "online"
+			}
 			b.AvailabilityCode = "ready"
 		case "controller.acquire":
 			b.BindingState = "managed"
@@ -749,7 +814,7 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 		b.ControllerState = "ready"
 	}
 	if terminal == "succeeded" {
-		if err := validateSuccess(j.Operation, b); err != nil {
+		if err := validateSuccess(j.Operation, b, patch.RecoveredControllerAbsent); err != nil {
 			return Binding{}, err
 		}
 	}
@@ -1206,10 +1271,14 @@ func validRFC3339(value string) bool {
 	_, offset := parsed.Zone()
 	return err == nil && offset == 0 && parsed.Format(time.RFC3339Nano) == value
 }
-func validateSuccess(operation string, b Binding) error {
+func validateSuccess(operation string, b Binding, recoveredControllerAbsent bool) error {
 	switch operation {
 	case "worker.spawn", "controller.acquire":
-		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ConversationState != "available" || b.ControllerState != "ready" || b.TurnState != "idle" || b.AttachmentState != "online" {
+		validController := b.ControllerState == "ready" && b.AttachmentState == "online" && !recoveredControllerAbsent
+		if recoveredControllerAbsent {
+			validController = operation == "worker.spawn" && b.ControllerState == "none" && b.AttachmentState == "unknown"
+		}
+		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ConversationState != "available" || !validController || b.TurnState != "idle" {
 			return ErrUnsafeState
 		}
 	case "controller.release":

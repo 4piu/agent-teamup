@@ -61,6 +61,7 @@ type Controller struct {
 	notify        chan struct{}
 	terminalErr   error
 	wait          chan error
+	done          chan struct{}
 	closeGrace    time.Duration
 	stderr        *boundedBuffer
 	closeOnce     sync.Once
@@ -99,7 +100,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	controller := &Controller{cmd: cmd, stdin: stdin, nextID: 1, pending: make(map[string]chan pendingResponse), notify: make(chan struct{}, 1), wait: make(chan error, 1), closeGrace: options.CloseGrace, stderr: &boundedBuffer{limit: maximumStderr}, observed: make(map[string]ControllerObservation)}
+	controller := &Controller{cmd: cmd, stdin: stdin, nextID: 1, pending: make(map[string]chan pendingResponse), notify: make(chan struct{}, 1), wait: make(chan error, 1), done: make(chan struct{}), closeGrace: options.CloseGrace, stderr: &boundedBuffer{limit: maximumStderr}, observed: make(map[string]ControllerObservation)}
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -114,6 +115,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 		}
 		controller.wait <- err
 		close(controller.wait)
+		close(controller.done)
 	}()
 	var initialized struct{ UserAgent, PlatformFamily, PlatformOs, CodexHome string }
 	if err = controller.call(ctx, "initialize", map[string]any{"clientInfo": map[string]string{"name": "teamup-session-manager", "version": "1"}, "capabilities": map[string]any{"experimentalApi": true}}, &initialized, false); err != nil {
@@ -243,6 +245,35 @@ func HasDurableUserItem(thread Thread, turnID, correlation string) (bool, error)
 	return false, nil
 }
 
+// FindDurableUserItem locates one persisted turn by the manager correlation
+// when a crash happened before its native turn ID could be journaled.
+func FindDurableUserItem(thread Thread, correlation string) (Turn, bool, error) {
+	if !canonicalID.MatchString(thread.ID) || !validBounded(correlation, 256) {
+		return Turn{}, false, errors.New("invalid durable correlation query")
+	}
+	var matched Turn
+	matches := 0
+	for _, turn := range thread.Turns {
+		var items []struct {
+			Type     string  `json:"type"`
+			ClientID *string `json:"clientId"`
+		}
+		if len(turn.Items) == 0 || json.Unmarshal(turn.Items, &items) != nil {
+			return Turn{}, false, &ControllerError{Kind: ErrorProtocol, Method: "thread/read", Message: "invalid persisted turn items"}
+		}
+		for _, item := range items {
+			if item.Type == "userMessage" && item.ClientID != nil && *item.ClientID == correlation {
+				matches++
+				matched = turn
+			}
+		}
+	}
+	if matches > 1 {
+		return Turn{}, false, &ControllerError{Kind: ErrorProtocol, Method: "thread/read", Message: "duplicate persisted correlation"}
+	}
+	return matched, matches == 1, nil
+}
+
 func (c *Controller) StartOnboarding(ctx context.Context, threadID, correlation, text string) (Turn, error) {
 	if !canonicalID.MatchString(threadID) || !validBounded(correlation, 256) || !validBounded(text, 16<<10) {
 		return Turn{}, errors.New("invalid onboarding input")
@@ -336,6 +367,10 @@ func (c *Controller) NextNotification(ctx context.Context) (Notification, error)
 // Stderr returns the bounded diagnostic tail captured from the owned process.
 // A caller must redact it before including it in a public result.
 func (c *Controller) Stderr() string { return c.stderr.String() }
+
+// Done closes when the owned App Server process exits. It carries no liveness
+// inference about the native conversation or Teamup member.
+func (c *Controller) Done() <-chan struct{} { return c.done }
 
 func (c *Controller) Close(ctx context.Context) error {
 	c.closeOnce.Do(func() {

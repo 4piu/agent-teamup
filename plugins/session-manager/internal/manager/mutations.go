@@ -29,7 +29,9 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the pinned worker executables are unavailable")
 	}
-	controller, err := manager.runtime.Launch(ctx, profile)
+	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
+	controller, err := manager.runtime.Launch(launchCtx, profile)
+	cancelLaunch()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "Codex App Server could not be started")
 	}
@@ -39,7 +41,9 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 			_ = controller.Close(context.Background())
 		}
 	}()
-	preflight, err := controller.Preflight(ctx, preflightOptions(profile))
+	preflightCtx, cancelPreflight := boundedContext(ctx, controllerStartupTimeout)
+	preflight, err := controller.Preflight(preflightCtx, preflightOptions(profile))
+	cancelPreflight()
 	if err != nil {
 		outcome := preEffectOutcome(err)
 		return manager.finishFailure(ctx, request.CommandID, outcome.Terminal, outcome.Code, outcome.Summary)
@@ -72,16 +76,24 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	if observation.Thread.ID != binding.NativeLocator {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "Codex resumed a different native conversation")
 	}
-	if err = lifecycle.WaitConnected(ctx); err != nil {
+	connectCtx, cancelConnect := boundedContext(ctx, proxyHandshakeTimeout)
+	err = lifecycle.WaitConnected(connectCtx)
+	cancelConnect()
+	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the managed connector lifecycle could not be established")
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact resume result could not be recorded")
 	}
-	if err = lifecycle.ArmContext(ctx, binding.NativeLocator); err != nil {
+	armCtx, cancelArm := boundedContext(ctx, proxyHandshakeTimeout)
+	err = lifecycle.ArmContext(armCtx, binding.NativeLocator)
+	cancelArm()
+	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "connector evidence could not be bound to the pinned conversation")
 	}
-	member, _, err := manager.onboard(ctx, controller, lifecycle, request.CommandID, "resume_observed", binding.NativeLocator)
+	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
+	member, _, err := manager.onboard(onboardCtx, controller, lifecycle, request.CommandID, "resume_observed", binding.NativeLocator)
+	cancelOnboard()
 	if err != nil {
 		return manager.finishOnboardingError(ctx, request.CommandID, err)
 	}
@@ -93,9 +105,7 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	if err != nil {
 		return failure("internal_error", "the acquired binding could not be committed")
 	}
-	manager.mu.Lock()
-	manager.controls[done.ID] = &managedControl{controller: controller, lifecycle: lifecycle, cleanup: cleanup}
-	manager.mu.Unlock()
+	manager.retainControl(done.ID, &managedControl{controller: controller, lifecycle: lifecycle, cleanup: cleanup, revision: done.Revision})
 	retained = true
 	lifecycleRetained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
@@ -129,7 +139,9 @@ func (manager *NativeManager) release(ctx context.Context, request MutationReque
 	if control == nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the owned controller handle is unavailable")
 	}
-	thread, err := control.controller.Read(ctx, binding.NativeLocator, false)
+	readCtx, cancelRead := boundedContext(ctx, releaseStepTimeout)
+	thread, err := control.controller.Read(readCtx, binding.NativeLocator, false)
+	cancelRead()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "native idleness could not be established")
 	}
@@ -142,21 +154,28 @@ func (manager *NativeManager) release(ctx context.Context, request MutationReque
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "drain_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the connector drain boundary could not be recorded")
 	}
-	drained, err := control.lifecycle.Drain(ctx)
+	drainCtx, cancelDrain := boundedContext(ctx, releaseStepTimeout)
+	drained, err := control.lifecycle.Drain(drainCtx)
+	cancelDrain()
 	if err != nil || !drained.Graceful {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the managed connector drain could not be established")
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "drain_requested", "drain_observed"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the connector drain result could not be recorded")
 	}
-	thread, err = waitForIdleAfterDrain(ctx, control.controller, binding.NativeLocator)
+	idleCtx, cancelIdle := boundedContext(ctx, releaseStepTimeout)
+	thread, err = waitForIdleAfterDrain(idleCtx, control.controller, binding.NativeLocator)
+	cancelIdle()
 	if err != nil || thread.Status.Type != "idle" {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "native idleness after connector drain could not be established")
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "drain_observed", "controller_stop_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the controller stop boundary could not be recorded")
 	}
-	if err = control.controller.Close(ctx); err != nil {
+	closeCtx, cancelClose := boundedContext(ctx, releaseStepTimeout)
+	err = control.controller.Close(closeCtx)
+	cancelClose()
+	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the owned controller shutdown could not be established")
 	}
 	manager.mu.Lock()

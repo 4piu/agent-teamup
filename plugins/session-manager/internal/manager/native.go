@@ -28,6 +28,7 @@ type CodexController interface {
 	StartOnboarding(context.Context, string, string, string) (codex.Turn, error)
 	WaitTurnTerminal(context.Context, string, string) (codex.Turn, error)
 	Read(context.Context, string, bool) (codex.Thread, error)
+	Done() <-chan struct{}
 	Close(context.Context) error
 }
 
@@ -61,6 +62,7 @@ type managedControl struct {
 	controller CodexController
 	lifecycle  ProxyLifecycle
 	cleanup    func() error
+	revision   int64
 }
 
 func NewNativeManager(state *store.Store, document config.Document, runtime CodexRuntime) (*NativeManager, error) {
@@ -87,7 +89,9 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	if err != nil {
 		return failure("setup_required", "the worker executables could not be resolved")
 	}
-	controller, err := manager.runtime.Launch(ctx, profile)
+	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
+	controller, err := manager.runtime.Launch(launchCtx, profile)
+	cancelLaunch()
 	if err != nil {
 		return failure("provider_unavailable", "Codex App Server could not be started")
 	}
@@ -98,7 +102,9 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 		}
 	}()
 
-	preflight, err := controller.Preflight(ctx, preflightOptions(profile))
+	preflightCtx, cancelPreflight := boundedContext(ctx, controllerStartupTimeout)
+	preflight, err := controller.Preflight(preflightCtx, preflightOptions(profile))
+	cancelPreflight()
 	if err != nil {
 		return preEffectOutcome(err)
 	}
@@ -140,17 +146,28 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	if err != nil {
 		return manager.finishNativeError(ctx, request.CommandID, err)
 	}
-	if err = lifecycle.WaitConnected(ctx); err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the managed connector lifecycle could not be established")
-	}
 	threadID := observation.Thread.ID
 	if err = manager.store.SetNativeIdentity(ctx, request.CommandID, codexSubjectNamespace, threadID); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the created conversation could not be durably recorded")
 	}
-	if err = lifecycle.ArmContext(ctx, threadID); err != nil {
+	connectCtx, cancelConnect := boundedContext(ctx, proxyHandshakeTimeout)
+	err = lifecycle.WaitConnected(connectCtx)
+	cancelConnect()
+	if err != nil {
+		patch := store.Patch{}
+		unavailable, idle := "unavailable", "idle"
+		patch.ConversationState, patch.TurnState = &unavailable, &idle
+		return manager.finishFailurePatch(ctx, request.CommandID, "failed", "provider_unavailable", "the managed connector lifecycle could not be established before onboarding", patch)
+	}
+	armCtx, cancelArm := boundedContext(ctx, proxyHandshakeTimeout)
+	err = lifecycle.ArmContext(armCtx, threadID)
+	cancelArm()
+	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "connector evidence could not be bound to the created conversation")
 	}
-	member, _, err := manager.onboard(ctx, controller, lifecycle, request.CommandID, "native_identity_recorded", threadID)
+	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
+	member, _, err := manager.onboard(onboardCtx, controller, lifecycle, request.CommandID, "native_identity_recorded", threadID)
+	cancelOnboard()
 	if err != nil {
 		return manager.finishOnboardingError(ctx, request.CommandID, err)
 	}
@@ -159,9 +176,7 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	if err != nil {
 		return failure("internal_error", "the managed binding could not be committed")
 	}
-	manager.mu.Lock()
-	manager.controls[done.ID] = &managedControl{controller: controller, lifecycle: lifecycle, cleanup: cleanup}
-	manager.mu.Unlock()
+	manager.retainControl(done.ID, &managedControl{controller: controller, lifecycle: lifecycle, cleanup: cleanup, revision: done.Revision})
 	retained = true
 	lifecycleRetained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
@@ -208,16 +223,49 @@ func (manager *NativeManager) onboard(ctx context.Context, controller CodexContr
 	if err != nil {
 		return "", codex.Turn{}, classifyOnboardingNative(err)
 	}
-	terminal, err := controller.WaitTurnTerminal(ctx, threadID, turn.ID)
-	if err != nil {
-		return "", codex.Turn{}, &onboardingError{err: err, code: "state_unknown", summary: "the onboarding turn outcome could not be established", outcomeUnknown: true}
+	type terminalResult struct {
+		value codex.Turn
+		err   error
 	}
-	if terminal.Status != "completed" {
-		return "", terminal, &onboardingError{code: "provider_unavailable", summary: "the onboarding turn did not complete successfully"}
-	}
-	attached := <-evidenceChannel
-	if attached.err != nil {
-		return "", terminal, &onboardingError{err: attached.err, code: "setup_required", summary: "the Teamup connector did not prove attachment"}
+	terminalChannel := make(chan terminalResult, 1)
+	go func() {
+		value, waitErr := controller.WaitTurnTerminal(evidenceCtx, threadID, turn.ID)
+		terminalChannel <- terminalResult{value: value, err: waitErr}
+	}()
+	var terminal codex.Turn
+	var attached codexproxy.AttachEvidence
+	terminalObserved, attachmentObserved := false, false
+	for !terminalObserved || !attachmentObserved {
+		select {
+		case result := <-terminalChannel:
+			if result.err != nil {
+				return "", codex.Turn{}, &onboardingError{err: result.err, code: "state_unknown", summary: "the onboarding turn outcome could not be established", outcomeUnknown: true}
+			}
+			terminal = result.value
+			terminalObserved = true
+			if terminal.Status != "completed" {
+				return "", terminal, &onboardingError{code: "provider_unavailable", summary: "the onboarding turn did not complete successfully"}
+			}
+		case result := <-evidenceChannel:
+			if result.err != nil {
+				return "", terminal, &onboardingError{err: result.err, code: "setup_required", summary: "the Teamup connector did not prove attachment"}
+			}
+			attached = result.value
+			if attached.ThreadID != threadID || attached.NativeSubject != threadID {
+				return "", terminal, &onboardingError{code: "context_mismatch", summary: "the connector attached to a different native conversation"}
+			}
+			if phase == "native_identity_recorded" {
+				persistCtx, cancelPersist := persistenceContext(ctx)
+				err = manager.store.RecordMemberEvidence(persistCtx, commandID, attached.MemberID)
+				cancelPersist()
+				if err != nil {
+					return "", terminal, &onboardingError{err: err, code: "state_unknown", summary: "the connector identity evidence could not be recorded", outcomeUnknown: true}
+				}
+			}
+			attachmentObserved = true
+		case <-ctx.Done():
+			return "", terminal, &onboardingError{err: ctx.Err(), code: "state_unknown", summary: "the onboarding evidence deadline elapsed", outcomeUnknown: true}
+		}
 	}
 	thread, err := controller.Read(ctx, threadID, true)
 	if err != nil {
@@ -227,10 +275,7 @@ func (manager *NativeManager) onboard(ctx context.Context, controller CodexContr
 	if err != nil || !durable || thread.Status.Type != "idle" {
 		return "", terminal, &onboardingError{err: err, code: "state_unknown", summary: "durable idle onboarding could not be proven", outcomeUnknown: true}
 	}
-	if attached.value.ThreadID != threadID || attached.value.NativeSubject != threadID {
-		return "", terminal, &onboardingError{code: "context_mismatch", summary: "the connector attached to a different native conversation"}
-	}
-	return attached.value.MemberID, terminal, nil
+	return attached.MemberID, terminal, nil
 }
 
 func classifyOnboardingNative(err error) *onboardingError {
@@ -266,10 +311,30 @@ func (manager *NativeManager) finishFailure(ctx context.Context, commandID, term
 func (manager *NativeManager) finishFailurePatch(ctx context.Context, commandID, terminal, code, summary string, patch store.Patch) service.Outcome {
 	patch.FailureCode = code
 	patch.FailureSummary = summary
-	if _, err := manager.store.Complete(ctx, commandID, terminal, patch); err != nil {
+	applyFailureProjection(&patch, code)
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	defer cancelPersist()
+	if _, err := manager.store.Complete(persistCtx, commandID, terminal, patch); err != nil {
 		return failure("internal_error", "the operation failure could not be recorded")
 	}
 	return service.Outcome{Terminal: terminal, Code: code, Summary: summary}
+}
+
+func applyFailureProjection(patch *store.Patch, code string) {
+	availability := "unknown"
+	switch code {
+	case "busy", "turn_active":
+		availability = "busy"
+	case "setup_required", "auth_required", "quota_exhausted", "provider_unavailable", "context_mismatch", "unverified":
+		availability = code
+	}
+	if patch.AvailabilityCode == nil {
+		patch.AvailabilityCode = &availability
+	}
+	if patch.ConversationState == nil && (code == "auth_required" || code == "context_mismatch") {
+		unavailable := "unavailable"
+		patch.ConversationState = &unavailable
+	}
 }
 
 func (manager *NativeManager) replay(ctx context.Context, journal store.Journal, digest, operation, bindingID string) service.Outcome {
@@ -370,6 +435,8 @@ func storeFailure(err error) service.Outcome {
 		return failure("state_unknown", "another binding operation is already in progress")
 	case errors.Is(err, store.ErrUnsafeState):
 		return failure("state_unknown", "the binding state does not permit this operation")
+	case errors.Is(err, store.ErrAlreadyAcquired):
+		return failure("already_acquired", "the binding already has a managed controller")
 	case errors.Is(err, store.ErrCommandConflict):
 		return failure("invalid_command", "the command identity conflicts with an earlier operation")
 	case errors.Is(err, store.ErrIdentity):
