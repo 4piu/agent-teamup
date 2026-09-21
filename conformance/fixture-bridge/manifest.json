@@ -1,0 +1,16 @@
+{
+  "manifest_version": 1,
+  "plugin_id": "fixture.bridge",
+  "component_kind": "service",
+  "display_name": "Teamup R7D Bridge Fixture",
+  "plugin_version": "1.0.0",
+  "protocol": {"min": 1, "max": 1},
+  "entrypoint": {"executable": "teamup-fixture-bridge", "arguments": []},
+  "startup_modes": ["manual", "with_project"],
+  "requested_permissions": ["service.publish", "room.read", "events.read", "bridge.messages"],
+  "operations": [],
+  "resource_disclosures": {
+    "network": "Connects only to the project-local Teamup Unix socket supplied at launch.",
+    "files": "Reads its explicit config and owns the test control socket named there."
+  }
+}

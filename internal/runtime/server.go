@@ -62,27 +62,28 @@ type childServer struct {
 	descriptorPath string
 	idleGrace      time.Duration
 
-	mu             sync.Mutex
-	manual         bool
-	realDemand     bool
-	fixtureDemand  bool
-	foregroundRuns int
-	state          string
-	idle           *time.Timer
-	idleFire       chan struct{}
-	stop           chan stopRequest
-	repository     *chat.Repository
-	plugins        *plugins.ProjectRepository
-	pluginHost     *plugins.Host
-	api            *httpapi.Server
-	agentBootstrap httpapi.AgentBootstrapPolicy
-	store          *storage.Store
-	reapInterval   time.Duration
-	effectDrain    time.Duration
-	shutdownBudget time.Duration
-	drainOnce      sync.Once
-	drainStarted   time.Time
-	draining       bool
+	mu                   sync.Mutex
+	manual               bool
+	realDemand           bool
+	fixtureDemand        bool
+	foregroundRuns       int
+	state                string
+	idle                 *time.Timer
+	idleFire             chan struct{}
+	stop                 chan stopRequest
+	repository           *chat.Repository
+	plugins              *plugins.ProjectRepository
+	pluginHost           *plugins.Host
+	api                  *httpapi.Server
+	agentBootstrap       httpapi.AgentBootstrapPolicy
+	store                *storage.Store
+	reapInterval         time.Duration
+	effectDrain          time.Duration
+	shutdownBudget       time.Duration
+	serviceSessionConfig session.Config
+	drainOnce            sync.Once
+	drainStarted         time.Time
+	draining             bool
 }
 
 type stopRequest struct {
@@ -117,6 +118,10 @@ func RunServerChild() error {
 	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
 		server.effectDrain = testDurationEnvironment("TEAMUP_TEST_EFFECT_DRAIN", server.effectDrain)
 		server.shutdownBudget = testDurationEnvironment("TEAMUP_TEST_SHUTDOWN_BUDGET", server.shutdownBudget)
+	}
+	server.serviceSessionConfig, err = testServiceSessionConfig()
+	if err != nil {
+		return err
 	}
 	if server.projectID == "" || server.nonce == "" || server.socketPath == "" || server.lockPath == "" || server.descriptorPath == "" {
 		return errors.New("incomplete internal server environment")
@@ -441,8 +446,17 @@ func (server *childServer) initializeDomain() error {
 		_ = store.Close()
 		return fmt.Errorf("open user plugin registry: %w", err)
 	}
+	var serviceSessions *session.Manager
+	if server.serviceSessionConfig.LeaseDuration != 0 {
+		serviceSessions, err = session.NewManager(manager.ServerInstanceID(), server.serviceSessionConfig)
+		if err != nil {
+			_ = store.Close()
+			return fmt.Errorf("create test service-session manager: %w", err)
+		}
+	}
 	pluginRepository, err := plugins.NewProjectRepository(store, registry, manager.ServerInstanceID(), plugins.ProjectRepositoryConfig{
 		OnDurableEventCommitted: repository.NotifyDurableEventCommitted,
+		ServiceSessionManager:   serviceSessions,
 	})
 	if err != nil {
 		_ = store.Close()
@@ -484,6 +498,38 @@ func testDurationEnvironment(name string, fallback time.Duration) time.Duration 
 		return fallback
 	}
 	return value
+}
+
+func testServiceSessionConfig() (session.Config, error) {
+	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") != "1" {
+		return session.Config{}, nil
+	}
+	names := []string{"TEAMUP_TEST_SERVICE_LEASE", "TEAMUP_TEST_SERVICE_HEARTBEAT", "TEAMUP_TEST_SERVICE_REAP"}
+	values := make([]time.Duration, len(names))
+	configured := 0
+	for _, name := range names {
+		if os.Getenv(name) != "" {
+			configured++
+		}
+	}
+	if configured == 0 {
+		return session.Config{}, nil
+	}
+	if configured != len(names) {
+		return session.Config{}, errors.New("all TEAMUP_TEST_SERVICE_* durations must be provided together")
+	}
+	for index, name := range names {
+		text := os.Getenv(name)
+		value, err := time.ParseDuration(text)
+		if err != nil || value < 10*time.Millisecond || value > 5*time.Minute {
+			return session.Config{}, fmt.Errorf("%s must be between 10ms and 5m", name)
+		}
+		values[index] = value
+	}
+	if values[1] >= values[0] {
+		return session.Config{}, errors.New("TEAMUP_TEST_SERVICE_HEARTBEAT must be shorter than TEAMUP_TEST_SERVICE_LEASE")
+	}
+	return session.Config{LeaseDuration: values[0], HeartbeatRecommendation: values[1], ReapInterval: values[2]}, nil
 }
 
 func (server *childServer) health(writer http.ResponseWriter, request *http.Request) {

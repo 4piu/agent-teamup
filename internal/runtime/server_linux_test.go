@@ -19,6 +19,32 @@ import (
 
 const runtimeTestProjectID = "prj_00000000000000000000000000"
 
+func TestServiceSessionTestDurationsAreGuardedAndValidated(t *testing.T) {
+	t.Setenv("TEAMUP_ENABLE_TEST_COMMANDS", "")
+	t.Setenv("TEAMUP_TEST_SERVICE_LEASE", "800ms")
+	t.Setenv("TEAMUP_TEST_SERVICE_HEARTBEAT", "150ms")
+	t.Setenv("TEAMUP_TEST_SERVICE_REAP", "50ms")
+	config, err := testServiceSessionConfig()
+	if err != nil || config.LeaseDuration != 0 {
+		t.Fatalf("unguarded service-session config = %#v, %v", config, err)
+	}
+	t.Setenv("TEAMUP_ENABLE_TEST_COMMANDS", "1")
+	config, err = testServiceSessionConfig()
+	if err != nil || config.LeaseDuration != 800*time.Millisecond ||
+		config.HeartbeatRecommendation != 150*time.Millisecond || config.ReapInterval != 50*time.Millisecond {
+		t.Fatalf("guarded service-session config = %#v, %v", config, err)
+	}
+	t.Setenv("TEAMUP_TEST_SERVICE_HEARTBEAT", "900ms")
+	if _, err := testServiceSessionConfig(); err == nil {
+		t.Fatal("heartbeat not shorter than lease was accepted")
+	}
+	t.Setenv("TEAMUP_TEST_SERVICE_HEARTBEAT", "150ms")
+	t.Setenv("TEAMUP_TEST_SERVICE_REAP", "")
+	if _, err := testServiceSessionConfig(); err == nil {
+		t.Fatal("partial service-session test configuration was accepted")
+	}
+}
+
 func TestForegroundPluginRunCreatesTransientOnDemandHold(t *testing.T) {
 	server := &childServer{idleGrace: time.Hour, idleFire: make(chan struct{}, 1)}
 	server.mu.Lock()
