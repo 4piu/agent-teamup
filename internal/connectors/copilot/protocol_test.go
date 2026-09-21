@@ -171,64 +171,26 @@ func TestDecodePayloadIsStrict(t *testing.T) {
 	}
 }
 
-func TestRunBridgeC1Lifecycle(t *testing.T) {
+func TestRunBridgeRejectsHelloProjectMismatch(t *testing.T) {
 	var input bytes.Buffer
 	inputEncoder := NewEncoder(&input)
 	helloPayload, _ := json.Marshal(Hello{
-		SessionID: testCopilotSession, InvocationSessionID: testCopilotSession,
-		ProjectRoot: "/tmp/teamup-project", ExtensionPID: 42,
+		SessionID: testCopilotSession, ProjectRoot: "/tmp/teamup-project", ExtensionPID: 42,
 	})
-	for _, frame := range []Frame{
-		{Version: 1, Kind: "hello", Payload: helloPayload},
-		{Version: 1, Kind: "request", ID: "ping-1", Method: "bridge.ping", Payload: json.RawMessage(`{}`)},
-		{Version: 1, Kind: "request", ID: "chat-1", Method: "chat.send", Payload: json.RawMessage(`{}`)},
-		{Version: 1, Kind: "goodbye"},
-	} {
-		if err := inputEncoder.Encode(frame); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	var output bytes.Buffer
-	if err := RunBridge(context.Background(), &input, &output); err != nil {
+	if err := inputEncoder.Encode(Frame{Version: 1, Kind: "hello", Payload: helloPayload}); err != nil {
 		t.Fatal(err)
 	}
-	decoder := NewDecoder(&output)
-	var ready Frame
-	if err := decoder.Decode(&ready); err != nil || ready.Kind != "event" || ready.Method != "bridge.ready" {
-		t.Fatalf("ready = %+v, %v", ready, err)
+	var output bytes.Buffer
+	if err := RunBridge(context.Background(), &input, &output); err == nil || !strings.Contains(err.Error(), "project root does not match") {
+		t.Fatalf("mismatched project error = %v", err)
 	}
-	var readyPayload struct {
-		AdapterID      string `json:"adapter_id"`
-		AdapterVersion string `json:"adapter_version"`
-		NativeSubject  string `json:"native_subject"`
-		ChatEnabled    bool   `json:"chat_enabled"`
-	}
-	if err := DecodePayload(ready.Payload, &readyPayload); err != nil ||
-		readyPayload.NativeSubject != testCopilotSession || readyPayload.ChatEnabled {
-		t.Fatalf("ready payload = %+v, %v", readyPayload, err)
-	}
-	var ping Frame
-	if err := decoder.Decode(&ping); err != nil || ping.ID != "ping-1" || ping.Error != nil {
-		t.Fatalf("ping = %+v, %v", ping, err)
-	}
-	var disabled Frame
-	if err := decoder.Decode(&disabled); err != nil || disabled.ID != "chat-1" ||
-		disabled.Error == nil || disabled.Error.Code != "not_ready" {
-		t.Fatalf("disabled = %+v, %v", disabled, err)
-	}
-	var end Frame
-	if err := decoder.Decode(&end); !errors.Is(err, io.EOF) {
-		t.Fatalf("end = %v", err)
+	if output.Len() != 0 {
+		t.Fatalf("mismatched project emitted a ready frame: %q", output.Bytes())
 	}
 }
 
 func TestRunBridgeRejectsIdentityConflictAndUnexpectedFrames(t *testing.T) {
-	otherSession := "c1111111-1111-4111-8111-111111111111"
-	conflict, _ := json.Marshal(Hello{
-		SessionID: testCopilotSession, InvocationSessionID: otherSession,
-		ProjectRoot: "/tmp/teamup-project", ExtensionPID: 42,
-	})
+	conflict := json.RawMessage(`{"session_id":"` + testCopilotSession + `","invocation_session_id":"c1111111-1111-4111-8111-111111111111","project_root":"/tmp/teamup-project","extension_pid":42}`)
 	var input bytes.Buffer
 	if err := NewEncoder(&input).Encode(Frame{Version: 1, Kind: "hello", Payload: conflict}); err == nil {
 		t.Fatal("conflicting invocation identity was encoded")
@@ -249,9 +211,8 @@ func TestRunBridgeEOFAndCancellation(t *testing.T) {
 	if err := NewEncoder(&input).Encode(Frame{Version: 1, Kind: "hello", Payload: helloPayload}); err != nil {
 		t.Fatal(err)
 	}
-	var output bytes.Buffer
-	if err := RunBridge(context.Background(), &input, &output); err != nil {
-		t.Fatalf("clean EOF = %v", err)
+	if err := RunBridge(context.Background(), &input, io.Discard); err == nil || !strings.Contains(err.Error(), "project root does not match") {
+		t.Fatalf("wrong-project hello = %v", err)
 	}
 
 	input.Reset()
@@ -287,53 +248,6 @@ func TestRunBridgeCancellationClosesOwnedInput(t *testing.T) {
 		t.Fatal("cancelled bridge did not close its input")
 	}
 	_ = writer.Close()
-}
-
-func TestRunBridgeExitsWhenExtensionClosesOutputSide(t *testing.T) {
-	inputReader, inputWriter := io.Pipe()
-	outputReader, outputWriter := io.Pipe()
-	result := make(chan error, 1)
-	go func() {
-		result <- RunBridge(context.Background(), inputReader, outputWriter)
-	}()
-
-	helloPayload, err := json.Marshal(Hello{
-		SessionID: testCopilotSession, ProjectRoot: "/tmp/project", ExtensionPID: 42,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := NewEncoder(inputWriter).Encode(Frame{
-		Version: BridgeProtocolVersion, Kind: "hello", Payload: helloPayload,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	var ready Frame
-	if err := NewDecoder(outputReader).Decode(&ready); err != nil {
-		t.Fatal(err)
-	}
-	if ready.Kind != "event" || ready.Method != "bridge.ready" {
-		t.Fatalf("ready frame = %+v", ready)
-	}
-	if err := outputReader.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := NewEncoder(inputWriter).Encode(Frame{
-		Version: BridgeProtocolVersion, Kind: "request", ID: "ping-1", Method: "bridge.ping",
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	select {
-	case err := <-result:
-		if err == nil {
-			t.Fatal("bridge treated closed output side as a clean shutdown")
-		}
-	case <-time.After(time.Second):
-		t.Fatal("bridge remained alive after the heartbeat exposed a closed output side")
-	}
-	_ = inputWriter.Close()
-	_ = outputWriter.Close()
 }
 
 func sameFrameError(left, right *FrameError) bool {

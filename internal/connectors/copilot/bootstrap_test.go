@@ -231,7 +231,7 @@ func TestGeneratedCopilotExtensionHelloReadyAndGoodbye(t *testing.T) {
 		"if [ \"$1\" != \"connector\" ] || [ \"$2\" != \"copilot\" ] || [ \"$3\" != \"bridge\" ]; then exit 20; fi",
 		"IFS= read -r hello || exit 21",
 		"printf '%s\\n' \"$hello\" > \"$TEAMUP_FAKE_CAPTURE\"",
-		"printf '%s\\n' '{\"version\":1,\"kind\":\"event\",\"method\":\"bridge.ready\",\"payload\":{\"adapter_id\":\"teamup.copilot\",\"adapter_version\":\"1\",\"native_subject\":\"" + testCopilotSession + "\",\"chat_enabled\":false}}'",
+		"printf '%s\\n' '{\"version\":1,\"kind\":\"event\",\"method\":\"bridge.ready\",\"payload\":{\"adapter_id\":\"teamup.copilot\",\"adapter_version\":\"1\",\"native_subject\":\"" + testCopilotSession + "\",\"chat_enabled\":true}}'",
 		"padding=$(head -c 143360 /dev/zero | tr '\\000' x)",
 		"printf '{\"version\":1,\"kind\":\"event\",\"method\":\"bridge.padding\",\"payload\":{\"text\":\"%s\"}}\\n{\"version\":1,\"kind\":\"event\",\"method\":\"bridge.padding\",\"payload\":{\"text\":\"%s\"}}\\n' \"$padding\" \"$padding\"",
 		"IFS= read -r goodbye || exit 22",
@@ -251,8 +251,8 @@ func TestGeneratedCopilotExtensionHelloReadyAndGoodbye(t *testing.T) {
 	}
 	fakeSDK := strings.Join([]string{
 		"export async function joinSession(options) {",
-		"  if (!Array.isArray(options.tools) || options.tools.length !== 0 || Object.keys(options.hooks ?? {}).length !== 0) {",
-		"    throw new Error(\"generated extension enabled tools or hooks\");",
+		"  if (!Array.isArray(options.tools) || options.tools.length !== 8 || Object.keys(options.hooks ?? {}).length !== 3) {",
+		"    throw new Error(\"generated extension omitted C2 tools or hooks\");",
 		"  }",
 		"  const listeners = new Map();",
 		"  const session = {",
@@ -337,8 +337,7 @@ func TestGeneratedCopilotExtensionHelloReadyAndGoodbye(t *testing.T) {
 	if err := DecodePayload(hello.Payload, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.SessionID != testCopilotSession || payload.ProjectRoot != root || payload.ExtensionPID <= 0 ||
-		payload.InvocationSessionID != "" {
+	if payload.SessionID != testCopilotSession || payload.ProjectRoot != root || payload.ExtensionPID <= 0 {
 		t.Fatalf("hello payload = %+v", payload)
 	}
 	var goodbye Frame
@@ -347,6 +346,150 @@ func TestGeneratedCopilotExtensionHelloReadyAndGoodbye(t *testing.T) {
 	}
 	if err := goodbye.Validate(); err != nil || goodbye.Kind != "goodbye" {
 		t.Fatalf("goodbye = %+v, %v", goodbye, err)
+	}
+}
+
+func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is unavailable")
+	}
+	root := t.TempDir()
+	resultPath := filepath.Join(root, "sdk-result.json")
+	fakeTeamup := filepath.Join(root, "teamup")
+	bridge := strings.Join([]string{
+		"#!" + node,
+		"const readline = require('node:readline');",
+		"const rl = readline.createInterface({ input: process.stdin });",
+		"let subject = '';",
+		"let updateChecks = 0;",
+		"rl.on('line', (line) => {",
+		"  const frame = JSON.parse(line);",
+		"  if (frame.kind === 'hello') {",
+		"    subject = frame.payload.session_id;",
+		"    process.stdout.write(JSON.stringify({ version: 1, kind: 'event', method: 'bridge.ready', payload: { adapter_id: 'teamup.copilot', adapter_version: '1', native_subject: subject, chat_enabled: true } }) + '\\n');",
+		"  } else if (frame.kind === 'request') {",
+		"    let payload;",
+		"    if (frame.method === 'bridge.ping') payload = { ok: true, chat_enabled: true };",
+		"    else if (frame.method === 'chat.onboard') payload = { member_id: 'member-root', channel_ids: ['channel-1'], instructions: [{ channel_id: 'channel-1', text: 'Use exact evidence.', revision: 1 }] };",
+		"    else if (frame.method === 'chat.status') payload = { attached: true, connected: true, attachment: { member_id: 'member-root', channel_ids: ['channel-1'], instructions: [] } };",
+		"    else if (frame.method === 'chat.instruction_updates') payload = { changed: ++updateChecks === 1 };",
+		"    else payload = {};",
+		"    process.stdout.write(JSON.stringify({ version: 1, kind: 'response', id: frame.id, payload }) + '\\n');",
+		"  } else if (frame.kind === 'goodbye') process.exit(0);",
+		"});",
+	}, "\n") + "\n"
+	if err := os.WriteFile(fakeTeamup, []byte(bridge), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	moduleDirectory := filepath.Join(root, "node_modules", "@github", "copilot-sdk")
+	if err := os.MkdirAll(moduleDirectory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(moduleDirectory, "package.json"), []byte("{\"type\":\"module\",\"exports\":{\"./extension\":\"./extension.mjs\"}}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeSDK := strings.Join([]string{
+		"import { writeFileSync } from 'node:fs';",
+		"export async function joinSession(options) {",
+		"  if (options.tools.length !== 8) throw new Error('missing Teamup tools');",
+		"  const listeners = new Map();",
+		"  const session = { sessionId: '" + testCopilotSession + "', log: async () => {}, on: (name, callback) => { listeners.set(name, callback); return () => {}; } };",
+		"  setTimeout(async () => {",
+		"    const result = {};",
+		"    try {",
+		"      const start = await options.hooks.onSessionStart({ sessionId: session.sessionId }, { sessionId: session.sessionId });",
+		"      result.initialContext = start?.additionalContext;",
+		"      result.denied = await options.hooks.onPreToolUse({ toolName: 'teamup_status', sessionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }, { sessionId: session.sessionId, toolCallId: 'deny-1' });",
+		"      result.allowed = await options.hooks.onPreToolUse({ toolName: 'teamup_status', sessionId: session.sessionId }, { sessionId: session.sessionId, toolCallId: 'allow-1' });",
+		"      const tool = options.tools.find((candidate) => candidate.name === 'teamup_status');",
+		"      result.toolResult = await tool.handler({}, { sessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', toolCallId: 'allow-1' });",
+		"      result.updateNotice = await options.hooks.onUserPromptSubmitted({ sessionId: session.sessionId }, { sessionId: session.sessionId });",
+		"      result.unchangedNotice = await options.hooks.onUserPromptSubmitted({ sessionId: session.sessionId }, { sessionId: session.sessionId });",
+		"      try { await tool.handler({}, { sessionId: session.sessionId, toolCallId: 'allow-1' }); result.replayDenied = false; } catch { result.replayDenied = true; }",
+		"      try { await tool.handler({}, { sessionId: session.sessionId, toolCallId: 'bypass-1' }); result.bypassDenied = false; } catch { result.bypassDenied = true; }",
+		"    } catch (error) { result.error = String(error?.stack ?? error); }",
+		"    writeFileSync(process.env.TEAMUP_SDK_RESULT, JSON.stringify(result));",
+		"    listeners.get('session.shutdown')?.();",
+		"  }, 50);",
+		"  return session;",
+		"}",
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(moduleDirectory, "extension.mjs"), []byte(fakeSDK), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanBootstrap(root, fakeTeamup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(root, plan); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, node, plan.Changes[0].Path)
+	command.Dir = root
+	command.Env = append(os.Environ(), "TEAMUP_SDK_RESULT="+resultPath)
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	command.Stdout, command.Stderr = &output, &output
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var data []byte
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		data, err = os.ReadFile(resultPath)
+		if err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_ = stdin.Close()
+	if waitErr := command.Wait(); waitErr != nil {
+		t.Fatalf("extension authorization fixture failed: %v\n%s", waitErr, output.String())
+	}
+	if err != nil {
+		t.Fatalf("authorization result missing: %v\n%s", err, output.String())
+	}
+	var result struct {
+		InitialContext string `json:"initialContext"`
+		Denied         struct {
+			PermissionDecision string `json:"permissionDecision"`
+		} `json:"denied"`
+		Allowed struct {
+			PermissionDecision string `json:"permissionDecision"`
+		} `json:"allowed"`
+		ToolResult struct {
+			Text string `json:"textResultForLlm"`
+		} `json:"toolResult"`
+		UpdateNotice struct {
+			AdditionalContext string `json:"additionalContext"`
+		} `json:"updateNotice"`
+		UnchangedNotice any    `json:"unchangedNotice"`
+		ReplayDenied    bool   `json:"replayDenied"`
+		BypassDenied    bool   `json:"bypassDenied"`
+		Error           string `json:"error"`
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Error != "" || result.Denied.PermissionDecision != "deny" || result.Allowed.PermissionDecision != "allow" || !result.ReplayDenied || !result.BypassDenied {
+		t.Fatalf("authorization result = %s", data)
+	}
+	if !strings.Contains(result.InitialContext, "Use exact evidence.") || strings.Contains(result.InitialContext, testCopilotSession) {
+		t.Fatalf("initial context = %q", result.InitialContext)
+	}
+	if !strings.Contains(result.ToolResult.Text, "member-root") || strings.Contains(result.ToolResult.Text, testCopilotSession) {
+		t.Fatalf("tool result = %q", result.ToolResult.Text)
+	}
+	if !strings.Contains(result.UpdateNotice.AdditionalContext, "teamup_read_instructions") ||
+		strings.Contains(result.UpdateNotice.AdditionalContext, "Use exact evidence.") || result.UnchangedNotice != nil {
+		t.Fatalf("instruction notices = %s", data)
 	}
 }
 
@@ -366,7 +509,7 @@ func TestGeneratedCopilotExtensionKillsBridgeThatClosesOutput(t *testing.T) {
 		"process.stdin.once(\"data\", (data) => {",
 		"  const hello = JSON.parse(String(data).split(\"\\n\")[0]);",
 		"  writeFileSync(process.env.TEAMUP_FAKE_PID, String(process.pid));",
-		"  process.stdout.write(JSON.stringify({ version: 1, kind: \"event\", method: \"bridge.ready\", payload: { adapter_id: \"teamup.copilot\", adapter_version: \"1\", native_subject: hello.payload.session_id, chat_enabled: false } }) + \"\\n\", () => process.stdout.end());",
+		"  process.stdout.write(JSON.stringify({ version: 1, kind: \"event\", method: \"bridge.ready\", payload: { adapter_id: \"teamup.copilot\", adapter_version: \"1\", native_subject: hello.payload.session_id, chat_enabled: true } }) + \"\\n\", () => process.stdout.end());",
 		"  setInterval(() => {}, 1000);",
 		"});",
 	}, "\n") + "\n"
@@ -473,7 +616,7 @@ func TestGeneratedCopilotExtensionTimesOutAndKillsUnresponsiveBridge(t *testing.
 	fakeSDK := strings.Join([]string{
 		"import { appendFileSync } from \"node:fs\";",
 		"export async function joinSession(options) {",
-		"  if (options.tools.length !== 0) throw new Error(\"tools enabled\");",
+		"  if (options.tools.length !== 8) throw new Error(\"C2 tools missing\");",
 		"  return {",
 		"    sessionId: \"" + testCopilotSession + "\",",
 		"    log: async (message) => appendFileSync(process.env.TEAMUP_FAKE_LOG, String(message) + \"\\n\"),",

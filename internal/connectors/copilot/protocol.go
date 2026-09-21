@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -52,14 +53,12 @@ type FrameError struct {
 }
 
 // Hello is supplied by the harness-owned project extension. SessionID comes
-// from joinSession(), never from a model tool argument. InvocationSessionID is
-// retained for the C2 root/subagent authorization gate and may be absent until
-// that exact-version gate selects a trusted signal.
+// from joinSession(), never from a model tool argument or tool-handler
+// invocation identity.
 type Hello struct {
-	SessionID           string `json:"session_id"`
-	InvocationSessionID string `json:"invocation_session_id,omitempty"`
-	ProjectRoot         string `json:"project_root"`
-	ExtensionPID        int    `json:"extension_pid"`
+	SessionID    string `json:"session_id"`
+	ProjectRoot  string `json:"project_root"`
+	ExtensionPID int    `json:"extension_pid"`
 }
 
 func NewFrame(kind string) Frame {
@@ -122,15 +121,6 @@ func (hello Hello) Validate() error {
 	canonical, err := canonicalSessionID(hello.SessionID)
 	if err != nil || canonical != hello.SessionID {
 		return errors.New("Copilot session_id must be a canonical UUID")
-	}
-	if hello.InvocationSessionID != "" {
-		invocation, invocationErr := canonicalSessionID(hello.InvocationSessionID)
-		if invocationErr != nil || invocation != hello.InvocationSessionID {
-			return errors.New("Copilot invocation_session_id must be a canonical UUID when present")
-		}
-		if invocation != canonical {
-			return errors.New("Copilot invocation_session_id does not match the foreground session")
-		}
 	}
 	if !filepath.IsAbs(hello.ProjectRoot) || filepath.Clean(hello.ProjectRoot) != hello.ProjectRoot ||
 		strings.ContainsRune(hello.ProjectRoot, 0) || len(hello.ProjectRoot) > 4096 {
@@ -271,10 +261,38 @@ func DecodePayload(raw json.RawMessage, target any) error {
 	return nil
 }
 
-// RunBridge implements the C1 transport/lifecycle slice. It proves the
-// harness-owned hello and bounded duplex request framing without attaching a
-// Teamup member or advertising model-facing chat tools; those remain gated on
-// the C2 invocation and instruction-onboarding evidence.
+type bridgeState struct {
+	mu        sync.Mutex
+	onboarded bool
+}
+
+type publicAttachment struct {
+	MemberID     string        `json:"member_id"`
+	ChannelIDs   []string      `json:"channel_ids"`
+	Instructions []instruction `json:"instructions"`
+}
+
+func modelAttachment(value attachment) publicAttachment {
+	return publicAttachment{
+		MemberID: value.MemberID, ChannelIDs: value.ChannelIDs, Instructions: value.Instructions,
+	}
+}
+
+func (state *bridgeState) markOnboarded() {
+	state.mu.Lock()
+	state.onboarded = true
+	state.mu.Unlock()
+}
+
+func (state *bridgeState) isOnboarded() bool {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return state.onboarded
+}
+
+// RunBridge binds the SDK-owned native UUID to one Teamup agent session. The
+// private bridge never accepts project or subject identity from a model-facing
+// tool request.
 func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -309,9 +327,32 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 	if err := DecodePayload(first.Payload, &hello); err != nil {
 		return fmt.Errorf("decode Copilot bridge hello: %w", err)
 	}
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("resolve Copilot bridge working directory: %w", err)
+	}
+	workingDirectory, err = filepath.EvalSymlinks(workingDirectory)
+	if err != nil {
+		return fmt.Errorf("resolve Copilot bridge project root: %w", err)
+	}
+	helloRoot, err := filepath.EvalSymlinks(hello.ProjectRoot)
+	if err != nil || filepath.Clean(helloRoot) != filepath.Clean(workingDirectory) {
+		return errors.New("Copilot bridge project root does not match its working directory")
+	}
+	bridgeCtx, cancelBridge := context.WithCancel(ctx)
+	defer cancelBridge()
+	room, err := newCopilotRoom(bridgeCtx, helloRoot, hello.SessionID)
+	if err != nil {
+		return fmt.Errorf("attach Copilot Teamup room: %w", err)
+	}
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), roomRequestTimeout)
+		defer cancel()
+		_ = room.Close(closeCtx)
+	}()
 	ready, _ := json.Marshal(map[string]any{
 		"adapter_id": AdapterID, "adapter_version": AdapterVersion,
-		"native_subject": hello.SessionID, "chat_enabled": false,
+		"native_subject": hello.SessionID, "chat_enabled": true,
 	})
 	if err := encoder.Encode(Frame{
 		Version: BridgeProtocolVersion, Kind: "event", Method: "bridge.ready", Payload: ready,
@@ -319,6 +360,7 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 		return err
 	}
 
+	state := &bridgeState{}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -338,14 +380,7 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 		case "goodbye":
 			return nil
 		case "request":
-			response := Frame{Version: BridgeProtocolVersion, Kind: "response", ID: frame.ID}
-			if frame.Method == "bridge.ping" {
-				response.Payload = json.RawMessage(`{"ok":true,"chat_enabled":false}`)
-			} else {
-				response.Error = &FrameError{
-					Code: "not_ready", Message: "Copilot Teamup chat is disabled until the C2 authorization gates pass",
-				}
-			}
+			response := handleBridgeRequest(ctx, room, state, frame)
 			if err := encoder.Encode(response); err != nil {
 				return err
 			}
@@ -353,4 +388,140 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 			return fmt.Errorf("unexpected Copilot bridge %s frame", frame.Kind)
 		}
 	}
+}
+
+func handleBridgeRequest(ctx context.Context, room *copilotRoom, state *bridgeState, frame Frame) Frame {
+	response := Frame{Version: BridgeProtocolVersion, Kind: "response", ID: frame.ID}
+	result, err := dispatchBridgeRequest(ctx, room, state, frame.Method, frame.Payload)
+	if err != nil {
+		message := strings.TrimSpace(err.Error())
+		if len(message) > 512 {
+			message = message[:512]
+		}
+		response.Error = &FrameError{Code: "request_failed", Message: message}
+		return response
+	}
+	payload, marshalErr := json.Marshal(result)
+	if marshalErr != nil {
+		response.Error = &FrameError{Code: "internal_error", Message: "encode Copilot bridge response"}
+		return response
+	}
+	if len(payload) > MaxBridgePayloadBytes {
+		response.Error = &FrameError{Code: "response_too_large", Message: "Teamup response is too large; narrow or paginate the request"}
+		return response
+	}
+	response.Payload = payload
+	return response
+}
+
+func dispatchBridgeRequest(ctx context.Context, room *copilotRoom, state *bridgeState, method string, payload json.RawMessage) (any, error) {
+	requestCtx, cancel := context.WithTimeout(ctx, roomRequestTimeout)
+	defer cancel()
+	switch method {
+	case "bridge.ping":
+		return map[string]any{"ok": true, "chat_enabled": true}, nil
+	case "chat.onboard":
+		if err := requireEmptyPayload(payload); err != nil {
+			return nil, err
+		}
+		value, err := room.refreshAndAttachment(requestCtx)
+		if err == nil {
+			state.markOnboarded()
+		}
+		return modelAttachment(value), err
+	case "chat.status":
+		if err := requireEmptyPayload(payload); err != nil {
+			return nil, err
+		}
+		value, err := room.refreshAndAttachment(requestCtx)
+		if err == nil {
+			state.markOnboarded()
+		}
+		return map[string]any{"attached": err == nil, "connected": err == nil, "attachment": modelAttachment(value)}, err
+	case "chat.instructions":
+		if err := requireEmptyPayload(payload); err != nil {
+			return nil, err
+		}
+		value, err := room.refreshAndAttachment(requestCtx)
+		if err == nil {
+			state.markOnboarded()
+		}
+		return modelAttachment(value), err
+	case "chat.snapshot":
+		if err := requireEmptyPayload(payload); err != nil {
+			return nil, err
+		}
+		value, err := room.snapshot(requestCtx)
+		if err == nil {
+			state.markOnboarded()
+		}
+		return value, err
+	case "chat.history":
+		var input historyInput
+		if err := DecodePayload(payload, &input); err != nil {
+			return nil, err
+		}
+		value, err := room.history(requestCtx, input, false)
+		if err == nil {
+			state.markOnboarded()
+		}
+		return value, err
+	case "chat.inbox":
+		var input historyInput
+		if err := DecodePayload(payload, &input); err != nil {
+			return nil, err
+		}
+		if input.ChannelID != "" || input.SenderMemberID != "" || input.RecipientMemberID != "" || input.ReplyToMessageID != "" || input.Importance != "" {
+			return nil, errors.New("inbox accepts only sequence and limit filters")
+		}
+		value, err := room.history(requestCtx, input, true)
+		if err == nil {
+			state.markOnboarded()
+		}
+		return value, err
+	case "chat.instruction_updates":
+		if err := requireEmptyPayload(payload); err != nil {
+			return nil, err
+		}
+		return map[string]any{"changed": len(room.takeInstructionUpdates()) > 0}, nil
+	case "chat.send":
+		if !state.isOnboarded() {
+			return nil, errors.New("Teamup onboarding is not complete; use a read tool first")
+		}
+		var input sendInput
+		if err := DecodePayload(payload, &input); err != nil {
+			return nil, err
+		}
+		return room.send(requestCtx, input)
+	case "chat.reply":
+		if !state.isOnboarded() {
+			return nil, errors.New("Teamup onboarding is not complete; use a read tool first")
+		}
+		var input sendInput
+		if err := DecodePayload(payload, &input); err != nil {
+			return nil, err
+		}
+		if input.ReplyToMessageID == "" {
+			return nil, errors.New("reply_to_message_id is required")
+		}
+		return room.send(requestCtx, input)
+	case "chat.acknowledge":
+		if !state.isOnboarded() {
+			return nil, errors.New("Teamup onboarding is not complete; use a read tool first")
+		}
+		var input struct {
+			ThroughSequence int64 `json:"through_sequence"`
+		}
+		if err := DecodePayload(payload, &input); err != nil {
+			return nil, err
+		}
+		return room.acknowledge(requestCtx, input.ThroughSequence)
+	default:
+		return nil, errors.New("unsupported Copilot bridge method")
+	}
+}
+
+func requireEmptyPayload(payload json.RawMessage) error {
+	var input struct{}
+	return DecodePayload(payload, &input)
 }
