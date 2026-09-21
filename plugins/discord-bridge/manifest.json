@@ -1,0 +1,17 @@
+{
+  "manifest_version": 1,
+  "plugin_id": "teamup.discord-bridge",
+  "component_kind": "service",
+  "display_name": "Teamup Discord Bridge",
+  "plugin_version": "0.1.0-dev",
+  "protocol": {"min": 1, "max": 1},
+  "entrypoint": {"executable": "teamup-discord-bridge", "arguments": []},
+  "startup_modes": ["manual", "with_project"],
+  "requested_permissions": ["service.publish", "room.read", "events.read", "bridge.messages"],
+  "operations": [],
+  "resource_disclosures": {
+    "network": "Connects to the project-local Teamup Unix socket and to Discord Gateway and API endpoints. It opens no inbound network listener.",
+    "files": "Reads one owner-selected configuration and private bot-token file, and writes one SQLite database in the configured private state directory.",
+    "processes": "Runs as one Teamup-owned service process and starts no child processes."
+  }
+}
