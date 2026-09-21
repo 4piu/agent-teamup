@@ -15,7 +15,27 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
+	"github.com/4piu/agent-teamup/internal/notices"
 )
+
+func TestLicensesWritesEmbeddedThirdPartyNotices(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"licenses"}, nil, &stdout, &stderr); code != ExitOK || stderr.Len() != 0 {
+		t.Fatalf("licenses exit=%d stderr=%q", code, stderr.String())
+	}
+	if stdout.String() != notices.ThirdParty() || !strings.Contains(stdout.String(), "TEAMUP THIRD-PARTY SOFTWARE NOTICES") {
+		t.Fatal("licenses output did not equal the embedded inventory")
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run([]string{"licenses", "--json"}, nil, &stdout, &stderr); code != ExitUsage || stdout.Len() != 0 || stderr.String() != "teamup: usage: teamup licenses\n" {
+		t.Fatalf("invalid licenses invocation exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	stderr.Reset()
+	if code := Run([]string{"licenses"}, nil, failingWriter{}, &stderr); code != ExitFailure || stderr.String() != "teamup: write third-party notices: output failed\n" {
+		t.Fatalf("licenses write failure exit=%d stderr=%q", code, stderr.String())
+	}
+}
 
 func TestChatOptionGrammar(t *testing.T) {
 	parsed, err := parseChat([]string{"send", "--channel", "chn_x", "--to", "mem_a", "--to", "mem_b", "--text", "hello", "--allow-offline-agent", "--json"})

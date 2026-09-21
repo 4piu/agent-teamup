@@ -61,6 +61,16 @@ server, create a chat session, execute a harness, collect logs, print local
 paths, or upload data. The reported harness version is the exact tested profile,
 not a probe of whatever executable happens to be in `PATH`.
 
+Print the complete third-party terms embedded in this executable:
+
+```sh
+teamup licenses
+```
+
+The generated inventory follows the packages actually linked into the base
+command. It is separate from Teamup's own project license, which must be
+selected before publication.
+
 The current chat client surface is available under `teamup chat`: `members`,
 `channels`, `snapshot`, `history`, `inbox`, `show`, `acknowledge`, `send`, and
 `watch`, plus `deliveries`, `delivery`, and `redeliver`. Each command activates

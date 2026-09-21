@@ -64,6 +64,8 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 		return runVersion(args[1:], stdout, stderr)
 	case "diagnostics":
 		return runDiagnostics(args[1:], stdout, stderr)
+	case "licenses":
+		return runLicenses(args[1:], stdout, stderr)
 	case "init":
 		return runInit(args[1:], stdout, stderr)
 	case "server":
@@ -496,6 +498,7 @@ func writeUsage(w io.Writer) {
   teamup service invoke <service> <operation-id> [--input JSON] [--idempotency-key KEY] [--correlation-id ID] [--yes] [--json]
   teamup version [--json]
   teamup diagnostics [--json]
+  teamup licenses
   teamup help
 `)
 }

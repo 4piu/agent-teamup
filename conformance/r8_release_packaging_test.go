@@ -96,6 +96,18 @@ func TestR8BaseReleaseIsReproducible(t *testing.T) {
 	if got != want {
 		t.Fatalf("release version = %#v, want %#v", got, want)
 	}
+	noticeCommand := exec.Command(binaryPath, "licenses")
+	noticeOutput, err := noticeCommand.Output()
+	if err != nil {
+		t.Fatalf("release licenses command: %v", err)
+	}
+	wantNotices, err := os.ReadFile(filepath.Join(repository, "internal", "notices", "THIRD_PARTY_NOTICES.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(noticeOutput, wantNotices) {
+		t.Fatal("release executable did not embed the current third-party notice inventory")
+	}
 }
 
 func TestR8RootlessInstallUpgradeAndUninstall(t *testing.T) {

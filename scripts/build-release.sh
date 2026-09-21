@@ -44,7 +44,7 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_dir=$(CDPATH= cd -- "$script_dir/.." && pwd)
 [[ -f $repo_dir/go.mod ]] || fail "cannot locate repository go.mod"
 
-for command_name in go date install tar gzip sha256sum file ldd mktemp; do
+for command_name in go date install tar gzip sha256sum file ldd mktemp cmp; do
   command -v "$command_name" >/dev/null 2>&1 || fail "required command not found: $command_name"
 done
 
@@ -86,6 +86,10 @@ binary=$stage_dir/teamup
 module=github.com/4piu/agent-teamup/internal/buildinfo
 ldflags="-s -w -buildid= -X ${module}.Version=${version} -X ${module}.Commit=${commit} -X ${module}.BuildTime=${build_time}"
 
+"$repo_dir/scripts/generate-base-notices.sh" "$work_dir/generated-notices"
+cmp -s "$repo_dir/internal/notices/THIRD_PARTY_NOTICES.txt" "$work_dir/generated-notices" ||
+  fail "third-party notice inventory is stale; regenerate it before building a release"
+
 (
   cd -- "$repo_dir"
   env \
@@ -106,6 +110,9 @@ chmod 0755 -- "$binary"
 expected_json="{\"name\":\"teamup\",\"version\":\"${version}\",\"commit\":\"${commit}\",\"build_time\":\"${build_time}\"}"
 actual_json=$($binary version --json)
 [[ $actual_json == "$expected_json" ]] || fail "built executable reports unexpected version metadata"
+$binary licenses >"$work_dir/embedded-notices"
+cmp -s "$repo_dir/internal/notices/THIRD_PARTY_NOTICES.txt" "$work_dir/embedded-notices" ||
+  fail "built executable reports unexpected third-party notices"
 
 file_description=$(file --brief "$binary")
 grep -q 'ELF 64-bit LSB.*x86-64.*statically linked' <<<"$file_description" ||
