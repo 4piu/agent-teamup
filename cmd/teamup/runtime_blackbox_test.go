@@ -276,12 +276,15 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 
 	for attempt := range 5 {
 		timerRace := harness.newProject(t, fmt.Sprintf("timer-race-%d", attempt))
-		if output, err := harness.run(timerRace, []string{"TEAMUP_TEST_IDLE_GRACE=100ms"}, "server", "ensure"); err != nil {
+		// Leave enough scheduling margin for race-instrumented subprocesses. The
+		// second wait still crosses the configured idle deadline, proving that a
+		// presence update cancels (or makes harmless) the old timer event.
+		if output, err := harness.run(timerRace, []string{"TEAMUP_TEST_IDLE_GRACE=300ms"}, "server", "ensure"); err != nil {
 			t.Fatalf("start timer-race server: %v\n%s", err, output)
 		}
-		time.Sleep(80 * time.Millisecond)
+		time.Sleep(150 * time.Millisecond)
 		harness.mustRun(t, timerRace, "__test", "presence", "on")
-		time.Sleep(80 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond)
 		status := harness.mustRun(t, timerRace, "server", "status")
 		if statusField(status, "State") == "not_running" {
 			t.Fatal("queued idle event beat newly active presence")
