@@ -81,6 +81,11 @@ func TestRenderQueueMessageAndArguments(t *testing.T) {
 	if err != nil || !strings.Contains(rendered, "Teamup message msg_test") || !strings.Contains(rendered, message.Content.Text) {
 		t.Fatalf("rendered = %q, err %v", rendered, err)
 	}
+	if !strings.Contains(rendered, "does not itself require an acknowledgement or reply") ||
+		!strings.Contains(rendered, "results, questions, or blockers") ||
+		!strings.Contains(rendered, "reply to the sender or message other explicit recipients") {
+		t.Fatalf("native prompt can induce an acknowledgement loop: %q", rendered)
+	}
 	message.Content.Format = "text/html"
 	if _, err := renderQueueMessage(message); err == nil {
 		t.Fatal("unsupported format rendered")

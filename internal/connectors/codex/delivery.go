@@ -120,7 +120,7 @@ func renderQueueMessage(message messageDocument) (string, error) {
 	if message.Content.Format != "text/plain" && message.Content.Format != "text/markdown" {
 		return "", errors.New("unsupported message format")
 	}
-	return fmt.Sprintf("[Teamup message %s]\nChannel: %s\nFrom: %s\nImportance: %s\n\n%s\n\nUse Teamup tools to reply to the explicit sender or other intended recipients.",
+	return fmt.Sprintf("[Teamup message %s]\nChannel: %s\nFrom: %s\nImportance: %s\n\n%s\n\nDelivery through Teamup does not itself require an acknowledgement or reply. If the message requests a response, or you have substantive results, questions, or blockers to report, use Teamup tools to reply to the sender or message other explicit recipients.",
 		message.ID, message.ChannelID, message.SenderMemberID, message.Importance, message.Content.Text), nil
 }
 

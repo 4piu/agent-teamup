@@ -236,6 +236,23 @@ func TestCopilotBackgroundDeliveryClaimDoesNotReattach(t *testing.T) {
 	}
 }
 
+func TestRenderEnqueueMessageDoesNotDemandReply(t *testing.T) {
+	message := deliveryMessage{
+		ID: "msg_peer", SenderMemberID: "mem_sender", ChannelID: "chn_global", Importance: "normal",
+	}
+	message.Content.Format = "text/plain"
+	message.Content.Text = "C4_PEER_REPLY_OK"
+	prompt, err := renderEnqueueMessage(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(prompt, "does not itself require an acknowledgement or reply") ||
+		!strings.Contains(prompt, "results, questions, or blockers") ||
+		!strings.Contains(prompt, "reply to the sender or message other explicit recipients") {
+		t.Fatalf("native prompt can induce an acknowledgement loop: %q", prompt)
+	}
+}
+
 func TestCopilotStatusMethodAndReactiveFreshness(t *testing.T) {
 	transport := &deliveryTransport{}
 	room := deliveryTestRoom(transport)
