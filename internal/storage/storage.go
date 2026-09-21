@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/identity"
-	_ "modernc.org/sqlite"
 )
 
 const (
@@ -65,7 +64,8 @@ func OpenWithOptions(projectID, path string, opts Options) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve database path: %w", err)
 	}
-	if err := prepareDatabaseFile(absPath); err != nil {
+	created, err := prepareDatabaseFile(absPath)
+	if err != nil {
 		return nil, err
 	}
 
@@ -87,6 +87,13 @@ func OpenWithOptions(projectID, path string, opts Options) (*Store, error) {
 	if err := db.PingContext(ctx); err != nil {
 		return cleanup(fmt.Errorf("connect sqlite: %w", err))
 	}
+	bound := false
+	if !created {
+		bound, err = verifyProjectBinding(ctx, db, projectID)
+		if err != nil {
+			return cleanup(err)
+		}
+	}
 
 	migrationFS := opts.Migrations
 	if migrationFS == nil {
@@ -96,7 +103,16 @@ func OpenWithOptions(projectID, path string, opts Options) (*Store, error) {
 	if now == nil {
 		now = time.Now
 	}
-	if err := applyMigrations(ctx, db, migrationFS, now); err != nil {
+	var beforeMigration func(int, int) error
+	if !created && bound {
+		beforeMigration = func(_, _ int) error {
+			if err := createPreMigrationBackup(ctx, db, absPath, projectID); err != nil {
+				return fmt.Errorf("create pre-migration backup: %w", err)
+			}
+			return nil
+		}
+	}
+	if err := applyMigrations(ctx, db, migrationFS, now, beforeMigration); err != nil {
 		return cleanup(err)
 	}
 	if err := store.bindProject(ctx, now().UTC().UnixMicro()); err != nil {
@@ -129,6 +145,44 @@ func (s *Store) Close() error {
 	return s.closeErr
 }
 
+func verifyProjectBinding(ctx context.Context, db *sql.DB, projectID string) (bool, error) {
+	var exists int
+	if err := db.QueryRowContext(ctx,
+		"SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'project_metadata'",
+	).Scan(&exists); err != nil {
+		return false, fmt.Errorf("inspect project metadata: %w", err)
+	}
+	if exists == 0 {
+		var tables int
+		if err := db.QueryRowContext(ctx,
+			"SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+		).Scan(&tables); err != nil {
+			return false, fmt.Errorf("inspect unbound database: %w", err)
+		}
+		if tables == 0 {
+			return false, nil
+		}
+		return false, errors.New("existing database is missing project metadata")
+	}
+	var existing string
+	err := db.QueryRowContext(ctx,
+		"SELECT project_id FROM project_metadata WHERE singleton = 1",
+	).Scan(&existing)
+	if errors.Is(err, sql.ErrNoRows) {
+		// A crash or failed later migration can leave the initial schema committed
+		// before the first project bind. It has no project-owned rows yet and may
+		// safely resume the original initialization path.
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read project metadata: %w", err)
+	}
+	if existing != projectID {
+		return false, fmt.Errorf("%w: have %q, requested %q", ErrWrongProject, existing, projectID)
+	}
+	return true, nil
+}
+
 func (s *Store) bindProject(ctx context.Context, createdAtUS int64) error {
 	tx, err := s.BeginWrite(ctx)
 	if err != nil {
@@ -159,48 +213,48 @@ func (s *Store) bindProject(ctx context.Context, createdAtUS int64) error {
 	return nil
 }
 
-func prepareDatabaseFile(path string) error {
+func prepareDatabaseFile(path string) (bool, error) {
 	directory := filepath.Dir(path)
 	directoryWasMissing := false
 	if _, err := os.Lstat(directory); errors.Is(err, os.ErrNotExist) {
 		directoryWasMissing = true
 	} else if err != nil {
-		return fmt.Errorf("inspect database directory: %w", err)
+		return false, fmt.Errorf("inspect database directory: %w", err)
 	}
 	if directoryWasMissing {
 		if err := os.MkdirAll(directory, 0o700); err != nil {
-			return fmt.Errorf("create database directory: %w", err)
+			return false, fmt.Errorf("create database directory: %w", err)
 		}
 		// Mkdir honors the ambient umask. Ensure a newly created private root has
 		// the selected mode rather than relying on process-global state.
 		if err := os.Chmod(directory, 0o700); err != nil {
-			return fmt.Errorf("secure database directory: %w", err)
+			return false, fmt.Errorf("secure database directory: %w", err)
 		}
 	}
 	if err := validatePrivatePath(directory, true); err != nil {
-		return fmt.Errorf("unsafe database directory: %w", err)
+		return false, fmt.Errorf("unsafe database directory: %w", err)
 	}
 	info, err := os.Lstat(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		f, createErr := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 		if createErr != nil {
-			return fmt.Errorf("create database: %w", createErr)
+			return false, fmt.Errorf("create database: %w", createErr)
 		}
 		if closeErr := f.Close(); closeErr != nil {
-			return fmt.Errorf("close new database: %w", closeErr)
+			return false, fmt.Errorf("close new database: %w", closeErr)
 		}
-		return nil
+		return true, nil
 	case err != nil:
-		return fmt.Errorf("inspect database: %w", err)
+		return false, fmt.Errorf("inspect database: %w", err)
 	case !info.Mode().IsRegular():
-		return fmt.Errorf("database path is not a regular file: %s", path)
+		return false, fmt.Errorf("database path is not a regular file: %s", path)
 	case info.Mode().Perm()&0o077 != 0:
-		return fmt.Errorf("database path is group/world accessible: %s", path)
+		return false, fmt.Errorf("database path is group/world accessible: %s", path)
 	case !ownedByEffectiveUser(info):
-		return fmt.Errorf("database path is owned by another user: %s", path)
+		return false, fmt.Errorf("database path is owned by another user: %s", path)
 	default:
-		return nil
+		return false, nil
 	}
 }
 

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -56,6 +57,9 @@ func TestOpenFreshReopenAndSettings(t *testing.T) {
 	}
 	if got := directoryInfo.Mode().Perm(); got != 0o700 {
 		t.Fatalf("database directory mode = %o, want 700", got)
+	}
+	if _, err := os.Stat(PreMigrationBackupPath(path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("fresh database created pre-migration backup: %v", err)
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
@@ -352,6 +356,266 @@ THIS IS NOT SQL;
 	}
 	if count != 0 {
 		t.Fatal("failed migration was recorded")
+	}
+	working := migrationMapFS(t)
+	working["migrations/0002_recovered.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE recovered_after_failure(value TEXT) STRICT;\n")}
+	recovered, err := OpenWithOptions(testProjectA, path, Options{Migrations: working})
+	if err != nil {
+		t.Fatalf("retry after failed fresh migration: %v", err)
+	}
+	defer recovered.Close()
+	assertSingleText(t, recovered.DB(), "SELECT project_id FROM project_metadata WHERE singleton = 1", testProjectA)
+	assertSingleInt(t, recovered.DB(), "SELECT count(*) FROM schema_migrations", 2)
+}
+
+func TestPreMigrationBackupCapturesWALAndSupportsExplicitRecovery(t *testing.T) {
+	base := migrationMapFS(t)
+	withSecond := cloneMapFS(base)
+	withSecond["migrations/0002_backup_probe.sql"] = &fstest.MapFile{Data: []byte(`
+CREATE TABLE migration_two_probe(value TEXT PRIMARY KEY) STRICT;
+INSERT INTO migration_two_probe(value) VALUES('migrated');
+`)}
+	path := privateDBPath(t)
+	oldStore, err := OpenWithOptions(testProjectA, path, Options{Migrations: base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oldStore.DB().Exec("PRAGMA wal_autocheckpoint = 0"); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, oldStore.DB(), "CREATE TABLE backup_probe(value TEXT PRIMARY KEY) STRICT")
+	mustExec(t, oldStore.DB(), "INSERT INTO backup_probe(value) VALUES(?)", "committed-in-wal")
+	walInfo, err := os.Stat(path + "-wal")
+	if err != nil || walInfo.Size() == 0 {
+		t.Fatalf("expected committed WAL before migration: info=%v err=%v", walInfo, err)
+	}
+
+	newStore, err := OpenWithOptions(testProjectA, path, Options{Migrations: withSecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupPath := PreMigrationBackupPath(path)
+	backupInfo, err := os.Stat(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if backupInfo.Mode().Perm() != 0o600 || !backupInfo.Mode().IsRegular() {
+		t.Fatalf("backup mode = %v, want private regular file", backupInfo.Mode())
+	}
+	backupBeforeReopen, err := os.ReadFile(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupDB, err := sql.Open("sqlite", "file:"+backupPath+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var value string
+	if err := backupDB.QueryRow("SELECT value FROM backup_probe").Scan(&value); err != nil || value != "committed-in-wal" {
+		t.Fatalf("backup WAL value=%q err=%v", value, err)
+	}
+	assertSingleInt(t, backupDB, "SELECT count(*) FROM schema_migrations", 1)
+	assertSingleText(t, backupDB, "PRAGMA integrity_check", "ok")
+	assertSingleInt(t, backupDB, "SELECT count(*) FROM pragma_foreign_key_check", 0)
+	if err := backupDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertSingleInt(t, newStore.DB(), "SELECT count(*) FROM schema_migrations", 2)
+	assertSingleText(t, newStore.DB(), "SELECT value FROM migration_two_probe", "migrated")
+
+	if err := newStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenWithOptions(testProjectA, path, Options{Migrations: withSecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+	backupAfterReopen, err := os.ReadFile(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(backupBeforeReopen, backupAfterReopen) {
+		t.Fatal("open without pending migrations replaced the recovery backup")
+	}
+	if err := oldStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	failedPath := path + ".failed"
+	if err := os.Rename(path, failedPath); err != nil {
+		t.Fatal(err)
+	}
+	for _, sidecar := range []string{path + "-wal", path + "-shm"} {
+		if err := os.Remove(sidecar); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	backupBytes, err := os.ReadFile(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, backupBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := OpenWithOptions(testProjectA, path, Options{Migrations: base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	if err := restored.DB().QueryRow("SELECT value FROM backup_probe").Scan(&value); err != nil || value != "committed-in-wal" {
+		t.Fatalf("restored value=%q err=%v", value, err)
+	}
+	assertSingleInt(t, restored.DB(), "SELECT count(*) FROM schema_migrations", 1)
+	var tableCount int
+	if err := restored.DB().QueryRow("SELECT count(*) FROM sqlite_schema WHERE name = 'migration_two_probe'").Scan(&tableCount); err != nil {
+		t.Fatal(err)
+	}
+	if tableCount != 0 {
+		t.Fatal("explicit recovery retained the newer schema")
+	}
+	if _, err := os.Stat(failedPath); err != nil {
+		t.Fatalf("explicit recovery did not preserve failed/current database: %v", err)
+	}
+}
+
+func TestPreMigrationBackupFailureAndWrongProjectBlockBeforeMutation(t *testing.T) {
+	base := migrationMapFS(t)
+	withSecond := cloneMapFS(base)
+	withSecond["migrations/0002_probe.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE migration_two_probe(value TEXT) STRICT;\n")}
+
+	t.Run("backup publication failure", func(t *testing.T) {
+		path := privateDBPath(t)
+		store, err := OpenWithOptions(testProjectA, path, Options{Migrations: base})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(PreMigrationBackupPath(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := OpenWithOptions(testProjectA, path, Options{Migrations: withSecond}); err == nil || !strings.Contains(err.Error(), "publish SQLite snapshot") {
+			t.Fatalf("migration with blocked backup error=%v", err)
+		}
+		assertDatabaseStayedAtMigrationOne(t, path)
+	})
+
+	t.Run("wrong project", func(t *testing.T) {
+		path := privateDBPath(t)
+		store, err := OpenWithOptions(testProjectA, path, Options{Migrations: base})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := OpenWithOptions(testProjectB, path, Options{Migrations: withSecond}); !errors.Is(err, ErrWrongProject) {
+			t.Fatalf("wrong-project pending migration error=%v", err)
+		}
+		if _, err := os.Stat(PreMigrationBackupPath(path)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("wrong-project open created backup: %v", err)
+		}
+		assertDatabaseStayedAtMigrationOne(t, path)
+	})
+}
+
+func TestBrokenMigrationRetainsUsablePreMigrationBackup(t *testing.T) {
+	base := migrationMapFS(t)
+	path := privateDBPath(t)
+	store, err := OpenWithOptions(testProjectA, path, Options{Migrations: base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, store.DB(), "CREATE TABLE recovery_probe(value TEXT PRIMARY KEY) STRICT")
+	mustExec(t, store.DB(), "INSERT INTO recovery_probe(value) VALUES('safe')")
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	broken := cloneMapFS(base)
+	broken["migrations/0002_broken.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE must_rollback(value TEXT) STRICT;\nTHIS IS NOT SQL;\n")}
+	if _, err := OpenWithOptions(testProjectA, path, Options{Migrations: broken}); err == nil {
+		t.Fatal("broken migration unexpectedly succeeded")
+	}
+	assertDatabaseStayedAtMigrationOne(t, path)
+	backupDB, err := sql.Open("sqlite", "file:"+PreMigrationBackupPath(path)+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backupDB.Close()
+	assertSingleText(t, backupDB, "PRAGMA integrity_check", "ok")
+	assertSingleText(t, backupDB, "SELECT value FROM recovery_probe", "safe")
+}
+
+func TestEveryPriorSchemaPrefixMigratesWithRepresentativeData(t *testing.T) {
+	for prefix := 1; prefix < 6; prefix++ {
+		t.Run(fmt.Sprintf("v%d_to_v6", prefix), func(t *testing.T) {
+			path := privateDBPath(t)
+			oldStore, err := OpenWithOptions(testProjectA, path, Options{Migrations: migrationPrefixFS(t, prefix)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			insertAgentMember(t, oldStore.DB(), testMemberA, "compatibility-worker")
+			mustExec(t, oldStore.DB(), `INSERT INTO channels(
+channel_id, name, is_global, status, created_at_us, updated_at_us
+) VALUES(?, 'compatibility', 0, 'active', 10, 10)`, testChannelA)
+			if err := oldStore.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			current, err := Open(testProjectA, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer current.Close()
+			assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 6)
+			assertSingleText(t, current.DB(), "PRAGMA integrity_check", "ok")
+			assertSingleInt(t, current.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
+			assertSingleText(t, current.DB(), "SELECT display_name FROM members WHERE member_id = '"+testMemberA+"'", "compatibility-worker")
+			assertSingleText(t, current.DB(), "SELECT name FROM channels WHERE channel_id = '"+testChannelA+"'", "compatibility")
+
+			backupDB, err := sql.Open("sqlite", "file:"+PreMigrationBackupPath(path)+"?mode=ro")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer backupDB.Close()
+			assertSingleInt(t, backupDB, "SELECT count(*) FROM schema_migrations", prefix)
+			assertSingleText(t, backupDB, "SELECT display_name FROM members WHERE member_id = '"+testMemberA+"'", "compatibility-worker")
+			assertSingleText(t, backupDB, "SELECT name FROM channels WHERE channel_id = '"+testChannelA+"'", "compatibility")
+			assertSingleText(t, backupDB, "PRAGMA integrity_check", "ok")
+		})
+	}
+}
+
+func assertDatabaseStayedAtMigrationOne(t *testing.T, path string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	assertSingleInt(t, db, "SELECT count(*) FROM schema_migrations", 1)
+	var tableCount int
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name = 'migration_two_probe' OR name = 'must_rollback'").Scan(&tableCount); err != nil {
+		t.Fatal(err)
+	}
+	if tableCount != 0 {
+		t.Fatal("migration mutated database before backup/project preflight completed")
+	}
+}
+
+func assertSingleText(t *testing.T, db *sql.DB, query string, want string) {
+	t.Helper()
+	var got string
+	if err := db.QueryRow(query).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("query %q = %q, want %q", query, got, want)
 	}
 }
 
@@ -824,6 +1088,34 @@ func migrationMapFS(t *testing.T) fstest.MapFS {
 		t.Fatal(err)
 	}
 	return fstest.MapFS{"migrations/0001_core.sql": &fstest.MapFile{Data: data}}
+}
+
+func migrationPrefixFS(t *testing.T, through int) fstest.MapFS {
+	t.Helper()
+	entries, err := fs.ReadDir(embeddedMigrations, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := make(fstest.MapFS)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+		var number int
+		if _, err := fmt.Sscanf(entry.Name(), "%04d_", &number); err != nil {
+			t.Fatalf("parse migration %q: %v", entry.Name(), err)
+		}
+		if number > through {
+			continue
+		}
+		name := "migrations/" + entry.Name()
+		data, err := fs.ReadFile(embeddedMigrations, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result[name] = &fstest.MapFile{Data: data}
+	}
+	return result
 }
 
 func cloneMapFS(source fstest.MapFS) fstest.MapFS {

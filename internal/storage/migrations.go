@@ -64,7 +64,7 @@ func loadMigrations(fsys fs.FS) ([]migration, error) {
 	return migrations, nil
 }
 
-func applyMigrations(ctx context.Context, db *sql.DB, migrationFS fs.FS, now func() time.Time) error {
+func applyMigrations(ctx context.Context, db *sql.DB, migrationFS fs.FS, now func() time.Time, before func(int, int) error) error {
 	migrations, err := loadMigrations(migrationFS)
 	if err != nil {
 		return err
@@ -92,6 +92,19 @@ func applyMigrations(ctx context.Context, db *sql.DB, migrationFS fs.FS, now fun
 			if _, ok := known[number]; !ok {
 				return fmt.Errorf("applied migrations missing predecessor %d", number)
 			}
+		}
+	}
+
+	firstPending := 0
+	for _, m := range migrations {
+		if _, ok := known[m.number]; !ok {
+			firstPending = m.number
+			break
+		}
+	}
+	if firstPending != 0 && before != nil {
+		if err := before(firstPending, len(migrations)); err != nil {
+			return err
 		}
 	}
 
