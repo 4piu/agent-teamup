@@ -170,12 +170,12 @@ func TestReadCanSettleWorkingTurnForReleaseRace(t *testing.T) {
 	}
 }
 
-func TestProtocolRunProducesV2ResponsesAndNotifications(t *testing.T) {
+func TestProtocolRunProducesPinnedAppServerResponsesAndNotifications(t *testing.T) {
 	ledger := testLedger(t)
 	input := strings.Join([]string{
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"test","version":"1"}}}`,
-		`{"jsonrpc":"2.0","method":"initialized","params":{}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"thread/start","params":{"cwd":"` + ledger.dir + `","sessionStartSource":"startup"}}`,
+		`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"test","version":"1"}}}`,
+		`{"method":"initialized","params":{}}`,
+		`{"id":2,"method":"thread/start","params":{"cwd":"` + ledger.dir + `","sessionStartSource":"startup"}}`,
 	}, "\n") + "\n"
 	var output bytes.Buffer
 	server := newServer(ledger, defaultScenario(), strings.NewReader(input), &output)
@@ -332,7 +332,7 @@ func handle(t *testing.T, server *server, id int, method string, params any) {
 
 func handleError(server *server, id int, method string, params any) error {
 	encoded, _ := json.Marshal(params)
-	return server.handle(request{JSONRPC: "2.0", ID: json.RawMessage(fmt.Sprint(id)), Method: method, Params: encoded})
+	return server.handle(request{ID: json.RawMessage(fmt.Sprint(id)), Method: method, Params: encoded})
 }
 
 func responseForID(t *testing.T, output *bytes.Buffer, id string) response {

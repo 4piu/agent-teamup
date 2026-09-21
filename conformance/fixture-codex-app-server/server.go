@@ -137,7 +137,7 @@ func (s *server) run() error {
 	for scanner.Scan() {
 		request, err := decodeRequest(scanner.Bytes())
 		if err != nil {
-			if writeErr := s.write(response{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{Code: -32700, Message: "parse error"}}); writeErr != nil {
+			if writeErr := s.write(response{ID: json.RawMessage("null"), Error: &rpcError{Code: -32700, Message: "parse error"}}); writeErr != nil {
 				return writeErr
 			}
 			continue
@@ -592,7 +592,7 @@ func (s *server) threadProjection(thread *loadedThread, includeTurns, forceNotLo
 	}
 	created := int64(1700000000) + thread.persisted.CreatedAt
 	return map[string]any{
-		"id": thread.persisted.ID, "sessionId": thread.persisted.ID, "source": "appServer",
+		"id": thread.persisted.ID, "sessionId": thread.persisted.ID, "source": "vscode",
 		"cwd": thread.cwd, "cliVersion": "0.153.4", "createdAt": created, "updatedAt": created,
 		"model": thread.model, "modelProvider": "fixture", "preview": "", "projectId": nil,
 		"ephemeral": false, "status": status, "turns": turns,
@@ -747,15 +747,15 @@ func (s *server) exitNow() error {
 }
 
 func (s *server) writeResult(id json.RawMessage, result any) error {
-	return s.write(response{JSONRPC: "2.0", ID: id, Result: result})
+	return s.write(response{ID: id, Result: result})
 }
 
 func (s *server) writeError(id json.RawMessage, code int, message string) error {
-	return s.write(response{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: message}})
+	return s.write(response{ID: id, Error: &rpcError{Code: code, Message: message}})
 }
 
 func (s *server) notify(method string, params any) error {
-	return s.write(notification{JSONRPC: "2.0", Method: method, Params: params})
+	return s.write(notification{Method: method, Params: params})
 }
 
 func (s *server) write(value any) error {

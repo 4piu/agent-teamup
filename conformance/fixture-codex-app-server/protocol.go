@@ -11,23 +11,20 @@ import (
 const maxProtocolLine = 1 << 20
 
 type request struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Method  string          `json:"method"`
-	Params  json.RawMessage `json:"params,omitempty"`
+	ID     json.RawMessage `json:"id,omitempty"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params,omitempty"`
 }
 
 type response struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id"`
-	Result  any             `json:"result,omitempty"`
-	Error   *rpcError       `json:"error,omitempty"`
+	ID     json.RawMessage `json:"id"`
+	Result any             `json:"result,omitempty"`
+	Error  *rpcError       `json:"error,omitempty"`
 }
 
 type notification struct {
-	JSONRPC string `json:"jsonrpc"`
-	Method  string `json:"method"`
-	Params  any    `json:"params"`
+	Method string `json:"method"`
+	Params any    `json:"params"`
 }
 
 type rpcError struct {
@@ -51,8 +48,8 @@ func decodeRequest(line []byte) (request, error) {
 	// Notifications intentionally omit an ID. The server loop ignores them;
 	// accepting them here lets clients complete the required `initialized`
 	// handshake without the fixture fabricating a parse-error response.
-	if value.JSONRPC != "2.0" || value.Method == "" {
-		return request{}, errors.New("invalid JSON-RPC request")
+	if value.Method == "" {
+		return request{}, errors.New("invalid App Server request")
 	}
 	return value, nil
 }

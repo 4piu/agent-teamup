@@ -37,10 +37,9 @@ type LaunchOptions struct {
 }
 
 type rpcResponse struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id"`
-	Result  json.RawMessage `json:"result"`
-	Error   *struct {
+	ID     json.RawMessage `json:"id"`
+	Result json.RawMessage `json:"result"`
+	Error  *struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
@@ -125,7 +124,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 		controller.Close(context.Background())
 		return nil, &ControllerError{Kind: ErrorProtocol, Method: "initialize", Message: "incompatible App Server identity"}
 	}
-	if err = controller.write(map[string]any{"jsonrpc": "2.0", "method": "initialized", "params": map[string]any{}}); err != nil {
+	if err = controller.write(map[string]any{"method": "initialized", "params": map[string]any{}}); err != nil {
 		controller.Close(context.Background())
 		return nil, err
 	}
@@ -386,7 +385,7 @@ func (c *Controller) call(ctx context.Context, method string, params any, target
 	}
 	c.pending[key] = responseChannel
 	c.mu.Unlock()
-	if err := c.write(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
+	if err := c.write(map[string]any{"id": id, "method": method, "params": params}); err != nil {
 		c.removePending(key)
 		return &ControllerError{Kind: ErrorTransport, Method: method, Message: "request write failed", OutcomeUnknown: effect, Cause: err}
 	}
@@ -439,17 +438,12 @@ func (c *Controller) readLoop(reader io.Reader) {
 	for scanner.Scan() {
 		line := append([]byte(nil), scanner.Bytes()...)
 		var header struct {
-			JSONRPC string          `json:"jsonrpc"`
-			ID      json.RawMessage `json:"id"`
-			Method  string          `json:"method"`
-			Params  json.RawMessage `json:"params"`
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
 		}
 		if err := json.Unmarshal(line, &header); err != nil {
-			c.fail(&ControllerError{Kind: ErrorProtocol, Message: "malformed JSON-RPC", Cause: err})
-			return
-		}
-		if header.JSONRPC != "2.0" {
-			c.fail(&ControllerError{Kind: ErrorProtocol, Message: "invalid JSON-RPC version"})
+			c.fail(&ControllerError{Kind: ErrorProtocol, Message: "malformed App Server message", Cause: err})
 			return
 		}
 		if len(header.ID) > 0 {
@@ -462,8 +456,8 @@ func (c *Controller) readLoop(reader io.Reader) {
 				c.fail(err)
 				return
 			}
-			if response.JSONRPC != "2.0" || !validResponseID(response.ID) || (len(response.Result) > 0) == (response.Error != nil) {
-				c.fail(&ControllerError{Kind: ErrorProtocol, Message: "invalid JSON-RPC response envelope"})
+			if !validResponseID(response.ID) || (len(response.Result) > 0) == (response.Error != nil) {
+				c.fail(&ControllerError{Kind: ErrorProtocol, Message: "invalid App Server response envelope"})
 				return
 			}
 			key := string(response.ID)
@@ -521,7 +515,7 @@ func (c *Controller) fail(err error) {
 
 func decodeThread(raw json.RawMessage, wantedID, wantedCWD string) (Thread, error) {
 	var thread Thread
-	if len(raw) == 0 || json.Unmarshal(raw, &thread) != nil || !canonicalID.MatchString(thread.ID) || thread.SessionID != thread.ID || thread.CLIVersion != PinnedVersion || thread.Source != "appServer" || thread.ParentThreadID != nil || validateCanonicalDirectory(thread.CWD) != nil {
+	if len(raw) == 0 || json.Unmarshal(raw, &thread) != nil || !canonicalID.MatchString(thread.ID) || thread.SessionID != thread.ID || thread.CLIVersion != PinnedVersion || !validRootSource(thread.Source) || thread.ParentThreadID != nil || validateCanonicalDirectory(thread.CWD) != nil {
 		return Thread{}, &ControllerError{Kind: ErrorProtocol, Message: "invalid thread response"}
 	}
 	if wantedID != "" && thread.ID != wantedID {
@@ -543,6 +537,16 @@ func decodeThread(raw json.RawMessage, wantedID, wantedCWD string) (Thread, erro
 	}
 	return thread, nil
 }
+
+func validRootSource(source string) bool {
+	switch source {
+	case "cli", "vscode", "exec", "appServer":
+		return true
+	default:
+		return false
+	}
+}
+
 func decodeObservation(envelope controllerEnvelope, wantedID, wantedCWD, wantedModel, wantedEffort, wantedSandbox string) (ControllerObservation, error) {
 	thread, err := decodeThread(envelope.Thread, wantedID, wantedCWD)
 	if err != nil {

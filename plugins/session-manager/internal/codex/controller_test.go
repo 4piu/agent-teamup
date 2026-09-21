@@ -368,7 +368,7 @@ func TestThreadIdentityRequiresPinnedRootEvidence(t *testing.T) {
 	base := func() map[string]any {
 		return map[string]any{
 			"id": id, "sessionId": id, "cliVersion": PinnedVersion,
-			"cwd": workspace, "source": "appServer", "parentThreadId": nil,
+			"cwd": workspace, "source": "vscode", "parentThreadId": nil,
 			"status": map[string]any{"type": "idle"}, "turns": []any{},
 		}
 	}
@@ -376,11 +376,19 @@ func TestThreadIdentityRequiresPinnedRootEvidence(t *testing.T) {
 	if _, err := decodeThread(valid, id, workspace); err != nil {
 		t.Fatalf("valid pinned root rejected: %v", err)
 	}
+	for _, source := range []string{"cli", "vscode", "exec", "appServer"} {
+		value := base()
+		value["source"] = source
+		raw, _ := json.Marshal(value)
+		if _, err := decodeThread(raw, id, workspace); err != nil {
+			t.Fatalf("documented root source %q rejected: %v", source, err)
+		}
+	}
 	for name, mutate := range map[string]func(map[string]any){
 		"session": func(value map[string]any) { value["sessionId"] = "00000000-0000-7000-8000-000000000003" },
 		"version": func(value map[string]any) { value["cliVersion"] = "0.153.40" },
 		"cwd":     func(value map[string]any) { value["cwd"] = workspace + "/.." },
-		"source":  func(value map[string]any) { value["source"] = "cli" },
+		"source":  func(value map[string]any) { value["source"] = "subAgent" },
 		"parent":  func(value map[string]any) { value["parentThreadId"] = "00000000-0000-7000-8000-000000000003" },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -440,7 +448,7 @@ func TestWireEnvelopeAndVersionValidation(t *testing.T) {
 	if !hasExactVersion("codex-app-server/0.153.4", PinnedVersion) || hasExactVersion("codex-app-server/0.153.40", PinnedVersion) {
 		t.Fatal("version token matching is not exact")
 	}
-	for _, line := range []string{`{"jsonrpc":"1.0","id":1,"result":{}}`, `{"jsonrpc":"2.0","id":"one","result":{}}`, `{"jsonrpc":"2.0","id":null,"result":{}}`, `{"jsonrpc":"2.0","id":0,"result":{}}`, `{"jsonrpc":"2.0","id":1.5,"result":{}}`, `{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":-1,"message":"both"}}`, `{"jsonrpc":"2.0","id":1}`} {
+	for _, line := range []string{`{"id":1,"method":"server/request","result":{}}`, `{"id":"one","result":{}}`, `{"id":null,"result":{}}`, `{"id":0,"result":{}}`, `{"id":1.5,"result":{}}`, `{"id":1,"result":{},"error":{"code":-1,"message":"both"}}`, `{"id":1}`} {
 		controller := &Controller{pending: make(map[string]chan pendingResponse), notify: make(chan struct{}, 1)}
 		controller.readLoop(strings.NewReader(line + "\n"))
 		controller.mu.Lock()
