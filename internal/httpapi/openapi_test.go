@@ -154,6 +154,15 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		method["minLength"] != float64(3) || method["maxLength"] != float64(200) {
 		t.Errorf("connector-defined method_id schema drifted: %#v", method)
 	}
+	messageSchema := schemas["Message"].(map[string]any)
+	messageRequired, _ := messageSchema["required"].([]any)
+	if !containsJSONText(messageRequired, "source") {
+		t.Errorf("Message.source is not required: %#v", messageRequired)
+	}
+	sourceSchema, _ := messageSchema["properties"].(map[string]any)["source"].(map[string]any)
+	if branches, _ := sourceSchema["anyOf"].([]any); len(branches) != 2 {
+		t.Errorf("Message.source is not the bridge-or-null union: %#v", sourceSchema)
+	}
 	eventType := schemas["PublicDurableEvent"].(map[string]any)["properties"].(map[string]any)["event_type"].(map[string]any)
 	events := map[string]bool{}
 	for _, value := range eventType["enum"].([]any) {
@@ -210,4 +219,13 @@ func resolveJSONPointer(root any, pointer string) any {
 		}
 	}
 	return value
+}
+
+func containsJSONText(values []any, wanted string) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
 }

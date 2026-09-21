@@ -413,7 +413,7 @@ type messageDocument struct {
 	SelectorProvenance json.RawMessage       `json:"selector_provenance,omitempty"`
 	CorrelationID      string                `json:"correlation_id,omitempty"`
 	CreatedAt          string                `json:"created_at"`
-	Source             *bridgeSourceDocument `json:"source,omitempty"`
+	Source             *bridgeSourceDocument `json:"source"`
 }
 
 func messageToDocument(value chat.Message) messageDocument {

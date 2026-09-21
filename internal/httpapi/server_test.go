@@ -221,6 +221,30 @@ func TestRoomResourcesMessageReplayAndOwnInbox(t *testing.T) {
 	if message.Code != http.StatusCreated {
 		t.Fatalf("message status=%d body=%s", message.Code, message.Body.String())
 	}
+	var admitted map[string]any
+	decodeResponse(t, message, &admitted)
+	createdMessage, _ := admitted["message"].(map[string]any)
+	messageID, _ := createdMessage["id"].(string)
+	if source, present := createdMessage["source"]; !present || source != nil || messageID == "" {
+		t.Fatalf("ordinary message source/id projection = %#v", createdMessage)
+	}
+	getMessage := fixture.request(http.MethodGet, "/v1/messages/"+messageID, "", handle, nil)
+	var fetchedMessage map[string]any
+	decodeResponse(t, getMessage, &fetchedMessage)
+	if source, present := fetchedMessage["source"]; getMessage.Code != http.StatusOK || !present || source != nil {
+		t.Fatalf("ordinary get source status=%d message=%#v", getMessage.Code, fetchedMessage)
+	}
+	listMessage := fixture.request(http.MethodGet, "/v1/messages?limit=1", "", handle, nil)
+	var messagePage map[string]any
+	decodeResponse(t, listMessage, &messagePage)
+	listed, _ := messagePage["messages"].([]any)
+	if listMessage.Code != http.StatusOK || len(listed) != 1 {
+		t.Fatalf("ordinary list status=%d page=%#v", listMessage.Code, messagePage)
+	}
+	listedMessage, _ := listed[0].(map[string]any)
+	if source, present := listedMessage["source"]; !present || source != nil {
+		t.Fatalf("ordinary list source status=%d message=%#v", listMessage.Code, listedMessage)
+	}
 	replay := fixture.request(http.MethodPost, "/v1/messages", body, handle, headers)
 	if replay.Code != http.StatusOK || !bytes.Contains(replay.Body.Bytes(), []byte(`"idempotency_replayed":true`)) {
 		t.Fatalf("replay status=%d body=%s", replay.Code, replay.Body.String())
