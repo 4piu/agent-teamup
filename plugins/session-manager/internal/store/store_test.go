@@ -98,6 +98,57 @@ func TestIdentityIdempotencyAndPhaseCAS(t *testing.T) {
 	}
 }
 
+func TestCorrelationAndObservedProjectionPersist(t *testing.T) {
+	s := testStore(t, testProjectID)
+	request := spawn("cmd_observed")
+	requestedAccount := "sha256:" + strings.Repeat("1", 64)
+	request.ProfileSnapshot = json.RawMessage(`{"model":"luna","reasoning_effort":"low","sandbox":"danger-full-access","account_context":"` + requestedAccount + `"}`)
+	binding, _, _, err := s.CreateSpawn(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetNativeIdentity(context.Background(), request.CommandID, request.SubjectNamespace, "thread-observed"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RecordCorrelation(context.Background(), request.CommandID, "native_identity_recorded", "onboarding_requested", "correlation-1"); err != nil {
+		t.Fatal(err)
+	}
+	afterFirst, _ := s.Get(context.Background(), binding.ID)
+	if err = s.RecordCorrelation(context.Background(), request.CommandID, "native_identity_recorded", "onboarding_requested", "correlation-1"); err != nil {
+		t.Fatalf("idempotent correlation: %v", err)
+	}
+	afterReplay, _ := s.Get(context.Background(), binding.ID)
+	if afterReplay.Revision != afterFirst.Revision {
+		t.Fatalf("correlation replay advanced revision %d -> %d", afterFirst.Revision, afterReplay.Revision)
+	}
+	if err = s.RecordCorrelation(context.Background(), request.CommandID, "native_identity_recorded", "onboarding_requested", "correlation-2"); !errors.Is(err, ErrCommandConflict) {
+		t.Fatalf("correlation replacement=%v", err)
+	}
+	journal, found, err := s.Journal(context.Background(), request.CommandID)
+	if err != nil || !found || journal.CorrelationKey != "correlation-1" || journal.Phase != "onboarding_requested" {
+		t.Fatalf("journal=%+v found=%v err=%v", journal, found, err)
+	}
+	member := "member-observed"
+	model, effort, sandbox, account := "luna", "low", "danger-full-access", "sha256:"+strings.Repeat("2", 64)
+	observedAt := "2026-09-20T21:00:00Z"
+	retryAt := "2026-09-20T22:00:00Z"
+	summary := "provider observation"
+	settings := Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, AccountContext: &account, ObservedAt: &observedAt}
+	done, err := s.Complete(context.Background(), request.CommandID, "succeeded", Patch{MemberID: &member, EffectiveSettings: &settings, AvailabilityRetryAt: &retryAt, AvailabilitySummary: &summary, Result: json.RawMessage(`{"ok":true}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projection := done.Projection()
+	if projection.RequestedSettings.AccountContext == nil || *projection.RequestedSettings.AccountContext != requestedAccount || !settingsEqual(projection.EffectiveSettings, settings) || projection.Availability.RetryAt == nil || *projection.Availability.RetryAt != retryAt || projection.Availability.Summary == nil || *projection.Availability.Summary != summary {
+		t.Fatalf("observed projection=%+v", projection)
+	}
+	otherModel := "other"
+	settings.Model = &otherModel
+	if _, err = s.Complete(context.Background(), request.CommandID, "succeeded", Patch{MemberID: &member, EffectiveSettings: &settings, AvailabilityRetryAt: &retryAt, AvailabilitySummary: &summary, Result: json.RawMessage(`{"ok":true}`)}); !errors.Is(err, ErrCommandConflict) {
+		t.Fatalf("conflicting observed replay=%v", err)
+	}
+}
+
 func TestReplayChecksOperationTargetAndTerminalEquivalence(t *testing.T) {
 	s := testStore(t, testProjectID)
 	spawnRequest := spawn("cmd_spawn_replay")
@@ -402,6 +453,79 @@ func TestOpenRejectsUnsafePathsProjectsAndNewerSchemaWithoutMigration(t *testing
 	}
 	if version != 99 || count != 0 {
 		t.Fatalf("newer database mutated: version=%d tables=%d", version, count)
+	}
+}
+
+func TestOpenMigratesVersionOneObservationAndCorrelationColumns(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "version-one.sqlite3")
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path}).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`
+CREATE TABLE manager_meta (singleton INTEGER PRIMARY KEY CHECK(singleton=1), project_id TEXT NOT NULL);
+INSERT INTO manager_meta(singleton,project_id) VALUES(1,'` + testProjectID + `');
+CREATE TABLE bindings (
+ id TEXT PRIMARY KEY, origin_command_id TEXT NOT NULL UNIQUE, profile_id TEXT NOT NULL, adapter_id TEXT NOT NULL,
+ adapter_version TEXT NOT NULL, subject_namespace TEXT NOT NULL, native_locator TEXT, member_id TEXT,
+ workspace TEXT NOT NULL, profile_snapshot BLOB NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
+ binding_state TEXT NOT NULL, conversation_state TEXT NOT NULL, controller_state TEXT NOT NULL,
+ turn_state TEXT NOT NULL, attachment_state TEXT NOT NULL, availability_code TEXT NOT NULL,
+ availability_observed_at TEXT, active_command_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ last_acquired_at TEXT,last_released_at TEXT,last_online_at TEXT,last_failure_at TEXT,
+ last_failure_code TEXT,last_failure_summary TEXT);
+CREATE TABLE journals (
+ command_id TEXT PRIMARY KEY, input_digest TEXT NOT NULL, operation TEXT NOT NULL, binding_id TEXT NOT NULL REFERENCES bindings(id),
+ target_revision INTEGER NOT NULL, phase TEXT NOT NULL, terminal TEXT NOT NULL DEFAULT '', result BLOB,
+ failure_code TEXT NOT NULL DEFAULT '', failure_summary TEXT NOT NULL DEFAULT '', resulting_revision INTEGER NOT NULL DEFAULT 0,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+PRAGMA user_version=1;`)
+	if closeErr := db.Close(); err != nil || closeErr != nil {
+		t.Fatalf("create v1 database: %v", errors.Join(err, closeErr))
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(ctx, path, testProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var version int
+	if err = s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != 2 {
+		t.Fatalf("migrated version=%d err=%v", version, err)
+	}
+	for table, columns := range map[string][]string{
+		"bindings": {"availability_retry_at", "availability_summary", "effective_model", "effective_reasoning_effort", "effective_sandbox", "effective_account_context", "effective_settings_observed_at"},
+		"journals": {"correlation_key"},
+	} {
+		rows, err := s.db.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := make(map[string]bool)
+		for rows.Next() {
+			var cid int
+			var name, kind string
+			var notNull, primaryKey int
+			var defaultValue any
+			if err := rows.Scan(&cid, &name, &kind, &notNull, &defaultValue, &primaryKey); err != nil {
+				rows.Close()
+				t.Fatal(err)
+			}
+			found[name] = true
+		}
+		rows.Close()
+		for _, column := range columns {
+			if !found[column] {
+				t.Fatalf("migration omitted %s.%s", table, column)
+			}
+		}
 	}
 }
 

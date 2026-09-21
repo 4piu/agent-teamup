@@ -39,6 +39,9 @@ type Binding struct {
 	Revision                                                                     int64
 	BindingState, ConversationState, ControllerState, TurnState, AttachmentState string
 	AvailabilityCode                                                             string
+	EffectiveSettings                                                            Settings
+	AvailabilityRetryAt                                                          *time.Time
+	AvailabilitySummary                                                          string
 	ActiveCommandID                                                              string
 	CreatedAt, UpdatedAt                                                         time.Time
 	AvailabilityObservedAt                                                       *time.Time
@@ -47,10 +50,10 @@ type Binding struct {
 }
 
 type Journal struct {
-	CommandID, InputDigest, Operation, BindingID, Phase, Terminal, FailureCode, FailureSummary string
-	TargetRevision, ResultingRevision                                                          int64
-	Result                                                                                     json.RawMessage
-	CreatedAt, UpdatedAt                                                                       time.Time
+	CommandID, InputDigest, Operation, BindingID, Phase, CorrelationKey, Terminal, FailureCode, FailureSummary string
+	TargetRevision, ResultingRevision                                                                          int64
+	Result                                                                                                     json.RawMessage
+	CreatedAt, UpdatedAt                                                                                       time.Time
 }
 
 type Settings struct {
@@ -106,12 +109,13 @@ type PublicBinding struct {
 
 func (b Binding) Projection() PublicBinding {
 	var profile struct {
-		Model     string `json:"model"`
-		Reasoning string `json:"reasoning_effort"`
-		Sandbox   string `json:"sandbox"`
+		Model          string `json:"model"`
+		Reasoning      string `json:"reasoning_effort"`
+		Sandbox        string `json:"sandbox"`
+		AccountContext string `json:"account_context"`
 	}
 	_ = json.Unmarshal(b.ProfileSnapshot, &profile)
-	requested := Settings{Model: stringPointer(profile.Model), ReasoningEffort: stringPointer(profile.Reasoning), Sandbox: stringPointer(profile.Sandbox)}
+	requested := Settings{Model: stringPointer(profile.Model), ReasoningEffort: stringPointer(profile.Reasoning), Sandbox: stringPointer(profile.Sandbox), AccountContext: stringPointer(profile.AccountContext)}
 	var member, ref *string
 	if b.MemberID != "" {
 		member = &b.MemberID
@@ -122,7 +126,7 @@ func (b Binding) Projection() PublicBinding {
 		ref = &v
 	}
 	created := b.CreatedAt.Format(time.RFC3339Nano)
-	return PublicBinding{BindingID: b.ID, OriginCommandID: b.OriginCommandID, Revision: b.Revision, BindingState: b.BindingState, ProfileID: b.ProfileID, Workspace: b.Workspace, MemberID: member, AdapterID: b.AdapterID, AdapterVersion: b.AdapterVersion, SubjectNamespace: b.SubjectNamespace, NativeConversationRef: ref, RequestedSettings: requested, EffectiveSettings: Settings{}, ConversationState: b.ConversationState, ControllerState: b.ControllerState, TurnState: b.TurnState, AttachmentState: b.AttachmentState, Availability: Availability{Code: b.AvailabilityCode, ObservedAt: formatOptionalTime(b.AvailabilityObservedAt)}, Timestamps: Timestamps{CreatedAt: created, LastAcquiredAt: formatOptionalTime(b.LastAcquiredAt), LastReleasedAt: formatOptionalTime(b.LastReleasedAt), LastOnlineAt: formatOptionalTime(b.LastOnlineAt), LastFailureAt: formatOptionalTime(b.LastFailureAt)}, LastFailure: b.LastFailure}
+	return PublicBinding{BindingID: b.ID, OriginCommandID: b.OriginCommandID, Revision: b.Revision, BindingState: b.BindingState, ProfileID: b.ProfileID, Workspace: b.Workspace, MemberID: member, AdapterID: b.AdapterID, AdapterVersion: b.AdapterVersion, SubjectNamespace: b.SubjectNamespace, NativeConversationRef: ref, RequestedSettings: requested, EffectiveSettings: b.EffectiveSettings, ConversationState: b.ConversationState, ControllerState: b.ControllerState, TurnState: b.TurnState, AttachmentState: b.AttachmentState, Availability: Availability{Code: b.AvailabilityCode, ObservedAt: formatOptionalTime(b.AvailabilityObservedAt), RetryAt: formatOptionalTime(b.AvailabilityRetryAt), Summary: stringPointer(b.AvailabilitySummary)}, Timestamps: Timestamps{CreatedAt: created, LastAcquiredAt: formatOptionalTime(b.LastAcquiredAt), LastReleasedAt: formatOptionalTime(b.LastReleasedAt), LastOnlineAt: formatOptionalTime(b.LastOnlineAt), LastFailureAt: formatOptionalTime(b.LastFailureAt)}, LastFailure: b.LastFailure}
 }
 func stringPointer(v string) *string {
 	if v == "" {
@@ -151,6 +155,9 @@ type MutationRequest struct {
 type Patch struct {
 	BindingState, ConversationState, ControllerState, TurnState, AttachmentState, AvailabilityCode *string
 	NativeLocator, MemberID                                                                        *string
+	EffectiveSettings                                                                              *Settings
+	AvailabilityRetryAt                                                                            *string
+	AvailabilitySummary                                                                            *string
 	Result                                                                                         json.RawMessage
 	FailureCode, FailureSummary                                                                    string
 }
@@ -176,6 +183,7 @@ var (
 	commandIDPattern = regexp.MustCompile(`^cmd_[A-Za-z0-9_-]{1,128}$`)
 	profileIDPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
 	tokenPattern     = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+	accountPattern   = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
 func Open(ctx context.Context, path, projectID string) (*Store, error) {
@@ -200,7 +208,7 @@ func Open(ctx context.Context, path, projectID string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if existingVersion > 1 {
+	if existingVersion > 2 {
 		db.Close()
 		return nil, errors.New("state database schema is newer than this manager")
 	}
@@ -262,13 +270,16 @@ CREATE TABLE IF NOT EXISTS bindings (
  workspace TEXT NOT NULL, profile_snapshot BLOB NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
  binding_state TEXT NOT NULL, conversation_state TEXT NOT NULL, controller_state TEXT NOT NULL,
  turn_state TEXT NOT NULL, attachment_state TEXT NOT NULL, availability_code TEXT NOT NULL,
- availability_observed_at TEXT, active_command_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ availability_observed_at TEXT, availability_retry_at TEXT, availability_summary TEXT,
+ effective_model TEXT, effective_reasoning_effort TEXT, effective_sandbox TEXT,
+ effective_account_context TEXT, effective_settings_observed_at TEXT,
+ active_command_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  last_acquired_at TEXT,last_released_at TEXT,last_online_at TEXT,last_failure_at TEXT,
  last_failure_code TEXT,last_failure_summary TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS bindings_native_identity ON bindings(adapter_id,subject_namespace,native_locator) WHERE native_locator IS NOT NULL;
 CREATE TABLE IF NOT EXISTS journals (
  command_id TEXT PRIMARY KEY, input_digest TEXT NOT NULL, operation TEXT NOT NULL, binding_id TEXT NOT NULL REFERENCES bindings(id),
- target_revision INTEGER NOT NULL, phase TEXT NOT NULL, terminal TEXT NOT NULL DEFAULT '', result BLOB,
+ target_revision INTEGER NOT NULL, phase TEXT NOT NULL, correlation_key TEXT, terminal TEXT NOT NULL DEFAULT '', result BLOB,
  failure_code TEXT NOT NULL DEFAULT '', failure_summary TEXT NOT NULL DEFAULT '', resulting_revision INTEGER NOT NULL DEFAULT 0,
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS bindings_created ON bindings(created_at,id);`
@@ -276,22 +287,46 @@ CREATE INDEX IF NOT EXISTS bindings_created ON bindings(created_at,id);`
 	if err := s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version > 1 {
+	if version > 2 {
 		return errors.New("state database schema is newer than this manager")
 	}
-	if _, err := s.db.ExecContext(ctx, schema); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	if version == 0 {
-		if _, err := s.db.ExecContext(ctx, `PRAGMA user_version=1`); err != nil {
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, schema); err != nil {
+		return err
+	}
+	if version == 1 {
+		for _, statement := range []string{
+			`ALTER TABLE bindings ADD COLUMN availability_retry_at TEXT`,
+			`ALTER TABLE bindings ADD COLUMN availability_summary TEXT`,
+			`ALTER TABLE bindings ADD COLUMN effective_model TEXT`,
+			`ALTER TABLE bindings ADD COLUMN effective_reasoning_effort TEXT`,
+			`ALTER TABLE bindings ADD COLUMN effective_sandbox TEXT`,
+			`ALTER TABLE bindings ADD COLUMN effective_account_context TEXT`,
+			`ALTER TABLE bindings ADD COLUMN effective_settings_observed_at TEXT`,
+			`ALTER TABLE journals ADD COLUMN correlation_key TEXT`,
+		} {
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				return err
+			}
+		}
+	}
+	if version < 2 {
+		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=2`); err != nil {
 			return err
 		}
 	}
 	var existing string
-	err := s.db.QueryRowContext(ctx, `SELECT project_id FROM manager_meta WHERE singleton=1`).Scan(&existing)
+	err = tx.QueryRowContext(ctx, `SELECT project_id FROM manager_meta WHERE singleton=1`).Scan(&existing)
 	if errors.Is(err, sql.ErrNoRows) {
-		_, err = s.db.ExecContext(ctx, `INSERT INTO manager_meta(singleton,project_id) VALUES(1,?)`, s.projectID)
-		return err
+		_, err = tx.ExecContext(ctx, `INSERT INTO manager_meta(singleton,project_id) VALUES(1,?)`, s.projectID)
+		if err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
 	if err != nil {
 		return err
@@ -299,7 +334,7 @@ CREATE INDEX IF NOT EXISTS bindings_created ON bindings(created_at,id);`
 	if existing != s.projectID {
 		return errors.New("state database belongs to another project")
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *Store) CreateSpawn(ctx context.Context, request SpawnRequest) (Binding, Journal, bool, error) {
@@ -536,8 +571,71 @@ func (s *Store) Advance(ctx context.Context, commandID, expectedPhase, nextPhase
 	if count, _ := result.RowsAffected(); count != 1 {
 		return ErrPhase
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE bindings SET revision=revision+1,updated_at=? WHERE id=? AND active_command_id=? AND revision=?`, now, b.ID, commandID, b.Revision); err != nil {
+	result, err = tx.ExecContext(ctx, `UPDATE bindings SET revision=revision+1,updated_at=? WHERE id=? AND active_command_id=? AND revision=?`, now, b.ID, commandID, b.Revision)
+	if err != nil {
 		return err
+	}
+	if count, _ := result.RowsAffected(); count != 1 {
+		return ErrReserved
+	}
+	return tx.Commit()
+}
+
+// RecordCorrelation durably records the unique native request correlation
+// before the associated effect may be submitted. Replaying the same key is a
+// no-op; replacing it would make crash reconciliation ambiguous and fails.
+func (s *Store) RecordCorrelation(ctx context.Context, commandID, expectedPhase, nextPhase, key string) error {
+	if expectedPhase == "" || nextPhase == "" || expectedPhase == nextPhase || !validText(key, 256) {
+		return errors.New("valid phases and correlation key are required")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	j, found, err := getJournalTx(ctx, tx, commandID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return ErrNotFound
+	}
+	if j.Operation != "worker.spawn" && j.Operation != "controller.acquire" {
+		return ErrPhase
+	}
+	if j.Terminal != "" {
+		return ErrReserved
+	}
+	b, err := getBindingTx(ctx, tx, j.BindingID)
+	if err != nil {
+		return err
+	}
+	if b.ActiveCommandID != commandID {
+		return ErrReserved
+	}
+	if j.CorrelationKey != "" {
+		if j.CorrelationKey == key {
+			return nil
+		}
+		return ErrCommandConflict
+	}
+	if j.Phase != expectedPhase {
+		return ErrPhase
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	result, err := tx.ExecContext(ctx, `UPDATE journals SET phase=?,correlation_key=?,resulting_revision=?,updated_at=? WHERE command_id=? AND phase=? AND correlation_key IS NULL AND terminal=''`, nextPhase, key, b.Revision+1, now, commandID, expectedPhase)
+	if err != nil {
+		return err
+	}
+	if count, _ := result.RowsAffected(); count != 1 {
+		return ErrPhase
+	}
+	result, err = tx.ExecContext(ctx, `UPDATE bindings SET revision=revision+1,updated_at=? WHERE id=? AND active_command_id=? AND revision=?`, now, b.ID, commandID, b.Revision)
+	if err != nil {
+		return err
+	}
+	if count, _ := result.RowsAffected(); count != 1 {
+		return ErrReserved
 	}
 	return tx.Commit()
 }
@@ -577,7 +675,7 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 		return Binding{}, e
 	}
 	if j.Terminal != "" {
-		if j.Terminal == terminal && j.FailureCode == patch.FailureCode && j.FailureSummary == patch.FailureSummary && jsonEquivalent(j.Result, patch.Result) {
+		if j.Terminal == terminal && j.FailureCode == patch.FailureCode && j.FailureSummary == patch.FailureSummary && jsonEquivalent(j.Result, patch.Result) && patchMatchesBinding(patch, b) {
 			return b, nil
 		}
 		return Binding{}, ErrCommandConflict
@@ -652,12 +750,16 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 		failureCode = patch.FailureCode
 		failureSummary = patch.FailureSummary
 	}
-	_, e = tx.ExecContext(ctx, `UPDATE bindings SET native_locator=NULLIF(?,''),member_id=NULLIF(?,''),revision=?,binding_state=?,conversation_state=?,controller_state=?,turn_state=?,attachment_state=?,availability_code=?,availability_observed_at=?,active_command_id=NULL,updated_at=?,last_acquired_at=NULLIF(?,''),last_released_at=NULLIF(?,''),last_online_at=NULLIF(?,''),last_failure_at=NULLIF(?,''),last_failure_code=NULLIF(?,''),last_failure_summary=NULLIF(?,'') WHERE id=? AND active_command_id=?`, b.NativeLocator, b.MemberID, b.Revision, b.BindingState, b.ConversationState, b.ControllerState, b.TurnState, b.AttachmentState, b.AvailabilityCode, now, now, lastAcquired, lastReleased, lastOnline, lastFailure, failureCode, failureSummary, b.ID, commandID)
+	effectiveObservedAt := nullableSetting(b.EffectiveSettings.ObservedAt)
+	result, e := tx.ExecContext(ctx, `UPDATE bindings SET native_locator=NULLIF(?,''),member_id=NULLIF(?,''),revision=?,binding_state=?,conversation_state=?,controller_state=?,turn_state=?,attachment_state=?,availability_code=?,availability_observed_at=?,availability_retry_at=NULLIF(?,''),availability_summary=NULLIF(?,''),effective_model=NULLIF(?,''),effective_reasoning_effort=NULLIF(?,''),effective_sandbox=NULLIF(?,''),effective_account_context=NULLIF(?,''),effective_settings_observed_at=NULLIF(?,''),active_command_id=NULL,updated_at=?,last_acquired_at=NULLIF(?,''),last_released_at=NULLIF(?,''),last_online_at=NULLIF(?,''),last_failure_at=NULLIF(?,''),last_failure_code=NULLIF(?,''),last_failure_summary=NULLIF(?,'') WHERE id=? AND active_command_id=?`, b.NativeLocator, b.MemberID, b.Revision, b.BindingState, b.ConversationState, b.ControllerState, b.TurnState, b.AttachmentState, b.AvailabilityCode, now, nullableTime(b.AvailabilityRetryAt), b.AvailabilitySummary, nullableSetting(b.EffectiveSettings.Model), nullableSetting(b.EffectiveSettings.ReasoningEffort), nullableSetting(b.EffectiveSettings.Sandbox), nullableSetting(b.EffectiveSettings.AccountContext), effectiveObservedAt, now, lastAcquired, lastReleased, lastOnline, lastFailure, failureCode, failureSummary, b.ID, commandID)
 	if isUnique(e) {
 		return Binding{}, ErrIdentity
 	}
 	if e != nil {
 		return Binding{}, e
+	}
+	if count, _ := result.RowsAffected(); count != 1 {
+		return Binding{}, ErrReserved
 	}
 	_, e = tx.ExecContext(ctx, `UPDATE journals SET terminal=?,phase='terminal',result=?,failure_code=?,failure_summary=?,resulting_revision=?,updated_at=? WHERE command_id=?`, terminal, nullableBytes(patch.Result), patch.FailureCode, patch.FailureSummary, b.Revision, now, commandID)
 	if e != nil {
@@ -690,6 +792,15 @@ func applyPatch(b *Binding, p Patch) {
 	}
 	if p.MemberID != nil {
 		b.MemberID = *p.MemberID
+	}
+	if p.EffectiveSettings != nil {
+		b.EffectiveSettings = *p.EffectiveSettings
+	}
+	if p.AvailabilityRetryAt != nil {
+		b.AvailabilityRetryAt = parseOptionalTime(*p.AvailabilityRetryAt)
+	}
+	if p.AvailabilitySummary != nil {
+		b.AvailabilitySummary = *p.AvailabilitySummary
 	}
 }
 
@@ -747,15 +858,16 @@ func (s *Store) List(ctx context.Context, after string, limit int) ([]Binding, s
 	return out, next, rows.Err()
 }
 
-const bindingSelect = `SELECT id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,COALESCE(native_locator,''),COALESCE(member_id,''),workspace,profile_snapshot,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,COALESCE(active_command_id,''),created_at,updated_at,COALESCE(availability_observed_at,''),COALESCE(last_acquired_at,''),COALESCE(last_released_at,''),COALESCE(last_online_at,''),COALESCE(last_failure_at,''),COALESCE(last_failure_code,''),COALESCE(last_failure_summary,'') FROM bindings`
-const journalSelect = `SELECT command_id,input_digest,operation,binding_id,target_revision,phase,terminal,COALESCE(result,''),failure_code,failure_summary,resulting_revision,created_at,updated_at FROM journals`
+const bindingSelect = `SELECT id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,COALESCE(native_locator,''),COALESCE(member_id,''),workspace,profile_snapshot,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,COALESCE(effective_model,''),COALESCE(effective_reasoning_effort,''),COALESCE(effective_sandbox,''),COALESCE(effective_account_context,''),COALESCE(effective_settings_observed_at,''),COALESCE(availability_retry_at,''),COALESCE(availability_summary,''),COALESCE(active_command_id,''),created_at,updated_at,COALESCE(availability_observed_at,''),COALESCE(last_acquired_at,''),COALESCE(last_released_at,''),COALESCE(last_online_at,''),COALESCE(last_failure_at,''),COALESCE(last_failure_code,''),COALESCE(last_failure_summary,'') FROM bindings`
+const journalSelect = `SELECT command_id,input_digest,operation,binding_id,target_revision,phase,COALESCE(correlation_key,''),terminal,COALESCE(result,''),failure_code,failure_summary,resulting_revision,created_at,updated_at FROM journals`
 
 type scanner interface{ Scan(...any) error }
 
 func scanBinding(r scanner) (Binding, error) {
 	var b Binding
-	var c, u, availability, acquired, released, online, failureAt, failureCode, failureSummary string
-	e := r.Scan(&b.ID, &b.OriginCommandID, &b.ProfileID, &b.AdapterID, &b.AdapterVersion, &b.SubjectNamespace, &b.NativeLocator, &b.MemberID, &b.Workspace, &b.ProfileSnapshot, &b.Revision, &b.BindingState, &b.ConversationState, &b.ControllerState, &b.TurnState, &b.AttachmentState, &b.AvailabilityCode, &b.ActiveCommandID, &c, &u, &availability, &acquired, &released, &online, &failureAt, &failureCode, &failureSummary)
+	var c, u, availability, retryAt, availabilitySummary, acquired, released, online, failureAt, failureCode, failureSummary string
+	var effectiveModel, effectiveEffort, effectiveSandbox, effectiveAccount, effectiveObservedAt string
+	e := r.Scan(&b.ID, &b.OriginCommandID, &b.ProfileID, &b.AdapterID, &b.AdapterVersion, &b.SubjectNamespace, &b.NativeLocator, &b.MemberID, &b.Workspace, &b.ProfileSnapshot, &b.Revision, &b.BindingState, &b.ConversationState, &b.ControllerState, &b.TurnState, &b.AttachmentState, &b.AvailabilityCode, &effectiveModel, &effectiveEffort, &effectiveSandbox, &effectiveAccount, &effectiveObservedAt, &retryAt, &availabilitySummary, &b.ActiveCommandID, &c, &u, &availability, &acquired, &released, &online, &failureAt, &failureCode, &failureSummary)
 	if errors.Is(e, sql.ErrNoRows) {
 		return b, ErrNotFound
 	}
@@ -763,6 +875,9 @@ func scanBinding(r scanner) (Binding, error) {
 		b.CreatedAt, _ = time.Parse(time.RFC3339Nano, c)
 		b.UpdatedAt, _ = time.Parse(time.RFC3339Nano, u)
 		b.AvailabilityObservedAt = parseOptionalTime(availability)
+		b.AvailabilityRetryAt = parseOptionalTime(retryAt)
+		b.AvailabilitySummary = availabilitySummary
+		b.EffectiveSettings = Settings{Model: stringPointer(effectiveModel), ReasoningEffort: stringPointer(effectiveEffort), Sandbox: stringPointer(effectiveSandbox), AccountContext: stringPointer(effectiveAccount), ObservedAt: stringPointer(effectiveObservedAt)}
 		b.LastAcquiredAt = parseOptionalTime(acquired)
 		b.LastReleasedAt = parseOptionalTime(released)
 		b.LastOnlineAt = parseOptionalTime(online)
@@ -777,7 +892,7 @@ func scanJournal(r scanner) (Journal, error) {
 	var j Journal
 	var c, u string
 	var result []byte
-	e := r.Scan(&j.CommandID, &j.InputDigest, &j.Operation, &j.BindingID, &j.TargetRevision, &j.Phase, &j.Terminal, &result, &j.FailureCode, &j.FailureSummary, &j.ResultingRevision, &c, &u)
+	e := r.Scan(&j.CommandID, &j.InputDigest, &j.Operation, &j.BindingID, &j.TargetRevision, &j.Phase, &j.CorrelationKey, &j.Terminal, &result, &j.FailureCode, &j.FailureSummary, &j.ResultingRevision, &c, &u)
 	if e == nil {
 		j.Result = append(json.RawMessage(nil), result...)
 		j.CreatedAt, _ = time.Parse(time.RFC3339Nano, c)
@@ -809,6 +924,12 @@ func validateSpawn(r SpawnRequest) error {
 	if err := json.Unmarshal(r.ProfileSnapshot, &object); err != nil || object == nil {
 		return errors.New("profile snapshot must be a JSON object")
 	}
+	if raw, present := object["account_context"]; present {
+		var account string
+		if json.Unmarshal(raw, &account) != nil || !accountPattern.MatchString(account) {
+			return errors.New("profile snapshot contains an invalid account context fingerprint")
+		}
+	}
 	return nil
 }
 func validatePatch(p Patch) error {
@@ -829,6 +950,21 @@ func validatePatch(p Patch) error {
 	if p.MemberID != nil && !validText(*p.MemberID, 132) {
 		return errors.New("invalid member ID")
 	}
+	if p.EffectiveSettings != nil {
+		if p.EffectiveSettings.ObservedAt == nil || !validRFC3339(*p.EffectiveSettings.ObservedAt) ||
+			!validOptionalSetting(p.EffectiveSettings.Model, 256) ||
+			!validOptionalSetting(p.EffectiveSettings.ReasoningEffort, 128) ||
+			!validOptionalSetting(p.EffectiveSettings.Sandbox, 128) ||
+			(p.EffectiveSettings.AccountContext != nil && !accountPattern.MatchString(*p.EffectiveSettings.AccountContext)) {
+			return errors.New("invalid effective settings observation")
+		}
+	}
+	if p.AvailabilityRetryAt != nil && *p.AvailabilityRetryAt != "" && !validRFC3339(*p.AvailabilityRetryAt) {
+		return errors.New("invalid availability retry time")
+	}
+	if p.AvailabilitySummary != nil && *p.AvailabilitySummary != "" && !validText(*p.AvailabilitySummary, 1024) {
+		return errors.New("invalid availability summary")
+	}
 	if (p.FailureCode != "" && !validText(p.FailureCode, 64)) || (p.FailureSummary != "" && !validText(p.FailureSummary, 1024)) {
 		return errors.New("invalid failure text")
 	}
@@ -839,6 +975,14 @@ func validatePatch(p Patch) error {
 }
 func validText(value string, limit int) bool {
 	return value != "" && len(value) <= limit && value == strings.TrimSpace(value) && !strings.ContainsRune(value, 0)
+}
+func validOptionalSetting(value *string, limit int) bool {
+	return value == nil || validText(*value, limit)
+}
+func validRFC3339(value string) bool {
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	_, offset := parsed.Zone()
+	return err == nil && offset == 0 && parsed.Format(time.RFC3339Nano) == value
 }
 func validateSuccess(operation string, b Binding) error {
 	switch operation {
@@ -886,6 +1030,30 @@ func jsonEquivalent(left, right json.RawMessage) bool {
 	encodedB, _ := json.Marshal(b)
 	return bytes.Equal(encodedA, encodedB)
 }
+func patchMatchesBinding(p Patch, b Binding) bool {
+	matches := func(value *string, current string) bool { return value == nil || *value == current }
+	if !matches(p.BindingState, b.BindingState) || !matches(p.ConversationState, b.ConversationState) ||
+		!matches(p.ControllerState, b.ControllerState) || !matches(p.TurnState, b.TurnState) ||
+		!matches(p.AttachmentState, b.AttachmentState) || !matches(p.AvailabilityCode, b.AvailabilityCode) ||
+		!matches(p.MemberID, b.MemberID) || !matches(p.AvailabilitySummary, b.AvailabilitySummary) {
+		return false
+	}
+	if p.AvailabilityRetryAt != nil && nullableTime(b.AvailabilityRetryAt) != *p.AvailabilityRetryAt {
+		return false
+	}
+	if p.EffectiveSettings != nil && !settingsEqual(*p.EffectiveSettings, b.EffectiveSettings) {
+		return false
+	}
+	return true
+}
+func settingsEqual(left, right Settings) bool {
+	return pointerEqual(left.Model, right.Model) && pointerEqual(left.ReasoningEffort, right.ReasoningEffort) &&
+		pointerEqual(left.Sandbox, right.Sandbox) && pointerEqual(left.AccountContext, right.AccountContext) &&
+		pointerEqual(left.ObservedAt, right.ObservedAt)
+}
+func pointerEqual(left, right *string) bool {
+	return left == nil && right == nil || left != nil && right != nil && *left == *right
+}
 func newBindingID() (string, error) {
 	var b [16]byte
 	if _, e := rand.Read(b[:]); e != nil {
@@ -917,6 +1085,12 @@ func nullableTime(v *time.Time) string {
 		return ""
 	}
 	return v.Format(time.RFC3339Nano)
+}
+func nullableSetting(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
 }
 func nullableString(v *Failure) string {
 	if v == nil {
