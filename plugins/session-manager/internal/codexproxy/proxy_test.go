@@ -110,6 +110,21 @@ func TestObserverPendingRequestsAreBounded(t *testing.T) {
 	}
 }
 
+func TestObserverEvidenceIsOneShotAfterProof(t *testing.T) {
+	observer := newObserver(testBindingID)
+	request := []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"attach"}}`)
+	response := []byte(`{"jsonrpc":"2.0","id":1,"result":{"isError":false,"structuredContent":{"attached":true,"member_id":"` + testMemberID + `","native_subject":"` + testThreadID + `"}}}`)
+	observer.request(request)
+	if _, emit := observer.response(response); !emit {
+		t.Fatal("first proven response was not observed")
+	}
+	observer.completeEvidence()
+	observer.request(request)
+	if _, emit := observer.response(response); emit {
+		t.Fatal("evidence was emitted twice")
+	}
+}
+
 func TestProxyDrainsDelayedResponseAfterClientEOF(t *testing.T) {
 	result := runFixture(t, "delayed-success", 125*time.Millisecond)
 	if result.runErr != nil || result.evidenceErr != nil || !strings.Contains(result.output, `"attached":true`) {

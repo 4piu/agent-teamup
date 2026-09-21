@@ -205,8 +205,12 @@ func forwardResponses(ctx context.Context, child io.Reader, output io.Writer, ma
 			return err
 		}
 		if emit {
-			if _, err := sendEvidence(ctx, evidenceSocket, evidence); err != nil {
+			delivered, err := sendEvidence(ctx, evidenceSocket, evidence)
+			if err != nil {
 				return err
+			}
+			if delivered {
+				observer.completeEvidence()
 			}
 		}
 		return nil
@@ -255,6 +259,7 @@ type rpcObserver struct {
 	mu        sync.Mutex
 	pending   map[string]bool
 	bindingID string
+	complete  bool
 }
 
 func newObserver(bindingID string) *rpcObserver {
@@ -306,6 +311,10 @@ func (observer *rpcObserver) response(line []byte) (AttachEvidence, bool) {
 		return AttachEvidence{}, false
 	}
 	observer.mu.Lock()
+	if observer.complete {
+		observer.mu.Unlock()
+		return AttachEvidence{}, false
+	}
 	attach, pending := observer.pending[key]
 	if pending {
 		delete(observer.pending, key)
@@ -328,6 +337,13 @@ func (observer *rpcObserver) response(line []byte) (AttachEvidence, bool) {
 	}
 	return AttachEvidence{Version: evidenceVersion, BindingID: observer.bindingID,
 		MemberID: result.StructuredContent.MemberID, NativeSubject: result.StructuredContent.NativeSubject}, true
+}
+
+func (observer *rpcObserver) completeEvidence() {
+	observer.mu.Lock()
+	observer.complete = true
+	observer.pending = make(map[string]bool)
+	observer.mu.Unlock()
 }
 
 func rpcIDKey(raw json.RawMessage) (string, bool) {
