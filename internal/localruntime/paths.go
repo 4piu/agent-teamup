@@ -52,6 +52,20 @@ func ResolveUserDataDir() (string, error) {
 	return resolvePrivateUserDirectory(dataBase, "data")
 }
 
+// ProjectConfigPath returns the project configuration path without creating or
+// validating any directory. Read-only inspection uses this instead of
+// ResolvePaths so an absent Teamup setup remains absent.
+func ProjectConfigPath(projectID string) (string, error) {
+	if err := identity.Validate(projectID, "prj"); err != nil {
+		return "", fmt.Errorf("local runtime: invalid project ID: %w", err)
+	}
+	configBase, err := xdgBase("XDG_CONFIG_HOME", filepath.Join(".config"))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(configBase, "teamup", "projects", projectID, "config.json"), nil
+}
+
 func resolvePrivateUserDirectory(base, kind string) (string, error) {
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		return "", fmt.Errorf("local runtime: create user %s root: %w", kind, err)

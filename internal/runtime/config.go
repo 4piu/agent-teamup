@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/httpapi"
+	"github.com/4piu/agent-teamup/internal/localruntime"
 )
 
 const (
@@ -26,6 +27,36 @@ type projectConfig struct {
 	FormatVersion int                              `json:"format_version"`
 	OnDemand      bool                             `json:"on_demand"`
 	AgentAdapters []httpapi.AgentAdapterPermission `json:"agent_adapters"`
+}
+
+// AdapterAuthorizationState is the redacted result of inspecting one exact
+// project adapter authorization tuple.
+type AdapterAuthorizationState string
+
+const (
+	AdapterAuthorized    AdapterAuthorizationState = "authorized"
+	AdapterNotAuthorized AdapterAuthorizationState = "not_authorized"
+	AdapterAuthUnknown   AdapterAuthorizationState = "unknown"
+)
+
+// InspectAgentAdapterAuthorization reads existing project configuration
+// without creating runtime directories or starting/contacting a server. Any
+// unsafe or malformed configuration is deliberately collapsed to unknown.
+func InspectAgentAdapterAuthorization(projectID string, permission httpapi.AgentAdapterPermission) AdapterAuthorizationState {
+	path, err := localruntime.ProjectConfigPath(projectID)
+	if err != nil {
+		return AdapterAuthUnknown
+	}
+	config, err := readConfig(path)
+	if err != nil {
+		return AdapterAuthUnknown
+	}
+	for _, configured := range config.AgentAdapters {
+		if configured == permission {
+			return AdapterAuthorized
+		}
+	}
+	return AdapterNotAuthorized
 }
 
 func readConfig(path string) (projectConfig, error) {

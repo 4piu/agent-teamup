@@ -46,6 +46,32 @@ func TestResolvePathsUsesXDGBasesAndSecureRuntime(t *testing.T) {
 	assertMode(t, paths.RuntimeDir, 0o700)
 }
 
+func TestProjectConfigPathDoesNotCreateDirectories(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "absent-config")
+	t.Setenv("XDG_CONFIG_HOME", config)
+	projectID := testProjectID(t, 0x40)
+
+	path, err := ProjectConfigPath(projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(config, "teamup", "projects", projectID, "config.json")
+	if path != want {
+		t.Fatalf("config path = %q, want %q", path, want)
+	}
+	if _, err := os.Lstat(config); !os.IsNotExist(err) {
+		t.Fatalf("read-only path resolution created state: %v", err)
+	}
+}
+
+func TestProjectConfigPathRejectsInvalidProject(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if _, err := ProjectConfigPath("prj_invalid"); err == nil {
+		t.Fatal("invalid project ID accepted")
+	}
+}
+
 func TestResolvePathsUsesStandardHomeFallbacks(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

@@ -86,6 +86,52 @@ func TestLegacyProjectConfigDefaultsToEmptyAdapterAllowlist(t *testing.T) {
 	}
 }
 
+func TestInspectAgentAdapterAuthorizationIsReadOnlyAndRedacted(t *testing.T) {
+	root := t.TempDir()
+	configRoot := filepath.Join(root, "config")
+	t.Setenv("XDG_CONFIG_HOME", configRoot)
+	permission := httpapi.AgentAdapterPermission{
+		AdapterID: "teamup.codex", AdapterVersion: "1", SubjectNamespace: "codex/thread-v1",
+	}
+
+	if got := InspectAgentAdapterAuthorization(runtimeTestProjectID, permission); got != AdapterNotAuthorized {
+		t.Fatalf("missing config state = %q", got)
+	}
+	if _, err := os.Lstat(configRoot); !os.IsNotExist(err) {
+		t.Fatalf("inspection created config root: %v", err)
+	}
+
+	path, err := localruntime.ProjectConfigPath(runtimeTestProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := projectConfig{FormatVersion: configFormatVersion, OnDemand: true, AgentAdapters: []httpapi.AgentAdapterPermission{permission}}
+	if err := writeConfig(path, config); err != nil {
+		t.Fatal(err)
+	}
+	if got := InspectAgentAdapterAuthorization(runtimeTestProjectID, permission); got != AdapterAuthorized {
+		t.Fatalf("configured state = %q", got)
+	}
+	other := permission
+	other.AdapterVersion = "2"
+	if got := InspectAgentAdapterAuthorization(runtimeTestProjectID, other); got != AdapterNotAuthorized {
+		t.Fatalf("mismatched tuple state = %q", got)
+	}
+
+	if err := os.WriteFile(path, []byte(`{"format_version":1,"on_demand":true,"secret":"must-not-escape"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := InspectAgentAdapterAuthorization(runtimeTestProjectID, permission); got != AdapterAuthUnknown {
+		t.Fatalf("malformed state = %q", got)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := InspectAgentAdapterAuthorization(runtimeTestProjectID, permission); got != AdapterAuthUnknown {
+		t.Fatalf("unsafe state = %q", got)
+	}
+}
+
 func TestMaximumAdapterAllowlistFitsProjectConfigBound(t *testing.T) {
 	entries := make([]httpapi.AgentAdapterPermission, 0, maxAgentAdapterEntries)
 	for index := 0; index < maxAgentAdapterEntries; index++ {
