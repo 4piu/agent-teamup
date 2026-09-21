@@ -28,6 +28,10 @@ func TestHostPassesSecretOnlyThroughInheritedBootstrapAndStopsOwnedProcess(t *te
 		document.SessionHandle == "" || document.HeartbeatIntervalMS <= 0 {
 		t.Fatal("bootstrap document has incorrect public metadata")
 	}
+	// The fixture writes this sentinel only after both captures are complete.
+	// Waiting for mere file creation can observe env's truncate-before-write
+	// window under race instrumentation and report a false credential leak.
+	_ = waitReadFile(t, paths.starts)
 	environment := waitReadFile(t, paths.environment)
 	arguments := waitReadFile(t, paths.arguments)
 	if !strings.Contains(environment, bootstrapFDEnvironment+"=3") ||
