@@ -10,6 +10,7 @@ const (
 	proxyHandshakeTimeout    = 15 * time.Second
 	onboardingTimeout        = 2 * time.Minute
 	releaseStepTimeout       = 10 * time.Second
+	configurationStepTimeout = 15 * time.Second
 	persistenceTimeout       = 5 * time.Second
 )
 

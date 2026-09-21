@@ -25,12 +25,24 @@ type MutationRequest struct {
 	Input       operations.MutationInput
 }
 
+type ConfigureOptionsRequest struct {
+	Input operations.ConfigureOptionsInput
+}
+
+type ConfigureRequest struct {
+	CommandID   string
+	InputDigest string
+	Input       operations.ConfigureInput
+}
+
 // Mutator owns all provider effects. It returns an already-classified R6
 // terminal outcome because only the native adapter can distinguish definite
 // rejection from uncertain effect.
 type Mutator interface {
 	Spawn(context.Context, SpawnRequest) service.Outcome
 	Mutate(context.Context, MutationRequest) service.Outcome
+	ConfigureOptions(context.Context, ConfigureOptionsRequest) service.Outcome
+	Configure(context.Context, ConfigureRequest) service.Outcome
 }
 
 type Handler struct {
@@ -74,12 +86,24 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 		}
 		result, err := operations.Inspect(ctx, handler.Queries, input)
 		return queryOutcome(result, err)
+	case "worker.configure-options":
+		input, _, err := operations.DecodeConfigureOptions(command.Arguments)
+		if err != nil {
+			return invalidArguments()
+		}
+		return validateMutationOutcome(handler.Mutator.ConfigureOptions(ctx, ConfigureOptionsRequest{Input: input}))
 	case "worker.spawn":
 		input, digest, err := operations.DecodeSpawn(command.Arguments)
 		if err != nil {
 			return invalidArguments()
 		}
 		return validateMutationOutcome(handler.Mutator.Spawn(ctx, SpawnRequest{CommandID: command.ID, InputDigest: digest, Input: input}))
+	case "worker.configure":
+		input, digest, err := operations.DecodeConfigure(command.Arguments)
+		if err != nil {
+			return invalidArguments()
+		}
+		return validateMutationOutcome(handler.Mutator.Configure(ctx, ConfigureRequest{CommandID: command.ID, InputDigest: digest, Input: input}))
 	case "controller.acquire", "controller.release":
 		input, digest, err := operations.DecodeMutation(command.Arguments)
 		if err != nil {
@@ -93,9 +117,9 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 
 func destructiveOperation(operation string) (bool, bool) {
 	switch operation {
-	case "worker.spawn", "controller.acquire", "controller.release":
+	case "worker.spawn", "worker.configure", "controller.acquire", "controller.release":
 		return true, true
-	case "worker.list", "worker.inspect":
+	case "worker.list", "worker.inspect", "worker.configure-options":
 		return false, true
 	default:
 		return false, false

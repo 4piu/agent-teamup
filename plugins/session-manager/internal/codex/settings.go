@@ -31,7 +31,7 @@ func (c *Controller) UpdateSettings(ctx context.Context, threadID, model, reason
 
 	models, err := c.ListModels(ctx)
 	if err != nil {
-		return SettingsObservation{}, err
+		return SettingsObservation{}, definiteSettingsNoEffect(err)
 	}
 	if !catalogSupports(models, model, reasoningEffort) {
 		return SettingsObservation{}, &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "requested model and reasoning effort are unavailable", DefiniteNoEffect: true}
@@ -150,6 +150,17 @@ func settingsEvidenceError(message string, err error) error {
 		return &copy
 	}
 	return &ControllerError{Kind: ErrorProtocol, Method: "thread/read", Message: message, OutcomeUnknown: true, Cause: err}
+}
+
+func definiteSettingsNoEffect(err error) error {
+	var native *ControllerError
+	if errors.As(err, &native) {
+		copy := *native
+		copy.DefiniteNoEffect = true
+		copy.OutcomeUnknown = false
+		return &copy
+	}
+	return &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "settings preflight failed", DefiniteNoEffect: true, Cause: err}
 }
 
 func stringPointer(value string) *string { return &value }

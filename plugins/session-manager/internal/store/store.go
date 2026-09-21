@@ -831,8 +831,8 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 	if patch.ConfigureControllerAbsent && (terminal != "outcome_unknown" || j.Operation != "worker.configure") {
 		return Binding{}, errors.New("configure controller absence is valid only for uncertain configure")
 	}
-	if patch.ClearEffectiveSettings && (terminal != "outcome_unknown" || j.Operation != "worker.configure" || !patch.ConfigureControllerAbsent) {
-		return Binding{}, errors.New("effective settings may be cleared only for absent uncertain configure")
+	if patch.ClearEffectiveSettings && (terminal != "outcome_unknown" || j.Operation != "worker.configure") {
+		return Binding{}, errors.New("effective settings may be cleared only for uncertain configure")
 	}
 	if b.ActiveCommandID != commandID {
 		return Binding{}, ErrReserved

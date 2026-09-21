@@ -185,6 +185,13 @@ func (c *Controller) readAccountContext(ctx context.Context) (string, error) {
 	return fingerprintAccount(canonical)
 }
 
+// AccountContext returns only the redacted fingerprint used to detect a
+// process-global provider account change. It never exposes the native account
+// identifier or credentials.
+func (c *Controller) AccountContext(ctx context.Context) (string, error) {
+	return c.readAccountContext(ctx)
+}
+
 func fingerprintAccount(value any) (string, error) {
 	encoded, err := json.Marshal(value)
 	if err != nil {

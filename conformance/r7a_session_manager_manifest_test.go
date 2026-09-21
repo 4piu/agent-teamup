@@ -39,7 +39,7 @@ func TestR7ASessionManagerManifestUsesPublicPluginContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.PluginID != "teamup.session-manager" || len(manifest.Operations) != 5 {
+	if manifest.PluginID != "teamup.session-manager" || len(manifest.Operations) != 7 {
 		t.Fatalf("session-manager manifest = %#v", manifest)
 	}
 	for _, operation := range manifest.Operations {

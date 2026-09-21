@@ -14,6 +14,8 @@ var publishedOperations = []teamup.PublishedOperation{
 	{ID: "worker.spawn", Version: 1, AllowedCallers: []string{"operator"}},
 	{ID: "worker.list", Version: 1, AllowedCallers: []string{"operator"}},
 	{ID: "worker.inspect", Version: 1, AllowedCallers: []string{"operator"}},
+	{ID: "worker.configure-options", Version: 1, AllowedCallers: []string{"operator"}},
+	{ID: "worker.configure", Version: 1, AllowedCallers: []string{"operator"}},
 	{ID: "controller.acquire", Version: 1, AllowedCallers: []string{"operator"}},
 	{ID: "controller.release", Version: 1, AllowedCallers: []string{"operator"}},
 }

@@ -36,9 +36,11 @@ func (source queryStore) List(context.Context, string, int) ([]store.Binding, st
 }
 
 type mutationRecorder struct {
-	spawn   []SpawnRequest
-	mutate  []MutationRequest
-	outcome service.Outcome
+	spawn            []SpawnRequest
+	mutate           []MutationRequest
+	configureOptions []ConfigureOptionsRequest
+	configure        []ConfigureRequest
+	outcome          service.Outcome
 }
 
 func (recorder *mutationRecorder) Spawn(_ context.Context, request SpawnRequest) service.Outcome {
@@ -47,6 +49,14 @@ func (recorder *mutationRecorder) Spawn(_ context.Context, request SpawnRequest)
 }
 func (recorder *mutationRecorder) Mutate(_ context.Context, request MutationRequest) service.Outcome {
 	recorder.mutate = append(recorder.mutate, request)
+	return recorder.outcome
+}
+func (recorder *mutationRecorder) ConfigureOptions(_ context.Context, request ConfigureOptionsRequest) service.Outcome {
+	recorder.configureOptions = append(recorder.configureOptions, request)
+	return recorder.outcome
+}
+func (recorder *mutationRecorder) Configure(_ context.Context, request ConfigureRequest) service.Outcome {
+	recorder.configure = append(recorder.configure, request)
 	return recorder.outcome
 }
 
@@ -60,6 +70,8 @@ func TestHandlerDispatchesStrictTypedOperations(t *testing.T) {
 		{"worker.list", false, `{}`},
 		{"worker.inspect", false, `{"binding_id":"` + testBinding + `"}`},
 		{"worker.spawn", true, `{"profile_id":"default"}`},
+		{"worker.configure-options", false, `{"binding_id":"` + testBinding + `"}`},
+		{"worker.configure", true, `{"binding_id":"` + testBinding + `","expected_revision":7,"model":"terra"}`},
 		{"controller.acquire", true, `{"binding_id":"` + testBinding + `","expected_revision":7}`},
 		{"controller.release", true, `{"binding_id":"` + testBinding + `","expected_revision":7}`},
 	} {
@@ -79,8 +91,16 @@ func TestHandlerDispatchesStrictTypedOperations(t *testing.T) {
 				if len(recorder.mutate) != 1 || recorder.mutate[0].Operation != test.operation || recorder.mutate[0].Input.BindingID != testBinding || recorder.mutate[0].Input.ExpectedRevision != 7 {
 					t.Fatalf("mutation request=%+v", recorder.mutate)
 				}
+			case "worker.configure-options":
+				if len(recorder.configureOptions) != 1 || recorder.configureOptions[0].Input.BindingID != testBinding {
+					t.Fatalf("configure options request=%+v", recorder.configureOptions)
+				}
+			case "worker.configure":
+				if len(recorder.configure) != 1 || recorder.configure[0].CommandID != testCommand || recorder.configure[0].Input.Model == nil || *recorder.configure[0].Input.Model != "terra" {
+					t.Fatalf("configure request=%+v", recorder.configure)
+				}
 			default:
-				if len(recorder.spawn) != 0 || len(recorder.mutate) != 0 {
+				if len(recorder.spawn) != 0 || len(recorder.mutate) != 0 || len(recorder.configureOptions) != 0 || len(recorder.configure) != 0 {
 					t.Fatal("query invoked native mutator")
 				}
 			}

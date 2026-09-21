@@ -58,6 +58,12 @@ func (manager *NativeManager) restartDisposition(ctx context.Context, journal st
 	if journal.Phase == "reserved" {
 		return store.EvidenceNoEffect, restartFailurePatch("manager_restarted", "the manager stopped before submitting the native operation")
 	}
+	if journal.Operation == "worker.configure" {
+		patch := restartFailurePatch("state_unknown", "the manager stopped after the native settings update may have taken effect")
+		patch.ClearEffectiveSettings = true
+		patch.ConfigureControllerAbsent = true
+		return store.EvidenceUnknown, patch
+	}
 	if journal.Operation != "worker.spawn" {
 		return store.EvidenceUnknown, restartFailurePatch("state_unknown", "the manager stopped after the native operation may have taken effect")
 	}

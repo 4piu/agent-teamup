@@ -160,6 +160,42 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 		t.Fatalf("exact acquire evidence was not singular: %#v", acquireEnvelope)
 	}
 
+	optionsInput := fmt.Sprintf(`{"binding_id":%q}`, bindingID)
+	optionsEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "worker.configure-options",
+		"--input", optionsInput, "--idempotency-key", "r7a-configure-options", "--json"))
+	optionsResult := serviceResultDocument(t, serviceCommandDocument(t, optionsEnvelope))
+	models, _ := optionsResult["models"].([]any)
+	optionsRevision, optionsRevisionOK := numberAsInt64(optionsResult["revision"])
+	if !optionsRevisionOK || optionsRevision != acquiredRevision || len(models) != 2 || optionsResult["binding_id"] != bindingID {
+		t.Fatalf("live configure options=%#v", optionsEnvelope)
+	}
+	configureInput := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d,"reasoning_effort":"medium"}`, bindingID, acquiredRevision)
+	configureEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "worker.configure",
+		"--input", configureInput, "--idempotency-key", "r7a-configure", "--yes", "--json"))
+	configureResult := serviceResultDocument(t, serviceCommandDocument(t, configureEnvelope))
+	configuredRevision, configuredRevisionOK := numberAsInt64(configureResult["revision"])
+	requested, _ := configureResult["requested_settings"].(map[string]any)
+	effective, _ := configureResult["effective_settings"].(map[string]any)
+	if !configuredRevisionOK || configuredRevision <= acquiredRevision || configureResult["binding_id"] != bindingID || configureResult["member_id"] != memberID ||
+		requested["model"] != "fixture-model" || requested["reasoning_effort"] != "medium" || effective["model"] != "fixture-model" || effective["reasoning_effort"] != "medium" ||
+		countFixtureEvents(t, codexHome, "thread_settings_updated") != 1 {
+		t.Fatalf("configure exact binding=%#v", configureEnvelope)
+	}
+	configureReplay := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "worker.configure",
+		"--input", configureInput, "--idempotency-key", "r7a-configure", "--yes", "--json"))
+	configureReplayResult := serviceResultDocument(t, serviceCommandDocument(t, configureReplay))
+	if configureReplayResult["revision"] != configureResult["revision"] || countFixtureEvents(t, codexHome, "thread_settings_updated") != 1 {
+		t.Fatalf("configure replay repeated native update: %#v", configureReplay)
+	}
+	sameInput := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d,"reasoning_effort":"medium"}`, bindingID, configuredRevision)
+	sameEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "worker.configure",
+		"--input", sameInput, "--idempotency-key", "r7a-configure-same", "--yes", "--json"))
+	sameResult := serviceResultDocument(t, serviceCommandDocument(t, sameEnvelope))
+	acquiredRevision, acquiredRevisionOK = numberAsInt64(sameResult["revision"])
+	if !acquiredRevisionOK || acquiredRevision <= configuredRevision || countFixtureEvents(t, codexHome, "thread_settings_updated") != 1 {
+		t.Fatalf("same-pair configure was not journaled cleanly: %#v", sameEnvelope)
+	}
+
 	members := decodeObject(t, harness.run(t, project, "chat", "members", "--json"))
 	memberList, _ := members["members"].([]any)
 	firstMatches, secondMatches := 0, 0
@@ -230,8 +266,11 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	racedAcquireEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "controller.acquire",
 		"--input", racedAcquireInput, "--idempotency-key", "r7a-acquire-after-delivery-race", "--yes", "--json"))
 	racedAcquireResult := serviceResultDocument(t, serviceCommandDocument(t, racedAcquireEnvelope))
+	racedRequested, _ := racedAcquireResult["requested_settings"].(map[string]any)
+	racedEffective, _ := racedAcquireResult["effective_settings"].(map[string]any)
 	if racedAcquireResult["binding_id"] != bindingID || racedAcquireResult["member_id"] != memberID ||
 		racedAcquireResult["controller_state"] != "ready" || racedAcquireResult["attachment_state"] != "online" ||
+		racedRequested["reasoning_effort"] != "medium" || racedEffective["reasoning_effort"] != "medium" ||
 		countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 2 {
 		t.Fatalf("post-race acquire replaced exact identity: %#v", racedAcquireEnvelope)
 	}

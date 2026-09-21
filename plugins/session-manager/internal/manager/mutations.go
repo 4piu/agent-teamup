@@ -25,6 +25,11 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	if err != nil || profile.Workspace != binding.Workspace {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored worker profile is invalid")
 	}
+	if binding.RequestedSettings.Model == nil || binding.RequestedSettings.ReasoningEffort == nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored requested settings are incomplete")
+	}
+	profile.Model = *binding.RequestedSettings.Model
+	profile.ReasoningEffort = *binding.RequestedSettings.ReasoningEffort
 	profile, err = manager.runtime.Prepare(profile)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the pinned worker executables are unavailable")

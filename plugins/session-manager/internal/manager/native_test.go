@@ -35,6 +35,12 @@ type fakeNativeController struct {
 	threadID        string
 	correlation     string
 	preflightErr    error
+	accountErr      error
+	accountContext  string
+	modelsErr       error
+	updateErr       error
+	models          []codex.ModelOption
+	updateCalls     int
 	startErr        error
 	resumeErr       error
 	readStatus      string
@@ -58,6 +64,40 @@ func (controller *fakeNativeController) Preflight(context.Context, codex.Preflig
 		return codex.PreflightObservation{}, controller.preflightErr
 	}
 	return codex.PreflightObservation{HookTrusted: true, AccountContext: nativeAccount, ModelAvailable: true}, nil
+}
+func (controller *fakeNativeController) AccountContext(context.Context) (string, error) {
+	if controller.accountErr != nil {
+		return "", controller.accountErr
+	}
+	if controller.accountContext != "" {
+		return controller.accountContext, nil
+	}
+	return nativeAccount, nil
+}
+func (controller *fakeNativeController) ListModels(context.Context) ([]codex.ModelOption, error) {
+	if controller.modelsErr != nil {
+		return nil, controller.modelsErr
+	}
+	if controller.models != nil {
+		return append([]codex.ModelOption(nil), controller.models...), nil
+	}
+	return []codex.ModelOption{
+		{Model: "fixture-model", DisplayName: "Fixture", DefaultReasoningEffort: "low", ReasoningEfforts: []string{"low", "medium"}},
+		{Model: "luna", DisplayName: "Luna", DefaultReasoningEffort: "low", ReasoningEfforts: []string{"low", "medium"}},
+		{Model: "terra", DisplayName: "Terra", DefaultReasoningEffort: "medium", ReasoningEfforts: []string{"low", "medium", "high"}},
+	}, nil
+}
+func (controller *fakeNativeController) UpdateSettings(_ context.Context, threadID, model, effort string) (codex.SettingsObservation, error) {
+	controller.updateCalls++
+	if controller.updateErr != nil {
+		return codex.SettingsObservation{}, controller.updateErr
+	}
+	if threadID != controller.expectedThread() {
+		return codex.SettingsObservation{}, errors.New("wrong thread")
+	}
+	controller.profile.Model = model
+	controller.profile.ReasoningEffort = effort
+	return codex.SettingsObservation{ThreadID: threadID, Model: model, ReasoningEffort: effort}, nil
 }
 func (controller *fakeNativeController) Start(ctx context.Context, options codex.StartOptions) (codex.ControllerObservation, error) {
 	controller.startCalls++
@@ -115,7 +155,8 @@ func (controller *fakeNativeController) Read(_ context.Context, threadID string,
 	if status == "" {
 		status = "idle"
 	}
-	thread := codex.Thread{ID: threadID, SessionID: threadID, CLIVersion: codex.PinnedVersion, CWD: controller.profile.Workspace, Source: "appServer", Status: codex.ThreadStatus{Type: status}}
+	model, effort := controller.profile.Model, controller.profile.ReasoningEffort
+	thread := codex.Thread{ID: threadID, SessionID: threadID, CLIVersion: codex.PinnedVersion, CWD: controller.profile.Workspace, Model: &model, ReasoningEffort: &effort, Source: "appServer", Status: codex.ThreadStatus{Type: status}}
 	if includeTurns {
 		items, _ := json.Marshal([]map[string]any{{"type": "userMessage", "clientId": correlation}})
 		thread.Turns = []codex.Turn{{ID: nativeTurn, Status: "completed", Items: items}}
