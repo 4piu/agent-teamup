@@ -87,6 +87,18 @@ func TestBridgeDecoderRejectsInvalidInput(t *testing.T) {
 }
 
 func TestBridgeFrameSizeLimits(t *testing.T) {
+	largeValidPayload := json.RawMessage(`{"text":"` + strings.Repeat("x", 64<<10) + `"}`)
+	var stream bytes.Buffer
+	if err := NewEncoder(&stream).Encode(Frame{
+		Version: 1, Kind: "event", Method: "test.event", Payload: largeValidPayload,
+	}); err != nil {
+		t.Fatalf("large valid encode = %v", err)
+	}
+	var large Frame
+	if err := NewDecoder(&stream).Decode(&large); err != nil || !bytes.Equal(large.Payload, largeValidPayload) {
+		t.Fatalf("large valid decode bytes=%d err=%v", len(large.Payload), err)
+	}
+
 	oversizedLine := strings.Repeat("x", MaxBridgeFrameBytes) + "\n"
 	var frame Frame
 	if err := NewDecoder(strings.NewReader(oversizedLine)).Decode(&frame); !errors.Is(err, ErrFrameTooLarge) {
@@ -99,6 +111,18 @@ func TestBridgeFrameSizeLimits(t *testing.T) {
 	})
 	if !errors.Is(err, ErrFrameTooLarge) {
 		t.Fatalf("oversized encode = %v", err)
+	}
+}
+
+func TestBridgeEncoderCompletesPartialWrites(t *testing.T) {
+	writer := &shortWriter{maximum: 7}
+	frame := Frame{Version: 1, Kind: "event", Method: "test.event", Payload: json.RawMessage(`{"ok":true}`)}
+	if err := NewEncoder(writer).Encode(frame); err != nil {
+		t.Fatal(err)
+	}
+	var decoded Frame
+	if err := NewDecoder(bytes.NewReader(writer.buffer.Bytes())).Decode(&decoded); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -255,6 +279,18 @@ func sameFrameError(left, right *FrameError) bool {
 type lockedBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
+}
+
+type shortWriter struct {
+	maximum int
+	buffer  bytes.Buffer
+}
+
+func (writer *shortWriter) Write(data []byte) (int, error) {
+	if len(data) > writer.maximum {
+		data = data[:writer.maximum]
+	}
+	return writer.buffer.Write(data)
 }
 
 func (buffer *lockedBuffer) Write(data []byte) (int, error) {

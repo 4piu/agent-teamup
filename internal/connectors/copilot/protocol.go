@@ -165,21 +165,12 @@ func (decoder *Decoder) Decode(frame *Frame) error {
 	if frame == nil {
 		return errors.New("Copilot bridge frame target is nil")
 	}
-	line, err := decoder.reader.ReadSlice('\n')
-	if errors.Is(err, bufio.ErrBufferFull) {
-		return ErrFrameTooLarge
-	}
+	line, err := decoder.readLine()
 	if errors.Is(err, io.EOF) {
-		if len(line) == 0 {
-			return io.EOF
-		}
-		return ErrTruncatedFrame
+		return io.EOF
 	}
 	if err != nil {
 		return err
-	}
-	if len(line) > MaxBridgeFrameBytes {
-		return ErrFrameTooLarge
 	}
 	line = bytes.TrimSuffix(line, []byte{'\n'})
 	if len(line) == 0 || bytes.IndexByte(line, '\r') >= 0 {
@@ -201,6 +192,29 @@ func (decoder *Decoder) Decode(frame *Frame) error {
 	}
 	*frame = decoded
 	return nil
+}
+
+func (decoder *Decoder) readLine() ([]byte, error) {
+	line := make([]byte, 0, 32<<10)
+	for {
+		chunk, err := decoder.reader.ReadSlice('\n')
+		if len(line)+len(chunk) > MaxBridgeFrameBytes {
+			return nil, ErrFrameTooLarge
+		}
+		line = append(line, chunk...)
+		switch {
+		case err == nil:
+			return line, nil
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		case errors.Is(err, io.EOF) && len(line) == 0:
+			return nil, io.EOF
+		case errors.Is(err, io.EOF):
+			return nil, ErrTruncatedFrame
+		default:
+			return nil, err
+		}
+	}
 }
 
 // Encoder serializes complete frames under one lock so concurrent bridge
@@ -228,8 +242,15 @@ func (encoder *Encoder) Encode(frame Frame) error {
 	encoded = append(encoded, '\n')
 	encoder.mu.Lock()
 	defer encoder.mu.Unlock()
-	if _, err := encoder.writer.Write(encoded); err != nil {
-		return fmt.Errorf("write Copilot bridge frame: %w", err)
+	for len(encoded) > 0 {
+		written, err := encoder.writer.Write(encoded)
+		if err != nil {
+			return fmt.Errorf("write Copilot bridge frame: %w", err)
+		}
+		if written <= 0 || written > len(encoded) {
+			return io.ErrShortWrite
+		}
+		encoded = encoded[written:]
 	}
 	return nil
 }
