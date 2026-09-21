@@ -9,22 +9,36 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/manager"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	os.Exit(run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv, os.Getwd))
+	os.Exit(run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv, os.Getwd, runService))
 }
 
 type environment func(string) string
 type workingDirectory func() (string, error)
+type serviceRunner func(context.Context) error
 
-func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv environment, getwd workingDirectory) int {
-	if len(args) == 0 || args[0] != "proxy" {
-		_, _ = io.WriteString(stderr, "teamup-session-manager: service bootstrap is required\n")
+func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv environment, getwd workingDirectory, runService serviceRunner) int {
+	if len(args) == 0 {
+		if runService == nil || runService(ctx) != nil {
+			_, _ = io.WriteString(stderr, "teamup-session-manager: service stopped\n")
+			return 1
+		}
+		return 0
+	}
+	if args[0] != "proxy" {
+		_, _ = io.WriteString(stderr, "teamup-session-manager: unsupported mode\n")
 		return 2
 	}
 	if len(args) != 5 || args[1] != "--teamup-bin" || args[3] != "--codex-bin" {
@@ -61,4 +75,62 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return 1
 	}
 	return 0
+}
+
+func runService(ctx context.Context) error {
+	bootstrap, err := teamup.ReadBootstrap()
+	if err != nil {
+		return err
+	}
+	document, err := config.Load(bootstrap.ConfigPath)
+	if err != nil {
+		return err
+	}
+	if err = ensureStateDirectory(document.StatePath); err != nil {
+		return err
+	}
+	state, err := store.Open(ctx, document.StatePath, bootstrap.ProjectID)
+	if err != nil {
+		return err
+	}
+	defer state.Close()
+	executable, err := os.Executable()
+	if err != nil {
+		return errors.New("resolve session manager executable")
+	}
+	runtime, err := manager.NewLocalCodexRuntime(executable, nil)
+	if err != nil {
+		return err
+	}
+	native, err := manager.NewNativeManager(state, document, runtime)
+	if err != nil {
+		return err
+	}
+	if err = native.ReconcileRestart(ctx); err != nil {
+		return err
+	}
+	client, err := teamup.NewClient(bootstrap)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	handler := manager.Handler{Queries: state, Mutator: native}
+	runErr := service.Run(ctx, client, handler, service.Options{HeartbeatInterval: time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond})
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	closeErr := native.CloseOwned(shutdownCtx)
+	cancel()
+	return errors.Join(runErr, closeErr)
+}
+
+func ensureStateDirectory(statePath string) error {
+	parent := filepath.Dir(statePath)
+	if _, err := os.Lstat(parent); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Mkdir(parent, 0o700); err != nil {
+		return errors.New("create private session manager state directory")
+	}
+	return nil
 }

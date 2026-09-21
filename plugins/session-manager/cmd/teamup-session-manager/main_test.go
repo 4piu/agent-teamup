@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -13,16 +16,39 @@ func TestProxyModeRejectsIncompletePrivateLaunch(t *testing.T) {
 		env  map[string]string
 		code int
 	}{
-		{nil, nil, 2},
+		{nil, nil, 1},
+		{[]string{"unknown"}, nil, 2},
 		{[]string{"proxy"}, nil, 2},
 		{[]string{"proxy", "--teamup-bin", "relative", "--codex-bin", "/bin/codex"}, nil, 1},
 		{[]string{"proxy", "--teamup-bin", "/bin/teamup", "--codex-bin", "/bin/codex"}, nil, 1},
 	} {
 		var stderr bytes.Buffer
 		getenv := func(key string) string { return test.env[key] }
-		code := run(context.Background(), test.args, strings.NewReader(""), &bytes.Buffer{}, &stderr, getenv, func() (string, error) { return "/tmp", nil })
+		code := run(context.Background(), test.args, strings.NewReader(""), &bytes.Buffer{}, &stderr, getenv, func() (string, error) { return "/tmp", nil }, func(context.Context) error { return errors.New("fixture") })
 		if code != test.code || stderr.Len() == 0 {
 			t.Fatalf("args=%v code=%d stderr=%q", test.args, code, stderr.String())
 		}
+	}
+}
+
+func TestServiceModeDelegatesWithoutProxyArguments(t *testing.T) {
+	called := false
+	code := run(context.Background(), nil, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{}, os.Getenv, os.Getwd, func(context.Context) error {
+		called = true
+		return nil
+	})
+	if code != 0 || !called {
+		t.Fatalf("code=%d called=%v", code, called)
+	}
+}
+
+func TestEnsureStateDirectoryCreatesOnlyPrivateLeaf(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "private")
+	if err := ensureStateDirectory(filepath.Join(parent, "state.sqlite3")); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(parent)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("state directory=%v err=%v", info, err)
 	}
 }
