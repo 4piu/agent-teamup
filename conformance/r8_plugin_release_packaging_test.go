@@ -1,0 +1,253 @@
+//go:build linux
+
+package conformance
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+type pluginReleaseManifest struct {
+	ManifestVersion int    `json:"manifest_version"`
+	PluginID        string `json:"plugin_id"`
+	ComponentKind   string `json:"component_kind"`
+	PluginVersion   string `json:"plugin_version"`
+	Protocol        struct {
+		Min int `json:"min"`
+		Max int `json:"max"`
+	} `json:"protocol"`
+	Entrypoint struct {
+		Executable string   `json:"executable"`
+		Arguments  []string `json:"arguments"`
+	} `json:"entrypoint"`
+}
+
+type pluginReleaseEntry struct {
+	header tar.Header
+	data   []byte
+}
+
+func TestR8PluginReleasesAreReproducibleAndRegistrable(t *testing.T) {
+	if testing.Short() || os.Getenv("TEAMUP_RUN_PLUGIN_RELEASE_CONFORMANCE") != "1" {
+		t.Skip("set TEAMUP_RUN_PLUGIN_RELEASE_CONFORMANCE=1 to build every optional plugin artifact")
+	}
+
+	repository := gitOutput(t, "rev-parse", "--show-toplevel")
+	commit := gitOutputAt(t, repository, "rev-parse", "HEAD")
+	epochText := gitOutputAt(t, repository, "show", "-s", "--format=%ct", "HEAD")
+	epoch, err := strconv.ParseInt(epochText, 10, 64)
+	if err != nil {
+		t.Fatalf("parse commit epoch %q: %v", epochText, err)
+	}
+
+	baseBinary := filepath.Join(t.TempDir(), "teamup")
+	baseBuild := exec.Command("go", "build", "-buildvcs=false", "-trimpath", "-o", baseBinary, "./cmd/teamup")
+	baseBuild.Dir = repository
+	baseBuild.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+	if output, err := baseBuild.CombinedOutput(); err != nil {
+		t.Fatalf("build registration probe: %v\n%s", err, output)
+	}
+
+	const version = "0.0.0-plugin-conformance"
+	tests := []struct {
+		name, binary, pluginID, kind string
+	}{
+		{name: "webui", binary: "teamup-webui", pluginID: "teamup.webui", kind: "client"},
+		{name: "session-manager", binary: "teamup-session-manager", pluginID: "teamup.session-manager", kind: "service"},
+		{name: "discord-bridge", binary: "teamup-discord-bridge", pluginID: "teamup.discord-bridge", kind: "service"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			first := buildPluginReleaseFromExport(t, repository, test.name, test.binary, version, commit, epochText)
+			second := buildPluginReleaseFromExport(t, repository, test.name, test.binary, version, commit, epochText)
+			if !bytes.Equal(first.archive, second.archive) {
+				t.Fatal("identical plugin release inputs produced different archive bytes")
+			}
+
+			bundle := fmt.Sprintf("%s_%s_linux_amd64", test.binary, version)
+			wantNames := []string{
+				bundle + "/",
+				bundle + "/LICENSE",
+				bundle + "/THIRD_PARTY_NOTICES.txt",
+				bundle + "/manifest.json",
+				bundle + "/" + test.binary,
+			}
+			gotNames := make([]string, 0, len(first.entries))
+			for _, entry := range first.entries {
+				gotNames = append(gotNames, entry.header.Name)
+				if entry.header.Uid != 0 || entry.header.Gid != 0 || entry.header.ModTime.Unix() != epoch {
+					t.Fatalf("entry %q metadata uid=%d gid=%d mtime=%d", entry.header.Name, entry.header.Uid, entry.header.Gid, entry.header.ModTime.Unix())
+				}
+			}
+			if strings.Join(gotNames, "\n") != strings.Join(wantNames, "\n") {
+				t.Fatalf("archive entries = %q, want %q", gotNames, wantNames)
+			}
+
+			entries := make(map[string]pluginReleaseEntry, len(first.entries))
+			for _, entry := range first.entries {
+				entries[entry.header.Name] = entry
+			}
+			if entries[bundle+"/"].header.Typeflag != tar.TypeDir || entries[bundle+"/"].header.Mode != 0o755 {
+				t.Fatalf("bundle directory metadata = %#v", entries[bundle+"/"].header)
+			}
+			for _, name := range []string{"LICENSE", "THIRD_PARTY_NOTICES.txt", "manifest.json"} {
+				entry := entries[bundle+"/"+name]
+				if entry.header.Typeflag != tar.TypeReg || entry.header.Mode != 0o644 || len(entry.data) == 0 {
+					t.Fatalf("data entry %s has type=%d mode=%#o bytes=%d", name, entry.header.Typeflag, entry.header.Mode, len(entry.data))
+				}
+			}
+			binaryEntry := entries[bundle+"/"+test.binary]
+			if binaryEntry.header.Typeflag != tar.TypeReg || binaryEntry.header.Mode != 0o755 || len(binaryEntry.data) == 0 {
+				t.Fatalf("binary entry has type=%d mode=%#o bytes=%d", binaryEntry.header.Typeflag, binaryEntry.header.Mode, len(binaryEntry.data))
+			}
+
+			var manifest pluginReleaseManifest
+			if err := json.Unmarshal(entries[bundle+"/manifest.json"].data, &manifest); err != nil {
+				t.Fatalf("decode release manifest: %v", err)
+			}
+			if manifest.ManifestVersion != 1 || manifest.PluginID != test.pluginID || manifest.ComponentKind != test.kind ||
+				manifest.PluginVersion != version || manifest.Protocol.Min != 1 || manifest.Protocol.Max != 1 ||
+				manifest.Entrypoint.Executable != test.binary || manifest.Entrypoint.Arguments == nil {
+				t.Fatalf("unexpected release manifest: %#v", manifest)
+			}
+
+			extractRoot := t.TempDir()
+			bundleRoot := filepath.Join(extractRoot, bundle)
+			if err := os.Mkdir(bundleRoot, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"LICENSE", "THIRD_PARTY_NOTICES.txt", "manifest.json", test.binary} {
+				entry := entries[bundle+"/"+name]
+				if err := os.WriteFile(filepath.Join(bundleRoot, name), entry.data, os.FileMode(entry.header.Mode)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			xdg := filepath.Join(t.TempDir(), "config")
+			register := exec.Command(baseBinary, "plugin", "register", filepath.Join(bundleRoot, "manifest.json"))
+			register.Dir = repository
+			register.Env = append(os.Environ(), "XDG_CONFIG_HOME="+xdg)
+			if output, err := register.CombinedOutput(); err != nil {
+				t.Fatalf("register released plugin without execution: %v\n%s", err, output)
+			}
+			listed := exec.Command(baseBinary, "plugin", "list", "--json")
+			listed.Dir = repository
+			listed.Env = register.Env
+			output, err := listed.CombinedOutput()
+			if err != nil || !bytes.Contains(output, []byte(`"observed_version":"`+version+`"`)) {
+				t.Fatalf("list released plugin: %v\n%s", err, output)
+			}
+		})
+	}
+}
+
+type builtPluginRelease struct {
+	archive []byte
+	entries []pluginReleaseEntry
+}
+
+func buildPluginReleaseFromExport(t *testing.T, repository, plugin, binary, version, commit, epoch string) builtPluginRelease {
+	t.Helper()
+	root := t.TempDir()
+	source := filepath.Join(root, "source")
+	if err := os.Mkdir(source, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exportGitHead(t, repository, source)
+	if err := os.WriteFile(filepath.Join(source, "LICENSE"), []byte("Teamup conformance fixture license; not for distribution.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outputDirectory := filepath.Join(root, "output")
+	builder := exec.Command(filepath.Join(source, "scripts", "build-plugin-release.sh"), plugin, version, commit, epoch, outputDirectory)
+	builder.Dir = source
+	builder.Env = append(os.Environ(), "TEAMUP_RELEASE_ALLOW_TOOLCHAIN_MISMATCH=1")
+	if output, err := builder.CombinedOutput(); err != nil {
+		t.Fatalf("build %s plugin release: %v\n%s", plugin, err, output)
+	}
+
+	archiveName := fmt.Sprintf("%s_%s_linux_amd64.tar.gz", binary, version)
+	archivePath := filepath.Join(outputDirectory, archiveName)
+	archiveData, err := os.ReadFile(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checksumData, err := os.ReadFile(filepath.Join(outputDirectory, archiveName+".sha256"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(string(checksumData))
+	sum := sha256.Sum256(archiveData)
+	if len(fields) != 2 || fields[0] != hex.EncodeToString(sum[:]) || fields[1] != archiveName {
+		t.Fatalf("invalid plugin checksum record %q", checksumData)
+	}
+	mutated := append([]byte(nil), archiveData...)
+	mutated[len(mutated)/2] ^= 1
+	mutatedSum := sha256.Sum256(mutated)
+	if fields[0] == hex.EncodeToString(mutatedSum[:]) {
+		t.Fatal("plugin checksum accepted a mutated archive")
+	}
+
+	gzipReader, err := gzip.NewReader(bytes.NewReader(archiveData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gzipReader.Close()
+	tarReader := tar.NewReader(gzipReader)
+	var entries []pluginReleaseEntry
+	for {
+		header, err := tarReader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(tarReader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, pluginReleaseEntry{header: *header, data: data})
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].header.Name < entries[j].header.Name })
+	return builtPluginRelease{archive: archiveData, entries: entries}
+}
+
+func exportGitHead(t *testing.T, repository, destination string) {
+	t.Helper()
+	archive := exec.Command("git", "-C", repository, "archive", "--format=tar", "HEAD")
+	extractor := exec.Command("tar", "-xf", "-", "-C", destination)
+	pipe, err := archive.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	extractor.Stdin = pipe
+	var archiveError, extractorError bytes.Buffer
+	archive.Stderr = &archiveError
+	extractor.Stderr = &extractorError
+	if err := extractor.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Start(); err != nil {
+		_ = extractor.Process.Kill()
+		_ = extractor.Wait()
+		t.Fatal(err)
+	}
+	archiveErr := archive.Wait()
+	extractorErr := extractor.Wait()
+	if archiveErr != nil || extractorErr != nil {
+		t.Fatalf("export source: git=%v (%s), tar=%v (%s)", archiveErr, archiveError.String(), extractorErr, extractorError.String())
+	}
+}

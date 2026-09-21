@@ -1,6 +1,6 @@
 module github.com/4piu/agent-teamup/plugins/discord-bridge
 
-go 1.26
+go 1.26.0
 
 require (
 	github.com/disgoorg/disgo v0.19.6
