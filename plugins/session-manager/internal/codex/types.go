@@ -44,11 +44,15 @@ func AsControllerError(err error) (*ControllerError, bool) {
 }
 
 type Thread struct {
-	ID     string          `json:"id"`
-	CWD    string          `json:"cwd"`
-	Status ThreadStatus    `json:"status"`
-	Turns  []Turn          `json:"turns"`
-	Raw    json.RawMessage `json:"-"`
+	ID             string          `json:"id"`
+	SessionID      string          `json:"sessionId"`
+	CLIVersion     string          `json:"cliVersion"`
+	CWD            string          `json:"cwd"`
+	Source         string          `json:"source"`
+	ParentThreadID *string         `json:"parentThreadId"`
+	Status         ThreadStatus    `json:"status"`
+	Turns          []Turn          `json:"turns"`
+	Raw            json.RawMessage `json:"-"`
 }
 
 type ThreadStatus struct {
@@ -73,13 +77,32 @@ type Notification struct {
 type StartOptions struct {
 	CWD              string
 	Model            string
+	ReasoningEffort  string
+	Sandbox          string
 	Config           map[string]any
 	BaseInstructions string
 }
 
 type ResumeOptions struct {
-	ThreadID string
-	CWD      string
-	Model    string
-	Config   map[string]any
+	ThreadID        string
+	CWD             string
+	Model           string
+	ReasoningEffort string
+	Sandbox         string
+	Config          map[string]any
+}
+
+type SandboxObservation struct {
+	Type string          `json:"type"`
+	Raw  json.RawMessage `json:"-"`
+}
+
+type ControllerObservation struct {
+	Thread          Thread
+	CWD             string
+	Model           string
+	ReasoningEffort *string
+	Sandbox         string
+	SandboxPolicy   SandboxObservation
+	ApprovalPolicy  string
 }

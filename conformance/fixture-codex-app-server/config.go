@@ -21,11 +21,11 @@ type scenario struct {
 var allowedActions = map[string]map[string]bool{
 	"thread/start": {
 		"ok": true, "error_before_effect": true, "exit_before_effect": true,
-		"exit_after_effect": true,
+		"exit_after_effect": true, "invalid_params": true,
 	},
 	"thread/resume": {
 		"ok": true, "error_before_effect": true, "exit_before_effect": true,
-		"busy": true, "exit_after_load": true,
+		"busy": true, "exit_after_load": true, "invalid_params": true,
 	},
 	"thread/read": {
 		"ok": true, "error": true, "not_loaded": true, "exit_before_response": true,
@@ -35,7 +35,7 @@ var allowedActions = map[string]map[string]bool{
 		"complete": true, "fail_before_effect": true, "exit_before_effect": true,
 		"accept_nondurable": true, "exit_after_accept": true,
 		"durable_working": true, "exit_after_durable": true,
-		"complete_lost_response": true,
+		"complete_lost_response": true, "invalid_params": true,
 	},
 }
 

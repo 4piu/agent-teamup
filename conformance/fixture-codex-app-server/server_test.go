@@ -188,6 +188,33 @@ func TestProtocolRunProducesV2ResponsesAndNotifications(t *testing.T) {
 	if response := responseForID(t, &output, "2"); response.Error != nil {
 		t.Fatalf("thread/start failed: %+v", response.Error)
 	}
+	if strings.Contains(output.String(), `"id":null`) {
+		t.Fatalf("initialized notification produced a response: %s", output.String())
+	}
+}
+
+func TestSandboxWireShapesMatchPinnedProtocol(t *testing.T) {
+	ledger := testLedger(t)
+	server, output := testServer(t, ledger, defaultScenario())
+	initializeServer(t, server)
+	handle(t, server, 2, "thread/start", map[string]any{
+		"cwd": ledger.dir, "sandbox": map[string]any{"type": "dangerFullAccess"},
+	})
+	if response := responseForID(t, output, "2"); response.Error == nil || response.Error.Code != -32602 {
+		t.Fatalf("thread/start accepted SandboxPolicy object: %+v", response)
+	}
+
+	server, output = testServer(t, ledger, defaultScenario())
+	initializeServer(t, server)
+	threadID := startThread(t, server, output)
+	handle(t, server, 3, "turn/start", map[string]any{
+		"threadId":      threadID,
+		"input":         []any{map[string]any{"type": "text", "text": "onboard"}},
+		"sandboxPolicy": "danger-full-access",
+	})
+	if response := responseForID(t, output, "3"); response.Error == nil || response.Error.Code != -32602 {
+		t.Fatalf("turn/start accepted SandboxMode string: %+v", response)
+	}
 }
 
 func TestLedgerConcurrentSequences(t *testing.T) {

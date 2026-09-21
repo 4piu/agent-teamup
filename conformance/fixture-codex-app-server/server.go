@@ -23,11 +23,14 @@ type server struct {
 }
 
 type loadedThread struct {
-	persisted *persistedThread
-	writer    *writerLock
-	cwd       string
-	model     string
-	effort    any
+	persisted        *persistedThread
+	writer           *writerLock
+	cwd              string
+	model            string
+	effort           any
+	sandbox          string
+	approval         string
+	explicitControls bool
 }
 
 type initializeParams struct {
@@ -199,14 +202,33 @@ func (s *server) threadStart(request request, action string) error {
 	if action == "error_before_effect" {
 		return s.injectedError(request.ID, request.Method)
 	}
+	if action == "invalid_params" {
+		return s.writeError(request.ID, -32602, "fixture injected invalid params")
+	}
 	if action == "exit_before_effect" {
 		return s.exitNow()
+	}
+	sandbox, err := decodeSandboxMode(params.Sandbox)
+	if err != nil {
+		return s.writeError(request.ID, -32602, "sandbox must be a SandboxMode string")
 	}
 	cwd := pointerValue(params.CWD, s.ledger.dir)
 	if !filepath.IsAbs(cwd) {
 		return s.writeError(request.ID, -32602, "cwd must be absolute")
 	}
 	model := pointerValue(params.Model, "fixture-model")
+	effort := configString(params.Config, "model_reasoning_effort")
+	approval, err := decodeApprovalPolicy(params.ApprovalPolicy)
+	if err != nil {
+		return s.writeError(request.ID, -32602, "approvalPolicy must be an AskForApproval string")
+	}
+	explicitControls := params.Model != nil && effort != "" && sandbox != "" && approval != ""
+	if sandbox == "" {
+		sandbox = "danger-full-access"
+	}
+	if approval == "" {
+		approval = "never"
+	}
 	source := pointerValue(params.SessionStartSource, "")
 	event, err := s.ledger.append(ledgerEvent{Kind: "thread_started", CWD: cwd, Model: model, StartSource: source})
 	if err != nil {
@@ -217,7 +239,7 @@ func (s *server) threadStart(request request, action string) error {
 		return err
 	}
 	thread := &loadedThread{persisted: &persistedThread{ID: event.ThreadID, CreatedAt: event.Sequence,
-		CWD: cwd, Model: model}, writer: lock, cwd: cwd, model: model}
+		CWD: cwd, Model: model}, writer: lock, cwd: cwd, model: model, effort: nullableAny(effort), sandbox: sandbox, approval: approval, explicitControls: explicitControls}
 	s.loaded[event.ThreadID] = thread
 	if action == "exit_after_effect" {
 		return s.exitNow()
@@ -238,11 +260,23 @@ func (s *server) threadResume(request request, action string) error {
 	if action == "error_before_effect" {
 		return s.injectedError(request.ID, request.Method)
 	}
+	if action == "invalid_params" {
+		return s.writeError(request.ID, -32602, "fixture injected invalid params")
+	}
 	if action == "exit_before_effect" {
 		return s.exitNow()
 	}
 	if action == "busy" {
 		return s.writeError(request.ID, -32600, errWriterBusy.Error())
+	}
+	sandbox, err := decodeSandboxMode(params.Sandbox)
+	if err != nil {
+		return s.writeError(request.ID, -32602, "sandbox must be a SandboxMode string")
+	}
+	effort := configString(params.Config, "model_reasoning_effort")
+	approval, err := decodeApprovalPolicy(params.ApprovalPolicy)
+	if err != nil {
+		return s.writeError(request.ID, -32602, "approvalPolicy must be an AskForApproval string")
 	}
 	if existing := s.loaded[params.ThreadID]; existing != nil {
 		projection := s.threadProjection(existing, !params.ExcludeTurns, false)
@@ -265,7 +299,14 @@ func (s *server) threadResume(request request, action string) error {
 	}
 	cwd := pointerValue(params.CWD, persisted.CWD)
 	model := pointerValue(params.Model, persisted.Model)
-	thread := &loadedThread{persisted: persisted, writer: lock, cwd: cwd, model: model}
+	explicitControls := params.Model != nil && effort != "" && sandbox != "" && approval != ""
+	if sandbox == "" {
+		sandbox = "danger-full-access"
+	}
+	if approval == "" {
+		approval = "never"
+	}
+	thread := &loadedThread{persisted: persisted, writer: lock, cwd: cwd, model: model, effort: nullableAny(effort), sandbox: sandbox, approval: approval, explicitControls: explicitControls}
 	s.loaded[params.ThreadID] = thread
 	if _, err := s.ledger.append(ledgerEvent{Kind: "thread_resumed", Method: request.Method, ThreadID: params.ThreadID, CWD: cwd, Model: model}); err != nil {
 		return err
@@ -334,8 +375,26 @@ func (s *server) turnStart(request request, action string) error {
 	if activeTurn(thread.persisted) != nil {
 		return s.writeError(request.ID, -32600, "thread already has an active turn")
 	}
+	policy, err := decodeSandboxPolicy(params.SandboxPolicy)
+	if err != nil {
+		return s.writeError(request.ID, -32602, "sandboxPolicy must be a tagged SandboxPolicy object")
+	}
+	if policy != "" && policy != sandboxType(thread.sandbox) {
+		return s.writeError(request.ID, -32602, "sandboxPolicy differs from loaded controller")
+	}
+	if thread.explicitControls {
+		approval, approvalErr := decodeApprovalPolicy(params.ApprovalPolicy)
+		effort := rawString(params.Effort, "")
+		loadedEffort, _ := thread.effort.(string)
+		if approvalErr != nil || approval != thread.approval || params.Model == nil || *params.Model != thread.model || effort != loadedEffort || policy == "" {
+			return s.writeError(request.ID, -32602, "explicit controller controls are required on onboarding")
+		}
+	}
 	if action == "fail_before_effect" {
 		return s.injectedError(request.ID, request.Method)
+	}
+	if action == "invalid_params" {
+		return s.writeError(request.ID, -32602, "fixture injected invalid params")
 	}
 	if action == "exit_before_effect" {
 		return s.exitNow()
@@ -404,8 +463,8 @@ func (s *server) completeTurn(thread *loadedThread, turn *persistedTurn) error {
 func (s *server) controllerResult(thread map[string]any, loaded *loadedThread) map[string]any {
 	return map[string]any{
 		"thread": thread, "model": loaded.model, "modelProvider": "fixture",
-		"cwd": loaded.cwd, "approvalPolicy": "never", "approvalsReviewer": "user",
-		"sandbox": map[string]any{"type": "dangerFullAccess"}, "reasoningEffort": loaded.effort,
+		"cwd": loaded.cwd, "approvalPolicy": loaded.approval, "approvalsReviewer": "user",
+		"sandbox": map[string]any{"type": sandboxType(loaded.sandbox)}, "reasoningEffort": loaded.effort,
 	}
 }
 
@@ -483,8 +542,96 @@ func rawPresent(value json.RawMessage) bool {
 	return len(value) != 0 && string(value) != "null"
 }
 
+func rawString(raw json.RawMessage, fallback string) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return fallback
+	}
+	var value string
+	if json.Unmarshal(raw, &value) != nil || value == "" {
+		return fallback
+	}
+	return value
+}
+
+func decodeApprovalPolicy(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", nil
+	}
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return "", errors.New("approval policy is not a string")
+	}
+	switch value {
+	case "never", "on-request", "untrusted":
+		return value, nil
+	default:
+		return "", errors.New("unknown approval policy")
+	}
+}
+
+func decodeSandboxMode(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", nil
+	}
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return "", errors.New("sandbox mode is not a string")
+	}
+	switch value {
+	case "danger-full-access", "workspace-write", "read-only":
+		return value, nil
+	default:
+		return "", errors.New("unknown sandbox mode")
+	}
+}
+
+func decodeSandboxPolicy(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", nil
+	}
+	var value struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &value) != nil {
+		return "", errors.New("sandbox policy is not an object")
+	}
+	switch value.Type {
+	case "dangerFullAccess", "workspaceWrite", "readOnly", "externalSandbox":
+		return value.Type, nil
+	default:
+		return "", errors.New("unknown sandbox policy")
+	}
+}
+func configString(raw json.RawMessage, key string) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var values map[string]any
+	if json.Unmarshal(raw, &values) != nil {
+		return ""
+	}
+	value, _ := values[key].(string)
+	return value
+}
+func nullableAny(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+func sandboxType(value string) string {
+	switch value {
+	case "workspace-write":
+		return "workspaceWrite"
+	case "read-only":
+		return "readOnly"
+	default:
+		return "dangerFullAccess"
+	}
+}
+
 func (s *server) injectedError(id json.RawMessage, method string) error {
-	return s.writeError(id, -32001, "fixture injected definite no-effect failure for "+method)
+	return s.writeError(id, -32001, "fixture injected generic failure for "+method)
 }
 
 func (s *server) exitNow() error {

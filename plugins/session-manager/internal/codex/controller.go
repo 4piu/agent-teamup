@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -22,7 +23,10 @@ const (
 	maximumStderr        = 64 << 10
 )
 
-var canonicalID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var (
+	canonicalID      = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	activeWriterBusy = regexp.MustCompile(`^thread(?: [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})? already has an active writer$`)
+)
 
 type LaunchOptions struct {
 	Executable  string
@@ -33,9 +37,10 @@ type LaunchOptions struct {
 }
 
 type rpcResponse struct {
-	ID     json.RawMessage `json:"id"`
-	Result json.RawMessage `json:"result"`
-	Error  *struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  json.RawMessage `json:"result"`
+	Error   *struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
@@ -60,6 +65,8 @@ type Controller struct {
 	closeGrace    time.Duration
 	stderr        *boundedBuffer
 	closeOnce     sync.Once
+	closeErr      error
+	observed      map[string]ControllerObservation
 }
 
 func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
@@ -90,7 +97,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	controller := &Controller{cmd: cmd, stdin: stdin, nextID: 1, pending: make(map[string]chan pendingResponse), notify: make(chan struct{}, 1), wait: make(chan error, 1), closeGrace: options.CloseGrace, stderr: &boundedBuffer{limit: maximumStderr}}
+	controller := &Controller{cmd: cmd, stdin: stdin, nextID: 1, pending: make(map[string]chan pendingResponse), notify: make(chan struct{}, 1), wait: make(chan error, 1), closeGrace: options.CloseGrace, stderr: &boundedBuffer{limit: maximumStderr}, observed: make(map[string]ControllerObservation)}
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -111,7 +118,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 		controller.Close(context.Background())
 		return nil, err
 	}
-	if !strings.Contains(initialized.UserAgent, PinnedVersion) || initialized.PlatformOs != "linux" || !filepath.IsAbs(initialized.CodexHome) {
+	if !hasExactVersion(initialized.UserAgent, PinnedVersion) || initialized.PlatformOs != "linux" || !filepath.IsAbs(initialized.CodexHome) {
 		controller.Close(context.Background())
 		return nil, &ControllerError{Kind: ErrorProtocol, Method: "initialize", Message: "incompatible App Server identity"}
 	}
@@ -122,47 +129,71 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	return controller, nil
 }
 
-func (c *Controller) Start(ctx context.Context, options StartOptions) (Thread, error) {
-	if !filepath.IsAbs(options.CWD) || filepath.Clean(options.CWD) != options.CWD {
-		return Thread{}, errors.New("start cwd must be canonical and absolute")
+type controllerEnvelope struct {
+	Thread          json.RawMessage    `json:"thread"`
+	CWD             string             `json:"cwd"`
+	Model           string             `json:"model"`
+	ReasoningEffort *string            `json:"reasoningEffort"`
+	Sandbox         SandboxObservation `json:"sandbox"`
+	ApprovalPolicy  string             `json:"approvalPolicy"`
+}
+
+func (c *Controller) Start(ctx context.Context, options StartOptions) (ControllerObservation, error) {
+	if err := validateControls(options.CWD, options.Model, options.ReasoningEffort, options.Sandbox); err != nil {
+		return ControllerObservation{}, err
 	}
-	params := map[string]any{"cwd": options.CWD, "ephemeral": false, "sessionStartSource": "startup"}
+	config := copyConfig(options.Config)
+	if options.ReasoningEffort != "" {
+		config["model_reasoning_effort"] = options.ReasoningEffort
+	}
+	params := map[string]any{"cwd": options.CWD, "ephemeral": false, "sessionStartSource": "startup", "approvalPolicy": "never", "sandbox": options.Sandbox, "config": config}
 	if options.Model != "" {
 		params["model"] = options.Model
-	}
-	if options.Config != nil {
-		params["config"] = options.Config
 	}
 	if options.BaseInstructions != "" {
 		params["baseInstructions"] = options.BaseInstructions
 	}
-	var envelope struct {
-		Thread json.RawMessage `json:"thread"`
-	}
+	var envelope controllerEnvelope
 	if err := c.call(ctx, "thread/start", params, &envelope, true); err != nil {
-		return Thread{}, err
+		return ControllerObservation{}, err
 	}
-	return decodeThread(envelope.Thread, "", options.CWD)
+	observation, err := decodeObservation(envelope, "", options.CWD, options.Model, options.ReasoningEffort, options.Sandbox)
+	if err != nil {
+		return ControllerObservation{}, effectProtocolError(err)
+	}
+	c.mu.Lock()
+	c.observed[observation.Thread.ID] = observation
+	c.mu.Unlock()
+	return observation, nil
 }
 
-func (c *Controller) Resume(ctx context.Context, options ResumeOptions) (Thread, error) {
-	if !canonicalID.MatchString(options.ThreadID) || !filepath.IsAbs(options.CWD) || filepath.Clean(options.CWD) != options.CWD {
-		return Thread{}, errors.New("resume requires exact thread ID and canonical absolute cwd")
+func (c *Controller) Resume(ctx context.Context, options ResumeOptions) (ControllerObservation, error) {
+	if !canonicalID.MatchString(options.ThreadID) {
+		return ControllerObservation{}, errors.New("resume requires exact thread ID")
 	}
-	params := map[string]any{"threadId": options.ThreadID, "cwd": options.CWD, "excludeTurns": false}
+	if err := validateControls(options.CWD, options.Model, options.ReasoningEffort, options.Sandbox); err != nil {
+		return ControllerObservation{}, err
+	}
+	config := copyConfig(options.Config)
+	if options.ReasoningEffort != "" {
+		config["model_reasoning_effort"] = options.ReasoningEffort
+	}
+	params := map[string]any{"threadId": options.ThreadID, "cwd": options.CWD, "excludeTurns": false, "approvalPolicy": "never", "sandbox": options.Sandbox, "config": config}
 	if options.Model != "" {
 		params["model"] = options.Model
 	}
-	if options.Config != nil {
-		params["config"] = options.Config
-	}
-	var envelope struct {
-		Thread json.RawMessage `json:"thread"`
-	}
+	var envelope controllerEnvelope
 	if err := c.call(ctx, "thread/resume", params, &envelope, true); err != nil {
-		return Thread{}, err
+		return ControllerObservation{}, err
 	}
-	return decodeThread(envelope.Thread, options.ThreadID, options.CWD)
+	observation, err := decodeObservation(envelope, options.ThreadID, options.CWD, options.Model, options.ReasoningEffort, options.Sandbox)
+	if err != nil {
+		return ControllerObservation{}, effectProtocolError(err)
+	}
+	c.mu.Lock()
+	c.observed[observation.Thread.ID] = observation
+	c.mu.Unlock()
+	return observation, nil
 }
 
 func (c *Controller) Read(ctx context.Context, threadID string, includeTurns bool) (Thread, error) {
@@ -185,12 +216,24 @@ func (c *Controller) StartOnboarding(ctx context.Context, threadID, correlation,
 	var envelope struct {
 		Turn Turn `json:"turn"`
 	}
-	params := map[string]any{"threadId": threadID, "clientUserMessageId": correlation, "input": []map[string]any{{"type": "text", "text": text}}}
+	c.mu.Lock()
+	observation, ok := c.observed[threadID]
+	c.mu.Unlock()
+	if !ok {
+		return Turn{}, errors.New("thread controls are not available")
+	}
+	params := map[string]any{"threadId": threadID, "clientUserMessageId": correlation, "input": []map[string]any{{"type": "text", "text": text}}, "approvalPolicy": "never", "sandboxPolicy": observation.SandboxPolicy}
+	if observation.Model != "" {
+		params["model"] = observation.Model
+	}
+	if observation.ReasoningEffort != nil {
+		params["effort"] = *observation.ReasoningEffort
+	}
 	if err := c.call(ctx, "turn/start", params, &envelope, true); err != nil {
 		return Turn{}, err
 	}
 	if err := validateTurn(envelope.Turn); err != nil {
-		return Turn{}, err
+		return Turn{}, effectProtocolError(err)
 	}
 	return envelope.Turn, nil
 }
@@ -213,10 +256,10 @@ func (c *Controller) WaitTurnTerminal(ctx context.Context, threadID, turnID stri
 				c.notifications = append(c.notifications[:index], c.notifications[index+1:]...)
 				c.mu.Unlock()
 				if err := validateTurn(value.Turn); err != nil {
-					return Turn{}, err
+					return Turn{}, effectProtocolError(err)
 				}
 				if !value.Turn.Terminal() {
-					return Turn{}, &ControllerError{Kind: ErrorProtocol, Method: "turn/completed", Message: "notification carried non-terminal turn"}
+					return Turn{}, &ControllerError{Kind: ErrorProtocol, Method: "turn/completed", Message: "notification carried non-terminal turn", OutcomeUnknown: true}
 				}
 				return value.Turn, nil
 			}
@@ -261,14 +304,13 @@ func (c *Controller) NextNotification(ctx context.Context) (Notification, error)
 func (c *Controller) Stderr() string { return c.stderr.String() }
 
 func (c *Controller) Close(ctx context.Context) error {
-	var result error
 	c.closeOnce.Do(func() {
 		_ = c.stdin.Close()
 		timer := time.NewTimer(c.closeGrace)
 		defer timer.Stop()
 		select {
 		case err := <-c.wait:
-			result = normalizeExit(err)
+			c.closeErr = normalizeExit(err)
 			return
 		case <-ctx.Done():
 		case <-timer.C:
@@ -279,7 +321,7 @@ func (c *Controller) Close(ctx context.Context) error {
 		timer.Reset(c.closeGrace)
 		select {
 		case err := <-c.wait:
-			result = normalizeExit(err)
+			c.closeErr = normalizeExit(err)
 			return
 		case <-ctx.Done():
 		case <-timer.C:
@@ -289,12 +331,12 @@ func (c *Controller) Close(ctx context.Context) error {
 		}
 		select {
 		case err := <-c.wait:
-			result = normalizeExit(err)
+			c.closeErr = normalizeExit(err)
 		case <-time.After(c.closeGrace):
-			result = errors.New("App Server did not exit after SIGKILL")
+			c.closeErr = errors.New("App Server did not exit after SIGKILL")
 		}
 	})
-	return result
+	return c.closeErr
 }
 
 func (c *Controller) call(ctx context.Context, method string, params any, target any, effect bool) error {
@@ -305,7 +347,7 @@ func (c *Controller) call(ctx context.Context, method string, params any, target
 	if c.terminalErr != nil {
 		err := c.terminalErr
 		c.mu.Unlock()
-		return &ControllerError{Kind: ErrorTransport, Method: method, Message: "transport is closed", Cause: err}
+		return &ControllerError{Kind: ErrorTransport, Method: method, Message: "transport is closed", DefiniteNoEffect: true, Cause: err}
 	}
 	c.pending[key] = responseChannel
 	c.mu.Unlock()
@@ -319,11 +361,7 @@ func (c *Controller) call(ctx context.Context, method string, params any, target
 			return &ControllerError{Kind: ErrorTransport, Method: method, Message: "response was lost", OutcomeUnknown: effect, Cause: received.err}
 		}
 		if received.response.Error != nil {
-			kind := ErrorRPC
-			if method == "thread/resume" && received.response.Error.Code == -32600 && strings.Contains(received.response.Error.Message, "active writer") {
-				kind = ErrorBusy
-			}
-			return &ControllerError{Kind: kind, Method: method, Code: received.response.Error.Code, Message: received.response.Error.Message, DefiniteNoEffect: true}
+			return classifyRPCError(method, effect, received.response.Error.Code, received.response.Error.Message)
 		}
 		if len(received.response.Result) == 0 {
 			return &ControllerError{Kind: ErrorProtocol, Method: method, Message: "missing result", OutcomeUnknown: effect}
@@ -366,12 +404,17 @@ func (c *Controller) readLoop(reader io.Reader) {
 	for scanner.Scan() {
 		line := append([]byte(nil), scanner.Bytes()...)
 		var header struct {
-			ID     json.RawMessage `json:"id"`
-			Method string          `json:"method"`
-			Params json.RawMessage `json:"params"`
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+			Method  string          `json:"method"`
+			Params  json.RawMessage `json:"params"`
 		}
 		if err := json.Unmarshal(line, &header); err != nil {
 			c.fail(&ControllerError{Kind: ErrorProtocol, Message: "malformed JSON-RPC", Cause: err})
+			return
+		}
+		if header.JSONRPC != "2.0" {
+			c.fail(&ControllerError{Kind: ErrorProtocol, Message: "invalid JSON-RPC version"})
 			return
 		}
 		if len(header.ID) > 0 {
@@ -384,11 +427,18 @@ func (c *Controller) readLoop(reader io.Reader) {
 				c.fail(err)
 				return
 			}
+			if response.JSONRPC != "2.0" || !validResponseID(response.ID) || (len(response.Result) > 0) == (response.Error != nil) {
+				c.fail(&ControllerError{Kind: ErrorProtocol, Message: "invalid JSON-RPC response envelope"})
+				return
+			}
 			key := string(response.ID)
 			c.mu.Lock()
 			pending := c.pending[key]
 			delete(c.pending, key)
 			c.mu.Unlock()
+			// A response can race a caller-side cancellation after its pending
+			// entry is removed. It is syntactically valid but no longer has a
+			// waiter, so ignore it without poisoning the shared transport.
 			if pending != nil {
 				pending <- pendingResponse{response: response}
 			}
@@ -436,13 +486,13 @@ func (c *Controller) fail(err error) {
 
 func decodeThread(raw json.RawMessage, wantedID, wantedCWD string) (Thread, error) {
 	var thread Thread
-	if len(raw) == 0 || json.Unmarshal(raw, &thread) != nil || !canonicalID.MatchString(thread.ID) || !filepath.IsAbs(thread.CWD) {
+	if len(raw) == 0 || json.Unmarshal(raw, &thread) != nil || !canonicalID.MatchString(thread.ID) || thread.SessionID != thread.ID || thread.CLIVersion != PinnedVersion || thread.Source != "appServer" || thread.ParentThreadID != nil || validateCanonicalDirectory(thread.CWD) != nil {
 		return Thread{}, &ControllerError{Kind: ErrorProtocol, Message: "invalid thread response"}
 	}
 	if wantedID != "" && thread.ID != wantedID {
 		return Thread{}, &ControllerError{Kind: ErrorProtocol, Message: "native thread identity changed"}
 	}
-	if wantedCWD != "" && filepath.Clean(thread.CWD) != filepath.Clean(wantedCWD) {
+	if wantedCWD != "" && thread.CWD != wantedCWD {
 		return Thread{}, &ControllerError{Kind: ErrorProtocol, Message: "native cwd changed"}
 	}
 	switch thread.Status.Type {
@@ -457,6 +507,125 @@ func decodeThread(raw json.RawMessage, wantedID, wantedCWD string) (Thread, erro
 		}
 	}
 	return thread, nil
+}
+func decodeObservation(envelope controllerEnvelope, wantedID, wantedCWD, wantedModel, wantedEffort, wantedSandbox string) (ControllerObservation, error) {
+	thread, err := decodeThread(envelope.Thread, wantedID, wantedCWD)
+	if err != nil {
+		return ControllerObservation{}, err
+	}
+	effectiveSandbox := sandboxModeFromResponse(envelope.Sandbox.Type)
+	if envelope.CWD != thread.CWD || envelope.CWD != wantedCWD || envelope.Model != wantedModel || envelope.ApprovalPolicy != "never" || effectiveSandbox != wantedSandbox {
+		return ControllerObservation{}, &ControllerError{Kind: ErrorProtocol, Message: "effective controller settings differ from requested profile", OutcomeUnknown: true}
+	}
+	if wantedEffort != "" && (envelope.ReasoningEffort == nil || *envelope.ReasoningEffort != wantedEffort) {
+		return ControllerObservation{}, &ControllerError{Kind: ErrorProtocol, Message: "effective reasoning effort differs from requested profile", OutcomeUnknown: true}
+	}
+	return ControllerObservation{Thread: thread, CWD: envelope.CWD, Model: envelope.Model, ReasoningEffort: envelope.ReasoningEffort, Sandbox: effectiveSandbox, SandboxPolicy: envelope.Sandbox, ApprovalPolicy: envelope.ApprovalPolicy}, nil
+}
+func validateControls(cwd, model, effort, sandbox string) error {
+	if err := validateCanonicalDirectory(cwd); err != nil {
+		return errors.New("controller cwd must be canonical and absolute")
+	}
+	if !validBounded(model, 128) {
+		return errors.New("explicit model is required")
+	}
+	if !validBounded(effort, 64) {
+		return errors.New("explicit reasoning effort is required")
+	}
+	switch sandbox {
+	case "danger-full-access", "workspace-write", "read-only":
+		return nil
+	default:
+		return errors.New("explicit sandbox is required")
+	}
+}
+func validateCanonicalDirectory(path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return errors.New("path is not absolute and clean")
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || resolved != path {
+		return errors.New("path is not canonical")
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return errors.New("path is not an existing directory")
+	}
+	return nil
+}
+func sandboxModeFromResponse(responseType string) string {
+	switch responseType {
+	case "dangerFullAccess":
+		return "danger-full-access"
+	case "workspaceWrite":
+		return "workspace-write"
+	case "readOnly":
+		return "read-only"
+	}
+	return ""
+}
+func copyConfig(source map[string]any) map[string]any {
+	result := make(map[string]any, len(source)+1)
+	for key, value := range source {
+		result[key] = value
+	}
+	return result
+}
+func hasExactVersion(agent, version string) bool {
+	pattern := regexp.MustCompile(`(?:^|/|\s)` + regexp.QuoteMeta(version) + `(?:$|\s|\))`)
+	return pattern.MatchString(agent)
+}
+func validResponseID(raw json.RawMessage) bool {
+	var id int64
+	return len(raw) > 0 && json.Unmarshal(raw, &id) == nil && id > 0
+}
+func classifyRPCError(method string, effect bool, code int, message string) error {
+	kind := ErrorRPC
+	definite := !effect
+	if code == -32601 || code == -32602 {
+		definite = true
+	}
+	if method == "thread/resume" && code == -32600 && (activeWriterBusy.MatchString(message) || message == "thread not found") {
+		definite = true
+		if activeWriterBusy.MatchString(message) {
+			kind = ErrorBusy
+		}
+	}
+	if method == "turn/start" && code == -32600 && (message == "thread not loaded" || message == "thread already has an active turn") {
+		definite = true
+	}
+	return &ControllerError{Kind: kind, Method: method, Code: code, Message: message, DefiniteNoEffect: definite, OutcomeUnknown: effect && !definite}
+}
+func effectProtocolError(err error) error {
+	var native *ControllerError
+	if errors.As(err, &native) {
+		copy := *native
+		copy.DefiniteNoEffect = false
+		copy.OutcomeUnknown = true
+		return &copy
+	}
+	return &ControllerError{Kind: ErrorProtocol, Message: err.Error(), OutcomeUnknown: true, Cause: err}
+}
+
+func (s *SandboxObservation) UnmarshalJSON(data []byte) error {
+	var shape struct {
+		Type string `json:"type"`
+	}
+	if len(data) == 0 || json.Unmarshal(data, &shape) != nil || shape.Type == "" {
+		return errors.New("invalid sandbox observation")
+	}
+	s.Type = shape.Type
+	s.Raw = append(s.Raw[:0], data...)
+	return nil
+}
+
+func (s SandboxObservation) MarshalJSON() ([]byte, error) {
+	if len(s.Raw) != 0 {
+		return append([]byte(nil), s.Raw...), nil
+	}
+	return json.Marshal(struct {
+		Type string `json:"type"`
+	}{Type: s.Type})
 }
 func validateTurn(turn Turn) error {
 	if !canonicalID.MatchString(turn.ID) {

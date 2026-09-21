@@ -48,7 +48,10 @@ func decodeRequest(line []byte) (request, error) {
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return request{}, errors.New("trailing JSON value")
 	}
-	if value.JSONRPC != "2.0" || len(value.ID) == 0 || value.Method == "" {
+	// Notifications intentionally omit an ID. The server loop ignores them;
+	// accepting them here lets clients complete the required `initialized`
+	// handshake without the fixture fabricating a parse-error response.
+	if value.JSONRPC != "2.0" || value.Method == "" {
 		return request{}, errors.New("invalid JSON-RPC request")
 	}
 	return value, nil

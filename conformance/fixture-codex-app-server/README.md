@@ -53,10 +53,10 @@ Supported actions:
 
 | Method | Actions |
 |---|---|
-| `thread/start` | `ok`, `error_before_effect`, `exit_before_effect`, `exit_after_effect` |
-| `thread/resume` | `ok`, `error_before_effect`, `exit_before_effect`, `busy`, `exit_after_load` |
+| `thread/start` | `ok`, `error_before_effect`, `invalid_params`, `exit_before_effect`, `exit_after_effect` |
+| `thread/resume` | `ok`, `error_before_effect`, `invalid_params`, `exit_before_effect`, `busy`, `exit_after_load` |
 | `thread/read` | `ok`, `error`, `not_loaded`, `exit_before_response`, `complete_before_response`, `complete_after_response` |
-| `turn/start` | `complete`, `fail_before_effect`, `exit_before_effect`, `accept_nondurable`, `exit_after_accept`, `durable_working`, `exit_after_durable`, `complete_lost_response` |
+| `turn/start` | `complete`, `fail_before_effect`, `invalid_params`, `exit_before_effect`, `accept_nondurable`, `exit_after_accept`, `durable_working`, `exit_after_durable`, `complete_lost_response` |
 
 Every `exit_*` and `complete_lost_response` action terminates immediately with
 status 86 and intentionally writes no JSON-RPC response. The ledger still
