@@ -28,6 +28,10 @@ type BindingSummary struct {
 	AvailabilityObservedAt *string `json:"availability_observed_at"`
 	CreatedAt              string  `json:"created_at"`
 	UpdatedAt              string  `json:"updated_at"`
+	LastAcquiredAt         *string `json:"last_acquired_at"`
+	LastReleasedAt         *string `json:"last_released_at"`
+	LastOnlineAt           *string `json:"last_online_at"`
+	LastFailureAt          *string `json:"last_failure_at"`
 }
 
 type ListResult struct {
@@ -77,8 +81,9 @@ func List(ctx context.Context, source QueryStore, input ListInput) (ListResult, 
 			TurnState: binding.TurnState, AttachmentState: binding.AttachmentState,
 			AvailabilityCode:       binding.AvailabilityCode,
 			AvailabilityObservedAt: formatTime(binding.AvailabilityObservedAt),
-			CreatedAt:              binding.CreatedAt.Format(time.RFC3339Nano),
-			UpdatedAt:              binding.UpdatedAt.Format(time.RFC3339Nano),
+			CreatedAt:              binding.CreatedAt.Format(time.RFC3339Nano), UpdatedAt: binding.UpdatedAt.Format(time.RFC3339Nano),
+			LastAcquiredAt: formatTime(binding.LastAcquiredAt), LastReleasedAt: formatTime(binding.LastReleasedAt),
+			LastOnlineAt: formatTime(binding.LastOnlineAt), LastFailureAt: formatTime(binding.LastFailureAt),
 		})
 	}
 	if next != "" {

@@ -145,7 +145,7 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["binding_id", "origin_command_id", "revision", "binding_state", "profile_id", "member_id", "conversation_state", "controller_state", "turn_state", "attachment_state", "availability_code", "availability_observed_at", "created_at", "updated_at"],
+              "required": ["binding_id", "origin_command_id", "revision", "binding_state", "profile_id", "member_id", "conversation_state", "controller_state", "turn_state", "attachment_state", "availability_code", "availability_observed_at", "created_at", "updated_at", "last_acquired_at", "last_released_at", "last_online_at", "last_failure_at"],
               "properties": {
                 "binding_id": {"type": "string", "minLength": 26, "maxLength": 132, "pattern": "^bnd_[A-Za-z0-9_-]+$"},
                 "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"},
@@ -160,7 +160,11 @@
                 "availability_code": {"type": "string", "minLength": 1, "maxLength": 64},
                 "availability_observed_at": {"type": ["string", "null"]},
                 "created_at": {"type": "string", "format": "date-time"},
-                "updated_at": {"type": "string", "format": "date-time"}
+                "updated_at": {"type": "string", "format": "date-time"},
+                "last_acquired_at": {"type": ["string", "null"]},
+                "last_released_at": {"type": ["string", "null"]},
+                "last_online_at": {"type": ["string", "null"]},
+                "last_failure_at": {"type": ["string", "null"]}
               }
             }
           },
