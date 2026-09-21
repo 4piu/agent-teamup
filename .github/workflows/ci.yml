@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   go:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -22,6 +22,10 @@ jobs:
           node-version: "22.23.2"
           cache: npm
           cache-dependency-path: plugins/webui/package-lock.json
+      - name: Pin npm release toolchain
+        run: |
+          npm install --global npm@10.9.8
+          test "$(npm --version)" = "10.9.8"
       - name: Download and verify dependencies
         run: |
           go mod download
@@ -52,10 +56,11 @@ jobs:
           git diff --exit-code -- assets
           npx playwright install --with-deps chromium
           npm run test:browser
-      - name: Build reproducible optional plugin artifacts
+      - name: Build reproducible release artifacts with exact toolchains
         env:
           TEAMUP_RUN_PLUGIN_RELEASE_CONFORMANCE: "1"
-        run: go test ./conformance -run '^TestR8PluginReleasesAreReproducibleAndRegistrable$' -count=1
+          TEAMUP_RELEASE_STRICT_TOOLCHAIN: "1"
+        run: go test ./conformance -run '^(TestR8BaseReleaseIsReproducible|TestR8PluginReleasesAreReproducibleAndRegistrable)$' -count=1
       - name: Vet
         env:
           GOTOOLCHAIN: local

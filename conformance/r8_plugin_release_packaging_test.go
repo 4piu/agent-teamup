@@ -197,7 +197,7 @@ func buildPluginReleaseFromExport(t *testing.T, repository, plugin, binary, vers
 	outputDirectory := filepath.Join(root, "output")
 	builder := exec.Command(filepath.Join(source, "scripts", "build-plugin-release.sh"), plugin, version, commit, epoch, outputDirectory)
 	builder.Dir = source
-	builder.Env = append(os.Environ(), "TEAMUP_RELEASE_ALLOW_TOOLCHAIN_MISMATCH=1")
+	builder.Env = releaseBuilderEnvironment(os.Environ(), os.Getenv("TEAMUP_RELEASE_STRICT_TOOLCHAIN") == "1")
 	if output, err := builder.CombinedOutput(); err != nil {
 		t.Fatalf("build %s plugin release: %v\n%s", plugin, err, output)
 	}

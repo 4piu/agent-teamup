@@ -382,9 +382,40 @@ func buildReleaseInto(t *testing.T, repository, version, commit, epoch, output s
 
 	builder := exec.Command(filepath.Join(source, "scripts", "build-release.sh"), version, commit, epoch, output)
 	builder.Dir = source
-	builder.Env = append(os.Environ(), "TEAMUP_RELEASE_ALLOW_TOOLCHAIN_MISMATCH=1")
+	builder.Env = releaseBuilderEnvironment(os.Environ(), os.Getenv("TEAMUP_RELEASE_STRICT_TOOLCHAIN") == "1")
 	if output, err := builder.CombinedOutput(); err != nil {
 		t.Fatalf("build release: %v\n%s", err, output)
+	}
+}
+
+func releaseBuilderEnvironment(source []string, strict bool) []string {
+	result := make([]string, 0, len(source)+1)
+	for _, value := range source {
+		name, _, _ := strings.Cut(value, "=")
+		if name == "TEAMUP_RELEASE_ALLOW_TOOLCHAIN_MISMATCH" || name == "TEAMUP_RELEASE_STRICT_TOOLCHAIN" {
+			continue
+		}
+		result = append(result, value)
+	}
+	if !strict {
+		result = append(result, "TEAMUP_RELEASE_ALLOW_TOOLCHAIN_MISMATCH=1")
+	}
+	return result
+}
+
+func TestR8ReleaseBuilderEnvironmentToolchainPolicy(t *testing.T) {
+	base := []string{
+		"PATH=/usr/bin",
+		"TEAMUP_RELEASE_ALLOW_TOOLCHAIN_MISMATCH=stale",
+		"TEAMUP_RELEASE_STRICT_TOOLCHAIN=1",
+	}
+	strict := releaseBuilderEnvironment(base, true)
+	if strings.Contains(strings.Join(strict, "\n"), "TEAMUP_RELEASE_") {
+		t.Fatalf("strict builder environment retained release controls: %q", strict)
+	}
+	local := releaseBuilderEnvironment(base, false)
+	if got := strings.Count(strings.Join(local, "\n"), "TEAMUP_RELEASE_ALLOW_TOOLCHAIN_MISMATCH=1"); got != 1 {
+		t.Fatalf("local builder override count = %d, want 1: %q", got, local)
 	}
 }
 
