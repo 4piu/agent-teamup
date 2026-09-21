@@ -241,6 +241,9 @@ func (repository *ProjectRepository) Enable(
 		if manifest.PluginID != registration.PluginID || manifest.ComponentKind != registration.ComponentKind {
 			return errors.New("current manifest identity or component kind differs from its registration")
 		}
+		if manifest.ComponentKind == ComponentClient {
+			return fmt.Errorf("%w: client components do not use project enablement", ErrEnablementInvalidRequest)
+		}
 		if !validPermissionSet(request.ApprovedPermissions) ||
 			!slicesEqual(CanonicalPermissions(request.ApprovedPermissions), CanonicalPermissions(manifest.RequestedPermissions)) {
 			return ErrEnablementApprovalConflict

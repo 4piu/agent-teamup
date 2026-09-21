@@ -43,10 +43,12 @@ func ValidateEnablement(enablement Enablement) error {
 		if err := identity.Validate(enablement.ServiceID, "svc"); err != nil {
 			return fmt.Errorf("service_id: %w", err)
 		}
-	case ComponentConnector, ComponentClient:
+	case ComponentConnector:
 		if enablement.ServiceID != "" {
 			return errors.New("service_id is supported only for services")
 		}
+	case ComponentClient:
+		return errors.New("client components are registered and launched without project enablement")
 	default:
 		return fmt.Errorf("unsupported component_kind %q", enablement.ComponentKind)
 	}

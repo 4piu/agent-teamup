@@ -1,0 +1,88 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/4piu/agent-teamup/internal/plugins"
+	"github.com/4piu/agent-teamup/internal/project"
+	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
+)
+
+func registeredComponent(pluginID string) (plugins.ComponentKind, bool, error) {
+	registry, err := plugins.OpenUserRegistry()
+	if err != nil {
+		return "", false, err
+	}
+	registration, err := registry.Get(context.Background(), pluginID)
+	if errors.Is(err, plugins.ErrRegistrationNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return registration.ComponentKind, true, nil
+}
+
+func runRegisteredClientCommand(pluginID string, jsonOutput bool, stdout, stderr io.Writer) int {
+	registry, err := plugins.OpenUserRegistry()
+	if err != nil {
+		return pluginRuntimeError(stderr, jsonOutput, "registry_unavailable", "the plugin registry is unavailable", "open plugin registry", err)
+	}
+	registration, err := registry.Get(context.Background(), pluginID)
+	if err != nil {
+		code, message := pluginError(err)
+		return pluginRuntimeError(stderr, jsonOutput, code, message, "resolve client", err)
+	}
+	if registration.ComponentKind != plugins.ComponentClient {
+		return pluginRuntimeError(stderr, jsonOutput, "incompatible", "the registered plugin is not a client", "resolve client", plugins.ErrRegisteredPluginNotClient)
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		return pluginRuntimeError(stderr, jsonOutput, "project_unavailable", "the current project is unavailable", "resolve current directory", err)
+	}
+	selected, err := project.Discover(context.Background(), cwd)
+	if err != nil {
+		return pluginRuntimeError(stderr, jsonOutput, "project_unavailable", "the current project is unavailable", "discover project", err)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	status, err := runtimecore.Ensure(ctx, selected.Root)
+	if err != nil {
+		return pluginRuntimeError(stderr, jsonOutput, "server_unavailable", "the project server is unavailable", "activate project server", err)
+	}
+	if status.ProjectID != selected.Binding.ProjectID || status.SocketPath == "" {
+		return pluginRuntimeError(stderr, jsonOutput, "server_unavailable", "the project server identity is invalid", "activate project server", errors.New("runtime identity does not match the discovered project"))
+	}
+
+	clientStdout := stdout
+	if jsonOutput {
+		clientStdout = stderr
+	}
+	err = plugins.RunRegisteredClient(ctx, registry, pluginID, plugins.ClientLaunchContext{
+		ProjectID: status.ProjectID, ProjectRoot: selected.Root, SocketPath: status.SocketPath,
+	}, clientStdout, stderr)
+	if cleanClientCancellation(err) {
+		return ExitOK
+	}
+	if err != nil {
+		return pluginRuntimeError(stderr, jsonOutput, "client_launch_failed", "the client could not run", "run client", err)
+	}
+	if jsonOutput {
+		return writePluginJSON(stdout, stderr, "plugin.run", map[string]any{
+			"plugin_id": pluginID, "component_kind": plugins.ComponentClient, "state": "exited",
+		})
+	}
+	_, _ = fmt.Fprintf(stdout, "Client %s exited.\n", pluginID)
+	return ExitOK
+}
+
+func cleanClientCancellation(err error) bool {
+	return errors.Is(err, context.Canceled) && !errors.Is(err, plugins.ErrClientStopFailed)
+}

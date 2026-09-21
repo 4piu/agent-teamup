@@ -119,6 +119,16 @@ func runPlugin(args []string, stdout, stderr io.Writer) int {
 		if parseErr != nil {
 			return pluginUsageError(stderr, jsonRequested, parseErr.Error())
 		}
+		kind, registered, lookupErr := registeredComponent(pluginID)
+		if lookupErr != nil {
+			return pluginRuntimeError(stderr, jsonOutput, "registry_unavailable", "the plugin registry is unavailable", "resolve plugin", lookupErr)
+		}
+		if registered && kind == plugins.ComponentClient {
+			if args[0] == "run" {
+				return runRegisteredClientCommand(pluginID, jsonOutput, stdout, stderr)
+			}
+			return pluginRuntimeError(stderr, jsonOutput, "unsupported_operation", "foreground clients are stopped from their invoking command", args[0]+" client", errors.New("registered clients do not support project stop or restart"))
+		}
 		if args[0] == "run" {
 			var stop context.CancelFunc
 			ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)

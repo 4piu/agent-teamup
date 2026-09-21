@@ -71,6 +71,11 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 		return runConnector(args[1:], stdin, stdout, stderr)
 	case "plugin":
 		return runPlugin(args[1:], stdout, stderr)
+	case "webui":
+		if len(args) != 1 {
+			return usageError(stderr, "usage: teamup webui")
+		}
+		return runRegisteredClientCommand("teamup.webui", false, stdout, stderr)
 	case "service":
 		return runService(args[1:], stdin, stdout, stderr)
 	case "__server-child":
@@ -369,6 +374,8 @@ func writeUsage(w io.Writer) {
   teamup plugin enable <plugin-id> [--startup manual|with-project] [--config PATH] [--json]
   teamup plugin disable <plugin-id> [--json]
   teamup plugin status [plugin-id] [--json]
+  teamup plugin run|stop|restart <plugin-id> [--json]
+  teamup webui
   teamup service operations <service> [--json]
   teamup service invoke <service> <operation-id> [--input JSON] [--idempotency-key KEY] [--correlation-id ID] [--yes] [--json]
   teamup version [--json]

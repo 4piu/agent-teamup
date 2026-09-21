@@ -45,14 +45,10 @@ func TestValidateEnablementRejectsInvalidValues(t *testing.T) {
 		{"plugin id", func(value *Enablement) { value.PluginID = "BAD" }, "plugin_id"},
 		{"service id", func(value *Enablement) { value.ServiceID = "svc_short" }, "service_id"},
 		{"kind", func(value *Enablement) { value.ComponentKind = "asset" }, "component_kind"},
-		{"with project client", func(value *Enablement) {
-			value.ComponentKind, value.ServiceID, value.StartupMode = ComponentClient, "", StartupWithProject
+		{"client enablement", func(value *Enablement) {
+			value.ComponentKind, value.ServiceID = ComponentClient, ""
 			value.ApprovedPermissions = []Permission{}
-		}, "with_project"},
-		{"client service id", func(value *Enablement) {
-			value.ComponentKind = ComponentClient
-			value.ApprovedPermissions = []Permission{}
-		}, "service_id"},
+		}, "without project enablement"},
 		{"nil permissions", func(value *Enablement) { value.ApprovedPermissions = nil }, "approved_permissions"},
 		{"unordered permissions", func(value *Enablement) {
 			value.ApprovedPermissions = []Permission{PermissionServicePublish, PermissionRoomRead}
