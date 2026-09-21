@@ -1,0 +1,245 @@
+// Package config owns the session manager's plugin-private configuration.
+// It deliberately has no dependency on Teamup implementation packages.
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+const (
+	FormatVersion       = 1
+	CodexAdapterID      = "codex-app-server"
+	CodexPinnedVersion  = "0.153.4"
+	DefaultStateFile    = "session-manager.sqlite3"
+	MaximumConfigBytes  = 256 << 10
+	MaximumProfiles     = 64
+	MaximumTextBytes    = 16 << 10
+	MaximumCommandBytes = 4 << 10
+)
+
+var profileIDPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
+
+// Document is the complete versioned manager configuration. StatePath is
+// resolved relative to the configuration file after decoding.
+type Document struct {
+	FormatVersion int                `json:"format_version"`
+	StatePath     string             `json:"state_path,omitempty"`
+	Profiles      map[string]Profile `json:"profiles"`
+}
+
+// Profile is one immutable operation snapshot source. Authentication remains
+// in Codex's normal user-owned store and is intentionally absent here.
+type Profile struct {
+	Adapter          string `json:"adapter"`
+	SupportedVersion string `json:"supported_version"`
+	Workspace        string `json:"workspace"`
+	CodexBinary      string `json:"codex_binary,omitempty"`
+	TeamupBinary     string `json:"teamup_binary,omitempty"`
+	Model            string `json:"model,omitempty"`
+	ReasoningEffort  string `json:"reasoning_effort,omitempty"`
+	Sandbox          string `json:"sandbox"`
+	ApprovalPolicy   string `json:"approval_policy"`
+	BaseInstructions string `json:"base_instructions,omitempty"`
+}
+
+// Load strictly decodes one bounded configuration document and validates the
+// first pinned Codex profile contract. It performs no provider operation.
+func Load(path string) (Document, error) {
+	if path == "" {
+		return Document{}, errors.New("configuration path is required")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Document{}, fmt.Errorf("read configuration: %w", err)
+	}
+	if len(data) == 0 || len(data) > MaximumConfigBytes {
+		return Document{}, fmt.Errorf("configuration must contain 1 to %d bytes", MaximumConfigBytes)
+	}
+	if err := rejectDuplicateNames(data); err != nil {
+		return Document{}, fmt.Errorf("decode configuration: %w", err)
+	}
+	var document Document
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&document); err != nil {
+		return Document{}, fmt.Errorf("decode configuration: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return Document{}, errors.New("decode configuration: trailing JSON data")
+	}
+	absoluteConfig, err := filepath.Abs(path)
+	if err != nil {
+		return Document{}, fmt.Errorf("resolve configuration path: %w", err)
+	}
+	if document.StatePath == "" {
+		document.StatePath = filepath.Join(filepath.Dir(absoluteConfig), DefaultStateFile)
+	} else if !filepath.IsAbs(document.StatePath) {
+		document.StatePath = filepath.Join(filepath.Dir(absoluteConfig), document.StatePath)
+	}
+	document.StatePath = filepath.Clean(document.StatePath)
+	for id, profile := range document.Profiles {
+		if profile.Sandbox == "" {
+			profile.Sandbox = "danger-full-access"
+		}
+		if profile.ApprovalPolicy == "" {
+			profile.ApprovalPolicy = "never"
+		}
+		document.Profiles[id] = profile
+	}
+	if err := document.Validate(); err != nil {
+		return Document{}, err
+	}
+	return document, nil
+}
+
+// Validate checks only deterministic local configuration invariants. Harness,
+// account, hook, model, and workspace availability belong to adapter preflight.
+func (document Document) Validate() error {
+	if document.FormatVersion != FormatVersion {
+		return fmt.Errorf("unsupported format_version %d", document.FormatVersion)
+	}
+	if !filepath.IsAbs(document.StatePath) || filepath.Clean(document.StatePath) != document.StatePath {
+		return errors.New("state_path must resolve to a canonical absolute path")
+	}
+	if len(document.Profiles) == 0 || len(document.Profiles) > MaximumProfiles {
+		return fmt.Errorf("profiles must contain 1 to %d entries", MaximumProfiles)
+	}
+	for id, profile := range document.Profiles {
+		if !profileIDPattern.MatchString(id) {
+			return fmt.Errorf("profile %q has an invalid ID", id)
+		}
+		if err := profile.validate(); err != nil {
+			return fmt.Errorf("profile %q: %w", id, err)
+		}
+	}
+	return nil
+}
+
+func (profile Profile) validate() error {
+	if profile.Adapter != CodexAdapterID {
+		return fmt.Errorf("adapter must be %q", CodexAdapterID)
+	}
+	if profile.SupportedVersion != CodexPinnedVersion {
+		return fmt.Errorf("supported_version must be %q", CodexPinnedVersion)
+	}
+	if !filepath.IsAbs(profile.Workspace) || filepath.Clean(profile.Workspace) != profile.Workspace {
+		return errors.New("workspace must be a canonical absolute path")
+	}
+	switch profile.Sandbox {
+	case "read-only", "workspace-write", "danger-full-access":
+	default:
+		return errors.New("sandbox is not supported by the first Codex slice")
+	}
+	if profile.ApprovalPolicy != "never" {
+		return errors.New("approval_policy must be \"never\" in the first Codex slice")
+	}
+	for name, value := range map[string]string{
+		"model": profile.Model, "reasoning_effort": profile.ReasoningEffort,
+		"base_instructions": profile.BaseInstructions,
+	} {
+		if err := validateOptionalText(value, MaximumTextBytes); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	for name, value := range map[string]string{
+		"codex_binary": profile.CodexBinary, "teamup_binary": profile.TeamupBinary,
+	} {
+		if err := validateOptionalCommand(value); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func validateOptionalText(value string, maximum int) error {
+	if value == "" {
+		return nil
+	}
+	if len(value) > maximum || value != strings.TrimSpace(value) || strings.IndexByte(value, 0) >= 0 {
+		return fmt.Errorf("must be trimmed, NUL-free text of at most %d bytes", maximum)
+	}
+	return nil
+}
+
+func validateOptionalCommand(value string) error {
+	if err := validateOptionalText(value, MaximumCommandBytes); err != nil {
+		return err
+	}
+	if strings.ContainsAny(value, "\r\n") {
+		return errors.New("must name one executable, not a shell command")
+	}
+	return nil
+}
+
+// rejectDuplicateNames rejects duplicates at every object depth before typed
+// decoding. encoding/json otherwise silently accepts the last occurrence.
+func rejectDuplicateNames(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := scanJSONValue(decoder); err != nil {
+		return err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return errors.New("trailing JSON data")
+	}
+	return nil
+}
+
+func scanJSONValue(decoder *json.Decoder) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	delimiter, composite := token.(json.Delim)
+	if !composite {
+		return nil
+	}
+	switch delimiter {
+	case '{':
+		seen := make(map[string]struct{})
+		for decoder.More() {
+			nameToken, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			name, ok := nameToken.(string)
+			if !ok {
+				return errors.New("object field name is not a string")
+			}
+			if _, duplicate := seen[name]; duplicate {
+				return fmt.Errorf("duplicate field %q", name)
+			}
+			seen[name] = struct{}{}
+			if err := scanJSONValue(decoder); err != nil {
+				return err
+			}
+		}
+		closing, err := decoder.Token()
+		if err != nil || closing != json.Delim('}') {
+			return errors.New("unterminated object")
+		}
+	case '[':
+		for decoder.More() {
+			if err := scanJSONValue(decoder); err != nil {
+				return err
+			}
+		}
+		closing, err := decoder.Token()
+		if err != nil || closing != json.Delim(']') {
+			return errors.New("unterminated array")
+		}
+	default:
+		return fmt.Errorf("unexpected delimiter %q", delimiter)
+	}
+	return nil
+}

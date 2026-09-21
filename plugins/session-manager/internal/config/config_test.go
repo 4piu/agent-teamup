@@ -1,0 +1,123 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLoadValidPinnedProfile(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, "manager.json")
+	workspace := filepath.Join(directory, "workspace")
+	document := `{
+  "format_version": 1,
+  "state_path": "state/manager.sqlite3",
+  "profiles": {
+    "reviewer": {
+      "adapter": "codex-app-server",
+      "supported_version": "0.153.4",
+      "workspace": ` + quote(workspace) + `,
+      "model": "gpt-5.6-luna",
+      "reasoning_effort": "low",
+      "sandbox": "danger-full-access",
+      "approval_policy": "never",
+      "base_instructions": "Review the assigned change."
+    }
+  }
+}`
+	if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.StatePath != filepath.Join(directory, "state", "manager.sqlite3") {
+		t.Fatalf("state path = %q", loaded.StatePath)
+	}
+	if loaded.Profiles["reviewer"].Model != "gpt-5.6-luna" {
+		t.Fatalf("profile = %#v", loaded.Profiles["reviewer"])
+	}
+}
+
+func TestLoadRejectsUnknownDuplicateAndCredentialFields(t *testing.T) {
+	base := `{
+  "format_version": 1,
+  "profiles": {
+    "reviewer": {
+      "adapter": "codex-app-server",
+      "supported_version": "0.153.4",
+      "workspace": "/tmp/work",
+      "sandbox": "danger-full-access",
+      "approval_policy": "never"%s
+    }
+  }
+}`
+	tests := map[string]string{
+		"unknown":    `,"unexpected":true`,
+		"credential": `,"api_key":"secret"`,
+		"duplicate":  `,"workspace":"/tmp/other"`,
+	}
+	for name, suffix := range tests {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "manager.json")
+			if err := os.WriteFile(path, []byte(strings.Replace(base, "%s", suffix, 1)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(path); err == nil {
+				t.Fatal("Load accepted invalid configuration")
+			}
+		})
+	}
+}
+
+func TestValidateRejectsUnpinnedOrInteractiveProfile(t *testing.T) {
+	valid := Profile{
+		Adapter: CodexAdapterID, SupportedVersion: CodexPinnedVersion,
+		Workspace: "/tmp/work", Sandbox: "danger-full-access", ApprovalPolicy: "never",
+	}
+	tests := map[string]Profile{
+		"version":  func() Profile { value := valid; value.SupportedVersion = "latest"; return value }(),
+		"sandbox":  func() Profile { value := valid; value.Sandbox = "host-root"; return value }(),
+		"approval": func() Profile { value := valid; value.ApprovalPolicy = "on-request"; return value }(),
+	}
+	for name, profile := range tests {
+		t.Run(name, func(t *testing.T) {
+			document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"reviewer": profile}}
+			if err := document.Validate(); err == nil {
+				t.Fatal("Validate accepted unsupported profile")
+			}
+		})
+	}
+}
+
+func TestLoadAppliesDisclosedRuntimeDefaults(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "manager.json")
+	document := `{
+  "format_version": 1,
+  "profiles": {
+    "reviewer": {
+      "adapter": "codex-app-server",
+      "supported_version": "0.153.4",
+      "workspace": "/tmp/work"
+    }
+  }
+}`
+	if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := loaded.Profiles["reviewer"]
+	if profile.Sandbox != "danger-full-access" || profile.ApprovalPolicy != "never" {
+		t.Fatalf("defaults = %#v", profile)
+	}
+}
+
+func quote(value string) string {
+	return `"` + strings.ReplaceAll(value, `"`, `\"`) + `"`
+}
