@@ -55,11 +55,11 @@ func (session *fakeSession) Identity(context.Context) (Identity, error) {
 	return session.owner.IdentityDoc, session.owner.IdentityErr
 }
 
-func (session *fakeSession) Run(ctx context.Context, ready func(), handler EventHandler) error {
-	if ready == nil || handler == nil {
+func (session *fakeSession) Run(ctx context.Context, readiness func(bool), handler EventHandler) error {
+	if readiness == nil || handler == nil {
 		return errors.New("Discord ready and event handlers are required")
 	}
-	ready()
+	readiness(true)
 	session.owner.mu.Lock()
 	events := append([]Event(nil), session.owner.events...)
 	runError := session.owner.RunError

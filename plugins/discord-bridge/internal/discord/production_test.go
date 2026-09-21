@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +35,7 @@ type recordingProvider struct {
 	updateError      error
 	messageError     error
 	closed           int
+	ready            atomic.Bool
 }
 
 func (provider *recordingProvider) Profile(_ context.Context, guildID, channelID, ownerUserID string) (providerProfile, error) {
@@ -48,6 +50,7 @@ func (provider *recordingProvider) RegisterCommands(_ context.Context, applicati
 
 func (provider *recordingProvider) OpenGateway(context.Context) error { return provider.openErr }
 func (provider *recordingProvider) Events() <-chan Event              { return provider.events }
+func (provider *recordingProvider) GatewayReady() bool                { return provider.ready.Load() }
 
 func (provider *recordingProvider) CreateInteractionResponse(_ context.Context, request providerResponse) error {
 	provider.responses = append(provider.responses, request)
@@ -75,6 +78,7 @@ func newRecordingSession(t *testing.T) (*productionSession, *recordingProvider) 
 		},
 		events: make(chan Event, 2),
 	}
+	recorder.ready.Store(true)
 	adapter := &ProductionAdapter{newProvider: func(token string) (provider, error) {
 		if token != "secret" {
 			t.Fatalf("token = %q", token)
@@ -211,12 +215,43 @@ func TestProductionSessionRunsOnlyStructuredEvents(t *testing.T) {
 	close(provider.events)
 	var got []Event
 	ready := false
-	err := session.Run(context.Background(), func() { ready = true }, func(_ context.Context, event Event) error {
+	err := session.Run(context.Background(), func(value bool) { ready = value }, func(_ context.Context, event Event) error {
 		got = append(got, event)
 		return nil
 	})
 	if err == nil || !ready || !reflect.DeepEqual(got, []Event{{ID: "9", Command: CommandStatus}}) {
 		t.Fatalf("ready = %v, events = %#v, err = %v", ready, got, err)
+	}
+}
+
+func TestProductionSessionReportsGatewayReadinessTransitions(t *testing.T) {
+	session, provider := newRecordingSession(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	transitions := make(chan bool, 4)
+	done := make(chan error, 1)
+	go func() {
+		done <- session.Run(ctx, func(ready bool) { transitions <- ready }, func(context.Context, Event) error { return nil })
+	}()
+	waitTransition := func(want bool) {
+		t.Helper()
+		select {
+		case got := <-transitions:
+			if got != want {
+				t.Fatalf("readiness transition=%v, want %v", got, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("readiness did not become %v", want)
+		}
+	}
+	waitTransition(true)
+	provider.ready.Store(false)
+	waitTransition(false)
+	provider.ready.Store(true)
+	waitTransition(true)
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("run error=%v", err)
 	}
 }
 

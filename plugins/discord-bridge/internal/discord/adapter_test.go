@@ -48,7 +48,7 @@ func TestFakeIsDeterministicAndRecordsOpen(t *testing.T) {
 	}
 	var got []string
 	ready := false
-	err = session.Run(context.Background(), func() { ready = true }, func(_ context.Context, event Event) error {
+	err = session.Run(context.Background(), func(value bool) { ready = value }, func(_ context.Context, event Event) error {
 		got = append(got, event.ID)
 		return nil
 	})

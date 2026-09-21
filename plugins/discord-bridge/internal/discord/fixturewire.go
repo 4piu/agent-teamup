@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -33,8 +34,10 @@ type fixtureWireProvider struct {
 
 	mu       sync.Mutex
 	stream   io.ReadCloser
+	ready    bool
 	closed   bool
 	closeOne sync.Once
+	eventEnd sync.Once
 }
 
 // NewFixtureWireAdapter returns the conformance-only provider constructor.
@@ -68,31 +71,52 @@ func (wire *fixtureWireProvider) RegisterCommands(ctx context.Context, applicati
 }
 
 func (wire *fixtureWireProvider) OpenGateway(ctx context.Context) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://discord.fixture/gateway", nil)
+	response, err := wire.openGatewayStream(ctx)
 	if err != nil {
 		return err
 	}
-	response, err := wire.client.Do(request)
-	if err != nil {
-		return err
-	}
-	if response.StatusCode != http.StatusOK {
-		defer response.Body.Close()
-		return fixtureWireStatusError(response)
-	}
-	wire.mu.Lock()
-	if wire.closed {
-		wire.mu.Unlock()
+	if !wire.installStream(response.Body) {
 		response.Body.Close()
 		return errors.New("fixture provider is closed")
 	}
-	wire.stream = response.Body
-	wire.mu.Unlock()
-	go wire.readEvents(response.Body)
+	go wire.runGateway(ctx, response.Body)
 	return nil
 }
 
+func (wire *fixtureWireProvider) openGatewayStream(ctx context.Context) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://discord.fixture/gateway", nil)
+	if err != nil {
+		return nil, err
+	}
+	response, err := wire.client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode != http.StatusOK {
+		defer response.Body.Close()
+		return nil, fixtureWireStatusError(response)
+	}
+	return response, nil
+}
+
+func (wire *fixtureWireProvider) installStream(stream io.ReadCloser) bool {
+	wire.mu.Lock()
+	defer wire.mu.Unlock()
+	if wire.closed {
+		return false
+	}
+	wire.stream = stream
+	wire.ready = true
+	return true
+}
+
 func (wire *fixtureWireProvider) Events() <-chan Event { return wire.events }
+
+func (wire *fixtureWireProvider) GatewayReady() bool {
+	wire.mu.Lock()
+	defer wire.mu.Unlock()
+	return wire.ready && !wire.closed
+}
 
 func (wire *fixtureWireProvider) CreateInteractionResponse(ctx context.Context, request providerResponse) error {
 	kind := "initial"
@@ -133,6 +157,7 @@ func (wire *fixtureWireProvider) Close(context.Context) {
 	wire.closeOne.Do(func() {
 		wire.mu.Lock()
 		wire.closed = true
+		wire.ready = false
 		stream := wire.stream
 		wire.mu.Unlock()
 		if stream != nil {
@@ -196,8 +221,44 @@ func fixtureWireStatusError(response *http.Response) error {
 	return &providerEffectError{outcome: outcome, cause: cause}
 }
 
-func (wire *fixtureWireProvider) readEvents(stream io.ReadCloser) {
-	defer close(wire.events)
+func (wire *fixtureWireProvider) runGateway(ctx context.Context, stream io.ReadCloser) {
+	defer wire.eventEnd.Do(func() { close(wire.events) })
+	for {
+		if !wire.readEvents(ctx, stream) {
+			return
+		}
+		wire.mu.Lock()
+		wire.ready = false
+		if wire.stream == stream {
+			wire.stream = nil
+		}
+		closed := wire.closed
+		wire.mu.Unlock()
+		_ = stream.Close()
+		if closed || ctx.Err() != nil {
+			return
+		}
+		if !waitFixtureReconnect(ctx, 250*time.Millisecond) {
+			return
+		}
+		for {
+			response, err := wire.openGatewayStream(ctx)
+			if err == nil {
+				stream = response.Body
+				if wire.installStream(stream) {
+					break
+				}
+				_ = stream.Close()
+				return
+			}
+			if !waitFixtureReconnect(ctx, 250*time.Millisecond) {
+				return
+			}
+		}
+	}
+}
+
+func (wire *fixtureWireProvider) readEvents(ctx context.Context, stream io.ReadCloser) bool {
 	scanner := bufio.NewScanner(stream)
 	scanner.Buffer(make([]byte, 4096), maximumFixtureEventBytes)
 	for scanner.Scan() {
@@ -205,14 +266,30 @@ func (wire *fixtureWireProvider) readEvents(stream io.ReadCloser) {
 		decoder := json.NewDecoder(bytes.NewReader(scanner.Bytes()))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&event); err != nil {
-			return
+			return false
 		}
 		wire.mu.Lock()
 		closed := wire.closed
 		wire.mu.Unlock()
 		if closed {
-			return
+			return false
 		}
-		wire.events <- event
+		select {
+		case wire.events <- event:
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return scanner.Err() == nil || ctx.Err() == nil
+}
+
+func waitFixtureReconnect(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }

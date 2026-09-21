@@ -240,8 +240,8 @@ func withDefaults(options Options) Options {
 }
 
 func (control *controller) runDiscord(ctx context.Context) {
-	err := control.session.Run(ctx, func() {
-		control.discordReady.Store(true)
+	err := control.session.Run(ctx, func(ready bool) {
+		control.discordReady.Store(ready)
 		control.refreshReady(ctx)
 	}, control.handleDiscord)
 	if ctx.Err() == nil {

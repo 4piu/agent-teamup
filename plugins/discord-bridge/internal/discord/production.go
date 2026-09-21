@@ -65,6 +65,7 @@ type provider interface {
 	Profile(context.Context, string, string, string) (providerProfile, error)
 	RegisterCommands(context.Context, string, string) error
 	OpenGateway(context.Context) error
+	GatewayReady() bool
 	Events() <-chan Event
 	CreateInteractionResponse(context.Context, providerResponse) error
 	UpdateInteractionResponse(context.Context, providerMessage) (string, error)
@@ -134,18 +135,27 @@ func (session *productionSession) Identity(ctx context.Context) (Identity, error
 	return identity, nil
 }
 
-func (session *productionSession) Run(ctx context.Context, ready func(), handler EventHandler) error {
-	if ready == nil || handler == nil {
+func (session *productionSession) Run(ctx context.Context, readiness func(bool), handler EventHandler) error {
+	if readiness == nil || handler == nil {
 		return errors.New("Discord ready and event handlers are required")
 	}
 	if err := session.provider.OpenGateway(ctx); err != nil {
 		return errors.New("open Discord Gateway")
 	}
-	ready()
+	connected := session.provider.GatewayReady()
+	readiness(connected)
+	status := time.NewTicker(100 * time.Millisecond)
+	defer status.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-status.C:
+			current := session.provider.GatewayReady()
+			if current != connected {
+				connected = current
+				readiness(current)
+			}
 		case event, ok := <-session.provider.Events():
 			if !ok {
 				return errors.New("Discord interaction stream closed")
@@ -383,6 +393,10 @@ func (provider *disgoProvider) OpenGateway(ctx context.Context) error {
 }
 
 func (provider *disgoProvider) Events() <-chan Event { return provider.events }
+
+func (provider *disgoProvider) GatewayReady() bool {
+	return provider.client.Gateway.Status() == gateway.StatusReady
+}
 
 func (provider *disgoProvider) CreateInteractionResponse(ctx context.Context, request providerResponse) error {
 	interactionID, err := parseID(request.InteractionID)

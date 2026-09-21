@@ -230,8 +230,8 @@ func (*fakeDiscordSession) Identity(context.Context) (discord.Identity, error) {
 	return discord.Identity{ApplicationID: "4", GuildID: "1", ChannelID: "2", OwnerUserID: "3", CanViewChannel: true, CanSendMessages: true}, nil
 }
 
-func (session *fakeDiscordSession) Run(ctx context.Context, ready func(), handler discord.EventHandler) error {
-	ready()
+func (session *fakeDiscordSession) Run(ctx context.Context, readiness func(bool), handler discord.EventHandler) error {
+	readiness(true)
 	session.owner.mu.Lock()
 	events := append([]discord.Event(nil), session.owner.events...)
 	session.owner.mu.Unlock()

@@ -603,16 +603,16 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 		t.Fatalf("temporary human close status=%d", status)
 	}
 
-	// A confirmed outbound survives a provider disconnect and exact plugin
-	// restart without another Discord effect.
+	// A confirmed outbound survives a provider disconnect and Gateway reconnect
+	// in the same bridge process without another Discord effect. Readiness drops
+	// while the fixture transport has no live Gateway and returns after resume.
 	provider.disconnect()
-	waitServiceAvailability(t, api, operator, serviceID, "offline")
-	harness.run(t, project, "plugin", "restart", "teamup.discord-bridge", "--json")
+	waitServiceAvailability(t, api, operator, serviceID, "not_ready")
 	provider.waitGateway(2)
 	waitServiceAvailability(t, api, operator, serviceID, "ready")
 	time.Sleep(100 * time.Millisecond)
 	if provider.actionCount("/messages") != 1 {
-		t.Fatalf("restart replayed confirmed outbound: %d", provider.actionCount("/messages"))
+		t.Fatalf("Gateway reconnect replayed confirmed outbound: %d", provider.actionCount("/messages"))
 	}
 
 	// Kill the real bridge process after its durable executing transition and
@@ -734,7 +734,7 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	api = harness.api(t, project)
 	operator = api.operator()
 	time.Sleep(150 * time.Millisecond)
-	if provider.actionCount("/commands") != 4 {
+	if provider.actionCount("/commands") != 3 {
 		t.Fatalf("manual bridge restarted with the server: registrations=%d", provider.actionCount("/commands"))
 	}
 	harness.run(t, project, "plugin", "restart", "teamup.discord-bridge", "--json")

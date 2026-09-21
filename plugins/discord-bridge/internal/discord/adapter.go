@@ -113,7 +113,7 @@ type Adapter interface {
 
 type Session interface {
 	Identity(context.Context) (Identity, error)
-	Run(context.Context, func(), EventHandler) error
+	Run(context.Context, func(bool), EventHandler) error
 	DeferInteraction(context.Context, InteractionRef) error
 	RespondInteraction(context.Context, InteractionRef, string) error
 	CompleteDeferredInteraction(context.Context, InteractionRef, string) (string, error)
