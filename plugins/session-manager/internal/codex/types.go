@@ -44,15 +44,17 @@ func AsControllerError(err error) (*ControllerError, bool) {
 }
 
 type Thread struct {
-	ID             string          `json:"id"`
-	SessionID      string          `json:"sessionId"`
-	CLIVersion     string          `json:"cliVersion"`
-	CWD            string          `json:"cwd"`
-	Source         string          `json:"source"`
-	ParentThreadID *string         `json:"parentThreadId"`
-	Status         ThreadStatus    `json:"status"`
-	Turns          []Turn          `json:"turns"`
-	Raw            json.RawMessage `json:"-"`
+	ID              string          `json:"id"`
+	SessionID       string          `json:"sessionId"`
+	CLIVersion      string          `json:"cliVersion"`
+	CWD             string          `json:"cwd"`
+	Model           *string         `json:"model"`
+	ReasoningEffort *string         `json:"reasoningEffort"`
+	Source          string          `json:"source"`
+	ParentThreadID  *string         `json:"parentThreadId"`
+	Status          ThreadStatus    `json:"status"`
+	Turns           []Turn          `json:"turns"`
+	Raw             json.RawMessage `json:"-"`
 }
 
 type ThreadStatus struct {
@@ -70,8 +72,28 @@ func (turn Turn) Terminal() bool {
 }
 
 type Notification struct {
-	Method string
-	Params json.RawMessage
+	Sequence uint64
+	Method   string
+	Params   json.RawMessage
+}
+
+// ModelOption is one bounded, validated choice from the live Codex account's
+// complete model catalog. It contains request values, never provider account
+// identifiers.
+type ModelOption struct {
+	Model                  string
+	DisplayName            string
+	Hidden                 bool
+	DefaultReasoningEffort string
+	ReasoningEfforts       []string
+}
+
+// SettingsObservation is the exact, independently confirmed future-turn
+// setting pair for one loaded native thread.
+type SettingsObservation struct {
+	ThreadID        string
+	Model           string
+	ReasoningEffort string
 }
 
 type StartOptions struct {

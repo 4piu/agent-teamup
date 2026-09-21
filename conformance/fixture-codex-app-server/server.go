@@ -9,9 +9,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
+
+const maximumFixtureModels = 128
 
 type server struct {
 	ledger      *ledger
@@ -29,7 +32,7 @@ type loadedThread struct {
 	writer           *writerLock
 	cwd              string
 	model            string
-	effort           any
+	effort           string
 	sandbox          string
 	approval         string
 	explicitControls bool
@@ -96,6 +99,12 @@ type threadResumeParams struct {
 type threadReadParams struct {
 	ThreadID     string `json:"threadId"`
 	IncludeTurns bool   `json:"includeTurns,omitempty"`
+}
+
+type threadSettingsUpdateParams struct {
+	ThreadID string  `json:"threadId"`
+	Model    *string `json:"model,omitempty"`
+	Effort   *string `json:"effort,omitempty"`
 }
 
 type turnStartParams struct {
@@ -187,6 +196,8 @@ func (s *server) handle(request request) error {
 		return s.threadResume(request, action)
 	case "thread/read":
 		return s.threadRead(request, action)
+	case "thread/settings/update":
+		return s.threadSettingsUpdate(request, action)
 	case "turn/start":
 		return s.turnStart(request, action)
 	default:
@@ -253,19 +264,73 @@ func (s *server) modelList(request request, action string) error {
 	if action == "error" {
 		return s.injectedError(request.ID, request.Method)
 	}
-	model := "fixture-model"
-	effort := "low"
-	if action == "model_missing" {
-		model = "other-model"
+	model := func(name, display, defaultEffort string, hidden bool, efforts ...string) map[string]any {
+		options := make([]any, 0, len(efforts))
+		for _, effort := range efforts {
+			options = append(options, map[string]any{"reasoningEffort": effort, "description": "fixture"})
+		}
+		return map[string]any{
+			"id": name, "model": name, "displayName": display, "description": "fixture",
+			"hidden": hidden, "isDefault": name == "fixture-model", "defaultReasoningEffort": defaultEffort,
+			"supportedReasoningEfforts": options,
+		}
 	}
-	if action == "effort_missing" {
-		effort = "high"
+	models := []any{
+		model("fixture-model", "Fixture Model", "low", false, "low", "medium"),
+		model("fixture-hidden", "Fixture Hidden", "high", true, "high"),
 	}
-	return s.writeResult(request.ID, map[string]any{"data": []any{map[string]any{
-		"id": model, "model": model, "displayName": model, "description": "fixture",
-		"hidden": false, "isDefault": true, "defaultReasoningEffort": effort,
-		"supportedReasoningEfforts": []any{map[string]any{"reasoningEffort": effort, "description": "fixture"}},
-	}}, "nextCursor": nil})
+	nextCursor := any(nil)
+	switch action {
+	case "model_missing":
+		models = []any{model("other-model", "Other Model", "low", false, "low")}
+	case "effort_missing":
+		models = []any{model("fixture-model", "Fixture Model", "high", false, "high")}
+	case "duplicate_model":
+		models = append(models, model("fixture-model", "Duplicate", "low", false, "low"))
+	case "duplicate_id":
+		duplicate := model("fixture-other", "Other", "low", false, "low")
+		duplicate["id"] = "fixture-model"
+		models = append(models, duplicate)
+	case "duplicate_effort":
+		models = []any{model("fixture-model", "Fixture Model", "low", false, "low", "low")}
+	case "empty_effort":
+		models = []any{model("fixture-model", "Fixture Model", "low", false, "")}
+	case "default_effort_missing":
+		models = []any{model("fixture-model", "Fixture Model", "high", false, "low")}
+	case "too_many_efforts":
+		models = []any{model("fixture-model", "Fixture Model", "effort-0", false,
+			"effort-0", "effort-1", "effort-2", "effort-3", "effort-4", "effort-5", "effort-6", "effort-7", "effort-8")}
+	case "oversized":
+		models = make([]any, 0, maximumFixtureModels+1)
+		for index := 0; index <= maximumFixtureModels; index++ {
+			name := fmt.Sprintf("fixture-model-%03d", index)
+			models = append(models, model(name, name, "low", false, "low"))
+		}
+	case "large_result":
+		models = make([]any, 0, maximumFixtureModels)
+		for index := 0; index < maximumFixtureModels; index++ {
+			name := fmt.Sprintf("%03d-%s", index, strings.Repeat("m", 124))
+			efforts := make([]string, 0, 8)
+			for effortIndex := 0; effortIndex < 8; effortIndex++ {
+				efforts = append(efforts, fmt.Sprintf("%d-%s", effortIndex, strings.Repeat("e", 61)))
+			}
+			models = append(models, model(name, strings.Repeat("D", 256), efforts[0], false, efforts...))
+		}
+	case "paged":
+		if params.Cursor == nil {
+			models = models[:1]
+			nextCursor = "fixture-page-2"
+		} else if *params.Cursor == "fixture-page-2" {
+			models = models[1:]
+		} else {
+			return s.writeError(request.ID, -32602, "invalid model cursor")
+		}
+	default:
+		if params.Cursor != nil {
+			return s.writeError(request.ID, -32602, "invalid model cursor")
+		}
+	}
+	return s.writeResult(request.ID, map[string]any{"data": models, "nextCursor": nextCursor})
 }
 
 func (s *server) initialize(request request) error {
@@ -316,7 +381,7 @@ func (s *server) threadStart(request request, action string) error {
 		approval = "never"
 	}
 	source := pointerValue(params.SessionStartSource, "")
-	event, err := s.ledger.append(ledgerEvent{Kind: "thread_started", CWD: cwd, Model: model, StartSource: source})
+	event, err := s.ledger.append(ledgerEvent{Kind: "thread_started", CWD: cwd, Model: model, ReasoningEffort: effort, StartSource: source})
 	if err != nil {
 		return err
 	}
@@ -325,7 +390,7 @@ func (s *server) threadStart(request request, action string) error {
 		return err
 	}
 	thread := &loadedThread{persisted: &persistedThread{ID: event.ThreadID, CreatedAt: event.Sequence,
-		CWD: cwd, Model: model}, writer: lock, cwd: cwd, model: model, effort: nullableAny(effort), sandbox: sandbox, approval: approval, explicitControls: explicitControls, sessionSource: "startup"}
+		CWD: cwd, Model: model, ReasoningEffort: effort}, writer: lock, cwd: cwd, model: model, effort: effort, sandbox: sandbox, approval: approval, explicitControls: explicitControls, sessionSource: "startup"}
 	s.loaded[event.ThreadID] = thread
 	if err = writeCodexSessionMetadata(event.ThreadID); err != nil {
 		return err
@@ -366,7 +431,7 @@ func (s *server) threadResume(request request, action string) error {
 	if err != nil {
 		return s.writeError(request.ID, -32602, "sandbox must be a SandboxMode string")
 	}
-	effort := configString(params.Config, "model_reasoning_effort")
+	requestedEffort := configString(params.Config, "model_reasoning_effort")
 	approval, err := decodeApprovalPolicy(params.ApprovalPolicy)
 	if err != nil {
 		return s.writeError(request.ID, -32602, "approvalPolicy must be an AskForApproval string")
@@ -392,20 +457,24 @@ func (s *server) threadResume(request request, action string) error {
 	}
 	cwd := pointerValue(params.CWD, persisted.CWD)
 	model := pointerValue(params.Model, persisted.Model)
-	explicitControls := params.Model != nil && effort != "" && sandbox != "" && approval != ""
+	effort := requestedEffort
+	if effort == "" {
+		effort = persisted.ReasoningEffort
+	}
+	explicitControls := params.Model != nil && requestedEffort != "" && sandbox != "" && approval != ""
 	if sandbox == "" {
 		sandbox = "danger-full-access"
 	}
 	if approval == "" {
 		approval = "never"
 	}
-	thread := &loadedThread{persisted: persisted, writer: lock, cwd: cwd, model: model, effort: nullableAny(effort), sandbox: sandbox, approval: approval, explicitControls: explicitControls, sessionSource: "resume"}
+	thread := &loadedThread{persisted: persisted, writer: lock, cwd: cwd, model: model, effort: effort, sandbox: sandbox, approval: approval, explicitControls: explicitControls, sessionSource: "resume"}
 	s.loaded[params.ThreadID] = thread
 	thread.mcp, err = launchTeamupMCP(params.Config)
 	if err != nil {
 		return err
 	}
-	if _, err := s.ledger.append(ledgerEvent{Kind: "thread_resumed", Method: request.Method, ThreadID: params.ThreadID, CWD: cwd, Model: model}); err != nil {
+	if _, err := s.ledger.append(ledgerEvent{Kind: "thread_resumed", Method: request.Method, ThreadID: params.ThreadID, CWD: cwd, Model: model, ReasoningEffort: effort}); err != nil {
 		return err
 	}
 	if action == "exit_after_load" {
@@ -437,6 +506,9 @@ func (s *server) threadRead(request request, action string) error {
 			}
 		}
 		projection := s.threadProjection(loaded, params.IncludeTurns, action == "not_loaded")
+		if action == "settings_mismatch" {
+			projection["model"] = "fixture-mismatch"
+		}
 		if err := s.writeResult(request.ID, map[string]any{"thread": projection}); err != nil {
 			return err
 		}
@@ -456,8 +528,61 @@ func (s *server) threadRead(request request, action string) error {
 	if persisted == nil || !persisted.Durable {
 		return s.writeError(request.ID, -32600, "thread not found")
 	}
-	thread := &loadedThread{persisted: persisted, cwd: persisted.CWD, model: persisted.Model}
+	thread := &loadedThread{persisted: persisted, cwd: persisted.CWD, model: persisted.Model, effort: persisted.ReasoningEffort}
 	return s.writeResult(request.ID, map[string]any{"thread": s.threadProjection(thread, params.IncludeTurns, true)})
+}
+
+func (s *server) threadSettingsUpdate(request request, action string) error {
+	var params threadSettingsUpdateParams
+	if err := decodeParams(request.Params, &params); err != nil || !canonicalID.MatchString(params.ThreadID) ||
+		params.Model == nil || *params.Model == "" || params.Effort == nil || *params.Effort == "" {
+		return s.writeError(request.ID, -32602, "invalid thread/settings/update params")
+	}
+	thread := s.loaded[params.ThreadID]
+	if thread == nil {
+		return s.writeError(request.ID, -32600, "thread not loaded")
+	}
+	if action == "error_before_effect" {
+		return s.injectedError(request.ID, request.Method)
+	}
+	if action == "invalid_params" {
+		return s.writeError(request.ID, -32602, "fixture injected invalid params")
+	}
+	if action == "exit_before_effect" {
+		return s.exitNow()
+	}
+	if _, err := s.ledger.append(ledgerEvent{Kind: "thread_settings_updated", Method: request.Method,
+		ThreadID: params.ThreadID, Model: *params.Model, ReasoningEffort: *params.Effort}); err != nil {
+		return err
+	}
+	thread.model = *params.Model
+	thread.effort = *params.Effort
+	thread.persisted.Model = *params.Model
+	thread.persisted.ReasoningEffort = *params.Effort
+	if action == "exit_after_effect" {
+		return s.exitNow()
+	}
+	if action == "invalid_response" {
+		return s.writeResult(request.ID, map[string]any{"unexpected": true})
+	}
+	if err := s.writeResult(request.ID, map[string]any{}); err != nil {
+		return err
+	}
+	if action == "missing_notification" {
+		return nil
+	}
+	notificationModel := thread.model
+	if action == "mismatched_notification" {
+		notificationModel = "fixture-mismatch"
+	}
+	return s.notify("thread/settings/updated", map[string]any{
+		"threadId": params.ThreadID,
+		"threadSettings": map[string]any{
+			"approvalPolicy": thread.approval, "approvalsReviewer": "user", "collaborationMode": map[string]any{},
+			"cwd": thread.cwd, "effort": thread.effort, "model": notificationModel, "modelProvider": "fixture",
+			"sandboxPolicy": map[string]any{"type": sandboxType(thread.sandbox)},
+		},
+	})
 }
 
 func (s *server) turnStart(request request, action string) error {
@@ -492,7 +617,7 @@ func (s *server) turnStart(request request, action string) error {
 	if thread.explicitControls {
 		approval, approvalErr := decodeApprovalPolicy(params.ApprovalPolicy)
 		effort := rawString(params.Effort, "")
-		loadedEffort, _ := thread.effort.(string)
+		loadedEffort := thread.effort
 		if approvalErr != nil || approval != thread.approval || params.Model == nil || *params.Model != thread.model || effort != loadedEffort || policy == "" {
 			return s.writeError(request.ID, -32602, "explicit controller controls are required on onboarding")
 		}
@@ -574,7 +699,7 @@ func (s *server) controllerResult(thread map[string]any, loaded *loadedThread) m
 	return map[string]any{
 		"thread": thread, "model": loaded.model, "modelProvider": "fixture",
 		"cwd": loaded.cwd, "approvalPolicy": loaded.approval, "approvalsReviewer": "user",
-		"sandbox": map[string]any{"type": sandboxType(loaded.sandbox)}, "reasoningEffort": loaded.effort,
+		"sandbox": map[string]any{"type": sandboxType(loaded.sandbox)}, "reasoningEffort": nullableAny(loaded.effort),
 	}
 }
 
@@ -597,7 +722,7 @@ func (s *server) threadProjection(thread *loadedThread, includeTurns, forceNotLo
 	return map[string]any{
 		"id": thread.persisted.ID, "sessionId": thread.persisted.ID, "source": "vscode",
 		"cwd": thread.cwd, "cliVersion": "0.153.4", "createdAt": created, "updatedAt": created,
-		"model": thread.model, "modelProvider": "fixture", "preview": "", "projectId": nil,
+		"model": thread.model, "modelProvider": "fixture", "reasoningEffort": nullableAny(thread.effort), "preview": "", "projectId": nil,
 		"ephemeral": false, "status": status, "turns": turns,
 	}
 }

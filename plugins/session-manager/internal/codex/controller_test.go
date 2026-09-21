@@ -35,6 +35,9 @@ func TestHappyStartDurableTerminalReadAndResume(t *testing.T) {
 	if thread.CWD != workspace || thread.Model != "fixture-model" || thread.ReasoningEffort == nil || *thread.ReasoningEffort != "low" || thread.Sandbox != "danger-full-access" || thread.SandboxPolicy.Type != "dangerFullAccess" || thread.ApprovalPolicy != "never" {
 		t.Fatalf("effective observation=%+v", thread)
 	}
+	if thread.Thread.Model == nil || *thread.Thread.Model != thread.Model || thread.Thread.ReasoningEffort == nil || *thread.Thread.ReasoningEffort != *thread.ReasoningEffort {
+		t.Fatalf("thread settings do not match controller response: %+v", thread.Thread)
+	}
 	encodedSandbox, err := json.Marshal(thread.SandboxPolicy)
 	if err != nil || string(encodedSandbox) != `{"type":"dangerFullAccess"}` {
 		t.Fatalf("sandbox observation was not preserved: %s (%v)", encodedSandbox, err)
@@ -164,6 +167,194 @@ func TestPreflightPreservesNativeFailures(t *testing.T) {
 	native, ok := AsControllerError(err)
 	if !ok || native.Method != "model/list" || !native.DefiniteNoEffect || native.OutcomeUnknown {
 		t.Fatalf("native preflight failure was rewritten: %+v %v", native, err)
+	}
+}
+
+func TestBoundedModelCatalogExposure(t *testing.T) {
+	scenario := scenarioFile(t, map[string][]string{"model/list": {"paged", "paged"}})
+	controller := launchFixture(t, privateDir(t), scenario)
+	defer controller.Close(context.Background())
+	models, err := controller.ListModels(testContext(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 2 || models[0].Model != "fixture-model" || models[0].DisplayName != "Fixture Model" || models[0].Hidden ||
+		models[0].DefaultReasoningEffort != "low" || strings.Join(models[0].ReasoningEfforts, ",") != "low,medium" ||
+		models[1].Model != "fixture-hidden" || !models[1].Hidden || strings.Join(models[1].ReasoningEfforts, ",") != "high" {
+		t.Fatalf("catalog=%+v", models)
+	}
+}
+
+func TestModelCatalogRejectsMalformedOrOversizedChoices(t *testing.T) {
+	for _, action := range []string{"duplicate_model", "duplicate_id", "duplicate_effort", "empty_effort", "default_effort_missing", "too_many_efforts", "oversized", "large_result"} {
+		t.Run(action, func(t *testing.T) {
+			scenario := scenarioFile(t, map[string][]string{"model/list": {action}})
+			controller := launchFixture(t, privateDir(t), scenario)
+			defer controller.Close(context.Background())
+			_, err := controller.ListModels(testContext(t))
+			native, ok := AsControllerError(err)
+			if !ok || native.Kind != ErrorProtocol || native.Method != "model/list" || native.OutcomeUnknown {
+				t.Fatalf("catalog error=%+v %v", native, err)
+			}
+			if action == "large_result" && !strings.Contains(native.Message, "result exceeds") {
+				t.Fatalf("large catalog missed encoded-result guard: %+v", native)
+			}
+		})
+	}
+}
+
+func TestUpdateSettingsConfirmsSameThreadAndPersistsAcrossResume(t *testing.T) {
+	state := privateDir(t)
+	workspace := privateDir(t)
+	controller := launchFixture(t, state, "")
+	started, err := controller.Start(testContext(t), profileStart(workspace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn, err := controller.StartOnboarding(testContext(t), started.Thread.ID, "settings-durable", "onboard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = controller.WaitTurnTerminal(testContext(t), started.Thread.ID, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := controller.UpdateSettings(testContext(t), started.Thread.ID, "fixture-model", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.ThreadID != started.Thread.ID || settings.Model != "fixture-model" || settings.ReasoningEffort != "medium" {
+		t.Fatalf("settings=%+v", settings)
+	}
+	read, err := controller.Read(testContext(t), started.Thread.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Model == nil || *read.Model != "fixture-model" || read.ReasoningEffort == nil || *read.ReasoningEffort != "medium" || len(read.Turns) != 1 {
+		t.Fatalf("updated thread=%+v", read)
+	}
+	if err = controller.Close(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
+
+	resumed := launchFixture(t, state, "")
+	defer resumed.Close(context.Background())
+	options := profileResume(started.Thread.ID, workspace)
+	options.ReasoningEffort = "medium"
+	loaded, err := resumed.Resume(testContext(t), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Thread.ID != started.Thread.ID || loaded.Thread.Model == nil || *loaded.Thread.Model != "fixture-model" ||
+		loaded.Thread.ReasoningEffort == nil || *loaded.Thread.ReasoningEffort != "medium" || len(loaded.Thread.Turns) != 1 {
+		t.Fatalf("resumed=%+v", loaded)
+	}
+}
+
+func TestUpdateSettingsAllowsActiveTurnForSubsequentDefaults(t *testing.T) {
+	scenario := scenarioFile(t, map[string][]string{"turn/start": {"durable_working"}})
+	controller := launchFixture(t, privateDir(t), scenario)
+	defer controller.Close(context.Background())
+	started, err := controller.Start(testContext(t), profileStart(privateDir(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = controller.StartOnboarding(testContext(t), started.Thread.ID, "settings-active", "work"); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := controller.UpdateSettings(testContext(t), started.Thread.ID, "fixture-model", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := controller.Read(testContext(t), started.Thread.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.ThreadID != started.Thread.ID || read.Status.Type != "active" || len(read.Turns) != 1 || read.Turns[0].Status != "inProgress" {
+		t.Fatalf("settings=%+v read=%+v", settings, read)
+	}
+}
+
+func TestUpdateSettingsFaultBoundaries(t *testing.T) {
+	for _, test := range []struct {
+		name           string
+		settingsAction string
+		readAction     string
+		definite       bool
+	}{
+		{name: "known rejection", settingsAction: "invalid_params", definite: true},
+		{name: "generic RPC error", settingsAction: "error_before_effect"},
+		{name: "transport before effect proof", settingsAction: "exit_before_effect"},
+		{name: "lost response after effect", settingsAction: "exit_after_effect"},
+		{name: "missing notification", settingsAction: "missing_notification"},
+		{name: "mismatched notification", settingsAction: "mismatched_notification"},
+		{name: "malformed success response", settingsAction: "invalid_response"},
+		{name: "mismatched readback", settingsAction: "ok", readAction: "settings_mismatch"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			methods := map[string][]string{"thread/settings/update": {test.settingsAction}}
+			if test.readAction != "" {
+				methods["thread/read"] = []string{test.readAction}
+			}
+			controller := launchFixture(t, privateDir(t), scenarioFile(t, methods))
+			defer controller.Close(context.Background())
+			started, err := controller.Start(testContext(t), profileStart(privateDir(t)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+			defer cancel()
+			_, err = controller.UpdateSettings(ctx, started.Thread.ID, "fixture-model", "medium")
+			native, ok := AsControllerError(err)
+			if !ok || native.DefiniteNoEffect != test.definite || native.OutcomeUnknown == test.definite {
+				t.Fatalf("settings error=%+v %v", native, err)
+			}
+		})
+	}
+}
+
+func TestUpdateSettingsIgnoresMatchingStaleNotification(t *testing.T) {
+	scenario := scenarioFile(t, map[string][]string{"thread/settings/update": {"ok", "missing_notification"}})
+	controller := launchFixture(t, privateDir(t), scenario)
+	defer controller.Close(context.Background())
+	started, err := controller.Start(testContext(t), profileStart(privateDir(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = controller.UpdateSettings(testContext(t), started.Thread.ID, "fixture-model", "medium"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	_, err = controller.UpdateSettings(ctx, started.Thread.ID, "fixture-model", "medium")
+	native, ok := AsControllerError(err)
+	if !ok || native.Method != "thread/settings/updated" || native.Kind != ErrorTimeout || !native.OutcomeUnknown || native.DefiniteNoEffect {
+		t.Fatalf("stale notification accepted: %+v %v", native, err)
+	}
+}
+
+func TestSettingsNotificationHistoryGapFailsClosed(t *testing.T) {
+	controller := &Controller{
+		notify:              make(chan struct{}),
+		notificationHistory: []Notification{{Sequence: 3, Method: "unrelated", Params: json.RawMessage(`{}`)}},
+	}
+	err := controller.waitForSettingsNotification(testContext(t), 0, "00000000-0000-7000-8000-000000000002", "fixture-model", "low")
+	native, ok := AsControllerError(err)
+	if !ok || native.Method != "thread/settings/updated" || native.Kind != ErrorProtocol || !native.OutcomeUnknown || native.DefiniteNoEffect {
+		t.Fatalf("history gap=%+v %v", native, err)
+	}
+}
+
+func TestUpdateSettingsRejectsUnavailablePairBeforeEffect(t *testing.T) {
+	controller := launchFixture(t, privateDir(t), "")
+	defer controller.Close(context.Background())
+	started, err := controller.Start(testContext(t), profileStart(privateDir(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = controller.UpdateSettings(testContext(t), started.Thread.ID, "fixture-model", "high")
+	native, ok := AsControllerError(err)
+	if !ok || !native.DefiniteNoEffect || native.OutcomeUnknown || native.Method != "model/list" {
+		t.Fatalf("unsupported pair=%+v %v", native, err)
 	}
 }
 

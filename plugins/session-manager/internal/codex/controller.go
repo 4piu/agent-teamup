@@ -51,22 +51,24 @@ type pendingResponse struct {
 }
 
 type Controller struct {
-	cmd           *exec.Cmd
-	stdin         io.WriteCloser
-	writeMu       sync.Mutex
-	mu            sync.Mutex
-	nextID        int64
-	pending       map[string]chan pendingResponse
-	notifications []Notification
-	notify        chan struct{}
-	terminalErr   error
-	wait          chan error
-	done          chan struct{}
-	closeGrace    time.Duration
-	stderr        *boundedBuffer
-	closeOnce     sync.Once
-	closeErr      error
-	observed      map[string]ControllerObservation
+	cmd                  *exec.Cmd
+	stdin                io.WriteCloser
+	writeMu              sync.Mutex
+	mu                   sync.Mutex
+	nextID               int64
+	pending              map[string]chan pendingResponse
+	notifications        []Notification
+	notificationHistory  []Notification
+	notificationSequence uint64
+	notify               chan struct{}
+	terminalErr          error
+	wait                 chan error
+	done                 chan struct{}
+	closeGrace           time.Duration
+	stderr               *boundedBuffer
+	closeOnce            sync.Once
+	closeErr             error
+	observed             map[string]ControllerObservation
 }
 
 func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
@@ -100,7 +102,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	controller := &Controller{cmd: cmd, stdin: stdin, nextID: 1, pending: make(map[string]chan pendingResponse), notify: make(chan struct{}, 1), wait: make(chan error, 1), done: make(chan struct{}), closeGrace: options.CloseGrace, stderr: &boundedBuffer{limit: maximumStderr}, observed: make(map[string]ControllerObservation)}
+	controller := &Controller{cmd: cmd, stdin: stdin, nextID: 1, pending: make(map[string]chan pendingResponse), notify: make(chan struct{}), wait: make(chan error, 1), done: make(chan struct{}), closeGrace: options.CloseGrace, stderr: &boundedBuffer{limit: maximumStderr}, observed: make(map[string]ControllerObservation)}
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -330,6 +332,7 @@ func (c *Controller) WaitTurnTerminal(ctx context.Context, threadID, turnID stri
 			}
 		}
 		terminal := c.terminalErr
+		notify := c.notify
 		c.mu.Unlock()
 		if terminal != nil {
 			return Turn{}, &ControllerError{Kind: ErrorTransport, Method: "turn/completed", Message: "transport ended before terminal observation", OutcomeUnknown: true, Cause: terminal}
@@ -337,7 +340,7 @@ func (c *Controller) WaitTurnTerminal(ctx context.Context, threadID, turnID stri
 		select {
 		case <-ctx.Done():
 			return Turn{}, &ControllerError{Kind: ErrorTimeout, Method: "turn/completed", Message: ctx.Err().Error(), OutcomeUnknown: true, Cause: ctx.Err()}
-		case <-c.notify:
+		case <-notify:
 		}
 	}
 }
@@ -352,6 +355,7 @@ func (c *Controller) NextNotification(ctx context.Context) (Notification, error)
 			return event, nil
 		}
 		terminal := c.terminalErr
+		notify := c.notify
 		c.mu.Unlock()
 		if terminal != nil {
 			return Notification{}, terminal
@@ -359,7 +363,7 @@ func (c *Controller) NextNotification(ctx context.Context) (Notification, error)
 		select {
 		case <-ctx.Done():
 			return Notification{}, ctx.Err()
-		case <-c.notify:
+		case <-notify:
 		}
 	}
 }
@@ -518,12 +522,16 @@ func (c *Controller) readLoop(reader io.Reader) {
 			c.fail(&ControllerError{Kind: ErrorProtocol, Message: "notification queue overflow"})
 			return
 		}
-		c.notifications = append(c.notifications, Notification{Method: header.Method, Params: append(json.RawMessage(nil), header.Params...)})
-		c.mu.Unlock()
-		select {
-		case c.notify <- struct{}{}:
-		default:
+		c.notificationSequence++
+		notification := Notification{Sequence: c.notificationSequence, Method: header.Method, Params: append(json.RawMessage(nil), header.Params...)}
+		c.notifications = append(c.notifications, notification)
+		c.notificationHistory = append(c.notificationHistory, notification)
+		if len(c.notificationHistory) > maximumNotifications {
+			c.notificationHistory = append([]Notification(nil), c.notificationHistory[len(c.notificationHistory)-maximumNotifications:]...)
 		}
+		close(c.notify)
+		c.notify = make(chan struct{})
+		c.mu.Unlock()
 	}
 	err := scanner.Err()
 	if err == nil {
@@ -538,13 +546,11 @@ func (c *Controller) fail(err error) {
 	}
 	pending := c.pending
 	c.pending = make(map[string]chan pendingResponse)
+	close(c.notify)
+	c.notify = make(chan struct{})
 	c.mu.Unlock()
 	for _, channel := range pending {
 		channel <- pendingResponse{err: err}
-	}
-	select {
-	case c.notify <- struct{}{}:
-	default:
 	}
 }
 
@@ -558,6 +564,12 @@ func decodeThread(raw json.RawMessage, wantedID, wantedCWD string) (Thread, erro
 	}
 	if wantedCWD != "" && thread.CWD != wantedCWD {
 		return Thread{}, &ControllerError{Kind: ErrorProtocol, Message: "native cwd changed"}
+	}
+	if thread.Model != nil && !validBounded(*thread.Model, 128) {
+		return Thread{}, &ControllerError{Kind: ErrorProtocol, Message: "invalid thread model"}
+	}
+	if thread.ReasoningEffort != nil && !validBounded(*thread.ReasoningEffort, 64) {
+		return Thread{}, &ControllerError{Kind: ErrorProtocol, Message: "invalid thread reasoning effort"}
 	}
 	switch thread.Status.Type {
 	case "idle", "active", "notLoaded", "systemError":
@@ -593,6 +605,10 @@ func decodeObservation(envelope controllerEnvelope, wantedID, wantedCWD, wantedM
 	}
 	if wantedEffort != "" && (envelope.ReasoningEffort == nil || *envelope.ReasoningEffort != wantedEffort) {
 		return ControllerObservation{}, &ControllerError{Kind: ErrorProtocol, Message: "effective reasoning effort differs from requested profile", OutcomeUnknown: true}
+	}
+	if thread.Model == nil || *thread.Model != envelope.Model || (thread.ReasoningEffort == nil) != (envelope.ReasoningEffort == nil) ||
+		(thread.ReasoningEffort != nil && *thread.ReasoningEffort != *envelope.ReasoningEffort) {
+		return ControllerObservation{}, &ControllerError{Kind: ErrorProtocol, Message: "thread settings differ from controller response", OutcomeUnknown: true}
 	}
 	return ControllerObservation{Thread: thread, CWD: envelope.CWD, Model: envelope.Model, ReasoningEffort: envelope.ReasoningEffort, Sandbox: effectiveSandbox, SandboxPolicy: envelope.Sandbox, ApprovalPolicy: envelope.ApprovalPolicy}, nil
 }
@@ -666,6 +682,9 @@ func classifyRPCError(method string, effect bool, code int, message string) erro
 		}
 	}
 	if method == "turn/start" && code == -32600 && (message == "thread not loaded" || message == "thread already has an active turn") {
+		definite = true
+	}
+	if method == "thread/settings/update" && code == -32600 && message == "thread not loaded" {
 		definite = true
 	}
 	return &ControllerError{Kind: kind, Method: method, Code: code, Message: message, DefiniteNoEffect: definite, OutcomeUnknown: effect && !definite}

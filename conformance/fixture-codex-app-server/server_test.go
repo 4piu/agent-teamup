@@ -170,6 +170,85 @@ func TestReadCanSettleWorkingTurnForReleaseRace(t *testing.T) {
 	}
 }
 
+func TestSettingsUpdatePersistsWithoutCreatingTurn(t *testing.T) {
+	ledger := testLedger(t)
+	server, output := testServer(t, ledger, defaultScenario())
+	initializeServer(t, server)
+	threadID := startThread(t, server, output)
+	turnStart(t, server, output, threadID, "settings-persist", "complete")
+	handle(t, server, 60, "thread/settings/update", map[string]any{
+		"threadId": threadID, "model": "fixture-model", "effort": "medium",
+	})
+	if response := responseMap(t, responseForID(t, output, "60")); len(response) != 0 {
+		t.Fatalf("settings response=%#v", response)
+	}
+	if !strings.Contains(output.String(), `"method":"thread/settings/updated"`) ||
+		!strings.Contains(output.String(), `"effort":"medium"`) {
+		t.Fatalf("missing settings notification: %s", output.String())
+	}
+	handle(t, server, 61, "thread/read", map[string]any{"threadId": threadID, "includeTurns": true})
+	read, _ := json.Marshal(responseMap(t, responseForID(t, output, "61")))
+	if !bytes.Contains(read, []byte(`"reasoningEffort":"medium"`)) || !bytes.Contains(read, []byte(`"model":"fixture-model"`)) {
+		t.Fatalf("settings readback=%s", read)
+	}
+	server.close()
+
+	threads, err := ledger.threads()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if thread := threads[threadID]; thread.Model != "fixture-model" || thread.ReasoningEffort != "medium" || len(thread.Turns) != 1 {
+		t.Fatalf("persisted thread=%+v", thread)
+	}
+	resumed, resumedOutput := testServer(t, ledger, defaultScenario())
+	initializeServer(t, resumed)
+	handle(t, resumed, 62, "thread/resume", map[string]any{"threadId": threadID})
+	projection := responseMap(t, responseForID(t, resumedOutput, "62"))
+	encoded, _ := json.Marshal(projection)
+	if !bytes.Contains(encoded, []byte(`"reasoningEffort":"medium"`)) || !bytes.Contains(encoded, []byte(`"model":"fixture-model"`)) {
+		t.Fatalf("resumed settings=%s", encoded)
+	}
+}
+
+func TestSettingsUpdateAllowsActiveTurn(t *testing.T) {
+	ledger := testLedger(t)
+	scenario := defaultScenario()
+	scenario.Methods["turn/start"] = []string{"durable_working"}
+	server, output := testServer(t, ledger, scenario)
+	initializeServer(t, server)
+	threadID := startThread(t, server, output)
+	turnStart(t, server, output, threadID, "settings-active", "durable_working")
+	handle(t, server, 70, "thread/settings/update", map[string]any{
+		"threadId": threadID, "model": "fixture-model", "effort": "medium",
+	})
+	if response := responseForID(t, output, "70"); response.Error != nil {
+		t.Fatalf("active settings update failed: %+v", response.Error)
+	}
+	handle(t, server, 71, "thread/read", map[string]any{"threadId": threadID, "includeTurns": true})
+	read, _ := json.Marshal(responseMap(t, responseForID(t, output, "71")))
+	if !bytes.Contains(read, []byte(`"type":"active"`)) || !bytes.Contains(read, []byte(`"reasoningEffort":"medium"`)) {
+		t.Fatalf("active readback=%s", read)
+	}
+}
+
+func TestModelListSupportsPaginationAndBoundedFaults(t *testing.T) {
+	ledger := testLedger(t)
+	scenario := defaultScenario()
+	scenario.Methods["model/list"] = []string{"paged", "paged"}
+	server, output := testServer(t, ledger, scenario)
+	initializeServer(t, server)
+	handle(t, server, 80, "model/list", map[string]any{"includeHidden": true, "limit": 128})
+	first := responseMap(t, responseForID(t, output, "80"))
+	if first["nextCursor"] != "fixture-page-2" {
+		t.Fatalf("first page=%#v", first)
+	}
+	handle(t, server, 81, "model/list", map[string]any{"includeHidden": true, "limit": 128, "cursor": "fixture-page-2"})
+	second := responseMap(t, responseForID(t, output, "81"))
+	if second["nextCursor"] != nil {
+		t.Fatalf("second page=%#v", second)
+	}
+}
+
 func TestProtocolRunProducesPinnedAppServerResponsesAndNotifications(t *testing.T) {
 	ledger := testLedger(t)
 	input := strings.Join([]string{

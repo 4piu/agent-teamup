@@ -17,27 +17,29 @@ const maxLedgerLine = 256 << 10
 var canonicalID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type ledgerEvent struct {
-	Sequence      int64             `json:"sequence"`
-	Kind          string            `json:"kind"`
-	Method        string            `json:"method,omitempty"`
-	Occurrence    int               `json:"occurrence,omitempty"`
-	ThreadID      string            `json:"thread_id,omitempty"`
-	TurnID        string            `json:"turn_id,omitempty"`
-	CorrelationID string            `json:"correlation_id,omitempty"`
-	Input         []json.RawMessage `json:"input,omitempty"`
-	CWD           string            `json:"cwd,omitempty"`
-	Model         string            `json:"model,omitempty"`
-	StartSource   string            `json:"session_start_source,omitempty"`
-	Failure       string            `json:"failure,omitempty"`
+	Sequence        int64             `json:"sequence"`
+	Kind            string            `json:"kind"`
+	Method          string            `json:"method,omitempty"`
+	Occurrence      int               `json:"occurrence,omitempty"`
+	ThreadID        string            `json:"thread_id,omitempty"`
+	TurnID          string            `json:"turn_id,omitempty"`
+	CorrelationID   string            `json:"correlation_id,omitempty"`
+	Input           []json.RawMessage `json:"input,omitempty"`
+	CWD             string            `json:"cwd,omitempty"`
+	Model           string            `json:"model,omitempty"`
+	ReasoningEffort string            `json:"reasoning_effort,omitempty"`
+	StartSource     string            `json:"session_start_source,omitempty"`
+	Failure         string            `json:"failure,omitempty"`
 }
 
 type persistedThread struct {
-	ID        string
-	Durable   bool
-	CreatedAt int64
-	CWD       string
-	Model     string
-	Turns     []persistedTurn
+	ID              string
+	Durable         bool
+	CreatedAt       int64
+	CWD             string
+	Model           string
+	ReasoningEffort string
+	Turns           []persistedTurn
 }
 
 type persistedTurn struct {
@@ -214,12 +216,19 @@ func (l *ledger) threads() (map[string]*persistedThread, error) {
 		switch event.Kind {
 		case "thread_started":
 			threads[event.ThreadID] = &persistedThread{ID: event.ThreadID, CreatedAt: event.Sequence,
-				CWD: event.CWD, Model: event.Model}
+				CWD: event.CWD, Model: event.Model, ReasoningEffort: event.ReasoningEffort}
 		case "thread_resumed":
 			thread := threads[event.ThreadID]
 			if thread != nil {
 				thread.CWD = event.CWD
 				thread.Model = event.Model
+				thread.ReasoningEffort = event.ReasoningEffort
+			}
+		case "thread_settings_updated":
+			thread := threads[event.ThreadID]
+			if thread != nil {
+				thread.Model = event.Model
+				thread.ReasoningEffort = event.ReasoningEffort
 			}
 		case "turn_accepted":
 			thread := threads[event.ThreadID]

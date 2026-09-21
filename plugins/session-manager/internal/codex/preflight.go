@@ -8,12 +8,17 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 )
 
 const (
-	maximumModelPages = 16
-	maximumModels     = 2048
-	teamupHookMatcher = "^(startup|resume|clear|compact)$"
+	maximumModelPages           = 128
+	maximumModels               = 128
+	maximumReasoningEfforts     = 8
+	maximumModelCursorBytes     = 2 << 10
+	maximumModelDisplayNameSize = 256
+	maximumModelCatalogBytes    = 128 << 10
+	teamupHookMatcher           = "^(startup|resume|clear|compact)$"
 )
 
 type PreflightCode string
@@ -191,7 +196,11 @@ func fingerprintAccount(value any) (string, error) {
 
 type modelListResponse struct {
 	Data []struct {
+		ID                        string `json:"id"`
 		Model                     string `json:"model"`
+		DisplayName               string `json:"displayName"`
+		Hidden                    bool   `json:"hidden"`
+		DefaultReasoningEffort    string `json:"defaultReasoningEffort"`
 		SupportedReasoningEfforts []struct {
 			ReasoningEffort string `json:"reasoningEffort"`
 		} `json:"supportedReasoningEfforts"`
@@ -199,11 +208,15 @@ type modelListResponse struct {
 	NextCursor *string `json:"nextCursor"`
 }
 
-func (c *Controller) verifyModel(ctx context.Context, wantedModel, wantedEffort string) error {
+// ListModels reads the complete live catalog with strict local bounds. Partial,
+// duplicate, or malformed catalogs are rejected rather than exposed as a
+// potentially unsafe configuration menu.
+func (c *Controller) ListModels(ctx context.Context) ([]ModelOption, error) {
 	var cursor *string
 	seenCursors := make(map[string]struct{})
-	total := 0
-	modelSeen := false
+	seenIDs := make(map[string]struct{})
+	seenModels := make(map[string]struct{})
+	result := make([]ModelOption, 0)
 	for page := 0; page < maximumModelPages; page++ {
 		params := map[string]any{"includeHidden": true, "limit": 128}
 		if cursor != nil {
@@ -211,37 +224,96 @@ func (c *Controller) verifyModel(ctx context.Context, wantedModel, wantedEffort 
 		}
 		var response modelListResponse
 		if err := c.call(ctx, "model/list", params, &response, false); err != nil {
-			return err
+			return nil, err
 		}
-		total += len(response.Data)
-		if total > maximumModels {
-			return &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "model catalog exceeds adapter bound"}
+		if len(response.Data) > maximumModels-len(result) {
+			return nil, &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "model catalog exceeds adapter bound"}
 		}
 		for _, model := range response.Data {
-			if model.Model != wantedModel {
-				continue
+			if !validBounded(model.ID, 128) || !validBounded(model.Model, 128) || !validBounded(model.DisplayName, maximumModelDisplayNameSize) ||
+				!validBounded(model.DefaultReasoningEffort, 64) || len(model.SupportedReasoningEfforts) == 0 ||
+				len(model.SupportedReasoningEfforts) > maximumReasoningEfforts {
+				return nil, &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "invalid model catalog entry"}
 			}
-			modelSeen = true
-			for _, option := range model.SupportedReasoningEfforts {
-				if option.ReasoningEffort == wantedEffort {
-					return nil
+			if _, duplicate := seenIDs[model.ID]; duplicate {
+				return nil, &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "duplicate model catalog ID"}
+			}
+			seenIDs[model.ID] = struct{}{}
+			if _, duplicate := seenModels[model.Model]; duplicate {
+				return nil, &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "duplicate model catalog entry"}
+			}
+			seenModels[model.Model] = struct{}{}
+			option := ModelOption{Model: model.Model, DisplayName: model.DisplayName, Hidden: model.Hidden, DefaultReasoningEffort: model.DefaultReasoningEffort}
+			seenEfforts := make(map[string]struct{})
+			defaultSeen := false
+			for _, effortOption := range model.SupportedReasoningEfforts {
+				if !validBounded(effortOption.ReasoningEffort, 64) {
+					return nil, &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "invalid reasoning effort option"}
 				}
+				if _, duplicate := seenEfforts[effortOption.ReasoningEffort]; duplicate {
+					return nil, &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "duplicate reasoning effort option"}
+				}
+				seenEfforts[effortOption.ReasoningEffort] = struct{}{}
+				defaultSeen = defaultSeen || effortOption.ReasoningEffort == model.DefaultReasoningEffort
+				option.ReasoningEfforts = append(option.ReasoningEfforts, effortOption.ReasoningEffort)
 			}
+			if !defaultSeen {
+				return nil, &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "default reasoning effort is not supported"}
+			}
+			result = append(result, option)
 		}
 		if response.NextCursor == nil {
-			break
+			return boundedModelResult(result)
 		}
-		if *response.NextCursor == "" {
-			return &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "empty pagination cursor"}
+		if len(result) >= maximumModels {
+			return nil, &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "model catalog exceeds adapter bound"}
+		}
+		if !validOpaqueCursor(*response.NextCursor) {
+			return nil, &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "invalid pagination cursor"}
 		}
 		if _, exists := seenCursors[*response.NextCursor]; exists {
-			return &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "repeated pagination cursor"}
+			return nil, &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "repeated pagination cursor"}
 		}
 		seenCursors[*response.NextCursor] = struct{}{}
 		cursor = response.NextCursor
+	}
+	return nil, &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "model catalog pagination exceeds adapter bound"}
+}
+
+func boundedModelResult(models []ModelOption) ([]ModelOption, error) {
+	encoded, err := json.Marshal(models)
+	if err != nil {
+		return nil, &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "model catalog could not be encoded", Cause: err}
+	}
+	if len(encoded) > maximumModelCatalogBytes {
+		return nil, &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "model catalog result exceeds adapter bound"}
+	}
+	return models, nil
+}
+
+func (c *Controller) verifyModel(ctx context.Context, wantedModel, wantedEffort string) error {
+	models, err := c.ListModels(ctx)
+	if err != nil {
+		return err
+	}
+	modelSeen := false
+	for _, model := range models {
+		if model.Model != wantedModel {
+			continue
+		}
+		modelSeen = true
+		for _, effort := range model.ReasoningEfforts {
+			if effort == wantedEffort {
+				return nil
+			}
+		}
 	}
 	if modelSeen {
 		return &PreflightError{Code: PreflightSetupRequired, Summary: "requested reasoning effort is unavailable for the selected model"}
 	}
 	return &PreflightError{Code: PreflightSetupRequired, Summary: "requested model is unavailable"}
+}
+
+func validOpaqueCursor(value string) bool {
+	return value != "" && len(value) <= maximumModelCursorBytes && !strings.ContainsRune(value, 0)
 }

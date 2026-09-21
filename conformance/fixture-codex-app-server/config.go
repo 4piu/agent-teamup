@@ -27,6 +27,9 @@ var allowedActions = map[string]map[string]bool{
 	},
 	"model/list": {
 		"ok": true, "error": true, "model_missing": true, "effort_missing": true,
+		"paged": true, "duplicate_model": true, "duplicate_id": true, "duplicate_effort": true,
+		"empty_effort": true, "default_effort_missing": true, "too_many_efforts": true,
+		"oversized": true, "large_result": true,
 	},
 	"thread/start": {
 		"ok": true, "error_before_effect": true, "exit_before_effect": true,
@@ -38,7 +41,12 @@ var allowedActions = map[string]map[string]bool{
 	},
 	"thread/read": {
 		"ok": true, "error": true, "not_loaded": true, "exit_before_response": true,
-		"complete_before_response": true, "complete_after_response": true,
+		"complete_before_response": true, "complete_after_response": true, "settings_mismatch": true,
+	},
+	"thread/settings/update": {
+		"ok": true, "error_before_effect": true, "invalid_params": true,
+		"exit_before_effect": true, "exit_after_effect": true, "missing_notification": true,
+		"mismatched_notification": true, "invalid_response": true,
 	},
 	"turn/start": {
 		"complete": true, "fail_before_effect": true, "exit_before_effect": true,
