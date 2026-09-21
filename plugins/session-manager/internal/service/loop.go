@@ -1,0 +1,142 @@
+// Package service runs the session manager's public R6 service-command loop.
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+)
+
+var publishedOperations = []teamup.PublishedOperation{
+	{ID: "worker.spawn", Version: 1, AllowedCallers: []string{"operator"}},
+	{ID: "worker.list", Version: 1, AllowedCallers: []string{"operator"}},
+	{ID: "worker.inspect", Version: 1, AllowedCallers: []string{"operator"}},
+	{ID: "controller.acquire", Version: 1, AllowedCallers: []string{"operator"}},
+	{ID: "controller.release", Version: 1, AllowedCallers: []string{"operator"}},
+}
+
+type Client interface {
+	Publish(context.Context, bool, []teamup.PublishedOperation) error
+	Claim(context.Context) (*teamup.Command, error)
+	ReportSuccess(context.Context, string, any) error
+	ReportFailure(context.Context, string, string, string) error
+	ReportUnknown(context.Context, string, string, string) error
+}
+
+type Handler interface {
+	Handle(context.Context, teamup.Command) Outcome
+}
+
+type Outcome struct {
+	Terminal string
+	Result   any
+	Code     string
+	Summary  string
+}
+
+type Options struct {
+	HeartbeatInterval time.Duration
+	ClaimInterval     time.Duration
+}
+
+func Run(ctx context.Context, client Client, handler Handler, options Options) error {
+	if client == nil || handler == nil {
+		return errors.New("service client and handler are required")
+	}
+	if options.HeartbeatInterval < 100*time.Millisecond || options.HeartbeatInterval > 5*time.Minute {
+		return errors.New("heartbeat interval is outside the supported bound")
+	}
+	if options.ClaimInterval == 0 {
+		options.ClaimInterval = 50 * time.Millisecond
+	}
+	if options.ClaimInterval < 10*time.Millisecond || options.ClaimInterval > time.Second {
+		return errors.New("claim interval is outside the supported bound")
+	}
+	if err := client.Publish(ctx, true, catalog()); err != nil {
+		return fmt.Errorf("publish initial service health: %w", err)
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	heartbeatErrors := make(chan error, 1)
+	go heartbeat(runCtx, client, options.HeartbeatInterval, heartbeatErrors)
+	claimTicker := time.NewTicker(options.ClaimInterval)
+	defer claimTicker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case err := <-heartbeatErrors:
+			return err
+		case <-claimTicker.C:
+			command, err := client.Claim(ctx)
+			if err != nil {
+				return fmt.Errorf("claim service command: %w", err)
+			}
+			if command == nil {
+				continue
+			}
+			outcome := handler.Handle(ctx, *command)
+			if err := report(ctx, client, command.ID, outcome); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func heartbeat(ctx context.Context, client Client, interval time.Duration, failures chan<- error) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := client.Publish(ctx, true, catalog()); err != nil && ctx.Err() == nil {
+				select {
+				case failures <- fmt.Errorf("publish service heartbeat: %w", err):
+				default:
+				}
+				return
+			}
+		}
+	}
+}
+
+func catalog() []teamup.PublishedOperation {
+	result := make([]teamup.PublishedOperation, len(publishedOperations))
+	for index, operation := range publishedOperations {
+		result[index] = operation
+		result[index].AllowedCallers = append([]string(nil), operation.AllowedCallers...)
+	}
+	return result
+}
+
+func report(ctx context.Context, client Client, commandID string, outcome Outcome) error {
+	var err error
+	switch outcome.Terminal {
+	case "succeeded":
+		if outcome.Code != "" || outcome.Summary != "" || outcome.Result == nil {
+			return errors.New("invalid successful handler outcome")
+		}
+		err = client.ReportSuccess(ctx, commandID, outcome.Result)
+	case "failed":
+		if outcome.Result != nil || outcome.Code == "" || outcome.Summary == "" {
+			return errors.New("invalid failed handler outcome")
+		}
+		err = client.ReportFailure(ctx, commandID, outcome.Code, outcome.Summary)
+	case "outcome_unknown":
+		if outcome.Result != nil || outcome.Code == "" || outcome.Summary == "" {
+			return errors.New("invalid uncertain handler outcome")
+		}
+		err = client.ReportUnknown(ctx, commandID, outcome.Code, outcome.Summary)
+	default:
+		return fmt.Errorf("handler returned invalid terminal %q", outcome.Terminal)
+	}
+	if err != nil {
+		return fmt.Errorf("report service command %s: %w", commandID, err)
+	}
+	return nil
+}
