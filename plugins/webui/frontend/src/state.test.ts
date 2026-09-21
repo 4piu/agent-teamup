@@ -296,6 +296,57 @@ describe("message admission", () => {
   });
 });
 
+describe("room administration synchronization", () => {
+  it("uses only the frozen public routes with exact revision-bearing bodies", async () => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(2), page(1)];
+    const controller = new RoomController(transport);
+    await controller.start();
+    const invoke = async (action: () => Promise<void>) => {
+      transport.responses.push({}, snapshot(3), page(2));
+      await action();
+    };
+    await invoke(() => controller.createChannel({name: "design", description: "Design work"}));
+    await invoke(() => controller.updateChannel("chn_build", {expected_revision: 3, name: "engineering", description: "Build work"}));
+    await invoke(() => controller.archiveChannel("chn_build", {expected_revision: 4}));
+    await invoke(() => controller.updateCohort("chn_build", {expected_revision: 5, member_ids: ["mem_agent"]}));
+    await invoke(() => controller.updateInstruction("chn_build", {expected_revision: 6, text: "Review first"}));
+    await invoke(() => controller.updateMember("mem_agent", {expected_revision: 7, display_name: "Builder", description: "Implementation"}));
+    await invoke(() => controller.dismissMember("mem_agent"));
+    await invoke(() => controller.restoreMember("mem_agent"));
+    await invoke(() => controller.updateMemberProfile("mem_agent", {expected_revision: 8, profile: "coordinator"}));
+
+    const mutations = transport.calls.filter((call) => call.init?.method).map((call) => ({
+      path: call.path,
+      method: call.init!.method,
+      body: call.init!.body ? JSON.parse(String(call.init!.body)) : undefined
+    }));
+    expect(mutations).toEqual([
+      {path: "/api/v1/channels", method: "POST", body: {name: "design", description: "Design work"}},
+      {path: "/api/v1/channels/chn_build", method: "PATCH", body: {expected_revision: 3, name: "engineering", description: "Build work"}},
+      {path: "/api/v1/channels/chn_build:archive", method: "POST", body: {expected_revision: 4}},
+      {path: "/api/v1/channels/chn_build/cohort", method: "PUT", body: {expected_revision: 5, member_ids: ["mem_agent"]}},
+      {path: "/api/v1/channels/chn_build/instructions", method: "PUT", body: {expected_revision: 6, text: "Review first"}},
+      {path: "/api/v1/members/mem_agent", method: "PATCH", body: {expected_revision: 7, display_name: "Builder", description: "Implementation"}},
+      {path: "/api/v1/members/mem_agent:dismiss", method: "POST", body: undefined},
+      {path: "/api/v1/members/mem_agent:restore", method: "POST", body: undefined},
+      {path: "/api/v1/members/mem_agent/profile", method: "PUT", body: {expected_revision: 8, profile: "coordinator"}}
+    ]);
+  });
+
+  it("refreshes authoritative revisions after a definitive conflict while preserving the original error", async () => {
+    const transport = new FakeTransport();
+    const newer = snapshot(6);
+    newer.members[0] = {...newer.members[0], revision: 4, display_name: "Already changed"};
+    transport.responses = [snapshot(2), page(1), new HTTPError(409, {error: {code: "revision_conflict", message: "stale revision", details: {}}}), newer, page(5)];
+    const controller = new RoomController(transport);
+    await controller.start();
+    await expect(controller.updateMember("mem_human", {expected_revision: 1, display_name: "Mine", description: ""})).rejects.toMatchObject({status: 409});
+    expect(controller.current().snapshot?.members[0]).toMatchObject({revision: 4, display_name: "Already changed"});
+    expect(transport.requests.filter((path) => path === "/api/v1/snapshot")).toHaveLength(2);
+  });
+});
+
 describe("redelivery", () => {
   it("resolves a 409 race to the server-named latest successor", async () => {
     const predecessor: Delivery = {id: "del_failed", creation_sequence: 1, message_id: "msg_1", recipient_member_id: "mem_agent", method_id: "codex/steer", contract_version: 1, arguments: {}, state: "failed", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"};

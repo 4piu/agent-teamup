@@ -33,7 +33,7 @@ func TestEmbeddedRoomShellBuild(t *testing.T) {
 	if bytes.Contains(index, []byte("<script>")) || bytes.Contains(index, []byte("javascript:")) {
 		t.Fatalf("index contains inline executable content: %s", index)
 	}
-	for _, endpoint := range [][]byte{[]byte("/browser-presence"), []byte("/api/v1/snapshot"), []byte("/api/v1/messages?"), []byte("/api/v1/deliveries?"), []byte("/api/v1/events?"), []byte("Idempotency-Key")} {
+	for _, endpoint := range [][]byte{[]byte("/browser-presence"), []byte("/api/v1/snapshot"), []byte("/api/v1/messages?"), []byte("/api/v1/deliveries?"), []byte("/api/v1/events?"), []byte("/api/v1/plugins"), []byte("/api/v1/services"), []byte("/api/v1/service-commands"), []byte("Idempotency-Key")} {
 		if !bytes.Contains(script, endpoint) {
 			t.Fatalf("room shell omitted endpoint %q", endpoint)
 		}

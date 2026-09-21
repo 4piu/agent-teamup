@@ -1,0 +1,27 @@
+import {describe, expect, it} from "vitest";
+import {adminBodies, roomPermissions} from "./admin";
+import type {Channel, Member, RoomSnapshot} from "./types";
+
+const now = "2026-01-01T00:00:00Z";
+const owner: Member = {id: "mem_owner", kind: "human", display_name: "Owner", status: "active", revision: 1, created_at: now, updated_at: now, online: true};
+const coordinator: Member = {id: "mem_coord", kind: "agent", display_name: "Coordinator", status: "active", profile: "coordinator", revision: 3, created_at: now, updated_at: now, online: true};
+const worker: Member = {...coordinator, id: "mem_worker", display_name: "Worker", profile: "worker"};
+const channel: Channel = {id: "chn_build", name: "build", description: "old", global: false, status: "active", revision: 7, created_at: now, updated_at: now};
+const snapshot = (caller: RoomSnapshot["caller"]): RoomSnapshot => ({project: {project_id: "prj_test"}, through_sequence: 1, members: [owner, coordinator, worker], channels: [channel], cohorts: [], instructions: [], caller, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}});
+
+describe("room administration", () => {
+  it("keeps coordinator authority room-only and owner authority explicit", () => {
+    expect(roomPermissions(snapshot({role: "operator", member_id: owner.id}))).toEqual({roomAdministration: true, coordinatorAssignment: true, pluginAdministration: true, managerOperations: true});
+    expect(roomPermissions(snapshot({role: "agent", member_id: coordinator.id}))).toEqual({roomAdministration: true, coordinatorAssignment: false, pluginAdministration: false, managerOperations: false});
+    expect(roomPermissions(snapshot({role: "agent", member_id: worker.id}))).toEqual({roomAdministration: false, coordinatorAssignment: false, pluginAdministration: false, managerOperations: false});
+  });
+
+  it("builds exact revision-bearing mutation bodies and protects global archive", () => {
+    expect(adminBodies.updateChannel(channel, "engineering", "new")).toEqual({expected_revision: 7, name: "engineering", description: "new"});
+    expect(adminBodies.cohort(channel, [worker.id, worker.id, coordinator.id])).toEqual({expected_revision: 7, member_ids: [worker.id, coordinator.id]});
+    expect(adminBodies.instruction(4, "Pinned")).toEqual({expected_revision: 4, text: "Pinned"});
+    expect(adminBodies.member(worker, "Renamed", "Description")).toEqual({expected_revision: 3, display_name: "Renamed", description: "Description"});
+    expect(adminBodies.profile(coordinator, "worker")).toEqual({expected_revision: 3, profile: "worker"});
+    expect(() => adminBodies.archiveChannel({...channel, global: true})).toThrow("global");
+  });
+});

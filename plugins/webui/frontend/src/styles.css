@@ -93,6 +93,27 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .delivery-row dd { margin: 0; min-width: 0; }
 .delivery-row pre { overflow: auto; white-space: pre-wrap; }
 .redelivery { border-left: .2rem solid var(--accent); display: grid; gap: .7rem; margin-top: .7rem; padding-left: .8rem; }
+.details-panel { position: fixed; z-index: 30; inset: 0 0 0 auto; width: min(48rem, 96vw); overflow: auto; padding: 1.25rem; background: var(--panel); border-left: 1px solid var(--line); box-shadow: -.3rem 0 1.2rem rgba(0,0,0,.2); }
+.admin-section, .details-panel section { margin-block: 1.2rem; }
+.admin-card, .runtime-card { border: 1px solid var(--line); border-radius: .65rem; margin-block: .7rem; padding: .75rem; }
+.admin-card > summary, .runtime-card > summary { cursor: pointer; font-weight: 750; }
+.compact-form { display: grid; gap: .7rem; margin-block: .8rem; }
+.compact-form label { display: grid; gap: .3rem; font-weight: 650; }
+.compact-form input, .compact-form select, .compact-form textarea { width: 100%; border: 1px solid var(--line); border-radius: .45rem; background: var(--panel); color: var(--ink); font: inherit; padding: .55rem; }
+.compact-form textarea { min-height: 6rem; resize: vertical; }
+.check-label { align-items: center; display: flex !important; gap: .4rem !important; font-weight: 500 !important; }
+.check-label input { width: auto; }
+.danger { color: var(--error); }
+.detail-grid { display: grid; grid-template-columns: minmax(7rem, max-content) 1fr; gap: .35rem .7rem; }
+.detail-grid dt { font-weight: 750; }
+.detail-grid dd { margin: 0; overflow-wrap: anywhere; }
+.manager-forms { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); }
+.operation-form { margin: 0; }
+.operation-form fieldset { height: 100%; border: 1px solid var(--line); border-radius: .6rem; display: grid; gap: .65rem; }
+.binding-list, .command-list { list-style: none; padding: 0; }
+.binding-list > li, .command-list > li { border-top: 1px solid var(--line); padding-block: .8rem; }
+.configuration-choices { border-left: .2rem solid var(--accent); padding-left: .8rem; }
+.details-panel pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .person { display: grid; grid-template-columns: 2.25rem 1fr; gap: .65rem; padding: .65rem 0; border-bottom: 1px solid var(--line); }
 .person div > * { display: block; }
 .person div > span { margin-top: .2rem; color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }

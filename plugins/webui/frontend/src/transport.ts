@@ -1,0 +1,42 @@
+export interface BrowserSession { csrfToken: string }
+export interface EventSourceLike {
+  close(): void;
+  addEventListener(type: string, listener: (event: MessageEvent<string>) => void): void;
+  onopen: (() => void) | null;
+  onerror: (() => void) | null;
+  onmessage: (() => void) | null;
+}
+export interface RoomTransport {
+  fetchJSON<T>(path: string, init?: RequestInit): Promise<T>;
+  events(path: string): EventSourceLike;
+  later(callback: () => void, milliseconds: number): number;
+  cancelLater(handle: number): void;
+}
+export class HTTPError extends Error {
+  constructor(readonly status: number, readonly document?: unknown) { super(`Teamup request failed (${status})`); }
+}
+export class TransportResponseLostError extends Error {
+  constructor(cause?: unknown) { super("The request may have reached Teamup, but its response was lost.", {cause}); }
+}
+export function createBrowserTransport(session: BrowserSession): RoomTransport {
+  return {
+    async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
+      const method = (init?.method ?? "GET").toUpperCase();
+      const headers = new Headers(init?.headers);
+      if (method !== "GET" && method !== "HEAD") headers.set("X-Teamup-CSRF", session.csrfToken);
+      let response: Response;
+      try { response = await fetch(path, {...init, method, headers, credentials: "same-origin"}); }
+      catch (error) { throw new TransportResponseLostError(error); }
+      if (!response.ok) {
+        let document: unknown;
+        try { document = await response.json(); } catch { /* status remains definitive */ }
+        throw new HTTPError(response.status, document);
+      }
+      try { return await response.json() as T; }
+      catch (error) { throw new TransportResponseLostError(error); }
+    },
+    events(path: string): EventSourceLike { return new EventSource(path) as EventSourceLike; },
+    later(callback, milliseconds) { return window.setTimeout(callback, milliseconds); },
+    cancelLater(handle) { window.clearTimeout(handle); }
+  };
+}

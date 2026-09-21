@@ -2,6 +2,9 @@ import {useEffect, useMemo, useRef, useState} from "react";
 import {canRedeliver, createMessageRequest, deliveryMeanings, latestDeliveries, methodOptions, replyRecipients, selectedOfflineAgents, selectedOnlineAgents, validateMethodArguments} from "./composition";
 import type {Delivery, Member, Message, MessageCreateRequest, RoomSnapshot, RoomView} from "./types";
 import {TransportResponseLostError, type RoomController} from "./state";
+import {roomPermissions} from "./admin";
+import {RoomAdministration} from "./admin-ui";
+import {RuntimePanel} from "./runtime-ui";
 import "./styles.css";
 
 interface AppProps { controller: RoomController }
@@ -10,6 +13,8 @@ export function App({controller}: AppProps) {
   const [room, setRoom] = useState<RoomView>(() => controller.current());
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [runtimeOpen, setRuntimeOpen] = useState(false);
   const [recipients, setRecipients] = useState<string[]>([]);
   const [importance, setImportance] = useState<MessageCreateRequest["importance"]>("normal");
   const [content, setContent] = useState("");
@@ -22,7 +27,7 @@ export function App({controller}: AppProps) {
   useEffect(() => controller.subscribe(setRoom), [controller]);
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setChannelsOpen(false); setRosterOpen(false); }
+      if (event.key === "Escape") { setChannelsOpen(false); setRosterOpen(false); setAdminOpen(false); setRuntimeOpen(false); }
     };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
@@ -44,6 +49,7 @@ export function App({controller}: AppProps) {
   const argumentCheck = chosenMethod ? validateMethodArguments(argumentsText, chosenMethod.contracts) : {errors: []};
   const activeRecipientMembers = members.filter((member) => member.id !== snapshot?.caller.member_id);
   const composeLocked = room.submission !== undefined;
+  const permissions = snapshot ? roomPermissions(snapshot) : undefined;
   const canSubmit = Boolean(selected?.id && recipients.length > 0 && content.trim().length > 0 &&
     (onlineAgents.length === 0 || chosenMethod) && argumentCheck.errors.length === 0 &&
     (offlineAgents.length === 0 || offlineOverride) && room.submission?.state !== "sending" && room.submission?.state !== "uncertain");
@@ -102,6 +108,8 @@ export function App({controller}: AppProps) {
         <button type="button" aria-expanded={channelsOpen} aria-controls="channel-panel" onClick={() => setChannelsOpen(!channelsOpen)}>Channels</button>
         <button type="button" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => setRosterOpen(!rosterOpen)}>People</button>
       </div>
+      {permissions?.roomAdministration && <button type="button" onClick={() => { setAdminOpen(true); setRuntimeOpen(false); }}>Room admin</button>}
+      {permissions?.pluginAdministration && <button type="button" onClick={() => { setRuntimeOpen(true); setAdminOpen(false); }}>Runtime / Workers</button>}
     </header>
 
     {(channelsOpen || rosterOpen) && <button className="drawer-scrim" type="button" aria-label="Close side panel" onClick={closeDrawers} />}
@@ -219,6 +227,8 @@ export function App({controller}: AppProps) {
       })}</ul>
       {members.length === 0 && <p className="empty">No active members.</p>}
     </aside>
+    {adminOpen && <aside className="details-panel" aria-label="Room administration details"><div className="region-heading"><h2>Room administration</h2><button type="button" onClick={() => setAdminOpen(false)}>Close</button></div><RoomAdministration room={room} controller={controller} /></aside>}
+    {runtimeOpen && <RuntimePanel controller={controller} close={() => setRuntimeOpen(false)} />}
   </div>;
 }
 

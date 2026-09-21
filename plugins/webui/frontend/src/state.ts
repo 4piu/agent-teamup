@@ -1,69 +1,11 @@
 import type {Channel, ConnectionState, Delivery, DeliveryMethodRequest, DeliveryPage, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, RedeliveryResponse, RoomSnapshot, RoomView} from "./types";
+import {RuntimeController} from "./runtime";
+import {createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
+export {createBrowserTransport, HTTPError, TransportResponseLostError};
+export type {BrowserSession, EventSourceLike, RoomTransport};
 
 const historyPageSize = 40;
 const reconnectMaximumMilliseconds = 10_000;
-
-export interface BrowserSession {
-  csrfToken: string;
-}
-
-export interface EventSourceLike {
-  close(): void;
-  addEventListener(type: string, listener: (event: MessageEvent<string>) => void): void;
-  onopen: (() => void) | null;
-  onerror: (() => void) | null;
-  onmessage: (() => void) | null;
-}
-
-export interface RoomTransport {
-  fetchJSON<T>(path: string, init?: RequestInit): Promise<T>;
-  events(path: string): EventSourceLike;
-  later(callback: () => void, milliseconds: number): number;
-  cancelLater(handle: number): void;
-}
-
-export class HTTPError extends Error {
-  constructor(readonly status: number, readonly document?: unknown) {
-    super(`Teamup request failed (${status})`);
-  }
-}
-
-export class TransportResponseLostError extends Error {
-  constructor(cause?: unknown) {
-    super("The request may have reached Teamup, but its response was lost.", {cause});
-  }
-}
-
-export function createBrowserTransport(session: BrowserSession): RoomTransport {
-  return {
-    async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
-      const method = (init?.method ?? "GET").toUpperCase();
-      const headers = new Headers(init?.headers);
-      if (method !== "GET" && method !== "HEAD") {
-        headers.set("X-Teamup-CSRF", session.csrfToken);
-      }
-      let response: Response;
-      try { response = await fetch(path, {...init, method, headers, credentials: "same-origin"}); }
-      catch (error) { throw new TransportResponseLostError(error); }
-      if (!response.ok) {
-        let document: unknown;
-        try { document = await response.json(); } catch { /* response status is still definitive */ }
-        throw new HTTPError(response.status, document);
-      }
-      try { return await response.json() as T; }
-      catch (error) { throw new TransportResponseLostError(error); }
-    },
-    events(path: string): EventSourceLike {
-      return new EventSource(path) as EventSourceLike;
-    },
-    later(callback, milliseconds) {
-      return window.setTimeout(callback, milliseconds);
-    },
-    cancelLater(handle) {
-      window.clearTimeout(handle);
-    }
-  };
-}
 
 export async function establishBrowserSession(): Promise<BrowserSession> {
   const secret = window.location.hash.slice(1);
@@ -138,7 +80,9 @@ export class RoomController {
   private channelRequest = 0;
   private uncertainSubmission?: {request: MessageCreateRequest; idempotencyKey: string};
 
-  constructor(private readonly transport: RoomTransport) {}
+  readonly runtime: RuntimeController;
+
+  constructor(private readonly transport: RoomTransport) { this.runtime = new RuntimeController(transport); }
 
   subscribe(listener: (state: RoomView) => void): () => void {
     this.listeners.add(listener);
@@ -158,6 +102,7 @@ export class RoomController {
     this.source?.close();
     if (this.retryTimer !== undefined) this.transport.cancelLater(this.retryTimer);
     if (this.refetchTimer !== undefined) this.transport.cancelLater(this.refetchTimer);
+    this.runtime.stop();
   }
 
   async selectChannel(channelID: string): Promise<void> {
@@ -247,6 +192,24 @@ export class RoomController {
     const deliveries = await this.fetchDeliveries(messageID);
     this.patch({deliveries: {...this.state.deliveries, [messageID]: deliveries}, deliveryNotice: "Delivery state refreshed."});
     return deliveries;
+  }
+
+  async createChannel(body: {name: string; description?: string}): Promise<void> { await this.roomMutation("/api/v1/channels", "POST", body); }
+  async updateChannel(channelID: string, body: {expected_revision: number; name: string; description: string}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}`, "PATCH", body); }
+  async archiveChannel(channelID: string, body: {expected_revision: number}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}:archive`, "POST", body); }
+  async updateCohort(channelID: string, body: {expected_revision: number; member_ids: string[]}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}/cohort`, "PUT", body); }
+  async updateInstruction(channelID: string, body: {expected_revision: number; text: string}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}/instructions`, "PUT", body); }
+  async updateMember(memberID: string, body: {expected_revision: number; display_name: string; description: string}): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}`, "PATCH", body); }
+  async dismissMember(memberID: string): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}:dismiss`, "POST"); }
+  async restoreMember(memberID: string): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}:restore`, "POST"); }
+  async updateMemberProfile(memberID: string, body: {expected_revision: number; profile: "worker" | "coordinator"}): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}/profile`, "PUT", body); }
+
+  private async roomMutation(path: string, method: string, body?: unknown): Promise<void> {
+    let failure: unknown;
+    try { await this.transport.fetchJSON(path, {method, ...(body === undefined ? {} : {headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})}); }
+    catch (error) { failure = error; }
+    await this.resynchronize("reconnecting");
+    if (failure) throw failure;
   }
 
   private async resynchronize(connection: ConnectionState): Promise<void> {

@@ -81,8 +81,103 @@ export interface RoomSnapshot {
   channels: Channel[];
   cohorts: Array<{channel_id: string; member_ids: string[]}>;
   instructions: Instruction[];
+  enabled_services?: Array<{service_id: string; plugin_id: string; revision: number; startup_mode: string}>;
   caller: {role: string; member_id?: string; inbox_cursor?: number};
   live: LiveSnapshot;
+}
+
+export type PluginPermission = "service.publish" | "service.commands" | "room.read" | "events.read";
+
+export interface PluginStatus {
+  state: string;
+  plugin_id: string;
+  component_kind?: "service" | "connector" | "client";
+  service_id?: string;
+  observed_version?: string;
+  enabled: boolean;
+  startup_mode?: "manual" | "with_project";
+  config_path?: string;
+  requested_permissions: PluginPermission[];
+  approved_permissions: PluginPermission[];
+  effective_permissions: PluginPermission[];
+  registration_revision?: number;
+  enablement_revision?: number;
+  registration_changed?: boolean;
+  resource_disclosures?: Record<string, unknown>;
+  runtime_state?: string;
+  runtime_generation?: number;
+  runtime_started_at?: string;
+  runtime_exited_at?: string;
+  last_failure?: string;
+  service_availability?: string;
+  health_published_at?: string;
+  health_fresh_until?: string;
+}
+
+export interface ServiceOperation {
+  id: string;
+  version: number;
+  description: string;
+  destructive: boolean;
+  allowed_callers: Array<"operator" | "agent">;
+  input_schema: Record<string, unknown>;
+  result_schema: Record<string, unknown>;
+}
+
+export interface ServiceView {
+  service_id: string;
+  plugin_id: string;
+  enablement_revision: number;
+  runtime_state: string;
+  availability: string;
+  operations: ServiceOperation[];
+  published_at?: string;
+  fresh_until?: string;
+  fresh: boolean;
+}
+
+export type ServiceCommandState = "accepted" | "dispatched" | "succeeded" | "failed" | "outcome_unknown" | "cancelled";
+
+export interface ServiceCommand {
+  creation_sequence: number;
+  command_id: string;
+  service_id: string;
+  operation_id: string;
+  operation_version: number;
+  destructive: boolean;
+  arguments: Record<string, unknown>;
+  requester_role: string;
+  requester_member_id?: string;
+  state: ServiceCommandState;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  dispatched_at?: string;
+  terminal_at?: string;
+  terminal_code?: string;
+  terminal_summary?: string;
+  result?: Record<string, unknown>;
+}
+
+export interface WorkerBindingSummary {
+  binding_id: string;
+  origin_command_id: string;
+  revision: number;
+  binding_state: string;
+  profile_id: string;
+  member_id: string | null;
+  conversation_state: string;
+  controller_state: string;
+  turn_state: string;
+  attachment_state: string;
+  availability_code: string;
+  availability_observed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  last_acquired_at: string | null;
+  last_released_at: string | null;
+  last_online_at: string | null;
+  last_failure_at: string | null;
 }
 
 export interface Message {

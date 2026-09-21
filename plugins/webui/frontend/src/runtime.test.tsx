@@ -1,0 +1,188 @@
+import {renderToStaticMarkup} from "react-dom/server";
+import {describe, expect, it} from "vitest";
+import {correlateBindings, foregroundRunPending, managerArguments, managerConfirmation, managerOperation, managerOperationIDs, managerService, pluginActionDisabled, RuntimeController} from "./runtime";
+import {CommandHistory} from "./runtime-ui";
+import {TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./transport";
+import type {PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
+
+class RuntimeTransport implements RoomTransport {
+  calls: Array<{path: string; init?: RequestInit}> = [];
+  timers: Array<{callback: () => void; delay: number; cancelled: boolean}> = [];
+  postResults: unknown[] = [];
+  commandResults = new Map<string, ServiceCommand[]>();
+  constructor(public plugins: PluginStatus[], public services: ServiceView[]) {}
+  async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
+    this.calls.push({path, init});
+    if (path === "/api/v1/plugins") return {plugins: this.plugins} as T;
+    if (path === "/api/v1/services") return {services: this.services} as T;
+    if (path.startsWith("/api/v1/service-commands?") ) return {commands: [], through_creation_sequence: 0, has_more: false} as T;
+    if (/^\/api\/v1\/services\/[^/]+\/commands$/.test(path) && init?.method === "POST") {
+      const result = this.postResults.shift(); if (result instanceof Error) throw result; if (!result) throw new Error("unexpected command post"); return result as T;
+    }
+    if (path.startsWith("/api/v1/service-commands/")) {
+      const id = path.slice("/api/v1/service-commands/".length); const values = this.commandResults.get(id) ?? []; const command = values.shift(); if (!command) throw new Error(`missing ${id}`); return {command} as T;
+    }
+    if (path.startsWith("/api/v1/plugins/") && (init?.method === "POST" || init?.method === "PUT")) return {} as T;
+    throw new Error(`unexpected ${path}`);
+  }
+  events(): EventSourceLike { throw new Error("unused"); }
+  later(callback: () => void, delay: number): number { this.timers.push({callback, delay, cancelled: false}); return this.timers.length - 1; }
+  cancelLater(handle: number): void { this.timers[handle].cancelled = true; }
+  run(delay: number): void { const item = this.timers.find((timer) => timer.delay === delay && !timer.cancelled); if (!item) throw new Error(`no ${delay} timer`); item.cancelled = true; item.callback(); }
+}
+
+const now = "2026-01-01T00:00:00Z";
+const operation = (id: string, destructive = false): ServiceOperation => ({id, version: 1, description: id, destructive, allowed_callers: ["operator"], input_schema: {type: "object"}, result_schema: {type: "object"}});
+const plugin = (enabled = true): PluginStatus => ({state: enabled ? "active" : "registered", plugin_id: "teamup.session-manager", component_kind: "service", service_id: "svc_manager", enabled, enablement_revision: enabled ? 1 : undefined, requested_permissions: ["service.commands", "service.publish"], approved_permissions: ["service.commands", "service.publish"], effective_permissions: ["service.commands", "service.publish"]});
+const service = (overrides: Partial<ServiceView> = {}): ServiceView => ({service_id: "svc_manager", plugin_id: "teamup.session-manager", enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: managerOperationIDs.map((id) => operation(id, ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release"].includes(id))), ...overrides});
+const command = (id: string, state: ServiceCommand["state"], result?: Record<string, unknown>): ServiceCommand => ({creation_sequence: Number(id.replace(/\D/g, "")) || 1, command_id: id, service_id: "svc_manager", operation_id: "worker.list", operation_version: 1, destructive: false, arguments: {}, requester_role: "operator", state, revision: state === "accepted" ? 1 : 2, created_at: now, updated_at: now, ...(result ? {result} : {})});
+const binding = (id: string, memberID: string): WorkerBindingSummary => ({binding_id: id, origin_command_id: "cmd_origin", revision: 1, binding_state: "managed", profile_id: "default", member_id: memberID, conversation_state: "available", controller_state: "ready", turn_state: "idle", attachment_state: "online", availability_code: "ready", availability_observed_at: now, created_at: now, updated_at: now, last_acquired_at: null, last_released_at: null, last_online_at: now, last_failure_at: null});
+const settle = async () => { for (let index = 0; index < 16; index++) await Promise.resolve(); };
+function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((accept) => { resolve = accept; }); return {promise, resolve}; }
+
+describe("manager catalog and exact operation shapes", () => {
+  it("requires enabled fresh ready operator worker.list and exact operation versions", () => {
+    expect(managerService([plugin()], [service()])?.service_id).toBe("svc_manager");
+    expect(managerService([plugin(false)], [service()])).toBeUndefined();
+    expect(managerService([plugin()], [service({fresh: false})])).toBeUndefined();
+    expect(managerService([plugin()], [service({availability: "stale"})])).toBeUndefined();
+    expect(managerService([plugin()], [service({enablement_revision: 2})])).toBeUndefined();
+    expect(managerOperation(service({operations: [{...operation("worker.spawn"), version: 2}]}), "worker.spawn")).toBeUndefined();
+  });
+
+  it("builds all eight exact v1 argument forms including inspect XOR", () => {
+    expect(managerArguments("worker.spawn", {profile_id: "default"})).toEqual({profile_id: "default"});
+    expect(managerArguments("worker.enroll", {profile_id: "default", native_conversation_ref: `sha256:${"a".repeat(64)}`})).toEqual({profile_id: "default", native_conversation_ref: `sha256:${"a".repeat(64)}`});
+    expect(managerArguments("worker.list", {limit: 100, cursor: "next"})).toEqual({limit: 100, cursor: "next"});
+    expect(managerArguments("worker.inspect", {origin_command_id: "cmd_x"})).toEqual({origin_command_id: "cmd_x"});
+    expect(() => managerArguments("worker.inspect", {binding_id: "bnd_x", origin_command_id: "cmd_x"})).toThrow("exactly one");
+    expect(managerArguments("worker.configure-options", {binding_id: "bnd_x"})).toEqual({binding_id: "bnd_x"});
+    expect(managerArguments("worker.configure", {binding_id: "bnd_x", expected_revision: 4, model: "luna", reasoning_effort: "low"})).toEqual({binding_id: "bnd_x", expected_revision: 4, model: "luna", reasoning_effort: "low"});
+    expect(managerArguments("controller.acquire", {binding_id: "bnd_x", expected_revision: 4})).toEqual({binding_id: "bnd_x", expected_revision: 4});
+    expect(managerArguments("controller.release", {binding_id: "bnd_x", expected_revision: 4})).toEqual({binding_id: "bnd_x", expected_revision: 4});
+  });
+
+  it("names destructive effect and owner while preserving unknown provenance", () => {
+    expect(managerConfirmation(operation("controller.release", true), service())).toContain("release the native conversation");
+    expect(managerConfirmation(operation("controller.release", true), service())).toContain("teamup.session-manager (svc_manager)");
+    const correlated = correlateBindings([binding("bnd_1", "mem_a")], ["mem_a", "mem_b"]);
+    expect(correlated.byMember.get("mem_a")?.binding_id).toBe("bnd_1");
+    expect(correlated.unknownMemberIDs).toEqual(["mem_b"]);
+  });
+});
+
+describe("runtime command observation", () => {
+  it("accumulates every worker.list page atomically and never resubmits observation", async () => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    transport.postResults = [{command: command("cmd_1", "accepted")}, {command: command("cmd_2", "accepted")}];
+    transport.commandResults.set("cmd_1", [command("cmd_1", "succeeded", {bindings: [binding("bnd_1", "mem_a")], next_cursor: "page2"})]);
+    transport.commandResults.set("cmd_2", [command("cmd_2", "succeeded", {bindings: [binding("bnd_2", "mem_b")], next_cursor: null})]);
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    expect(controller.current().provenanceKnown).toBe(false);
+    transport.run(1000); await settle();
+    expect(controller.current().provenanceKnown).toBe(false);
+    transport.run(1000); await settle();
+    expect(controller.current().bindings.map((value) => value.binding_id)).toEqual(["bnd_1", "bnd_2"]);
+    expect(controller.current().provenanceKnown).toBe(true);
+    expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
+    controller.close();
+  });
+
+  it("reuses one key only for explicit response-loss retry and does not retry unknown outcome", async () => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    transport.postResults = [new TransportResponseLostError(), {command: command("cmd_3", "accepted")}];
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    expect(controller.current().uncertainCommand?.operationID).toBe("worker.list");
+    const first = transport.calls.find((call) => call.init?.method === "POST")!;
+    await controller.retryUncertainCommand();
+    const posts = transport.calls.filter((call) => call.init?.method === "POST");
+    expect(new Headers(posts[1].init?.headers).get("Idempotency-Key")).toBe(new Headers(first.init?.headers).get("Idempotency-Key"));
+    expect(posts[1].init?.body).toBe(first.init?.body);
+    transport.commandResults.set("cmd_3", [command("cmd_3", "outcome_unknown")]);
+    transport.run(1000); await settle();
+    expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
+    expect(controller.current().provenanceKnown).toBe(false);
+    controller.close();
+  });
+
+  it("observes dispatched work through terminal success without resubmitting", async () => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    transport.postResults = [{command: command("cmd_4", "accepted")}];
+    transport.commandResults.set("cmd_4", [command("cmd_4", "dispatched"), command("cmd_4", "succeeded", {bindings: [], next_cursor: null})]);
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    transport.run(1000); await settle();
+    expect(controller.current().commands.find((value) => value.command_id === "cmd_4")?.state).toBe("dispatched");
+    transport.run(1000); await settle();
+    expect(controller.current().commands.find((value) => value.command_id === "cmd_4")?.state).toBe("succeeded");
+    expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(1);
+    controller.close();
+  });
+
+  it("fences a slower refresh from a closed runtime generation", async () => {
+    const firstPlugins = deferred<{plugins: PluginStatus[]}>(); const firstServices = deferred<{services: ServiceView[]}>(); const firstCommands = deferred<{commands: ServiceCommand[]; has_more: boolean}>();
+    const secondPlugins = deferred<{plugins: PluginStatus[]}>(); const secondServices = deferred<{services: ServiceView[]}>(); const secondCommands = deferred<{commands: ServiceCommand[]; has_more: boolean}>();
+    const queues = new Map<string, Promise<unknown>[]>([
+      ["/api/v1/plugins", [firstPlugins.promise, secondPlugins.promise]], ["/api/v1/services", [firstServices.promise, secondServices.promise]],
+      ["/api/v1/service-commands?after_creation_sequence=0&limit=100", [firstCommands.promise, secondCommands.promise]]
+    ]);
+    const timers: Array<{cancelled: boolean; callback: () => void}> = [];
+    const transport: RoomTransport = {
+      fetchJSON: async <T,>(path: string) => await queues.get(path)!.shift()! as T,
+      events: () => { throw new Error("unused"); },
+      later: (callback) => { timers.push({cancelled: false, callback}); return timers.length - 1; },
+      cancelLater: (handle) => { timers[handle].cancelled = true; }
+    };
+    const controller = new RuntimeController(transport);
+    const firstOpen = controller.open(); controller.close(); const secondOpen = controller.open();
+    const currentPlugin = {...plugin(false), plugin_id: "new.plugin", component_kind: "connector" as const};
+    secondPlugins.resolve({plugins: [currentPlugin]}); secondServices.resolve({services: []}); secondCommands.resolve({commands: [], has_more: false});
+    await secondOpen;
+    firstPlugins.resolve({plugins: [{...plugin(false), plugin_id: "stale.plugin"}]}); firstServices.resolve({services: []}); firstCommands.resolve({commands: [], has_more: false});
+    await firstOpen;
+    expect(controller.current().plugins.map((value) => value.plugin_id)).toEqual(["new.plugin"]);
+    controller.close();
+  });
+});
+
+describe("plugin administration", () => {
+  it("keeps stop and explicit restart available for a UI-owned foreground run", () => {
+    expect(pluginActionDisabled("run", foregroundRunPending)).toBe(true);
+    expect(pluginActionDisabled("disable", foregroundRunPending)).toBe(true);
+    expect(pluginActionDisabled("stop", foregroundRunPending)).toBe(false);
+    expect(pluginActionDisabled("restart", foregroundRunPending)).toBe(false);
+  });
+
+  it("uses frozen enablement/process routes and requires the exact permission set", async () => {
+    const ordinary = {...plugin(false), plugin_id: "example.service", component_kind: "service" as const};
+    const transport = new RuntimeTransport([ordinary], []); const controller = new RuntimeController(transport);
+    await controller.open();
+    await expect(controller.pluginEnable(ordinary, "manual", null, ["service.commands"])).rejects.toThrow("exactly equal");
+    await controller.pluginEnable(ordinary, "with_project", "/project/.teamup/example.json", ordinary.requested_permissions);
+    await controller.pluginAction(ordinary.plugin_id, "stop"); await controller.pluginAction(ordinary.plugin_id, "restart"); await controller.pluginAction(ordinary.plugin_id, "disable");
+    const enable = transport.calls.find((call) => call.path.endsWith("/enablement"))!;
+    expect(JSON.parse(String(enable.init?.body))).toEqual({expected_revision: 0, startup_mode: "with_project", config_path: "/project/.teamup/example.json", approved_permissions: ordinary.requested_permissions});
+    expect(transport.calls.map((call) => call.path)).toEqual(expect.arrayContaining(["/api/v1/plugins/example.service:stop", "/api/v1/plugins/example.service:restart", "/api/v1/plugins/example.service:disable"]));
+    controller.close();
+  });
+
+  it("never exposes project enablement or process control for client components", async () => {
+    const client = {...plugin(false), plugin_id: "example.client", component_kind: "client" as const};
+    const transport = new RuntimeTransport([client], []); const controller = new RuntimeController(transport); await controller.open();
+    await expect(controller.pluginEnable(client, "manual", null, client.requested_permissions)).rejects.toThrow("launched manually");
+    await expect(controller.pluginAction(client.plugin_id, "run")).rejects.toThrow("no managed runtime");
+    expect(transport.calls.some((call) => call.path.includes("example.client"))).toBe(false);
+    controller.close();
+  });
+});
+
+describe("runtime result rendering", () => {
+  it("renders hostile command summaries/results only as text", () => {
+    const hostile = `<img src=x onerror=alert(1)><script>alert(1)</script>`;
+    const item = {...command("cmd_9", "outcome_unknown", {hostile}), terminal_code: "unknown", terminal_summary: hostile};
+    const markup = renderToStaticMarkup(<CommandHistory commands={[item]} plugins={[plugin()]} />);
+    expect(markup).toContain("&lt;script&gt;");
+    expect(markup).not.toContain("<script>");
+    expect(markup).not.toContain("<img src=x");
+    expect(markup).toContain("No automatic retry");
+  });
+});
