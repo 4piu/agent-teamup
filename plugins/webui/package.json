@@ -2,6 +2,7 @@
   "name": "@teamup/webui",
   "private": true,
   "version": "0.1.0-dev",
+  "packageManager": "npm@10.9.8",
   "type": "module",
   "engines": {
     "node": ">=22.12"

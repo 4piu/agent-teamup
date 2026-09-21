@@ -19,7 +19,7 @@ jobs:
           cache: true
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "22.23.2"
           cache: npm
           cache-dependency-path: plugins/webui/package-lock.json
       - name: Download and verify dependencies
