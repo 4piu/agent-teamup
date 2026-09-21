@@ -1,0 +1,315 @@
+{
+  "manifest_version": 1,
+  "plugin_id": "teamup.session-manager",
+  "component_kind": "service",
+  "display_name": "Teamup Session Manager",
+  "plugin_version": "0.1.0-dev",
+  "protocol": {
+    "min": 1,
+    "max": 1
+  },
+  "entrypoint": {
+    "executable": "teamup-session-manager",
+    "arguments": []
+  },
+  "startup_modes": [
+    "manual",
+    "with_project"
+  ],
+  "requested_permissions": [
+    "service.commands",
+    "service.publish"
+  ],
+  "operations": [
+    {
+      "id": "worker.spawn",
+      "version": 1,
+      "description": "Create and attach one exact native Codex conversation from a named profile.",
+      "destructive": true,
+      "allowed_callers": ["operator"],
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["profile_id"],
+        "properties": {
+          "profile_id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z][a-z0-9._-]{0,63}$"}
+        }
+      },
+      "result_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$ref": "#/$defs/binding",
+        "$defs": {
+          "nullableString": {"type": ["string", "null"]},
+          "settings": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["model", "reasoning_effort", "sandbox", "account_context", "observed_at"],
+            "properties": {
+              "model": {"$ref": "#/$defs/nullableString"},
+              "reasoning_effort": {"$ref": "#/$defs/nullableString"},
+              "sandbox": {"$ref": "#/$defs/nullableString"},
+              "account_context": {"$ref": "#/$defs/nullableString"},
+              "observed_at": {"$ref": "#/$defs/nullableString"}
+            }
+          },
+          "binding": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["binding_id", "origin_command_id", "revision", "binding_state", "profile_id", "workspace", "member_id", "adapter_id", "adapter_version", "subject_namespace", "native_conversation_ref", "requested_settings", "effective_settings", "conversation_state", "controller_state", "turn_state", "attachment_state", "availability", "timestamps", "last_failure"],
+            "properties": {
+              "binding_id": {"type": "string", "minLength": 26, "maxLength": 132, "pattern": "^bnd_[A-Za-z0-9_-]+$"},
+              "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"},
+              "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+              "binding_state": {"enum": ["creating", "managed", "failed"]},
+              "profile_id": {"type": "string", "minLength": 1, "maxLength": 64},
+              "workspace": {"type": "string", "minLength": 1, "maxLength": 4096},
+              "member_id": {"$ref": "#/$defs/nullableString"},
+              "adapter_id": {"type": "string", "minLength": 1, "maxLength": 128},
+              "adapter_version": {"type": "string", "minLength": 1, "maxLength": 128},
+              "subject_namespace": {"type": "string", "minLength": 1, "maxLength": 128},
+              "native_conversation_ref": {"$ref": "#/$defs/nullableString"},
+              "requested_settings": {"$ref": "#/$defs/settings"},
+              "effective_settings": {"$ref": "#/$defs/settings"},
+              "conversation_state": {"enum": ["available", "unavailable", "unknown"]},
+              "controller_state": {"enum": ["none", "starting", "ready", "stopping", "unknown"]},
+              "turn_state": {"enum": ["idle", "working", "unknown"]},
+              "attachment_state": {"enum": ["offline", "pending", "online", "unknown"]},
+              "availability": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["code", "observed_at", "retry_at", "summary"],
+                "properties": {
+                  "code": {"enum": ["ready", "busy", "setup_required", "auth_required", "quota_exhausted", "provider_unavailable", "context_mismatch", "unverified", "unknown"]},
+                  "observed_at": {"$ref": "#/$defs/nullableString"},
+                  "retry_at": {"$ref": "#/$defs/nullableString"},
+                  "summary": {"$ref": "#/$defs/nullableString"}
+                }
+              },
+              "timestamps": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["created_at", "last_acquired_at", "last_released_at", "last_online_at", "last_failure_at"],
+                "properties": {
+                  "created_at": {"type": "string", "format": "date-time"},
+                  "last_acquired_at": {"$ref": "#/$defs/nullableString"},
+                  "last_released_at": {"$ref": "#/$defs/nullableString"},
+                  "last_online_at": {"$ref": "#/$defs/nullableString"},
+                  "last_failure_at": {"$ref": "#/$defs/nullableString"}
+                }
+              },
+              "last_failure": {
+                "anyOf": [
+                  {"type": "null"},
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["code", "summary", "observed_at"],
+                    "properties": {
+                      "code": {"type": "string", "minLength": 1, "maxLength": 64},
+                      "summary": {"type": "string", "minLength": 1, "maxLength": 1024},
+                      "observed_at": {"type": "string", "format": "date-time"}
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "worker.list",
+      "version": 1,
+      "description": "List a bounded page of stored managed-worker bindings.",
+      "destructive": false,
+      "allowed_callers": ["operator"],
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+          "cursor": {"type": "string", "minLength": 1, "maxLength": 2048}
+        }
+      },
+      "result_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["bindings", "next_cursor"],
+        "properties": {
+          "bindings": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["binding_id", "origin_command_id", "revision", "binding_state", "profile_id", "member_id", "conversation_state", "controller_state", "turn_state", "attachment_state", "availability_code", "availability_observed_at", "created_at", "updated_at"],
+              "properties": {
+                "binding_id": {"type": "string", "minLength": 26, "maxLength": 132, "pattern": "^bnd_[A-Za-z0-9_-]+$"},
+                "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"},
+                "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+                "binding_state": {"enum": ["creating", "managed", "failed"]},
+                "profile_id": {"type": "string", "minLength": 1, "maxLength": 64},
+                "member_id": {"type": ["string", "null"]},
+                "conversation_state": {"enum": ["available", "unavailable", "unknown"]},
+                "controller_state": {"enum": ["none", "starting", "ready", "stopping", "unknown"]},
+                "turn_state": {"enum": ["idle", "working", "unknown"]},
+                "attachment_state": {"enum": ["offline", "pending", "online", "unknown"]},
+                "availability_code": {"type": "string", "minLength": 1, "maxLength": 64},
+                "availability_observed_at": {"type": ["string", "null"]},
+                "created_at": {"type": "string", "format": "date-time"},
+                "updated_at": {"type": "string", "format": "date-time"}
+              }
+            }
+          },
+          "next_cursor": {"type": ["string", "null"], "maxLength": 2048}
+        }
+      }
+    },
+    {
+      "id": "worker.inspect",
+      "version": 1,
+      "description": "Inspect one stored binding by binding or originating command ID.",
+      "destructive": false,
+      "allowed_callers": ["operator"],
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "oneOf": [
+          {"required": ["binding_id"]},
+          {"required": ["origin_command_id"]}
+        ],
+        "properties": {
+          "binding_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"}
+        }
+      },
+      "result_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["binding_id", "origin_command_id", "revision", "binding_state", "profile_id", "workspace", "member_id", "adapter_id", "adapter_version", "subject_namespace", "native_conversation_ref", "requested_settings", "effective_settings", "conversation_state", "controller_state", "turn_state", "attachment_state", "availability", "timestamps", "last_failure"],
+        "properties": {
+          "binding_id": {"type": "string", "minLength": 26, "maxLength": 132, "pattern": "^bnd_[A-Za-z0-9_-]+$"},
+          "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"},
+          "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+          "binding_state": {"enum": ["creating", "managed", "failed"]},
+          "profile_id": {"type": "string", "minLength": 1, "maxLength": 64},
+          "workspace": {"type": "string", "minLength": 1, "maxLength": 4096},
+          "member_id": {"type": ["string", "null"]},
+          "adapter_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "adapter_version": {"type": "string", "minLength": 1, "maxLength": 128},
+          "subject_namespace": {"type": "string", "minLength": 1, "maxLength": 128},
+          "native_conversation_ref": {"type": ["string", "null"]},
+          "requested_settings": {"type": "object"},
+          "effective_settings": {"type": "object"},
+          "conversation_state": {"enum": ["available", "unavailable", "unknown"]},
+          "controller_state": {"enum": ["none", "starting", "ready", "stopping", "unknown"]},
+          "turn_state": {"enum": ["idle", "working", "unknown"]},
+          "attachment_state": {"enum": ["offline", "pending", "online", "unknown"]},
+          "availability": {"type": "object"},
+          "timestamps": {"type": "object"},
+          "last_failure": {"type": ["object", "null"]}
+        }
+      }
+    },
+    {
+      "id": "controller.acquire",
+      "version": 1,
+      "description": "Resume and attach only a binding's exact native conversation.",
+      "destructive": true,
+      "allowed_callers": ["operator"],
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["binding_id", "expected_revision"],
+        "properties": {
+          "binding_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "expected_revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+        }
+      },
+      "result_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["binding_id", "origin_command_id", "revision", "binding_state", "profile_id", "workspace", "member_id", "adapter_id", "adapter_version", "subject_namespace", "native_conversation_ref", "requested_settings", "effective_settings", "conversation_state", "controller_state", "turn_state", "attachment_state", "availability", "timestamps", "last_failure"],
+        "properties": {
+          "binding_id": {"type": "string", "minLength": 26, "maxLength": 132, "pattern": "^bnd_[A-Za-z0-9_-]+$"},
+          "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"},
+          "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+          "binding_state": {"enum": ["creating", "managed", "failed"]},
+          "profile_id": {"type": "string", "minLength": 1, "maxLength": 64},
+          "workspace": {"type": "string", "minLength": 1, "maxLength": 4096},
+          "member_id": {"type": ["string", "null"]},
+          "adapter_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "adapter_version": {"type": "string", "minLength": 1, "maxLength": 128},
+          "subject_namespace": {"type": "string", "minLength": 1, "maxLength": 128},
+          "native_conversation_ref": {"type": ["string", "null"]},
+          "requested_settings": {"type": "object"},
+          "effective_settings": {"type": "object"},
+          "conversation_state": {"enum": ["available", "unavailable", "unknown"]},
+          "controller_state": {"enum": ["none", "starting", "ready", "stopping", "unknown"]},
+          "turn_state": {"enum": ["idle", "working", "unknown"]},
+          "attachment_state": {"enum": ["offline", "pending", "online", "unknown"]},
+          "availability": {"type": "object"},
+          "timestamps": {"type": "object"},
+          "last_failure": {"type": ["object", "null"]}
+        }
+      }
+    },
+    {
+      "id": "controller.release",
+      "version": 1,
+      "description": "Drain and stop only an idle manager-owned controller while preserving its binding and conversation.",
+      "destructive": true,
+      "allowed_callers": ["operator"],
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["binding_id", "expected_revision"],
+        "properties": {
+          "binding_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "expected_revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+        }
+      },
+      "result_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["binding_id", "origin_command_id", "revision", "binding_state", "profile_id", "workspace", "member_id", "adapter_id", "adapter_version", "subject_namespace", "native_conversation_ref", "requested_settings", "effective_settings", "conversation_state", "controller_state", "turn_state", "attachment_state", "availability", "timestamps", "last_failure"],
+        "properties": {
+          "binding_id": {"type": "string", "minLength": 26, "maxLength": 132, "pattern": "^bnd_[A-Za-z0-9_-]+$"},
+          "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"},
+          "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+          "binding_state": {"enum": ["creating", "managed", "failed"]},
+          "profile_id": {"type": "string", "minLength": 1, "maxLength": 64},
+          "workspace": {"type": "string", "minLength": 1, "maxLength": 4096},
+          "member_id": {"type": ["string", "null"]},
+          "adapter_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "adapter_version": {"type": "string", "minLength": 1, "maxLength": 128},
+          "subject_namespace": {"type": "string", "minLength": 1, "maxLength": 128},
+          "native_conversation_ref": {"type": ["string", "null"]},
+          "requested_settings": {"type": "object"},
+          "effective_settings": {"type": "object"},
+          "conversation_state": {"enum": ["available", "unavailable", "unknown"]},
+          "controller_state": {"enum": ["none", "starting", "ready", "stopping", "unknown"]},
+          "turn_state": {"enum": ["idle", "working", "unknown"]},
+          "attachment_state": {"enum": ["offline", "pending", "online", "unknown"]},
+          "availability": {"type": "object"},
+          "timestamps": {"type": "object"},
+          "last_failure": {"type": ["object", "null"]}
+        }
+      }
+    }
+  ],
+  "resource_disclosures": {
+    "network": "Connects to the project-local Teamup Unix socket and to provider endpoints only through the user-installed Codex harness.",
+    "files": "Reads the selected manager configuration, Codex's user-owned authentication/conversation store, and the canonical project workspace; writes only its private state database and harness-owned conversation data.",
+    "processes": "Starts one dedicated Codex App Server and one binding-scoped Teamup connector proxy per active managed binding."
+  }
+}
