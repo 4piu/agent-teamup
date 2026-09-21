@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'EOF'
+Usage: scripts/build-release.sh VERSION COMMIT SOURCE_DATE_EPOCH OUTPUT_DIR
+
+Build the deterministic Linux x86-64 Teamup base release artifact.
+
+VERSION must be an unprefixed semantic version such as 1.2.3 or 1.2.3-rc.1.
+COMMIT must be the full lowercase 40-character Git commit.
+SOURCE_DATE_EPOCH must be that commit's non-negative Unix timestamp.
+
+Official artifacts require the exact Go version declared by go.mod. Set
+TEAMUP_RELEASE_ALLOW_TOOLCHAIN_MISMATCH=1 only for local conformance testing;
+artifacts produced with that override are not eligible for publication.
+EOF
+}
+
+fail() {
+  printf 'build-release: %s\n' "$*" >&2
+  exit 1
+}
+
+if [[ $# -ne 4 ]]; then
+  usage
+  exit 2
+fi
+
+version=$1
+commit=$2
+source_epoch=$3
+output_dir=$4
+
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]] ||
+  fail "VERSION must be an unprefixed semantic version without build metadata"
+[[ $commit =~ ^[0-9a-f]{40}$ ]] ||
+  fail "COMMIT must be 40 lowercase hexadecimal characters"
+[[ $source_epoch =~ ^(0|[1-9][0-9]*)$ ]] ||
+  fail "SOURCE_DATE_EPOCH must be a non-negative integer"
+
+script_dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+repo_dir=$(CDPATH= cd -- "$script_dir/.." && pwd)
+[[ -f $repo_dir/go.mod ]] || fail "cannot locate repository go.mod"
+
+for command_name in go date install tar gzip sha256sum file ldd mktemp; do
+  command -v "$command_name" >/dev/null 2>&1 || fail "required command not found: $command_name"
+done
+
+declared_go=$(awk '$1 == "go" { print "go" $2; exit }' "$repo_dir/go.mod")
+[[ -n $declared_go ]] || fail "go.mod does not declare a Go version"
+actual_go=$(GOTOOLCHAIN=local go env GOVERSION)
+if [[ $actual_go != "$declared_go" ]]; then
+  if [[ ${TEAMUP_RELEASE_ALLOW_TOOLCHAIN_MISMATCH:-0} != 1 ]]; then
+    fail "toolchain is $actual_go; official release requires $declared_go"
+  fi
+  printf 'build-release: warning: local conformance override uses %s, not %s; do not publish this artifact\n' \
+    "$actual_go" "$declared_go" >&2
+fi
+
+build_time=$(date -u -d "@$source_epoch" '+%Y-%m-%dT%H:%M:%SZ') ||
+  fail "SOURCE_DATE_EPOCH is outside the supported date range"
+artifact="teamup_${version}_linux_amd64.tar.gz"
+
+mkdir -p -- "$output_dir"
+output_dir=$(CDPATH= cd -- "$output_dir" && pwd)
+[[ ! -e $output_dir/$artifact ]] || fail "output already exists: $output_dir/$artifact"
+[[ ! -e $output_dir/SHA256SUMS ]] || fail "output already exists: $output_dir/SHA256SUMS"
+
+work_dir=$(mktemp -d "${TMPDIR:-/tmp}/teamup-release.XXXXXXXX")
+cleanup() {
+  rm -rf -- "$work_dir"
+}
+abort() {
+  trap - EXIT HUP INT TERM
+  cleanup
+  exit 130
+}
+trap cleanup EXIT
+trap abort HUP INT TERM
+
+stage_dir=$work_dir/stage
+mkdir -p -- "$stage_dir"
+binary=$stage_dir/teamup
+module=github.com/4piu/agent-teamup/internal/buildinfo
+ldflags="-s -w -buildid= -X ${module}.Version=${version} -X ${module}.Commit=${commit} -X ${module}.BuildTime=${build_time}"
+
+(
+  cd -- "$repo_dir"
+  env \
+    CGO_ENABLED=0 \
+    GOARCH=amd64 \
+    GOENV=off \
+    GOEXPERIMENT= \
+    GOFLAGS= \
+    GOOS=linux \
+    GOAMD64=v1 \
+    GOTOOLCHAIN=local \
+    GOWORK=off \
+    SOURCE_DATE_EPOCH=$source_epoch \
+    go build -buildvcs=false -trimpath -ldflags="$ldflags" -o "$binary" ./cmd/teamup
+)
+chmod 0755 -- "$binary"
+
+expected_json="{\"name\":\"teamup\",\"version\":\"${version}\",\"commit\":\"${commit}\",\"build_time\":\"${build_time}\"}"
+actual_json=$($binary version --json)
+[[ $actual_json == "$expected_json" ]] || fail "built executable reports unexpected version metadata"
+
+file "$binary" | grep -q 'ELF 64-bit LSB.*x86-64.*statically linked' ||
+  fail "built executable is not a static Linux x86-64 ELF"
+if ldd "$binary" >"$work_dir/ldd.stdout" 2>"$work_dir/ldd.stderr"; then
+  fail "built executable unexpectedly has dynamic dependencies"
+fi
+
+archive_tmp=$work_dir/$artifact
+TZ=UTC tar \
+  --sort=name \
+  --format=ustar \
+  --owner=0 \
+  --group=0 \
+  --numeric-owner \
+  --mode=0755 \
+  --mtime="@$source_epoch" \
+  -C "$stage_dir" \
+  -cf - teamup | gzip -n -9 >"$archive_tmp"
+
+checksum_tmp=$work_dir/SHA256SUMS
+(
+  cd -- "$work_dir"
+  sha256sum "$artifact" >SHA256SUMS
+)
+
+mv -- "$archive_tmp" "$output_dir/$artifact"
+mv -- "$checksum_tmp" "$output_dir/SHA256SUMS"
+trap - EXIT HUP INT TERM
+rm -rf -- "$work_dir"
+
+printf '%s\n' "$output_dir/$artifact"
+printf '%s\n' "$output_dir/SHA256SUMS"
