@@ -1,0 +1,357 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func TestCompletedTurnPersistsAndExactResumeReadsCorrelation(t *testing.T) {
+	ledger := testLedger(t)
+	first, output := testServer(t, ledger, defaultScenario())
+	initializeServer(t, first)
+	threadID := startThread(t, first, output)
+	turnStart(t, first, output, threadID, "client-onboarding", "complete")
+	first.close()
+
+	second, secondOutput := testServer(t, ledger, defaultScenario())
+	initializeServer(t, second)
+	handle(t, second, 4, "thread/resume", map[string]any{"threadId": threadID})
+	response := responseForID(t, secondOutput, "4")
+	if response.Error != nil {
+		t.Fatalf("resume failed: %+v", response.Error)
+	}
+	handle(t, second, 5, "thread/read", map[string]any{"threadId": threadID, "includeTurns": true})
+	read := responseMap(t, responseForID(t, secondOutput, "5"))
+	encoded, _ := json.Marshal(read)
+	if !bytes.Contains(encoded, []byte("client-onboarding")) {
+		t.Fatalf("thread/read omitted correlation: %s", encoded)
+	}
+	if !bytes.Contains(encoded, []byte(`"status":"completed"`)) {
+		t.Fatalf("thread/read omitted terminal turn: %s", encoded)
+	}
+}
+
+func TestZeroTurnThreadIsNotResumable(t *testing.T) {
+	ledger := testLedger(t)
+	first, output := testServer(t, ledger, defaultScenario())
+	initializeServer(t, first)
+	threadID := startThread(t, first, output)
+	first.close()
+
+	second, secondOutput := testServer(t, ledger, defaultScenario())
+	initializeServer(t, second)
+	handle(t, second, 3, "thread/resume", map[string]any{"threadId": threadID})
+	response := responseForID(t, secondOutput, "3")
+	if response.Error == nil || response.Error.Message != "thread not found" {
+		t.Fatalf("zero-turn resume = %+v, want thread not found", response.Error)
+	}
+}
+
+func TestActiveWriterExclusionAndRelease(t *testing.T) {
+	ledger := testLedger(t)
+	owner, ownerOutput := testServer(t, ledger, defaultScenario())
+	initializeServer(t, owner)
+	threadID := startThread(t, owner, ownerOutput)
+	turnStart(t, owner, ownerOutput, threadID, "durable", "complete")
+
+	contender, contenderOutput := testServer(t, ledger, defaultScenario())
+	initializeServer(t, contender)
+	handle(t, contender, 9, "thread/resume", map[string]any{"threadId": threadID})
+	busy := responseForID(t, contenderOutput, "9")
+	if busy.Error == nil || busy.Error.Code != -32600 || !strings.Contains(busy.Error.Message, "active writer") {
+		t.Fatalf("competing resume = %+v, want pinned busy error", busy.Error)
+	}
+
+	owner.close()
+	afterRelease, afterOutput := testServer(t, ledger, defaultScenario())
+	initializeServer(t, afterRelease)
+	handle(t, afterRelease, 10, "thread/resume", map[string]any{"threadId": threadID})
+	if response := responseForID(t, afterOutput, "10"); response.Error != nil {
+		t.Fatalf("resume after release failed: %+v", response.Error)
+	}
+}
+
+func TestCorrelationIsNotIdempotencyKey(t *testing.T) {
+	ledger := testLedger(t)
+	server, output := testServer(t, ledger, defaultScenario())
+	initializeServer(t, server)
+	threadID := startThread(t, server, output)
+	turnStart(t, server, output, threadID, "same-client-id", "complete")
+	turnStart(t, server, output, threadID, "same-client-id", "complete")
+	threads, err := ledger.threads()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(threads[threadID].Turns); got != 2 {
+		t.Fatalf("durable turns = %d, want 2", got)
+	}
+}
+
+func TestTurnFaultBoundaries(t *testing.T) {
+	tests := []struct {
+		name       string
+		action     string
+		resumable  bool
+		correlated bool
+	}{
+		{name: "accepted only", action: "exit_after_accept"},
+		{name: "durable response lost", action: "exit_after_durable", resumable: true, correlated: true},
+		{name: "completed response lost", action: "complete_lost_response", resumable: true, correlated: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ledger := testLedger(t)
+			scenario := defaultScenario()
+			scenario.Methods["turn/start"] = []string{test.action}
+			server, output := testServer(t, ledger, scenario)
+			initializeServer(t, server)
+			threadID := startThread(t, server, output)
+			exitCode := 0
+			server.exit = func(code int) { exitCode = code }
+			err := handleError(server, 8, "turn/start", map[string]any{
+				"threadId": threadID, "clientUserMessageId": "fault-correlation",
+				"input": []any{map[string]any{"type": "text", "text": "onboard"}},
+			})
+			if err == nil || exitCode != 86 {
+				t.Fatalf("fault exit err/code = %v/%d", err, exitCode)
+			}
+			server.close()
+
+			threads, err := ledger.threads()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if threads[threadID].Durable != test.resumable {
+				t.Fatalf("durable = %v, want %v", threads[threadID].Durable, test.resumable)
+			}
+			durableCorrelation := false
+			for _, turn := range threads[threadID].Turns {
+				if turn.Durable && turn.CorrelationID == "fault-correlation" {
+					durableCorrelation = true
+				}
+			}
+			if durableCorrelation != test.correlated {
+				t.Fatalf("durable correlation = %v, want %v", durableCorrelation, test.correlated)
+			}
+		})
+	}
+}
+
+func TestReadCanSettleWorkingTurnForReleaseRace(t *testing.T) {
+	ledger := testLedger(t)
+	scenario := defaultScenario()
+	scenario.Methods["turn/start"] = []string{"durable_working"}
+	scenario.Methods["thread/read"] = []string{"complete_after_response", "ok"}
+	server, output := testServer(t, ledger, scenario)
+	initializeServer(t, server)
+	threadID := startThread(t, server, output)
+	turnStart(t, server, output, threadID, "release-race", "durable_working")
+
+	handle(t, server, 40, "thread/read", map[string]any{"threadId": threadID, "includeTurns": true})
+	first, _ := json.Marshal(responseMap(t, responseForID(t, output, "40")))
+	if !bytes.Contains(first, []byte(`"type":"active"`)) {
+		t.Fatalf("first read did not observe active thread: %s", first)
+	}
+	if !strings.Contains(output.String(), `"method":"turn/completed"`) {
+		t.Fatalf("missing terminal notification: %s", output.String())
+	}
+
+	handle(t, server, 41, "thread/read", map[string]any{"threadId": threadID, "includeTurns": true})
+	second, _ := json.Marshal(responseMap(t, responseForID(t, output, "41")))
+	if !bytes.Contains(second, []byte(`"type":"idle"`)) || !bytes.Contains(second, []byte(`"status":"completed"`)) {
+		t.Fatalf("second read did not observe settled turn: %s", second)
+	}
+}
+
+func TestProtocolRunProducesV2ResponsesAndNotifications(t *testing.T) {
+	ledger := testLedger(t)
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"test","version":"1"}}}`,
+		`{"jsonrpc":"2.0","method":"initialized","params":{}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"thread/start","params":{"cwd":"` + ledger.dir + `","sessionStartSource":"startup"}}`,
+	}, "\n") + "\n"
+	var output bytes.Buffer
+	server := newServer(ledger, defaultScenario(), strings.NewReader(input), &output)
+	if err := server.run(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), `"method":"thread/started"`) {
+		t.Fatalf("missing thread notification: %s", output.String())
+	}
+	if response := responseForID(t, &output, "2"); response.Error != nil {
+		t.Fatalf("thread/start failed: %+v", response.Error)
+	}
+}
+
+func TestLedgerConcurrentSequences(t *testing.T) {
+	ledger := testLedger(t)
+	const count = 24
+	var group sync.WaitGroup
+	errorsChannel := make(chan error, count)
+	for index := 0; index < count; index++ {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			_, err := ledger.append(ledgerEvent{Kind: "test"})
+			errorsChannel <- err
+		}()
+	}
+	group.Wait()
+	close(errorsChannel)
+	for err := range errorsChannel {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, err := ledger.snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != count {
+		t.Fatalf("events = %d, want %d", len(events), count)
+	}
+	for index, event := range events {
+		if event.Sequence != int64(index+1) {
+			t.Fatalf("sequence[%d] = %d", index, event.Sequence)
+		}
+	}
+}
+
+func TestScenarioRejectsUnsafeAndUnknownConfiguration(t *testing.T) {
+	dir := t.TempDir()
+	unsafe := filepath.Join(dir, "unsafe.json")
+	if err := os.WriteFile(unsafe, []byte(`{"version":1}`), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(unsafe, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadScenario(unsafe); err == nil {
+		t.Fatal("group-writable scenario accepted")
+	}
+	valid := filepath.Join(dir, "scenario.json")
+	if err := os.WriteFile(valid, []byte(`{"version":1,"methods":{"turn/start":["unknown"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadScenario(valid); err == nil {
+		t.Fatal("unknown action accepted")
+	}
+}
+
+func testLedger(t *testing.T) *ledger {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ledger, err := openLedger(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ledger
+}
+
+func testServer(t *testing.T, ledger *ledger, scenario scenario) (*server, *bytes.Buffer) {
+	t.Helper()
+	output := new(bytes.Buffer)
+	return newServer(ledger, scenario, strings.NewReader(""), output), output
+}
+
+func initializeServer(t *testing.T, server *server) {
+	t.Helper()
+	handle(t, server, 1, "initialize", map[string]any{"clientInfo": map[string]any{"name": "test", "version": "1"}})
+}
+
+func startThread(t *testing.T, server *server, output *bytes.Buffer) string {
+	t.Helper()
+	handle(t, server, 2, "thread/start", map[string]any{"cwd": server.ledger.dir, "sessionStartSource": "startup"})
+	result := responseMap(t, responseForID(t, output, "2"))
+	thread, ok := result["thread"].(map[string]any)
+	if !ok {
+		t.Fatalf("thread/start result = %#v", result)
+	}
+	threadID, _ := thread["id"].(string)
+	if !canonicalID.MatchString(threadID) {
+		t.Fatalf("invalid thread ID %q", threadID)
+	}
+	return threadID
+}
+
+func turnStart(t *testing.T, server *server, output *bytes.Buffer, threadID, correlation, action string) {
+	t.Helper()
+	requestID := len(strings.Split(strings.TrimSpace(output.String()), "\n")) + 10
+	handle(t, server, requestID, "turn/start", map[string]any{
+		"threadId": threadID, "clientUserMessageId": correlation,
+		"input": []any{map[string]any{"type": "text", "text": "onboard"}},
+	})
+	if response := responseForID(t, output, fmt.Sprint(requestID)); response.Error != nil {
+		t.Fatalf("turn/start (%s) failed: %+v", action, response.Error)
+	}
+}
+
+func handle(t *testing.T, server *server, id int, method string, params any) {
+	t.Helper()
+	if err := handleError(server, id, method, params); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func handleError(server *server, id int, method string, params any) error {
+	encoded, _ := json.Marshal(params)
+	return server.handle(request{JSONRPC: "2.0", ID: json.RawMessage(fmt.Sprint(id)), Method: method, Params: encoded})
+}
+
+func responseForID(t *testing.T, output *bytes.Buffer, id string) response {
+	t.Helper()
+	scanner := bufio.NewScanner(bytes.NewReader(output.Bytes()))
+	for scanner.Scan() {
+		var envelope map[string]json.RawMessage
+		if err := json.Unmarshal(scanner.Bytes(), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if string(envelope["id"]) != id {
+			continue
+		}
+		var result response
+		if err := json.Unmarshal(scanner.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	t.Fatalf("response %s not found in %s", id, output.String())
+	return response{}
+}
+
+func responseMap(t *testing.T, response response) map[string]any {
+	t.Helper()
+	if response.Error != nil {
+		t.Fatalf("unexpected error: %+v", response.Error)
+	}
+	result, ok := response.Result.(map[string]any)
+	if ok {
+		return result
+	}
+	encoded, err := json.Marshal(response.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	return decoded
+}
+
+func TestDecodeRequestRejectsOversize(t *testing.T) {
+	_, err := decodeRequest(bytes.Repeat([]byte("x"), maxProtocolLine+1))
+	if err == nil {
+		t.Fatal("oversized request accepted")
+	}
+}
