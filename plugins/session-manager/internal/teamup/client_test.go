@@ -80,7 +80,7 @@ func TestClientClaimEmpty(t *testing.T) {
 	}
 }
 
-func TestReportClassifiesOnlyTerminalStateConflict(t *testing.T) {
+func TestReportKeepsEveryConflictVisible(t *testing.T) {
 	document, err := DecodeBootstrap(strings.NewReader(validBootstrap))
 	if err != nil {
 		t.Fatal(err)
@@ -95,17 +95,20 @@ func TestReportClassifiesOnlyTerminalStateConflict(t *testing.T) {
 		responses = responses[1:]
 		return result, nil
 	})}}
-	if err = client.ReportSuccess(context.Background(), "cmd_terminal", map[string]bool{"ok": true}); !errors.Is(err, ErrCommandAlreadyTerminal) {
-		t.Fatalf("terminal conflict=%v", err)
-	}
-	if err = client.ReportSuccess(context.Background(), "cmd_revision", map[string]bool{"ok": true}); errors.Is(err, ErrCommandAlreadyTerminal) || err == nil {
-		t.Fatalf("other conflict=%v", err)
+	if err = client.ReportSuccess(context.Background(), "cmd_terminal", map[string]bool{"ok": true}); err == nil {
+		t.Fatal("resource conflict was hidden")
 	}
 	var responseError *ResponseError
+	if !errors.As(err, &responseError) || responseError.Code != "resource_conflict" || responseError.Status != http.StatusConflict {
+		t.Fatalf("typed resource conflict=%#v %v", responseError, err)
+	}
+	if err = client.ReportSuccess(context.Background(), "cmd_revision", map[string]bool{"ok": true}); err == nil {
+		t.Fatalf("other conflict=%v", err)
+	}
 	if !errors.As(err, &responseError) || responseError.Code != "revision_conflict" || responseError.Status != http.StatusConflict {
 		t.Fatalf("typed conflict=%#v %v", responseError, err)
 	}
-	if err = client.ReportSuccess(context.Background(), "cmd_offline", map[string]bool{"ok": true}); err == nil || errors.Is(err, ErrCommandAlreadyTerminal) {
+	if err = client.ReportSuccess(context.Background(), "cmd_offline", map[string]bool{"ok": true}); err == nil {
 		t.Fatalf("service error=%v", err)
 	}
 }

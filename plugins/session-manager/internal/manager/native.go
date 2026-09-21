@@ -142,12 +142,17 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "thread_start_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the native creation boundary could not be recorded")
 	}
-	observation, err := controller.Start(ctx, startOptions(profile, proxyConfig))
+	startCtx, cancelStart := boundedContext(ctx, controllerStartupTimeout)
+	observation, err := controller.Start(startCtx, startOptions(profile, proxyConfig))
+	cancelStart()
 	if err != nil {
 		return manager.finishNativeError(ctx, request.CommandID, err)
 	}
 	threadID := observation.Thread.ID
-	if err = manager.store.SetNativeIdentity(ctx, request.CommandID, codexSubjectNamespace, threadID); err != nil {
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	err = manager.store.SetNativeIdentity(persistCtx, request.CommandID, codexSubjectNamespace, threadID)
+	cancelPersist()
+	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the created conversation could not be durably recorded")
 	}
 	connectCtx, cancelConnect := boundedContext(ctx, proxyHandshakeTimeout)
@@ -172,7 +177,9 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 		return manager.finishOnboardingError(ctx, request.CommandID, err)
 	}
 	settings := effectiveSettings(observation, preflight.AccountContext)
-	done, err := manager.store.Complete(ctx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &settings})
+	persistCtx, cancelPersist = persistenceContext(ctx)
+	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &settings})
+	cancelPersist()
 	if err != nil {
 		return failure("internal_error", "the managed binding could not be committed")
 	}

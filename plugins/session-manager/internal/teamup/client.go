@@ -19,8 +19,6 @@ const (
 	requestTimeout       = 15 * time.Second
 )
 
-var ErrCommandAlreadyTerminal = errors.New("service command is already terminal")
-
 // ResponseError preserves the bounded public error identity needed for safe
 // command-result recovery while keeping all other API failures visible.
 type ResponseError struct {
@@ -160,13 +158,8 @@ func (client *Client) report(ctx context.Context, commandID string, body []byte)
 	if commandID == "" || strings.Contains(commandID, "/") {
 		return errors.New("invalid command ID")
 	}
-	err := client.request(ctx, http.MethodPost,
+	return client.request(ctx, http.MethodPost,
 		"/v1/service-commands/"+url.PathEscape(commandID)+":report-result", body, http.StatusOK, nil)
-	var responseError *ResponseError
-	if errors.As(err, &responseError) && responseError.Status == http.StatusConflict && responseError.Code == "resource_conflict" {
-		return ErrCommandAlreadyTerminal
-	}
-	return err
 }
 
 func (client *Client) request(ctx context.Context, method, path string, body []byte, wanted int, target any) error {

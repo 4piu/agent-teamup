@@ -326,6 +326,12 @@ CREATE INDEX IF NOT EXISTS bindings_created ON bindings(created_at,id);`
 		if _, err := tx.ExecContext(ctx, `ALTER TABLE journals ADD COLUMN report_pending INTEGER NOT NULL DEFAULT 0 CHECK(report_pending IN (0,1))`); err != nil {
 			return err
 		}
+		// A legacy proven terminal may have committed immediately before its
+		// result report was lost. Exact duplicate reports are idempotent at the
+		// core, so conservatively retain every eligible proof for recovery.
+		if _, err := tx.ExecContext(ctx, `UPDATE journals SET report_pending=1 WHERE terminal IN ('succeeded','failed')`); err != nil {
+			return err
+		}
 	}
 	if version < 3 {
 		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=3`); err != nil {
@@ -483,7 +489,7 @@ func safeFor(operation string, b Binding) error {
 		if b.ControllerState == "ready" {
 			return ErrAlreadyAcquired
 		}
-		if b.NativeLocator == "" || b.ControllerState != "none" || b.TurnState != "idle" || (b.ConversationState != "available" && b.ConversationState != "unavailable") {
+		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ControllerState != "none" || b.TurnState != "idle" || (b.ConversationState != "available" && b.ConversationState != "unavailable") {
 			return ErrUnsafeState
 		}
 	}
@@ -1086,7 +1092,7 @@ func (s *Store) ListIncompleteJournals(ctx context.Context, limit int) ([]Journa
 	return result, rows.Err()
 }
 
-// ListPendingReports returns only locally proven terminal mutation outcomes
+// ListPendingReports returns only locally proven terminal command outcomes
 // whose acknowledgement by Teamup has not yet been recorded. Uncertain local
 // outcomes are deliberately ineligible for late proof.
 func (s *Store) ListPendingReports(ctx context.Context, limit int) ([]Journal, error) {
@@ -1109,9 +1115,9 @@ func (s *Store) ListPendingReports(ctx context.Context, limit int) ([]Journal, e
 	return result, rows.Err()
 }
 
-// MarkReportSettled durably records that Teamup accepted the result or proved
-// the command was already terminal. Commands without an eligible mutation
-// journal (including queries and uncertain outcomes) are intentional no-ops.
+// MarkReportSettled durably records that Teamup accepted the exact result.
+// Commands without an eligible journal (including queries and uncertain
+// outcomes) are intentional no-ops.
 func (s *Store) MarkReportSettled(ctx context.Context, commandID string) error {
 	if !commandIDPattern.MatchString(commandID) {
 		return errors.New("invalid command ID")

@@ -534,6 +534,33 @@ func TestAlreadyReleasedIsJournaledNoOp(t *testing.T) {
 	}
 }
 
+func TestAcquireRejectsPartialBindingWithoutPinnedMember(t *testing.T) {
+	s := testStore(t, testProjectID)
+	request := spawn("cmd_partial_without_member")
+	binding, _, _, err := s.CreateSpawn(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beginThreadStart(t, s, request.CommandID)
+	if err = s.SetNativeIdentity(context.Background(), request.CommandID, request.SubjectNamespace, "thread-partial"); err != nil {
+		t.Fatal(err)
+	}
+	available, idle := "available", "idle"
+	failed, err := s.Complete(context.Background(), request.CommandID, "failed", Patch{
+		ConversationState: &available, TurnState: &idle, FailureCode: "provider_unavailable", FailureSummary: "attachment missing",
+	})
+	if err != nil || failed.MemberID != "" || failed.NativeLocator == "" {
+		t.Fatalf("partial binding=%+v err=%v", failed, err)
+	}
+	_, _, _, err = s.Reserve(context.Background(), MutationRequest{
+		CommandID: "cmd_partial_acquire_rejected", InputDigest: digest("partial-acquire"), BindingID: binding.ID,
+		Operation: "controller.acquire", ExpectedRevision: failed.Revision,
+	})
+	if !errors.Is(err, ErrUnsafeState) {
+		t.Fatalf("memberless partial acquire=%v", err)
+	}
+}
+
 func TestSuccessfulCompletionRecordsProjectionWhenResultIsOmitted(t *testing.T) {
 	s := testStore(t, testProjectID)
 	request := spawn("cmd_automatic_result")
@@ -753,8 +780,8 @@ PRAGMA user_version=1;`)
 		}
 	}
 	pending, err := s.ListPendingReports(ctx, 100)
-	if err != nil || len(pending) != 0 {
-		t.Fatalf("legacy terminal became pending: %+v %v", pending, err)
+	if err != nil || len(pending) != 1 || pending[0].CommandID != "cmd_legacy_terminal" || pending[0].Terminal != "succeeded" {
+		t.Fatalf("legacy terminal proof was not retained: %+v %v", pending, err)
 	}
 }
 

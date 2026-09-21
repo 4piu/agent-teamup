@@ -44,6 +44,11 @@ type fakeNativeController struct {
 	startCalls      int
 	resumeCalls     int
 	onboardingCalls int
+	startWait       bool
+	resumeWait      bool
+	afterStart      func()
+	afterRead       func()
+	afterClose      func()
 	done            chan struct{}
 	exitOnce        sync.Once
 }
@@ -54,16 +59,28 @@ func (controller *fakeNativeController) Preflight(context.Context, codex.Preflig
 	}
 	return codex.PreflightObservation{HookTrusted: true, AccountContext: nativeAccount, ModelAvailable: true}, nil
 }
-func (controller *fakeNativeController) Start(_ context.Context, options codex.StartOptions) (codex.ControllerObservation, error) {
+func (controller *fakeNativeController) Start(ctx context.Context, options codex.StartOptions) (codex.ControllerObservation, error) {
 	controller.startCalls++
+	if controller.startWait {
+		<-ctx.Done()
+		return codex.ControllerObservation{}, &codex.ControllerError{Kind: codex.ErrorTransport, Method: "thread/start", Message: "fixture deadline", OutcomeUnknown: true, Cause: ctx.Err()}
+	}
 	if controller.startErr != nil {
 		return codex.ControllerObservation{}, controller.startErr
 	}
 	controller.profile = config.Profile{Workspace: options.CWD, Model: options.Model, ReasoningEffort: options.ReasoningEffort, Sandbox: options.Sandbox}
+	if controller.afterStart != nil {
+		controller.afterStart()
+		controller.afterStart = nil
+	}
 	return controller.observation(), nil
 }
-func (controller *fakeNativeController) Resume(_ context.Context, options codex.ResumeOptions) (codex.ControllerObservation, error) {
+func (controller *fakeNativeController) Resume(ctx context.Context, options codex.ResumeOptions) (codex.ControllerObservation, error) {
 	controller.resumeCalls++
+	if controller.resumeWait {
+		<-ctx.Done()
+		return codex.ControllerObservation{}, &codex.ControllerError{Kind: codex.ErrorTransport, Method: "thread/resume", Message: "fixture deadline", OutcomeUnknown: true, Cause: ctx.Err()}
+	}
 	if controller.resumeErr != nil {
 		return codex.ControllerObservation{}, controller.resumeErr
 	}
@@ -103,6 +120,10 @@ func (controller *fakeNativeController) Read(_ context.Context, threadID string,
 		items, _ := json.Marshal([]map[string]any{{"type": "userMessage", "clientId": correlation}})
 		thread.Turns = []codex.Turn{{ID: nativeTurn, Status: "completed", Items: items}}
 	}
+	if controller.afterRead != nil {
+		controller.afterRead()
+		controller.afterRead = nil
+	}
 	return thread, nil
 }
 func (controller *fakeNativeController) Done() <-chan struct{} {
@@ -120,8 +141,13 @@ func (controller *fakeNativeController) Close(context.Context) error {
 		controller.done = make(chan struct{})
 	}
 	done := controller.done
+	afterClose := controller.afterClose
+	controller.afterClose = nil
 	controller.mu.Unlock()
 	controller.exitOnce.Do(func() { close(done) })
+	if afterClose != nil {
+		afterClose()
+	}
 	return nil
 }
 func (controller *fakeNativeController) crash() {
@@ -305,6 +331,92 @@ func TestSpawnPersistsNativeIdentityBeforeProxyConnection(t *testing.T) {
 	if err != nil || !found || journal.Phase != "terminal" || journal.Terminal != "failed" {
 		t.Fatalf("journal=%+v found=%v err=%v", journal, found, err)
 	}
+}
+
+func TestSpawnPersistsReturnedIdentityAfterCallerCancellation(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	runtime.controllers = []*fakeNativeController{{afterStart: cancel}}
+	runtime.lifecycles = []*fakeEvidence{{waitForContext: true}}
+	request := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("cancel-after-start"), Input: operations.SpawnInput{ProfileID: "default"}}
+	outcome := manager.Spawn(ctx, request)
+	if outcome.Terminal != "failed" || outcome.Code != "provider_unavailable" {
+		t.Fatalf("outcome=%+v", outcome)
+	}
+	binding, err := state.GetByOrigin(context.Background(), request.CommandID)
+	if err != nil || binding.NativeLocator != nativeThread || binding.SubjectNamespace != codexSubjectNamespace {
+		t.Fatalf("cancelled locator persistence: binding=%+v err=%v", binding, err)
+	}
+}
+
+func TestSpawnTerminalCommitSurvivesCallerCancellation(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	runtime.controllers = []*fakeNativeController{{afterRead: cancel}}
+	request := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("cancel-before-complete"), Input: operations.SpawnInput{ProfileID: "default"}}
+	outcome := manager.Spawn(ctx, request)
+	projection := successfulProjection(t, outcome)
+	stored, err := state.Get(context.Background(), projection.BindingID)
+	journal, found, journalErr := state.Journal(context.Background(), request.CommandID)
+	if err != nil || journalErr != nil || !found || stored.ControllerState != "ready" || journal.Terminal != "succeeded" || !journal.ReportPending {
+		t.Fatalf("detached terminal commit: stored=%+v journal=%+v found=%v errors=(%v,%v)", stored, journal, found, err, journalErr)
+	}
+}
+
+func TestAcquireTerminalCommitSurvivesCallerCancellation(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("acquire-cancel-spawn"), Input: operations.SpawnInput{ProfileID: "default"}}))
+	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{CommandID: "cmd_acquire_cancel_release_12345", InputDigest: testDigest("acquire-cancel-release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision}}))
+	ctx, cancel := context.WithCancel(context.Background())
+	runtime.controllers = append(runtime.controllers, &fakeNativeController{afterRead: cancel})
+	commandID := "cmd_acquire_cancel_commit_123456"
+	outcome := manager.Mutate(ctx, MutationRequest{CommandID: commandID, InputDigest: testDigest("acquire-cancel-commit"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision}})
+	projection := successfulProjection(t, outcome)
+	journal, found, err := state.Journal(context.Background(), commandID)
+	if err != nil || !found || projection.BindingID != managed.BindingID || projection.MemberID == nil || *projection.MemberID != nativeMember || journal.Terminal != "succeeded" || !journal.ReportPending {
+		t.Fatalf("detached acquire commit: projection=%+v journal=%+v found=%v err=%v", projection, journal, found, err)
+	}
+}
+
+func TestReleaseTerminalCommitSurvivesCallerCancellation(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("release-cancel-spawn"), Input: operations.SpawnInput{ProfileID: "default"}}))
+	ctx, cancel := context.WithCancel(context.Background())
+	runtime.controllers[0].afterClose = cancel
+	commandID := "cmd_release_cancel_commit_123456"
+	outcome := manager.Mutate(ctx, MutationRequest{CommandID: commandID, InputDigest: testDigest("release-cancel-commit"), Operation: "controller.release", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision}})
+	projection := successfulProjection(t, outcome)
+	journal, found, err := state.Journal(context.Background(), commandID)
+	if err != nil || !found || projection.ControllerState != "none" || journal.Terminal != "succeeded" || !journal.ReportPending {
+		t.Fatalf("detached release commit: projection=%+v journal=%+v found=%v err=%v", projection, journal, found, err)
+	}
+}
+
+func TestNativeStartAndResumeHonorCallerDeadline(t *testing.T) {
+	t.Run("start", func(t *testing.T) {
+		manager, _, runtime := nativeManagerFixture(t)
+		runtime.controllers = []*fakeNativeController{{startWait: true}}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+		started := time.Now()
+		outcome := manager.Spawn(ctx, SpawnRequest{CommandID: testCommand, InputDigest: testDigest("start-deadline"), Input: operations.SpawnInput{ProfileID: "default"}})
+		if time.Since(started) > time.Second || outcome.Terminal != "outcome_unknown" || outcome.Code != "state_unknown" {
+			t.Fatalf("duration=%s outcome=%+v", time.Since(started), outcome)
+		}
+	})
+	t.Run("resume", func(t *testing.T) {
+		manager, _, runtime := nativeManagerFixture(t)
+		managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("resume-deadline-spawn"), Input: operations.SpawnInput{ProfileID: "default"}}))
+		released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{CommandID: "cmd_resume_deadline_release_12345", InputDigest: testDigest("resume-deadline-release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision}}))
+		runtime.controllers = append(runtime.controllers, &fakeNativeController{resumeWait: true})
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+		started := time.Now()
+		outcome := manager.Mutate(ctx, MutationRequest{CommandID: "cmd_resume_deadline_acquire_12345", InputDigest: testDigest("resume-deadline-acquire"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision}})
+		if time.Since(started) > time.Second || outcome.Terminal != "outcome_unknown" || outcome.Code != "state_unknown" {
+			t.Fatalf("duration=%s outcome=%+v", time.Since(started), outcome)
+		}
+	})
 }
 
 func TestSpawnProxyWaitHonorsCallerDeadline(t *testing.T) {

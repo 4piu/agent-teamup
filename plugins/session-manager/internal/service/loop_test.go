@@ -249,15 +249,16 @@ func TestRunRecoversDurableTerminalAfterReportLossWithoutReplayingHandler(t *tes
 	}
 }
 
-func TestPendingReportConflictSettlesButOtherErrorsRemainVisible(t *testing.T) {
+func TestPendingReportErrorsRemainVisibleAndUnsettled(t *testing.T) {
 	const commandID = "cmd_0123456789abcdefghjkmnpqrs"
 	outcome := Outcome{Terminal: "failed", Code: "definite", Summary: "no effect"}
-	client := &fakeClient{pending: []PendingReport{{CommandID: commandID, Outcome: outcome}}, reportErr: teamup.ErrCommandAlreadyTerminal}
-	if err := recoverPendingReports(context.Background(), client, client); err != nil {
-		t.Fatal(err)
+	conflict := errors.New("resource conflict")
+	client := &fakeClient{pending: []PendingReport{{CommandID: commandID, Outcome: outcome}}, reportErr: conflict}
+	if err := recoverPendingReports(context.Background(), client, client); !errors.Is(err, conflict) {
+		t.Fatalf("conflict error=%v", err)
 	}
-	if len(client.settled) != 1 || len(client.pending) != 0 {
-		t.Fatalf("conflict not settled: settled=%v pending=%v", client.settled, client.pending)
+	if len(client.settled) != 0 || len(client.pending) != 1 {
+		t.Fatalf("conflict was settled: settled=%v pending=%v", client.settled, client.pending)
 	}
 
 	visible := errors.New("transport unavailable")

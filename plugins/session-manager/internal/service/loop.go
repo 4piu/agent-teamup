@@ -126,8 +126,7 @@ func recoverPendingReports(ctx context.Context, client Client, reports ReportSto
 }
 
 func reportAndSettle(ctx context.Context, client Client, reports ReportStore, commandID string, outcome Outcome) error {
-	err := report(ctx, client, commandID, outcome)
-	if err != nil && !errors.Is(err, teamup.ErrCommandAlreadyTerminal) {
+	if err := report(ctx, client, commandID, outcome); err != nil {
 		return err
 	}
 	if err := reports.MarkReportSettled(ctx, commandID); err != nil {

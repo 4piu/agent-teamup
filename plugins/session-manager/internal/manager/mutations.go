@@ -69,7 +69,9 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the native resume boundary could not be recorded")
 	}
-	observation, err := controller.Resume(ctx, resumeOptions(profile, binding.NativeLocator, proxyConfig))
+	resumeCtx, cancelResume := boundedContext(ctx, controllerStartupTimeout)
+	observation, err := controller.Resume(resumeCtx, resumeOptions(profile, binding.NativeLocator, proxyConfig))
+	cancelResume()
 	if err != nil {
 		return manager.finishNativeError(ctx, request.CommandID, err)
 	}
@@ -101,7 +103,9 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the pinned conversation recovered a different Teamup member")
 	}
 	settings := effectiveSettings(observation, preflight.AccountContext)
-	done, err := manager.store.Complete(ctx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &settings})
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &settings})
+	cancelPersist()
 	if err != nil {
 		return failure("internal_error", "the acquired binding could not be committed")
 	}
@@ -183,7 +187,9 @@ func (manager *NativeManager) release(ctx context.Context, request MutationReque
 	manager.mu.Unlock()
 	_ = control.lifecycle.Close()
 	_ = control.cleanup()
-	done, err := manager.store.Complete(ctx, request.CommandID, "succeeded", store.Patch{})
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{})
+	cancelPersist()
 	if err != nil {
 		return failure("internal_error", "the released binding could not be committed")
 	}
