@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/identity"
@@ -299,6 +302,10 @@ func (server *Server) reportServiceCommandResult(writer http.ResponseWriter, req
 		writeError(writer, mapError(err))
 		return
 	}
+	if err = waitTestServiceReportGate(request.Context()); err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
 	command, err := server.serviceCommands.ReportServiceCommandResult(
 		request.Context(), credential, request.PathValue("command_id"), body,
 	)
@@ -307,6 +314,45 @@ func (server *Server) reportServiceCommandResult(writer http.ResponseWriter, req
 		return
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"command": serviceCommandToDocument(command)})
+}
+
+func waitTestServiceReportGate(ctx context.Context) error {
+	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") != "1" {
+		return nil
+	}
+	base := os.Getenv("TEAMUP_TEST_SERVICE_REPORT_GATE")
+	if base == "" {
+		return nil
+	}
+	if !filepath.IsAbs(base) || filepath.Clean(base) != base {
+		return errors.New("invalid test service-report gate")
+	}
+	if _, err := os.Stat(base + ".enabled"); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	file, err := os.OpenFile(base+".entered", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if err = file.Close(); err != nil {
+		return err
+	}
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, err = os.Stat(base + ".release"); err == nil {
+			return nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 func writeServiceCommandsUnavailable(writer http.ResponseWriter) {

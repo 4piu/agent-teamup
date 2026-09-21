@@ -43,6 +43,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 
 	codexHome := filepath.Join(harness.root, "codex-home")
 	managerState := filepath.Join(harness.root, "manager-state")
+	serviceReportGate := filepath.Join(harness.root, "service-report-gate")
 	for _, directory := range []string{codexHome, managerState} {
 		if err = os.Mkdir(directory, 0o700); err != nil {
 			t.Fatal(err)
@@ -55,6 +56,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	}
 	harness.env = replaceEnvironment(harness.env,
 		"CODEX_HOME="+codexHome,
+		"TEAMUP_TEST_SERVICE_REPORT_GATE="+serviceReportGate,
 		"PATH="+fixtureBin+":"+os.Getenv("PATH"),
 	)
 	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
@@ -394,6 +396,77 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 		countFixtureEvents(t, codexHome, "thread_started") != 3 || countFixtureEvents(t, codexHome, "turn_durable") != durableBeforePartial+1 {
 		t.Fatalf("partial spawn replay crossed a native effect boundary: %#v", replayPartial)
 	}
+
+	// Gate the public result endpoint only after a no-op release has committed
+	// its local success/outbox entry. Killing the core in that window must leave
+	// the command unknown, then a restarted manager must submit the durable late
+	// proof before claiming or replaying any native work.
+	lateBinding := inspectManagedBinding(t, harness, project, serviceID, bindingID, "r7a-inspect-before-late-result")
+	lateRevision, lateRevisionOK := numberAsInt64(lateBinding["revision"])
+	if !lateRevisionOK || lateBinding["controller_state"] != "none" || lateBinding["turn_state"] != "idle" {
+		t.Fatalf("late-result fixture binding is not safely released: %#v", lateBinding)
+	}
+	if err = os.WriteFile(serviceReportGate+".enabled", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lateInput := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, lateRevision)
+	lateResultChannel := make(chan commandResult, 1)
+	go func() {
+		data, runErr := harness.runResult(project, "service", "invoke", serviceID, "controller.release",
+			"--input", lateInput, "--idempotency-key", "r7a-late-result", "--yes", "--json")
+		lateResultChannel <- commandResult{data: data, err: runErr}
+	}()
+	waitFileExists(t, serviceReportGate+".entered")
+	lateRuntimeStatus := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	latePIDNumber, latePIDOK := lateRuntimeStatus["pid"].(json.Number)
+	latePID, latePIDErr := latePIDNumber.Int64()
+	if !latePIDOK || latePIDErr != nil || latePID <= 1 || uint64(latePID) > uint64(^uint(0)>>1) {
+		t.Fatalf("late-result runtime status omitted live PID: %#v", lateRuntimeStatus)
+	}
+	lateServer, err := os.FindProcess(int(latePID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lateServer.Release()
+	if err = lateServer.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	waitProcessExit(t, lateServer)
+	var lostLateResult commandResult
+	select {
+	case lostLateResult = <-lateResultChannel:
+	case <-time.After(5 * time.Second):
+		t.Fatal("late-result caller did not observe the project-server crash")
+	}
+	lostLateEnvelope := decodeObject(t, lostLateResult.data)
+	lateCommandID := ""
+	if lostLateCommand, ok := lostLateEnvelope["command"].(map[string]any); ok {
+		lateCommandID, _ = lostLateCommand["command_id"].(string)
+	} else if failure, ok := lostLateEnvelope["error"].(map[string]any); ok {
+		if details, detailsOK := failure["details"].(map[string]any); detailsOK {
+			lateCommandID, _ = details["command_id"].(string)
+		}
+	}
+	if lateCommandID == "" {
+		t.Fatalf("lost report response omitted durable command identity: %#v", lostLateEnvelope)
+	}
+	if err = os.Remove(serviceReportGate + ".enabled"); err != nil {
+		t.Fatal(err)
+	}
+	harness.run(t, project, "server", "up", "-d")
+	lateAPI := harness.api(t, project)
+	lateOperator := lateAPI.operator()
+	waitServiceAvailability(t, lateAPI, lateOperator, serviceID, "ready")
+	lateCommand := waitServiceCommandState(t, lateAPI, lateOperator, lateCommandID, "succeeded")
+	if lateCommand["operation_id"] != "controller.release" || countFixtureEvents(t, codexHome, "thread_started") != 3 ||
+		countFixtureEvents(t, codexHome, "turn_durable") != durableBeforePartial+1 {
+		t.Fatalf("late proof replayed a native effect: %#v", lateCommand)
+	}
+	replayedLate := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "controller.release",
+		"--input", lateInput, "--idempotency-key", "r7a-late-result", "--yes", "--json"))
+	if serviceCommandDocument(t, replayedLate)["command_id"] != lateCommandID {
+		t.Fatalf("late-result idempotency replay changed command identity: %#v", replayedLate)
+	}
 }
 
 const (
@@ -578,6 +651,20 @@ func waitFixtureEventCount(t *testing.T, codexHome, kind string, want int) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("fixture event %s did not reach count %d", kind, want)
+}
+
+func waitFileExists(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("file did not appear: %s", path)
 }
 
 func mustJSON(t *testing.T, value any) []byte {
