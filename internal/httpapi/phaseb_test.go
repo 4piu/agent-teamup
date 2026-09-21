@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -353,5 +354,29 @@ func TestSnapshotEncodeLimitAndErrorMappings(t *testing.T) {
 	encoded, _ := json.Marshal(mapError(fmt.Errorf("wrapped: %w", chat.ErrLiveSessionEnded)))
 	if !bytes.Contains(encoded, []byte("unauthenticated")) {
 		t.Fatalf("terminal live auth mapping=%s", encoded)
+	}
+}
+
+func TestEventRoomAuthenticationFallbackClassification(t *testing.T) {
+	for _, err := range []error{
+		session.ErrUnauthenticated,
+		session.ErrSessionClosed,
+		session.ErrSessionExpired,
+		session.ErrSessionRevoked,
+		fmt.Errorf("wrapped: %w", session.ErrUnauthenticated),
+	} {
+		if !isRoomAuthenticationError(err) {
+			t.Fatalf("expected service-auth fallback for %v", err)
+		}
+	}
+	for _, err := range []error{
+		chat.ErrResourceLimit,
+		chat.ErrServerStopping,
+		chat.ErrSessionFence,
+		errors.New("storage unavailable"),
+	} {
+		if isRoomAuthenticationError(err) {
+			t.Fatalf("unexpected service-auth fallback for %v", err)
+		}
 	}
 }

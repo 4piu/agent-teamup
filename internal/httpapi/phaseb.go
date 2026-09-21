@@ -171,7 +171,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 	registration, auth, roomErr := server.repository.RegisterLive(request.Context(), credential)
 	serviceStream := false
 	if roomErr != nil {
-		if server.serviceAuthentication == nil {
+		if server.serviceAuthentication == nil || !isRoomAuthenticationError(roomErr) {
 			writeError(writer, mapError(roomErr))
 			return
 		}
@@ -297,6 +297,13 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 			lease.Reset(delay)
 		}
 	}
+}
+
+func isRoomAuthenticationError(err error) bool {
+	return errors.Is(err, session.ErrUnauthenticated) ||
+		errors.Is(err, session.ErrSessionClosed) ||
+		errors.Is(err, session.ErrSessionExpired) ||
+		errors.Is(err, session.ErrSessionRevoked)
 }
 
 func eventCursor(request *http.Request) (int64, error) {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
 )
@@ -246,6 +247,50 @@ func TestServiceEventStreamDoesNotRenewOrCreateMemberPresence(t *testing.T) {
 	}
 	if got := queryHTTPCount(t, fixture, "SELECT count(*) FROM logical_sessions"); got != beforeSessions {
 		t.Fatalf("service SSE changed room session count from %d to %d", beforeSessions, got)
+	}
+}
+
+func TestRoomEventStreamCapacityErrorIsNotMaskedByServiceFallback(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	_, _ = installHTTPBridgeFixture(t, fixture, plugins.PermissionEventsRead)
+	roomHandle, _ := bootstrapOperator(t, fixture, true)
+	snapshotResponse := fixture.request(http.MethodGet, "/v1/snapshot", "", roomHandle, nil)
+	var snapshot snapshotDocument
+	decodeResponse(t, snapshotResponse, &snapshot)
+
+	httpServer := httptest.NewServer(fixture.handler)
+	defer httpServer.Close()
+	open := func() *http.Response {
+		request, err := http.NewRequest(http.MethodGet,
+			fmt.Sprintf("%s/v1/events?after_sequence=%d", httpServer.URL, snapshot.ThroughSequence), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", session.AuthorizationScheme+" "+roomHandle)
+		request.Header.Set("Accept", "text/event-stream")
+		response, err := httpServer.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	var streams []*http.Response
+	defer func() {
+		for _, response := range streams {
+			_ = response.Body.Close()
+		}
+	}()
+	for index := 0; index < chat.DefaultMaxSessionStreams; index++ {
+		response := open()
+		streams = append(streams, response)
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("room stream %d status=%d", index, response.StatusCode)
+		}
+	}
+	overflow := open()
+	defer overflow.Body.Close()
+	if overflow.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("overflow room stream status=%d, want %d", overflow.StatusCode, http.StatusTooManyRequests)
 	}
 }
 
