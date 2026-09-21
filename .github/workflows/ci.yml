@@ -64,6 +64,17 @@ jobs:
           (cd conformance/fixture-codex-app-server && GOWORK=off go vet ./...)
           (cd plugins/session-manager && GOWORK=off go vet ./...)
           (cd plugins/webui && GOWORK=off go vet ./...)
+      - name: Enforce first-party plugin public API boundary
+        shell: bash
+        run: |
+          if (cd plugins/session-manager && GOWORK=off go list -deps ./...) | rg -q '^github.com/4piu/agent-teamup/internal/'; then
+            echo "session-manager imports core internal packages"
+            exit 1
+          fi
+          if (cd plugins/webui && GOWORK=off go list -deps ./...) | rg -q '^github.com/4piu/agent-teamup/internal/'; then
+            echo "webui imports core internal packages"
+            exit 1
+          fi
       - name: Test
         env:
           GOTOOLCHAIN: local
