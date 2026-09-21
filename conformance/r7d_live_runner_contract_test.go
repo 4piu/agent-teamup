@@ -4,6 +4,7 @@ package conformance
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
@@ -30,7 +31,11 @@ func TestR7DLiveRunnerPreservesEvidenceAndAgentIsolation(t *testing.T) {
 		`temp_parent=$(realpath -e -- /tmp)`,
 		`TEAMUP_R7D_PREPARE_DONE=0`,
 		`if ((TEAMUP_R7D_PREPARE_DONE == 0))`,
-		`printf '  %s agent %q\n' "$runner" "$TEAMUP_R7D_ROOT"`,
+		`TEAMUP_R7D_RUNNER_SHA256=$(sha256sum "$TEAMUP_R7D_RUNNER"`,
+		`printf '  %s agent %q\n' "$TEAMUP_R7D_RUNNER" "$TEAMUP_R7D_ROOT"`,
+		`-u TEAMUP_R7D_DISCORD_TOKEN_FILE`,
+		`phase ROOT bridge-restart|server-restart|idle-cycle|bridge-disable`,
+		`stamp=$(date -u +%Y%m%dT%H%M%S%NZ)`,
 		`executable_is_live "$TEAMUP_R7D_TEAMUP_BIN"`,
 		`root_has_live_cwd "$root"`,
 	} {
@@ -57,7 +62,11 @@ func TestR7DLiveRunnerPreservesEvidenceAndAgentIsolation(t *testing.T) {
 	}
 	for _, required := range []string{
 		"TEAMUP_R7D_AGENT_CONNECTOR=codex|copilot",
-		"r7d_discord_live_gate.sh agent ROOT",
+		"ROOT/bin/r7d-discord-live-gate agent ROOT",
+		"phase ROOT bridge-restart",
+		"phase ROOT server-restart",
+		"phase ROOT idle-cycle",
+		"phase ROOT bridge-disable",
 		"Exit the disposable Codex/Copilot conversation first",
 	} {
 		if !strings.Contains(string(documentation), required) {
@@ -68,11 +77,12 @@ func TestR7DLiveRunnerPreservesEvidenceAndAgentIsolation(t *testing.T) {
 
 func TestR7DLiveRunnerRefusesPurgeFromInsideDisposableRoot(t *testing.T) {
 	repository := gitOutput(t, "rev-parse", "--show-toplevel")
-	runner := filepath.Join(repository, "dev-notes", "probes", "r7d_discord_live_gate.sh")
+	sourceRunner := filepath.Join(repository, "dev-notes", "probes", "r7d_discord_live_gate.sh")
 	root := filepath.Join(t.TempDir(), "teamup-live.[literal-path]")
 	project := filepath.Join(root, "project")
 	pluginDirectory := filepath.Join(root, "plugin")
 	teamup := filepath.Join(root, "bin", "teamup")
+	runner := filepath.Join(root, "bin", "r7d-discord-live-gate")
 	evidence := filepath.Join(root, "evidence.md")
 
 	for _, directory := range []string{
@@ -91,12 +101,22 @@ func TestR7DLiveRunnerRefusesPurgeFromInsideDisposableRoot(t *testing.T) {
 	if err := os.WriteFile(teamup, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	runnerData, err := os.ReadFile(sourceRunner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(runner, runnerData, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runnerDigest := fmt.Sprintf("%x", sha256.Sum256(runnerData))
 	if err := os.WriteFile(evidence, []byte("# test evidence\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	context := fmt.Sprintf(`TEAMUP_R7D_ROOT=%q
 TEAMUP_R7D_PROJECT=%q
 TEAMUP_R7D_TEAMUP_BIN=%q
+TEAMUP_R7D_RUNNER=%q
+TEAMUP_R7D_RUNNER_SHA256=%q
 TEAMUP_R7D_PLUGIN_DIR=%q
 TEAMUP_R7D_CONFIG=%q
 TEAMUP_R7D_EVIDENCE=%q
@@ -107,7 +127,7 @@ TEAMUP_R7D_XDG_DATA=%q
 TEAMUP_R7D_XDG_STATE=%q
 TEAMUP_R7D_XDG_CACHE=%q
 TEAMUP_R7D_XDG_RUNTIME=%q
-`, root, project, teamup, pluginDirectory, filepath.Join(root, "config.json"), evidence,
+`, root, project, teamup, runner, runnerDigest, pluginDirectory, filepath.Join(root, "config.json"), evidence,
 		filepath.Join(root, "home"), filepath.Join(root, "xdg", "config"),
 		filepath.Join(root, "xdg", "data"), filepath.Join(root, "xdg", "state"),
 		filepath.Join(root, "xdg", "cache"), filepath.Join(root, "xdg", "runtime"))
@@ -125,5 +145,114 @@ TEAMUP_R7D_XDG_RUNTIME=%q
 	}
 	if _, err := os.Stat(root); err != nil {
 		t.Fatalf("cleanup did not retain the guarded root: %v", err)
+	}
+}
+
+func TestR7DLiveRunnerNamedPhasesUsePreparedEnvironment(t *testing.T) {
+	repository := gitOutput(t, "rev-parse", "--show-toplevel")
+	sourceRunner := filepath.Join(repository, "dev-notes", "probes", "r7d_discord_live_gate.sh")
+	root := filepath.Join(t.TempDir(), "teamup-r7d-phases")
+	project := filepath.Join(root, "project")
+	pluginDirectory := filepath.Join(root, "plugin")
+	teamup := filepath.Join(root, "bin", "teamup")
+	runner := filepath.Join(root, "bin", "r7d-discord-live-gate")
+	evidence := filepath.Join(root, "evidence.md")
+	logPath := filepath.Join(root, "teamup-calls.log")
+
+	for _, directory := range []string{
+		project, pluginDirectory, filepath.Dir(teamup), filepath.Join(root, "home"),
+		filepath.Join(root, "xdg", "config"), filepath.Join(root, "xdg", "data"),
+		filepath.Join(root, "xdg", "state"), filepath.Join(root, "xdg", "cache"),
+		filepath.Join(root, "xdg", "runtime"),
+	} {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, ".teamup-r7d-live-owned"), []byte("teamup-r7d-discord-live-v1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeTeamup := `#!/bin/sh
+printf '%s\n' "$*" >>"$TEAMUP_R7D_TEST_LOG"
+if [ "$1 $2" = "service operations" ]; then
+  printf '%s\n' '{"availability":"ready"}'
+elif [ "$1 $2 $3" = "server status --json" ]; then
+  printf '%s\n' '{"state":"not_running"}'
+else
+  printf '%s\n' '{}'
+fi
+`
+	if err := os.WriteFile(teamup, []byte(fakeTeamup), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runnerData, err := os.ReadFile(sourceRunner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(runner, runnerData, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runnerDigest := fmt.Sprintf("%x", sha256.Sum256(runnerData))
+	if err := os.WriteFile(evidence, []byte("# test evidence\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	context := fmt.Sprintf(`TEAMUP_R7D_ROOT=%q
+TEAMUP_R7D_PROJECT=%q
+TEAMUP_R7D_TEAMUP_BIN=%q
+TEAMUP_R7D_RUNNER=%q
+TEAMUP_R7D_RUNNER_SHA256=%q
+TEAMUP_R7D_PLUGIN_DIR=%q
+TEAMUP_R7D_CONFIG=%q
+TEAMUP_R7D_EVIDENCE=%q
+TEAMUP_R7D_AGENT_CONNECTOR=codex
+TEAMUP_R7D_HOME=%q
+TEAMUP_R7D_XDG_CONFIG=%q
+TEAMUP_R7D_XDG_DATA=%q
+TEAMUP_R7D_XDG_STATE=%q
+TEAMUP_R7D_XDG_CACHE=%q
+TEAMUP_R7D_XDG_RUNTIME=%q
+`, root, project, teamup, runner, runnerDigest, pluginDirectory, filepath.Join(root, "config.json"), evidence,
+		filepath.Join(root, "home"), filepath.Join(root, "xdg", "config"),
+		filepath.Join(root, "xdg", "data"), filepath.Join(root, "xdg", "state"),
+		filepath.Join(root, "xdg", "cache"), filepath.Join(root, "xdg", "runtime"))
+	if err := os.WriteFile(filepath.Join(root, "context.env"), []byte(context), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, phase := range []string{"bridge-restart", "server-restart", "idle-cycle", "bridge-disable"} {
+		command := exec.Command(runner, "phase", root, phase)
+		command.Env = append(os.Environ(), "TEAMUP_R7D_TEST_LOG="+logPath)
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("phase %s: %v\n%s", phase, err, output)
+		}
+	}
+	calls, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, required := range []string{
+		"plugin restart teamup.discord-bridge --json",
+		"server down",
+		"server up -d",
+		"server ensure --json",
+		"plugin disable teamup.discord-bridge --json",
+	} {
+		if !bytes.Contains(calls, []byte(required)) {
+			t.Errorf("named lifecycle phases did not execute %q; calls:\n%s", required, calls)
+		}
+	}
+	evidenceData, err := os.ReadFile(evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, heading := range []string{
+		"## Explicit bridge restart",
+		"## Server start after explicit restart",
+		"## On-demand idle shutdown completed",
+		"## Explicit bridge disable",
+	} {
+		if !bytes.Contains(evidenceData, []byte(heading)) {
+			t.Errorf("named lifecycle phase did not record %q", heading)
+		}
 	}
 }
