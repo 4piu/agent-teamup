@@ -204,12 +204,13 @@ func TestProductionSessionRunsOnlyStructuredEvents(t *testing.T) {
 	provider.events <- Event{ID: "9", Command: CommandStatus}
 	close(provider.events)
 	var got []Event
-	err := session.Run(context.Background(), func(_ context.Context, event Event) error {
+	ready := false
+	err := session.Run(context.Background(), func() { ready = true }, func(_ context.Context, event Event) error {
 		got = append(got, event)
 		return nil
 	})
-	if err == nil || !reflect.DeepEqual(got, []Event{{ID: "9", Command: CommandStatus}}) {
-		t.Fatalf("events = %#v, err = %v", got, err)
+	if err == nil || !ready || !reflect.DeepEqual(got, []Event{{ID: "9", Command: CommandStatus}}) {
+		t.Fatalf("ready = %v, events = %#v, err = %v", ready, got, err)
 	}
 }
 

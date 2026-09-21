@@ -126,7 +126,8 @@ type immediateSession struct {
 func (immediateSession) Identity(context.Context) (discord.Identity, error) {
 	return discord.Identity{ApplicationID: "4", GuildID: "1", ChannelID: "2", OwnerUserID: "3", CanViewChannel: true, CanSendMessages: true}, nil
 }
-func (session immediateSession) Run(ctx context.Context, _ discord.EventHandler) error {
+func (session immediateSession) Run(ctx context.Context, ready func(), _ discord.EventHandler) error {
+	ready()
 	if session.block {
 		<-ctx.Done()
 		return ctx.Err()

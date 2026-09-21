@@ -47,12 +47,13 @@ func TestFakeIsDeterministicAndRecordsOpen(t *testing.T) {
 		t.Fatalf("identity = %#v, %v", identity, err)
 	}
 	var got []string
-	err = session.Run(context.Background(), func(_ context.Context, event Event) error {
+	ready := false
+	err = session.Run(context.Background(), func() { ready = true }, func(_ context.Context, event Event) error {
 		got = append(got, event.ID)
 		return nil
 	})
-	if err == nil || !reflect.DeepEqual(got, []string{"2", "1"}) || !reflect.DeepEqual(fake.OpenRequests(), []OpenRequest{request}) {
-		t.Fatalf("run = %v, opens = %#v, err = %v", got, fake.OpenRequests(), err)
+	if err == nil || !ready || !reflect.DeepEqual(got, []string{"2", "1"}) || !reflect.DeepEqual(fake.OpenRequests(), []OpenRequest{request}) {
+		t.Fatalf("ready = %v, run = %v, opens = %#v, err = %v", ready, got, fake.OpenRequests(), err)
 	}
 	if err := session.Close(); err != nil || fake.CloseCount() != 1 {
 		t.Fatalf("close = %d, %v", fake.CloseCount(), err)

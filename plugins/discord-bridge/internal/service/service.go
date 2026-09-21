@@ -94,8 +94,9 @@ func Run(ctx context.Context, client TeamupClient, state State, adapter discord.
 		return fmt.Errorf("read bridge recovery state: %w", err)
 	}
 
+	discordStarted := make(chan struct{}, 1)
 	go func() {
-		err := session.Run(runCtx, options.HandleDiscord)
+		err := session.Run(runCtx, func() { discordStarted <- struct{}{} }, options.HandleDiscord)
 		if runCtx.Err() == nil {
 			if err == nil {
 				err = errors.New("loop exited without cancellation")
@@ -122,12 +123,17 @@ func Run(ctx context.Context, client TeamupClient, state State, adapter discord.
 		}
 	}()
 
-	select {
-	case <-ctx.Done():
-		return nil
-	case err := <-loopErrors:
-		return err
-	case <-streamStarted:
+	for discordStarted != nil || streamStarted != nil {
+		select {
+		case <-ctx.Done():
+			return nil
+		case err := <-loopErrors:
+			return err
+		case <-discordStarted:
+			discordStarted = nil
+		case <-streamStarted:
+			streamStarted = nil
+		}
 	}
 	healthMu.Lock()
 	ready.Store(true)

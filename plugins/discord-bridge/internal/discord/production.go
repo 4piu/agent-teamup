@@ -134,13 +134,14 @@ func (session *productionSession) Identity(ctx context.Context) (Identity, error
 	return identity, nil
 }
 
-func (session *productionSession) Run(ctx context.Context, handler EventHandler) error {
-	if handler == nil {
-		return errors.New("Discord event handler is required")
+func (session *productionSession) Run(ctx context.Context, ready func(), handler EventHandler) error {
+	if ready == nil || handler == nil {
+		return errors.New("Discord ready and event handlers are required")
 	}
 	if err := session.provider.OpenGateway(ctx); err != nil {
 		return errors.New("open Discord Gateway")
 	}
+	ready()
 	for {
 		select {
 		case <-ctx.Done():
