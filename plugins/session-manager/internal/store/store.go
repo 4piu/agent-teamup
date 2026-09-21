@@ -924,7 +924,9 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 	effectiveObservedAt := nullableSetting(b.EffectiveSettings.ObservedAt)
 	b.UpdatedAt = nowTime
 	availabilityObservedAt := now
-	if j.Operation == "worker.configure" && terminal != "outcome_unknown" {
+	configurePreservesAvailability := j.Operation == "worker.configure" && terminal != "outcome_unknown" &&
+		patch.AvailabilityCode == nil && patch.AvailabilityRetryAt == nil && patch.AvailabilitySummary == nil
+	if configurePreservesAvailability {
 		availabilityObservedAt = nullableTime(b.AvailabilityObservedAt)
 	} else {
 		b.AvailabilityObservedAt = &nowTime

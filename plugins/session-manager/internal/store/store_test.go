@@ -314,6 +314,24 @@ func TestConfigurePreservesIndependentStateAxes(t *testing.T) {
 	if done.Revision != reserved.Revision+1 || done.TurnState != "working" || done.AttachmentState != "unknown" || done.AvailabilityCode != "quota_exhausted" || done.AvailabilityObservedAt == nil || done.AvailabilityObservedAt.Format(time.RFC3339Nano) != availabilityObservedAt {
 		t.Fatalf("independent axes changed: %+v", done)
 	}
+
+	failedReserved, _, _, err := s.Reserve(context.Background(), MutationRequest{
+		CommandID: "cmd_configure_axes_failure", InputDigest: digest("configure-axes-failure"), BindingID: binding.ID,
+		Operation: "worker.configure", ExpectedRevision: done.Revision, TargetSettings: &target,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	providerUnavailable := "provider_unavailable"
+	failed, err := s.Complete(context.Background(), "cmd_configure_axes_failure", "failed", Patch{
+		AvailabilityCode: &providerUnavailable, FailureCode: providerUnavailable, FailureSummary: "fresh provider failure",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed.Revision != failedReserved.Revision+1 || failed.AvailabilityCode != providerUnavailable || failed.AvailabilityObservedAt == nil || failed.AvailabilityObservedAt.Format(time.RFC3339Nano) == availabilityObservedAt {
+		t.Fatalf("fresh failed availability was not timestamped: %+v", failed)
+	}
 }
 
 func TestConfigureFailureAndUnknownPreserveSafety(t *testing.T) {
