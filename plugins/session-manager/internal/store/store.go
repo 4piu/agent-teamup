@@ -930,6 +930,26 @@ func (s *Store) Journal(ctx context.Context, id string) (Journal, bool, error) {
 	return j, e == nil, e
 }
 
+func (s *Store) ListIncompleteJournals(ctx context.Context, limit int) ([]Journal, error) {
+	if limit < 1 || limit > 1000 {
+		return nil, errors.New("incomplete journal limit outside 1..1000")
+	}
+	rows, err := s.db.QueryContext(ctx, journalSelect+` WHERE terminal='' ORDER BY created_at,command_id LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]Journal, 0)
+	for rows.Next() {
+		journal, scanErr := scanJournal(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		result = append(result, journal)
+	}
+	return result, rows.Err()
+}
+
 func (s *Store) List(ctx context.Context, after string, limit int) ([]Binding, string, error) {
 	if limit <= 0 || limit > 100 {
 		return nil, "", errors.New("limit outside 1..100")

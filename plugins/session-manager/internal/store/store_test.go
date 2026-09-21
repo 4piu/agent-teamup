@@ -337,6 +337,10 @@ func TestRestartPreservesInFlightReservationForJournalReconciliation(t *testing.
 	if unknown.ActiveCommandID != "cmd_restart_release" || unknown.Revision != reserved.Revision+1 {
 		t.Fatalf("reservation was lost: %+v", unknown)
 	}
+	incomplete, err := s.ListIncompleteJournals(context.Background(), 100)
+	if err != nil || len(incomplete) != 1 || incomplete[0].CommandID != "cmd_restart_release" || incomplete[0].Terminal != "" {
+		t.Fatalf("incomplete journals=%+v err=%v", incomplete, err)
+	}
 	if _, err := s.ReconcileControllerAbsent(context.Background(), binding.ID, unknown.Revision, EvidenceOwnedProcessAbsent); !errors.Is(err, ErrReserved) {
 		t.Fatalf("generic absence bypassed journal: %v", err)
 	}
@@ -346,6 +350,27 @@ func TestRestartPreservesInFlightReservationForJournalReconciliation(t *testing.
 	}
 	if done.ControllerState != "none" || done.TurnState != "idle" || done.AttachmentState != "unknown" || done.ActiveCommandID != "" {
 		t.Fatalf("journal reconciliation=%+v", done)
+	}
+	if incomplete, err = s.ListIncompleteJournals(context.Background(), 100); err != nil || len(incomplete) != 0 {
+		t.Fatalf("terminal journal remained incomplete: %+v %v", incomplete, err)
+	}
+}
+
+func TestIncompleteJournalListIsBounded(t *testing.T) {
+	s := testStore(t, testProjectID)
+	for _, commandID := range []string{"cmd_incomplete_one", "cmd_incomplete_two"} {
+		if _, _, _, err := s.CreateSpawn(context.Background(), spawn(commandID)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed, err := s.ListIncompleteJournals(context.Background(), 1)
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("bounded journals=%+v err=%v", listed, err)
+	}
+	for _, limit := range []int{0, 1001} {
+		if _, err := s.ListIncompleteJournals(context.Background(), limit); err == nil {
+			t.Fatalf("accepted invalid journal limit %d", limit)
+		}
 	}
 }
 
