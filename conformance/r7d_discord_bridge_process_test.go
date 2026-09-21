@@ -1,0 +1,679 @@
+//go:build linux
+
+package conformance
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const (
+	discordFixtureApplication = "4"
+	discordFixtureGuild       = "1"
+	discordFixtureChannel     = "2"
+	discordFixtureOwner       = "3"
+)
+
+type discordProviderAction struct {
+	Path string
+	Body map[string]any
+}
+
+type fakeDiscordProvider struct {
+	t      *testing.T
+	server *http.Server
+	listen net.Listener
+
+	mu              sync.Mutex
+	actions         []discordProviderAction
+	gatewayStop     chan struct{}
+	gatewayCount    int
+	gatewayClosed   int
+	dropNextMessage bool
+	failNextMessage int
+	nextMessageID   int
+	wake            chan struct{}
+	events          chan map[string]any
+}
+
+func startFakeDiscordProvider(t *testing.T, path string) *fakeDiscordProvider {
+	t.Helper()
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := &fakeDiscordProvider{
+		t: t, listen: listener, wake: make(chan struct{}, 1),
+		events: make(chan map[string]any, 32), nextMessageID: 500,
+	}
+	provider.server = &http.Server{Handler: provider, ReadHeaderTimeout: time.Second}
+	go func() {
+		if err := provider.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			select {
+			case provider.wake <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = provider.server.Shutdown(ctx)
+		_ = listener.Close()
+	})
+	return provider
+}
+
+func (provider *fakeDiscordProvider) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	switch request.URL.Path {
+	case "/gateway":
+		provider.serveGateway(writer, request)
+		return
+	case "/profile":
+		body, ok := provider.readAction(writer, request)
+		if !ok {
+			return
+		}
+		if body["guild_id"] != discordFixtureGuild || body["channel_id"] != discordFixtureChannel || body["owner_user_id"] != discordFixtureOwner {
+			http.Error(writer, "scope mismatch", http.StatusForbidden)
+			return
+		}
+		writeProviderJSON(writer, http.StatusOK, map[string]any{
+			"ApplicationID": discordFixtureApplication, "GuildID": discordFixtureGuild,
+			"ChannelID": discordFixtureChannel, "Intents": 0,
+			"CanViewChannel": true, "CanSendMessages": true,
+		})
+		return
+	case "/commands":
+		body, ok := provider.readAction(writer, request)
+		if !ok {
+			return
+		}
+		if body["application_id"] != discordFixtureApplication || body["guild_id"] != discordFixtureGuild ||
+			body["scope"] != "guild" || body["intents"] != json.Number("0") {
+			http.Error(writer, "command profile mismatch", http.StatusBadRequest)
+			return
+		}
+		writer.WriteHeader(http.StatusNoContent)
+		return
+	case "/interaction/respond":
+		if body, ok := provider.readAction(writer, request); ok {
+			if !validEmptyMentions(body) || body["ephemeral"] != true ||
+				(body["kind"] != "deferred" && body["kind"] != "initial") {
+				http.Error(writer, "unsafe interaction response", http.StatusBadRequest)
+				return
+			}
+			writer.WriteHeader(http.StatusNoContent)
+		}
+		return
+	case "/interaction/complete":
+		if body, ok := provider.readAction(writer, request); ok {
+			if !validEmptyMentions(body) || body["ephemeral"] != true || body["content"] == "" {
+				http.Error(writer, "unsafe interaction completion", http.StatusBadRequest)
+				return
+			}
+			writeProviderJSON(writer, http.StatusOK, map[string]string{"id": "400"})
+		}
+		return
+	case "/messages":
+		body, ok := provider.readAction(writer, request)
+		if !ok {
+			return
+		}
+		nonce, _ := body["nonce"].(string)
+		if !validEmptyMentions(body) || body["enforce_nonce"] != true || !strings.HasPrefix(nonce, "tu_") || len(nonce) != 25 {
+			http.Error(writer, "unsafe channel message", http.StatusBadRequest)
+			return
+		}
+		provider.mu.Lock()
+		drop := provider.dropNextMessage
+		provider.dropNextMessage = false
+		failure := provider.failNextMessage
+		provider.failNextMessage = 0
+		provider.nextMessageID++
+		id := provider.nextMessageID
+		provider.mu.Unlock()
+		if drop {
+			if hijacker, ok := writer.(http.Hijacker); ok {
+				connection, _, err := hijacker.Hijack()
+				if err == nil {
+					_ = connection.Close()
+					return
+				}
+			}
+			http.Error(writer, "lost response", http.StatusInternalServerError)
+			return
+		}
+		if failure != 0 {
+			http.Error(writer, "scripted provider rejection", failure)
+			return
+		}
+		writeProviderJSON(writer, http.StatusOK, map[string]any{"id": strconv.Itoa(id)})
+		return
+	default:
+		http.NotFound(writer, request)
+	}
+}
+
+func validEmptyMentions(body map[string]any) bool {
+	mentions, ok := body["allowed_mentions"].(map[string]any)
+	if !ok || len(mentions) != 1 {
+		return false
+	}
+	parse, ok := mentions["parse"].([]any)
+	return ok && len(parse) == 0
+}
+
+func (provider *fakeDiscordProvider) readAction(writer http.ResponseWriter, request *http.Request) (map[string]any, bool) {
+	if request.Method != http.MethodPost || request.Header.Get("Content-Type") != "application/json" {
+		http.Error(writer, "invalid request", http.StatusBadRequest)
+		return nil, false
+	}
+	decoder := json.NewDecoder(io.LimitReader(request.Body, 64<<10))
+	decoder.UseNumber()
+	var body map[string]any
+	if err := decoder.Decode(&body); err != nil || body == nil {
+		http.Error(writer, "invalid JSON", http.StatusBadRequest)
+		return nil, false
+	}
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		http.Error(writer, "trailing JSON", http.StatusBadRequest)
+		return nil, false
+	}
+	provider.record(discordProviderAction{Path: request.URL.Path, Body: body})
+	return body, true
+}
+
+func (provider *fakeDiscordProvider) serveGateway(writer http.ResponseWriter, request *http.Request) {
+	if request.Method != http.MethodGet {
+		http.Error(writer, "invalid request", http.StatusBadRequest)
+		return
+	}
+	flusher, ok := writer.(http.Flusher)
+	if !ok {
+		http.Error(writer, "stream unsupported", http.StatusInternalServerError)
+		return
+	}
+	stop := make(chan struct{})
+	provider.mu.Lock()
+	provider.gatewayCount++
+	provider.gatewayStop = stop
+	provider.mu.Unlock()
+	defer func() {
+		provider.mu.Lock()
+		provider.gatewayClosed++
+		provider.mu.Unlock()
+		provider.signal()
+	}()
+	provider.signal()
+	writer.Header().Set("Content-Type", "application/x-ndjson")
+	writer.WriteHeader(http.StatusOK)
+	flusher.Flush()
+	for {
+		select {
+		case <-request.Context().Done():
+			return
+		case <-stop:
+			return
+		case event := <-provider.events:
+			data, err := json.Marshal(event)
+			if err != nil {
+				provider.t.Errorf("marshal fake Discord event: %v", err)
+				return
+			}
+			if _, err := writer.Write(append(data, '\n')); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
+}
+
+func (provider *fakeDiscordProvider) record(action discordProviderAction) {
+	provider.mu.Lock()
+	provider.actions = append(provider.actions, action)
+	provider.mu.Unlock()
+	provider.signal()
+}
+
+func (provider *fakeDiscordProvider) signal() {
+	select {
+	case provider.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (provider *fakeDiscordProvider) waitGateway(count int) {
+	provider.t.Helper()
+	provider.waitUntil(func() bool {
+		provider.mu.Lock()
+		defer provider.mu.Unlock()
+		return provider.gatewayCount >= count
+	}, "Discord Gateway connection")
+}
+
+func (provider *fakeDiscordProvider) waitGatewayClosed(count int) {
+	provider.t.Helper()
+	provider.waitUntil(func() bool {
+		provider.mu.Lock()
+		defer provider.mu.Unlock()
+		return provider.gatewayClosed >= count
+	}, "Discord Gateway closure")
+}
+
+func (provider *fakeDiscordProvider) waitActions(path string, count int) []discordProviderAction {
+	provider.t.Helper()
+	var found []discordProviderAction
+	provider.waitUntil(func() bool {
+		provider.mu.Lock()
+		defer provider.mu.Unlock()
+		found = found[:0]
+		for _, action := range provider.actions {
+			if action.Path == path {
+				found = append(found, action)
+			}
+		}
+		return len(found) >= count
+	}, path+" action")
+	return append([]discordProviderAction(nil), found...)
+}
+
+func (provider *fakeDiscordProvider) actionCount(path string) int {
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	count := 0
+	for _, action := range provider.actions {
+		if action.Path == path {
+			count++
+		}
+	}
+	return count
+}
+
+func (provider *fakeDiscordProvider) waitUntil(condition func() bool, description string) {
+	deadline := time.NewTimer(7 * time.Second)
+	defer deadline.Stop()
+	for !condition() {
+		select {
+		case <-provider.wake:
+		case <-deadline.C:
+			provider.t.Fatalf("timed out waiting for %s", description)
+		}
+	}
+}
+
+func (provider *fakeDiscordProvider) emit(event map[string]any) {
+	provider.t.Helper()
+	select {
+	case provider.events <- event:
+	case <-time.After(time.Second):
+		provider.t.Fatal("fake Discord event queue is full")
+	}
+}
+
+func (provider *fakeDiscordProvider) disconnect() {
+	provider.mu.Lock()
+	stop := provider.gatewayStop
+	provider.gatewayStop = nil
+	provider.mu.Unlock()
+	if stop != nil {
+		close(stop)
+	}
+}
+
+func (provider *fakeDiscordProvider) dropMessageResponse() {
+	provider.mu.Lock()
+	provider.dropNextMessage = true
+	provider.mu.Unlock()
+}
+
+func (provider *fakeDiscordProvider) failMessage(status int) {
+	provider.mu.Lock()
+	provider.failNextMessage = status
+	provider.mu.Unlock()
+}
+
+func writeProviderJSON(writer http.ResponseWriter, status int, value any) {
+	writer.Header().Set("Content-Type", "application/json")
+	writer.WriteHeader(status)
+	_ = json.NewEncoder(writer).Encode(value)
+}
+
+func buildDiscordBridgeFixture(t *testing.T, output string) {
+	t.Helper()
+	command := exec.Command("go", "build", "-tags", "teamup_discord_fixture", "-o", output, "./cmd/teamup-discord-bridge")
+	command.Dir = filepath.Join("..", "plugins", "discord-bridge")
+	command.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	if data, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("build Discord bridge fixture: %v\n%s", err, data)
+	}
+}
+
+func discordInteraction(id, command string, options []map[string]any) map[string]any {
+	values := make([]any, len(options))
+	for index := range options {
+		values[index] = options[index]
+	}
+	return map[string]any{
+		"ID": id, "ApplicationID": discordFixtureApplication, "GuildID": discordFixtureGuild,
+		"ChannelID": discordFixtureChannel, "UserID": discordFixtureOwner, "Token": "token-" + id,
+		"Command": command, "Options": values, "Malformed": false,
+	}
+}
+
+func discordStringOption(name, value string) map[string]any {
+	return map[string]any{"Name": name, "Kind": "string", "String": value, "Integer": 0}
+}
+
+func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping composed Discord bridge process")
+	}
+	harness := newConformanceHarness(t)
+	project := harness.project(t, "discord-bridge-process")
+	harness.run(t, project, "server", "up", "-d")
+	api := harness.api(t, project)
+	operator := api.operator()
+
+	status, memberPage := api.request(http.MethodGet, "/v1/members", nil, operator)
+	members, _ := memberPage["members"].([]any)
+	if status != http.StatusOK || len(members) != 1 {
+		t.Fatalf("initial members status=%d response=%#v", status, memberPage)
+	}
+	human := members[0].(map[string]any)
+	humanID := human["id"].(string)
+	status, channelPage := api.request(http.MethodGet, "/v1/channels", nil, operator)
+	channels, _ := channelPage["channels"].([]any)
+	if status != http.StatusOK || len(channels) != 1 {
+		t.Fatalf("initial channels status=%d response=%#v", status, channelPage)
+	}
+	channelID := channels[0].(map[string]any)["id"].(string)
+
+	pluginDirectory := filepath.Join(harness.root, "discord-plugin")
+	stateDirectory := filepath.Join(pluginDirectory, "state")
+	if err := os.MkdirAll(stateDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(pluginDirectory, "teamup-discord-bridge")
+	buildDiscordBridgeFixture(t, binary)
+	manifest, err := os.ReadFile(filepath.Join("..", "plugins", "discord-bridge", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(pluginDirectory, "manifest.json")
+	if err := os.WriteFile(manifestPath, manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	provider := startFakeDiscordProvider(t, filepath.Join(harness.root, "discord.sock"))
+	tokenPath := filepath.Join(pluginDirectory, "token")
+	if err := os.WriteFile(tokenPath, []byte("teamup-fixture-unix:"+filepath.Join(harness.root, "discord.sock")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(pluginDirectory, "config.json")
+	config, err := json.Marshal(map[string]any{
+		"format_version": 1, "discord_guild_id": discordFixtureGuild,
+		"discord_channel_id": discordFixtureChannel, "discord_owner_user_id": discordFixtureOwner,
+		"bot_token_path": tokenPath, "state_directory": stateDirectory,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, config, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
+	enabled := harness.run(t, project, "plugin", "enable", "teamup.discord-bridge", "--startup", "manual", "--config", configPath, "--json")
+	serviceID := serviceIDFromEnablement(t, enabled)
+	harness.run(t, project, "plugin", "restart", "teamup.discord-bridge", "--json")
+	provider.waitGateway(1)
+	waitServiceAvailability(t, api, operator, serviceID, "ready")
+	if provider.actionCount("/commands") != 1 {
+		t.Fatalf("guild command registration count=%d", provider.actionCount("/commands"))
+	}
+
+	status, member := api.request(http.MethodGet, "/v1/members/"+humanID, nil, operator)
+	if status != http.StatusOK || member["online"] != false {
+		t.Fatalf("Discord bridge created human presence status=%d member=%#v", status, member)
+	}
+	runtimeStatus := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	if runtimeStatus["presence_demand"] != false || runtimeStatus["manual_hold"] != true {
+		t.Fatalf("Discord bridge created idle demand: %#v", runtimeStatus)
+	}
+
+	provider.emit(discordInteraction("101", "status", nil))
+	provider.waitActions("/interaction/complete", 1)
+	if provider.actionCount("/interaction/respond") != 1 {
+		t.Fatalf("status was not deferred exactly once: %d", provider.actionCount("/interaction/respond"))
+	}
+	statusResult := provider.waitActions("/interaction/complete", 1)[0].Body["content"].(string)
+	if !strings.Contains(statusResult, "Teamup") || !strings.Contains(statusResult, "Discord") {
+		t.Fatalf("unexpected status result: %q", statusResult)
+	}
+
+	wrong := discordInteraction("102", "status", nil)
+	wrong["UserID"] = "999"
+	beforeResponses := provider.actionCount("/interaction/respond") + provider.actionCount("/interaction/complete")
+	provider.emit(wrong)
+	time.Sleep(150 * time.Millisecond)
+	if after := provider.actionCount("/interaction/respond") + provider.actionCount("/interaction/complete"); after != beforeResponses {
+		t.Fatalf("wrong-scope interaction received a response: before=%d after=%d", beforeResponses, after)
+	}
+
+	sendEvent := discordInteraction("103", "send", []map[string]any{
+		discordStringOption("channel", channelID), discordStringOption("recipient", humanID),
+		discordStringOption("content", "remote composed hello"), discordStringOption("importance", "normal"),
+	})
+	provider.emit(sendEvent)
+	provider.waitActions("/interaction/complete", 2)
+	provider.waitActions("/messages", 1)
+	message := findComposedMessage(t, api, operator, "remote composed hello")
+	source, _ := message["source"].(map[string]any)
+	if message["sender_member_id"] != humanID || source["service_id"] != serviceID ||
+		source["plugin_id"] != "teamup.discord-bridge" || source["external_system"] != "discord" ||
+		source["external_actor_ref"] != discordFixtureOwner {
+		t.Fatalf("remote attribution=%#v", message)
+	}
+
+	// Gateway replay updates the same interaction result but cannot admit a
+	// second Teamup message or create a second outbound mirror.
+	provider.emit(sendEvent)
+	provider.waitActions("/interaction/complete", 3)
+	time.Sleep(100 * time.Millisecond)
+	if matches := countComposedMessages(t, api, operator, "remote composed hello"); matches != 1 {
+		t.Fatalf("duplicate interaction admitted %d messages", matches)
+	}
+	if provider.actionCount("/messages") != 1 {
+		t.Fatalf("duplicate interaction created %d outbound messages", provider.actionCount("/messages"))
+	}
+
+	provider.emit(discordInteraction("104", "recent", nil))
+	recent := provider.waitActions("/interaction/complete", 4)[3].Body["content"].(string)
+	if !strings.Contains(recent, "remote composed hello") {
+		t.Fatalf("recent omitted human-addressed history: %q", recent)
+	}
+
+	// A confirmed outbound survives a provider disconnect and exact plugin
+	// restart without another Discord effect.
+	provider.disconnect()
+	waitServiceAvailability(t, api, operator, serviceID, "offline")
+	harness.run(t, project, "plugin", "restart", "teamup.discord-bridge", "--json")
+	provider.waitGateway(2)
+	waitServiceAvailability(t, api, operator, serviceID, "ready")
+	time.Sleep(100 * time.Millisecond)
+	if provider.actionCount("/messages") != 1 {
+		t.Fatalf("restart replayed confirmed outbound: %d", provider.actionCount("/messages"))
+	}
+
+	// Once a provider request is observed but its response is lost, the bridge
+	// records an unknown terminal outcome and never retries it after restart.
+	provider.dropMessageResponse()
+	status, attached := api.request(http.MethodPost, "/v1/sessions/agent", map[string]any{
+		"adapter_id": "fixture.local", "adapter_version": "1", "subject_namespace": "fixture",
+		"subject_value": "discord-unknown-writer", "display_name": "Discord test writer",
+	}, "")
+	if status != http.StatusCreated {
+		t.Fatalf("agent bootstrap status=%d response=%#v", status, attached)
+	}
+	agentHandle := attached["session_handle"].(string)
+	status, sent := api.requestHeaders(http.MethodPost, "/v1/messages", map[string]any{
+		"channel_id": channelID, "recipient_member_ids": []string{humanID}, "importance": "normal",
+		"content": map[string]any{"format": "text/plain", "text": "unknown outbound effect"},
+	}, agentHandle, map[string]string{"Idempotency-Key": "r7d-composed-unknown"})
+	if status != http.StatusCreated {
+		t.Fatalf("agent message status=%d response=%#v", status, sent)
+	}
+	status, _ = api.request(http.MethodDelete, "/v1/session", nil, agentHandle)
+	if status != http.StatusNoContent {
+		t.Fatalf("agent close status=%d", status)
+	}
+	provider.waitActions("/messages", 2)
+	harness.run(t, project, "plugin", "restart", "teamup.discord-bridge", "--json")
+	provider.waitGateway(3)
+	waitServiceAvailability(t, api, operator, serviceID, "ready")
+	time.Sleep(100 * time.Millisecond)
+	if provider.actionCount("/messages") != 2 {
+		t.Fatalf("unknown provider effect was replayed: %d", provider.actionCount("/messages"))
+	}
+
+	// Provider throttling is also conservative: no automatic second request is
+	// made when the adapter cannot prove a safe, provider-guided retry.
+	provider.failMessage(http.StatusTooManyRequests)
+	status, attached = api.request(http.MethodPost, "/v1/sessions/agent", map[string]any{
+		"adapter_id": "fixture.local", "adapter_version": "1", "subject_namespace": "fixture",
+		"subject_value": "discord-rate-writer", "display_name": "Discord rate writer",
+	}, "")
+	if status != http.StatusCreated {
+		t.Fatalf("rate agent bootstrap status=%d response=%#v", status, attached)
+	}
+	agentHandle = attached["session_handle"].(string)
+	status, sent = api.requestHeaders(http.MethodPost, "/v1/messages", map[string]any{
+		"channel_id": channelID, "recipient_member_ids": []string{humanID}, "importance": "normal",
+		"content": map[string]any{"format": "text/plain", "text": "rate limited outbound"},
+	}, agentHandle, map[string]string{"Idempotency-Key": "r7d-composed-rate"})
+	if status != http.StatusCreated {
+		t.Fatalf("rate agent message status=%d response=%#v", status, sent)
+	}
+	status, _ = api.request(http.MethodDelete, "/v1/session", nil, agentHandle)
+	if status != http.StatusNoContent {
+		t.Fatalf("rate agent close status=%d", status)
+	}
+	provider.waitActions("/messages", 3)
+	time.Sleep(100 * time.Millisecond)
+	if provider.actionCount("/messages") != 3 {
+		t.Fatalf("rate-limited provider request retried automatically: %d", provider.actionCount("/messages"))
+	}
+
+	// A project-server restart tears the bridge down. Manual startup does not
+	// silently restore remote reachability; the supervisor/user must start it.
+	harness.run(t, project, "server", "down", "--force")
+	harness.run(t, project, "server", "up", "-d")
+	api = harness.api(t, project)
+	operator = api.operator()
+	time.Sleep(150 * time.Millisecond)
+	if provider.actionCount("/commands") != 3 {
+		t.Fatalf("manual bridge restarted with the server: registrations=%d", provider.actionCount("/commands"))
+	}
+	harness.run(t, project, "plugin", "restart", "teamup.discord-bridge", "--json")
+	provider.waitGateway(4)
+	waitServiceAvailability(t, api, operator, serviceID, "ready")
+	time.Sleep(100 * time.Millisecond)
+	if provider.actionCount("/messages") != 3 {
+		t.Fatalf("server restart replayed terminal outbound: %d", provider.actionCount("/messages"))
+	}
+
+	harness.run(t, project, "plugin", "disable", "teamup.discord-bridge", "--json")
+	provider.waitGatewayClosed(4)
+	waitComposedServiceGone(t, api, operator, serviceID)
+	status, member = api.request(http.MethodGet, "/v1/members/"+humanID, nil, operator)
+	if status != http.StatusOK || member["online"] != false {
+		t.Fatalf("disable changed human presence status=%d member=%#v", status, member)
+	}
+}
+
+func waitComposedServiceGone(t *testing.T, api *externalAPI, operator, serviceID string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		status, response := api.request(http.MethodGet, "/v1/services/"+serviceID, nil, operator)
+		service, _ := response["service"].(map[string]any)
+		if status == http.StatusNotFound || (status == http.StatusOK && service["availability"] == "offline") {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("service %s remained visible after disable", serviceID)
+}
+
+func findComposedMessage(t *testing.T, api *externalAPI, operator, content string) map[string]any {
+	t.Helper()
+	status, page := api.request(http.MethodGet, "/v1/messages?limit=100", nil, operator)
+	if status != http.StatusOK {
+		t.Fatalf("list composed messages status=%d response=%#v", status, page)
+	}
+	for _, item := range page["messages"].([]any) {
+		message := item.(map[string]any)
+		body, _ := message["content"].(map[string]any)
+		if body["text"] == content {
+			return message
+		}
+	}
+	t.Fatalf("message %q not found", content)
+	return nil
+}
+
+func countComposedMessages(t *testing.T, api *externalAPI, operator, content string) int {
+	t.Helper()
+	status, page := api.request(http.MethodGet, "/v1/messages?limit=100", nil, operator)
+	if status != http.StatusOK {
+		t.Fatalf("list composed messages status=%d response=%#v", status, page)
+	}
+	count := 0
+	for _, item := range page["messages"].([]any) {
+		message := item.(map[string]any)
+		body, _ := message["content"].(map[string]any)
+		if body["text"] == content {
+			count++
+		}
+	}
+	return count
+}
+
+func TestR7DDiscordFixtureBinaryHasNoRuntimeSelector(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping Discord bridge binary comparison")
+	}
+	directory := t.TempDir()
+	production := filepath.Join(directory, "production")
+	fixture := filepath.Join(directory, "fixture")
+	buildBinary(t, filepath.Join("..", "plugins", "discord-bridge"), production, "./cmd/teamup-discord-bridge")
+	buildDiscordBridgeFixture(t, fixture)
+	productionData, err := os.ReadFile(production)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(productionData, []byte("teamup-fixture-unix:")) {
+		t.Fatal("production Discord bridge contains the fixture provider selector")
+	}
+	fixtureData, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(fixtureData, []byte("teamup-fixture-unix:")) {
+		t.Fatal("tagged Discord bridge omitted the fixture provider")
+	}
+}
