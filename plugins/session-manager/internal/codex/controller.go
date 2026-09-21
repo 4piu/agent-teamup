@@ -212,6 +212,38 @@ func (c *Controller) Read(ctx context.Context, threadID string, includeTurns boo
 	return decodeThread(envelope.Thread, threadID, "")
 }
 
+// HasDurableUserItem checks the persisted thread projection for the exact
+// client correlation submitted with turn/start. A start response or live item
+// notification alone is not durable evidence on the pinned Codex version.
+func HasDurableUserItem(thread Thread, turnID, correlation string) (bool, error) {
+	if !canonicalID.MatchString(thread.ID) || !canonicalID.MatchString(turnID) || !validBounded(correlation, 256) {
+		return false, errors.New("invalid durable correlation query")
+	}
+	for _, turn := range thread.Turns {
+		if turn.ID != turnID {
+			continue
+		}
+		var items []struct {
+			Type     string  `json:"type"`
+			ClientID *string `json:"clientId"`
+		}
+		if len(turn.Items) == 0 || json.Unmarshal(turn.Items, &items) != nil {
+			return false, &ControllerError{Kind: ErrorProtocol, Method: "thread/read", Message: "invalid persisted turn items"}
+		}
+		matches := 0
+		for _, item := range items {
+			if item.Type == "userMessage" && item.ClientID != nil && *item.ClientID == correlation {
+				matches++
+			}
+		}
+		if matches > 1 {
+			return false, &ControllerError{Kind: ErrorProtocol, Method: "thread/read", Message: "duplicate persisted correlation"}
+		}
+		return matches == 1, nil
+	}
+	return false, nil
+}
+
 func (c *Controller) StartOnboarding(ctx context.Context, threadID, correlation, text string) (Turn, error) {
 	if !canonicalID.MatchString(threadID) || !validBounded(correlation, 256) || !validBounded(text, 16<<10) {
 		return Turn{}, errors.New("invalid onboarding input")

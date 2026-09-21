@@ -55,6 +55,13 @@ func TestHappyStartDurableTerminalReadAndResume(t *testing.T) {
 	if !strings.Contains(string(encoded), "corr-happy") {
 		t.Fatalf("read omitted correlation: %s", encoded)
 	}
+	durable, err := HasDurableUserItem(read, turn.ID, "corr-happy")
+	if err != nil || !durable {
+		t.Fatalf("durable correlation=%v err=%v", durable, err)
+	}
+	if durable, err = HasDurableUserItem(read, turn.ID, "different-correlation"); err != nil || durable {
+		t.Fatalf("unmatched correlation=%v err=%v", durable, err)
+	}
 	seen := map[string]bool{}
 	for len(seen) < 3 {
 		event, err := controller.NextNotification(testContext(t))
