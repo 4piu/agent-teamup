@@ -21,6 +21,10 @@ jobs:
         run: |
           go mod download
           go mod verify
+          (cd conformance/fixture-connector && GOWORK=off go mod download && GOWORK=off go mod verify)
+          (cd conformance/fixture-plugin && GOWORK=off go mod download && GOWORK=off go mod verify)
+          (cd conformance/fixture-codex-app-server && GOWORK=off go mod download && GOWORK=off go mod verify)
+          (cd plugins/session-manager && GOWORK=off go mod download && GOWORK=off go mod verify)
       - name: Check formatting
         shell: bash
         run: |
@@ -38,6 +42,9 @@ jobs:
         run: |
           go vet ./...
           (cd conformance/fixture-connector && GOWORK=off go vet ./...)
+          (cd conformance/fixture-plugin && GOWORK=off go vet ./...)
+          (cd conformance/fixture-codex-app-server && GOWORK=off go vet ./...)
+          (cd plugins/session-manager && GOWORK=off go vet ./...)
       - name: Test
         env:
           GOTOOLCHAIN: local
@@ -46,6 +53,9 @@ jobs:
         run: |
           go test ./...
           (cd conformance/fixture-connector && GOWORK=off go test ./...)
+          (cd conformance/fixture-plugin && GOWORK=off go test ./...)
+          (cd conformance/fixture-codex-app-server && GOWORK=off go test ./...)
+          (cd plugins/session-manager && GOWORK=off go test ./...)
       - name: Race-sensitive core tests
         env:
           GOTOOLCHAIN: local
@@ -54,6 +64,9 @@ jobs:
         run: |
           go test -race ./conformance ./internal/chat ./internal/httpapi ./internal/runtime
           (cd conformance/fixture-connector && GOWORK=off go test -race ./...)
+          (cd conformance/fixture-plugin && GOWORK=off go test -race ./...)
+          (cd conformance/fixture-codex-app-server && GOWORK=off go test -race ./...)
+          (cd plugins/session-manager && GOWORK=off go test -race ./...)
       - name: CGO-disabled test and static build
         env:
           GOTOOLCHAIN: local
@@ -64,3 +77,6 @@ jobs:
           go test ./...
           go build -o /tmp/teamup ./cmd/teamup
           (cd conformance/fixture-connector && GOWORK=off go test ./... && GOWORK=off go build -o /tmp/teamup-fixture-connector .)
+          (cd conformance/fixture-plugin && GOWORK=off go test ./... && GOWORK=off go build -o /tmp/teamup-fixture-plugin .)
+          (cd conformance/fixture-codex-app-server && GOWORK=off go test ./... && GOWORK=off go build -o /tmp/teamup-fixture-codex-app-server .)
+          (cd plugins/session-manager && GOWORK=off go test ./...)
