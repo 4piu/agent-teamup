@@ -40,6 +40,30 @@ type pluginReleaseEntry struct {
 	data   []byte
 }
 
+func TestR8PluginReleaseBuilderRequiresProjectLicense(t *testing.T) {
+	repository := gitOutput(t, "rev-parse", "--show-toplevel")
+	root := t.TempDir()
+	source := filepath.Join(root, "source")
+	if err := os.Mkdir(source, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exportGitHead(t, repository, source)
+	if err := os.Remove(filepath.Join(source, "LICENSE")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	outputDirectory := filepath.Join(root, "output")
+	builder := exec.Command(filepath.Join(source, "scripts", "build-plugin-release.sh"),
+		"session-manager", "0.0.0-conformance", strings.Repeat("0", 40), "0", outputDirectory)
+	builder.Dir = source
+	output, err := builder.CombinedOutput()
+	if err == nil || !bytes.Contains(output, []byte("repository LICENSE must exist")) {
+		t.Fatalf("missing project license result: err=%v\n%s", err, output)
+	}
+	if _, err := os.Stat(outputDirectory); !os.IsNotExist(err) {
+		t.Fatalf("missing-license build created output directory: %v", err)
+	}
+}
+
 func TestR8PluginReleasesAreReproducibleAndRegistrable(t *testing.T) {
 	if testing.Short() || os.Getenv("TEAMUP_RUN_PLUGIN_RELEASE_CONFORMANCE") != "1" {
 		t.Skip("set TEAMUP_RUN_PLUGIN_RELEASE_CONFORMANCE=1 to build every optional plugin artifact")

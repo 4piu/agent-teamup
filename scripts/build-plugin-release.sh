@@ -177,12 +177,11 @@ development_version='"plugin_version": "0.1.0-dev"'
   fail "source manifest must contain exactly one development plugin_version"
 sed "s/\"plugin_version\": \"0.1.0-dev\"/\"plugin_version\": \"$version\"/" \
   "$manifest_source" >"$manifest"
-grep -Fq -- "\"plugin_id\": \"$plugin_id\"" "$manifest" || fail "stamped manifest has unexpected plugin_id"
-grep -Fq -- "\"component_kind\": \"$component_kind\"" "$manifest" || fail "stamped manifest has unexpected component_kind"
-grep -Fq -- "\"plugin_version\": \"$version\"" "$manifest" || fail "stamped manifest has unexpected plugin_version"
-grep -Fq -- "\"executable\": \"$binary_name\"" "$manifest" || fail "stamped manifest has unexpected entrypoint"
-grep -Fq -- '"min": 1' "$manifest" || fail "stamped manifest has unexpected minimum protocol"
-grep -Fq -- '"max": 1' "$manifest" || fail "stamped manifest has unexpected maximum protocol"
+(
+  cd -- "$repo_dir"
+  GOTOOLCHAIN=local GOWORK=off go run ./scripts/validate-plugin-release-manifest.go \
+    "$manifest" "$plugin_id" "$component_kind" "$version" "$binary_name"
+) || fail "stamped manifest failed strict release validation"
 
 install -m 0644 -- "$license_source" "$stage_dir/LICENSE"
 install -m 0644 -- "$notice_source" "$stage_dir/THIRD_PARTY_NOTICES.txt"
