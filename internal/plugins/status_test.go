@@ -19,10 +19,10 @@ func TestEvaluateRegistrationAndEnablementStates(t *testing.T) {
 	})
 
 	t.Run("inactive with exact grant", func(t *testing.T) {
-		registration, enablement := statusFixture(t, []string{"service.publish", "room.read"})
+		registration, enablement := statusFixture(t, []string{"service.publish", "room.read", "bridge.messages"})
 		status := Evaluate(&registration, &enablement)
 		if status.State != PluginStateInactive || !status.Enabled ||
-			!slicesEqual(status.EffectivePermissions, []Permission{PermissionRoomRead, PermissionServicePublish}) {
+			!slicesEqual(status.EffectivePermissions, []Permission{PermissionBridgeMessages, PermissionRoomRead, PermissionServicePublish}) {
 			t.Fatalf("status = %#v", status)
 		}
 	})

@@ -189,7 +189,7 @@ func validPermissionSet(permissions []Permission) bool {
 	seen := make(map[Permission]struct{}, len(permissions))
 	for _, permission := range permissions {
 		switch permission {
-		case PermissionServicePublish, PermissionServiceCommands, PermissionRoomRead, PermissionEventsRead:
+		case PermissionServicePublish, PermissionServiceCommands, PermissionRoomRead, PermissionEventsRead, PermissionBridgeMessages:
 		default:
 			return false
 		}
