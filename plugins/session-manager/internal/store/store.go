@@ -423,7 +423,11 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 	}
 	if request.Operation == "controller.release" && b.ControllerState == "none" && b.TurnState == "idle" {
 		now := time.Now().UTC().Format(time.RFC3339Nano)
-		_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,terminal,resulting_revision,created_at,updated_at) VALUES(?,?,?,?,?,'terminal','succeeded',?,?,?)`, request.CommandID, request.InputDigest, request.Operation, b.ID, b.Revision, b.Revision, now, now)
+		result, marshalErr := json.Marshal(b.Projection())
+		if marshalErr != nil {
+			return Binding{}, Journal{}, false, marshalErr
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,terminal,result,resulting_revision,created_at,updated_at) VALUES(?,?,?,?,?,'terminal','succeeded',?,?,?,?)`, request.CommandID, request.InputDigest, request.Operation, b.ID, b.Revision, result, b.Revision, now, now)
 		if err != nil {
 			return Binding{}, Journal{}, false, err
 		}
@@ -739,14 +743,18 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 		}
 	}
 	b.Revision++
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	nowTime := time.Now().UTC()
+	now := nowTime.Format(time.RFC3339Nano)
 	lastAcquired, lastReleased, lastOnline := nullableTime(b.LastAcquiredAt), nullableTime(b.LastReleasedAt), nullableTime(b.LastOnlineAt)
 	if terminal == "succeeded" && (j.Operation == "worker.spawn" || j.Operation == "controller.acquire") {
 		lastAcquired = now
 		lastOnline = now
+		b.LastAcquiredAt = &nowTime
+		b.LastOnlineAt = &nowTime
 	}
 	if terminal == "succeeded" && j.Operation == "controller.release" {
 		lastReleased = now
+		b.LastReleasedAt = &nowTime
 	}
 	lastFailure, failureCode, failureSummary := nullableTime(b.LastFailureAt), nullableString(b.LastFailure), nullableFailureSummary(b.LastFailure)
 	if terminal != "succeeded" {
@@ -755,6 +763,14 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 		failureSummary = patch.FailureSummary
 	}
 	effectiveObservedAt := nullableSetting(b.EffectiveSettings.ObservedAt)
+	b.UpdatedAt = nowTime
+	b.AvailabilityObservedAt = &nowTime
+	if terminal == "succeeded" && len(patch.Result) == 0 {
+		patch.Result, e = json.Marshal(b.Projection())
+		if e != nil {
+			return Binding{}, e
+		}
+	}
 	result, e := tx.ExecContext(ctx, `UPDATE bindings SET native_locator=NULLIF(?,''),member_id=NULLIF(?,''),revision=?,binding_state=?,conversation_state=?,controller_state=?,turn_state=?,attachment_state=?,availability_code=?,availability_observed_at=?,availability_retry_at=NULLIF(?,''),availability_summary=NULLIF(?,''),effective_model=NULLIF(?,''),effective_reasoning_effort=NULLIF(?,''),effective_sandbox=NULLIF(?,''),effective_account_context=NULLIF(?,''),effective_settings_observed_at=NULLIF(?,''),active_command_id=NULL,updated_at=?,last_acquired_at=NULLIF(?,''),last_released_at=NULLIF(?,''),last_online_at=NULLIF(?,''),last_failure_at=NULLIF(?,''),last_failure_code=NULLIF(?,''),last_failure_summary=NULLIF(?,'') WHERE id=? AND active_command_id=?`, b.NativeLocator, b.MemberID, b.Revision, b.BindingState, b.ConversationState, b.ControllerState, b.TurnState, b.AttachmentState, b.AvailabilityCode, now, nullableTime(b.AvailabilityRetryAt), b.AvailabilitySummary, nullableSetting(b.EffectiveSettings.Model), nullableSetting(b.EffectiveSettings.ReasoningEffort), nullableSetting(b.EffectiveSettings.Sandbox), nullableSetting(b.EffectiveSettings.AccountContext), effectiveObservedAt, now, lastAcquired, lastReleased, lastOnline, lastFailure, failureCode, failureSummary, b.ID, commandID)
 	if isUnique(e) {
 		return Binding{}, ErrIdentity

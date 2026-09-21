@@ -418,9 +418,41 @@ func TestAlreadyReleasedIsJournaledNoOp(t *testing.T) {
 	if err != nil || replay || journal.Terminal != "succeeded" {
 		t.Fatalf("no-op=%+v %v %v", journal, replay, err)
 	}
+	var recorded PublicBinding
+	if err = json.Unmarshal(journal.Result, &recorded); err != nil || recorded.BindingID != b.ID || recorded.Revision != released.Revision {
+		t.Fatalf("no-op result=%s decoded=%+v err=%v", journal.Result, recorded, err)
+	}
 	after, _ := s.Get(context.Background(), b.ID)
 	if after.Revision != released.Revision || after.ActiveCommandID != "" {
 		t.Fatalf("changed no-op: reserved=%d after=%+v", reserved.Revision, after)
+	}
+}
+
+func TestSuccessfulCompletionRecordsProjectionWhenResultIsOmitted(t *testing.T) {
+	s := testStore(t, testProjectID)
+	request := spawn("cmd_automatic_result")
+	binding, _, _, err := s.CreateSpawn(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetNativeIdentity(context.Background(), request.CommandID, request.SubjectNamespace, "thread-automatic-result"); err != nil {
+		t.Fatal(err)
+	}
+	member := "member-automatic-result"
+	done, err := s.Complete(context.Background(), request.CommandID, "succeeded", Patch{MemberID: &member})
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, found, err := s.Journal(context.Background(), request.CommandID)
+	if err != nil || !found {
+		t.Fatalf("journal found=%v err=%v", found, err)
+	}
+	var recorded PublicBinding
+	if err = json.Unmarshal(journal.Result, &recorded); err != nil {
+		t.Fatal(err)
+	}
+	if recorded.BindingID != binding.ID || recorded.Revision != done.Revision || recorded.ControllerState != "ready" || recorded.MemberID == nil || *recorded.MemberID != member || recorded.Timestamps.LastAcquiredAt == nil {
+		t.Fatalf("recorded=%+v done=%+v", recorded, done.Projection())
 	}
 }
 
