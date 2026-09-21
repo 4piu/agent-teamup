@@ -749,6 +749,9 @@ func (repository *ProjectRepository) ReportServiceCommandResult(
 	if command.State != ServiceCommandDispatched && command.State != ServiceCommandOutcomeUnknown {
 		return ServiceCommand{}, ErrServiceCommandStateConflict
 	}
+	if command.State == ServiceCommandOutcomeUnknown && request.Outcome == ServiceCommandOutcomeUnknown {
+		return ServiceCommand{}, ErrServiceCommandStateConflict
+	}
 	if command.State == ServiceCommandDispatched && command.ServiceSessionID != authenticated.Session.ID {
 		return ServiceCommand{}, ErrServiceCommandStateConflict
 	}
@@ -763,8 +766,15 @@ func (repository *ProjectRepository) ReportServiceCommandResult(
 	}
 	code, summary := "succeeded", "service reported success"
 	var resultJSON any = string(preparedResult.canonical)
-	if request.Outcome == ServiceCommandFailed {
+	var reportingSession any = authenticated.Session.ID
+	if request.Outcome != ServiceCommandSucceeded {
 		code, summary, resultJSON = request.FailureCode, request.FailureSummary, nil
+	}
+	if request.Outcome == ServiceCommandOutcomeUnknown {
+		// The schema deliberately uses NULL for both core-imposed and
+		// service-reported uncertainty. The immutable dispatch session still
+		// identifies who owned the command at the uncertain boundary.
+		reportingSession = nil
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE plugin_service_commands SET
 state = ?, revision = revision + 1,
@@ -772,7 +782,7 @@ updated_at_us = max(?, updated_at_us, dispatched_at_us),
 terminal_at_us = max(?, updated_at_us, dispatched_at_us),
 terminal_code = ?, terminal_summary = ?, result_json = ?, reporting_session_id = ?
 WHERE command_id = ? AND state = ?`, request.Outcome, now.UnixMicro(), now.UnixMicro(),
-		code, summary, resultJSON, authenticated.Session.ID, commandID, command.State)
+		code, summary, resultJSON, reportingSession, commandID, command.State)
 	if err != nil {
 		return ServiceCommand{}, fmt.Errorf("report service command result: %w", err)
 	}
@@ -877,9 +887,9 @@ func prepareServiceCommandResult(request ReportServiceCommandRequest) (preparedC
 			return preparedCommandResult{}, fmt.Errorf("%w: result: %v", ErrServiceCommandInvalid, err)
 		}
 		return preparedCommandResult{canonical: canonical, value: value}, nil
-	case ServiceCommandFailed:
+	case ServiceCommandFailed, ServiceCommandOutcomeUnknown:
 		if len(request.Result) != 0 {
-			return preparedCommandResult{}, fmt.Errorf("%w: failure cannot carry a result", ErrServiceCommandInvalid)
+			return preparedCommandResult{}, fmt.Errorf("%w: non-success cannot carry a result", ErrServiceCommandInvalid)
 		}
 		if err := validateTerminalCode(request.FailureCode); err != nil {
 			return preparedCommandResult{}, err
@@ -889,7 +899,7 @@ func prepareServiceCommandResult(request ReportServiceCommandRequest) (preparedC
 		}
 		return preparedCommandResult{}, nil
 	default:
-		return preparedCommandResult{}, fmt.Errorf("%w: outcome must be succeeded or failed", ErrServiceCommandInvalid)
+		return preparedCommandResult{}, fmt.Errorf("%w: outcome must be succeeded, failed, or outcome_unknown", ErrServiceCommandInvalid)
 	}
 }
 

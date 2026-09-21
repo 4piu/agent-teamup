@@ -192,6 +192,7 @@ func TestServiceCommandReportFormsAndDrainRouting(t *testing.T) {
 	for _, body := range []string{
 		`{"outcome":"succeeded","result":{"echoed":"hello"}}`,
 		`{"outcome":"failed","failure_code":"rejected","failure_summary":"service rejected the command"}`,
+		`{"outcome":"outcome_unknown","failure_code":"native_unknown","failure_summary":"native outcome is unknown"}`,
 	} {
 		response := api.request(http.MethodPost, "/v1/service-commands/"+fixtureCommandID+":report-result", body, serviceHandle, nil)
 		if response.Code != http.StatusOK {

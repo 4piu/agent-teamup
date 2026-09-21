@@ -93,6 +93,8 @@ func TestServiceCommandReportFormsAreExclusive(t *testing.T) {
 		{name: "success forbids failure", request: ReportServiceCommandRequest{Outcome: ServiceCommandSucceeded, Result: json.RawMessage(`{}`), FailureCode: "failed", FailureSummary: "failed"}},
 		{name: "failure needs fields", request: ReportServiceCommandRequest{Outcome: ServiceCommandFailed}},
 		{name: "failure forbids explicit null result", request: ReportServiceCommandRequest{Outcome: ServiceCommandFailed, Result: json.RawMessage(`null`), FailureCode: "failed", FailureSummary: "failed"}},
+		{name: "unknown needs fields", request: ReportServiceCommandRequest{Outcome: ServiceCommandOutcomeUnknown}},
+		{name: "unknown forbids result", request: ReportServiceCommandRequest{Outcome: ServiceCommandOutcomeUnknown, Result: json.RawMessage(`{}`), FailureCode: "native_unknown", FailureSummary: "native outcome is unknown"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if _, err := prepareServiceCommandResult(test.request); !errors.Is(err, ErrServiceCommandInvalid) {
@@ -103,10 +105,49 @@ func TestServiceCommandReportFormsAreExclusive(t *testing.T) {
 	for _, request := range []ReportServiceCommandRequest{
 		{Outcome: ServiceCommandSucceeded, Result: json.RawMessage(`{}`)},
 		{Outcome: ServiceCommandFailed, FailureCode: "failed", FailureSummary: "failed"},
+		{Outcome: ServiceCommandOutcomeUnknown, FailureCode: "native_unknown", FailureSummary: "native outcome is unknown"},
 	} {
 		if _, err := prepareServiceCommandResult(request); err != nil {
 			t.Fatalf("valid report %#v: %v", request, err)
 		}
+	}
+}
+
+func TestServiceCommandAcceptsExplicitUnknownAndOneLateProof(t *testing.T) {
+	fixture, host, bootstrap := newServiceCommandFixture(t)
+	ctx := context.Background()
+	created, err := host.SubmitServiceCommand(ctx, fixture.actor, bootstrap.ServiceID, SubmitServiceCommandRequest{
+		OperationID: "echo", OperationVersion: 1, Arguments: json.RawMessage(`{"value":"uncertain"}`),
+		IdempotencyKey: "explicit-unknown",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := fixture.repository.ClaimServiceCommand(ctx, bootstrap.Issued.Handle)
+	if err != nil || claimed == nil || claimed.ID != created.Command.ID {
+		t.Fatalf("claim = %#v, %v", claimed, err)
+	}
+	report := ReportServiceCommandRequest{
+		Outcome: ServiceCommandOutcomeUnknown, FailureCode: "native_result_unknown",
+		FailureSummary: "native request started but its result was not observed",
+	}
+	unknown, err := fixture.repository.ReportServiceCommandResult(ctx, bootstrap.Issued.Handle, claimed.ID, report)
+	if err != nil || unknown.State != ServiceCommandOutcomeUnknown || unknown.TerminalCode != report.FailureCode {
+		t.Fatalf("unknown report = %#v, %v", unknown, err)
+	}
+	replayed, err := fixture.repository.ReportServiceCommandResult(ctx, bootstrap.Issued.Handle, claimed.ID, report)
+	if err != nil || replayed.Revision != unknown.Revision {
+		t.Fatalf("unknown replay = %#v, %v", replayed, err)
+	}
+	conflict := report
+	conflict.FailureSummary = "different uncertainty"
+	if _, err := fixture.repository.ReportServiceCommandResult(ctx, bootstrap.Issued.Handle, claimed.ID, conflict); !errors.Is(err, ErrServiceCommandStateConflict) {
+		t.Fatalf("conflicting unknown report = %v", err)
+	}
+	proved, err := fixture.repository.ReportServiceCommandResult(ctx, bootstrap.Issued.Handle, claimed.ID,
+		ReportServiceCommandRequest{Outcome: ServiceCommandSucceeded, Result: json.RawMessage(`{"echoed":"uncertain"}`)})
+	if err != nil || proved.State != ServiceCommandSucceeded || proved.Revision != unknown.Revision+1 {
+		t.Fatalf("late proof = %#v, %v", proved, err)
 	}
 }
 
