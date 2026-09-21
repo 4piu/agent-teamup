@@ -331,7 +331,7 @@ func (room *copilotRoom) agentStatusBody(now time.Time) []byte {
 				},
 				"additionalProperties": false,
 			},
-			"success_boundary": "Copilot accepted one queued user message for this exact session and returned its native message ID; model execution is not implied.",
+			"success_boundary": EnqueueSuccessBoundary,
 		}},
 		"availability": availability,
 		"work_state":   status.workState,

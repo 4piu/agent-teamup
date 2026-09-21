@@ -342,7 +342,7 @@ func agentStatusBody() []byte {
 				"properties":           map[string]any{"queued_submission_id": map[string]any{"type": "string", "minLength": 1, "maxLength": 256}},
 				"additionalProperties": false,
 			},
-			"success_boundary": "Codex durably accepted one queued submission for this exact thread; model execution is not implied.",
+			"success_boundary": QueueSuccessBoundary,
 		}},
 		"availability": map[string]any{"state": "available", "evidence_at": time.Now().UTC().Format(time.RFC3339Nano)},
 		"work_state":   "unknown",
