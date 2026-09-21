@@ -84,6 +84,8 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	api := harness.api(t, project)
 	operator := api.operator()
 	waitServiceAvailability(t, api, operator, serviceID, "ready")
+	byoc := harness.startFixture(t, project, filepath.Join(harness.root, "byoc-ledger"))
+	byocMemberID := attachAndPublish(t, byoc, "byoc", "queue")
 
 	spawnOutput, spawnErr := harness.runResult(project, "service", "invoke", "teamup.session-manager", "worker.spawn",
 		"--input", `{"profile_id":"default"}`, "--idempotency-key", "r7a-spawn", "--yes", "--json")
@@ -104,6 +106,26 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 		t.Fatalf("spawn result leaked native locator: %#v", spawnResult)
 	}
 
+	replayEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "worker.spawn",
+		"--input", `{"profile_id":"default"}`, "--idempotency-key", "r7a-spawn", "--yes", "--json"))
+	replayResult := serviceResultDocument(t, serviceCommandDocument(t, replayEnvelope))
+	if replayResult["binding_id"] != bindingID || replayResult["member_id"] != memberID || replayResult["revision"] != spawnResult["revision"] ||
+		countFixtureEvents(t, codexHome, "thread_started") != 1 {
+		t.Fatalf("same-key spawn replay created or replaced native state: replay=%#v", replayEnvelope)
+	}
+
+	secondEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "worker.spawn",
+		"--input", `{"profile_id":"default"}`, "--idempotency-key", "r7a-spawn-second", "--yes", "--json"))
+	secondResult := serviceResultDocument(t, serviceCommandDocument(t, secondEnvelope))
+	secondBindingID, _ := secondResult["binding_id"].(string)
+	secondMemberID, _ := secondResult["member_id"].(string)
+	secondRevision, secondRevisionOK := numberAsInt64(secondResult["revision"])
+	if secondBindingID == "" || secondMemberID == "" || !secondRevisionOK || secondBindingID == bindingID || secondMemberID == memberID ||
+		secondResult["controller_state"] != "ready" || secondResult["attachment_state"] != "online" ||
+		countFixtureEvents(t, codexHome, "thread_started") != 2 {
+		t.Fatalf("second spawn was not isolated: %#v", secondEnvelope)
+	}
+
 	releaseInput := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, revision)
 	releaseEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "controller.release",
 		"--input", releaseInput, "--idempotency-key", "r7a-release", "--yes", "--json"))
@@ -112,6 +134,8 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	if !ok || releaseResult["controller_state"] != "none" || releaseResult["attachment_state"] != "unknown" {
 		t.Fatalf("release result=%#v", releaseEnvelope)
 	}
+	assertMemberOnline(t, harness, project, secondMemberID, true)
+	assertMemberOnline(t, harness, project, byocMemberID, true)
 
 	acquireInput := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, releasedRevision)
 	acquireEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "controller.acquire",
@@ -120,18 +144,41 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	if acquireResult["binding_id"] != bindingID || acquireResult["member_id"] != memberID || acquireResult["controller_state"] != "ready" || acquireResult["attachment_state"] != "online" {
 		t.Fatalf("acquire replaced exact identity: %#v", acquireEnvelope)
 	}
+	acquiredRevision, acquiredRevisionOK := numberAsInt64(acquireResult["revision"])
+	if !acquiredRevisionOK || countFixtureEvents(t, codexHome, "thread_resumed") != 1 {
+		t.Fatalf("exact acquire evidence was not singular: %#v", acquireEnvelope)
+	}
 
 	members := decodeObject(t, harness.run(t, project, "chat", "members", "--json"))
 	memberList, _ := members["members"].([]any)
-	matches := 0
+	firstMatches, secondMatches := 0, 0
 	for _, value := range memberList {
 		member, _ := value.(map[string]any)
 		if member["id"] == memberID {
-			matches++
+			firstMatches++
+		}
+		if member["id"] == secondMemberID {
+			secondMatches++
 		}
 	}
-	if matches != 1 {
-		t.Fatalf("managed member identity count=%d members=%#v", matches, members)
+	if firstMatches != 1 || secondMatches != 1 {
+		t.Fatalf("managed member identity counts=(%d,%d) members=%#v", firstMatches, secondMatches, members)
+	}
+	assertMemberOnline(t, harness, project, memberID, true)
+	assertMemberOnline(t, harness, project, secondMemberID, true)
+	assertMemberOnline(t, harness, project, byocMemberID, true)
+
+	firstFinalRelease := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, acquiredRevision)
+	harness.run(t, project, "service", "invoke", serviceID, "controller.release",
+		"--input", firstFinalRelease, "--idempotency-key", "r7a-release-final", "--yes", "--json")
+	secondRelease := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, secondBindingID, secondRevision)
+	harness.run(t, project, "service", "invoke", serviceID, "controller.release",
+		"--input", secondRelease, "--idempotency-key", "r7a-release-second", "--yes", "--json")
+	assertMemberOnline(t, harness, project, memberID, false)
+	assertMemberOnline(t, harness, project, secondMemberID, false)
+	assertMemberOnline(t, harness, project, byocMemberID, true)
+	if countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 1 {
+		t.Fatal("release paths repeated a native create or resume effect")
 	}
 }
 
@@ -178,6 +225,30 @@ func serviceResultDocument(t *testing.T, command map[string]any) map[string]any 
 		t.Fatalf("service command omitted result: %#v", command)
 	}
 	return result
+}
+
+func assertMemberOnline(t *testing.T, harness *conformanceHarness, project, memberID string, want bool) {
+	t.Helper()
+	members := decodeObject(t, harness.run(t, project, "chat", "members", "--json"))
+	for _, value := range members["members"].([]any) {
+		member, _ := value.(map[string]any)
+		if member["id"] == memberID {
+			if member["online"] != want {
+				t.Fatalf("member %s online=%v, want %v: %#v", memberID, member["online"], want, members)
+			}
+			return
+		}
+	}
+	t.Fatalf("member %s missing: %#v", memberID, members)
+}
+
+func countFixtureEvents(t *testing.T, codexHome, kind string) int {
+	t.Helper()
+	ledger, err := os.ReadFile(filepath.Join(codexHome, "ledger.ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(ledger), `"kind":"`+kind+`"`)
 }
 
 func mustJSON(t *testing.T, value any) []byte {
