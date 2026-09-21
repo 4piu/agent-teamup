@@ -281,7 +281,11 @@ func TestRegisteredClientHelperProcess(t *testing.T) {
 		<-signals
 	}
 	if mode == "ignore-term" {
-		select {}
+		// Keep a runtime timer pending so a pure-Go test binary does not report
+		// a synthetic deadlock before the parent exercises SIGKILL escalation.
+		for {
+			time.Sleep(time.Hour)
+		}
 	}
 	if mode != "exit" && mode != "wait" && mode != "ignore-term" {
 		fmt.Fprintln(os.Stderr, "unsupported helper mode")

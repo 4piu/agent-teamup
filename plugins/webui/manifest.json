@@ -1,0 +1,24 @@
+{
+  "manifest_version": 1,
+  "plugin_id": "teamup.webui",
+  "component_kind": "client",
+  "display_name": "Teamup Web UI",
+  "plugin_version": "0.1.0-dev",
+  "protocol": {
+    "min": 1,
+    "max": 1
+  },
+  "entrypoint": {
+    "executable": "teamup-webui",
+    "arguments": []
+  },
+  "startup_modes": [
+    "manual"
+  ],
+  "requested_permissions": [],
+  "operations": [],
+  "resource_disclosures": {
+    "network": "Binds only an ephemeral IPv4 127.0.0.1 listener and talks to the selected project's Unix socket.",
+    "files": "Reads only the inherited project bootstrap and embedded Web UI assets; it does not persist browser or Teamup credentials."
+  }
+}

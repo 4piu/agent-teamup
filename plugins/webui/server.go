@@ -1,0 +1,522 @@
+package webui
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"path"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	browserCookieName       = "teamup_webui_session"
+	bootstrapSecretBytes    = 32
+	maximumBrowserBodyBytes = 8 << 20
+)
+
+type Options struct {
+	InitialBootstrapTimeout time.Duration
+	FinalStreamGrace        time.Duration
+	HeartbeatInterval       time.Duration
+	ShutdownTimeout         time.Duration
+	Entropy                 io.Reader
+	OpenBrowser             func(context.Context, string) error
+}
+
+func (options *Options) defaults() {
+	if options.InitialBootstrapTimeout <= 0 {
+		options.InitialBootstrapTimeout = 30 * time.Second
+	}
+	if options.FinalStreamGrace <= 0 {
+		options.FinalStreamGrace = 10 * time.Second
+	}
+	if options.HeartbeatInterval <= 0 {
+		options.HeartbeatInterval = 30 * time.Second
+	}
+	if options.ShutdownTimeout <= 0 {
+		options.ShutdownTimeout = 3 * time.Second
+	}
+	if options.Entropy == nil {
+		options.Entropy = rand.Reader
+	}
+}
+
+type launcher struct {
+	bootstrap ClientBootstrap
+	options   Options
+	core      *coreClient
+
+	server   *http.Server
+	listener net.Listener
+	host     string
+	origin   string
+
+	mu              sync.Mutex
+	launchSecret    string
+	browserCookie   string
+	csrfToken       string
+	bootstrapUsed   bool
+	activeStreams   int
+	initialTimer    *time.Timer
+	finalTimer      *time.Timer
+	stopping        bool
+	stopOnce        sync.Once
+	stop            chan struct{}
+	heartbeatCancel context.CancelFunc
+}
+
+func newLauncher(bootstrap ClientBootstrap, options Options) (*launcher, error) {
+	options.defaults()
+	launchSecret, err := randomToken(options.Entropy)
+	if err != nil {
+		return nil, fmt.Errorf("create browser launch secret: %w", err)
+	}
+	browserCookie, err := randomToken(options.Entropy)
+	if err != nil {
+		return nil, fmt.Errorf("create browser session: %w", err)
+	}
+	csrfToken, err := randomToken(options.Entropy)
+	if err != nil {
+		return nil, fmt.Errorf("create CSRF token: %w", err)
+	}
+	return &launcher{
+		bootstrap: bootstrap, options: options, core: newCoreClient(bootstrap.SocketPath),
+		launchSecret: launchSecret, browserCookie: browserCookie, csrfToken: csrfToken,
+		stop: make(chan struct{}),
+	}, nil
+}
+
+func randomToken(entropy io.Reader) (string, error) {
+	buffer := make([]byte, bootstrapSecretBytes)
+	if _, err := io.ReadFull(entropy, buffer); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buffer), nil
+}
+
+func (launcher *launcher) start() (string, <-chan error, error) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return "", nil, fmt.Errorf("listen on IPv4 loopback: %w", err)
+	}
+	tcpAddress, ok := listener.Addr().(*net.TCPAddr)
+	if !ok || !tcpAddress.IP.Equal(net.IPv4(127, 0, 0, 1)) {
+		_ = listener.Close()
+		return "", nil, errors.New("listener did not bind exact IPv4 loopback")
+	}
+	launcher.listener = listener
+	launcher.host = listener.Addr().String()
+	launcher.origin = "http://" + launcher.host
+	launcher.server = &http.Server{
+		Handler:           launcher,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       75 * time.Second,
+		MaxHeaderBytes:    32 << 10,
+	}
+	launcher.mu.Lock()
+	launcher.initialTimer = time.AfterFunc(launcher.options.InitialBootstrapTimeout, launcher.initialBootstrapExpired)
+	launcher.mu.Unlock()
+	serveErrors := make(chan error, 1)
+	go func() {
+		err := launcher.server.Serve(listener)
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
+		}
+		serveErrors <- err
+	}()
+	return launcher.origin + "/#" + launcher.launchSecret, serveErrors, nil
+}
+
+func (launcher *launcher) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	setBrowserSecurityHeaders(writer.Header())
+	if request.Host != launcher.host {
+		http.Error(writer, "invalid request host", http.StatusMisdirectedRequest)
+		return
+	}
+	switch {
+	case request.Method == http.MethodGet && request.URL.Path == "/" && request.URL.RawQuery == "":
+		launcher.serveAsset(writer, "assets/index.html", "text/html; charset=utf-8")
+	case request.Method == http.MethodGet && request.URL.Path == "/app.js" && request.URL.RawQuery == "":
+		launcher.serveAsset(writer, "assets/app.js", "text/javascript; charset=utf-8")
+	case request.Method == http.MethodGet && request.URL.Path == "/app.css" && request.URL.RawQuery == "":
+		launcher.serveAsset(writer, "assets/app.css", "text/css; charset=utf-8")
+	case request.Method == http.MethodPost && request.URL.Path == "/bootstrap" && request.URL.RawQuery == "":
+		launcher.browserBootstrap(writer, request)
+	case request.Method == http.MethodGet && request.URL.Path == "/browser-session" && request.URL.RawQuery == "":
+		launcher.browserSession(writer, request)
+	case strings.HasPrefix(request.URL.Path, "/api/"):
+		launcher.proxyAPI(writer, request)
+	default:
+		http.NotFound(writer, request)
+	}
+}
+
+func setBrowserSecurityHeaders(header http.Header) {
+	header.Set("Cache-Control", "no-store")
+	header.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'")
+	header.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+	header.Set("Referrer-Policy", "no-referrer")
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("X-Frame-Options", "DENY")
+}
+
+func (launcher *launcher) serveAsset(writer http.ResponseWriter, name, contentType string) {
+	data, err := assets.ReadFile(name)
+	if err != nil {
+		http.Error(writer, "asset unavailable", http.StatusInternalServerError)
+		return
+	}
+	writer.Header().Set("Content-Type", contentType)
+	writer.WriteHeader(http.StatusOK)
+	_, _ = writer.Write(data)
+}
+
+func (launcher *launcher) browserBootstrap(writer http.ResponseWriter, request *http.Request) {
+	if request.Header.Get("Origin") != launcher.origin || !isJSON(request.Header.Get("Content-Type")) {
+		http.Error(writer, "invalid bootstrap request", http.StatusForbidden)
+		return
+	}
+	request.Body = http.MaxBytesReader(writer, request.Body, 2048)
+	var document struct {
+		Secret string `json:"secret"`
+	}
+	decoder := json.NewDecoder(request.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&document); err != nil || requireJSONEOF(decoder) != nil {
+		http.Error(writer, "invalid bootstrap request", http.StatusBadRequest)
+		return
+	}
+
+	launcher.mu.Lock()
+	defer launcher.mu.Unlock()
+	if launcher.stopping || launcher.bootstrapUsed || !sameToken(document.Secret, launcher.launchSecret) {
+		http.Error(writer, "invalid bootstrap request", http.StatusForbidden)
+		return
+	}
+	bootstrapContext, cancel := context.WithTimeout(request.Context(), 5*time.Second)
+	err := launcher.core.bootstrapOperator(bootstrapContext)
+	cancel()
+	if err != nil {
+		http.Error(writer, "project room unavailable", http.StatusBadGateway)
+		return
+	}
+	launcher.bootstrapUsed = true
+	launcher.launchSecret = ""
+	if launcher.initialTimer != nil {
+		launcher.initialTimer.Stop()
+	}
+	launcher.armFinalGraceLocked()
+	heartbeatContext, heartbeatCancel := context.WithCancel(context.Background())
+	launcher.heartbeatCancel = heartbeatCancel
+	go launcher.core.heartbeatLoop(heartbeatContext, launcher.options.HeartbeatInterval)
+
+	http.SetCookie(writer, &http.Cookie{
+		Name: browserCookieName, Value: launcher.browserCookie, Path: "/",
+		HttpOnly: true, SameSite: http.SameSiteStrictMode,
+	})
+	writeBrowserJSON(writer, map[string]string{"csrf_token": launcher.csrfToken})
+}
+
+func (launcher *launcher) browserSession(writer http.ResponseWriter, request *http.Request) {
+	if !launcher.authenticatedBrowser(request) {
+		http.Error(writer, "browser session unavailable", http.StatusUnauthorized)
+		return
+	}
+	writeBrowserJSON(writer, map[string]string{"csrf_token": launcher.csrfToken})
+}
+
+func writeBrowserJSON(writer http.ResponseWriter, value any) {
+	writer.Header().Set("Content-Type", "application/json; charset=utf-8")
+	writer.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(writer).Encode(value)
+}
+
+func isJSON(value string) bool {
+	mediaType, _, err := mime.ParseMediaType(value)
+	return err == nil && mediaType == "application/json"
+}
+
+func sameToken(left, right string) bool {
+	return len(left) == len(right) && subtle.ConstantTimeCompare([]byte(left), []byte(right)) == 1
+}
+
+func (launcher *launcher) authenticatedBrowser(request *http.Request) bool {
+	var value string
+	count := 0
+	for _, cookie := range request.Cookies() {
+		if cookie.Name == browserCookieName {
+			value = cookie.Value
+			count++
+		}
+	}
+	launcher.mu.Lock()
+	ready := launcher.bootstrapUsed && !launcher.stopping
+	launcher.mu.Unlock()
+	return ready && count == 1 && sameToken(value, launcher.browserCookie)
+}
+
+func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Request) {
+	if !launcher.authenticatedBrowser(request) {
+		http.Error(writer, "browser session unavailable", http.StatusUnauthorized)
+		return
+	}
+	corePath := strings.TrimPrefix(request.URL.Path, "/api")
+	isSSE, allowed := browserRouteAllowed(request.Method, corePath, request.URL.RawPath)
+	if !allowed {
+		http.Error(writer, "route is not available to the browser", http.StatusNotFound)
+		return
+	}
+	if request.Method != http.MethodGet && request.Method != http.MethodHead {
+		if request.Header.Get("Origin") != launcher.origin || !sameToken(request.Header.Get("X-Teamup-CSRF"), launcher.csrfToken) {
+			http.Error(writer, "invalid mutation origin or CSRF token", http.StatusForbidden)
+			return
+		}
+	}
+	if isSSE && request.Header.Get("Origin") != "" && request.Header.Get("Origin") != launcher.origin {
+		http.Error(writer, "invalid event-stream origin", http.StatusForbidden)
+		return
+	}
+	if isSSE {
+		// An authenticated browser stream is a tab reference from request
+		// admission, not only after the core has produced its first byte. This
+		// lets a reconnect cancel the final-tab timer while the Unix request is
+		// still being established.
+		launcher.streamOpened()
+		defer launcher.streamClosed()
+	}
+
+	request.Body = http.MaxBytesReader(writer, request.Body, maximumBrowserBodyBytes)
+	headers := make(http.Header)
+	for _, name := range []string{"Content-Type", "Idempotency-Key", "If-Match", "Last-Event-ID"} {
+		if value := request.Header.Get(name); value != "" {
+			headers.Set(name, value)
+		}
+	}
+	if isSSE {
+		headers.Set("Accept", "text/event-stream")
+	}
+	upstreamPath := corePath
+	if request.URL.RawQuery != "" {
+		upstreamPath += "?" + request.URL.RawQuery
+	}
+	response, err := launcher.core.authorizedRequest(request.Context(), request.Method, upstreamPath, request.Body, headers)
+	if err != nil {
+		http.Error(writer, "project room unavailable", http.StatusBadGateway)
+		return
+	}
+	defer response.Body.Close()
+	copySafeResponseHeaders(writer.Header(), response.Header)
+	writer.WriteHeader(response.StatusCode)
+	if isSSE && response.StatusCode == http.StatusOK && strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
+		copySSE(writer, response.Body)
+		return
+	}
+	_, _ = io.Copy(writer, response.Body)
+}
+
+func copySafeResponseHeaders(destination, source http.Header) {
+	for _, name := range []string{"Content-Type", "ETag", "Last-Modified", "Retry-After"} {
+		for _, value := range source.Values(name) {
+			destination.Add(name, value)
+		}
+	}
+}
+
+func copySSE(writer http.ResponseWriter, reader io.Reader) {
+	flusher, ok := writer.(http.Flusher)
+	if !ok {
+		return
+	}
+	buffer := make([]byte, 16<<10)
+	for {
+		count, err := reader.Read(buffer)
+		if count > 0 {
+			if _, writeErr := writer.Write(buffer[:count]); writeErr != nil {
+				return
+			}
+			flusher.Flush()
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (launcher *launcher) streamOpened() {
+	launcher.mu.Lock()
+	defer launcher.mu.Unlock()
+	if launcher.stopping {
+		return
+	}
+	launcher.activeStreams++
+	if launcher.finalTimer != nil {
+		launcher.finalTimer.Stop()
+		launcher.finalTimer = nil
+	}
+}
+
+func (launcher *launcher) streamClosed() {
+	launcher.mu.Lock()
+	defer launcher.mu.Unlock()
+	if launcher.activeStreams > 0 {
+		launcher.activeStreams--
+	}
+	if launcher.activeStreams == 0 && !launcher.stopping {
+		launcher.armFinalGraceLocked()
+	}
+}
+
+func (launcher *launcher) armFinalGraceLocked() {
+	if launcher.finalTimer != nil {
+		launcher.finalTimer.Stop()
+	}
+	launcher.finalTimer = time.AfterFunc(launcher.options.FinalStreamGrace, launcher.finalGraceExpired)
+}
+
+func (launcher *launcher) initialBootstrapExpired() {
+	launcher.mu.Lock()
+	defer launcher.mu.Unlock()
+	if !launcher.bootstrapUsed && !launcher.stopping {
+		launcher.stopLocked()
+	}
+}
+
+func (launcher *launcher) finalGraceExpired() {
+	launcher.mu.Lock()
+	defer launcher.mu.Unlock()
+	if launcher.bootstrapUsed && launcher.activeStreams == 0 && !launcher.stopping {
+		launcher.stopLocked()
+	}
+}
+
+func (launcher *launcher) requestStop() {
+	launcher.mu.Lock()
+	defer launcher.mu.Unlock()
+	launcher.stopLocked()
+}
+
+// stopLocked makes the liveness predicate and the transition to stopping one
+// atomic operation. Timer callbacks must not decide that the launcher is idle,
+// release mu, and then stop a browser that successfully bootstrapped or opened
+// a stream in the meantime.
+func (launcher *launcher) stopLocked() {
+	launcher.stopOnce.Do(func() {
+		launcher.stopping = true
+		close(launcher.stop)
+	})
+}
+
+func (launcher *launcher) shutdown() error {
+	launcher.requestStop()
+	launcher.mu.Lock()
+	if launcher.initialTimer != nil {
+		launcher.initialTimer.Stop()
+	}
+	if launcher.finalTimer != nil {
+		launcher.finalTimer.Stop()
+	}
+	if launcher.heartbeatCancel != nil {
+		launcher.heartbeatCancel()
+	}
+	launcher.mu.Unlock()
+
+	var shutdownErr error
+	if launcher.server != nil {
+		// Stop accepting keep-alive reuse before the graceful drain. Without
+		// this, a connection transitioning from idle to its next read can race
+		// Shutdown's idle snapshot and consume the entire bounded deadline.
+		launcher.server.SetKeepAlivesEnabled(false)
+		ctx, cancel := context.WithTimeout(context.Background(), launcher.options.ShutdownTimeout)
+		shutdownErr = launcher.server.Shutdown(ctx)
+		cancel()
+		if shutdownErr != nil {
+			// A bounded graceful drain is best effort. Once its deadline wins,
+			// force-close the exact listener/connections owned by this process;
+			// successful forced cleanup is still a successful shutdown.
+			if closeErr := launcher.server.Close(); closeErr == nil || errors.Is(closeErr, http.ErrServerClosed) {
+				shutdownErr = nil
+			} else {
+				shutdownErr = errors.Join(fmt.Errorf("stop browser server: %w", shutdownErr), closeErr)
+			}
+		}
+	}
+	closeContext, cancel := context.WithTimeout(context.Background(), launcher.options.ShutdownTimeout)
+	closeErr := launcher.core.close(closeContext)
+	cancel()
+	if closeErr != nil {
+		closeErr = fmt.Errorf("close Teamup operator session: %w", closeErr)
+	}
+	return errors.Join(shutdownErr, closeErr)
+}
+
+func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
+	if rawPath != "" || !strings.HasPrefix(route, "/v1/") || path.Clean(route) != route || strings.Contains(route, "//") {
+		return false, false
+	}
+	segments := strings.Split(strings.TrimPrefix(route, "/v1/"), "/")
+	if len(segments) == 0 {
+		return false, false
+	}
+	if method == http.MethodGet {
+		switch segments[0] {
+		case "project", "snapshot":
+			return false, len(segments) == 1
+		case "events":
+			return len(segments) == 1, len(segments) == 1
+		case "members":
+			return false, len(segments) == 1 || len(segments) == 2 ||
+				(len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "inbox-cursor"))
+		case "channels":
+			return false, len(segments) == 1 || len(segments) == 2 ||
+				(len(segments) == 3 && (segments[2] == "cohort" || segments[2] == "instructions"))
+		case "messages", "deliveries", "plugins", "services", "service-commands":
+			return false, len(segments) == 1 || len(segments) == 2
+		}
+	}
+	if method == http.MethodPatch {
+		return false, len(segments) == 2 && (segments[0] == "members" || segments[0] == "channels")
+	}
+	if method == http.MethodPut {
+		return false, (len(segments) == 3 && segments[0] == "members" && (segments[2] == "profile" || segments[2] == "inbox-cursor")) ||
+			(len(segments) == 3 && segments[0] == "channels" && (segments[2] == "cohort" || segments[2] == "instructions")) ||
+			(len(segments) == 3 && segments[0] == "plugins" && segments[2] == "enablement")
+	}
+	if method == http.MethodPost {
+		if len(segments) == 1 && (segments[0] == "channels" || segments[0] == "messages") {
+			return false, true
+		}
+		if len(segments) == 3 && segments[0] == "messages" && segments[2] == "deliveries" {
+			return false, true
+		}
+		if len(segments) == 3 && segments[0] == "services" && segments[2] == "commands" {
+			return false, true
+		}
+		if len(segments) == 2 {
+			resource, action, found := strings.Cut(segments[1], ":")
+			if !found || resource == "" {
+				return false, false
+			}
+			switch segments[0] {
+			case "members":
+				return false, action == "dismiss" || action == "restore" || action == "detach-current-session"
+			case "channels":
+				return false, action == "archive"
+			case "plugins":
+				return false, action == "disable" || action == "run" || action == "stop" || action == "restart"
+			case "service-commands":
+				return false, action == "cancel"
+			}
+		}
+	}
+	return false, false
+}

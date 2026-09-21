@@ -1,0 +1,141 @@
+package webui
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+)
+
+const (
+	teamupAuthorizationScheme = "TeamupSession"
+	maximumCoreResponseBytes  = 8 << 20
+)
+
+type coreClient struct {
+	httpClient *http.Client
+
+	mu     sync.RWMutex
+	handle string
+}
+
+func newCoreClient(socketPath string) *coreClient {
+	transport := &http.Transport{
+		DisableCompression: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var dialer net.Dialer
+			return dialer.DialContext(ctx, "unix", socketPath)
+		},
+	}
+	return &coreClient{httpClient: &http.Client{Transport: transport}}
+}
+
+func (client *coreClient) bootstrapOperator(ctx context.Context) error {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.handle != "" {
+		return nil
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://teamup/v1/sessions/operator", bytes.NewBufferString(`{"attach_human":true}`))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := client.httpClient.Do(request)
+	if err != nil {
+		return fmt.Errorf("open Teamup operator session: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusCreated {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maximumCoreResponseBytes))
+		return fmt.Errorf("open Teamup operator session: core returned %s", response.Status)
+	}
+	var document struct {
+		SessionHandle string `json:"session_handle"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(response.Body, maximumCoreResponseBytes+1))
+	if err := decoder.Decode(&document); err != nil || document.SessionHandle == "" {
+		return errors.New("open Teamup operator session: invalid core response")
+	}
+	client.handle = document.SessionHandle
+	return nil
+}
+
+func (client *coreClient) heartbeat(ctx context.Context) error {
+	response, err := client.authorizedRequest(ctx, http.MethodPost, "/v1/session:heartbeat", nil, nil)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maximumCoreResponseBytes))
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("Teamup heartbeat returned %s", response.Status)
+	}
+	return nil
+}
+
+func (client *coreClient) close(ctx context.Context) error {
+	client.mu.Lock()
+	handle := client.handle
+	client.handle = ""
+	client.mu.Unlock()
+	if handle == "" {
+		return nil
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, "http://teamup/v1/session", nil)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", teamupAuthorizationScheme+" "+handle)
+	response, err := client.httpClient.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maximumCoreResponseBytes))
+	if response.StatusCode != http.StatusNoContent && response.StatusCode != http.StatusUnauthorized {
+		return fmt.Errorf("close Teamup session returned %s", response.Status)
+	}
+	return nil
+}
+
+func (client *coreClient) authorizedRequest(ctx context.Context, method, path string, body io.Reader, headers http.Header) (*http.Response, error) {
+	client.mu.RLock()
+	handle := client.handle
+	client.mu.RUnlock()
+	if handle == "" {
+		return nil, errors.New("Teamup operator session is not open")
+	}
+	request, err := http.NewRequestWithContext(ctx, method, "http://teamup"+path, body)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", teamupAuthorizationScheme+" "+handle)
+	for key, values := range headers {
+		for _, value := range values {
+			request.Header.Add(key, value)
+		}
+	}
+	return client.httpClient.Do(request)
+}
+
+func (client *coreClient) heartbeatLoop(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			heartbeatContext, cancel := context.WithTimeout(ctx, interval)
+			_ = client.heartbeat(heartbeatContext)
+			cancel()
+		}
+	}
+}

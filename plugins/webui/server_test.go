@@ -1,0 +1,547 @@
+package webui
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+const testCoreHandle = "core-handle-must-never-reach-browser"
+
+type coreFixture struct {
+	socketPath string
+	server     *http.Server
+	listener   net.Listener
+
+	bootstraps atomic.Int32
+	heartbeats atomic.Int32
+	closes     atomic.Int32
+	messages   atomic.Int32
+	streams    atomic.Int32
+}
+
+func newCoreFixture(t *testing.T) *coreFixture {
+	t.Helper()
+	directory := t.TempDir()
+	listener, err := net.Listen("unix", filepath.Join(directory, "core.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := &coreFixture{socketPath: listener.Addr().String(), listener: listener}
+	fixture.server = &http.Server{Handler: http.HandlerFunc(fixture.handle)}
+	go func() { _ = fixture.server.Serve(listener) }()
+	t.Cleanup(func() {
+		_ = fixture.server.Close()
+		_ = listener.Close()
+	})
+	return fixture
+}
+
+func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Request) {
+	switch {
+	case request.Method == http.MethodPost && request.URL.Path == "/v1/sessions/operator":
+		data, _ := io.ReadAll(request.Body)
+		if string(data) != `{"attach_human":true}` || request.Header.Get("Authorization") != "" {
+			http.Error(writer, "bad bootstrap", http.StatusBadRequest)
+			return
+		}
+		fixture.bootstraps.Add(1)
+		writer.Header().Set("Content-Type", "application/json")
+		writer.WriteHeader(http.StatusCreated)
+		_, _ = fmt.Fprintf(writer, `{"session_handle":%q,"session":{"expires_at":"2030-01-01T00:00:00Z"}}`, testCoreHandle)
+	case request.Method == http.MethodPost && request.URL.Path == "/v1/session:heartbeat":
+		if !fixture.authorized(request) {
+			http.Error(writer, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		fixture.heartbeats.Add(1)
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(writer, `{"session":{"expires_at":"2030-01-01T00:00:00Z"}}`)
+	case request.Method == http.MethodDelete && request.URL.Path == "/v1/session":
+		if !fixture.authorized(request) {
+			http.Error(writer, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		fixture.closes.Add(1)
+		writer.WriteHeader(http.StatusNoContent)
+	case request.Method == http.MethodGet && request.URL.Path == "/v1/snapshot":
+		if !fixture.authorized(request) {
+			http.Error(writer, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(writer, `{"through_sequence":7,"project":{"display_name":"safe"}}`)
+	case request.Method == http.MethodPost && request.URL.Path == "/v1/messages":
+		if !fixture.authorized(request) || request.Header.Get("Idempotency-Key") != "idem-1" {
+			http.Error(writer, "bad request", http.StatusBadRequest)
+			return
+		}
+		fixture.messages.Add(1)
+		writer.Header().Set("Content-Type", "application/json")
+		writer.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(writer, `{"message":{"id":"msg_safe"}}`)
+	case request.Method == http.MethodGet && request.URL.Path == "/v1/events":
+		if !fixture.authorized(request) || request.Header.Get("Accept") != "text/event-stream" {
+			http.Error(writer, "bad stream", http.StatusBadRequest)
+			return
+		}
+		fixture.streams.Add(1)
+		defer fixture.streams.Add(-1)
+		writer.Header().Set("Content-Type", "text/event-stream")
+		writer.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(writer, "event: live.snapshot\ndata: {}\n\n")
+		writer.(http.Flusher).Flush()
+		<-request.Context().Done()
+	default:
+		http.NotFound(writer, request)
+	}
+}
+
+func (*coreFixture) authorized(request *http.Request) bool {
+	return request.Header.Get("Authorization") == teamupAuthorizationScheme+" "+testCoreHandle
+}
+
+func testBootstrap(t *testing.T, socketPath string) ClientBootstrap {
+	t.Helper()
+	root := t.TempDir()
+	return ClientBootstrap{
+		ProtocolVersion: supportedProtocolVersion,
+		ProjectID:       "prj_00000000000000000000000000",
+		ProjectRoot:     root,
+		SocketPath:      socketPath,
+		PluginID:        webUIPluginID,
+	}
+}
+
+type runningLauncher struct {
+	instance  *launcher
+	baseURL   string
+	secret    string
+	serveDone <-chan error
+}
+
+func startTestLauncher(t *testing.T, fixture *coreFixture, options Options) runningLauncher {
+	t.Helper()
+	if options.InitialBootstrapTimeout == 0 {
+		options.InitialBootstrapTimeout = 2 * time.Second
+	}
+	if options.FinalStreamGrace == 0 {
+		options.FinalStreamGrace = time.Second
+	}
+	if options.HeartbeatInterval == 0 {
+		options.HeartbeatInterval = time.Hour
+	}
+	if options.ShutdownTimeout == 0 {
+		options.ShutdownTimeout = 100 * time.Millisecond
+	}
+	instance, err := newLauncher(testBootstrap(t, fixture.socketPath), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launchURL, done, err := instance.start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(launchURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := runningLauncher{instance: instance, baseURL: parsed.Scheme + "://" + parsed.Host, secret: parsed.Fragment, serveDone: done}
+	t.Cleanup(func() { _ = instance.shutdown() })
+	return result
+}
+
+func bootstrapBrowser(t *testing.T, running runningLauncher) (*http.Cookie, string) {
+	t.Helper()
+	body := strings.NewReader(fmt.Sprintf(`{"secret":%q}`, running.secret))
+	request, err := http.NewRequest(http.MethodPost, running.baseURL+"/bootstrap", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Origin", running.baseURL)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		data, _ := io.ReadAll(response.Body)
+		t.Fatalf("bootstrap status = %s: %s", response.Status, data)
+	}
+	if len(response.Cookies()) != 1 {
+		t.Fatalf("cookies = %#v", response.Cookies())
+	}
+	cookie := response.Cookies()[0]
+	var document struct {
+		CSRF string `json:"csrf_token"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&document); err != nil || document.CSRF == "" {
+		t.Fatalf("bootstrap response = %#v, %v", document, err)
+	}
+	return cookie, document.CSRF
+}
+
+func browserRequest(t *testing.T, method, target string, cookie *http.Cookie, body io.Reader) *http.Request {
+	t.Helper()
+	request, err := http.NewRequest(method, target, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cookie != nil {
+		request.AddCookie(cookie)
+	}
+	return request
+}
+
+func TestSecureBootstrapProxyAndReload(t *testing.T) {
+	fixture := newCoreFixture(t)
+	running := startTestLauncher(t, fixture, Options{})
+	parsed, _ := url.Parse(running.baseURL)
+	if parsed.Hostname() != "127.0.0.1" {
+		t.Fatalf("listener host = %q", parsed.Hostname())
+	}
+
+	wrongHost := browserRequest(t, http.MethodGet, running.baseURL+"/", nil, nil)
+	wrongHost.Host = "localhost"
+	response, err := http.DefaultClient.Do(wrongHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusMisdirectedRequest || response.Header.Get("Content-Security-Policy") == "" || response.Header.Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("wrong-host response = %s, %#v", response.Status, response.Header)
+	}
+	_ = response.Body.Close()
+
+	missingOrigin := browserRequest(t, http.MethodPost, running.baseURL+"/bootstrap", nil, strings.NewReader(fmt.Sprintf(`{"secret":%q}`, running.secret)))
+	missingOrigin.Header.Set("Content-Type", "application/json")
+	response, err = http.DefaultClient.Do(missingOrigin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusForbidden || fixture.bootstraps.Load() != 0 {
+		t.Fatalf("missing-origin status = %s, bootstraps = %d", response.Status, fixture.bootstraps.Load())
+	}
+	_ = response.Body.Close()
+
+	cookie, csrf := bootstrapBrowser(t, running)
+	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != "/" || cookie.Domain != "" || cookie.Secure {
+		t.Fatalf("cookie = %#v", cookie)
+	}
+	if fixture.bootstraps.Load() != 1 {
+		t.Fatalf("bootstraps = %d", fixture.bootstraps.Load())
+	}
+
+	reload := browserRequest(t, http.MethodGet, running.baseURL+"/browser-session", cookie, nil)
+	response, err = http.DefaultClient.Do(reload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloadData, _ := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK || !bytes.Contains(reloadData, []byte(csrf)) || bytes.Contains(reloadData, []byte(testCoreHandle)) || bytes.Contains(reloadData, []byte(fixture.socketPath)) {
+		t.Fatalf("reload status/body = %s %q", response.Status, reloadData)
+	}
+
+	reuse := browserRequest(t, http.MethodPost, running.baseURL+"/bootstrap", nil, strings.NewReader(fmt.Sprintf(`{"secret":%q}`, running.secret)))
+	reuse.Header.Set("Origin", running.baseURL)
+	reuse.Header.Set("Content-Type", "application/json")
+	response, err = http.DefaultClient.Do(reuse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusForbidden || fixture.bootstraps.Load() != 1 {
+		t.Fatalf("reuse status = %s, bootstraps = %d", response.Status, fixture.bootstraps.Load())
+	}
+	_ = response.Body.Close()
+
+	snapshot := browserRequest(t, http.MethodGet, running.baseURL+"/api/v1/snapshot", cookie, nil)
+	response, err = http.DefaultClient.Do(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshotData, _ := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK || bytes.Contains(snapshotData, []byte(testCoreHandle)) || bytes.Contains(snapshotData, []byte(fixture.socketPath)) {
+		t.Fatalf("snapshot status/body = %s %q", response.Status, snapshotData)
+	}
+
+	for _, privatePath := range []string{"/api/v1/sessions/operator", "/api/v1/session:heartbeat", "/api/v1/deliveries/del_x:start", "/api/v1/session/agent-status", "/api/v1/service-commands:claim", "/control/server"} {
+		request := browserRequest(t, http.MethodPost, running.baseURL+privatePath, cookie, nil)
+		request.Header.Set("Origin", running.baseURL)
+		request.Header.Set("X-Teamup-CSRF", csrf)
+		response, err = http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if response.StatusCode != http.StatusNotFound {
+			t.Errorf("private path %q status = %s", privatePath, response.Status)
+		}
+		_ = response.Body.Close()
+	}
+
+	message := browserRequest(t, http.MethodPost, running.baseURL+"/api/v1/messages", cookie, strings.NewReader(`{"content":"safe"}`))
+	message.Header.Set("Origin", running.baseURL)
+	message.Header.Set("Idempotency-Key", "idem-1")
+	response, err = http.DefaultClient.Do(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusForbidden || fixture.messages.Load() != 0 {
+		t.Fatalf("missing CSRF status = %s, messages = %d", response.Status, fixture.messages.Load())
+	}
+	_ = response.Body.Close()
+
+	message = browserRequest(t, http.MethodPost, running.baseURL+"/api/v1/messages", cookie, strings.NewReader(`{"content":"safe"}`))
+	message.Header.Set("Origin", "http://127.0.0.1:1")
+	message.Header.Set("X-Teamup-CSRF", csrf)
+	message.Header.Set("Idempotency-Key", "idem-1")
+	response, err = http.DefaultClient.Do(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusForbidden || fixture.messages.Load() != 0 {
+		t.Fatalf("wrong-origin status = %s, messages = %d", response.Status, fixture.messages.Load())
+	}
+	_ = response.Body.Close()
+
+	message = browserRequest(t, http.MethodPost, running.baseURL+"/api/v1/messages", cookie, strings.NewReader(`{"content":"safe"}`))
+	message.Header.Set("Origin", running.baseURL)
+	message.Header.Set("X-Teamup-CSRF", csrf)
+	message.Header.Set("Idempotency-Key", "idem-1")
+	message.Header.Set("Content-Type", "application/json")
+	response, err = http.DefaultClient.Do(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusCreated || fixture.messages.Load() != 1 {
+		t.Fatalf("message status = %s, messages = %d", response.Status, fixture.messages.Load())
+	}
+	_ = response.Body.Close()
+
+	if err := running.instance.shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.closes.Load() != 1 {
+		t.Fatalf("session closes = %d", fixture.closes.Load())
+	}
+}
+
+func TestBootstrapSecretIsSingleUseUnderRace(t *testing.T) {
+	fixture := newCoreFixture(t)
+	running := startTestLauncher(t, fixture, Options{})
+
+	const contenders = 12
+	statuses := make(chan int, contenders)
+	var group sync.WaitGroup
+	for range contenders {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			request, err := http.NewRequest(http.MethodPost, running.baseURL+"/bootstrap",
+				strings.NewReader(fmt.Sprintf(`{"secret":%q}`, running.secret)))
+			if err != nil {
+				statuses <- 0
+				return
+			}
+			request.Header.Set("Origin", running.baseURL)
+			request.Header.Set("Content-Type", "application/json")
+			response, err := http.DefaultClient.Do(request)
+			if err != nil {
+				statuses <- 0
+				return
+			}
+			statuses <- response.StatusCode
+			_ = response.Body.Close()
+		}()
+	}
+	group.Wait()
+	close(statuses)
+	successes := 0
+	for status := range statuses {
+		if status == http.StatusOK {
+			successes++
+		} else if status != http.StatusForbidden {
+			t.Fatalf("race status = %d", status)
+		}
+	}
+	if successes != 1 || fixture.bootstraps.Load() != 1 {
+		t.Fatalf("successes = %d, operator bootstraps = %d", successes, fixture.bootstraps.Load())
+	}
+}
+
+func TestSSEFlushesAndFinalStreamGraceTracksAllTabs(t *testing.T) {
+	fixture := newCoreFixture(t)
+	running := startTestLauncher(t, fixture, Options{FinalStreamGrace: 80 * time.Millisecond})
+	cookie, _ := bootstrapBrowser(t, running)
+
+	type stream struct {
+		response *http.Response
+		cancel   context.CancelFunc
+	}
+	open := func() stream {
+		ctx, cancel := context.WithCancel(context.Background())
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, running.baseURL+"/api/v1/events?after_sequence=0", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.AddCookie(cookie)
+		request.Header.Set("Origin", running.baseURL)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		line, err := bufio.NewReader(response.Body).ReadString('\n')
+		if err != nil || line != "event: live.snapshot\n" {
+			cancel()
+			_ = response.Body.Close()
+			t.Fatalf("first flushed line = %q, %v", line, err)
+		}
+		return stream{response: response, cancel: cancel}
+	}
+	first := open()
+	second := open()
+	if fixture.streams.Load() != 2 {
+		t.Fatalf("core streams = %d", fixture.streams.Load())
+	}
+	time.Sleep(120 * time.Millisecond)
+	select {
+	case <-running.instance.stop:
+		t.Fatal("launcher stopped while streams were active")
+	default:
+	}
+
+	first.cancel()
+	_ = first.response.Body.Close()
+	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 1 })
+	time.Sleep(120 * time.Millisecond)
+	select {
+	case <-running.instance.stop:
+		t.Fatal("launcher stopped while one tab remained")
+	default:
+	}
+
+	second.cancel()
+	_ = second.response.Body.Close()
+	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 0 })
+	select {
+	case <-running.instance.stop:
+	case <-time.After(time.Second):
+		t.Fatal("launcher did not stop after final-stream grace")
+	}
+}
+
+func TestInitialBootstrapTimeout(t *testing.T) {
+	fixture := newCoreFixture(t)
+	running := startTestLauncher(t, fixture, Options{InitialBootstrapTimeout: 40 * time.Millisecond})
+	select {
+	case <-running.instance.stop:
+	case <-time.After(time.Second):
+		t.Fatal("launcher did not stop after initial bootstrap timeout")
+	}
+	if fixture.bootstraps.Load() != 0 {
+		t.Fatalf("bootstraps = %d", fixture.bootstraps.Load())
+	}
+}
+
+func TestHeartbeatRunsUntilShutdown(t *testing.T) {
+	fixture := newCoreFixture(t)
+	running := startTestLauncher(t, fixture, Options{HeartbeatInterval: 15 * time.Millisecond, FinalStreamGrace: time.Second})
+	_, _ = bootstrapBrowser(t, running)
+	waitFor(t, time.Second, func() bool { return fixture.heartbeats.Load() >= 2 })
+	if err := running.instance.shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.closes.Load() != 1 {
+		t.Fatalf("session closes = %d", fixture.closes.Load())
+	}
+}
+
+func TestRunUsesInjectedBrowserOpener(t *testing.T) {
+	fixture := newCoreFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var opened string
+	err := Run(ctx, testBootstrap(t, fixture.socketPath), Options{
+		InitialBootstrapTimeout: time.Second,
+		ShutdownTimeout:         time.Second,
+		OpenBrowser: func(_ context.Context, target string) error {
+			opened = target
+			cancel()
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(opened)
+	if err != nil || parsed.Scheme != "http" || parsed.Hostname() != "127.0.0.1" || len(parsed.Fragment) != 43 {
+		t.Fatalf("injected opener target = %q, %v", opened, err)
+	}
+	if fixture.bootstraps.Load() != 0 {
+		t.Fatalf("opener created operator session: %d", fixture.bootstraps.Load())
+	}
+}
+
+func TestBrowserRouteAllowlist(t *testing.T) {
+	for _, test := range []struct {
+		method string
+		path   string
+		want   bool
+	}{
+		{http.MethodGet, "/v1/messages", true},
+		{http.MethodGet, "/v1/events", true},
+		{http.MethodPost, "/v1/messages", true},
+		{http.MethodPost, "/v1/services/svc_1/commands", true},
+		{http.MethodPost, "/v1/service-commands/cmd_1:cancel", true},
+		{http.MethodPost, "/v1/service-commands/cmd_1:report-result", false},
+		{http.MethodPost, "/v1/service-commands:claim", false},
+		{http.MethodPost, "/v1/deliveries/del_1:start", false},
+		{http.MethodPost, "/v1/sessions/operator", false},
+		{http.MethodDelete, "/v1/session", false},
+		{http.MethodGet, "/v1/../control/status", false},
+	} {
+		_, got := browserRouteAllowed(test.method, test.path, "")
+		if got != test.want {
+			t.Errorf("%s %s allowed = %t, want %t", test.method, test.path, got, test.want)
+		}
+	}
+}
+
+func waitFor(t *testing.T, timeout time.Duration, condition func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if condition() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("condition did not become true")
+}
+
+func TestMainPackageBuildInputsRemainCredentialFree(t *testing.T) {
+	data, err := os.ReadFile("assets/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{"TEAMUP_CLIENT_BOOTSTRAP_FD", "socket_path", "session_handle", testCoreHandle} {
+		if bytes.Contains(data, []byte(private)) {
+			t.Fatalf("browser asset contains private term %q", private)
+		}
+	}
+}
