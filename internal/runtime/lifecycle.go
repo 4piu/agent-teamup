@@ -123,7 +123,13 @@ func GetStatus(ctx context.Context, start string) (Status, error) {
 		return Status{}, err
 	}
 	defer lock.Release()
-	return inspectLocked(ctx, resolved, false)
+	status, err := inspectLocked(ctx, resolved, false)
+	if errors.Is(err, localruntime.ErrIncompatibleVersion) {
+		status = statusUnlocked(resolved)
+		status.State = "incompatible"
+		return status, nil
+	}
+	return status, err
 }
 
 // Down stops the current server without changing on-demand configuration.

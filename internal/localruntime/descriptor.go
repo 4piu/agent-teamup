@@ -23,6 +23,10 @@ const (
 	maxDescriptorBytes      = 16 * 1024
 )
 
+// ErrIncompatibleVersion identifies a well-formed descriptor whose private
+// format or runtime protocol cannot be used by this executable.
+var ErrIncompatibleVersion = errors.New("incompatible runtime descriptor version")
+
 // RuntimeState is the lifecycle state advertised by a runtime descriptor.
 type RuntimeState string
 
@@ -96,10 +100,10 @@ func NewDescriptor(projectID, socketPath string, state RuntimeState) (Descriptor
 // Validate verifies all descriptor fields without probing process liveness.
 func (descriptor Descriptor) Validate() error {
 	if descriptor.FormatVersion != DescriptorFormatVersion {
-		return fmt.Errorf("unsupported format_version %d", descriptor.FormatVersion)
+		return fmt.Errorf("%w: unsupported format_version %d", ErrIncompatibleVersion, descriptor.FormatVersion)
 	}
 	if descriptor.ProtocolVersion != ProtocolVersion {
-		return fmt.Errorf("unsupported protocol_version %d", descriptor.ProtocolVersion)
+		return fmt.Errorf("%w: unsupported protocol_version %d", ErrIncompatibleVersion, descriptor.ProtocolVersion)
 	}
 	if err := identity.Validate(descriptor.ProjectID, "prj"); err != nil {
 		return fmt.Errorf("project_id: %w", err)

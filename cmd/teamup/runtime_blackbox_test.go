@@ -137,6 +137,37 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	}
 	harness.deferDown(t, stale)
 
+	incompatible := harness.newProject(t, "incompatible")
+	incompatibleProject, err := project.Discover(context.Background(), incompatible)
+	if err != nil {
+		t.Fatal(err)
+	}
+	incompatiblePaths, err := localruntime.ResolvePaths(incompatibleProject.Binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	incompatibleDescriptor := staleDescriptor
+	incompatibleDescriptor.ProjectID = incompatibleProject.Binding.ProjectID
+	incompatibleDescriptor.ProtocolVersion = localruntime.ProtocolVersion + 1
+	incompatibleDescriptor.SocketPath = incompatiblePaths.SocketPath
+	encoded, err = json.Marshal(incompatibleDescriptor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(incompatiblePaths.DescriptorPath, append(encoded, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	incompatibleStatus := harness.mustRun(t, incompatible, "server", "status", "--json")
+	var incompatibleDocument struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal([]byte(incompatibleStatus), &incompatibleDocument); err != nil || incompatibleDocument.State != "incompatible" {
+		t.Fatalf("incompatible status=%q decoded=%#v err=%v", incompatibleStatus, incompatibleDocument, err)
+	}
+	if output, err := harness.run(incompatible, nil, "server", "up", "-d"); err == nil || !strings.Contains(output, "unsupported protocol_version") {
+		t.Fatalf("incompatible start err=%v output=%q", err, output)
+	}
+
 	window := harness.newProject(t, "publication-window")
 	output, err := harness.run(window, []string{"TEAMUP_TEST_CRASH_BEFORE_PUBLISH=1"}, "server", "up", "-d")
 	if err == nil {
