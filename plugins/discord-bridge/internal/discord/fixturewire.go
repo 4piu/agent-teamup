@@ -188,7 +188,12 @@ func (wire *fixtureWireProvider) call(ctx context.Context, method, path string, 
 
 func fixtureWireStatusError(response *http.Response) error {
 	data, _ := io.ReadAll(io.LimitReader(response.Body, 1024))
-	return fmt.Errorf("fixture provider status %d: %s", response.StatusCode, strings.TrimSpace(string(data)))
+	cause := fmt.Errorf("fixture provider status %d: %s", response.StatusCode, strings.TrimSpace(string(data)))
+	outcome := EffectOutcomeUnknown
+	if response.StatusCode >= http.StatusBadRequest && response.StatusCode < http.StatusInternalServerError {
+		outcome = EffectDefiniteNoEffect
+	}
+	return &providerEffectError{outcome: outcome, cause: cause}
 }
 
 func (wire *fixtureWireProvider) readEvents(stream io.ReadCloser) {

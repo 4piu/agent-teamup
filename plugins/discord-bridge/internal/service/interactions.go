@@ -240,38 +240,78 @@ func (control *controller) executeSend(ctx context.Context, event discord.Event,
 			return commands.RenderError("This interaction is already being processed.")
 		}
 	}
+	result, unconfirmed, settleErr := control.settleClaimedInteraction(ctx, record)
+	if settleErr != nil {
+		control.fail(settleErr)
+		return commands.RenderError("The message result could not be recorded safely.")
+	}
+	if unconfirmed {
+		return commands.RenderError("Teamup did not confirm the message. An exact replay remains safe.")
+	}
+	return result
+}
 
+func (control *controller) settleClaimedInteraction(ctx context.Context, record store.InteractionRecord) (string, bool, error) {
 	for attempt := 0; attempt < 3; attempt++ {
-		admission, sendErr := control.client.SendBridgeMessageJSON(ctx, key, body)
+		admission, sendErr := control.client.SendBridgeMessageJSON(ctx, record.IdempotencyKey, record.RequestJSON)
 		if sendErr == nil {
 			result := commands.RenderSendResult(admission)
-			if err := control.state.CompleteInteraction(ctx, event.ID, digest, store.InteractionSucceeded, admission.Message.ID, result, ""); err != nil {
-				control.fail(errors.New("record committed Teamup interaction result"))
-				return commands.RenderError("The message committed, but its local result could not be recorded.")
+			if err := control.state.CompleteInteraction(ctx, record.InteractionID, record.RequestDigest, store.InteractionSucceeded, admission.Message.ID, result, ""); err != nil {
+				return "", false, errors.New("record committed Teamup interaction result")
 			}
-			return result
+			return result, false, nil
 		}
 		var responseError *teamup.ResponseError
 		if errors.As(sendErr, &responseError) {
 			result := commands.RenderError("Teamup rejected the message.")
-			if err := control.state.CompleteInteraction(ctx, event.ID, digest, store.InteractionFailed, "", result, "teamup_rejected"); err != nil {
-				control.fail(errors.New("record rejected Teamup interaction result"))
-				return commands.RenderError("Teamup rejected the message, and the local result could not be recorded.")
+			if err := control.state.CompleteInteraction(ctx, record.InteractionID, record.RequestDigest, store.InteractionFailed, "", result, "teamup_rejected"); err != nil {
+				return "", false, errors.New("record rejected Teamup interaction result")
 			}
-			return result
+			return result, false, nil
 		}
 		if attempt < 2 && waitContext(ctx, time.Duration(attempt+1)*100*time.Millisecond) {
 			continue
 		}
 		requeueCtx, requeueCancel := context.WithTimeout(context.Background(), 2*time.Second)
-		requeueErr := control.state.RequeueInteraction(requeueCtx, event.ID, digest)
+		requeueErr := control.state.RequeueInteraction(requeueCtx, record.InteractionID, record.RequestDigest)
 		requeueCancel()
 		if requeueErr != nil {
-			control.fail(errors.New("requeue unconfirmed Teamup interaction"))
+			return "", false, errors.New("requeue unconfirmed Teamup interaction")
 		}
-		return commands.RenderError("Teamup did not confirm the message. An exact replay remains safe.")
+		return "", true, nil
 	}
-	return commands.RenderError("Teamup is temporarily unavailable.")
+	return "", true, nil
+}
+
+func (control *controller) recoverPendingInteractions(ctx context.Context) error {
+	for {
+		pending, err := control.state.ListPendingInteractions(ctx, 100)
+		if err != nil {
+			return err
+		}
+		if len(pending) == 0 {
+			return nil
+		}
+		for _, record := range pending {
+			claimed, acquired, err := control.state.ClaimInteraction(ctx, store.InteractionInput{
+				InteractionID: record.InteractionID, RequestJSON: record.RequestJSON,
+				RequestDigest: record.RequestDigest, IdempotencyKey: record.IdempotencyKey,
+			})
+			if err != nil {
+				return err
+			}
+			if !acquired {
+				continue
+			}
+			_, unconfirmed, err := control.settleClaimedInteraction(ctx, claimed)
+			if err != nil {
+				return err
+			}
+			if unconfirmed {
+				return errors.New("Teamup did not confirm a recovered Discord interaction")
+			}
+		}
+	}
 }
 
 func publicSendFailure(err error) string {

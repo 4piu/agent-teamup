@@ -267,6 +267,29 @@ func (store *Store) GetInteraction(ctx context.Context, interactionID string) (I
 	return loadInteraction(ctx, store.db, interactionID)
 }
 
+func (store *Store) ListPendingInteractions(ctx context.Context, limit int) ([]InteractionRecord, error) {
+	if store == nil || store.db == nil || limit < 1 || limit > maximumPendingPage {
+		return nil, fmt.Errorf("pending interaction limit must be between 1 and %d", maximumPendingPage)
+	}
+	rows, err := store.db.QueryContext(ctx, `SELECT interaction_id, request_json, request_digest, idempotency_key, state,
+COALESCE(teamup_message_id, ''), result, failure, created_at, updated_at
+FROM interaction_journal WHERE state = 'pending'
+ORDER BY created_at, interaction_id LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var records []InteractionRecord
+	for rows.Next() {
+		record, err := scanInteraction(rows)
+		if err != nil {
+			return nil, err
+		}
+		records = append(records, record)
+	}
+	return records, rows.Err()
+}
+
 func (store *Store) EnsureOutbound(ctx context.Context, input OutboundInput) (OutboundRecord, bool, error) {
 	if store == nil || store.db == nil {
 		return OutboundRecord{}, false, errors.New("store is closed")
@@ -398,6 +421,10 @@ func loadInteraction(ctx context.Context, query interface {
 	row := query.QueryRowContext(ctx, `SELECT interaction_id, request_json, request_digest, idempotency_key, state,
 COALESCE(teamup_message_id, ''), result, failure, created_at, updated_at
 FROM interaction_journal WHERE interaction_id = ?`, interactionID)
+	return scanInteraction(row)
+}
+
+func scanInteraction(row rowScanner) (InteractionRecord, error) {
 	var record InteractionRecord
 	var created, updated string
 	if err := row.Scan(&record.InteractionID, &record.RequestJSON, &record.RequestDigest, &record.IdempotencyKey,

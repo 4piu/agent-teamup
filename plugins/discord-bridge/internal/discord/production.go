@@ -224,9 +224,35 @@ func (session *productionSession) SendChannelMessage(ctx context.Context, messag
 		Nonce: message.Nonce, EnforceNonce: true,
 	})
 	if err != nil {
-		return "", errors.New("create Discord channel message")
+		return "", classifyOutboundError(err)
 	}
 	return id, nil
+}
+
+type providerEffectError struct {
+	outcome EffectOutcome
+	cause   error
+}
+
+func (failure *providerEffectError) Error() string { return failure.cause.Error() }
+func (failure *providerEffectError) Unwrap() error { return failure.cause }
+
+func classifyOutboundError(err error) error {
+	if err == nil {
+		return nil
+	}
+	outcome := EffectOutcomeUnknown
+	var classified *providerEffectError
+	if errors.As(err, &classified) {
+		outcome = classified.outcome
+	} else {
+		var response *rest.Error
+		if errors.As(err, &response) && response.Response != nil &&
+			response.Response.StatusCode >= http.StatusBadRequest && response.Response.StatusCode < http.StatusInternalServerError {
+			outcome = EffectDefiniteNoEffect
+		}
+	}
+	return &EffectError{Outcome: outcome}
 }
 
 func (session *productionSession) validateRef(ref InteractionRef) error {

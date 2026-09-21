@@ -313,7 +313,13 @@ func (control *controller) sendPendingOutboundLocked(ctx context.Context, messag
 	}
 	providerID, sendErr := control.session.SendChannelMessage(ctx, discord.OutboundMessage{Content: record.Payload, Nonce: record.Nonce})
 	if sendErr != nil {
-		if err := control.state.CompleteOutbound(ctx, messageID, store.OutboundOutcomeUnknown, "", "Discord response was not confirmed"); err != nil {
+		state := store.OutboundOutcomeUnknown
+		failure := "Discord response was not confirmed"
+		if discord.EffectOutcomeOf(sendErr) == discord.EffectDefiniteNoEffect {
+			state = store.OutboundFailed
+			failure = "Discord rejected the message before creation"
+		}
+		if err := control.state.CompleteOutbound(ctx, messageID, state, "", failure); err != nil {
 			return fatal(err)
 		}
 		return nil

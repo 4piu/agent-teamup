@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -540,6 +542,36 @@ func TestOutboundHistoryAndDurableReplayAreDeduplicated(t *testing.T) {
 	finishService(t, cancel2, done2)
 }
 
+func TestStartupReconcilesPendingTeamupInteraction(t *testing.T) {
+	body := []byte(`{"channel_id":"` + testChannel + `","recipient_member_ids":["` + testHuman + `"]}`)
+	digestBytes := sha256.Sum256(body)
+	input := store.InteractionInput{
+		InteractionID: "123", RequestJSON: body, RequestDigest: hex.EncodeToString(digestBytes[:]),
+		IdempotencyKey: "discord.recovery",
+	}
+	state := openState(t)
+	if _, claimed, err := state.ClaimInteraction(context.Background(), input); err != nil || !claimed {
+		t.Fatalf("seed interaction = %v, %v", claimed, err)
+	}
+	if err := state.RequeueInteraction(context.Background(), input.InteractionID, input.RequestDigest); err != nil {
+		t.Fatal(err)
+	}
+	core := &fakeCore{snapshot: validSnapshot(true, 0), healthSeen: make(chan bool, 16), deliveries: map[string]teamup.DeliveryPage{}}
+	cancel, done := runService(t, core, state, &fakeDiscord{}, testOptions())
+	waitReady(t, core, done)
+	record, err := state.GetInteraction(context.Background(), input.InteractionID)
+	if err != nil || record.State != store.InteractionSucceeded || record.TeamupMessageID != testMessage {
+		t.Fatalf("recovered interaction = %#v, %v", record, err)
+	}
+	core.mu.Lock()
+	if len(core.sendBodies) != 1 || string(core.sendBodies[0]) != string(body) || core.sendKeys[0] != input.IdempotencyKey {
+		core.mu.Unlock()
+		t.Fatalf("recovered Teamup calls bodies=%q keys=%v", core.sendBodies, core.sendKeys)
+	}
+	core.mu.Unlock()
+	finishService(t, cancel, done)
+}
+
 func TestOutboundPostCallFailureBecomesOutcomeUnknown(t *testing.T) {
 	message := teamup.Message{ID: testMessage, AcceptedSequence: 1, SenderMemberID: testAgent, ChannelID: testChannel,
 		RecipientMemberIDs: []string{testHuman}, Content: teamup.Content{Format: "text/plain", Text: "hello"}, Importance: "normal", Source: []byte("null")}
@@ -550,6 +582,21 @@ func TestOutboundPostCallFailureBecomesOutcomeUnknown(t *testing.T) {
 	waitReady(t, core, done)
 	record, err := state.GetOutbound(context.Background(), testMessage)
 	if err != nil || record.State != store.OutboundOutcomeUnknown || record.DiscordMessageID != "" {
+		t.Fatalf("outbound record = %#v, %v", record, err)
+	}
+	finishService(t, cancel, done)
+}
+
+func TestOutboundDefiniteNoEffectBecomesFailed(t *testing.T) {
+	message := teamup.Message{ID: testMessage, AcceptedSequence: 1, SenderMemberID: testAgent, ChannelID: testChannel,
+		RecipientMemberIDs: []string{testHuman}, Content: teamup.Content{Format: "text/plain", Text: "hello"}, Importance: "normal", Source: []byte("null")}
+	core := &fakeCore{snapshot: validSnapshot(true, 1), messages: []teamup.Message{message}, healthSeen: make(chan bool, 16), deliveries: map[string]teamup.DeliveryPage{}}
+	state := openState(t)
+	provider := &fakeDiscord{outboundError: &discord.EffectError{Outcome: discord.EffectDefiniteNoEffect}}
+	cancel, done := runService(t, core, state, provider, testOptions())
+	waitReady(t, core, done)
+	record, err := state.GetOutbound(context.Background(), testMessage)
+	if err != nil || record.State != store.OutboundFailed || record.DiscordMessageID != "" {
 		t.Fatalf("outbound record = %#v, %v", record, err)
 	}
 	finishService(t, cancel, done)

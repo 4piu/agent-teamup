@@ -43,6 +43,7 @@ type State interface {
 	SaveSyncState(context.Context, int64, int64) error
 	ClaimInteraction(context.Context, store.InteractionInput) (store.InteractionRecord, bool, error)
 	GetInteraction(context.Context, string) (store.InteractionRecord, error)
+	ListPendingInteractions(context.Context, int) ([]store.InteractionRecord, error)
 	RequeueInteraction(context.Context, string, string) error
 	CompleteInteraction(context.Context, string, string, store.InteractionState, string, string, string) error
 	EnsureOutbound(context.Context, store.OutboundInput) (store.OutboundRecord, bool, error)
@@ -185,6 +186,9 @@ func Run(ctx context.Context, client TeamupClient, state State, adapter discord.
 		return errors.New("bridge durable cursor is beyond the Teamup snapshot")
 	}
 	control.durableCursor, control.messageWatermark = recovery.DurableCursor, recovery.MessageWatermark
+	if err := control.recoverPendingInteractions(runCtx); err != nil {
+		return fmt.Errorf("recover pending Teamup input: %w", err)
+	}
 	if err := control.recoverPendingOutbounds(runCtx); err != nil {
 		return fmt.Errorf("recover pending Discord output: %w", err)
 	}

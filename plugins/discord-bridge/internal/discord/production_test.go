@@ -12,6 +12,7 @@ import (
 	"time"
 
 	ddiscord "github.com/disgoorg/disgo/discord"
+	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/snowflake/v2"
 )
 
@@ -194,8 +195,13 @@ func TestProductionSessionRejectsUnsafeEffectsAndRedactsProviderErrors(t *testin
 	}
 	provider.messageError = errors.New("provider leaked secret")
 	_, err = session.SendChannelMessage(context.Background(), OutboundMessage{Content: "x", Nonce: "tu_0123456789abcdef012345"})
-	if err == nil || strings.Contains(err.Error(), "secret") {
+	if err == nil || strings.Contains(err.Error(), "secret") || EffectOutcomeOf(err) != EffectOutcomeUnknown {
 		t.Fatalf("error = %v", err)
+	}
+	provider.messageError = &rest.Error{Response: &http.Response{StatusCode: http.StatusTooManyRequests}}
+	_, err = session.SendChannelMessage(context.Background(), OutboundMessage{Content: "x", Nonce: "tu_0123456789abcdef012345"})
+	if EffectOutcomeOf(err) != EffectDefiniteNoEffect {
+		t.Fatalf("rate-limit effect = %v, %v", EffectOutcomeOf(err), err)
 	}
 }
 

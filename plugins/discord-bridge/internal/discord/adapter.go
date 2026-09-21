@@ -82,6 +82,29 @@ type OutboundMessage struct {
 	Nonce   string
 }
 
+type EffectOutcome string
+
+const (
+	EffectDefiniteNoEffect EffectOutcome = "definite_no_effect"
+	EffectOutcomeUnknown   EffectOutcome = "outcome_unknown"
+)
+
+// EffectError reports only the provider-effect boundary needed by the durable
+// bridge journal. It deliberately excludes provider bodies, credentials, and
+// retry details. Rate limits are already handled by the pinned SDK before it
+// returns a terminal error.
+type EffectError struct{ Outcome EffectOutcome }
+
+func (failure *EffectError) Error() string { return "Discord channel message was not confirmed" }
+
+func EffectOutcomeOf(err error) EffectOutcome {
+	var failure *EffectError
+	if errors.As(err, &failure) && failure.Outcome == EffectDefiniteNoEffect {
+		return EffectDefiniteNoEffect
+	}
+	return EffectOutcomeUnknown
+}
+
 type EventHandler func(context.Context, Event) error
 
 type Adapter interface {

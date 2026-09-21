@@ -188,6 +188,9 @@ func TestOpenConservativelyRecoversInterruptedEffects(t *testing.T) {
 	if err != nil || interaction.State != InteractionPending {
 		t.Fatalf("interaction recovery = %#v, %v", interaction, err)
 	}
+	if pending, err := reopened.ListPendingInteractions(ctx, 10); err != nil || len(pending) != 1 || pending[0].InteractionID != input.InteractionID {
+		t.Fatalf("pending interactions after recovery = %#v, %v", pending, err)
+	}
 	record, err := reopened.GetOutbound(ctx, outbound.TeamupMessageID)
 	if err != nil || record.State != OutboundOutcomeUnknown || record.Failure == "" {
 		t.Fatalf("outbound recovery = %#v, %v", record, err)

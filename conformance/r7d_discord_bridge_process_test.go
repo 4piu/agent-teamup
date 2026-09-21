@@ -5,6 +5,8 @@ package conformance
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,9 +15,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -30,7 +34,10 @@ const (
 type discordProviderAction struct {
 	Path string
 	Body map[string]any
+	PID  int
 }
+
+type discordPeerPIDKey struct{}
 
 type fakeDiscordProvider struct {
 	t      *testing.T
@@ -45,6 +52,7 @@ type fakeDiscordProvider struct {
 	dropNextMessage bool
 	failNextMessage int
 	nextMessageID   int
+	messageGate     chan int
 	wake            chan struct{}
 	events          chan map[string]any
 }
@@ -60,6 +68,24 @@ func startFakeDiscordProvider(t *testing.T, path string) *fakeDiscordProvider {
 		events: make(chan map[string]any, 32), nextMessageID: 500,
 	}
 	provider.server = &http.Server{Handler: provider, ReadHeaderTimeout: time.Second}
+	provider.server.ConnContext = func(ctx context.Context, connection net.Conn) context.Context {
+		unix, ok := connection.(*net.UnixConn)
+		if !ok {
+			return ctx
+		}
+		raw, err := unix.SyscallConn()
+		if err != nil {
+			return ctx
+		}
+		pid := 0
+		_ = raw.Control(func(fd uintptr) {
+			credential, credentialErr := syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+			if credentialErr == nil {
+				pid = int(credential.Pid)
+			}
+		})
+		return context.WithValue(ctx, discordPeerPIDKey{}, pid)
+	}
 	go func() {
 		if err := provider.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			select {
@@ -112,7 +138,7 @@ func (provider *fakeDiscordProvider) ServeHTTP(writer http.ResponseWriter, reque
 	case "/interaction/respond":
 		if body, ok := provider.readAction(writer, request); ok {
 			if !validEmptyMentions(body) || body["ephemeral"] != true ||
-				(body["kind"] != "deferred" && body["kind"] != "initial") {
+				(body["kind"] != "deferred" && body["kind"] != "initial") || !boundedProviderContent(body["content"], true) {
 				http.Error(writer, "unsafe interaction response", http.StatusBadRequest)
 				return
 			}
@@ -121,7 +147,7 @@ func (provider *fakeDiscordProvider) ServeHTTP(writer http.ResponseWriter, reque
 		return
 	case "/interaction/complete":
 		if body, ok := provider.readAction(writer, request); ok {
-			if !validEmptyMentions(body) || body["ephemeral"] != true || body["content"] == "" {
+			if !validEmptyMentions(body) || body["ephemeral"] != true || !boundedProviderContent(body["content"], false) {
 				http.Error(writer, "unsafe interaction completion", http.StatusBadRequest)
 				return
 			}
@@ -134,11 +160,14 @@ func (provider *fakeDiscordProvider) ServeHTTP(writer http.ResponseWriter, reque
 			return
 		}
 		nonce, _ := body["nonce"].(string)
-		if !validEmptyMentions(body) || body["enforce_nonce"] != true || !strings.HasPrefix(nonce, "tu_") || len(nonce) != 25 {
+		if !validEmptyMentions(body) || body["enforce_nonce"] != true || !strings.HasPrefix(nonce, "tu_") || len(nonce) != 25 ||
+			!boundedProviderContent(body["content"], false) {
 			http.Error(writer, "unsafe channel message", http.StatusBadRequest)
 			return
 		}
 		provider.mu.Lock()
+		gate := provider.messageGate
+		provider.messageGate = nil
 		drop := provider.dropNextMessage
 		provider.dropNextMessage = false
 		failure := provider.failNextMessage
@@ -146,6 +175,15 @@ func (provider *fakeDiscordProvider) ServeHTTP(writer http.ResponseWriter, reque
 		provider.nextMessageID++
 		id := provider.nextMessageID
 		provider.mu.Unlock()
+		if gate != nil {
+			pid, _ := request.Context().Value(discordPeerPIDKey{}).(int)
+			select {
+			case gate <- pid:
+			default:
+			}
+			<-request.Context().Done()
+			return
+		}
 		if drop {
 			if hijacker, ok := writer.(http.Hijacker); ok {
 				connection, _, err := hijacker.Hijack()
@@ -177,6 +215,11 @@ func validEmptyMentions(body map[string]any) bool {
 	return ok && len(parse) == 0
 }
 
+func boundedProviderContent(value any, allowEmpty bool) bool {
+	content, ok := value.(string)
+	return ok && len(content) <= 2000 && !strings.ContainsRune(content, '\x00') && (allowEmpty || content != "")
+}
+
 func (provider *fakeDiscordProvider) readAction(writer http.ResponseWriter, request *http.Request) (map[string]any, bool) {
 	if request.Method != http.MethodPost || request.Header.Get("Content-Type") != "application/json" {
 		http.Error(writer, "invalid request", http.StatusBadRequest)
@@ -194,8 +237,21 @@ func (provider *fakeDiscordProvider) readAction(writer http.ResponseWriter, requ
 		http.Error(writer, "trailing JSON", http.StatusBadRequest)
 		return nil, false
 	}
-	provider.record(discordProviderAction{Path: request.URL.Path, Body: body})
+	pid, _ := request.Context().Value(discordPeerPIDKey{}).(int)
+	provider.record(discordProviderAction{Path: request.URL.Path, Body: redactProviderAction(body), PID: pid})
 	return body, true
+}
+
+func redactProviderAction(body map[string]any) map[string]any {
+	redacted := make(map[string]any, len(body))
+	for name, value := range body {
+		if name == "token" {
+			redacted[name] = "[redacted]"
+		} else {
+			redacted[name] = value
+		}
+	}
+	return redacted
 }
 
 func (provider *fakeDiscordProvider) serveGateway(writer http.ResponseWriter, request *http.Request) {
@@ -341,6 +397,14 @@ func (provider *fakeDiscordProvider) dropMessageResponse() {
 	provider.mu.Unlock()
 }
 
+func (provider *fakeDiscordProvider) gateMessageRequest() <-chan int {
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	gate := make(chan int, 1)
+	provider.messageGate = gate
+	return gate
+}
+
 func (provider *fakeDiscordProvider) failMessage(status int) {
 	provider.mu.Lock()
 	provider.failNextMessage = status
@@ -402,6 +466,11 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 		t.Fatalf("initial channels status=%d response=%#v", status, channelPage)
 	}
 	channelID := channels[0].(map[string]any)["id"].(string)
+	status, projectDocument := api.request(http.MethodGet, "/v1/project", nil, operator)
+	projectID, _ := projectDocument["project_id"].(string)
+	if status != http.StatusOK || projectID == "" {
+		t.Fatalf("project status=%d response=%#v", status, projectDocument)
+	}
 
 	pluginDirectory := filepath.Join(harness.root, "discord-plugin")
 	stateDirectory := filepath.Join(pluginDirectory, "state")
@@ -465,28 +534,38 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 		t.Fatalf("unexpected status result: %q", statusResult)
 	}
 
-	wrong := discordInteraction("102", "status", nil)
-	wrong["UserID"] = "999"
 	beforeResponses := provider.actionCount("/interaction/respond") + provider.actionCount("/interaction/complete")
-	provider.emit(wrong)
+	for index, field := range []string{"ApplicationID", "GuildID", "ChannelID", "UserID"} {
+		wrong := discordInteraction(strconv.Itoa(201+index), "status", nil)
+		wrong[field] = "999"
+		provider.emit(wrong)
+	}
 	time.Sleep(150 * time.Millisecond)
 	if after := provider.actionCount("/interaction/respond") + provider.actionCount("/interaction/complete"); after != beforeResponses {
 		t.Fatalf("wrong-scope interaction received a response: before=%d after=%d", beforeResponses, after)
 	}
 
+	remoteText := "remote composed hello @everyone *bold*"
 	sendEvent := discordInteraction("103", "send", []map[string]any{
 		discordStringOption("channel", channelID), discordStringOption("recipient", humanID),
-		discordStringOption("content", "remote composed hello"), discordStringOption("importance", "normal"),
+		discordStringOption("content", remoteText), discordStringOption("importance", "normal"),
 	})
 	provider.emit(sendEvent)
 	provider.waitActions("/interaction/complete", 2)
 	provider.waitActions("/messages", 1)
-	message := findComposedMessage(t, api, operator, "remote composed hello")
+	message := findComposedMessage(t, api, operator, remoteText)
 	source, _ := message["source"].(map[string]any)
 	if message["sender_member_id"] != humanID || source["service_id"] != serviceID ||
 		source["plugin_id"] != "teamup.discord-bridge" || source["external_system"] != "discord" ||
 		source["external_actor_ref"] != discordFixtureOwner {
 		t.Fatalf("remote attribution=%#v", message)
+	}
+	outbound := provider.waitActions("/messages", 1)[0].Body
+	digest := sha256.Sum256([]byte(projectID + "\x00" + message["id"].(string)))
+	expectedNonce := "tu_" + hex.EncodeToString(digest[:])[:22]
+	outboundContent, _ := outbound["content"].(string)
+	if outbound["nonce"] != expectedNonce || strings.Contains(outboundContent, "@everyone") || strings.Contains(outboundContent, "*bold*") {
+		t.Fatalf("unsafe or nondeterministic outbound=%#v", outbound)
 	}
 
 	// Gateway replay updates the same interaction result but cannot admit a
@@ -494,17 +573,34 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	provider.emit(sendEvent)
 	provider.waitActions("/interaction/complete", 3)
 	time.Sleep(100 * time.Millisecond)
-	if matches := countComposedMessages(t, api, operator, "remote composed hello"); matches != 1 {
+	if matches := countComposedMessages(t, api, operator, remoteText); matches != 1 {
 		t.Fatalf("duplicate interaction admitted %d messages", matches)
 	}
 	if provider.actionCount("/messages") != 1 {
 		t.Fatalf("duplicate interaction created %d outbound messages", provider.actionCount("/messages"))
 	}
 
+	status, attachedHuman := api.request(http.MethodPost, "/v1/sessions/operator", map[string]any{"attach_human": true}, "")
+	if status != http.StatusCreated {
+		t.Fatalf("temporary human attach status=%d response=%#v", status, attachedHuman)
+	}
+	humanHandle := attachedHuman["session_handle"].(string)
+	status, cursorBefore := api.request(http.MethodGet, "/v1/members/"+humanID+"/inbox-cursor", nil, humanHandle)
+	if status != http.StatusOK {
+		t.Fatalf("inbox cursor before recent status=%d response=%#v", status, cursorBefore)
+	}
 	provider.emit(discordInteraction("104", "recent", nil))
 	recent := provider.waitActions("/interaction/complete", 4)[3].Body["content"].(string)
 	if !strings.Contains(recent, "remote composed hello") {
 		t.Fatalf("recent omitted human-addressed history: %q", recent)
+	}
+	status, cursorAfter := api.request(http.MethodGet, "/v1/members/"+humanID+"/inbox-cursor", nil, humanHandle)
+	if status != http.StatusOK || !reflect.DeepEqual(cursorBefore, cursorAfter) {
+		t.Fatalf("recent moved inbox cursor: before=%#v after=%#v status=%d", cursorBefore, cursorAfter, status)
+	}
+	status, _ = api.request(http.MethodDelete, "/v1/session", nil, humanHandle)
+	if status != http.StatusNoContent {
+		t.Fatalf("temporary human close status=%d", status)
 	}
 
 	// A confirmed outbound survives a provider disconnect and exact plugin
@@ -519,18 +615,71 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 		t.Fatalf("restart replayed confirmed outbound: %d", provider.actionCount("/messages"))
 	}
 
+	// Kill the real bridge process after its durable executing transition and
+	// after the provider has accepted the request bytes, but before any response.
+	// The next process must recover that record as outcome_unknown without a
+	// second provider effect. SO_PEERCRED observes the child PID only in the fake
+	// provider; production APIs continue to expose no process identifier.
+	crashGate := provider.gateMessageRequest()
+	status, attached := api.request(http.MethodPost, "/v1/sessions/agent", map[string]any{
+		"adapter_id": "fixture.local", "adapter_version": "1", "subject_namespace": "fixture",
+		"subject_value": "discord-crash-writer", "display_name": "Discord crash writer",
+	}, "")
+	if status != http.StatusCreated {
+		t.Fatalf("crash agent bootstrap status=%d response=%#v", status, attached)
+	}
+	agentHandle := attached["session_handle"].(string)
+	status, sent := api.requestHeaders(http.MethodPost, "/v1/messages", map[string]any{
+		"channel_id": channelID, "recipient_member_ids": []string{humanID}, "importance": "normal",
+		"content": map[string]any{"format": "text/plain", "text": "crash at provider effect"},
+	}, agentHandle, map[string]string{"Idempotency-Key": "r7d-composed-crash"})
+	if status != http.StatusCreated {
+		t.Fatalf("crash agent message status=%d response=%#v", status, sent)
+	}
+	status, _ = api.request(http.MethodDelete, "/v1/session", nil, agentHandle)
+	if status != http.StatusNoContent {
+		t.Fatalf("crash agent close status=%d", status)
+	}
+	var bridgePID int
+	select {
+	case bridgePID = <-crashGate:
+	case <-time.After(5 * time.Second):
+		t.Fatal("bridge did not reach the provider effect gate")
+	}
+	if bridgePID <= 1 {
+		t.Fatalf("invalid bridge peer PID %d", bridgePID)
+	}
+	process, err := os.FindProcess(bridgePID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := process.Kill(); err != nil {
+		t.Fatalf("kill bridge process %d: %v", bridgePID, err)
+	}
+	waitServiceAvailability(t, api, operator, serviceID, "offline")
+	if provider.actionCount("/messages") != 2 {
+		t.Fatalf("crash gate provider effects=%d", provider.actionCount("/messages"))
+	}
+	harness.run(t, project, "plugin", "restart", "teamup.discord-bridge", "--json")
+	provider.waitGateway(3)
+	waitServiceAvailability(t, api, operator, serviceID, "ready")
+	time.Sleep(100 * time.Millisecond)
+	if provider.actionCount("/messages") != 2 {
+		t.Fatalf("crashed executing outbound was replayed: %d", provider.actionCount("/messages"))
+	}
+
 	// Once a provider request is observed but its response is lost, the bridge
 	// records an unknown terminal outcome and never retries it after restart.
 	provider.dropMessageResponse()
-	status, attached := api.request(http.MethodPost, "/v1/sessions/agent", map[string]any{
+	status, attached = api.request(http.MethodPost, "/v1/sessions/agent", map[string]any{
 		"adapter_id": "fixture.local", "adapter_version": "1", "subject_namespace": "fixture",
 		"subject_value": "discord-unknown-writer", "display_name": "Discord test writer",
 	}, "")
 	if status != http.StatusCreated {
 		t.Fatalf("agent bootstrap status=%d response=%#v", status, attached)
 	}
-	agentHandle := attached["session_handle"].(string)
-	status, sent := api.requestHeaders(http.MethodPost, "/v1/messages", map[string]any{
+	agentHandle = attached["session_handle"].(string)
+	status, sent = api.requestHeaders(http.MethodPost, "/v1/messages", map[string]any{
 		"channel_id": channelID, "recipient_member_ids": []string{humanID}, "importance": "normal",
 		"content": map[string]any{"format": "text/plain", "text": "unknown outbound effect"},
 	}, agentHandle, map[string]string{"Idempotency-Key": "r7d-composed-unknown"})
@@ -541,12 +690,12 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	if status != http.StatusNoContent {
 		t.Fatalf("agent close status=%d", status)
 	}
-	provider.waitActions("/messages", 2)
+	provider.waitActions("/messages", 3)
 	harness.run(t, project, "plugin", "restart", "teamup.discord-bridge", "--json")
-	provider.waitGateway(3)
+	provider.waitGateway(4)
 	waitServiceAvailability(t, api, operator, serviceID, "ready")
 	time.Sleep(100 * time.Millisecond)
-	if provider.actionCount("/messages") != 2 {
+	if provider.actionCount("/messages") != 3 {
 		t.Fatalf("unknown provider effect was replayed: %d", provider.actionCount("/messages"))
 	}
 
@@ -572,9 +721,9 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	if status != http.StatusNoContent {
 		t.Fatalf("rate agent close status=%d", status)
 	}
-	provider.waitActions("/messages", 3)
+	provider.waitActions("/messages", 4)
 	time.Sleep(100 * time.Millisecond)
-	if provider.actionCount("/messages") != 3 {
+	if provider.actionCount("/messages") != 4 {
 		t.Fatalf("rate-limited provider request retried automatically: %d", provider.actionCount("/messages"))
 	}
 
@@ -585,19 +734,19 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	api = harness.api(t, project)
 	operator = api.operator()
 	time.Sleep(150 * time.Millisecond)
-	if provider.actionCount("/commands") != 3 {
+	if provider.actionCount("/commands") != 4 {
 		t.Fatalf("manual bridge restarted with the server: registrations=%d", provider.actionCount("/commands"))
 	}
 	harness.run(t, project, "plugin", "restart", "teamup.discord-bridge", "--json")
-	provider.waitGateway(4)
+	provider.waitGateway(5)
 	waitServiceAvailability(t, api, operator, serviceID, "ready")
 	time.Sleep(100 * time.Millisecond)
-	if provider.actionCount("/messages") != 3 {
+	if provider.actionCount("/messages") != 4 {
 		t.Fatalf("server restart replayed terminal outbound: %d", provider.actionCount("/messages"))
 	}
 
 	harness.run(t, project, "plugin", "disable", "teamup.discord-bridge", "--json")
-	provider.waitGatewayClosed(4)
+	provider.waitGatewayClosed(5)
 	waitComposedServiceGone(t, api, operator, serviceID)
 	status, member = api.request(http.MethodGet, "/v1/members/"+humanID, nil, operator)
 	if status != http.StatusOK || member["online"] != false {
@@ -676,4 +825,69 @@ func TestR7DDiscordFixtureBinaryHasNoRuntimeSelector(t *testing.T) {
 	if !bytes.Contains(fixtureData, []byte("teamup-fixture-unix:")) {
 		t.Fatal("tagged Discord bridge omitted the fixture provider")
 	}
+}
+
+func TestR7DDiscordBridgeOnDemandDoesNotHoldServer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping Discord bridge on-demand lifecycle")
+	}
+	harness := newConformanceHarness(t)
+	harness.env = replaceEnvironment(harness.env, "TEAMUP_TEST_IDLE_GRACE=1200ms")
+	pluginDirectory := filepath.Join(harness.root, "discord-on-demand-plugin")
+	stateDirectory := filepath.Join(pluginDirectory, "state")
+	if err := os.MkdirAll(stateDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	buildDiscordBridgeFixture(t, filepath.Join(pluginDirectory, "teamup-discord-bridge"))
+	manifest, err := os.ReadFile(filepath.Join("..", "plugins", "discord-bridge", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(pluginDirectory, "manifest.json")
+	if err := os.WriteFile(manifestPath, manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	provider := startFakeDiscordProvider(t, filepath.Join(harness.root, "discord-on-demand.sock"))
+	tokenPath := filepath.Join(pluginDirectory, "token")
+	if err := os.WriteFile(tokenPath, []byte("teamup-fixture-unix:"+filepath.Join(harness.root, "discord-on-demand.sock")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(pluginDirectory, "config.json")
+	config, err := json.Marshal(map[string]any{
+		"format_version": 1, "discord_guild_id": discordFixtureGuild,
+		"discord_channel_id": discordFixtureChannel, "discord_owner_user_id": discordFixtureOwner,
+		"bot_token_path": tokenPath, "state_directory": stateDirectory,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, config, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
+	project := harness.project(t, "discord-on-demand")
+	harness.run(t, project, "server", "up", "-d")
+	enabled := harness.run(t, project, "plugin", "enable", "teamup.discord-bridge", "--startup", "with-project", "--config", configPath, "--json")
+	serviceID := serviceIDFromEnablement(t, enabled)
+	harness.run(t, project, "server", "down", "--force")
+	harness.run(t, project, "server", "ensure", "--json")
+	api := harness.api(t, project)
+	operator := api.operator()
+	provider.waitGateway(1)
+	waitServiceAvailability(t, api, operator, serviceID, "ready")
+
+	status := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	if status["manual_hold"] != false || status["presence_demand"] != false || status["state"] != "idle_grace" {
+		t.Fatalf("on-demand bridge unexpectedly held server: %#v", status)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		status = decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+		if status["state"] == "not_running" {
+			provider.waitGatewayClosed(1)
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("on-demand server remained alive for bridge service: %#v", status)
 }
