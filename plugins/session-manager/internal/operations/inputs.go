@@ -1,0 +1,237 @@
+// Package operations defines the session manager's public command shapes.
+// It depends on neither Teamup internals nor a native harness adapter.
+package operations
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+)
+
+const (
+	MaximumArgumentsBytes = 64 << 10
+	MaximumCursorBytes    = 2 << 10
+	DefaultListLimit      = 50
+	MaximumListLimit      = 100
+	MaximumSafeInteger    = int64(9007199254740991)
+)
+
+var (
+	profileIDPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
+	bindingIDPattern = regexp.MustCompile(`^bnd_[A-Za-z0-9_-]{22,128}$`)
+	commandIDPattern = regexp.MustCompile(`^cmd_[0-9a-hjkmnp-tv-z]{26}$`)
+)
+
+type SpawnInput struct {
+	ProfileID string `json:"profile_id"`
+}
+
+type ListInput struct {
+	Limit  int     `json:"limit,omitempty"`
+	Cursor *string `json:"cursor,omitempty"`
+}
+
+type InspectInput struct {
+	BindingID       *string `json:"binding_id,omitempty"`
+	OriginCommandID *string `json:"origin_command_id,omitempty"`
+}
+
+type MutationInput struct {
+	BindingID        string `json:"binding_id"`
+	ExpectedRevision int64  `json:"expected_revision"`
+}
+
+func DecodeSpawn(raw json.RawMessage) (SpawnInput, string, error) {
+	var input SpawnInput
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if !profileIDPattern.MatchString(input.ProfileID) {
+		return input, "", errors.New("profile_id is invalid")
+	}
+	return input, digest, nil
+}
+
+func DecodeList(raw json.RawMessage) (ListInput, string, error) {
+	var input ListInput
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if input.Limit == 0 {
+		input.Limit = DefaultListLimit
+	}
+	if input.Limit < 1 || input.Limit > MaximumListLimit {
+		return input, "", fmt.Errorf("limit must be between 1 and %d", MaximumListLimit)
+	}
+	if input.Cursor != nil && (len(*input.Cursor) == 0 || len(*input.Cursor) > MaximumCursorBytes) {
+		return input, "", errors.New("cursor is invalid")
+	}
+	return input, digest, nil
+}
+
+func DecodeInspect(raw json.RawMessage) (InspectInput, string, error) {
+	var input InspectInput
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if (input.BindingID == nil) == (input.OriginCommandID == nil) {
+		return input, "", errors.New("exactly one binding_id or origin_command_id is required")
+	}
+	if input.BindingID != nil && !bindingIDPattern.MatchString(*input.BindingID) {
+		return input, "", errors.New("binding_id is invalid")
+	}
+	if input.OriginCommandID != nil && !commandIDPattern.MatchString(*input.OriginCommandID) {
+		return input, "", errors.New("origin_command_id is invalid")
+	}
+	return input, digest, nil
+}
+
+func DecodeMutation(raw json.RawMessage) (MutationInput, string, error) {
+	var input MutationInput
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if !bindingIDPattern.MatchString(input.BindingID) {
+		return input, "", errors.New("binding_id is invalid")
+	}
+	if input.ExpectedRevision < 1 || input.ExpectedRevision > MaximumSafeInteger {
+		return input, "", errors.New("expected_revision is invalid")
+	}
+	return input, digest, nil
+}
+
+// EncodeCursor returns an opaque, versioned continuation cursor.
+func EncodeCursor(after string) (string, error) {
+	if !bindingIDPattern.MatchString(after) {
+		return "", errors.New("cursor binding is invalid")
+	}
+	data, err := json.Marshal(struct {
+		Version int    `json:"v"`
+		After   string `json:"after"`
+	}{1, after})
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(data), nil
+}
+
+func DecodeCursor(value string) (string, error) {
+	if value == "" {
+		return "", nil
+	}
+	if len(value) > MaximumCursorBytes {
+		return "", errors.New("cursor is too large")
+	}
+	data, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil || len(data) > MaximumCursorBytes {
+		return "", errors.New("cursor is invalid")
+	}
+	var cursor struct {
+		Version int    `json:"v"`
+		After   string `json:"after"`
+	}
+	if _, err = decode(data, &cursor); err != nil || cursor.Version != 1 || !bindingIDPattern.MatchString(cursor.After) {
+		return "", errors.New("cursor is invalid")
+	}
+	return cursor.After, nil
+}
+
+func decode(raw []byte, target any) (string, error) {
+	if len(raw) == 0 || len(raw) > MaximumArgumentsBytes {
+		return "", fmt.Errorf("arguments must contain 1 to %d bytes", MaximumArgumentsBytes)
+	}
+	if err := rejectDuplicateNames(raw); err != nil {
+		return "", fmt.Errorf("decode arguments: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return "", fmt.Errorf("decode arguments: %w", err)
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return "", errors.New("arguments contain trailing JSON")
+	}
+	var canonical any
+	canonicalDecoder := json.NewDecoder(bytes.NewReader(raw))
+	canonicalDecoder.UseNumber()
+	if err := canonicalDecoder.Decode(&canonical); err != nil {
+		return "", err
+	}
+	data, err := json.Marshal(canonical)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func rejectDuplicateNames(raw []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := scanValue(decoder); err != nil {
+		return err
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return errors.New("trailing JSON")
+	}
+	return nil
+}
+
+func scanValue(decoder *json.Decoder) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	delimiter, composite := token.(json.Delim)
+	if !composite {
+		return nil
+	}
+	switch delimiter {
+	case '{':
+		seen := make(map[string]struct{})
+		for decoder.More() {
+			nameToken, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			name, ok := nameToken.(string)
+			if !ok {
+				return errors.New("object field name is not a string")
+			}
+			if _, duplicate := seen[name]; duplicate {
+				return fmt.Errorf("duplicate field %q", name)
+			}
+			seen[name] = struct{}{}
+			if err := scanValue(decoder); err != nil {
+				return err
+			}
+		}
+		closing, err := decoder.Token()
+		if err != nil || closing != json.Delim('}') {
+			return errors.New("unterminated object")
+		}
+	case '[':
+		for decoder.More() {
+			if err := scanValue(decoder); err != nil {
+				return err
+			}
+		}
+		closing, err := decoder.Token()
+		if err != nil || closing != json.Delim(']') {
+			return errors.New("unterminated array")
+		}
+	default:
+		return errors.New("unexpected JSON delimiter")
+	}
+	return nil
+}
