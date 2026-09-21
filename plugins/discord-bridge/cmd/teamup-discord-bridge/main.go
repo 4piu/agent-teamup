@@ -18,7 +18,7 @@ import (
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := run(ctx, discord.NewProductionAdapter()); err != nil && ctx.Err() == nil {
+	if err := run(ctx, newDiscordAdapter()); err != nil && ctx.Err() == nil {
 		_, _ = fmt.Fprintln(os.Stderr, "teamup-discord-bridge: service unavailable")
 		os.Exit(1)
 	}
