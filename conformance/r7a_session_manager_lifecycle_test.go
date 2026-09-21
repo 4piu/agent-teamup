@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
@@ -119,7 +120,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	secondResult := serviceResultDocument(t, serviceCommandDocument(t, secondEnvelope))
 	secondBindingID, _ := secondResult["binding_id"].(string)
 	secondMemberID, _ := secondResult["member_id"].(string)
-	secondRevision, secondRevisionOK := numberAsInt64(secondResult["revision"])
+	_, secondRevisionOK := numberAsInt64(secondResult["revision"])
 	if secondBindingID == "" || secondMemberID == "" || !secondRevisionOK || secondBindingID == bindingID || secondMemberID == memberID ||
 		secondResult["controller_state"] != "ready" || secondResult["attachment_state"] != "online" ||
 		countFixtureEvents(t, codexHome, "thread_started") != 2 {
@@ -144,7 +145,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	if acquireResult["binding_id"] != bindingID || acquireResult["member_id"] != memberID || acquireResult["controller_state"] != "ready" || acquireResult["attachment_state"] != "online" {
 		t.Fatalf("acquire replaced exact identity: %#v", acquireEnvelope)
 	}
-	acquiredRevision, acquiredRevisionOK := numberAsInt64(acquireResult["revision"])
+	_, acquiredRevisionOK := numberAsInt64(acquireResult["revision"])
 	if !acquiredRevisionOK || countFixtureEvents(t, codexHome, "thread_resumed") != 1 {
 		t.Fatalf("exact acquire evidence was not singular: %#v", acquireEnvelope)
 	}
@@ -168,16 +169,70 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	assertMemberOnline(t, harness, project, secondMemberID, true)
 	assertMemberOnline(t, harness, project, byocMemberID, true)
 
-	firstFinalRelease := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, acquiredRevision)
+	runtimeStatus := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	pidNumber, pidOK := runtimeStatus["pid"].(json.Number)
+	pid, pidErr := pidNumber.Int64()
+	if !pidOK || pidErr != nil || pid <= 1 || uint64(pid) > uint64(^uint(0)>>1) {
+		t.Fatalf("runtime status omitted live PID: %#v", runtimeStatus)
+	}
+	serverProcess, err := os.FindProcess(int(pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serverProcess.Release()
+	if err = serverProcess.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	waitProcessExit(t, serverProcess)
+	harness.run(t, project, "server", "up", "-d")
+	restartedAPI := harness.api(t, project)
+	restartedOperator := restartedAPI.operator()
+	waitServiceAvailability(t, restartedAPI, restartedOperator, serviceID, "ready")
+
+	firstAfterCrash := inspectManagedBinding(t, harness, project, serviceID, bindingID, "r7a-inspect-first-after-crash")
+	secondAfterCrash := inspectManagedBinding(t, harness, project, serviceID, secondBindingID, "r7a-inspect-second-after-crash")
+	firstAfterCrashRevision, firstRevisionOK := numberAsInt64(firstAfterCrash["revision"])
+	secondAfterCrashRevision, secondRevisionAfterCrashOK := numberAsInt64(secondAfterCrash["revision"])
+	if !firstRevisionOK || !secondRevisionAfterCrashOK || firstAfterCrash["controller_state"] != "none" || secondAfterCrash["controller_state"] != "none" ||
+		firstAfterCrash["attachment_state"] != "unknown" || secondAfterCrash["attachment_state"] != "unknown" ||
+		countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 1 {
+		t.Fatalf("restart resumed or replaced managed native state: first=%#v second=%#v", firstAfterCrash, secondAfterCrash)
+	}
+	// The external fixture owns its own process. Clear its dead transport without
+	// asking the replacement server to authenticate the old server's handle,
+	// then explicitly reconnect the same native subject.
+	byoc.request(map[string]any{
+		"request_id": "clear-byoc-after-crash", "subject": "byoc", "command": "crash",
+	})
+	reconnectedBYOC := byoc.request(map[string]any{
+		"request_id": "reconnect-byoc-after-crash", "subject": "byoc",
+		"command": "reconnect", "display_name": "Byoc",
+	})
+	if reconnectedMemberID := memberIDFromAttach(t, reconnectedBYOC); reconnectedMemberID != byocMemberID {
+		t.Fatalf("BYOC reconnect replaced identity: got %s, want %s", reconnectedMemberID, byocMemberID)
+	}
+	waitMemberOnline(t, harness, project, byocMemberID, true)
+
+	crashAcquireInput := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, firstAfterCrashRevision)
+	crashAcquireEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "controller.acquire",
+		"--input", crashAcquireInput, "--idempotency-key", "r7a-acquire-after-crash", "--yes", "--json"))
+	crashAcquireResult := serviceResultDocument(t, serviceCommandDocument(t, crashAcquireEnvelope))
+	crashAcquireRevision, crashAcquireRevisionOK := numberAsInt64(crashAcquireResult["revision"])
+	if !crashAcquireRevisionOK || crashAcquireResult["binding_id"] != bindingID || crashAcquireResult["member_id"] != memberID ||
+		crashAcquireResult["controller_state"] != "ready" || crashAcquireResult["attachment_state"] != "online" ||
+		countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 2 {
+		t.Fatalf("explicit post-crash acquire replaced identity: %#v", crashAcquireEnvelope)
+	}
+	firstFinalRelease := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, crashAcquireRevision)
 	harness.run(t, project, "service", "invoke", serviceID, "controller.release",
 		"--input", firstFinalRelease, "--idempotency-key", "r7a-release-final", "--yes", "--json")
-	secondRelease := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, secondBindingID, secondRevision)
+	secondRelease := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, secondBindingID, secondAfterCrashRevision)
 	harness.run(t, project, "service", "invoke", serviceID, "controller.release",
 		"--input", secondRelease, "--idempotency-key", "r7a-release-second", "--yes", "--json")
 	assertMemberOnline(t, harness, project, memberID, false)
 	assertMemberOnline(t, harness, project, secondMemberID, false)
-	assertMemberOnline(t, harness, project, byocMemberID, true)
-	if countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 1 {
+	waitMemberOnline(t, harness, project, byocMemberID, true)
+	if countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 2 {
 		t.Fatal("release paths repeated a native create or resume effect")
 	}
 }
@@ -240,6 +295,30 @@ func assertMemberOnline(t *testing.T, harness *conformanceHarness, project, memb
 		}
 	}
 	t.Fatalf("member %s missing: %#v", memberID, members)
+}
+
+func waitMemberOnline(t *testing.T, harness *conformanceHarness, project, memberID string, want bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		members := decodeObject(t, harness.run(t, project, "chat", "members", "--json"))
+		for _, value := range members["members"].([]any) {
+			member, _ := value.(map[string]any)
+			if member["id"] == memberID && member["online"] == want {
+				return
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	assertMemberOnline(t, harness, project, memberID, want)
+}
+
+func inspectManagedBinding(t *testing.T, harness *conformanceHarness, project, serviceID, bindingID, key string) map[string]any {
+	t.Helper()
+	input := fmt.Sprintf(`{"binding_id":%q}`, bindingID)
+	envelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "worker.inspect",
+		"--input", input, "--idempotency-key", key, "--json"))
+	return serviceResultDocument(t, serviceCommandDocument(t, envelope))
 }
 
 func countFixtureEvents(t *testing.T, codexHome, kind string) int {
