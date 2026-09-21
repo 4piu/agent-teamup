@@ -230,16 +230,26 @@ TEAMUP_R7D_XDG_RUNTIME=%q
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range []string{
-		"plugin restart teamup.discord-bridge --json",
-		"server down",
-		"server up -d",
-		"server ensure --json",
-		"plugin disable teamup.discord-bridge --json",
-	} {
-		if !bytes.Contains(calls, []byte(required)) {
-			t.Errorf("named lifecycle phases did not execute %q; calls:\n%s", required, calls)
-		}
+	wantCalls := `plugin status teamup.discord-bridge --json
+plugin restart teamup.discord-bridge --json
+service operations teamup.discord-bridge --json
+plugin status teamup.discord-bridge --json
+server down
+server up -d
+service operations teamup.discord-bridge --json
+server status --json
+server down
+server ensure --json
+service operations teamup.discord-bridge --json
+server status --json
+server up -d
+service operations teamup.discord-bridge --json
+server status --json
+plugin disable teamup.discord-bridge --json
+plugin status teamup.discord-bridge --json
+`
+	if string(calls) != wantCalls {
+		t.Errorf("named lifecycle phase command order:\n%s\nwant:\n%s", calls, wantCalls)
 	}
 	evidenceData, err := os.ReadFile(evidence)
 	if err != nil {
