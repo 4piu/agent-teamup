@@ -188,6 +188,23 @@ func TestCancellationDuringCommandDoesNotAttemptStaleReport(t *testing.T) {
 	}
 }
 
+func TestFatalHandlerOutcomeStopsWithoutTerminalReport(t *testing.T) {
+	const commandID = "cmd_0123456789abcdefghjkmnpqrs"
+	fatal := errors.New("terminal persistence is ambiguous")
+	client := &fakeClient{command: &teamup.Command{ID: commandID}}
+	err := Run(context.Background(), client, handlerFunc(func(context.Context, teamup.Command) Outcome {
+		return Outcome{Fatal: fatal}
+	}), client, Options{HeartbeatInterval: time.Second, ClaimInterval: 10 * time.Millisecond})
+	if !errors.Is(err, fatal) {
+		t.Fatalf("fatal outcome error=%v", err)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.reports) != 0 || len(client.settled) != 0 {
+		t.Fatalf("fatal outcome was reported or settled: reports=%v settled=%v", client.reports, client.settled)
+	}
+}
+
 func TestRunRecoversDurableTerminalAfterReportLossWithoutReplayingHandler(t *testing.T) {
 	const commandID = "cmd_0123456789abcdefghjkmnpqrs"
 	reportLost := errors.New("report response lost")

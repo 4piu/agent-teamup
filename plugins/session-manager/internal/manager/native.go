@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -181,7 +182,7 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &settings})
 	cancelPersist()
 	if err != nil {
-		return failure("internal_error", "the managed binding could not be committed")
+		return terminalPersistenceFailure(err)
 	}
 	manager.retainControl(done.ID, &managedControl{controller: controller, lifecycle: lifecycle, cleanup: cleanup, revision: done.Revision})
 	retained = true
@@ -322,9 +323,13 @@ func (manager *NativeManager) finishFailurePatch(ctx context.Context, commandID,
 	persistCtx, cancelPersist := persistenceContext(ctx)
 	defer cancelPersist()
 	if _, err := manager.store.Complete(persistCtx, commandID, terminal, patch); err != nil {
-		return failure("internal_error", "the operation failure could not be recorded")
+		return terminalPersistenceFailure(err)
 	}
 	return service.Outcome{Terminal: terminal, Code: code, Summary: summary}
+}
+
+func terminalPersistenceFailure(err error) service.Outcome {
+	return service.Outcome{Fatal: fmt.Errorf("persist manager terminal evidence: %w", err)}
 }
 
 func applyFailureProjection(patch *store.Patch, code string) {

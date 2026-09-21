@@ -577,6 +577,9 @@ func TestSuccessfulCompletionRecordsProjectionWhenResultIsOmitted(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	if done.ActiveCommandID != "" {
+		t.Fatalf("committed binding retained active command: %+v", done)
+	}
 	journal, found, err := s.Journal(context.Background(), request.CommandID)
 	if err != nil || !found {
 		t.Fatalf("journal found=%v err=%v", found, err)

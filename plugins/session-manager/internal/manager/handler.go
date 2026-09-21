@@ -113,6 +113,9 @@ func queryOutcome(result any, err error) service.Outcome {
 }
 
 func validateMutationOutcome(outcome service.Outcome) service.Outcome {
+	if outcome.Fatal != nil && outcome.Terminal == "" && outcome.Result == nil && outcome.Code == "" && outcome.Summary == "" {
+		return outcome
+	}
 	switch outcome.Terminal {
 	case "succeeded":
 		if outcome.Result != nil && outcome.Code == "" && outcome.Summary == "" {

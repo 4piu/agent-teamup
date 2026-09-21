@@ -843,6 +843,8 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 		lastFailure = now
 		failureCode = patch.FailureCode
 		failureSummary = patch.FailureSummary
+		b.LastFailureAt = &nowTime
+		b.LastFailure = &Failure{Code: patch.FailureCode, Summary: patch.FailureSummary, ObservedAt: now}
 	}
 	effectiveObservedAt := nullableSetting(b.EffectiveSettings.ObservedAt)
 	b.UpdatedAt = nowTime
@@ -871,7 +873,8 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 	if e = tx.Commit(); e != nil {
 		return Binding{}, e
 	}
-	return s.Get(ctx, b.ID)
+	b.ActiveCommandID = ""
+	return b, nil
 }
 
 func applyPatch(b *Binding, p Patch) {

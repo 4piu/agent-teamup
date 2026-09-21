@@ -45,6 +45,7 @@ type Outcome struct {
 	Result   any
 	Code     string
 	Summary  string
+	Fatal    error
 }
 
 type Options struct {
@@ -94,6 +95,9 @@ func Run(ctx context.Context, client Client, handler Handler, reports ReportStor
 			outcome := handler.Handle(ctx, *command)
 			if ctx.Err() != nil {
 				return nil
+			}
+			if outcome.Fatal != nil {
+				return fmt.Errorf("service command %s aborted without a terminal report: %w", command.ID, outcome.Fatal)
 			}
 			if err := reportAndSettle(ctx, client, reports, command.ID, outcome); err != nil {
 				return err

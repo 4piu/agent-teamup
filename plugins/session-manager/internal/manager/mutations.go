@@ -107,7 +107,7 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &settings})
 	cancelPersist()
 	if err != nil {
-		return failure("internal_error", "the acquired binding could not be committed")
+		return terminalPersistenceFailure(err)
 	}
 	manager.retainControl(done.ID, &managedControl{controller: controller, lifecycle: lifecycle, cleanup: cleanup, revision: done.Revision})
 	retained = true
@@ -191,7 +191,7 @@ func (manager *NativeManager) release(ctx context.Context, request MutationReque
 	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{})
 	cancelPersist()
 	if err != nil {
-		return failure("internal_error", "the released binding could not be committed")
+		return terminalPersistenceFailure(err)
 	}
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }

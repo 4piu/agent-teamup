@@ -128,6 +128,12 @@ func TestHandlerMapsQueryAndMutatorFailures(t *testing.T) {
 	if invalid.Terminal != "failed" || invalid.Code != "internal_error" {
 		t.Fatalf("invalid native outcome=%+v", invalid)
 	}
+	fatal := errors.New("terminal persistence is ambiguous")
+	recorder.outcome = service.Outcome{Fatal: fatal}
+	aborted := handler.Handle(context.Background(), command("worker.spawn", true, `{"profile_id":"default"}`))
+	if !errors.Is(aborted.Fatal, fatal) || aborted.Terminal != "" {
+		t.Fatalf("fatal native outcome was converted: %+v", aborted)
+	}
 	handler.Queries = queryStore{err: errors.New("database unavailable")}
 	list := handler.Handle(context.Background(), command("worker.list", false, `{}`))
 	if list.Terminal != "failed" || list.Code != "internal_error" {
