@@ -362,7 +362,7 @@ func (host *Host) start(ctx context.Context, pluginID string) (ProcessStatus, er
 func bootstrapEnvironment(environment []string) []string {
 	allowed := map[string]struct{}{
 		"HOME": {}, "PATH": {}, "LANG": {}, "LC_ALL": {}, "LC_CTYPE": {}, "TZ": {}, "TMPDIR": {},
-		"XDG_CONFIG_HOME": {}, "XDG_DATA_HOME": {}, "XDG_CACHE_HOME": {}, "XDG_RUNTIME_DIR": {},
+		"CODEX_HOME": {}, "XDG_CONFIG_HOME": {}, "XDG_DATA_HOME": {}, "XDG_CACHE_HOME": {}, "XDG_RUNTIME_DIR": {},
 	}
 	result := make([]string, 0, len(allowed)+1)
 	for _, value := range environment {

@@ -28,6 +28,7 @@ type ledgerEvent struct {
 	CWD           string            `json:"cwd,omitempty"`
 	Model         string            `json:"model,omitempty"`
 	StartSource   string            `json:"session_start_source,omitempty"`
+	Failure       string            `json:"failure,omitempty"`
 }
 
 type persistedThread struct {

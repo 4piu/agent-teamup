@@ -51,6 +51,22 @@ func TestHostPassesSecretOnlyThroughInheritedBootstrapAndStopsOwnedProcess(t *te
 	}
 }
 
+func TestBootstrapEnvironmentPreservesCodexHomeButNotAmbientTeamupValues(t *testing.T) {
+	environment := bootstrapEnvironment([]string{
+		"HOME=/home/test", "PATH=/bin", "CODEX_HOME=/private/codex",
+		"TEAMUP_FIXTURE_SECRET=do-not-pass", bootstrapFDEnvironment + "=99",
+	})
+	joined := strings.Join(environment, "\n")
+	for _, expected := range []string{"HOME=/home/test", "PATH=/bin", "CODEX_HOME=/private/codex", bootstrapFDEnvironment + "=3"} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("bootstrap environment omitted %q: %q", expected, environment)
+		}
+	}
+	if strings.Contains(joined, "TEAMUP_FIXTURE_SECRET") || strings.Contains(joined, bootstrapFDEnvironment+"=99") {
+		t.Fatalf("bootstrap environment retained an ambient Teamup value: %q", environment)
+	}
+}
+
 func TestHostKillsUncooperativeOwnedProcessWithinGrace(t *testing.T) {
 	fixture, host, _ := newHostFixture(t, StartupManual, false, true)
 	started, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)

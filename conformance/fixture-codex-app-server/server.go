@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 type server struct {
@@ -31,6 +33,9 @@ type loadedThread struct {
 	sandbox          string
 	approval         string
 	explicitControls bool
+	sessionSource    string
+	mcp              *mcpProcess
+	attached         bool
 }
 
 type initializeParams struct {
@@ -151,6 +156,7 @@ func (s *server) close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, thread := range s.loaded {
+		thread.mcp.close()
 		thread.writer.close()
 	}
 	s.loaded = make(map[string]*loadedThread)
@@ -319,8 +325,15 @@ func (s *server) threadStart(request request, action string) error {
 		return err
 	}
 	thread := &loadedThread{persisted: &persistedThread{ID: event.ThreadID, CreatedAt: event.Sequence,
-		CWD: cwd, Model: model}, writer: lock, cwd: cwd, model: model, effort: nullableAny(effort), sandbox: sandbox, approval: approval, explicitControls: explicitControls}
+		CWD: cwd, Model: model}, writer: lock, cwd: cwd, model: model, effort: nullableAny(effort), sandbox: sandbox, approval: approval, explicitControls: explicitControls, sessionSource: "startup"}
 	s.loaded[event.ThreadID] = thread
+	if err = writeCodexSessionMetadata(event.ThreadID); err != nil {
+		return err
+	}
+	thread.mcp, err = launchTeamupMCP(params.Config)
+	if err != nil {
+		return err
+	}
 	if action == "exit_after_effect" {
 		return s.exitNow()
 	}
@@ -386,8 +399,12 @@ func (s *server) threadResume(request request, action string) error {
 	if approval == "" {
 		approval = "never"
 	}
-	thread := &loadedThread{persisted: persisted, writer: lock, cwd: cwd, model: model, effort: nullableAny(effort), sandbox: sandbox, approval: approval, explicitControls: explicitControls}
+	thread := &loadedThread{persisted: persisted, writer: lock, cwd: cwd, model: model, effort: nullableAny(effort), sandbox: sandbox, approval: approval, explicitControls: explicitControls, sessionSource: "resume"}
 	s.loaded[params.ThreadID] = thread
+	thread.mcp, err = launchTeamupMCP(params.Config)
+	if err != nil {
+		return err
+	}
 	if _, err := s.ledger.append(ledgerEvent{Kind: "thread_resumed", Method: request.Method, ThreadID: params.ThreadID, CWD: cwd, Model: model}); err != nil {
 		return err
 	}
@@ -451,6 +468,16 @@ func (s *server) turnStart(request request, action string) error {
 	thread := s.loaded[params.ThreadID]
 	if thread == nil {
 		return s.writeError(request.ID, -32600, "thread not loaded")
+	}
+	if thread.mcp != nil && !thread.attached {
+		attachCtx, cancelAttach := context.WithTimeout(context.Background(), 10*time.Second)
+		attachErr := thread.mcp.attach(attachCtx, params.ThreadID, thread.sessionSource)
+		cancelAttach()
+		if attachErr != nil {
+			_, _ = s.ledger.append(ledgerEvent{Kind: "mcp_attach_failed", ThreadID: params.ThreadID, Failure: attachErr.Error()})
+			return s.writeError(request.ID, -32600, "fixture SessionStart attach failed")
+		}
+		thread.attached = true
 	}
 	if activeTurn(thread.persisted) != nil {
 		return s.writeError(request.ID, -32600, "thread already has an active turn")
