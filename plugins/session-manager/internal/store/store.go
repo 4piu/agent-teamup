@@ -3,6 +3,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,9 +26,10 @@ var (
 	ErrNotFound        = errors.New("binding not found")
 	ErrRevision        = errors.New("binding revision conflict")
 	ErrReserved        = errors.New("binding mutation already reserved")
-	ErrCommandConflict = errors.New("command replay has a different input digest")
+	ErrCommandConflict = errors.New("command replay conflicts with the recorded operation")
 	ErrUnsafeState     = errors.New("binding state does not permit the operation")
 	ErrIdentity        = errors.New("native conversation is already bound")
+	ErrPhase           = errors.New("operation journal phase conflict")
 )
 
 type Binding struct {
@@ -114,8 +117,8 @@ func (b Binding) Projection() PublicBinding {
 		member = &b.MemberID
 	}
 	if b.NativeLocator != "" {
-		sum := sha256.Sum256([]byte(b.NativeLocator))
-		v := "sha256:" + hex.EncodeToString(sum[:8])
+		sum := sha256.Sum256([]byte(b.AdapterID + "\x00" + b.SubjectNamespace + "\x00" + b.NativeLocator))
+		v := "sha256:" + hex.EncodeToString(sum[:])
 		ref = &v
 	}
 	created := b.CreatedAt.Format(time.RFC3339Nano)
@@ -165,24 +168,46 @@ type Store struct {
 	projectID string
 }
 
-var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+const maximumProfileSnapshot = 64 << 10
+
+var (
+	digestPattern    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	projectIDPattern = regexp.MustCompile(`^prj_[0-9a-hjkmnp-tv-z]{26}$`)
+	commandIDPattern = regexp.MustCompile(`^cmd_[A-Za-z0-9_-]{1,128}$`)
+	profileIDPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
+	tokenPattern     = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+)
 
 func Open(ctx context.Context, path, projectID string) (*Store, error) {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path || projectID == "" {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || !projectIDPattern.MatchString(projectID) {
 		return nil, errors.New("absolute state path and project ID are required")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	parent := filepath.Dir(path)
+	if err := validatePrivateDirectory(parent); err != nil {
 		return nil, err
 	}
 	if err := prepareDatabaseFile(path); err != nil {
 		return nil, err
 	}
-	dsn := (&url.URL{Scheme: "file", Path: path}).String() + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)"
+	dsn := (&url.URL{Scheme: "file", Path: path}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
+	var existingVersion int
+	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&existingVersion); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if existingVersion > 1 {
+		db.Close()
+		return nil, errors.New("state database schema is newer than this manager")
+	}
+	if _, err = db.ExecContext(ctx, `PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000`); err != nil {
+		db.Close()
+		return nil, err
+	}
 	s := &Store{db: db, projectID: projectID}
 	if err := s.migrate(ctx); err != nil {
 		db.Close()
@@ -193,6 +218,18 @@ func Open(ctx context.Context, path, projectID string) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+func validatePrivateDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Getuid()) || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 || info.Mode().Perm()&0o200 == 0 {
+		return errors.New("state directory must be private, owned, writable, and not a symlink")
+	}
+	return nil
 }
 
 func prepareDatabaseFile(path string) error {
@@ -235,15 +272,15 @@ CREATE TABLE IF NOT EXISTS journals (
  failure_code TEXT NOT NULL DEFAULT '', failure_summary TEXT NOT NULL DEFAULT '', resulting_revision INTEGER NOT NULL DEFAULT 0,
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS bindings_created ON bindings(created_at,id);`
-	if _, err := s.db.ExecContext(ctx, schema); err != nil {
-		return err
-	}
 	var version int
 	if err := s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
 	if version > 1 {
 		return errors.New("state database schema is newer than this manager")
+	}
+	if _, err := s.db.ExecContext(ctx, schema); err != nil {
+		return err
 	}
 	if version == 0 {
 		if _, err := s.db.ExecContext(ctx, `PRAGMA user_version=1`); err != nil {
@@ -269,8 +306,8 @@ func (s *Store) CreateSpawn(ctx context.Context, request SpawnRequest) (Binding,
 	if err := validateCommand(request.CommandID, request.InputDigest); err != nil {
 		return Binding{}, Journal{}, false, err
 	}
-	if request.ProfileID == "" || request.AdapterID == "" || request.SubjectNamespace == "" || request.Workspace == "" || !json.Valid(request.ProfileSnapshot) {
-		return Binding{}, Journal{}, false, errors.New("invalid spawn request")
+	if err := validateSpawn(request); err != nil {
+		return Binding{}, Journal{}, false, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -280,10 +317,13 @@ func (s *Store) CreateSpawn(ctx context.Context, request SpawnRequest) (Binding,
 	if journal, found, err := getJournalTx(ctx, tx, request.CommandID); err != nil {
 		return Binding{}, Journal{}, false, err
 	} else if found {
-		if journal.InputDigest != request.InputDigest {
+		if journal.InputDigest != request.InputDigest || journal.Operation != "worker.spawn" {
 			return Binding{}, journal, false, ErrCommandConflict
 		}
 		binding, err := getBindingTx(ctx, tx, journal.BindingID)
+		if err == nil && binding.OriginCommandID != request.CommandID {
+			return Binding{}, journal, false, ErrCommandConflict
+		}
 		return binding, journal, true, err
 	}
 	id, err := newBindingID()
@@ -315,6 +355,9 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 	if request.Operation != "controller.acquire" && request.Operation != "controller.release" {
 		return Binding{}, Journal{}, false, errors.New("unsupported mutation")
 	}
+	if len(request.BindingID) > 132 || request.ExpectedRevision < 1 {
+		return Binding{}, Journal{}, false, errors.New("invalid binding target")
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Binding{}, Journal{}, false, err
@@ -323,7 +366,7 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 	if j, found, err := getJournalTx(ctx, tx, request.CommandID); err != nil {
 		return Binding{}, Journal{}, false, err
 	} else if found {
-		if j.InputDigest != request.InputDigest {
+		if j.InputDigest != request.InputDigest || j.Operation != request.Operation || j.BindingID != request.BindingID || j.TargetRevision != request.ExpectedRevision {
 			return Binding{}, j, false, ErrCommandConflict
 		}
 		b, e := getBindingTx(ctx, tx, j.BindingID)
@@ -398,7 +441,7 @@ func safeFor(operation string, b Binding) error {
 }
 
 func (s *Store) SetNativeIdentity(ctx context.Context, commandID, namespace, locator string) error {
-	if namespace == "" || locator == "" {
+	if !tokenPattern.MatchString(namespace) || !validText(locator, 4096) {
 		return errors.New("native identity is required")
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -413,6 +456,9 @@ func (s *Store) SetNativeIdentity(ctx context.Context, commandID, namespace, loc
 	if !found {
 		return ErrNotFound
 	}
+	if j.Operation != "worker.spawn" || j.Terminal != "" {
+		return ErrPhase
+	}
 	b, e := getBindingTx(ctx, tx, j.BindingID)
 	if e != nil {
 		return e
@@ -423,25 +469,41 @@ func (s *Store) SetNativeIdentity(ctx context.Context, commandID, namespace, loc
 	if b.SubjectNamespace != namespace {
 		return ErrIdentity
 	}
-	if b.NativeLocator != "" && (b.NativeLocator != locator || b.SubjectNamespace != namespace) {
-		return ErrIdentity
+	if b.NativeLocator != "" {
+		if b.NativeLocator != locator || b.SubjectNamespace != namespace {
+			return ErrIdentity
+		}
+		if j.Phase != "reserved" {
+			return nil
+		}
+		return ErrPhase
 	}
-	_, e = tx.ExecContext(ctx, `UPDATE bindings SET subject_namespace=?,native_locator=?,revision=revision+1,updated_at=? WHERE id=? AND active_command_id=?`, namespace, locator, time.Now().UTC().Format(time.RFC3339Nano), b.ID, commandID)
+	if j.Phase != "reserved" {
+		return ErrPhase
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	result, e := tx.ExecContext(ctx, `UPDATE bindings SET native_locator=?,revision=revision+1,updated_at=? WHERE id=? AND active_command_id=? AND native_locator IS NULL`, locator, now, b.ID, commandID)
 	if isUnique(e) {
 		return ErrIdentity
 	}
 	if e != nil {
 		return e
 	}
-	_, e = tx.ExecContext(ctx, `UPDATE journals SET phase='native_identity_recorded',updated_at=? WHERE command_id=?`, time.Now().UTC().Format(time.RFC3339Nano), commandID)
+	if count, _ := result.RowsAffected(); count != 1 {
+		return ErrPhase
+	}
+	result, e = tx.ExecContext(ctx, `UPDATE journals SET phase='native_identity_recorded',resulting_revision=?,updated_at=? WHERE command_id=? AND phase='reserved' AND terminal=''`, b.Revision+1, now, commandID)
 	if e != nil {
 		return e
+	}
+	if count, _ := result.RowsAffected(); count != 1 {
+		return ErrPhase
 	}
 	return tx.Commit()
 }
 
-func (s *Store) Advance(ctx context.Context, commandID, phase string) error {
-	if phase == "" {
+func (s *Store) Advance(ctx context.Context, commandID, expectedPhase, nextPhase string) error {
+	if expectedPhase == "" || nextPhase == "" || expectedPhase == nextPhase || len(expectedPhase) > 64 || len(nextPhase) > 64 {
 		return errors.New("phase required")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -463,11 +525,18 @@ func (s *Store) Advance(ctx context.Context, commandID, phase string) error {
 	if j.Terminal != "" || b.ActiveCommandID != commandID {
 		return ErrReserved
 	}
+	if j.Phase != expectedPhase {
+		return ErrPhase
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err = tx.ExecContext(ctx, `UPDATE bindings SET revision=revision+1,updated_at=? WHERE id=? AND active_command_id=?`, now, b.ID, commandID); err != nil {
+	result, err := tx.ExecContext(ctx, `UPDATE journals SET phase=?,resulting_revision=?,updated_at=? WHERE command_id=? AND phase=? AND terminal=''`, nextPhase, b.Revision+1, now, commandID, expectedPhase)
+	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE journals SET phase=?,updated_at=? WHERE command_id=?`, phase, now, commandID); err != nil {
+	if count, _ := result.RowsAffected(); count != 1 {
+		return ErrPhase
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE bindings SET revision=revision+1,updated_at=? WHERE id=? AND active_command_id=? AND revision=?`, now, b.ID, commandID, b.Revision); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -476,6 +545,20 @@ func (s *Store) Advance(ctx context.Context, commandID, phase string) error {
 func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch Patch) (Binding, error) {
 	if terminal != "succeeded" && terminal != "failed" && terminal != "outcome_unknown" {
 		return Binding{}, errors.New("invalid terminal")
+	}
+	if err := validatePatch(patch); err != nil {
+		return Binding{}, err
+	}
+	if patch.NativeLocator != nil {
+		return Binding{}, ErrIdentity
+	}
+	if terminal != "succeeded" {
+		if patch.FailureCode == "" {
+			patch.FailureCode = terminal
+		}
+		if patch.FailureSummary == "" {
+			patch.FailureSummary = "manager operation did not establish success"
+		}
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
@@ -494,16 +577,21 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 		return Binding{}, e
 	}
 	if j.Terminal != "" {
-		return b, nil
+		if j.Terminal == terminal && j.FailureCode == patch.FailureCode && j.FailureSummary == patch.FailureSummary && jsonEquivalent(j.Result, patch.Result) {
+			return b, nil
+		}
+		return Binding{}, ErrCommandConflict
 	}
 	if b.ActiveCommandID != commandID {
 		return Binding{}, ErrReserved
 	}
-	if patch.NativeLocator != nil && (*patch.NativeLocator == "" || (b.NativeLocator != "" && b.NativeLocator != *patch.NativeLocator)) {
-		return Binding{}, ErrIdentity
-	}
 	if patch.MemberID != nil && (*patch.MemberID == "" || (b.MemberID != "" && b.MemberID != *patch.MemberID)) {
 		return Binding{}, ErrIdentity
+	}
+	if terminal == "succeeded" {
+		if err := validateSuccessPatch(j.Operation, patch); err != nil {
+			return Binding{}, err
+		}
 	}
 	applyPatch(&b, patch)
 	if terminal == "succeeded" {
@@ -543,6 +631,11 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 	} else if terminal == "failed" && j.Operation == "controller.release" {
 		b.ControllerState = "ready"
 	}
+	if terminal == "succeeded" {
+		if err := validateSuccess(j.Operation, b); err != nil {
+			return Binding{}, err
+		}
+	}
 	b.Revision++
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	lastAcquired, lastReleased, lastOnline := nullableTime(b.LastAcquiredAt), nullableTime(b.LastReleasedAt), nullableTime(b.LastOnlineAt)
@@ -555,12 +648,6 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 	}
 	lastFailure, failureCode, failureSummary := nullableTime(b.LastFailureAt), nullableString(b.LastFailure), nullableFailureSummary(b.LastFailure)
 	if terminal != "succeeded" {
-		if patch.FailureCode == "" {
-			patch.FailureCode = terminal
-		}
-		if patch.FailureSummary == "" {
-			patch.FailureSummary = "manager operation did not establish success"
-		}
 		lastFailure = now
 		failureCode = patch.FailureCode
 		failureSummary = patch.FailureSummary
@@ -600,9 +687,6 @@ func applyPatch(b *Binding, p Patch) {
 	}
 	if p.AvailabilityCode != nil {
 		b.AvailabilityCode = *p.AvailabilityCode
-	}
-	if p.NativeLocator != nil {
-		b.NativeLocator = *p.NativeLocator
 	}
 	if p.MemberID != nil {
 		b.MemberID = *p.MemberID
@@ -712,10 +796,95 @@ func getJournalTx(ctx context.Context, tx *sql.Tx, id string) (Journal, bool, er
 	return j, e == nil, e
 }
 func validateCommand(id, digest string) error {
-	if id == "" || !digestPattern.MatchString(digest) {
+	if !commandIDPattern.MatchString(id) || !digestPattern.MatchString(digest) {
 		return errors.New("invalid command or digest")
 	}
 	return nil
+}
+func validateSpawn(r SpawnRequest) error {
+	if !profileIDPattern.MatchString(r.ProfileID) || !tokenPattern.MatchString(r.AdapterID) || !validText(r.AdapterVersion, 128) || !tokenPattern.MatchString(r.SubjectNamespace) || !validText(r.Workspace, 4096) || !filepath.IsAbs(r.Workspace) || filepath.Clean(r.Workspace) != r.Workspace || len(r.ProfileSnapshot) == 0 || len(r.ProfileSnapshot) > maximumProfileSnapshot || !json.Valid(r.ProfileSnapshot) {
+		return errors.New("invalid spawn request")
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(r.ProfileSnapshot, &object); err != nil || object == nil {
+		return errors.New("profile snapshot must be a JSON object")
+	}
+	return nil
+}
+func validatePatch(p Patch) error {
+	allowed := func(value *string, values ...string) bool {
+		if value == nil {
+			return true
+		}
+		for _, candidate := range values {
+			if *value == candidate {
+				return true
+			}
+		}
+		return false
+	}
+	if !allowed(p.BindingState, "creating", "managed", "failed") || !allowed(p.ConversationState, "available", "unavailable", "unknown") || !allowed(p.ControllerState, "none", "starting", "ready", "stopping", "unknown") || !allowed(p.TurnState, "idle", "working", "unknown") || !allowed(p.AttachmentState, "offline", "pending", "online", "unknown") || !allowed(p.AvailabilityCode, "ready", "busy", "setup_required", "auth_required", "quota_exhausted", "provider_unavailable", "context_mismatch", "unverified", "unknown") {
+		return errors.New("patch contains an invalid state")
+	}
+	if p.MemberID != nil && !validText(*p.MemberID, 132) {
+		return errors.New("invalid member ID")
+	}
+	if (p.FailureCode != "" && !validText(p.FailureCode, 64)) || (p.FailureSummary != "" && !validText(p.FailureSummary, 1024)) {
+		return errors.New("invalid failure text")
+	}
+	if len(p.Result) > 1<<20 || (len(p.Result) > 0 && !json.Valid(p.Result)) {
+		return errors.New("invalid result")
+	}
+	return nil
+}
+func validText(value string, limit int) bool {
+	return value != "" && len(value) <= limit && value == strings.TrimSpace(value) && !strings.ContainsRune(value, 0)
+}
+func validateSuccess(operation string, b Binding) error {
+	switch operation {
+	case "worker.spawn", "controller.acquire":
+		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ConversationState != "available" || b.ControllerState != "ready" || b.TurnState != "idle" || b.AttachmentState != "online" {
+			return ErrUnsafeState
+		}
+	case "controller.release":
+		if b.NativeLocator == "" || b.MemberID == "" || b.ControllerState != "none" || b.TurnState != "idle" || b.AttachmentState != "unknown" {
+			return ErrUnsafeState
+		}
+	default:
+		return ErrUnsafeState
+	}
+	return nil
+}
+func validateSuccessPatch(operation string, p Patch) error {
+	matches := func(value *string, wanted string) bool { return value == nil || *value == wanted }
+	switch operation {
+	case "worker.spawn", "controller.acquire":
+		if !matches(p.BindingState, "managed") || !matches(p.ConversationState, "available") || !matches(p.ControllerState, "ready") || !matches(p.TurnState, "idle") || !matches(p.AttachmentState, "online") || !matches(p.AvailabilityCode, "ready") {
+			return ErrUnsafeState
+		}
+	case "controller.release":
+		if !matches(p.ControllerState, "none") || !matches(p.TurnState, "idle") || !matches(p.AttachmentState, "unknown") {
+			return ErrUnsafeState
+		}
+	default:
+		return ErrUnsafeState
+	}
+	return nil
+}
+func jsonEquivalent(left, right json.RawMessage) bool {
+	if len(left) == 0 || string(left) == "null" {
+		return len(right) == 0 || string(right) == "null"
+	}
+	if len(right) == 0 || string(right) == "null" {
+		return false
+	}
+	var a, b any
+	if json.Unmarshal(left, &a) != nil || json.Unmarshal(right, &b) != nil {
+		return false
+	}
+	encodedA, _ := json.Marshal(a)
+	encodedB, _ := json.Marshal(b)
+	return bytes.Equal(encodedA, encodedB)
 }
 func newBindingID() (string, error) {
 	var b [16]byte
