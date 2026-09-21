@@ -170,6 +170,10 @@ const (
 	EvidenceUnknown  Evidence = "unknown"
 )
 
+type ControllerAbsenceEvidence string
+
+const EvidenceOwnedProcessAbsent ControllerAbsenceEvidence = "owned_process_absent"
+
 type Store struct {
 	db        *sql.DB
 	projectID string
@@ -816,6 +820,99 @@ func (s *Store) ReconcileAbandoned(ctx context.Context, commandID string, eviden
 		terminal = "outcome_unknown"
 	}
 	return s.Complete(ctx, commandID, terminal, patch)
+}
+
+// BeginRestartReconciliation invalidates process-local observations from a
+// previous manager lifetime. It deliberately preserves reservations and
+// journals: an in-flight native effect must be reconciled through its journal,
+// not made runnable merely because the owning process disappeared.
+func (s *Store) BeginRestartReconciliation(ctx context.Context) ([]Binding, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, bindingSelect+` WHERE controller_state IN ('starting','ready','stopping') OR turn_state='working' OR attachment_state IN ('pending','online') ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	var affected []Binding
+	for rows.Next() {
+		binding, scanErr := scanBinding(rows)
+		if scanErr != nil {
+			rows.Close()
+			return nil, scanErr
+		}
+		affected = append(affected, binding)
+	}
+	if err = rows.Close(); err != nil {
+		return nil, err
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	stamp := time.Now().UTC().Format(time.RFC3339Nano)
+	for index := range affected {
+		binding := &affected[index]
+		result, updateErr := tx.ExecContext(ctx, `UPDATE bindings SET revision=revision+1,controller_state='unknown',turn_state='unknown',attachment_state='unknown',availability_code='unknown',availability_observed_at=?,updated_at=? WHERE id=? AND revision=?`, stamp, stamp, binding.ID, binding.Revision)
+		if updateErr != nil {
+			return nil, updateErr
+		}
+		if count, _ := result.RowsAffected(); count != 1 {
+			return nil, ErrRevision
+		}
+		binding.Revision++
+		binding.ControllerState = "unknown"
+		binding.TurnState = "unknown"
+		binding.AttachmentState = "unknown"
+		binding.AvailabilityCode = "unknown"
+		binding.UpdatedAt, _ = time.Parse(time.RFC3339Nano, stamp)
+		binding.AvailabilityObservedAt = &binding.UpdatedAt
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return affected, nil
+}
+
+// ReconcileControllerAbsent clears one non-reserved controller only after the
+// caller has proved that the manager-owned process from the prior lifetime is
+// absent. Active commands must instead use ReconcileAbandoned so their native
+// effect boundary remains explicit.
+func (s *Store) ReconcileControllerAbsent(ctx context.Context, bindingID string, expectedRevision int64, evidence ControllerAbsenceEvidence) (Binding, error) {
+	if bindingID == "" || expectedRevision < 1 || evidence != EvidenceOwnedProcessAbsent {
+		return Binding{}, errors.New("explicit controller absence evidence is required")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Binding{}, err
+	}
+	defer tx.Rollback()
+	binding, err := getBindingTx(ctx, tx, bindingID)
+	if err != nil {
+		return Binding{}, err
+	}
+	if binding.Revision != expectedRevision {
+		return Binding{}, ErrRevision
+	}
+	if binding.ActiveCommandID != "" {
+		return Binding{}, ErrReserved
+	}
+	if binding.ControllerState != "unknown" || binding.TurnState != "unknown" || binding.AttachmentState != "unknown" {
+		return Binding{}, ErrUnsafeState
+	}
+	stamp := time.Now().UTC().Format(time.RFC3339Nano)
+	result, err := tx.ExecContext(ctx, `UPDATE bindings SET revision=revision+1,controller_state='none',turn_state='idle',updated_at=? WHERE id=? AND revision=? AND active_command_id IS NULL AND controller_state='unknown' AND turn_state='unknown' AND attachment_state='unknown'`, stamp, binding.ID, binding.Revision)
+	if err != nil {
+		return Binding{}, err
+	}
+	if count, _ := result.RowsAffected(); count != 1 {
+		return Binding{}, ErrRevision
+	}
+	if err = tx.Commit(); err != nil {
+		return Binding{}, err
+	}
+	return s.Get(ctx, binding.ID)
 }
 
 func (s *Store) Get(ctx context.Context, id string) (Binding, error) {

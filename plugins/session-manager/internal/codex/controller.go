@@ -84,7 +84,10 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	if len(options.Environment) > 0 {
 		cmd.Env = append([]string(nil), options.Environment...)
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A managed App Server must not outlive the manager after an unclean exit.
+	// The process group still lets orderly shutdown cover descendants; the
+	// parent-death signal closes the crash window for the direct child.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

@@ -290,6 +290,65 @@ func TestUnknownClearsReservationButFencesEffects(t *testing.T) {
 	}
 }
 
+func TestRestartInvalidatesLiveObservationsAndRequiresAbsenceEvidence(t *testing.T) {
+	s := testStore(t, testProjectID)
+	binding := managed(t, s, "cmd_restart")
+	affected, err := s.BeginRestartReconciliation(context.Background())
+	if err != nil || len(affected) != 1 || affected[0].ID != binding.ID {
+		t.Fatalf("restart affected=%+v err=%v", affected, err)
+	}
+	unknown := affected[0]
+	if unknown.Revision != binding.Revision+1 || unknown.ControllerState != "unknown" || unknown.TurnState != "unknown" || unknown.AttachmentState != "unknown" || unknown.AvailabilityCode != "unknown" {
+		t.Fatalf("restart projection=%+v", unknown)
+	}
+	if again, err := s.BeginRestartReconciliation(context.Background()); err != nil || len(again) != 0 {
+		t.Fatalf("repeated restart changed state: %+v %v", again, err)
+	}
+	if _, err := s.ReconcileControllerAbsent(context.Background(), binding.ID, unknown.Revision, ControllerAbsenceEvidence("guess")); err == nil {
+		t.Fatal("unclassified process absence accepted")
+	}
+	if _, err := s.ReconcileControllerAbsent(context.Background(), binding.ID, binding.Revision, EvidenceOwnedProcessAbsent); !errors.Is(err, ErrRevision) {
+		t.Fatalf("stale reconciliation=%v", err)
+	}
+	absent, err := s.ReconcileControllerAbsent(context.Background(), binding.ID, unknown.Revision, EvidenceOwnedProcessAbsent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if absent.ControllerState != "none" || absent.TurnState != "idle" || absent.AttachmentState != "unknown" || absent.Revision != unknown.Revision+1 {
+		t.Fatalf("absent projection=%+v", absent)
+	}
+}
+
+func TestRestartPreservesInFlightReservationForJournalReconciliation(t *testing.T) {
+	s := testStore(t, testProjectID)
+	binding := managed(t, s, "cmd_restart_reserved")
+	reserved, _, _, err := s.Reserve(context.Background(), MutationRequest{
+		CommandID: "cmd_restart_release", InputDigest: digest("restart-release"), BindingID: binding.ID,
+		Operation: "controller.release", ExpectedRevision: binding.Revision,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	affected, err := s.BeginRestartReconciliation(context.Background())
+	if err != nil || len(affected) != 1 {
+		t.Fatalf("restart affected=%+v err=%v", affected, err)
+	}
+	unknown := affected[0]
+	if unknown.ActiveCommandID != "cmd_restart_release" || unknown.Revision != reserved.Revision+1 {
+		t.Fatalf("reservation was lost: %+v", unknown)
+	}
+	if _, err := s.ReconcileControllerAbsent(context.Background(), binding.ID, unknown.Revision, EvidenceOwnedProcessAbsent); !errors.Is(err, ErrReserved) {
+		t.Fatalf("generic absence bypassed journal: %v", err)
+	}
+	done, err := s.ReconcileAbandoned(context.Background(), "cmd_restart_release", EvidenceSuccess, Patch{Result: json.RawMessage(`{"ok":true}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.ControllerState != "none" || done.TurnState != "idle" || done.AttachmentState != "unknown" || done.ActiveCommandID != "" {
+		t.Fatalf("journal reconciliation=%+v", done)
+	}
+}
+
 func TestPartialSpawnLookupAndReconciliationEvidence(t *testing.T) {
 	s := testStore(t, testProjectID)
 	b, _, _, _ := s.CreateSpawn(context.Background(), spawn("cmd_failed"))
