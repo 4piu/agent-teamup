@@ -204,15 +204,72 @@
           "adapter_version": {"type": "string", "minLength": 1, "maxLength": 128},
           "subject_namespace": {"type": "string", "minLength": 1, "maxLength": 128},
           "native_conversation_ref": {"type": ["string", "null"]},
-          "requested_settings": {"type": "object"},
-          "effective_settings": {"type": "object"},
+          "requested_settings": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["model", "reasoning_effort", "sandbox", "account_context", "observed_at"],
+            "properties": {
+              "model": {"type": ["string", "null"]},
+              "reasoning_effort": {"type": ["string", "null"]},
+              "sandbox": {"type": ["string", "null"]},
+              "account_context": {"type": ["string", "null"]},
+              "observed_at": {"type": ["string", "null"]}
+            }
+          },
+          "effective_settings": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["model", "reasoning_effort", "sandbox", "account_context", "observed_at"],
+            "properties": {
+              "model": {"type": ["string", "null"]},
+              "reasoning_effort": {"type": ["string", "null"]},
+              "sandbox": {"type": ["string", "null"]},
+              "account_context": {"type": ["string", "null"]},
+              "observed_at": {"type": ["string", "null"]}
+            }
+          },
           "conversation_state": {"enum": ["available", "unavailable", "unknown"]},
           "controller_state": {"enum": ["none", "starting", "ready", "stopping", "unknown"]},
           "turn_state": {"enum": ["idle", "working", "unknown"]},
           "attachment_state": {"enum": ["offline", "pending", "online", "unknown"]},
-          "availability": {"type": "object"},
-          "timestamps": {"type": "object"},
-          "last_failure": {"type": ["object", "null"]}
+          "availability": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "observed_at", "retry_at", "summary"],
+            "properties": {
+              "code": {"enum": ["ready", "busy", "setup_required", "auth_required", "quota_exhausted", "provider_unavailable", "context_mismatch", "unverified", "unknown"]},
+              "observed_at": {"type": ["string", "null"]},
+              "retry_at": {"type": ["string", "null"]},
+              "summary": {"type": ["string", "null"]}
+            }
+          },
+          "timestamps": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["created_at", "last_acquired_at", "last_released_at", "last_online_at", "last_failure_at"],
+            "properties": {
+              "created_at": {"type": "string", "format": "date-time"},
+              "last_acquired_at": {"type": ["string", "null"]},
+              "last_released_at": {"type": ["string", "null"]},
+              "last_online_at": {"type": ["string", "null"]},
+              "last_failure_at": {"type": ["string", "null"]}
+            }
+          },
+          "last_failure": {
+            "anyOf": [
+              {"type": "null"},
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["code", "summary", "observed_at"],
+                "properties": {
+                  "code": {"type": "string", "minLength": 1, "maxLength": 64},
+                  "summary": {"type": "string", "minLength": 1, "maxLength": 1024},
+                  "observed_at": {"type": "string", "format": "date-time"}
+                }
+              }
+            ]
+          }
         }
       }
     },
@@ -249,15 +306,72 @@
           "adapter_version": {"type": "string", "minLength": 1, "maxLength": 128},
           "subject_namespace": {"type": "string", "minLength": 1, "maxLength": 128},
           "native_conversation_ref": {"type": ["string", "null"]},
-          "requested_settings": {"type": "object"},
-          "effective_settings": {"type": "object"},
+          "requested_settings": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["model", "reasoning_effort", "sandbox", "account_context", "observed_at"],
+            "properties": {
+              "model": {"type": ["string", "null"]},
+              "reasoning_effort": {"type": ["string", "null"]},
+              "sandbox": {"type": ["string", "null"]},
+              "account_context": {"type": ["string", "null"]},
+              "observed_at": {"type": ["string", "null"]}
+            }
+          },
+          "effective_settings": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["model", "reasoning_effort", "sandbox", "account_context", "observed_at"],
+            "properties": {
+              "model": {"type": ["string", "null"]},
+              "reasoning_effort": {"type": ["string", "null"]},
+              "sandbox": {"type": ["string", "null"]},
+              "account_context": {"type": ["string", "null"]},
+              "observed_at": {"type": ["string", "null"]}
+            }
+          },
           "conversation_state": {"enum": ["available", "unavailable", "unknown"]},
           "controller_state": {"enum": ["none", "starting", "ready", "stopping", "unknown"]},
           "turn_state": {"enum": ["idle", "working", "unknown"]},
           "attachment_state": {"enum": ["offline", "pending", "online", "unknown"]},
-          "availability": {"type": "object"},
-          "timestamps": {"type": "object"},
-          "last_failure": {"type": ["object", "null"]}
+          "availability": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "observed_at", "retry_at", "summary"],
+            "properties": {
+              "code": {"enum": ["ready", "busy", "setup_required", "auth_required", "quota_exhausted", "provider_unavailable", "context_mismatch", "unverified", "unknown"]},
+              "observed_at": {"type": ["string", "null"]},
+              "retry_at": {"type": ["string", "null"]},
+              "summary": {"type": ["string", "null"]}
+            }
+          },
+          "timestamps": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["created_at", "last_acquired_at", "last_released_at", "last_online_at", "last_failure_at"],
+            "properties": {
+              "created_at": {"type": "string", "format": "date-time"},
+              "last_acquired_at": {"type": ["string", "null"]},
+              "last_released_at": {"type": ["string", "null"]},
+              "last_online_at": {"type": ["string", "null"]},
+              "last_failure_at": {"type": ["string", "null"]}
+            }
+          },
+          "last_failure": {
+            "anyOf": [
+              {"type": "null"},
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["code", "summary", "observed_at"],
+                "properties": {
+                  "code": {"type": "string", "minLength": 1, "maxLength": 64},
+                  "summary": {"type": "string", "minLength": 1, "maxLength": 1024},
+                  "observed_at": {"type": "string", "format": "date-time"}
+                }
+              }
+            ]
+          }
         }
       }
     },
@@ -294,15 +408,72 @@
           "adapter_version": {"type": "string", "minLength": 1, "maxLength": 128},
           "subject_namespace": {"type": "string", "minLength": 1, "maxLength": 128},
           "native_conversation_ref": {"type": ["string", "null"]},
-          "requested_settings": {"type": "object"},
-          "effective_settings": {"type": "object"},
+          "requested_settings": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["model", "reasoning_effort", "sandbox", "account_context", "observed_at"],
+            "properties": {
+              "model": {"type": ["string", "null"]},
+              "reasoning_effort": {"type": ["string", "null"]},
+              "sandbox": {"type": ["string", "null"]},
+              "account_context": {"type": ["string", "null"]},
+              "observed_at": {"type": ["string", "null"]}
+            }
+          },
+          "effective_settings": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["model", "reasoning_effort", "sandbox", "account_context", "observed_at"],
+            "properties": {
+              "model": {"type": ["string", "null"]},
+              "reasoning_effort": {"type": ["string", "null"]},
+              "sandbox": {"type": ["string", "null"]},
+              "account_context": {"type": ["string", "null"]},
+              "observed_at": {"type": ["string", "null"]}
+            }
+          },
           "conversation_state": {"enum": ["available", "unavailable", "unknown"]},
           "controller_state": {"enum": ["none", "starting", "ready", "stopping", "unknown"]},
           "turn_state": {"enum": ["idle", "working", "unknown"]},
           "attachment_state": {"enum": ["offline", "pending", "online", "unknown"]},
-          "availability": {"type": "object"},
-          "timestamps": {"type": "object"},
-          "last_failure": {"type": ["object", "null"]}
+          "availability": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "observed_at", "retry_at", "summary"],
+            "properties": {
+              "code": {"enum": ["ready", "busy", "setup_required", "auth_required", "quota_exhausted", "provider_unavailable", "context_mismatch", "unverified", "unknown"]},
+              "observed_at": {"type": ["string", "null"]},
+              "retry_at": {"type": ["string", "null"]},
+              "summary": {"type": ["string", "null"]}
+            }
+          },
+          "timestamps": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["created_at", "last_acquired_at", "last_released_at", "last_online_at", "last_failure_at"],
+            "properties": {
+              "created_at": {"type": "string", "format": "date-time"},
+              "last_acquired_at": {"type": ["string", "null"]},
+              "last_released_at": {"type": ["string", "null"]},
+              "last_online_at": {"type": ["string", "null"]},
+              "last_failure_at": {"type": ["string", "null"]}
+            }
+          },
+          "last_failure": {
+            "anyOf": [
+              {"type": "null"},
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["code", "summary", "observed_at"],
+                "properties": {
+                  "code": {"type": "string", "minLength": 1, "maxLength": 64},
+                  "summary": {"type": "string", "minLength": 1, "maxLength": 1024},
+                  "observed_at": {"type": "string", "format": "date-time"}
+                }
+              }
+            ]
+          }
         }
       }
     }
