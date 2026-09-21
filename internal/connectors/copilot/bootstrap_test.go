@@ -534,6 +534,138 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 	}
 }
 
+func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is unavailable")
+	}
+	root := t.TempDir()
+	bridgeResult := filepath.Join(root, "bridge-result.json")
+	sdkResult := filepath.Join(root, "sdk-result.json")
+	fakeTeamup := filepath.Join(root, "teamup")
+	bridge := strings.Join([]string{
+		"#!" + node,
+		"const { writeFileSync } = require('node:fs');",
+		"const readline = require('node:readline');",
+		"const rl = readline.createInterface({ input: process.stdin });",
+		"let subject = ''; let offered = 0; const signals = []; const finishes = [];",
+		"const exact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join(',') === [...keys].sort().join(',');",
+		"const respond = (id, payload) => process.stdout.write(JSON.stringify({ version: 1, kind: 'response', id, payload }) + '\\n');",
+		"rl.on('line', (line) => {",
+		"  const frame = JSON.parse(line);",
+		"  if (frame.kind === 'hello') {",
+		"    subject = frame.payload.session_id;",
+		"    process.stdout.write(JSON.stringify({ version: 1, kind: 'event', method: 'bridge.ready', payload: { adapter_id: 'teamup.copilot', adapter_version: '1', native_subject: subject, chat_enabled: true } }) + '\\n');",
+		"  } else if (frame.kind === 'request' && frame.method === 'delivery.claim') {",
+		"    if (!exact(frame.payload, [])) process.exit(31);",
+		"    if (offered === 0) { offered++; respond(frame.id, { delivery: { generation: 'generation-1', delivery_id: 'delivery-1', prompt: '[Teamup message msg-1]\\n\\nDo the work.' } }); }",
+		"    else if (offered === 1) { offered++; respond(frame.id, { delivery: { generation: 'generation-1', delivery_id: 'delivery-2', prompt: '[Teamup message msg-2]\\n\\nProve no call.' } }); }",
+		"    else if (offered === 2) { offered++; respond(frame.id, { delivery: { generation: 'generation-1', delivery_id: 'delivery-3', prompt: '[Teamup message msg-3]\\n\\nExercise timeout.' } }); }",
+		"    else respond(frame.id, { delivery: null });",
+		"  } else if (frame.kind === 'request' && frame.method === 'delivery.effect_started') {",
+		"    if (!exact(frame.payload, ['generation', 'delivery_id']) || frame.payload.generation !== 'generation-1' || !['delivery-1', 'delivery-3'].includes(frame.payload.delivery_id)) process.exit(32);",
+		"    respond(frame.id, { accepted: true });",
+		"  } else if (frame.kind === 'request' && frame.method === 'delivery.finish') {",
+		"    const accepted = exact(frame.payload, ['generation', 'delivery_id', 'outcome', 'native_message_id']) && frame.payload.delivery_id === 'delivery-1' && frame.payload.outcome === 'succeeded' && frame.payload.native_message_id === 'native-message-1';",
+		"    const preCall = exact(frame.payload, ['generation', 'delivery_id', 'outcome']) && frame.payload.delivery_id === 'delivery-2' && frame.payload.outcome === 'failed';",
+		"    const timedOut = exact(frame.payload, ['generation', 'delivery_id', 'outcome']) && frame.payload.delivery_id === 'delivery-3' && frame.payload.outcome === 'outcome_unknown';",
+		"    if (frame.payload.generation !== 'generation-1' || (!accepted && !preCall && !timedOut)) process.exit(33);",
+		"    finishes.push(frame.payload);",
+		"    if (finishes.length === 3) writeFileSync(process.env.TEAMUP_BRIDGE_RESULT, JSON.stringify({ finishes, signals }));",
+		"    respond(frame.id, { recorded: true });",
+		"  } else if (frame.kind === 'request' && frame.method === 'session.signal') {",
+		"    if (frame.payload.kind === 'error') { if (!exact(frame.payload, ['kind', 'error_type']) || frame.payload.error_type !== 'quota') process.exit(34); }",
+		"    else if (!exact(frame.payload, ['kind']) || !['working', 'idle'].includes(frame.payload.kind)) process.exit(35);",
+		"    signals.push(frame.payload); respond(frame.id, { recorded: true });",
+		"  } else if (frame.kind === 'request' && frame.method === 'bridge.ping') respond(frame.id, { ok: true, chat_enabled: true });",
+		"  else if (frame.kind === 'goodbye') process.exit(0);",
+		"  else if (frame.kind === 'request') respond(frame.id, {});",
+		"});",
+	}, "\n") + "\n"
+	if err := os.WriteFile(fakeTeamup, []byte(bridge), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	moduleDirectory := filepath.Join(root, "node_modules", "@github", "copilot-sdk")
+	if err := os.MkdirAll(moduleDirectory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(moduleDirectory, "package.json"), []byte("{\"type\":\"module\",\"exports\":{\"./extension\":\"./extension.mjs\"}}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeSDK := strings.Join([]string{
+		"import { writeFileSync } from 'node:fs';",
+		"export async function joinSession(options) {",
+		"  const listeners = new Map();",
+		"  const session = {",
+		"    sessionId: '" + testCopilotSession + "', log: async () => {},",
+		"    send: async (input) => { writeFileSync(process.env.TEAMUP_SDK_RESULT, JSON.stringify(input)); session.send = undefined; return 'native-message-1'; },",
+		"    on: (name, callback) => { listeners.set(name, callback); return () => listeners.delete(name); },",
+		"  };",
+		"  setTimeout(() => listeners.get('assistant.turn_start')?.({ type: 'assistant.turn_start', data: {} }), 40);",
+		"  setTimeout(() => listeners.get('assistant.turn_start')?.({ type: 'assistant.turn_start', agentId: 'subagent-1', data: {} }), 50);",
+		"  setTimeout(() => listeners.get('session.error')?.({ type: 'session.error', data: { errorType: 'quota', message: 'private provider text' } }), 60);",
+		"  setTimeout(() => listeners.get('session.idle')?.({ type: 'session.idle', data: {} }), 80);",
+		"  setTimeout(() => { session.send = async () => new Promise(() => {}); }, 600);",
+		"  setTimeout(() => listeners.get('session.shutdown')?.(), 1100);",
+		"  return session;",
+		"}",
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(moduleDirectory, "extension.mjs"), []byte(fakeSDK), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanBootstrap(root, fakeTeamup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shortNativeTimeout := bytes.Replace(plan.Changes[0].After, []byte(")), 15000);"), []byte(")), 50);"), 1)
+	if bytes.Equal(shortNativeTimeout, plan.Changes[0].After) {
+		t.Fatal("could not shorten generated native receipt timeout for the fixture")
+	}
+	plan.Changes[0].After = shortNativeTimeout
+	if err := ApplyBootstrap(root, plan); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, node, plan.Changes[0].Path)
+	command.Dir = root
+	command.Env = append(os.Environ(), "TEAMUP_BRIDGE_RESULT="+bridgeResult, "TEAMUP_SDK_RESULT="+sdkResult)
+	var output bytes.Buffer
+	command.Stdout, command.Stderr = &output, &output
+	if err := command.Run(); err != nil {
+		t.Fatalf("generated enqueue fixture failed: %v\n%s", err, output.String())
+	}
+	sdkData, err := os.ReadFile(sdkResult)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var send map[string]any
+	if err := json.Unmarshal(sdkData, &send); err != nil {
+		t.Fatal(err)
+	}
+	if send["prompt"] != "[Teamup message msg-1]\n\nDo the work." || send["source"] != "agent-teamup" || send["mode"] != "enqueue" || len(send) != 3 {
+		t.Fatalf("session.send input = %s", sdkData)
+	}
+	bridgeData, err := os.ReadFile(bridgeResult)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Finishes []map[string]any `json:"finishes"`
+		Signals  []map[string]any `json:"signals"`
+	}
+	if err := json.Unmarshal(bridgeData, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Signals) != 3 || result.Signals[0]["kind"] != "working" || result.Signals[1]["error_type"] != "quota" || result.Signals[2]["kind"] != "idle" {
+		t.Fatalf("native signals = %s", bridgeData)
+	}
+	if len(result.Finishes) != 3 || result.Finishes[0]["outcome"] != "succeeded" || result.Finishes[1]["outcome"] != "failed" || result.Finishes[2]["outcome"] != "outcome_unknown" {
+		t.Fatalf("native finishes = %s", bridgeData)
+	}
+}
+
 func TestGeneratedCopilotExtensionKillsBridgeThatClosesOutput(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

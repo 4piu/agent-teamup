@@ -20,10 +20,11 @@ import (
 )
 
 const (
-	roomRequestTimeout = 10 * time.Second
-	roomHeartbeat      = 20 * time.Second
-	maximumSSELine     = 24<<20 + 1024
-	maximumRoomBody    = 24 << 20
+	roomRequestTimeout  = 10 * time.Second
+	roomHeartbeat       = 20 * time.Second
+	roomStatusFreshness = 60 * time.Second
+	maximumSSELine      = 24<<20 + 1024
+	maximumRoomBody     = 24 << 20
 )
 
 type instruction struct {
@@ -61,6 +62,15 @@ type copilotRoom struct {
 	eventCursor         int64
 	cursorSet           bool
 	instructionsChanged bool
+	status              nativeStatus
+}
+
+type nativeStatus struct {
+	availability string
+	reasonCode   string
+	summary      string
+	workState    string
+	observedAt   time.Time
 }
 
 type bootstrapResponse struct {
@@ -102,7 +112,10 @@ func (failure *roomAPIError) Error() string {
 
 func newCopilotRoom(parent context.Context, projectRoot, subject string) (*copilotRoom, error) {
 	roomCtx, cancel := context.WithCancel(parent)
-	room := &copilotRoom{subject: subject, cancel: cancel}
+	room := &copilotRoom{
+		subject: subject, cancel: cancel,
+		status: nativeStatus{availability: "unknown", workState: "unknown", observedAt: time.Now().UTC()},
+	}
 	// The extension-owned hello selects both values. Neither is accepted from a
 	// model tool argument. Project discovery is anchored to that bound root.
 	room.projectRoot = projectRoot
@@ -169,13 +182,7 @@ func (room *copilotRoom) establish(ctx context.Context, observedGeneration uint6
 	}
 	client, response, err := bootstrapCopilotSession(ctx, room.projectRoot, room.subject)
 	if err == nil {
-		statusBody, _ := json.Marshal(map[string]any{
-			"methods": []any{},
-			"availability": map[string]any{
-				"state": "unknown", "evidence_at": time.Now().UTC().Format(time.RFC3339Nano),
-			},
-			"work_state": "unknown",
-		})
+		statusBody := room.agentStatusBody(time.Now().UTC())
 		statusCtx, cancel := context.WithTimeout(ctx, roomRequestTimeout)
 		err = roomRequest(statusCtx, client, http.MethodPut, "/v1/session/agent-status", statusBody, response.SessionHandle, nil, nil)
 		cancel()
@@ -288,16 +295,97 @@ func (room *copilotRoom) heartbeat(ctx context.Context) {
 			requestCtx, cancel := context.WithTimeout(ctx, roomRequestTimeout)
 			err := room.requestAttached(requestCtx, http.MethodPost, "/v1/session:heartbeat", nil, nil, nil)
 			if err == nil {
-				body, _ := json.Marshal(map[string]any{
-					"methods":      []any{},
-					"availability": map[string]any{"state": "unknown", "evidence_at": time.Now().UTC().Format(time.RFC3339Nano)},
-					"work_state":   "unknown",
-				})
+				body := room.agentStatusBody(time.Now().UTC())
 				_ = room.requestAttached(requestCtx, http.MethodPut, "/v1/session/agent-status", body, nil, nil)
 			}
 			cancel()
 		}
 	}
+}
+
+func (room *copilotRoom) agentStatusBody(now time.Time) []byte {
+	room.mu.RLock()
+	status := room.status
+	room.mu.RUnlock()
+	if status.observedAt.IsZero() || now.Sub(status.observedAt) >= roomStatusFreshness {
+		status = nativeStatus{availability: "unknown", workState: "unknown", observedAt: now}
+	}
+	availability := map[string]any{
+		"state": status.availability, "evidence_at": status.observedAt.UTC().Format(time.RFC3339Nano),
+	}
+	if status.reasonCode != "" {
+		availability["reason_code"] = status.reasonCode
+	}
+	if status.summary != "" {
+		availability["summary"] = status.summary
+	}
+	body, _ := json.Marshal(map[string]any{
+		"methods": []map[string]any{{
+			"method_id": EnqueueMethodID, "contract_version": 1,
+			"display_label": "Enqueue message", "maximum_arguments_bytes": 2,
+			"arguments_schema": map[string]any{"type": "object", "additionalProperties": false},
+			"result_schema": map[string]any{
+				"type": "object", "required": []string{"native_message_id"},
+				"properties": map[string]any{
+					"native_message_id": map[string]any{"type": "string", "minLength": 1, "maxLength": 256},
+				},
+				"additionalProperties": false,
+			},
+			"success_boundary": "Copilot accepted one queued user message for this exact session and returned its native message ID; model execution is not implied.",
+		}},
+		"availability": availability,
+		"work_state":   status.workState,
+	})
+	return body
+}
+
+func (room *copilotRoom) observeNativeSignal(ctx context.Context, kind, errorType string, observedAt time.Time) error {
+	room.mu.RLock()
+	status := room.status
+	room.mu.RUnlock()
+	switch kind {
+	case "working":
+		if errorType != "" {
+			return errors.New("working signal cannot contain an error type")
+		}
+		status = nativeStatus{availability: "available", workState: "working", observedAt: observedAt.UTC()}
+	case "idle":
+		if errorType != "" {
+			return errors.New("idle signal cannot contain an error type")
+		}
+		if status.availability != "unavailable" {
+			status = nativeStatus{availability: "available", workState: "idle", observedAt: observedAt.UTC()}
+		} else {
+			// session.idle normally follows session.error and proves only that the
+			// failed turn stopped. It does not prove authentication, quota, or a
+			// provider limit recovered, so retain the earlier availability evidence.
+			status.workState = "idle"
+		}
+	case "error":
+		status = nativeStatus{availability: "unavailable", workState: "unknown", observedAt: observedAt.UTC()}
+		switch errorType {
+		case "authentication":
+			status.reasonCode, status.summary = "authentication_required", "Copilot authentication is required."
+		case "authorization":
+			status.reasonCode, status.summary = "authorization_required", "Copilot authorization is required."
+		case "quota":
+			status.reasonCode, status.summary = "quota_exhausted", "Copilot reported that quota is exhausted."
+		case "rate_limit":
+			status.reasonCode, status.summary = "rate_limited", "Copilot reported a rate limit."
+		default:
+			return errors.New("unsupported Copilot availability error type")
+		}
+	default:
+		return errors.New("unsupported Copilot native status signal")
+	}
+	room.mu.Lock()
+	if !observedAt.Before(room.status.observedAt) {
+		room.status = status
+	}
+	room.mu.Unlock()
+	requestCtx, cancel := context.WithTimeout(ctx, roomRequestTimeout)
+	defer cancel()
+	return room.requestAttached(requestCtx, http.MethodPut, "/v1/session/agent-status", room.agentStatusBody(time.Now().UTC()), nil, nil)
 }
 
 func (room *copilotRoom) Close(ctx context.Context) error {
@@ -465,6 +553,124 @@ type deliverySelection struct {
 	MethodID        string         `json:"method_id"`
 	ContractVersion int64          `json:"contract_version"`
 	Arguments       map[string]any `json:"arguments"`
+}
+
+type deliveryDocument struct {
+	ID              string          `json:"id"`
+	MethodID        string          `json:"method_id"`
+	ContractVersion int64           `json:"contract_version"`
+	Arguments       json.RawMessage `json:"arguments"`
+	State           string          `json:"state"`
+	Revision        int64           `json:"revision"`
+}
+
+type deliveryMessage struct {
+	ID             string   `json:"id"`
+	SenderMemberID string   `json:"sender_member_id"`
+	ChannelID      string   `json:"channel_id"`
+	Importance     string   `json:"importance"`
+	RecipientIDs   []string `json:"recipient_member_ids"`
+	Content        struct {
+		Format string `json:"format"`
+		Text   string `json:"text"`
+	} `json:"content"`
+}
+
+type claimedDelivery struct {
+	Delivery deliveryDocument
+	Message  deliveryMessage
+	Session  uint64
+	Prompt   string
+}
+
+func (room *copilotRoom) claimDelivery(ctx context.Context) (*claimedDelivery, error) {
+	memberID := room.Attachment().MemberID
+	path := "/v1/deliveries?recipient_member_id=" + url.QueryEscape(memberID) + "&state=pending&limit=1"
+	var page struct {
+		Deliveries []deliveryDocument `json:"deliveries"`
+	}
+	if err := room.requestAttached(ctx, http.MethodGet, path, nil, nil, &page); err != nil {
+		return nil, err
+	}
+	if len(page.Deliveries) == 0 {
+		return nil, nil
+	}
+	candidate := page.Deliveries[0]
+	body, _ := json.Marshal(map[string]any{"expected_revision": candidate.Revision})
+	var started struct {
+		Disposition string           `json:"disposition"`
+		Delivery    deliveryDocument `json:"delivery"`
+		Message     deliveryMessage  `json:"message"`
+	}
+	uncertain := &claimedDelivery{
+		Delivery: candidate, Session: room.currentSession().generation,
+	}
+	uncertain.Delivery.Revision++
+	uncertain.Delivery.State = "executing"
+	if err := room.requestAttached(ctx, http.MethodPost, "/v1/deliveries/"+url.PathEscape(candidate.ID)+":start", body, nil, &started); err != nil {
+		var apiError *roomAPIError
+		if errors.As(err, &apiError) {
+			return nil, err
+		}
+		// Any malformed, oversized, cancelled, or transport-lost success
+		// response may follow a committed executing transition. Native send has
+		// not begun, so retain enough state to terminalize it as definite no effect.
+		return uncertain, err
+	}
+	if started.Disposition != "execute" {
+		return nil, nil
+	}
+	claimed := &claimedDelivery{Delivery: started.Delivery, Message: started.Message, Session: room.currentSession().generation}
+	if started.Delivery.MethodID != EnqueueMethodID || started.Delivery.ContractVersion != 1 || !emptyObject(started.Delivery.Arguments) {
+		return claimed, errors.New("invalid Copilot enqueue delivery contract")
+	}
+	prompt, err := renderEnqueueMessage(started.Message)
+	if err != nil {
+		return claimed, err
+	}
+	claimed.Prompt = prompt
+	return claimed, nil
+}
+
+func emptyObject(raw json.RawMessage) bool {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value map[string]any
+	if err := decoder.Decode(&value); err != nil || value == nil || len(value) != 0 {
+		return false
+	}
+	var trailing any
+	return decoder.Decode(&trailing) == io.EOF
+}
+
+func renderEnqueueMessage(message deliveryMessage) (string, error) {
+	if message.ID == "" || message.SenderMemberID == "" || message.ChannelID == "" || message.Content.Text == "" {
+		return "", errors.New("incomplete Teamup delivery message")
+	}
+	if message.Content.Format != "text/plain" && message.Content.Format != "text/markdown" {
+		return "", errors.New("unsupported Teamup delivery message format")
+	}
+	return fmt.Sprintf("[Teamup message %s]\nChannel: %s\nFrom: %s\nImportance: %s\n\n%s\n\nUse Teamup tools to reply to the explicit sender or other intended recipients.",
+		message.ID, message.ChannelID, message.SenderMemberID, message.Importance, message.Content.Text), nil
+}
+
+type nativeDeliveryOutcome struct {
+	state, code, summary, nativeMessageID string
+}
+
+func (room *copilotRoom) finishDelivery(ctx context.Context, claimed *claimedDelivery, outcome nativeDeliveryOutcome) error {
+	if claimed == nil {
+		return errors.New("Copilot delivery is not active")
+	}
+	finish := map[string]any{
+		"expected_revision": claimed.Delivery.Revision, "outcome": outcome.state,
+		"code": outcome.code, "summary": outcome.summary,
+	}
+	if outcome.nativeMessageID != "" {
+		finish["result"] = map[string]any{"native_message_id": outcome.nativeMessageID}
+	}
+	body, _ := json.Marshal(finish)
+	return room.requestAttached(ctx, http.MethodPost, "/v1/deliveries/"+url.PathEscape(claimed.Delivery.ID)+":finish", body, nil, nil)
 }
 
 func (room *copilotRoom) snapshot(ctx context.Context) (map[string]any, error) {

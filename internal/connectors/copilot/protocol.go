@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -262,9 +263,15 @@ func DecodePayload(raw json.RawMessage, target any) error {
 }
 
 type bridgeState struct {
-	mu        sync.Mutex
-	onboarded bool
+	mu            sync.Mutex
+	onboarded     bool
+	generation    string
+	active        *claimedDelivery
+	effectStarted bool
+	terminal      *nativeDeliveryOutcome
 }
+
+func newBridgeState() *bridgeState { return &bridgeState{generation: uuid.NewString()} }
 
 type publicAttachment struct {
 	MemberID     string        `json:"member_id"`
@@ -288,6 +295,175 @@ func (state *bridgeState) isOnboarded() bool {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	return state.onboarded
+}
+
+func (state *bridgeState) claim(ctx context.Context, room *copilotRoom) (map[string]any, error) {
+	state.mu.Lock()
+	if state.active != nil && state.active.Session != room.currentSession().generation {
+		// A replacement logical session fences the old executor. Core shutdown,
+		// dismissal, or session revocation owns the old delivery's terminal state.
+		state.active, state.effectStarted, state.terminal = nil, false, nil
+	}
+	if state.active != nil {
+		claimed, terminal := state.active, state.terminal
+		state.mu.Unlock()
+		if terminal != nil {
+			if err := state.recordTerminal(ctx, room, claimed, *terminal); err != nil {
+				return nil, err
+			}
+		}
+		return map[string]any{"delivery": nil}, nil
+	}
+	state.mu.Unlock()
+	claimed, err := room.claimDelivery(ctx)
+	if claimed == nil {
+		return map[string]any{"delivery": nil}, err
+	}
+	state.mu.Lock()
+	state.active, state.effectStarted, state.terminal = claimed, false, nil
+	state.mu.Unlock()
+	if err != nil {
+		finishCtx, cancel := context.WithTimeout(context.Background(), roomRequestTimeout)
+		outcome := nativeDeliveryOutcome{
+			state: "failed", code: "invalid_delivery",
+			summary: "The connector could not obtain a valid committed Copilot delivery start; the native SDK was not invoked.",
+		}
+		state.mu.Lock()
+		state.terminal = &outcome
+		state.mu.Unlock()
+		finishErr := state.recordTerminal(finishCtx, room, claimed, outcome)
+		cancel()
+		_ = finishErr
+		return nil, err
+	}
+	return map[string]any{"delivery": map[string]any{
+		"generation": state.generation, "delivery_id": claimed.Delivery.ID, "prompt": claimed.Prompt,
+	}}, nil
+}
+
+func (state *bridgeState) beginEffect(room *copilotRoom, generation, deliveryID string) error {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if generation != state.generation || state.active == nil || state.active.Delivery.ID != deliveryID {
+		return errors.New("stale Copilot delivery generation")
+	}
+	if state.active.Session != room.currentSession().generation {
+		state.active, state.effectStarted, state.terminal = nil, false, nil
+		return errors.New("stale Copilot delivery generation")
+	}
+	if state.effectStarted {
+		return errors.New("Copilot native effect was already started")
+	}
+	// The extension waits for this acknowledgement before invoking session.send.
+	// Therefore a lost/partial acknowledgement is conservative unknown, while a
+	// request that never reached this point cannot have begun the native call.
+	state.effectStarted = true
+	return nil
+}
+
+func (state *bridgeState) finish(ctx context.Context, room *copilotRoom, input nativeFinishInput) error {
+	state.mu.Lock()
+	if input.Generation != state.generation || state.active == nil || state.active.Delivery.ID != input.DeliveryID {
+		state.mu.Unlock()
+		return errors.New("stale Copilot delivery generation")
+	}
+	if state.active.Session != room.currentSession().generation {
+		state.active, state.effectStarted, state.terminal = nil, false, nil
+		state.mu.Unlock()
+		return errors.New("stale Copilot delivery generation")
+	}
+	claimed, effectStarted := state.active, state.effectStarted
+	state.mu.Unlock()
+	var outcome nativeDeliveryOutcome
+	switch input.Outcome {
+	case "succeeded":
+		if !effectStarted || !validNativeMessageID(input.NativeMessageID) {
+			return errors.New("Copilot success requires a started effect and a valid native message ID")
+		}
+		outcome = nativeDeliveryOutcome{
+			state: "succeeded", code: "native_enqueue_accepted",
+			summary: "Copilot accepted one queued user message for the bound session.", nativeMessageID: input.NativeMessageID,
+		}
+	case "failed":
+		if effectStarted || input.NativeMessageID != "" {
+			return errors.New("Copilot definite failure is unavailable after native effect start")
+		}
+		outcome = nativeDeliveryOutcome{
+			state: "failed", code: "native_not_started",
+			summary: "The Copilot SDK enqueue call was not invoked; no native effect occurred.",
+		}
+	case "outcome_unknown":
+		if !effectStarted || input.NativeMessageID != "" {
+			return errors.New("Copilot unknown outcome requires a started effect without a receipt")
+		}
+		outcome = nativeDeliveryOutcome{
+			state: "outcome_unknown", code: "native_result_unknown",
+			summary: "The Copilot SDK enqueue call began without a valid receipt; native acceptance may have occurred.",
+		}
+	default:
+		return errors.New("invalid Copilot native delivery outcome")
+	}
+	state.mu.Lock()
+	state.terminal = &outcome
+	state.mu.Unlock()
+	return state.recordTerminal(ctx, room, claimed, outcome)
+}
+
+func (state *bridgeState) recordTerminal(ctx context.Context, room *copilotRoom, claimed *claimedDelivery, outcome nativeDeliveryOutcome) error {
+	err := room.finishDelivery(ctx, claimed, outcome)
+	if err == nil || terminalDeliveryOwnershipError(err) {
+		state.clearActive(claimed.Delivery.ID)
+	}
+	return err
+}
+
+func terminalDeliveryOwnershipError(err error) bool {
+	var apiError *roomAPIError
+	return errors.As(err, &apiError) && (apiError.status == 401 || apiError.status == 403 || apiError.status == 404 || apiError.status == 409)
+}
+
+func (state *bridgeState) clearActive(deliveryID string) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.active != nil && state.active.Delivery.ID == deliveryID {
+		state.active, state.effectStarted, state.terminal = nil, false, nil
+	}
+}
+
+func (state *bridgeState) settle(room *copilotRoom) {
+	state.mu.Lock()
+	claimed, effectStarted, terminal := state.active, state.effectStarted, state.terminal
+	state.mu.Unlock()
+	if claimed == nil {
+		return
+	}
+	outcome := nativeDeliveryOutcome{
+		state: "failed", code: "native_not_started",
+		summary: "The Copilot connector stopped before the native SDK enqueue call began.",
+	}
+	if terminal != nil {
+		outcome = *terminal
+	} else if effectStarted {
+		outcome = nativeDeliveryOutcome{
+			state: "outcome_unknown", code: "native_result_unknown",
+			summary: "The Copilot connector stopped after the SDK enqueue boundary; native acceptance may have occurred.",
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), roomRequestTimeout)
+	defer cancel()
+	_ = state.recordTerminal(ctx, room, claimed, outcome)
+}
+
+type nativeFinishInput struct {
+	Generation      string `json:"generation"`
+	DeliveryID      string `json:"delivery_id"`
+	Outcome         string `json:"outcome"`
+	NativeMessageID string `json:"native_message_id,omitempty"`
+}
+
+func validNativeMessageID(value string) bool {
+	return value != "" && len(value) <= 256 && strings.TrimSpace(value) == value &&
+		!strings.ContainsAny(value, " \t\r\n")
 }
 
 // RunBridge binds the SDK-owned native UUID to one Teamup agent session. The
@@ -363,7 +539,8 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 		return err
 	}
 
-	state := &bridgeState{}
+	state := newBridgeState()
+	defer state.settle(room)
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -522,6 +699,44 @@ func dispatchBridgeRequest(ctx context.Context, room *copilotRoom, state *bridge
 			return nil, err
 		}
 		return room.acknowledge(requestCtx, input.ThroughSequence)
+	case "delivery.claim":
+		if err := requireEmptyPayload(payload); err != nil {
+			return nil, err
+		}
+		return state.claim(requestCtx, room)
+	case "delivery.effect_started":
+		var input struct {
+			Generation string `json:"generation"`
+			DeliveryID string `json:"delivery_id"`
+		}
+		if err := DecodePayload(payload, &input); err != nil {
+			return nil, err
+		}
+		if err := state.beginEffect(room, input.Generation, input.DeliveryID); err != nil {
+			return nil, err
+		}
+		return map[string]any{"accepted": true}, nil
+	case "delivery.finish":
+		var input nativeFinishInput
+		if err := DecodePayload(payload, &input); err != nil {
+			return nil, err
+		}
+		if err := state.finish(requestCtx, room, input); err != nil {
+			return nil, err
+		}
+		return map[string]any{"recorded": true}, nil
+	case "session.signal":
+		var input struct {
+			Kind      string `json:"kind"`
+			ErrorType string `json:"error_type,omitempty"`
+		}
+		if err := DecodePayload(payload, &input); err != nil {
+			return nil, err
+		}
+		if err := room.observeNativeSignal(ctx, input.Kind, input.ErrorType, time.Now().UTC()); err != nil {
+			return nil, err
+		}
+		return map[string]any{"recorded": true}, nil
 	default:
 		return nil, errors.New("unsupported Copilot bridge method")
 	}

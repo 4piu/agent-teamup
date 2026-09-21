@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -264,6 +265,468 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	}
 }
 
+func TestCopilotBridgeNativeEnqueueDeliveryBlackBox(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping connector process fixture in short mode")
+	}
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "copilot-native-delivery")
+	harness.deferDown(t, projectPath)
+	harness.mustRun(t, projectPath, "connector", "copilot", "install")
+	harness.mustRun(t, projectPath, "server", "up", "-d")
+	peer := startCopilotBridgePeer(t, harness.bin, projectPath, "55555555-5555-4555-8555-555555555555")
+	defer peer.close(t)
+	memberID := peer.onboard(t)
+
+	var channels struct {
+		Channels []struct{ ID, Name string } `json:"channels"`
+	}
+	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), &channels); err != nil {
+		t.Fatal(err)
+	}
+	channelID := ""
+	for _, channel := range channels.Channels {
+		if channel.Name == "global" {
+			channelID = channel.ID
+		}
+	}
+	if channelID == "" {
+		t.Fatal("global channel is missing")
+	}
+	admissionJSON := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
+		"--to", memberID, "--text", "Run the Copilot native queue fixture.",
+		"--delivery-method", "copilot/enqueue-message", "--contract-version", "1",
+		"--delivery-arguments", `{}`, "--json")
+	var admission struct {
+		InitialDeliveries []struct {
+			ID string `json:"id"`
+		} `json:"initial_deliveries"`
+	}
+	if err := json.Unmarshal([]byte(admissionJSON), &admission); err != nil || len(admission.InitialDeliveries) != 1 {
+		t.Fatalf("delivery admission=%s err=%v", admissionJSON, err)
+	}
+	deliveryID := admission.InitialDeliveries[0].ID
+	claimed := peer.request(t, "delivery.claim", map[string]any{})
+	if claimed.Error != nil {
+		t.Fatalf("delivery claim failed: %+v", claimed.Error)
+	}
+	var claim struct {
+		Delivery struct {
+			Generation string `json:"generation"`
+			DeliveryID string `json:"delivery_id"`
+			Prompt     string `json:"prompt"`
+		} `json:"delivery"`
+	}
+	if err := json.Unmarshal(claimed.Payload, &claim); err != nil || claim.Delivery.DeliveryID != deliveryID ||
+		claim.Delivery.Generation == "" || !strings.Contains(claim.Delivery.Prompt, "Run the Copilot native queue fixture.") {
+		t.Fatalf("delivery claim=%s err=%v", claimed.Payload, err)
+	}
+	begun := peer.request(t, "delivery.effect_started", map[string]any{
+		"generation": claim.Delivery.Generation, "delivery_id": deliveryID,
+	})
+	if begun.Error != nil || !bytes.Contains(begun.Payload, []byte(`"accepted":true`)) {
+		t.Fatalf("effect start=%s error=%+v", begun.Payload, begun.Error)
+	}
+	finished := peer.request(t, "delivery.finish", map[string]any{
+		"generation": claim.Delivery.Generation, "delivery_id": deliveryID,
+		"outcome": "succeeded", "native_message_id": "native-blackbox-1",
+	})
+	if finished.Error != nil || !bytes.Contains(finished.Payload, []byte(`"recorded":true`)) {
+		t.Fatalf("delivery finish=%s error=%+v", finished.Payload, finished.Error)
+	}
+	shown := harness.mustRun(t, projectPath, "chat", "delivery", deliveryID, "--json")
+	if !strings.Contains(shown, `"state":"succeeded"`) || !strings.Contains(shown, `"native_message_id":"native-blackbox-1"`) {
+		t.Fatalf("finished delivery=%s", shown)
+	}
+	second := peer.request(t, "delivery.claim", map[string]any{})
+	if second.Error != nil || !bytes.Contains(second.Payload, []byte(`"delivery":null`)) {
+		t.Fatalf("second claim=%s error=%+v", second.Payload, second.Error)
+	}
+
+	shutdownAdmissionJSON := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
+		"--to", memberID, "--text", "Exercise the server shutdown boundary.",
+		"--delivery-method", "copilot/enqueue-message", "--contract-version", "1",
+		"--delivery-arguments", `{}`, "--json")
+	if err := json.Unmarshal([]byte(shutdownAdmissionJSON), &admission); err != nil || len(admission.InitialDeliveries) != 1 {
+		t.Fatalf("shutdown delivery admission=%s err=%v", shutdownAdmissionJSON, err)
+	}
+	shutdownDeliveryID := admission.InitialDeliveries[0].ID
+	shutdownClaim := peer.request(t, "delivery.claim", map[string]any{})
+	if err := json.Unmarshal(shutdownClaim.Payload, &claim); err != nil || claim.Delivery.DeliveryID != shutdownDeliveryID {
+		t.Fatalf("shutdown claim=%s error=%+v err=%v", shutdownClaim.Payload, shutdownClaim.Error, err)
+	}
+	if response := peer.request(t, "delivery.effect_started", map[string]any{
+		"generation": claim.Delivery.Generation, "delivery_id": shutdownDeliveryID,
+	}); response.Error != nil {
+		t.Fatalf("shutdown effect start failed: %+v", response.Error)
+	}
+	harness.mustRun(t, projectPath, "server", "down", "--force")
+	harness.mustRun(t, projectPath, "server", "up", "-d")
+	shutdownShown := harness.mustRun(t, projectPath, "chat", "delivery", shutdownDeliveryID, "--json")
+	if !strings.Contains(shutdownShown, `"state":"outcome_unknown"`) || !strings.Contains(shutdownShown, `"terminal_code":"server_shutdown"`) {
+		t.Fatalf("shutdown delivery=%s", shutdownShown)
+	}
+}
+
+func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping connector process fixture in short mode")
+	}
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "copilot-delivery-reconciliation")
+	harness.deferDown(t, projectPath)
+	harness.mustRun(t, projectPath, "connector", "copilot", "install")
+	harness.mustRun(t, projectPath, "server", "up", "-d")
+	status := externalStatus(t, harness, projectPath)
+	api := newExternalAPIClient(status.SocketPath)
+	operator, _ := externalOperator(t, api, true)
+
+	var channels struct {
+		Channels []struct{ ID, Name string } `json:"channels"`
+	}
+	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), &channels); err != nil {
+		t.Fatal(err)
+	}
+	channelID := ""
+	for _, channel := range channels.Channels {
+		if channel.Name == "global" {
+			channelID = channel.ID
+		}
+	}
+	if channelID == "" {
+		t.Fatal("global channel is missing")
+	}
+	sendDelivery := func(memberID, text string) string {
+		t.Helper()
+		output := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
+			"--to", memberID, "--text", text, "--delivery-method", "copilot/enqueue-message",
+			"--contract-version", "1", "--delivery-arguments", `{}`, "--json")
+		var admission struct {
+			InitialDeliveries []struct {
+				ID string `json:"id"`
+			} `json:"initial_deliveries"`
+		}
+		if err := json.Unmarshal([]byte(output), &admission); err != nil || len(admission.InitialDeliveries) != 1 {
+			t.Fatalf("delivery admission=%s err=%v", output, err)
+		}
+		return admission.InitialDeliveries[0].ID
+	}
+	claimAndBegin := func(peer *copilotBridgePeer, deliveryID string) string {
+		t.Helper()
+		claimed := peer.request(t, "delivery.claim", map[string]any{})
+		var result struct {
+			Delivery struct {
+				Generation string `json:"generation"`
+				DeliveryID string `json:"delivery_id"`
+			} `json:"delivery"`
+		}
+		if claimed.Error != nil || json.Unmarshal(claimed.Payload, &result) != nil || result.Delivery.DeliveryID != deliveryID || result.Delivery.Generation == "" {
+			t.Fatalf("delivery claim=%s error=%+v", claimed.Payload, claimed.Error)
+		}
+		begun := peer.request(t, "delivery.effect_started", map[string]any{
+			"generation": result.Delivery.Generation, "delivery_id": deliveryID,
+		})
+		if begun.Error != nil {
+			t.Fatalf("effect start failed: %+v", begun.Error)
+		}
+		return result.Delivery.Generation
+	}
+	memberRevision := func(memberID string) int64 {
+		t.Helper()
+		code, body := api.request(t, http.MethodGet, "/v1/members/"+memberID, "", operator, nil)
+		var member struct {
+			Revision int64 `json:"revision"`
+		}
+		if code != http.StatusOK || json.Unmarshal(body, &member) != nil || member.Revision < 1 {
+			t.Fatalf("member status=%d body=%s", code, body)
+		}
+		return member.Revision
+	}
+	detach := func(memberID string) {
+		t.Helper()
+		code, body := api.request(t, http.MethodPost, "/v1/members/"+memberID+":detach-current-session",
+			fmt.Sprintf(`{"expected_revision":%d}`, memberRevision(memberID)), operator, nil)
+		if code != http.StatusOK {
+			t.Fatalf("detach member status=%d body=%s", code, body)
+		}
+	}
+
+	const firstSubject = "66666666-6666-4666-8666-666666666666"
+	first := startCopilotBridgePeer(t, harness.bin, projectPath, firstSubject)
+	defer first.close(t)
+	firstMember := first.onboard(t)
+	replacedDelivery := sendDelivery(firstMember, "Replace the logical Teamup session.")
+	replacedGeneration := claimAndBegin(first, replacedDelivery)
+	detach(firstMember)
+	replacedShown := harness.mustRun(t, projectPath, "chat", "delivery", replacedDelivery, "--json")
+	if !strings.Contains(replacedShown, `"state":"outcome_unknown"`) || !strings.Contains(replacedShown, `"terminal_code":"session_detached"`) {
+		t.Fatalf("replaced delivery=%s", replacedShown)
+	}
+	reattached := first.request(t, "chat.status", map[string]any{})
+	if reattached.Error != nil || !bytes.Contains(reattached.Payload, []byte(firstMember)) {
+		t.Fatalf("reattach status=%s error=%+v", reattached.Payload, reattached.Error)
+	}
+	late := first.request(t, "delivery.finish", map[string]any{
+		"generation": replacedGeneration, "delivery_id": replacedDelivery,
+		"outcome": "succeeded", "native_message_id": "late-native-receipt",
+	})
+	if late.Error == nil || !strings.Contains(late.Error.Message, "stale Copilot delivery generation") {
+		t.Fatalf("late replacement response=%s error=%+v", late.Payload, late.Error)
+	}
+	freshDelivery := sendDelivery(firstMember, "Prove the replacement generation accepts new work.")
+	freshGeneration := claimAndBegin(first, freshDelivery)
+	failed := first.request(t, "delivery.finish", map[string]any{
+		"generation": freshGeneration, "delivery_id": freshDelivery, "outcome": "outcome_unknown",
+	})
+	if failed.Error != nil {
+		t.Fatalf("replacement-generation finish failed: %+v", failed.Error)
+	}
+
+	dismissedDelivery := sendDelivery(firstMember, "Exercise actual member dismissal.")
+	dismissedGeneration := claimAndBegin(first, dismissedDelivery)
+	code, dismissalBody := api.request(t, http.MethodPost, "/v1/members/"+firstMember+":dismiss", "", operator, nil)
+	if code != http.StatusOK || !bytes.Contains(dismissalBody, []byte(`"outcome_unknown_deliveries":1`)) {
+		t.Fatalf("dismiss status=%d body=%s", code, dismissalBody)
+	}
+	dismissedShown := harness.mustRun(t, projectPath, "chat", "delivery", dismissedDelivery, "--json")
+	if !strings.Contains(dismissedShown, `"state":"outcome_unknown"`) || !strings.Contains(dismissedShown, `"terminal_code":"member_dismissed"`) {
+		t.Fatalf("dismissed delivery=%s", dismissedShown)
+	}
+	dismissedLate := first.request(t, "delivery.finish", map[string]any{
+		"generation": dismissedGeneration, "delivery_id": dismissedDelivery,
+		"outcome": "succeeded", "native_message_id": "dismissed-late-receipt",
+	})
+	if dismissedLate.Error == nil {
+		t.Fatal("dismissed member accepted a late native receipt")
+	}
+	first.close(t)
+
+	const lostSubject = "77777777-7777-4777-8777-777777777777"
+	lost := startCopilotBridgePeer(t, harness.bin, projectPath, lostSubject)
+	defer lost.close(t)
+	lostMember := lost.onboard(t)
+	lostDelivery := sendDelivery(lostMember, "Kill the bridge after native effect start.")
+	_ = claimAndBegin(lost, lostDelivery)
+	lost.kill(t)
+	executing := harness.mustRun(t, projectPath, "chat", "delivery", lostDelivery, "--json")
+	if !strings.Contains(executing, `"state":"executing"`) {
+		t.Fatalf("killed bridge unexpectedly reconciled without a lifecycle event: %s", executing)
+	}
+	detach(lostMember)
+	reconciled := harness.mustRun(t, projectPath, "chat", "delivery", lostDelivery, "--json")
+	if !strings.Contains(reconciled, `"state":"outcome_unknown"`) || !strings.Contains(reconciled, `"terminal_code":"session_detached"`) {
+		t.Fatalf("process-loss reconciliation=%s", reconciled)
+	}
+	resumed := startCopilotBridgePeer(t, harness.bin, projectPath, lostSubject)
+	defer resumed.close(t)
+	if resumedMember := resumed.onboard(t); resumedMember != lostMember {
+		t.Fatalf("process-loss resume member=%s want=%s", resumedMember, lostMember)
+	}
+	lostResponseDelivery := sendDelivery(lostMember, "Commit success while the private response pipe is lost.")
+	lostResponseGeneration := claimAndBegin(resumed, lostResponseDelivery)
+	resumed.loseResponse(t, "delivery.finish", map[string]any{
+		"generation": lostResponseGeneration, "delivery_id": lostResponseDelivery,
+		"outcome": "succeeded", "native_message_id": "native-lost-private-response",
+	})
+	lostResponseShown := harness.mustRun(t, projectPath, "chat", "delivery", lostResponseDelivery, "--json")
+	if !strings.Contains(lostResponseShown, `"state":"succeeded"`) ||
+		!strings.Contains(lostResponseShown, `"native_message_id":"native-lost-private-response"`) {
+		t.Fatalf("lost-response delivery=%s", lostResponseShown)
+	}
+	// Closing the bridge's stdout can terminate it through SIGPIPE before its
+	// deferred session close runs. Reconcile that abrupt process loss explicitly;
+	// the already-committed success must remain terminal across the detach.
+	detach(lostMember)
+	reconnected := startCopilotBridgePeer(t, harness.bin, projectPath, lostSubject)
+	defer reconnected.close(t)
+	if reconnectedMember := reconnected.onboard(t); reconnectedMember != lostMember {
+		t.Fatalf("lost-response reconnect member=%s want=%s", reconnectedMember, lostMember)
+	}
+	claimAfterLoss := reconnected.request(t, "delivery.claim", map[string]any{})
+	if claimAfterLoss.Error != nil || !bytes.Contains(claimAfterLoss.Payload, []byte(`"delivery":null`)) {
+		t.Fatalf("terminal delivery was reclaimed after response loss: payload=%s error=%+v", claimAfterLoss.Payload, claimAfterLoss.Error)
+	}
+}
+
+func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping generated extension composition fixture in short mode")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is unavailable")
+	}
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "copilot-generated-composition")
+	harness.deferDown(t, projectPath)
+	harness.mustRun(t, projectPath, "connector", "copilot", "install")
+	harness.mustRun(t, projectPath, "server", "up", "-d")
+
+	moduleDirectory := filepath.Join(projectPath, "node_modules", "@github", "copilot-sdk")
+	if err := os.MkdirAll(moduleDirectory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(moduleDirectory, "package.json"), []byte("{\"type\":\"module\",\"exports\":{\"./extension\":\"./extension.mjs\"}}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const subject = "88888888-8888-4888-8888-888888888888"
+	fakeSDK := strings.Join([]string{
+		"import { existsSync, writeFileSync } from 'node:fs';",
+		"export async function joinSession(options) {",
+		"  if (!Array.isArray(options.tools) || options.tools.length !== 8) throw new Error('missing Teamup tools');",
+		"  const listeners = new Map();",
+		"  return {",
+		"    sessionId: '" + subject + "',",
+		"    log: async () => {},",
+		"    on: (name, callback) => { listeners.set(name, callback); return () => listeners.delete(name); },",
+		"    send: async (input) => {",
+		"      writeFileSync(process.env.TEAMUP_COMPOSED_SEND, JSON.stringify(input));",
+		"      while (!existsSync(process.env.TEAMUP_COMPOSED_GATE)) await new Promise((resolve) => setTimeout(resolve, 10));",
+		"      setTimeout(() => listeners.get('session.shutdown')?.(), 250);",
+		"      return 'native-composed-1';",
+		"    },",
+		"  };",
+		"}",
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(moduleDirectory, "extension.mjs"), []byte(fakeSDK), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	resultPath := filepath.Join(projectPath, "composed-send.json")
+	gatePath := filepath.Join(projectPath, "composed-send.release")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	extensionPath := filepath.Join(projectPath, ".github", "extensions", "teamup", "extension.mjs")
+	command := exec.CommandContext(ctx, node, extensionPath)
+	command.Dir = projectPath
+	command.Env = append(append([]string{}, harness.env...), "TEAMUP_COMPOSED_SEND="+resultPath, "TEAMUP_COMPOSED_GATE="+gatePath)
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var processOutput bytes.Buffer
+	command.Stdout, command.Stderr = &processOutput, &processOutput
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = stdin.Close()
+		if command.ProcessState == nil {
+			_ = command.Process.Kill()
+			_ = command.Wait()
+		}
+	}()
+
+	memberID := ""
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var members struct {
+			Members []struct {
+				ID          string `json:"id"`
+				DisplayName string `json:"display_name"`
+			} `json:"members"`
+		}
+		output, runErr := harness.run(projectPath, nil, "chat", "members", "--json")
+		if runErr == nil && json.Unmarshal([]byte(output), &members) == nil {
+			for _, member := range members.Members {
+				if member.DisplayName == "Copilot worker" {
+					memberID = member.ID
+				}
+			}
+		}
+		if memberID != "" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if memberID == "" {
+		t.Fatalf("generated extension did not attach a member\n%s", processOutput.String())
+	}
+
+	var channels struct {
+		Channels []struct{ ID, Name string } `json:"channels"`
+	}
+	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), &channels); err != nil {
+		t.Fatal(err)
+	}
+	channelID := ""
+	for _, channel := range channels.Channels {
+		if channel.Name == "global" {
+			channelID = channel.ID
+		}
+	}
+	status := externalStatus(t, harness, projectPath)
+	api := newExternalAPIClient(status.SocketPath)
+	operator, _ := externalOperator(t, api, true)
+	messageBody := fmt.Sprintf(`{"channel_id":%q,"recipient_member_ids":[%q],"importance":"normal","content":{"format":"text/plain","text":"Composed native enqueue."},"agent_delivery":{"method_id":"copilot/enqueue-message","contract_version":1,"arguments":{}}}`, channelID, memberID)
+	var admission struct {
+		InitialDeliveries []struct {
+			ID string `json:"id"`
+		} `json:"initial_deliveries"`
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		code, body := api.request(t, http.MethodPost, "/v1/messages", messageBody, operator,
+			map[string]string{"Idempotency-Key": "copilot-generated-composed"})
+		if code == http.StatusCreated {
+			if json.Unmarshal(body, &admission) != nil || len(admission.InitialDeliveries) != 1 {
+				t.Fatalf("composed admission=%s", body)
+			}
+			break
+		}
+		if code != http.StatusConflict && code != http.StatusUnprocessableEntity {
+			t.Fatalf("composed admission status=%d body=%s", code, body)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(admission.InitialDeliveries) != 1 {
+		t.Fatalf("generated extension never advertised enqueue support\n%s", processOutput.String())
+	}
+	deliveryID := admission.InitialDeliveries[0].ID
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(resultPath); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := os.Stat(resultPath); err != nil {
+		t.Fatalf("generated extension did not enter session.send: %v\n%s", err, processOutput.String())
+	}
+	code, executingBody := api.request(t, http.MethodGet, "/v1/deliveries/"+deliveryID, "", operator, nil)
+	if code != http.StatusOK || !bytes.Contains(executingBody, []byte(`"state":"executing"`)) || bytes.Contains(executingBody, []byte(`"terminal_at"`)) {
+		t.Fatalf("delivery was not committed executing before SDK release: status=%d body=%s", code, executingBody)
+	}
+	if err := os.WriteFile(gatePath, []byte("release\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	var deliveryBody []byte
+	for time.Now().Before(deadline) {
+		code, body := api.request(t, http.MethodGet, "/v1/deliveries/"+deliveryID, "", operator, nil)
+		if code == http.StatusOK && bytes.Contains(body, []byte(`"state":"succeeded"`)) {
+			deliveryBody = body
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !bytes.Contains(deliveryBody, []byte(`"native_message_id":"native-composed-1"`)) {
+		t.Fatalf("composed delivery did not reach native receipt: %s\n%s", deliveryBody, processOutput.String())
+	}
+	sendData, err := os.ReadFile(resultPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var send map[string]any
+	if json.Unmarshal(sendData, &send) != nil || send["mode"] != "enqueue" || send["source"] != "agent-teamup" || !strings.Contains(fmt.Sprint(send["prompt"]), "Composed native enqueue.") {
+		t.Fatalf("composed SDK send=%s", sendData)
+	}
+	_ = stdin.Close()
+	if err := command.Wait(); err != nil {
+		t.Fatalf("generated extension shutdown: %v\n%s", err, processOutput.String())
+	}
+}
+
 func TestCopilotBridgeExitsWhenOutputReaderClosesBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping connector process fixture in short mode")
@@ -470,6 +933,53 @@ func (peer *copilotBridgePeer) close(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		_ = peer.command.Process.Kill()
 		t.Fatal("bridge did not close")
+	}
+	peer.command = nil
+}
+
+func (peer *copilotBridgePeer) kill(t *testing.T) {
+	t.Helper()
+	if peer.command == nil {
+		return
+	}
+	if err := peer.command.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = peer.stdin.Close()
+	if err := peer.command.Wait(); err == nil {
+		t.Fatal("killed bridge exited successfully")
+	}
+	peer.command = nil
+}
+
+func (peer *copilotBridgePeer) loseResponse(t *testing.T, method string, payload any) {
+	t.Helper()
+	if peer.command == nil {
+		t.Fatal("cannot lose a response from a stopped bridge")
+	}
+	peer.nextID++
+	encodedPayload, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.stdout.Close(); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf(`{"version":1,"kind":"request","id":"lost-%d","method":%q,"payload":%s}`+"\n", peer.nextID, method, encodedPayload)
+	if _, err := io.WriteString(peer.stdin, line); err != nil {
+		t.Fatal(err)
+	}
+	_ = peer.stdin.Close()
+	done := make(chan error, 1)
+	go func() { done <- peer.command.Wait() }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("bridge reported success after its private response pipe was closed")
+		}
+	case <-time.After(5 * time.Second):
+		_ = peer.command.Process.Kill()
+		t.Fatal("bridge did not exit after losing its private response pipe")
 	}
 	peer.command = nil
 }
