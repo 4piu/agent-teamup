@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -186,6 +188,38 @@ func TestRunBridgeRejectsHelloProjectMismatch(t *testing.T) {
 	}
 	if output.Len() != 0 {
 		t.Fatalf("mismatched project emitted a ready frame: %q", output.Bytes())
+	}
+}
+
+func TestRunBridgeRejectsNonParentLauncher(t *testing.T) {
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input bytes.Buffer
+	payload, _ := json.Marshal(Hello{
+		SessionID: testCopilotSession, ProjectRoot: root, ExtensionPID: os.Getppid() + 1,
+	})
+	if err := NewEncoder(&input).Encode(Frame{Version: 1, Kind: "hello", Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunBridge(context.Background(), &input, io.Discard); err == nil || !strings.Contains(err.Error(), "launcher does not match") {
+		t.Fatalf("forged launcher error = %v", err)
+	}
+}
+
+func TestBridgePingRequiresEmptyPayload(t *testing.T) {
+	state := &bridgeState{}
+	if _, err := dispatchBridgeRequest(context.Background(), nil, state, "bridge.ping", json.RawMessage(`{"unexpected":true}`)); err == nil {
+		t.Fatal("bridge ping accepted an unexpected payload field")
+	}
+	result, err := dispatchBridgeRequest(context.Background(), nil, state, "bridge.ping", json.RawMessage(`{}`))
+	if err != nil || result == nil {
+		t.Fatalf("empty bridge ping = %#v, %v", result, err)
 	}
 }
 

@@ -161,6 +161,15 @@ func TestCopilotBootstrapRecognizesOnlyExactGeneratedArtifact(t *testing.T) {
 	if _, owned := ownedExtensionExecutable(modified); owned {
 		t.Fatal("modified generated artifact retained ownership")
 	}
+	previousBody, err := renderExtensionBody(`/path/with "quote"/teamup`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousBody = append(previousBody, []byte("\n// prior Teamup template revision\n")...)
+	previousGenerated := envelopeExtension(previousBody)
+	if executable, owned := ownedExtensionExecutable(previousGenerated); !owned || executable != `/path/with "quote"/teamup` {
+		t.Fatalf("checksummed prior template was not upgradeable: owned=%t executable=%q", owned, executable)
+	}
 	if _, err := renderExtension("relative/teamup"); err == nil {
 		t.Fatal("relative executable accepted")
 	}
@@ -363,6 +372,7 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		"const rl = readline.createInterface({ input: process.stdin });",
 		"let subject = '';",
 		"let updateChecks = 0;",
+		"let applicationRequests = 0;",
 		"rl.on('line', (line) => {",
 		"  const frame = JSON.parse(line);",
 		"  if (frame.kind === 'hello') {",
@@ -370,9 +380,20 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		"    process.stdout.write(JSON.stringify({ version: 1, kind: 'event', method: 'bridge.ready', payload: { adapter_id: 'teamup.copilot', adapter_version: '1', native_subject: subject, chat_enabled: true } }) + '\\n');",
 		"  } else if (frame.kind === 'request') {",
 		"    let payload;",
-		"    if (frame.method === 'bridge.ping') payload = { ok: true, chat_enabled: true };",
+		"    if (frame.method === 'bridge.ping') {",
+		"      if (JSON.stringify(frame.payload) !== '{}') process.exit(31);",
+		"      payload = { ok: true, chat_enabled: true };",
+		"    }",
 		"    else if (frame.method === 'chat.onboard') payload = { member_id: 'member-root', channel_ids: ['channel-1'], instructions: [{ channel_id: 'channel-1', text: 'Use exact evidence.', revision: 1 }] };",
-		"    else if (frame.method === 'chat.status') payload = { attached: true, connected: true, attachment: { member_id: 'member-root', channel_ids: ['channel-1'], instructions: [] } };",
+		"    else if (frame.method === 'chat.status') {",
+		"      applicationRequests++;",
+		"      const concurrent = applicationRequests > 1;",
+		"      setTimeout(() => {",
+		"        applicationRequests--;",
+		"        process.stdout.write(JSON.stringify({ version: 1, kind: 'response', id: frame.id, payload: { attached: true, connected: true, concurrent, attachment: { member_id: 'member-root', channel_ids: ['channel-1'], instructions: [] } } }) + '\\n');",
+		"      }, 75);",
+		"      return;",
+		"    }",
 		"    else if (frame.method === 'chat.instruction_updates') payload = { changed: ++updateChecks === 1 };",
 		"    else payload = {};",
 		"    process.stdout.write(JSON.stringify({ version: 1, kind: 'response', id: frame.id, payload }) + '\\n');",
@@ -403,8 +424,14 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		"      result.initialContext = start?.additionalContext;",
 		"      result.denied = await options.hooks.onPreToolUse({ toolName: 'teamup_status', sessionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }, { sessionId: session.sessionId, toolCallId: 'deny-1' });",
 		"      result.allowed = await options.hooks.onPreToolUse({ toolName: 'teamup_status', sessionId: session.sessionId }, { sessionId: session.sessionId, toolCallId: 'allow-1' });",
+		"      result.allowedSecond = await options.hooks.onPreToolUse({ toolName: 'teamup_status', sessionId: session.sessionId }, { sessionId: session.sessionId, toolCallId: 'allow-2' });",
 		"      const tool = options.tools.find((candidate) => candidate.name === 'teamup_status');",
-		"      result.toolResult = await tool.handler({}, { sessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', toolCallId: 'allow-1' });",
+		"      const toolResults = await Promise.all([",
+		"        tool.handler({}, { sessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', toolCallId: 'allow-1' }),",
+		"        tool.handler({}, { sessionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', toolCallId: 'allow-2' }),",
+		"      ]);",
+		"      result.toolResult = toolResults[0];",
+		"      result.secondToolResult = toolResults[1];",
 		"      result.updateNotice = await options.hooks.onUserPromptSubmitted({ sessionId: session.sessionId }, { sessionId: session.sessionId });",
 		"      result.unchangedNotice = await options.hooks.onUserPromptSubmitted({ sessionId: session.sessionId }, { sessionId: session.sessionId });",
 		"      try { await tool.handler({}, { sessionId: session.sessionId, toolCallId: 'allow-1' }); result.replayDenied = false; } catch { result.replayDenied = true; }",
@@ -423,6 +450,11 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	shortHeartbeat := bytes.Replace(plan.Changes[0].After, []byte("  }, 5000);\n"), []byte("  }, 50);\n"), 1)
+	if bytes.Equal(shortHeartbeat, plan.Changes[0].After) {
+		t.Fatal("could not shorten generated heartbeat interval for the fixture")
+	}
+	plan.Changes[0].After = shortHeartbeat
 	if err := ApplyBootstrap(root, plan); err != nil {
 		t.Fatal(err)
 	}
@@ -464,9 +496,15 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		Allowed struct {
 			PermissionDecision string `json:"permissionDecision"`
 		} `json:"allowed"`
+		AllowedSecond struct {
+			PermissionDecision string `json:"permissionDecision"`
+		} `json:"allowedSecond"`
 		ToolResult struct {
 			Text string `json:"textResultForLlm"`
 		} `json:"toolResult"`
+		SecondToolResult struct {
+			Text string `json:"textResultForLlm"`
+		} `json:"secondToolResult"`
 		UpdateNotice struct {
 			AdditionalContext string `json:"additionalContext"`
 		} `json:"updateNotice"`
@@ -478,7 +516,7 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 	if err := json.Unmarshal(data, &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Error != "" || result.Denied.PermissionDecision != "deny" || result.Allowed.PermissionDecision != "allow" || !result.ReplayDenied || !result.BypassDenied {
+	if result.Error != "" || result.Denied.PermissionDecision != "deny" || result.Allowed.PermissionDecision != "allow" || result.AllowedSecond.PermissionDecision != "allow" || !result.ReplayDenied || !result.BypassDenied {
 		t.Fatalf("authorization result = %s", data)
 	}
 	if !strings.Contains(result.InitialContext, "Use exact evidence.") || strings.Contains(result.InitialContext, testCopilotSession) {
@@ -486,6 +524,9 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 	}
 	if !strings.Contains(result.ToolResult.Text, "member-root") || strings.Contains(result.ToolResult.Text, testCopilotSession) {
 		t.Fatalf("tool result = %q", result.ToolResult.Text)
+	}
+	if strings.Contains(result.ToolResult.Text, `"concurrent":true`) || strings.Contains(result.SecondToolResult.Text, `"concurrent":true`) {
+		t.Fatalf("concurrent application requests crossed the bridge: %s", data)
 	}
 	if !strings.Contains(result.UpdateNotice.AdditionalContext, "teamup_read_instructions") ||
 		strings.Contains(result.UpdateNotice.AdditionalContext, "Use exact evidence.") || result.UnchangedNotice != nil {

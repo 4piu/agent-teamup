@@ -23,6 +23,7 @@ const (
 	roomRequestTimeout = 10 * time.Second
 	roomHeartbeat      = 20 * time.Second
 	maximumSSELine     = 24<<20 + 1024
+	maximumRoomBody    = 24 << 20
 )
 
 type instruction struct {
@@ -59,7 +60,7 @@ type copilotRoom struct {
 	connected           bool
 	eventCursor         int64
 	cursorSet           bool
-	pendingInstructions []instruction
+	instructionsChanged bool
 }
 
 type bootstrapResponse struct {
@@ -85,6 +86,16 @@ type roomAPIError struct {
 	code   string
 }
 
+type roomTransportError struct{ cause error }
+
+func (failure *roomTransportError) Error() string { return "Teamup API transport failed" }
+func (failure *roomTransportError) Unwrap() error { return failure.cause }
+
+var (
+	errRoomResponseTooLarge = errors.New("Teamup API response exceeds 24 MiB")
+	errRoomResponseInvalid  = errors.New("Teamup API returned invalid JSON")
+)
+
 func (failure *roomAPIError) Error() string {
 	return fmt.Sprintf("Teamup API returned HTTP %d (%s)", failure.status, failure.code)
 }
@@ -93,7 +104,7 @@ func newCopilotRoom(parent context.Context, projectRoot, subject string) (*copil
 	roomCtx, cancel := context.WithCancel(parent)
 	room := &copilotRoom{subject: subject, cancel: cancel}
 	// The extension-owned hello selects both values. Neither is accepted from a
-	// model tool argument. Project discovery is anchored to that trusted root.
+	// model tool argument. Project discovery is anchored to that bound root.
 	room.projectRoot = projectRoot
 	if err := room.establish(parent, 0, false); err != nil {
 		cancel()
@@ -128,7 +139,7 @@ func bootstrapCopilotSession(parent context.Context, projectRoot, subject string
 	body, _ := json.Marshal(map[string]string{
 		"adapter_id": AdapterID, "adapter_version": AdapterVersion,
 		"subject_namespace": SubjectNamespace, "subject_value": subject,
-		"display_name": "Copilot " + subject[:8],
+		"display_name": "Copilot worker",
 		"description":  "GitHub Copilot CLI BYOC conversation",
 	})
 	var response bootstrapResponse
@@ -275,14 +286,14 @@ func (room *copilotRoom) heartbeat(ctx context.Context) {
 			return
 		case <-ticker.C:
 			requestCtx, cancel := context.WithTimeout(ctx, roomRequestTimeout)
-			err := room.request(requestCtx, http.MethodPost, "/v1/session:heartbeat", nil, nil, nil)
+			err := room.requestAttached(requestCtx, http.MethodPost, "/v1/session:heartbeat", nil, nil, nil)
 			if err == nil {
 				body, _ := json.Marshal(map[string]any{
 					"methods":      []any{},
 					"availability": map[string]any{"state": "unknown", "evidence_at": time.Now().UTC().Format(time.RFC3339Nano)},
 					"work_state":   "unknown",
 				})
-				_ = room.request(requestCtx, http.MethodPut, "/v1/session/agent-status", body, nil, nil)
+				_ = room.requestAttached(requestCtx, http.MethodPut, "/v1/session/agent-status", body, nil, nil)
 			}
 			cancel()
 		}
@@ -317,12 +328,15 @@ func (room *copilotRoom) request(ctx context.Context, method, path string, body 
 		room.setConnected(true)
 		return nil
 	}
-	if !reconnectableRoomError(err) || ctx.Err() != nil {
+	if ctx.Err() != nil {
+		return errors.New("Teamup room request was cancelled or timed out")
+	}
+	if !reconnectableRoomError(err) {
 		return err
 	}
 	room.setConnected(false)
 	if reconnectErr := room.establish(ctx, session.generation, true); reconnectErr != nil {
-		return fmt.Errorf("%w; reattach failed: %v", err, reconnectErr)
+		return errors.New("Teamup API transport failed and reattachment did not succeed")
 	}
 	replacement := room.currentSession()
 	if replacement.generation == session.generation {
@@ -333,7 +347,33 @@ func (room *copilotRoom) request(ctx context.Context, method, path string, body 
 	return err
 }
 
+// requestAttached never starts or reattaches a server. Background liveness and
+// event work use it so an intentional server shutdown remains stopped until a
+// foreground tool request explicitly needs the room again.
+func (room *copilotRoom) requestAttached(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) error {
+	session := room.currentSession()
+	if session.client == nil || session.handle == "" {
+		return errors.New("Teamup agent session is disconnected")
+	}
+	err := roomRequest(ctx, session.client, method, path, body, session.handle, headers, target)
+	if err == nil {
+		room.setConnected(true)
+		return nil
+	}
+	if ctx.Err() != nil {
+		return errors.New("Teamup room request was cancelled or timed out")
+	}
+	if !reconnectableRoomError(err) {
+		return err
+	}
+	room.setConnected(false)
+	return err
+}
+
 func reconnectableRoomError(err error) bool {
+	if errors.Is(err, errRoomResponseTooLarge) || errors.Is(err, errRoomResponseInvalid) {
+		return false
+	}
 	var apiError *roomAPIError
 	if !errors.As(err, &apiError) {
 		return true
@@ -363,16 +403,15 @@ func roomRequest(ctx context.Context, client *http.Client, method, path string, 
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return err
+		return &roomTransportError{cause: err}
 	}
 	defer response.Body.Close()
-	const maximumResponseBytes = 1 << 20
-	data, err := io.ReadAll(io.LimitReader(response.Body, maximumResponseBytes+1))
+	data, err := io.ReadAll(io.LimitReader(response.Body, maximumRoomBody+1))
 	if err != nil {
-		return err
+		return &roomTransportError{cause: err}
 	}
-	if len(data) > maximumResponseBytes {
-		return errors.New("Teamup API response exceeds 1 MiB")
+	if len(data) > maximumRoomBody {
+		return errRoomResponseTooLarge
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		var envelope struct {
@@ -389,11 +428,11 @@ func roomRequest(ctx context.Context, client *http.Client, method, path string, 
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	if err := decoder.Decode(target); err != nil {
-		return err
+		return fmt.Errorf("%w: %v", errRoomResponseInvalid, err)
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF {
-		return errors.New("Teamup API returned trailing JSON data")
+		return fmt.Errorf("%w: trailing data", errRoomResponseInvalid)
 	}
 	return nil
 }
@@ -582,9 +621,6 @@ func (room *copilotRoom) events(ctx context.Context) {
 		}
 		if err != nil {
 			room.setConnected(false)
-			probeCtx, cancel := context.WithTimeout(ctx, roomRequestTimeout)
-			_ = room.request(probeCtx, http.MethodGet, "/v1/project", nil, nil, nil)
-			cancel()
 		}
 		select {
 		case <-ctx.Done():
@@ -684,7 +720,7 @@ func (room *copilotRoom) observeEvent(ctx context.Context, event serverEvent) er
 			return err
 		}
 		if strings.HasPrefix(durable.EventType, "channel.") {
-			if err := room.refreshContext(ctx); err != nil {
+			if err := room.refreshContextAttached(ctx); err != nil {
 				return err
 			}
 		}
@@ -700,8 +736,16 @@ func (room *copilotRoom) observeEvent(ctx context.Context, event serverEvent) er
 }
 
 func (room *copilotRoom) refreshContext(ctx context.Context) error {
+	return room.refreshContextWith(ctx, room.request)
+}
+
+func (room *copilotRoom) refreshContextAttached(ctx context.Context) error {
+	return room.refreshContextWith(ctx, room.requestAttached)
+}
+
+func (room *copilotRoom) refreshContextWith(ctx context.Context, request func(context.Context, string, string, []byte, map[string]string, any) error) error {
 	var snapshot contextSnapshot
-	if err := room.request(ctx, http.MethodGet, "/v1/snapshot", nil, nil, &snapshot); err != nil {
+	if err := request(ctx, http.MethodGet, "/v1/snapshot", nil, nil, &snapshot); err != nil {
 		return err
 	}
 	current := room.Attachment()
@@ -722,21 +766,20 @@ func (room *copilotRoom) recordInstructionChangesLocked(current []instruction) {
 	for _, value := range current {
 		currentChannels[value.ChannelID] = true
 		if old, ok := previous[value.ChannelID]; !ok || old.Revision != value.Revision {
-			room.pendingInstructions = append(room.pendingInstructions, value)
+			room.instructionsChanged = true
 		}
 	}
 	for _, value := range room.attachment.Instructions {
 		if !currentChannels[value.ChannelID] {
-			value.Text, value.Removed = "", true
-			room.pendingInstructions = append(room.pendingInstructions, value)
+			room.instructionsChanged = true
 		}
 	}
 }
 
-func (room *copilotRoom) takeInstructionUpdates() []instruction {
+func (room *copilotRoom) takeInstructionUpdate() bool {
 	room.mu.Lock()
 	defer room.mu.Unlock()
-	updates := append([]instruction(nil), room.pendingInstructions...)
-	room.pendingInstructions = nil
-	return updates
+	changed := room.instructionsChanged
+	room.instructionsChanged = false
+	return changed
 }

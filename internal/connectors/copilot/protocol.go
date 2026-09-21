@@ -339,6 +339,9 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 	if err != nil || filepath.Clean(helloRoot) != filepath.Clean(workingDirectory) {
 		return errors.New("Copilot bridge project root does not match its working directory")
 	}
+	if hello.ExtensionPID != os.Getppid() {
+		return errors.New("Copilot bridge launcher does not match the extension process")
+	}
 	bridgeCtx, cancelBridge := context.WithCancel(ctx)
 	defer cancelBridge()
 	room, err := newCopilotRoom(bridgeCtx, helloRoot, hello.SessionID)
@@ -419,6 +422,9 @@ func dispatchBridgeRequest(ctx context.Context, room *copilotRoom, state *bridge
 	defer cancel()
 	switch method {
 	case "bridge.ping":
+		if err := requireEmptyPayload(payload); err != nil {
+			return nil, err
+		}
 		return map[string]any{"ok": true, "chat_enabled": true}, nil
 	case "chat.onboard":
 		if err := requireEmptyPayload(payload); err != nil {
@@ -483,7 +489,7 @@ func dispatchBridgeRequest(ctx context.Context, room *copilotRoom, state *bridge
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err
 		}
-		return map[string]any{"changed": len(room.takeInstructionUpdates()) > 0}, nil
+		return map[string]any{"changed": room.takeInstructionUpdate()}, nil
 	case "chat.send":
 		if !state.isOnboarded() {
 			return nil, errors.New("Teamup onboarding is not complete; use a read tool first")

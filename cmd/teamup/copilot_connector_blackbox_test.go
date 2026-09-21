@@ -116,6 +116,7 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	secondSubject := "22222222-2222-4222-8222-222222222222"
 	first := startCopilotBridgePeer(t, harness.bin, projectPath, firstSubject)
 	firstMember := first.onboard(t)
+	assertCopilotBridgeRejected(t, harness.bin, projectPath, firstSubject, "member_already_online")
 	second := startCopilotBridgePeer(t, harness.bin, projectPath, secondSubject)
 	secondMember := second.onboard(t)
 	if firstMember == secondMember {
@@ -151,6 +152,9 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	}
 	ownerID := ""
 	for _, member := range members.Members {
+		if strings.Contains(member.DisplayName, firstSubject[:8]) || strings.Contains(member.DisplayName, secondSubject[:8]) {
+			t.Fatalf("member display name leaked native subject prefix: %+v", member)
+		}
 		if member.DisplayName == "Owner" {
 			ownerID = member.ID
 		}
@@ -260,9 +264,65 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	}
 }
 
+func TestCopilotBridgeExitsWhenOutputReaderClosesBlackBox(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping connector process fixture in short mode")
+	}
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "copilot-output-close")
+	harness.deferDown(t, projectPath)
+	harness.mustRun(t, projectPath, "connector", "copilot", "install")
+	harness.mustRun(t, projectPath, "server", "up", "-d")
+
+	peer := startCopilotBridgePeer(t, harness.bin, projectPath, "33333333-3333-4333-8333-333333333333")
+	if err := peer.stdout.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.WriteString(peer.stdin, `{"version":1,"kind":"request","id":"ping-output-close","method":"bridge.ping"}`+"\n")
+	_ = peer.stdin.Close()
+	done := make(chan error, 1)
+	go func() { done <- peer.command.Wait() }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("bridge treated a closed output reader as a clean shutdown")
+		}
+	case <-time.After(5 * time.Second):
+		_ = peer.command.Process.Kill()
+		t.Fatal("bridge survived a closed output reader")
+	}
+	peer.command = nil
+}
+
+func TestCopilotBridgeBackgroundRecoveryLeavesIntentionalShutdownStoppedBlackBox(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping connector process fixture in short mode")
+	}
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "copilot-stays-down")
+	harness.deferDown(t, projectPath)
+	harness.mustRun(t, projectPath, "connector", "copilot", "install")
+	harness.mustRun(t, projectPath, "server", "up", "-d")
+
+	peer := startCopilotBridgePeer(t, harness.bin, projectPath, "44444444-4444-4444-8444-444444444444")
+	defer peer.close(t)
+	peer.onboard(t)
+	harness.mustRun(t, projectPath, "server", "down", "--force")
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		status := harness.mustRun(t, projectPath, "server", "status")
+		if statusField(status, "State") != "not_running" {
+			t.Fatalf("background connector restarted an intentionally stopped server:\n%s", status)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 type copilotBridgePeer struct {
 	command *exec.Cmd
 	stdin   io.WriteCloser
+	stdout  io.ReadCloser
 	reader  *bufio.Reader
 	stderr  bytes.Buffer
 	nextID  int
@@ -280,6 +340,29 @@ type copilotBridgeFrame struct {
 	} `json:"error,omitempty"`
 }
 
+func assertCopilotBridgeRejected(t *testing.T, binary, projectPath, subject, want string) {
+	t.Helper()
+	command := exec.Command(binary, "connector", "copilot", "bridge")
+	command.Dir = projectPath
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	command.Stdout, command.Stderr = &output, &output
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"extension_pid":%d}}`+"\n", subject, projectPath, os.Getpid())
+	if _, err := io.WriteString(stdin, hello); err != nil {
+		t.Fatal(err)
+	}
+	_ = stdin.Close()
+	if err := command.Wait(); err == nil || !strings.Contains(output.String(), want) {
+		t.Fatalf("conflicting Copilot bridge: err=%v output=%q", err, output.String())
+	}
+}
+
 func startCopilotBridgePeer(t *testing.T, binary, projectPath, subject string) *copilotBridgePeer {
 	t.Helper()
 	command := exec.Command(binary, "connector", "copilot", "bridge")
@@ -292,7 +375,7 @@ func startCopilotBridgePeer(t *testing.T, binary, projectPath, subject string) *
 	if err != nil {
 		t.Fatal(err)
 	}
-	peer := &copilotBridgePeer{command: command, stdin: stdin, reader: bufio.NewReader(stdout)}
+	peer := &copilotBridgePeer{command: command, stdin: stdin, stdout: stdout, reader: bufio.NewReader(stdout)}
 	command.Stderr = &peer.stderr
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
