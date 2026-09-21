@@ -113,8 +113,11 @@ func queryOutcome(result any, err error) service.Outcome {
 }
 
 func validateMutationOutcome(outcome service.Outcome) service.Outcome {
-	if outcome.Fatal != nil && outcome.Terminal == "" && outcome.Result == nil && outcome.Code == "" && outcome.Summary == "" {
-		return outcome
+	if outcome.Fatal != nil {
+		if outcome.Terminal == "" && outcome.Result == nil && outcome.Code == "" && outcome.Summary == "" {
+			return outcome
+		}
+		return service.Outcome{Fatal: errors.Join(errors.New("native adapter returned a malformed fatal outcome"), outcome.Fatal)}
 	}
 	switch outcome.Terminal {
 	case "succeeded":
