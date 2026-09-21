@@ -25,6 +25,11 @@ const (
 	defaultDrain       = 2 * time.Second
 )
 
+const (
+	BindingEnvironment  = "TEAMUP_SESSION_MANAGER_BINDING_ID"
+	EvidenceEnvironment = "TEAMUP_SESSION_MANAGER_EVIDENCE_SOCKET"
+)
+
 // Options configures one binding-scoped proxy process. BindingID correlates
 // evidence but grants no authority. The expected native thread is armed later
 // on the private evidence listener, after thread/start returns it.
