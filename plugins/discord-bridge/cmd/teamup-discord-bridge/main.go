@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -19,18 +18,10 @@ import (
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := run(ctx, unavailableAdapter{}); err != nil && ctx.Err() == nil {
+	if err := run(ctx, discord.NewProductionAdapter()); err != nil && ctx.Err() == nil {
 		_, _ = fmt.Fprintln(os.Stderr, "teamup-discord-bridge: service unavailable")
 		os.Exit(1)
 	}
-}
-
-// unavailableAdapter keeps the process fail-closed until checkpoint 5 wires
-// real command and forwarding handlers to the exercised production transport.
-type unavailableAdapter struct{}
-
-func (unavailableAdapter) Open(context.Context, discord.OpenRequest) (discord.Session, error) {
-	return nil, errors.New("production Discord behavior is not implemented")
 }
 
 func run(ctx context.Context, adapter discord.Adapter) error {
@@ -59,7 +50,5 @@ func run(ctx context.Context, adapter discord.Adapter) error {
 	return service.Run(ctx, client, state, adapter, service.Options{
 		HeartbeatInterval: time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond,
 		Configuration:     document, BotToken: token,
-		HandleDiscord: func(context.Context, discord.Event) error { return nil },
-		HandleTeamup:  func(context.Context, teamup.Event) error { return nil },
 	})
 }

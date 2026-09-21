@@ -59,11 +59,6 @@ type Options struct {
 	InteractionTimeout    time.Duration
 	ReconnectInitial      time.Duration
 	ReconnectMaximum      time.Duration
-
-	// Deprecated compatibility fields. R7D behavior is owned by this package;
-	// callers cannot replace authorization, journaling, or cursor handling.
-	HandleDiscord discord.EventHandler
-	HandleTeamup  func(context.Context, teamup.Event) error
 }
 
 type controller struct {
