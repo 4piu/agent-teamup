@@ -50,6 +50,8 @@ func TestLoadRejectsUnknownDuplicateAndCredentialFields(t *testing.T) {
       "adapter": "codex-app-server",
       "supported_version": "0.153.4",
       "workspace": "/tmp/work",
+      "model": "gpt-5.6-luna",
+      "reasoning_effort": "low",
       "sandbox": "danger-full-access",
       "approval_policy": "never"%s
     }
@@ -76,12 +78,15 @@ func TestLoadRejectsUnknownDuplicateAndCredentialFields(t *testing.T) {
 func TestValidateRejectsUnpinnedOrInteractiveProfile(t *testing.T) {
 	valid := Profile{
 		Adapter: CodexAdapterID, SupportedVersion: CodexPinnedVersion,
-		Workspace: "/tmp/work", Sandbox: "danger-full-access", ApprovalPolicy: "never",
+		Workspace: "/tmp/work", Model: "gpt-5.6-luna", ReasoningEffort: "low",
+		Sandbox: "danger-full-access", ApprovalPolicy: "never",
 	}
 	tests := map[string]Profile{
 		"version":  func() Profile { value := valid; value.SupportedVersion = "latest"; return value }(),
 		"sandbox":  func() Profile { value := valid; value.Sandbox = "host-root"; return value }(),
 		"approval": func() Profile { value := valid; value.ApprovalPolicy = "on-request"; return value }(),
+		"model":    func() Profile { value := valid; value.Model = ""; return value }(),
+		"effort":   func() Profile { value := valid; value.ReasoningEffort = ""; return value }(),
 	}
 	for name, profile := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -101,7 +106,9 @@ func TestLoadAppliesDisclosedRuntimeDefaults(t *testing.T) {
     "reviewer": {
       "adapter": "codex-app-server",
       "supported_version": "0.153.4",
-      "workspace": "/tmp/work"
+      "workspace": "/tmp/work",
+      "model": "gpt-5.6-luna",
+      "reasoning_effort": "low"
     }
   }
 }`

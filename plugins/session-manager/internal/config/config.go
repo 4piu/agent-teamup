@@ -142,10 +142,12 @@ func (profile Profile) validate() error {
 	if profile.ApprovalPolicy != "never" {
 		return errors.New("approval_policy must be \"never\" in the first Codex slice")
 	}
-	for name, value := range map[string]string{
-		"model": profile.Model, "reasoning_effort": profile.ReasoningEffort,
-		"base_instructions": profile.BaseInstructions,
-	} {
+	for name, value := range map[string]string{"model": profile.Model, "reasoning_effort": profile.ReasoningEffort} {
+		if err := validateRequiredText(value, MaximumTextBytes); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	for name, value := range map[string]string{"base_instructions": profile.BaseInstructions} {
 		if err := validateOptionalText(value, MaximumTextBytes); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
@@ -158,6 +160,13 @@ func (profile Profile) validate() error {
 		}
 	}
 	return nil
+}
+
+func validateRequiredText(value string, maximum int) error {
+	if value == "" {
+		return errors.New("is required")
+	}
+	return validateOptionalText(value, maximum)
 }
 
 func validateOptionalText(value string, maximum int) error {
