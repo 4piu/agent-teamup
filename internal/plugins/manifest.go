@@ -58,6 +58,9 @@ func readManifest(path string) (string, []byte, error) {
 		return "", nil, fmt.Errorf("resolve plugin manifest path: %w", err)
 	}
 	canonical = filepath.Clean(canonical)
+	if err := validateTrustedPathAncestors(canonical); err != nil {
+		return "", nil, fmt.Errorf("plugin manifest path: %w", err)
+	}
 	fd, err := syscall.Open(canonical, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return "", nil, fmt.Errorf("open plugin manifest: %w", err)
@@ -396,6 +399,9 @@ func resolveExecutable(manifestPath, declared string) (string, error) {
 		return "", fmt.Errorf("resolve executable: %w", err)
 	}
 	canonical = filepath.Clean(canonical)
+	if err := validateTrustedPathAncestors(canonical); err != nil {
+		return "", fmt.Errorf("executable path: %w", err)
+	}
 	if relative {
 		rel, err := filepath.Rel(manifestDirectory, canonical)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -427,6 +433,34 @@ func resolveExecutable(manifestPath, declared string) (string, error) {
 
 func trustedExecutableOwner(owner, effectiveUser uint32) bool {
 	return owner == effectiveUser || owner == 0
+}
+
+// validateTrustedPathAncestors prevents another OS user from replacing a
+// checked manifest or executable through a directory they control. A sticky
+// writable ancestor such as /tmp is safe only because every child component
+// below it is independently required to be owned by this user or root.
+func validateTrustedPathAncestors(filePath string) error {
+	effectiveUser := uint32(os.Geteuid())
+	for directory := filepath.Dir(filePath); ; directory = filepath.Dir(directory) {
+		info, err := os.Lstat(directory)
+		if err != nil {
+			return fmt.Errorf("inspect ancestor %q: %w", directory, err)
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("ancestor %q is not a real directory", directory)
+		}
+		if !trustedExecutableOwner(stat.Uid, effectiveUser) {
+			return fmt.Errorf("ancestor %q is not owned by the effective user or root", directory)
+		}
+		if info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
+			return fmt.Errorf("ancestor %q is writable by another OS user", directory)
+		}
+		parent := filepath.Dir(directory)
+		if parent == directory {
+			return nil
+		}
+	}
 }
 
 func executableByCurrentUser(mode os.FileMode, stat *syscall.Stat_t) bool {

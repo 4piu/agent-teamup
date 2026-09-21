@@ -145,6 +145,21 @@ func TestLoadManifestRejectsUnsafeFilesAndEntrypoints(t *testing.T) {
 		}
 	})
 
+	t.Run("writable manifest ancestor", func(t *testing.T) {
+		directory := filepath.Join(root, "shared-manifest")
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(directory, 0o770); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(directory, "plugin.json")
+		writeManifest(t, path, valid)
+		if _, err := LoadManifest(path); err == nil || !strings.Contains(err.Error(), "ancestor") {
+			t.Fatalf("error=%v", err)
+		}
+	})
+
 	t.Run("oversized manifest", func(t *testing.T) {
 		path := filepath.Join(root, "large.json")
 		writeManifest(t, path, []byte(strings.Repeat(" ", MaxManifestBytes+1)))
@@ -174,6 +189,23 @@ func TestLoadManifestRejectsUnsafeFilesAndEntrypoints(t *testing.T) {
 		manifestPath := filepath.Join(root, "writable-executable.json")
 		writeManifest(t, manifestPath, marshalManifest(t, validManifestValue("writable-executable")))
 		if _, err := LoadManifest(manifestPath); err == nil || !strings.Contains(err.Error(), "writable") {
+			t.Fatalf("error=%v", err)
+		}
+	})
+
+	t.Run("writable executable ancestor", func(t *testing.T) {
+		directory := filepath.Join(root, "shared-executable")
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(directory, "plugin")
+		writeExecutable(t, path, filepath.Join(root, "shared-marker"))
+		if err := os.Chmod(directory, 0o770); err != nil {
+			t.Fatal(err)
+		}
+		manifestPath := filepath.Join(root, "shared-executable.json")
+		writeManifest(t, manifestPath, marshalManifest(t, validManifestValue(path)))
+		if _, err := LoadManifest(manifestPath); err == nil || !strings.Contains(err.Error(), "ancestor") {
 			t.Fatalf("error=%v", err)
 		}
 	})
