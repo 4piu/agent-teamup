@@ -107,8 +107,10 @@ expected_json="{\"name\":\"teamup\",\"version\":\"${version}\",\"commit\":\"${co
 actual_json=$($binary version --json)
 [[ $actual_json == "$expected_json" ]] || fail "built executable reports unexpected version metadata"
 
-file "$binary" | grep -q 'ELF 64-bit LSB.*x86-64.*statically linked' ||
+file_description=$(file --brief "$binary")
+grep -q 'ELF 64-bit LSB.*x86-64.*statically linked' <<<"$file_description" ||
   fail "built executable is not a static Linux x86-64 ELF"
+grep -q ', stripped$' <<<"$file_description" || fail "built executable is not stripped"
 if ldd "$binary" >"$work_dir/ldd.stdout" 2>"$work_dir/ldd.stderr"; then
   fail "built executable unexpectedly has dynamic dependencies"
 fi
