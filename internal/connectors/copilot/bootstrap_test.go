@@ -422,20 +422,25 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		"    try {",
 		"      const start = await options.hooks.onSessionStart({ sessionId: session.sessionId }, { sessionId: session.sessionId });",
 		"      result.initialContext = start?.additionalContext;",
-		"      result.denied = await options.hooks.onPreToolUse({ toolName: 'teamup_status', sessionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }, { sessionId: session.sessionId, toolCallId: 'deny-1' });",
-		"      result.allowed = await options.hooks.onPreToolUse({ toolName: 'teamup_status', sessionId: session.sessionId }, { sessionId: session.sessionId, toolCallId: 'allow-1' });",
-		"      result.allowedSecond = await options.hooks.onPreToolUse({ toolName: 'teamup_status', sessionId: session.sessionId }, { sessionId: session.sessionId, toolCallId: 'allow-2' });",
+		"      result.denied = await options.hooks.onPreToolUse({ toolName: 'teamup_status', sessionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }, { sessionId: session.sessionId });",
+		"      result.deniedInvocation = await options.hooks.onPreToolUse({ toolName: 'teamup_status', sessionId: session.sessionId }, { sessionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' });",
+		"      result.allowed = await options.hooks.onPreToolUse({ toolName: 'teamup_status', sessionId: session.sessionId }, { sessionId: session.sessionId });",
+		"      result.allowedSecond = await options.hooks.onPreToolUse({ toolName: 'teamup_status', sessionId: session.sessionId }, { sessionId: session.sessionId });",
+		"      result.allowedExpiring = await options.hooks.onPreToolUse({ toolName: 'teamup_status', sessionId: session.sessionId }, { sessionId: session.sessionId });",
 		"      const tool = options.tools.find((candidate) => candidate.name === 'teamup_status');",
+		"      try { await tool.handler({}, { sessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', toolCallId: 'wrong-session', toolName: 'teamup_status' }); result.wrongHandlerSessionDenied = false; } catch { result.wrongHandlerSessionDenied = true; }",
 		"      const toolResults = await Promise.all([",
-		"        tool.handler({}, { sessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', toolCallId: 'allow-1' }),",
-		"        tool.handler({}, { sessionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', toolCallId: 'allow-2' }),",
+		"        tool.handler({}, { sessionId: session.sessionId, toolCallId: 'allow-1', toolName: 'teamup_status' }),",
+		"        tool.handler({}, { sessionId: session.sessionId, toolCallId: 'allow-2', toolName: 'teamup_status' }),",
 		"      ]);",
 		"      result.toolResult = toolResults[0];",
 		"      result.secondToolResult = toolResults[1];",
+		"      try { await tool.handler({}, { sessionId: session.sessionId, toolCallId: 'allow-1', toolName: 'teamup_status' }); result.replayDenied = false; } catch { result.replayDenied = true; }",
+		"      await new Promise((resolve) => setTimeout(resolve, 50));",
+		"      try { await tool.handler({}, { sessionId: session.sessionId, toolCallId: 'expired-1', toolName: 'teamup_status' }); result.expiredDenied = false; } catch { result.expiredDenied = true; }",
 		"      result.updateNotice = await options.hooks.onUserPromptSubmitted({ sessionId: session.sessionId }, { sessionId: session.sessionId });",
 		"      result.unchangedNotice = await options.hooks.onUserPromptSubmitted({ sessionId: session.sessionId }, { sessionId: session.sessionId });",
-		"      try { await tool.handler({}, { sessionId: session.sessionId, toolCallId: 'allow-1' }); result.replayDenied = false; } catch { result.replayDenied = true; }",
-		"      try { await tool.handler({}, { sessionId: session.sessionId, toolCallId: 'bypass-1' }); result.bypassDenied = false; } catch { result.bypassDenied = true; }",
+		"      try { await tool.handler({}, { sessionId: session.sessionId, toolCallId: 'bypass-1', toolName: 'teamup_status' }); result.bypassDenied = false; } catch { result.bypassDenied = true; }",
 		"    } catch (error) { result.error = String(error?.stack ?? error); }",
 		"    writeFileSync(process.env.TEAMUP_SDK_RESULT, JSON.stringify(result));",
 		"    listeners.get('session.shutdown')?.();",
@@ -454,7 +459,11 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 	if bytes.Equal(shortHeartbeat, plan.Changes[0].After) {
 		t.Fatal("could not shorten generated heartbeat interval for the fixture")
 	}
-	plan.Changes[0].After = shortHeartbeat
+	shortAuthorizationExpiry := bytes.Replace(shortHeartbeat, []byte(", 30000);\n"), []byte(", 20);\n"), 1)
+	if bytes.Equal(shortAuthorizationExpiry, shortHeartbeat) {
+		t.Fatal("could not shorten generated tool authorization expiry for the fixture")
+	}
+	plan.Changes[0].After = shortAuthorizationExpiry
 	if err := ApplyBootstrap(root, plan); err != nil {
 		t.Fatal(err)
 	}
@@ -493,12 +502,18 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		Denied         struct {
 			PermissionDecision string `json:"permissionDecision"`
 		} `json:"denied"`
+		DeniedInvocation struct {
+			PermissionDecision string `json:"permissionDecision"`
+		} `json:"deniedInvocation"`
 		Allowed struct {
 			PermissionDecision string `json:"permissionDecision"`
 		} `json:"allowed"`
 		AllowedSecond struct {
 			PermissionDecision string `json:"permissionDecision"`
 		} `json:"allowedSecond"`
+		AllowedExpiring struct {
+			PermissionDecision string `json:"permissionDecision"`
+		} `json:"allowedExpiring"`
 		ToolResult struct {
 			Text string `json:"textResultForLlm"`
 		} `json:"toolResult"`
@@ -508,15 +523,19 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		UpdateNotice struct {
 			AdditionalContext string `json:"additionalContext"`
 		} `json:"updateNotice"`
-		UnchangedNotice any    `json:"unchangedNotice"`
-		ReplayDenied    bool   `json:"replayDenied"`
-		BypassDenied    bool   `json:"bypassDenied"`
-		Error           string `json:"error"`
+		UnchangedNotice           any    `json:"unchangedNotice"`
+		ReplayDenied              bool   `json:"replayDenied"`
+		BypassDenied              bool   `json:"bypassDenied"`
+		WrongHandlerSessionDenied bool   `json:"wrongHandlerSessionDenied"`
+		ExpiredDenied             bool   `json:"expiredDenied"`
+		Error                     string `json:"error"`
 	}
 	if err := json.Unmarshal(data, &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Error != "" || result.Denied.PermissionDecision != "deny" || result.Allowed.PermissionDecision != "allow" || result.AllowedSecond.PermissionDecision != "allow" || !result.ReplayDenied || !result.BypassDenied {
+	if result.Error != "" || result.Denied.PermissionDecision != "deny" || result.DeniedInvocation.PermissionDecision != "deny" ||
+		result.Allowed.PermissionDecision != "allow" || result.AllowedSecond.PermissionDecision != "allow" || result.AllowedExpiring.PermissionDecision != "allow" ||
+		!result.ReplayDenied || !result.BypassDenied || !result.WrongHandlerSessionDenied || !result.ExpiredDenied {
 		t.Fatalf("authorization result = %s", data)
 	}
 	if !strings.Contains(result.InitialContext, "Use exact evidence.") || strings.Contains(result.InitialContext, testCopilotSession) {
