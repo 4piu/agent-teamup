@@ -43,7 +43,7 @@ func TestClientPublishClaimAndReportUnknown(t *testing.T) {
 			}
 			return response(http.StatusOK, `{}`), nil
 		case 2:
-			return response(http.StatusOK, `{"command":{"command_id":"cmd_0123456789abcdefghjkmnpqrs","service_id":"`+document.ServiceID+`","operation_id":"worker.spawn","operation_version":1,"arguments":{"profile_id":"reviewer"},"requester_role":"operator","state":"dispatched","revision":2}}`), nil
+			return response(http.StatusOK, `{"command":{"command_id":"cmd_0123456789abcdefghjkmnpqrs","service_id":"`+document.ServiceID+`","operation_id":"worker.spawn","operation_version":1,"arguments":{"profile_id":"reviewer"},"requester_role":"operator","state":"dispatched","revision":2,"future_command_field":true},"future_envelope_field":{"value":1}}`), nil
 		case 3:
 			if !bytes.Contains(body, []byte(`"outcome":"outcome_unknown"`)) || !bytes.Contains(body, []byte(`"failure_code":"native_result_unknown"`)) {
 				t.Fatalf("unknown report body=%s", body)

@@ -123,6 +123,9 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	}
 
 	rootObject := root.(map[string]any)
+	if rootObject["x-teamup-client-unknown-response-fields"] != "ignore" {
+		t.Fatal("OpenAPI does not declare additive response-field tolerance")
+	}
 	components := rootObject["components"].(map[string]any)
 	schemas := components["schemas"].(map[string]any)
 	for _, name := range []string{

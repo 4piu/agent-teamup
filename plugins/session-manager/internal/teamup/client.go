@@ -225,7 +225,6 @@ func (client *Client) do(ctx context.Context, method, path string, body []byte, 
 	}
 	if target != nil {
 		decoder := json.NewDecoder(bytes.NewReader(data))
-		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(target); err != nil {
 			return 0, fmt.Errorf("decode Teamup API response: %w", err)
 		}

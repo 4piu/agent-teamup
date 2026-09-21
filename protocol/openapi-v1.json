@@ -4,6 +4,7 @@
     "title": "Teamup Local Core API",
     "version": "1.0.0-alpha"
   },
+  "x-teamup-client-unknown-response-fields": "ignore",
   "servers": [{"url": "http://teamup.local", "description": "Project Unix socket discovered with teamup server status --json"}],
   "security": [{"TeamupSession": []}],
   "paths": {
