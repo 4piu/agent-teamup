@@ -17,7 +17,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 var projectIDPattern = regexp.MustCompile(`^prj_[0-9a-hjkmnp-tv-z]{26}$`)
 
@@ -111,6 +111,13 @@ PRAGMA user_version=1;
 		if err := tx.Commit(); err != nil {
 			return err
 		}
+		current = 1
+	}
+	if current == 1 {
+		if err := store.migrateJournalV2(ctx); err != nil {
+			return err
+		}
+		current = 2
 	}
 	var recorded string
 	if err := store.db.QueryRowContext(ctx, `SELECT project_id FROM bridge_identity WHERE singleton = 1`).Scan(&recorded); err != nil {
@@ -118,6 +125,9 @@ PRAGMA user_version=1;
 	}
 	if recorded != store.projectID {
 		return errors.New("state database belongs to a different Teamup project")
+	}
+	if err := store.recoverInterruptedEffects(ctx); err != nil {
+		return err
 	}
 	var integrity string
 	if err := store.db.QueryRowContext(ctx, `PRAGMA quick_check`).Scan(&integrity); err != nil || integrity != "ok" {
