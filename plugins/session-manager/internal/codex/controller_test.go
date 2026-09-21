@@ -92,6 +92,65 @@ func TestHappyStartDurableTerminalReadAndResume(t *testing.T) {
 	}
 }
 
+func TestPreflightReturnsOnlyRedactedEvidence(t *testing.T) {
+	controller := launchFixture(t, privateDir(t), "")
+	defer controller.Close(context.Background())
+	observation, err := controller.Preflight(testContext(t), PreflightOptions{
+		CWD: privateDir(t), Model: "fixture-model", ReasoningEffort: "low",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !observation.HookTrusted || !observation.ModelAvailable || !strings.HasPrefix(observation.AccountContext, "sha256:") || len(observation.AccountContext) != len("sha256:")+64 {
+		t.Fatalf("unexpected preflight observation: %+v", observation)
+	}
+	encoded, _ := json.Marshal(observation)
+	if strings.Contains(string(encoded), "fixture@example.invalid") {
+		t.Fatalf("raw account identifier escaped preflight: %s", encoded)
+	}
+}
+
+func TestPreflightRejectsActionablePrerequisites(t *testing.T) {
+	for _, test := range []struct {
+		method string
+		action string
+		code   PreflightCode
+	}{
+		{"hooks/list", "untrusted", PreflightSetupRequired},
+		{"hooks/list", "disabled", PreflightSetupRequired},
+		{"hooks/list", "duplicate", PreflightSetupRequired},
+		{"account/read", "missing", PreflightAuthRequired},
+		{"model/list", "model_missing", PreflightSetupRequired},
+		{"model/list", "effort_missing", PreflightSetupRequired},
+	} {
+		t.Run(test.method+"_"+test.action, func(t *testing.T) {
+			scenario := scenarioFile(t, map[string][]string{test.method: {test.action}})
+			controller := launchFixture(t, privateDir(t), scenario)
+			defer controller.Close(context.Background())
+			_, err := controller.Preflight(testContext(t), PreflightOptions{
+				CWD: privateDir(t), Model: "fixture-model", ReasoningEffort: "low",
+			})
+			preflight, ok := AsPreflightError(err)
+			if !ok || preflight.Code != test.code {
+				t.Fatalf("preflight error=%+v %v", preflight, err)
+			}
+		})
+	}
+}
+
+func TestPreflightPreservesNativeFailures(t *testing.T) {
+	scenario := scenarioFile(t, map[string][]string{"model/list": {"error"}})
+	controller := launchFixture(t, privateDir(t), scenario)
+	defer controller.Close(context.Background())
+	_, err := controller.Preflight(testContext(t), PreflightOptions{
+		CWD: privateDir(t), Model: "fixture-model", ReasoningEffort: "low",
+	})
+	native, ok := AsControllerError(err)
+	if !ok || native.Method != "model/list" || !native.DefiniteNoEffect || native.OutcomeUnknown {
+		t.Fatalf("native preflight failure was rewritten: %+v %v", native, err)
+	}
+}
+
 func TestCompetingResumeIsPinnedBusy(t *testing.T) {
 	state := privateDir(t)
 	workspace := privateDir(t)

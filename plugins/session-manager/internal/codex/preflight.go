@@ -1,0 +1,247 @@
+package codex
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+)
+
+const (
+	maximumModelPages = 16
+	maximumModels     = 2048
+	teamupHookMatcher = "^(startup|resume|clear|compact)$"
+)
+
+type PreflightCode string
+
+const (
+	PreflightSetupRequired PreflightCode = "setup_required"
+	PreflightAuthRequired  PreflightCode = "auth_required"
+)
+
+// PreflightError is a definite, user-actionable adapter rejection. Transport,
+// RPC, and malformed native responses remain ControllerError values so callers
+// cannot accidentally turn unknown provider failures into setup advice.
+type PreflightError struct {
+	Code    PreflightCode
+	Summary string
+}
+
+func (e *PreflightError) Error() string { return string(e.Code) + ": " + e.Summary }
+
+func AsPreflightError(err error) (*PreflightError, bool) {
+	var target *PreflightError
+	return target, errors.As(err, &target)
+}
+
+type PreflightOptions struct {
+	CWD             string
+	Model           string
+	ReasoningEffort string
+}
+
+// PreflightObservation contains only evidence safe to persist. In particular,
+// it never exposes the provider account identifier returned by App Server.
+type PreflightObservation struct {
+	HookTrusted    bool
+	AccountContext string
+	ModelAvailable bool
+}
+
+// Preflight verifies all structured native prerequisites which can be checked
+// without creating, resuming, or prompting a conversation.
+func (c *Controller) Preflight(ctx context.Context, options PreflightOptions) (PreflightObservation, error) {
+	if err := validateCanonicalDirectory(options.CWD); err != nil {
+		return PreflightObservation{}, errors.New("preflight cwd must be canonical and absolute")
+	}
+	if !validBounded(options.Model, 128) || !validBounded(options.ReasoningEffort, 64) {
+		return PreflightObservation{}, errors.New("preflight requires an explicit model and reasoning effort")
+	}
+	if err := c.verifyTeamupHook(ctx, options.CWD); err != nil {
+		return PreflightObservation{}, err
+	}
+	accountContext, err := c.readAccountContext(ctx)
+	if err != nil {
+		return PreflightObservation{}, err
+	}
+	if err = c.verifyModel(ctx, options.Model, options.ReasoningEffort); err != nil {
+		return PreflightObservation{}, err
+	}
+	return PreflightObservation{HookTrusted: true, AccountContext: accountContext, ModelAvailable: true}, nil
+}
+
+type hookListResponse struct {
+	Data []struct {
+		CWD    string `json:"cwd"`
+		Errors []struct {
+			Message string `json:"message"`
+			Path    string `json:"path"`
+		} `json:"errors"`
+		Warnings []string `json:"warnings"`
+		Hooks    []struct {
+			Enabled     bool    `json:"enabled"`
+			EventName   string  `json:"eventName"`
+			HandlerType string  `json:"handlerType"`
+			Server      string  `json:"server"`
+			Tool        string  `json:"tool"`
+			Matcher     *string `json:"matcher"`
+			Source      string  `json:"source"`
+			SourcePath  string  `json:"sourcePath"`
+			TrustStatus string  `json:"trustStatus"`
+		} `json:"hooks"`
+	} `json:"data"`
+}
+
+func (c *Controller) verifyTeamupHook(ctx context.Context, cwd string) error {
+	var response hookListResponse
+	if err := c.call(ctx, "hooks/list", map[string]any{"cwds": []string{cwd}}, &response, false); err != nil {
+		return err
+	}
+	expectedPath := filepath.Join(cwd, ".codex", "hooks.json")
+	matched := 0
+	trusted := 0
+	for _, entry := range response.Data {
+		if entry.CWD != cwd {
+			continue
+		}
+		if len(entry.Errors) != 0 {
+			return &PreflightError{Code: PreflightSetupRequired, Summary: "Codex reported an invalid project hook configuration"}
+		}
+		for _, hook := range entry.Hooks {
+			if hook.EventName != "sessionStart" || hook.HandlerType != "mcpTool" || hook.Server != "teamup" || hook.Tool != "attach" {
+				continue
+			}
+			matched++
+			if hook.Enabled && hook.Source == "project" && hook.SourcePath == expectedPath && hook.Matcher != nil && *hook.Matcher == teamupHookMatcher && hook.TrustStatus == "trusted" {
+				trusted++
+			}
+		}
+	}
+	if matched != 1 || trusted != 1 {
+		return &PreflightError{Code: PreflightSetupRequired, Summary: "install and explicitly trust the Teamup SessionStart hook for this project"}
+	}
+	return nil
+}
+
+type accountReadResponse struct {
+	RequiresOpenAIAuth bool            `json:"requiresOpenaiAuth"`
+	Account            json.RawMessage `json:"account"`
+}
+
+func (c *Controller) readAccountContext(ctx context.Context) (string, error) {
+	var response accountReadResponse
+	if err := c.call(ctx, "account/read", map[string]any{"refreshToken": false}, &response, false); err != nil {
+		return "", err
+	}
+	if len(response.Account) == 0 || string(response.Account) == "null" {
+		if response.RequiresOpenAIAuth {
+			return "", &PreflightError{Code: PreflightAuthRequired, Summary: "Codex requires a provider login"}
+		}
+		return fingerprintAccount(struct {
+			Type string `json:"type"`
+		}{Type: "external"})
+	}
+	var account struct {
+		Type                        string  `json:"type"`
+		Email                       *string `json:"email"`
+		PlanType                    string  `json:"planType"`
+		UsesCodexManagedCredentials bool    `json:"usesCodexManagedCredentials"`
+	}
+	if err := json.Unmarshal(response.Account, &account); err != nil {
+		return "", &ControllerError{Kind: ErrorProtocol, Method: "account/read", Message: "invalid account response", Cause: err}
+	}
+	var canonical any
+	switch account.Type {
+	case "apiKey":
+		canonical = struct {
+			Type string `json:"type"`
+		}{account.Type}
+	case "chatgpt":
+		if account.PlanType == "" {
+			return "", &ControllerError{Kind: ErrorProtocol, Method: "account/read", Message: "incomplete ChatGPT account response"}
+		}
+		canonical = struct {
+			Type     string  `json:"type"`
+			Email    *string `json:"email"`
+			PlanType string  `json:"plan_type"`
+		}{account.Type, account.Email, account.PlanType}
+	case "amazonBedrock":
+		canonical = struct {
+			Type        string `json:"type"`
+			ManagedCred bool   `json:"managed_credentials"`
+		}{account.Type, account.UsesCodexManagedCredentials}
+	default:
+		return "", &ControllerError{Kind: ErrorProtocol, Method: "account/read", Message: "unknown account type"}
+	}
+	return fingerprintAccount(canonical)
+}
+
+func fingerprintAccount(value any) (string, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return "", fmt.Errorf("encode account context: %w", err)
+	}
+	sum := sha256.Sum256(encoded)
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+type modelListResponse struct {
+	Data []struct {
+		Model                     string `json:"model"`
+		SupportedReasoningEfforts []struct {
+			ReasoningEffort string `json:"reasoningEffort"`
+		} `json:"supportedReasoningEfforts"`
+	} `json:"data"`
+	NextCursor *string `json:"nextCursor"`
+}
+
+func (c *Controller) verifyModel(ctx context.Context, wantedModel, wantedEffort string) error {
+	var cursor *string
+	seenCursors := make(map[string]struct{})
+	total := 0
+	modelSeen := false
+	for page := 0; page < maximumModelPages; page++ {
+		params := map[string]any{"includeHidden": true, "limit": 128}
+		if cursor != nil {
+			params["cursor"] = *cursor
+		}
+		var response modelListResponse
+		if err := c.call(ctx, "model/list", params, &response, false); err != nil {
+			return err
+		}
+		total += len(response.Data)
+		if total > maximumModels {
+			return &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "model catalog exceeds adapter bound"}
+		}
+		for _, model := range response.Data {
+			if model.Model != wantedModel {
+				continue
+			}
+			modelSeen = true
+			for _, option := range model.SupportedReasoningEfforts {
+				if option.ReasoningEffort == wantedEffort {
+					return nil
+				}
+			}
+		}
+		if response.NextCursor == nil {
+			break
+		}
+		if *response.NextCursor == "" {
+			return &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "empty pagination cursor"}
+		}
+		if _, exists := seenCursors[*response.NextCursor]; exists {
+			return &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "repeated pagination cursor"}
+		}
+		seenCursors[*response.NextCursor] = struct{}{}
+		cursor = response.NextCursor
+	}
+	if modelSeen {
+		return &PreflightError{Code: PreflightSetupRequired, Summary: "requested reasoning effort is unavailable for the selected model"}
+	}
+	return &PreflightError{Code: PreflightSetupRequired, Summary: "requested model is unavailable"}
+}

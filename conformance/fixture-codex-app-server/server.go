@@ -169,6 +169,12 @@ func (s *server) handle(request request) error {
 	}
 	action := s.scenario.action(request.Method, occurrence)
 	switch request.Method {
+	case "hooks/list":
+		return s.hooksList(request, action)
+	case "account/read":
+		return s.accountRead(request, action)
+	case "model/list":
+		return s.modelList(request, action)
 	case "thread/start":
 		return s.threadStart(request, action)
 	case "thread/resume":
@@ -180,6 +186,80 @@ func (s *server) handle(request request) error {
 	default:
 		return s.writeError(request.ID, -32601, "method not found")
 	}
+}
+
+func (s *server) hooksList(request request, action string) error {
+	var params struct {
+		CWDs []string `json:"cwds"`
+	}
+	if err := decodeParams(request.Params, &params); err != nil || len(params.CWDs) != 1 || !filepath.IsAbs(params.CWDs[0]) {
+		return s.writeError(request.ID, -32602, "invalid hooks/list params")
+	}
+	if action == "error" {
+		return s.injectedError(request.ID, request.Method)
+	}
+	trust := "trusted"
+	enabled := true
+	if action == "untrusted" {
+		trust = "untrusted"
+	}
+	if action == "disabled" {
+		enabled = false
+	}
+	hook := map[string]any{
+		"key": "fixture-teamup", "currentHash": "fixture", "displayOrder": 1,
+		"enabled": enabled, "eventName": "sessionStart", "handlerType": "mcpTool",
+		"server": "teamup", "tool": "attach", "matcher": "^(startup|resume|clear|compact)$",
+		"source": "project", "sourcePath": filepath.Join(params.CWDs[0], ".codex", "hooks.json"),
+		"timeoutSec": 30, "trustStatus": trust, "isManaged": false,
+	}
+	if action == "duplicate" {
+		return s.writeResult(request.ID, map[string]any{"data": []any{map[string]any{"cwd": params.CWDs[0], "errors": []any{}, "warnings": []any{}, "hooks": []any{hook, hook}}}})
+	}
+	return s.writeResult(request.ID, map[string]any{"data": []any{map[string]any{"cwd": params.CWDs[0], "errors": []any{}, "warnings": []any{}, "hooks": []any{hook}}}})
+}
+
+func (s *server) accountRead(request request, action string) error {
+	var params struct {
+		RefreshToken bool `json:"refreshToken"`
+	}
+	if err := decodeParams(request.Params, &params); err != nil {
+		return s.writeError(request.ID, -32602, "invalid account/read params")
+	}
+	if action == "error" {
+		return s.injectedError(request.ID, request.Method)
+	}
+	if action == "missing" {
+		return s.writeResult(request.ID, map[string]any{"account": nil, "requiresOpenaiAuth": true})
+	}
+	return s.writeResult(request.ID, map[string]any{"account": map[string]any{"type": "chatgpt", "email": "fixture@example.invalid", "planType": "plus"}, "requiresOpenaiAuth": true})
+}
+
+func (s *server) modelList(request request, action string) error {
+	var params struct {
+		Cursor        *string `json:"cursor"`
+		IncludeHidden *bool   `json:"includeHidden"`
+		Limit         *uint32 `json:"limit"`
+	}
+	if err := decodeParams(request.Params, &params); err != nil || params.IncludeHidden == nil || !*params.IncludeHidden || params.Limit == nil || *params.Limit == 0 {
+		return s.writeError(request.ID, -32602, "invalid model/list params")
+	}
+	if action == "error" {
+		return s.injectedError(request.ID, request.Method)
+	}
+	model := "fixture-model"
+	effort := "low"
+	if action == "model_missing" {
+		model = "other-model"
+	}
+	if action == "effort_missing" {
+		effort = "high"
+	}
+	return s.writeResult(request.ID, map[string]any{"data": []any{map[string]any{
+		"id": model, "model": model, "displayName": model, "description": "fixture",
+		"hidden": false, "isDefault": true, "defaultReasoningEffort": effort,
+		"supportedReasoningEfforts": []any{map[string]any{"reasoningEffort": effort, "description": "fixture"}},
+	}}, "nextCursor": nil})
 }
 
 func (s *server) initialize(request request) error {

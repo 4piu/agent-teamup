@@ -19,6 +19,15 @@ type scenario struct {
 }
 
 var allowedActions = map[string]map[string]bool{
+	"hooks/list": {
+		"ok": true, "error": true, "untrusted": true, "disabled": true, "duplicate": true,
+	},
+	"account/read": {
+		"ok": true, "error": true, "missing": true,
+	},
+	"model/list": {
+		"ok": true, "error": true, "model_missing": true, "effort_missing": true,
+	},
 	"thread/start": {
 		"ok": true, "error_before_effect": true, "exit_before_effect": true,
 		"exit_after_effect": true, "invalid_params": true,
