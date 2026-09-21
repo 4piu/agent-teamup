@@ -1061,9 +1061,8 @@ func (s *Store) BeginRestartReconciliation(ctx context.Context) ([]Binding, erro
 }
 
 // ReconcileControllerAbsent clears one non-reserved controller only after the
-// caller has proved that the manager-owned process from the prior lifetime is
-// absent. Active commands must instead use ReconcileAbandoned so their native
-// effect boundary remains explicit.
+// caller has proved that the exact manager-owned process is absent. Active
+// commands must finish first so their native-effect boundary remains explicit.
 func (s *Store) ReconcileControllerAbsent(ctx context.Context, bindingID string, expectedRevision int64, evidence ControllerAbsenceEvidence) (Binding, error) {
 	if bindingID == "" || expectedRevision < 1 || evidence != EvidenceOwnedProcessAbsent {
 		return Binding{}, errors.New("explicit controller absence evidence is required")
@@ -1123,14 +1122,17 @@ func (s *Store) ReconcileUnexpectedControllerExit(ctx context.Context, bindingID
 	if binding.ActiveCommandID != "" {
 		return Binding{}, ErrReserved
 	}
-	if binding.ControllerState != "ready" || binding.TurnState != "idle" {
+	if binding.ControllerState != "ready" && binding.ControllerState != "unknown" {
+		return Binding{}, ErrUnsafeState
+	}
+	if binding.TurnState != "idle" && binding.TurnState != "working" && binding.TurnState != "unknown" {
 		return Binding{}, ErrUnsafeState
 	}
 	nowTime := time.Now().UTC()
 	stamp := nowTime.Format(time.RFC3339Nano)
 	const code = "controller_exited"
 	const summary = "the managed controller exited unexpectedly"
-	result, err := tx.ExecContext(ctx, `UPDATE bindings SET revision=revision+1,controller_state='none',turn_state='idle',attachment_state='unknown',availability_code='unknown',availability_observed_at=?,last_failure_at=?,last_failure_code=?,last_failure_summary=?,updated_at=? WHERE id=? AND revision=? AND active_command_id IS NULL AND controller_state='ready' AND turn_state='idle'`, stamp, stamp, code, summary, stamp, binding.ID, binding.Revision)
+	result, err := tx.ExecContext(ctx, `UPDATE bindings SET revision=revision+1,controller_state='none',turn_state='idle',attachment_state='unknown',availability_code='unknown',availability_observed_at=?,last_failure_at=?,last_failure_code=?,last_failure_summary=?,updated_at=? WHERE id=? AND revision=? AND active_command_id IS NULL AND controller_state IN ('ready','unknown') AND turn_state IN ('idle','working','unknown')`, stamp, stamp, code, summary, stamp, binding.ID, binding.Revision)
 	if err != nil {
 		return Binding{}, err
 	}

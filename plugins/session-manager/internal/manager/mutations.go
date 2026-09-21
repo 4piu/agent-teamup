@@ -109,7 +109,7 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainControl(done.ID, &managedControl{controller: controller, lifecycle: lifecycle, cleanup: cleanup, revision: done.Revision})
+	manager.retainControl(done.ID, &managedControl{controller: controller, lifecycle: lifecycle, cleanup: cleanup})
 	retained = true
 	lifecycleRetained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}

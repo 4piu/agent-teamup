@@ -2,6 +2,8 @@ package manager
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
@@ -15,28 +17,48 @@ func (manager *NativeManager) retainControl(bindingID string, control *managedCo
 
 func (manager *NativeManager) observeControllerExit(bindingID string, control *managedControl) {
 	<-control.controller.Done()
-	manager.mu.Lock()
-	current := manager.controls[bindingID]
-	manager.mu.Unlock()
-	if current != control {
-		return
-	}
+	for {
+		// Pointer identity is the process-local control generation fence. Keep
+		// it locked across the durable read/CAS so a replacement controller can
+		// never be mistaken for the process whose Done signal fired.
+		manager.mu.Lock()
+		if manager.controls[bindingID] != control {
+			manager.mu.Unlock()
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), persistenceTimeout)
+		binding, err := manager.store.Get(ctx, bindingID)
+		if err == nil && binding.ControllerState == "none" && binding.ActiveCommandID == "" {
+			delete(manager.controls, bindingID)
+			cancel()
+			manager.mu.Unlock()
+			manager.cleanupControl(control)
+			return
+		}
+		if err == nil {
+			_, err = manager.store.ReconcileUnexpectedControllerExit(ctx, bindingID, binding.Revision, store.EvidenceOwnedProcessAbsent)
+		}
+		cancel()
+		if err == nil {
+			delete(manager.controls, bindingID)
+			manager.mu.Unlock()
+			manager.cleanupControl(control)
+			return
+		}
+		manager.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), persistenceTimeout)
-	_, err := manager.store.ReconcileUnexpectedControllerExit(ctx, bindingID, control.revision, store.EvidenceOwnedProcessAbsent)
-	cancel()
-	if err != nil {
-		// A revision/reservation change means an explicit operation owns the
-		// transition. Other storage failures remain visible on restart rather
-		// than letting this observer overwrite newer state.
-		return
+		// A concurrent mutation may own the binding when Done arrives. Wait for
+		// its terminal transaction, then reconcile against the latest durable
+		// revision. This closes the old one-shot stale-revision race.
+		if !errors.Is(err, store.ErrReserved) && !errors.Is(err, store.ErrRevision) {
+			return
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		<-timer.C
 	}
+}
 
-	manager.mu.Lock()
-	if manager.controls[bindingID] == control {
-		delete(manager.controls, bindingID)
-	}
-	manager.mu.Unlock()
+func (manager *NativeManager) cleanupControl(control *managedControl) {
 	_ = control.lifecycle.Close()
 	_ = control.cleanup()
 }

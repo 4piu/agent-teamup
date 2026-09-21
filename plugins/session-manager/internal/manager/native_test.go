@@ -510,6 +510,48 @@ func TestUnexpectedControllerExitBecomesExplicitlyAcquirable(t *testing.T) {
 	}
 }
 
+func TestUnexpectedControllerExitReconcilesLatestRevisionAfterRetainingMutation(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	spawn := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("exit-reserved-spawn"), Input: operations.SpawnInput{ProfileID: "default"}}
+	managed := successfulProjection(t, manager.Spawn(context.Background(), spawn))
+	reserved, _, _, err := state.Reserve(context.Background(), store.MutationRequest{
+		CommandID: "cmd_exit_reserved_release", InputDigest: testDigest("exit-reserved-release"),
+		BindingID: managed.BindingID, Operation: "controller.release", ExpectedRevision: managed.Revision,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Done may race any point in a retaining operation. The observer must not
+	// overwrite its reservation, and it must not give up on the stale revision.
+	runtime.controllers[0].crash()
+	time.Sleep(20 * time.Millisecond)
+	during, err := state.Get(context.Background(), managed.BindingID)
+	if err != nil || during.ActiveCommandID != "cmd_exit_reserved_release" || during.Revision != reserved.Revision {
+		t.Fatalf("reserved state overwritten: %+v err=%v", during, err)
+	}
+	terminal, err := state.Complete(context.Background(), "cmd_exit_reserved_release", "failed", store.Patch{FailureCode: "turn_active", FailureSummary: "definite no effect"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(time.Second)
+	var exited store.Binding
+	for time.Now().Before(deadline) {
+		exited, err = state.Get(context.Background(), managed.BindingID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if exited.ControllerState == "none" {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if exited.ControllerState != "none" || exited.Revision != terminal.Revision+1 || exited.ActiveCommandID != "" || exited.LastFailure == nil || exited.LastFailure.Code != "controller_exited" {
+		t.Fatalf("latest revision was not reconciled: terminal=%+v exited=%+v", terminal, exited)
+	}
+}
+
 func TestReleasePreservesOwnedControllerWhenDrainIsUncertain(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	spawn := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("drain-spawn"), Input: operations.SpawnInput{ProfileID: "default"}}

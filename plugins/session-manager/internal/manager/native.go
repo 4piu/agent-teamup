@@ -63,7 +63,6 @@ type managedControl struct {
 	controller CodexController
 	lifecycle  ProxyLifecycle
 	cleanup    func() error
-	revision   int64
 }
 
 func NewNativeManager(state *store.Store, document config.Document, runtime CodexRuntime) (*NativeManager, error) {
@@ -184,7 +183,7 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainControl(done.ID, &managedControl{controller: controller, lifecycle: lifecycle, cleanup: cleanup, revision: done.Revision})
+	manager.retainControl(done.ID, &managedControl{controller: controller, lifecycle: lifecycle, cleanup: cleanup})
 	retained = true
 	lifecycleRetained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
