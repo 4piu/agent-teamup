@@ -40,6 +40,7 @@ type Binding struct {
 	Revision                                                                     int64
 	BindingState, ConversationState, ControllerState, TurnState, AttachmentState string
 	AvailabilityCode                                                             string
+	RequestedSettings                                                            Settings
 	EffectiveSettings                                                            Settings
 	AvailabilityRetryAt                                                          *time.Time
 	AvailabilitySummary                                                          string
@@ -110,14 +111,6 @@ type PublicBinding struct {
 }
 
 func (b Binding) Projection() PublicBinding {
-	var profile struct {
-		Model          string `json:"model"`
-		Reasoning      string `json:"reasoning_effort"`
-		Sandbox        string `json:"sandbox"`
-		AccountContext string `json:"account_context"`
-	}
-	_ = json.Unmarshal(b.ProfileSnapshot, &profile)
-	requested := Settings{Model: stringPointer(profile.Model), ReasoningEffort: stringPointer(profile.Reasoning), Sandbox: stringPointer(profile.Sandbox), AccountContext: stringPointer(profile.AccountContext)}
 	var member, ref *string
 	if b.MemberID != "" {
 		member = &b.MemberID
@@ -128,7 +121,7 @@ func (b Binding) Projection() PublicBinding {
 		ref = &v
 	}
 	created := b.CreatedAt.Format(time.RFC3339Nano)
-	return PublicBinding{BindingID: b.ID, OriginCommandID: b.OriginCommandID, Revision: b.Revision, BindingState: b.BindingState, ProfileID: b.ProfileID, Workspace: b.Workspace, MemberID: member, AdapterID: b.AdapterID, AdapterVersion: b.AdapterVersion, SubjectNamespace: b.SubjectNamespace, NativeConversationRef: ref, RequestedSettings: requested, EffectiveSettings: b.EffectiveSettings, ConversationState: b.ConversationState, ControllerState: b.ControllerState, TurnState: b.TurnState, AttachmentState: b.AttachmentState, Availability: Availability{Code: b.AvailabilityCode, ObservedAt: formatOptionalTime(b.AvailabilityObservedAt), RetryAt: formatOptionalTime(b.AvailabilityRetryAt), Summary: stringPointer(b.AvailabilitySummary)}, Timestamps: Timestamps{CreatedAt: created, LastAcquiredAt: formatOptionalTime(b.LastAcquiredAt), LastReleasedAt: formatOptionalTime(b.LastReleasedAt), LastOnlineAt: formatOptionalTime(b.LastOnlineAt), LastFailureAt: formatOptionalTime(b.LastFailureAt)}, LastFailure: b.LastFailure}
+	return PublicBinding{BindingID: b.ID, OriginCommandID: b.OriginCommandID, Revision: b.Revision, BindingState: b.BindingState, ProfileID: b.ProfileID, Workspace: b.Workspace, MemberID: member, AdapterID: b.AdapterID, AdapterVersion: b.AdapterVersion, SubjectNamespace: b.SubjectNamespace, NativeConversationRef: ref, RequestedSettings: b.RequestedSettings, EffectiveSettings: b.EffectiveSettings, ConversationState: b.ConversationState, ControllerState: b.ControllerState, TurnState: b.TurnState, AttachmentState: b.AttachmentState, Availability: Availability{Code: b.AvailabilityCode, ObservedAt: formatOptionalTime(b.AvailabilityObservedAt), RetryAt: formatOptionalTime(b.AvailabilityRetryAt), Summary: stringPointer(b.AvailabilitySummary)}, Timestamps: Timestamps{CreatedAt: created, LastAcquiredAt: formatOptionalTime(b.LastAcquiredAt), LastReleasedAt: formatOptionalTime(b.LastReleasedAt), LastOnlineAt: formatOptionalTime(b.LastOnlineAt), LastFailureAt: formatOptionalTime(b.LastFailureAt)}, LastFailure: b.LastFailure}
 }
 func stringPointer(v string) *string {
 	if v == "" {
@@ -152,12 +145,16 @@ type SpawnRequest struct {
 type MutationRequest struct {
 	CommandID, InputDigest, BindingID, Operation string
 	ExpectedRevision                             int64
+	TargetSettings                               *Settings
 }
 
 type Patch struct {
 	BindingState, ConversationState, ControllerState, TurnState, AttachmentState, AvailabilityCode *string
 	NativeLocator, MemberID                                                                        *string
+	RequestedSettings                                                                              *Settings
 	EffectiveSettings                                                                              *Settings
+	ClearEffectiveSettings                                                                         bool
+	ConfigureControllerAbsent                                                                      bool
 	AvailabilityRetryAt                                                                            *string
 	AvailabilitySummary                                                                            *string
 	Result                                                                                         json.RawMessage
@@ -215,7 +212,7 @@ func Open(ctx context.Context, path, projectID string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if existingVersion > 3 {
+	if existingVersion > 4 {
 		db.Close()
 		return nil, errors.New("state database schema is newer than this manager")
 	}
@@ -280,6 +277,8 @@ CREATE TABLE IF NOT EXISTS bindings (
  availability_observed_at TEXT, availability_retry_at TEXT, availability_summary TEXT,
  effective_model TEXT, effective_reasoning_effort TEXT, effective_sandbox TEXT,
  effective_account_context TEXT, effective_settings_observed_at TEXT,
+	 requested_model TEXT, requested_reasoning_effort TEXT, requested_sandbox TEXT,
+	 requested_account_context TEXT,
  active_command_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  last_acquired_at TEXT,last_released_at TEXT,last_online_at TEXT,last_failure_at TEXT,
  last_failure_code TEXT,last_failure_summary TEXT);
@@ -295,7 +294,7 @@ CREATE INDEX IF NOT EXISTS bindings_created ON bindings(created_at,id);`
 	if err := s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version > 3 {
+	if version > 4 {
 		return errors.New("state database schema is newer than this manager")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -333,8 +332,54 @@ CREATE INDEX IF NOT EXISTS bindings_created ON bindings(created_at,id);`
 			return err
 		}
 	}
-	if version < 3 {
-		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=3`); err != nil {
+	if version > 0 && version < 4 {
+		for _, statement := range []string{
+			`ALTER TABLE bindings ADD COLUMN requested_model TEXT`,
+			`ALTER TABLE bindings ADD COLUMN requested_reasoning_effort TEXT`,
+			`ALTER TABLE bindings ADD COLUMN requested_sandbox TEXT`,
+			`ALTER TABLE bindings ADD COLUMN requested_account_context TEXT`,
+		} {
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				return err
+			}
+		}
+		rows, queryErr := tx.QueryContext(ctx, `SELECT id,profile_snapshot FROM bindings ORDER BY id`)
+		if queryErr != nil {
+			return queryErr
+		}
+		type legacyRequested struct {
+			id       string
+			settings Settings
+		}
+		var updates []legacyRequested
+		for rows.Next() {
+			var id string
+			var raw []byte
+			if scanErr := rows.Scan(&id, &raw); scanErr != nil {
+				rows.Close()
+				return scanErr
+			}
+			settings, decodeErr := requestedFromProfile(raw)
+			if decodeErr != nil {
+				rows.Close()
+				return decodeErr
+			}
+			updates = append(updates, legacyRequested{id: id, settings: settings})
+		}
+		if rowsErr := rows.Close(); rowsErr != nil {
+			return rowsErr
+		}
+		if rowsErr := rows.Err(); rowsErr != nil {
+			return rowsErr
+		}
+		for _, update := range updates {
+			if _, err := tx.ExecContext(ctx, `UPDATE bindings SET requested_model=?,requested_reasoning_effort=?,requested_sandbox=?,requested_account_context=? WHERE id=?`, nullableSetting(update.settings.Model), nullableSetting(update.settings.ReasoningEffort), nullableSetting(update.settings.Sandbox), nullableSetting(update.settings.AccountContext), update.id); err != nil {
+				return err
+			}
+		}
+	}
+	if version < 4 {
+		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=4`); err != nil {
 			return err
 		}
 	}
@@ -363,6 +408,10 @@ func (s *Store) CreateSpawn(ctx context.Context, request SpawnRequest) (Binding,
 	if err := validateSpawn(request); err != nil {
 		return Binding{}, Journal{}, false, err
 	}
+	requested, err := requestedFromProfile(request.ProfileSnapshot)
+	if err != nil {
+		return Binding{}, Journal{}, false, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Binding{}, Journal{}, false, err
@@ -386,7 +435,7 @@ func (s *Store) CreateSpawn(ctx context.Context, request SpawnRequest) (Binding,
 	}
 	now := time.Now().UTC()
 	stamp := now.Format(time.RFC3339Nano)
-	_, err = tx.ExecContext(ctx, `INSERT INTO bindings(id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,workspace,profile_snapshot,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,availability_observed_at,active_command_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,1,'creating','unknown','starting','unknown','pending','unverified',?,?,?,?)`, id, request.CommandID, request.ProfileID, request.AdapterID, request.AdapterVersion, request.SubjectNamespace, request.Workspace, []byte(request.ProfileSnapshot), stamp, request.CommandID, stamp, stamp)
+	_, err = tx.ExecContext(ctx, `INSERT INTO bindings(id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,workspace,profile_snapshot,requested_model,requested_reasoning_effort,requested_sandbox,requested_account_context,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,availability_observed_at,active_command_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,'creating','unknown','starting','unknown','pending','unverified',?,?,?,?)`, id, request.CommandID, request.ProfileID, request.AdapterID, request.AdapterVersion, request.SubjectNamespace, request.Workspace, []byte(request.ProfileSnapshot), nullableSetting(requested.Model), nullableSetting(requested.ReasoningEffort), nullableSetting(requested.Sandbox), nullableSetting(requested.AccountContext), stamp, request.CommandID, stamp, stamp)
 	if err != nil {
 		return Binding{}, Journal{}, false, err
 	}
@@ -406,11 +455,18 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 	if err := validateCommand(request.CommandID, request.InputDigest); err != nil {
 		return Binding{}, Journal{}, false, err
 	}
-	if request.Operation != "controller.acquire" && request.Operation != "controller.release" {
+	if request.Operation != "controller.acquire" && request.Operation != "controller.release" && request.Operation != "worker.configure" {
 		return Binding{}, Journal{}, false, errors.New("unsupported mutation")
 	}
 	if len(request.BindingID) > 132 || request.ExpectedRevision < 1 {
 		return Binding{}, Journal{}, false, errors.New("invalid binding target")
+	}
+	if request.Operation == "worker.configure" {
+		if request.TargetSettings == nil || validateRequestedSettings(*request.TargetSettings) != nil {
+			return Binding{}, Journal{}, false, errors.New("valid configure target is required")
+		}
+	} else if request.TargetSettings != nil {
+		return Binding{}, Journal{}, false, errors.New("settings target is valid only for configure")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -458,6 +514,8 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 	controller := "starting"
 	if request.Operation == "controller.release" {
 		controller = "stopping"
+	} else if request.Operation == "worker.configure" {
+		controller = b.ControllerState
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	next := b.Revision + 1
@@ -495,6 +553,11 @@ func safeFor(operation string, b Binding) error {
 	}
 	if operation == "controller.release" {
 		if b.ControllerState != "ready" || b.TurnState != "idle" {
+			return ErrUnsafeState
+		}
+	}
+	if operation == "worker.configure" {
+		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ConversationState != "available" || b.ControllerState != "ready" || b.TurnState != "idle" || b.AttachmentState != "online" {
 			return ErrUnsafeState
 		}
 	}
@@ -765,6 +828,12 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 	if patch.RecoveredControllerAbsent && (terminal != "succeeded" || j.Operation != "worker.spawn") {
 		return Binding{}, errors.New("recovered controller absence is valid only for successful spawn reconciliation")
 	}
+	if patch.ConfigureControllerAbsent && (terminal != "outcome_unknown" || j.Operation != "worker.configure") {
+		return Binding{}, errors.New("configure controller absence is valid only for uncertain configure")
+	}
+	if patch.ClearEffectiveSettings && (terminal != "outcome_unknown" || j.Operation != "worker.configure" || !patch.ConfigureControllerAbsent) {
+		return Binding{}, errors.New("effective settings may be cleared only for absent uncertain configure")
+	}
 	if b.ActiveCommandID != commandID {
 		return Binding{}, ErrReserved
 	}
@@ -802,12 +871,20 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 			b.ControllerState = "none"
 			b.TurnState = "idle"
 			b.AttachmentState = "unknown"
+		case "worker.configure":
+			b.AvailabilityCode = "ready"
 		}
 	}
 	if terminal == "outcome_unknown" {
-		b.ControllerState = "unknown"
-		b.TurnState = "unknown"
-		b.AttachmentState = "unknown"
+		if j.Operation == "worker.configure" && patch.ConfigureControllerAbsent {
+			b.ControllerState = "none"
+			b.TurnState = "idle"
+			b.AttachmentState = "unknown"
+		} else {
+			b.ControllerState = "unknown"
+			b.TurnState = "unknown"
+			b.AttachmentState = "unknown"
+		}
 		b.AvailabilityCode = "unknown"
 	}
 	if terminal == "failed" && j.Operation == "worker.spawn" {
@@ -855,7 +932,7 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 			return Binding{}, e
 		}
 	}
-	result, e := tx.ExecContext(ctx, `UPDATE bindings SET native_locator=NULLIF(?,''),member_id=NULLIF(?,''),revision=?,binding_state=?,conversation_state=?,controller_state=?,turn_state=?,attachment_state=?,availability_code=?,availability_observed_at=?,availability_retry_at=NULLIF(?,''),availability_summary=NULLIF(?,''),effective_model=NULLIF(?,''),effective_reasoning_effort=NULLIF(?,''),effective_sandbox=NULLIF(?,''),effective_account_context=NULLIF(?,''),effective_settings_observed_at=NULLIF(?,''),active_command_id=NULL,updated_at=?,last_acquired_at=NULLIF(?,''),last_released_at=NULLIF(?,''),last_online_at=NULLIF(?,''),last_failure_at=NULLIF(?,''),last_failure_code=NULLIF(?,''),last_failure_summary=NULLIF(?,'') WHERE id=? AND active_command_id=?`, b.NativeLocator, b.MemberID, b.Revision, b.BindingState, b.ConversationState, b.ControllerState, b.TurnState, b.AttachmentState, b.AvailabilityCode, now, nullableTime(b.AvailabilityRetryAt), b.AvailabilitySummary, nullableSetting(b.EffectiveSettings.Model), nullableSetting(b.EffectiveSettings.ReasoningEffort), nullableSetting(b.EffectiveSettings.Sandbox), nullableSetting(b.EffectiveSettings.AccountContext), effectiveObservedAt, now, lastAcquired, lastReleased, lastOnline, lastFailure, failureCode, failureSummary, b.ID, commandID)
+	result, e := tx.ExecContext(ctx, `UPDATE bindings SET native_locator=NULLIF(?,''),member_id=NULLIF(?,''),revision=?,binding_state=?,conversation_state=?,controller_state=?,turn_state=?,attachment_state=?,availability_code=?,availability_observed_at=?,availability_retry_at=NULLIF(?,''),availability_summary=NULLIF(?,''),requested_model=NULLIF(?,''),requested_reasoning_effort=NULLIF(?,''),requested_sandbox=NULLIF(?,''),requested_account_context=NULLIF(?,''),effective_model=NULLIF(?,''),effective_reasoning_effort=NULLIF(?,''),effective_sandbox=NULLIF(?,''),effective_account_context=NULLIF(?,''),effective_settings_observed_at=NULLIF(?,''),active_command_id=NULL,updated_at=?,last_acquired_at=NULLIF(?,''),last_released_at=NULLIF(?,''),last_online_at=NULLIF(?,''),last_failure_at=NULLIF(?,''),last_failure_code=NULLIF(?,''),last_failure_summary=NULLIF(?,'') WHERE id=? AND active_command_id=?`, b.NativeLocator, b.MemberID, b.Revision, b.BindingState, b.ConversationState, b.ControllerState, b.TurnState, b.AttachmentState, b.AvailabilityCode, now, nullableTime(b.AvailabilityRetryAt), b.AvailabilitySummary, nullableSetting(b.RequestedSettings.Model), nullableSetting(b.RequestedSettings.ReasoningEffort), nullableSetting(b.RequestedSettings.Sandbox), nullableSetting(b.RequestedSettings.AccountContext), nullableSetting(b.EffectiveSettings.Model), nullableSetting(b.EffectiveSettings.ReasoningEffort), nullableSetting(b.EffectiveSettings.Sandbox), nullableSetting(b.EffectiveSettings.AccountContext), effectiveObservedAt, now, lastAcquired, lastReleased, lastOnline, lastFailure, failureCode, failureSummary, b.ID, commandID)
 	if isUnique(e) {
 		return Binding{}, ErrIdentity
 	}
@@ -899,8 +976,14 @@ func applyPatch(b *Binding, p Patch) {
 	if p.MemberID != nil {
 		b.MemberID = *p.MemberID
 	}
+	if p.RequestedSettings != nil {
+		b.RequestedSettings = *p.RequestedSettings
+	}
 	if p.EffectiveSettings != nil {
 		b.EffectiveSettings = *p.EffectiveSettings
+	}
+	if p.ClearEffectiveSettings {
+		b.EffectiveSettings = Settings{}
 	}
 	if p.AvailabilityRetryAt != nil {
 		b.AvailabilityRetryAt = parseOptionalTime(*p.AvailabilityRetryAt)
@@ -1154,7 +1237,7 @@ func (s *Store) List(ctx context.Context, after string, limit int) ([]Binding, s
 	return out, next, rows.Err()
 }
 
-const bindingSelect = `SELECT id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,COALESCE(native_locator,''),COALESCE(member_id,''),workspace,profile_snapshot,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,COALESCE(effective_model,''),COALESCE(effective_reasoning_effort,''),COALESCE(effective_sandbox,''),COALESCE(effective_account_context,''),COALESCE(effective_settings_observed_at,''),COALESCE(availability_retry_at,''),COALESCE(availability_summary,''),COALESCE(active_command_id,''),created_at,updated_at,COALESCE(availability_observed_at,''),COALESCE(last_acquired_at,''),COALESCE(last_released_at,''),COALESCE(last_online_at,''),COALESCE(last_failure_at,''),COALESCE(last_failure_code,''),COALESCE(last_failure_summary,'') FROM bindings`
+const bindingSelect = `SELECT id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,COALESCE(native_locator,''),COALESCE(member_id,''),workspace,profile_snapshot,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,COALESCE(requested_model,''),COALESCE(requested_reasoning_effort,''),COALESCE(requested_sandbox,''),COALESCE(requested_account_context,''),COALESCE(effective_model,''),COALESCE(effective_reasoning_effort,''),COALESCE(effective_sandbox,''),COALESCE(effective_account_context,''),COALESCE(effective_settings_observed_at,''),COALESCE(availability_retry_at,''),COALESCE(availability_summary,''),COALESCE(active_command_id,''),created_at,updated_at,COALESCE(availability_observed_at,''),COALESCE(last_acquired_at,''),COALESCE(last_released_at,''),COALESCE(last_online_at,''),COALESCE(last_failure_at,''),COALESCE(last_failure_code,''),COALESCE(last_failure_summary,'') FROM bindings`
 const journalSelect = `SELECT command_id,input_digest,operation,binding_id,target_revision,phase,COALESCE(correlation_key,''),terminal,COALESCE(result,''),failure_code,failure_summary,resulting_revision,report_pending,created_at,updated_at FROM journals`
 
 type scanner interface{ Scan(...any) error }
@@ -1162,8 +1245,9 @@ type scanner interface{ Scan(...any) error }
 func scanBinding(r scanner) (Binding, error) {
 	var b Binding
 	var c, u, availability, retryAt, availabilitySummary, acquired, released, online, failureAt, failureCode, failureSummary string
+	var requestedModel, requestedEffort, requestedSandbox, requestedAccount string
 	var effectiveModel, effectiveEffort, effectiveSandbox, effectiveAccount, effectiveObservedAt string
-	e := r.Scan(&b.ID, &b.OriginCommandID, &b.ProfileID, &b.AdapterID, &b.AdapterVersion, &b.SubjectNamespace, &b.NativeLocator, &b.MemberID, &b.Workspace, &b.ProfileSnapshot, &b.Revision, &b.BindingState, &b.ConversationState, &b.ControllerState, &b.TurnState, &b.AttachmentState, &b.AvailabilityCode, &effectiveModel, &effectiveEffort, &effectiveSandbox, &effectiveAccount, &effectiveObservedAt, &retryAt, &availabilitySummary, &b.ActiveCommandID, &c, &u, &availability, &acquired, &released, &online, &failureAt, &failureCode, &failureSummary)
+	e := r.Scan(&b.ID, &b.OriginCommandID, &b.ProfileID, &b.AdapterID, &b.AdapterVersion, &b.SubjectNamespace, &b.NativeLocator, &b.MemberID, &b.Workspace, &b.ProfileSnapshot, &b.Revision, &b.BindingState, &b.ConversationState, &b.ControllerState, &b.TurnState, &b.AttachmentState, &b.AvailabilityCode, &requestedModel, &requestedEffort, &requestedSandbox, &requestedAccount, &effectiveModel, &effectiveEffort, &effectiveSandbox, &effectiveAccount, &effectiveObservedAt, &retryAt, &availabilitySummary, &b.ActiveCommandID, &c, &u, &availability, &acquired, &released, &online, &failureAt, &failureCode, &failureSummary)
 	if errors.Is(e, sql.ErrNoRows) {
 		return b, ErrNotFound
 	}
@@ -1173,6 +1257,7 @@ func scanBinding(r scanner) (Binding, error) {
 		b.AvailabilityObservedAt = parseOptionalTime(availability)
 		b.AvailabilityRetryAt = parseOptionalTime(retryAt)
 		b.AvailabilitySummary = availabilitySummary
+		b.RequestedSettings = Settings{Model: stringPointer(requestedModel), ReasoningEffort: stringPointer(requestedEffort), Sandbox: stringPointer(requestedSandbox), AccountContext: stringPointer(requestedAccount)}
 		b.EffectiveSettings = Settings{Model: stringPointer(effectiveModel), ReasoningEffort: stringPointer(effectiveEffort), Sandbox: stringPointer(effectiveSandbox), AccountContext: stringPointer(effectiveAccount), ObservedAt: stringPointer(effectiveObservedAt)}
 		b.LastAcquiredAt = parseOptionalTime(acquired)
 		b.LastReleasedAt = parseOptionalTime(released)
@@ -1216,18 +1301,46 @@ func validateSpawn(r SpawnRequest) error {
 	if !profileIDPattern.MatchString(r.ProfileID) || !tokenPattern.MatchString(r.AdapterID) || !validText(r.AdapterVersion, 128) || !tokenPattern.MatchString(r.SubjectNamespace) || !validText(r.Workspace, 4096) || !filepath.IsAbs(r.Workspace) || filepath.Clean(r.Workspace) != r.Workspace || len(r.ProfileSnapshot) == 0 || len(r.ProfileSnapshot) > maximumProfileSnapshot || !json.Valid(r.ProfileSnapshot) {
 		return errors.New("invalid spawn request")
 	}
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(r.ProfileSnapshot, &object); err != nil || object == nil {
-		return errors.New("profile snapshot must be a JSON object")
-	}
-	if raw, present := object["account_context"]; present {
-		var account string
-		if json.Unmarshal(raw, &account) != nil || !accountPattern.MatchString(account) {
-			return errors.New("profile snapshot contains an invalid account context fingerprint")
-		}
+	if _, err := requestedFromProfile(r.ProfileSnapshot); err != nil {
+		return err
 	}
 	return nil
 }
+
+func requestedFromProfile(raw json.RawMessage) (Settings, error) {
+	var profile struct {
+		Model           string `json:"model"`
+		ReasoningEffort string `json:"reasoning_effort"`
+		Sandbox         string `json:"sandbox"`
+		AccountContext  string `json:"account_context"`
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err != nil || object == nil {
+		return Settings{}, errors.New("profile snapshot must be a JSON object")
+	}
+	if err := json.Unmarshal(raw, &profile); err != nil || !validText(profile.Model, 128) || !validText(profile.ReasoningEffort, 64) || !validText(profile.Sandbox, 128) {
+		return Settings{}, errors.New("profile snapshot contains invalid requested settings")
+	}
+	if profile.AccountContext != "" && !accountPattern.MatchString(profile.AccountContext) {
+		return Settings{}, errors.New("profile snapshot contains an invalid account context fingerprint")
+	}
+	return Settings{
+		Model: stringPointer(profile.Model), ReasoningEffort: stringPointer(profile.ReasoningEffort),
+		Sandbox: stringPointer(profile.Sandbox), AccountContext: stringPointer(profile.AccountContext),
+	}, nil
+}
+
+func validateRequestedSettings(settings Settings) error {
+	if settings.Model == nil || !validText(*settings.Model, 128) ||
+		settings.ReasoningEffort == nil || !validText(*settings.ReasoningEffort, 64) ||
+		settings.Sandbox == nil || !validText(*settings.Sandbox, 128) ||
+		(settings.AccountContext != nil && !accountPattern.MatchString(*settings.AccountContext)) ||
+		settings.ObservedAt != nil {
+		return errors.New("invalid requested settings")
+	}
+	return nil
+}
+
 func validatePatch(p Patch) error {
 	allowed := func(value *string, values ...string) bool {
 		if value == nil {
@@ -1246,6 +1359,11 @@ func validatePatch(p Patch) error {
 	if p.MemberID != nil && !validText(*p.MemberID, 132) {
 		return errors.New("invalid member ID")
 	}
+	if p.RequestedSettings != nil {
+		if err := validateRequestedSettings(*p.RequestedSettings); err != nil {
+			return err
+		}
+	}
 	if p.EffectiveSettings != nil {
 		if p.EffectiveSettings.ObservedAt == nil || !validRFC3339(*p.EffectiveSettings.ObservedAt) ||
 			!validOptionalSetting(p.EffectiveSettings.Model, 256) ||
@@ -1254,6 +1372,9 @@ func validatePatch(p Patch) error {
 			(p.EffectiveSettings.AccountContext != nil && !accountPattern.MatchString(*p.EffectiveSettings.AccountContext)) {
 			return errors.New("invalid effective settings observation")
 		}
+	}
+	if p.ClearEffectiveSettings && p.EffectiveSettings != nil {
+		return errors.New("effective settings cannot be set and cleared together")
 	}
 	if p.AvailabilityRetryAt != nil && *p.AvailabilityRetryAt != "" && !validRFC3339(*p.AvailabilityRetryAt) {
 		return errors.New("invalid availability retry time")
@@ -1294,6 +1415,10 @@ func validateSuccess(operation string, b Binding, recoveredControllerAbsent bool
 		if b.NativeLocator == "" || b.MemberID == "" || b.ControllerState != "none" || b.TurnState != "idle" || b.AttachmentState != "unknown" {
 			return ErrUnsafeState
 		}
+	case "worker.configure":
+		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ConversationState != "available" || b.ControllerState != "ready" || b.TurnState != "idle" || b.AttachmentState != "online" || validateRequestedSettings(b.RequestedSettings) != nil || b.EffectiveSettings.Model == nil || b.EffectiveSettings.ReasoningEffort == nil || b.EffectiveSettings.ObservedAt == nil {
+			return ErrUnsafeState
+		}
 	default:
 		return ErrUnsafeState
 	}
@@ -1308,6 +1433,13 @@ func validateSuccessPatch(operation string, p Patch) error {
 		}
 	case "controller.release":
 		if !matches(p.ControllerState, "none") || !matches(p.TurnState, "idle") || !matches(p.AttachmentState, "unknown") {
+			return ErrUnsafeState
+		}
+	case "worker.configure":
+		if p.BindingState != nil || p.ConversationState != nil || p.ControllerState != nil || p.TurnState != nil || p.AttachmentState != nil || p.RequestedSettings == nil || p.EffectiveSettings == nil || p.ClearEffectiveSettings || p.ConfigureControllerAbsent {
+			return ErrUnsafeState
+		}
+		if !matches(p.AvailabilityCode, "ready") {
 			return ErrUnsafeState
 		}
 	default:
@@ -1342,6 +1474,15 @@ func patchMatchesBinding(p Patch, b Binding) bool {
 		return false
 	}
 	if p.EffectiveSettings != nil && !settingsEqual(*p.EffectiveSettings, b.EffectiveSettings) {
+		return false
+	}
+	if p.RequestedSettings != nil && !settingsEqual(*p.RequestedSettings, b.RequestedSettings) {
+		return false
+	}
+	if p.ClearEffectiveSettings && !settingsEqual(Settings{}, b.EffectiveSettings) {
+		return false
+	}
+	if p.ConfigureControllerAbsent && (b.ControllerState != "none" || b.TurnState != "idle" || b.AttachmentState != "unknown") {
 		return false
 	}
 	return true

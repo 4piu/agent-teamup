@@ -39,6 +39,28 @@ type ListResult struct {
 	NextCursor *string          `json:"next_cursor"`
 }
 
+type ConfigurationPair struct {
+	Model           *string `json:"model"`
+	ReasoningEffort *string `json:"reasoning_effort"`
+}
+
+type ConfigurationModel struct {
+	Model                  string   `json:"model"`
+	DisplayName            string   `json:"display_name"`
+	Hidden                 bool     `json:"hidden"`
+	DefaultReasoningEffort string   `json:"default_reasoning_effort"`
+	ReasoningEfforts       []string `json:"reasoning_efforts"`
+}
+
+type ConfigurationOptionsResult struct {
+	BindingID  string               `json:"binding_id"`
+	Revision   int64                `json:"revision"`
+	ObservedAt string               `json:"observed_at"`
+	Requested  ConfigurationPair    `json:"requested"`
+	Effective  ConfigurationPair    `json:"effective"`
+	Models     []ConfigurationModel `json:"models"`
+}
+
 func Inspect(ctx context.Context, source QueryStore, input InspectInput) (store.PublicBinding, error) {
 	var binding store.Binding
 	var err error

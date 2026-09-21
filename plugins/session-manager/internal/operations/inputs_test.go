@@ -62,6 +62,38 @@ func TestInspectAndMutationBounds(t *testing.T) {
 	}
 }
 
+func TestConfigureInputsAreStrictAndBounded(t *testing.T) {
+	options, _, err := DecodeConfigureOptions(json.RawMessage(`{"binding_id":"` + testBinding + `"}`))
+	if err != nil || options.BindingID != testBinding {
+		t.Fatalf("options=%+v err=%v", options, err)
+	}
+	for _, raw := range []string{`{}`, `{"binding_id":"bad"}`, `{"binding_id":"` + testBinding + `","extra":true}`} {
+		if _, _, err := DecodeConfigureOptions(json.RawMessage(raw)); err == nil {
+			t.Fatalf("accepted invalid options %s", raw)
+		}
+	}
+
+	configured, _, err := DecodeConfigure(json.RawMessage(`{"binding_id":"` + testBinding + `","expected_revision":2,"model":"gpt-5.6-luna","reasoning_effort":"low"}`))
+	if err != nil || configured.Model == nil || *configured.Model != "gpt-5.6-luna" || configured.ReasoningEffort == nil || *configured.ReasoningEffort != "low" {
+		t.Fatalf("configure=%+v err=%v", configured, err)
+	}
+	if value, _, err := DecodeConfigure(json.RawMessage(`{"binding_id":"` + testBinding + `","expected_revision":2,"model":"gpt-5.6-luna"}`)); err != nil || value.ReasoningEffort != nil {
+		t.Fatalf("partial configure=%+v err=%v", value, err)
+	}
+	for _, raw := range []string{
+		`{"binding_id":"` + testBinding + `","expected_revision":2}`,
+		`{"binding_id":"` + testBinding + `","expected_revision":2,"model":null}`,
+		`{"binding_id":"` + testBinding + `","expected_revision":2,"model":""}`,
+		`{"binding_id":"` + testBinding + `","expected_revision":2,"model":" luna"}`,
+		`{"binding_id":"` + testBinding + `","expected_revision":2,"reasoning_effort":"` + strings.Repeat("x", 65) + `"}`,
+		`{"binding_id":"` + testBinding + `","expected_revision":2,"model":"luna","extra":true}`,
+	} {
+		if _, _, err := DecodeConfigure(json.RawMessage(raw)); err == nil {
+			t.Fatalf("accepted invalid configure %s", raw)
+		}
+	}
+}
+
 func TestOpaqueCursorRoundTripAndRejection(t *testing.T) {
 	encoded, err := EncodeCursor(testBinding)
 	if err != nil || encoded == testBinding || strings.Contains(encoded, "=") {

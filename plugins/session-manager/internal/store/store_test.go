@@ -238,6 +238,88 @@ func TestPatchAndSuccessInvariants(t *testing.T) {
 	}
 }
 
+func TestConfigureUsesOrdinaryReservationAndPersistsSettings(t *testing.T) {
+	s := testStore(t, testProjectID)
+	binding := managed(t, s, "cmd_configure_base")
+	model, effort, sandbox := "terra", "medium", "danger-full-access"
+	target := Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox}
+
+	reserved, journal, replay, err := s.Reserve(context.Background(), MutationRequest{
+		CommandID: "cmd_configure", InputDigest: digest("configure"), BindingID: binding.ID,
+		Operation: "worker.configure", ExpectedRevision: binding.Revision, TargetSettings: &target,
+	})
+	if err != nil || replay || journal.Phase != "reserved" || journal.Terminal != "" {
+		t.Fatalf("reserve: binding=%+v journal=%+v replay=%v err=%v", reserved, journal, replay, err)
+	}
+	if reserved.Revision != binding.Revision+1 || reserved.ControllerState != "ready" || reserved.TurnState != "idle" || reserved.ActiveCommandID != "cmd_configure" {
+		t.Fatalf("configure reservation=%+v", reserved)
+	}
+	if err = s.Advance(context.Background(), "cmd_configure", "reserved", "settings_update_requested"); err != nil {
+		t.Fatal(err)
+	}
+	observedAt := "2026-09-21T01:00:00Z"
+	effective := target
+	effective.ObservedAt = &observedAt
+	done, err := s.Complete(context.Background(), "cmd_configure", "succeeded", Patch{RequestedSettings: &target, EffectiveSettings: &effective})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.Revision != reserved.Revision+2 || !settingsEqual(done.RequestedSettings, target) || !settingsEqual(done.EffectiveSettings, effective) || done.ControllerState != "ready" || done.TurnState != "idle" || done.AttachmentState != "online" {
+		t.Fatalf("configured binding=%+v", done)
+	}
+
+	// Same-pair commands deliberately use the same durable reservation path;
+	// the manager may skip only the effectful native update after fresh reads.
+	secondReserved, _, replay, err := s.Reserve(context.Background(), MutationRequest{
+		CommandID: "cmd_configure_same", InputDigest: digest("configure-same"), BindingID: done.ID,
+		Operation: "worker.configure", ExpectedRevision: done.Revision, TargetSettings: &target,
+	})
+	if err != nil || replay || secondReserved.Revision != done.Revision+1 {
+		t.Fatalf("same-pair reserve=%+v replay=%v err=%v", secondReserved, replay, err)
+	}
+	secondDone, err := s.Complete(context.Background(), "cmd_configure_same", "succeeded", Patch{RequestedSettings: &target, EffectiveSettings: &effective})
+	if err != nil || secondDone.Revision != secondReserved.Revision+1 {
+		t.Fatalf("same-pair terminal=%+v err=%v", secondDone, err)
+	}
+}
+
+func TestConfigureFailureAndUnknownPreserveSafety(t *testing.T) {
+	s := testStore(t, testProjectID)
+	binding := managed(t, s, "cmd_configure_failure_base")
+	model, effort, sandbox := "terra", "medium", "danger-full-access"
+	target := Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox}
+
+	failed, _, _, err := s.Reserve(context.Background(), MutationRequest{
+		CommandID: "cmd_configure_failed", InputDigest: digest("configure-failed"), BindingID: binding.ID,
+		Operation: "worker.configure", ExpectedRevision: binding.Revision, TargetSettings: &target,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, err = s.Complete(context.Background(), "cmd_configure_failed", "failed", Patch{FailureCode: "provider_unavailable", FailureSummary: "definite no effect"})
+	if err != nil || failed.ControllerState != "ready" || failed.TurnState != "idle" || failed.AttachmentState != "online" || failed.AvailabilityCode != "ready" {
+		t.Fatalf("failed configure=%+v err=%v", failed, err)
+	}
+
+	reserved, _, _, err := s.Reserve(context.Background(), MutationRequest{
+		CommandID: "cmd_configure_unknown", InputDigest: digest("configure-unknown"), BindingID: binding.ID,
+		Operation: "worker.configure", ExpectedRevision: failed.Revision, TargetSettings: &target,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown, err := s.Complete(context.Background(), "cmd_configure_unknown", "outcome_unknown", Patch{
+		ConfigureControllerAbsent: true, ClearEffectiveSettings: true,
+		FailureCode: "state_unknown", FailureSummary: "native update outcome is unknown",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unknown.Revision != reserved.Revision+1 || unknown.ControllerState != "none" || unknown.TurnState != "idle" || unknown.AttachmentState != "unknown" || unknown.AvailabilityCode != "unknown" || !settingsEqual(unknown.EffectiveSettings, Settings{}) || !settingsEqual(unknown.RequestedSettings, binding.RequestedSettings) {
+		t.Fatalf("unknown configure=%+v", unknown)
+	}
+}
+
 func TestRevisionRaceAndReleaseAttachmentUnknown(t *testing.T) {
 	s := testStore(t, testProjectID)
 	b := managed(t, s, "cmd_spawn")
@@ -737,6 +819,8 @@ CREATE TABLE journals (
  target_revision INTEGER NOT NULL, phase TEXT NOT NULL, terminal TEXT NOT NULL DEFAULT '', result BLOB,
  failure_code TEXT NOT NULL DEFAULT '', failure_summary TEXT NOT NULL DEFAULT '', resulting_revision INTEGER NOT NULL DEFAULT 0,
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+INSERT INTO bindings(id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,workspace,profile_snapshot,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,created_at,updated_at)
+VALUES('legacy','cmd_legacy_origin','default','codex-app-server','0.153.4','codex-root','/tmp/project',CAST('{"model":"luna","reasoning_effort":"low","sandbox":"danger-full-access"}' AS BLOB),1,'managed','available','none','idle','unknown','ready','2026-09-20T00:00:00Z','2026-09-20T00:00:00Z');
 INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,terminal,result,resulting_revision,created_at,updated_at)
 VALUES('cmd_legacy_terminal','` + strings.Repeat("0", 64) + `','worker.spawn','legacy',0,'terminal','succeeded','{}',1,'2026-09-20T00:00:00Z','2026-09-20T00:00:00Z');
 PRAGMA user_version=1;`)
@@ -752,11 +836,11 @@ PRAGMA user_version=1;`)
 	}
 	defer s.Close()
 	var version int
-	if err = s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != 3 {
+	if err = s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != 4 {
 		t.Fatalf("migrated version=%d err=%v", version, err)
 	}
 	for table, columns := range map[string][]string{
-		"bindings": {"availability_retry_at", "availability_summary", "effective_model", "effective_reasoning_effort", "effective_sandbox", "effective_account_context", "effective_settings_observed_at"},
+		"bindings": {"availability_retry_at", "availability_summary", "effective_model", "effective_reasoning_effort", "effective_sandbox", "effective_account_context", "effective_settings_observed_at", "requested_model", "requested_reasoning_effort", "requested_sandbox", "requested_account_context"},
 		"journals": {"correlation_key", "report_pending"},
 	} {
 		rows, err := s.db.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
@@ -785,6 +869,10 @@ PRAGMA user_version=1;`)
 	pending, err := s.ListPendingReports(ctx, 100)
 	if err != nil || len(pending) != 1 || pending[0].CommandID != "cmd_legacy_terminal" || pending[0].Terminal != "succeeded" {
 		t.Fatalf("legacy terminal proof was not retained: %+v %v", pending, err)
+	}
+	legacy, err := s.Get(ctx, "legacy")
+	if err != nil || legacy.RequestedSettings.Model == nil || *legacy.RequestedSettings.Model != "luna" || legacy.RequestedSettings.ReasoningEffort == nil || *legacy.RequestedSettings.ReasoningEffort != "low" || legacy.RequestedSettings.Sandbox == nil || *legacy.RequestedSettings.Sandbox != "danger-full-access" || legacy.RequestedSettings.ObservedAt != nil {
+		t.Fatalf("legacy requested settings were not backfilled: %+v err=%v", legacy.RequestedSettings, err)
 	}
 }
 

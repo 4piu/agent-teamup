@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strings"
 )
 
 const (
@@ -45,6 +46,17 @@ type InspectInput struct {
 type MutationInput struct {
 	BindingID        string `json:"binding_id"`
 	ExpectedRevision int64  `json:"expected_revision"`
+}
+
+type ConfigureOptionsInput struct {
+	BindingID string `json:"binding_id"`
+}
+
+type ConfigureInput struct {
+	BindingID        string  `json:"binding_id"`
+	ExpectedRevision int64   `json:"expected_revision"`
+	Model            *string `json:"model,omitempty"`
+	ReasoningEffort  *string `json:"reasoning_effort,omitempty"`
 }
 
 func ValidCommandID(value string) bool { return commandIDPattern.MatchString(value) }
@@ -110,6 +122,55 @@ func DecodeMutation(raw json.RawMessage) (MutationInput, string, error) {
 		return input, "", errors.New("expected_revision is invalid")
 	}
 	return input, digest, nil
+}
+
+func DecodeConfigureOptions(raw json.RawMessage) (ConfigureOptionsInput, string, error) {
+	var input ConfigureOptionsInput
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if !bindingIDPattern.MatchString(input.BindingID) {
+		return input, "", errors.New("binding_id is invalid")
+	}
+	return input, digest, nil
+}
+
+func DecodeConfigure(raw json.RawMessage) (ConfigureInput, string, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return ConfigureInput{}, "", errors.New("arguments are invalid")
+	}
+	for _, name := range []string{"model", "reasoning_effort"} {
+		if value, present := fields[name]; present && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return ConfigureInput{}, "", fmt.Errorf("%s must not be null", name)
+		}
+	}
+	var input ConfigureInput
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if !bindingIDPattern.MatchString(input.BindingID) {
+		return input, "", errors.New("binding_id is invalid")
+	}
+	if input.ExpectedRevision < 1 || input.ExpectedRevision > MaximumSafeInteger {
+		return input, "", errors.New("expected_revision is invalid")
+	}
+	if input.Model == nil && input.ReasoningEffort == nil {
+		return input, "", errors.New("model or reasoning_effort is required")
+	}
+	if input.Model != nil && !validSetting(*input.Model, 128) {
+		return input, "", errors.New("model is invalid")
+	}
+	if input.ReasoningEffort != nil && !validSetting(*input.ReasoningEffort, 64) {
+		return input, "", errors.New("reasoning_effort is invalid")
+	}
+	return input, digest, nil
+}
+
+func validSetting(value string, maximum int) bool {
+	return value != "" && len(value) <= maximum && value == strings.TrimSpace(value) && !strings.ContainsRune(value, 0)
 }
 
 // EncodeCursor returns an opaque, versioned continuation cursor.
