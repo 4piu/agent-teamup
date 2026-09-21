@@ -281,7 +281,8 @@ func TestGeneratedCopilotExtensionHelloReadyAndGoodbye(t *testing.T) {
 	generated := plan.Changes[0].After
 	for _, required := range []string{
 		"within 5 seconds", "bridge.kill(\"SIGTERM\")", "bridge.kill(\"SIGKILL\")",
-		"newline + 1 > maxFrameBytes", "}, 1500);",
+		"newline + 1 > maxFrameBytes", "maxPayloadBytes", "hasExactKeys",
+		"startHeartbeat", "bridge.stdout.once(\"end\"", "}, 1500);",
 	} {
 		if !bytes.Contains(generated, []byte(required)) {
 			t.Fatalf("generated extension omitted %q", required)
@@ -346,6 +347,96 @@ func TestGeneratedCopilotExtensionHelloReadyAndGoodbye(t *testing.T) {
 	}
 	if err := goodbye.Validate(); err != nil || goodbye.Kind != "goodbye" {
 		t.Fatalf("goodbye = %+v, %v", goodbye, err)
+	}
+}
+
+func TestGeneratedCopilotExtensionKillsBridgeThatClosesOutput(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is unavailable")
+	}
+	root := t.TempDir()
+	pidPath := filepath.Join(root, "bridge.pid")
+	logPath := filepath.Join(root, "extension.log")
+	fakeTeamup := filepath.Join(root, "teamup")
+	bridge := strings.Join([]string{
+		"#!" + node,
+		"const { writeFileSync } = require(\"node:fs\");",
+		"process.on(\"SIGTERM\", () => {});",
+		"process.stdin.once(\"data\", (data) => {",
+		"  const hello = JSON.parse(String(data).split(\"\\n\")[0]);",
+		"  writeFileSync(process.env.TEAMUP_FAKE_PID, String(process.pid));",
+		"  process.stdout.write(JSON.stringify({ version: 1, kind: \"event\", method: \"bridge.ready\", payload: { adapter_id: \"teamup.copilot\", adapter_version: \"1\", native_subject: hello.payload.session_id, chat_enabled: false } }) + \"\\n\", () => process.stdout.end());",
+		"  setInterval(() => {}, 1000);",
+		"});",
+	}, "\n") + "\n"
+	if err := os.WriteFile(fakeTeamup, []byte(bridge), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	moduleDirectory := filepath.Join(root, "node_modules", "@github", "copilot-sdk")
+	if err := os.MkdirAll(moduleDirectory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	packageJSON := "{\"type\":\"module\",\"exports\":{\"./extension\":\"./extension.mjs\"}}\n"
+	if err := os.WriteFile(filepath.Join(moduleDirectory, "package.json"), []byte(packageJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fakeSDK := strings.Join([]string{
+		"import { appendFileSync } from \"node:fs\";",
+		"export async function joinSession() {",
+		"  return {",
+		"    sessionId: \"" + testCopilotSession + "\",",
+		"    log: async (message) => appendFileSync(process.env.TEAMUP_FAKE_LOG, String(message) + \"\\n\"),",
+		"    on: () => () => {},",
+		"  };",
+		"}",
+	}, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(moduleDirectory, "extension.mjs"), []byte(fakeSDK), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := PlanBootstrap(root, fakeTeamup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(root, plan); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, node, plan.Changes[0].Path)
+	command.Dir = root
+	command.Env = append(os.Environ(), "TEAMUP_FAKE_PID="+pidPath, "TEAMUP_FAKE_LOG="+logPath)
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var processOutput bytes.Buffer
+	command.Stdout = &processOutput
+	command.Stderr = &processOutput
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(1400*time.Millisecond, func() { _ = stdin.Close() })
+	if err := command.Wait(); err != nil {
+		t.Fatalf("output-close extension failed: %v\n%s", err, processOutput.String())
+	}
+	logged, err := os.ReadFile(logPath)
+	if err != nil || !bytes.Contains(logged, []byte("output closed unexpectedly")) {
+		t.Fatalf("output closure was not diagnosed: %q, %v", logged, err)
+	}
+	rawPID, err := os.ReadFile(pidPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(string(rawPID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, 0); err == nil || !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("output-closed bridge PID %d survived escalation: %v", pid, err)
 	}
 }
 

@@ -310,7 +310,7 @@ func runCopilotBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stdout, "The running Teamup server keeps its current adapter policy; restart it before attaching Copilot.")
 	}
 	if install {
-		_, _ = fmt.Fprintln(stdout, "Copilot CLI project extensions must be enabled and trusted by the harness; launch with --experimental or use Copilot's /experimental setting, then review the project extension before loading it.")
+		_, _ = fmt.Fprintln(stdout, "Copilot CLI project extensions must be enabled and trusted by the harness; launch with --experimental or use Copilot's /experimental on setting, then review the project extension before loading it.")
 	}
 	return ExitOK
 }
