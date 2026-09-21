@@ -19,6 +19,10 @@ func TestMigrationIdentityAndMonotonicSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	fresh, err := state.LoadSyncState(ctx)
+	if err != nil || fresh.DurableCursor != 0 || fresh.MessageWatermark != 0 || fresh.UpdatedAt.IsZero() {
+		t.Fatalf("fresh sync state = %#v, %v", fresh, err)
+	}
 	if err := state.SaveSyncState(ctx, 7, 4); err != nil {
 		t.Fatal(err)
 	}

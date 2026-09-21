@@ -102,11 +102,20 @@ CREATE TABLE sync_state (
   updated_at TEXT NOT NULL,
   FOREIGN KEY (singleton) REFERENCES bridge_identity(singleton) ON DELETE CASCADE
 ) STRICT;
-INSERT INTO bridge_identity(singleton, project_id, created_at) VALUES(1, ?, ?);
-INSERT INTO sync_state(singleton, durable_cursor, message_watermark, updated_at) VALUES(1, 0, 0, ?);
-PRAGMA user_version=1;
-`, store.projectID, formatTime(time.Now().UTC()), formatTime(time.Now().UTC())); err != nil {
+`); err != nil {
 			return fmt.Errorf("apply state migration 1: %w", err)
+		}
+		now := formatTime(time.Now().UTC())
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO bridge_identity(singleton, project_id, created_at) VALUES(1, ?, ?)`, store.projectID, now); err != nil {
+			return fmt.Errorf("initialize state identity: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sync_state(singleton, durable_cursor, message_watermark, updated_at) VALUES(1, 0, 0, ?)`, now); err != nil {
+			return fmt.Errorf("initialize synchronization state: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=1`); err != nil {
+			return fmt.Errorf("record state migration 1: %w", err)
 		}
 		if err := tx.Commit(); err != nil {
 			return err
