@@ -342,7 +342,7 @@
     {
       "id": "worker.configure",
       "version": 1,
-      "description": "Change future-turn model defaults on one exact idle managed conversation.",
+      "description": "Change future-turn model defaults on one exact managed conversation without interrupting active work.",
       "destructive": true,
       "allowed_callers": ["operator"],
       "input_schema": {
