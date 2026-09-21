@@ -28,6 +28,7 @@ var (
 	ErrReserved        = errors.New("binding mutation already reserved")
 	ErrCommandConflict = errors.New("command replay conflicts with the recorded operation")
 	ErrUnsafeState     = errors.New("binding state does not permit the operation")
+	ErrAlreadyAcquired = errors.New("binding controller is already acquired")
 	ErrIdentity        = errors.New("native conversation is already bound")
 	ErrPhase           = errors.New("operation journal phase conflict")
 )
@@ -53,6 +54,7 @@ type Journal struct {
 	CommandID, InputDigest, Operation, BindingID, Phase, CorrelationKey, Terminal, FailureCode, FailureSummary string
 	TargetRevision, ResultingRevision                                                                          int64
 	Result                                                                                                     json.RawMessage
+	ReportPending                                                                                              bool
 	CreatedAt, UpdatedAt                                                                                       time.Time
 }
 
@@ -212,7 +214,7 @@ func Open(ctx context.Context, path, projectID string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if existingVersion > 2 {
+	if existingVersion > 3 {
 		db.Close()
 		return nil, errors.New("state database schema is newer than this manager")
 	}
@@ -285,13 +287,14 @@ CREATE TABLE IF NOT EXISTS journals (
  command_id TEXT PRIMARY KEY, input_digest TEXT NOT NULL, operation TEXT NOT NULL, binding_id TEXT NOT NULL REFERENCES bindings(id),
  target_revision INTEGER NOT NULL, phase TEXT NOT NULL, correlation_key TEXT, terminal TEXT NOT NULL DEFAULT '', result BLOB,
  failure_code TEXT NOT NULL DEFAULT '', failure_summary TEXT NOT NULL DEFAULT '', resulting_revision INTEGER NOT NULL DEFAULT 0,
+	 report_pending INTEGER NOT NULL DEFAULT 0 CHECK(report_pending IN (0,1)),
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS bindings_created ON bindings(created_at,id);`
 	var version int
 	if err := s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version > 2 {
+	if version > 3 {
 		return errors.New("state database schema is newer than this manager")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -318,8 +321,13 @@ CREATE INDEX IF NOT EXISTS bindings_created ON bindings(created_at,id);`
 			}
 		}
 	}
-	if version < 2 {
-		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=2`); err != nil {
+	if version > 0 && version < 3 {
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE journals ADD COLUMN report_pending INTEGER NOT NULL DEFAULT 0 CHECK(report_pending IN (0,1))`); err != nil {
+			return err
+		}
+	}
+	if version < 3 {
+		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=3`); err != nil {
 			return err
 		}
 	}
@@ -427,7 +435,7 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 		if marshalErr != nil {
 			return Binding{}, Journal{}, false, marshalErr
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,terminal,result,resulting_revision,created_at,updated_at) VALUES(?,?,?,?,?,'terminal','succeeded',?,?,?,?)`, request.CommandID, request.InputDigest, request.Operation, b.ID, b.Revision, result, b.Revision, now, now)
+		_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,terminal,result,resulting_revision,report_pending,created_at,updated_at) VALUES(?,?,?,?,?,'terminal','succeeded',?,?,1,?,?)`, request.CommandID, request.InputDigest, request.Operation, b.ID, b.Revision, result, b.Revision, now, now)
 		if err != nil {
 			return Binding{}, Journal{}, false, err
 		}
@@ -471,6 +479,9 @@ func safeFor(operation string, b Binding) error {
 		return ErrUnsafeState
 	}
 	if operation == "controller.acquire" {
+		if b.ControllerState == "ready" {
+			return ErrAlreadyAcquired
+		}
 		if b.NativeLocator == "" || b.ControllerState != "none" || b.TurnState != "idle" || b.ConversationState != "available" {
 			return ErrUnsafeState
 		}
@@ -781,7 +792,8 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 	if count, _ := result.RowsAffected(); count != 1 {
 		return Binding{}, ErrReserved
 	}
-	_, e = tx.ExecContext(ctx, `UPDATE journals SET terminal=?,phase='terminal',result=?,failure_code=?,failure_summary=?,resulting_revision=?,updated_at=? WHERE command_id=?`, terminal, nullableBytes(patch.Result), patch.FailureCode, patch.FailureSummary, b.Revision, now, commandID)
+	reportPending := terminal == "succeeded" || terminal == "failed"
+	_, e = tx.ExecContext(ctx, `UPDATE journals SET terminal=?,phase='terminal',result=?,failure_code=?,failure_summary=?,resulting_revision=?,report_pending=?,updated_at=? WHERE command_id=?`, terminal, nullableBytes(patch.Result), patch.FailureCode, patch.FailureSummary, b.Revision, reportPending, now, commandID)
 	if e != nil {
 		return Binding{}, e
 	}
@@ -931,6 +943,49 @@ func (s *Store) ReconcileControllerAbsent(ctx context.Context, bindingID string,
 	return s.Get(ctx, binding.ID)
 }
 
+// ReconcileUnexpectedControllerExit records only the process fact proved by a
+// retained controller's Done signal. The exact conversation and member remain
+// unchanged; no native operation is started. A revision change means another
+// operation already owns the binding and must perform its own reconciliation.
+func (s *Store) ReconcileUnexpectedControllerExit(ctx context.Context, bindingID string, expectedRevision int64, evidence ControllerAbsenceEvidence) (Binding, error) {
+	if bindingID == "" || expectedRevision < 1 || evidence != EvidenceOwnedProcessAbsent {
+		return Binding{}, errors.New("explicit controller absence evidence is required")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Binding{}, err
+	}
+	defer tx.Rollback()
+	binding, err := getBindingTx(ctx, tx, bindingID)
+	if err != nil {
+		return Binding{}, err
+	}
+	if binding.Revision != expectedRevision {
+		return Binding{}, ErrRevision
+	}
+	if binding.ActiveCommandID != "" {
+		return Binding{}, ErrReserved
+	}
+	if binding.ControllerState != "ready" || binding.TurnState != "idle" {
+		return Binding{}, ErrUnsafeState
+	}
+	nowTime := time.Now().UTC()
+	stamp := nowTime.Format(time.RFC3339Nano)
+	const code = "controller_exited"
+	const summary = "the managed controller exited unexpectedly"
+	result, err := tx.ExecContext(ctx, `UPDATE bindings SET revision=revision+1,controller_state='none',turn_state='idle',attachment_state='unknown',availability_code='unknown',availability_observed_at=?,last_failure_at=?,last_failure_code=?,last_failure_summary=?,updated_at=? WHERE id=? AND revision=? AND active_command_id IS NULL AND controller_state='ready' AND turn_state='idle'`, stamp, stamp, code, summary, stamp, binding.ID, binding.Revision)
+	if err != nil {
+		return Binding{}, err
+	}
+	if count, _ := result.RowsAffected(); count != 1 {
+		return Binding{}, ErrRevision
+	}
+	if err = tx.Commit(); err != nil {
+		return Binding{}, err
+	}
+	return s.Get(ctx, binding.ID)
+}
+
 func (s *Store) Get(ctx context.Context, id string) (Binding, error) {
 	return scanBinding(s.db.QueryRowContext(ctx, bindingSelect+` WHERE id=?`, id))
 }
@@ -966,6 +1021,40 @@ func (s *Store) ListIncompleteJournals(ctx context.Context, limit int) ([]Journa
 	return result, rows.Err()
 }
 
+// ListPendingReports returns only locally proven terminal mutation outcomes
+// whose acknowledgement by Teamup has not yet been recorded. Uncertain local
+// outcomes are deliberately ineligible for late proof.
+func (s *Store) ListPendingReports(ctx context.Context, limit int) ([]Journal, error) {
+	if limit < 1 || limit > 1000 {
+		return nil, errors.New("pending report limit outside 1..1000")
+	}
+	rows, err := s.db.QueryContext(ctx, journalSelect+` WHERE report_pending=1 AND terminal IN ('succeeded','failed') ORDER BY created_at,command_id LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]Journal, 0)
+	for rows.Next() {
+		journal, scanErr := scanJournal(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		result = append(result, journal)
+	}
+	return result, rows.Err()
+}
+
+// MarkReportSettled durably records that Teamup accepted the result or proved
+// the command was already terminal. Commands without an eligible mutation
+// journal (including queries and uncertain outcomes) are intentional no-ops.
+func (s *Store) MarkReportSettled(ctx context.Context, commandID string) error {
+	if !commandIDPattern.MatchString(commandID) {
+		return errors.New("invalid command ID")
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE journals SET report_pending=0 WHERE command_id=? AND report_pending=1 AND terminal IN ('succeeded','failed')`, commandID)
+	return err
+}
+
 func (s *Store) List(ctx context.Context, after string, limit int) ([]Binding, string, error) {
 	if limit <= 0 || limit > 100 {
 		return nil, "", errors.New("limit outside 1..100")
@@ -992,7 +1081,7 @@ func (s *Store) List(ctx context.Context, after string, limit int) ([]Binding, s
 }
 
 const bindingSelect = `SELECT id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,COALESCE(native_locator,''),COALESCE(member_id,''),workspace,profile_snapshot,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,COALESCE(effective_model,''),COALESCE(effective_reasoning_effort,''),COALESCE(effective_sandbox,''),COALESCE(effective_account_context,''),COALESCE(effective_settings_observed_at,''),COALESCE(availability_retry_at,''),COALESCE(availability_summary,''),COALESCE(active_command_id,''),created_at,updated_at,COALESCE(availability_observed_at,''),COALESCE(last_acquired_at,''),COALESCE(last_released_at,''),COALESCE(last_online_at,''),COALESCE(last_failure_at,''),COALESCE(last_failure_code,''),COALESCE(last_failure_summary,'') FROM bindings`
-const journalSelect = `SELECT command_id,input_digest,operation,binding_id,target_revision,phase,COALESCE(correlation_key,''),terminal,COALESCE(result,''),failure_code,failure_summary,resulting_revision,created_at,updated_at FROM journals`
+const journalSelect = `SELECT command_id,input_digest,operation,binding_id,target_revision,phase,COALESCE(correlation_key,''),terminal,COALESCE(result,''),failure_code,failure_summary,resulting_revision,report_pending,created_at,updated_at FROM journals`
 
 type scanner interface{ Scan(...any) error }
 
@@ -1025,7 +1114,7 @@ func scanJournal(r scanner) (Journal, error) {
 	var j Journal
 	var c, u string
 	var result []byte
-	e := r.Scan(&j.CommandID, &j.InputDigest, &j.Operation, &j.BindingID, &j.TargetRevision, &j.Phase, &j.CorrelationKey, &j.Terminal, &result, &j.FailureCode, &j.FailureSummary, &j.ResultingRevision, &c, &u)
+	e := r.Scan(&j.CommandID, &j.InputDigest, &j.Operation, &j.BindingID, &j.TargetRevision, &j.Phase, &j.CorrelationKey, &j.Terminal, &result, &j.FailureCode, &j.FailureSummary, &j.ResultingRevision, &j.ReportPending, &c, &u)
 	if e == nil {
 		j.Result = append(json.RawMessage(nil), result...)
 		j.CreatedAt, _ = time.Parse(time.RFC3339Nano, c)

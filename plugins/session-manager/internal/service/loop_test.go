@@ -15,6 +15,10 @@ type fakeClient struct {
 	command          *teamup.Command
 	publishes        int
 	reports          []string
+	pending          []PendingReport
+	settled          []string
+	reportErr        error
+	settleErr        error
 	failPublishAfter int
 }
 
@@ -39,20 +43,48 @@ func (client *fakeClient) Claim(context.Context) (*teamup.Command, error) {
 }
 func (client *fakeClient) ReportSuccess(_ context.Context, id string, _ any) error {
 	client.record("succeeded:" + id)
-	return nil
+	return client.reportError()
 }
 func (client *fakeClient) ReportFailure(_ context.Context, id, _, _ string) error {
 	client.record("failed:" + id)
-	return nil
+	return client.reportError()
 }
 func (client *fakeClient) ReportUnknown(_ context.Context, id, _, _ string) error {
 	client.record("outcome_unknown:" + id)
-	return nil
+	return client.reportError()
 }
 func (client *fakeClient) record(value string) {
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	client.reports = append(client.reports, value)
+}
+
+func (client *fakeClient) reportError() error {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	return client.reportErr
+}
+
+func (client *fakeClient) ListPendingReports(context.Context, int) ([]PendingReport, error) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	return append([]PendingReport(nil), client.pending...), nil
+}
+
+func (client *fakeClient) MarkReportSettled(_ context.Context, commandID string) error {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.settleErr != nil {
+		return client.settleErr
+	}
+	client.settled = append(client.settled, commandID)
+	for index, pending := range client.pending {
+		if pending.CommandID == commandID {
+			client.pending = append(client.pending[:index], client.pending[index+1:]...)
+			break
+		}
+	}
+	return nil
 }
 
 type handlerFunc func(context.Context, teamup.Command) Outcome
@@ -70,7 +102,7 @@ func TestRunHeartbeatsDuringOneLongCommandAndReports(t *testing.T) {
 	})
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(ctx, client, handler, Options{HeartbeatInterval: 100 * time.Millisecond, ClaimInterval: 10 * time.Millisecond})
+		done <- Run(ctx, client, handler, client, Options{HeartbeatInterval: 100 * time.Millisecond, ClaimInterval: 10 * time.Millisecond})
 	}()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
@@ -118,7 +150,7 @@ func TestRunSurfacesHeartbeatFailure(t *testing.T) {
 	client := &fakeClient{failPublishAfter: 2}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	err := Run(ctx, client, handlerFunc(func(context.Context, teamup.Command) Outcome { return Outcome{} }), Options{HeartbeatInterval: 100 * time.Millisecond, ClaimInterval: 200 * time.Millisecond})
+	err := Run(ctx, client, handlerFunc(func(context.Context, teamup.Command) Outcome { return Outcome{} }), client, Options{HeartbeatInterval: 100 * time.Millisecond, ClaimInterval: 200 * time.Millisecond})
 	if err == nil {
 		t.Fatal("heartbeat failure was hidden")
 	}
@@ -144,7 +176,7 @@ func TestCancellationDuringCommandDoesNotAttemptStaleReport(t *testing.T) {
 		return Outcome{Terminal: "outcome_unknown", Code: "shutdown", Summary: "service is stopping"}
 	})
 	go func() {
-		done <- Run(ctx, client, handler, Options{HeartbeatInterval: 100 * time.Millisecond, ClaimInterval: 10 * time.Millisecond})
+		done <- Run(ctx, client, handler, client, Options{HeartbeatInterval: 100 * time.Millisecond, ClaimInterval: 10 * time.Millisecond})
 	}()
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -153,5 +185,100 @@ func TestCancellationDuringCommandDoesNotAttemptStaleReport(t *testing.T) {
 	defer client.mu.Unlock()
 	if len(client.reports) != 0 {
 		t.Fatalf("reported through cancelled session: %#v", client.reports)
+	}
+}
+
+func TestRunRecoversDurableTerminalAfterReportLossWithoutReplayingHandler(t *testing.T) {
+	const commandID = "cmd_0123456789abcdefghjkmnpqrs"
+	reportLost := errors.New("report response lost")
+	client := &fakeClient{command: &teamup.Command{ID: commandID}, reportErr: reportLost}
+	handled := 0
+	handler := handlerFunc(func(context.Context, teamup.Command) Outcome {
+		handled++
+		outcome := Outcome{Terminal: "succeeded", Result: map[string]bool{"ok": true}}
+		client.mu.Lock()
+		client.pending = []PendingReport{{CommandID: commandID, Outcome: outcome}}
+		client.mu.Unlock()
+		return outcome
+	})
+	if err := Run(context.Background(), client, handler, client, Options{HeartbeatInterval: time.Second, ClaimInterval: 10 * time.Millisecond}); !errors.Is(err, reportLost) {
+		t.Fatalf("first run error=%v", err)
+	}
+	if handled != 1 {
+		t.Fatalf("handler calls=%d", handled)
+	}
+
+	client.mu.Lock()
+	client.reportErr = nil
+	client.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, client, handler, client, Options{HeartbeatInterval: time.Second, ClaimInterval: 10 * time.Millisecond})
+	}()
+	deadline := time.Now().Add(time.Second)
+	for {
+		client.mu.Lock()
+		settled := len(client.settled) == 1 && len(client.pending) == 0
+		client.mu.Unlock()
+		if settled {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("restart did not settle the pending report")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if handled != 1 {
+		t.Fatalf("recovery replayed handler: calls=%d", handled)
+	}
+	client.mu.Lock()
+	reportsAfterRecovery := len(client.reports)
+	client.mu.Unlock()
+	if err := recoverPendingReports(context.Background(), client, client); err != nil {
+		t.Fatal(err)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.reports) != reportsAfterRecovery {
+		t.Fatalf("settled historical result was replayed: before=%d after=%d", reportsAfterRecovery, len(client.reports))
+	}
+}
+
+func TestPendingReportConflictSettlesButOtherErrorsRemainVisible(t *testing.T) {
+	const commandID = "cmd_0123456789abcdefghjkmnpqrs"
+	outcome := Outcome{Terminal: "failed", Code: "definite", Summary: "no effect"}
+	client := &fakeClient{pending: []PendingReport{{CommandID: commandID, Outcome: outcome}}, reportErr: teamup.ErrCommandAlreadyTerminal}
+	if err := recoverPendingReports(context.Background(), client, client); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.settled) != 1 || len(client.pending) != 0 {
+		t.Fatalf("conflict not settled: settled=%v pending=%v", client.settled, client.pending)
+	}
+
+	visible := errors.New("transport unavailable")
+	client = &fakeClient{pending: []PendingReport{{CommandID: commandID, Outcome: outcome}}, reportErr: visible}
+	if err := recoverPendingReports(context.Background(), client, client); !errors.Is(err, visible) {
+		t.Fatalf("other report error=%v", err)
+	}
+	if len(client.settled) != 0 || len(client.pending) != 1 {
+		t.Fatalf("failed attempt was settled: settled=%v pending=%v", client.settled, client.pending)
+	}
+}
+
+func TestPendingReportRejectsUnknownWithoutSending(t *testing.T) {
+	client := &fakeClient{pending: []PendingReport{{
+		CommandID: "cmd_0123456789abcdefghjkmnpqrs",
+		Outcome:   Outcome{Terminal: "outcome_unknown", Code: "lost", Summary: "uncertain"},
+	}}}
+	if err := recoverPendingReports(context.Background(), client, client); err == nil {
+		t.Fatal("uncertain local terminal accepted as late proof")
+	}
+	if len(client.reports) != 0 || len(client.settled) != 0 {
+		t.Fatalf("uncertain terminal was sent: reports=%v settled=%v", client.reports, client.settled)
 	}
 }

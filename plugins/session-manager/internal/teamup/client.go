@@ -19,6 +19,23 @@ const (
 	requestTimeout       = 15 * time.Second
 )
 
+var ErrCommandAlreadyTerminal = errors.New("service command is already terminal")
+
+// ResponseError preserves the bounded public error identity needed for safe
+// command-result recovery while keeping all other API failures visible.
+type ResponseError struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (failure *ResponseError) Error() string {
+	if failure.Code == "" {
+		return fmt.Sprintf("Teamup API returned HTTP %d", failure.Status)
+	}
+	return fmt.Sprintf("Teamup API returned HTTP %d: %s: %s", failure.Status, failure.Code, failure.Message)
+}
+
 // PublishedOperation is the runtime-selected subset of the manifest catalog.
 type PublishedOperation struct {
 	ID             string   `json:"id"`
@@ -143,8 +160,13 @@ func (client *Client) report(ctx context.Context, commandID string, body []byte)
 	if commandID == "" || strings.Contains(commandID, "/") {
 		return errors.New("invalid command ID")
 	}
-	return client.request(ctx, http.MethodPost,
+	err := client.request(ctx, http.MethodPost,
 		"/v1/service-commands/"+url.PathEscape(commandID)+":report-result", body, http.StatusOK, nil)
+	var responseError *ResponseError
+	if errors.As(err, &responseError) && responseError.Status == http.StatusConflict && responseError.Code == "resource_conflict" {
+		return ErrCommandAlreadyTerminal
+	}
+	return err
 }
 
 func (client *Client) request(ctx context.Context, method, path string, body []byte, wanted int, target any) error {
@@ -195,7 +217,18 @@ func (client *Client) do(ctx context.Context, method, path string, body []byte, 
 		return response.StatusCode, nil
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return 0, fmt.Errorf("Teamup API returned HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(data)))
+		failure := &ResponseError{Status: response.StatusCode}
+		var envelope struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(data, &envelope) == nil {
+			failure.Code = envelope.Error.Code
+			failure.Message = envelope.Error.Message
+		}
+		return 0, failure
 	}
 	if target != nil {
 		decoder := json.NewDecoder(bytes.NewReader(data))

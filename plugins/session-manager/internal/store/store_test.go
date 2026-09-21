@@ -380,6 +380,106 @@ func TestIncompleteJournalListIsBounded(t *testing.T) {
 	}
 }
 
+func TestPendingReportsIncludeOnlyProvenUnsettledTerminals(t *testing.T) {
+	s := testStore(t, testProjectID)
+	succeeded := managed(t, s, "cmd_report_success")
+	failedRequest := spawn("cmd_report_failure")
+	if _, _, _, err := s.CreateSpawn(context.Background(), failedRequest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReconcileAbandoned(context.Background(), failedRequest.CommandID, EvidenceNoEffect, Patch{FailureCode: "no_effect", FailureSummary: "nothing happened"}); err != nil {
+		t.Fatal(err)
+	}
+	unknownRequest := spawn("cmd_report_unknown")
+	if _, _, _, err := s.CreateSpawn(context.Background(), unknownRequest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReconcileAbandoned(context.Background(), unknownRequest.CommandID, EvidenceUnknown, Patch{}); err != nil {
+		t.Fatal(err)
+	}
+
+	pending, err := s.ListPendingReports(context.Background(), 100)
+	if err != nil || len(pending) != 2 {
+		t.Fatalf("pending=%+v err=%v", pending, err)
+	}
+	byID := map[string]Journal{}
+	for _, journal := range pending {
+		byID[journal.CommandID] = journal
+	}
+	if journal := byID["cmd_report_success"]; journal.Terminal != "succeeded" || !journal.ReportPending || len(journal.Result) == 0 || journal.BindingID != succeeded.ID {
+		t.Fatalf("successful report=%+v", journal)
+	}
+	if journal := byID["cmd_report_failure"]; journal.Terminal != "failed" || !journal.ReportPending || journal.FailureCode != "no_effect" || journal.FailureSummary != "nothing happened" {
+		t.Fatalf("failed report=%+v", journal)
+	}
+	if _, exists := byID[unknownRequest.CommandID]; exists {
+		t.Fatal("uncertain terminal was eligible for late proof")
+	}
+	if err = s.MarkReportSettled(context.Background(), "cmd_report_success"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.MarkReportSettled(context.Background(), "cmd_query_without_journal"); err != nil {
+		t.Fatalf("untracked query settlement=%v", err)
+	}
+	pending, err = s.ListPendingReports(context.Background(), 100)
+	if err != nil || len(pending) != 1 || pending[0].CommandID != "cmd_report_failure" {
+		t.Fatalf("after settlement=%+v err=%v", pending, err)
+	}
+	for _, limit := range []int{0, 1001} {
+		if _, err = s.ListPendingReports(context.Background(), limit); err == nil {
+			t.Fatalf("accepted invalid pending report limit %d", limit)
+		}
+	}
+}
+
+func TestPendingReportSurvivesReopenUntilDurablySettled(t *testing.T) {
+	ctx := context.Background()
+	directory := t.TempDir()
+	if err := os.Chmod(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, "state.sqlite3")
+	state, err := Open(ctx, path, testProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := spawn("cmd_durable_report")
+	if _, _, _, err = state.CreateSpawn(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = state.ReconcileAbandoned(ctx, request.CommandID, EvidenceNoEffect, Patch{FailureCode: "no_effect", FailureSummary: "nothing happened"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = state.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	state, err = Open(ctx, path, testProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := state.ListPendingReports(ctx, 100)
+	if err != nil || len(pending) != 1 || pending[0].CommandID != request.CommandID || pending[0].Terminal != "failed" {
+		t.Fatalf("reopened pending=%+v err=%v", pending, err)
+	}
+	if err = state.MarkReportSettled(ctx, request.CommandID); err != nil {
+		t.Fatal(err)
+	}
+	if err = state.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	state, err = Open(ctx, path, testProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	pending, err = state.ListPendingReports(ctx, 100)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("settled report replayed after reopen: %+v %v", pending, err)
+	}
+}
+
 func TestPartialSpawnLookupAndReconciliationEvidence(t *testing.T) {
 	s := testStore(t, testProjectID)
 	b, _, _, _ := s.CreateSpawn(context.Background(), spawn("cmd_failed"))
@@ -607,6 +707,8 @@ CREATE TABLE journals (
  target_revision INTEGER NOT NULL, phase TEXT NOT NULL, terminal TEXT NOT NULL DEFAULT '', result BLOB,
  failure_code TEXT NOT NULL DEFAULT '', failure_summary TEXT NOT NULL DEFAULT '', resulting_revision INTEGER NOT NULL DEFAULT 0,
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,terminal,result,resulting_revision,created_at,updated_at)
+VALUES('cmd_legacy_terminal','` + strings.Repeat("0", 64) + `','worker.spawn','legacy',0,'terminal','succeeded','{}',1,'2026-09-20T00:00:00Z','2026-09-20T00:00:00Z');
 PRAGMA user_version=1;`)
 	if closeErr := db.Close(); err != nil || closeErr != nil {
 		t.Fatalf("create v1 database: %v", errors.Join(err, closeErr))
@@ -620,12 +722,12 @@ PRAGMA user_version=1;`)
 	}
 	defer s.Close()
 	var version int
-	if err = s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != 2 {
+	if err = s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != 3 {
 		t.Fatalf("migrated version=%d err=%v", version, err)
 	}
 	for table, columns := range map[string][]string{
 		"bindings": {"availability_retry_at", "availability_summary", "effective_model", "effective_reasoning_effort", "effective_sandbox", "effective_account_context", "effective_settings_observed_at"},
-		"journals": {"correlation_key"},
+		"journals": {"correlation_key", "report_pending"},
 	} {
 		rows, err := s.db.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
 		if err != nil {
@@ -649,6 +751,10 @@ PRAGMA user_version=1;`)
 				t.Fatalf("migration omitted %s.%s", table, column)
 			}
 		}
+	}
+	pending, err := s.ListPendingReports(ctx, 100)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("legacy terminal became pending: %+v %v", pending, err)
 	}
 }
 

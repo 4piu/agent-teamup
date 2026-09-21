@@ -29,6 +29,31 @@ type environment func(string) string
 type workingDirectory func() (string, error)
 type serviceRunner func(context.Context) error
 
+type durableReports struct{ state *store.Store }
+
+func (reports durableReports) ListPendingReports(ctx context.Context, limit int) ([]service.PendingReport, error) {
+	journals, err := reports.state.ListPendingReports(ctx, limit)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]service.PendingReport, 0, len(journals))
+	for _, journal := range journals {
+		outcome := service.Outcome{Terminal: journal.Terminal}
+		if journal.Terminal == "succeeded" {
+			outcome.Result = journal.Result
+		} else {
+			outcome.Code = journal.FailureCode
+			outcome.Summary = journal.FailureSummary
+		}
+		result = append(result, service.PendingReport{CommandID: journal.CommandID, Outcome: outcome})
+	}
+	return result, nil
+}
+
+func (reports durableReports) MarkReportSettled(ctx context.Context, commandID string) error {
+	return reports.state.MarkReportSettled(ctx, commandID)
+}
+
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv environment, getwd workingDirectory, runService serviceRunner) int {
 	if len(args) == 0 {
 		if runService == nil || runService(ctx) != nil {
@@ -115,7 +140,7 @@ func runService(ctx context.Context) error {
 	}
 	defer client.Close()
 	handler := manager.Handler{Queries: state, Mutator: native}
-	runErr := service.Run(ctx, client, handler, service.Options{HeartbeatInterval: time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond})
+	runErr := service.Run(ctx, client, handler, durableReports{state: state}, service.Options{HeartbeatInterval: time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond})
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	closeErr := native.CloseOwned(shutdownCtx)
 	cancel()

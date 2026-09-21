@@ -3,6 +3,7 @@ package teamup
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -76,6 +77,36 @@ func TestClientClaimEmpty(t *testing.T) {
 	command, err := client.Claim(context.Background())
 	if err != nil || command != nil {
 		t.Fatalf("empty claim = %#v, %v", command, err)
+	}
+}
+
+func TestReportClassifiesOnlyTerminalStateConflict(t *testing.T) {
+	document, err := DecodeBootstrap(strings.NewReader(validBootstrap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	responses := []*http.Response{
+		response(http.StatusConflict, `{"error":{"code":"resource_conflict","message":"already terminal","details":{}}}`),
+		response(http.StatusConflict, `{"error":{"code":"revision_conflict","message":"other conflict","details":{}}}`),
+		response(http.StatusServiceUnavailable, `{"error":{"code":"service_unavailable","message":"offline","details":{}}}`),
+	}
+	client := &Client{document: document, http: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		result := responses[0]
+		responses = responses[1:]
+		return result, nil
+	})}}
+	if err = client.ReportSuccess(context.Background(), "cmd_terminal", map[string]bool{"ok": true}); !errors.Is(err, ErrCommandAlreadyTerminal) {
+		t.Fatalf("terminal conflict=%v", err)
+	}
+	if err = client.ReportSuccess(context.Background(), "cmd_revision", map[string]bool{"ok": true}); errors.Is(err, ErrCommandAlreadyTerminal) || err == nil {
+		t.Fatalf("other conflict=%v", err)
+	}
+	var responseError *ResponseError
+	if !errors.As(err, &responseError) || responseError.Code != "revision_conflict" || responseError.Status != http.StatusConflict {
+		t.Fatalf("typed conflict=%#v %v", responseError, err)
+	}
+	if err = client.ReportSuccess(context.Background(), "cmd_offline", map[string]bool{"ok": true}); err == nil || errors.Is(err, ErrCommandAlreadyTerminal) {
+		t.Fatalf("service error=%v", err)
 	}
 }
 

@@ -30,6 +30,16 @@ type Handler interface {
 	Handle(context.Context, teamup.Command) Outcome
 }
 
+type PendingReport struct {
+	CommandID string
+	Outcome   Outcome
+}
+
+type ReportStore interface {
+	ListPendingReports(context.Context, int) ([]PendingReport, error)
+	MarkReportSettled(context.Context, string) error
+}
+
 type Outcome struct {
 	Terminal string
 	Result   any
@@ -42,9 +52,9 @@ type Options struct {
 	ClaimInterval     time.Duration
 }
 
-func Run(ctx context.Context, client Client, handler Handler, options Options) error {
-	if client == nil || handler == nil {
-		return errors.New("service client and handler are required")
+func Run(ctx context.Context, client Client, handler Handler, reports ReportStore, options Options) error {
+	if client == nil || handler == nil || reports == nil {
+		return errors.New("service client, handler, and report store are required")
 	}
 	if options.HeartbeatInterval < 100*time.Millisecond || options.HeartbeatInterval > 5*time.Minute {
 		return errors.New("heartbeat interval is outside the supported bound")
@@ -62,6 +72,9 @@ func Run(ctx context.Context, client Client, handler Handler, options Options) e
 	defer cancel()
 	heartbeatErrors := make(chan error, 1)
 	go heartbeat(runCtx, client, options.HeartbeatInterval, heartbeatErrors)
+	if err := recoverPendingReports(ctx, client, reports); err != nil {
+		return err
+	}
 	claimTicker := time.NewTicker(options.ClaimInterval)
 	defer claimTicker.Stop()
 	for {
@@ -82,11 +95,45 @@ func Run(ctx context.Context, client Client, handler Handler, options Options) e
 			if ctx.Err() != nil {
 				return nil
 			}
-			if err := report(ctx, client, command.ID, outcome); err != nil {
+			if err := reportAndSettle(ctx, client, reports, command.ID, outcome); err != nil {
 				return err
 			}
 		}
 	}
+}
+
+func recoverPendingReports(ctx context.Context, client Client, reports ReportStore) error {
+	for {
+		pending, err := reports.ListPendingReports(ctx, 1000)
+		if err != nil {
+			return fmt.Errorf("read pending service-command reports: %w", err)
+		}
+		if len(pending) == 0 {
+			return nil
+		}
+		for _, item := range pending {
+			if item.CommandID == "" {
+				return errors.New("pending service-command report has no command ID")
+			}
+			if item.Outcome.Terminal != "succeeded" && item.Outcome.Terminal != "failed" {
+				return fmt.Errorf("pending service-command report %s has ineligible terminal %q", item.CommandID, item.Outcome.Terminal)
+			}
+			if err := reportAndSettle(ctx, client, reports, item.CommandID, item.Outcome); err != nil {
+				return fmt.Errorf("recover pending service-command report: %w", err)
+			}
+		}
+	}
+}
+
+func reportAndSettle(ctx context.Context, client Client, reports ReportStore, commandID string, outcome Outcome) error {
+	err := report(ctx, client, commandID, outcome)
+	if err != nil && !errors.Is(err, teamup.ErrCommandAlreadyTerminal) {
+		return err
+	}
+	if err := reports.MarkReportSettled(ctx, commandID); err != nil {
+		return fmt.Errorf("mark service command %s report settled: %w", commandID, err)
+	}
+	return nil
 }
 
 func heartbeat(ctx context.Context, client Client, interval time.Duration, failures chan<- error) {
