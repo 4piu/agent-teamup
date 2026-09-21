@@ -75,6 +75,20 @@ func (session *fakeSession) Run(ctx context.Context, handler EventHandler) error
 	return ctx.Err()
 }
 
+func (session *fakeSession) DeferInteraction(context.Context, InteractionRef) error { return nil }
+
+func (session *fakeSession) RespondInteraction(context.Context, InteractionRef, string) error {
+	return nil
+}
+
+func (session *fakeSession) CompleteDeferredInteraction(context.Context, InteractionRef, string) (string, error) {
+	return "1", nil
+}
+
+func (session *fakeSession) SendChannelMessage(context.Context, OutboundMessage) (string, error) {
+	return "1", nil
+}
+
 func (session *fakeSession) Close() error {
 	session.owner.mu.Lock()
 	defer session.owner.mu.Unlock()

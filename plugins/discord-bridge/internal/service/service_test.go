@@ -133,6 +133,16 @@ func (session immediateSession) Run(ctx context.Context, _ discord.EventHandler)
 	}
 	return session.runErr
 }
+func (immediateSession) DeferInteraction(context.Context, discord.InteractionRef) error { return nil }
+func (immediateSession) RespondInteraction(context.Context, discord.InteractionRef, string) error {
+	return nil
+}
+func (immediateSession) CompleteDeferredInteraction(context.Context, discord.InteractionRef, string) (string, error) {
+	return "1", nil
+}
+func (immediateSession) SendChannelMessage(context.Context, discord.OutboundMessage) (string, error) {
+	return "1", nil
+}
 func (immediateSession) Close() error { return nil }
 
 func TestRunTreatsNilLoopExitAsFatal(t *testing.T) {

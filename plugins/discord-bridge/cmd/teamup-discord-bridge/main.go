@@ -25,6 +25,14 @@ func main() {
 	}
 }
 
+// unavailableAdapter keeps the process fail-closed until checkpoint 5 wires
+// real command and forwarding handlers to the exercised production transport.
+type unavailableAdapter struct{}
+
+func (unavailableAdapter) Open(context.Context, discord.OpenRequest) (discord.Session, error) {
+	return nil, errors.New("production Discord behavior is not implemented")
+}
+
 func run(ctx context.Context, adapter discord.Adapter) error {
 	bootstrap, err := teamup.ReadBootstrap()
 	if err != nil {
@@ -54,12 +62,4 @@ func run(ctx context.Context, adapter discord.Adapter) error {
 		HandleDiscord: func(context.Context, discord.Event) error { return nil },
 		HandleTeamup:  func(context.Context, teamup.Event) error { return nil },
 	})
-}
-
-// unavailableAdapter keeps checkpoint 4 separately buildable without pinning
-// a provider dependency before its concrete API boundary is exercised.
-type unavailableAdapter struct{}
-
-func (unavailableAdapter) Open(context.Context, discord.OpenRequest) (discord.Session, error) {
-	return nil, errors.New("production Discord adapter is not implemented")
 }

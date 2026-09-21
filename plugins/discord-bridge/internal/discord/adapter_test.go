@@ -36,7 +36,7 @@ func TestValidateIdentityExactProfile(t *testing.T) {
 
 func TestFakeIsDeterministicAndRecordsOpen(t *testing.T) {
 	fake := &Fake{IdentityDoc: validIdentity(), RunError: errors.New("stop")}
-	fake.Queue(Event{Kind: "interaction", ID: "2"}, Event{Kind: "interaction", ID: "1"})
+	fake.Queue(Event{ID: "2", Command: CommandStatus}, Event{ID: "1", Command: CommandRecent})
 	request := validOpenRequest()
 	session, err := fake.Open(context.Background(), request)
 	if err != nil {

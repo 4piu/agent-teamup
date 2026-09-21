@@ -9,6 +9,14 @@ import (
 
 const GatewayIntentsNone uint64 = 0
 
+const (
+	MaximumInteractionTokenBytes = 4096
+	MaximumResponseBytes         = 2000
+	MaximumOptionCount           = 25
+	MaximumOptionNameBytes       = 32
+	MaximumOptionStringBytes     = 2000
+)
+
 type OpenRequest struct {
 	Token       string
 	GuildID     string
@@ -27,12 +35,51 @@ type Identity struct {
 	CanSendMessages bool
 }
 
-// Event is deliberately provider-neutral and bounded. Checkpoint 5 will add
-// the selected structured application-command payloads without exposing a
-// Discord client library to the service package.
+type Command string
+
+const (
+	CommandSend   Command = "send"
+	CommandStatus Command = "status"
+	CommandRecent Command = "recent"
+)
+
+type OptionKind string
+
+const (
+	OptionKindString  OptionKind = "string"
+	OptionKindInteger OptionKind = "integer"
+)
+
+type Option struct {
+	Name    string
+	Kind    OptionKind
+	String  string
+	Integer int64
+}
+
+// Event is deliberately provider-neutral and bounded. Token is memory-only
+// response authority and must never be persisted or logged.
 type Event struct {
-	Kind string
-	ID   string
+	ID            string
+	ApplicationID string
+	GuildID       string
+	ChannelID     string
+	UserID        string
+	Token         string
+	Command       Command
+	Options       []Option
+	Malformed     bool
+}
+
+type InteractionRef struct {
+	ID            string
+	ApplicationID string
+	Token         string
+}
+
+type OutboundMessage struct {
+	Content string
+	Nonce   string
 }
 
 type EventHandler func(context.Context, Event) error
@@ -44,6 +91,10 @@ type Adapter interface {
 type Session interface {
 	Identity(context.Context) (Identity, error)
 	Run(context.Context, EventHandler) error
+	DeferInteraction(context.Context, InteractionRef) error
+	RespondInteraction(context.Context, InteractionRef, string) error
+	CompleteDeferredInteraction(context.Context, InteractionRef, string) (string, error)
+	SendChannelMessage(context.Context, OutboundMessage) (string, error)
 	Close() error
 }
 
