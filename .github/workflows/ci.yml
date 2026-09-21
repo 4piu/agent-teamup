@@ -30,6 +30,7 @@ jobs:
           (cd conformance/fixture-client && GOWORK=off go mod download && GOWORK=off go mod verify)
           (cd conformance/fixture-plugin && GOWORK=off go mod download && GOWORK=off go mod verify)
           (cd conformance/fixture-codex-app-server && GOWORK=off go mod download && GOWORK=off go mod verify)
+          (cd plugins/discord-bridge && GOWORK=off go mod download && GOWORK=off go mod verify)
           (cd plugins/session-manager && GOWORK=off go mod download && GOWORK=off go mod verify)
           (cd plugins/webui && GOWORK=off go mod download && GOWORK=off go mod verify)
       - name: Check formatting
@@ -62,6 +63,7 @@ jobs:
           (cd conformance/fixture-client && GOWORK=off go vet ./...)
           (cd conformance/fixture-plugin && GOWORK=off go vet ./...)
           (cd conformance/fixture-codex-app-server && GOWORK=off go vet ./...)
+          (cd plugins/discord-bridge && GOWORK=off go vet ./... && GOWORK=off go vet -tags teamup_discord_fixture ./...)
           (cd plugins/session-manager && GOWORK=off go vet ./...)
           (cd plugins/webui && GOWORK=off go vet ./...)
       - name: Enforce first-party plugin public API boundary
@@ -69,6 +71,10 @@ jobs:
         run: |
           if (cd plugins/session-manager && GOWORK=off go list -deps ./...) | rg -q '^github.com/4piu/agent-teamup/internal/'; then
             echo "session-manager imports core internal packages"
+            exit 1
+          fi
+          if (cd plugins/discord-bridge && GOWORK=off go list -deps ./...) | rg -q '^github.com/4piu/agent-teamup/internal/'; then
+            echo "discord-bridge imports core internal packages"
             exit 1
           fi
           if (cd plugins/webui && GOWORK=off go list -deps ./...) | rg -q '^github.com/4piu/agent-teamup/internal/'; then
@@ -86,6 +92,7 @@ jobs:
           (cd conformance/fixture-client && GOWORK=off go test ./...)
           (cd conformance/fixture-plugin && GOWORK=off go test ./...)
           (cd conformance/fixture-codex-app-server && GOWORK=off go test ./...)
+          (cd plugins/discord-bridge && GOWORK=off go test ./... && GOWORK=off go test -tags teamup_discord_fixture ./...)
           (cd plugins/session-manager && GOWORK=off go test ./...)
           (cd plugins/webui && GOWORK=off go test ./...)
       - name: Race-sensitive core tests
@@ -99,6 +106,7 @@ jobs:
           (cd conformance/fixture-client && GOWORK=off go test -race ./...)
           (cd conformance/fixture-plugin && GOWORK=off go test -race ./...)
           (cd conformance/fixture-codex-app-server && GOWORK=off go test -race ./...)
+          (cd plugins/discord-bridge && GOWORK=off go test -race ./... && GOWORK=off go test -race -tags teamup_discord_fixture ./...)
           (cd plugins/session-manager && GOWORK=off go test -race ./...)
           (cd plugins/webui && GOWORK=off go test -race ./...)
       - name: CGO-disabled test and static build
@@ -114,5 +122,11 @@ jobs:
           (cd conformance/fixture-client && GOWORK=off go test ./... && GOWORK=off go build -o /tmp/teamup-fixture-client .)
           (cd conformance/fixture-plugin && GOWORK=off go test ./... && GOWORK=off go build -o /tmp/teamup-fixture-plugin .)
           (cd conformance/fixture-codex-app-server && GOWORK=off go test ./... && GOWORK=off go build -o /tmp/teamup-fixture-codex-app-server .)
+          (cd plugins/discord-bridge && GOWORK=off go test ./... && GOWORK=off go build -trimpath -ldflags='-s -w' -o /tmp/teamup-discord-bridge ./cmd/teamup-discord-bridge)
+          file /tmp/teamup-discord-bridge | grep -q 'statically linked'
+          if ldd /tmp/teamup-discord-bridge; then
+            echo "discord bridge unexpectedly has dynamic dependencies"
+            exit 1
+          fi
           (cd plugins/session-manager && GOWORK=off go test ./...)
           (cd plugins/webui && GOWORK=off go test ./... && GOWORK=off go build -o /tmp/teamup-webui ./cmd/teamup-webui)
