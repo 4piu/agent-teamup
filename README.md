@@ -1,6 +1,10 @@
 # Agent Teamup
 
-Agent Teamup is being built as a local, project-scoped chat system for human and coding-agent teams. The provider-independent core alpha now includes the project server lifecycle, durable room domain, public HTTP/SSE contract, live agent status, human chat CLI, connector-advertised delivery contracts, and deterministic delivery execution and recovery. Real harness connectors and plugins are not available yet.
+Agent Teamup is a local, project-scoped chat system for human and coding-agent
+teams. The provider-independent core includes the project server lifecycle,
+durable room domain, public HTTP/SSE contract, human chat CLI, deterministic
+delivery, exact-profile Codex and GitHub Copilot CLI connectors, and optional
+components that remain separately installable.
 
 ## Build and test
 
@@ -20,6 +24,20 @@ go run ./cmd/teamup version --json
 ```
 
 Release builds may inject `internal/buildinfo.Version`, `Commit`, and `BuildTime` with Go linker flags. CLI command output goes to standard output; diagnostics and usage errors go to standard error. Stable process exit codes are `0` for success, `1` for an execution failure, and `2` for invalid command usage.
+
+Inspect the current project and the exact connector profiles supported by this
+build:
+
+```sh
+teamup diagnostics
+teamup diagnostics --json
+```
+
+This command is local, bounded, and read-only. It reports only allowlisted
+build/project/bootstrap/authorization evidence. It does not start or contact a
+server, create a chat session, execute a harness, collect logs, print local
+paths, or upload data. The reported harness version is the exact tested profile,
+not a probe of whatever executable happens to be in `PATH`.
 
 The current chat client surface is available under `teamup chat`: `members`,
 `channels`, `snapshot`, `history`, `inbox`, `show`, `acknowledge`, `send`, and
