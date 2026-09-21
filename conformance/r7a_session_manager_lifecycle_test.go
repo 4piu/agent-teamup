@@ -3,9 +3,12 @@
 package conformance
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -289,14 +292,43 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	harness.run(t, project, "service", "invoke", serviceID, "controller.release",
 		"--input", firstFinalRelease, "--idempotency-key", "r7a-release-final", "--yes", "--json")
 	secondRelease := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, secondBindingID, secondAfterCrashRevision)
-	harness.run(t, project, "service", "invoke", serviceID, "controller.release",
-		"--input", secondRelease, "--idempotency-key", "r7a-release-second", "--yes", "--json")
+	secondFinalEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "controller.release",
+		"--input", secondRelease, "--idempotency-key", "r7a-release-second", "--yes", "--json"))
+	secondFinalResult := serviceResultDocument(t, serviceCommandDocument(t, secondFinalEnvelope))
+	secondFinalRevision, secondFinalRevisionOK := numberAsInt64(secondFinalResult["revision"])
+	if !secondFinalRevisionOK {
+		t.Fatalf("second final release omitted revision: %#v", secondFinalEnvelope)
+	}
 	assertMemberOnline(t, harness, project, memberID, false)
 	assertMemberOnline(t, harness, project, secondMemberID, false)
 	waitMemberOnline(t, harness, project, byocMemberID, true)
 	if countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 3 {
 		t.Fatal("release paths repeated a native create or resume effect")
 	}
+
+	threadIDs := fixtureThreadIDs(t, codexHome)
+	if len(threadIDs) != 2 {
+		t.Fatalf("fixture thread identities=%v", threadIDs)
+	}
+	closeExternal := startExternalCodexWriter(t, fakeCodex, project, harness.env, threadIDs[1])
+	busyInput := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, secondBindingID, secondFinalRevision)
+	busyRaw, _ := harness.runResult(project, "service", "invoke", serviceID, "controller.acquire",
+		"--input", busyInput, "--idempotency-key", "r7a-external-writer-busy", "--yes", "--json")
+	busyEnvelope := decodeObject(t, busyRaw)
+	busyCommand := serviceCommandDocument(t, busyEnvelope)
+	if busyCommand["state"] != "failed" || busyCommand["terminal_code"] != "busy" ||
+		countFixtureEvents(t, codexHome, "thread_started") != 2 {
+		t.Fatalf("external writer was not a definite no-effect refusal: %#v", busyEnvelope)
+	}
+	busyBinding := inspectManagedBinding(t, harness, project, serviceID, secondBindingID, "r7a-inspect-external-busy")
+	if busyBinding["controller_state"] != "none" || busyBinding["availability"].(map[string]any)["code"] != "busy" {
+		t.Fatalf("external writer refusal projection=%#v", busyBinding)
+	}
+	closeExternal()
+	// A fresh external exact resume proves orderly writer exit released the
+	// native lock; Teamup still does not take over or auto-acquire the binding.
+	closeExternalAgain := startExternalCodexWriter(t, fakeCodex, project, harness.env, threadIDs[1])
+	closeExternalAgain()
 
 	// Crash after the third native conversation and its correlated onboarding
 	// item are durable, but before the active onboarding turn can complete or
@@ -455,6 +487,85 @@ func countFixtureEvents(t *testing.T, codexHome, kind string) int {
 		t.Fatal(err)
 	}
 	return strings.Count(string(ledger), `"kind":"`+kind+`"`)
+}
+
+func fixtureThreadIDs(t *testing.T, codexHome string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(codexHome, "ledger.ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result []string
+	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte{'\n'}) {
+		var event struct {
+			Kind     string `json:"kind"`
+			ThreadID string `json:"thread_id"`
+		}
+		if len(line) == 0 || json.Unmarshal(line, &event) != nil {
+			t.Fatalf("invalid fixture ledger line: %s", line)
+		}
+		if event.Kind == "thread_started" {
+			result = append(result, event.ThreadID)
+		}
+	}
+	return result
+}
+
+func startExternalCodexWriter(t *testing.T, binary, directory string, environment []string, threadID string) func() {
+	t.Helper()
+	command := exec.Command(binary, "app-server")
+	command.Dir, command.Env = directory, environment
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	if err = command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(stdout)
+	request := func(id int, method string, params any) {
+		line, marshalErr := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		if _, writeErr := stdin.Write(append(line, '\n')); writeErr != nil {
+			t.Fatalf("external App Server request: %v", writeErr)
+		}
+		responseLine, readErr := reader.ReadBytes('\n')
+		if readErr != nil {
+			t.Fatalf("external App Server response: %v (%s)", readErr, stderr.String())
+		}
+		var response map[string]any
+		if json.Unmarshal(responseLine, &response) != nil || response["error"] != nil || response["result"] == nil {
+			t.Fatalf("external App Server rejected %s: %s", method, responseLine)
+		}
+	}
+	request(1, "initialize", map[string]any{"clientInfo": map[string]string{"name": "teamup-external-writer", "version": "1"}})
+	request(2, "thread/resume", map[string]any{"threadId": threadID, "excludeTurns": true})
+	closed := false
+	closeWriter := func() {
+		if closed {
+			return
+		}
+		closed = true
+		_ = stdin.Close()
+		done := make(chan error, 1)
+		go func() { done <- command.Wait() }()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			_ = command.Process.Kill()
+			<-done
+		}
+	}
+	t.Cleanup(closeWriter)
+	return closeWriter
 }
 
 func waitFixtureEventCount(t *testing.T, codexHome, kind string, want int) {
