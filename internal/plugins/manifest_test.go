@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -126,6 +127,73 @@ func TestTrustedExecutableOwner(t *testing.T) {
 	if !trustedExecutableOwner(1000, 1000) || !trustedExecutableOwner(0, 1000) || trustedExecutableOwner(1001, 1000) {
 		t.Fatal("executable owner trust boundary is incorrect")
 	}
+}
+
+func TestTrustedPathAncestorsStickyAndOwnershipBoundaries(t *testing.T) {
+	t.Run("root-owned sticky ancestor with trusted children", func(t *testing.T) {
+		temporary, err := os.Stat("/tmp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !temporary.IsDir() || temporary.Mode()&os.ModeSticky == 0 {
+			t.Skip("/tmp is not the root-owned sticky boundary required by the Linux profile")
+		}
+		stat, ok := temporary.Sys().(*syscall.Stat_t)
+		if !ok || stat.Uid != 0 {
+			t.Skip("/tmp is not owned by root")
+		}
+		root, err := os.MkdirTemp("/tmp", "teamup-plugin-sticky-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(root) })
+		executable := filepath.Join(root, "bin", "plugin")
+		writeExecutable(t, executable, filepath.Join(root, "marker"))
+		manifestPath := filepath.Join(root, "plugin.json")
+		writeManifest(t, manifestPath, marshalManifest(t, validManifestValue("bin/plugin")))
+		if _, err := LoadManifest(manifestPath); err != nil {
+			t.Fatalf("trusted children below sticky /tmp were rejected: %v", err)
+		}
+	})
+
+	t.Run("non-sticky writable ancestor", func(t *testing.T) {
+		root := t.TempDir()
+		shared := filepath.Join(root, "shared")
+		if err := os.Mkdir(shared, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		executable := filepath.Join(shared, "plugin")
+		writeExecutable(t, executable, filepath.Join(root, "marker"))
+		manifestPath := filepath.Join(shared, "plugin.json")
+		writeManifest(t, manifestPath, marshalManifest(t, validManifestValue("plugin")))
+		if err := os.Chmod(shared, 0o777); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadManifest(manifestPath); err == nil || !strings.Contains(err.Error(), "writable by another OS user") {
+			t.Fatalf("non-sticky writable ancestor error=%v", err)
+		}
+	})
+
+	t.Run("foreign-owned ancestor", func(t *testing.T) {
+		if os.Geteuid() != 0 {
+			t.Skip("changing fixture ownership requires root")
+		}
+		root := t.TempDir()
+		foreign := filepath.Join(root, "foreign")
+		if err := os.Mkdir(foreign, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		executable := filepath.Join(foreign, "plugin")
+		writeExecutable(t, executable, filepath.Join(root, "marker"))
+		manifestPath := filepath.Join(foreign, "plugin.json")
+		writeManifest(t, manifestPath, marshalManifest(t, validManifestValue("plugin")))
+		if err := os.Chown(foreign, 65534, 65534); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadManifest(manifestPath); err == nil || !strings.Contains(err.Error(), "not owned by the effective user or root") {
+			t.Fatalf("foreign-owned ancestor error=%v", err)
+		}
+	})
 }
 
 func TestLoadManifestRejectsUnsafeFilesAndEntrypoints(t *testing.T) {

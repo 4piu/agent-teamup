@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -224,6 +225,137 @@ func TestHostDisableSerializesWithProcessStart(t *testing.T) {
 	}
 	if sessionStatus != string(session.StatusRevoked) || closeCode != "plugin_disabled" {
 		t.Fatalf("disabled launch session status=%q close_code=%q", sessionStatus, closeCode)
+	}
+}
+
+func TestHostLifecycleMutationsSerializeWithProcessStart(t *testing.T) {
+	t.Run("restart", func(t *testing.T) {
+		fixture, host, _ := newHostFixture(t, StartupManual, false, false)
+		reachedStart, releaseStart := blockFirstHostStart(host)
+		started := make(chan struct {
+			status ProcessStatus
+			err    error
+		}, 1)
+		go func() {
+			status, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
+			started <- struct {
+				status ProcessStatus
+				err    error
+			}{status: status, err: err}
+		}()
+		waitForHostStartBoundary(t, reachedStart)
+		restarted := make(chan struct {
+			status ProcessStatus
+			err    error
+		}, 1)
+		go func() {
+			status, err := host.Restart(context.Background(), fixture.actor, projectRepositoryPluginID)
+			restarted <- struct {
+				status ProcessStatus
+				err    error
+			}{status: status, err: err}
+		}()
+		assertHostMutationBlocked(t, restarted, "restart")
+		close(releaseStart)
+		first := <-started
+		if first.err != nil || first.status.State != RuntimeRunning {
+			t.Fatalf("initial start = %#v, %v", first.status, first.err)
+		}
+		second := <-restarted
+		if second.err != nil || second.status.State != RuntimeRunning || second.status.Generation <= first.status.Generation {
+			t.Fatalf("serialized restart = %#v, %v; first=%#v", second.status, second.err, first.status)
+		}
+		if final := host.RuntimeStatus(projectRepositoryPluginID); final.Generation != second.status.Generation || final.State != RuntimeRunning {
+			t.Fatalf("restart final status = %#v", final)
+		}
+	})
+
+	t.Run("shutdown", func(t *testing.T) {
+		fixture, host, _ := newHostFixture(t, StartupManual, false, false)
+		reachedStart, releaseStart := blockFirstHostStart(host)
+		started := make(chan error, 1)
+		go func() {
+			_, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
+			started <- err
+		}()
+		waitForHostStartBoundary(t, reachedStart)
+		shutdown := make(chan error, 1)
+		go func() { shutdown <- host.Shutdown(context.Background()) }()
+		assertHostMutationBlocked(t, shutdown, "shutdown")
+		close(releaseStart)
+		if err := <-started; err != nil {
+			t.Fatalf("start before shutdown: %v", err)
+		}
+		if err := <-shutdown; err != nil {
+			t.Fatalf("serialized shutdown: %v", err)
+		}
+		if final := host.RuntimeStatus(projectRepositoryPluginID); final.State != RuntimeExited {
+			t.Fatalf("shutdown final status = %#v", final)
+		}
+	})
+
+	t.Run("reap", func(t *testing.T) {
+		fixture, host, _ := newHostFixture(t, StartupManual, false, false)
+		reachedStart, releaseStart := blockFirstHostStart(host)
+		started := make(chan struct {
+			status ProcessStatus
+			err    error
+		}, 1)
+		go func() {
+			status, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
+			started <- struct {
+				status ProcessStatus
+				err    error
+			}{status: status, err: err}
+		}()
+		waitForHostStartBoundary(t, reachedStart)
+		reaped := make(chan error, 1)
+		go func() { reaped <- host.ReapExpired(context.Background()) }()
+		assertHostMutationBlocked(t, reaped, "reap")
+		close(releaseStart)
+		start := <-started
+		if start.err != nil || start.status.State != RuntimeRunning {
+			t.Fatalf("start before reap = %#v, %v", start.status, start.err)
+		}
+		if err := <-reaped; err != nil {
+			t.Fatalf("serialized reap: %v", err)
+		}
+		if final := host.RuntimeStatus(projectRepositoryPluginID); final.Generation != start.status.Generation || final.State != RuntimeRunning {
+			t.Fatalf("reap final status = %#v", final)
+		}
+	})
+}
+
+func blockFirstHostStart(host *Host) (<-chan struct{}, chan<- struct{}) {
+	reachedStart := make(chan struct{})
+	releaseStart := make(chan struct{})
+	startCommand := host.startCommand
+	var calls atomic.Int32
+	host.startCommand = func(command *exec.Cmd) error {
+		if calls.Add(1) == 1 {
+			close(reachedStart)
+			<-releaseStart
+		}
+		return startCommand(command)
+	}
+	return reachedStart, releaseStart
+}
+
+func waitForHostStartBoundary(t *testing.T, reached <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-reached:
+	case <-time.After(time.Second):
+		t.Fatal("start did not reach the process boundary")
+	}
+}
+
+func assertHostMutationBlocked[T any](t *testing.T, result <-chan T, operation string) {
+	t.Helper()
+	select {
+	case value := <-result:
+		t.Fatalf("%s overtook an issued but unpublished launch: %#v", operation, value)
+	case <-time.After(25 * time.Millisecond):
 	}
 }
 

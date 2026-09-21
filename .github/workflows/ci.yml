@@ -109,14 +109,18 @@ jobs:
           (cd plugins/discord-bridge && GOWORK=off go test -race ./... && GOWORK=off go test -race -tags teamup_discord_fixture ./...)
           (cd plugins/session-manager && GOWORK=off go test -race ./...)
           (cd plugins/webui && GOWORK=off go test -race ./...)
-      - name: Cross-UID local transport boundary
+      - name: Cross-UID local transport and plugin path boundaries
         shell: bash
         run: |
           cross_uid_test="$(mktemp /tmp/teamup-localruntime-security.XXXXXX)"
-          trap 'rm -f -- "$cross_uid_test"' EXIT
+          plugin_path_test="$(mktemp /tmp/teamup-plugin-path-security.XXXXXX)"
+          trap 'rm -f -- "$cross_uid_test" "$plugin_path_test"' EXIT
           go test -c -o "$cross_uid_test" ./internal/localruntime
+          go test -c -o "$plugin_path_test" ./internal/plugins
           chmod 0755 "$cross_uid_test"
+          chmod 0755 "$plugin_path_test"
           sudo "$cross_uid_test" -test.run '^TestVerifyAcceptedPeerRejectsDifferentUIDRealUnixSocket$' -test.count=1
+          sudo "$plugin_path_test" -test.run '^TestTrustedPathAncestorsStickyAndOwnershipBoundaries/foreign-owned_ancestor$' -test.count=1
       - name: CGO-disabled test and static build
         env:
           GOTOOLCHAIN: local
