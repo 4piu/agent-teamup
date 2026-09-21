@@ -22,8 +22,11 @@ func TestR7DLiveRunnerPreservesEvidenceAndAgentIsolation(t *testing.T) {
 		"TEAMUP_R7D_AGENT_CONNECTOR",
 		"status --porcelain=v1 --untracked-files=all",
 		`run_teamup connector "$TEAMUP_R7D_AGENT_CONNECTOR" install`,
+		`grep -Fq -- "$TEAMUP_R7D_TEAMUP_BIN" "$connector_config"`,
 		`HOME="$provider_home" CODEX_HOME="$provider_state"`,
 		`HOME="$provider_home" COPILOT_HOME="$provider_state"`,
+		`runner=$(realpath -e -- "${BASH_SOURCE[0]}")`,
+		`printf '  %s agent %q\n' "$runner" "$TEAMUP_R7D_ROOT"`,
 		`pgrep -f -- "$TEAMUP_R7D_TEAMUP_BIN"`,
 		`root_has_live_cwd "$root"`,
 	} {
