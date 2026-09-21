@@ -1,0 +1,380 @@
+package manager
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+)
+
+const (
+	codexSubjectNamespace = "codex-root"
+	onboardingText        = "Join the configured Teamup room, review its current context, and then wait for a directed task."
+)
+
+// CodexController is the exact native surface used by the first manager
+// slice. It deliberately contains no generic cross-harness abstraction.
+type CodexController interface {
+	Preflight(context.Context, codex.PreflightOptions) (codex.PreflightObservation, error)
+	Start(context.Context, codex.StartOptions) (codex.ControllerObservation, error)
+	Resume(context.Context, codex.ResumeOptions) (codex.ControllerObservation, error)
+	StartOnboarding(context.Context, string, string, string) (codex.Turn, error)
+	WaitTurnTerminal(context.Context, string, string) (codex.Turn, error)
+	Read(context.Context, string, bool) (codex.Thread, error)
+	Close(context.Context) error
+}
+
+type ProxyLifecycle interface {
+	Path() string
+	WaitConnected(context.Context) error
+	ArmContext(context.Context, string) error
+	AwaitAttach(context.Context) (codexproxy.AttachEvidence, error)
+	Drain(context.Context) (codexproxy.DrainResult, error)
+	Close() error
+}
+
+// CodexRuntime owns local executable resolution, process launch, and private
+// request-local evidence IPC. Tests replace it without importing Teamup core.
+type CodexRuntime interface {
+	Prepare(config.Profile) (config.Profile, error)
+	Launch(context.Context, config.Profile) (CodexController, error)
+	ListenLifecycle(string) (ProxyLifecycle, func() error, error)
+	ProxyConfig(config.Profile, string, string) (map[string]any, error)
+}
+
+type NativeManager struct {
+	store    *store.Store
+	config   config.Document
+	runtime  CodexRuntime
+	mu       sync.Mutex
+	controls map[string]*managedControl
+}
+
+type managedControl struct {
+	controller CodexController
+	lifecycle  ProxyLifecycle
+	cleanup    func() error
+}
+
+func NewNativeManager(state *store.Store, document config.Document, runtime CodexRuntime) (*NativeManager, error) {
+	if state == nil || runtime == nil {
+		return nil, errors.New("manager store and Codex runtime are required")
+	}
+	if err := document.Validate(); err != nil {
+		return nil, err
+	}
+	return &NativeManager{store: state, config: document, runtime: runtime, controls: make(map[string]*managedControl)}, nil
+}
+
+func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) service.Outcome {
+	if journal, found, err := manager.store.Journal(ctx, request.CommandID); err != nil {
+		return failure("internal_error", "the operation journal could not be read")
+	} else if found {
+		return manager.replay(ctx, journal, request.InputDigest, "worker.spawn", "")
+	}
+	profile, present := manager.config.Profiles[request.Input.ProfileID]
+	if !present {
+		return failure("setup_required", "the requested worker profile is not configured")
+	}
+	profile, err := manager.runtime.Prepare(profile)
+	if err != nil {
+		return failure("setup_required", "the worker executables could not be resolved")
+	}
+	controller, err := manager.runtime.Launch(ctx, profile)
+	if err != nil {
+		return failure("provider_unavailable", "Codex App Server could not be started")
+	}
+	retained := false
+	defer func() {
+		if !retained {
+			_ = controller.Close(context.Background())
+		}
+	}()
+
+	preflight, err := controller.Preflight(ctx, preflightOptions(profile))
+	if err != nil {
+		return preEffectOutcome(err)
+	}
+	snapshot, err := encodeProfileSnapshot(profile, preflight.AccountContext)
+	if err != nil {
+		return failure("internal_error", "the worker profile could not be recorded")
+	}
+	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
+		AdapterID: config.CodexAdapterID, AdapterVersion: config.CodexPinnedVersion,
+		SubjectNamespace: codexSubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
+	})
+	if err != nil {
+		return storeFailure(err)
+	}
+	if replay {
+		return manager.replayBinding(binding, journal, request.InputDigest, "worker.spawn", "")
+	}
+
+	lifecycle, cleanup, err := manager.runtime.ListenLifecycle(binding.ID)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "private connector evidence could not be initialized")
+	}
+	lifecycleRetained := false
+	defer func() {
+		if !lifecycleRetained {
+			_ = lifecycle.Close()
+			_ = cleanup()
+		}
+	}()
+	proxyConfig, err := manager.runtime.ProxyConfig(profile, binding.ID, lifecycle.Path())
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the managed connector could not be configured")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "thread_start_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the native creation boundary could not be recorded")
+	}
+	observation, err := controller.Start(ctx, startOptions(profile, proxyConfig))
+	if err != nil {
+		return manager.finishNativeError(ctx, request.CommandID, err)
+	}
+	if err = lifecycle.WaitConnected(ctx); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the managed connector lifecycle could not be established")
+	}
+	threadID := observation.Thread.ID
+	if err = manager.store.SetNativeIdentity(ctx, request.CommandID, codexSubjectNamespace, threadID); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the created conversation could not be durably recorded")
+	}
+	if err = lifecycle.ArmContext(ctx, threadID); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "connector evidence could not be bound to the created conversation")
+	}
+	member, _, err := manager.onboard(ctx, controller, lifecycle, request.CommandID, "native_identity_recorded", threadID)
+	if err != nil {
+		return manager.finishOnboardingError(ctx, request.CommandID, err)
+	}
+	settings := effectiveSettings(observation, preflight.AccountContext)
+	done, err := manager.store.Complete(ctx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &settings})
+	if err != nil {
+		return failure("internal_error", "the managed binding could not be committed")
+	}
+	manager.mu.Lock()
+	manager.controls[done.ID] = &managedControl{controller: controller, lifecycle: lifecycle, cleanup: cleanup}
+	manager.mu.Unlock()
+	retained = true
+	lifecycleRetained = true
+	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+func (manager *NativeManager) Mutate(ctx context.Context, request MutationRequest) service.Outcome {
+	switch request.Operation {
+	case "controller.acquire":
+		return manager.acquire(ctx, request)
+	case "controller.release":
+		return manager.release(ctx, request)
+	default:
+		return failure("unsupported_operation", "the requested operation is not supported")
+	}
+}
+
+type onboardingError struct {
+	err            error
+	code, summary  string
+	outcomeUnknown bool
+}
+
+func (failure *onboardingError) Error() string { return failure.summary }
+func (failure *onboardingError) Unwrap() error { return failure.err }
+
+func (manager *NativeManager) onboard(ctx context.Context, controller CodexController, lifecycle ProxyLifecycle, commandID, phase, threadID string) (string, codex.Turn, error) {
+	correlation := "teamup-onboarding:" + commandID
+	if err := manager.store.RecordCorrelation(ctx, commandID, phase, "onboarding_requested", correlation); err != nil {
+		return "", codex.Turn{}, &onboardingError{err: err, code: "state_unknown", summary: "the onboarding correlation could not be recorded", outcomeUnknown: true}
+	}
+	evidenceCtx, cancelEvidence := context.WithCancel(ctx)
+	defer cancelEvidence()
+	type evidenceResult struct {
+		value codexproxy.AttachEvidence
+		err   error
+	}
+	evidenceChannel := make(chan evidenceResult, 1)
+	go func() {
+		value, acceptErr := lifecycle.AwaitAttach(evidenceCtx)
+		evidenceChannel <- evidenceResult{value: value, err: acceptErr}
+	}()
+
+	turn, err := controller.StartOnboarding(ctx, threadID, correlation, onboardingText)
+	if err != nil {
+		return "", codex.Turn{}, classifyOnboardingNative(err)
+	}
+	terminal, err := controller.WaitTurnTerminal(ctx, threadID, turn.ID)
+	if err != nil {
+		return "", codex.Turn{}, &onboardingError{err: err, code: "state_unknown", summary: "the onboarding turn outcome could not be established", outcomeUnknown: true}
+	}
+	if terminal.Status != "completed" {
+		return "", terminal, &onboardingError{code: "provider_unavailable", summary: "the onboarding turn did not complete successfully"}
+	}
+	attached := <-evidenceChannel
+	if attached.err != nil {
+		return "", terminal, &onboardingError{err: attached.err, code: "setup_required", summary: "the Teamup connector did not prove attachment"}
+	}
+	thread, err := controller.Read(ctx, threadID, true)
+	if err != nil {
+		return "", terminal, &onboardingError{err: err, code: "state_unknown", summary: "the durable onboarding state could not be read", outcomeUnknown: true}
+	}
+	durable, err := codex.HasDurableUserItem(thread, turn.ID, correlation)
+	if err != nil || !durable || thread.Status.Type != "idle" {
+		return "", terminal, &onboardingError{err: err, code: "state_unknown", summary: "durable idle onboarding could not be proven", outcomeUnknown: true}
+	}
+	if attached.value.ThreadID != threadID || attached.value.NativeSubject != threadID {
+		return "", terminal, &onboardingError{code: "context_mismatch", summary: "the connector attached to a different native conversation"}
+	}
+	return attached.value.MemberID, terminal, nil
+}
+
+func classifyOnboardingNative(err error) *onboardingError {
+	if native, ok := codex.AsControllerError(err); ok {
+		if native.OutcomeUnknown || !native.DefiniteNoEffect {
+			return &onboardingError{err: err, code: "state_unknown", summary: "the onboarding request outcome is unknown", outcomeUnknown: true}
+		}
+	}
+	return &onboardingError{err: err, code: "provider_unavailable", summary: "Codex rejected the onboarding request"}
+}
+
+func (manager *NativeManager) finishOnboardingError(ctx context.Context, commandID string, err error) service.Outcome {
+	var onboarding *onboardingError
+	if !errors.As(err, &onboarding) {
+		return manager.finishFailure(ctx, commandID, "outcome_unknown", "state_unknown", "the onboarding outcome is unknown")
+	}
+	terminal := "failed"
+	if onboarding.outcomeUnknown {
+		terminal = "outcome_unknown"
+	}
+	return manager.finishFailure(ctx, commandID, terminal, onboarding.code, onboarding.summary)
+}
+
+func (manager *NativeManager) finishNativeError(ctx context.Context, commandID string, err error) service.Outcome {
+	terminal, code, summary := classifyNativeEffect(err)
+	return manager.finishFailure(ctx, commandID, terminal, code, summary)
+}
+
+func (manager *NativeManager) finishFailure(ctx context.Context, commandID, terminal, code, summary string) service.Outcome {
+	return manager.finishFailurePatch(ctx, commandID, terminal, code, summary, store.Patch{})
+}
+
+func (manager *NativeManager) finishFailurePatch(ctx context.Context, commandID, terminal, code, summary string, patch store.Patch) service.Outcome {
+	patch.FailureCode = code
+	patch.FailureSummary = summary
+	if _, err := manager.store.Complete(ctx, commandID, terminal, patch); err != nil {
+		return failure("internal_error", "the operation failure could not be recorded")
+	}
+	return service.Outcome{Terminal: terminal, Code: code, Summary: summary}
+}
+
+func (manager *NativeManager) replay(ctx context.Context, journal store.Journal, digest, operation, bindingID string) service.Outcome {
+	binding, err := manager.store.Get(ctx, journal.BindingID)
+	if err != nil {
+		return failure("internal_error", "the replay binding could not be read")
+	}
+	return manager.replayBinding(binding, journal, digest, operation, bindingID)
+}
+
+func (manager *NativeManager) replayBinding(binding store.Binding, journal store.Journal, digest, operation, bindingID string) service.Outcome {
+	if journal.InputDigest != digest || journal.Operation != operation || (bindingID != "" && journal.BindingID != bindingID) {
+		return failure("invalid_command", "the command identity conflicts with an earlier operation")
+	}
+	if journal.Terminal == "" {
+		return failure("state_unknown", "the earlier operation is awaiting reconciliation")
+	}
+	switch journal.Terminal {
+	case "succeeded":
+		var projection store.PublicBinding
+		if len(journal.Result) == 0 || json.Unmarshal(journal.Result, &projection) != nil || projection.BindingID == "" {
+			return failure("internal_error", "the recorded operation result is invalid")
+		}
+		return service.Outcome{Terminal: "succeeded", Result: projection}
+	case "failed", "outcome_unknown":
+		return service.Outcome{Terminal: journal.Terminal, Code: journal.FailureCode, Summary: journal.FailureSummary}
+	default:
+		return failure("internal_error", "the recorded operation terminal is invalid")
+	}
+}
+
+func preflightOptions(profile config.Profile) codex.PreflightOptions {
+	return codex.PreflightOptions{CWD: profile.Workspace, Model: profile.Model, ReasoningEffort: profile.ReasoningEffort}
+}
+
+func startOptions(profile config.Profile, proxyConfig map[string]any) codex.StartOptions {
+	return codex.StartOptions{CWD: profile.Workspace, Model: profile.Model, ReasoningEffort: profile.ReasoningEffort, Sandbox: profile.Sandbox, Config: proxyConfig, BaseInstructions: profile.BaseInstructions}
+}
+
+func resumeOptions(profile config.Profile, threadID string, proxyConfig map[string]any) codex.ResumeOptions {
+	return codex.ResumeOptions{ThreadID: threadID, CWD: profile.Workspace, Model: profile.Model, ReasoningEffort: profile.ReasoningEffort, Sandbox: profile.Sandbox, Config: proxyConfig}
+}
+
+func effectiveSettings(observation codex.ControllerObservation, account string) store.Settings {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	model, sandbox, accountContext := observation.Model, observation.Sandbox, account
+	settings := store.Settings{Model: &model, Sandbox: &sandbox, AccountContext: &accountContext, ObservedAt: &now}
+	if observation.ReasoningEffort != nil {
+		value := *observation.ReasoningEffort
+		settings.ReasoningEffort = &value
+	}
+	return settings
+}
+
+type profileSnapshot struct {
+	config.Profile
+	AccountContext string `json:"account_context"`
+}
+
+func encodeProfileSnapshot(profile config.Profile, account string) (json.RawMessage, error) {
+	return json.Marshal(profileSnapshot{Profile: profile, AccountContext: account})
+}
+
+func decodeProfileSnapshot(raw json.RawMessage) (config.Profile, string, error) {
+	var snapshot profileSnapshot
+	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.AccountContext == "" {
+		return config.Profile{}, "", errors.New("invalid stored profile snapshot")
+	}
+	return snapshot.Profile, snapshot.AccountContext, nil
+}
+
+func preEffectOutcome(err error) service.Outcome {
+	if preflight, ok := codex.AsPreflightError(err); ok {
+		return failure(string(preflight.Code), preflight.Summary)
+	}
+	return failure("provider_unavailable", "Codex preflight could not be completed")
+}
+
+func classifyNativeEffect(err error) (string, string, string) {
+	if native, ok := codex.AsControllerError(err); ok {
+		if native.Kind == codex.ErrorBusy && native.DefiniteNoEffect {
+			return "failed", "busy", "the native conversation already has an active controller"
+		}
+		if native.OutcomeUnknown || !native.DefiniteNoEffect {
+			return "outcome_unknown", "state_unknown", "the native operation outcome is unknown"
+		}
+	}
+	return "failed", "provider_unavailable", "Codex rejected the native operation before effect"
+}
+
+func storeFailure(err error) service.Outcome {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return failure("binding_not_found", "the requested binding does not exist")
+	case errors.Is(err, store.ErrRevision):
+		return failure("revision_conflict", "the binding revision has changed")
+	case errors.Is(err, store.ErrReserved):
+		return failure("state_unknown", "another binding operation is already in progress")
+	case errors.Is(err, store.ErrUnsafeState):
+		return failure("state_unknown", "the binding state does not permit this operation")
+	case errors.Is(err, store.ErrCommandConflict):
+		return failure("invalid_command", "the command identity conflicts with an earlier operation")
+	case errors.Is(err, store.ErrIdentity):
+		return failure("context_mismatch", "the native conversation identity conflicts with another binding")
+	default:
+		return failure("internal_error", "the binding operation failed")
+	}
+}

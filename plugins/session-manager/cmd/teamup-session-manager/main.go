@@ -52,7 +52,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		Directory:           directory,
 		Environment:         os.Environ(),
 		BindingID:           getenv(codexproxy.BindingEnvironment),
-		EvidenceSocket:      getenv(codexproxy.EvidenceEnvironment),
+		EvidenceSocket:      getenv(codexproxy.LifecycleEnvironment),
 	}
 	if err = codexproxy.Run(ctx, stdin, stdout, options); err != nil {
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {

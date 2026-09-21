@@ -1,0 +1,216 @@
+package manager
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+)
+
+func (manager *NativeManager) acquire(ctx context.Context, request MutationRequest) service.Outcome {
+	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
+		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
+	})
+	if err != nil {
+		return storeFailure(err)
+	}
+	if replay || journal.Terminal != "" {
+		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
+	}
+	profile, expectedAccount, err := decodeProfileSnapshot(binding.ProfileSnapshot)
+	if err != nil || profile.Workspace != binding.Workspace {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored worker profile is invalid")
+	}
+	profile, err = manager.runtime.Prepare(profile)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the pinned worker executables are unavailable")
+	}
+	controller, err := manager.runtime.Launch(ctx, profile)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "Codex App Server could not be started")
+	}
+	retained := false
+	defer func() {
+		if !retained {
+			_ = controller.Close(context.Background())
+		}
+	}()
+	preflight, err := controller.Preflight(ctx, preflightOptions(profile))
+	if err != nil {
+		outcome := preEffectOutcome(err)
+		return manager.finishFailure(ctx, request.CommandID, outcome.Terminal, outcome.Code, outcome.Summary)
+	}
+	if preflight.AccountContext != expectedAccount {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the provider account cannot access the pinned worker context")
+	}
+	lifecycle, cleanup, err := manager.runtime.ListenLifecycle(binding.ID)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "private connector evidence could not be initialized")
+	}
+	lifecycleRetained := false
+	defer func() {
+		if !lifecycleRetained {
+			_ = lifecycle.Close()
+			_ = cleanup()
+		}
+	}()
+	proxyConfig, err := manager.runtime.ProxyConfig(profile, binding.ID, lifecycle.Path())
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the managed connector could not be configured")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the native resume boundary could not be recorded")
+	}
+	observation, err := controller.Resume(ctx, resumeOptions(profile, binding.NativeLocator, proxyConfig))
+	if err != nil {
+		return manager.finishNativeError(ctx, request.CommandID, err)
+	}
+	if observation.Thread.ID != binding.NativeLocator {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "Codex resumed a different native conversation")
+	}
+	if err = lifecycle.WaitConnected(ctx); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the managed connector lifecycle could not be established")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact resume result could not be recorded")
+	}
+	if err = lifecycle.ArmContext(ctx, binding.NativeLocator); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "connector evidence could not be bound to the pinned conversation")
+	}
+	member, _, err := manager.onboard(ctx, controller, lifecycle, request.CommandID, "resume_observed", binding.NativeLocator)
+	if err != nil {
+		return manager.finishOnboardingError(ctx, request.CommandID, err)
+	}
+	if member != binding.MemberID {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the pinned conversation recovered a different Teamup member")
+	}
+	settings := effectiveSettings(observation, preflight.AccountContext)
+	done, err := manager.store.Complete(ctx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &settings})
+	if err != nil {
+		return failure("internal_error", "the acquired binding could not be committed")
+	}
+	manager.mu.Lock()
+	manager.controls[done.ID] = &managedControl{controller: controller, lifecycle: lifecycle, cleanup: cleanup}
+	manager.mu.Unlock()
+	retained = true
+	lifecycleRetained = true
+	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+func (manager *NativeManager) release(ctx context.Context, request MutationRequest) service.Outcome {
+	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
+		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrUnsafeState) {
+			current, readErr := manager.store.Get(ctx, request.Input.BindingID)
+			if readErr == nil {
+				switch {
+				case current.ControllerState == "ready" && current.TurnState == "working":
+					return failure("turn_active", "the worker has an active native turn")
+				case current.ControllerState == "starting" || current.ControllerState == "stopping":
+					return failure("state_unknown", "the controller is changing state")
+				}
+			}
+		}
+		return storeFailure(err)
+	}
+	if replay || journal.Terminal != "" {
+		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
+	}
+	manager.mu.Lock()
+	control := manager.controls[binding.ID]
+	manager.mu.Unlock()
+	if control == nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the owned controller handle is unavailable")
+	}
+	thread, err := control.controller.Read(ctx, binding.NativeLocator, false)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "native idleness could not be established")
+	}
+	if thread.Status.Type == "active" {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "turn_active", "the worker has an active native turn")
+	}
+	if thread.Status.Type != "idle" {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "native idleness could not be established")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "drain_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the connector drain boundary could not be recorded")
+	}
+	drained, err := control.lifecycle.Drain(ctx)
+	if err != nil || !drained.Graceful {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the managed connector drain could not be established")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "drain_requested", "drain_observed"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the connector drain result could not be recorded")
+	}
+	thread, err = waitForIdleAfterDrain(ctx, control.controller, binding.NativeLocator)
+	if err != nil || thread.Status.Type != "idle" {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "native idleness after connector drain could not be established")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "drain_observed", "controller_stop_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the controller stop boundary could not be recorded")
+	}
+	if err = control.controller.Close(ctx); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the owned controller shutdown could not be established")
+	}
+	manager.mu.Lock()
+	delete(manager.controls, binding.ID)
+	manager.mu.Unlock()
+	_ = control.lifecycle.Close()
+	_ = control.cleanup()
+	done, err := manager.store.Complete(ctx, request.CommandID, "succeeded", store.Patch{})
+	if err != nil {
+		return failure("internal_error", "the released binding could not be committed")
+	}
+	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+// CloseOwned stops only controllers launched and retained by this manager
+// lifetime. Native conversations and bindings are preserved.
+func (manager *NativeManager) CloseOwned(ctx context.Context) error {
+	manager.mu.Lock()
+	controls := make([]*managedControl, 0, len(manager.controls))
+	for id, controller := range manager.controls {
+		controls = append(controls, controller)
+		delete(manager.controls, id)
+	}
+	manager.mu.Unlock()
+	var joined error
+	for _, control := range controls {
+		_, _ = control.lifecycle.Drain(ctx)
+		joined = errors.Join(joined, control.controller.Close(ctx))
+		joined = errors.Join(joined, control.lifecycle.Close())
+		joined = errors.Join(joined, control.cleanup())
+	}
+	return joined
+}
+
+func waitForIdleAfterDrain(ctx context.Context, controller CodexController, threadID string) (codex.Thread, error) {
+	const maximumWait = 2 * time.Second
+	waitCtx, cancel := context.WithTimeout(ctx, maximumWait)
+	defer cancel()
+	for {
+		thread, err := controller.Read(waitCtx, threadID, false)
+		if err != nil || thread.Status.Type == "idle" {
+			return thread, err
+		}
+		if thread.Status.Type != "active" {
+			return thread, errors.New("native turn state is not recognized")
+		}
+		timer := time.NewTimer(50 * time.Millisecond)
+		select {
+		case <-waitCtx.Done():
+			timer.Stop()
+			return codex.Thread{}, waitCtx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+var _ CodexController = (*codex.Controller)(nil)

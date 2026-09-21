@@ -29,8 +29,8 @@ func CodexProxyConfig(managerExecutable, teamupExecutable, codexExecutable, work
 				"args":    []string{"proxy", "--teamup-bin", teamupExecutable, "--codex-bin", codexExecutable},
 				"cwd":     workspace,
 				"env": map[string]string{
-					codexproxy.BindingEnvironment:  bindingID,
-					codexproxy.EvidenceEnvironment: evidenceSocket,
+					codexproxy.BindingEnvironment:   bindingID,
+					codexproxy.LifecycleEnvironment: evidenceSocket,
 				},
 				"env_vars":                    []string{"CODEX_HOME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"},
 				"default_tools_approval_mode": "approve",
