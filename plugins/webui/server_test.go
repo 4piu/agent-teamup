@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -542,6 +543,49 @@ func TestInitialBootstrapTimeout(t *testing.T) {
 	}
 }
 
+func TestConcurrentLaunchersKeepIndependentBrowserSessions(t *testing.T) {
+	fixture := newCoreFixture(t)
+	first := startTestLauncher(t, fixture, Options{})
+	second := startTestLauncher(t, fixture, Options{})
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Jar: jar}
+	bootstrap := func(running runningLauncher) {
+		body := strings.NewReader(fmt.Sprintf(`{"secret":%q}`, running.secret))
+		request, requestErr := http.NewRequest(http.MethodPost, running.baseURL+"/bootstrap", body)
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		request.Header.Set("Origin", running.baseURL)
+		request.Header.Set("Content-Type", "application/json")
+		response, requestErr := client.Do(request)
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("bootstrap %s = %s", running.baseURL, response.Status)
+		}
+	}
+	bootstrap(first)
+	bootstrap(second)
+	if first.instance.browserCookieName == second.instance.browserCookieName {
+		t.Fatalf("concurrent cookie names both = %q", first.instance.browserCookieName)
+	}
+	for _, running := range []runningLauncher{first, second} {
+		response, requestErr := client.Get(running.baseURL + "/browser-session")
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("browser session %s = %s", running.baseURL, response.Status)
+		}
+	}
+}
+
 func TestHeartbeatRunsUntilShutdown(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{HeartbeatInterval: 15 * time.Millisecond, FinalStreamGrace: time.Second})
@@ -559,12 +603,12 @@ func TestRunUsesInjectedBrowserOpener(t *testing.T) {
 	fixture := newCoreFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	var opened string
+	opened := make(chan string, 1)
 	err := Run(ctx, testBootstrap(t, fixture.socketPath), Options{
 		InitialBootstrapTimeout: time.Second,
 		ShutdownTimeout:         time.Second,
 		OpenBrowser: func(_ context.Context, target string) error {
-			opened = target
+			opened <- target
 			cancel()
 			return nil
 		},
@@ -572,12 +616,39 @@ func TestRunUsesInjectedBrowserOpener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := url.Parse(opened)
+	openedURL := <-opened
+	parsed, err := url.Parse(openedURL)
 	if err != nil || parsed.Scheme != "http" || parsed.Hostname() != "127.0.0.1" || len(parsed.Fragment) != 43 {
-		t.Fatalf("injected opener target = %q, %v", opened, err)
+		t.Fatalf("injected opener target = %q, %v", openedURL, err)
 	}
 	if fixture.bootstraps.Load() != 0 {
 		t.Fatalf("opener created operator session: %d", fixture.bootstraps.Load())
+	}
+}
+
+func TestRunCancelsHungBrowserOpenerAtBootstrapTimeout(t *testing.T) {
+	fixture := newCoreFixture(t)
+	openerStopped := make(chan struct{})
+	started := time.Now()
+	err := Run(context.Background(), testBootstrap(t, fixture.socketPath), Options{
+		InitialBootstrapTimeout: 40 * time.Millisecond,
+		ShutdownTimeout:         time.Second,
+		OpenBrowser: func(ctx context.Context, _ string) error {
+			<-ctx.Done()
+			close(openerStopped)
+			return ctx.Err()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatal("Run did not honor the initial bootstrap timeout")
+	}
+	select {
+	case <-openerStopped:
+	case <-time.After(time.Second):
+		t.Fatal("hung browser opener was not cancelled")
 	}
 }
 

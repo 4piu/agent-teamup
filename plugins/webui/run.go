@@ -23,20 +23,32 @@ func Run(ctx context.Context, bootstrap ClientBootstrap, options Options) error 
 	if opener == nil {
 		opener = openBrowser
 	}
-	if err := opener(ctx, launchURL); err != nil {
-		_ = instance.shutdown()
-		return errors.New("could not open the local browser")
-	}
+	openerContext, cancelOpener := context.WithCancel(ctx)
+	openerDone := make(chan error, 1)
+	go func() { openerDone <- opener(openerContext, launchURL) }()
 
 	var runErr error
-	select {
-	case <-ctx.Done():
-	case <-instance.stop:
-	case runErr = <-serveErrors:
-		if runErr != nil {
-			runErr = fmt.Errorf("serve local Web UI: %w", runErr)
+	running := true
+	for running {
+		select {
+		case openerErr := <-openerDone:
+			openerDone = nil
+			if openerErr != nil {
+				runErr = errors.New("could not open the local browser")
+				running = false
+			}
+		case <-ctx.Done():
+			running = false
+		case <-instance.stop:
+			running = false
+		case runErr = <-serveErrors:
+			if runErr != nil {
+				runErr = fmt.Errorf("serve local Web UI: %w", runErr)
+			}
+			running = false
 		}
 	}
+	cancelOpener()
 	return errors.Join(runErr, instance.shutdown())
 }
 

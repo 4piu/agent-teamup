@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	browserCookieName       = "teamup_webui_session"
+	browserCookieNamePrefix = "teamup_webui_session_"
 	bootstrapSecretBytes    = 32
 	maximumBrowserBodyBytes = 8 << 20
 )
@@ -61,18 +61,19 @@ type launcher struct {
 	host     string
 	origin   string
 
-	mu              sync.Mutex
-	launchSecret    string
-	browserCookie   string
-	csrfToken       string
-	bootstrapUsed   bool
-	activeStreams   int
-	initialTimer    *time.Timer
-	finalTimer      *time.Timer
-	stopping        bool
-	stopOnce        sync.Once
-	stop            chan struct{}
-	heartbeatCancel context.CancelFunc
+	mu                sync.Mutex
+	launchSecret      string
+	browserCookieName string
+	browserCookie     string
+	csrfToken         string
+	bootstrapUsed     bool
+	activeStreams     int
+	initialTimer      *time.Timer
+	finalTimer        *time.Timer
+	stopping          bool
+	stopOnce          sync.Once
+	stop              chan struct{}
+	heartbeatCancel   context.CancelFunc
 }
 
 func newLauncher(bootstrap ClientBootstrap, options Options) (*launcher, error) {
@@ -117,6 +118,7 @@ func (launcher *launcher) start() (string, <-chan error, error) {
 	launcher.listener = listener
 	launcher.host = listener.Addr().String()
 	launcher.origin = "http://" + launcher.host
+	launcher.browserCookieName = browserCookieNamePrefix + fmt.Sprint(tcpAddress.Port)
 	launcher.server = &http.Server{
 		Handler:           launcher,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -223,7 +225,7 @@ func (launcher *launcher) browserBootstrap(writer http.ResponseWriter, request *
 	go launcher.core.heartbeatLoop(heartbeatContext, launcher.options.HeartbeatInterval)
 
 	http.SetCookie(writer, &http.Cookie{
-		Name: browserCookieName, Value: launcher.browserCookie, Path: "/",
+		Name: launcher.browserCookieName, Value: launcher.browserCookie, Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
 	writeBrowserJSON(writer, map[string]string{"csrf_token": launcher.csrfToken})
@@ -287,7 +289,7 @@ func (launcher *launcher) authenticatedBrowser(request *http.Request) bool {
 	var value string
 	count := 0
 	for _, cookie := range request.Cookies() {
-		if cookie.Name == browserCookieName {
+		if cookie.Name == launcher.browserCookieName {
 			value = cookie.Value
 			count++
 		}
