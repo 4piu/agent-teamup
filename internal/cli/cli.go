@@ -16,6 +16,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
+	"github.com/4piu/agent-teamup/internal/connectors/copilot"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
@@ -98,21 +99,35 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 }
 
 func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) < 2 || args[0] != "codex" {
+	if len(args) < 2 {
+		return connectorUsage(stderr)
+	}
+	switch args[0] {
+	case "codex":
+		return runCodexConnector(args[1:], stdin, stdout, stderr)
+	case "copilot":
+		return runCopilotConnector(args[1:], stdin, stdout, stderr)
+	default:
+		return connectorUsage(stderr)
+	}
+}
+
+func runCodexConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) < 1 {
 		return usageError(stderr, "usage: teamup connector codex install|uninstall [--dry-run] | mcp")
 	}
-	if args[1] == "install" || args[1] == "uninstall" {
-		dryRun := len(args) == 3 && args[2] == "--dry-run"
-		if len(args) > 3 || len(args) == 3 && !dryRun {
-			return usageError(stderr, "usage: teamup connector codex %s [--dry-run]", args[1])
+	if args[0] == "install" || args[0] == "uninstall" {
+		dryRun := len(args) == 2 && args[1] == "--dry-run"
+		if len(args) > 2 || len(args) == 2 && !dryRun {
+			return usageError(stderr, "usage: teamup connector codex %s [--dry-run]", args[0])
 		}
-		return runCodexBootstrap(args[1] == "install", dryRun, stdout, stderr)
+		return runCodexBootstrap(args[0] == "install", dryRun, stdout, stderr)
 	}
-	if args[1] == "mcp" {
+	if args[0] == "mcp" {
 		codexBinary := "codex"
-		if len(args) == 4 && args[2] == "--codex-bin" {
-			codexBinary = args[3]
-		} else if len(args) != 2 {
+		if len(args) == 3 && args[1] == "--codex-bin" {
+			codexBinary = args[2]
+		} else if len(args) != 1 {
 			return usageError(stderr, "usage: teamup connector codex mcp [--codex-bin PATH]")
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -122,10 +137,36 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		}
 		return ExitOK
 	}
-	if len(args) != 2 {
-		return usageError(stderr, "usage: teamup connector codex install|uninstall [--dry-run] | mcp")
-	}
 	return usageError(stderr, "usage: teamup connector codex install|uninstall [--dry-run] | mcp")
+}
+
+func runCopilotConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) < 1 {
+		return usageError(stderr, "usage: teamup connector copilot install|uninstall [--dry-run] | bridge")
+	}
+	if args[0] == "install" || args[0] == "uninstall" {
+		dryRun := len(args) == 2 && args[1] == "--dry-run"
+		if len(args) > 2 || len(args) == 2 && !dryRun {
+			return usageError(stderr, "usage: teamup connector copilot %s [--dry-run]", args[0])
+		}
+		return runCopilotBootstrap(args[0] == "install", dryRun, stdout, stderr)
+	}
+	if args[0] == "bridge" {
+		if len(args) != 1 {
+			return usageError(stderr, "usage: teamup connector copilot bridge")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := copilot.RunBridge(ctx, stdin, stdout); err != nil && !errors.Is(err, context.Canceled) {
+			return commandError(stderr, "run Copilot connector", err)
+		}
+		return ExitOK
+	}
+	return usageError(stderr, "usage: teamup connector copilot install|uninstall [--dry-run] | bridge")
+}
+
+func connectorUsage(stderr io.Writer) int {
+	return usageError(stderr, "usage: teamup connector codex install|uninstall [--dry-run] | mcp; teamup connector copilot install|uninstall [--dry-run] | bridge")
 }
 
 func runCodexBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
@@ -199,6 +240,77 @@ func runCodexBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	}
 	if install {
 		_, _ = fmt.Fprintln(stdout, "Codex must trust this project and the new SessionStart hook; review it with /hooks in Codex.")
+	}
+	return ExitOK
+}
+
+func runCopilotBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return commandError(stderr, "resolve current directory", err)
+	}
+	selected, err := project.Discover(context.Background(), cwd)
+	if err != nil {
+		return commandError(stderr, "discover project", err)
+	}
+	var plan copilot.BootstrapPlan
+	if install {
+		executable, executableErr := os.Executable()
+		if executableErr != nil {
+			return commandError(stderr, "resolve Teamup executable", executableErr)
+		}
+		executable, err = filepath.EvalSymlinks(executable)
+		if err != nil {
+			return commandError(stderr, "resolve Teamup executable", err)
+		}
+		executable, err = filepath.Abs(executable)
+		if err != nil {
+			return commandError(stderr, "resolve Teamup executable", err)
+		}
+		plan, err = copilot.PlanBootstrap(selected.Root, executable)
+	} else {
+		plan, err = copilot.PlanUnbootstrap(selected.Root)
+	}
+	if err != nil {
+		return commandError(stderr, "prepare Copilot connector", err)
+	}
+	verb := "install"
+	if !install {
+		verb = "uninstall"
+	}
+	changedFiles := 0
+	for _, change := range plan.Changes {
+		changed := change.Remove || !bytes.Equal(change.Before, change.After)
+		if changed {
+			changedFiles++
+		}
+		_, _ = fmt.Fprintf(stdout, "%s: %s\n", map[bool]string{true: "change", false: "unchanged"}[changed], change.Path)
+	}
+	_, _ = fmt.Fprintf(stdout, "adapter authorization: %s %s/%s (%s)\n", verb, copilot.AdapterID, copilot.AdapterVersion, copilot.SubjectNamespace)
+	if dryRun {
+		_, _ = fmt.Fprintln(stdout, "Dry run only; no files were changed.")
+		return ExitOK
+	}
+	permission := httpapi.AgentAdapterPermission{
+		AdapterID: copilot.AdapterID, AdapterVersion: copilot.AdapterVersion, SubjectNamespace: copilot.SubjectNamespace,
+	}
+	authorization, err := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, install)
+	if err != nil {
+		return commandError(stderr, verb+" Copilot adapter authorization", err)
+	}
+	if err := copilot.ApplyBootstrap(selected.Root, plan); err != nil {
+		if authorization.Changed {
+			_, rollbackErr := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, !install)
+			err = errors.Join(err, rollbackErr)
+		}
+		return commandError(stderr, verb+" Copilot project integration", err)
+	}
+	_, _ = fmt.Fprintf(stdout, "Copilot connector %sed for project %s (%d project file changes).\n", verb, authorization.ProjectID, changedFiles)
+	if authorization.RestartRequired {
+		_, _ = fmt.Fprintln(stdout, "The running Teamup server keeps its current adapter policy; restart it before attaching Copilot.")
+	}
+	if install {
+		_, _ = fmt.Fprintln(stdout, "Copilot CLI project extensions must be enabled and trusted by the harness; launch with --experimental or use Copilot's /experimental setting, then review the project extension before loading it.")
 	}
 	return ExitOK
 }
@@ -368,6 +480,8 @@ func writeUsage(w io.Writer) {
   teamup chat members|channels|snapshot|history|inbox|show|acknowledge|send|deliveries|delivery|redeliver|watch
   teamup connector codex install|uninstall [--dry-run]
   teamup connector codex mcp
+  teamup connector copilot install|uninstall [--dry-run]
+  teamup connector copilot bridge
   teamup plugin register <manifest-path> [--replace] [--json]
   teamup plugin unregister <plugin-id> [--json]
   teamup plugin list [--json]
