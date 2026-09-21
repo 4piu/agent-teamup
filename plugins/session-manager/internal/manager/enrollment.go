@@ -1,0 +1,168 @@
+package manager
+
+import (
+	"context"
+	"errors"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+)
+
+// Enroll adopts one exact existing native conversation. Catalog resolution and
+// every validation before CreateEnroll are read-only; after the reservation,
+// the normal exact-resume/onboarding evidence boundary applies.
+func (manager *NativeManager) Enroll(ctx context.Context, request EnrollRequest) service.Outcome {
+	if journal, found, err := manager.store.Journal(ctx, request.CommandID); err != nil {
+		return failure("internal_error", "the operation journal could not be read")
+	} else if found {
+		return manager.replay(ctx, journal, request.InputDigest, "worker.enroll", "")
+	}
+
+	profile, present := manager.config.Profiles[request.Input.ProfileID]
+	if !present {
+		return failure("setup_required", "the requested worker profile is not configured")
+	}
+	profile, err := manager.runtime.Prepare(profile)
+	if err != nil {
+		return failure("setup_required", "the worker executables could not be resolved")
+	}
+	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
+	controller, err := manager.runtime.Launch(launchCtx, profile)
+	cancelLaunch()
+	if err != nil {
+		return failure("provider_unavailable", "Codex App Server could not be started")
+	}
+	retained := false
+	defer func() {
+		if !retained {
+			_ = controller.Close(context.Background())
+		}
+	}()
+
+	resolveCtx, cancelResolve := boundedContext(ctx, controllerStartupTimeout)
+	thread, err := controller.ResolveThreadReference(resolveCtx, profile.Workspace, request.Input.NativeConversationRef)
+	cancelResolve()
+	if err != nil {
+		return classifyEnrollmentResolution(err)
+	}
+	if thread.Model == nil || thread.ReasoningEffort == nil {
+		return failure("context_mismatch", "the selected native conversation has incomplete settings")
+	}
+	profile.Model = *thread.Model
+	profile.ReasoningEffort = *thread.ReasoningEffort
+
+	preflightCtx, cancelPreflight := boundedContext(ctx, controllerStartupTimeout)
+	preflight, err := controller.Preflight(preflightCtx, preflightOptions(profile))
+	cancelPreflight()
+	if err != nil {
+		return preEffectOutcome(err)
+	}
+	snapshot, err := encodeProfileSnapshot(profile, preflight.AccountContext)
+	if err != nil {
+		return failure("internal_error", "the adopted worker profile could not be recorded")
+	}
+	requested := requestedSettings(profile, preflight.AccountContext)
+	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
+		AdapterID: codex.AdapterID, AdapterVersion: config.CodexPinnedVersion,
+		SubjectNamespace: codex.SubjectNamespace, Workspace: profile.Workspace,
+		ProfileSnapshot: snapshot, NativeLocator: thread.ID, RequestedSettings: requested,
+	})
+	if err != nil {
+		return storeFailure(err)
+	}
+	if replay {
+		return manager.replayBinding(binding, journal, request.InputDigest, "worker.enroll", "")
+	}
+
+	lifecycle, cleanup, err := manager.runtime.ListenLifecycle(binding.ID)
+	if err != nil {
+		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "provider_unavailable", "private connector evidence could not be initialized")
+	}
+	lifecycleRetained := false
+	defer func() {
+		if !lifecycleRetained {
+			_ = lifecycle.Close()
+			_ = cleanup()
+		}
+	}()
+	proxyConfig, err := manager.runtime.ProxyConfig(profile, binding.ID, lifecycle.Path())
+	if err != nil {
+		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "setup_required", "the managed connector could not be configured")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
+		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "internal_error", "the native resume boundary could not be recorded")
+	}
+	resumeCtx, cancelResume := boundedContext(ctx, controllerStartupTimeout)
+	observation, err := controller.Resume(resumeCtx, resumeOptions(profile, thread.ID, proxyConfig))
+	cancelResume()
+	if err != nil {
+		terminal, code, summary := classifyNativeEffect(err)
+		if terminal == "failed" {
+			return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, code, summary)
+		}
+		return manager.finishFailure(ctx, request.CommandID, terminal, code, summary)
+	}
+	if observation.Thread.ID != thread.ID {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "Codex returned a different native conversation after exact resume")
+	}
+	connectCtx, cancelConnect := boundedContext(ctx, proxyHandshakeTimeout)
+	err = lifecycle.WaitConnected(connectCtx)
+	cancelConnect()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the managed connector lifecycle could not be established")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact resume result could not be recorded")
+	}
+	armCtx, cancelArm := boundedContext(ctx, proxyHandshakeTimeout)
+	err = lifecycle.ArmContext(armCtx, thread.ID)
+	cancelArm()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "connector evidence could not be bound to the selected conversation")
+	}
+	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
+	member, _, err := manager.onboard(onboardCtx, controller, lifecycle, request.CommandID, "resume_observed", thread.ID, true)
+	cancelOnboard()
+	if err != nil {
+		return manager.finishOnboardingError(ctx, request.CommandID, err)
+	}
+	settings := effectiveSettings(observation, preflight.AccountContext)
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &settings})
+	cancelPersist()
+	if err != nil {
+		return terminalPersistenceFailure(err)
+	}
+	manager.retainControl(done.ID, &managedControl{controller: controller, lifecycle: lifecycle, cleanup: cleanup})
+	retained = true
+	lifecycleRetained = true
+	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+func classifyEnrollmentResolution(err error) service.Outcome {
+	if resolution, ok := codex.AsThreadResolutionError(err); ok {
+		switch resolution.Code {
+		case codex.ThreadReferenceNotFound:
+			return failure("context_mismatch", "the native conversation reference was not found in the selected profile context")
+		case codex.ThreadReferenceAmbiguous:
+			return failure("context_mismatch", "the native conversation reference was not unique in the selected profile context")
+		}
+	}
+	var native *codex.ControllerError
+	if errors.As(err, &native) && native.DefiniteNoEffect {
+		return failure("provider_unavailable", "the native conversation catalog could not be validated")
+	}
+	return failure("provider_unavailable", "the native conversation catalog could not be read")
+}
+
+func (manager *NativeManager) finishEnrollmentPreEffectFailure(ctx context.Context, commandID, code, summary string) service.Outcome {
+	return manager.finishFailurePatch(ctx, commandID, "failed", code, summary, store.Patch{ClearNativeLocator: true})
+}
+
+func requestedSettings(profile config.Profile, account string) store.Settings {
+	model, effort, sandbox, accountContext := profile.Model, profile.ReasoningEffort, profile.Sandbox, account
+	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, AccountContext: &accountContext}
+}

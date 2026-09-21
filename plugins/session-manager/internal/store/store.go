@@ -142,6 +142,17 @@ type SpawnRequest struct {
 	ProfileSnapshot                                                                           json.RawMessage
 }
 
+// EnrollRequest contains the fully resolved, plugin-private native identity
+// and the profile snapshot after its native model, effort, and current account
+// context have been adopted. NativeLocator must never be copied into a public
+// result; Binding.Projection derives the opaque reference used by the core.
+type EnrollRequest struct {
+	CommandID, InputDigest, ProfileID, AdapterID, AdapterVersion, SubjectNamespace, Workspace string
+	ProfileSnapshot                                                                           json.RawMessage
+	NativeLocator                                                                             string
+	RequestedSettings                                                                         Settings
+}
+
 type MutationRequest struct {
 	CommandID, InputDigest, BindingID, Operation string
 	ExpectedRevision                             int64
@@ -153,6 +164,7 @@ type Patch struct {
 	NativeLocator, MemberID                                                                        *string
 	RequestedSettings                                                                              *Settings
 	EffectiveSettings                                                                              *Settings
+	ClearNativeLocator                                                                             bool
 	ClearEffectiveSettings                                                                         bool
 	ConfigureControllerAbsent                                                                      bool
 	AvailabilityRetryAt                                                                            *string
@@ -451,6 +463,72 @@ func (s *Store) CreateSpawn(ctx context.Context, request SpawnRequest) (Binding,
 	return b, j, false, nil
 }
 
+// CreateEnroll atomically reserves an exact native conversation and records
+// the enrollment journal before any resume effect. The native-identity unique
+// index makes distinct concurrent commands race-safe; only the transaction
+// that owns the binding may proceed to the provider.
+func (s *Store) CreateEnroll(ctx context.Context, request EnrollRequest) (Binding, Journal, bool, error) {
+	if err := validateCommand(request.CommandID, request.InputDigest); err != nil {
+		return Binding{}, Journal{}, false, err
+	}
+	if err := validateEnroll(request); err != nil {
+		return Binding{}, Journal{}, false, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Binding{}, Journal{}, false, err
+	}
+	defer tx.Rollback()
+	if journal, found, err := getJournalTx(ctx, tx, request.CommandID); err != nil {
+		return Binding{}, Journal{}, false, err
+	} else if found {
+		if journal.InputDigest != request.InputDigest || journal.Operation != "worker.enroll" {
+			return Binding{}, journal, false, ErrCommandConflict
+		}
+		binding, bindingErr := getBindingTx(ctx, tx, journal.BindingID)
+		if bindingErr != nil {
+			return Binding{}, journal, false, bindingErr
+		}
+		if !enrollMatchesBinding(request, binding) &&
+			!(journal.Terminal == "failed" && binding.NativeLocator == "" && enrollMatchesBindingWithoutLocator(request, binding)) {
+			return Binding{}, journal, false, ErrCommandConflict
+		}
+		return binding, journal, true, nil
+	}
+	id, err := newBindingID()
+	if err != nil {
+		return Binding{}, Journal{}, false, err
+	}
+	now := time.Now().UTC()
+	stamp := now.Format(time.RFC3339Nano)
+	_, err = tx.ExecContext(ctx, `INSERT INTO bindings(id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,native_locator,workspace,profile_snapshot,requested_model,requested_reasoning_effort,requested_sandbox,requested_account_context,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,availability_observed_at,active_command_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,'creating','unknown','starting','unknown','pending','unverified',?,?,?,?)`, id, request.CommandID, request.ProfileID, request.AdapterID, request.AdapterVersion, request.SubjectNamespace, request.NativeLocator, request.Workspace, []byte(request.ProfileSnapshot), nullableSetting(request.RequestedSettings.Model), nullableSetting(request.RequestedSettings.ReasoningEffort), nullableSetting(request.RequestedSettings.Sandbox), nullableSetting(request.RequestedSettings.AccountContext), stamp, request.CommandID, stamp, stamp)
+	if isUnique(err) {
+		return Binding{}, Journal{}, false, ErrIdentity
+	}
+	if err != nil {
+		return Binding{}, Journal{}, false, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,created_at,updated_at) VALUES(?,?, 'worker.enroll',?,0,'reserved',?,?)`, request.CommandID, request.InputDigest, id, stamp, stamp)
+	if err != nil {
+		return Binding{}, Journal{}, false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return Binding{}, Journal{}, false, err
+	}
+	binding, err := s.Get(ctx, id)
+	if err != nil {
+		return Binding{}, Journal{}, false, err
+	}
+	journal, found, err := s.Journal(ctx, request.CommandID)
+	if err != nil {
+		return Binding{}, Journal{}, false, err
+	}
+	if !found {
+		return Binding{}, Journal{}, false, ErrNotFound
+	}
+	return binding, journal, false, nil
+}
+
 func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, Journal, bool, error) {
 	if err := validateCommand(request.CommandID, request.InputDigest); err != nil {
 		return Binding{}, Journal{}, false, err
@@ -689,7 +767,7 @@ func (s *Store) RecordCorrelation(ctx context.Context, commandID, expectedPhase,
 	if !found {
 		return ErrNotFound
 	}
-	if j.Operation != "worker.spawn" && j.Operation != "controller.acquire" {
+	if j.Operation != "worker.spawn" && j.Operation != "worker.enroll" && j.Operation != "controller.acquire" {
 		return ErrPhase
 	}
 	if j.Terminal != "" {
@@ -731,7 +809,8 @@ func (s *Store) RecordCorrelation(ctx context.Context, commandID, expectedPhase,
 
 // RecordMemberEvidence persists the exact connector correlation as soon as it
 // is observed, before later native durability checks. This gives restart
-// reconciliation the stable member needed to prove a completed partial spawn.
+// reconciliation the stable member needed to prove a completed partial spawn
+// or enrollment.
 func (s *Store) RecordMemberEvidence(ctx context.Context, commandID, memberID string) error {
 	if !validText(memberID, 132) {
 		return errors.New("valid member ID is required")
@@ -748,7 +827,7 @@ func (s *Store) RecordMemberEvidence(ctx context.Context, commandID, memberID st
 	if !found {
 		return ErrNotFound
 	}
-	if j.Operation != "worker.spawn" || j.Terminal != "" {
+	if (j.Operation != "worker.spawn" && j.Operation != "worker.enroll") || j.Terminal != "" {
 		return ErrPhase
 	}
 	binding, err := getBindingTx(ctx, tx, j.BindingID)
@@ -825,14 +904,17 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 		}
 		return Binding{}, ErrCommandConflict
 	}
-	if patch.RecoveredControllerAbsent && (terminal != "succeeded" || j.Operation != "worker.spawn") {
-		return Binding{}, errors.New("recovered controller absence is valid only for successful spawn reconciliation")
+	if patch.RecoveredControllerAbsent && (terminal != "succeeded" || (j.Operation != "worker.spawn" && j.Operation != "worker.enroll")) {
+		return Binding{}, errors.New("recovered controller absence is valid only for successful worker-creation reconciliation")
 	}
 	if patch.ConfigureControllerAbsent && (terminal != "outcome_unknown" || j.Operation != "worker.configure") {
 		return Binding{}, errors.New("configure controller absence is valid only for uncertain configure")
 	}
 	if patch.ClearEffectiveSettings && (terminal != "outcome_unknown" || j.Operation != "worker.configure") {
 		return Binding{}, errors.New("effective settings may be cleared only for uncertain configure")
+	}
+	if patch.ClearNativeLocator && (terminal != "failed" || j.Operation != "worker.enroll" || b.MemberID != "" || j.CorrelationKey != "" || (j.Phase != "reserved" && j.Phase != "resume_requested")) {
+		return Binding{}, errors.New("native identity may be released only after definite pre-effect enrollment failure")
 	}
 	if b.ActiveCommandID != commandID {
 		return Binding{}, ErrReserved
@@ -848,7 +930,7 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 	applyPatch(&b, patch)
 	if terminal == "succeeded" {
 		switch j.Operation {
-		case "worker.spawn":
+		case "worker.spawn", "worker.enroll":
 			b.BindingState = "managed"
 			b.ConversationState = "available"
 			b.TurnState = "idle"
@@ -885,7 +967,7 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 		}
 		b.AvailabilityCode = "unknown"
 	}
-	if terminal == "failed" && j.Operation == "worker.spawn" {
+	if terminal == "failed" && (j.Operation == "worker.spawn" || j.Operation == "worker.enroll") {
 		b.BindingState = "failed"
 		b.ControllerState = "none"
 		b.AttachmentState = "unknown"
@@ -903,7 +985,7 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 	nowTime := time.Now().UTC()
 	now := nowTime.Format(time.RFC3339Nano)
 	lastAcquired, lastReleased, lastOnline := nullableTime(b.LastAcquiredAt), nullableTime(b.LastReleasedAt), nullableTime(b.LastOnlineAt)
-	if terminal == "succeeded" && (j.Operation == "worker.spawn" || j.Operation == "controller.acquire") {
+	if terminal == "succeeded" && (j.Operation == "worker.spawn" || j.Operation == "worker.enroll" || j.Operation == "controller.acquire") {
 		lastAcquired = now
 		lastOnline = now
 		b.LastAcquiredAt = &nowTime
@@ -960,6 +1042,9 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 }
 
 func applyPatch(b *Binding, p Patch) {
+	if p.ClearNativeLocator {
+		b.NativeLocator = ""
+	}
 	if p.BindingState != nil {
 		b.BindingState = *p.BindingState
 	}
@@ -1314,6 +1399,39 @@ func validateSpawn(r SpawnRequest) error {
 	return nil
 }
 
+func validateEnroll(r EnrollRequest) error {
+	base := SpawnRequest{
+		CommandID: r.CommandID, InputDigest: r.InputDigest, ProfileID: r.ProfileID,
+		AdapterID: r.AdapterID, AdapterVersion: r.AdapterVersion,
+		SubjectNamespace: r.SubjectNamespace, Workspace: r.Workspace,
+		ProfileSnapshot: r.ProfileSnapshot,
+	}
+	if err := validateSpawn(base); err != nil {
+		return errors.New("invalid enroll request")
+	}
+	if !validText(r.NativeLocator, 4096) || validateRequestedSettings(r.RequestedSettings) != nil {
+		return errors.New("invalid enroll request")
+	}
+	profileSettings, err := requestedFromProfile(r.ProfileSnapshot)
+	if err != nil || !settingsEqual(profileSettings, r.RequestedSettings) {
+		return errors.New("enrollment profile does not contain the adopted requested settings")
+	}
+	return nil
+}
+
+func enrollMatchesBinding(request EnrollRequest, binding Binding) bool {
+	return binding.NativeLocator == request.NativeLocator && enrollMatchesBindingWithoutLocator(request, binding)
+}
+
+func enrollMatchesBindingWithoutLocator(request EnrollRequest, binding Binding) bool {
+	return binding.OriginCommandID == request.CommandID &&
+		binding.ProfileID == request.ProfileID && binding.AdapterID == request.AdapterID &&
+		binding.AdapterVersion == request.AdapterVersion && binding.SubjectNamespace == request.SubjectNamespace &&
+		binding.Workspace == request.Workspace &&
+		bytes.Equal(binding.ProfileSnapshot, request.ProfileSnapshot) &&
+		settingsEqual(binding.RequestedSettings, request.RequestedSettings)
+}
+
 func requestedFromProfile(raw json.RawMessage) (Settings, error) {
 	var profile struct {
 		Model           string `json:"model"`
@@ -1410,12 +1528,16 @@ func validRFC3339(value string) bool {
 }
 func validateSuccess(operation string, b Binding, recoveredControllerAbsent bool) error {
 	switch operation {
-	case "worker.spawn", "controller.acquire":
+	case "worker.spawn", "worker.enroll", "controller.acquire":
 		validController := b.ControllerState == "ready" && b.AttachmentState == "online" && !recoveredControllerAbsent
 		if recoveredControllerAbsent {
-			validController = operation == "worker.spawn" && b.ControllerState == "none" && b.AttachmentState == "unknown"
+			validController = (operation == "worker.spawn" || operation == "worker.enroll") && b.ControllerState == "none" && b.AttachmentState == "unknown"
 		}
-		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ConversationState != "available" || !validController || b.TurnState != "idle" {
+		settingsValid := true
+		if operation == "worker.enroll" {
+			settingsValid = validateRequestedSettings(b.RequestedSettings) == nil && effectiveMatchesRequested(b.RequestedSettings, b.EffectiveSettings)
+		}
+		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ConversationState != "available" || !validController || b.TurnState != "idle" || !settingsValid {
 			return ErrUnsafeState
 		}
 	case "controller.release":
@@ -1436,6 +1558,10 @@ func validateSuccessPatch(operation string, p Patch) error {
 	switch operation {
 	case "worker.spawn", "controller.acquire":
 		if !matches(p.BindingState, "managed") || !matches(p.ConversationState, "available") || !matches(p.ControllerState, "ready") || !matches(p.TurnState, "idle") || !matches(p.AttachmentState, "online") || !matches(p.AvailabilityCode, "ready") {
+			return ErrUnsafeState
+		}
+	case "worker.enroll":
+		if !matches(p.BindingState, "managed") || !matches(p.ConversationState, "available") || !matches(p.ControllerState, "ready") || !matches(p.TurnState, "idle") || !matches(p.AttachmentState, "online") || !matches(p.AvailabilityCode, "ready") || p.RequestedSettings != nil || p.EffectiveSettings == nil || p.ClearNativeLocator || p.ClearEffectiveSettings || p.ConfigureControllerAbsent {
 			return ErrUnsafeState
 		}
 	case "controller.release":
@@ -1486,6 +1612,9 @@ func patchMatchesBinding(p Patch, b Binding) bool {
 	if p.ClearEffectiveSettings && !settingsEqual(Settings{}, b.EffectiveSettings) {
 		return false
 	}
+	if p.ClearNativeLocator && b.NativeLocator != "" {
+		return false
+	}
 	if p.ConfigureControllerAbsent && (b.ControllerState != "none" || b.TurnState != "idle" || b.AttachmentState != "unknown") {
 		return false
 	}
@@ -1495,6 +1624,12 @@ func settingsEqual(left, right Settings) bool {
 	return pointerEqual(left.Model, right.Model) && pointerEqual(left.ReasoningEffort, right.ReasoningEffort) &&
 		pointerEqual(left.Sandbox, right.Sandbox) && pointerEqual(left.AccountContext, right.AccountContext) &&
 		pointerEqual(left.ObservedAt, right.ObservedAt)
+}
+func effectiveMatchesRequested(requested, effective Settings) bool {
+	return effective.ObservedAt != nil && pointerEqual(requested.Model, effective.Model) &&
+		pointerEqual(requested.ReasoningEffort, effective.ReasoningEffort) &&
+		pointerEqual(requested.Sandbox, effective.Sandbox) &&
+		pointerEqual(requested.AccountContext, effective.AccountContext)
 }
 func pointerEqual(left, right *string) bool {
 	return left == nil && right == nil || left != nil && right != nil && *left == *right

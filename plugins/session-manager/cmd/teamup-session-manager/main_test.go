@@ -42,6 +42,21 @@ func TestServiceModeDelegatesWithoutProxyArguments(t *testing.T) {
 	}
 }
 
+func TestReferenceModeEmitsOnlyRedactedNativeReference(t *testing.T) {
+	const nativeID = "00000000-0000-7000-8000-000000000042"
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{"reference", "codex", nativeID}, strings.NewReader(""), &stdout, &stderr, nil, nil, nil)
+	if code != 0 || stderr.Len() != 0 || !strings.HasPrefix(strings.TrimSpace(stdout.String()), "sha256:") || strings.Contains(stdout.String(), nativeID) {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = run(context.Background(), []string{"reference", "codex", "private-invalid-id"}, strings.NewReader(""), &stdout, &stderr, nil, nil, nil)
+	if code != 2 || stdout.Len() != 0 || strings.Contains(stderr.String(), "private-invalid-id") {
+		t.Fatalf("invalid code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestEnsureStateDirectoryCreatesOnlyPrivateLeaf(t *testing.T) {
 	parent := filepath.Join(t.TempDir(), "private")
 	if err := ensureStateDirectory(filepath.Join(parent, "state.sqlite3")); err != nil {

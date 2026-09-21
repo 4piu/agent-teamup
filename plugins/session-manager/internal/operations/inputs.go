@@ -24,13 +24,19 @@ const (
 )
 
 var (
-	profileIDPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
-	bindingIDPattern = regexp.MustCompile(`^bnd_[A-Za-z0-9_-]{22,124}$`)
-	commandIDPattern = regexp.MustCompile(`^cmd_[0-9a-hjkmnp-tv-z]{26}$`)
+	profileIDPattern             = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
+	bindingIDPattern             = regexp.MustCompile(`^bnd_[A-Za-z0-9_-]{22,124}$`)
+	commandIDPattern             = regexp.MustCompile(`^cmd_[0-9a-hjkmnp-tv-z]{26}$`)
+	nativeConversationRefPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
 type SpawnInput struct {
 	ProfileID string `json:"profile_id"`
+}
+
+type EnrollInput struct {
+	ProfileID             string `json:"profile_id"`
+	NativeConversationRef string `json:"native_conversation_ref"`
 }
 
 type ListInput struct {
@@ -69,6 +75,21 @@ func DecodeSpawn(raw json.RawMessage) (SpawnInput, string, error) {
 	}
 	if !profileIDPattern.MatchString(input.ProfileID) {
 		return input, "", errors.New("profile_id is invalid")
+	}
+	return input, digest, nil
+}
+
+func DecodeEnroll(raw json.RawMessage) (EnrollInput, string, error) {
+	var input EnrollInput
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if !profileIDPattern.MatchString(input.ProfileID) {
+		return input, "", errors.New("profile_id is invalid")
+	}
+	if !nativeConversationRefPattern.MatchString(input.NativeConversationRef) {
+		return input, "", errors.New("native_conversation_ref is invalid")
 	}
 	return input, digest, nil
 }

@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/manager"
@@ -60,6 +61,19 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			_, _ = io.WriteString(stderr, "teamup-session-manager: service stopped\n")
 			return 1
 		}
+		return 0
+	}
+	if args[0] == "reference" {
+		if len(args) != 3 || args[1] != "codex" {
+			_, _ = io.WriteString(stderr, "teamup-session-manager: usage: reference codex <native-conversation-id>\n")
+			return 2
+		}
+		reference, err := codex.NativeConversationReference(args[2])
+		if err != nil {
+			_, _ = io.WriteString(stderr, "teamup-session-manager: invalid native conversation identity\n")
+			return 2
+		}
+		_, _ = fmt.Fprintln(stdout, reference)
 		return 0
 	}
 	if args[0] != "proxy" {

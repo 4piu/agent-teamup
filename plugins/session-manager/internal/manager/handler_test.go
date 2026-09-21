@@ -37,6 +37,7 @@ func (source queryStore) List(context.Context, string, int) ([]store.Binding, st
 
 type mutationRecorder struct {
 	spawn            []SpawnRequest
+	enroll           []EnrollRequest
 	mutate           []MutationRequest
 	configureOptions []ConfigureOptionsRequest
 	configure        []ConfigureRequest
@@ -45,6 +46,10 @@ type mutationRecorder struct {
 
 func (recorder *mutationRecorder) Spawn(_ context.Context, request SpawnRequest) service.Outcome {
 	recorder.spawn = append(recorder.spawn, request)
+	return recorder.outcome
+}
+func (recorder *mutationRecorder) Enroll(_ context.Context, request EnrollRequest) service.Outcome {
+	recorder.enroll = append(recorder.enroll, request)
 	return recorder.outcome
 }
 func (recorder *mutationRecorder) Mutate(_ context.Context, request MutationRequest) service.Outcome {
@@ -70,6 +75,7 @@ func TestHandlerDispatchesStrictTypedOperations(t *testing.T) {
 		{"worker.list", false, `{}`},
 		{"worker.inspect", false, `{"binding_id":"` + testBinding + `"}`},
 		{"worker.spawn", true, `{"profile_id":"default"}`},
+		{"worker.enroll", true, `{"profile_id":"default","native_conversation_ref":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`},
 		{"worker.configure-options", false, `{"binding_id":"` + testBinding + `"}`},
 		{"worker.configure", true, `{"binding_id":"` + testBinding + `","expected_revision":7,"model":"terra"}`},
 		{"controller.acquire", true, `{"binding_id":"` + testBinding + `","expected_revision":7}`},
@@ -87,6 +93,10 @@ func TestHandlerDispatchesStrictTypedOperations(t *testing.T) {
 				if len(recorder.spawn) != 1 || recorder.spawn[0].CommandID != testCommand || len(recorder.spawn[0].InputDigest) != 64 || recorder.spawn[0].Input.ProfileID != "default" {
 					t.Fatalf("spawn request=%+v", recorder.spawn)
 				}
+			case "worker.enroll":
+				if len(recorder.enroll) != 1 || recorder.enroll[0].CommandID != testCommand || len(recorder.enroll[0].InputDigest) != 64 || recorder.enroll[0].Input.ProfileID != "default" {
+					t.Fatalf("enroll request=%+v", recorder.enroll)
+				}
 			case "controller.acquire", "controller.release":
 				if len(recorder.mutate) != 1 || recorder.mutate[0].Operation != test.operation || recorder.mutate[0].Input.BindingID != testBinding || recorder.mutate[0].Input.ExpectedRevision != 7 {
 					t.Fatalf("mutation request=%+v", recorder.mutate)
@@ -100,7 +110,7 @@ func TestHandlerDispatchesStrictTypedOperations(t *testing.T) {
 					t.Fatalf("configure request=%+v", recorder.configure)
 				}
 			default:
-				if len(recorder.spawn) != 0 || len(recorder.mutate) != 0 || len(recorder.configureOptions) != 0 || len(recorder.configure) != 0 {
+				if len(recorder.spawn) != 0 || len(recorder.enroll) != 0 || len(recorder.mutate) != 0 || len(recorder.configureOptions) != 0 || len(recorder.configure) != 0 {
 					t.Fatal("query invoked native mutator")
 				}
 			}
@@ -125,8 +135,8 @@ func TestHandlerRejectsCommandEnvelopeBeforeDispatch(t *testing.T) {
 			value := command("worker.spawn", true, `{"profile_id":"default"}`)
 			mutate(&value)
 			outcome := handler.Handle(context.Background(), value)
-			if outcome.Terminal != "failed" || outcome.Code == "" || len(recorder.spawn) != 0 || len(recorder.mutate) != 0 {
-				t.Fatalf("outcome=%+v spawn=%+v mutate=%+v", outcome, recorder.spawn, recorder.mutate)
+			if outcome.Terminal != "failed" || outcome.Code == "" || len(recorder.spawn) != 0 || len(recorder.enroll) != 0 || len(recorder.mutate) != 0 {
+				t.Fatalf("outcome=%+v spawn=%+v enroll=%+v mutate=%+v", outcome, recorder.spawn, recorder.enroll, recorder.mutate)
 			}
 		})
 	}

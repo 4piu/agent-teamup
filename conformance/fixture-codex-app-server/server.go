@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -94,6 +96,17 @@ type threadResumeParams struct {
 	RuntimeWorkspaceRoots json.RawMessage `json:"runtimeWorkspaceRoots,omitempty"`
 	Sandbox               json.RawMessage `json:"sandbox,omitempty"`
 	ServiceTier           *string         `json:"serviceTier,omitempty"`
+}
+
+type threadListParams struct {
+	Archived       *bool    `json:"archived"`
+	Cursor         *string  `json:"cursor,omitempty"`
+	CWD            *string  `json:"cwd"`
+	Limit          *uint32  `json:"limit"`
+	SortDirection  *string  `json:"sortDirection"`
+	SortKey        *string  `json:"sortKey"`
+	SourceKinds    []string `json:"sourceKinds"`
+	UseStateDBOnly *bool    `json:"useStateDbOnly"`
 }
 
 type threadReadParams struct {
@@ -192,6 +205,8 @@ func (s *server) handle(request request) error {
 		return s.modelList(request, action)
 	case "thread/start":
 		return s.threadStart(request, action)
+	case "thread/list":
+		return s.threadList(request, action)
 	case "thread/resume":
 		return s.threadResume(request, action)
 	case "thread/read":
@@ -203,6 +218,81 @@ func (s *server) handle(request request) error {
 	default:
 		return s.writeError(request.ID, -32601, "method not found")
 	}
+}
+
+func (s *server) threadList(request request, action string) error {
+	var params threadListParams
+	if err := decodeParams(request.Params, &params); err != nil || params.Archived == nil || *params.Archived ||
+		params.CWD == nil || !filepath.IsAbs(*params.CWD) || filepath.Clean(*params.CWD) != *params.CWD ||
+		params.Limit == nil || *params.Limit == 0 || *params.Limit > 128 || params.SortDirection == nil || *params.SortDirection != "desc" ||
+		params.SortKey == nil || *params.SortKey != "created_at" || params.UseStateDBOnly == nil || *params.UseStateDBOnly ||
+		!equalStrings(params.SourceKinds, []string{"cli", "vscode", "exec", "appServer"}) {
+		return s.writeError(request.ID, -32602, "invalid thread/list params")
+	}
+	if action == "error" {
+		return s.injectedError(request.ID, request.Method)
+	}
+	if action == "invalid_params" {
+		return s.writeError(request.ID, -32602, "fixture injected invalid params")
+	}
+	offset := 0
+	if params.Cursor != nil {
+		const prefix = "fixture-thread-offset:"
+		if !strings.HasPrefix(*params.Cursor, prefix) {
+			return s.writeError(request.ID, -32602, "invalid thread cursor")
+		}
+		parsed, err := strconv.Atoi(strings.TrimPrefix(*params.Cursor, prefix))
+		if err != nil || parsed <= 0 {
+			return s.writeError(request.ID, -32602, "invalid thread cursor")
+		}
+		offset = parsed
+	}
+	threads, err := s.ledger.threads()
+	if err != nil {
+		return err
+	}
+	matching := make([]*persistedThread, 0, len(threads))
+	for _, thread := range threads {
+		// A fixture thread becomes part of the durable native catalog at the
+		// same boundary that makes exact resume possible.
+		if thread.Durable && thread.CWD == *params.CWD {
+			matching = append(matching, thread)
+		}
+	}
+	sort.Slice(matching, func(left, right int) bool {
+		if matching[left].CreatedAt != matching[right].CreatedAt {
+			return matching[left].CreatedAt > matching[right].CreatedAt
+		}
+		return matching[left].ID > matching[right].ID
+	})
+	if offset > len(matching) {
+		return s.writeError(request.ID, -32602, "invalid thread cursor")
+	}
+	end := offset + int(*params.Limit)
+	if end > len(matching) {
+		end = len(matching)
+	}
+	data := make([]any, 0, end-offset)
+	for _, thread := range matching[offset:end] {
+		data = append(data, persistedThreadProjection(thread))
+	}
+	var nextCursor any
+	if end < len(matching) {
+		nextCursor = "fixture-thread-offset:" + strconv.Itoa(end)
+	}
+	return s.writeResult(request.ID, map[string]any{"data": data, "nextCursor": nextCursor})
+}
+
+func equalStrings(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *server) hooksList(request request, action string) error {
@@ -724,6 +814,17 @@ func (s *server) threadProjection(thread *loadedThread, includeTurns, forceNotLo
 		"cwd": thread.cwd, "cliVersion": "0.153.4", "createdAt": created, "updatedAt": created,
 		"model": thread.model, "modelProvider": "fixture", "reasoningEffort": nullableAny(thread.effort), "preview": "", "projectId": nil,
 		"ephemeral": false, "status": status, "turns": turns,
+	}
+}
+
+func persistedThreadProjection(thread *persistedThread) map[string]any {
+	created := int64(1700000000) + thread.CreatedAt
+	return map[string]any{
+		"id": thread.ID, "sessionId": thread.ID, "source": "vscode", "parentThreadId": nil,
+		"cwd": thread.CWD, "cliVersion": "0.153.4", "createdAt": created, "updatedAt": created,
+		"model": thread.Model, "modelProvider": "fixture", "reasoningEffort": nullableAny(thread.ReasoningEffort),
+		"preview": "", "projectId": nil, "ephemeral": false,
+		"status": map[string]any{"type": "notLoaded"}, "turns": []any{},
 	}
 }
 

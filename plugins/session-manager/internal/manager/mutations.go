@@ -99,7 +99,7 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "connector evidence could not be bound to the pinned conversation")
 	}
 	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
-	member, _, err := manager.onboard(onboardCtx, controller, lifecycle, request.CommandID, "resume_observed", binding.NativeLocator)
+	member, _, err := manager.onboard(onboardCtx, controller, lifecycle, request.CommandID, "resume_observed", binding.NativeLocator, false)
 	cancelOnboard()
 	if err != nil {
 		return manager.finishOnboardingError(ctx, request.CommandID, err)

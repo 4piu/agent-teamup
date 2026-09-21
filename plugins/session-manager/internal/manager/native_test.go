@@ -42,6 +42,11 @@ type fakeNativeController struct {
 	modelsErr       error
 	updateErr       error
 	models          []codex.ModelOption
+	resolveErr      error
+	resolveModel    string
+	resolveEffort   string
+	resolveCalls    int
+	resolvedRef     string
 	updateCalls     int
 	startErr        error
 	resumeErr       error
@@ -99,6 +104,22 @@ func (controller *fakeNativeController) ListModels(context.Context) ([]codex.Mod
 		{Model: "luna", DisplayName: "Luna", DefaultReasoningEffort: "low", ReasoningEfforts: []string{"low", "medium"}},
 		{Model: "terra", DisplayName: "Terra", DefaultReasoningEffort: "medium", ReasoningEfforts: []string{"low", "medium", "high"}},
 	}, nil
+}
+func (controller *fakeNativeController) ResolveThreadReference(_ context.Context, cwd, reference string) (codex.Thread, error) {
+	controller.resolveCalls++
+	controller.resolvedRef = reference
+	if controller.resolveErr != nil {
+		return codex.Thread{}, controller.resolveErr
+	}
+	model, effort := controller.resolveModel, controller.resolveEffort
+	if model == "" {
+		model = "native-model"
+	}
+	if effort == "" {
+		effort = "medium"
+	}
+	id := controller.expectedThread()
+	return codex.Thread{ID: id, SessionID: id, CLIVersion: codex.PinnedVersion, CWD: cwd, Model: &model, ReasoningEffort: &effort, Source: "cli", Status: codex.ThreadStatus{Type: "notLoaded"}}, nil
 }
 func (controller *fakeNativeController) UpdateSettings(_ context.Context, threadID, model, effort string) (codex.SettingsObservation, error) {
 	controller.updateCalls++
@@ -347,6 +368,117 @@ func TestNativeManagerSpawnReplayReleaseAndAcquireExactBinding(t *testing.T) {
 	stored, err := state.Get(context.Background(), projection.BindingID)
 	if err != nil || stored.NativeLocator != nativeThread || stored.ActiveCommandID != "" {
 		t.Fatalf("stored=%+v err=%v", stored, err)
+	}
+}
+
+func TestEnrollAdoptsExactConversationSettingsAndReusesLifecycle(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	reference, err := codex.NativeConversationReference(nativeThread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := EnrollRequest{CommandID: testCommand, InputDigest: testDigest("enroll-success"), Input: operations.EnrollInput{ProfileID: "default", NativeConversationRef: reference}}
+	managed := successfulProjection(t, manager.Enroll(context.Background(), request))
+	if managed.MemberID == nil || *managed.MemberID != nativeMember || managed.NativeConversationRef == nil || *managed.NativeConversationRef != reference || managed.ControllerState != "ready" || managed.AttachmentState != "online" {
+		t.Fatalf("managed enrollment=%+v", managed)
+	}
+	if managed.RequestedSettings.Model == nil || *managed.RequestedSettings.Model != "native-model" || managed.RequestedSettings.ReasoningEffort == nil || *managed.RequestedSettings.ReasoningEffort != "medium" || managed.EffectiveSettings.Model == nil || *managed.EffectiveSettings.Model != "native-model" {
+		t.Fatalf("native settings were not adopted: requested=%+v effective=%+v", managed.RequestedSettings, managed.EffectiveSettings)
+	}
+	controller := runtime.controllers[0]
+	if controller.resolveCalls != 1 || controller.resolvedRef != reference || controller.startCalls != 0 || controller.resumeCalls != 1 || controller.onboardingCalls != 1 {
+		t.Fatalf("controller calls resolve=%d ref=%q start=%d resume=%d onboarding=%d", controller.resolveCalls, controller.resolvedRef, controller.startCalls, controller.resumeCalls, controller.onboardingCalls)
+	}
+	stored, err := state.Get(context.Background(), managed.BindingID)
+	if err != nil || stored.NativeLocator != nativeThread || stored.OriginCommandID != testCommand {
+		t.Fatalf("stored enrollment=%+v err=%v", stored, err)
+	}
+	if replay := successfulProjection(t, manager.Enroll(context.Background(), request)); replay.BindingID != managed.BindingID || runtime.launched != 1 {
+		t.Fatalf("replay=%+v launches=%d", replay, runtime.launched)
+	}
+
+	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+		CommandID: "cmd_1123456789abcdefghjkmnpqrs", InputDigest: testDigest("enroll-release"), Operation: "controller.release",
+		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision},
+	}))
+	reacquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+		CommandID: "cmd_2123456789abcdefghjkmnpqrs", InputDigest: testDigest("enroll-acquire"), Operation: "controller.acquire",
+		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision},
+	}))
+	if reacquired.BindingID != managed.BindingID || reacquired.MemberID == nil || *reacquired.MemberID != nativeMember || runtime.controllers[1].profile.Model != "native-model" || runtime.controllers[1].profile.ReasoningEffort != "medium" {
+		t.Fatalf("reacquired=%+v controller=%+v", reacquired, runtime.controllers[1].profile)
+	}
+}
+
+func TestEnrollBusyReleasesReservationForExplicitRetry(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	reference, err := codex.NativeConversationReference(nativeThread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.controllers = []*fakeNativeController{{resumeErr: &codex.ControllerError{
+		Kind: codex.ErrorBusy, Method: "thread/resume", Message: "thread already has an active writer", DefiniteNoEffect: true,
+	}}}
+	first := EnrollRequest{CommandID: testCommand, InputDigest: testDigest("enroll-busy"), Input: operations.EnrollInput{ProfileID: "default", NativeConversationRef: reference}}
+	outcome := manager.Enroll(context.Background(), first)
+	if outcome.Terminal != "failed" || outcome.Code != "busy" {
+		t.Fatalf("busy enrollment=%+v", outcome)
+	}
+	failed, err := state.GetByOrigin(context.Background(), testCommand)
+	if err != nil || failed.NativeLocator != "" || failed.Projection().NativeConversationRef != nil {
+		t.Fatalf("failed reservation retained identity: binding=%+v err=%v", failed, err)
+	}
+
+	second := EnrollRequest{CommandID: "cmd_3123456789abcdefghjkmnpqrs", InputDigest: testDigest("enroll-retry"), Input: operations.EnrollInput{ProfileID: "default", NativeConversationRef: reference}}
+	managed := successfulProjection(t, manager.Enroll(context.Background(), second))
+	if managed.NativeConversationRef == nil || *managed.NativeConversationRef != reference || runtime.launched != 2 {
+		t.Fatalf("retry=%+v launches=%d", managed, runtime.launched)
+	}
+}
+
+func TestEnrollUncertainResumeRetainsIdentityAndDoesNotRetry(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	reference, err := codex.NativeConversationReference(nativeThread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.controllers = []*fakeNativeController{{resumeErr: &codex.ControllerError{
+		Kind: codex.ErrorTransport, Method: "thread/resume", Message: "response was lost", OutcomeUnknown: true,
+	}}}
+	request := EnrollRequest{CommandID: testCommand, InputDigest: testDigest("enroll-uncertain-resume"), Input: operations.EnrollInput{ProfileID: "default", NativeConversationRef: reference}}
+	first := manager.Enroll(context.Background(), request)
+	if first.Terminal != "outcome_unknown" || first.Code != "state_unknown" || runtime.controllers[0].resumeCalls != 1 || runtime.controllers[0].onboardingCalls != 0 {
+		t.Fatalf("uncertain enrollment=%+v controller=%+v", first, runtime.controllers[0])
+	}
+	binding, err := state.GetByOrigin(context.Background(), testCommand)
+	if err != nil || binding.NativeLocator != nativeThread || binding.Projection().NativeConversationRef == nil || *binding.Projection().NativeConversationRef != reference || binding.ControllerState != "unknown" {
+		t.Fatalf("uncertain binding=%+v err=%v", binding, err)
+	}
+	if replay := manager.Enroll(context.Background(), request); replay.Terminal != "outcome_unknown" || runtime.launched != 1 {
+		t.Fatalf("same-command replay=%+v launches=%d", replay, runtime.launched)
+	}
+
+	other := EnrollRequest{CommandID: "cmd_4123456789abcdefghjkmnpqrs", InputDigest: testDigest("enroll-uncertain-conflict"), Input: operations.EnrollInput{ProfileID: "default", NativeConversationRef: reference}}
+	conflict := manager.Enroll(context.Background(), other)
+	if conflict.Terminal != "failed" || conflict.Code != "context_mismatch" || runtime.launched != 2 || runtime.controllers[1].resumeCalls != 0 {
+		t.Fatalf("conflicting enrollment=%+v launches=%d controller=%+v", conflict, runtime.launched, runtime.controllers[1])
+	}
+}
+
+func TestEnrollMissingReferenceHasNoBindingOrNativeEffect(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	reference, err := codex.NativeConversationReference(nativeThread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.controllers = []*fakeNativeController{{resolveErr: &codex.ThreadResolutionError{Code: codex.ThreadReferenceNotFound}}}
+	request := EnrollRequest{CommandID: testCommand, InputDigest: testDigest("enroll-missing"), Input: operations.EnrollInput{ProfileID: "default", NativeConversationRef: reference}}
+	outcome := manager.Enroll(context.Background(), request)
+	if outcome.Terminal != "failed" || outcome.Code != "context_mismatch" || runtime.controllers[0].resumeCalls != 0 || runtime.controllers[0].onboardingCalls != 0 {
+		t.Fatalf("missing enrollment=%+v controller=%+v", outcome, runtime.controllers[0])
+	}
+	if _, err = state.GetByOrigin(context.Background(), testCommand); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("pre-effect failure created binding: %v", err)
 	}
 }
 
@@ -717,6 +849,69 @@ func TestRestartReconciliationNeverPromptsAndUsesRecordedEvidence(t *testing.T) 
 	recoveredJournal, found, err := state.Journal(context.Background(), recoveredCommand)
 	if err != nil || !found || recoveredJournal.Terminal != "succeeded" || !recoveredJournal.ReportPending {
 		t.Fatalf("recovered journal=%+v found=%v err=%v", recoveredJournal, found, err)
+	}
+}
+
+func TestRestartReconcilesAttachedEnrollmentAndReleasesReservedIdentity(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	profile := manager.config.Profiles["default"]
+	profile.Model = "native-model"
+	profile.ReasoningEffort = "medium"
+	snapshot, err := encodeProfileSnapshot(profile, nativeAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := requestedSettings(profile, nativeAccount)
+	attachedCommand := "cmd_4123456789abcdefghjkmnpqrs"
+	attached, _, _, err := state.CreateEnroll(context.Background(), store.EnrollRequest{
+		CommandID: attachedCommand, InputDigest: testDigest("restart-attached-enroll"), ProfileID: "default",
+		AdapterID: codex.AdapterID, AdapterVersion: config.CodexPinnedVersion, SubjectNamespace: codex.SubjectNamespace,
+		Workspace: profile.Workspace, ProfileSnapshot: snapshot, NativeLocator: nativeThread, RequestedSettings: settings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = state.Advance(context.Background(), attachedCommand, "reserved", "resume_requested"); err != nil {
+		t.Fatal(err)
+	}
+	if err = state.Advance(context.Background(), attachedCommand, "resume_requested", "resume_observed"); err != nil {
+		t.Fatal(err)
+	}
+	correlation := "teamup-onboarding:" + attachedCommand
+	if err = state.RecordCorrelation(context.Background(), attachedCommand, "resume_observed", "onboarding_requested", correlation); err != nil {
+		t.Fatal(err)
+	}
+	if err = state.RecordMemberEvidence(context.Background(), attachedCommand, nativeMember); err != nil {
+		t.Fatal(err)
+	}
+	reservedCommand := "cmd_5123456789abcdefghjkmnpqrs"
+	_, _, _, err = state.CreateEnroll(context.Background(), store.EnrollRequest{
+		CommandID: reservedCommand, InputDigest: testDigest("restart-reserved-enroll"), ProfileID: "default",
+		AdapterID: codex.AdapterID, AdapterVersion: config.CodexPinnedVersion, SubjectNamespace: codex.SubjectNamespace,
+		Workspace: profile.Workspace, ProfileSnapshot: snapshot, NativeLocator: nativeThread2, RequestedSettings: settings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.controllers = []*fakeNativeController{{threadID: nativeThread, correlation: correlation}}
+	if err = manager.ReconcileRestart(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := state.Get(context.Background(), attached.ID)
+	if err != nil || recovered.BindingState != "managed" || recovered.NativeLocator != nativeThread || recovered.MemberID != nativeMember || recovered.ControllerState != "none" || recovered.AttachmentState != "unknown" {
+		t.Fatalf("recovered enrollment=%+v err=%v", recovered, err)
+	}
+	reserved, err := state.GetByOrigin(context.Background(), reservedCommand)
+	if err != nil || reserved.BindingState != "failed" || reserved.NativeLocator != "" || reserved.Projection().NativeConversationRef != nil {
+		t.Fatalf("reserved enrollment=%+v err=%v", reserved, err)
+	}
+	retry := store.EnrollRequest{
+		CommandID: "cmd_6123456789abcdefghjkmnpqrs", InputDigest: testDigest("restart-reserved-retry"), ProfileID: "default",
+		AdapterID: codex.AdapterID, AdapterVersion: config.CodexPinnedVersion, SubjectNamespace: codex.SubjectNamespace,
+		Workspace: profile.Workspace, ProfileSnapshot: snapshot, NativeLocator: nativeThread2, RequestedSettings: settings,
+	}
+	if _, _, replay, retryErr := state.CreateEnroll(context.Background(), retry); retryErr != nil || replay {
+		t.Fatalf("reserved identity retry replay=%v err=%v", replay, retryErr)
 	}
 }
 

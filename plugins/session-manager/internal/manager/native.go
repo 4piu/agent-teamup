@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	codexSubjectNamespace = "codex-root"
+	codexSubjectNamespace = codex.SubjectNamespace
 	onboardingText        = "Join the configured Teamup room, review its current context, and then wait for a directed task."
 )
 
@@ -26,6 +26,7 @@ type CodexController interface {
 	Preflight(context.Context, codex.PreflightOptions) (codex.PreflightObservation, error)
 	AccountContext(context.Context) (string, error)
 	ListModels(context.Context) ([]codex.ModelOption, error)
+	ResolveThreadReference(context.Context, string, string) (codex.Thread, error)
 	UpdateSettings(context.Context, string, string, string) (codex.SettingsObservation, error)
 	Start(context.Context, codex.StartOptions) (codex.ControllerObservation, error)
 	Resume(context.Context, codex.ResumeOptions) (codex.ControllerObservation, error)
@@ -117,7 +118,7 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	}
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
-		AdapterID: config.CodexAdapterID, AdapterVersion: config.CodexPinnedVersion,
+		AdapterID: codex.AdapterID, AdapterVersion: config.CodexPinnedVersion,
 		SubjectNamespace: codexSubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
 	})
 	if err != nil {
@@ -174,7 +175,7 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "connector evidence could not be bound to the created conversation")
 	}
 	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
-	member, _, err := manager.onboard(onboardCtx, controller, lifecycle, request.CommandID, "native_identity_recorded", threadID)
+	member, _, err := manager.onboard(onboardCtx, controller, lifecycle, request.CommandID, "native_identity_recorded", threadID, true)
 	cancelOnboard()
 	if err != nil {
 		return manager.finishOnboardingError(ctx, request.CommandID, err)
@@ -212,7 +213,7 @@ type onboardingError struct {
 func (failure *onboardingError) Error() string { return failure.summary }
 func (failure *onboardingError) Unwrap() error { return failure.err }
 
-func (manager *NativeManager) onboard(ctx context.Context, controller CodexController, lifecycle ProxyLifecycle, commandID, phase, threadID string) (string, codex.Turn, error) {
+func (manager *NativeManager) onboard(ctx context.Context, controller CodexController, lifecycle ProxyLifecycle, commandID, phase, threadID string, recordMember bool) (string, codex.Turn, error) {
 	correlation := "teamup-onboarding:" + commandID
 	if err := manager.store.RecordCorrelation(ctx, commandID, phase, "onboarding_requested", correlation); err != nil {
 		return "", codex.Turn{}, &onboardingError{err: err, code: "state_unknown", summary: "the onboarding correlation could not be recorded", outcomeUnknown: true}
@@ -264,7 +265,7 @@ func (manager *NativeManager) onboard(ctx context.Context, controller CodexContr
 			if attached.ThreadID != threadID || attached.NativeSubject != threadID {
 				return "", terminal, &onboardingError{code: "context_mismatch", summary: "the connector attached to a different native conversation"}
 			}
-			if phase == "native_identity_recorded" {
+			if recordMember {
 				persistCtx, cancelPersist := persistenceContext(ctx)
 				err = manager.store.RecordMemberEvidence(persistCtx, commandID, attached.MemberID)
 				cancelPersist()

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,6 +18,243 @@ import (
 )
 
 const testProjectID = "prj_0123456789abcdefghjkmnpqrs"
+
+func TestCreateEnrollAtomicallyReservesPrivateIdentityAndAdoptedSettings(t *testing.T) {
+	s := testStore(t, testProjectID)
+	request := enroll("cmd_enroll", "thread-private-enrollment")
+	binding, journal, replay, err := s.CreateEnroll(context.Background(), request)
+	if err != nil || replay {
+		t.Fatalf("create enrollment: binding=%+v journal=%+v replay=%v err=%v", binding, journal, replay, err)
+	}
+	if binding.OriginCommandID != request.CommandID || binding.NativeLocator != request.NativeLocator || binding.BindingState != "creating" || binding.ControllerState != "starting" || binding.ActiveCommandID != request.CommandID {
+		t.Fatalf("reserved binding=%+v", binding)
+	}
+	if !settingsEqual(binding.RequestedSettings, request.RequestedSettings) || !jsonEquivalent(binding.ProfileSnapshot, request.ProfileSnapshot) {
+		t.Fatalf("adopted settings/profile were not retained: settings=%+v profile=%s", binding.RequestedSettings, binding.ProfileSnapshot)
+	}
+	if journal.Operation != "worker.enroll" || journal.BindingID != binding.ID || journal.Phase != "reserved" || journal.Terminal != "" {
+		t.Fatalf("enrollment journal=%+v", journal)
+	}
+
+	projection := binding.Projection()
+	wantHash := sha256.Sum256([]byte(request.AdapterID + "\x00" + request.SubjectNamespace + "\x00" + request.NativeLocator))
+	wantRef := "sha256:" + hex.EncodeToString(wantHash[:])
+	if projection.NativeConversationRef == nil || *projection.NativeConversationRef != wantRef {
+		t.Fatalf("native ref=%v want %s", projection.NativeConversationRef, wantRef)
+	}
+	public, err := json.Marshal(projection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(public), request.NativeLocator) {
+		t.Fatalf("public projection leaked private locator: %s", public)
+	}
+}
+
+func TestCreateEnrollReplayAndConflictAreBoundToExactReservation(t *testing.T) {
+	s := testStore(t, testProjectID)
+	request := enroll("cmd_enroll_replay", "thread-enroll-replay")
+	first, _, replay, err := s.CreateEnroll(context.Background(), request)
+	if err != nil || replay {
+		t.Fatalf("create: replay=%v err=%v", replay, err)
+	}
+	second, secondJournal, replay, err := s.CreateEnroll(context.Background(), request)
+	if err != nil || !replay || second.ID != first.ID || secondJournal.Operation != "worker.enroll" {
+		t.Fatalf("replay: binding=%+v journal=%+v replay=%v err=%v", second, secondJournal, replay, err)
+	}
+
+	differentDigest := request
+	differentDigest.InputDigest = digest("different enrollment input")
+	if _, _, _, err = s.CreateEnroll(context.Background(), differentDigest); !errors.Is(err, ErrCommandConflict) {
+		t.Fatalf("digest conflict=%v", err)
+	}
+	differentLocator := request
+	differentLocator.NativeLocator = "thread-different"
+	if _, _, _, err = s.CreateEnroll(context.Background(), differentLocator); !errors.Is(err, ErrCommandConflict) {
+		t.Fatalf("locator conflict with reused digest=%v", err)
+	}
+	differentProfile := request
+	differentProfile.ProfileID = "other"
+	if _, _, _, err = s.CreateEnroll(context.Background(), differentProfile); !errors.Is(err, ErrCommandConflict) {
+		t.Fatalf("profile conflict with reused digest=%v", err)
+	}
+	if _, _, _, err = s.CreateSpawn(context.Background(), SpawnRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.ProfileID,
+		AdapterID: request.AdapterID, AdapterVersion: request.AdapterVersion,
+		SubjectNamespace: request.SubjectNamespace, Workspace: request.Workspace,
+		ProfileSnapshot: request.ProfileSnapshot,
+	}); !errors.Is(err, ErrCommandConflict) {
+		t.Fatalf("operation conflict=%v", err)
+	}
+}
+
+func TestConcurrentEnrollmentsReserveOneBindingBeforeNativeEffect(t *testing.T) {
+	s := testStore(t, testProjectID)
+	const contenders = 12
+	results := make(chan error, contenders)
+	var group sync.WaitGroup
+	for index := 0; index < contenders; index++ {
+		group.Add(1)
+		go func(index int) {
+			defer group.Done()
+			request := enroll(fmt.Sprintf("cmd_enroll_race_%d", index), "thread-enroll-race")
+			_, _, _, err := s.CreateEnroll(context.Background(), request)
+			results <- err
+		}(index)
+	}
+	group.Wait()
+	close(results)
+	successes, collisions := 0, 0
+	for err := range results {
+		switch {
+		case err == nil:
+			successes++
+		case errors.Is(err, ErrIdentity):
+			collisions++
+		default:
+			t.Fatalf("unexpected enrollment result: %v", err)
+		}
+	}
+	if successes != 1 || collisions != contenders-1 {
+		t.Fatalf("successes=%d collisions=%d", successes, collisions)
+	}
+	var bindings, journals int
+	if err := s.db.QueryRow(`SELECT count(*) FROM bindings WHERE native_locator='thread-enroll-race'`).Scan(&bindings); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow(`SELECT count(*) FROM journals WHERE operation='worker.enroll'`).Scan(&journals); err != nil {
+		t.Fatal(err)
+	}
+	if bindings != 1 || journals != 1 {
+		t.Fatalf("losing transactions leaked records: bindings=%d journals=%d", bindings, journals)
+	}
+}
+
+func TestEnrollmentIdentityCollidesWithSpawnBinding(t *testing.T) {
+	s := testStore(t, testProjectID)
+	spawnRequest := spawn("cmd_spawn_before_enroll")
+	if _, _, _, err := s.CreateSpawn(context.Background(), spawnRequest); err != nil {
+		t.Fatal(err)
+	}
+	beginThreadStart(t, s, spawnRequest.CommandID)
+	if err := s.SetNativeIdentity(context.Background(), spawnRequest.CommandID, spawnRequest.SubjectNamespace, "thread-shared-origin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.CreateEnroll(context.Background(), enroll("cmd_enroll_after_spawn", "thread-shared-origin")); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("enrollment did not preserve cross-origin native uniqueness: %v", err)
+	}
+	var count int
+	if err := s.db.QueryRow(`SELECT count(*) FROM bindings WHERE native_locator='thread-shared-origin'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("identity count=%d err=%v", count, err)
+	}
+}
+
+func TestEnrollCompletionUsesExistingEvidencePathWithoutLeakingLocator(t *testing.T) {
+	s := testStore(t, testProjectID)
+	request := enroll("cmd_enroll_complete", "thread-enroll-complete")
+	binding, _, _, err := s.CreateEnroll(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Advance(context.Background(), request.CommandID, "reserved", "resume_requested"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Advance(context.Background(), request.CommandID, "resume_requested", "native_identity_recorded"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RecordCorrelation(context.Background(), request.CommandID, "native_identity_recorded", "onboarding_requested", "enroll-correlation"); err != nil {
+		t.Fatal(err)
+	}
+	member := "member-existing"
+	if err = s.RecordMemberEvidence(context.Background(), request.CommandID, member); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.RecordMemberEvidence(context.Background(), request.CommandID, member); err != nil {
+		t.Fatalf("idempotent member evidence: %v", err)
+	}
+	observedAt := "2026-09-21T12:00:00Z"
+	effective := request.RequestedSettings
+	effective.ObservedAt = &observedAt
+	wrongModel := "luna"
+	wrongEffective := effective
+	wrongEffective.Model = &wrongModel
+	if _, err = s.Complete(context.Background(), request.CommandID, "succeeded", Patch{EffectiveSettings: &wrongEffective}); !errors.Is(err, ErrUnsafeState) {
+		t.Fatalf("accepted mismatched native settings observation: %v", err)
+	}
+	done, err := s.Complete(context.Background(), request.CommandID, "succeeded", Patch{EffectiveSettings: &effective})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.ID != binding.ID || done.NativeLocator != request.NativeLocator || done.MemberID != member || done.BindingState != "managed" || done.ControllerState != "ready" || done.AttachmentState != "online" || done.LastAcquiredAt == nil || !settingsEqual(done.EffectiveSettings, effective) {
+		t.Fatalf("completed enrollment=%+v", done)
+	}
+	journal, found, err := s.Journal(context.Background(), request.CommandID)
+	if err != nil || !found || journal.Terminal != "succeeded" || !journal.ReportPending {
+		t.Fatalf("terminal journal=%+v found=%v err=%v", journal, found, err)
+	}
+	if strings.Contains(string(journal.Result), request.NativeLocator) {
+		t.Fatalf("terminal result leaked private locator: %s", journal.Result)
+	}
+}
+
+func TestEnrollValidationAndTerminalSafety(t *testing.T) {
+	s := testStore(t, testProjectID)
+	request := enroll("cmd_enroll_invalid", "thread-enroll-invalid")
+	wrongModel := "different"
+	request.RequestedSettings.Model = &wrongModel
+	if _, _, _, err := s.CreateEnroll(context.Background(), request); err == nil {
+		t.Fatal("accepted settings that differ from adopted profile")
+	}
+	request = enroll("cmd_enroll_bad_locator", " thread-enroll-invalid ")
+	if _, _, _, err := s.CreateEnroll(context.Background(), request); err == nil {
+		t.Fatal("accepted invalid private locator")
+	}
+
+	request = enroll("cmd_enroll_missing_effective", "thread-enroll-missing-effective")
+	if _, _, _, err := s.CreateEnroll(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	member := "member-enroll-missing-effective"
+	if err := s.Advance(context.Background(), request.CommandID, "reserved", "onboarding_requested"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordMemberEvidence(context.Background(), request.CommandID, member); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Complete(context.Background(), request.CommandID, "succeeded", Patch{}); !errors.Is(err, ErrUnsafeState) {
+		t.Fatalf("success without effective native settings=%v", err)
+	}
+	failed, err := s.Complete(context.Background(), request.CommandID, "failed", Patch{FailureCode: "provider_unavailable", FailureSummary: "onboarding failed after native effect"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed.BindingState != "failed" || failed.ControllerState != "none" || failed.NativeLocator != request.NativeLocator || failed.LastFailure == nil || failed.LastFailure.Code != "provider_unavailable" {
+		t.Fatalf("failed enrollment=%+v", failed)
+	}
+}
+
+func TestDefinitePreEffectEnrollFailureReleasesNativeIdentity(t *testing.T) {
+	s := testStore(t, testProjectID)
+	request := enroll("cmd_enroll_busy", "thread-enroll-busy")
+	if _, _, _, err := s.CreateEnroll(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Advance(context.Background(), request.CommandID, "reserved", "resume_requested"); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := s.Complete(context.Background(), request.CommandID, "failed", Patch{ClearNativeLocator: true, FailureCode: "busy", FailureSummary: "native controller is active"})
+	if err != nil || failed.NativeLocator != "" || failed.Projection().NativeConversationRef != nil {
+		t.Fatalf("failed enrollment retained identity: binding=%+v err=%v", failed, err)
+	}
+	replayed, _, replay, err := s.CreateEnroll(context.Background(), request)
+	if err != nil || !replay || replayed.ID != failed.ID || replayed.NativeLocator != "" {
+		t.Fatalf("same-command terminal replay=%+v replay=%v err=%v", replayed, replay, err)
+	}
+	retry := enroll("cmd_enroll_after_busy", request.NativeLocator)
+	if _, _, replay, retryErr := s.CreateEnroll(context.Background(), retry); retryErr != nil || replay {
+		t.Fatalf("definite-no-effect failure did not release native identity: replay=%v err=%v", replay, retryErr)
+	}
+}
 
 func TestReplayDigestConflictAndOriginLookup(t *testing.T) {
 	s := testStore(t, testProjectID)
@@ -955,6 +1193,16 @@ func testStore(t *testing.T, project string) *Store {
 }
 func spawn(command string) SpawnRequest {
 	return SpawnRequest{CommandID: command, InputDigest: digest(command), ProfileID: "default", AdapterID: "codex-app-server", AdapterVersion: "0.153.4", SubjectNamespace: "codex-root", Workspace: "/tmp/project", ProfileSnapshot: json.RawMessage(`{"model":"luna","reasoning_effort":"low","sandbox":"danger-full-access"}`)}
+}
+func enroll(command, locator string) EnrollRequest {
+	model, effort, sandbox := "terra", "medium", "danger-full-access"
+	profile := json.RawMessage(`{"model":"terra","reasoning_effort":"medium","sandbox":"danger-full-access"}`)
+	return EnrollRequest{
+		CommandID: command, InputDigest: digest(command), ProfileID: "default",
+		AdapterID: "codex-app-server", AdapterVersion: "0.153.4", SubjectNamespace: "codex-root",
+		Workspace: "/tmp/project", ProfileSnapshot: profile, NativeLocator: locator,
+		RequestedSettings: Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox},
+	}
 }
 func managed(t *testing.T, s *Store, command string) Binding {
 	t.Helper()

@@ -36,6 +36,25 @@ func TestStrictInputsAndCanonicalDigest(t *testing.T) {
 	}
 }
 
+func TestDecodeEnrollStrict(t *testing.T) {
+	reference := "sha256:" + strings.Repeat("a", 64)
+	input, digest, err := DecodeEnroll(json.RawMessage(`{"profile_id":"default","native_conversation_ref":"` + reference + `"}`))
+	if err != nil || input.ProfileID != "default" || input.NativeConversationRef != reference || len(digest) != 64 {
+		t.Fatalf("input=%+v digest=%q err=%v", input, digest, err)
+	}
+	for _, raw := range []string{
+		`{}`,
+		`{"profile_id":"Default","native_conversation_ref":"` + reference + `"}`,
+		`{"profile_id":"default","native_conversation_ref":"sha256:abc"}`,
+		`{"profile_id":"default","native_conversation_ref":"sha256:` + strings.Repeat("A", 64) + `"}`,
+		`{"profile_id":"default","native_conversation_ref":"` + reference + `","native_conversation_id":"secret"}`,
+	} {
+		if _, _, err := DecodeEnroll(json.RawMessage(raw)); err == nil {
+			t.Fatalf("invalid enrollment accepted: %s", raw)
+		}
+	}
+}
+
 func TestInspectAndMutationBounds(t *testing.T) {
 	if _, _, err := DecodeInspect(json.RawMessage(`{"binding_id":"` + testBinding + `"}`)); err != nil {
 		t.Fatal(err)

@@ -56,7 +56,11 @@ func (manager *NativeManager) restartDisposition(ctx context.Context, journal st
 		return store.EvidenceSuccess, store.Patch{}
 	}
 	if journal.Phase == "reserved" {
-		return store.EvidenceNoEffect, restartFailurePatch("manager_restarted", "the manager stopped before submitting the native operation")
+		patch := restartFailurePatch("manager_restarted", "the manager stopped before submitting the native operation")
+		if journal.Operation == "worker.enroll" {
+			patch.ClearNativeLocator = true
+		}
+		return store.EvidenceNoEffect, patch
 	}
 	if journal.Operation == "worker.configure" {
 		patch := restartFailurePatch("state_unknown", "the manager stopped after the native settings update may have taken effect")
@@ -64,10 +68,10 @@ func (manager *NativeManager) restartDisposition(ctx context.Context, journal st
 		patch.ConfigureControllerAbsent = true
 		return store.EvidenceUnknown, patch
 	}
-	if journal.Operation != "worker.spawn" {
+	if journal.Operation != "worker.spawn" && journal.Operation != "worker.enroll" {
 		return store.EvidenceUnknown, restartFailurePatch("state_unknown", "the manager stopped after the native operation may have taken effect")
 	}
-	if journal.Phase == "native_identity_recorded" && journal.CorrelationKey == "" {
+	if journal.Operation == "worker.spawn" && journal.Phase == "native_identity_recorded" && journal.CorrelationKey == "" {
 		patch := restartFailurePatch("provider_unavailable", "the provisional zero-turn conversation was lost with its controller")
 		unavailable, idle := "unavailable", "idle"
 		patch.ConversationState, patch.TurnState = &unavailable, &idle
@@ -76,13 +80,13 @@ func (manager *NativeManager) restartDisposition(ctx context.Context, journal st
 	if journal.Phase != "attachment_observed" || binding.NativeLocator == "" || binding.MemberID == "" || journal.CorrelationKey == "" {
 		return store.EvidenceUnknown, restartFailurePatch("state_unknown", "the manager stopped before durable onboarding and member evidence could be proven")
 	}
-	return manager.reconcileAttachedSpawn(ctx, journal, binding)
+	return manager.reconcileAttachedCreation(ctx, journal, binding)
 }
 
-func (manager *NativeManager) reconcileAttachedSpawn(ctx context.Context, journal store.Journal, binding store.Binding) (store.Evidence, store.Patch) {
+func (manager *NativeManager) reconcileAttachedCreation(ctx context.Context, journal store.Journal, binding store.Binding) (store.Evidence, store.Patch) {
 	profile, expectedAccount, err := decodeProfileSnapshot(binding.ProfileSnapshot)
 	if err != nil || profile.Workspace != binding.Workspace {
-		return store.EvidenceUnknown, restartFailurePatch("context_mismatch", "the stored worker profile cannot reconcile the partial spawn")
+		return store.EvidenceUnknown, restartFailurePatch("context_mismatch", "the stored worker profile cannot reconcile the partial worker creation")
 	}
 	profile, err = manager.runtime.Prepare(profile)
 	if err != nil {
@@ -92,7 +96,7 @@ func (manager *NativeManager) reconcileAttachedSpawn(ctx context.Context, journa
 	controller, err := manager.runtime.Launch(launchCtx, profile)
 	cancelLaunch()
 	if err != nil {
-		return store.EvidenceUnknown, restartFailurePatch("provider_unavailable", "Codex App Server could not inspect the partial spawn")
+		return store.EvidenceUnknown, restartFailurePatch("provider_unavailable", "Codex App Server could not inspect the partial worker creation")
 	}
 	defer func() {
 		closeCtx, cancelClose := boundedContext(context.Background(), releaseStepTimeout)

@@ -35,6 +35,9 @@ var allowedActions = map[string]map[string]bool{
 		"ok": true, "error_before_effect": true, "exit_before_effect": true,
 		"exit_after_effect": true, "invalid_params": true,
 	},
+	"thread/list": {
+		"ok": true, "error": true, "invalid_params": true,
+	},
 	"thread/resume": {
 		"ok": true, "error_before_effect": true, "exit_before_effect": true,
 		"busy": true, "exit_after_load": true, "invalid_params": true,

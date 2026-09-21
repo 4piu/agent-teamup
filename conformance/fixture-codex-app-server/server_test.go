@@ -249,6 +249,70 @@ func TestModelListSupportsPaginationAndBoundedFaults(t *testing.T) {
 	}
 }
 
+func TestThreadListFiltersWorkspaceAndPublishesCompleteRootEntries(t *testing.T) {
+	ledger := testLedger(t)
+	workspace := filepath.Join(ledger.dir, "workspace")
+	otherWorkspace := filepath.Join(ledger.dir, "other")
+	older := seedDurableThread(t, ledger, workspace, "fixture-model", "low")
+	newer := seedDurableThread(t, ledger, workspace, "fixture-model", "medium")
+	seedDurableThread(t, ledger, otherWorkspace, "fixture-model", "high")
+	if _, err := ledger.append(ledgerEvent{Kind: "thread_started", CWD: workspace, Model: "fixture-model", ReasoningEffort: "low"}); err != nil {
+		t.Fatal(err)
+	}
+
+	server, output := testServer(t, ledger, defaultScenario())
+	initializeServer(t, server)
+	handle(t, server, 82, "thread/list", validThreadListParams(workspace, nil))
+	result := responseMap(t, responseForID(t, output, "82"))
+	data, ok := result["data"].([]any)
+	if !ok || len(data) != 2 || result["nextCursor"] != nil {
+		t.Fatalf("thread/list result=%#v", result)
+	}
+	first, firstOK := data[0].(map[string]any)
+	second, secondOK := data[1].(map[string]any)
+	if !firstOK || !secondOK || first["id"] != newer || second["id"] != older {
+		t.Fatalf("thread/list order=%#v", data)
+	}
+	for _, key := range []string{"cliVersion", "createdAt", "cwd", "ephemeral", "id", "model", "modelProvider", "parentThreadId", "preview", "projectId", "reasoningEffort", "sessionId", "source", "status", "turns", "updatedAt"} {
+		if _, present := first[key]; !present {
+			t.Fatalf("thread/list item omitted %s: %#v", key, first)
+		}
+	}
+	if first["cwd"] != workspace || first["model"] != "fixture-model" || first["reasoningEffort"] != "medium" || first["source"] != "vscode" {
+		t.Fatalf("thread/list item=%#v", first)
+	}
+}
+
+func TestThreadListPaginatesDurableCatalogAndRejectsBadFilters(t *testing.T) {
+	ledger := testLedger(t)
+	workspace := filepath.Join(ledger.dir, "workspace")
+	for index := 0; index < 129; index++ {
+		seedDurableThread(t, ledger, workspace, "fixture-model", "low")
+	}
+	server, output := testServer(t, ledger, defaultScenario())
+	initializeServer(t, server)
+	handle(t, server, 83, "thread/list", validThreadListParams(workspace, nil))
+	first := responseMap(t, responseForID(t, output, "83"))
+	firstData, _ := first["data"].([]any)
+	cursor, _ := first["nextCursor"].(string)
+	if len(firstData) != 128 || cursor != "fixture-thread-offset:128" {
+		t.Fatalf("first thread page count/cursor=%d/%q", len(firstData), cursor)
+	}
+	handle(t, server, 84, "thread/list", validThreadListParams(workspace, &cursor))
+	second := responseMap(t, responseForID(t, output, "84"))
+	secondData, _ := second["data"].([]any)
+	if len(secondData) != 1 || second["nextCursor"] != nil {
+		t.Fatalf("second thread page=%#v", second)
+	}
+
+	invalid := validThreadListParams(workspace, nil)
+	invalid["archived"] = true
+	handle(t, server, 85, "thread/list", invalid)
+	if response := responseForID(t, output, "85"); response.Error == nil || response.Error.Code != -32602 {
+		t.Fatalf("invalid thread filters accepted: %+v", response)
+	}
+}
+
 func TestProtocolRunProducesPinnedAppServerResponsesAndNotifications(t *testing.T) {
 	ledger := testLedger(t)
 	input := strings.Join([]string{
@@ -400,6 +464,36 @@ func turnStart(t *testing.T, server *server, output *bytes.Buffer, threadID, cor
 	if response := responseForID(t, output, fmt.Sprint(requestID)); response.Error != nil {
 		t.Fatalf("turn/start (%s) failed: %+v", action, response.Error)
 	}
+}
+
+func seedDurableThread(t *testing.T, ledger *ledger, cwd, model, effort string) string {
+	t.Helper()
+	started, err := ledger.append(ledgerEvent{Kind: "thread_started", CWD: cwd, Model: model, ReasoningEffort: effort})
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := ledger.append(ledgerEvent{Kind: "turn_accepted", ThreadID: started.ThreadID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ledger.append(ledgerEvent{Kind: "turn_durable", ThreadID: started.ThreadID, TurnID: accepted.TurnID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ledger.append(ledgerEvent{Kind: "turn_completed", ThreadID: started.ThreadID, TurnID: accepted.TurnID}); err != nil {
+		t.Fatal(err)
+	}
+	return started.ThreadID
+}
+
+func validThreadListParams(cwd string, cursor *string) map[string]any {
+	params := map[string]any{
+		"archived": false, "cwd": cwd, "limit": 128, "sortDirection": "desc", "sortKey": "created_at",
+		"sourceKinds": []string{"cli", "vscode", "exec", "appServer"}, "useStateDbOnly": false,
+	}
+	if cursor != nil {
+		params["cursor"] = *cursor
+	}
+	return params
 }
 
 func handle(t *testing.T, server *server, id int, method string, params any) {
