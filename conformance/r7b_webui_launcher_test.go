@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -25,12 +26,19 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		t.Skip("skipping Web UI process conformance in short mode")
 	}
 	harness := newConformanceHarness(t)
-	binDirectory := filepath.Join(harness.root, "webui-bin")
-	if err := os.Mkdir(binDirectory, 0o700); err != nil {
+	userPrefix := filepath.Join(environmentValue(harness.env, "HOME"), ".local")
+	binDirectory := filepath.Join(userPrefix, "bin")
+	pluginDirectory := filepath.Join(userPrefix, "lib", "teamup", "plugins", "webui")
+	if err := os.MkdirAll(binDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	webUIBinary := filepath.Join(binDirectory, "teamup-webui")
-	buildBinary(t, filepath.Join("..", "plugins", "webui"), webUIBinary, "./cmd/teamup-webui")
+	if err := os.MkdirAll(pluginDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stagedBinary := filepath.Join(harness.root, "staged-teamup-webui")
+	buildBinary(t, filepath.Join("..", "plugins", "webui"), stagedBinary, "./cmd/teamup-webui")
+	webUIBinary := filepath.Join(pluginDirectory, "teamup-webui")
+	installRootlessArtifact(t, stagedBinary, webUIBinary, 0o700)
 
 	// The launcher deliberately invokes a fixed argv without a shell. This
 	// same-name test fixture records the URL using only an already-allowed XDG
@@ -42,14 +50,8 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	}
 	harness.env = replaceEnvironment(harness.env, "PATH="+binDirectory+":"+os.Getenv("PATH"))
 
-	manifestData, err := os.ReadFile(filepath.Join("..", "plugins", "webui", "manifest.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifestPath := filepath.Join(binDirectory, "manifest.json")
-	if err := os.WriteFile(manifestPath, manifestData, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	manifestPath := filepath.Join(pluginDirectory, "manifest.json")
+	installRootlessArtifact(t, filepath.Join("..", "plugins", "webui", "manifest.json"), manifestPath, 0o600)
 	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
 	project := harness.project(t, "webui-project")
 	command := exec.Command(harness.teamup, "webui")
@@ -86,6 +88,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	}
 	origin := parsed.Scheme + "://" + parsed.Host
 	baseURL := origin + strings.TrimSuffix(parsed.Path, "/")
+	assertNotListeningOnNonLoopback(t, parsed.Port())
 
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -218,6 +221,79 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 			t.Fatalf("Web UI human remained online after launcher exit: %#v", member)
 		}
 	}
+
+	// A foreground cancellation while a real browser lease is open must reap
+	// the Web UI process, close its listener, and detach its logical human.
+	launchRecord := filepath.Join(environmentValue(harness.env, "XDG_RUNTIME_DIR"), "teamup-webui-url")
+	if err := os.Remove(launchRecord); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	terminated := exec.Command(harness.teamup, "webui")
+	terminated.Dir, terminated.Env = project, harness.env
+	var terminatedOutput bytes.Buffer
+	terminated.Stdout, terminated.Stderr = &terminatedOutput, &terminatedOutput
+	if err := terminated.Start(); err != nil {
+		t.Fatal(err)
+	}
+	terminatedDone := make(chan error, 1)
+	go func() { terminatedDone <- terminated.Wait() }()
+	terminatedWaited := false
+	t.Cleanup(func() {
+		if !terminatedWaited && terminated.Process != nil {
+			_ = terminated.Process.Kill()
+			<-terminatedDone
+		}
+	})
+	secondURL, err := url.Parse(waitWebUILaunchURL(t, launchRecord))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondOrigin := secondURL.Scheme + "://" + secondURL.Host
+	secondBase := secondOrigin + strings.TrimSuffix(secondURL.Path, "/")
+	secondJar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondClient := &http.Client{Jar: secondJar, Timeout: 3 * time.Second}
+	secondBootstrap := webUIRequest(t, secondClient, http.MethodPost, secondBase+"/bootstrap", "",
+		[]byte(`{"secret":`+strconv.Quote(secondURL.Fragment)+`}`), map[string]string{"Content-Type": "application/json", "Origin": secondOrigin})
+	if secondBootstrap.StatusCode != http.StatusOK {
+		t.Fatalf("second bootstrap status=%d body=%q", secondBootstrap.StatusCode, readWebUIBody(t, secondBootstrap))
+	}
+	_ = readWebUIBody(t, secondBootstrap)
+	secondSnapshotResponse := webUIRequest(t, secondClient, http.MethodGet, secondBase+"/api/v1/snapshot", "", nil, nil)
+	secondSnapshotBody := readWebUIBody(t, secondSnapshotResponse)
+	var secondSnapshot struct {
+		Caller struct {
+			MemberID string `json:"member_id"`
+		} `json:"caller"`
+	}
+	if err := json.Unmarshal(secondSnapshotBody, &secondSnapshot); err != nil || secondSnapshot.Caller.MemberID == "" {
+		t.Fatalf("decode second snapshot: %v body=%s", err, secondSnapshotBody)
+	}
+	presence := openWebUIPresence(t, secondClient, secondBase, secondOrigin)
+	if err := terminated.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-terminatedDone:
+		terminatedWaited = true
+		if err != nil {
+			t.Fatalf("SIGTERM Web UI: %v\n%s", err, terminatedOutput.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("SIGTERM Web UI did not exit: %s", terminatedOutput.String())
+	}
+	_ = presence.Close()
+	waitTCPRefused(t, secondURL.Host)
+	members = decodeObject(t, harness.run(t, project, "chat", "members", "--json"))
+	memberValues, _ = members["members"].([]any)
+	for _, value := range memberValues {
+		member, _ := value.(map[string]any)
+		if member["id"] == secondSnapshot.Caller.MemberID && member["online"] != false {
+			t.Fatalf("SIGTERM Web UI human remained online: %#v", member)
+		}
+	}
 }
 
 func waitWebUILaunchURL(t *testing.T, path string) string {
@@ -232,6 +308,52 @@ func waitWebUILaunchURL(t *testing.T, path string) string {
 	}
 	t.Fatalf("Web UI opener did not publish %s", path)
 	return ""
+}
+
+func installRootlessArtifact(t *testing.T, source, destination string, mode os.FileMode) {
+	t.Helper()
+	data, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(destination, data, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertNotListeningOnNonLoopback(t *testing.T, port string) {
+	t.Helper()
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range addresses {
+		ip, _, parseErr := net.ParseCIDR(address.String())
+		if parseErr != nil || ip == nil || ip.IsLoopback() || ip.To4() == nil {
+			continue
+		}
+		connection, dialErr := net.DialTimeout("tcp4", net.JoinHostPort(ip.String(), port), 250*time.Millisecond)
+		if dialErr == nil {
+			_ = connection.Close()
+			t.Fatalf("Web UI listener accepted non-loopback connection on %s", ip)
+		}
+		return
+	}
+	t.Log("no non-loopback IPv4 interface available for negative listener probe")
+}
+
+func waitTCPRefused(t *testing.T, address string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		connection, err := net.DialTimeout("tcp4", address, 100*time.Millisecond)
+		if err != nil {
+			return
+		}
+		_ = connection.Close()
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("Web UI listener %s remained reachable after process exit", address)
 }
 
 func webUIRequest(t *testing.T, client *http.Client, method, target, host string, body []byte, headers map[string]string) *http.Response {

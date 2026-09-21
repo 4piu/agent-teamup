@@ -33,3 +33,12 @@ independently built test executable, not a production harness integration. It
 proves commit-before-effect delivery, definite failure, uncertain outcomes,
 explicit redelivery, drain behavior, and stable multi-agent identity solely
 through public CLI/HTTP/SSE boundaries.
+
+## Local access boundary
+
+Teamup's core API is local to the current OS user. The optional Web UI opens an
+ephemeral listener on exact IPv4 loopback (`127.0.0.1`) and uses a per-launch
+unguessable path and browser credentials; it is not a LAN or remote Web server.
+Do not expose that listener through a reverse proxy or change it to a wildcard
+bind. Remote-device access belongs in an explicitly installed bridge that owns
+remote authentication and receives only its approved Teamup API permissions.
