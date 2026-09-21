@@ -548,6 +548,9 @@ func (s *server) turnStart(request request, action string) error {
 		return err
 	}
 	if action == "durable_working" {
+		if _, err := s.ledger.append(ledgerEvent{Kind: "turn_working", ThreadID: params.ThreadID, TurnID: last.ID, CorrelationID: correlation}); err != nil {
+			return err
+		}
 		return nil
 	}
 	if err := s.notify("item/completed", map[string]any{"threadId": params.ThreadID, "turnId": last.ID, "item": item, "completedAtMs": int64(1700000000000) + accepted.Sequence}); err != nil {

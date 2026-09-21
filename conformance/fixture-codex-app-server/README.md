@@ -37,6 +37,9 @@ after an ungraceful process death.
 Pass an absolute, owner-controlled, non-group/world-writable JSON file with
 `--scenario`. Actions are selected by the global occurrence of each method in
 the shared ledger; omitted or exhausted lists take the normal path.
+When launched as `app-server`, the fixture also discovers
+`$CODEX_HOME/scenario.json`; this is the deterministic path used when a plugin
+host intentionally filters arbitrary environment variables.
 
 ```json
 {

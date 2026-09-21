@@ -45,6 +45,11 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	scenarioPath := filepath.Join(codexHome, "scenario.json")
+	scenario := `{"version":1,"methods":{"turn/start":["complete","complete","complete","complete","complete","durable_working","durable_working","durable_working","durable_working","durable_working"]}}`
+	if err = os.WriteFile(scenarioPath, []byte(scenario), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	harness.env = replaceEnvironment(harness.env,
 		"CODEX_HOME="+codexHome,
 		"PATH="+fixtureBin+":"+os.Getenv("PATH"),
@@ -291,6 +296,71 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	waitMemberOnline(t, harness, project, byocMemberID, true)
 	if countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 3 {
 		t.Fatal("release paths repeated a native create or resume effect")
+	}
+
+	// Crash after the third native conversation and its correlated onboarding
+	// item are durable, but before the active onboarding turn can complete or
+	// the spawn can report. Restart may inspect that exact conversation only;
+	// it must not replay onboarding or manufacture a replacement worker.
+	durableBeforePartial := countFixtureEvents(t, codexHome, "turn_durable")
+	resumesBeforePartial := countFixtureEvents(t, codexHome, "thread_resumed")
+	partialResultChannel := make(chan commandResult, 1)
+	go func() {
+		data, runErr := harness.runResult(project, "service", "invoke", serviceID, "worker.spawn",
+			"--input", `{"profile_id":"default"}`, "--idempotency-key", "r7a-partial-spawn", "--yes", "--json")
+		partialResultChannel <- commandResult{data: data, err: runErr}
+	}()
+	waitFixtureEventCount(t, codexHome, "thread_started", 3)
+	waitFixtureEventCount(t, codexHome, "turn_durable", durableBeforePartial+1)
+	waitFixtureEventCount(t, codexHome, "turn_working", 1)
+	partialRuntimeStatus := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	partialPIDNumber, partialPIDOK := partialRuntimeStatus["pid"].(json.Number)
+	partialPID, partialPIDErr := partialPIDNumber.Int64()
+	if !partialPIDOK || partialPIDErr != nil || partialPID <= 1 || uint64(partialPID) > uint64(^uint(0)>>1) {
+		t.Fatalf("partial runtime status omitted live PID: %#v", partialRuntimeStatus)
+	}
+	partialServer, err := os.FindProcess(int(partialPID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer partialServer.Release()
+	if err = partialServer.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	waitProcessExit(t, partialServer)
+	select {
+	case <-partialResultChannel:
+	case <-time.After(5 * time.Second):
+		t.Fatal("partial spawn caller did not observe the project-server crash")
+	}
+	harness.run(t, project, "server", "up", "-d")
+	partialAPI := harness.api(t, project)
+	waitServiceAvailability(t, partialAPI, partialAPI.operator(), serviceID, "ready")
+	listEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "worker.list",
+		"--input", `{}`, "--idempotency-key", "r7a-list-after-partial", "--json"))
+	listResult := serviceResultDocument(t, serviceCommandDocument(t, listEnvelope))
+	bindings, _ := listResult["bindings"].([]any)
+	partialBindings := 0
+	for _, value := range bindings {
+		binding, _ := value.(map[string]any)
+		if binding["binding_state"] == "creating" && binding["conversation_state"] == "unknown" &&
+			binding["controller_state"] == "none" && binding["turn_state"] == "idle" && binding["attachment_state"] == "unknown" {
+			partialBindings++
+			if binding["member_id"] == nil {
+				t.Fatalf("durable partial spawn lost its pinned member evidence: %#v", binding)
+			}
+		}
+	}
+	if partialBindings != 1 || len(bindings) != 3 || countFixtureEvents(t, codexHome, "thread_started") != 3 ||
+		countFixtureEvents(t, codexHome, "turn_durable") != durableBeforePartial+1 || countFixtureEvents(t, codexHome, "thread_resumed") != resumesBeforePartial+1 {
+		t.Fatalf("partial restart replayed or replaced native state: bindings=%#v", bindings)
+	}
+	replayPartialRaw, _ := harness.runResult(project, "service", "invoke", serviceID, "worker.spawn",
+		"--input", `{"profile_id":"default"}`, "--idempotency-key", "r7a-partial-spawn", "--yes", "--json")
+	replayPartial := decodeObject(t, replayPartialRaw)
+	if serviceCommandDocument(t, replayPartial)["state"] != "outcome_unknown" ||
+		countFixtureEvents(t, codexHome, "thread_started") != 3 || countFixtureEvents(t, codexHome, "turn_durable") != durableBeforePartial+1 {
+		t.Fatalf("partial spawn replay crossed a native effect boundary: %#v", replayPartial)
 	}
 }
 

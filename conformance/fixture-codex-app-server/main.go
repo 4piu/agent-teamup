@@ -19,6 +19,12 @@ func main() {
 	if appServerMode && *stateDir == "" {
 		*stateDir = os.Getenv("CODEX_HOME")
 		*scenarioPath = os.Getenv("TEAMUP_FIXTURE_CODEX_SCENARIO")
+		if *scenarioPath == "" && *stateDir != "" {
+			candidate := filepath.Join(*stateDir, "scenario.json")
+			if _, err := os.Stat(candidate); err == nil {
+				*scenarioPath = candidate
+			}
+		}
 	}
 	if (!appServerMode && flag.NArg() != 0) || *stateDir == "" {
 		fmt.Fprintln(os.Stderr, "usage: fixture-codex-app-server --state-dir PATH [--scenario PATH] | app-server")
