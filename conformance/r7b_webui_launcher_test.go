@@ -85,19 +85,20 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		t.Fatalf("unexpected Web UI launch URL %q", launchURL)
 	}
 	origin := parsed.Scheme + "://" + parsed.Host
+	baseURL := origin + strings.TrimSuffix(parsed.Path, "/")
 
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	client := &http.Client{Jar: jar, Timeout: 3 * time.Second}
-	indexResponse := webUIRequest(t, client, http.MethodGet, origin+"/", "", nil, nil)
+	indexResponse := webUIRequest(t, client, http.MethodGet, baseURL+"/", "", nil, nil)
 	indexBody := readWebUIBody(t, indexResponse)
 	if indexResponse.StatusCode != http.StatusOK || bytes.Contains(indexBody, []byte(parsed.Fragment)) || bytes.Contains(indexBody, []byte("session_handle")) {
 		t.Fatalf("unsafe Web UI index status=%d body=%q", indexResponse.StatusCode, indexBody)
 	}
 
-	badHostRequest, err := http.NewRequest(http.MethodGet, origin+"/", nil)
+	badHostRequest, err := http.NewRequest(http.MethodGet, baseURL+"/", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +114,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 
 	bootstrapPayload := []byte(`{"secret":` + strconv.Quote(parsed.Fragment) + `}`)
 	bootstrapHeaders := map[string]string{"Content-Type": "application/json", "Origin": origin}
-	bootstrapResponse := webUIRequest(t, client, http.MethodPost, origin+"/bootstrap", "", bootstrapPayload, bootstrapHeaders)
+	bootstrapResponse := webUIRequest(t, client, http.MethodPost, baseURL+"/bootstrap", "", bootstrapPayload, bootstrapHeaders)
 	bootstrapBody := readWebUIBody(t, bootstrapResponse)
 	if bootstrapResponse.StatusCode != http.StatusOK {
 		t.Fatalf("browser bootstrap status=%d body=%q", bootstrapResponse.StatusCode, bootstrapBody)
@@ -129,32 +130,32 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	}
 
 	plainClient := &http.Client{Timeout: 3 * time.Second}
-	reuseResponse := webUIRequest(t, plainClient, http.MethodPost, origin+"/bootstrap", "", bootstrapPayload, bootstrapHeaders)
+	reuseResponse := webUIRequest(t, plainClient, http.MethodPost, baseURL+"/bootstrap", "", bootstrapPayload, bootstrapHeaders)
 	reuseBody := readWebUIBody(t, reuseResponse)
 	if reuseResponse.StatusCode != http.StatusForbidden {
 		t.Fatalf("reused launch secret status=%d body=%q", reuseResponse.StatusCode, reuseBody)
 	}
-	sessionResponse := webUIRequest(t, client, http.MethodGet, origin+"/browser-session", "", nil, nil)
+	sessionResponse := webUIRequest(t, client, http.MethodGet, baseURL+"/browser-session", "", nil, nil)
 	sessionBody := readWebUIBody(t, sessionResponse)
 	if sessionResponse.StatusCode != http.StatusOK || !bytes.Contains(sessionBody, []byte(bootstrapDocument.CSRFToken)) {
 		t.Fatalf("second-tab browser session status=%d body=%q", sessionResponse.StatusCode, sessionBody)
 	}
 
-	deniedResponse := webUIRequest(t, client, http.MethodPost, origin+"/api/v1/sessions/operator", "", []byte(`{"attach_human":true}`), map[string]string{
+	deniedResponse := webUIRequest(t, client, http.MethodPost, baseURL+"/api/v1/sessions/operator", "", []byte(`{"attach_human":true}`), map[string]string{
 		"Content-Type": "application/json", "Origin": origin, "X-Teamup-CSRF": bootstrapDocument.CSRFToken,
 	})
 	deniedBody := readWebUIBody(t, deniedResponse)
 	if deniedResponse.StatusCode != http.StatusNotFound {
 		t.Fatalf("privileged route status=%d body=%q", deniedResponse.StatusCode, deniedBody)
 	}
-	wrongOriginResponse := webUIRequest(t, client, http.MethodPost, origin+"/api/v1/channels", "", []byte(`{"name":"blocked"}`), map[string]string{
+	wrongOriginResponse := webUIRequest(t, client, http.MethodPost, baseURL+"/api/v1/channels", "", []byte(`{"name":"blocked"}`), map[string]string{
 		"Content-Type": "application/json", "Origin": "http://localhost:" + parsed.Port(), "X-Teamup-CSRF": bootstrapDocument.CSRFToken,
 	})
 	wrongOriginBody := readWebUIBody(t, wrongOriginResponse)
 	if wrongOriginResponse.StatusCode != http.StatusForbidden {
 		t.Fatalf("wrong Origin status=%d body=%q", wrongOriginResponse.StatusCode, wrongOriginBody)
 	}
-	createResponse := webUIRequest(t, client, http.MethodPost, origin+"/api/v1/channels", "", []byte(`{"name":"webui-proof"}`), map[string]string{
+	createResponse := webUIRequest(t, client, http.MethodPost, baseURL+"/api/v1/channels", "", []byte(`{"name":"webui-proof"}`), map[string]string{
 		"Authorization": "TeamupSession browser-must-not-control-this",
 		"Content-Type":  "application/json", "Origin": origin, "X-Teamup-CSRF": bootstrapDocument.CSRFToken,
 	})
@@ -163,7 +164,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		t.Fatalf("authorized browser mutation status=%d body=%q", createResponse.StatusCode, createBody)
 	}
 
-	snapshotResponse := webUIRequest(t, client, http.MethodGet, origin+"/api/v1/snapshot", "", nil, map[string]string{
+	snapshotResponse := webUIRequest(t, client, http.MethodGet, baseURL+"/api/v1/snapshot", "", nil, map[string]string{
 		"Authorization": "TeamupSession browser-must-not-control-this",
 	})
 	snapshotBody := readWebUIBody(t, snapshotResponse)
@@ -186,8 +187,8 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		t.Fatalf("Web UI did not attach one online human: body=%s err=%v", snapshotBody, err)
 	}
 
-	firstStream := openWebUIStream(t, client, origin, snapshot.ThroughSequence)
-	secondStream := openWebUIStream(t, client, origin, snapshot.ThroughSequence)
+	firstStream := openWebUIPresence(t, client, baseURL, origin)
+	secondStream := openWebUIPresence(t, client, baseURL, origin)
 	if err := firstStream.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -275,9 +276,9 @@ func snapshotMemberOnline(members []struct {
 	return false
 }
 
-func openWebUIStream(t *testing.T, client *http.Client, origin string, cursor int64) io.ReadCloser {
+func openWebUIPresence(t *testing.T, client *http.Client, baseURL, origin string) io.ReadCloser {
 	t.Helper()
-	request, err := http.NewRequest(http.MethodGet, origin+"/api/v1/events?after_sequence="+strconv.FormatInt(cursor, 10), nil)
+	request, err := http.NewRequest(http.MethodGet, baseURL+"/browser-presence", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,9 +305,9 @@ func openWebUIStream(t *testing.T, client *http.Client, origin string, cursor in
 			break
 		}
 	}
-	if !strings.Contains(event.String(), "event: live.snapshot") {
+	if !strings.Contains(event.String(), "event: browser.presence") {
 		_ = response.Body.Close()
-		t.Fatalf("first Web UI event was not live.snapshot: %q", event.String())
+		t.Fatalf("first Web UI event was not browser.presence: %q", event.String())
 	}
 	return response.Body
 }

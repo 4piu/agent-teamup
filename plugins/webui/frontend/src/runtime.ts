@@ -117,6 +117,7 @@ export class RuntimeController {
   private listContext?: ListContext;
   private readonly listCommandIDs = new Map<string, ListContext>();
   private generation = 0;
+  private refreshRequest = 0;
 
   constructor(private readonly transport: RoomTransport) {}
   current(): RuntimeView { return this.state; }
@@ -159,6 +160,7 @@ export class RuntimeController {
 
   async refresh(generation = this.generation): Promise<void> {
     if (!this.isCurrent(generation)) return;
+	const request = ++this.refreshRequest;
     this.patch({loading: true, error: undefined});
     try {
       const [pluginDocument, serviceDocument, commands] = await Promise.all([
@@ -166,7 +168,7 @@ export class RuntimeController {
         this.transport.fetchJSON<{services: ServiceView[]}>("/api/v1/services"),
         this.fetchAllVisibleCommands()
       ]);
-      if (!this.isCurrent(generation)) return;
+      if (!this.isCurrent(generation) || request !== this.refreshRequest) return;
       const mergedCommands = mergeCommands(this.state.commands, commands);
       const service = managerService(pluginDocument.plugins, serviceDocument.services);
       const serviceKey = service ? `${service.service_id}:${service.enablement_revision}` : undefined;
@@ -189,7 +191,7 @@ export class RuntimeController {
         void this.refreshWorkers(undefined, generation);
       }
     } catch (error) {
-      if (this.isCurrent(generation)) this.patch({loading: false, error: describe(error), provenanceKnown: false});
+      if (this.isCurrent(generation) && request === this.refreshRequest) this.patch({loading: false, error: describe(error), provenanceKnown: false});
     }
   }
 

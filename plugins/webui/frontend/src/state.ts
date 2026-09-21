@@ -1,6 +1,6 @@
 import type {Channel, ConnectionState, Delivery, DeliveryMethodRequest, DeliveryPage, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, RedeliveryResponse, RoomSnapshot, RoomView} from "./types";
 import {RuntimeController} from "./runtime";
-import {createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
+import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
 export {createBrowserTransport, HTTPError, TransportResponseLostError};
 export type {BrowserSession, EventSourceLike, RoomTransport};
 
@@ -11,13 +11,13 @@ export async function establishBrowserSession(): Promise<BrowserSession> {
   const secret = window.location.hash.slice(1);
   window.history.replaceState(null, "", window.location.pathname);
   const response = secret
-    ? await fetch("/bootstrap", {
+    ? await fetch(browserURL("/bootstrap"), {
         method: "POST",
         credentials: "same-origin",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({secret})
       })
-    : await fetch("/browser-session", {credentials: "same-origin"});
+    : await fetch(browserURL("/browser-session"), {credentials: "same-origin"});
   if (!response.ok) {
     throw new Error(secret
       ? "The launch link is invalid or already used."

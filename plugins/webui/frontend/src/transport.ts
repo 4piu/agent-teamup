@@ -18,6 +18,11 @@ export class HTTPError extends Error {
 export class TransportResponseLostError extends Error {
   constructor(cause?: unknown) { super("The request may have reached Teamup, but its response was lost.", {cause}); }
 }
+export function browserURL(path: string): string {
+  const suffix = path.replace(/^\//, "");
+  if (typeof document === "undefined") return `/${suffix}`;
+  return new URL(suffix, new URL("./", document.baseURI)).pathname + (path.includes("?") ? `?${path.split("?").slice(1).join("?")}` : "");
+}
 export function createBrowserTransport(session: BrowserSession): RoomTransport {
   return {
     async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
@@ -25,7 +30,7 @@ export function createBrowserTransport(session: BrowserSession): RoomTransport {
       const headers = new Headers(init?.headers);
       if (method !== "GET" && method !== "HEAD") headers.set("X-Teamup-CSRF", session.csrfToken);
       let response: Response;
-      try { response = await fetch(path, {...init, method, headers, credentials: "same-origin"}); }
+      try { response = await fetch(browserURL(path), {...init, method, headers, credentials: "same-origin"}); }
       catch (error) { throw new TransportResponseLostError(error); }
       if (!response.ok) {
         let document: unknown;
@@ -35,7 +40,7 @@ export function createBrowserTransport(session: BrowserSession): RoomTransport {
       try { return await response.json() as T; }
       catch (error) { throw new TransportResponseLostError(error); }
     },
-    events(path: string): EventSourceLike { return new EventSource(path) as EventSourceLike; },
+    events(path: string): EventSourceLike { return new EventSource(browserURL(path)) as EventSourceLike; },
     later(callback, milliseconds) { return window.setTimeout(callback, milliseconds); },
     cancelLater(handle) { window.clearTimeout(handle); }
   };

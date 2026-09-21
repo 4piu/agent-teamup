@@ -2,12 +2,13 @@ import {StrictMode} from "react";
 import {createRoot} from "react-dom/client";
 import {App} from "./app";
 import {createBrowserTransport, establishBrowserSession, RoomController} from "./state";
+import {browserURL} from "./transport";
 
 async function main() {
   const browserSession = await establishBrowserSession();
   // This launcher-local stream stays up across temporary core outages, so an
   // open browser never looks like a closed tab while room reconnect proceeds.
-  const presence = new EventSource("/browser-presence");
+  const presence = new EventSource(browserURL("/browser-presence"));
   const controller = new RoomController(createBrowserTransport(browserSession));
   const root = document.getElementById("root");
   if (!root) throw new Error("The Teamup page is incomplete.");

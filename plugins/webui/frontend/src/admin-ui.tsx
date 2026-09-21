@@ -1,4 +1,4 @@
-import {useState} from "react";
+import {useEffect, useState} from "react";
 import {adminBodies, roomPermissions} from "./admin";
 import type {RoomController} from "./state";
 import type {Channel, Member, RoomView} from "./types";
@@ -20,9 +20,9 @@ export function RoomAdministration({room, controller}: {room: RoomView; controll
     {error && <p className="validation-error" role="alert">{error}</p>}
     <CreateChannel disabled={busy} submit={(name, description) => perform(() => controller.createChannel(adminBodies.createChannel(name, description)))} />
     <h3>Channels</h3>
-    {(snapshot.channels ?? []).map((channel) => <ChannelAdministration key={`${channel.id}:${channel.revision}`} channel={channel} room={room} disabled={busy} perform={perform} controller={controller} />)}
+    {(snapshot.channels ?? []).map((channel) => <ChannelAdministration key={channel.id} channel={channel} room={room} disabled={busy} perform={perform} controller={controller} />)}
     <h3>Members</h3>
-    {snapshot.members.map((member) => <MemberAdministration key={`${member.id}:${member.revision}`} member={member} owner={permissions.coordinatorAssignment} disabled={busy} perform={perform} controller={controller} />)}
+    {snapshot.members.map((member) => <MemberAdministration key={member.id} member={member} owner={permissions.coordinatorAssignment} disabled={busy} perform={perform} controller={controller} />)}
   </section>;
 }
 
@@ -42,6 +42,9 @@ function ChannelAdministration({channel, room, disabled, perform, controller}: {
   const [instructionText, setInstructionText] = useState(instruction?.text ?? "");
   const cohort = snapshot.cohorts.find((value) => value.channel_id === channel.id)?.member_ids ?? [];
   const [cohortIDs, setCohortIDs] = useState(cohort);
+	useEffect(() => { setName(channel.name); setDescription(channel.description ?? ""); }, [channel.revision]);
+	useEffect(() => { setInstructionText(instruction?.text ?? ""); }, [instruction?.revision]);
+	useEffect(() => { setCohortIDs(cohort); }, [channel.revision, snapshot.through_sequence]);
   const archived = channel.status === "archived" || Boolean(channel.archived_at);
   return <details className="admin-card"><summary># {channel.name}{channel.global ? " · global" : ""}{archived ? " · archived" : ""}</summary>
     {archived ? <p>This channel is read-only. Channel restoration is not in the v1 public API; history remains available.</p> : <>
@@ -61,6 +64,7 @@ function ChannelAdministration({channel, room, disabled, perform, controller}: {
 
 function MemberAdministration({member, owner, disabled, perform, controller}: {member: Member; owner: boolean; disabled: boolean; perform: (action: () => Promise<void>) => Promise<void>; controller: RoomController}) {
   const [name, setName] = useState(member.display_name); const [description, setDescription] = useState(member.description ?? "");
+	useEffect(() => { setName(member.display_name); setDescription(member.description ?? ""); }, [member.revision]);
   const dismissed = member.status === "dismissed" || Boolean(member.dismissed_at);
   return <details className="admin-card"><summary>{member.display_name} · {member.kind} · {dismissed ? "dismissed" : "active"}</summary>
     <form className="compact-form" onSubmit={(event) => { event.preventDefault(); void perform(() => controller.updateMember(member.id, adminBodies.member(member, name, description))); }}>

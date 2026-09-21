@@ -161,6 +161,7 @@ func testBootstrap(t *testing.T, socketPath string) ClientBootstrap {
 type runningLauncher struct {
 	instance  *launcher
 	baseURL   string
+	origin    string
 	secret    string
 	serveDone <-chan error
 }
@@ -191,7 +192,8 @@ func startTestLauncher(t *testing.T, fixture *coreFixture, options Options) runn
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := runningLauncher{instance: instance, baseURL: parsed.Scheme + "://" + parsed.Host, secret: parsed.Fragment, serveDone: done}
+	origin := parsed.Scheme + "://" + parsed.Host
+	result := runningLauncher{instance: instance, baseURL: origin + strings.TrimSuffix(parsed.Path, "/"), origin: origin, secret: parsed.Fragment, serveDone: done}
 	t.Cleanup(func() { _ = instance.shutdown() })
 	return result
 }
@@ -203,7 +205,7 @@ func bootstrapBrowser(t *testing.T, running runningLauncher) (*http.Cookie, stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	request.Header.Set("Origin", running.baseURL)
+	request.Header.Set("Origin", running.origin)
 	request.Header.Set("Content-Type", "application/json")
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
@@ -242,7 +244,7 @@ func browserRequest(t *testing.T, method, target string, cookie *http.Cookie, bo
 func TestSecureBootstrapProxyAndReload(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{})
-	parsed, _ := url.Parse(running.baseURL)
+	parsed, _ := url.Parse(running.origin)
 	if parsed.Hostname() != "127.0.0.1" {
 		t.Fatalf("listener host = %q", parsed.Hostname())
 	}
@@ -270,8 +272,18 @@ func TestSecureBootstrapProxyAndReload(t *testing.T) {
 	_ = response.Body.Close()
 
 	cookie, csrf := bootstrapBrowser(t, running)
-	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != "/" || cookie.Domain != "" || cookie.Secure {
+	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != running.instance.browserPath+"/" || cookie.Domain != "" || cookie.Secure {
 		t.Fatalf("cookie = %#v", cookie)
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launchScope, _ := url.Parse(running.baseURL + "/")
+	hostileScope, _ := url.Parse(running.origin + "/unrelated-local-origin")
+	jar.SetCookies(launchScope, []*http.Cookie{cookie})
+	if sent := jar.Cookies(hostileScope); len(sent) != 0 {
+		t.Fatalf("path-scoped browser credential leaked outside launch namespace: %#v", sent)
 	}
 	if fixture.bootstraps.Load() != 1 {
 		t.Fatalf("bootstraps = %d", fixture.bootstraps.Load())
@@ -289,7 +301,7 @@ func TestSecureBootstrapProxyAndReload(t *testing.T) {
 	}
 
 	reuse := browserRequest(t, http.MethodPost, running.baseURL+"/bootstrap", nil, strings.NewReader(fmt.Sprintf(`{"secret":%q}`, running.secret)))
-	reuse.Header.Set("Origin", running.baseURL)
+	reuse.Header.Set("Origin", running.origin)
 	reuse.Header.Set("Content-Type", "application/json")
 	response, err = http.DefaultClient.Do(reuse)
 	if err != nil {
@@ -313,7 +325,7 @@ func TestSecureBootstrapProxyAndReload(t *testing.T) {
 
 	for _, privatePath := range []string{"/api/v1/sessions/operator", "/api/v1/session:heartbeat", "/api/v1/deliveries/del_x:start", "/api/v1/session/agent-status", "/api/v1/service-commands:claim", "/control/server"} {
 		request := browserRequest(t, http.MethodPost, running.baseURL+privatePath, cookie, nil)
-		request.Header.Set("Origin", running.baseURL)
+		request.Header.Set("Origin", running.origin)
 		request.Header.Set("X-Teamup-CSRF", csrf)
 		response, err = http.DefaultClient.Do(request)
 		if err != nil {
@@ -326,7 +338,7 @@ func TestSecureBootstrapProxyAndReload(t *testing.T) {
 	}
 
 	message := browserRequest(t, http.MethodPost, running.baseURL+"/api/v1/messages", cookie, strings.NewReader(`{"content":"safe"}`))
-	message.Header.Set("Origin", running.baseURL)
+	message.Header.Set("Origin", running.origin)
 	message.Header.Set("Idempotency-Key", "idem-1")
 	response, err = http.DefaultClient.Do(message)
 	if err != nil {
@@ -351,7 +363,7 @@ func TestSecureBootstrapProxyAndReload(t *testing.T) {
 	_ = response.Body.Close()
 
 	message = browserRequest(t, http.MethodPost, running.baseURL+"/api/v1/messages", cookie, strings.NewReader(`{"content":"safe"}`))
-	message.Header.Set("Origin", running.baseURL)
+	message.Header.Set("Origin", running.origin)
 	message.Header.Set("X-Teamup-CSRF", csrf)
 	message.Header.Set("Idempotency-Key", "idem-1")
 	message.Header.Set("Content-Type", "application/json")
@@ -389,7 +401,7 @@ func TestBootstrapSecretIsSingleUseUnderRace(t *testing.T) {
 				statuses <- 0
 				return
 			}
-			request.Header.Set("Origin", running.baseURL)
+			request.Header.Set("Origin", running.origin)
 			request.Header.Set("Content-Type", "application/json")
 			response, err := http.DefaultClient.Do(request)
 			if err != nil {
@@ -415,7 +427,7 @@ func TestBootstrapSecretIsSingleUseUnderRace(t *testing.T) {
 	}
 }
 
-func TestSSEFlushesAndFinalStreamGraceTracksAllTabs(t *testing.T) {
+func TestCoreSSEFlushesButDoesNotLeaseLauncher(t *testing.T) {
 	fixture := newCoreFixture(t)
 	running := startTestLauncher(t, fixture, Options{FinalStreamGrace: 80 * time.Millisecond})
 	cookie, _ := bootstrapBrowser(t, running)
@@ -431,7 +443,7 @@ func TestSSEFlushesAndFinalStreamGraceTracksAllTabs(t *testing.T) {
 			t.Fatal(err)
 		}
 		request.AddCookie(cookie)
-		request.Header.Set("Origin", running.baseURL)
+		request.Header.Set("Origin", running.origin)
 		response, err := http.DefaultClient.Do(request)
 		if err != nil {
 			cancel()
@@ -445,36 +457,17 @@ func TestSSEFlushesAndFinalStreamGraceTracksAllTabs(t *testing.T) {
 		}
 		return stream{response: response, cancel: cancel}
 	}
-	first := open()
-	second := open()
-	if fixture.streams.Load() != 2 {
+	opened := open()
+	if fixture.streams.Load() != 1 {
 		t.Fatalf("core streams = %d", fixture.streams.Load())
 	}
-	time.Sleep(120 * time.Millisecond)
-	select {
-	case <-running.instance.stop:
-		t.Fatal("launcher stopped while streams were active")
-	default:
-	}
-
-	first.cancel()
-	_ = first.response.Body.Close()
-	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 1 })
-	time.Sleep(120 * time.Millisecond)
-	select {
-	case <-running.instance.stop:
-		t.Fatal("launcher stopped while one tab remained")
-	default:
-	}
-
-	second.cancel()
-	_ = second.response.Body.Close()
-	waitFor(t, time.Second, func() bool { return fixture.streams.Load() == 0 })
 	select {
 	case <-running.instance.stop:
 	case <-time.After(time.Second):
-		t.Fatal("launcher did not stop after final-stream grace")
+		t.Fatal("core event stream incorrectly leased the launcher")
 	}
+	opened.cancel()
+	_ = opened.response.Body.Close()
 }
 
 func TestBrowserPresenceKeepsTabAliveAcrossCoreOutage(t *testing.T) {
@@ -499,7 +492,7 @@ func TestBrowserPresenceKeepsTabAliveAcrossCoreOutage(t *testing.T) {
 		t.Fatal(err)
 	}
 	request.AddCookie(cookie)
-	request.Header.Set("Origin", running.baseURL)
+	request.Header.Set("Origin", running.origin)
 	response, err = http.DefaultClient.Do(request)
 	if err != nil {
 		cancel()
@@ -558,7 +551,7 @@ func TestConcurrentLaunchersKeepIndependentBrowserSessions(t *testing.T) {
 		if requestErr != nil {
 			t.Fatal(requestErr)
 		}
-		request.Header.Set("Origin", running.baseURL)
+		request.Header.Set("Origin", running.origin)
 		request.Header.Set("Content-Type", "application/json")
 		response, requestErr := client.Do(request)
 		if requestErr != nil {

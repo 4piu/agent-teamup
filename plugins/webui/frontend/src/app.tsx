@@ -24,14 +24,34 @@ export function App({controller}: AppProps) {
   const [replyTo, setReplyTo] = useState<string>();
   const [composeError, setComposeError] = useState<string>();
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const channelsButtonRef = useRef<HTMLButtonElement>(null);
+  const channelsCloseRef = useRef<HTMLButtonElement>(null);
+  const rosterButtonRef = useRef<HTMLButtonElement>(null);
+  const rosterCloseRef = useRef<HTMLButtonElement>(null);
+  const adminButtonRef = useRef<HTMLButtonElement>(null);
+  const runtimeButtonRef = useRef<HTMLButtonElement>(null);
+	const channelsPanelRef = useRef<HTMLElement>(null);
+	const rosterPanelRef = useRef<HTMLElement>(null);
+	const adminPanelRef = useRef<HTMLElement>(null);
+	const runtimePanelRef = useRef<HTMLElement>(null);
+	useFocusTrap(channelsOpen, channelsPanelRef);
+	useFocusTrap(rosterOpen, rosterPanelRef);
+	useFocusTrap(adminOpen, adminPanelRef);
+	useFocusTrap(runtimeOpen, runtimePanelRef);
   useEffect(() => controller.subscribe(setRoom), [controller]);
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setChannelsOpen(false); setRosterOpen(false); setAdminOpen(false); setRuntimeOpen(false); }
+      if (event.key !== "Escape") return;
+      if (channelsOpen) { setChannelsOpen(false); channelsButtonRef.current?.focus(); }
+      if (rosterOpen) { setRosterOpen(false); rosterButtonRef.current?.focus(); }
+      if (adminOpen) { setAdminOpen(false); adminButtonRef.current?.focus(); }
+      if (runtimeOpen) { setRuntimeOpen(false); runtimeButtonRef.current?.focus(); }
     };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, []);
+  }, [adminOpen, channelsOpen, rosterOpen, runtimeOpen]);
+  useEffect(() => { if (channelsOpen) channelsCloseRef.current?.focus(); }, [channelsOpen]);
+  useEffect(() => { if (rosterOpen) rosterCloseRef.current?.focus(); }, [rosterOpen]);
 
   const snapshot = room.snapshot;
   const liveByMember = useMemo(() => new Map((room.live?.members ?? []).map((value) => [value.member_id, value])), [room.live]);
@@ -41,7 +61,11 @@ export function App({controller}: AppProps) {
   const members = (snapshot?.members ?? []).filter((member) => member.status !== "dismissed" && !member.dismissed_at);
   const selected = channels.find((channel) => channel.id === room.selectedChannelID);
   const instruction = snapshot?.instructions.find((value) => value.channel_id === selected?.id);
-  const closeDrawers = () => { setChannelsOpen(false); setRosterOpen(false); };
+  const closeDrawers = () => {
+    if (channelsOpen) channelsButtonRef.current?.focus();
+    if (rosterOpen) rosterButtonRef.current?.focus();
+    setChannelsOpen(false); setRosterOpen(false);
+  };
   const options = useMemo(() => snapshot ? methodOptions(snapshot, room.live, recipients) : [], [snapshot, room.live, recipients]);
   const onlineAgents = snapshot ? selectedOnlineAgents(snapshot, room.live, recipients) : [];
   const offlineAgents = snapshot ? selectedOfflineAgents(snapshot, room.live, recipients) : [];
@@ -105,17 +129,17 @@ export function App({controller}: AppProps) {
         <span>{connectionLabel(room.connection)}</span>
       </div>
       <div className="mobile-actions">
-        <button type="button" aria-expanded={channelsOpen} aria-controls="channel-panel" onClick={() => setChannelsOpen(!channelsOpen)}>Channels</button>
-        <button type="button" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => setRosterOpen(!rosterOpen)}>People</button>
+		<button ref={channelsButtonRef} type="button" aria-expanded={channelsOpen} aria-controls="channel-panel" onClick={() => { setChannelsOpen(!channelsOpen); setRosterOpen(false); }}>Channels</button>
+		<button ref={rosterButtonRef} type="button" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }}>People</button>
       </div>
-      {permissions?.roomAdministration && <button type="button" onClick={() => { setAdminOpen(true); setRuntimeOpen(false); }}>Room admin</button>}
-      {permissions?.pluginAdministration && <button type="button" onClick={() => { setRuntimeOpen(true); setAdminOpen(false); }}>Runtime / Workers</button>}
+      {permissions?.roomAdministration && <button ref={adminButtonRef} type="button" onClick={() => { setAdminOpen(true); setRuntimeOpen(false); }}>Room admin</button>}
+      {permissions?.pluginAdministration && <button ref={runtimeButtonRef} type="button" onClick={() => { setRuntimeOpen(true); setAdminOpen(false); }}>Runtime / Workers</button>}
     </header>
 
     {(channelsOpen || rosterOpen) && <button className="drawer-scrim" type="button" aria-label="Close side panel" onClick={closeDrawers} />}
 
-    <nav id="channel-panel" className="channels" data-open={channelsOpen} aria-label="Room channels">
-      <div className="region-heading"><h2>Channels</h2><button className="drawer-close" type="button" onClick={() => setChannelsOpen(false)}>Close</button></div>
+	<nav ref={channelsPanelRef} id="channel-panel" className="channels" data-open={channelsOpen} aria-labelledby="channels-heading" role={channelsOpen ? "dialog" : undefined} aria-modal={channelsOpen || undefined}>
+	  <div className="region-heading"><h2 id="channels-heading">Channels</h2><button ref={channelsCloseRef} className="drawer-close" type="button" onClick={() => { setChannelsOpen(false); channelsButtonRef.current?.focus(); }}>Close</button></div>
       {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul>
         {channels.map((channel) => <li key={channel.id}>
           <button className="channel-button" disabled={composeLocked} data-current={channel.id === selected?.id} aria-current={channel.id === selected?.id ? "page" : undefined}
@@ -211,8 +235,8 @@ export function App({controller}: AppProps) {
       </form>}
     </main>
 
-    <aside id="roster-panel" className="roster" data-open={rosterOpen} aria-labelledby="roster-heading">
-      <div className="region-heading"><div><p className="eyebrow">Room</p><h2 id="roster-heading">People</h2></div><button className="drawer-close" type="button" onClick={() => setRosterOpen(false)}>Close</button></div>
+	<aside ref={rosterPanelRef} id="roster-panel" className="roster" data-open={rosterOpen} aria-labelledby="roster-heading" role={rosterOpen ? "dialog" : undefined} aria-modal={rosterOpen || undefined}>
+      <div className="region-heading"><div><p className="eyebrow">Room</p><h2 id="roster-heading">People</h2></div><button ref={rosterCloseRef} className="drawer-close" type="button" onClick={() => { setRosterOpen(false); rosterButtonRef.current?.focus(); }}>Close</button></div>
       <ul>{members.map((member) => {
         const live = liveByMember.get(member.id);
         const online = live?.online ?? member.online;
@@ -227,9 +251,26 @@ export function App({controller}: AppProps) {
       })}</ul>
       {members.length === 0 && <p className="empty">No active members.</p>}
     </aside>
-    {adminOpen && <aside className="details-panel" aria-label="Room administration details"><div className="region-heading"><h2>Room administration</h2><button type="button" onClick={() => setAdminOpen(false)}>Close</button></div><RoomAdministration room={room} controller={controller} /></aside>}
-    {runtimeOpen && <RuntimePanel controller={controller} close={() => setRuntimeOpen(false)} />}
+	{adminOpen && <aside ref={adminPanelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="admin-panel-heading"><div className="region-heading"><h2 id="admin-panel-heading">Room administration</h2><button autoFocus type="button" onClick={() => { setAdminOpen(false); adminButtonRef.current?.focus(); }}>Close</button></div><RoomAdministration room={room} controller={controller} /></aside>}
+	{runtimeOpen && <RuntimePanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); runtimeButtonRef.current?.focus(); }} />}
   </div>;
+}
+
+function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null>): void {
+	useEffect(() => {
+		if (!active) return;
+		const trap = (event: KeyboardEvent) => {
+			if (event.key !== "Tab" || !panel.current) return;
+			const focusable = [...panel.current.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [href], [tabindex]:not([tabindex='-1'])")]
+				.filter((element) => element.getClientRects().length > 0);
+			if (focusable.length === 0) { event.preventDefault(); panel.current.focus(); return; }
+			const first = focusable[0]; const last = focusable[focusable.length - 1];
+			if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+			else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+		};
+		document.addEventListener("keydown", trap);
+		return () => document.removeEventListener("keydown", trap);
+	}, [active, panel]);
 }
 
 function DeliveryRows({message, deliveries, snapshot, live, memberByID, controller}: {

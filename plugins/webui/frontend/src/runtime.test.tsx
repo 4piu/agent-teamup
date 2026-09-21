@@ -142,6 +142,27 @@ describe("runtime command observation", () => {
     expect(controller.current().plugins.map((value) => value.plugin_id)).toEqual(["new.plugin"]);
     controller.close();
   });
+
+	it("lets the newest overlapping refresh win within one open generation", async () => {
+		const oldPlugins = deferred<{plugins: PluginStatus[]}>(); const oldServices = deferred<{services: ServiceView[]}>(); const oldCommands = deferred<{commands: ServiceCommand[]; has_more: boolean}>();
+		const newPlugins = deferred<{plugins: PluginStatus[]}>(); const newServices = deferred<{services: ServiceView[]}>(); const newCommands = deferred<{commands: ServiceCommand[]; has_more: boolean}>();
+		const queues = new Map<string, Promise<unknown>[]>([
+			["/api/v1/plugins", [oldPlugins.promise, newPlugins.promise]], ["/api/v1/services", [oldServices.promise, newServices.promise]],
+			["/api/v1/service-commands?after_creation_sequence=0&limit=100", [oldCommands.promise, newCommands.promise]]
+		]);
+		const transport: RoomTransport = {
+			fetchJSON: async <T,>(path: string) => await queues.get(path)!.shift()! as T,
+			events: () => { throw new Error("unused"); }, later: () => 0, cancelLater: () => undefined
+		};
+		const controller = new RuntimeController(transport);
+		const first = controller.open(); const second = controller.refresh();
+		newPlugins.resolve({plugins: [{...plugin(false), plugin_id: "new.plugin"}]}); newServices.resolve({services: []}); newCommands.resolve({commands: [], has_more: false});
+		await second;
+		oldPlugins.resolve({plugins: [{...plugin(false), plugin_id: "old.plugin"}]}); oldServices.resolve({services: []}); oldCommands.resolve({commands: [], has_more: false});
+		await first;
+		expect(controller.current().plugins.map((value) => value.plugin_id)).toEqual(["new.plugin"]);
+		controller.close();
+	});
 });
 
 describe("plugin administration", () => {

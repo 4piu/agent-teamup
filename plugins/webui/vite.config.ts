@@ -2,7 +2,7 @@ import {defineConfig} from "vite";
 
 export default defineConfig({
   root: "frontend",
-  base: "/",
+  base: "./",
   build: {
     outDir: "../assets",
     emptyOutDir: true,

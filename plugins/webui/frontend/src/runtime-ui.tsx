@@ -1,10 +1,10 @@
-import {useEffect, useMemo, useState} from "react";
+import {useEffect, useMemo, useState, type RefObject} from "react";
 import {roomPermissions} from "./admin";
 import {correlateBindings, managerConfirmation, managerOperation, managerOperationIDs, managerService, pluginActionDisabled, type ManagerOperationID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
 import type {PluginPermission, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
-export function RuntimePanel({controller, close}: {controller: RoomController; close: () => void}) {
+export function RuntimePanel({controller, close, panelRef}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>}) {
   const [runtime, setRuntime] = useState<RuntimeView>(() => controller.runtime.current());
   const snapshot = controller.current().snapshot;
   const allowed = Boolean(snapshot && roomPermissions(snapshot).pluginAdministration);
@@ -14,12 +14,12 @@ export function RuntimePanel({controller, close}: {controller: RoomController; c
   const manager = managerService(runtime.plugins, runtime.services);
   const agents = snapshot.members.filter((member) => member.kind === "agent");
   const correlation = correlateBindings(runtime.bindings, agents.map((member) => member.id));
-  return <aside className="details-panel" aria-labelledby="runtime-heading">
-    <div className="region-heading"><div><p className="eyebrow">Owner controls</p><h2 id="runtime-heading">Runtime and workers</h2></div><button type="button" onClick={close}>Close</button></div>
+	return <aside ref={panelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="runtime-heading">
+    <div className="region-heading"><div><p className="eyebrow">Owner controls</p><h2 id="runtime-heading">Runtime and workers</h2></div><button autoFocus type="button" onClick={close}>Close</button></div>
     <p>Registration and Teamup server lifecycle remain CLI-only. Runtime actions below target the named plugin process; worker actions are owned by the advertised service.</p>
     {runtime.error && <p className="validation-error" role="alert">{runtime.error}</p>}
     <button type="button" disabled={runtime.loading} onClick={() => void controller.runtime.refresh()}>{runtime.loading ? "Refreshing…" : "Refresh runtime"}</button>
-    <section><h3>Plugins</h3>{runtime.plugins.length === 0 ? <p>No registered plugins are visible.</p> : runtime.plugins.map((plugin) => <PluginCard key={`${plugin.plugin_id}:${plugin.registration_revision ?? 0}:${plugin.enablement_revision ?? 0}`} plugin={plugin} runtime={runtime} controller={controller} />)}</section>
+    <section><h3>Plugins</h3>{runtime.plugins.length === 0 ? <p>No registered plugins are visible.</p> : runtime.plugins.map((plugin) => <PluginCard key={plugin.plugin_id} plugin={plugin} runtime={runtime} controller={controller} />)}</section>
     <section><h3>Managed workers</h3>{manager ? <>
       <p>Owner service: <strong>{manager.plugin_id}</strong> ({manager.service_id}). Catalog is fresh and ready.</p>
       <ManagerForms service={manager} controller={controller} disabled={runtime.admissionBusy || runtime.listRefreshing || Boolean(runtime.uncertainCommand)} />
@@ -40,6 +40,12 @@ function PluginCard({plugin, runtime, controller}: {plugin: PluginStatus; runtim
   const [config, setConfig] = useState(plugin.config_path ?? "");
   const [permissions, setPermissions] = useState<PluginPermission[]>(plugin.approved_permissions.filter((permission) => plugin.requested_permissions.includes(permission)));
   const [reviewed, setReviewed] = useState(false); const [error, setError] = useState<string>();
+	useEffect(() => {
+		setStartup(plugin.startup_mode ?? "manual");
+		setConfig(plugin.config_path ?? "");
+		setPermissions(plugin.approved_permissions.filter((permission) => plugin.requested_permissions.includes(permission)));
+		setReviewed(false);
+	}, [plugin.registration_revision, plugin.enablement_revision]);
   const pending = runtime.pluginPending[plugin.plugin_id];
   const exactPermissions = permissions.length === plugin.requested_permissions.length && plugin.requested_permissions.every((permission) => permissions.includes(permission));
   const act = async (action: "disable" | "run" | "stop" | "restart") => { setError(undefined); try { await controller.runtime.pluginAction(plugin.plugin_id, action); } catch (cause) { setError(describe(cause)); } };
@@ -76,6 +82,9 @@ function ManagerForms({service, controller, disabled}: {service: ServiceView; co
 function ManagerOperationForm({id, operation, service, controller, binding, disabled}: {id: ManagerOperationID; operation: ServiceOperation; service: ServiceView; controller: RoomController; binding?: WorkerBindingSummary; disabled: boolean}) {
   const [fields, setFields] = useState<Record<string, string>>({binding_id: binding?.binding_id ?? "", expected_revision: binding ? String(binding.revision) : "", limit: "100"});
   const [error, setError] = useState<string>();
+	useEffect(() => {
+		if (binding) setFields((current) => ({...current, binding_id: binding.binding_id, expected_revision: String(binding.revision)}));
+	}, [binding?.binding_id, binding?.revision]);
   const set = (key: string, value: string) => setFields((current) => ({...current, [key]: value}));
   const labels: Record<ManagerOperationID, string> = {"worker.spawn": "Spawn worker", "worker.enroll": "Enroll exact conversation", "worker.list": "List workers", "worker.inspect": "Inspect binding", "worker.configure-options": "Load configuration choices", "worker.configure": "Configure worker", "controller.acquire": "Acquire controller", "controller.release": "Release controller"};
   const submit = async (event: React.FormEvent) => {

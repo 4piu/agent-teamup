@@ -63,6 +63,7 @@ type launcher struct {
 
 	mu                sync.Mutex
 	launchSecret      string
+	browserPath       string
 	browserCookieName string
 	browserCookie     string
 	csrfToken         string
@@ -90,9 +91,13 @@ func newLauncher(bootstrap ClientBootstrap, options Options) (*launcher, error) 
 	if err != nil {
 		return nil, fmt.Errorf("create CSRF token: %w", err)
 	}
+	browserNamespace, err := randomToken(options.Entropy)
+	if err != nil {
+		return nil, fmt.Errorf("create browser path namespace: %w", err)
+	}
 	return &launcher{
 		bootstrap: bootstrap, options: options, core: newCoreClient(bootstrap.SocketPath),
-		launchSecret: launchSecret, browserCookie: browserCookie, csrfToken: csrfToken,
+		launchSecret: launchSecret, browserPath: "/" + browserNamespace, browserCookie: browserCookie, csrfToken: csrfToken,
 		stop: make(chan struct{}),
 	}, nil
 }
@@ -136,7 +141,7 @@ func (launcher *launcher) start() (string, <-chan error, error) {
 		}
 		serveErrors <- err
 	}()
-	return launcher.origin + "/#" + launcher.launchSecret, serveErrors, nil
+	return launcher.origin + launcher.browserPath + "/#" + launcher.launchSecret, serveErrors, nil
 }
 
 func (launcher *launcher) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -145,21 +150,27 @@ func (launcher *launcher) ServeHTTP(writer http.ResponseWriter, request *http.Re
 		http.Error(writer, "invalid request host", http.StatusMisdirectedRequest)
 		return
 	}
+	prefix := launcher.browserPath + "/"
+	if !strings.HasPrefix(request.URL.Path, prefix) {
+		http.NotFound(writer, request)
+		return
+	}
+	localPath := "/" + strings.TrimPrefix(request.URL.Path, prefix)
 	switch {
-	case request.Method == http.MethodGet && request.URL.Path == "/" && request.URL.RawQuery == "":
+	case request.Method == http.MethodGet && localPath == "/" && request.URL.RawQuery == "":
 		launcher.serveAsset(writer, "assets/index.html", "text/html; charset=utf-8")
-	case request.Method == http.MethodGet && request.URL.Path == "/app.js" && request.URL.RawQuery == "":
+	case request.Method == http.MethodGet && localPath == "/app.js" && request.URL.RawQuery == "":
 		launcher.serveAsset(writer, "assets/app.js", "text/javascript; charset=utf-8")
-	case request.Method == http.MethodGet && request.URL.Path == "/app.css" && request.URL.RawQuery == "":
+	case request.Method == http.MethodGet && localPath == "/app.css" && request.URL.RawQuery == "":
 		launcher.serveAsset(writer, "assets/app.css", "text/css; charset=utf-8")
-	case request.Method == http.MethodPost && request.URL.Path == "/bootstrap" && request.URL.RawQuery == "":
+	case request.Method == http.MethodPost && localPath == "/bootstrap" && request.URL.RawQuery == "":
 		launcher.browserBootstrap(writer, request)
-	case request.Method == http.MethodGet && request.URL.Path == "/browser-session" && request.URL.RawQuery == "":
+	case request.Method == http.MethodGet && localPath == "/browser-session" && request.URL.RawQuery == "":
 		launcher.browserSession(writer, request)
-	case request.Method == http.MethodGet && request.URL.Path == "/browser-presence" && request.URL.RawQuery == "":
+	case request.Method == http.MethodGet && localPath == "/browser-presence" && request.URL.RawQuery == "":
 		launcher.browserPresence(writer, request)
-	case strings.HasPrefix(request.URL.Path, "/api/"):
-		launcher.proxyAPI(writer, request)
+	case strings.HasPrefix(localPath, "/api/"):
+		launcher.proxyAPI(writer, request, localPath)
 	default:
 		http.NotFound(writer, request)
 	}
@@ -225,7 +236,7 @@ func (launcher *launcher) browserBootstrap(writer http.ResponseWriter, request *
 	go launcher.core.heartbeatLoop(heartbeatContext, launcher.options.HeartbeatInterval)
 
 	http.SetCookie(writer, &http.Cookie{
-		Name: launcher.browserCookieName, Value: launcher.browserCookie, Path: "/",
+		Name: launcher.browserCookieName, Value: launcher.browserCookie, Path: launcher.browserPath + "/",
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
 	writeBrowserJSON(writer, map[string]string{"csrf_token": launcher.csrfToken})
@@ -300,12 +311,12 @@ func (launcher *launcher) authenticatedBrowser(request *http.Request) bool {
 	return ready && count == 1 && sameToken(value, launcher.browserCookie)
 }
 
-func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Request) {
+func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Request, localPath string) {
 	if !launcher.authenticatedBrowser(request) {
 		http.Error(writer, "browser session unavailable", http.StatusUnauthorized)
 		return
 	}
-	corePath := strings.TrimPrefix(request.URL.Path, "/api")
+	corePath := strings.TrimPrefix(localPath, "/api")
 	isSSE, allowed := browserRouteAllowed(request.Method, corePath, request.URL.RawPath)
 	if !allowed {
 		http.Error(writer, "route is not available to the browser", http.StatusNotFound)
@@ -321,15 +332,6 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 		http.Error(writer, "invalid event-stream origin", http.StatusForbidden)
 		return
 	}
-	if isSSE {
-		// An authenticated browser stream is a tab reference from request
-		// admission, not only after the core has produced its first byte. This
-		// lets a reconnect cancel the final-tab timer while the Unix request is
-		// still being established.
-		launcher.streamOpened()
-		defer launcher.streamClosed()
-	}
-
 	request.Body = http.MaxBytesReader(writer, request.Body, maximumBrowserBodyBytes)
 	headers := make(http.Header)
 	for _, name := range []string{"Content-Type", "Idempotency-Key", "If-Match", "Last-Event-ID"} {
