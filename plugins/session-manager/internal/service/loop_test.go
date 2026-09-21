@@ -133,3 +133,25 @@ func TestInvalidOutcomeIsNotReported(t *testing.T) {
 		t.Fatalf("reports=%#v", client.reports)
 	}
 }
+
+func TestCancellationDuringCommandDoesNotAttemptStaleReport(t *testing.T) {
+	client := &fakeClient{command: &teamup.Command{ID: "cmd_0123456789abcdefghjkmnpqrs"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	handler := handlerFunc(func(ctx context.Context, _ teamup.Command) Outcome {
+		cancel()
+		<-ctx.Done()
+		return Outcome{Terminal: "outcome_unknown", Code: "shutdown", Summary: "service is stopping"}
+	})
+	go func() {
+		done <- Run(ctx, client, handler, Options{HeartbeatInterval: 100 * time.Millisecond, ClaimInterval: 10 * time.Millisecond})
+	}()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.reports) != 0 {
+		t.Fatalf("reported through cancelled session: %#v", client.reports)
+	}
+}

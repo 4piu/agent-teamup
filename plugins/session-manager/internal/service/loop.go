@@ -79,6 +79,9 @@ func Run(ctx context.Context, client Client, handler Handler, options Options) e
 				continue
 			}
 			outcome := handler.Handle(ctx, *command)
+			if ctx.Err() != nil {
+				return nil
+			}
 			if err := report(ctx, client, command.ID, outcome); err != nil {
 				return err
 			}
