@@ -521,7 +521,7 @@ func (s *Store) SetNativeIdentity(ctx context.Context, commandID, namespace, loc
 		}
 		return ErrPhase
 	}
-	if j.Phase != "reserved" {
+	if j.Phase != "thread_start_requested" {
 		return ErrPhase
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -535,7 +535,7 @@ func (s *Store) SetNativeIdentity(ctx context.Context, commandID, namespace, loc
 	if count, _ := result.RowsAffected(); count != 1 {
 		return ErrPhase
 	}
-	result, e = tx.ExecContext(ctx, `UPDATE journals SET phase='native_identity_recorded',resulting_revision=?,updated_at=? WHERE command_id=? AND phase='reserved' AND terminal=''`, b.Revision+1, now, commandID)
+	result, e = tx.ExecContext(ctx, `UPDATE journals SET phase='native_identity_recorded',resulting_revision=?,updated_at=? WHERE command_id=? AND phase='thread_start_requested' AND terminal=''`, b.Revision+1, now, commandID)
 	if e != nil {
 		return e
 	}

@@ -42,6 +42,8 @@ func TestNativeIdentityCollision(t *testing.T) {
 	s := testStore(t, testProjectID)
 	b1, _, _, _ := s.CreateSpawn(context.Background(), spawn("cmd_one"))
 	b2, _, _, _ := s.CreateSpawn(context.Background(), spawn("cmd_two"))
+	beginThreadStart(t, s, "cmd_one")
+	beginThreadStart(t, s, "cmd_two")
 	if err := s.SetNativeIdentity(context.Background(), "cmd_one", "codex-root", "thread-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -57,6 +59,7 @@ func TestIdentityIdempotencyAndPhaseCAS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	beginThreadStart(t, s, request.CommandID)
 	if err = s.SetNativeIdentity(context.Background(), request.CommandID, request.SubjectNamespace, "thread-phase"); err != nil {
 		t.Fatal(err)
 	}
@@ -107,6 +110,7 @@ func TestCorrelationAndObservedProjectionPersist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	beginThreadStart(t, s, request.CommandID)
 	if err = s.SetNativeIdentity(context.Background(), request.CommandID, request.SubjectNamespace, "thread-observed"); err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +163,7 @@ func TestReplayChecksOperationTargetAndTerminalEquivalence(t *testing.T) {
 	if _, _, _, err = s.Reserve(context.Background(), MutationRequest{CommandID: spawnRequest.CommandID, InputDigest: spawnRequest.InputDigest, BindingID: binding.ID, Operation: "controller.acquire", ExpectedRevision: binding.Revision}); !errors.Is(err, ErrCommandConflict) {
 		t.Fatalf("operation replay=%v", err)
 	}
+	beginThreadStart(t, s, spawnRequest.CommandID)
 	if err = s.SetNativeIdentity(context.Background(), spawnRequest.CommandID, spawnRequest.SubjectNamespace, "thread-replay"); err != nil {
 		t.Fatal(err)
 	}
@@ -209,6 +214,7 @@ func TestPatchAndSuccessInvariants(t *testing.T) {
 	if _, err := s.Complete(context.Background(), request.CommandID, "succeeded", Patch{MemberID: &member, Result: json.RawMessage(`{}`)}); !errors.Is(err, ErrUnsafeState) {
 		t.Fatalf("spawn without identity=%v", err)
 	}
+	beginThreadStart(t, s, request.CommandID)
 	if err := s.SetNativeIdentity(context.Background(), request.CommandID, request.SubjectNamespace, "thread-invariants"); err != nil {
 		t.Fatal(err)
 	}
@@ -435,6 +441,7 @@ func TestSuccessfulCompletionRecordsProjectionWhenResultIsOmitted(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	beginThreadStart(t, s, request.CommandID)
 	if err = s.SetNativeIdentity(context.Background(), request.CommandID, request.SubjectNamespace, "thread-automatic-result"); err != nil {
 		t.Fatal(err)
 	}
@@ -680,6 +687,7 @@ func managed(t *testing.T, s *Store, command string) Binding {
 	if err != nil {
 		t.Fatal(err)
 	}
+	beginThreadStart(t, s, command)
 	if err = s.SetNativeIdentity(context.Background(), command, "codex-root", "thread-"+command); err != nil {
 		t.Fatal(err)
 	}
@@ -689,6 +697,13 @@ func managed(t *testing.T, s *Store, command string) Binding {
 		t.Fatal(err)
 	}
 	return b
+}
+
+func beginThreadStart(t *testing.T, state *Store, commandID string) {
+	t.Helper()
+	if err := state.Advance(context.Background(), commandID, "reserved", "thread_start_requested"); err != nil {
+		t.Fatal(err)
+	}
 }
 func digest(value string) string {
 	sum := sha256.Sum256([]byte(value))
