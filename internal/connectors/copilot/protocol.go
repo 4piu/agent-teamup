@@ -276,9 +276,27 @@ func DecodePayload(raw json.RawMessage, target any) error {
 // Teamup member or advertising model-facing chat tools; those remain gated on
 // the C2 invocation and instruction-onboarding evidence.
 func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	stopClose := make(chan struct{})
+	if closer, ok := input.(io.Closer); ok {
+		go func() {
+			select {
+			case <-ctx.Done():
+				_ = closer.Close()
+			case <-stopClose:
+			}
+		}()
+	}
+	defer close(stopClose)
+
 	decoder, encoder := NewDecoder(input), NewEncoder(output)
 	var first Frame
 	if err := decoder.Decode(&first); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if errors.Is(err, io.EOF) {
 			return errors.New("Copilot bridge closed before hello")
 		}
@@ -307,6 +325,9 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 		}
 		var frame Frame
 		err := decoder.Decode(&frame)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if errors.Is(err, io.EOF) {
 			return nil
 		}

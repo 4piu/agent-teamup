@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const testCopilotSession = "db75235b-866a-4541-b93a-2858b8306a24"
@@ -267,6 +268,25 @@ func TestRunBridgeEOFAndCancellation(t *testing.T) {
 		!strings.Contains(err.Error(), "closed before hello") {
 		t.Fatalf("empty bridge = %v", err)
 	}
+}
+
+func TestRunBridgeCancellationClosesOwnedInput(t *testing.T) {
+	reader, writer := io.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		result <- RunBridge(ctx, reader, io.Discard)
+	}()
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled bridge = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancelled bridge did not close its input")
+	}
+	_ = writer.Close()
 }
 
 func sameFrameError(left, right *FrameError) bool {
