@@ -16,6 +16,10 @@ Use the [recovery guide](docs/recovery.md) for server restarts, connector
 diagnosis, delivery uncertainty, or the exceptional offline restoration of a
 pre-migration database snapshot.
 
+Use the [optional plugins guide](docs/plugins.md) to install, register, and run
+the Web UI, session manager, or Discord bridge without adding them to the base
+executable.
+
 ## Build and test
 
 The base executable is pure Go. Its embedded storage uses the pure-Go `modernc.org/sqlite` driver, so release builds do not require a C toolchain or system SQLite library.

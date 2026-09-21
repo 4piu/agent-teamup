@@ -1,0 +1,182 @@
+# Optional plugins
+
+Teamup's optional components are separate user-installed bundles. The base
+installer does not download, update, enable, or remove them. Registration is
+user-level trust in one local manifest path; service enablement separately
+grants one project the permissions declared by that manifest.
+
+No release bundles are published yet because Teamup's root project license has
+not been selected. The commands below are the installation contract for those
+bundles once they are available and also apply to locally built release
+archives.
+
+## Install or update a bundle
+
+Each release bundle has an adjacent `.sha256` file. For example, from the
+directory containing a Web UI download:
+
+```sh
+sha256sum --check teamup-webui_1.2.3_linux_amd64.tar.gz.sha256
+install -d -m 0700 "$HOME/.local/share/teamup/plugins"
+tar -xzf teamup-webui_1.2.3_linux_amd64.tar.gz \
+  -C "$HOME/.local/share/teamup/plugins"
+teamup plugin register \
+  "$HOME/.local/share/teamup/plugins/teamup-webui_1.2.3_linux_amd64/manifest.json"
+```
+
+Use `${XDG_DATA_HOME}/teamup/plugins` instead when `XDG_DATA_HOME` is set.
+The checksum detects a damaged or substituted download; it is not publisher
+authentication. Inspect the source and release provenance before trusting a
+bundle.
+
+The extracted directory must remain in place after registration. Teamup stores
+its canonical manifest path and executes that registered path; it does not copy
+the files. `teamup plugin list` shows the current user-level registrations.
+
+To update, extract the new version into a new directory and register its
+manifest with `--replace`. First close a foreground client or disable/stop the
+service in every project where it is active. Keep the old directory until no
+old process uses it:
+
+```sh
+teamup plugin register /absolute/path/to/new/manifest.json --replace
+```
+
+## Web UI
+
+The Web UI is a foreground client. Register it, enter an initialized Teamup
+project, and run:
+
+```sh
+teamup webui
+```
+
+`teamup plugin run teamup.webui` is equivalent. A client is not project-enabled
+and is never auto-started. Closing its last browser session ends the launcher
+after a short grace period; `Ctrl-C` also stops it. Its listener is an
+unguessable, per-launch IPv4 loopback URL. Do not expose it through a LAN bind
+or reverse proxy.
+
+## Session manager
+
+The first session-manager profile requires an external Codex CLI/App Server at
+exactly version `0.153.4`. Install and authenticate Codex in its normal
+user-owned store first. Teamup neither bundles nor copies its credentials.
+
+Create a private JSON configuration outside the repository. Replace the
+workspace, model, and executable values with canonical absolute paths and an
+actual model/effort pair reported by that Codex version:
+
+```json
+{
+  "format_version": 1,
+  "profiles": {
+    "default": {
+      "adapter": "codex-app-server",
+      "supported_version": "0.153.4",
+      "workspace": "/absolute/path/to/project",
+      "codex_binary": "/absolute/path/to/codex",
+      "teamup_binary": "/absolute/path/to/teamup",
+      "model": "replace-with-a-supported-model-id",
+      "reasoning_effort": "low",
+      "sandbox": "danger-full-access",
+      "approval_policy": "never"
+    }
+  }
+}
+```
+
+The manager creates `session-manager.sqlite3` beside the configuration by
+default. An optional `state_path` may name another canonical absolute path or a
+path relative to the configuration. Keep the configuration directory private;
+the state database is created as an owner-only regular file.
+
+After registering the bundle, enable it in the selected project:
+
+```sh
+cd /absolute/path/to/project
+teamup plugin enable teamup.session-manager \
+  --startup with-project --config /absolute/private/path/session-manager.json
+teamup server up -d
+teamup plugin run teamup.session-manager
+teamup service operations teamup.session-manager
+```
+
+`with-project` gives the service one start attempt at the beginning of each
+server lifetime. `plugin run` starts it explicitly when enablement happened
+after the current server was already running, and is also the explicit restart
+after an exit. There is no crash-loop supervisor or automatic restart.
+
+Operations are discovered from the running service. For example, creating one
+managed worker from the profile is explicit and destructive:
+
+```sh
+teamup service invoke teamup.session-manager worker.spawn \
+  --input '{"profile_id":"default"}' \
+  --idempotency-key first-managed-worker --yes
+```
+
+The manager supports inspection, enrollment of an existing Codex conversation,
+model/effort configuration, and controller acquire/release through the same
+`service operations`/`service invoke` surface. A binding stays pinned to its
+native conversation; failure to resume it is reported instead of silently
+creating a replacement.
+
+## Discord bridge preview
+
+The Discord bridge implementation and deterministic tests are complete, but it
+is not a release-supported profile until the disposable live Discord gate
+passes. Treat these instructions as a preview until that status changes.
+
+Create a Discord application/bot, install it into one guild with the
+`applications.commands` scope, and restrict its configured text channel to
+`View Channel` and `Send Messages`. The profile requests Gateway intents `0`
+and does not ingest ordinary Discord messages.
+
+Store the bot token in a canonical absolute, non-symlink regular file owned by
+the current user with mode `0600`. Create a canonical absolute, non-symlink
+state directory owned by the current user with mode `0700`. The configuration
+file itself must also be owner-owned mode `0600`:
+
+```json
+{
+  "format_version": 1,
+  "discord_guild_id": "123456789012345678",
+  "discord_channel_id": "123456789012345678",
+  "discord_owner_user_id": "123456789012345678",
+  "bot_token_path": "/absolute/private/path/discord-token",
+  "state_directory": "/absolute/private/path/discord-state"
+}
+```
+
+Register the bundle, then from the Teamup project run:
+
+```sh
+teamup server up -d
+teamup plugin enable teamup.discord-bridge \
+  --startup with-project --config /absolute/private/path/discord-bridge.json
+teamup plugin run teamup.discord-bridge
+teamup plugin status teamup.discord-bridge
+```
+
+The manual server hold keeps this project reachable only for the lifetime of
+that server process. Teamup does not provide machine-reboot or crash recovery;
+use an external supervisor around foreground `teamup server up` and the normal
+registered `plugin run` path if that is required. Never put the bot token in an
+argument, environment variable, manifest, or repository file.
+
+## Disable or remove
+
+Disable a service separately in every project where it is enabled, then remove
+its user-level registration:
+
+```sh
+teamup plugin disable teamup.session-manager
+teamup plugin unregister teamup.session-manager
+```
+
+For the Web UI, close it and unregister `teamup.webui`; it has no project
+enablement. Unregistration removes only Teamup's manifest-path record. It does
+not delete extracted bundle files, configuration, state databases, provider
+credentials, or Discord resources. Remove those external files yourself only
+after confirming that no project or process still uses them.

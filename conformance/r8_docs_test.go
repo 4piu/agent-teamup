@@ -231,6 +231,13 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 			"teamup server down --force", "room.sqlite3.pre-migration.bak",
 			"${XDG_DATA_HOME:-\"$HOME/.local/share\"}",
 		},
+		"docs/plugins.md": {
+			"sha256sum --check", "teamup plugin register", "--replace",
+			"teamup webui", "teamup plugin enable teamup.session-manager",
+			"teamup service operations teamup.session-manager",
+			"teamup plugin enable teamup.discord-bridge", "teamup server up -d",
+			"teamup plugin unregister teamup.session-manager",
+		},
 	}
 	for relative, required := range checks {
 		data, err := os.ReadFile(filepath.Join(repository, relative))
@@ -242,6 +249,13 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 				t.Errorf("%s does not contain tested command fragment %q", relative, value)
 			}
 		}
+	}
+	readme, err := os.ReadFile(filepath.Join(repository, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(readme, []byte("docs/plugins.md")) {
+		t.Error("README.md does not link the optional plugins guide")
 	}
 }
 
