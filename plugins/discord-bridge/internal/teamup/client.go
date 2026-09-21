@@ -107,6 +107,29 @@ type InitialDelivery struct {
 	InitialState      string          `json:"initial_state"`
 }
 
+type Delivery struct {
+	ID                    string          `json:"id"`
+	CreationSequence      int64           `json:"creation_sequence"`
+	MessageID             string          `json:"message_id"`
+	RecipientMemberID     string          `json:"recipient_member_id"`
+	PredecessorDeliveryID string          `json:"predecessor_delivery_id,omitempty"`
+	MethodID              string          `json:"method_id"`
+	ContractVersion       int64           `json:"contract_version"`
+	Arguments             json.RawMessage `json:"arguments"`
+	State                 string          `json:"state"`
+	Revision              int64           `json:"revision"`
+	CreatedAt             string          `json:"created_at"`
+	UpdatedAt             string          `json:"updated_at"`
+	TerminalCode          string          `json:"terminal_code,omitempty"`
+	TerminalSummary       string          `json:"terminal_summary,omitempty"`
+}
+
+type DeliveryPage struct {
+	Deliveries                []Delivery `json:"deliveries"`
+	ThroughCreationSequence   int64      `json:"through_creation_sequence"`
+	NextAfterCreationSequence *int64     `json:"next_after_creation_sequence"`
+}
+
 type MessageAdmission struct {
 	Message             Message           `json:"message"`
 	InitialDeliveries   []InitialDelivery `json:"initial_deliveries"`
@@ -194,13 +217,34 @@ func (client *Client) ListMessages(ctx context.Context, query url.Values) (Messa
 	return page, nil
 }
 
-func (client *Client) SendBridgeMessage(ctx context.Context, key string, input BridgeMessageRequest) (MessageAdmission, error) {
-	if !idempotencyKeyPattern.MatchString(key) {
-		return MessageAdmission{}, errors.New("invalid idempotency key")
+func (client *Client) ListDeliveries(ctx context.Context, query url.Values) (DeliveryPage, error) {
+	path := "/v1/deliveries"
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
 	}
+	var page DeliveryPage
+	if err := client.request(ctx, http.MethodGet, path, nil, nil, http.StatusOK, &page); err != nil {
+		return DeliveryPage{}, err
+	}
+	return page, nil
+}
+
+func (client *Client) SendBridgeMessage(ctx context.Context, key string, input BridgeMessageRequest) (MessageAdmission, error) {
 	body, err := json.Marshal(input)
 	if err != nil {
 		return MessageAdmission{}, err
+	}
+	return client.SendBridgeMessageJSON(ctx, key, body)
+}
+
+// SendBridgeMessageJSON sends the exact request bytes recorded by a bridge
+// journal. Replays therefore cannot drift through a second serialization step.
+func (client *Client) SendBridgeMessageJSON(ctx context.Context, key string, body []byte) (MessageAdmission, error) {
+	if !idempotencyKeyPattern.MatchString(key) {
+		return MessageAdmission{}, errors.New("invalid idempotency key")
+	}
+	if len(body) < 2 || len(body) > 64<<10 || !json.Valid(body) {
+		return MessageAdmission{}, errors.New("invalid bounded bridge message request")
 	}
 	var result MessageAdmission
 	status, err := client.do(ctx, http.MethodPost, "/v1/bridge/messages", body,

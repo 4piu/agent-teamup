@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -139,6 +141,48 @@ func TestClientRejectsBadStreamFirstEventAndInvalidKey(t *testing.T) {
 	if _, err := client.SendBridgeMessage(context.Background(), "bad key", BridgeMessageRequest{}); err == nil {
 		t.Fatal("invalid idempotency key was accepted")
 	}
+}
+
+func TestClientPreservesJournaledRequestAndListsDeliveries(t *testing.T) {
+	exact := []byte(`{ "channel_id": "chn_global", "recipient_member_ids": ["mem_agent"] }`)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/bridge/messages", func(writer http.ResponseWriter, request *http.Request) {
+		body, err := io.ReadAll(request.Body)
+		if err != nil || !reflect.DeepEqual(body, exact) || request.Header.Get("Idempotency-Key") != "discord.exact" {
+			t.Errorf("body = %q, key = %q, err = %v", body, request.Header.Get("Idempotency-Key"), err)
+		}
+		writer.WriteHeader(http.StatusCreated)
+		_, _ = writer.Write([]byte(`{"message":{"id":"msg_one"},"initial_deliveries":[],"idempotency_replayed":false}`))
+	})
+	mux.HandleFunc("GET /v1/deliveries", func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Query().Get("message_id") != "msg_one" || request.URL.Query().Get("limit") != "10" {
+			t.Errorf("delivery query = %q", request.URL.RawQuery)
+		}
+		_, _ = writer.Write([]byte(`{"deliveries":[{"id":"del_one","creation_sequence":1,"message_id":"msg_one","recipient_member_id":"mem_agent","method_id":"fixture/queue","contract_version":1,"arguments":{},"state":"succeeded","revision":2,"created_at":"2026-09-21T00:00:00Z","updated_at":"2026-09-21T00:00:01Z"}],"through_creation_sequence":1,"next_after_creation_sequence":null}`))
+	})
+	bootstrap, cleanup := unixTestServer(t, mux)
+	defer cleanup()
+	client, err := NewClient(bootstrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	result, err := client.SendBridgeMessageJSON(context.Background(), "discord.exact", exact)
+	if err != nil || result.Message.ID != "msg_one" {
+		t.Fatalf("send = %#v, %v", result, err)
+	}
+	page, err := client.ListDeliveries(context.Background(), mapValues("message_id", "msg_one", "limit", "10"))
+	if err != nil || len(page.Deliveries) != 1 || page.Deliveries[0].State != "succeeded" {
+		t.Fatalf("deliveries = %#v, %v", page, err)
+	}
+}
+
+func mapValues(values ...string) url.Values {
+	result := make(url.Values, len(values)/2)
+	for index := 0; index < len(values); index += 2 {
+		result[values[index]] = []string{values[index+1]}
+	}
+	return result
 }
 
 func TestClientStreamBoundsAndPublicErrors(t *testing.T) {
