@@ -33,6 +33,9 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   const adminDialog = page.getByRole("dialog", {name: "Room administration"});
   await expect(adminDialog).toBeVisible();
   await expect(adminDialog.getByRole("button", {name: "Close"})).toBeFocused();
+	expect(await page.locator("main").evaluate((element) => (element as HTMLElement).inert)).toBe(true);
+	await send.evaluate((element) => element.focus());
+	await expect(adminDialog.locator(":focus")).toHaveCount(1);
   await page.keyboard.press("Shift+Tab");
   await expect(adminDialog.locator(":focus")).toHaveCount(1);
   await page.keyboard.press("Escape"); await expect(admin).toBeFocused();
@@ -50,13 +53,16 @@ test("phone exposes one keyboard-safe drawer without overflow", async ({page}, t
   await loadRoom(page);
   await expectAccessible(page);
   const channels = page.getByRole("button", {name: "Channels"});
+	const people = page.getByRole("button", {name: "People"});
   await channels.focus(); await page.keyboard.press("Enter");
   const channelDialog = page.getByRole("dialog", {name: "Channels"});
   await expect(channelDialog.getByRole("button", {name: "Close"})).toBeFocused();
+  expect(await page.locator("main").evaluate((element) => (element as HTMLElement).inert)).toBe(true);
+  await people.evaluate((element) => element.focus());
+  await expect(channelDialog.locator(":focus")).toHaveCount(1);
   await expect(page.getByRole("dialog")).toHaveCount(1);
   await page.keyboard.press("Escape"); await expect(channels).toBeFocused();
 
-  const people = page.getByRole("button", {name: "People"});
   await people.focus(); await page.keyboard.press("Enter");
   const peopleDialog = page.getByRole("dialog", {name: "People"});
   await expect(peopleDialog.getByRole("button", {name: "Close"})).toBeFocused();

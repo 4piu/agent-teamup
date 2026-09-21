@@ -94,7 +94,7 @@ jobs:
           GOPROXY: "off"
           GOSUMDB: "off"
         run: |
-          go test -race ./conformance ./internal/chat ./internal/cli ./internal/httpapi ./internal/plugins ./internal/runtime
+          go test -race ./...
           (cd conformance/fixture-connector && GOWORK=off go test -race ./...)
           (cd conformance/fixture-client && GOWORK=off go test -race ./...)
           (cd conformance/fixture-plugin && GOWORK=off go test -race ./...)

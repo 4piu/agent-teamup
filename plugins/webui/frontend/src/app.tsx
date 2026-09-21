@@ -42,10 +42,10 @@ export function App({controller}: AppProps) {
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (channelsOpen) { setChannelsOpen(false); channelsButtonRef.current?.focus(); }
-      if (rosterOpen) { setRosterOpen(false); rosterButtonRef.current?.focus(); }
-      if (adminOpen) { setAdminOpen(false); adminButtonRef.current?.focus(); }
-      if (runtimeOpen) { setRuntimeOpen(false); runtimeButtonRef.current?.focus(); }
+	  if (channelsOpen) { setChannelsOpen(false); restoreFocus(channelsButtonRef); }
+	  if (rosterOpen) { setRosterOpen(false); restoreFocus(rosterButtonRef); }
+	  if (adminOpen) { setAdminOpen(false); restoreFocus(adminButtonRef); }
+	  if (runtimeOpen) { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }
     };
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
@@ -62,8 +62,8 @@ export function App({controller}: AppProps) {
   const selected = channels.find((channel) => channel.id === room.selectedChannelID);
   const instruction = snapshot?.instructions.find((value) => value.channel_id === selected?.id);
   const closeDrawers = () => {
-    if (channelsOpen) channelsButtonRef.current?.focus();
-    if (rosterOpen) rosterButtonRef.current?.focus();
+	if (channelsOpen) restoreFocus(channelsButtonRef);
+	if (rosterOpen) restoreFocus(rosterButtonRef);
     setChannelsOpen(false); setRosterOpen(false);
   };
   const options = useMemo(() => snapshot ? methodOptions(snapshot, room.live, recipients) : [], [snapshot, room.live, recipients]);
@@ -139,7 +139,7 @@ export function App({controller}: AppProps) {
     {(channelsOpen || rosterOpen) && <button className="drawer-scrim" type="button" aria-label="Close side panel" onClick={closeDrawers} />}
 
 	<nav ref={channelsPanelRef} id="channel-panel" className="channels" data-open={channelsOpen} aria-labelledby="channels-heading" role={channelsOpen ? "dialog" : undefined} aria-modal={channelsOpen || undefined}>
-	  <div className="region-heading"><h2 id="channels-heading">Channels</h2><button ref={channelsCloseRef} className="drawer-close" type="button" onClick={() => { setChannelsOpen(false); channelsButtonRef.current?.focus(); }}>Close</button></div>
+	  <div className="region-heading"><h2 id="channels-heading">Channels</h2><button ref={channelsCloseRef} className="drawer-close" type="button" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }}>Close</button></div>
       {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul>
         {channels.map((channel) => <li key={channel.id}>
           <button className="channel-button" disabled={composeLocked} data-current={channel.id === selected?.id} aria-current={channel.id === selected?.id ? "page" : undefined}
@@ -236,7 +236,7 @@ export function App({controller}: AppProps) {
     </main>
 
 	<aside ref={rosterPanelRef} id="roster-panel" className="roster" data-open={rosterOpen} aria-labelledby="roster-heading" role={rosterOpen ? "dialog" : undefined} aria-modal={rosterOpen || undefined}>
-      <div className="region-heading"><div><p className="eyebrow">Room</p><h2 id="roster-heading">People</h2></div><button ref={rosterCloseRef} className="drawer-close" type="button" onClick={() => { setRosterOpen(false); rosterButtonRef.current?.focus(); }}>Close</button></div>
+	  <div className="region-heading"><div><p className="eyebrow">Room</p><h2 id="roster-heading">People</h2></div><button ref={rosterCloseRef} className="drawer-close" type="button" onClick={() => { setRosterOpen(false); restoreFocus(rosterButtonRef); }}>Close</button></div>
       <ul>{members.map((member) => {
         const live = liveByMember.get(member.id);
         const online = live?.online ?? member.online;
@@ -251,25 +251,45 @@ export function App({controller}: AppProps) {
       })}</ul>
       {members.length === 0 && <p className="empty">No active members.</p>}
     </aside>
-	{adminOpen && <aside ref={adminPanelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="admin-panel-heading"><div className="region-heading"><h2 id="admin-panel-heading">Room administration</h2><button autoFocus type="button" onClick={() => { setAdminOpen(false); adminButtonRef.current?.focus(); }}>Close</button></div><RoomAdministration room={room} controller={controller} /></aside>}
-	{runtimeOpen && <RuntimePanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); runtimeButtonRef.current?.focus(); }} />}
+	{adminOpen && <aside ref={adminPanelRef} className="details-panel" role="dialog" aria-modal="true" aria-labelledby="admin-panel-heading"><div className="region-heading"><h2 id="admin-panel-heading">Room administration</h2><button autoFocus type="button" onClick={() => { setAdminOpen(false); restoreFocus(adminButtonRef); }}>Close</button></div><RoomAdministration room={room} controller={controller} /></aside>}
+	{runtimeOpen && <RuntimePanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }} />}
   </div>;
+}
+
+function restoreFocus(target: React.RefObject<HTMLElement | null>): void {
+	window.requestAnimationFrame(() => target.current?.focus());
 }
 
 function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null>): void {
 	useEffect(() => {
-		if (!active) return;
+		const container = panel.current;
+		if (!active || !container) return;
+		const siblings = container.parentElement
+			? [...container.parentElement.children].filter((element): element is HTMLElement => element instanceof HTMLElement && element !== container)
+			: [];
+		const priorInert = siblings.map((element) => element.inert);
+		for (const sibling of siblings) sibling.inert = true;
+		const focusable = () => [...container.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [href], [tabindex]:not([tabindex='-1'])")]
+			.filter((element) => element.getClientRects().length > 0);
 		const trap = (event: KeyboardEvent) => {
-			if (event.key !== "Tab" || !panel.current) return;
-			const focusable = [...panel.current.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [href], [tabindex]:not([tabindex='-1'])")]
-				.filter((element) => element.getClientRects().length > 0);
-			if (focusable.length === 0) { event.preventDefault(); panel.current.focus(); return; }
-			const first = focusable[0]; const last = focusable[focusable.length - 1];
+			if (event.key !== "Tab") return;
+			const controls = focusable();
+			if (controls.length === 0) { event.preventDefault(); container.focus(); return; }
+			const first = controls[0]; const last = controls[controls.length - 1];
 			if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
 			else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 		};
+		const contain = (event: FocusEvent) => {
+			if (container.contains(event.target as Node)) return;
+			(focusable()[0] ?? container).focus();
+		};
 		document.addEventListener("keydown", trap);
-		return () => document.removeEventListener("keydown", trap);
+		document.addEventListener("focusin", contain);
+		return () => {
+			document.removeEventListener("keydown", trap);
+			document.removeEventListener("focusin", contain);
+			for (const [index, sibling] of siblings.entries()) sibling.inert = priorInert[index];
+		};
 	}, [active, panel]);
 }
 
