@@ -289,6 +289,53 @@ func TestRunBridgeCancellationClosesOwnedInput(t *testing.T) {
 	_ = writer.Close()
 }
 
+func TestRunBridgeExitsWhenExtensionClosesOutputSide(t *testing.T) {
+	inputReader, inputWriter := io.Pipe()
+	outputReader, outputWriter := io.Pipe()
+	result := make(chan error, 1)
+	go func() {
+		result <- RunBridge(context.Background(), inputReader, outputWriter)
+	}()
+
+	helloPayload, err := json.Marshal(Hello{
+		SessionID: testCopilotSession, ProjectRoot: "/tmp/project", ExtensionPID: 42,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := NewEncoder(inputWriter).Encode(Frame{
+		Version: BridgeProtocolVersion, Kind: "hello", Payload: helloPayload,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var ready Frame
+	if err := NewDecoder(outputReader).Decode(&ready); err != nil {
+		t.Fatal(err)
+	}
+	if ready.Kind != "event" || ready.Method != "bridge.ready" {
+		t.Fatalf("ready frame = %+v", ready)
+	}
+	if err := outputReader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewEncoder(inputWriter).Encode(Frame{
+		Version: BridgeProtocolVersion, Kind: "request", ID: "ping-1", Method: "bridge.ping",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Fatal("bridge treated closed output side as a clean shutdown")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("bridge remained alive after the heartbeat exposed a closed output side")
+	}
+	_ = inputWriter.Close()
+	_ = outputWriter.Close()
+}
+
 func sameFrameError(left, right *FrameError) bool {
 	if left == nil || right == nil {
 		return left == right
