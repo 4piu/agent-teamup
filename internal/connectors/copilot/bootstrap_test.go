@@ -281,7 +281,7 @@ func TestGeneratedCopilotExtensionHelloReadyAndGoodbye(t *testing.T) {
 	generated := plan.Changes[0].After
 	for _, required := range []string{
 		"within 5 seconds", "bridge.kill(\"SIGTERM\")", "bridge.kill(\"SIGKILL\")",
-		"newline + 1 > maxFrameBytes",
+		"newline + 1 > maxFrameBytes", "}, 1500);",
 	} {
 		if !bytes.Contains(generated, []byte(required)) {
 			t.Fatalf("generated extension omitted %q", required)
