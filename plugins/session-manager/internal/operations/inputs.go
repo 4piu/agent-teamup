@@ -25,7 +25,7 @@ const (
 
 var (
 	profileIDPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
-	bindingIDPattern = regexp.MustCompile(`^bnd_[A-Za-z0-9_-]{22,128}$`)
+	bindingIDPattern = regexp.MustCompile(`^bnd_[A-Za-z0-9_-]{22,124}$`)
 	commandIDPattern = regexp.MustCompile(`^cmd_[0-9a-hjkmnp-tv-z]{26}$`)
 )
 

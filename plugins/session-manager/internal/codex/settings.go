@@ -29,19 +29,11 @@ func (c *Controller) UpdateSettings(ctx context.Context, threadID, model, reason
 		return SettingsObservation{}, errors.New("thread controls are not available")
 	}
 
-	models, err := c.ListModels(ctx)
-	if err != nil {
-		return SettingsObservation{}, definiteSettingsNoEffect(err)
-	}
-	if !catalogSupports(models, model, reasoningEffort) {
-		return SettingsObservation{}, &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "requested model and reasoning effort are unavailable", DefiniteNoEffect: true}
-	}
-
 	c.mu.Lock()
 	cursor := c.notificationSequence
 	c.mu.Unlock()
 	var response map[string]json.RawMessage
-	if err = c.call(ctx, "thread/settings/update", map[string]any{
+	if err := c.call(ctx, "thread/settings/update", map[string]any{
 		"threadId": threadID,
 		"model":    model,
 		"effort":   reasoningEffort,
@@ -52,7 +44,7 @@ func (c *Controller) UpdateSettings(ctx context.Context, threadID, model, reason
 		return SettingsObservation{}, &ControllerError{Kind: ErrorProtocol, Method: "thread/settings/update", Message: "invalid settings update response", OutcomeUnknown: true}
 	}
 
-	if err = c.waitForSettingsNotification(ctx, cursor, threadID, model, reasoningEffort); err != nil {
+	if err := c.waitForSettingsNotification(ctx, cursor, threadID, model, reasoningEffort); err != nil {
 		return SettingsObservation{}, err
 	}
 	thread, err := c.Read(ctx, threadID, false)
@@ -76,20 +68,6 @@ func (c *Controller) UpdateSettings(ctx context.Context, threadID, model, reason
 		return SettingsObservation{}, &ControllerError{Kind: ErrorProtocol, Method: "thread/settings/update", Message: "thread ownership disappeared during confirmation", OutcomeUnknown: true}
 	}
 	return SettingsObservation{ThreadID: threadID, Model: model, ReasoningEffort: reasoningEffort}, nil
-}
-
-func catalogSupports(models []ModelOption, wantedModel, wantedEffort string) bool {
-	for _, model := range models {
-		if model.Model != wantedModel {
-			continue
-		}
-		for _, effort := range model.ReasoningEfforts {
-			if effort == wantedEffort {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func (c *Controller) waitForSettingsNotification(ctx context.Context, cursor uint64, threadID, model, effort string) error {
@@ -150,17 +128,6 @@ func settingsEvidenceError(message string, err error) error {
 		return &copy
 	}
 	return &ControllerError{Kind: ErrorProtocol, Method: "thread/read", Message: message, OutcomeUnknown: true, Cause: err}
-}
-
-func definiteSettingsNoEffect(err error) error {
-	var native *ControllerError
-	if errors.As(err, &native) {
-		copy := *native
-		copy.DefiniteNoEffect = true
-		copy.OutcomeUnknown = false
-		return &copy
-	}
-	return &ControllerError{Kind: ErrorProtocol, Method: "model/list", Message: "settings preflight failed", DefiniteNoEffect: true, Cause: err}
 }
 
 func stringPointer(value string) *string { return &value }

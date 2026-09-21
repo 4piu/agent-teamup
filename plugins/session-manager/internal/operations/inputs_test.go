@@ -92,6 +92,14 @@ func TestConfigureInputsAreStrictAndBounded(t *testing.T) {
 			t.Fatalf("accepted invalid configure %s", raw)
 		}
 	}
+	maximumBinding := "bnd_" + strings.Repeat("a", 124)
+	if _, _, err := DecodeConfigureOptions(json.RawMessage(`{"binding_id":"` + maximumBinding + `"}`)); err != nil {
+		t.Fatalf("rejected 128-byte binding ID: %v", err)
+	}
+	oversizedBinding := "bnd_" + strings.Repeat("a", 125)
+	if _, _, err := DecodeConfigureOptions(json.RawMessage(`{"binding_id":"` + oversizedBinding + `"}`)); err == nil {
+		t.Fatal("accepted 129-byte binding ID")
+	}
 }
 
 func TestOpaqueCursorRoundTripAndRejection(t *testing.T) {

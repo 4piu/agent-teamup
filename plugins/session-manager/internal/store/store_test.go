@@ -283,6 +283,37 @@ func TestConfigureUsesOrdinaryReservationAndPersistsSettings(t *testing.T) {
 	}
 }
 
+func TestConfigurePreservesIndependentStateAxes(t *testing.T) {
+	s := testStore(t, testProjectID)
+	binding := managed(t, s, "cmd_configure_axes")
+	if _, err := s.db.Exec(`UPDATE bindings SET turn_state='working',attachment_state='unknown',availability_code='quota_exhausted' WHERE id=?`, binding.ID); err != nil {
+		t.Fatal(err)
+	}
+	binding, err := s.Get(context.Background(), binding.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, effort, sandbox := "terra", "medium", "danger-full-access"
+	target := Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox}
+	reserved, _, _, err := s.Reserve(context.Background(), MutationRequest{
+		CommandID: "cmd_configure_axes_update", InputDigest: digest("configure-axes"), BindingID: binding.ID,
+		Operation: "worker.configure", ExpectedRevision: binding.Revision, TargetSettings: &target,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	observedAt := "2026-09-21T02:00:00Z"
+	effective := target
+	effective.ObservedAt = &observedAt
+	done, err := s.Complete(context.Background(), "cmd_configure_axes_update", "succeeded", Patch{RequestedSettings: &target, EffectiveSettings: &effective})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.Revision != reserved.Revision+1 || done.TurnState != "working" || done.AttachmentState != "unknown" || done.AvailabilityCode != "quota_exhausted" {
+		t.Fatalf("independent axes changed: %+v", done)
+	}
+}
+
 func TestConfigureFailureAndUnknownPreserveSafety(t *testing.T) {
 	s := testStore(t, testProjectID)
 	binding := managed(t, s, "cmd_configure_failure_base")

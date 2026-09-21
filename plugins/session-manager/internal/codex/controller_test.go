@@ -344,17 +344,15 @@ func TestSettingsNotificationHistoryGapFailsClosed(t *testing.T) {
 	}
 }
 
-func TestUpdateSettingsRejectsUnavailablePairBeforeEffect(t *testing.T) {
+func TestUpdateSettingsRejectsInvalidInputBeforeEffect(t *testing.T) {
 	controller := launchFixture(t, privateDir(t), "")
 	defer controller.Close(context.Background())
 	started, err := controller.Start(testContext(t), profileStart(privateDir(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = controller.UpdateSettings(testContext(t), started.Thread.ID, "fixture-model", "high")
-	native, ok := AsControllerError(err)
-	if !ok || !native.DefiniteNoEffect || native.OutcomeUnknown || native.Method != "model/list" {
-		t.Fatalf("unsupported pair=%+v %v", native, err)
+	if _, err = controller.UpdateSettings(testContext(t), started.Thread.ID, "", "low"); err == nil {
+		t.Fatal("accepted empty model")
 	}
 }
 

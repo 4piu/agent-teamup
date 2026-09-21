@@ -37,6 +37,8 @@ type fakeNativeController struct {
 	preflightErr    error
 	accountErr      error
 	accountContext  string
+	accountContexts []string
+	accountCalls    int
 	modelsErr       error
 	updateErr       error
 	models          []codex.ModelOption
@@ -66,9 +68,20 @@ func (controller *fakeNativeController) Preflight(context.Context, codex.Preflig
 	return codex.PreflightObservation{HookTrusted: true, AccountContext: nativeAccount, ModelAvailable: true}, nil
 }
 func (controller *fakeNativeController) AccountContext(context.Context) (string, error) {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
 	if controller.accountErr != nil {
 		return "", controller.accountErr
 	}
+	if len(controller.accountContexts) != 0 {
+		index := controller.accountCalls
+		if index >= len(controller.accountContexts) {
+			index = len(controller.accountContexts) - 1
+		}
+		controller.accountCalls++
+		return controller.accountContexts[index], nil
+	}
+	controller.accountCalls++
 	if controller.accountContext != "" {
 		return controller.accountContext, nil
 	}

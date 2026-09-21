@@ -458,7 +458,7 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 	if request.Operation != "controller.acquire" && request.Operation != "controller.release" && request.Operation != "worker.configure" {
 		return Binding{}, Journal{}, false, errors.New("unsupported mutation")
 	}
-	if len(request.BindingID) > 132 || request.ExpectedRevision < 1 {
+	if len(request.BindingID) > 128 || request.ExpectedRevision < 1 {
 		return Binding{}, Journal{}, false, errors.New("invalid binding target")
 	}
 	if request.Operation == "worker.configure" {
@@ -557,7 +557,7 @@ func safeFor(operation string, b Binding) error {
 		}
 	}
 	if operation == "worker.configure" {
-		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ConversationState != "available" || b.ControllerState != "ready" || b.TurnState != "idle" || b.AttachmentState != "online" {
+		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ConversationState != "available" || b.ControllerState != "ready" || (b.TurnState != "idle" && b.TurnState != "working") {
 			return ErrUnsafeState
 		}
 	}
@@ -871,8 +871,6 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 			b.ControllerState = "none"
 			b.TurnState = "idle"
 			b.AttachmentState = "unknown"
-		case "worker.configure":
-			b.AvailabilityCode = "ready"
 		}
 	}
 	if terminal == "outcome_unknown" {
@@ -1418,7 +1416,7 @@ func validateSuccess(operation string, b Binding, recoveredControllerAbsent bool
 			return ErrUnsafeState
 		}
 	case "worker.configure":
-		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ConversationState != "available" || b.ControllerState != "ready" || b.TurnState != "idle" || b.AttachmentState != "online" || validateRequestedSettings(b.RequestedSettings) != nil || b.EffectiveSettings.Model == nil || b.EffectiveSettings.ReasoningEffort == nil || b.EffectiveSettings.ObservedAt == nil {
+		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ConversationState != "available" || b.ControllerState != "ready" || (b.TurnState != "idle" && b.TurnState != "working") || validateRequestedSettings(b.RequestedSettings) != nil || b.EffectiveSettings.Model == nil || b.EffectiveSettings.ReasoningEffort == nil || b.EffectiveSettings.ObservedAt == nil {
 			return ErrUnsafeState
 		}
 	default:
@@ -1438,10 +1436,7 @@ func validateSuccessPatch(operation string, p Patch) error {
 			return ErrUnsafeState
 		}
 	case "worker.configure":
-		if p.BindingState != nil || p.ConversationState != nil || p.ControllerState != nil || p.TurnState != nil || p.AttachmentState != nil || p.RequestedSettings == nil || p.EffectiveSettings == nil || p.ClearEffectiveSettings || p.ConfigureControllerAbsent {
-			return ErrUnsafeState
-		}
-		if !matches(p.AvailabilityCode, "ready") {
+		if p.BindingState != nil || p.ConversationState != nil || p.ControllerState != nil || p.TurnState != nil || p.AttachmentState != nil || p.AvailabilityCode != nil || p.AvailabilityRetryAt != nil || p.AvailabilitySummary != nil || p.RequestedSettings == nil || p.EffectiveSettings == nil || p.ClearEffectiveSettings || p.ConfigureControllerAbsent {
 			return ErrUnsafeState
 		}
 	default:

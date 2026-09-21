@@ -19,7 +19,7 @@ func (manager *NativeManager) ConfigureOptions(ctx context.Context, request Conf
 	if err != nil {
 		return storeFailure(err)
 	}
-	if outcome := configurationStateFailure(binding, false); outcome != nil {
+	if outcome := configurationStateFailure(binding); outcome != nil {
 		return *outcome
 	}
 	control := manager.currentControl(binding.ID)
@@ -50,6 +50,15 @@ func (manager *NativeManager) ConfigureOptions(ctx context.Context, request Conf
 			err = errors.New("native thread omitted effective settings")
 		}
 		return configurationReadFailure(err)
+	}
+	stepCtx, cancelStep = boundedContext(ctx, configurationStepTimeout)
+	accountAfterRead, err := control.controller.AccountContext(stepCtx)
+	cancelStep()
+	if err != nil {
+		return configurationReadFailure(err)
+	}
+	if accountAfterRead != account {
+		return failure("context_mismatch", "the provider account changed during configuration discovery")
 	}
 	observedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	result := operations.ConfigurationOptionsResult{
@@ -149,16 +158,21 @@ func (manager *NativeManager) Configure(ctx context.Context, request ConfigureRe
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the exact native thread could not be read before configuration")
 	}
-	if thread.Status.Type == "active" {
-		working := "working"
-		return manager.finishFailurePatch(ctx, request.CommandID, "failed", "turn_active", "the worker has an active native turn", store.Patch{TurnState: &working})
-	}
-	if thread.Status.Type != "idle" || thread.Model == nil || thread.ReasoningEffort == nil {
-		unknown := "unknown"
-		return manager.finishFailurePatch(ctx, request.CommandID, "failed", "state_unknown", "native idleness and effective settings could not be established", store.Patch{TurnState: &unknown})
+	if (thread.Status.Type != "idle" && thread.Status.Type != "active") || thread.Model == nil || thread.ReasoningEffort == nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "state_unknown", "native turn state and effective settings could not be established")
 	}
 	if !manager.controlIsCurrent(binding.ID, control) {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "controller_not_acquired", "the manager-owned controller exited before configuration")
+	}
+	stepCtx, cancelStep = boundedContext(ctx, configurationStepTimeout)
+	accountBeforeEffect, accountErr := control.controller.AccountContext(stepCtx)
+	cancelStep()
+	if accountErr != nil {
+		outcome := configurationReadFailure(accountErr)
+		return manager.finishFailure(ctx, request.CommandID, "failed", outcome.Code, outcome.Summary)
+	}
+	if accountBeforeEffect != account {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the provider account changed during configuration")
 	}
 
 	if *thread.Model != *target.Model || *thread.ReasoningEffort != *target.ReasoningEffort {
@@ -178,6 +192,15 @@ func (manager *NativeManager) Configure(ctx context.Context, request ConfigureRe
 		if observation.ThreadID != binding.NativeLocator || observation.Model != *target.Model || observation.ReasoningEffort != *target.ReasoningEffort {
 			return manager.finishFailurePatch(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the native settings observation did not match the pinned thread", store.Patch{ClearEffectiveSettings: true})
 		}
+		stepCtx, cancelStep = boundedContext(ctx, configurationStepTimeout)
+		accountAfterEffect, accountErr := control.controller.AccountContext(stepCtx)
+		cancelStep()
+		if accountErr != nil {
+			return manager.finishFailurePatch(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the provider account could not be verified after configuration", store.Patch{ClearEffectiveSettings: true})
+		}
+		if accountAfterEffect != account {
+			return manager.finishFailurePatch(ctx, request.CommandID, "outcome_unknown", "context_mismatch", "the provider account changed during configuration", store.Patch{ClearEffectiveSettings: true})
+		}
 	}
 
 	effective := effectiveConfiguration(target, account)
@@ -190,16 +213,12 @@ func (manager *NativeManager) Configure(ctx context.Context, request ConfigureRe
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
-func configurationStateFailure(binding store.Binding, requireIdle bool) *service.Outcome {
+func configurationStateFailure(binding store.Binding) *service.Outcome {
 	if binding.ControllerState == "none" {
 		outcome := failure("controller_not_acquired", "the binding has no manager-owned controller")
 		return &outcome
 	}
-	if requireIdle && binding.ControllerState == "ready" && binding.TurnState == "working" {
-		outcome := failure("turn_active", "the worker has an active native turn")
-		return &outcome
-	}
-	if binding.BindingState != "managed" || binding.ConversationState != "available" || binding.ControllerState != "ready" || binding.AttachmentState != "online" || (binding.TurnState != "idle" && binding.TurnState != "working") {
+	if binding.BindingState != "managed" || binding.ConversationState != "available" || binding.ControllerState != "ready" || (binding.TurnState != "idle" && binding.TurnState != "working") {
 		outcome := failure("state_unknown", "the binding state does not permit live configuration")
 		return &outcome
 	}
