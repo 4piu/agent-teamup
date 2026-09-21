@@ -371,7 +371,7 @@ func (server *Server) roomReadAuthenticated(next authenticatedHandler) http.Hand
 			next(writer, request, roomSession, chat.ActorFromSession(roomSession))
 			return
 		}
-		if server.serviceAuthentication == nil {
+		if server.serviceAuthentication == nil || !isRoomAuthenticationError(roomErr) {
 			server.onPresenceChanged()
 			writeError(writer, mapError(roomErr))
 			return

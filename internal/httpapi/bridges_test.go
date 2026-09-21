@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -291,6 +292,22 @@ func TestRoomEventStreamCapacityErrorIsNotMaskedByServiceFallback(t *testing.T) 
 	defer overflow.Body.Close()
 	if overflow.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("overflow room stream status=%d, want %d", overflow.StatusCode, http.StatusTooManyRequests)
+	}
+}
+
+func TestRoomReadFenceErrorIsNotMaskedByServiceFallback(t *testing.T) {
+	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
+	_, _ = installHTTPBridgeFixture(t, fixture, plugins.PermissionRoomRead)
+	agentHandle, agentID := bootstrapTestAgent(t, fixture, "room-read-fence")
+	if _, err := fixture.store.DB().Exec(
+		"UPDATE agent_members SET current_session_id = NULL WHERE member_id = ?", agentID,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	response := fixture.request(http.MethodGet, "/v1/members", "", agentHandle, nil)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), `"code":"stale_session"`) {
+		t.Fatalf("fenced room read status=%d body=%s", response.Code, response.Body.String())
 	}
 }
 
