@@ -69,3 +69,19 @@ without special Teamup APIs.
 The ledger is test evidence, not an API that production manager code may read.
 Manager conformance must derive outcomes through App Server responses and
 ordinary process behavior, just as it does with the real harness.
+
+## Queue command
+
+The same binary implements the pinned connector boundary:
+
+```sh
+CODEX_HOME=/tmp/teamup-fake-codex \
+  ./fixture-codex-app-server queue --thread UUID --message TEXT
+```
+
+It accepts only a durable fixture thread, records `queue_started` and
+`queue_accepted`, and prints the exact success receipt consumed by the Codex
+connector. For a deterministic release race, an owner-created
+`$CODEX_HOME/block-queue` file holds the command after `queue_started` until
+`$CODEX_HOME/release-queue` appears or the caller cancels the process. These
+files are fixture controls and are not part of any Teamup production surface.

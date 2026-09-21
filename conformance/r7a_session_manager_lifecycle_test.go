@@ -145,7 +145,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	if acquireResult["binding_id"] != bindingID || acquireResult["member_id"] != memberID || acquireResult["controller_state"] != "ready" || acquireResult["attachment_state"] != "online" {
 		t.Fatalf("acquire replaced exact identity: %#v", acquireEnvelope)
 	}
-	_, acquiredRevisionOK := numberAsInt64(acquireResult["revision"])
+	acquiredRevision, acquiredRevisionOK := numberAsInt64(acquireResult["revision"])
 	if !acquiredRevisionOK || countFixtureEvents(t, codexHome, "thread_resumed") != 1 {
 		t.Fatalf("exact acquire evidence was not singular: %#v", acquireEnvelope)
 	}
@@ -168,6 +168,63 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	assertMemberOnline(t, harness, project, memberID, true)
 	assertMemberOnline(t, harness, project, secondMemberID, true)
 	assertMemberOnline(t, harness, project, byocMemberID, true)
+
+	_, acceptedDeliveryID := sendDelivery(t, harness, project, memberID, "codex/queue-message", `{}`)
+	acceptedDelivery := waitDeliveryState(t, harness, project, acceptedDeliveryID, "succeeded")
+	if acceptedDelivery["terminal_code"] != "native_queue_accepted" || countFixtureEvents(t, codexHome, "queue_started") != 1 ||
+		countFixtureEvents(t, codexHome, "queue_accepted") != 1 {
+		t.Fatalf("managed connector did not prove native queue acceptance: delivery=%#v", acceptedDelivery)
+	}
+
+	// Hold a real codex/queue-message child after it starts, then release the
+	// binding. The proxy drain must cancel and reap that child, let the
+	// connector report an honest terminal unknown outcome, and only then stop
+	// the owned controller. No accepted queue effect may be manufactured.
+	queueBlock := filepath.Join(codexHome, "block-queue")
+	if err = os.WriteFile(queueBlock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, racedDeliveryID := sendDelivery(t, harness, project, memberID, "codex/queue-message", `{}`)
+	waitFixtureEventCount(t, codexHome, "queue_started", 2)
+	raceReleaseInput := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, acquiredRevision)
+	releaseResultChannel := make(chan commandResult, 1)
+	go func() {
+		data, runErr := harness.runResult(project, "service", "invoke", serviceID, "controller.release",
+			"--input", raceReleaseInput, "--idempotency-key", "r7a-release-delivery-race", "--yes", "--json")
+		releaseResultChannel <- commandResult{data: data, err: runErr}
+	}()
+	racedDelivery := waitDeliveryState(t, harness, project, racedDeliveryID, "outcome_unknown")
+	if racedDelivery["terminal_code"] != "native_result_unknown" || countFixtureEvents(t, codexHome, "queue_started") != 2 ||
+		countFixtureEvents(t, codexHome, "queue_accepted") != 1 {
+		t.Fatalf("release race did not preserve the truthful queue boundary: delivery=%#v", racedDelivery)
+	}
+	var racedRelease commandResult
+	select {
+	case racedRelease = <-releaseResultChannel:
+	case <-time.After(5 * time.Second):
+		t.Fatal("release did not finish after the raced delivery became terminal")
+	}
+	if racedRelease.err != nil {
+		t.Fatalf("release after delivery race: %v\n%s", racedRelease.err, racedRelease.data)
+	}
+	racedReleaseEnvelope := decodeObject(t, racedRelease.data)
+	racedReleaseResult := serviceResultDocument(t, serviceCommandDocument(t, racedReleaseEnvelope))
+	racedReleaseRevision, racedReleaseRevisionOK := numberAsInt64(racedReleaseResult["revision"])
+	if !racedReleaseRevisionOK || racedReleaseResult["controller_state"] != "none" || racedReleaseResult["attachment_state"] != "unknown" {
+		t.Fatalf("release after delivery race=%#v", racedReleaseEnvelope)
+	}
+	if err = os.Remove(queueBlock); err != nil {
+		t.Fatal(err)
+	}
+	racedAcquireInput := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, racedReleaseRevision)
+	racedAcquireEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "controller.acquire",
+		"--input", racedAcquireInput, "--idempotency-key", "r7a-acquire-after-delivery-race", "--yes", "--json"))
+	racedAcquireResult := serviceResultDocument(t, serviceCommandDocument(t, racedAcquireEnvelope))
+	if racedAcquireResult["binding_id"] != bindingID || racedAcquireResult["member_id"] != memberID ||
+		racedAcquireResult["controller_state"] != "ready" || racedAcquireResult["attachment_state"] != "online" ||
+		countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 2 {
+		t.Fatalf("post-race acquire replaced exact identity: %#v", racedAcquireEnvelope)
+	}
 
 	runtimeStatus := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
 	pidNumber, pidOK := runtimeStatus["pid"].(json.Number)
@@ -195,7 +252,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	secondAfterCrashRevision, secondRevisionAfterCrashOK := numberAsInt64(secondAfterCrash["revision"])
 	if !firstRevisionOK || !secondRevisionAfterCrashOK || firstAfterCrash["controller_state"] != "none" || secondAfterCrash["controller_state"] != "none" ||
 		firstAfterCrash["attachment_state"] != "unknown" || secondAfterCrash["attachment_state"] != "unknown" ||
-		countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 1 {
+		countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 2 {
 		t.Fatalf("restart resumed or replaced managed native state: first=%#v second=%#v", firstAfterCrash, secondAfterCrash)
 	}
 	// The external fixture owns its own process. Clear its dead transport without
@@ -220,7 +277,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	crashAcquireRevision, crashAcquireRevisionOK := numberAsInt64(crashAcquireResult["revision"])
 	if !crashAcquireRevisionOK || crashAcquireResult["binding_id"] != bindingID || crashAcquireResult["member_id"] != memberID ||
 		crashAcquireResult["controller_state"] != "ready" || crashAcquireResult["attachment_state"] != "online" ||
-		countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 2 {
+		countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 3 {
 		t.Fatalf("explicit post-crash acquire replaced identity: %#v", crashAcquireEnvelope)
 	}
 	firstFinalRelease := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, crashAcquireRevision)
@@ -232,7 +289,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	assertMemberOnline(t, harness, project, memberID, false)
 	assertMemberOnline(t, harness, project, secondMemberID, false)
 	waitMemberOnline(t, harness, project, byocMemberID, true)
-	if countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 2 {
+	if countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 3 {
 		t.Fatal("release paths repeated a native create or resume effect")
 	}
 }
@@ -328,6 +385,18 @@ func countFixtureEvents(t *testing.T, codexHome, kind string) int {
 		t.Fatal(err)
 	}
 	return strings.Count(string(ledger), `"kind":"`+kind+`"`)
+}
+
+func waitFixtureEventCount(t *testing.T, codexHome, kind string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if countFixtureEvents(t, codexHome, kind) >= want {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("fixture event %s did not reach count %d", kind, want)
 }
 
 func mustJSON(t *testing.T, value any) []byte {
