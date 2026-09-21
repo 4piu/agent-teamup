@@ -72,9 +72,12 @@ func (r *Repository) ListPublicEvents(ctx context.Context, afterSequence int64, 
 	}
 	page := PublicEventPage{Events: []PublicDurableEvent{}, ThroughSequence: afterSequence}
 	rows, err := tx.QueryContext(ctx, `SELECT sequence, event_type, schema_version,
-committed_at_us, actor_role, actor_member_id, affected_entity_type,
-affected_entity_id, affected_revision, correlation_id
-FROM durable_events WHERE sequence > ? AND sequence <= ? ORDER BY sequence LIMIT ?`, afterSequence, watermark, limit)
+e.committed_at_us, e.actor_role, e.actor_member_id, e.affected_entity_type,
+e.affected_entity_id, e.affected_revision, e.correlation_id,
+b.service_id, b.represented_member_id
+FROM durable_events e
+LEFT JOIN bridge_event_attribution b ON b.event_sequence = e.sequence
+WHERE e.sequence > ? AND e.sequence <= ? ORDER BY e.sequence LIMIT ?`, afterSequence, watermark, limit)
 	if err != nil {
 		return PublicEventPage{}, fmt.Errorf("read durable events: %w", err)
 	}
@@ -82,7 +85,8 @@ FROM durable_events WHERE sequence > ? AND sequence <= ? ORDER BY sequence LIMIT
 		var raw storedPublicEvent
 		if err := rows.Scan(&raw.sequence, &raw.eventType, &raw.schemaVersion,
 			&raw.committedAtUS, &raw.actorRole, &raw.actorMemberID, &raw.entityType,
-			&raw.entityID, &raw.revision, &raw.correlationID); err != nil {
+			&raw.entityID, &raw.revision, &raw.correlationID,
+			&raw.serviceID, &raw.representedMemberID); err != nil {
 			rows.Close()
 			return PublicEventPage{}, fmt.Errorf("scan durable event: %w", err)
 		}
@@ -102,16 +106,18 @@ FROM durable_events WHERE sequence > ? AND sequence <= ? ORDER BY sequence LIMIT
 }
 
 type storedPublicEvent struct {
-	sequence      int64
-	eventType     string
-	schemaVersion int64
-	committedAtUS int64
-	actorRole     string
-	actorMemberID sql.NullString
-	entityType    string
-	entityID      string
-	revision      sql.NullInt64
-	correlationID sql.NullString
+	sequence            int64
+	eventType           string
+	schemaVersion       int64
+	committedAtUS       int64
+	actorRole           string
+	actorMemberID       sql.NullString
+	entityType          string
+	entityID            string
+	revision            sql.NullInt64
+	correlationID       sql.NullString
+	serviceID           sql.NullString
+	representedMemberID sql.NullString
 }
 
 func projectPublicEvent(raw storedPublicEvent) (PublicDurableEvent, bool) {
@@ -123,21 +129,29 @@ func projectPublicEvent(raw storedPublicEvent) (PublicDurableEvent, bool) {
 	if !ok || raw.entityType != resource.resourceType || identity.Validate(raw.entityID, resource.idPrefix) != nil {
 		return PublicDurableEvent{}, false
 	}
-	switch raw.actorRole {
-	case "system":
-		if raw.actorMemberID.Valid {
+	if raw.serviceID.Valid || raw.representedMemberID.Valid {
+		if !raw.serviceID.Valid || !raw.representedMemberID.Valid ||
+			identity.Validate(raw.serviceID.String, "svc") != nil ||
+			identity.Validate(raw.representedMemberID.String, "mem") != nil {
 			return PublicDurableEvent{}, false
 		}
-	case "operator":
-		if raw.actorMemberID.Valid && identity.Validate(raw.actorMemberID.String, "mem") != nil {
+	} else {
+		switch raw.actorRole {
+		case "system":
+			if raw.actorMemberID.Valid {
+				return PublicDurableEvent{}, false
+			}
+		case "operator":
+			if raw.actorMemberID.Valid && identity.Validate(raw.actorMemberID.String, "mem") != nil {
+				return PublicDurableEvent{}, false
+			}
+		case "agent":
+			if !raw.actorMemberID.Valid || identity.Validate(raw.actorMemberID.String, "mem") != nil {
+				return PublicDurableEvent{}, false
+			}
+		default:
 			return PublicDurableEvent{}, false
 		}
-	case "agent":
-		if !raw.actorMemberID.Valid || identity.Validate(raw.actorMemberID.String, "mem") != nil {
-			return PublicDurableEvent{}, false
-		}
-	default:
-		return PublicDurableEvent{}, false
 	}
 	if raw.correlationID.Valid && (!utf8.ValidString(raw.correlationID.String) || len(raw.correlationID.String) > 256) {
 		return PublicDurableEvent{}, false
@@ -149,6 +163,12 @@ func projectPublicEvent(raw storedPublicEvent) (PublicDurableEvent, bool) {
 	}
 	if raw.actorMemberID.Valid {
 		event.ActorMemberID = raw.actorMemberID.String
+	}
+	if raw.serviceID.Valid {
+		event.ActorRole = "service"
+		event.ActorMemberID = ""
+		event.ActorServiceID = raw.serviceID.String
+		event.RepresentedMemberID = raw.representedMemberID.String
 	}
 	if raw.revision.Valid {
 		revision := raw.revision.Int64

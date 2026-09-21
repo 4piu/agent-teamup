@@ -83,7 +83,8 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: err.Error()}
 	case errors.Is(err, session.ErrInvalidAuthorization), errors.Is(err, session.ErrUnauthenticated),
 		errors.Is(err, session.ErrSessionClosed), errors.Is(err, session.ErrSessionExpired),
-		errors.Is(err, session.ErrSessionRevoked), errors.Is(err, chat.ErrLiveSessionEnded):
+		errors.Is(err, session.ErrSessionRevoked), errors.Is(err, chat.ErrLiveSessionEnded),
+		errors.Is(err, chat.ErrBridgeServiceFence):
 		return apiError{Status: http.StatusUnauthorized, Code: "unauthenticated", Message: "session is not authenticated"}
 	case errors.Is(err, chat.ErrForbidden):
 		return apiError{Status: http.StatusForbidden, Code: "forbidden", Message: "operation is not authorized"}

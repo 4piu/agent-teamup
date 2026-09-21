@@ -52,6 +52,38 @@ func TestServiceSessionIssueAuthenticateFenceAndStableIdentity(t *testing.T) {
 	}
 }
 
+func TestLookupServiceDoesNotRenewAndStillChecksPermissionAndFence(t *testing.T) {
+	fixture := newProjectRepositoryFixture(t)
+	ctx := context.Background()
+	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
+		StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := bootstrap.Issued.Session
+	fixture.now = fixture.now.Add(10 * time.Second)
+	lookedUp, err := fixture.repository.LookupService(ctx, bootstrap.Issued.Handle, PermissionServicePublish)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !lookedUp.Session.LastRenewedAt.Equal(before.LastRenewedAt) || !lookedUp.Session.ExpiresAt.Equal(before.ExpiresAt) {
+		t.Fatalf("lookup renewed service: before=%#v after=%#v", before, lookedUp.Session)
+	}
+	if _, err := fixture.repository.LookupService(ctx, bootstrap.Issued.Handle, PermissionEventsRead); !errors.Is(err, ErrEnablementForbidden) {
+		t.Fatalf("lookup missing permission = %v", err)
+	}
+	if err := fixture.repository.RevokeServiceSession(ctx, bootstrap.ServiceID, "test_stop"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.repository.LookupService(ctx, bootstrap.Issued.Handle, PermissionServicePublish); !errors.Is(err, session.ErrSessionRevoked) {
+		t.Fatalf("lookup revoked service = %v", err)
+	}
+}
+
 func TestDisableAtomicallyFencesServiceSession(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()

@@ -249,6 +249,11 @@ func TestManifestStrictJSON(t *testing.T) {
 }
 
 func TestManifestKindsStartupAndPermissionRules(t *testing.T) {
+	bridge := validManifestValue("plugin")
+	bridge["requested_permissions"] = append(bridge["requested_permissions"].([]any), "bridge.messages")
+	if _, err := decodeManifest(marshalManifest(t, bridge)); err != nil {
+		t.Fatalf("bridge.messages manifest was rejected: %v", err)
+	}
 	for _, kind := range []string{"connector", "client"} {
 		value := validManifestValue("plugin")
 		value["component_kind"] = kind

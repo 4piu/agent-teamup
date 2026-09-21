@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
@@ -24,6 +25,7 @@ type cohortDocument struct {
 type callerDocument struct {
 	Role        string `json:"role"`
 	MemberID    string `json:"member_id,omitempty"`
+	ServiceID   string `json:"service_id,omitempty"`
 	InboxCursor *int64 `json:"inbox_cursor,omitempty"`
 }
 
@@ -70,7 +72,7 @@ func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Requ
 		Members: make([]memberDocument, 0, len(durable.Members)), Channels: make([]channelDocument, 0, len(durable.Channels)),
 		Cohorts: make([]cohortDocument, 0, len(durable.Cohorts)), Instructions: instructionsToDocuments(durable.Instructions),
 		EnabledServices: make([]enabledServiceDocument, 0, len(durable.EnabledServices)),
-		Caller:          callerDocument{Role: string(caller.Role), MemberID: caller.ActingMemberID}, Live: live,
+		Caller:          callerDocument{Role: string(caller.Role), MemberID: caller.ActingMemberID, ServiceID: caller.ActingServiceID}, Live: live,
 	}
 	for _, member := range durable.Members {
 		member.Online = liveByMember[member.ID].Online
@@ -126,21 +128,24 @@ func (server *Server) putAgentStatus(writer http.ResponseWriter, request *http.R
 }
 
 type publicDurableEventDocument struct {
-	Sequence         int64  `json:"sequence"`
-	EventType        string `json:"event_type"`
-	CommittedAt      string `json:"committed_at"`
-	ActorRole        string `json:"actor_role"`
-	ActorMemberID    string `json:"actor_member_id,omitempty"`
-	ResourceType     string `json:"resource_type"`
-	ResourceID       string `json:"resource_id"`
-	ResourceRevision *int64 `json:"resource_revision,omitempty"`
-	CorrelationID    string `json:"correlation_id,omitempty"`
+	Sequence            int64  `json:"sequence"`
+	EventType           string `json:"event_type"`
+	CommittedAt         string `json:"committed_at"`
+	ActorRole           string `json:"actor_role"`
+	ActorMemberID       string `json:"actor_member_id,omitempty"`
+	ActorServiceID      string `json:"actor_service_id,omitempty"`
+	RepresentedMemberID string `json:"represented_member_id,omitempty"`
+	ResourceType        string `json:"resource_type"`
+	ResourceID          string `json:"resource_id"`
+	ResourceRevision    *int64 `json:"resource_revision,omitempty"`
+	CorrelationID       string `json:"correlation_id,omitempty"`
 }
 
 func durableEventDocument(event chat.PublicDurableEvent) publicDurableEventDocument {
 	return publicDurableEventDocument{
 		Sequence: event.Sequence, EventType: event.EventType, CommittedAt: formatTime(event.CommittedAt),
-		ActorRole: event.ActorRole, ActorMemberID: event.ActorMemberID, ResourceType: event.ResourceType,
+		ActorRole: event.ActorRole, ActorMemberID: event.ActorMemberID, ActorServiceID: event.ActorServiceID,
+		RepresentedMemberID: event.RepresentedMemberID, ResourceType: event.ResourceType,
 		ResourceID: event.ResourceID, ResourceRevision: event.ResourceRevision, CorrelationID: event.CorrelationID,
 	}
 }
@@ -163,10 +168,27 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 		writeError(writer, mapError(err))
 		return
 	}
-	registration, auth, err := server.repository.RegisterLive(request.Context(), credential)
-	if err != nil {
-		writeError(writer, mapError(err))
-		return
+	registration, auth, roomErr := server.repository.RegisterLive(request.Context(), credential)
+	serviceStream := false
+	if roomErr != nil {
+		if server.serviceAuthentication == nil {
+			writeError(writer, mapError(roomErr))
+			return
+		}
+		service, serviceErr := server.serviceAuthentication.AuthenticateService(
+			request.Context(), credential, plugins.PermissionEventsRead,
+		)
+		if serviceErr != nil {
+			writeError(writer, mapPluginError(serviceErr))
+			return
+		}
+		registration, err = server.repository.RegisterExternalLive("service:" + service.Session.ID)
+		if err != nil {
+			writeError(writer, mapError(err))
+			return
+		}
+		auth = service.Session
+		serviceStream = true
 	}
 	defer server.repository.UnregisterLive(registration)
 	if !server.beginStream() {
@@ -241,11 +263,30 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 				return
 			}
 		case <-keepalive.C:
+			if serviceStream {
+				current, lookupErr := server.serviceAuthentication.LookupService(
+					request.Context(), credential, plugins.PermissionEventsRead,
+				)
+				if lookupErr != nil {
+					return
+				}
+				auth = current.Session
+			}
 			if !server.scanDurable(writer, request, &cursor) || !server.writeSSE(writer, []byte(": keepalive\n\n")) {
 				return
 			}
 		case <-lease.C:
-			current, lookupErr := server.repository.LookupSession(request.Context(), credential)
+			var current session.Session
+			var lookupErr error
+			if serviceStream {
+				var service plugins.ServiceSession
+				service, lookupErr = server.serviceAuthentication.LookupService(
+					request.Context(), credential, plugins.PermissionEventsRead,
+				)
+				current = service.Session
+			} else {
+				current, lookupErr = server.repository.LookupSession(request.Context(), credential)
+			}
 			if lookupErr != nil {
 				return
 			}

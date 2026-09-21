@@ -45,6 +45,7 @@ const (
 	PermissionServiceCommands Permission = "service.commands"
 	PermissionRoomRead        Permission = "room.read"
 	PermissionEventsRead      Permission = "events.read"
+	PermissionBridgeMessages  Permission = "bridge.messages"
 )
 
 // CallerRole is a role permitted to invoke a service operation.

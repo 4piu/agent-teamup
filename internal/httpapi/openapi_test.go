@@ -66,6 +66,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/channels/{channel_id}:archive": {"post"}, "/v1/channels/{channel_id}/cohort": {"get", "put"},
 		"/v1/channels/{channel_id}/instructions": {"get", "put"},
 		"/v1/messages":                           {"get", "post"}, "/v1/messages/{message_id}": {"get"},
+		"/v1/bridge/messages":                  {"post"},
 		"/v1/messages/{message_id}/deliveries": {"post"},
 		"/v1/deliveries":                       {"get"},
 		"/v1/deliveries/{delivery_id}":         {"get"},
@@ -126,7 +127,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	schemas := components["schemas"].(map[string]any)
 	for _, name := range []string{
 		"ErrorDetails", "DeliveryMethodRequest", "InitialDelivery", "Delivery", "DeliveryPage",
-		"Message", "MessageAdmissionResponse", "StartDeliveryResponse", "FinishDeliveryResponse",
+		"Message", "BridgeSource", "BridgeMessageCreateRequest", "MessageAdmissionResponse", "StartDeliveryResponse", "FinishDeliveryResponse",
 		"RedeliveryResponse", "PublicDurableEvent", "PluginStatus", "PluginMutationResponse", "EnabledService",
 		"PublishedOperation", "ServiceOperation", "ServicePublicationRequest", "ServicePublication", "ServiceView",
 		"ServiceCommand", "ServiceCommandSubmitRequest", "ServiceCommandResponse",
@@ -181,7 +182,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		}
 	}
 	paths := rootObject["paths"].(map[string]any)
-	for _, endpoint := range []string{"/v1/messages", "/v1/messages/{message_id}/deliveries", "/v1/deliveries/{delivery_id}:start", "/v1/deliveries/{delivery_id}:finish"} {
+	for _, endpoint := range []string{"/v1/messages", "/v1/bridge/messages", "/v1/messages/{message_id}/deliveries", "/v1/deliveries/{delivery_id}:start", "/v1/deliveries/{delivery_id}:finish"} {
 		operation := paths[endpoint].(map[string]any)["post"].(map[string]any)
 		responses := operation["responses"].(map[string]any)
 		if _, ok := responses["429"]; !ok {

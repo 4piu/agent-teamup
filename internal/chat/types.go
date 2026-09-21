@@ -31,6 +31,7 @@ var (
 	ErrDeliveryNotRedeliverable = errors.New("delivery cannot be redelivered")
 	ErrRateLimited              = errors.New("chat command rate limit reached")
 	ErrServerStopping           = errors.New("server is stopping")
+	ErrBridgeServiceFence       = errors.New("bridge service session is not current")
 )
 
 type Clock interface {
@@ -272,6 +273,25 @@ type SendMessageRequest struct {
 	Method             DeliveryMethod
 }
 
+// BridgeMessageActor is derived from a current service session. SendBridgeMessage
+// revalidates every field against durable plugin state in its write transaction.
+type BridgeMessageActor struct {
+	SessionID          string
+	ServerInstanceID   string
+	ServiceID          string
+	PluginID           string
+	EnablementRevision int64
+}
+
+// BridgeSource is immutable attribution asserted by an authorized local bridge.
+type BridgeSource struct {
+	Kind             string `json:"kind"`
+	ServiceID        string `json:"service_id"`
+	PluginID         string `json:"plugin_id"`
+	ExternalSystem   string `json:"external_system"`
+	ExternalActorRef string `json:"external_actor_ref"`
+}
+
 type Message struct {
 	ID                 string
 	AcceptedSequence   int64
@@ -285,6 +305,7 @@ type Message struct {
 	SelectorProvenance json.RawMessage
 	CorrelationID      string
 	CreatedAt          time.Time
+	Source             *BridgeSource
 }
 
 // InitialDelivery is the immutable admission result. InitialState describes
@@ -461,15 +482,17 @@ type DurableSnapshot struct {
 // PublicDurableEvent is the allowlisted, secret-free durable replay envelope.
 // The later SSE layer wraps it as a durable.event transport event.
 type PublicDurableEvent struct {
-	Sequence         int64
-	EventType        string
-	CommittedAt      time.Time
-	ActorRole        string
-	ActorMemberID    string
-	ResourceType     string
-	ResourceID       string
-	ResourceRevision *int64
-	CorrelationID    string
+	Sequence            int64
+	EventType           string
+	CommittedAt         time.Time
+	ActorRole           string
+	ActorMemberID       string
+	ActorServiceID      string
+	RepresentedMemberID string
+	ResourceType        string
+	ResourceID          string
+	ResourceRevision    *int64
+	CorrelationID       string
 }
 
 type PublicEventPage struct {

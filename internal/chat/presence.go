@@ -238,6 +238,21 @@ func (r *Repository) RegisterLive(ctx context.Context, credential session.Creden
 	return registration, snapshot, err
 }
 
+// RegisterExternalLive allocates an event subscriber that has no room member
+// session and therefore cannot create or renew presence. Transport policy must
+// authenticate and fence the supplied stable subscriber identity.
+func (r *Repository) RegisterExternalLive(subscriberID string) (LiveRegistration, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.drainRequested.Load() {
+		return LiveRegistration{}, ErrServerStopping
+	}
+	if subscriberID == "" {
+		return LiveRegistration{}, ErrForbidden
+	}
+	return r.live.register(subscriberID)
+}
+
 func (r *Repository) CaptureLive(ctx context.Context, registration LiveRegistration) (LiveSnapshot, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

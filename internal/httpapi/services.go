@@ -18,6 +18,11 @@ type ServiceDirectory interface {
 	PublishService(context.Context, session.Credential, string, plugins.ServicePublicationRequest) (plugins.ServicePublication, error)
 }
 
+type ServiceAuthentication interface {
+	AuthenticateService(context.Context, session.Credential, plugins.Permission) (plugins.ServiceSession, error)
+	LookupService(context.Context, session.Credential, plugins.Permission) (plugins.ServiceSession, error)
+}
+
 func (server *Server) listServices(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
 	if server.serviceDirectory == nil {
 		writeServiceDirectoryUnavailable(writer)

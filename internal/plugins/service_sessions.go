@@ -197,6 +197,55 @@ func (repository *ProjectRepository) AuthenticateService(
 	return repository.authenticateService(ctx, credential, required, false)
 }
 
+// LookupService validates the current service generation without renewing its
+// lease. Long-lived read streams use it so received bytes never become lease
+// heartbeat evidence.
+func (repository *ProjectRepository) LookupService(
+	ctx context.Context,
+	credential session.Credential,
+	required Permission,
+) (ServiceSession, error) {
+	repository.mu.Lock()
+	defer repository.mu.Unlock()
+	if repository.draining {
+		return ServiceSession{}, ErrEnablementDraining
+	}
+	snapshot, err := repository.serviceSessions.Lookup(credential)
+	if err != nil {
+		return ServiceSession{}, err
+	}
+	if snapshot.Role != session.RoleService || snapshot.ActingServiceID == "" {
+		return ServiceSession{}, ErrServiceSessionFence
+	}
+	var pluginID string
+	var enablementRevision int64
+	err = repository.store.DB().QueryRowContext(ctx, `SELECT e.plugin_id, e.revision
+FROM plugin_service_sessions s
+JOIN plugin_service_current_sessions c
+  ON c.service_id = s.service_id AND c.session_id = s.session_id
+JOIN plugin_enablements e ON e.service_id = s.service_id
+WHERE s.session_id = ? AND s.service_id = ? AND s.server_instance_id = ?
+  AND s.status = 'active' AND s.expires_at_us > ?
+  AND e.enabled = 1 AND e.revision = s.enablement_revision`, snapshot.ID,
+		snapshot.ActingServiceID, repository.serverInstanceID, repository.now().UTC().UnixMicro()).
+		Scan(&pluginID, &enablementRevision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ServiceSession{}, ErrServiceSessionFence
+	}
+	if err != nil {
+		return ServiceSession{}, fmt.Errorf("lookup plugin service session: %w", err)
+	}
+	permissions, err := loadServiceSessionPermissions(ctx, repository.store.DB(), snapshot.ID)
+	if err != nil {
+		return ServiceSession{}, err
+	}
+	if required != "" && !permissionPresent(permissions, required) {
+		return ServiceSession{}, ErrEnablementForbidden
+	}
+	return ServiceSession{Session: snapshot, PluginID: pluginID, ServiceID: snapshot.ActingServiceID,
+		EnablementRevision: enablementRevision, Permissions: permissions}, nil
+}
+
 func (repository *ProjectRepository) authenticateService(
 	ctx context.Context,
 	credential session.Credential,

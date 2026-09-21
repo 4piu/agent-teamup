@@ -741,6 +741,137 @@ func TestIdempotencyReplayAcrossStoreAndProcessRestart(t *testing.T) {
 	}
 }
 
+func TestBridgeMessageAdmissionAttributionReplayAndFence(t *testing.T) {
+	room := newRoomFixture(t)
+	bridge := installBridgeServiceFixture(t, room)
+	source := BridgeSource{ExternalSystem: "discord", ExternalActorRef: "owner-123"}
+	request := basicMessageRequest(room, "discord-interaction-1", []string{room.boot.Human.ID})
+
+	first, err := room.repo.SendBridgeMessage(room.ctx, bridge, source, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Message.SenderMemberID != room.boot.Human.ID || first.Message.Source == nil ||
+		first.Message.Source.Kind != "bridge" || first.Message.Source.ServiceID != bridge.ServiceID ||
+		first.Message.Source.PluginID != bridge.PluginID || first.Message.Source.ExternalSystem != "discord" ||
+		first.Message.Source.ExternalActorRef != "owner-123" {
+		t.Fatalf("bridge message = %#v", first.Message)
+	}
+	replay, err := room.repo.SendBridgeMessage(room.ctx, bridge, source, request)
+	if err != nil || !replay.Replayed || replay.Message.ID != first.Message.ID {
+		t.Fatalf("bridge replay = %#v, %v", replay, err)
+	}
+	changed := request
+	changed.ContentText = "different"
+	if _, err := room.repo.SendBridgeMessage(room.ctx, bridge, source, changed); !errors.Is(err, ErrIdempotencyConflict) {
+		t.Fatalf("bridge conflict = %v", err)
+	}
+	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM message_bridge_sources"); got != 1 {
+		t.Fatalf("bridge source count = %d", got)
+	}
+	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM bridge_activity_records"); got != 1 {
+		t.Fatalf("bridge activity count = %d", got)
+	}
+	page, err := room.repo.ListPublicEvents(room.ctx, first.Message.AcceptedSequence-1, 10)
+	if err != nil || len(page.Events) == 0 {
+		t.Fatalf("bridge events = %#v, %v", page, err)
+	}
+	event := page.Events[0]
+	if event.ActorRole != "service" || event.ActorServiceID != bridge.ServiceID ||
+		event.RepresentedMemberID != room.boot.Human.ID || event.ActorMemberID != "" {
+		t.Fatalf("bridge event attribution = %#v", event)
+	}
+
+	if _, err := room.store.DB().Exec("DELETE FROM plugin_service_current_sessions WHERE service_id = ?", bridge.ServiceID); err != nil {
+		t.Fatal(err)
+	}
+	request.IdempotencyKey = "discord-interaction-2"
+	if _, err := room.repo.SendBridgeMessage(room.ctx, bridge, source, request); !errors.Is(err, ErrBridgeServiceFence) {
+		t.Fatalf("fenced bridge admission = %v", err)
+	}
+	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM messages"); got != 1 {
+		t.Fatalf("fenced bridge created a message; count = %d", got)
+	}
+}
+
+func TestBridgeMessageRejectsInvalidExternalAttribution(t *testing.T) {
+	room := newRoomFixture(t)
+	bridge := installBridgeServiceFixture(t, room)
+	request := basicMessageRequest(room, "invalid-source", []string{room.boot.Human.ID})
+	for _, source := range []BridgeSource{
+		{ExternalSystem: "Discord", ExternalActorRef: "owner"},
+		{ExternalSystem: ".discord", ExternalActorRef: "owner"},
+		{ExternalSystem: "discord", ExternalActorRef: " owner"},
+		{ExternalSystem: "discord", ExternalActorRef: ""},
+	} {
+		if _, err := room.repo.SendBridgeMessage(room.ctx, bridge, source, request); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("source %#v error = %v", source, err)
+		}
+	}
+	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM message_bridge_sources"); got != 0 {
+		t.Fatalf("invalid sources created %d rows", got)
+	}
+}
+
+func TestBridgeAdmissionAttributesInitialDeliveryEventToService(t *testing.T) {
+	room := newRoomFixture(t)
+	agent := mustAttachAgent(t, room, "bridge-delivery")
+	mustAdvertiseMethod(t, room, agent, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
+	bridge := installBridgeServiceFixture(t, room)
+	request := basicMessageRequest(room, "bridge-delivery", []string{agent.Member.ID})
+	request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)}
+	result, err := room.repo.SendBridgeMessage(room.ctx, bridge,
+		BridgeSource{ExternalSystem: "discord", ExternalActorRef: "owner"}, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := room.repo.ListPublicEvents(room.ctx, result.Message.AcceptedSequence-1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundDelivery := false
+	for _, event := range page.Events {
+		if event.EventType != "message.accepted" && event.EventType != "delivery.created" {
+			continue
+		}
+		if event.ActorRole != "service" || event.ActorServiceID != bridge.ServiceID ||
+			event.RepresentedMemberID != room.boot.Human.ID {
+			t.Fatalf("bridge-created event lacks delegation attribution: %#v", event)
+		}
+		foundDelivery = foundDelivery || event.EventType == "delivery.created"
+	}
+	if !foundDelivery {
+		t.Fatalf("missing attributed delivery.created event: %#v", page.Events)
+	}
+}
+
+func installBridgeServiceFixture(t *testing.T, room *roomFixture) BridgeMessageActor {
+	t.Helper()
+	serviceID := mustGenerateID(t, "svc")
+	sessionID := mustGenerateID(t, "ses")
+	now := room.clock.Now().UnixMicro()
+	mustExec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := room.store.DB().Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustExec(`INSERT INTO plugin_enablements(
+plugin_id, component_kind, service_id, enabled, startup_mode,
+approved_registration_path, approved_registration_revision, revision,
+created_at_us, updated_at_us)
+VALUES('fixture.bridge', 'service', ?, 1, 'manual', '/fixture/plugin.json', 1, 1, ?, ?)`, serviceID, now, now)
+	mustExec("INSERT INTO plugin_enablement_permissions(plugin_id, permission) VALUES('fixture.bridge', 'bridge.messages')")
+	mustExec(`INSERT INTO plugin_service_sessions(
+session_id, service_id, enablement_revision, server_instance_id, status,
+issued_at_us, last_renewed_at_us, expires_at_us)
+VALUES(?, ?, 1, 'instance-a', 'active', ?, ?, ?)`, sessionID, serviceID, now, now, room.clock.Now().Add(time.Minute).UnixMicro())
+	mustExec("INSERT INTO plugin_service_current_sessions(service_id, session_id) VALUES(?, ?)", serviceID, sessionID)
+	mustExec("INSERT INTO plugin_service_session_permissions(session_id, permission) VALUES(?, 'bridge.messages')", sessionID)
+	return BridgeMessageActor{SessionID: sessionID, ServerInstanceID: "instance-a", ServiceID: serviceID,
+		PluginID: "fixture.bridge", EnablementRevision: 1}
+}
+
 func basicMessageRequest(room *roomFixture, key string, recipients []string) SendMessageRequest {
 	return SendMessageRequest{
 		IdempotencyKey: key, ChannelID: room.boot.Global.ID, RecipientIDs: recipients,

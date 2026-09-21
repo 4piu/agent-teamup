@@ -31,7 +31,7 @@ func TestValidateEnablementAcceptsCanonicalPersistedValue(t *testing.T) {
 	if err := ValidateEnablement(enablement); err != nil {
 		t.Fatal(err)
 	}
-	if got := CanonicalPermissions([]Permission{PermissionServicePublish, PermissionEventsRead, PermissionRoomRead}); !slicesEqual(got, []Permission{PermissionEventsRead, PermissionRoomRead, PermissionServicePublish}) {
+	if got := CanonicalPermissions([]Permission{PermissionServicePublish, PermissionEventsRead, PermissionRoomRead, PermissionBridgeMessages}); !slicesEqual(got, []Permission{PermissionBridgeMessages, PermissionEventsRead, PermissionRoomRead, PermissionServicePublish}) {
 		t.Fatalf("canonical permissions = %q", got)
 	}
 }

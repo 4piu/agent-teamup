@@ -16,6 +16,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
@@ -48,38 +49,40 @@ func (DenyAgentBootstrap) AuthorizeAgentBootstrap(context.Context, AgentBootstra
 }
 
 type Config struct {
-	Repository           *chat.Repository
-	AgentBootstrap       AgentBootstrapPolicy
-	PluginAdministration PluginAdministration
-	ServiceDirectory     ServiceDirectory
-	ServiceCommands      ServiceCommands
-	Ready                func() bool
-	OnPresenceChanged    func()
-	OnForegroundChanged  func(int)
-	SSEKeepalive         time.Duration
-	SSEWriteTimeout      time.Duration
-	MaxSnapshotBytes     int
+	Repository            *chat.Repository
+	AgentBootstrap        AgentBootstrapPolicy
+	PluginAdministration  PluginAdministration
+	ServiceDirectory      ServiceDirectory
+	ServiceAuthentication ServiceAuthentication
+	ServiceCommands       ServiceCommands
+	Ready                 func() bool
+	OnPresenceChanged     func()
+	OnForegroundChanged   func(int)
+	SSEKeepalive          time.Duration
+	SSEWriteTimeout       time.Duration
+	MaxSnapshotBytes      int
 }
 
 type Server struct {
-	repository           *chat.Repository
-	agentBootstrap       AgentBootstrapPolicy
-	pluginAdministration PluginAdministration
-	serviceDirectory     ServiceDirectory
-	serviceCommands      ServiceCommands
-	ready                func() bool
-	onPresenceChanged    func()
-	onForegroundChanged  func(int)
-	streamContext        context.Context
-	streamCancel         context.CancelFunc
-	stopStreams          sync.Once
-	streamMu             sync.Mutex
-	streamStopped        bool
-	activeStreams        int
-	streamsIdle          chan struct{}
-	sseKeepalive         time.Duration
-	sseWriteTimeout      time.Duration
-	maxSnapshotBytes     int
+	repository            *chat.Repository
+	agentBootstrap        AgentBootstrapPolicy
+	pluginAdministration  PluginAdministration
+	serviceDirectory      ServiceDirectory
+	serviceAuthentication ServiceAuthentication
+	serviceCommands       ServiceCommands
+	ready                 func() bool
+	onPresenceChanged     func()
+	onForegroundChanged   func(int)
+	streamContext         context.Context
+	streamCancel          context.CancelFunc
+	stopStreams           sync.Once
+	streamMu              sync.Mutex
+	streamStopped         bool
+	activeStreams         int
+	streamsIdle           chan struct{}
+	sseKeepalive          time.Duration
+	sseWriteTimeout       time.Duration
+	maxSnapshotBytes      int
 }
 
 func New(config Config) (*Server, error) {
@@ -112,10 +115,11 @@ func New(config Config) (*Server, error) {
 	close(streamsIdle)
 	return &Server{
 		repository: config.Repository, agentBootstrap: config.AgentBootstrap,
-		pluginAdministration: config.PluginAdministration,
-		serviceDirectory:     config.ServiceDirectory,
-		serviceCommands:      config.ServiceCommands,
-		ready:                config.Ready, onPresenceChanged: config.OnPresenceChanged,
+		pluginAdministration:  config.PluginAdministration,
+		serviceDirectory:      config.ServiceDirectory,
+		serviceAuthentication: config.ServiceAuthentication,
+		serviceCommands:       config.ServiceCommands,
+		ready:                 config.Ready, onPresenceChanged: config.OnPresenceChanged,
 		onForegroundChanged: config.OnForegroundChanged,
 		streamContext:       streamContext, streamCancel: streamCancel,
 		streamsIdle:  streamsIdle,
@@ -175,34 +179,35 @@ func (server *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sessions/agent", server.agentBootstrapHandler)
 	mux.HandleFunc("POST /v1/session:heartbeat", server.heartbeat)
 	mux.HandleFunc("DELETE /v1/session", server.closeSession)
-	mux.HandleFunc("GET /v1/members", server.authenticatedNoQuery(server.listMembers))
-	mux.HandleFunc("GET /v1/members/{member_id}", server.authenticatedNoQuery(server.getMember))
+	mux.HandleFunc("GET /v1/members", server.roomReadAuthenticatedNoQuery(server.listMembers))
+	mux.HandleFunc("GET /v1/members/{member_id}", server.roomReadAuthenticatedNoQuery(server.getMember))
 	mux.HandleFunc("PATCH /v1/members/{member_id}", server.authenticatedNoQuery(server.updateMember))
 	// net/http wildcards must occupy a full path segment. The action routers
 	// preserve the public colon-action spelling while parsing that segment.
 	mux.HandleFunc("POST /v1/members/{member_action}", server.authenticatedNoQuery(server.memberAction))
 	mux.HandleFunc("PUT /v1/members/{member_id}/profile", server.authenticatedNoQuery(server.updateProfile))
-	mux.HandleFunc("GET /v1/channels", server.authenticatedNoQuery(server.listChannels))
+	mux.HandleFunc("GET /v1/channels", server.roomReadAuthenticatedNoQuery(server.listChannels))
 	mux.HandleFunc("POST /v1/channels", server.authenticatedNoQuery(server.createChannel))
-	mux.HandleFunc("GET /v1/channels/{channel_id}", server.authenticatedNoQuery(server.getChannel))
+	mux.HandleFunc("GET /v1/channels/{channel_id}", server.roomReadAuthenticatedNoQuery(server.getChannel))
 	mux.HandleFunc("PATCH /v1/channels/{channel_id}", server.authenticatedNoQuery(server.updateChannel))
 	mux.HandleFunc("POST /v1/channels/{channel_action}", server.authenticatedNoQuery(server.channelAction))
-	mux.HandleFunc("GET /v1/channels/{channel_id}/cohort", server.authenticatedNoQuery(server.getCohort))
+	mux.HandleFunc("GET /v1/channels/{channel_id}/cohort", server.roomReadAuthenticatedNoQuery(server.getCohort))
 	mux.HandleFunc("PUT /v1/channels/{channel_id}/cohort", server.authenticatedNoQuery(server.putCohort))
-	mux.HandleFunc("GET /v1/channels/{channel_id}/instructions", server.authenticatedNoQuery(server.getInstruction))
+	mux.HandleFunc("GET /v1/channels/{channel_id}/instructions", server.roomReadAuthenticatedNoQuery(server.getInstruction))
 	mux.HandleFunc("PUT /v1/channels/{channel_id}/instructions", server.authenticatedNoQuery(server.putInstruction))
 	mux.HandleFunc("POST /v1/messages", server.authenticatedNoQuery(server.createMessage))
-	mux.HandleFunc("GET /v1/messages", server.authenticated(server.listMessages))
-	mux.HandleFunc("GET /v1/messages/{message_id}", server.authenticatedNoQuery(server.getMessage))
+	mux.HandleFunc("POST /v1/bridge/messages", server.createBridgeMessage)
+	mux.HandleFunc("GET /v1/messages", server.roomReadAuthenticated(server.listMessages))
+	mux.HandleFunc("GET /v1/messages/{message_id}", server.roomReadAuthenticatedNoQuery(server.getMessage))
 	mux.HandleFunc("POST /v1/messages/{message_id}/deliveries", server.authenticatedNoQuery(server.redeliverMessage))
-	mux.HandleFunc("GET /v1/deliveries", server.authenticated(server.listDeliveries))
-	mux.HandleFunc("GET /v1/deliveries/{delivery_id}", server.authenticatedNoQuery(server.getDelivery))
+	mux.HandleFunc("GET /v1/deliveries", server.roomReadAuthenticated(server.listDeliveries))
+	mux.HandleFunc("GET /v1/deliveries/{delivery_id}", server.roomReadAuthenticatedNoQuery(server.getDelivery))
 	mux.HandleFunc("POST /v1/deliveries/{delivery_action}", server.deliveryActionRoute)
 	mux.HandleFunc("GET /v1/members/{member_id}/inbox", server.authenticated(server.listInbox))
 	mux.HandleFunc("GET /v1/members/{member_id}/inbox-cursor", server.authenticatedNoQuery(server.getInboxCursor))
 	mux.HandleFunc("PUT /v1/members/{member_id}/inbox-cursor", server.authenticatedNoQuery(server.putInboxCursor))
-	mux.HandleFunc("GET /v1/project", server.authenticatedNoQuery(server.getProject))
-	mux.HandleFunc("GET /v1/snapshot", server.authenticatedNoQuery(server.getSnapshot))
+	mux.HandleFunc("GET /v1/project", server.roomReadAuthenticatedNoQuery(server.getProject))
+	mux.HandleFunc("GET /v1/snapshot", server.roomReadAuthenticatedNoQuery(server.getSnapshot))
 	mux.HandleFunc("GET /v1/plugins", server.authenticatedNoQuery(server.listPlugins))
 	mux.HandleFunc("GET /v1/plugins/{plugin_id}", server.authenticatedNoQuery(server.getPlugin))
 	mux.HandleFunc("PUT /v1/plugins/{plugin_id}/enablement", server.authenticatedNoQuery(server.putPluginEnablement))
@@ -224,7 +229,7 @@ func (server *Server) Register(mux *http.ServeMux) {
 		"/v1/sessions/operator", "/v1/sessions/agent", "/v1/session:heartbeat", "/v1/session",
 		"/v1/members", "/v1/members/{member_id}", "/v1/members/{member_id}/profile",
 		"/v1/channels", "/v1/channels/{channel_id}", "/v1/channels/{channel_id}/cohort",
-		"/v1/channels/{channel_id}/instructions", "/v1/messages", "/v1/messages/{message_id}",
+		"/v1/channels/{channel_id}/instructions", "/v1/messages", "/v1/bridge/messages", "/v1/messages/{message_id}",
 		"/v1/messages/{message_id}/deliveries", "/v1/deliveries", "/v1/deliveries/{delivery_id}",
 		"/v1/members/{member_id}/inbox", "/v1/members/{member_id}/inbox-cursor",
 		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/events",
@@ -335,6 +340,52 @@ func (server *Server) authenticated(next authenticatedHandler) http.HandlerFunc 
 		}
 		setExpiryHeader(writer, snapshot)
 		next(writer, request, snapshot, chat.ActorFromSession(snapshot))
+	}
+}
+
+func (server *Server) roomReadAuthenticatedNoQuery(next authenticatedHandler) http.HandlerFunc {
+	return server.roomReadAuthenticated(func(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
+		if request.URL.RawQuery != "" {
+			writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
+			return
+		}
+		next(writer, request, snapshot, actor)
+	})
+}
+
+// roomReadAuthenticated preserves ordinary room authentication while allowing
+// only explicitly registered read routes to accept a current room.read service.
+func (server *Server) roomReadAuthenticated(next authenticatedHandler) http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		if !server.requireReady(writer) {
+			return
+		}
+		credential, err := session.ParseAuthorizationHeader(request.Header)
+		if err != nil {
+			writeError(writer, mapError(err))
+			return
+		}
+		roomSession, roomErr := server.repository.Heartbeat(request.Context(), credential)
+		if roomErr == nil {
+			setExpiryHeader(writer, roomSession)
+			next(writer, request, roomSession, chat.ActorFromSession(roomSession))
+			return
+		}
+		if server.serviceAuthentication == nil {
+			server.onPresenceChanged()
+			writeError(writer, mapError(roomErr))
+			return
+		}
+		service, serviceErr := server.serviceAuthentication.AuthenticateService(
+			request.Context(), credential, plugins.PermissionRoomRead,
+		)
+		if serviceErr != nil {
+			server.onPresenceChanged()
+			writeError(writer, mapPluginError(serviceErr))
+			return
+		}
+		setExpiryHeader(writer, service.Session)
+		next(writer, request, service.Session, chat.Actor{})
 	}
 }
 

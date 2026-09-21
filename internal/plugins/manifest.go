@@ -281,7 +281,7 @@ func validatePermissions(kind ComponentKind, permissions []Permission) error {
 	seen := make(map[Permission]struct{}, len(permissions))
 	for _, permission := range permissions {
 		switch permission {
-		case PermissionServicePublish, PermissionServiceCommands, PermissionRoomRead, PermissionEventsRead:
+		case PermissionServicePublish, PermissionServiceCommands, PermissionRoomRead, PermissionEventsRead, PermissionBridgeMessages:
 		default:
 			return fmt.Errorf("unsupported requested permission %q", permission)
 		}

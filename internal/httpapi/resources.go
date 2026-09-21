@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
@@ -374,18 +375,45 @@ type messageCreateRequest struct {
 	OfflineAgentBehavior string           `json:"offline_agent_behavior,omitempty"`
 }
 
+type externalActorRequest struct {
+	ExternalSystem   string `json:"external_system"`
+	ExternalActorRef string `json:"external_actor_ref"`
+}
+
+type bridgeMessageCreateRequest struct {
+	ChannelID            string               `json:"channel_id"`
+	RecipientMemberIDs   []string             `json:"recipient_member_ids"`
+	SelectorProvenance   json.RawMessage      `json:"selector_provenance,omitempty"`
+	Importance           string               `json:"importance"`
+	Content              contentRequest       `json:"content"`
+	ReplyToMessageID     string               `json:"reply_to_message_id,omitempty"`
+	CorrelationID        string               `json:"correlation_id,omitempty"`
+	AgentDelivery        *deliveryRequest     `json:"agent_delivery,omitempty"`
+	OfflineAgentBehavior string               `json:"offline_agent_behavior,omitempty"`
+	ExternalActor        externalActorRequest `json:"external_actor"`
+}
+
+type bridgeSourceDocument struct {
+	Kind             string `json:"kind"`
+	ServiceID        string `json:"service_id"`
+	PluginID         string `json:"plugin_id"`
+	ExternalSystem   string `json:"external_system"`
+	ExternalActorRef string `json:"external_actor_ref"`
+}
+
 type messageDocument struct {
-	ID                 string          `json:"id"`
-	AcceptedSequence   int64           `json:"accepted_sequence"`
-	SenderMemberID     string          `json:"sender_member_id"`
-	ChannelID          string          `json:"channel_id"`
-	RecipientMemberIDs []string        `json:"recipient_member_ids"`
-	Content            contentRequest  `json:"content"`
-	Importance         string          `json:"importance"`
-	ReplyToMessageID   string          `json:"reply_to_message_id,omitempty"`
-	SelectorProvenance json.RawMessage `json:"selector_provenance,omitempty"`
-	CorrelationID      string          `json:"correlation_id,omitempty"`
-	CreatedAt          string          `json:"created_at"`
+	ID                 string                `json:"id"`
+	AcceptedSequence   int64                 `json:"accepted_sequence"`
+	SenderMemberID     string                `json:"sender_member_id"`
+	ChannelID          string                `json:"channel_id"`
+	RecipientMemberIDs []string              `json:"recipient_member_ids"`
+	Content            contentRequest        `json:"content"`
+	Importance         string                `json:"importance"`
+	ReplyToMessageID   string                `json:"reply_to_message_id,omitempty"`
+	SelectorProvenance json.RawMessage       `json:"selector_provenance,omitempty"`
+	CorrelationID      string                `json:"correlation_id,omitempty"`
+	CreatedAt          string                `json:"created_at"`
+	Source             *bridgeSourceDocument `json:"source,omitempty"`
 }
 
 func messageToDocument(value chat.Message) messageDocument {
@@ -395,7 +423,15 @@ func messageToDocument(value chat.Message) messageDocument {
 		Content:            contentRequest{Format: value.ContentFormat, Text: value.ContentText},
 		Importance:         value.Importance, ReplyToMessageID: value.ReplyToMessageID,
 		SelectorProvenance: value.SelectorProvenance, CorrelationID: value.CorrelationID,
-		CreatedAt: formatTime(value.CreatedAt)}
+		CreatedAt: formatTime(value.CreatedAt), Source: bridgeSourceToDocument(value.Source)}
+}
+
+func bridgeSourceToDocument(value *chat.BridgeSource) *bridgeSourceDocument {
+	if value == nil {
+		return nil
+	}
+	return &bridgeSourceDocument{Kind: value.Kind, ServiceID: value.ServiceID, PluginID: value.PluginID,
+		ExternalSystem: value.ExternalSystem, ExternalActorRef: value.ExternalActorRef}
 }
 
 func (server *Server) createMessage(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
@@ -443,6 +479,88 @@ func (server *Server) createMessage(writer http.ResponseWriter, request *http.Re
 	}
 	writeJSON(writer, status, map[string]any{"message": messageToDocument(result.Message),
 		"initial_deliveries": initial, "idempotency_replayed": result.Replayed})
+}
+
+func (server *Server) createBridgeMessage(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	if !server.requireReady(writer) {
+		return
+	}
+	if request.URL.RawQuery != "" {
+		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
+		return
+	}
+	if server.serviceAuthentication == nil {
+		writeError(writer, apiError{Status: http.StatusServiceUnavailable, Code: "plugin_unavailable", Message: "service authentication is unavailable"})
+		return
+	}
+	credential, err := session.ParseAuthorizationHeader(request.Header)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	authenticated, err := server.serviceAuthentication.AuthenticateService(
+		request.Context(), credential, plugins.PermissionBridgeMessages,
+	)
+	if err != nil {
+		writeError(writer, mapPluginError(err))
+		return
+	}
+	key, err := idempotencyKey(request.Header)
+	if err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	var body bridgeMessageCreateRequest
+	if err := decodeStrict(request, &body); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	if bytes.Equal(bytes.TrimSpace(body.SelectorProvenance), []byte("null")) {
+		body.SelectorProvenance = nil
+	}
+	method, err := parseDeliveryRequest(body.AgentDelivery)
+	if err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	result, err := server.repository.SendBridgeMessage(request.Context(), chat.BridgeMessageActor{
+		SessionID: authenticated.Session.ID, ServerInstanceID: authenticated.Session.ServerInstanceID,
+		ServiceID: authenticated.ServiceID, PluginID: authenticated.PluginID,
+		EnablementRevision: authenticated.EnablementRevision,
+	}, chat.BridgeSource{ExternalSystem: body.ExternalActor.ExternalSystem,
+		ExternalActorRef: body.ExternalActor.ExternalActorRef}, chat.SendMessageRequest{
+		IdempotencyKey: key, ChannelID: body.ChannelID, RecipientIDs: body.RecipientMemberIDs,
+		ContentFormat: body.Content.Format, ContentText: body.Content.Text, Importance: body.Importance,
+		ReplyToMessageID: body.ReplyToMessageID, SelectorProvenance: body.SelectorProvenance,
+		CorrelationID: body.CorrelationID, OfflineAgents: chat.OfflineAgentPolicy(body.OfflineAgentBehavior),
+		Method: method,
+	})
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	setExpiryHeader(writer, authenticated.Session)
+	status := http.StatusCreated
+	if result.Replayed {
+		status = http.StatusOK
+	}
+	initial := make([]initialDeliveryDocument, 0, len(result.Deliveries))
+	for _, delivery := range result.Deliveries {
+		initial = append(initial, initialDeliveryToDocument(delivery))
+	}
+	writeJSON(writer, status, map[string]any{"message": messageToDocument(result.Message),
+		"initial_deliveries": initial, "idempotency_replayed": result.Replayed})
+}
+
+func parseDeliveryRequest(body *deliveryRequest) (chat.DeliveryMethod, error) {
+	if body == nil {
+		return chat.DeliveryMethod{}, nil
+	}
+	if body.MethodID == nil || body.ContractVersion == nil || body.Arguments == nil {
+		return chat.DeliveryMethod{}, errors.New("agent_delivery requires method_id, contract_version, and arguments")
+	}
+	return chat.DeliveryMethod{ID: *body.MethodID, ContractVersion: *body.ContractVersion, Arguments: *body.Arguments}, nil
 }
 
 func (server *Server) getMessage(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
