@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {correlateBindings, foregroundRunPending, managerArguments, managerConfirmation, managerOperation, managerOperationIDs, managerService, pluginActionDisabled, RuntimeController} from "./runtime";
+import {correlateBindings, foregroundRunPending, managerArguments, managerConfirmation, managerOperation, managerOperationIDs, managerService, pluginActionDisabled, RuntimeController, synchronizeBindingFields} from "./runtime";
 import {CommandHistory} from "./runtime-ui";
 import {TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./transport";
 import type {PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
@@ -69,6 +69,11 @@ describe("manager catalog and exact operation shapes", () => {
     expect(correlated.byMember.get("mem_a")?.binding_id).toBe("bnd_1");
     expect(correlated.unknownMemberIDs).toEqual(["mem_b"]);
   });
+
+	it("advances operation fields to the latest binding revision without discarding edits", () => {
+		expect(synchronizeBindingFields({binding_id: "bnd_old", expected_revision: "3", model: "luna"}, {...binding("bnd_1", "mem_a"), revision: 4}))
+			.toEqual({binding_id: "bnd_1", expected_revision: "4", model: "luna"});
+	});
 });
 
 describe("runtime command observation", () => {

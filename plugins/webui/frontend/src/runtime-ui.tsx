@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useState, type RefObject} from "react";
 import {roomPermissions} from "./admin";
-import {correlateBindings, managerConfirmation, managerOperation, managerOperationIDs, managerService, pluginActionDisabled, type ManagerOperationID, type RuntimeView} from "./runtime";
+import {correlateBindings, managerConfirmation, managerOperation, managerOperationIDs, managerService, pluginActionDisabled, synchronizeBindingFields, type ManagerOperationID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
 import type {PluginPermission, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
@@ -83,7 +83,7 @@ function ManagerOperationForm({id, operation, service, controller, binding, disa
   const [fields, setFields] = useState<Record<string, string>>({binding_id: binding?.binding_id ?? "", expected_revision: binding ? String(binding.revision) : "", limit: "100"});
   const [error, setError] = useState<string>();
 	useEffect(() => {
-		if (binding) setFields((current) => ({...current, binding_id: binding.binding_id, expected_revision: String(binding.revision)}));
+		if (binding) setFields((current) => synchronizeBindingFields(current, binding));
 	}, [binding?.binding_id, binding?.revision]);
   const set = (key: string, value: string) => setFields((current) => ({...current, [key]: value}));
   const labels: Record<ManagerOperationID, string> = {"worker.spawn": "Spawn worker", "worker.enroll": "Enroll exact conversation", "worker.list": "List workers", "worker.inspect": "Inspect binding", "worker.configure-options": "Load configuration choices", "worker.configure": "Configure worker", "controller.acquire": "Acquire controller", "controller.release": "Release controller"};

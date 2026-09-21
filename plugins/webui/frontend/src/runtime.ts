@@ -82,6 +82,10 @@ export function correlateBindings(bindings: WorkerBindingSummary[], memberIDs: s
   return {byMember, unknownMemberIDs: memberIDs.filter((id) => !byMember.has(id))};
 }
 
+export function synchronizeBindingFields(fields: Record<string, string>, binding: WorkerBindingSummary): Record<string, string> {
+	return {...fields, binding_id: binding.binding_id, expected_revision: String(binding.revision)};
+}
+
 function requiredString(value: string | number | undefined, name: string): string {
   if (typeof value !== "string" || value.length === 0) throw new Error(`${name} is required.`);
   return value;
