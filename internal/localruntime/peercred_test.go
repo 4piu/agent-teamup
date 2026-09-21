@@ -5,10 +5,15 @@ package localruntime
 import (
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
+
+const crossUIDPeerSocketEnvironment = "TEAMUP_TEST_CROSS_UID_PEER_SOCKET"
 
 func TestVerifyPeerUID(t *testing.T) {
 	if err := verifyPeerUID(1000, 1000); err != nil {
@@ -53,5 +58,79 @@ func TestVerifyAcceptedPeerRealUnixSocket(t *testing.T) {
 	}
 	if os.Geteuid() < 0 {
 		t.Fatal("invalid effective UID")
+	}
+}
+
+func TestVerifyAcceptedPeerRejectsDifferentUIDRealUnixSocket(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("real different-UID peer test requires a privileged test launcher")
+	}
+	directory, err := os.MkdirTemp("/tmp", "teamup-cross-uid-peer-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(directory)
+	if err := os.Chmod(directory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	socketPath := filepath.Join(directory, "peer.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	// Relax the pathname mode only for this test so the kernel peer-credential
+	// check, rather than filesystem denial, is the boundary under test.
+	if err := os.Chmod(socketPath, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	verified := make(chan error, 1)
+	go func() {
+		connection, acceptErr := listener.AcceptUnix()
+		if acceptErr != nil {
+			verified <- acceptErr
+			return
+		}
+		defer connection.Close()
+		verified <- VerifyAcceptedPeer(connection)
+	}()
+
+	command := exec.Command(os.Args[0], "-test.run=^TestCrossUIDPeerHelper$", "-test.count=1")
+	command.Env = append(os.Environ(), crossUIDPeerSocketEnvironment+"="+socketPath)
+	command.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{
+		Uid: 65534, Gid: 65534, NoSetGroups: true,
+	}}
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("different-UID helper: %v\n%s", err, output)
+	}
+	select {
+	case err := <-verified:
+		if err == nil || !strings.Contains(err.Error(), "does not match") {
+			t.Fatalf("different-UID peer verification = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out rejecting different-UID peer")
+	}
+}
+
+func TestCrossUIDPeerHelper(t *testing.T) {
+	socketPath := os.Getenv(crossUIDPeerSocketEnvironment)
+	if socketPath == "" {
+		t.Skip("helper is launched only by the privileged cross-UID test")
+	}
+	connection, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: socketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	if _, err := connection.Write([]byte("GET /health HTTP/1.0\r\n\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := connection.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	buffer := make([]byte, 1)
+	if count, err := connection.Read(buffer); count != 0 || err == nil {
+		t.Fatalf("rejected peer received response bytes: count=%d err=%v", count, err)
 	}
 }
