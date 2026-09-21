@@ -923,14 +923,19 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 	}
 	effectiveObservedAt := nullableSetting(b.EffectiveSettings.ObservedAt)
 	b.UpdatedAt = nowTime
-	b.AvailabilityObservedAt = &nowTime
+	availabilityObservedAt := now
+	if j.Operation == "worker.configure" && terminal != "outcome_unknown" {
+		availabilityObservedAt = nullableTime(b.AvailabilityObservedAt)
+	} else {
+		b.AvailabilityObservedAt = &nowTime
+	}
 	if terminal == "succeeded" && len(patch.Result) == 0 {
 		patch.Result, e = json.Marshal(b.Projection())
 		if e != nil {
 			return Binding{}, e
 		}
 	}
-	result, e := tx.ExecContext(ctx, `UPDATE bindings SET native_locator=NULLIF(?,''),member_id=NULLIF(?,''),revision=?,binding_state=?,conversation_state=?,controller_state=?,turn_state=?,attachment_state=?,availability_code=?,availability_observed_at=?,availability_retry_at=NULLIF(?,''),availability_summary=NULLIF(?,''),requested_model=NULLIF(?,''),requested_reasoning_effort=NULLIF(?,''),requested_sandbox=NULLIF(?,''),requested_account_context=NULLIF(?,''),effective_model=NULLIF(?,''),effective_reasoning_effort=NULLIF(?,''),effective_sandbox=NULLIF(?,''),effective_account_context=NULLIF(?,''),effective_settings_observed_at=NULLIF(?,''),active_command_id=NULL,updated_at=?,last_acquired_at=NULLIF(?,''),last_released_at=NULLIF(?,''),last_online_at=NULLIF(?,''),last_failure_at=NULLIF(?,''),last_failure_code=NULLIF(?,''),last_failure_summary=NULLIF(?,'') WHERE id=? AND active_command_id=?`, b.NativeLocator, b.MemberID, b.Revision, b.BindingState, b.ConversationState, b.ControllerState, b.TurnState, b.AttachmentState, b.AvailabilityCode, now, nullableTime(b.AvailabilityRetryAt), b.AvailabilitySummary, nullableSetting(b.RequestedSettings.Model), nullableSetting(b.RequestedSettings.ReasoningEffort), nullableSetting(b.RequestedSettings.Sandbox), nullableSetting(b.RequestedSettings.AccountContext), nullableSetting(b.EffectiveSettings.Model), nullableSetting(b.EffectiveSettings.ReasoningEffort), nullableSetting(b.EffectiveSettings.Sandbox), nullableSetting(b.EffectiveSettings.AccountContext), effectiveObservedAt, now, lastAcquired, lastReleased, lastOnline, lastFailure, failureCode, failureSummary, b.ID, commandID)
+	result, e := tx.ExecContext(ctx, `UPDATE bindings SET native_locator=NULLIF(?,''),member_id=NULLIF(?,''),revision=?,binding_state=?,conversation_state=?,controller_state=?,turn_state=?,attachment_state=?,availability_code=?,availability_observed_at=NULLIF(?,''),availability_retry_at=NULLIF(?,''),availability_summary=NULLIF(?,''),requested_model=NULLIF(?,''),requested_reasoning_effort=NULLIF(?,''),requested_sandbox=NULLIF(?,''),requested_account_context=NULLIF(?,''),effective_model=NULLIF(?,''),effective_reasoning_effort=NULLIF(?,''),effective_sandbox=NULLIF(?,''),effective_account_context=NULLIF(?,''),effective_settings_observed_at=NULLIF(?,''),active_command_id=NULL,updated_at=?,last_acquired_at=NULLIF(?,''),last_released_at=NULLIF(?,''),last_online_at=NULLIF(?,''),last_failure_at=NULLIF(?,''),last_failure_code=NULLIF(?,''),last_failure_summary=NULLIF(?,'') WHERE id=? AND active_command_id=?`, b.NativeLocator, b.MemberID, b.Revision, b.BindingState, b.ConversationState, b.ControllerState, b.TurnState, b.AttachmentState, b.AvailabilityCode, availabilityObservedAt, nullableTime(b.AvailabilityRetryAt), b.AvailabilitySummary, nullableSetting(b.RequestedSettings.Model), nullableSetting(b.RequestedSettings.ReasoningEffort), nullableSetting(b.RequestedSettings.Sandbox), nullableSetting(b.RequestedSettings.AccountContext), nullableSetting(b.EffectiveSettings.Model), nullableSetting(b.EffectiveSettings.ReasoningEffort), nullableSetting(b.EffectiveSettings.Sandbox), nullableSetting(b.EffectiveSettings.AccountContext), effectiveObservedAt, now, lastAcquired, lastReleased, lastOnline, lastFailure, failureCode, failureSummary, b.ID, commandID)
 	if isUnique(e) {
 		return Binding{}, ErrIdentity
 	}

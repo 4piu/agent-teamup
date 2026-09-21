@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const testProjectID = "prj_0123456789abcdefghjkmnpqrs"
@@ -286,7 +287,8 @@ func TestConfigureUsesOrdinaryReservationAndPersistsSettings(t *testing.T) {
 func TestConfigurePreservesIndependentStateAxes(t *testing.T) {
 	s := testStore(t, testProjectID)
 	binding := managed(t, s, "cmd_configure_axes")
-	if _, err := s.db.Exec(`UPDATE bindings SET turn_state='working',attachment_state='unknown',availability_code='quota_exhausted' WHERE id=?`, binding.ID); err != nil {
+	availabilityObservedAt := "2026-09-20T12:00:00Z"
+	if _, err := s.db.Exec(`UPDATE bindings SET turn_state='working',attachment_state='unknown',availability_code='quota_exhausted',availability_observed_at=? WHERE id=?`, availabilityObservedAt, binding.ID); err != nil {
 		t.Fatal(err)
 	}
 	binding, err := s.Get(context.Background(), binding.ID)
@@ -309,7 +311,7 @@ func TestConfigurePreservesIndependentStateAxes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if done.Revision != reserved.Revision+1 || done.TurnState != "working" || done.AttachmentState != "unknown" || done.AvailabilityCode != "quota_exhausted" {
+	if done.Revision != reserved.Revision+1 || done.TurnState != "working" || done.AttachmentState != "unknown" || done.AvailabilityCode != "quota_exhausted" || done.AvailabilityObservedAt == nil || done.AvailabilityObservedAt.Format(time.RFC3339Nano) != availabilityObservedAt {
 		t.Fatalf("independent axes changed: %+v", done)
 	}
 }
