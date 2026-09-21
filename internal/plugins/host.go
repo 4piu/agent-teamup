@@ -70,7 +70,9 @@ type Host struct {
 	stopGrace        time.Duration
 	bootstrapTimeout time.Duration
 	now              func() time.Time
+	startCommand     func(*exec.Cmd) error
 
+	lifecycleMu       sync.Mutex
 	mu                sync.Mutex
 	draining          bool
 	nextGeneration    uint64
@@ -129,7 +131,8 @@ func NewHost(repository *ProjectRepository, config HostConfig) (*Host, error) {
 	return &Host{
 		repository: repository, projectID: config.ProjectID, socketPath: config.SocketPath,
 		stopGrace: config.StopGrace, bootstrapTimeout: config.BootstrapTimeout, now: config.Now,
-		processes: make(map[string]*ownedProcess), last: make(map[string]ProcessStatus),
+		startCommand: func(command *exec.Cmd) error { return command.Start() },
+		processes:    make(map[string]*ownedProcess), last: make(map[string]ProcessStatus),
 		automaticAttempts: make(map[string]struct{}),
 	}, nil
 }
@@ -182,10 +185,12 @@ func (host *Host) Restart(ctx context.Context, actor session.Session, pluginID s
 	if err := host.repository.authorizeOperatorCurrent(ctx, actor); err != nil {
 		return ProcessStatus{}, err
 	}
+	host.lifecycleMu.Lock()
+	defer host.lifecycleMu.Unlock()
 	if _, err := host.stopIfRunning(ctx, pluginID, "operator_restart"); err != nil {
 		return ProcessStatus{}, err
 	}
-	return host.start(ctx, pluginID)
+	return host.startSerialized(ctx, pluginID)
 }
 
 func (host *Host) Statuses(ctx context.Context) ([]PluginStatus, error) {
@@ -214,6 +219,8 @@ func (host *Host) Enable(
 	pluginID string,
 	request EnableRequest,
 ) (EnablementResult, error) {
+	host.lifecycleMu.Lock()
+	defer host.lifecycleMu.Unlock()
 	result, err := host.repository.Enable(ctx, actor, pluginID, request)
 	if err != nil || !result.Changed {
 		return result, err
@@ -223,6 +230,8 @@ func (host *Host) Enable(
 }
 
 func (host *Host) Disable(ctx context.Context, actor session.Session, pluginID string) (EnablementResult, error) {
+	host.lifecycleMu.Lock()
+	defer host.lifecycleMu.Unlock()
 	result, err := host.repository.Disable(ctx, actor, pluginID)
 	if err != nil {
 		return result, err
@@ -232,6 +241,12 @@ func (host *Host) Disable(ctx context.Context, actor session.Session, pluginID s
 }
 
 func (host *Host) start(ctx context.Context, pluginID string) (ProcessStatus, error) {
+	host.lifecycleMu.Lock()
+	defer host.lifecycleMu.Unlock()
+	return host.startSerialized(ctx, pluginID)
+}
+
+func (host *Host) startSerialized(ctx context.Context, pluginID string) (ProcessStatus, error) {
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return ProcessStatus{}, fmt.Errorf("plugin ID: %w", err)
 	}
@@ -291,7 +306,7 @@ func (host *Host) start(ctx context.Context, pluginID string) (ProcessStatus, er
 		_ = host.repository.RevokeServiceSessionIfCurrent(ctx, bootstrap.ServiceID, bootstrap.Issued.Session.ID, "start_conflict")
 		return ProcessStatus{}, ErrProcessAlreadyRunning
 	}
-	if err := command.Start(); err != nil {
+	if err := host.startCommand(command); err != nil {
 		host.mu.Unlock()
 		readPipe.Close()
 		_ = host.repository.RevokeServiceSessionIfCurrent(
@@ -481,6 +496,8 @@ func (host *Host) Stop(ctx context.Context, actor session.Session, pluginID stri
 	if err := host.repository.authorizeOperatorCurrent(ctx, actor); err != nil {
 		return ProcessStatus{}, err
 	}
+	host.lifecycleMu.Lock()
+	defer host.lifecycleMu.Unlock()
 	return host.stop(ctx, pluginID, "operator_stop")
 }
 
@@ -595,6 +612,8 @@ func (host *Host) ReapExpired(ctx context.Context) error {
 	if err := host.repository.ReapExpiredServiceSessions(ctx); err != nil {
 		return err
 	}
+	host.lifecycleMu.Lock()
+	defer host.lifecycleMu.Unlock()
 	active := make(map[string]struct{})
 	for _, snapshot := range host.repository.serviceSessions.Snapshots() {
 		if snapshot.Status == session.StatusActive {
@@ -630,6 +649,8 @@ func (host *Host) BeginDrain() bool {
 // retained survivors under the caller's common deadline.
 func (host *Host) Shutdown(ctx context.Context) error {
 	host.BeginDrain()
+	host.lifecycleMu.Lock()
+	defer host.lifecycleMu.Unlock()
 	var shutdownErr error
 	host.mu.Lock()
 	processes := make([]*ownedProcess, 0, len(host.processes))

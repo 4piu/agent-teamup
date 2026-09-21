@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -162,6 +163,67 @@ func TestHostConcurrentStartHasOneOwnedGeneration(t *testing.T) {
 	}
 	if _, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHostDisableSerializesWithProcessStart(t *testing.T) {
+	fixture, host, _ := newHostFixture(t, StartupManual, false, false)
+	reachedStart := make(chan struct{})
+	releaseStart := make(chan struct{})
+	startCommand := host.startCommand
+	host.startCommand = func(command *exec.Cmd) error {
+		close(reachedStart)
+		<-releaseStart
+		return startCommand(command)
+	}
+	type startResult struct {
+		status ProcessStatus
+		err    error
+	}
+	started := make(chan startResult, 1)
+	go func() {
+		status, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
+		started <- startResult{status: status, err: err}
+	}()
+	select {
+	case <-reachedStart:
+	case <-time.After(time.Second):
+		t.Fatal("start did not reach the process boundary")
+	}
+	type disableResult struct {
+		result EnablementResult
+		err    error
+	}
+	disabled := make(chan disableResult, 1)
+	go func() {
+		result, err := host.Disable(context.Background(), fixture.actor, projectRepositoryPluginID)
+		disabled <- disableResult{result: result, err: err}
+	}()
+	select {
+	case result := <-disabled:
+		t.Fatalf("disable overtook an issued but unpublished launch: %#v", result)
+	case <-time.After(25 * time.Millisecond):
+	}
+	close(releaseStart)
+	start := <-started
+	if start.err != nil || start.status.State != RuntimeRunning {
+		t.Fatalf("serialized start = %#v, %v", start.status, start.err)
+	}
+	disable := <-disabled
+	if disable.err != nil || disable.result.Enablement.Enabled {
+		t.Fatalf("serialized disable = %#v, %v", disable.result, disable.err)
+	}
+	if status := host.RuntimeStatus(projectRepositoryPluginID); status.State != RuntimeExited || status.Generation != start.status.Generation {
+		t.Fatalf("disable left launched generation = %#v", status)
+	}
+	var sessionStatus, closeCode string
+	if err := fixture.store.DB().QueryRow(
+		"SELECT status, close_code FROM plugin_service_sessions WHERE session_id = ?", start.status.SessionID,
+	).Scan(&sessionStatus, &closeCode); err != nil {
+		t.Fatal(err)
+	}
+	if sessionStatus != string(session.StatusRevoked) || closeCode != "plugin_disabled" {
+		t.Fatalf("disabled launch session status=%q close_code=%q", sessionStatus, closeCode)
 	}
 }
 
