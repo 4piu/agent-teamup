@@ -1,0 +1,154 @@
+package manager
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+)
+
+const (
+	testBinding = "bnd_000102030405060708090a0b0c0d0e0f"
+	testCommand = "cmd_0123456789abcdefghjkmnpqrs"
+)
+
+type queryStore struct {
+	binding store.Binding
+	err     error
+}
+
+func (source queryStore) Get(context.Context, string) (store.Binding, error) {
+	return source.binding, source.err
+}
+func (source queryStore) GetByOrigin(context.Context, string) (store.Binding, error) {
+	return source.binding, source.err
+}
+func (source queryStore) List(context.Context, string, int) ([]store.Binding, string, error) {
+	if source.err != nil {
+		return nil, "", source.err
+	}
+	return []store.Binding{source.binding}, "", nil
+}
+
+type mutationRecorder struct {
+	spawn   []SpawnRequest
+	mutate  []MutationRequest
+	outcome service.Outcome
+}
+
+func (recorder *mutationRecorder) Spawn(_ context.Context, request SpawnRequest) service.Outcome {
+	recorder.spawn = append(recorder.spawn, request)
+	return recorder.outcome
+}
+func (recorder *mutationRecorder) Mutate(_ context.Context, request MutationRequest) service.Outcome {
+	recorder.mutate = append(recorder.mutate, request)
+	return recorder.outcome
+}
+
+func TestHandlerDispatchesStrictTypedOperations(t *testing.T) {
+	binding := fixtureBinding()
+	for _, test := range []struct {
+		operation   string
+		destructive bool
+		arguments   string
+	}{
+		{"worker.list", false, `{}`},
+		{"worker.inspect", false, `{"binding_id":"` + testBinding + `"}`},
+		{"worker.spawn", true, `{"profile_id":"default"}`},
+		{"controller.acquire", true, `{"binding_id":"` + testBinding + `","expected_revision":7}`},
+		{"controller.release", true, `{"binding_id":"` + testBinding + `","expected_revision":7}`},
+	} {
+		t.Run(test.operation, func(t *testing.T) {
+			recorder := &mutationRecorder{outcome: service.Outcome{Terminal: "succeeded", Result: binding.Projection()}}
+			handler := Handler{Queries: queryStore{binding: binding}, Mutator: recorder}
+			outcome := handler.Handle(context.Background(), command(test.operation, test.destructive, test.arguments))
+			if outcome.Terminal != "succeeded" || outcome.Result == nil {
+				t.Fatalf("outcome=%+v", outcome)
+			}
+			switch test.operation {
+			case "worker.spawn":
+				if len(recorder.spawn) != 1 || recorder.spawn[0].CommandID != testCommand || len(recorder.spawn[0].InputDigest) != 64 || recorder.spawn[0].Input.ProfileID != "default" {
+					t.Fatalf("spawn request=%+v", recorder.spawn)
+				}
+			case "controller.acquire", "controller.release":
+				if len(recorder.mutate) != 1 || recorder.mutate[0].Operation != test.operation || recorder.mutate[0].Input.BindingID != testBinding || recorder.mutate[0].Input.ExpectedRevision != 7 {
+					t.Fatalf("mutation request=%+v", recorder.mutate)
+				}
+			default:
+				if len(recorder.spawn) != 0 || len(recorder.mutate) != 0 {
+					t.Fatal("query invoked native mutator")
+				}
+			}
+		})
+	}
+}
+
+func TestHandlerRejectsCommandEnvelopeBeforeDispatch(t *testing.T) {
+	for name, mutate := range map[string]func(*teamup.Command){
+		"caller":      func(command *teamup.Command) { command.RequesterRole = "agent" },
+		"command_id":  func(command *teamup.Command) { command.ID = "cmd_not-canonical" },
+		"version":     func(command *teamup.Command) { command.OperationVersion = 2 },
+		"operation":   func(command *teamup.Command) { command.OperationID = "worker.delete" },
+		"destructive": func(command *teamup.Command) { command.Destructive = false },
+		"arguments": func(command *teamup.Command) {
+			command.Arguments = json.RawMessage(`{"profile_id":"default","extra":true}`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			recorder := &mutationRecorder{outcome: service.Outcome{Terminal: "succeeded", Result: struct{}{}}}
+			handler := Handler{Queries: queryStore{binding: fixtureBinding()}, Mutator: recorder}
+			value := command("worker.spawn", true, `{"profile_id":"default"}`)
+			mutate(&value)
+			outcome := handler.Handle(context.Background(), value)
+			if outcome.Terminal != "failed" || outcome.Code == "" || len(recorder.spawn) != 0 || len(recorder.mutate) != 0 {
+				t.Fatalf("outcome=%+v spawn=%+v mutate=%+v", outcome, recorder.spawn, recorder.mutate)
+			}
+		})
+	}
+}
+
+func TestHandlerMapsQueryAndMutatorFailures(t *testing.T) {
+	recorder := &mutationRecorder{outcome: service.Outcome{Terminal: "outcome_unknown", Code: "native_response_lost", Summary: "native effect could not be established"}}
+	handler := Handler{Queries: queryStore{err: store.ErrNotFound}, Mutator: recorder}
+	inspect := handler.Handle(context.Background(), command("worker.inspect", false, `{"binding_id":"`+testBinding+`"}`))
+	if inspect.Terminal != "failed" || inspect.Code != "binding_not_found" {
+		t.Fatalf("inspect=%+v", inspect)
+	}
+	spawn := handler.Handle(context.Background(), command("worker.spawn", true, `{"profile_id":"default"}`))
+	if spawn.Terminal != "outcome_unknown" || spawn.Code != "native_response_lost" {
+		t.Fatalf("spawn=%+v", spawn)
+	}
+	recorder.outcome = service.Outcome{Terminal: "succeeded"}
+	invalid := handler.Handle(context.Background(), command("worker.spawn", true, `{"profile_id":"default"}`))
+	if invalid.Terminal != "failed" || invalid.Code != "internal_error" {
+		t.Fatalf("invalid native outcome=%+v", invalid)
+	}
+	handler.Queries = queryStore{err: errors.New("database unavailable")}
+	list := handler.Handle(context.Background(), command("worker.list", false, `{}`))
+	if list.Terminal != "failed" || list.Code != "internal_error" {
+		t.Fatalf("list=%+v", list)
+	}
+}
+
+func command(operation string, destructive bool, arguments string) teamup.Command {
+	return teamup.Command{
+		ID: testCommand, OperationID: operation, OperationVersion: 1,
+		Destructive: destructive, Arguments: json.RawMessage(arguments), RequesterRole: "operator",
+	}
+}
+
+func fixtureBinding() store.Binding {
+	now := time.Date(2026, 9, 20, 22, 0, 0, 0, time.UTC)
+	return store.Binding{
+		ID: testBinding, OriginCommandID: testCommand, ProfileID: "default", Revision: 7,
+		BindingState: "managed", ConversationState: "available", ControllerState: "ready",
+		TurnState: "idle", AttachmentState: "online", AvailabilityCode: "ready",
+		AdapterID: "codex-app-server", AdapterVersion: "0.153.4", SubjectNamespace: "codex-root",
+		Workspace: "/tmp/project", CreatedAt: now, UpdatedAt: now,
+	}
+}

@@ -1,0 +1,135 @@
+// Package manager composes the public operation contract with plugin-owned
+// state and native mutation orchestration.
+package manager
+
+import (
+	"context"
+	"errors"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+)
+
+type SpawnRequest struct {
+	CommandID   string
+	InputDigest string
+	Input       operations.SpawnInput
+}
+
+type MutationRequest struct {
+	CommandID   string
+	InputDigest string
+	Operation   string
+	Input       operations.MutationInput
+}
+
+// Mutator owns all provider effects. It returns an already-classified R6
+// terminal outcome because only the native adapter can distinguish definite
+// rejection from uncertain effect.
+type Mutator interface {
+	Spawn(context.Context, SpawnRequest) service.Outcome
+	Mutate(context.Context, MutationRequest) service.Outcome
+}
+
+type Handler struct {
+	Queries operations.QueryStore
+	Mutator Mutator
+}
+
+func (handler Handler) Handle(ctx context.Context, command teamup.Command) service.Outcome {
+	if handler.Queries == nil || handler.Mutator == nil {
+		return failure("internal_error", "session manager is not initialized")
+	}
+	if command.RequesterRole != "operator" {
+		return failure("forbidden", "the operation requires an operator")
+	}
+	if !operations.ValidCommandID(command.ID) {
+		return failure("invalid_command", "the command identity is invalid")
+	}
+	if command.OperationVersion != 1 {
+		return failure("unsupported_operation", "the requested operation version is not supported")
+	}
+	expectedDestructive, known := destructiveOperation(command.OperationID)
+	if !known {
+		return failure("unsupported_operation", "the requested operation is not supported")
+	}
+	if command.Destructive != expectedDestructive {
+		return failure("invalid_command", "the command safety classification is invalid")
+	}
+
+	switch command.OperationID {
+	case "worker.list":
+		input, _, err := operations.DecodeList(command.Arguments)
+		if err != nil {
+			return invalidArguments()
+		}
+		result, err := operations.List(ctx, handler.Queries, input)
+		return queryOutcome(result, err)
+	case "worker.inspect":
+		input, _, err := operations.DecodeInspect(command.Arguments)
+		if err != nil {
+			return invalidArguments()
+		}
+		result, err := operations.Inspect(ctx, handler.Queries, input)
+		return queryOutcome(result, err)
+	case "worker.spawn":
+		input, digest, err := operations.DecodeSpawn(command.Arguments)
+		if err != nil {
+			return invalidArguments()
+		}
+		return validateMutationOutcome(handler.Mutator.Spawn(ctx, SpawnRequest{CommandID: command.ID, InputDigest: digest, Input: input}))
+	case "controller.acquire", "controller.release":
+		input, digest, err := operations.DecodeMutation(command.Arguments)
+		if err != nil {
+			return invalidArguments()
+		}
+		return validateMutationOutcome(handler.Mutator.Mutate(ctx, MutationRequest{CommandID: command.ID, InputDigest: digest, Operation: command.OperationID, Input: input}))
+	default:
+		return failure("unsupported_operation", "the requested operation is not supported")
+	}
+}
+
+func destructiveOperation(operation string) (bool, bool) {
+	switch operation {
+	case "worker.spawn", "controller.acquire", "controller.release":
+		return true, true
+	case "worker.list", "worker.inspect":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+func queryOutcome(result any, err error) service.Outcome {
+	if err == nil {
+		return service.Outcome{Terminal: "succeeded", Result: result}
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return failure("binding_not_found", "the requested binding does not exist")
+	}
+	return failure("internal_error", "the stored binding could not be read")
+}
+
+func validateMutationOutcome(outcome service.Outcome) service.Outcome {
+	switch outcome.Terminal {
+	case "succeeded":
+		if outcome.Result != nil && outcome.Code == "" && outcome.Summary == "" {
+			return outcome
+		}
+	case "failed", "outcome_unknown":
+		if outcome.Result == nil && outcome.Code != "" && outcome.Summary != "" {
+			return outcome
+		}
+	}
+	return failure("internal_error", "native adapter returned an invalid outcome")
+}
+
+func invalidArguments() service.Outcome {
+	return failure("invalid_arguments", "the operation arguments are invalid")
+}
+
+func failure(code, summary string) service.Outcome {
+	return service.Outcome{Terminal: "failed", Code: code, Summary: summary}
+}

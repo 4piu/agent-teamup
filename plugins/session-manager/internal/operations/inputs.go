@@ -47,6 +47,8 @@ type MutationInput struct {
 	ExpectedRevision int64  `json:"expected_revision"`
 }
 
+func ValidCommandID(value string) bool { return commandIDPattern.MatchString(value) }
+
 func DecodeSpawn(raw json.RawMessage) (SpawnInput, string, error) {
 	var input SpawnInput
 	digest, err := decode(raw, &input)
