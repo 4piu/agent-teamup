@@ -21,6 +21,7 @@ import (
 const (
 	defaultMaximumLine = 1 << 20
 	maximumAllowedLine = 4 << 20
+	maximumPendingRPC  = 4096
 	defaultDrain       = 2 * time.Second
 )
 
@@ -280,6 +281,9 @@ func (observer *rpcObserver) request(line []byte) {
 	observer.mu.Lock()
 	if _, duplicate := observer.pending[key]; duplicate {
 		observer.pending[key] = false
+	} else if len(observer.pending) >= maximumPendingRPC {
+		// Forwarding stays transparent, but a saturated observer records no new
+		// candidate. The manager will time out rather than accept weak evidence.
 	} else {
 		observer.pending[key] = attach
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -96,6 +97,16 @@ func TestProxyRejectsUnprovenAttachEvidence(t *testing.T) {
 				t.Fatalf("mode %s emitted evidence or unexpected error: evidence=%+v err=%v", mode, result.evidence, result.evidenceErr)
 			}
 		})
+	}
+}
+
+func TestObserverPendingRequestsAreBounded(t *testing.T) {
+	observer := newObserver(testBindingID)
+	for index := 0; index < maximumPendingRPC+100; index++ {
+		observer.request([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/list","params":{}}`, index+1)))
+	}
+	if len(observer.pending) != maximumPendingRPC {
+		t.Fatalf("pending requests=%d", len(observer.pending))
 	}
 }
 
