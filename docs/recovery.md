@@ -1,0 +1,141 @@
+# Recovery and troubleshooting
+
+Teamup's local server is disposable; the room database and harness-native
+conversations are not. Ordinary server recovery therefore starts a replacement
+process and reconnects clients. It does not restore files, create a replacement
+conversation, or kill a bring-your-own-chat (BYOC) harness.
+
+## Inspect without changing state
+
+Run these commands from the affected project:
+
+```sh
+teamup diagnostics
+teamup server status
+teamup server status --json
+```
+
+`diagnostics` is bounded, redacted, and read-only. It reports the project,
+build, exact tested connector profiles, project bootstrap state, and adapter
+authorization without starting or contacting the server.
+
+## Recover a stopped or crashed server
+
+With on-demand activation enabled:
+
+```sh
+teamup server ensure
+```
+
+`ensure` locks the project lifecycle, rejects incompatible live servers,
+reconciles stale runtime metadata, and starts at most one replacement. If
+on-demand activation is disabled, start an intentional manual hold instead:
+
+```sh
+teamup server up -d
+```
+
+A restart preserves members, channels, instructions, messages, inbox cursors,
+and terminal delivery records. Live presence begins offline and old logical
+session handles are invalid. Connectors open fresh logical sessions for the
+same native subject; retry a Teamup tool from the harness, or reload/resume the
+harness if it has not reconnected.
+
+The server does not own BYOC harness liveness. If a pinned native conversation
+cannot be resumed, that must be reported as a failure; do not silently attach a
+new conversation under the old member identity.
+
+## Stop deliberately
+
+```sh
+teamup server down
+```
+
+A normal stop drains work and terminates only Teamup-started service plugin
+processes. BYOC harnesses and their native histories remain outside the server
+lifecycle. `down` leaves the persisted on-demand setting unchanged.
+
+Use this only after reviewing the consequence of unfinished effectful work:
+
+```sh
+teamup server down --force
+```
+
+Once native execution may have begun, a lost connector or forced shutdown
+cannot prove that no effect occurred. Such a delivery becomes
+`outcome_unknown`, not `failed`. Teamup v1 intentionally forbids redelivery of
+that same message/recipient after `outcome_unknown`; inspect the harness-side
+result before deciding whether to send a new instruction.
+
+## Diagnose connector bootstrap
+
+```sh
+teamup diagnostics
+teamup connector codex install --dry-run
+teamup connector copilot install --dry-run
+```
+
+An `invalid` install state means the project files are incomplete, malformed,
+or conflict with non-Teamup configuration. Inspect them before changing
+anything. A moved Teamup executable is repaired by rerunning the applicable
+install command, which refreshes its recorded absolute path. If authorization
+changes while the server is running, follow the command's restart notice.
+
+Teamup does not probe arbitrary installed harness versions. Compare the
+harness version you run with the exact supported profile printed by
+`diagnostics`.
+
+## Restore a pre-migration database snapshot
+
+Do not use this procedure for an ordinary crash. It is only for a failed or
+unwanted schema migration when the retained
+`room.sqlite3.pre-migration.bak` file exists.
+
+The snapshot is a validated, transactionally consistent copy made immediately
+before the most recent migration batch. Restoring it discards every room
+change made after that point. Stop the server and preserve the current database
+for diagnosis before copying the snapshot:
+
+```sh
+teamup server down
+teamup server status
+```
+
+Confirm that status is `not_running`. Obtain the project ID from
+`teamup diagnostics`, then set it explicitly below:
+
+```sh
+PROJECT_ID=prj_REPLACE_WITH_PROJECT_ID
+TEAMUP_DATA_ROOT=${XDG_DATA_HOME:-"$HOME/.local/share"}
+DB_DIR="$TEAMUP_DATA_ROOT/teamup/projects/$PROJECT_ID"
+RECOVERY_DIR="$DB_DIR/recovery-$(date -u +%Y%m%dT%H%M%SZ)"
+
+test -f "$DB_DIR/room.sqlite3.pre-migration.bak"
+mkdir -m 700 -- "$RECOVERY_DIR"
+
+for name in room.sqlite3 room.sqlite3-wal room.sqlite3-shm; do
+  if test -e "$DB_DIR/$name"; then
+    mv -- "$DB_DIR/$name" "$RECOVERY_DIR/$name"
+  fi
+done
+
+cp -- "$DB_DIR/room.sqlite3.pre-migration.bak" "$DB_DIR/room.sqlite3"
+chmod 600 "$DB_DIR/room.sqlite3"
+```
+
+Keep the recovery directory and retained snapshot until the restored room has
+been verified. Start the project with a Teamup executable compatible with the
+snapshot's migration level. Starting the newer executable that caused the
+problem may immediately retry the same migration.
+
+```sh
+teamup server up -d
+teamup chat snapshot
+teamup chat history
+```
+
+If verification fails, stop and preserve all files. Do not run `teamup init`
+to manufacture a new project identity, delete the database, or copy another
+project's database into this project. Teamup verifies the durable project ID
+and fails closed on mismatches, newer schemas, changed migration checksums, and
+corruption.

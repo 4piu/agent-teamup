@@ -6,6 +6,16 @@ durable room domain, public HTTP/SSE contract, human chat CLI, deterministic
 delivery, exact-profile Codex and GitHub Copilot CLI connectors, and optional
 components that remain separately installable.
 
+## Get started
+
+Use the [quick-team guide](docs/quick-team.md) to initialize one room, connect
+existing Codex or GitHub Copilot CLI conversations, and communicate from the
+human CLI. The core needs no UI or session manager.
+
+Use the [recovery guide](docs/recovery.md) for server restarts, connector
+diagnosis, delivery uncertainty, or the exceptional offline restoration of a
+pre-migration database snapshot.
+
 ## Build and test
 
 The base executable is pure Go. Its embedded storage uses the pure-Go `modernc.org/sqlite` driver, so release builds do not require a C toolchain or system SQLite library.
@@ -15,6 +25,18 @@ go build ./cmd/teamup
 go vet ./...
 go test ./...
 ```
+
+Until a first release is published, a rootless source install can place the
+development executable in the normal per-user binary directory:
+
+```sh
+mkdir -p "$HOME/.local/bin"
+go build -o "$HOME/.local/bin/teamup" ./cmd/teamup
+```
+
+The release installer remains deliberately unpublished until the repository
+has an owner-selected license. It also installs into `$HOME/.local/bin` by
+default and never requires root.
 
 Show build metadata in human-readable or JSON form:
 
