@@ -20,9 +20,13 @@ import (
 	"github.com/disgoorg/disgo/gateway"
 	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/snowflake/v2"
+	"github.com/gorilla/websocket"
 )
 
-const maximumProviderResponseBytes int64 = 8 << 20
+const (
+	maximumProviderResponseBytes int64 = 8 << 20
+	maximumGatewayMessageBytes   int64 = 8 << 20
+)
 
 var noncePattern = regexp.MustCompile(`^tu_[0-9a-f]{22}$`)
 
@@ -315,10 +319,11 @@ func newDisgoProvider(token string) (provider, error) {
 		bot.WithLogger(discardLogger),
 		bot.WithRestClientConfigOpts(rest.WithLogger(discardLogger), rest.WithHTTPClient(httpClient)),
 		bot.WithRestConfigOpts(rest.WithDefaultAllowedMentions(emptyAllowedMentions())),
-		// disgo v0.19.6 exposes no WebSocket read-limit hook. Disabling
-		// compression removes its additional unbounded decompression buffer,
-		// but the raw-frame limit remains a release-gate blocker.
-		bot.WithGatewayConfigOpts(gateway.WithIntents(gateway.IntentsNone), gateway.WithCompression(gateway.CompressionNone)),
+		bot.WithGatewayConfigOpts(
+			gateway.WithIntents(gateway.IntentsNone),
+			gateway.WithCompression(gateway.CompressionNone),
+			gateway.WithDialer(newGatewayDialer(maximumGatewayMessageBytes)),
+		),
 		bot.WithEventListenerFunc(func(event *events.ApplicationCommandInteractionCreate) {
 			eventChannel <- convertInteraction(event.ApplicationCommandInteraction)
 		}),
@@ -327,6 +332,12 @@ func newDisgoProvider(token string) (provider, error) {
 		return nil, err
 	}
 	return &disgoProvider{client: client, events: eventChannel}, nil
+}
+
+func newGatewayDialer(readLimit int64) *websocket.Dialer {
+	dialer := *websocket.DefaultDialer
+	dialer.ReadLimit = readLimit
+	return &dialer
 }
 
 func (provider *disgoProvider) Profile(ctx context.Context, guildIDText, channelIDText, ownerUserIDText string) (providerProfile, error) {
