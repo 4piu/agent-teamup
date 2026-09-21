@@ -2,6 +2,7 @@ package webui
 
 import (
 	"bytes"
+	"regexp"
 	"testing"
 )
 
@@ -32,7 +33,7 @@ func TestEmbeddedRoomShellBuild(t *testing.T) {
 	if bytes.Contains(index, []byte("<script>")) || bytes.Contains(index, []byte("javascript:")) {
 		t.Fatalf("index contains inline executable content: %s", index)
 	}
-	for _, endpoint := range [][]byte{[]byte("/browser-presence"), []byte("/api/v1/snapshot"), []byte("/api/v1/messages?"), []byte("/api/v1/events?")} {
+	for _, endpoint := range [][]byte{[]byte("/browser-presence"), []byte("/api/v1/snapshot"), []byte("/api/v1/messages?"), []byte("/api/v1/deliveries?"), []byte("/api/v1/events?"), []byte("Idempotency-Key")} {
 		if !bytes.Contains(script, endpoint) {
 			t.Fatalf("room shell omitted endpoint %q", endpoint)
 		}
@@ -42,6 +43,13 @@ func TestEmbeddedRoomShellBuild(t *testing.T) {
 	// it. Private Teamup session vocabulary has no reason to enter the bundle.
 	if bytes.Contains(script, []byte("session_handle")) || bytes.Contains(script, []byte("socket_path")) {
 		t.Fatal("room shell bundle contains a private-session primitive")
+	}
+	// The launcher deliberately omits unsafe-eval from its CSP. Keep schema
+	// validation interpreted so adding a dependency cannot silently make every
+	// agent-method form fail in real browsers.
+	dynamicCode := regexp.MustCompile(`(?:^|[^A-Za-z0-9_$])(?:new[[:space:]]+Function|Function|eval)[[:space:]]*\(`)
+	if dynamicCode.Find(script) != nil {
+		t.Fatal("room shell bundle contains dynamic code construction forbidden by CSP")
 	}
 	entries, err := assets.ReadDir("assets")
 	if err != nil {

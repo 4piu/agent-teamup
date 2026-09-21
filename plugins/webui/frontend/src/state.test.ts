@@ -1,6 +1,6 @@
 import {describe, expect, it, vi} from "vitest";
-import {createBrowserTransport, RoomController, type EventSourceLike, type RoomTransport} from "./state";
-import type {LiveSnapshot, MessagePage, RoomSnapshot} from "./types";
+import {createBrowserTransport, HTTPError, RoomController, TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./state";
+import type {Delivery, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, RoomSnapshot} from "./types";
 
 class FakeSource implements EventSourceLike {
   onopen: (() => void) | null = null;
@@ -20,11 +20,42 @@ class FakeSource implements EventSourceLike {
 
 class FakeTransport implements RoomTransport {
   readonly requests: string[] = [];
+  readonly calls: Array<{path: string; init?: RequestInit}> = [];
   readonly sources: FakeSource[] = [];
   readonly timers: Array<{callback: () => void; cancelled: boolean; delay: number}> = [];
   responses: unknown[] = [];
-  async fetchJSON<T>(path: string): Promise<T> {
+  messageResponses: unknown[] = [];
+  redeliveryResponses: unknown[] = [];
+  deliveryPageResponses: unknown[] = [];
+  deliveriesByID = new Map<string, Delivery>();
+  async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
     this.requests.push(path);
+    this.calls.push({path, init});
+    if (path.startsWith("/api/v1/deliveries?") && (init?.method ?? "GET") === "GET") {
+      if (this.deliveryPageResponses.length > 0) {
+        const value = this.deliveryPageResponses.shift();
+        if (value instanceof Error) throw value;
+        return value as T;
+      }
+      return {deliveries: [], through_creation_sequence: 0, next_after_creation_sequence: null} as T;
+    }
+    if (path === "/api/v1/messages" && init?.method === "POST") {
+      if (this.messageResponses.length === 0) throw new Error("unexpected message mutation");
+      const value = this.messageResponses.shift();
+      if (value instanceof Error) throw value;
+      return value as T;
+    }
+    if (/^\/api\/v1\/messages\/[^/]+\/deliveries$/.test(path) && init?.method === "POST") {
+      if (this.redeliveryResponses.length === 0) throw new Error("unexpected redelivery mutation");
+      const value = this.redeliveryResponses.shift();
+      if (value instanceof Error) throw value;
+      return value as T;
+    }
+    if (path.startsWith("/api/v1/deliveries/") && !path.includes(":")) {
+      const value = this.deliveriesByID.get(path.slice("/api/v1/deliveries/".length));
+      if (!value) throw new Error("unexpected delivery lookup");
+      return value as T;
+    }
     if (this.responses.length === 0) throw new Error("unexpected fetch");
     const value = this.responses.shift();
     if (value instanceof Error) throw value;
@@ -57,7 +88,7 @@ const page = (sequence: number, hasMore = false, next?: number): MessagePage => 
   messages: [{id: `msg_${sequence}`, accepted_sequence: sequence, sender_member_id: "mem_human", channel_id: "chn_global", recipient_member_ids: [], content: {format: "text/plain", text: String(sequence)}, importance: "normal", created_at: "2026-01-01T00:00:00Z"}],
   has_more: hasMore, next_at_or_before_sequence: next
 });
-const settle = async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };
+const settle = async () => { for (let index = 0; index < 12; index++) await Promise.resolve(); };
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -75,6 +106,7 @@ describe("RoomController synchronization", () => {
     expect(transport.requests).toEqual([
       "/api/v1/snapshot",
       "/api/v1/messages?channel_id=chn_global&at_or_before_sequence=9&limit=40",
+      "/api/v1/deliveries?message_id=msg_8&limit=100",
       "/api/v1/events?after_sequence=9"
     ]);
     expect(controller.current().connection).toBe("connecting");
@@ -216,6 +248,83 @@ describe("RoomController synchronization", () => {
   });
 });
 
+describe("message admission", () => {
+  const request: MessageCreateRequest = {
+    channel_id: "chn_global",
+    recipient_member_ids: ["mem_human", "mem_agent"],
+    importance: "high",
+    content: {format: "text/plain", text: "mixed recipients"},
+    agent_delivery: {method_id: "codex/steer", contract_version: 2, arguments: {priority: "now"}}
+  };
+  const admitted = (): MessageAdmissionResponse => ({
+    message: {id: "msg_new", accepted_sequence: 3, sender_member_id: "mem_human", channel_id: "chn_global", recipient_member_ids: ["mem_human", "mem_agent"], content: {format: "text/plain", text: "mixed recipients"}, importance: "high", created_at: "2026-01-01T00:00:00Z"},
+    initial_deliveries: [], idempotency_replayed: false
+  });
+
+  it("posts one mixed-recipient body with a fresh idempotency key", async () => {
+    const transport = new FakeTransport();
+    transport.messageResponses = [admitted()];
+    const controller = new RoomController(transport);
+    await controller.submitMessage(request);
+    const call = transport.calls.find((item) => item.path === "/api/v1/messages" && item.init?.method === "POST");
+    expect(JSON.parse(String(call?.init?.body))).toEqual(request);
+    expect(new Headers(call?.init?.headers).get("Idempotency-Key")).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it("reuses the exact body and key only after transport response loss", async () => {
+    const transport = new FakeTransport();
+    transport.messageResponses = [new TransportResponseLostError(), admitted()];
+    const controller = new RoomController(transport);
+    await expect(controller.submitMessage(request)).rejects.toBeInstanceOf(TransportResponseLostError);
+    expect(controller.current().submission?.state).toBe("uncertain");
+    await controller.retryUncertainMessage();
+    const posts = transport.calls.filter((item) => item.path === "/api/v1/messages" && item.init?.method === "POST");
+    expect(posts).toHaveLength(2);
+    expect(posts[1].init?.body).toBe(posts[0].init?.body);
+    expect(new Headers(posts[1].init?.headers).get("Idempotency-Key")).toBe(new Headers(posts[0].init?.headers).get("Idempotency-Key"));
+    expect(controller.current().submission).toBeUndefined();
+  });
+
+  it("does not retain a retry token after a definite server rejection", async () => {
+    const transport = new FakeTransport();
+    transport.messageResponses = [new HTTPError(400, {error: {code: "invalid_request", message: "bad", details: {}}})];
+    const controller = new RoomController(transport);
+    await expect(controller.submitMessage(request)).rejects.toMatchObject({status: 400});
+    expect(controller.current().submission).toBeUndefined();
+    await expect(controller.retryUncertainMessage()).rejects.toThrow("no uncertain");
+    expect(transport.calls.filter((item) => item.path === "/api/v1/messages")).toHaveLength(1);
+  });
+});
+
+describe("redelivery", () => {
+  it("resolves a 409 race to the server-named latest successor", async () => {
+    const predecessor: Delivery = {id: "del_failed", creation_sequence: 1, message_id: "msg_1", recipient_member_id: "mem_agent", method_id: "codex/steer", contract_version: 1, arguments: {}, state: "failed", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"};
+    const successor: Delivery = {...predecessor, id: "del_successor", creation_sequence: 2, predecessor_delivery_id: predecessor.id, state: "pending"};
+    const message: Message = {id: "msg_1", accepted_sequence: 1, sender_member_id: "mem_human", channel_id: "chn_global", recipient_member_ids: ["mem_agent"], content: {format: "text/plain", text: "work"}, importance: "normal", created_at: "2026-01-01T00:00:00Z"};
+    const transport = new FakeTransport();
+    transport.redeliveryResponses = [new HTTPError(409, {error: {code: "delivery_not_latest", message: "lost race", details: {latest_delivery_id: successor.id}}})];
+    transport.deliveriesByID.set(successor.id, successor);
+    const controller = new RoomController(transport);
+    const result = await controller.redeliver(message, predecessor, {method_id: "codex/steer", contract_version: 1, arguments: {}});
+    expect(result).toEqual({delivery: successor, raced: true});
+    expect(controller.current().deliveries.msg_1).toEqual([successor]);
+    expect(controller.current().deliveryNotice).toContain("already created");
+  });
+
+  it("never automatically resubmits after response loss and supports an authoritative refresh", async () => {
+    const predecessor: Delivery = {id: "del_failed", creation_sequence: 1, message_id: "msg_1", recipient_member_id: "mem_agent", method_id: "codex/steer", contract_version: 1, arguments: {}, state: "failed", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"};
+    const message: Message = {id: "msg_1", accepted_sequence: 1, sender_member_id: "mem_human", channel_id: "chn_global", recipient_member_ids: ["mem_agent"], content: {format: "text/plain", text: "work"}, importance: "normal", created_at: "2026-01-01T00:00:00Z"};
+    const transport = new FakeTransport();
+    transport.redeliveryResponses = [new TransportResponseLostError()];
+    transport.deliveryPageResponses = [{deliveries: [predecessor], through_creation_sequence: 1, next_after_creation_sequence: null}];
+    const controller = new RoomController(transport);
+    await expect(controller.redeliver(message, predecessor, {method_id: "codex/steer", contract_version: 1, arguments: {}})).rejects.toBeInstanceOf(TransportResponseLostError);
+    expect(transport.calls.filter((item) => item.init?.method === "POST")).toHaveLength(1);
+    expect(await controller.refreshDeliveries(message.id)).toEqual([predecessor]);
+    expect(transport.calls.filter((item) => item.init?.method === "POST")).toHaveLength(1);
+  });
+});
+
 describe("browser transport", () => {
   it("retains CSRF only in memory and injects it only for mutations", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(`{"ok":true}`, {
@@ -230,6 +339,17 @@ describe("browser transport", () => {
     const postHeaders = new Headers((fetchMock.mock.calls[1][1] as RequestInit).headers);
     expect(getHeaders.has("X-Teamup-CSRF")).toBe(false);
     expect(postHeaders.get("X-Teamup-CSRF")).toBe("memory-only-token");
+    vi.unstubAllGlobals();
+  });
+
+  it("distinguishes transport response loss from a definite HTTP rejection", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("network lost"); }));
+    const transport = createBrowserTransport({csrfToken: "memory-only-token"});
+    await expect(transport.fetchJSON("/api/v1/messages", {method: "POST"})).rejects.toBeInstanceOf(TransportResponseLostError);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(`{"error":{"code":"invalid_request","message":"bad","details":{}}}`, {
+      status: 400, headers: {"Content-Type": "application/json"}
+    })));
+    await expect(transport.fetchJSON("/api/v1/messages", {method: "POST"})).rejects.toMatchObject({status: 400});
     vi.unstubAllGlobals();
   });
 });

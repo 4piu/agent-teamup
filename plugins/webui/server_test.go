@@ -588,8 +588,10 @@ func TestBrowserRouteAllowlist(t *testing.T) {
 		want   bool
 	}{
 		{http.MethodGet, "/v1/messages", true},
+		{http.MethodGet, "/v1/deliveries/del_1", true},
 		{http.MethodGet, "/v1/events", true},
 		{http.MethodPost, "/v1/messages", true},
+		{http.MethodPost, "/v1/messages/msg_1/deliveries", true},
 		{http.MethodPost, "/v1/services/svc_1/commands", true},
 		{http.MethodPost, "/v1/service-commands/cmd_1:cancel", true},
 		{http.MethodPost, "/v1/service-commands/cmd_1:report-result", false},

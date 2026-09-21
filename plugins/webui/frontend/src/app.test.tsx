@@ -17,7 +17,9 @@ describe("room shell", () => {
         cohorts: [], instructions: [{channel_id: "chn_global", text: hostile, revision: 1, author_role: "operator", updated_at: "2026-01-01T00:00:00Z"}],
         caller: {role: "operator"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}
       },
-      messages: [{id: "msg_x", accepted_sequence: 1, sender_member_id: "mem_x", channel_id: "chn_global", recipient_member_ids: ["mem_x"], content: {format: "text/markdown", text: hostile}, importance: "normal", created_at: "2026-01-01T00:00:00Z"}]
+      messages: [{id: "msg_x", accepted_sequence: 1, sender_member_id: "mem_x", channel_id: "chn_global", recipient_member_ids: ["mem_x"], content: {format: "text/markdown", text: hostile}, importance: "normal", created_at: "2026-01-01T00:00:00Z"}],
+      deliveries: {msg_x: [{id: "del_x", creation_sequence: 1, message_id: "msg_x", recipient_member_id: "mem_x", method_id: "codex/steer", contract_version: 1,
+        arguments: {hostile}, result: {hostile}, state: "outcome_unknown", revision: 2, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:01Z", terminal_summary: hostile}]}
     };
     const controller = {current: () => state, subscribe: () => () => undefined} as unknown as RoomController;
     const markup = renderToStaticMarkup(<App controller={controller} />);
@@ -25,5 +27,6 @@ describe("room shell", () => {
     expect(markup).not.toContain("<script>");
     expect(markup).not.toContain("<img src=x");
     expect(markup).toContain("Pinned channel instruction");
+    expect(markup).toContain("Outcome unknown");
   });
 });

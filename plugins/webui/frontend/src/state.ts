@@ -1,4 +1,4 @@
-import type {Channel, ConnectionState, LiveMember, LiveSnapshot, Message, MessagePage, RoomSnapshot, RoomView} from "./types";
+import type {Channel, ConnectionState, Delivery, DeliveryMethodRequest, DeliveryPage, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, RedeliveryResponse, RoomSnapshot, RoomView} from "./types";
 
 const historyPageSize = 40;
 const reconnectMaximumMilliseconds = 10_000;
@@ -22,6 +22,18 @@ export interface RoomTransport {
   cancelLater(handle: number): void;
 }
 
+export class HTTPError extends Error {
+  constructor(readonly status: number, readonly document?: unknown) {
+    super(`Teamup request failed (${status})`);
+  }
+}
+
+export class TransportResponseLostError extends Error {
+  constructor(cause?: unknown) {
+    super("The request may have reached Teamup, but its response was lost.", {cause});
+  }
+}
+
 export function createBrowserTransport(session: BrowserSession): RoomTransport {
   return {
     async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
@@ -30,11 +42,16 @@ export function createBrowserTransport(session: BrowserSession): RoomTransport {
       if (method !== "GET" && method !== "HEAD") {
         headers.set("X-Teamup-CSRF", session.csrfToken);
       }
-      const response = await fetch(path, {...init, method, headers, credentials: "same-origin"});
+      let response: Response;
+      try { response = await fetch(path, {...init, method, headers, credentials: "same-origin"}); }
+      catch (error) { throw new TransportResponseLostError(error); }
       if (!response.ok) {
-        throw new Error(`Teamup request failed (${response.status})`);
+        let document: unknown;
+        try { document = await response.json(); } catch { /* response status is still definitive */ }
+        throw new HTTPError(response.status, document);
       }
-      return await response.json() as T;
+      try { return await response.json() as T; }
+      catch (error) { throw new TransportResponseLostError(error); }
     },
     events(path: string): EventSourceLike {
       return new EventSource(path) as EventSourceLike;
@@ -109,7 +126,7 @@ function parseEvent<T>(event: MessageEvent<string>): T {
 }
 
 export class RoomController {
-  private state: RoomView = {connection: "connecting", messages: [], hasMore: false, loadingOlder: false};
+  private state: RoomView = {connection: "connecting", messages: [], deliveries: {}, hasMore: false, loadingOlder: false};
   private readonly listeners = new Set<(state: RoomView) => void>();
   private source?: EventSourceLike;
   private generation = 0;
@@ -119,6 +136,7 @@ export class RoomController {
   private retryTimer?: number;
   private refetchTimer?: number;
   private channelRequest = 0;
+  private uncertainSubmission?: {request: MessageCreateRequest; idempotencyKey: string};
 
   constructor(private readonly transport: RoomTransport) {}
 
@@ -149,8 +167,9 @@ export class RoomController {
     this.patch({selectedChannelID: channelID, messages: [], hasMore: false, olderCursor: undefined, loadingOlder: true, error: undefined});
     try {
       const page = await this.fetchHistory(channelID, this.state.snapshot.through_sequence);
+      const deliveries = await this.fetchDeliveriesForMessages(page.messages);
       if (request !== this.channelRequest || this.stopped) return;
-      this.patch(historyState(page));
+      this.patch({...historyState(page), deliveries});
     } catch (error) {
       if (request !== this.channelRequest || this.stopped) return;
       this.patch({loadingOlder: false, error: describeError(error)});
@@ -164,12 +183,70 @@ export class RoomController {
     this.patch({loadingOlder: true});
     try {
       const page = await this.fetchHistory(selectedChannelID, olderCursor);
+      const deliveries = await this.fetchDeliveriesForMessages(page.messages);
       if (request !== this.channelRequest || this.state.selectedChannelID !== selectedChannelID || this.stopped) return;
-      this.patch({...historyState(page), messages: mergeMessages(this.state.messages, page.messages)});
+      this.patch({...historyState(page), messages: mergeMessages(this.state.messages, page.messages), deliveries: {...this.state.deliveries, ...deliveries}});
     } catch (error) {
       if (request !== this.channelRequest || this.state.selectedChannelID !== selectedChannelID || this.stopped) return;
       this.patch({loadingOlder: false, error: describeError(error)});
     }
+  }
+
+  async submitMessage(request: MessageCreateRequest): Promise<MessageAdmissionResponse> {
+    if (this.state.submission?.state === "sending") throw new Error("A message submission is already in progress.");
+    const pending = {request: structuredClone(request), idempotencyKey: crypto.randomUUID()};
+    this.uncertainSubmission = pending;
+    return await this.performMessageSubmission(pending);
+  }
+
+  async retryUncertainMessage(): Promise<MessageAdmissionResponse> {
+    if (!this.uncertainSubmission || this.state.submission?.state !== "uncertain") {
+      throw new Error("There is no uncertain message submission to retry.");
+    }
+    return await this.performMessageSubmission(this.uncertainSubmission);
+  }
+
+  discardUncertainMessage(): void {
+    if (this.state.submission?.state !== "uncertain") return;
+    this.uncertainSubmission = undefined;
+    this.patch({submission: undefined});
+  }
+
+  async redeliver(message: Message, predecessor: Delivery, method: DeliveryMethodRequest): Promise<{delivery: Delivery; raced: boolean}> {
+    const idempotencyKey = crypto.randomUUID();
+    try {
+      const response = await this.transport.fetchJSON<RedeliveryResponse>(`/api/v1/messages/${encodeURIComponent(message.id)}/deliveries`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json", "Idempotency-Key": idempotencyKey},
+        body: JSON.stringify({
+          recipient_member_id: predecessor.recipient_member_id,
+          predecessor_delivery_id: predecessor.id,
+          method
+        })
+      });
+      this.mergeDelivery(response.delivery);
+      this.patch({deliveryNotice: "Redelivery admitted."});
+      return {delivery: response.delivery, raced: false};
+    } catch (error) {
+      if (error instanceof HTTPError && error.status === 409) {
+        const latestID = errorLatestDeliveryID(error.document);
+        if (latestID) {
+          const latest = await this.transport.fetchJSON<Delivery>(`/api/v1/deliveries/${encodeURIComponent(latestID)}`);
+          this.mergeDelivery(latest);
+          this.patch({deliveryNotice: "Another request already created the latest delivery; showing it now."});
+          return {delivery: latest, raced: true};
+        }
+        const refreshed = await this.fetchDeliveries(message.id);
+        this.patch({deliveries: {...this.state.deliveries, [message.id]: refreshed}, deliveryNotice: "Delivery state changed before redelivery; refreshed current state."});
+      }
+      throw error;
+    }
+  }
+
+  async refreshDeliveries(messageID: string): Promise<Delivery[]> {
+    const deliveries = await this.fetchDeliveries(messageID);
+    this.patch({deliveries: {...this.state.deliveries, [messageID]: deliveries}, deliveryNotice: "Delivery state refreshed."});
+    return deliveries;
   }
 
   private async resynchronize(connection: ConnectionState): Promise<void> {
@@ -193,6 +270,7 @@ export class RoomController {
       const page = selectedChannelID
         ? await this.fetchHistory(selectedChannelID, snapshot.through_sequence)
         : {messages: [], has_more: false} satisfies MessagePage;
+      const deliveries = await this.fetchDeliveriesForMessages(page.messages);
       if (generation !== this.generation || this.stopped) return;
       if (channelRequest !== this.channelRequest) {
         // A user selection made while history was in flight owns the visible
@@ -202,7 +280,7 @@ export class RoomController {
         return;
       }
       this.durableCursor = snapshot.through_sequence;
-      this.patch({snapshot, live: snapshot.live, selectedChannelID, ...historyState(page)});
+      this.patch({snapshot, live: snapshot.live, selectedChannelID, ...historyState(page), deliveries});
       this.openEvents(generation, snapshot.through_sequence);
     } catch (error) {
       if (generation !== this.generation || this.stopped) return;
@@ -218,6 +296,66 @@ export class RoomController {
       limit: String(historyPageSize)
     });
     return await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
+  }
+
+  private async fetchDeliveriesForMessages(messages: Message[]): Promise<Record<string, Delivery[]>> {
+    const entries = await Promise.all(messages.map(async (message) => [message.id, await this.fetchDeliveries(message.id)] as const));
+    return Object.fromEntries(entries);
+  }
+
+  private async fetchDeliveries(messageID: string): Promise<Delivery[]> {
+    const deliveries: Delivery[] = [];
+    let after = 0;
+    do {
+      const query = new URLSearchParams({message_id: messageID, limit: "100"});
+      if (after > 0) query.set("after_creation_sequence", String(after));
+      const page = await this.transport.fetchJSON<DeliveryPage>(`/api/v1/deliveries?${query}`);
+      deliveries.push(...page.deliveries);
+      const next = page.next_after_creation_sequence ?? 0;
+      if (next > 0 && next <= after) throw new Error("Teamup returned an invalid delivery cursor.");
+      after = next;
+    } while (after > 0);
+    return deliveries.sort((left, right) => left.creation_sequence - right.creation_sequence);
+  }
+
+  private async performMessageSubmission(pending: {request: MessageCreateRequest; idempotencyKey: string}): Promise<MessageAdmissionResponse> {
+    this.patch({submission: {state: "sending", message: "Sending message…"}, error: undefined});
+    let response: MessageAdmissionResponse;
+    try {
+      response = await this.transport.fetchJSON<MessageAdmissionResponse>("/api/v1/messages", {
+        method: "POST",
+        headers: {"Content-Type": "application/json", "Idempotency-Key": pending.idempotencyKey},
+        body: JSON.stringify(pending.request)
+      });
+    } catch (error) {
+      if (error instanceof TransportResponseLostError) {
+        this.patch({submission: {state: "uncertain", message: "The response was lost. Retry only this exact request with its existing idempotency key, or discard it."}});
+      } else {
+        this.uncertainSubmission = undefined;
+        this.patch({submission: undefined});
+      }
+      throw error;
+    }
+    // Admission is confirmed at this point. Follow-up presentation reads must
+    // never turn that successful mutation into an apparently failed send.
+    this.uncertainSubmission = undefined;
+    const messages = mergeMessages(this.state.messages, [response.message]);
+    this.patch({messages, submission: undefined});
+    try {
+      const deliveries = await this.fetchDeliveries(response.message.id);
+      this.patch({deliveries: {...this.state.deliveries, [response.message.id]: deliveries}});
+    } catch {
+      // A durable invalidation/reconnect will refresh these rows. The caller
+      // may safely clear its draft because admission itself was confirmed.
+    }
+    return response;
+  }
+
+  private mergeDelivery(delivery: Delivery): void {
+    const current = this.state.deliveries[delivery.message_id] ?? [];
+    const merged = [...current.filter((item) => item.id !== delivery.id), delivery]
+      .sort((left, right) => left.creation_sequence - right.creation_sequence);
+    this.patch({deliveries: {...this.state.deliveries, [delivery.message_id]: merged}});
   }
 
   private openEvents(generation: number, cursor: number): void {
@@ -337,4 +475,14 @@ function historyState(page: MessagePage): Pick<RoomView, "messages" | "hasMore" 
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : "The project room is unavailable.";
+}
+
+function errorLatestDeliveryID(document: unknown): string | undefined {
+  if (typeof document !== "object" || document === null) return undefined;
+  const error = (document as {error?: unknown}).error;
+  if (typeof error !== "object" || error === null) return undefined;
+  const details = (error as {details?: unknown}).details;
+  if (typeof details !== "object" || details === null) return undefined;
+  const id = (details as {latest_delivery_id?: unknown}).latest_delivery_id;
+  return typeof id === "string" && id.length > 0 ? id : undefined;
 }
