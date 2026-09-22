@@ -76,6 +76,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		_, _ = fmt.Fprintln(stdout, reference)
 		return 0
 	}
+	if args[0] == "proxy-claude" {
+		return runClaudeProxy(ctx, args[1:], stdin, stdout, stderr, getenv, getwd)
+	}
 	if args[0] != "proxy" {
 		_, _ = io.WriteString(stderr, "teamup-session-manager: unsupported mode\n")
 		return 2
@@ -110,6 +113,45 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if err = codexproxy.Run(ctx, stdin, stdout, options); err != nil {
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			_, _ = fmt.Fprintln(stderr, "teamup-session-manager: connector proxy stopped")
+		}
+		return 1
+	}
+	return 0
+}
+
+func runClaudeProxy(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv environment, getwd workingDirectory) int {
+	if len(args) != 6 || args[0] != "--teamup-bin" || args[2] != "--session-id" || args[4] != "--driver-socket" {
+		_, _ = io.WriteString(stderr, "teamup-session-manager: invalid Claude proxy launch\n")
+		return 2
+	}
+	if getenv == nil || getwd == nil {
+		_, _ = io.WriteString(stderr, "teamup-session-manager: Claude proxy environment is unavailable\n")
+		return 1
+	}
+	directory, err := getwd()
+	if err != nil {
+		_, _ = io.WriteString(stderr, "teamup-session-manager: Claude proxy working directory is unavailable\n")
+		return 1
+	}
+	for _, value := range []string{args[1], args[5], directory} {
+		if !filepath.IsAbs(value) || filepath.Clean(value) != value {
+			_, _ = io.WriteString(stderr, "teamup-session-manager: Claude proxy paths are invalid\n")
+			return 1
+		}
+	}
+	bindingID := getenv(codexproxy.BindingEnvironment)
+	options := codexproxy.Options{
+		ConnectorExecutable: args[1],
+		ConnectorArgs: []string{
+			"connector", "claude", "mcp", "--session-id", args[3],
+			"--binding-id", bindingID, "--driver-socket", args[5],
+		},
+		Directory: directory, Environment: os.Environ(), BindingID: bindingID,
+		EvidenceSocket: getenv(codexproxy.LifecycleEnvironment),
+	}
+	if err = codexproxy.Run(ctx, stdin, stdout, options); err != nil {
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			_, _ = fmt.Fprintln(stderr, "teamup-session-manager: Claude connector proxy stopped")
 		}
 		return 1
 	}

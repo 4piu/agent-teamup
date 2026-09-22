@@ -81,6 +81,7 @@ func claudeArguments(profile config.Profile, sessionID string, resume bool, mcpC
 		"--replay-user-messages", "--model", profile.Model, "--effort", profile.ReasoningEffort,
 		"--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions",
 		"--setting-sources", "", "--strict-mcp-config", "--mcp-config", mcpConfig,
+		"--allowedTools", "mcp__teamup__attach",
 		"--no-chrome",
 	}
 	if profile.BaseInstructions != "" {
