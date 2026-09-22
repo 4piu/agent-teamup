@@ -226,11 +226,11 @@ func TestLiveCodexExternalTUI(t *testing.T) {
 	secondStopped = true
 }
 
-// TestLiveCodexExternalTUIApprovalPolicyPinned proves that resume-time TUI
-// flags cannot silently replace the managed thread's persisted permission
-// policy. That makes command/file approval routing unreachable in the first
-// attachable profile, which pins never/full-access at thread creation.
-func TestLiveCodexExternalTUIApprovalPolicyPinned(t *testing.T) {
+// TestLiveCodexExternalTUIPermissionOverrideIsolated proves that resume-time
+// TUI flags cannot silently replace the managed thread's persisted permission
+// policy. A compatible version must either load the persisted policy or reject
+// the override before attaching.
+func TestLiveCodexExternalTUIPermissionOverrideIsolated(t *testing.T) {
 	if os.Getenv("TEAMUP_RUN_CODEX_APPROVAL_ROUTING_LIVE") != "1" {
 		t.Skip("set TEAMUP_RUN_CODEX_APPROVAL_ROUTING_LIVE=1 to run the account-backed Codex approval-policy gate")
 	}
@@ -297,21 +297,29 @@ func TestLiveCodexExternalTUIApprovalPolicyPinned(t *testing.T) {
 			_ = tui.stop(3 * time.Second)
 		}
 	}()
-	if err = tui.mustRemainRunning(1500 * time.Millisecond); err != nil {
-		t.Fatalf("approval TUI did not attach: %v; output=%q", err, output.redactedTail(controller.UnixSocketPath()))
+	if !output.waitFor(5*time.Second, "YOLO mode", "Permission overrides are not supported when resuming a remote task") {
+		t.Fatalf("external TUI neither retained nor definitely rejected the managed permission policy; output=%q", output.redactedTail(controller.UnixSocketPath()))
 	}
-	if !output.waitFor(5*time.Second, "YOLO mode") {
-		t.Fatalf("external TUI did not retain the managed permission policy; output=%q", output.redactedTail(controller.UnixSocketPath()))
-	}
+	overrideRejected := output.contains("Permission overrides are not supported when resuming a remote task")
 	select {
 	case <-controller.Done():
 		t.Fatal("Teamup controller failed while the external TUI loaded the pinned permission policy")
 	default:
 	}
-	if err = tui.stop(3 * time.Second); err != nil {
-		t.Fatal(err)
+	if overrideRejected {
+		if err = tui.wait(3 * time.Second); err != nil {
+			t.Fatalf("permission-override rejection did not exit the TUI: %v", err)
+		}
+		stopped = true
+	} else {
+		if err = tui.mustRemainRunning(250 * time.Millisecond); err != nil {
+			t.Fatalf("TUI exited after loading the persisted permission policy: %v", err)
+		}
+		if err = tui.stop(3 * time.Second); err != nil {
+			t.Fatal(err)
+		}
+		stopped = true
 	}
-	stopped = true
 	thread, err := controller.Read(gateCtx, started.Thread.ID, false)
 	if err != nil || thread.Status.Type != "idle" {
 		t.Fatalf("post-approval cleanup thread=%+v err=%v", thread, err)
@@ -325,7 +333,15 @@ func TestLiveCodexManagerCrash(t *testing.T) {
 	if os.Getenv("TEAMUP_RUN_CODEX_MANAGER_CRASH_LIVE") != "1" {
 		t.Skip("set TEAMUP_RUN_CODEX_MANAGER_CRASH_LIVE=1 to run the model-free Codex manager-crash gate")
 	}
-	binary, err := exec.LookPath("codex")
+	binaryName := os.Getenv("TEAMUP_CODEX_MANAGER_CRASH_BINARY")
+	if binaryName == "" {
+		binaryName = "codex"
+	}
+	expectedVersion := os.Getenv("TEAMUP_CODEX_MANAGER_CRASH_VERSION")
+	if expectedVersion == "" {
+		expectedVersion = PinnedVersion
+	}
+	binary, err := exec.LookPath(binaryName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,6 +357,7 @@ func TestLiveCodexManagerCrash(t *testing.T) {
 		"TEAMUP_TEST_CODEX_CRASH_BINARY="+binary,
 		"TEAMUP_TEST_CODEX_CRASH_WORKSPACE="+workspace,
 		"TEAMUP_TEST_CODEX_CRASH_STATE="+statePath,
+		"TEAMUP_TEST_CODEX_CRASH_VERSION="+expectedVersion,
 	)
 	stdout, err := command.StdoutPipe()
 	if err != nil {
@@ -443,11 +460,12 @@ func TestCodexCrashOwnerHelper(t *testing.T) {
 	workspace := os.Getenv("TEAMUP_TEST_CODEX_CRASH_WORKSPACE")
 	statePath := os.Getenv("TEAMUP_TEST_CODEX_CRASH_STATE")
 	binary := os.Getenv("TEAMUP_TEST_CODEX_CRASH_BINARY")
+	expectedVersion := os.Getenv("TEAMUP_TEST_CODEX_CRASH_VERSION")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	controller, err := LaunchUnix(ctx, LaunchOptions{
 		Executable: binary, Args: []string{"app-server"}, Directory: workspace,
-		Environment: os.Environ(), ExpectedVersion: PinnedVersion,
+		Environment: os.Environ(), ExpectedVersion: expectedVersion,
 		ConnectTimeout: 5 * time.Second, CloseGrace: 3 * time.Second,
 	})
 	if err != nil {
@@ -457,7 +475,7 @@ func TestCodexCrashOwnerHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = registry.Publish(attachTestBinding, controller.UnixSocketPath(), binary, PinnedVersion, workspace, controller.Done()); err != nil {
+	if _, err = registry.Publish(attachTestBinding, controller.UnixSocketPath(), binary, expectedVersion, workspace, controller.Done()); err != nil {
 		t.Fatal(err)
 	}
 	if err = json.NewEncoder(os.Stdout).Encode(map[string]any{
@@ -661,4 +679,10 @@ func (output *boundedLiveOutput) waitFor(timeout time.Duration, fragments ...str
 		time.Sleep(10 * time.Millisecond)
 	}
 	return false
+}
+
+func (output *boundedLiveOutput) contains(fragment string) bool {
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	return strings.Contains(string(output.data), fragment)
 }
