@@ -15,7 +15,10 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const sharedFixtureThreadID = "00000000-0000-7000-8000-000000000072"
+const (
+	sharedFixtureThreadID = "00000000-0000-7000-8000-000000000072"
+	sharedFixtureTurnID   = "00000000-0000-7001-8000-000000000073"
+)
 
 func TestTwoControllersShareOneUnixWebSocketAppServer(t *testing.T) {
 	workspace := privateDir(t)
@@ -47,14 +50,68 @@ func TestTwoControllersShareOneUnixWebSocketAppServer(t *testing.T) {
 	if err != nil || read.ReasoningEffort == nil || *read.ReasoningEffort != "medium" {
 		t.Fatalf("cross-client read=%+v err=%v", read, err)
 	}
-	if !controllerSawSettings(first, sharedFixtureThreadID, "medium") {
+	if !waitForSharedCondition(time.Second, func() bool {
+		return controllerSawSettings(first, sharedFixtureThreadID, "medium")
+	}) {
 		t.Fatal("origin controller did not observe the other client's settings notification")
+	}
+	turn, err := second.StartOnboarding(testContext(t), sharedFixtureThreadID, "shared-start", "begin shared work")
+	if err != nil || turn.ID != sharedFixtureTurnID || turn.Status != "inProgress" {
+		t.Fatalf("active turn=%+v err=%v", turn, err)
+	}
+	steered, err := first.Steer(testContext(t), sharedFixtureThreadID, sharedFixtureTurnID, "shared-steer", "apply the correction")
+	if err != nil || steered.ThreadID != sharedFixtureThreadID || steered.TurnID != sharedFixtureTurnID {
+		t.Fatalf("cross-client steer=%+v err=%v", steered, err)
+	}
+	if !waitForSharedCondition(time.Second, func() bool {
+		return controllerSawCorrelation(second, "item/started", sharedFixtureThreadID, sharedFixtureTurnID, "shared-steer")
+	}) {
+		t.Fatal("origin controller did not observe the other client's correlated steer event")
+	}
+	if got := fixture.steerEffectCount("shared-steer"); got != 1 {
+		t.Fatalf("steer effects=%d, want exactly one", got)
 	}
 	if err = second.Close(testContext(t)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = first.Read(testContext(t), sharedFixtureThreadID, false); err != nil {
 		t.Fatalf("remaining controller failed after peer disconnect: %v", err)
+	}
+}
+
+func TestSharedUnixWebSocketServerExitTerminatesEveryController(t *testing.T) {
+	workspace := privateDir(t)
+	fixture := newSharedAppServerFixture(t, workspace)
+	first, err := connectUnixController(testContext(t), fixture.socketPath, PinnedVersion, time.Second, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close(context.Background())
+	second, err := connectUnixController(testContext(t), fixture.socketPath, PinnedVersion, time.Second, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close(context.Background())
+	started, err := first.Start(testContext(t), profileStart(workspace))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = second.Resume(testContext(t), profileResume(started.Thread.ID, workspace)); err != nil {
+		t.Fatal(err)
+	}
+
+	fixture.stop()
+	for index, controller := range []*Controller{first, second} {
+		select {
+		case <-controller.Done():
+		case <-time.After(time.Second):
+			t.Fatalf("controller %d did not observe shared server exit", index)
+		}
+		_, readErr := controller.Read(testContext(t), sharedFixtureThreadID, false)
+		native, ok := AsControllerError(readErr)
+		if !ok || native.Kind != ErrorTransport || !native.DefiniteNoEffect || native.OutcomeUnknown {
+			t.Fatalf("controller %d post-exit read=%+v err=%v", index, native, readErr)
+		}
 	}
 }
 
@@ -78,15 +135,49 @@ func controllerSawSettings(controller *Controller, threadID, effort string) bool
 	return false
 }
 
+func controllerSawCorrelation(controller *Controller, method, threadID, turnID, correlation string) bool {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	for _, event := range controller.notificationHistory {
+		if event.Method != method {
+			continue
+		}
+		var value struct {
+			ThreadID string `json:"threadId"`
+			TurnID   string `json:"turnId"`
+			Item     struct {
+				ClientID string `json:"clientId"`
+			} `json:"item"`
+		}
+		if json.Unmarshal(event.Params, &value) == nil && value.ThreadID == threadID && value.TurnID == turnID && value.Item.ClientID == correlation {
+			return true
+		}
+	}
+	return false
+}
+
+func waitForSharedCondition(timeout time.Duration, condition func() bool) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if condition() {
+			return true
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return condition()
+}
+
 type sharedAppServerFixture struct {
-	mu         sync.Mutex
-	peers      map[*sharedFixturePeer]struct{}
-	thread     map[string]any
-	workspace  string
-	home       string
-	socketPath string
-	server     *http.Server
-	listener   net.Listener
+	mu           sync.Mutex
+	peers        map[*sharedFixturePeer]struct{}
+	thread       map[string]any
+	steerEffects map[string]int
+	workspace    string
+	home         string
+	socketPath   string
+	server       *http.Server
+	listener     net.Listener
+	stopOnce     sync.Once
 }
 
 type sharedFixturePeer struct {
@@ -103,7 +194,7 @@ func newSharedAppServerFixture(t *testing.T, workspace string) *sharedAppServerF
 		t.Fatal(err)
 	}
 	fixture := &sharedAppServerFixture{
-		peers: make(map[*sharedFixturePeer]struct{}), workspace: workspace,
+		peers: make(map[*sharedFixturePeer]struct{}), steerEffects: make(map[string]int), workspace: workspace,
 		home: privateDir(t), socketPath: socketPath, listener: listener,
 	}
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
@@ -125,17 +216,8 @@ func newSharedAppServerFixture(t *testing.T, workspace string) *sharedAppServerF
 		fixture.servePeer(peer)
 	})}
 	go func() { _ = fixture.server.Serve(listener) }()
-	t.Cleanup(func() {
-		shutdownContext, cancel := contextWithTimeout()
-		defer cancel()
-		_ = fixture.server.Shutdown(shutdownContext)
-		_ = fixture.listener.Close()
-	})
+	t.Cleanup(fixture.stop)
 	return fixture
-}
-
-func contextWithTimeout() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), time.Second)
 }
 
 func (fixture *sharedAppServerFixture) servePeer(peer *sharedFixturePeer) {
@@ -226,9 +308,74 @@ func (fixture *sharedAppServerFixture) handleRequest(peer *sharedFixturePeer, id
 			"threadId": params.ThreadID, "threadSettings": map[string]any{"model": params.Model, "effort": params.Effort},
 		})
 		return true
+	case "turn/start":
+		var params struct {
+			ThreadID    string `json:"threadId"`
+			Correlation string `json:"clientUserMessageId"`
+			Input       []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"input"`
+		}
+		if json.Unmarshal(raw, &params) != nil || params.ThreadID != sharedFixtureThreadID || params.Correlation != "shared-start" ||
+			len(params.Input) != 1 || params.Input[0].Type != "text" || params.Input[0].Text != "begin shared work" {
+			return false
+		}
+		turn := map[string]any{
+			"id": sharedFixtureTurnID, "status": "inProgress",
+			"items": []any{map[string]any{"type": "userMessage", "clientId": params.Correlation}},
+		}
+		fixture.mu.Lock()
+		if fixture.thread == nil || fixture.thread["status"].(map[string]any)["type"] != "idle" {
+			fixture.mu.Unlock()
+			return false
+		}
+		fixture.thread["status"] = map[string]any{"type": "active"}
+		fixture.thread["turns"] = []any{turn}
+		fixture.mu.Unlock()
+		if peer.write(map[string]any{"id": json.RawMessage(id), "result": map[string]any{"turn": turn}}) != nil {
+			return false
+		}
+		fixture.broadcast("turn/started", map[string]any{"threadId": params.ThreadID, "turn": turn})
+		return true
+	case "turn/steer":
+		var params struct {
+			ThreadID       string `json:"threadId"`
+			ExpectedTurnID string `json:"expectedTurnId"`
+			Correlation    string `json:"clientUserMessageId"`
+			Input          []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"input"`
+		}
+		if json.Unmarshal(raw, &params) != nil || params.ThreadID != sharedFixtureThreadID || params.ExpectedTurnID != sharedFixtureTurnID ||
+			params.Correlation != "shared-steer" || len(params.Input) != 1 || params.Input[0].Type != "text" || params.Input[0].Text != "apply the correction" {
+			return false
+		}
+		fixture.mu.Lock()
+		if fixture.thread == nil || fixture.thread["status"].(map[string]any)["type"] != "active" || fixture.steerEffects[params.Correlation] != 0 {
+			fixture.mu.Unlock()
+			return false
+		}
+		fixture.steerEffects[params.Correlation]++
+		fixture.mu.Unlock()
+		if peer.write(map[string]any{"id": json.RawMessage(id), "result": map[string]any{"turnId": params.ExpectedTurnID}}) != nil {
+			return false
+		}
+		fixture.broadcast("item/started", map[string]any{
+			"threadId": params.ThreadID, "turnId": params.ExpectedTurnID,
+			"item": map[string]any{"type": "userMessage", "clientId": params.Correlation, "text": params.Input[0].Text},
+		})
+		return true
 	default:
 		return false
 	}
+}
+
+func (fixture *sharedAppServerFixture) steerEffectCount(correlation string) int {
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	return fixture.steerEffects[correlation]
 }
 
 func (fixture *sharedAppServerFixture) threadShape(model, effort string) map[string]any {
@@ -277,6 +424,22 @@ func (fixture *sharedAppServerFixture) broadcast(method string, params any) {
 	for _, peer := range peers {
 		_ = peer.write(map[string]any{"method": method, "params": params})
 	}
+}
+
+func (fixture *sharedAppServerFixture) stop() {
+	fixture.stopOnce.Do(func() {
+		fixture.mu.Lock()
+		peers := make([]*sharedFixturePeer, 0, len(fixture.peers))
+		for peer := range fixture.peers {
+			peers = append(peers, peer)
+		}
+		fixture.mu.Unlock()
+		for _, peer := range peers {
+			_ = peer.connection.Close()
+		}
+		_ = fixture.server.Close()
+		_ = fixture.listener.Close()
+	})
 }
 
 func (peer *sharedFixturePeer) write(value any) error {
