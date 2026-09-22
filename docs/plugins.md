@@ -159,7 +159,9 @@ binding-scoped loopback HTTP MCP bridge. Delivery succeeds only when the exact
 ACP prompt reaches a terminal result; it is not a durable queue or steer
 receipt. Live model/effort discovery and mutation remain unsupported. The
 project extension installed by the same command remains the separate BYOC
-enqueue profile.
+enqueue profile. Copilot `1.0.86` also returns `end_turn` after interrupting a
+live tool with ACP cancellation, so the manager does not expose that ambiguous
+signal as a cancel or interrupt operation.
 
 The manager creates `session-manager.sqlite3` beside the configuration by
 default. An optional `state_path` may name another canonical absolute path or a

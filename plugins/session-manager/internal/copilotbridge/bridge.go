@@ -482,6 +482,8 @@ func (bridge *Bridge) executePrompt(ctx context.Context, text string) streamFram
 		}
 	} else if result.SessionID != sessionID || result.StopReason == "" {
 		response.Outcome, response.Code, response.Summary = "outcome_unknown", "native_result_unknown", "Copilot returned a mismatched prompt result."
+	} else if result.StopReason == "cancelled" {
+		response.Outcome, response.Code, response.Summary = "outcome_unknown", "native_prompt_cancelled", "Copilot cancelled the prompt after native execution may have begun; completion is not claimed."
 	} else {
 		response.Outcome, response.StopReason = "succeeded", result.StopReason
 	}

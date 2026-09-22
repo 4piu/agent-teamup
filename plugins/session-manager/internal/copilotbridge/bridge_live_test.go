@@ -5,6 +5,7 @@ package copilotbridge
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,12 +114,63 @@ func TestLiveCopilotACPHTTPBridgeExactLoad(t *testing.T) {
 	if err != nil || evidence.SessionID != session.ID {
 		t.Fatalf("resumed attachment = %#v, %v; prompt=%#v updates=%q stderr=%s diagnostics=%s", evidence, err, secondResult, second.Updates(), second.Stderr(), copilotDiagnostics(filepath.Join(isolatedHome, "logs"), mcpServer.Headers[0].Value))
 	}
+	type promptOutcome struct {
+		result copilotacp.PromptResult
+		err    error
+	}
+	cancelledPrompt := make(chan promptOutcome, 1)
+	cancelPromptCtx := liveContext(t)
+	go func() {
+		result, promptErr := second.Prompt(cancelPromptCtx, session.ID, "Use the shell tool to run exactly `sleep 30`. After it completes, respond with DONE.")
+		cancelledPrompt <- promptOutcome{result: result, err: promptErr}
+	}()
+	toolDeadline := time.Now().Add(20 * time.Second)
+	for !updatesContain(second.Updates(), "sleep 30") {
+		select {
+		case outcome := <-cancelledPrompt:
+			t.Fatalf("prompt completed before cancellation: %#v, %v", outcome.result, outcome.err)
+		default:
+		}
+		if time.Now().After(toolDeadline) {
+			t.Fatalf("Copilot did not begin the cancellation fixture; updates=%q", second.Updates())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err = second.Cancel(session.ID); err != nil {
+		t.Fatal(err)
+	}
+	cancelledAt := time.Now()
+	select {
+	case outcome := <-cancelledPrompt:
+		// Copilot 1.0.86 interrupts the pending native tool but reports
+		// end_turn rather than the ACP cancelled reason. This is pinned
+		// negative evidence: no truthful cancel receipt is advertised.
+		if outcome.err != nil || outcome.result.SessionID != session.ID || outcome.result.StopReason != "end_turn" || time.Since(cancelledAt) > 5*time.Second {
+			t.Fatalf("cancelled prompt = %#v, %v; updates=%q", outcome.result, outcome.err, second.Updates())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Copilot did not return a terminal cancellation result")
+	}
 	if capabilities.CloseSession {
 		if err = second.CloseSession(liveContext(t), session.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
 	closeController(t, second)
+}
+
+func updatesContain(updates []json.RawMessage, value string) bool {
+	for _, update := range updates {
+		var envelope struct {
+			Update struct {
+				Kind string `json:"sessionUpdate"`
+			} `json:"update"`
+		}
+		if json.Unmarshal(update, &envelope) == nil && envelope.Update.Kind == "tool_call" && strings.Contains(string(update), value) {
+			return true
+		}
+	}
+	return false
 }
 
 func launchLiveCopilot(t *testing.T, executable, project, isolatedHome string, environment []string) *copilotacp.Controller {

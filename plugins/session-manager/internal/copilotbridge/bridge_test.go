@@ -120,6 +120,31 @@ func TestDeliveryOutcomeIsAtomicIdempotentAndRejectsConflictingContent(t *testin
 	}
 }
 
+func TestExecutePromptPreservesNativeEffectBoundaries(t *testing.T) {
+	tests := []struct {
+		name    string
+		result  copilotacp.PromptResult
+		err     error
+		outcome string
+		code    string
+	}{
+		{name: "terminal", result: copilotacp.PromptResult{SessionID: bridgeSessionID, StopReason: "end_turn"}, outcome: "succeeded"},
+		{name: "cancelled", result: copilotacp.PromptResult{SessionID: bridgeSessionID, StopReason: "cancelled"}, outcome: "outcome_unknown", code: "native_prompt_cancelled"},
+		{name: "mismatched", result: copilotacp.PromptResult{SessionID: "33333333-3333-4333-8333-333333333333", StopReason: "end_turn"}, outcome: "outcome_unknown", code: "native_result_unknown"},
+		{name: "definite rejection", err: &copilotacp.ControllerError{Operation: "session/prompt", Message: "rejected", DefiniteNoEffect: true}, outcome: "failed", code: "native_not_executed"},
+		{name: "response loss", err: &copilotacp.ControllerError{Operation: "session/prompt", Message: "lost", OutcomeUnknown: true}, outcome: "outcome_unknown", code: "native_result_unknown"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			bridge := &Bridge{sessionID: bridgeSessionID, controller: &fixturePromptController{result: test.result, err: test.err}}
+			outcome := bridge.executePrompt(context.Background(), "one prompt")
+			if outcome.Outcome != test.outcome || outcome.Code != test.code {
+				t.Fatalf("outcome=%#v", outcome)
+			}
+		})
+	}
+}
+
 type blockingPromptController struct {
 	calls   atomic.Int32
 	started chan struct{}
@@ -137,11 +162,19 @@ func (controller *blockingPromptController) Prompt(_ context.Context, sessionID,
 type fixturePromptController struct {
 	sessionID string
 	called    chan string
+	result    copilotacp.PromptResult
+	err       error
 }
 
 func (controller *fixturePromptController) Prompt(_ context.Context, sessionID, text string) (copilotacp.PromptResult, error) {
 	if controller.called != nil {
 		controller.called <- text
+	}
+	if controller.err != nil {
+		return copilotacp.PromptResult{}, controller.err
+	}
+	if controller.result.StopReason != "" || controller.result.SessionID != "" {
+		return controller.result, nil
 	}
 	return copilotacp.PromptResult{SessionID: sessionID, StopReason: "end_turn"}, nil
 }
