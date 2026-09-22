@@ -4,6 +4,7 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,11 +20,12 @@ import (
 )
 
 // TestLiveCodexManagedExactVersionRoundTrip is the complete exact-version
-// managed-profile gate. A not-yet-supported candidate may bypass only the
-// configuration allowlist; spawn, attachment, native delivery, configuration,
-// release, and acquire all use production manager/controller code. The test
-// copies authentication into a disposable Codex home and records trust only
-// for the exact hook identity read back from that disposable project.
+// managed-profile and adjacent BYOC gate. A not-yet-supported candidate may
+// bypass only the manager configuration allowlist; spawn, attachment, native
+// delivery, configuration, release, acquire, BYOC queueing, lazy reconnect,
+// and enrollment all use production code. The test copies authentication into
+// a disposable Codex home and records trust only for the exact hook identity
+// read back from that disposable project.
 func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 	if os.Getenv("TEAMUP_RUN_CODEX_MANAGER_LIVE") != "1" {
 		t.Skip("set TEAMUP_RUN_CODEX_MANAGER_LIVE=1 to run the disposable managed Codex gate")
@@ -40,6 +42,11 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	codexBinary, err = filepath.Abs(codexBinary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(codexBinary)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	sourceCodexHome := os.Getenv("CODEX_HOME")
 	if sourceCodexHome == "" {
 		home, homeErr := os.UserHomeDir()
@@ -77,6 +84,10 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 	projectID := initializeLiveProject(t, teamupBinary, workspace)
 	if output, commandErr := runLiveCommand(workspace, teamupBinary, "connector", "codex", "install"); commandErr != nil {
 		t.Fatalf("authorize managed Codex connector: %v (%s)", commandErr, output)
+	}
+	installedConfig, err := os.ReadFile(filepath.Join(workspace, ".codex", "config.toml"))
+	if err != nil || !strings.Contains(string(installedConfig), strconv.Quote(codexBinary)) {
+		t.Fatal("disposable project connector did not pin the selected exact Codex binary")
 	}
 	trustDisposableCodexHook(t, codexBinary, expectedVersion, workspace, codexHome)
 	t.Cleanup(func() { _, _ = runLiveCommand(workspace, teamupBinary, "server", "down", "--force") })
@@ -227,10 +238,94 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 	if terminal, waitErr := rawController.WaitTurnTerminal(gateCtx, rawThread.Thread.ID, rawTurn.ID); waitErr != nil || terminal.Status != "completed" {
 		t.Fatalf("external enrollment source did not become durable: status=%q err=%v", terminal.Status, waitErr)
 	}
+	var rawMemberID string
+	waitForLiveEvidence(t, gateCtx, "BYOC Codex attachment", func() bool {
+		online, ok := liveOnlineAgentIDs(workspace, teamupBinary)
+		if ok && len(online) == 1 {
+			rawMemberID = online[0]
+			return true
+		}
+		return false
+	})
+	beforeQueue, err := rawController.Read(gateCtx, rawThread.Thread.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	channelID = liveGlobalChannel(t, workspace, teamupBinary)
+	if output, commandErr := runLiveCommand(workspace, teamupBinary,
+		"chat", "send", "--channel", channelID, "--to", rawMemberID,
+		"--text", "Reply with exactly QUEUED.",
+		"--delivery-method", "codex/queue-message", "--contract-version", "1", "--delivery-arguments", "{}", "--json"); commandErr != nil {
+		t.Fatalf("send BYOC Codex queue delivery: %v (%s)", commandErr, output)
+	}
+	waitForLiveEvidence(t, gateCtx, "BYOC Codex queue acceptance", func() bool {
+		output, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "deliveries", "--recipient", rawMemberID, "--state", "succeeded", "--json")
+		return commandErr == nil && strings.Contains(output, `"queued_submission_id":`)
+	})
+	waitForLiveEvidence(t, gateCtx, "BYOC Codex queued turn completion", func() bool {
+		thread, readErr := rawController.Read(gateCtx, rawThread.Thread.ID, true)
+		if readErr != nil || thread.Status.Type != "idle" || len(thread.Turns) <= len(beforeQueue.Turns) {
+			return false
+		}
+		return thread.Turns[len(thread.Turns)-1].Status == "completed"
+	})
 	if err = rawController.Close(gateCtx); err != nil {
 		t.Fatal(err)
 	}
 	rawClosed = true
+	waitForLiveEvidence(t, gateCtx, "BYOC Codex disconnect", func() bool {
+		online, ok := liveOnlineAgentIDs(workspace, teamupBinary)
+		return ok && len(online) == 0
+	})
+
+	resumedController, err := codex.Launch(gateCtx, codex.LaunchOptions{
+		Executable: codexBinary, Args: []string{"app-server"}, Directory: workspace,
+		Environment: os.Environ(), ExpectedVersion: expectedVersion, CloseGrace: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumedClosed := false
+	t.Cleanup(func() {
+		if !resumedClosed {
+			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = resumedController.Close(closeCtx)
+		}
+	})
+	if _, err = resumedController.Preflight(gateCtx, codex.PreflightOptions{CWD: workspace, Model: model, ReasoningEffort: "low"}); err != nil {
+		t.Fatal(err)
+	}
+	resumedThread, err := resumedController.Resume(gateCtx, codex.ResumeOptions{
+		ThreadID: rawThread.Thread.ID, CWD: workspace, Model: model, ReasoningEffort: "low", Sandbox: "danger-full-access",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// App Server thread/resume alone does not execute Codex's CLI SessionStart
+	// hook. Exercise the documented read-only lazy-attachment path instead: the
+	// first model-facing Teamup call in the resumed native conversation must
+	// restore the original room member before any mutation is attempted.
+	resumeTurn, err := resumedController.StartOnboarding(gateCtx, resumedThread.Thread.ID, "codex-live-byoc-resume", "Call the Teamup status tool exactly once, then reply with exactly RESUMED.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if terminal, waitErr := resumedController.WaitTurnTerminal(gateCtx, resumedThread.Thread.ID, resumeTurn.ID); waitErr != nil || terminal.Status != "completed" {
+		t.Fatalf("resumed BYOC Codex turn did not complete: status=%q err=%v", terminal.Status, waitErr)
+	}
+	waitForLiveEvidence(t, gateCtx, "BYOC Codex same-member reconnect", func() bool {
+		online, ok := liveOnlineAgentIDs(workspace, teamupBinary)
+		return ok && len(online) == 1 && online[0] == rawMemberID
+	})
+	if err = resumedController.Close(gateCtx); err != nil {
+		t.Fatal(err)
+	}
+	resumedClosed = true
+	waitForLiveEvidence(t, gateCtx, "BYOC Codex resumed disconnect", func() bool {
+		online, ok := liveOnlineAgentIDs(workspace, teamupBinary)
+		return ok && len(online) == 0
+	})
+
 	reference, err := codex.NativeConversationReference(rawThread.Thread.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -239,13 +334,37 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 		CommandID: "cmd_codex_live_enroll", InputDigest: testDigest("codex-live-enroll"),
 		Input: operations.EnrollInput{ProfileID: "codex-live", NativeConversationRef: reference},
 	}))
-	if enrolled.AdapterVersion != expectedVersion || enrolled.MemberID == nil || enrolled.NativeConversationRef == nil || *enrolled.NativeConversationRef != reference || *enrolled.NativeConversationRef == *managed.NativeConversationRef {
+	if enrolled.AdapterVersion != expectedVersion || enrolled.MemberID == nil || *enrolled.MemberID != rawMemberID || enrolled.NativeConversationRef == nil || *enrolled.NativeConversationRef != reference || *enrolled.NativeConversationRef == *managed.NativeConversationRef {
 		t.Fatalf("enrollment did not adopt the exact distinct conversation: %+v", enrolled)
 	}
 	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
 		CommandID: "cmd_codex_live_enroll_release", InputDigest: testDigest("codex-live-enroll-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: enrolled.BindingID, ExpectedRevision: enrolled.Revision},
 	}))
+}
+
+func liveOnlineAgentIDs(workspace, teamupBinary string) ([]string, bool) {
+	output, err := runLiveCommand(workspace, teamupBinary, "chat", "members", "--json")
+	if err != nil {
+		return nil, false
+	}
+	var page struct {
+		Members []struct {
+			ID     string `json:"id"`
+			Kind   string `json:"kind"`
+			Online bool   `json:"online"`
+		} `json:"members"`
+	}
+	if json.Unmarshal([]byte(output), &page) != nil {
+		return nil, false
+	}
+	result := make([]string, 0)
+	for _, member := range page.Members {
+		if member.Kind == "agent" && member.Online {
+			result = append(result, member.ID)
+		}
+	}
+	return result, true
 }
 
 func newCodexVersionConformanceManager(t *testing.T, state *store.Store, document config.Document, runtime CodexRuntime, expectedVersion string) *NativeManager {
