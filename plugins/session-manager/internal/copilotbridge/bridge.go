@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -42,6 +43,33 @@ type AttachEvidence struct {
 	MemberID  string `json:"member_id"`
 }
 
+type PromptController interface {
+	Prompt(context.Context, string, string) (copilotacp.PromptResult, error)
+}
+
+type streamFrame struct {
+	Kind          string          `json:"kind"`
+	ID            uint64          `json:"id,omitempty"`
+	Method        string          `json:"method,omitempty"`
+	Input         json.RawMessage `json:"input,omitempty"`
+	Result        json.RawMessage `json:"result,omitempty"`
+	Error         string          `json:"error,omitempty"`
+	DeliveryID    string          `json:"delivery_id,omitempty"`
+	Text          string          `json:"text,omitempty"`
+	Outcome       string          `json:"outcome,omitempty"`
+	Code          string          `json:"code,omitempty"`
+	Summary       string          `json:"summary,omitempty"`
+	StopReason    string          `json:"stop_reason,omitempty"`
+	MemberID      string          `json:"member_id,omitempty"`
+	NativeSubject string          `json:"native_subject,omitempty"`
+}
+
+type deliveryExecution struct {
+	digest   [sha256.Size]byte
+	done     chan struct{}
+	response streamFrame
+}
+
 type Bridge struct {
 	listener    net.Listener
 	server      *http.Server
@@ -61,9 +89,13 @@ type Bridge struct {
 	holdCancel context.CancelFunc
 	holdDone   chan struct{}
 	holdInput  io.WriteCloser
-	holdOutput *bufio.Scanner
+	writeMu    sync.Mutex
 	rpcMu      sync.Mutex
 	nextRPC    uint64
+	pending    map[uint64]chan streamFrame
+	controller PromptController
+	deliveryMu sync.Mutex
+	deliveries map[string]*deliveryExecution
 	closeOnce  sync.Once
 }
 
@@ -141,7 +173,7 @@ func Listen(parent context.Context, options Options) (*Bridge, error) {
 	bridge := &Bridge{
 		listener: listener, token: token, path: "/mcp/" + pathToken,
 		teamup: options.TeamupExecutable, directory: options.Directory,
-		environment: append([]string(nil), options.Environment...), attach: make(chan AttachEvidence, 1), done: make(chan struct{}), holdDone: make(chan struct{}),
+		environment: append([]string(nil), options.Environment...), attach: make(chan AttachEvidence, 1), done: make(chan struct{}), holdDone: make(chan struct{}), pending: make(map[uint64]chan streamFrame), deliveries: make(map[string]*deliveryExecution),
 	}
 	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "teamup-copilot-managed", Version: "1"}, nil)
 	bridge.registerTools(mcpServer)
@@ -187,9 +219,12 @@ func (bridge *Bridge) MCPServer() copilotacp.MCPServer {
 	}
 }
 
-func (bridge *Bridge) Bind(sessionID string) error {
+func (bridge *Bridge) Bind(sessionID string, controller PromptController) error {
 	if !copilotacp.ValidSessionID(sessionID) {
 		return errors.New("exact Copilot ACP session ID is required")
+	}
+	if controller == nil {
+		return errors.New("Copilot ACP prompt controller is required")
 	}
 	bridge.mu.Lock()
 	defer bridge.mu.Unlock()
@@ -204,7 +239,7 @@ func (bridge *Bridge) Bind(sessionID string) error {
 	if err := bridge.startHold(sessionID); err != nil {
 		return err
 	}
-	bridge.sessionID = sessionID
+	bridge.sessionID, bridge.controller = sessionID, controller
 	return nil
 }
 
@@ -217,6 +252,16 @@ func (bridge *Bridge) AwaitAttach(ctx context.Context) (AttachEvidence, error) {
 	case <-ctx.Done():
 		return AttachEvidence{}, ctx.Err()
 	}
+}
+
+func (bridge *Bridge) EnableDeliveries() error {
+	bridge.mu.RLock()
+	bound := bridge.sessionID != "" && bridge.controller != nil
+	bridge.mu.RUnlock()
+	if !bound {
+		return errors.New("Copilot bridge is not bound")
+	}
+	return bridge.writeFrame(streamFrame{Kind: "delivery_enable"})
 }
 
 func (bridge *Bridge) Done() <-chan struct{} { return bridge.done }
@@ -300,12 +345,11 @@ func (bridge *Bridge) startHold(sessionID string) error {
 			}
 			return
 		}
-		var evidence AttachEvidence
-		if json.Unmarshal(scanner.Bytes(), &evidence) != nil || evidence.SessionID != sessionID || evidence.MemberID == "" {
+		var frame streamFrame
+		if json.Unmarshal(scanner.Bytes(), &frame) != nil || frame.Kind != "ready" || frame.NativeSubject != sessionID || frame.MemberID == "" {
 			ready <- errors.New("managed Copilot presence returned invalid identity evidence")
 			return
 		}
-		bridge.holdOutput = scanner
 		ready <- nil
 	}()
 	select {
@@ -323,6 +367,7 @@ func (bridge *Bridge) startHold(sessionID string) error {
 		}
 		return err
 	}
+	go bridge.readHold(holdCtx, scanner)
 	go func() {
 		waitErr := command.Wait()
 		bridge.mu.Lock()
@@ -334,6 +379,131 @@ func (bridge *Bridge) startHold(sessionID string) error {
 		_ = bridge.server.Close()
 	}()
 	return nil
+}
+
+func (bridge *Bridge) readHold(ctx context.Context, scanner *bufio.Scanner) {
+	protocolFailure := false
+	defer func() {
+		if !protocolFailure {
+			return
+		}
+		bridge.mu.RLock()
+		cancel := bridge.holdCancel
+		bridge.mu.RUnlock()
+		if cancel != nil {
+			cancel()
+		}
+	}()
+	for scanner.Scan() {
+		var frame streamFrame
+		if json.Unmarshal(scanner.Bytes(), &frame) != nil || frame.ID == 0 {
+			protocolFailure = true
+			return
+		}
+		switch frame.Kind {
+		case "tool_response":
+			bridge.rpcMu.Lock()
+			response := bridge.pending[frame.ID]
+			bridge.rpcMu.Unlock()
+			if response == nil {
+				continue
+			}
+			select {
+			case response <- frame:
+			default:
+			}
+		case "delivery_request":
+			if frame.DeliveryID == "" || len(frame.DeliveryID) > 128 || frame.Text == "" || len(frame.Text) > 16<<10 {
+				_ = bridge.writeFrame(streamFrame{Kind: "delivery_response", ID: frame.ID, Outcome: "failed", Code: "invalid_request", Summary: "The private Copilot prompt request was invalid."})
+				continue
+			}
+			go bridge.executeDelivery(ctx, frame)
+		default:
+			protocolFailure = true
+			return
+		}
+	}
+	protocolFailure = scanner.Err() != nil
+}
+
+func (bridge *Bridge) executeDelivery(ctx context.Context, request streamFrame) {
+	response := bridge.deliveryOutcome(ctx, request)
+	response.Kind, response.ID, response.DeliveryID = "delivery_response", request.ID, request.DeliveryID
+	_ = bridge.writeFrame(response)
+}
+
+func (bridge *Bridge) deliveryOutcome(ctx context.Context, request streamFrame) streamFrame {
+	digest := sha256.Sum256([]byte(request.Text))
+	bridge.deliveryMu.Lock()
+	if existing := bridge.deliveries[request.DeliveryID]; existing != nil {
+		if existing.digest != digest {
+			bridge.deliveryMu.Unlock()
+			return streamFrame{Outcome: "failed", Code: "delivery_conflict", Summary: "The delivery ID was already used for different prompt content; the conflicting prompt was not executed."}
+		}
+		done := existing.done
+		bridge.deliveryMu.Unlock()
+		select {
+		case <-done:
+			bridge.deliveryMu.Lock()
+			response := existing.response
+			bridge.deliveryMu.Unlock()
+			return response
+		case <-ctx.Done():
+			return streamFrame{Outcome: "outcome_unknown", Code: "native_result_unknown", Summary: "Copilot prompt execution did not produce a terminal result before the bridge stopped."}
+		}
+	}
+	execution := &deliveryExecution{digest: digest, done: make(chan struct{})}
+	bridge.deliveries[request.DeliveryID] = execution
+	bridge.deliveryMu.Unlock()
+
+	response := bridge.executePrompt(ctx, request.Text)
+	bridge.deliveryMu.Lock()
+	execution.response = response
+	close(execution.done)
+	bridge.deliveryMu.Unlock()
+	return response
+}
+
+func (bridge *Bridge) executePrompt(ctx context.Context, text string) streamFrame {
+	bridge.mu.RLock()
+	controller, sessionID := bridge.controller, bridge.sessionID
+	bridge.mu.RUnlock()
+	response := streamFrame{}
+	if controller == nil || sessionID == "" {
+		response.Outcome, response.Code, response.Summary = "failed", "native_not_executed", "The Copilot controller was unavailable before prompt execution."
+		return response
+	}
+	result, err := controller.Prompt(ctx, sessionID, text)
+	if err != nil {
+		if native, ok := copilotacp.AsControllerError(err); ok && native.DefiniteNoEffect && !native.OutcomeUnknown {
+			response.Outcome, response.Code, response.Summary = "failed", "native_not_executed", "Copilot rejected the prompt before native execution."
+		} else {
+			response.Outcome, response.Code, response.Summary = "outcome_unknown", "native_result_unknown", "Copilot may have accepted the prompt, but its terminal result was not observed."
+		}
+	} else if result.SessionID != sessionID || result.StopReason == "" {
+		response.Outcome, response.Code, response.Summary = "outcome_unknown", "native_result_unknown", "Copilot returned a mismatched prompt result."
+	} else {
+		response.Outcome, response.StopReason = "succeeded", result.StopReason
+	}
+	return response
+}
+
+func (bridge *Bridge) writeFrame(frame streamFrame) error {
+	encoded, err := json.Marshal(frame)
+	if err != nil || len(encoded)+1 > maximumToolOutput {
+		return errors.New("managed Copilot stream frame is invalid")
+	}
+	encoded = append(encoded, '\n')
+	bridge.writeMu.Lock()
+	defer bridge.writeMu.Unlock()
+	bridge.mu.RLock()
+	stdin := bridge.holdInput
+	bridge.mu.RUnlock()
+	if stdin == nil {
+		return errors.New("managed Copilot connector is unavailable")
+	}
+	_, err = stdin.Write(encoded)
+	return err
 }
 
 func (bridge *Bridge) authorized(request *http.Request) bool {
@@ -372,68 +542,47 @@ func addTool[Input any](bridge *Bridge, server *mcp.Server, method, description 
 }
 
 func (bridge *Bridge) invoke(ctx context.Context, method string, input any) ([]byte, error) {
-	bridge.rpcMu.Lock()
-	defer bridge.rpcMu.Unlock()
 	bridge.mu.RLock()
 	sessionID := bridge.sessionID
-	stdin, scanner, cancel := bridge.holdInput, bridge.holdOutput, bridge.holdCancel
+	cancel := bridge.holdCancel
 	bridge.mu.RUnlock()
-	if sessionID == "" || stdin == nil || scanner == nil {
+	if sessionID == "" {
 		return nil, errors.New("Copilot bridge is not bound to a native session")
 	}
 	encoded, err := json.Marshal(input)
 	if err != nil {
 		return nil, err
 	}
+	bridge.rpcMu.Lock()
 	bridge.nextRPC++
-	request, err := json.Marshal(struct {
-		ID     uint64          `json:"id"`
-		Method string          `json:"method"`
-		Input  json.RawMessage `json:"input"`
-	}{ID: bridge.nextRPC, Method: method, Input: encoded})
-	if err != nil {
-		return nil, err
-	}
-	request = append(request, '\n')
-	if _, err = stdin.Write(request); err != nil {
+	id := bridge.nextRPC
+	response := make(chan streamFrame, 1)
+	bridge.pending[id] = response
+	bridge.rpcMu.Unlock()
+	defer func() {
+		bridge.rpcMu.Lock()
+		delete(bridge.pending, id)
+		bridge.rpcMu.Unlock()
+	}()
+	if err = bridge.writeFrame(streamFrame{Kind: "tool_request", ID: id, Method: method, Input: encoded}); err != nil {
 		return nil, errors.New("managed Copilot connector request failed")
 	}
-	type scanResult struct {
-		line []byte
-		err  error
-	}
-	result := make(chan scanResult, 1)
-	go func() {
-		if !scanner.Scan() {
-			result <- scanResult{err: errors.Join(errors.New("managed Copilot connector stopped"), scanner.Err())}
-			return
-		}
-		result <- scanResult{line: append([]byte(nil), scanner.Bytes()...)}
-	}()
-	var line []byte
+	var frame streamFrame
 	select {
-	case scanned := <-result:
-		if scanned.err != nil {
-			return nil, scanned.err
-		}
-		line = scanned.line
+	case frame = <-response:
 	case <-ctx.Done():
 		cancel()
-		<-result
 		return nil, ctx.Err()
+	case <-bridge.done:
+		return nil, errors.New("managed Copilot connector stopped")
 	}
-	var response struct {
-		ID     uint64          `json:"id"`
-		Result json.RawMessage `json:"result"`
-		Error  string          `json:"error"`
-	}
-	if json.Unmarshal(line, &response) != nil || response.ID != bridge.nextRPC || (len(response.Result) == 0) == (response.Error == "") {
+	if frame.ID != id || (len(frame.Result) == 0) == (frame.Error == "") {
 		return nil, errors.New("managed Copilot connector returned an invalid response")
 	}
-	if response.Error != "" {
-		return nil, errors.New(response.Error)
+	if frame.Error != "" {
+		return nil, errors.New(frame.Error)
 	}
-	output := []byte(response.Result)
+	output := []byte(frame.Result)
 	if len(output) == 0 || len(output) > maximumToolOutput || !json.Valid(output) {
 		return nil, errors.New("Teamup connector tool returned invalid JSON")
 	}

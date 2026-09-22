@@ -152,11 +152,13 @@ teamup connector copilot install
 }
 ```
 
-This limited managed profile supports spawn, idle release, exact acquire, and
-persistent room tools through a binding-scoped loopback HTTP MCP bridge. It
-does not yet advertise managed inbound delivery, pre-existing conversation
-enrollment, or live model/effort discovery and mutation. The project extension
-installed by the same command remains the separate BYOC enqueue profile.
+This managed profile supports spawn, idle release, exact acquire, persistent
+room tools, and `copilot/execute-prompt` v1 inbound delivery through a
+binding-scoped loopback HTTP MCP bridge. Delivery succeeds only when the exact
+ACP prompt reaches a terminal result; it is not a durable queue or steer
+receipt. Pre-existing conversation enrollment and live model/effort discovery
+and mutation remain unsupported. The project extension installed by the same
+command remains the separate BYOC enqueue profile.
 
 The manager creates `session-manager.sqlite3` beside the configuration by
 default. An optional `state_path` may name another canonical absolute path or a

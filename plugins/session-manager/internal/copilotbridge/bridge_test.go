@@ -7,9 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -19,7 +22,7 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	executable := fakeTeamup(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	bridge, err := Listen(ctx, Options{TeamupExecutable: executable, Directory: t.TempDir(), Environment: os.Environ()})
+	bridge, err := Listen(ctx, Options{TeamupExecutable: executable, Directory: t.TempDir(), Environment: append(os.Environ(), "TEAMUP_BRIDGE_FIXTURE_DELIVERY=1")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,11 +54,23 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	if err != nil || unbound == nil || !unbound.IsError {
 		t.Fatalf("unbound bridge result = %#v, %v", unbound, err)
 	}
-	if err = bridge.Bind(bridgeSessionID); err != nil {
+	controller := &fixturePromptController{sessionID: bridgeSessionID, called: make(chan string, 1)}
+	if err = bridge.Bind(bridgeSessionID, controller); err != nil {
 		t.Fatal(err)
 	}
-	if err = bridge.Bind(bridgeSessionID); err == nil {
+	if err = bridge.Bind(bridgeSessionID, controller); err == nil {
 		t.Fatal("bridge allowed a second bind")
+	}
+	if err = bridge.EnableDeliveries(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case text := <-controller.called:
+		if text != "fixture prompt" {
+			t.Fatalf("delivered prompt = %q", text)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("private managed delivery was not forwarded to ACP")
 	}
 	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{}})
 	if err != nil {
@@ -70,6 +85,65 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	if err != nil || evidence.SessionID != bridgeSessionID || evidence.MemberID != "mem_fixture" {
 		t.Fatalf("evidence = %#v, %v", evidence, err)
 	}
+}
+
+func TestDeliveryOutcomeIsAtomicIdempotentAndRejectsConflictingContent(t *testing.T) {
+	controller := &blockingPromptController{started: make(chan struct{}), release: make(chan struct{})}
+	bridge := &Bridge{
+		sessionID:  bridgeSessionID,
+		controller: controller,
+		deliveries: make(map[string]*deliveryExecution),
+	}
+	request := streamFrame{DeliveryID: "del_00000000000000000000000000", Text: "one prompt"}
+	results := make(chan streamFrame, 2)
+	go func() { results <- bridge.deliveryOutcome(context.Background(), request) }()
+	go func() { results <- bridge.deliveryOutcome(context.Background(), request) }()
+	select {
+	case <-controller.started:
+	case <-time.After(time.Second):
+		t.Fatal("native prompt did not start")
+	}
+	if calls := controller.calls.Load(); calls != 1 {
+		t.Fatalf("native calls while duplicate was pending = %d", calls)
+	}
+	close(controller.release)
+	first, second := <-results, <-results
+	conflict := bridge.deliveryOutcome(context.Background(), streamFrame{DeliveryID: request.DeliveryID, Text: "different prompt"})
+	if first.Outcome != "succeeded" || second.Outcome != "succeeded" {
+		t.Fatalf("same delivery outcomes = %#v, %#v", first, second)
+	}
+	if conflict.Outcome != "failed" || conflict.Code != "delivery_conflict" {
+		t.Fatalf("conflicting outcome = %#v", conflict)
+	}
+	if calls := controller.calls.Load(); calls != 1 {
+		t.Fatalf("delivery executed %d times", calls)
+	}
+}
+
+type blockingPromptController struct {
+	calls   atomic.Int32
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (controller *blockingPromptController) Prompt(_ context.Context, sessionID, _ string) (copilotacp.PromptResult, error) {
+	controller.calls.Add(1)
+	controller.once.Do(func() { close(controller.started) })
+	<-controller.release
+	return copilotacp.PromptResult{SessionID: sessionID, StopReason: "end_turn"}, nil
+}
+
+type fixturePromptController struct {
+	sessionID string
+	called    chan string
+}
+
+func (controller *fixturePromptController) Prompt(_ context.Context, sessionID, text string) (copilotacp.PromptResult, error) {
+	if controller.called != nil {
+		controller.called <- text
+	}
+	return copilotacp.PromptResult{SessionID: sessionID, StopReason: "end_turn"}, nil
 }
 
 type authTransport struct{ token string }
@@ -90,14 +164,24 @@ test "$2" = copilot
 if test "$3" = hold; then
   test "$4" = --session-id
   session_id=$5
-  printf '{"member_id":"mem_fixture","native_subject":"%s"}\n' "$session_id"
+  printf '{"kind":"ready","member_id":"mem_fixture","native_subject":"%s"}\n' "$session_id"
   while IFS= read -r line; do
     id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+    kind=$(printf '%s' "$line" | sed -n 's/.*"kind":"\([^"]*\)".*/\1/p')
+    if test "$kind" = delivery_response; then
+      continue
+    fi
+    if test "$kind" = delivery_enable; then
+      if test "${TEAMUP_BRIDGE_FIXTURE_DELIVERY:-}" = 1; then
+        printf '{"kind":"delivery_request","id":91,"delivery_id":"del_00000000000000000000000000","text":"fixture prompt"}\n'
+      fi
+      continue
+    fi
     method=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
     if test "$method" = status; then
-      printf '{"id":%s,"result":{"attached":true,"connected":true,"member_id":"mem_fixture","native_subject":"%s","channel_ids":["chn_global"],"instructions":[],"delivery_methods":[]}}\n' "$id" "$session_id"
+      printf '{"kind":"tool_response","id":%s,"result":{"attached":true,"connected":true,"member_id":"mem_fixture","native_subject":"%s","channel_ids":["chn_global"],"instructions":[],"delivery_methods":[]}}\n' "$id" "$session_id"
     else
-      printf '{"id":%s,"result":{}}\n' "$id"
+      printf '{"kind":"tool_response","id":%s,"result":{}}\n' "$id"
     fi
   done
   exit 0

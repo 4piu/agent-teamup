@@ -75,7 +75,7 @@ func (manager *NativeManager) spawnCopilot(ctx context.Context, request SpawnReq
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the created Copilot conversation could not be durably recorded")
 	}
-	if err = bridge.Bind(session.ID); err != nil {
+	if err = bridge.Bind(session.ID, controller); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Copilot bridge could not bind the created conversation")
 	}
 	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
@@ -83,6 +83,9 @@ func (manager *NativeManager) spawnCopilot(ctx context.Context, request SpawnReq
 	cancelOnboard()
 	if err != nil {
 		return manager.finishCopilotOnboardingError(ctx, request.CommandID, err)
+	}
+	if err = bridge.EnableDeliveries(); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the Copilot native delivery pump could not be enabled")
 	}
 	effective := effectiveCopilotSettings(profile)
 	persistCtx, cancelPersist = persistenceContext(ctx)
@@ -159,7 +162,7 @@ func (manager *NativeManager) acquireCopilot(ctx context.Context, request Mutati
 	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact Copilot resume result could not be recorded")
 	}
-	if err = bridge.Bind(binding.NativeLocator); err != nil {
+	if err = bridge.Bind(binding.NativeLocator, controller); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Copilot bridge could not bind the resumed conversation")
 	}
 	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
@@ -170,6 +173,9 @@ func (manager *NativeManager) acquireCopilot(ctx context.Context, request Mutati
 	}
 	if member != binding.MemberID {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the pinned Copilot conversation recovered a different Teamup member")
+	}
+	if err = bridge.EnableDeliveries(); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the Copilot native delivery pump could not be enabled")
 	}
 	effective := effectiveCopilotSettings(profile)
 	persistCtx, cancelPersist := persistenceContext(ctx)

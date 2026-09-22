@@ -102,8 +102,9 @@ type CopilotController interface {
 
 type CopilotBridge interface {
 	MCPServer() copilotacp.MCPServer
-	Bind(string) error
+	Bind(string, copilotbridge.PromptController) error
 	AwaitAttach(context.Context) (copilotbridge.AttachEvidence, error)
+	EnableDeliveries() error
 	Done() <-chan struct{}
 	Close(context.Context) error
 }

@@ -13,20 +13,22 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
-// RunManagedHold keeps the exact managed Copilot member present and executes
-// bounded tool calls over one private stdio stream. It exposes no native
-// delivery method.
+// RunManagedHold keeps the exact managed Copilot member present, executes
+// bounded tool calls, and relays terminal ACP-prompt deliveries over one
+// private multiplexed stdio stream.
 func RunManagedHold(ctx context.Context, input io.Reader, output io.Writer, sessionID string) error {
 	canonical, err := canonicalSessionID(sessionID)
 	if err != nil || canonical != sessionID {
 		return errors.New("Copilot ACP session ID is invalid")
 	}
-	room, err := localroom.New(ctx, localroom.Options{
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	room, err := localroom.New(runCtx, localroom.Options{
 		Profile: connectorchat.Profile{
 			AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 			DisplayPrefix: "Copilot", Description: "GitHub Copilot CLI managed ACP conversation",
 		},
-		Subject: sessionID, Methods: []localroom.MethodAdvertisement{},
+		Subject: sessionID, Methods: copilotManagedMethod(),
 		AvailabilityState: "available", WorkState: "unknown",
 	})
 	if err != nil {
@@ -41,39 +43,56 @@ func RunManagedHold(ctx context.Context, input io.Reader, output io.Writer, sess
 	if attachment.MemberID == "" || attachment.NativeSubject != sessionID {
 		return errors.New("Copilot managed presence attached to the wrong member")
 	}
-	if err = json.NewEncoder(output).Encode(map[string]string{"member_id": attachment.MemberID, "native_subject": attachment.NativeSubject}); err != nil {
-		return err
-	}
-	type request struct {
-		ID     uint64          `json:"id"`
-		Method string          `json:"method"`
-		Input  json.RawMessage `json:"input"`
-	}
-	type response struct {
-		ID     uint64         `json:"id"`
-		Result map[string]any `json:"result,omitempty"`
-		Error  string         `json:"error,omitempty"`
-	}
-	scanner := bufio.NewScanner(input)
-	scanner.Buffer(make([]byte, 32<<10), connectorchat.MaximumToolInputBytes+(64<<10))
 	encoder := json.NewEncoder(output)
 	encoder.SetEscapeHTML(false)
+	stream := &managedStream{pending: make(map[uint64]chan managedFrame)}
+	stream.encode = func(frame managedFrame) error { return encoder.Encode(frame) }
+	if err = stream.write(managedFrame{Kind: "ready", MemberID: attachment.MemberID, NativeSubject: attachment.NativeSubject}); err != nil {
+		return err
+	}
+	store, ok := any(room).(managedDeliveryStore)
+	if !ok {
+		return errors.New("managed Copilot room does not implement delivery storage")
+	}
+	pump := &managedDeliveryPump{room: room, store: store, stream: stream}
+	deliveriesStarted := false
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 32<<10), connectorchat.MaximumToolInputBytes+(64<<10))
 	for scanner.Scan() {
-		var call request
-		if json.Unmarshal(scanner.Bytes(), &call) != nil || call.ID == 0 || !connectorchat.ValidOneCallMethod(call.Method) || len(call.Input) == 0 {
+		var frame managedFrame
+		if json.Unmarshal(scanner.Bytes(), &frame) != nil {
 			return errors.New("invalid managed Copilot tool request")
 		}
-		result, callErr := connectorchat.ExecuteTool(ctx, room, call.Method, call.Input)
-		reply := response{ID: call.ID, Result: result}
-		if callErr != nil {
-			reply.Result = nil
-			reply.Error = strings.TrimSpace(callErr.Error())
-			if reply.Error == "" || len(reply.Error) > 512 {
-				reply.Error = "Teamup connector tool failed"
+		switch frame.Kind {
+		case "delivery_enable":
+			if frame.ID != 0 || deliveriesStarted {
+				return errors.New("invalid managed Copilot delivery enablement")
 			}
-		}
-		if err = encoder.Encode(reply); err != nil {
-			return err
+			deliveriesStarted = true
+			go pump.run(runCtx)
+		case "tool_request":
+			if frame.ID == 0 || !connectorchat.ValidOneCallMethod(frame.Method) || len(frame.Input) == 0 {
+				return errors.New("invalid managed Copilot tool request")
+			}
+			result, callErr := connectorchat.ExecuteTool(runCtx, room, frame.Method, frame.Input)
+			reply := managedFrame{Kind: "tool_response", ID: frame.ID}
+			if callErr != nil {
+				reply.Error = strings.TrimSpace(callErr.Error())
+				if reply.Error == "" || len(reply.Error) > 512 {
+					reply.Error = "Teamup connector tool failed"
+				}
+			} else if reply.Result, err = json.Marshal(result); err != nil {
+				return err
+			}
+			if err = stream.write(reply); err != nil {
+				return err
+			}
+		case "delivery_response":
+			if frame.ID == 0 || (frame.Outcome != "succeeded" && frame.Outcome != "failed" && frame.Outcome != "outcome_unknown") || !stream.resolve(frame) {
+				return errors.New("invalid managed Copilot delivery response")
+			}
+		default:
+			return errors.New("invalid managed Copilot stream frame")
 		}
 	}
 	if err = scanner.Err(); err != nil {

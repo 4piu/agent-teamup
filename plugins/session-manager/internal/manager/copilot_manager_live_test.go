@@ -111,6 +111,28 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 		output, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "members", "--json")
 		return commandErr == nil && liveMembersOnline(output, *managed.MemberID)
 	})
+	channelID := liveGlobalChannel(t, workspace, teamupBinary)
+	marker := "teamup-copilot-managed-reply-41d2"
+	prompt := "Use the Teamup room_snapshot tool to identify the human member, then call the Teamup send tool in the global channel to send that human exactly this text: " + marker + ". Do not merely answer this native prompt."
+	if output, commandErr := runLiveCommand(workspace, teamupBinary,
+		"chat", "send", "--channel", channelID, "--to", *managed.MemberID,
+		"--text", prompt, "--delivery-method", "copilot/execute-prompt", "--contract-version", "1", "--delivery-arguments", "{}", "--json"); commandErr != nil {
+		t.Fatalf("send managed Copilot delivery: %v (%s)", commandErr, output)
+	}
+	waitForLiveEvidence(t, gateCtx, "Copilot prompt delivery terminal", func() bool {
+		output, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "deliveries", "--recipient", *managed.MemberID, "--state", "succeeded", "--json")
+		return commandErr == nil && strings.Contains(output, `"stop_reason":"end_turn"`)
+	})
+	waitForLiveEvidence(t, gateCtx, "Copilot Teamup reply", func() bool {
+		output, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "history", "--limit", "100", "--json")
+		return commandErr == nil && strings.Count(output, marker) >= 2
+	})
+	waitForLiveEvidence(t, gateCtx, "Copilot native terminal state", func() bool {
+		manager.mu.Lock()
+		control := manager.copilotControls[managed.BindingID]
+		manager.mu.Unlock()
+		return control != nil && control.controller.Idle()
+	})
 	secondOutcome := manager.Spawn(gateCtx, SpawnRequest{
 		CommandID: "cmd_copilot_live_second", InputDigest: testDigest("copilot-live-second"), Input: operations.SpawnInput{ProfileID: "copilot-live"},
 	})

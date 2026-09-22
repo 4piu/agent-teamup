@@ -76,7 +76,7 @@ func TestLiveCopilotACPHTTPBridgeExactLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("Copilot ACP config options: %#v", session.ConfigOptions)
-	if err = bridge.Bind(session.ID); err != nil {
+	if err = bridge.Bind(session.ID, first); err != nil {
 		t.Fatal(err)
 	}
 	firstResult, err := first.Prompt(liveContext(t), session.ID, "You must call the status tool from the teamup MCP server exactly once. After the tool succeeds, respond with DONE. Do not call any other tool.")

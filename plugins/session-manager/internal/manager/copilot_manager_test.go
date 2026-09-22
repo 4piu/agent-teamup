@@ -73,14 +73,15 @@ type fakeCopilotBridge struct {
 func (bridge *fakeCopilotBridge) MCPServer() copilotacp.MCPServer {
 	return copilotacp.MCPServer{Type: "http", Name: "teamup", URL: "http://127.0.0.1:54321/mcp", Headers: []copilotacp.HTTPHeader{{Name: "Authorization", Value: "Bearer fixture"}}}
 }
-func (bridge *fakeCopilotBridge) Bind(sessionID string) error {
+func (bridge *fakeCopilotBridge) Bind(sessionID string, _ copilotbridge.PromptController) error {
 	bridge.sessionID = sessionID
 	return nil
 }
 func (bridge *fakeCopilotBridge) AwaitAttach(context.Context) (copilotbridge.AttachEvidence, error) {
 	return copilotbridge.AttachEvidence{SessionID: bridge.sessionID, MemberID: bridge.memberID}, nil
 }
-func (bridge *fakeCopilotBridge) Done() <-chan struct{} { return bridge.done }
+func (bridge *fakeCopilotBridge) EnableDeliveries() error { return nil }
+func (bridge *fakeCopilotBridge) Done() <-chan struct{}   { return bridge.done }
 func (bridge *fakeCopilotBridge) Close(context.Context) error {
 	bridge.closeOnce.Do(func() { close(bridge.done) })
 	return nil
