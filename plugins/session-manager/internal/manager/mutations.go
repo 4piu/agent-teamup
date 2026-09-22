@@ -221,6 +221,11 @@ func (manager *NativeManager) CloseOwned(ctx context.Context) error {
 		copilotControls = append(copilotControls, controller)
 		delete(manager.copilotControls, id)
 	}
+	openCodeControls := make([]*managedOpenCodeControl, 0, len(manager.openCodeControls))
+	for id, controller := range manager.openCodeControls {
+		openCodeControls = append(openCodeControls, controller)
+		delete(manager.openCodeControls, id)
+	}
 	manager.mu.Unlock()
 	var joined error
 	for _, control := range controls {
@@ -236,6 +241,9 @@ func (manager *NativeManager) CloseOwned(ctx context.Context) error {
 	}
 	for _, control := range copilotControls {
 		joined = errors.Join(joined, control.bridge.Close(ctx))
+		joined = errors.Join(joined, control.controller.Close(ctx))
+	}
+	for _, control := range openCodeControls {
 		joined = errors.Join(joined, control.controller.Close(ctx))
 	}
 	return joined

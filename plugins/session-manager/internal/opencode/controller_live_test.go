@@ -51,7 +51,10 @@ func TestLiveOwnedServiceLifecycleAndExactSession(t *testing.T) {
 			t.Errorf("close owned service: %v", err)
 		}
 	}()
-	session, err := controller.CreateSession(ctx, CreateOptions{Title: "Teamup live lifecycle gate"})
+	session, err := controller.CreateSession(ctx, CreateOptions{
+		Title: "Teamup live lifecycle gate",
+		Model: &ModelRef{ProviderID: "opencode", ID: "ling-3.0-flash-fin-free", Variant: "low"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +64,14 @@ func TestLiveOwnedServiceLifecycleAndExactSession(t *testing.T) {
 	}
 	if loaded.ID != session.ID || loaded.Location.Directory != workspace {
 		t.Fatalf("loaded session = %#v", loaded)
+	}
+	reference, err := NativeConversationReference(session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := controller.ResolveSessionReference(ctx, reference)
+	if err != nil || resolved.ID != session.ID {
+		t.Fatalf("resolved session=%#v err=%v", resolved, err)
 	}
 	if err := controller.WaitIdle(ctx, session.ID); err != nil {
 		t.Fatal(err)

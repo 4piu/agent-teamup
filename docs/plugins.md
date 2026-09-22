@@ -60,9 +60,10 @@ or reverse proxy.
 ## Session manager
 
 The session manager supports external Codex CLI/App Server `0.153.4`, Claude
-Code `2.1.278`, and GitHub Copilot CLI `1.0.86` managed profiles on Linux
-x86-64. Install and authenticate the selected harness in its normal user-owned
-store first. Teamup neither bundles nor copies provider credentials.
+Code `2.1.278`, GitHub Copilot CLI `1.0.86`, and OpenCode `2.0.10` managed
+profiles on Linux x86-64. Install and authenticate the selected harness in its
+normal user-owned store first. Teamup neither bundles nor copies provider
+credentials.
 
 Create a private JSON configuration outside the repository. Replace the
 workspace, model, and executable values with canonical absolute paths and an
@@ -163,6 +164,44 @@ enqueue profile. Copilot `1.0.86` also returns `end_turn` after interrupting a
 live tool with ACP cancellation, so the manager does not expose that ambiguous
 signal as a cancel or interrupt operation.
 
+For a manager-owned OpenCode conversation, install the shared project plugin
+and use the pinned service profile:
+
+```sh
+cd /absolute/path/to/project
+teamup connector opencode install
+```
+
+```json
+{
+  "format_version": 1,
+  "profiles": {
+    "opencode": {
+      "adapter": "opencode-service",
+      "supported_version": "2.0.10",
+      "workspace": "/absolute/path/to/project",
+      "opencode_binary": "/absolute/path/to/opencode",
+      "model": "provider/model-id",
+      "reasoning_effort": "native-variant-id",
+      "sandbox": "danger-full-access",
+      "approval_policy": "never"
+    }
+  }
+}
+```
+
+The manager starts one authenticated, exact-loopback `opencode serve --stdio`
+controller per acquired binding. It creates or loads only the pinned root
+session, then asks the installed project plugin to attach that session without
+submitting a synthetic prompt. Release stops the owned service and makes the
+member offline while preserving OpenCode's native conversation; acquire loads
+the exact conversation and must recover the same Teamup member. Multiple
+managed workers in the same project are supported. Their project plugin
+advertises native queue, steer, and interrupt-and-steer delivery with the same
+receipts as BYOC OpenCode sessions. The manager can also enroll an exact
+pre-existing root session by redacted reference. Live model/variant mutation
+is not yet exposed for OpenCode.
+
 The manager creates `session-manager.sqlite3` beside the configuration by
 default. An optional `state_path` may name another canonical absolute path or a
 path relative to the configuration. Keep the configuration directory private;
@@ -194,9 +233,10 @@ teamup service invoke teamup.session-manager worker.spawn \
 ```
 
 The manager supports inspection and controller acquire/release for Codex,
-Claude, and Copilot. Existing-conversation enrollment supports Codex and
-Copilot; live model/effort configuration remains Codex-only. Derive a public
-selector locally without putting the raw native ID into command history:
+Claude, Copilot, and OpenCode. Existing-conversation enrollment supports
+Codex, Copilot, and OpenCode; live model/effort configuration remains
+Codex-only. Derive a public selector locally without putting the raw native ID
+into command history:
 
 ```sh
 teamup-session-manager reference copilot REPLACE_WITH_NATIVE_SESSION_UUID
@@ -205,9 +245,9 @@ teamup service invoke teamup.session-manager worker.enroll \
   --idempotency-key enroll-copilot-worker --yes
 ```
 
-Use `reference codex` for a Codex thread. A binding stays pinned to its native
-conversation; failure to resume it is reported instead of silently creating a
-replacement.
+Use `reference codex` for a Codex thread or `reference opencode` for an OpenCode
+root-session ID. A binding stays pinned to its native conversation; failure to
+resume it is reported instead of silently creating a replacement.
 
 ## Discord bridge preview
 

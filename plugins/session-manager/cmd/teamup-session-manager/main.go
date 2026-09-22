@@ -16,6 +16,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/manager"
+	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -65,16 +66,18 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return 0
 	}
 	if args[0] == "reference" {
-		if len(args) != 3 || (args[1] != "codex" && args[1] != "copilot") {
-			_, _ = io.WriteString(stderr, "teamup-session-manager: usage: reference <codex|copilot> <native-conversation-id>\n")
+		if len(args) != 3 || (args[1] != "codex" && args[1] != "copilot" && args[1] != "opencode") {
+			_, _ = io.WriteString(stderr, "teamup-session-manager: usage: reference <codex|copilot|opencode> <native-conversation-id>\n")
 			return 2
 		}
 		var reference string
 		var err error
 		if args[1] == "codex" {
 			reference, err = codex.NativeConversationReference(args[2])
-		} else {
+		} else if args[1] == "copilot" {
 			reference, err = copilotacp.NativeConversationReference(args[2])
+		} else {
+			reference, err = managedopencode.NativeConversationReference(args[2])
 		}
 		if err != nil {
 			_, _ = io.WriteString(stderr, "teamup-session-manager: invalid native conversation identity\n")
@@ -195,7 +198,8 @@ func runService(ctx context.Context) error {
 		return err
 	}
 	copilotRuntime := manager.NewLocalCopilotRuntime(nil)
-	native, err := manager.NewMultiHarnessManager(state, document, runtime, claudeRuntime, copilotRuntime)
+	openCodeRuntime := manager.NewLocalOpenCodeRuntime(nil)
+	native, err := manager.NewAllHarnessManager(state, document, runtime, claudeRuntime, copilotRuntime, openCodeRuntime)
 	if err != nil {
 		return err
 	}

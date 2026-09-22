@@ -14,6 +14,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
+	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
@@ -116,16 +117,33 @@ type CopilotRuntime interface {
 	Launch(context.Context, config.Profile) (CopilotController, error)
 }
 
+type OpenCodeController interface {
+	CreateSession(context.Context, managedopencode.CreateOptions) (managedopencode.Session, error)
+	GetSession(context.Context, string) (managedopencode.Session, error)
+	ResolveSessionReference(context.Context, string) (managedopencode.Session, error)
+	Attach(context.Context, string) (managedopencode.Attachment, error)
+	WaitIdle(context.Context, string) error
+	Done() <-chan struct{}
+	Close(context.Context) error
+}
+
+type OpenCodeRuntime interface {
+	Prepare(config.Profile) (config.Profile, error)
+	Launch(context.Context, config.Profile) (OpenCodeController, error)
+}
+
 type NativeManager struct {
-	store           *store.Store
-	config          config.Document
-	runtime         CodexRuntime
-	claudeRuntime   ClaudeRuntime
-	copilotRuntime  CopilotRuntime
-	mu              sync.Mutex
-	controls        map[string]*managedControl
-	claudeControls  map[string]*managedClaudeControl
-	copilotControls map[string]*managedCopilotControl
+	store            *store.Store
+	config           config.Document
+	runtime          CodexRuntime
+	claudeRuntime    ClaudeRuntime
+	copilotRuntime   CopilotRuntime
+	openCodeRuntime  OpenCodeRuntime
+	mu               sync.Mutex
+	controls         map[string]*managedControl
+	claudeControls   map[string]*managedClaudeControl
+	copilotControls  map[string]*managedCopilotControl
+	openCodeControls map[string]*managedOpenCodeControl
 }
 
 type managedControl struct {
@@ -144,17 +162,13 @@ type managedCopilotControl struct {
 	bridge     CopilotBridge
 }
 
+type managedOpenCodeControl struct{ controller OpenCodeController }
+
 func NewNativeManager(state *store.Store, document config.Document, runtime CodexRuntime) (*NativeManager, error) {
 	return NewMultiHarnessManager(state, document, runtime, nil)
 }
 
 func NewMultiHarnessManager(state *store.Store, document config.Document, runtime CodexRuntime, claudeRuntime ClaudeRuntime, copilotRuntimes ...CopilotRuntime) (*NativeManager, error) {
-	if state == nil || runtime == nil {
-		return nil, errors.New("manager store and Codex runtime are required")
-	}
-	if err := document.Validate(); err != nil {
-		return nil, err
-	}
 	var copilotRuntime CopilotRuntime
 	if len(copilotRuntimes) > 1 {
 		return nil, errors.New("at most one Copilot runtime is allowed")
@@ -162,9 +176,20 @@ func NewMultiHarnessManager(state *store.Store, document config.Document, runtim
 	if len(copilotRuntimes) == 1 {
 		copilotRuntime = copilotRuntimes[0]
 	}
+	return NewAllHarnessManager(state, document, runtime, claudeRuntime, copilotRuntime, nil)
+}
+
+func NewAllHarnessManager(state *store.Store, document config.Document, runtime CodexRuntime, claudeRuntime ClaudeRuntime, copilotRuntime CopilotRuntime, openCodeRuntime OpenCodeRuntime) (*NativeManager, error) {
+	if state == nil || runtime == nil {
+		return nil, errors.New("manager store and Codex runtime are required")
+	}
+	if err := document.Validate(); err != nil {
+		return nil, err
+	}
 	return &NativeManager{
-		store: state, config: document, runtime: runtime, claudeRuntime: claudeRuntime, copilotRuntime: copilotRuntime,
+		store: state, config: document, runtime: runtime, claudeRuntime: claudeRuntime, copilotRuntime: copilotRuntime, openCodeRuntime: openCodeRuntime,
 		controls: make(map[string]*managedControl), claudeControls: make(map[string]*managedClaudeControl), copilotControls: make(map[string]*managedCopilotControl),
+		openCodeControls: make(map[string]*managedOpenCodeControl),
 	}, nil
 }
 
@@ -189,6 +214,12 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 			return failure("setup_required", "the requested adapter is recognized but not enabled by this manager")
 		}
 		return manager.spawnCopilot(ctx, request, profile)
+	}
+	if profile.Adapter == config.OpenCodeAdapterID {
+		if manager.openCodeRuntime == nil {
+			return failure("setup_required", "the requested adapter is recognized but not enabled by this manager")
+		}
+		return manager.spawnOpenCode(ctx, request, profile)
 	}
 	if profile.Adapter != config.CodexAdapterID {
 		return failure("setup_required", "the requested adapter is recognized but not yet enabled by this manager")
@@ -320,6 +351,15 @@ func (manager *NativeManager) Mutate(ctx context.Context, request MutationReques
 				return manager.acquireCopilot(ctx, request)
 			}
 			return manager.releaseCopilot(ctx, request)
+		}
+		if binding.AdapterID == managedopencode.AdapterID {
+			if manager.openCodeRuntime == nil {
+				return failure("setup_required", "the binding's OpenCode adapter is not enabled by this manager")
+			}
+			if request.Operation == "controller.acquire" {
+				return manager.acquireOpenCode(ctx, request)
+			}
+			return manager.releaseOpenCode(ctx, request)
 		}
 	}
 	switch request.Operation {

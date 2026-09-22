@@ -158,3 +158,44 @@ func (manager *NativeManager) cleanupCopilotControl(control *managedCopilotContr
 	_ = control.bridge.Close(ctx)
 	_ = control.controller.Close(ctx)
 }
+
+func (manager *NativeManager) retainOpenCodeControl(bindingID string, control *managedOpenCodeControl) {
+	manager.mu.Lock()
+	manager.openCodeControls[bindingID] = control
+	manager.mu.Unlock()
+	go manager.observeOpenCodeControlExit(bindingID, control)
+}
+
+func (manager *NativeManager) observeOpenCodeControlExit(bindingID string, control *managedOpenCodeControl) {
+	<-control.controller.Done()
+	for {
+		manager.mu.Lock()
+		if manager.openCodeControls[bindingID] != control {
+			manager.mu.Unlock()
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), persistenceTimeout)
+		binding, err := manager.store.Get(ctx, bindingID)
+		if err == nil && binding.ControllerState == "none" && binding.ActiveCommandID == "" {
+			delete(manager.openCodeControls, bindingID)
+			cancel()
+			manager.mu.Unlock()
+			return
+		}
+		if err == nil {
+			_, err = manager.store.ReconcileUnexpectedControllerExit(ctx, bindingID, binding.Revision, store.EvidenceOwnedProcessAbsent)
+		}
+		cancel()
+		if err == nil {
+			delete(manager.openCodeControls, bindingID)
+			manager.mu.Unlock()
+			return
+		}
+		manager.mu.Unlock()
+		if !errors.Is(err, store.ErrReserved) && !errors.Is(err, store.ErrRevision) {
+			return
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		<-timer.C
+	}
+}
