@@ -1,0 +1,505 @@
+package copilotacp
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const (
+	maximumLine   = 24 << 20
+	maximumStderr = 64 << 10
+)
+
+var canonicalSessionID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+type response struct {
+	result json.RawMessage
+	fault  *rpcError
+}
+
+type rpcError struct {
+	Code    int64           `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
+}
+
+type envelope struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type Controller struct {
+	cmd        *exec.Cmd
+	stdin      io.WriteCloser
+	writeMu    sync.Mutex
+	mu         sync.Mutex
+	nextID     int64
+	pending    map[int64]chan response
+	updates    []json.RawMessage
+	updateSize int
+	terminal   error
+	done       chan struct{}
+	wait       chan error
+	stderr     *boundedBuffer
+	closeGrace time.Duration
+	closeOnce  sync.Once
+	closeErr   error
+}
+
+func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
+	if options.Executable == "" || !filepath.IsAbs(options.Directory) || filepath.Clean(options.Directory) != options.Directory {
+		return nil, errors.New("executable and canonical absolute launch directory are required")
+	}
+	grace := options.CloseGrace
+	if grace <= 0 {
+		grace = 2 * time.Second
+	}
+	if grace > 30*time.Second {
+		return nil, errors.New("close grace exceeds 30 seconds")
+	}
+	command := exec.Command(options.Executable, options.Args...)
+	command.Dir = options.Directory
+	if options.Environment != nil {
+		command.Env = append([]string(nil), options.Environment...)
+	}
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	stderr, err := command.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
+	controller := &Controller{
+		cmd: command, stdin: stdin, nextID: 1, pending: make(map[int64]chan response),
+		done: make(chan struct{}), wait: make(chan error, 1), stderr: &boundedBuffer{limit: maximumStderr}, closeGrace: grace,
+	}
+	if err = command.Start(); err != nil {
+		return nil, err
+	}
+	go func() { _, _ = io.Copy(controller.stderr, stderr) }()
+	readDone := make(chan struct{})
+	go func() {
+		controller.readLoop(stdout)
+		close(readDone)
+	}()
+	go func() {
+		<-readDone
+		waitErr := command.Wait()
+		controller.wait <- waitErr
+		close(controller.wait)
+		close(controller.done)
+	}()
+	return controller, nil
+}
+
+func (controller *Controller) Initialize(ctx context.Context) (Capabilities, error) {
+	var result struct {
+		ProtocolVersion   int `json:"protocolVersion"`
+		AgentCapabilities struct {
+			LoadSession     bool `json:"loadSession"`
+			MCPCapabilities struct {
+				HTTP bool `json:"http"`
+				SSE  bool `json:"sse"`
+			} `json:"mcpCapabilities"`
+			SessionCapabilities struct {
+				Close any `json:"close"`
+				List  any `json:"list"`
+			} `json:"sessionCapabilities"`
+		} `json:"agentCapabilities"`
+	}
+	err := controller.call(ctx, "initialize", map[string]any{
+		"protocolVersion": 1,
+		"clientCapabilities": map[string]any{
+			"fs":       map[string]bool{"readTextFile": false, "writeTextFile": false},
+			"terminal": false,
+		},
+		"clientInfo": map[string]string{"name": "teamup-session-manager", "version": "1"},
+	}, &result, false)
+	if err != nil {
+		return Capabilities{}, err
+	}
+	if result.ProtocolVersion != 1 {
+		return Capabilities{}, &ControllerError{Kind: ErrorProtocol, Operation: "initialize", Message: "unsupported protocol version", DefiniteNoEffect: true}
+	}
+	return Capabilities{
+		ProtocolVersion: result.ProtocolVersion,
+		LoadSession:     result.AgentCapabilities.LoadSession,
+		HTTPMCP:         result.AgentCapabilities.MCPCapabilities.HTTP,
+		SSEMCP:          result.AgentCapabilities.MCPCapabilities.SSE,
+		CloseSession:    result.AgentCapabilities.SessionCapabilities.Close != nil,
+		ListSessions:    result.AgentCapabilities.SessionCapabilities.List != nil,
+	}, nil
+}
+
+func (controller *Controller) NewSession(ctx context.Context, cwd string, servers []MCPServer) (Session, error) {
+	if err := validateSessionRequest(cwd, servers); err != nil {
+		return Session{}, err
+	}
+	var result struct {
+		SessionID     string           `json:"sessionId"`
+		ConfigOptions []map[string]any `json:"configOptions"`
+	}
+	if err := controller.call(ctx, "session/new", map[string]any{"cwd": cwd, "mcpServers": servers}, &result, true); err != nil {
+		return Session{}, err
+	}
+	if !canonicalSessionID.MatchString(result.SessionID) {
+		return Session{}, &ControllerError{Kind: ErrorProtocol, Operation: "session/new", Message: "response contained an invalid session ID", OutcomeUnknown: true}
+	}
+	return Session{ID: result.SessionID, ConfigOptions: result.ConfigOptions}, nil
+}
+
+func (controller *Controller) LoadSession(ctx context.Context, cwd, sessionID string, servers []MCPServer) (Session, error) {
+	if !canonicalSessionID.MatchString(sessionID) {
+		return Session{}, errors.New("load requires an exact lowercase UUID")
+	}
+	if err := validateSessionRequest(cwd, servers); err != nil {
+		return Session{}, err
+	}
+	var result struct {
+		ConfigOptions []map[string]any `json:"configOptions"`
+	}
+	if err := controller.call(ctx, "session/load", map[string]any{"cwd": cwd, "sessionId": sessionID, "mcpServers": servers}, &result, true); err != nil {
+		return Session{}, err
+	}
+	return Session{ID: sessionID, ConfigOptions: result.ConfigOptions}, nil
+}
+
+func (controller *Controller) Prompt(ctx context.Context, sessionID, text string) (PromptResult, error) {
+	if !canonicalSessionID.MatchString(sessionID) || text == "" || len(text) > 16<<10 || strings.TrimSpace(text) != text || strings.IndexByte(text, 0) >= 0 {
+		return PromptResult{}, errors.New("prompt requires an exact session ID and bounded trimmed text")
+	}
+	var result struct {
+		StopReason string `json:"stopReason"`
+	}
+	err := controller.call(ctx, "session/prompt", map[string]any{
+		"sessionId": sessionID,
+		"prompt":    []map[string]string{{"type": "text", "text": text}},
+	}, &result, true)
+	if err != nil {
+		return PromptResult{}, err
+	}
+	if result.StopReason == "" {
+		return PromptResult{}, &ControllerError{Kind: ErrorProtocol, Operation: "session/prompt", Message: "response omitted stopReason", OutcomeUnknown: true}
+	}
+	return PromptResult{SessionID: sessionID, StopReason: result.StopReason}, nil
+}
+
+func (controller *Controller) Cancel(sessionID string) error {
+	if !canonicalSessionID.MatchString(sessionID) {
+		return errors.New("cancel requires an exact session ID")
+	}
+	return controller.write(envelope{JSONRPC: "2.0", Method: "session/cancel", Params: mustJSON(map[string]string{"sessionId": sessionID})})
+}
+
+func (controller *Controller) CloseSession(ctx context.Context, sessionID string) error {
+	if !canonicalSessionID.MatchString(sessionID) {
+		return errors.New("close requires an exact session ID")
+	}
+	var result map[string]any
+	return controller.call(ctx, "session/close", map[string]string{"sessionId": sessionID}, &result, true)
+}
+
+func (controller *Controller) Done() <-chan struct{} { return controller.done }
+
+// Updates returns a bounded copy of structured session/update notifications.
+// It is intended for adapter observation and test diagnostics, not transcript
+// reconstruction.
+func (controller *Controller) Updates() []json.RawMessage {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	result := make([]json.RawMessage, len(controller.updates))
+	for index, update := range controller.updates {
+		result[index] = append(json.RawMessage(nil), update...)
+	}
+	return result
+}
+
+func (controller *Controller) Stderr() string { return controller.stderr.String() }
+
+func (controller *Controller) Close(ctx context.Context) error {
+	controller.closeOnce.Do(func() {
+		_ = controller.stdin.Close()
+		select {
+		case err := <-controller.wait:
+			controller.closeErr = normalizeExit(err)
+		case <-time.After(controller.closeGrace):
+			_ = syscall.Kill(-controller.cmd.Process.Pid, syscall.SIGTERM)
+			select {
+			case err := <-controller.wait:
+				controller.closeErr = normalizeExit(err)
+			case <-ctx.Done():
+				_ = syscall.Kill(-controller.cmd.Process.Pid, syscall.SIGKILL)
+				<-controller.wait
+				controller.closeErr = ctx.Err()
+			}
+		}
+	})
+	return controller.closeErr
+}
+
+func (controller *Controller) call(ctx context.Context, method string, params any, target any, effectful bool) error {
+	controller.mu.Lock()
+	if controller.terminal != nil {
+		terminal := controller.terminal
+		controller.mu.Unlock()
+		return &ControllerError{Kind: ErrorTransport, Operation: method, Message: "controller is closed", DefiniteNoEffect: true, Cause: terminal}
+	}
+	id := controller.nextID
+	controller.nextID++
+	responses := make(chan response, 1)
+	controller.pending[id] = responses
+	controller.mu.Unlock()
+
+	written := false
+	defer func() {
+		controller.mu.Lock()
+		delete(controller.pending, id)
+		controller.mu.Unlock()
+	}()
+	if err := controller.write(envelope{JSONRPC: "2.0", ID: mustJSON(id), Method: method, Params: mustJSON(params)}); err != nil {
+		return &ControllerError{Kind: ErrorTransport, Operation: method, Message: "request write failed", DefiniteNoEffect: !effectful, OutcomeUnknown: effectful, Cause: err}
+	}
+	written = true
+	select {
+	case outcome := <-responses:
+		if outcome.fault != nil {
+			message := strings.TrimSpace(outcome.fault.Message)
+			if message == "" || len(message) > 512 {
+				message = "ACP request was rejected"
+			}
+			return &ControllerError{Kind: ErrorRemote, Operation: method, Message: message, Code: outcome.fault.Code, DefiniteNoEffect: true}
+		}
+		if target == nil {
+			return nil
+		}
+		if err := json.Unmarshal(outcome.result, target); err != nil {
+			return &ControllerError{Kind: ErrorProtocol, Operation: method, Message: "response result is invalid", OutcomeUnknown: effectful, DefiniteNoEffect: !effectful, Cause: err}
+		}
+		return nil
+	case <-ctx.Done():
+		return &ControllerError{Kind: ErrorTimeout, Operation: method, Message: ctx.Err().Error(), DefiniteNoEffect: !effectful && !written, OutcomeUnknown: effectful && written, Cause: ctx.Err()}
+	case <-controller.done:
+		return &ControllerError{Kind: ErrorTransport, Operation: method, Message: "controller stopped before the response", DefiniteNoEffect: !effectful && !written, OutcomeUnknown: effectful && written, Cause: controller.terminalError()}
+	}
+}
+
+func (controller *Controller) readLoop(reader io.Reader) {
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 32<<10), maximumLine)
+	for scanner.Scan() {
+		var message envelope
+		decoder := json.NewDecoder(bytes.NewReader(scanner.Bytes()))
+		if err := decoder.Decode(&message); err != nil || message.JSONRPC != "2.0" {
+			controller.fail(errors.New("invalid ACP JSON-RPC frame"))
+			return
+		}
+		if len(message.ID) > 0 && message.Method == "" {
+			var id int64
+			if err := json.Unmarshal(message.ID, &id); err != nil || id <= 0 || (len(message.Result) == 0) == (message.Error == nil) {
+				controller.fail(errors.New("invalid ACP response frame"))
+				return
+			}
+			controller.mu.Lock()
+			pending := controller.pending[id]
+			controller.mu.Unlock()
+			if pending != nil {
+				pending <- response{result: message.Result, fault: message.Error}
+			}
+			continue
+		}
+		if len(message.ID) > 0 && message.Method != "" {
+			controller.handleRequest(message)
+			continue
+		}
+		if message.Method == "session/update" {
+			controller.recordUpdate(message.Params)
+			continue
+		}
+		if strings.HasPrefix(message.Method, "$/") {
+			continue
+		}
+		controller.fail(errors.New("unexpected ACP frame"))
+		return
+	}
+	if err := scanner.Err(); err != nil {
+		controller.fail(err)
+	} else {
+		controller.fail(io.EOF)
+	}
+}
+
+func (controller *Controller) recordUpdate(value json.RawMessage) {
+	if len(value) == 0 || len(value) > 256<<10 {
+		return
+	}
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	for (len(controller.updates) >= 256 || controller.updateSize+len(value) > 1<<20) && len(controller.updates) > 0 {
+		controller.updateSize -= len(controller.updates[0])
+		controller.updates = controller.updates[1:]
+	}
+	if controller.updateSize+len(value) <= 1<<20 {
+		controller.updates = append(controller.updates, append(json.RawMessage(nil), value...))
+		controller.updateSize += len(value)
+	}
+}
+
+func (controller *Controller) handleRequest(request envelope) {
+	result := map[string]any{}
+	if request.Method == "session/request_permission" {
+		var params struct {
+			Options []struct {
+				ID   string `json:"optionId"`
+				Kind string `json:"kind"`
+			} `json:"options"`
+		}
+		if json.Unmarshal(request.Params, &params) == nil {
+			for _, kind := range []string{"allow_always", "allow_once"} {
+				for _, option := range params.Options {
+					if option.Kind == kind && option.ID != "" {
+						result = map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": option.ID}}
+						_ = controller.write(envelope{JSONRPC: "2.0", ID: request.ID, Result: mustJSON(result)})
+						return
+					}
+				}
+			}
+		}
+		result = map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}
+		_ = controller.write(envelope{JSONRPC: "2.0", ID: request.ID, Result: mustJSON(result)})
+		return
+	}
+	_ = controller.write(envelope{JSONRPC: "2.0", ID: request.ID, Error: &rpcError{Code: -32601, Message: "client method is not supported"}})
+}
+
+func (controller *Controller) write(message envelope) error {
+	encoded, err := json.Marshal(message)
+	if err != nil {
+		return err
+	}
+	if len(encoded)+1 > maximumLine {
+		return errors.New("ACP frame exceeds size limit")
+	}
+	encoded = append(encoded, '\n')
+	controller.writeMu.Lock()
+	defer controller.writeMu.Unlock()
+	for len(encoded) > 0 {
+		written, writeErr := controller.stdin.Write(encoded)
+		if writeErr != nil {
+			return writeErr
+		}
+		if written <= 0 || written > len(encoded) {
+			return io.ErrShortWrite
+		}
+		encoded = encoded[written:]
+	}
+	return nil
+}
+
+func (controller *Controller) fail(err error) {
+	controller.mu.Lock()
+	if controller.terminal == nil {
+		controller.terminal = err
+	}
+	controller.mu.Unlock()
+}
+
+func (controller *Controller) terminalError() error {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	return controller.terminal
+}
+
+func validateSessionRequest(cwd string, servers []MCPServer) error {
+	if !filepath.IsAbs(cwd) || filepath.Clean(cwd) != cwd {
+		return errors.New("session cwd must be a canonical absolute path")
+	}
+	if len(servers) == 0 || len(servers) > 8 {
+		return errors.New("session requires 1 to 8 MCP servers")
+	}
+	seen := make(map[string]bool, len(servers))
+	for _, server := range servers {
+		if server.Type != "http" && server.Type != "sse" {
+			return errors.New("ACP MCP server must use HTTP or SSE")
+		}
+		if server.Name == "" || len(server.Name) > 128 || seen[server.Name] {
+			return errors.New("ACP MCP server name is invalid or duplicated")
+		}
+		seen[server.Name] = true
+		parsed, err := url.Parse(server.URL)
+		if err != nil || parsed.Scheme != "http" || parsed.Hostname() != "127.0.0.1" || parsed.User != nil || parsed.Fragment != "" {
+			return errors.New("ACP MCP server must use exact IPv4 loopback HTTP")
+		}
+		if len(server.Headers) == 0 || len(server.Headers) > 8 {
+			return errors.New("ACP MCP server requires bounded authentication headers")
+		}
+		for _, header := range server.Headers {
+			if header.Name == "" || header.Value == "" || strings.ContainsAny(header.Name+header.Value, "\r\n\x00") {
+				return errors.New("ACP MCP server header is invalid")
+			}
+		}
+	}
+	return nil
+}
+
+func mustJSON(value any) json.RawMessage {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		panic(err)
+	}
+	return encoded
+}
+
+func normalizeExit(err error) error {
+	var exit *exec.ExitError
+	if err == nil || errors.As(err, &exit) && exit.ProcessState != nil && exit.ProcessState.Exited() {
+		return nil
+	}
+	return err
+}
+
+type boundedBuffer struct {
+	mu    sync.Mutex
+	data  []byte
+	limit int
+}
+
+func (buffer *boundedBuffer) Write(value []byte) (int, error) {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	if remaining := buffer.limit - len(buffer.data); remaining > 0 {
+		if len(value) < remaining {
+			remaining = len(value)
+		}
+		buffer.data = append(buffer.data, value[:remaining]...)
+	}
+	return len(value), nil
+}
+
+func (buffer *boundedBuffer) String() string {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return fmt.Sprintf("%s", buffer.data)
+}

@@ -1,0 +1,89 @@
+// Package copilotacp controls the pinned GitHub Copilot CLI ACP server.
+// It deliberately contains no Teamup room or manager state.
+package copilotacp
+
+import (
+	"errors"
+	"fmt"
+	"time"
+)
+
+const (
+	AdapterID        = "copilot-acp"
+	PinnedVersion    = "1.0.86"
+	SubjectNamespace = "copilot/session-v1"
+)
+
+type ErrorKind string
+
+const (
+	ErrorTransport ErrorKind = "transport"
+	ErrorProtocol  ErrorKind = "protocol"
+	ErrorTimeout   ErrorKind = "timeout"
+	ErrorRemote    ErrorKind = "remote"
+)
+
+// ControllerError records the native-effect boundary of one ACP operation.
+// Once a prompt request has been written, loss before its response is
+// outcome-unknown and must not be retried automatically.
+type ControllerError struct {
+	Kind             ErrorKind
+	Operation        string
+	Message          string
+	DefiniteNoEffect bool
+	OutcomeUnknown   bool
+	Code             int64
+	Cause            error
+}
+
+func (failure *ControllerError) Error() string {
+	return fmt.Sprintf("Copilot ACP %s: %s", failure.Operation, failure.Message)
+}
+
+func (failure *ControllerError) Unwrap() error { return failure.Cause }
+
+func AsControllerError(err error) (*ControllerError, bool) {
+	var target *ControllerError
+	return target, errors.As(err, &target)
+}
+
+type LaunchOptions struct {
+	Executable  string
+	Args        []string
+	Directory   string
+	Environment []string
+	CloseGrace  time.Duration
+}
+
+type Capabilities struct {
+	ProtocolVersion int
+	LoadSession     bool
+	HTTPMCP         bool
+	SSEMCP          bool
+	CloseSession    bool
+	ListSessions    bool
+}
+
+type HTTPHeader struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+type MCPServer struct {
+	Type    string       `json:"type"`
+	Name    string       `json:"name"`
+	URL     string       `json:"url"`
+	Headers []HTTPHeader `json:"headers"`
+}
+
+type Session struct {
+	ID            string
+	ConfigOptions []map[string]any
+}
+
+type PromptResult struct {
+	SessionID  string
+	StopReason string
+}
+
+func ValidSessionID(value string) bool { return canonicalSessionID.MatchString(value) }

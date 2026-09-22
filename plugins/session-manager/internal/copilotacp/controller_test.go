@@ -1,0 +1,169 @@
+package copilotacp
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const fixtureSessionID = "11111111-1111-4111-8111-111111111111"
+
+func TestControllerCreateLoadPromptPermissionAndClose(t *testing.T) {
+	controller := launchFixture(t, "normal")
+	capabilities, err := controller.Initialize(testContext(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if capabilities.ProtocolVersion != 1 || !capabilities.LoadSession || !capabilities.HTTPMCP || !capabilities.SSEMCP || !capabilities.CloseSession || !capabilities.ListSessions {
+		t.Fatalf("capabilities = %#v", capabilities)
+	}
+	server := fixtureServer()
+	session, err := controller.NewSession(testContext(t), t.TempDir(), []MCPServer{server})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.ID != fixtureSessionID || len(session.ConfigOptions) != 1 {
+		t.Fatalf("session = %#v", session)
+	}
+	loaded, err := controller.LoadSession(testContext(t), filepath.Clean(t.TempDir()), fixtureSessionID, []MCPServer{server})
+	if err != nil || loaded.ID != fixtureSessionID {
+		t.Fatalf("load = %#v, %v", loaded, err)
+	}
+	result, err := controller.Prompt(testContext(t), fixtureSessionID, "call the Teamup attach tool")
+	if err != nil || result.SessionID != fixtureSessionID || result.StopReason != "end_turn" {
+		t.Fatalf("prompt = %#v, %v", result, err)
+	}
+	if err = controller.Cancel(fixtureSessionID); err != nil {
+		t.Fatal(err)
+	}
+	if err = controller.CloseSession(testContext(t), fixtureSessionID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestControllerPromptLossIsOutcomeUnknown(t *testing.T) {
+	controller := launchFixture(t, "drop-prompt")
+	if _, err := controller.Initialize(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := controller.Prompt(testContext(t), fixtureSessionID, "one native effect")
+	failure, ok := AsControllerError(err)
+	if !ok || !failure.OutcomeUnknown || failure.DefiniteNoEffect {
+		t.Fatalf("prompt loss = %#v, %v", failure, err)
+	}
+}
+
+func TestControllerRejectsUnsafeSessionInputBeforeWrite(t *testing.T) {
+	controller := launchFixture(t, "normal")
+	for _, test := range []struct {
+		name    string
+		cwd     string
+		servers []MCPServer
+	}{
+		{"relative cwd", ".", []MCPServer{fixtureServer()}},
+		{"no server", t.TempDir(), nil},
+		{"non-loopback", t.TempDir(), []MCPServer{{Type: "http", Name: "teamup", URL: "http://localhost:1/mcp", Headers: []HTTPHeader{{Name: "Authorization", Value: "Bearer x"}}}}},
+		{"no auth header", t.TempDir(), []MCPServer{{Type: "http", Name: "teamup", URL: "http://127.0.0.1:1/mcp"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := controller.NewSession(testContext(t), test.cwd, test.servers); err == nil {
+				t.Fatal("invalid session request succeeded")
+			}
+		})
+	}
+}
+
+func fixtureServer() MCPServer {
+	return MCPServer{Type: "http", Name: "teamup", URL: "http://127.0.0.1:54321/mcp", Headers: []HTTPHeader{{Name: "Authorization", Value: "Bearer fixture"}}}
+}
+
+func launchFixture(t *testing.T, mode string) *Controller {
+	t.Helper()
+	controller, err := Launch(context.Background(), LaunchOptions{
+		Executable: os.Args[0], Args: []string{"-test.run=^TestACPHelperProcess$"}, Directory: t.TempDir(),
+		Environment: append(os.Environ(), "TEAMUP_ACP_HELPER=1", "TEAMUP_ACP_HELPER_MODE="+mode), CloseGrace: time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = controller.Close(ctx)
+	})
+	return controller
+}
+
+func testContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+func TestACPHelperProcess(t *testing.T) {
+	if os.Getenv("TEAMUP_ACP_HELPER") != "1" {
+		return
+	}
+	reader := bufio.NewScanner(os.Stdin)
+	writer := json.NewEncoder(os.Stdout)
+	for reader.Scan() {
+		var request envelope
+		if json.Unmarshal(reader.Bytes(), &request) != nil {
+			os.Exit(9)
+		}
+		if request.Method == "session/cancel" {
+			continue
+		}
+		var id int64
+		if json.Unmarshal(request.ID, &id) != nil {
+			os.Exit(8)
+		}
+		switch request.Method {
+		case "initialize":
+			writeFixtureResult(writer, id, map[string]any{
+				"protocolVersion": 1,
+				"agentCapabilities": map[string]any{
+					"loadSession": true, "mcpCapabilities": map[string]bool{"http": true, "sse": true},
+					"sessionCapabilities": map[string]any{"close": map[string]any{}, "list": map[string]any{}},
+				},
+			})
+		case "session/new":
+			writeFixtureResult(writer, id, map[string]any{"sessionId": fixtureSessionID, "configOptions": []any{map[string]any{"id": "model"}}})
+		case "session/load":
+			writeFixtureResult(writer, id, map[string]any{})
+		case "session/prompt":
+			if os.Getenv("TEAMUP_ACP_HELPER_MODE") == "drop-prompt" {
+				os.Exit(0)
+			}
+			permissionID := id + 1000
+			_ = writer.Encode(map[string]any{
+				"jsonrpc": "2.0", "id": permissionID, "method": "session/request_permission",
+				"params": map[string]any{"sessionId": fixtureSessionID, "toolCall": map[string]any{"toolCallId": "tool-1"}, "options": []any{map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_always"}}},
+			})
+			if !reader.Scan() {
+				os.Exit(7)
+			}
+			var permission envelope
+			if json.Unmarshal(reader.Bytes(), &permission) != nil || string(permission.ID) != fmt.Sprint(permissionID) || !strings.Contains(string(permission.Result), `"optionId":"allow"`) {
+				os.Exit(6)
+			}
+			writeFixtureResult(writer, id, map[string]string{"stopReason": "end_turn"})
+		case "session/close":
+			writeFixtureResult(writer, id, map[string]any{})
+		default:
+			_ = writer.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32601, "message": "not found"}})
+		}
+	}
+	os.Exit(0)
+}
+
+func writeFixtureResult(writer *json.Encoder, id int64, result any) {
+	_ = writer.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+}

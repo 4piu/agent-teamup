@@ -199,6 +199,14 @@ func runCopilotConnector(args []string, stdin io.Reader, stdout, stderr io.Write
 		}
 		return ExitOK
 	}
+	if len(args) == 5 && args[0] == "tool" && args[1] == "--session-id" && args[3] == "--method" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := copilot.RunManagedTool(ctx, stdin, stdout, args[2], args[4]); err != nil && !errors.Is(err, context.Canceled) {
+			return commandError(stderr, "run managed Copilot connector tool", err)
+		}
+		return ExitOK
+	}
 	return usageError(stderr, "usage: teamup connector copilot install|uninstall [--dry-run] | bridge")
 }
 
