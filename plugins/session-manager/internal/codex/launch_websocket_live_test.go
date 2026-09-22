@@ -223,6 +223,98 @@ func TestLiveCodexExternalTUI(t *testing.T) {
 	secondStopped = true
 }
 
+// TestLiveCodexExternalTUIApprovalPolicyPinned proves that resume-time TUI
+// flags cannot silently replace the managed thread's persisted permission
+// policy. That makes command/file approval routing unreachable in the first
+// attachable profile, which pins never/full-access at thread creation.
+func TestLiveCodexExternalTUIApprovalPolicyPinned(t *testing.T) {
+	if os.Getenv("TEAMUP_RUN_CODEX_APPROVAL_ROUTING_LIVE") != "1" {
+		t.Skip("set TEAMUP_RUN_CODEX_APPROVAL_ROUTING_LIVE=1 to run the account-backed Codex approval-policy gate")
+	}
+	binaryName := os.Getenv("TEAMUP_CODEX_APPROVAL_ROUTING_BINARY")
+	if binaryName == "" {
+		binaryName = "codex"
+	}
+	expectedVersion := os.Getenv("TEAMUP_CODEX_APPROVAL_ROUTING_VERSION")
+	if expectedVersion == "" {
+		expectedVersion = PinnedVersion
+	}
+	binary, err := exec.LookPath(binaryName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err = filepath.Abs(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateCtx, cancelGate := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancelGate()
+	workspace := privateDir(t)
+	controller, err := LaunchUnix(gateCtx, LaunchOptions{
+		Executable: binary, Args: []string{"app-server"}, Directory: workspace,
+		Environment: os.Environ(), ExpectedVersion: expectedVersion,
+		ConnectTimeout: 5 * time.Second, CloseGrace: 3 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close(context.Background())
+	model, effort, err := cheapestLiveModel(gateCtx, controller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, err := controller.Start(gateCtx, StartOptions{
+		CWD: workspace, Model: model, ReasoningEffort: effort,
+		Sandbox: "danger-full-access", BaseInstructions: "Follow the user's test instruction literally and briefly.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := deleteLiveThread(binary, workspace, expectedVersion, started.Thread.ID, controller, false); err != nil {
+			t.Errorf("delete approval-routing thread: %v", err)
+		}
+	}()
+	bootstrap, err := controller.StartOnboarding(gateCtx, started.Thread.ID, "teamup-live-approval-bootstrap", "Reply exactly READY.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if terminal, waitErr := controller.WaitTurnTerminal(gateCtx, started.Thread.ID, bootstrap.ID); waitErr != nil || terminal.Status != "completed" {
+		t.Fatalf("approval bootstrap=%+v err=%v", terminal, waitErr)
+	}
+
+	tui, output, err := startCodexRemoteTUI(binary, workspace, controller.UnixSocketPath(), started.Thread.ID,
+		"--sandbox", "read-only", "--ask-for-approval", "on-request")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	defer func() {
+		if !stopped {
+			_ = tui.stop(3 * time.Second)
+		}
+	}()
+	if err = tui.mustRemainRunning(1500 * time.Millisecond); err != nil {
+		t.Fatalf("approval TUI did not attach: %v; output=%q", err, output.redactedTail(controller.UnixSocketPath()))
+	}
+	if !output.waitFor(5*time.Second, "YOLO mode") {
+		t.Fatalf("external TUI did not retain the managed permission policy; output=%q", output.redactedTail(controller.UnixSocketPath()))
+	}
+	select {
+	case <-controller.Done():
+		t.Fatal("Teamup controller failed while the external TUI loaded the pinned permission policy")
+	default:
+	}
+	if err = tui.stop(3 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	stopped = true
+	thread, err := controller.Read(gateCtx, started.Thread.ID, false)
+	if err != nil || thread.Status.Type != "idle" {
+		t.Fatalf("post-approval cleanup thread=%+v err=%v", thread, err)
+	}
+}
+
 func deleteLiveThread(binary, workspace, expectedVersion, threadID string, existing *Controller, existingClosed bool) error {
 	cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelCleanup()
@@ -282,7 +374,7 @@ type liveTUIProcess struct {
 	once    sync.Once
 }
 
-func startCodexRemoteTUI(binary, workspace, socketPath, threadID string) (*liveTUIProcess, *boundedLiveOutput, error) {
+func startCodexRemoteTUI(binary, workspace, socketPath, threadID string, options ...string) (*liveTUIProcess, *boundedLiveOutput, error) {
 	masterFD, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open PTY master: %w", err)
@@ -310,7 +402,10 @@ func startCodexRemoteTUI(binary, workspace, socketPath, threadID string) (*liveT
 	}
 	defer slave.Close()
 
-	command := exec.Command(binary, "resume", "--remote", "unix://"+socketPath, "--no-alt-screen", threadID)
+	arguments := []string{"resume", "--remote", "unix://" + socketPath, "--no-alt-screen"}
+	arguments = append(arguments, options...)
+	arguments = append(arguments, threadID)
+	command := exec.Command(binary, arguments...)
 	command.Dir = workspace
 	command.Env = append(os.Environ(), "TERM=xterm-256color")
 	command.Stdin, command.Stdout, command.Stderr = slave, slave, slave
