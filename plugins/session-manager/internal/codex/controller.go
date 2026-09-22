@@ -1,7 +1,6 @@
 package codex
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,7 +54,7 @@ type pendingResponse struct {
 
 type Controller struct {
 	cmd                  *exec.Cmd
-	stdin                io.WriteCloser
+	transport            messageTransport
 	writeMu              sync.Mutex
 	mu                   sync.Mutex
 	nextID               int64
@@ -113,12 +112,12 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	controller := &Controller{cmd: cmd, stdin: stdin, nextID: 1, pending: make(map[string]chan pendingResponse), notify: make(chan struct{}), wait: make(chan error, 1), done: make(chan struct{}), closeGrace: options.CloseGrace, stderr: &boundedBuffer{limit: maximumStderr}, observed: make(map[string]ControllerObservation), expectedVersion: expectedVersion}
+	controller := &Controller{cmd: cmd, transport: newLineTransport(stdout, stdin), nextID: 1, pending: make(map[string]chan pendingResponse), notify: make(chan struct{}), wait: make(chan error, 1), done: make(chan struct{}), closeGrace: options.CloseGrace, stderr: &boundedBuffer{limit: maximumStderr}, observed: make(map[string]ControllerObservation), expectedVersion: expectedVersion}
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
 	go func() { _, _ = io.Copy(controller.stderr, stderr) }()
-	go controller.readLoop(stdout)
+	go controller.readLoop()
 	go func() {
 		err := cmd.Wait()
 		if err == nil {
@@ -414,7 +413,9 @@ func (c *Controller) Done() <-chan struct{} { return c.done }
 
 func (c *Controller) Close(ctx context.Context) error {
 	c.closeOnce.Do(func() {
-		_ = c.stdin.Close()
+		if c.transport != nil {
+			_ = c.transport.Close()
+		}
 		timer := time.NewTimer(c.closeGrace)
 		defer timer.Stop()
 		select {
@@ -503,15 +504,23 @@ func (c *Controller) write(value any) error {
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	_, err = c.stdin.Write(append(data, '\n'))
-	return err
+	if c.transport == nil {
+		return errors.New("App Server transport is unavailable")
+	}
+	return c.transport.WriteMessage(data)
 }
 
-func (c *Controller) readLoop(reader io.Reader) {
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 4096), maximumLine)
-	for scanner.Scan() {
-		line := append([]byte(nil), scanner.Bytes()...)
+func (c *Controller) readLoop() {
+	for {
+		if c.transport == nil {
+			c.fail(errors.New("App Server transport is unavailable"))
+			return
+		}
+		line, err := c.transport.ReadMessage()
+		if err != nil {
+			c.fail(err)
+			return
+		}
 		var header struct {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
@@ -569,11 +578,6 @@ func (c *Controller) readLoop(reader io.Reader) {
 		c.notify = make(chan struct{})
 		c.mu.Unlock()
 	}
-	err := scanner.Err()
-	if err == nil {
-		err = io.EOF
-	}
-	c.fail(err)
 }
 func (c *Controller) fail(err error) {
 	c.mu.Lock()

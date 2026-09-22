@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -804,8 +805,8 @@ func TestWireEnvelopeAndVersionValidation(t *testing.T) {
 		}
 	}
 	for _, line := range []string{`{"id":1,"method":"server/request","result":{}}`, `{"id":"one","result":{}}`, `{"id":null,"result":{}}`, `{"id":0,"result":{}}`, `{"id":1.5,"result":{}}`, `{"id":1,"result":{},"error":{"code":-1,"message":"both"}}`, `{"id":1}`} {
-		controller := &Controller{pending: make(map[string]chan pendingResponse), notify: make(chan struct{}, 1)}
-		controller.readLoop(strings.NewReader(line + "\n"))
+		controller := &Controller{pending: make(map[string]chan pendingResponse), notify: make(chan struct{}, 1), transport: newLineTransport(strings.NewReader(line+"\n"), nopWriteCloser{Writer: io.Discard})}
+		controller.readLoop()
 		controller.mu.Lock()
 		err := controller.terminalErr
 		controller.mu.Unlock()

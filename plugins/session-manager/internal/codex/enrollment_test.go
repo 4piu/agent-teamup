@@ -233,13 +233,13 @@ func TestControllerResolveThreadReferenceUsesThreadListWireContract(t *testing.T
 		_ = responseReader.Close()
 	})
 	controller := &Controller{
-		stdin:    requestWriter,
-		nextID:   1,
-		pending:  make(map[string]chan pendingResponse),
-		notify:   make(chan struct{}),
-		observed: make(map[string]ControllerObservation),
+		transport: newLineTransport(responseReader, requestWriter),
+		nextID:    1,
+		pending:   make(map[string]chan pendingResponse),
+		notify:    make(chan struct{}),
+		observed:  make(map[string]ControllerObservation),
 	}
-	go controller.readLoop(responseReader)
+	go controller.readLoop()
 	serverResult := make(chan error, 1)
 	go func() {
 		line, err := bufio.NewReader(requestReader).ReadBytes('\n')

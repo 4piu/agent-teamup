@@ -1,0 +1,48 @@
+package codex
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+)
+
+type nopWriteCloser struct{ io.Writer }
+
+func (writer nopWriteCloser) Close() error { return nil }
+
+func TestLineTransportPreservesMessageBoundaries(t *testing.T) {
+	var output bytes.Buffer
+	transport := newLineTransport(strings.NewReader("{\"id\":1}\n{\"method\":\"ready\"}\n"), nopWriteCloser{Writer: &output})
+	first, err := transport.ReadMessage()
+	if err != nil || string(first) != `{"id":1}` {
+		t.Fatalf("first message=%q err=%v", first, err)
+	}
+	second, err := transport.ReadMessage()
+	if err != nil || string(second) != `{"method":"ready"}` {
+		t.Fatalf("second message=%q err=%v", second, err)
+	}
+	if _, err = transport.ReadMessage(); !errors.Is(err, io.EOF) {
+		t.Fatalf("terminal read=%v", err)
+	}
+	if err = transport.WriteMessage([]byte(`{"id":2,"result":{}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if output.String() != "{\"id\":2,\"result\":{}}\n" {
+		t.Fatalf("framed output=%q", output.String())
+	}
+}
+
+func TestLineTransportRejectsInvalidSizes(t *testing.T) {
+	transport := newLineTransport(strings.NewReader(strings.Repeat("x", maximumLine+1)+"\n"), nopWriteCloser{Writer: io.Discard})
+	if _, err := transport.ReadMessage(); err == nil {
+		t.Fatal("oversized input was accepted")
+	}
+	if err := transport.WriteMessage(nil); err == nil {
+		t.Fatal("empty output was accepted")
+	}
+	if err := transport.WriteMessage(bytes.Repeat([]byte{'x'}, maximumLine+1)); err == nil {
+		t.Fatal("oversized output was accepted")
+	}
+}
