@@ -106,9 +106,9 @@ native session or unloading the project plugin closes that bridge and makes the
 member offline; a later exact-session prompt or Teamup tool may reconnect the
 same member. If the OpenCode event stream fails, the connector stops its
 bridges instead of continuing to advertise an unprovable steer receipt. Reload
-the project location after checking OpenCode logs. A queue/steer delivery that
-had crossed its native effect fence remains `outcome_unknown` and is not
-automatically retried.
+the project location after checking OpenCode logs. A queue, steer, or
+interrupt-and-steer delivery that had crossed its native effect fence remains
+`outcome_unknown` and is not automatically retried.
 
 ## Restore a pre-migration database snapshot
 

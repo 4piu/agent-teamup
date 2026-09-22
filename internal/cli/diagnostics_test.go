@@ -106,7 +106,7 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	for _, connector := range report.Connectors {
 		expectedMethods := 1
 		if connector.AdapterID == teamupopencode.AdapterID {
-			expectedMethods = 2
+			expectedMethods = 3
 		}
 		if connector.InstallState != "installed" || connector.AuthorizationState != "authorized" ||
 			connector.EvidenceStatus != "passing" || len(connector.Methods) != expectedMethods {
@@ -134,7 +134,7 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		"GitHub Copilot CLI 1.0.86 on linux/amd64", "copilot/enqueue-message v1",
 		"teamup.opencode/1: install installed; authorization authorized",
 		"OpenCode 2.0.10 on linux/amd64", "persistent root-session project plugin",
-		"opencode/queue-message v1", "opencode/steer-message v1",
+		"opencode/queue-message v1", "opencode/steer-message v1", "opencode/interrupt-and-steer v1",
 	} {
 		if !strings.Contains(human, expected) {
 			t.Fatalf("human output missing %q: %q", expected, human)

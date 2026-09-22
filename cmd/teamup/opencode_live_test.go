@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-func TestLiveOpenCodePersistentNativeQueueAndSteer(t *testing.T) {
+func TestLiveOpenCodePersistentNativeDeliveryMethods(t *testing.T) {
 	if os.Getenv("TEAMUP_RUN_OPENCODE_NATIVE_LIVE") != "1" {
 		t.Skip("set TEAMUP_RUN_OPENCODE_NATIVE_LIVE=1 to run the model-free OpenCode native-delivery gate")
 	}
@@ -250,7 +250,7 @@ func TestLiveOpenCodePersistentNativeQueueAndSteer(t *testing.T) {
 		t.Fatal("global channel is missing")
 	}
 	snapshot := harness.mustRun(t, projectPath, "chat", "snapshot", "--json")
-	for _, method := range []string{QueueMethodIDForLive, SteerMethodIDForLive} {
+	for _, method := range []string{QueueMethodIDForLive, SteerMethodIDForLive, InterruptSteerMethodIDForLive} {
 		if !strings.Contains(snapshot, `"method_id":"`+method+`"`) {
 			t.Fatalf("snapshot omitted %s: %s", method, snapshot)
 		}
@@ -259,11 +259,12 @@ func TestLiveOpenCodePersistentNativeQueueAndSteer(t *testing.T) {
 	for _, deliveryTest := range []struct {
 		method, marker, terminalCode string
 	}{
-		// Prove steer while the model-free session is idle. Its native delivered
-		// event is emitted before provider execution begins. Queue admission is
-		// deliberately second because its resumed turn may remain busy at an
-		// unavailable provider, which would correctly delay later steering.
+		// Prove direct steer while idle, then use the composite to interrupt that
+		// resumed turn if it remains active at an unavailable provider. The
+		// composite also wakes its pending steer when the prior turn has already
+		// ended, so either native race has one exact delivered receipt.
 		{SteerMethodIDForLive, "OpenCode steer native gate.", "native_steer_delivered"},
+		{InterruptSteerMethodIDForLive, "OpenCode interrupt-and-steer native gate.", "native_interrupt_steer_delivered"},
 		{QueueMethodIDForLive, "OpenCode queue native gate.", "native_queue_admitted"},
 	} {
 		admissionJSON := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
@@ -284,6 +285,9 @@ func TestLiveOpenCodePersistentNativeQueueAndSteer(t *testing.T) {
 			if strings.Contains(shown, `"state":"succeeded"`) {
 				if !strings.Contains(shown, `"terminal_code":"`+deliveryTest.terminalCode+`"`) || !strings.Contains(shown, `"native_message_id":"msg_teamup_`) {
 					t.Fatalf("invalid successful delivery: %s", shown)
+				}
+				if deliveryTest.method == InterruptSteerMethodIDForLive && !strings.Contains(shown, `"interrupted":true`) {
+					t.Fatalf("interrupt composite did not prove an active native interruption: %s", shown)
 				}
 				break
 			}
@@ -320,8 +324,9 @@ func TestLiveOpenCodePersistentNativeQueueAndSteer(t *testing.T) {
 }
 
 const (
-	QueueMethodIDForLive = "opencode/queue-message"
-	SteerMethodIDForLive = "opencode/steer-message"
+	QueueMethodIDForLive          = "opencode/queue-message"
+	SteerMethodIDForLive          = "opencode/steer-message"
+	InterruptSteerMethodIDForLive = "opencode/interrupt-and-steer"
 )
 
 func TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation(t *testing.T) {

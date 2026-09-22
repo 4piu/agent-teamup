@@ -29,10 +29,11 @@ type ProfileEvidence struct {
 var profileEvidence = ProfileEvidence{
 	AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 	Harness: "OpenCode", HarnessVersion: "2.0.10", Platform: "linux/amd64",
-	Surface:        "persistent root-session project plugin with native durable inbox delivery",
+	Surface:        "persistent root-session project plugin with native queue, steer, and interrupt-and-steer delivery",
 	EvidenceStatus: "passing", EvidenceDate: "2026-09-22", Methods: []MethodEvidence{
 		{MethodID: QueueMethodID, ContractVersion: 1, SuccessBoundary: "OpenCode durably admitted the exact message to the bound session queue."},
 		{MethodID: SteerMethodID, ContractVersion: 1, SuccessBoundary: "OpenCode promoted the exact message as steering input for the bound session."},
+		{MethodID: InterruptSteerMethodID, ContractVersion: 1, SuccessBoundary: "OpenCode admitted the exact steering message, requested interrupt-and-resume, and promoted that message; the receipt reports whether an active execution was interrupted."},
 	},
 }
 

@@ -35,7 +35,7 @@ func TestBootstrapInstallUpdateIdempotentAndUninstall(t *testing.T) {
 		[]byte(`const teamupExecutable = "/opt/teamup/bin/teamup";`),
 		[]byte(`ctx.tool.transform`), []byte(`ctx.session.hook("prompt"`), []byte(`ctx.event.subscribe`),
 		[]byte(`context.sessionID`), []byte(`["connector", "opencode", "bridge"]`),
-		[]byte(`delivery: claimed.delivery`), []byte(`resume: true`), []byte(`session.inbox.delivered`),
+		[]byte(`delivery: claimed.delivery`), []byte(`ctx.session.interrupt`), []byte(`session.inbox.delivered`),
 		[]byte(`return async () =>`),
 	} {
 		if !bytes.Contains(installed, expected) {
@@ -278,7 +278,7 @@ process.stdout.write(JSON.stringify({ prompt: event.prompt.text, status: JSON.pa
 	}
 }
 
-func TestGeneratedPluginExecutesNativeQueueAndCorrelatedSteer(t *testing.T) {
+func TestGeneratedPluginExecutesQueueSteerAndInterruptComposite(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is unavailable")
@@ -290,8 +290,9 @@ func TestGeneratedPluginExecutesNativeQueueAndCorrelatedSteer(t *testing.T) {
 const fs = require("node:fs");
 const frames = process.env.TEAMUP_TEST_FRAMES;
 const claims = [
-  { generation: "gen-1", delivery_id: "del_queue", prompt: "queue work", native_message_id: "msg_teamup_queue", delivery: "queue" },
-  { generation: "gen-1", delivery_id: "del_steer", prompt: "steer work", native_message_id: "msg_teamup_steer", delivery: "steer" },
+  { generation: "gen-1", delivery_id: "del_queue", prompt: "queue work", native_message_id: "msg_teamup_queue", delivery: "queue", operation: "queue" },
+  { generation: "gen-1", delivery_id: "del_steer", prompt: "steer work", native_message_id: "msg_teamup_steer", delivery: "steer", operation: "steer" },
+  { generation: "gen-1", delivery_id: "del_interrupt", prompt: "interrupt work", native_message_id: "msg_teamup_interrupt", delivery: "steer", operation: "interrupt_and_steer" },
 ];
 let claim = 0;
 let input = "";
@@ -344,6 +345,8 @@ const queuedEvents = [];
 let eventWake;
 let promptHook;
 const nativeCalls = [];
+const interruptCalls = [];
+let deferredSteer;
 function publish(event) { queuedEvents.push(event); if (eventWake) { const wake = eventWake; eventWake = undefined; wake(); } }
 function eventStream(signal) { return { async *[Symbol.asyncIterator]() {
   while (!signal.aborted) {
@@ -360,8 +363,15 @@ const ctx = {
       const event = { sessionID: input.sessionID, messageID: input.id, prompt: { text: input.text }, metadata: input.metadata, delivery: input.delivery };
       await promptHook(event);
       nativeCalls.push({ ...input, effectiveText: event.prompt.text });
-      if (input.delivery === "steer") publish({ type: "session.inbox.delivered", data: { sessionID: input.sessionID, inboxID: input.id } });
+      if (input.delivery === "steer" && input.resume) publish({ type: "session.inbox.delivered", data: { sessionID: input.sessionID, inboxID: input.id } });
+      if (input.delivery === "steer" && !input.resume) deferredSteer = input.id;
       return { id: input.id, sessionID: input.sessionID, type: "user", delivery: input.delivery, payload: { text: event.prompt.text } };
+    },
+    interrupt: async (input) => {
+      interruptCalls.push(input);
+      publish({ type: "session.inbox.delivered", data: { sessionID: input.sessionID, inboxID: deferredSteer } });
+      deferredSteer = undefined;
+      return { interrupted: true };
     },
   },
   event: { subscribe: ({ signal }) => eventStream(signal) },
@@ -372,11 +382,11 @@ await tools.get("status").execute({}, { sessionID, signal: new AbortController()
 const deadline = Date.now() + 4000;
 while (Date.now() < deadline) {
   const data = fs.existsSync(frames) ? fs.readFileSync(frames, "utf8") : "";
-  if ((data.match(/\"method\":\"delivery.finish\"/g) ?? []).length >= 2) break;
+  if ((data.match(/\"method\":\"delivery.finish\"/g) ?? []).length >= 3) break;
   await new Promise((resolve) => setTimeout(resolve, 25));
 }
 await cleanup();
-process.stdout.write(JSON.stringify({ nativeCalls }));
+process.stdout.write(JSON.stringify({ nativeCalls, interruptCalls }));
 `
 	if err := os.WriteFile(driver, []byte(driverSource), 0o600); err != nil {
 		t.Fatal(err)
@@ -394,20 +404,29 @@ process.stdout.write(JSON.stringify({ nativeCalls }));
 			Delivery string `json:"delivery"`
 			Resume   bool   `json:"resume"`
 		} `json:"nativeCalls"`
+		InterruptCalls []struct {
+			SessionID string `json:"sessionID"`
+			Resume    bool   `json:"resume"`
+		} `json:"interruptCalls"`
 	}
 	if err := json.Unmarshal(output, &result); err != nil {
 		t.Fatalf("decode delivery result: %v\n%s", err, output)
 	}
-	if len(result.NativeCalls) != 2 || result.NativeCalls[0].ID != "msg_teamup_queue" || result.NativeCalls[0].Delivery != "queue" || !result.NativeCalls[0].Resume ||
-		result.NativeCalls[1].ID != "msg_teamup_steer" || result.NativeCalls[1].Delivery != "steer" || !result.NativeCalls[1].Resume {
+	if len(result.NativeCalls) != 3 || result.NativeCalls[0].ID != "msg_teamup_queue" || result.NativeCalls[0].Delivery != "queue" || !result.NativeCalls[0].Resume ||
+		result.NativeCalls[1].ID != "msg_teamup_steer" || result.NativeCalls[1].Delivery != "steer" || !result.NativeCalls[1].Resume ||
+		result.NativeCalls[2].ID != "msg_teamup_interrupt" || result.NativeCalls[2].Delivery != "steer" || result.NativeCalls[2].Resume {
 		t.Fatalf("native calls = %#v", result.NativeCalls)
+	}
+	if len(result.InterruptCalls) != 1 || result.InterruptCalls[0].SessionID != "ses_0123456789abcdefghijklmnop" || !result.InterruptCalls[0].Resume {
+		t.Fatalf("interrupt calls = %#v", result.InterruptCalls)
 	}
 	data, err := os.ReadFile(frames)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(data), `"outcome":"succeeded","native_message_id":"msg_teamup_queue","delivery":"queue"`) ||
-		!strings.Contains(string(data), `"outcome":"succeeded","native_message_id":"msg_teamup_steer","delivery":"steer"`) {
+		!strings.Contains(string(data), `"outcome":"succeeded","native_message_id":"msg_teamup_steer","delivery":"steer"`) ||
+		!strings.Contains(string(data), `"outcome":"succeeded","native_message_id":"msg_teamup_interrupt","delivery":"steer","interrupted":true`) {
 		t.Fatalf("delivery frames = %s", data)
 	}
 }

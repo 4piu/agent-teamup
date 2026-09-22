@@ -219,12 +219,15 @@ export default {
           if (!hasExactKeys(response, ["delivery"])) throw new Error("invalid delivery claim response");
           claimed = response.delivery;
           if (claimed === null) return;
-          if (!hasExactKeys(claimed, ["generation", "delivery_id", "prompt", "native_message_id", "delivery"]) ||
+          if (!hasExactKeys(claimed, ["generation", "delivery_id", "prompt", "native_message_id", "delivery", "operation"]) ||
               typeof claimed.generation !== "string" || claimed.generation.length === 0 ||
               typeof claimed.delivery_id !== "string" || claimed.delivery_id.length === 0 ||
               typeof claimed.prompt !== "string" || claimed.prompt.length === 0 ||
               !validNativeMessageID(claimed.native_message_id) ||
-              (claimed.delivery !== "queue" && claimed.delivery !== "steer")) throw new Error("invalid claimed delivery");
+              (claimed.delivery !== "queue" && claimed.delivery !== "steer") ||
+              !["queue", "steer", "interrupt_and_steer"].includes(claimed.operation) ||
+              (claimed.operation === "queue") !== (claimed.delivery === "queue") ||
+              (claimed.operation === "interrupt_and_steer" && claimed.delivery !== "steer")) throw new Error("invalid claimed delivery");
           if (claimed.delivery === "steer") wait = this.waitForDelivery(claimed.native_message_id);
           const begun = await this.request("delivery.effect_started", { generation: claimed.generation, delivery_id: claimed.delivery_id });
           if (!hasExactKeys(begun, ["accepted"]) || begun.accepted !== true) throw new Error("native effect fence was not accepted");
@@ -235,10 +238,18 @@ export default {
             text: claimed.prompt,
             metadata: { teamup_delivery_id: claimed.delivery_id },
             delivery: claimed.delivery,
-            resume: true,
+            resume: claimed.operation !== "interrupt_and_steer",
           });
           if (result?.id !== claimed.native_message_id || result?.sessionID !== this.sessionID || result?.type !== "user" || result?.delivery !== claimed.delivery) {
             throw new Error("OpenCode returned a mismatched inbox receipt");
+          }
+          let interrupted;
+          if (claimed.operation === "interrupt_and_steer") {
+            const result = await ctx.session.interrupt({ sessionID: this.sessionID, resume: true });
+            if (!hasExactKeys(result, ["interrupted"]) || typeof result.interrupted !== "boolean") {
+              throw new Error("OpenCode returned an invalid interrupt receipt");
+            }
+            interrupted = result.interrupted;
           }
           if (wait) await wait;
           terminal = {
@@ -247,6 +258,7 @@ export default {
             outcome: "succeeded",
             native_message_id: claimed.native_message_id,
             delivery: claimed.delivery,
+            ...(interrupted === undefined ? {} : { interrupted }),
           };
           await this.request("delivery.finish", terminal);
         } catch (error) {

@@ -84,7 +84,7 @@ func TestRunBridgeBindsExactPluginIdentityAndServesPersistentTools(t *testing.T)
 		t.Fatal(err)
 	}
 	methods, ok := result["delivery_methods"].([]any)
-	if !ok || len(methods) != 2 {
+	if !ok || len(methods) != 3 {
 		t.Fatalf("status delivery methods = %#v", result["delivery_methods"])
 	}
 }
@@ -104,12 +104,17 @@ func TestRunBridgeRejectsWrongLauncher(t *testing.T) {
 	}
 }
 
-func TestBridgeDeliveryQueueAndSteerReceipts(t *testing.T) {
+func TestBridgeNativeDeliveryReceipts(t *testing.T) {
+	interrupted := true
+	notInterrupted := false
 	for _, test := range []struct {
-		name, method, nativeDelivery, code string
+		name, method, nativeDelivery, operation, code string
+		interrupted                                   *bool
 	}{
-		{"queue", QueueMethodID, "queue", "native_queue_admitted"},
-		{"steer", SteerMethodID, "steer", "native_steer_delivered"},
+		{"queue", QueueMethodID, "queue", "queue", "native_queue_admitted", nil},
+		{"steer", SteerMethodID, "steer", "steer", "native_steer_delivered", nil},
+		{"interrupt-and-steer", InterruptSteerMethodID, "steer", "interrupt_and_steer", "native_interrupt_steer_delivered", &interrupted},
+		{"interrupt-idle-and-steer", InterruptSteerMethodID, "steer", "interrupt_and_steer", "native_interrupt_steer_delivered", &notInterrupted},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			pending := connectorchat.DeliveryDocument{ID: "del_test_" + test.name, MethodID: test.method, ContractVersion: 1, Arguments: json.RawMessage(`{}`), State: "pending", Revision: 1}
@@ -129,7 +134,7 @@ func TestBridgeDeliveryQueueAndSteerReceipts(t *testing.T) {
 				t.Fatal(err)
 			}
 			value := claimed["delivery"].(map[string]any)
-			if value["delivery"] != test.nativeDelivery || value["native_message_id"] == "" {
+			if value["delivery"] != test.nativeDelivery || value["operation"] != test.operation || value["native_message_id"] == "" {
 				t.Fatalf("claim = %#v", value)
 			}
 			if err := state.beginEffect(value["generation"].(string), pending.ID); err != nil {
@@ -137,7 +142,7 @@ func TestBridgeDeliveryQueueAndSteerReceipts(t *testing.T) {
 			}
 			err = state.finish(context.Background(), room, nativeFinishInput{
 				Generation: value["generation"].(string), DeliveryID: pending.ID, Outcome: "succeeded",
-				NativeMessageID: value["native_message_id"].(string), Delivery: test.nativeDelivery,
+				NativeMessageID: value["native_message_id"].(string), Delivery: test.nativeDelivery, Interrupted: test.interrupted,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -145,6 +150,9 @@ func TestBridgeDeliveryQueueAndSteerReceipts(t *testing.T) {
 			if len(room.finished) != 1 || room.finished[0].State != "succeeded" || room.finished[0].Code != test.code ||
 				room.finished[0].Result["delivery"] != test.nativeDelivery {
 				t.Fatalf("outcomes = %#v", room.finished)
+			}
+			if test.interrupted != nil && room.finished[0].Result["interrupted"] != *test.interrupted {
+				t.Fatalf("interrupt receipt = %#v", room.finished[0].Result)
 			}
 		})
 	}
@@ -199,6 +207,25 @@ func TestBridgeRejectsSuccessBeforeEffectAndMismatchedReceipt(t *testing.T) {
 	input.NativeMessageID = "msg_wrong"
 	if err := state.finish(context.Background(), room, input); err == nil {
 		t.Fatal("mismatched native receipt accepted")
+	}
+}
+
+func TestBridgeRequiresInterruptReceiptForCompositeSuccess(t *testing.T) {
+	state := newBridgeState()
+	room := &persistentFakeRoom{}
+	state.active = &claimedDelivery{
+		Delivery:        connectorchat.DeliveryDocument{ID: "del_interrupt", MethodID: InterruptSteerMethodID, State: "executing", Revision: 2},
+		NativeMessageID: "msg_expected",
+	}
+	if err := state.beginEffect(state.generation, "del_interrupt"); err != nil {
+		t.Fatal(err)
+	}
+	err := state.finish(context.Background(), room, nativeFinishInput{
+		Generation: state.generation, DeliveryID: "del_interrupt", Outcome: "succeeded",
+		NativeMessageID: "msg_expected", Delivery: "steer",
+	})
+	if err == nil {
+		t.Fatal("composite success without exact interrupt receipt was accepted")
 	}
 }
 

@@ -22,8 +22,9 @@ import (
 )
 
 const (
-	QueueMethodID = "opencode/queue-message"
-	SteerMethodID = "opencode/steer-message"
+	QueueMethodID          = "opencode/queue-message"
+	SteerMethodID          = "opencode/steer-message"
+	InterruptSteerMethodID = "opencode/interrupt-and-steer"
 
 	bridgeProtocolVersion = 1
 	maximumFrameBytes     = 256 << 10
@@ -252,22 +253,30 @@ func newPersistentRoom(parent context.Context, subject string) (persistentRoom, 
 
 func openCodeMethods() []localroom.MethodAdvertisement {
 	empty := map[string]any{"type": "object", "additionalProperties": false}
-	result := func(delivery string) map[string]any {
+	result := func(delivery string, interrupted bool) map[string]any {
+		required := []string{"native_message_id", "delivery"}
+		properties := map[string]any{
+			"native_message_id": map[string]any{"type": "string", "minLength": 1, "maxLength": 256},
+			"delivery":          map[string]any{"type": "string", "enum": []string{delivery}},
+		}
+		if interrupted {
+			required = append(required, "interrupted")
+			properties["interrupted"] = map[string]any{"type": "boolean"}
+		}
 		return map[string]any{
-			"type": "object", "additionalProperties": false, "required": []string{"native_message_id", "delivery"},
-			"properties": map[string]any{
-				"native_message_id": map[string]any{"type": "string", "minLength": 1, "maxLength": 256},
-				"delivery":          map[string]any{"type": "string", "enum": []string{delivery}},
-			},
+			"type": "object", "additionalProperties": false, "required": required, "properties": properties,
 		}
 	}
 	return []localroom.MethodAdvertisement{
 		{MethodID: QueueMethodID, ContractVersion: 1, DisplayLabel: "Queue message", MaximumArgumentsBytes: 2,
-			ArgumentsSchema: empty, ResultSchema: result("queue"),
+			ArgumentsSchema: empty, ResultSchema: result("queue", false),
 			SuccessBoundary: "OpenCode durably admitted the exact message to the bound session queue."},
 		{MethodID: SteerMethodID, ContractVersion: 1, DisplayLabel: "Steer active session", MaximumArgumentsBytes: 2,
-			ArgumentsSchema: empty, ResultSchema: result("steer"),
+			ArgumentsSchema: empty, ResultSchema: result("steer", false),
 			SuccessBoundary: "OpenCode promoted the exact message as steering input for the bound session."},
+		{MethodID: InterruptSteerMethodID, ContractVersion: 1, DisplayLabel: "Interrupt and steer", MaximumArgumentsBytes: 2,
+			ArgumentsSchema: empty, ResultSchema: result("steer", true),
+			SuccessBoundary: "OpenCode admitted the exact steering message, requested interrupt-and-resume, and promoted that message into the bound session; the result reports whether an active execution was interrupted."},
 	}
 }
 
@@ -282,6 +291,8 @@ type nativeOutcome struct {
 	code            string
 	summary         string
 	nativeMessageID string
+	interrupted     bool
+	hasInterrupted  bool
 }
 
 type bridgeState struct {
@@ -333,7 +344,8 @@ func (state *bridgeState) claim(ctx context.Context, room persistentRoom) (map[s
 		state.mu.Unlock()
 		if started.Delivery.ID != candidate.ID || started.Delivery.State != "executing" ||
 			started.Delivery.Revision <= candidate.Revision || started.Delivery.ContractVersion != 1 ||
-			(started.Delivery.MethodID != QueueMethodID && started.Delivery.MethodID != SteerMethodID) ||
+			(started.Delivery.MethodID != QueueMethodID && started.Delivery.MethodID != SteerMethodID &&
+				started.Delivery.MethodID != InterruptSteerMethodID) ||
 			!connectorchat.EmptyJSONObject(started.Delivery.Arguments) {
 			outcome := nativeOutcome{state: "failed", code: "invalid_delivery", summary: "The connector rejected an invalid OpenCode delivery before native execution."}
 			state.mu.Lock()
@@ -358,13 +370,18 @@ func (state *bridgeState) claim(ctx context.Context, room persistentRoom) (map[s
 }
 
 func mapDelivery(generation string, claimed *claimedDelivery) map[string]any {
-	delivery := "queue"
+	delivery, operation := "queue", "queue"
 	if claimed.Delivery.MethodID == SteerMethodID {
 		delivery = "steer"
+		operation = "steer"
+	}
+	if claimed.Delivery.MethodID == InterruptSteerMethodID {
+		delivery = "steer"
+		operation = "interrupt_and_steer"
 	}
 	return map[string]any{
 		"generation": generation, "delivery_id": claimed.Delivery.ID, "prompt": claimed.Prompt,
-		"native_message_id": claimed.NativeMessageID, "delivery": delivery,
+		"native_message_id": claimed.NativeMessageID, "delivery": delivery, "operation": operation,
 	}
 }
 
@@ -387,6 +404,7 @@ type nativeFinishInput struct {
 	Outcome         string `json:"outcome"`
 	NativeMessageID string `json:"native_message_id,omitempty"`
 	Delivery        string `json:"delivery,omitempty"`
+	Interrupted     *bool  `json:"interrupted,omitempty"`
 }
 
 func (state *bridgeState) finish(ctx context.Context, room persistentRoom, input nativeFinishInput) error {
@@ -398,27 +416,35 @@ func (state *bridgeState) finish(ctx context.Context, room persistentRoom, input
 	claimed, effectStarted := state.active, state.effectStarted
 	state.mu.Unlock()
 	expectedDelivery := "queue"
-	if claimed.Delivery.MethodID == SteerMethodID {
+	if claimed.Delivery.MethodID == SteerMethodID || claimed.Delivery.MethodID == InterruptSteerMethodID {
 		expectedDelivery = "steer"
 	}
+	expectsInterrupted := claimed.Delivery.MethodID == InterruptSteerMethodID
 	var outcome nativeOutcome
 	switch input.Outcome {
 	case "succeeded":
-		if !effectStarted || input.NativeMessageID != claimed.NativeMessageID || input.Delivery != expectedDelivery || !validNativeMessageID(input.NativeMessageID) {
+		if !effectStarted || input.NativeMessageID != claimed.NativeMessageID || input.Delivery != expectedDelivery ||
+			!validNativeMessageID(input.NativeMessageID) || (input.Interrupted != nil) != expectsInterrupted {
 			return errors.New("OpenCode success receipt does not match the active delivery")
 		}
 		code, summary := "native_queue_admitted", "OpenCode durably admitted one queued message for the bound native session."
-		if expectedDelivery == "steer" {
+		if claimed.Delivery.MethodID == SteerMethodID {
 			code, summary = "native_steer_delivered", "OpenCode promoted one steering message into the bound native session."
 		}
+		if expectsInterrupted {
+			code, summary = "native_interrupt_steer_delivered", "OpenCode admitted one steering message, requested interrupt-and-resume, and promoted the exact message into the bound native session."
+		}
 		outcome = nativeOutcome{state: "succeeded", code: code, summary: summary, nativeMessageID: input.NativeMessageID}
+		if input.Interrupted != nil {
+			outcome.interrupted, outcome.hasInterrupted = *input.Interrupted, true
+		}
 	case "failed":
-		if effectStarted || input.NativeMessageID != "" || input.Delivery != "" {
+		if effectStarted || input.NativeMessageID != "" || input.Delivery != "" || input.Interrupted != nil {
 			return errors.New("OpenCode definite failure is unavailable after native effect start")
 		}
 		outcome = nativeOutcome{state: "failed", code: "native_not_started", summary: "The OpenCode prompt operation was not invoked; no native effect occurred."}
 	case "outcome_unknown":
-		if !effectStarted || input.NativeMessageID != "" || input.Delivery != "" {
+		if !effectStarted || input.NativeMessageID != "" || input.Delivery != "" || input.Interrupted != nil {
 			return errors.New("OpenCode unknown outcome requires a started effect without a receipt")
 		}
 		outcome = nativeOutcome{state: "outcome_unknown", code: "native_result_unknown", summary: "The OpenCode prompt operation began without the required exact receipt; native acceptance may have occurred."}
@@ -441,10 +467,13 @@ func (state *bridgeState) recordTerminal(ctx context.Context, room persistentRoo
 	result := map[string]any(nil)
 	if outcome.nativeMessageID != "" {
 		delivery := "queue"
-		if claimed.Delivery.MethodID == SteerMethodID {
+		if claimed.Delivery.MethodID == SteerMethodID || claimed.Delivery.MethodID == InterruptSteerMethodID {
 			delivery = "steer"
 		}
 		result = map[string]any{"native_message_id": outcome.nativeMessageID, "delivery": delivery}
+		if outcome.hasInterrupted {
+			result["interrupted"] = outcome.interrupted
+		}
 	}
 	err := room.FinishDelivery(ctx, claimed.Delivery, connectorchat.DeliveryOutcome{
 		State: outcome.state, Code: outcome.code, Summary: outcome.summary, Result: result,

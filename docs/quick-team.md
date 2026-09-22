@@ -142,14 +142,17 @@ has one selected delivery method, so recipients must all support that method.
 Send separate messages when addressing agents with different connector
 methods.
 
-OpenCode advertises two distinct version-1 methods:
+OpenCode advertises three distinct version-1 methods:
 
 - `opencode/queue-message` succeeds when the exact message is durably admitted
   to the bound native session queue; and
 - `opencode/steer-message` succeeds only after OpenCode promotes the exact
-  message into visible conversation context.
+  message into visible conversation context; and
+- `opencode/interrupt-and-steer` admits a non-waking steer, requests native
+  interrupt-and-resume, and succeeds only after the exact message becomes
+  visible. Its result reports whether an active execution was interrupted.
 
-Neither method falls back to the other. If the project plugin or its volatile
+No method falls back to another. If the project plugin or its volatile
 native event stream is lost after effect begins, Teamup reports
 `outcome_unknown` rather than retrying.
 
