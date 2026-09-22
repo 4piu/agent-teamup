@@ -4,6 +4,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,8 @@ import (
 
 	"golang.org/x/sys/unix"
 )
+
+const codexCrashOwnerHelperEnvironment = "TEAMUP_TEST_CODEX_CRASH_OWNER_HELPER"
 
 // TestLiveCodexUnixWebSocketLaunch is an opt-in, model-free gate for the exact
 // experimental transport. It proves the real CLI argument, initialization,
@@ -313,6 +316,156 @@ func TestLiveCodexExternalTUIApprovalPolicyPinned(t *testing.T) {
 	if err != nil || thread.Status.Type != "idle" {
 		t.Fatalf("post-approval cleanup thread=%+v err=%v", thread, err)
 	}
+}
+
+// TestLiveCodexManagerCrash is a model-free real-process gate for the hard
+// ownership boundary. A helper process owns Codex and its descriptor; killing
+// that helper must kill Codex via Pdeathsig and make stale discovery fail.
+func TestLiveCodexManagerCrash(t *testing.T) {
+	if os.Getenv("TEAMUP_RUN_CODEX_MANAGER_CRASH_LIVE") != "1" {
+		t.Skip("set TEAMUP_RUN_CODEX_MANAGER_CRASH_LIVE=1 to run the model-free Codex manager-crash gate")
+	}
+	binary, err := exec.LookPath("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err = filepath.Abs(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := privateDir(t)
+	statePath := filepath.Join(privateDir(t), "manager.sqlite3")
+	command := exec.Command(os.Args[0], "-test.run=^TestCodexCrashOwnerHelper$")
+	command.Env = append(os.Environ(),
+		codexCrashOwnerHelperEnvironment+"=1",
+		"TEAMUP_TEST_CODEX_CRASH_BINARY="+binary,
+		"TEAMUP_TEST_CODEX_CRASH_WORKSPACE="+workspace,
+		"TEAMUP_TEST_CODEX_CRASH_STATE="+statePath,
+	)
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr, err := command.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if command.ProcessState == nil && command.Process != nil {
+			_ = command.Process.Kill()
+		}
+	}()
+	var diagnostics boundedLiveOutput
+	diagnostics.limit = 16 << 10
+	go func() { _, _ = io.Copy(&diagnostics, stderr) }()
+	type crashIdentity struct {
+		SocketPath string `json:"socket_path"`
+		CodexPID   int    `json:"codex_pid"`
+	}
+	identityResult := make(chan struct {
+		identity crashIdentity
+		err      error
+	}, 1)
+	go func() {
+		var identity crashIdentity
+		decodeErr := json.NewDecoder(stdout).Decode(&identity)
+		identityResult <- struct {
+			identity crashIdentity
+			err      error
+		}{identity, decodeErr}
+	}()
+	waitResult := make(chan error, 1)
+	go func() { waitResult <- command.Wait() }()
+	var identity crashIdentity
+	select {
+	case result := <-identityResult:
+		if result.err != nil {
+			t.Fatalf("read crash helper identity: %v; stderr=%q", result.err, diagnostics.redactedTail("<no-private-socket>"))
+		}
+		identity = result.identity
+	case waitErr := <-waitResult:
+		t.Fatalf("crash helper exited before readiness: %v; stderr=%q", waitErr, diagnostics.redactedTail("<no-private-socket>"))
+	case <-time.After(15 * time.Second):
+		_ = command.Process.Kill()
+		t.Fatal("timed out waiting for crash helper readiness")
+	}
+	if identity.CodexPID <= 1 || identity.SocketPath == "" {
+		t.Fatalf("invalid crash helper identity: %+v", identity)
+	}
+	defer func() {
+		_ = os.Remove(identity.SocketPath)
+		_ = os.Remove(filepath.Dir(identity.SocketPath))
+	}()
+	registry, err := NewAttachRegistry(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = os.Remove(registry.descriptorPath(attachTestBinding))
+		_ = os.Remove(registry.root)
+	}()
+	if _, err = registry.Load(attachTestBinding); err != nil {
+		t.Fatalf("live crash descriptor was unavailable: %v", err)
+	}
+	if err = command.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-waitResult:
+	case <-time.After(5 * time.Second):
+		t.Fatal("killed crash helper did not exit")
+	}
+	if !waitForAttachCondition(5*time.Second, func() bool {
+		return syscall.Kill(identity.CodexPID, 0) != nil
+	}) {
+		t.Fatal("Codex App Server survived manager SIGKILL")
+	}
+	if _, err = registry.Load(attachTestBinding); err == nil {
+		t.Fatal("stale attach descriptor remained usable after manager crash")
+	}
+	dialCtx, cancelDial := context.WithTimeout(context.Background(), time.Second)
+	defer cancelDial()
+	if transport, dialErr := dialUnixWebSocket(dialCtx, identity.SocketPath, time.Second); dialErr == nil {
+		_ = transport.Close()
+		t.Fatal("stale App Server endpoint accepted a connection")
+	}
+}
+
+// TestCodexCrashOwnerHelper is re-executed by TestLiveCodexManagerCrash. It is
+// inert during ordinary package tests.
+func TestCodexCrashOwnerHelper(t *testing.T) {
+	if os.Getenv(codexCrashOwnerHelperEnvironment) != "1" {
+		return
+	}
+	workspace := os.Getenv("TEAMUP_TEST_CODEX_CRASH_WORKSPACE")
+	statePath := os.Getenv("TEAMUP_TEST_CODEX_CRASH_STATE")
+	binary := os.Getenv("TEAMUP_TEST_CODEX_CRASH_BINARY")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	controller, err := LaunchUnix(ctx, LaunchOptions{
+		Executable: binary, Args: []string{"app-server"}, Directory: workspace,
+		Environment: os.Environ(), ExpectedVersion: PinnedVersion,
+		ConnectTimeout: 5 * time.Second, CloseGrace: 3 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := NewAttachRegistry(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = registry.Publish(attachTestBinding, controller.UnixSocketPath(), binary, PinnedVersion, workspace, controller.Done()); err != nil {
+		t.Fatal(err)
+	}
+	if err = json.NewEncoder(os.Stdout).Encode(map[string]any{
+		"socket_path": controller.UnixSocketPath(), "codex_pid": controller.cmd.Process.Pid,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {}
 }
 
 func deleteLiveThread(binary, workspace, expectedVersion, threadID string, existing *Controller, existingClosed bool) error {
