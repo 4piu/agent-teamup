@@ -123,14 +123,16 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 		return nil, err
 	}
 	go func() { _, _ = io.Copy(c.stderr, stderr) }()
-	go c.readLoop(stdout)
+	readComplete := make(chan struct{})
 	go func() {
+		c.readLoop(stdout)
+		close(readComplete)
+	}()
+	go func() {
+		// StdoutPipe requires all reads to complete before Wait; otherwise
+		// Wait may close the pipe while lifecycle receipts remain buffered.
+		<-readComplete
 		err := cmd.Wait()
-		if err == nil {
-			c.fail(io.EOF)
-		} else {
-			c.fail(err)
-		}
 		c.wait <- err
 		close(c.wait)
 		close(c.done)
