@@ -253,6 +253,14 @@ func TestIdleRequiresEveryKnownDeliveryToBeTerminal(t *testing.T) {
 
 const defaultFixtureSession = "00000000-0000-4000-8000-000000000001"
 
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if fixtureBuild.dir != "" {
+		_ = os.RemoveAll(fixtureBuild.dir)
+	}
+	os.Exit(code)
+}
+
 func launchFixture(t *testing.T, scenario, expectedSession string) *Controller {
 	t.Helper()
 	workspace := privateDir(t)

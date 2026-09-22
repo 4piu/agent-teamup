@@ -401,6 +401,14 @@ func fixtureOptions(t *testing.T, evidencePath, mode string, delay time.Duration
 	}
 }
 
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if fixtureBuild.dir != "" {
+		_ = os.RemoveAll(fixtureBuild.dir)
+	}
+	os.Exit(code)
+}
+
 func fixtureBinary(t *testing.T) string {
 	t.Helper()
 	fixtureBuild.Do(func() {
