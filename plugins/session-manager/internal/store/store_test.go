@@ -609,6 +609,124 @@ func TestConfigureFailureAndUnknownPreserveSafety(t *testing.T) {
 	}
 }
 
+func TestLiveObservationReconcilesVolatileAxesWithoutChangingIdentityOrIntent(t *testing.T) {
+	s := testStore(t, testProjectID)
+	binding := managed(t, s, "cmd_live_observation")
+	originalRequested := binding.RequestedSettings
+	originalLocator, originalMember := binding.NativeLocator, binding.MemberID
+	model, effort, sandbox := "terra", "high", "danger-full-access"
+	account := "sha256:" + strings.Repeat("a", 64)
+	observedAt := "2026-09-22T12:00:00Z"
+	effective := Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, AccountContext: &account, ObservedAt: &observedAt}
+
+	working, err := s.ReconcileLiveObservation(context.Background(), binding.ID, binding.Revision, "working", &effective)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if working.Revision != binding.Revision+1 || working.TurnState != "working" || working.AvailabilityCode != "busy" ||
+		!settingsEqual(working.EffectiveSettings, effective) || !settingsEqual(working.RequestedSettings, originalRequested) ||
+		working.NativeLocator != originalLocator || working.MemberID != originalMember || working.ControllerState != "ready" || working.AttachmentState != "online" {
+		t.Fatalf("working observation changed durable identity or intent: %+v", working)
+	}
+
+	// A newer timestamp with identical observed axes is intentionally a no-op;
+	// this keeps a retained observer from invalidating callers' revisions on
+	// every status notification.
+	later := "2026-09-22T12:01:00Z"
+	same := effective
+	same.ObservedAt = &later
+	unchanged, err := s.ReconcileLiveObservation(context.Background(), binding.ID, working.Revision, "working", &same)
+	if err != nil || unchanged.Revision != working.Revision || !settingsEqual(unchanged.EffectiveSettings, effective) {
+		t.Fatalf("unchanged observation=%+v err=%v", unchanged, err)
+	}
+	if _, err = s.ReconcileLiveObservation(context.Background(), binding.ID, binding.Revision, "idle", &effective); !errors.Is(err, ErrRevision) {
+		t.Fatalf("stale observer revision=%v", err)
+	}
+
+	unknown, err := s.ReconcileLiveObservation(context.Background(), binding.ID, working.Revision, "unknown", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unknown.Revision != working.Revision+1 || unknown.TurnState != "unknown" || unknown.AvailabilityCode != "unknown" ||
+		!settingsEqual(unknown.EffectiveSettings, Settings{}) || !settingsEqual(unknown.RequestedSettings, originalRequested) ||
+		unknown.NativeLocator != originalLocator || unknown.MemberID != originalMember {
+		t.Fatalf("unknown observation=%+v", unknown)
+	}
+	if _, _, _, err = s.Reserve(context.Background(), MutationRequest{
+		CommandID: "cmd_live_observation_configure", InputDigest: digest("live-observation-configure"), BindingID: binding.ID,
+		Operation: "worker.configure", ExpectedRevision: unknown.Revision, TargetSettings: &originalRequested,
+	}); !errors.Is(err, ErrUnsafeState) {
+		t.Fatalf("unknown observation did not fence mutation: %v", err)
+	}
+}
+
+func TestLiveObservationRejectsIncompleteReservedAndReleasedBindings(t *testing.T) {
+	s := testStore(t, testProjectID)
+	binding := managed(t, s, "cmd_live_observation_guards")
+	model, effort, sandbox := "terra", "medium", "danger-full-access"
+	observedAt := "2026-09-22T13:00:00Z"
+	incomplete := Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, ObservedAt: &observedAt}
+	if _, err := s.ReconcileLiveObservation(context.Background(), binding.ID, binding.Revision, "idle", &incomplete); err == nil {
+		t.Fatal("incomplete effective settings observation was accepted")
+	}
+	if _, err := s.ReconcileLiveObservation(context.Background(), binding.ID, binding.Revision, "unknown", &incomplete); err == nil {
+		t.Fatal("unknown observation retained partial settings")
+	}
+
+	reserved, _, _, err := s.Reserve(context.Background(), MutationRequest{
+		CommandID: "cmd_live_observation_release", InputDigest: digest("live-observation-release"), BindingID: binding.ID,
+		Operation: "controller.release", ExpectedRevision: binding.Revision,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.ReconcileLiveObservation(context.Background(), binding.ID, reserved.Revision, "unknown", nil); !errors.Is(err, ErrReserved) {
+		t.Fatalf("reserved binding observation=%v", err)
+	}
+	released, err := s.Complete(context.Background(), "cmd_live_observation_release", "succeeded", Patch{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.ReconcileLiveObservation(context.Background(), binding.ID, released.Revision, "unknown", nil); !errors.Is(err, ErrUnsafeState) {
+		t.Fatalf("released binding observation=%v", err)
+	}
+}
+
+func TestConcurrentLiveObservationHasOneRevisionWinner(t *testing.T) {
+	s := testStore(t, testProjectID)
+	binding := managed(t, s, "cmd_live_observation_race")
+	model, effort, sandbox := "terra", "medium", "danger-full-access"
+	account := "sha256:" + strings.Repeat("b", 64)
+	observedAt := "2026-09-22T14:00:00Z"
+	effective := Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, AccountContext: &account, ObservedAt: &observedAt}
+	errs := make(chan error, 2)
+	var group sync.WaitGroup
+	for _, turn := range []string{"idle", "working"} {
+		group.Add(1)
+		go func(turn string) {
+			defer group.Done()
+			_, err := s.ReconcileLiveObservation(context.Background(), binding.ID, binding.Revision, turn, &effective)
+			errs <- err
+		}(turn)
+	}
+	group.Wait()
+	close(errs)
+	successes, conflicts := 0, 0
+	for err := range errs {
+		switch {
+		case err == nil:
+			successes++
+		case errors.Is(err, ErrRevision):
+			conflicts++
+		default:
+			t.Fatalf("unexpected race result: %v", err)
+		}
+	}
+	if successes != 1 || conflicts != 1 {
+		t.Fatalf("successes=%d conflicts=%d", successes, conflicts)
+	}
+}
+
 func TestRevisionRaceAndReleaseAttachmentUnknown(t *testing.T) {
 	s := testStore(t, testProjectID)
 	b := managed(t, s, "cmd_spawn")

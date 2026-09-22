@@ -1236,6 +1236,86 @@ func (s *Store) ReconcileUnexpectedControllerExit(ctx context.Context, bindingID
 	return s.Get(ctx, binding.ID)
 }
 
+// ReconcileLiveObservation records one authoritative read from a retained
+// managed controller. It changes only volatile native state: requested
+// settings, profile identity, member identity, and conversation identity are
+// deliberately immutable here. Callers must fence the durable revision and
+// their process-local controller generation independently.
+//
+// A nil effective observation is valid only with an unknown turn state. It
+// clears stale settings evidence so a later mutation cannot rely on a partial,
+// malformed, or gap-affected native observation.
+func (s *Store) ReconcileLiveObservation(ctx context.Context, bindingID string, expectedRevision int64, turnState string, effective *Settings) (Binding, error) {
+	if bindingID == "" || len(bindingID) > 128 || expectedRevision < 1 {
+		return Binding{}, errors.New("valid binding and revision are required")
+	}
+	if turnState != "idle" && turnState != "working" && turnState != "unknown" {
+		return Binding{}, errors.New("invalid live turn observation")
+	}
+	if turnState == "unknown" {
+		if effective != nil {
+			return Binding{}, errors.New("unknown live observation cannot retain effective settings")
+		}
+	} else if effective == nil || validateCompleteEffectiveObservation(*effective) != nil {
+		return Binding{}, errors.New("complete effective settings observation is required")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Binding{}, err
+	}
+	defer tx.Rollback()
+	binding, err := getBindingTx(ctx, tx, bindingID)
+	if err != nil {
+		return Binding{}, err
+	}
+	if binding.Revision != expectedRevision {
+		return Binding{}, ErrRevision
+	}
+	if binding.ActiveCommandID != "" {
+		return Binding{}, ErrReserved
+	}
+	if binding.NativeLocator == "" || binding.MemberID == "" || binding.BindingState != "managed" ||
+		binding.ConversationState != "available" || binding.ControllerState != "ready" || binding.AttachmentState != "online" {
+		return Binding{}, ErrUnsafeState
+	}
+
+	availability := "unknown"
+	if turnState == "idle" {
+		availability = "ready"
+	} else if turnState == "working" {
+		availability = "busy"
+	}
+	unchanged := binding.TurnState == turnState && binding.AvailabilityCode == availability
+	if effective == nil {
+		unchanged = unchanged && settingsEqual(binding.EffectiveSettings, Settings{})
+	} else {
+		unchanged = unchanged && binding.EffectiveSettings.ObservedAt != nil && settingsAxesEqual(binding.EffectiveSettings, *effective)
+	}
+	if unchanged {
+		return binding, nil
+	}
+
+	settings := Settings{}
+	if effective != nil {
+		settings = *effective
+	}
+	nowTime := time.Now().UTC()
+	stamp := nowTime.Format(time.RFC3339Nano)
+	result, err := tx.ExecContext(ctx, `UPDATE bindings SET revision=revision+1,turn_state=?,availability_code=?,availability_observed_at=?,effective_model=NULLIF(?,''),effective_reasoning_effort=NULLIF(?,''),effective_sandbox=NULLIF(?,''),effective_account_context=NULLIF(?,''),effective_settings_observed_at=NULLIF(?,''),updated_at=? WHERE id=? AND revision=? AND active_command_id IS NULL AND binding_state='managed' AND conversation_state='available' AND controller_state='ready' AND attachment_state='online'`,
+		turnState, availability, stamp, nullableSetting(settings.Model), nullableSetting(settings.ReasoningEffort), nullableSetting(settings.Sandbox), nullableSetting(settings.AccountContext), nullableSetting(settings.ObservedAt), stamp, binding.ID, binding.Revision)
+	if err != nil {
+		return Binding{}, err
+	}
+	if count, _ := result.RowsAffected(); count != 1 {
+		return Binding{}, ErrRevision
+	}
+	if err = tx.Commit(); err != nil {
+		return Binding{}, err
+	}
+	return s.Get(ctx, binding.ID)
+}
+
 func (s *Store) Get(ctx context.Context, id string) (Binding, error) {
 	return scanBinding(s.db.QueryRowContext(ctx, bindingSelect+` WHERE id=?`, id))
 }
@@ -1468,6 +1548,15 @@ func validateRequestedSettings(settings Settings) error {
 	return nil
 }
 
+func validateCompleteEffectiveObservation(settings Settings) error {
+	if settings.Model == nil || settings.ReasoningEffort == nil || settings.Sandbox == nil || settings.AccountContext == nil || settings.ObservedAt == nil ||
+		!validText(*settings.Model, 256) || !validText(*settings.ReasoningEffort, 128) || !validText(*settings.Sandbox, 128) ||
+		!accountPattern.MatchString(*settings.AccountContext) || !validRFC3339(*settings.ObservedAt) {
+		return errors.New("invalid complete effective settings observation")
+	}
+	return nil
+}
+
 func validatePatch(p Patch) error {
 	allowed := func(value *string, values ...string) bool {
 		if value == nil {
@@ -1626,6 +1715,10 @@ func settingsEqual(left, right Settings) bool {
 	return pointerEqual(left.Model, right.Model) && pointerEqual(left.ReasoningEffort, right.ReasoningEffort) &&
 		pointerEqual(left.Sandbox, right.Sandbox) && pointerEqual(left.AccountContext, right.AccountContext) &&
 		pointerEqual(left.ObservedAt, right.ObservedAt)
+}
+func settingsAxesEqual(left, right Settings) bool {
+	return pointerEqual(left.Model, right.Model) && pointerEqual(left.ReasoningEffort, right.ReasoningEffort) &&
+		pointerEqual(left.Sandbox, right.Sandbox) && pointerEqual(left.AccountContext, right.AccountContext)
 }
 func effectiveMatchesRequested(requested, effective Settings) bool {
 	return effective.ObservedAt != nil && pointerEqual(requested.Model, effective.Model) &&
