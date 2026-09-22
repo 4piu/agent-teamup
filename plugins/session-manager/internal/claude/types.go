@@ -5,6 +5,7 @@ package claude
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -69,4 +70,26 @@ type Result struct {
 	Text           string
 	IsError        bool
 	LifecycleState string
+}
+
+type FailureCode string
+
+const (
+	FailureNone                FailureCode = ""
+	FailureAuthRequired        FailureCode = "auth_required"
+	FailureProviderUnavailable FailureCode = "provider_unavailable"
+)
+
+// FailureCode returns only pinned, live-proven classifications. In particular,
+// quota and rate-limit failures remain provider_unavailable until their exact
+// structured result shape has been observed; text guesses must not change a
+// worker's availability state.
+func (result Result) FailureCode() FailureCode {
+	if !result.IsError {
+		return FailureNone
+	}
+	if result.TerminalReason == "api_error" && result.LifecycleState == "cancelled" && strings.HasPrefix(strings.TrimSpace(result.Text), "Not logged in") {
+		return FailureAuthRequired
+	}
+	return FailureProviderUnavailable
 }

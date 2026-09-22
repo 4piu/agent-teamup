@@ -118,6 +118,9 @@ func main() {
 				"capabilities":        []string{"interrupt_receipt_v1", "interrupt_cancel_queued_v1", "msg_lifecycle_v1"},
 			})
 		}
+		if *scenario == "exit-after-receipt" {
+			return
+		}
 		emit(encoder, map[string]any{"type": "user", "uuid": frame.UUID, "session_id": eventSession, "message": frame.Message})
 		emit(encoder, map[string]any{"type": "assistant", "session_id": eventSession, "message": map[string]any{"role": "assistant", "content": "fixture"}})
 		if *scenario == "interrupt" || *scenario == "interrupt-error" {
@@ -135,6 +138,9 @@ func main() {
 			"is_error": isError, "session_id": eventSession,
 			"result": "fixture result", "user_message_uuid": frame.UUID,
 		})
+		if *scenario == "exit-after-result" {
+			return
+		}
 		emit(encoder, map[string]any{"type": "command_lifecycle", "command_uuid": frame.UUID, "session_id": eventSession, "state": terminal})
 	}
 	if err := scanner.Err(); err != nil {

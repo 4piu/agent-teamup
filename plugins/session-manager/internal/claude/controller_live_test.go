@@ -320,6 +320,47 @@ func TestLiveMCPBinding(t *testing.T) {
 	}
 }
 
+func TestLiveUnauthenticatedResult(t *testing.T) {
+	if os.Getenv("TEAMUP_RUN_CLAUDE_LIVE") != "1" {
+		t.Skip("set TEAMUP_RUN_CLAUDE_LIVE=1 to probe the installed Claude binary")
+	}
+	binary, err := exec.LookPath("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := privateDir(t)
+	isolatedConfig := privateDir(t)
+	environment := append(os.Environ(), "CLAUDE_CONFIG_DIR="+isolatedConfig)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	controller, err := Launch(ctx, LaunchOptions{
+		Executable: binary,
+		Args: []string{
+			"--print", "--verbose",
+			"--input-format", "stream-json", "--output-format", "stream-json",
+			"--replay-user-messages", "--model", "haiku", "--effort", "low",
+			"--permission-mode", "dontAsk", "--safe-mode", "--restricted", "--no-session-persistence",
+		},
+		Directory: workspace, Environment: environment,
+		ExpectedVersion: PinnedVersion, CloseGrace: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close(context.Background())
+	id := testUUID(t)
+	if _, err = controller.Submit(ctx, id, "Reply with exactly: unreachable"); err != nil {
+		t.Fatalf("submit: %v (stderr=%q)", err, controller.Stderr())
+	}
+	result, err := controller.WaitResult(ctx, id)
+	if err != nil {
+		t.Fatalf("result: %v (stderr=%q)", err, controller.Stderr())
+	}
+	if !result.IsError || result.TerminalReason != "api_error" || result.LifecycleState != "cancelled" || !strings.HasPrefix(strings.TrimSpace(result.Text), "Not logged in") {
+		t.Fatalf("unexpected unauthenticated result: %+v", result)
+	}
+}
+
 func testUUID(t *testing.T) string {
 	t.Helper()
 	var value [16]byte

@@ -79,6 +79,25 @@ func TestExitBeforeReceiptIsOutcomeUnknown(t *testing.T) {
 	}
 }
 
+func TestLossAfterReceiptOrResultKeepsTerminalUnknown(t *testing.T) {
+	for _, scenario := range []string{"exit-after-receipt", "exit-after-result"} {
+		t.Run(scenario, func(t *testing.T) {
+			controller := launchFixture(t, scenario, "")
+			defer controller.Close(context.Background())
+			id := "11111111-1111-4111-8111-111111111111"
+			receipt, err := controller.Submit(testContext(t), id, "prompt")
+			if err != nil || receipt.State != "queued" {
+				t.Fatalf("receipt=%+v err=%v", receipt, err)
+			}
+			_, err = controller.WaitResult(testContext(t), id)
+			native, ok := AsControllerError(err)
+			if !ok || !native.OutcomeUnknown || native.DefiniteNoEffect {
+				t.Fatalf("classification=%+v err=%v", native, err)
+			}
+		})
+	}
+}
+
 func TestIdentityVersionAndSyntaxDriftFailClosed(t *testing.T) {
 	for _, scenario := range []string{"wrong-session", "wrong-version", "malformed"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -184,6 +203,25 @@ func TestValidationAndClosedTransport(t *testing.T) {
 	native, ok := AsControllerError(err)
 	if !ok || !native.DefiniteNoEffect {
 		t.Fatalf("closed classification=%+v err=%v workspace=%s", native, err, workspace)
+	}
+}
+
+func TestFailureCodeUsesOnlyPinnedAuthenticationEvidence(t *testing.T) {
+	if code := (Result{}).FailureCode(); code != FailureNone {
+		t.Fatalf("success code=%q", code)
+	}
+	auth := Result{IsError: true, TerminalReason: "api_error", LifecycleState: "cancelled", Text: "Not logged in · Please run /login"}
+	if code := auth.FailureCode(); code != FailureAuthRequired {
+		t.Fatalf("auth code=%q", code)
+	}
+	for _, result := range []Result{
+		{IsError: true, TerminalReason: "api_error", LifecycleState: "cancelled", Text: "quota exceeded"},
+		{IsError: true, TerminalReason: "api_error", LifecycleState: "failed", Text: "Not logged in"},
+		{IsError: true, TerminalReason: "aborted_streaming", LifecycleState: "cancelled"},
+	} {
+		if code := result.FailureCode(); code != FailureProviderUnavailable {
+			t.Fatalf("unproven failure %+v classified as %q", result, code)
+		}
 	}
 }
 
