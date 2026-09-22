@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
@@ -53,6 +54,35 @@ type CodexRuntime interface {
 	Launch(context.Context, config.Profile) (CodexController, error)
 	ListenLifecycle(string) (ProxyLifecycle, func() error, error)
 	ProxyConfig(config.Profile, string, string) (map[string]any, error)
+}
+
+// ClaudeController is intentionally separate from CodexController. Claude's
+// managed surface is one persistent stream rather than an app-server client,
+// and only the operations proven for that stream belong here.
+type ClaudeController interface {
+	Submit(context.Context, string, string) (claude.Receipt, error)
+	WaitResult(context.Context, string) (claude.Result, error)
+	SessionID() string
+	Done() <-chan struct{}
+	Close(context.Context) error
+}
+
+// ClaudeControlPlane owns the two binding-scoped private endpoints. It is
+// opened before Claude so its paths can be embedded in the request-local MCP
+// configuration, then bound exactly once to the launched controller.
+type ClaudeControlPlane interface {
+	Lifecycle() ProxyLifecycle
+	DriverPath() string
+	Bind(ClaudeController) error
+	Close() error
+}
+
+type ClaudeRuntime interface {
+	Prepare(config.Profile) (config.Profile, error)
+	OpenControl(string, string) (ClaudeControlPlane, error)
+	ProxyConfig(config.Profile, string, string, string, string) (string, error)
+	LaunchNew(context.Context, config.Profile, string, string) (ClaudeController, error)
+	LaunchResume(context.Context, config.Profile, string, string) (ClaudeController, error)
 }
 
 type NativeManager struct {

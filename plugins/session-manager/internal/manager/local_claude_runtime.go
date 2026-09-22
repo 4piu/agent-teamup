@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudedriver"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 )
 
@@ -15,8 +18,9 @@ import (
 // the pinned stream-JSON process. Adapter routing and the private Teamup
 // delivery driver are added in later slices; this type is not yet advertised.
 type LocalClaudeRuntime struct {
-	environment []string
-	closeGrace  time.Duration
+	managerExecutable string
+	environment       []string
+	closeGrace        time.Duration
 }
 
 func NewLocalClaudeRuntime(environment []string) *LocalClaudeRuntime {
@@ -24,6 +28,16 @@ func NewLocalClaudeRuntime(environment []string) *LocalClaudeRuntime {
 		environment = os.Environ()
 	}
 	return &LocalClaudeRuntime{environment: append([]string(nil), environment...), closeGrace: 2 * time.Second}
+}
+
+func NewLocalClaudeManagerRuntime(managerExecutable string, environment []string) (*LocalClaudeRuntime, error) {
+	resolved, err := resolveExecutable(managerExecutable, "")
+	if err != nil {
+		return nil, errors.New("resolve session manager executable")
+	}
+	runtime := NewLocalClaudeRuntime(environment)
+	runtime.managerExecutable = resolved
+	return runtime, nil
 }
 
 func (runtime *LocalClaudeRuntime) Prepare(profile config.Profile) (config.Profile, error) {
@@ -42,11 +56,11 @@ func (runtime *LocalClaudeRuntime) Prepare(profile config.Profile) (config.Profi
 	return profile, nil
 }
 
-func (runtime *LocalClaudeRuntime) LaunchNew(ctx context.Context, profile config.Profile, sessionID, mcpConfig string) (*claude.Controller, error) {
+func (runtime *LocalClaudeRuntime) LaunchNew(ctx context.Context, profile config.Profile, sessionID, mcpConfig string) (ClaudeController, error) {
 	return runtime.launch(ctx, profile, sessionID, false, mcpConfig)
 }
 
-func (runtime *LocalClaudeRuntime) LaunchResume(ctx context.Context, profile config.Profile, sessionID, mcpConfig string) (*claude.Controller, error) {
+func (runtime *LocalClaudeRuntime) LaunchResume(ctx context.Context, profile config.Profile, sessionID, mcpConfig string) (ClaudeController, error) {
 	return runtime.launch(ctx, profile, sessionID, true, mcpConfig)
 }
 
@@ -64,6 +78,135 @@ func (runtime *LocalClaudeRuntime) launch(ctx context.Context, profile config.Pr
 		ExpectedVersion: config.ClaudePinnedVersion, CloseGrace: runtime.closeGrace,
 	})
 }
+
+func (runtime *LocalClaudeRuntime) ProxyConfig(profile config.Profile, bindingID, sessionID, lifecycleSocket, driverSocket string) (string, error) {
+	if runtime.managerExecutable == "" {
+		return "", errors.New("session manager executable is required")
+	}
+	return ClaudeProxyConfig(runtime.managerExecutable, profile.TeamupBinary, profile.Workspace, bindingID, sessionID, lifecycleSocket, driverSocket)
+}
+
+func (runtime *LocalClaudeRuntime) OpenControl(bindingID, sessionID string) (ClaudeControlPlane, error) {
+	directory, err := os.MkdirTemp("", "tu-sm-claude.")
+	if err != nil {
+		return nil, errors.New("create private Claude control directory")
+	}
+	cleanupDirectory := func() { _ = os.Remove(directory) }
+	if err = os.Chmod(directory, 0o700); err != nil {
+		cleanupDirectory()
+		return nil, errors.New("protect Claude control directory")
+	}
+	lifecycle, err := codexproxy.ListenLifecycle(directory, bindingID)
+	if err != nil {
+		cleanupDirectory()
+		return nil, err
+	}
+	deferred := newDeferredClaudeController(sessionID)
+	driver, err := claudedriver.New(bindingID, sessionID, deferred)
+	if err != nil {
+		_ = lifecycle.Close()
+		cleanupDirectory()
+		return nil, err
+	}
+	controlContext, cancel := context.WithCancel(context.Background())
+	server, err := claudedriver.Listen(controlContext, directory, driver)
+	if err != nil {
+		cancel()
+		_ = lifecycle.Close()
+		cleanupDirectory()
+		return nil, err
+	}
+	return &localClaudeControl{
+		directory: directory, lifecycle: lifecycle, driver: server,
+		deferred: deferred, cancel: cancel,
+	}, nil
+}
+
+type localClaudeControl struct {
+	directory string
+	lifecycle *codexproxy.LifecycleListener
+	driver    *claudedriver.Server
+	deferred  *deferredClaudeController
+	cancel    context.CancelFunc
+	closeOnce sync.Once
+	closeErr  error
+}
+
+func (control *localClaudeControl) Lifecycle() ProxyLifecycle { return control.lifecycle }
+func (control *localClaudeControl) DriverPath() string        { return control.driver.Path() }
+func (control *localClaudeControl) Bind(controller ClaudeController) error {
+	return control.deferred.Bind(controller)
+}
+func (control *localClaudeControl) Close() error {
+	control.closeOnce.Do(func() {
+		control.deferred.Close()
+		control.cancel()
+		control.closeErr = errors.Join(control.driver.Close(), control.lifecycle.Close())
+		if err := os.Remove(control.directory); err != nil && !errors.Is(err, os.ErrNotExist) {
+			control.closeErr = errors.Join(control.closeErr, err)
+		}
+	})
+	return control.closeErr
+}
+
+type deferredClaudeController struct {
+	sessionID string
+	ready     chan struct{}
+	mu        sync.Mutex
+	control   ClaudeController
+	closed    bool
+	bound     bool
+}
+
+func newDeferredClaudeController(sessionID string) *deferredClaudeController {
+	return &deferredClaudeController{sessionID: sessionID, ready: make(chan struct{})}
+}
+
+func (deferred *deferredClaudeController) Bind(controller ClaudeController) error {
+	if controller == nil || controller.SessionID() != deferred.sessionID {
+		return errors.New("exact Claude controller identity is required")
+	}
+	deferred.mu.Lock()
+	defer deferred.mu.Unlock()
+	if deferred.closed || deferred.bound {
+		return errors.New("Claude control plane is no longer bindable")
+	}
+	deferred.control = controller
+	deferred.bound = true
+	close(deferred.ready)
+	return nil
+}
+
+func (deferred *deferredClaudeController) Close() {
+	deferred.mu.Lock()
+	defer deferred.mu.Unlock()
+	if deferred.closed {
+		return
+	}
+	deferred.closed = true
+	if !deferred.bound {
+		close(deferred.ready)
+	}
+}
+
+func (deferred *deferredClaudeController) Submit(ctx context.Context, commandID, text string) (claude.Receipt, error) {
+	select {
+	case <-deferred.ready:
+	case <-ctx.Done():
+		return claude.Receipt{}, &claude.ControllerError{Kind: claude.ErrorTimeout, Operation: "driver-bind", Message: ctx.Err().Error(), DefiniteNoEffect: true, Cause: ctx.Err()}
+	}
+	deferred.mu.Lock()
+	controller, closed := deferred.control, deferred.closed
+	deferred.mu.Unlock()
+	if closed || controller == nil {
+		return claude.Receipt{}, &claude.ControllerError{Kind: claude.ErrorTransport, Operation: "driver-bind", Message: "controller is unavailable", DefiniteNoEffect: true}
+	}
+	return controller.Submit(ctx, commandID, text)
+}
+
+var _ ClaudeRuntime = (*LocalClaudeRuntime)(nil)
+var _ ClaudeControlPlane = (*localClaudeControl)(nil)
+var _ claudedriver.Controller = (*deferredClaudeController)(nil)
 
 func claudeArguments(profile config.Profile, sessionID string, resume bool, mcpConfig string) ([]string, error) {
 	if profile.Adapter != config.ClaudeAdapterID || profile.SupportedVersion != config.ClaudePinnedVersion || profile.Model == "" || profile.ReasoningEffort == "" {
