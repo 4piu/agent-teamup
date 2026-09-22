@@ -83,11 +83,34 @@ actual model/effort pair reported by that Codex version:
       "model": "replace-with-a-supported-model-id",
       "reasoning_effort": "low",
       "sandbox": "danger-full-access",
-      "approval_policy": "never"
+      "approval_policy": "never",
+      "allow_external_clients": true
     }
   }
 }
 ```
+
+`allow_external_clients` is optional and Codex-only. Omit it for the stable
+dedicated-stdio topology. When enabled on exact `0.153.4` or `0.154.0`, the
+manager owns one private App Server while allowing Codex's native TUI to attach
+to a ready binding. Find the binding ID through `worker.list`, `worker.inspect`,
+or the Web UI, then run the registered session-manager executable directly:
+
+```sh
+/absolute/path/to/teamup-session-manager codex attach \
+  --config /absolute/path/to/session-manager.json \
+  --binding bnd_replace_with_exact_binding_id
+```
+
+This profile is experimental because Codex labels its remote transport
+unsupported. It does not change binding identity or transfer controller
+ownership to the TUI. Exiting the TUI leaves Teamup control alive. Releasing
+the binding, stopping the manager/server, or a manager crash disconnects the
+TUI but preserves the native conversation; Codex may remain open retrying the
+now-absent endpoint until you exit it. Teamup never kills that user-owned TUI.
+Only ready, persisted workers are attachable; zero-turn and ephemeral threads
+are not. Plan-mode `request_user_input` stays owned by the initiating TUI.
+MCP elicitation and permission-supervised attachable profiles are not supported.
 
 For a manager-owned Claude conversation, install the shared Claude connector
 and use a Claude profile instead. The command authorizes the adapter and also

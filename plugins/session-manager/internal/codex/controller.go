@@ -96,6 +96,16 @@ func (c *Controller) UnixSocketPath() string {
 	return c.unixSocketPath
 }
 
+// ProcessID returns the manager-owned App Server process identity. It is used
+// only for local lifecycle diagnostics and tests; it is not a conversation or
+// member identity and must never be persisted as one.
+func (c *Controller) ProcessID() int {
+	if c == nil || c.cmd == nil || c.cmd.Process == nil {
+		return 0
+	}
+	return c.cmd.Process.Pid
+}
+
 func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	if options.Executable == "" || (options.Directory != "" && !filepath.IsAbs(options.Directory)) {
 		return nil, errors.New("executable and absolute launch directory are required")
