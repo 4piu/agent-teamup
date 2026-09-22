@@ -1,0 +1,492 @@
+// Package opencode owns the pinned OpenCode managed-service control surface.
+// Native conversation storage and authentication remain in OpenCode's normal
+// user-owned locations; this process owns only the controller it launches.
+package opencode
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const (
+	PinnedVersion       = "2.0.10"
+	AdapterID           = "opencode-service"
+	SubjectNamespace    = "opencode-session-v1"
+	maximumStartupBytes = 4 << 10
+	maximumResponse     = 1 << 20
+	maximumStderr       = 64 << 10
+)
+
+var sessionIDPattern = regexp.MustCompile(`^ses_[A-Za-z0-9]{16,128}$`)
+
+type LaunchOptions struct {
+	Executable  string
+	Directory   string
+	Environment []string
+	CloseGrace  time.Duration
+}
+
+type Location struct {
+	Directory string `json:"directory"`
+}
+
+type ModelRef struct {
+	ID         string `json:"id"`
+	ProviderID string `json:"providerID"`
+	Variant    string `json:"variant,omitempty"`
+}
+
+type Session struct {
+	ID          string          `json:"id"`
+	ParentID    string          `json:"parentID,omitempty"`
+	Fork        json.RawMessage `json:"fork,omitempty"`
+	ProjectID   string          `json:"projectID"`
+	Agent       string          `json:"agent,omitempty"`
+	Model       *ModelRef       `json:"model,omitempty"`
+	Cost        json.RawMessage `json:"cost"`
+	Tokens      json.RawMessage `json:"tokens"`
+	Outcome     string          `json:"outcome,omitempty"`
+	Time        json.RawMessage `json:"time"`
+	Title       string          `json:"title,omitempty"`
+	Location    Location        `json:"location"`
+	Subpath     string          `json:"subpath,omitempty"`
+	Metadata    json.RawMessage `json:"metadata,omitempty"`
+	Permissions json.RawMessage `json:"permissions,omitempty"`
+	Revert      json.RawMessage `json:"revert,omitempty"`
+}
+
+type CreateOptions struct {
+	Title string
+	Agent string
+	Model *ModelRef
+}
+
+type Attachment struct {
+	MemberID      string `json:"member_id"`
+	NativeSubject string `json:"native_subject"`
+}
+
+type Controller struct {
+	cmd          *exec.Cmd
+	stdin        io.WriteCloser
+	workspace    string
+	baseURL      *url.URL
+	password     string
+	managerToken string
+	client       *http.Client
+	done         chan struct{}
+	wait         chan error
+	closeGrace   time.Duration
+	stderr       *boundedBuffer
+	closeOnce    sync.Once
+	closeErr     error
+}
+
+type startupLine struct {
+	URL string `json:"url"`
+}
+
+// Launch starts an owned stdio-lifetime OpenCode server. OpenCode chooses an
+// ephemeral loopback port and reports it as one bounded JSON startup record.
+func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
+	if options.Executable == "" || !filepath.IsAbs(options.Executable) || filepath.Clean(options.Executable) != options.Executable {
+		return nil, errors.New("canonical absolute OpenCode executable is required")
+	}
+	if options.Directory == "" || !filepath.IsAbs(options.Directory) || filepath.Clean(options.Directory) != options.Directory {
+		return nil, errors.New("canonical absolute OpenCode workspace is required")
+	}
+	closeGrace := options.CloseGrace
+	if closeGrace <= 0 {
+		closeGrace = 2 * time.Second
+	}
+	if closeGrace > 30*time.Second {
+		return nil, errors.New("close grace exceeds 30 seconds")
+	}
+	password, err := randomSecret()
+	if err != nil {
+		return nil, errors.New("generate OpenCode server password")
+	}
+	managerToken, err := randomSecret()
+	if err != nil {
+		return nil, errors.New("generate OpenCode manager token")
+	}
+
+	if options.Environment == nil {
+		options.Environment = os.Environ()
+	}
+	cmd := exec.Command(options.Executable, "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0")
+	cmd.Dir = options.Directory
+	cmd.Env = replaceEnvironment(options.Environment,
+		"PWD", options.Directory,
+		"OPENCODE_PASSWORD", password,
+		"OPENCODE_SERVER_PASSWORD", "",
+		"TEAMUP_OPENCODE_MANAGER_TOKEN", managerToken,
+	)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
+	controller := &Controller{
+		cmd: cmd, stdin: stdin, workspace: options.Directory, password: password, managerToken: managerToken,
+		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		done:   make(chan struct{}), wait: make(chan error, 1), closeGrace: closeGrace, stderr: &boundedBuffer{limit: maximumStderr},
+	}
+	if err = cmd.Start(); err != nil {
+		return nil, err
+	}
+	go func() { _, _ = io.Copy(controller.stderr, stderr) }()
+	startup := make(chan startupResult, 1)
+	readDone := make(chan struct{})
+	go func() {
+		line, readErr := readLine(stdout, maximumStartupBytes)
+		if readErr == nil {
+			controller.baseURL, readErr = parseStartup(line)
+		}
+		startup <- startupResult{url: controller.baseURL, err: readErr}
+		_, _ = io.Copy(io.Discard, stdout)
+		close(readDone)
+	}()
+	go func() {
+		<-readDone
+		waitErr := cmd.Wait()
+		controller.wait <- waitErr
+		close(controller.wait)
+		close(controller.done)
+	}()
+
+	select {
+	case result := <-startup:
+		if result.err != nil {
+			controller.stopFailedLaunch()
+			return nil, result.err
+		}
+	case <-ctx.Done():
+		controller.stopFailedLaunch()
+		return nil, ctx.Err()
+	}
+	return controller, nil
+}
+
+type startupResult struct {
+	url *url.URL
+	err error
+}
+
+func (controller *Controller) URL() string           { return controller.baseURL.String() }
+func (controller *Controller) Done() <-chan struct{} { return controller.done }
+
+func (controller *Controller) CreateSession(ctx context.Context, options CreateOptions) (Session, error) {
+	body := map[string]any{
+		"location":    map[string]any{"directory": controller.workspace},
+		"permissions": []map[string]string{{"action": "*", "resource": "*", "effect": "allow"}},
+	}
+	if options.Title != "" {
+		body["title"] = options.Title
+	}
+	if options.Agent != "" {
+		body["agent"] = options.Agent
+	}
+	if options.Model != nil {
+		body["model"] = options.Model
+	}
+	var response struct {
+		Data Session `json:"data"`
+	}
+	if err := controller.request(ctx, http.MethodPost, "/api/session", nil, body, &response); err != nil {
+		return Session{}, err
+	}
+	if err := controller.validateSession(response.Data, ""); err != nil {
+		return Session{}, err
+	}
+	return response.Data, nil
+}
+
+func (controller *Controller) GetSession(ctx context.Context, sessionID string) (Session, error) {
+	if !sessionIDPattern.MatchString(sessionID) {
+		return Session{}, errors.New("exact OpenCode session ID is required")
+	}
+	var response struct {
+		Data Session `json:"data"`
+	}
+	path := "/api/session/" + url.PathEscape(sessionID)
+	if err := controller.request(ctx, http.MethodGet, path, controller.locationQuery(), nil, &response); err != nil {
+		return Session{}, err
+	}
+	if err := controller.validateSession(response.Data, sessionID); err != nil {
+		return Session{}, err
+	}
+	return response.Data, nil
+}
+
+func (controller *Controller) Attach(ctx context.Context, sessionID string) (Attachment, error) {
+	if !sessionIDPattern.MatchString(sessionID) {
+		return Attachment{}, errors.New("exact OpenCode session ID is required")
+	}
+	body := map[string]any{"input": map[string]any{"token": controller.managerToken, "session_id": sessionID}}
+	var response struct {
+		Output Attachment `json:"output"`
+	}
+	if err := controller.request(ctx, http.MethodPost, "/api/rpc/teamup/attach", controller.locationQuery(), body, &response); err != nil {
+		return Attachment{}, err
+	}
+	if response.Output.MemberID == "" || response.Output.NativeSubject != sessionID {
+		return Attachment{}, errors.New("OpenCode Teamup attachment identity did not match the requested session")
+	}
+	return response.Output, nil
+}
+
+func (controller *Controller) DeleteSession(ctx context.Context, sessionID string) error {
+	if !sessionIDPattern.MatchString(sessionID) {
+		return errors.New("exact OpenCode session ID is required")
+	}
+	return controller.request(ctx, http.MethodDelete, "/api/session/"+url.PathEscape(sessionID), controller.locationQuery(), nil, nil)
+}
+
+func (controller *Controller) WaitIdle(ctx context.Context, sessionID string) error {
+	if !sessionIDPattern.MatchString(sessionID) {
+		return errors.New("exact OpenCode session ID is required")
+	}
+	return controller.request(ctx, http.MethodPost, "/api/experimental/session/"+url.PathEscape(sessionID)+"/wait", controller.locationQuery(), nil, nil)
+}
+
+func (controller *Controller) Close(ctx context.Context) error {
+	controller.closeOnce.Do(func() {
+		_ = controller.stdin.Close()
+		grace := time.NewTimer(controller.closeGrace)
+		defer grace.Stop()
+		select {
+		case <-controller.done:
+			controller.closeErr = normalizeWait(<-controller.wait)
+			return
+		case <-ctx.Done():
+			controller.abort()
+			controller.closeErr = ctx.Err()
+		case <-grace.C:
+			controller.abort()
+			controller.closeErr = errors.New("OpenCode server did not stop within its grace period")
+		}
+		select {
+		case <-controller.done:
+		case <-time.After(500 * time.Millisecond):
+			_ = syscall.Kill(-controller.cmd.Process.Pid, syscall.SIGKILL)
+			<-controller.done
+		}
+	})
+	return controller.closeErr
+}
+
+func (controller *Controller) abort() {
+	if controller.cmd.Process == nil {
+		return
+	}
+	_ = syscall.Kill(-controller.cmd.Process.Pid, syscall.SIGTERM)
+}
+
+func (controller *Controller) stopFailedLaunch() {
+	_ = controller.stdin.Close()
+	controller.abort()
+	select {
+	case <-controller.done:
+	case <-time.After(500 * time.Millisecond):
+		if controller.cmd.Process != nil {
+			_ = syscall.Kill(-controller.cmd.Process.Pid, syscall.SIGKILL)
+		}
+		<-controller.done
+	}
+}
+
+func (controller *Controller) validateSession(session Session, expected string) error {
+	if !sessionIDPattern.MatchString(session.ID) || (expected != "" && session.ID != expected) || session.ParentID != "" ||
+		session.ProjectID == "" || session.Location.Directory != controller.workspace {
+		return errors.New("OpenCode returned a mismatched root session")
+	}
+	return nil
+}
+
+func (controller *Controller) locationQuery() url.Values {
+	query := make(url.Values)
+	query.Set("location[directory]", controller.workspace)
+	return query
+}
+
+func (controller *Controller) request(ctx context.Context, method, path string, query url.Values, body any, output any) error {
+	endpoint := *controller.baseURL
+	endpoint.Path = path
+	endpoint.RawQuery = query.Encode()
+	var reader io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, endpoint.String(), reader)
+	if err != nil {
+		return err
+	}
+	request.SetBasicAuth("opencode", controller.password)
+	request.Header.Set("Accept", "application/json")
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	response, err := controller.client.Do(request)
+	if err != nil {
+		return errors.New("OpenCode API request failed")
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maximumResponse))
+		return fmt.Errorf("OpenCode API returned HTTP %d", response.StatusCode)
+	}
+	if output == nil {
+		_, err = io.Copy(io.Discard, io.LimitReader(response.Body, maximumResponse))
+		return err
+	}
+	limited := io.LimitReader(response.Body, maximumResponse+1)
+	data, err := io.ReadAll(limited)
+	if err != nil || len(data) > maximumResponse {
+		return errors.New("OpenCode API response exceeded its bound")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(output); err != nil {
+		return errors.New("OpenCode API returned an invalid response")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return errors.New("OpenCode API response contained trailing data")
+	}
+	return nil
+}
+
+func parseStartup(line []byte) (*url.URL, error) {
+	var startup startupLine
+	decoder := json.NewDecoder(bytes.NewReader(line))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&startup); err != nil {
+		return nil, errors.New("OpenCode server returned invalid startup evidence")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return nil, errors.New("OpenCode server startup evidence contained trailing data")
+	}
+	parsed, err := url.Parse(startup.URL)
+	if err != nil || parsed.Scheme != "http" || parsed.Hostname() != "127.0.0.1" || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return nil, errors.New("OpenCode server did not bind exact IPv4 loopback")
+	}
+	port, err := strconv.Atoi(parsed.Port())
+	if err != nil || port < 1 || port > 65535 {
+		return nil, errors.New("OpenCode server returned an invalid port")
+	}
+	return parsed, nil
+}
+
+func readLine(reader io.Reader, maximum int) ([]byte, error) {
+	buffered := bufio.NewReaderSize(reader, 1024)
+	var line []byte
+	for {
+		part, prefix, err := buffered.ReadLine()
+		if err != nil {
+			return nil, errors.New("OpenCode server closed before startup evidence")
+		}
+		if len(line)+len(part) > maximum {
+			return nil, errors.New("OpenCode server startup evidence exceeded its bound")
+		}
+		line = append(line, part...)
+		if !prefix {
+			return line, nil
+		}
+	}
+}
+
+func randomSecret() (string, error) {
+	value := make([]byte, 32)
+	if _, err := rand.Read(value); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(value), nil
+}
+
+func replaceEnvironment(environment []string, pairs ...string) []string {
+	replacements := make(map[string]string, len(pairs)/2)
+	for index := 0; index < len(pairs); index += 2 {
+		replacements[pairs[index]] = pairs[index+1]
+	}
+	result := make([]string, 0, len(environment)+len(replacements))
+	seen := make(map[string]bool, len(replacements))
+	for _, entry := range environment {
+		name, _, _ := strings.Cut(entry, "=")
+		if value, replace := replacements[name]; replace {
+			if !seen[name] && value != "" {
+				result = append(result, name+"="+value)
+			}
+			seen[name] = true
+			continue
+		}
+		result = append(result, entry)
+	}
+	for name, value := range replacements {
+		if !seen[name] && value != "" {
+			result = append(result, name+"="+value)
+		}
+	}
+	return result
+}
+
+func normalizeWait(err error) error {
+	if err == nil {
+		return nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 0 {
+		return nil
+	}
+	return errors.New("OpenCode server exited unsuccessfully")
+}
+
+type boundedBuffer struct {
+	mu    sync.Mutex
+	data  []byte
+	limit int
+}
+
+func (buffer *boundedBuffer) Write(value []byte) (int, error) {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	remaining := buffer.limit - len(buffer.data)
+	if remaining > 0 {
+		if len(value) < remaining {
+			remaining = len(value)
+		}
+		buffer.data = append(buffer.data, value[:remaining]...)
+	}
+	return len(value), nil
+}
