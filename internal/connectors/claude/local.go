@@ -1,0 +1,38 @@
+package claude
+
+import (
+	"context"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+)
+
+const QueueSuccessBoundary = "Claude emitted an exact caller-correlated queued receipt for the bound native session."
+
+// NewManagedLocalRoom creates the project-local Teamup session used only by a
+// manager-owned Claude connector with a live private delivery driver.
+func NewManagedLocalRoom(parent context.Context, subject string) (Room, error) {
+	return localroom.New(parent, localroom.Options{
+		Profile: connectorchat.Profile{
+			AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
+			DisplayPrefix: "Claude", Description: "Claude managed conversation",
+		},
+		Subject: subject,
+		Methods: []localroom.MethodAdvertisement{{
+			MethodID: QueueMethodID, ContractVersion: 1, DisplayLabel: "Queue message",
+			MaximumArgumentsBytes: 2,
+			ArgumentsSchema:       map[string]any{"type": "object", "additionalProperties": false},
+			ResultSchema: map[string]any{
+				"type": "object", "required": []string{"queued_command_uuid", "native_session_id"},
+				"properties": map[string]any{
+					"queued_command_uuid": map[string]any{"type": "string", "format": "uuid"},
+					"native_session_id":   map[string]any{"type": "string", "format": "uuid"},
+				},
+				"additionalProperties": false,
+			},
+			SuccessBoundary: QueueSuccessBoundary,
+		}},
+		AvailabilityState: "available",
+		WorkState:         "unknown",
+	})
+}

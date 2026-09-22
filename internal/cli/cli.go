@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
+	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
 	"github.com/4piu/agent-teamup/internal/httpapi"
@@ -107,6 +108,8 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		return connectorUsage(stderr)
 	}
 	switch args[0] {
+	case "claude":
+		return runClaudeConnector(args[1:], stdin, stdout, stderr)
 	case "codex":
 		return runCodexConnector(args[1:], stdin, stdout, stderr)
 	case "copilot":
@@ -114,6 +117,18 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	default:
 		return connectorUsage(stderr)
 	}
+}
+
+func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) != 7 || args[0] != "mcp" || args[1] != "--session-id" || args[3] != "--binding-id" || args[5] != "--driver-socket" {
+		return usageError(stderr, "invalid managed Claude connector launch")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := claude.RunManagedMCP(ctx, stdin, stdout, args[2], args[4], args[6]); err != nil && !errors.Is(err, context.Canceled) {
+		return commandError(stderr, "run managed Claude connector", err)
+	}
+	return ExitOK
 }
 
 func runCodexConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {

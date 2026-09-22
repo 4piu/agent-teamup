@@ -13,12 +13,7 @@ const (
 	maximumDeliveryPage  = 100
 )
 
-type DeliveryOutcome struct {
-	State   string
-	Code    string
-	Summary string
-	Result  map[string]any
-}
+type DeliveryOutcome = connectorchat.DeliveryOutcome
 
 // DeliveryStore is the provider-neutral core delivery boundary required by
 // the managed Claude connector. Its concrete local-room implementation owns

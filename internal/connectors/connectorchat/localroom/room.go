@@ -1,0 +1,351 @@
+// Package localroom implements the provider-neutral project-local Teamup room
+// session used by harness connectors. Native identity and delivery effects stay
+// in adapter packages.
+package localroom
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
+)
+
+type Room struct {
+	mu                  sync.RWMutex
+	attachment          connectorchat.Attachment
+	session             session
+	options             Options
+	cancel              context.CancelFunc
+	group               sync.WaitGroup
+	reconnectMu         sync.Mutex
+	nextRetry           time.Time
+	retryDelay          time.Duration
+	connected           bool
+	eventCursor         int64
+	cursorSet           bool
+	pendingInstructions []connectorchat.Instruction
+}
+
+type session struct {
+	client     *http.Client
+	handle     string
+	generation uint64
+}
+
+func New(parent context.Context, options Options) (*Room, error) {
+	if parent == nil {
+		return nil, errors.New("local room context is required")
+	}
+	if err := options.normalize(); err != nil {
+		return nil, err
+	}
+	roomCtx, cancel := context.WithCancel(parent)
+	room := &Room{options: options, cancel: cancel}
+	if err := room.establish(parent, 0, false); err != nil {
+		cancel()
+		return nil, err
+	}
+	room.group.Add(2)
+	go func() {
+		defer room.group.Done()
+		room.heartbeat(roomCtx)
+	}()
+	go func() {
+		defer room.group.Done()
+		room.events(roomCtx)
+	}()
+	return room, nil
+}
+
+func (room *Room) establish(ctx context.Context, observedGeneration uint64, throttle bool) error {
+	room.reconnectMu.Lock()
+	defer room.reconnectMu.Unlock()
+	current := room.currentSession()
+	if current.generation != observedGeneration {
+		return nil
+	}
+	if throttle && time.Now().Before(room.nextRetry) {
+		return errors.New("Teamup reattachment is waiting for its bounded retry delay")
+	}
+
+	client, response, err := room.bootstrap(ctx)
+	if err == nil {
+		statusCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
+		err = request(statusCtx, client, http.MethodPut, "/v1/session/agent-status", room.statusBody(), response.SessionHandle, nil, nil)
+		cancel()
+	}
+	var snapshot connectorchat.ContextSnapshot
+	if err == nil {
+		snapshotCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
+		err = request(snapshotCtx, client, http.MethodGet, "/v1/snapshot", nil, response.SessionHandle, nil, &snapshot)
+		cancel()
+	}
+	if err != nil {
+		if client != nil {
+			room.closeSession(client, response.SessionHandle)
+		}
+		room.noteReconnectFailure()
+		return err
+	}
+
+	room.mu.Lock()
+	if room.attachment.MemberID != "" && room.attachment.MemberID != response.Member.ID {
+		room.mu.Unlock()
+		room.closeSession(client, response.SessionHandle)
+		room.noteReconnectFailure()
+		return errors.New("Teamup reattachment returned a different member for the pinned native conversation")
+	}
+	oldClient := room.session.client
+	channels, instructions := connectorchat.AssignedContext(snapshot, response.Member.ID)
+	if len(channels) == 0 && len(response.ChannelIDs) > 0 {
+		channels = append([]string(nil), response.ChannelIDs...)
+		instructions = append([]connectorchat.Instruction(nil), response.Instructions...)
+	}
+	if room.attachment.MemberID == "" {
+		room.pendingInstructions = append(room.pendingInstructions, instructions...)
+	} else {
+		room.recordInstructionChangesLocked(instructions)
+	}
+	room.attachment = connectorchat.Attachment{
+		MemberID: response.Member.ID, NativeSubject: room.options.Subject,
+		ChannelIDs: channels, Instructions: instructions,
+	}
+	if !room.cursorSet {
+		room.eventCursor, room.cursorSet = snapshot.ThroughSequence, true
+	}
+	room.session = session{client: client, handle: response.SessionHandle, generation: current.generation + 1}
+	room.connected = true
+	room.mu.Unlock()
+	if oldClient != nil {
+		oldClient.CloseIdleConnections()
+	}
+	room.nextRetry = time.Time{}
+	room.retryDelay = 0
+	return nil
+}
+
+func (room *Room) bootstrap(parent context.Context) (*http.Client, connectorchat.BootstrapResponse, error) {
+	ensureCtx, cancelEnsure := context.WithTimeout(parent, room.options.RequestTimeout)
+	status, err := runtimecore.Ensure(ensureCtx, "")
+	cancelEnsure()
+	if err != nil {
+		return nil, connectorchat.BootstrapResponse{}, err
+	}
+	transport := &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", status.SocketPath)
+		},
+	}
+	client := &http.Client{Transport: transport}
+	body, err := connectorchat.BootstrapBody(room.options.Profile, room.options.Subject)
+	if err != nil {
+		transport.CloseIdleConnections()
+		return nil, connectorchat.BootstrapResponse{}, err
+	}
+	var response connectorchat.BootstrapResponse
+	requestCtx, cancelRequest := context.WithTimeout(parent, room.options.RequestTimeout)
+	err = request(requestCtx, client, http.MethodPost, "/v1/sessions/agent", body, "", nil, &response)
+	cancelRequest()
+	if err != nil {
+		transport.CloseIdleConnections()
+		return nil, connectorchat.BootstrapResponse{}, err
+	}
+	if response.SessionHandle == "" || response.Member.ID == "" {
+		room.closeSession(client, response.SessionHandle)
+		return nil, connectorchat.BootstrapResponse{}, errors.New("incomplete Teamup agent bootstrap response")
+	}
+	return client, response, nil
+}
+
+func (room *Room) statusBody() []byte {
+	body, _ := json.Marshal(map[string]any{
+		"methods": room.options.Methods,
+		"availability": map[string]any{
+			"state":       room.options.AvailabilityState,
+			"evidence_at": time.Now().UTC().Format(time.RFC3339Nano),
+		},
+		"work_state": room.options.WorkState,
+	})
+	return body
+}
+
+func (room *Room) Attachment() connectorchat.Attachment {
+	room.mu.RLock()
+	defer room.mu.RUnlock()
+	return cloneAttachment(room.attachment)
+}
+
+func (room *Room) AcknowledgeInitialInstructions() connectorchat.Attachment {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	value := cloneAttachment(room.attachment)
+	room.pendingInstructions = nil
+	return value
+}
+
+func cloneAttachment(source connectorchat.Attachment) connectorchat.Attachment {
+	value := source
+	value.ChannelIDs = append([]string(nil), value.ChannelIDs...)
+	value.Instructions = append([]connectorchat.Instruction(nil), value.Instructions...)
+	return value
+}
+
+func (room *Room) EnsureConnected(ctx context.Context) error {
+	var project map[string]string
+	return room.do(ctx, http.MethodGet, "/v1/project", nil, nil, &project)
+}
+
+func (room *Room) Connected() bool {
+	room.mu.RLock()
+	defer room.mu.RUnlock()
+	return room.connected
+}
+
+func (room *Room) TakeInstructionUpdates() []connectorchat.Instruction {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	updates := append([]connectorchat.Instruction(nil), room.pendingInstructions...)
+	room.pendingInstructions = nil
+	return updates
+}
+
+func (room *Room) currentSession() session {
+	room.mu.RLock()
+	defer room.mu.RUnlock()
+	return room.session
+}
+
+func (room *Room) setConnected(value bool) {
+	room.mu.Lock()
+	room.connected = value
+	room.mu.Unlock()
+}
+
+func (room *Room) recordInstructionChangesLocked(current []connectorchat.Instruction) {
+	previous := make(map[string]connectorchat.Instruction, len(room.attachment.Instructions))
+	currentChannels := make(map[string]bool, len(current))
+	for _, instruction := range room.attachment.Instructions {
+		previous[instruction.ChannelID] = instruction
+	}
+	for _, instruction := range current {
+		currentChannels[instruction.ChannelID] = true
+		if old, ok := previous[instruction.ChannelID]; !ok || old.Revision != instruction.Revision {
+			room.pendingInstructions = append(room.pendingInstructions, instruction)
+		}
+	}
+	for _, instruction := range room.attachment.Instructions {
+		if !currentChannels[instruction.ChannelID] {
+			instruction.Text, instruction.Removed = "", true
+			room.pendingInstructions = append(room.pendingInstructions, instruction)
+		}
+	}
+}
+
+func (room *Room) noteReconnectFailure() {
+	if room.retryDelay == 0 {
+		room.retryDelay = defaultReconnectFloor
+	} else {
+		room.retryDelay *= 2
+		if room.retryDelay > defaultReconnectCeiling {
+			room.retryDelay = defaultReconnectCeiling
+		}
+	}
+	room.nextRetry = time.Now().Add(room.retryDelay)
+}
+
+func (room *Room) heartbeat(ctx context.Context) {
+	ticker := time.NewTicker(room.options.HeartbeatInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			requestCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
+			err := room.do(requestCtx, http.MethodPost, "/v1/session:heartbeat", nil, nil, nil)
+			if err == nil {
+				err = room.do(requestCtx, http.MethodPut, "/v1/session/agent-status", room.statusBody(), nil, nil)
+			}
+			cancel()
+			_ = err
+		}
+	}
+}
+
+func (room *Room) do(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) error {
+	current := room.currentSession()
+	if current.client == nil || current.handle == "" {
+		return errors.New("Teamup agent session is disconnected")
+	}
+	err := request(ctx, current.client, method, path, body, current.handle, headers, target)
+	if err == nil {
+		room.setConnected(true)
+		return nil
+	}
+	if !reconnectable(err) {
+		var apiFailure *apiError
+		if errors.As(err, &apiFailure) {
+			room.setConnected(true)
+		}
+		return err
+	}
+	if ctx.Err() != nil {
+		return err
+	}
+	room.setConnected(false)
+	if reconnectErr := room.establish(ctx, current.generation, true); reconnectErr != nil {
+		return fmt.Errorf("%w; reattach failed: %v", err, reconnectErr)
+	}
+	replacement := room.currentSession()
+	if replacement.generation == current.generation {
+		return err
+	}
+	err = request(ctx, replacement.client, method, path, body, replacement.handle, headers, target)
+	if err == nil || !reconnectable(err) {
+		room.setConnected(true)
+	} else {
+		room.setConnected(false)
+	}
+	return err
+}
+
+func (room *Room) closeSession(client *http.Client, handle string) {
+	if client == nil {
+		return
+	}
+	if handle != "" {
+		closeCtx, cancel := context.WithTimeout(context.Background(), room.options.RequestTimeout)
+		_ = request(closeCtx, client, http.MethodDelete, "/v1/session", nil, handle, nil, nil)
+		cancel()
+	}
+	client.CloseIdleConnections()
+}
+
+func (room *Room) Close(ctx context.Context) error {
+	room.cancel()
+	done := make(chan struct{})
+	go func() {
+		room.group.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	current := room.currentSession()
+	if current.client == nil {
+		return nil
+	}
+	err := request(ctx, current.client, http.MethodDelete, "/v1/session", nil, current.handle, nil, nil)
+	current.client.CloseIdleConnections()
+	return err
+}

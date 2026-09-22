@@ -1,0 +1,84 @@
+package localroom
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+)
+
+func (room *Room) Snapshot(ctx context.Context) (map[string]any, error) {
+	return room.getObject(ctx, "/v1/snapshot")
+}
+
+func (room *Room) History(ctx context.Context, input connectorchat.HistoryRequest, inbox bool) (map[string]any, error) {
+	var watermark *int64
+	if input.AfterSequence == nil && input.AtOrBeforeSequence == nil {
+		snapshot, err := room.Snapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		value, ok := interfaceInt64(snapshot["through_sequence"])
+		if !ok {
+			return nil, errors.New("Teamup snapshot omitted its durable watermark")
+		}
+		watermark = &value
+	}
+	query, err := connectorchat.HistoryQuery(input, watermark)
+	if err != nil {
+		return nil, err
+	}
+	path := "/v1/messages"
+	if inbox {
+		path = "/v1/members/" + url.PathEscape(room.Attachment().MemberID) + "/inbox"
+	}
+	return room.getObject(ctx, path+"?"+query)
+}
+
+func (room *Room) Send(ctx context.Context, input connectorchat.SendRequest) (map[string]any, error) {
+	body, key, err := connectorchat.EncodeSend(input)
+	if err != nil {
+		return nil, err
+	}
+	var response map[string]any
+	err = room.do(ctx, http.MethodPost, "/v1/messages", body, map[string]string{"Idempotency-Key": key}, &response)
+	if err != nil {
+		return nil, err
+	}
+	if response == nil {
+		return nil, errors.New("Teamup API returned an empty message response")
+	}
+	response["idempotency_key"] = key
+	return response, nil
+}
+
+func (room *Room) Acknowledge(ctx context.Context, throughSequence int64) (map[string]any, error) {
+	body, err := connectorchat.EncodeAcknowledgement(throughSequence)
+	if err != nil {
+		return nil, err
+	}
+	var response map[string]any
+	err = room.do(ctx, http.MethodPut, "/v1/members/"+url.PathEscape(room.Attachment().MemberID)+"/inbox-cursor", body, nil, &response)
+	return response, err
+}
+
+func (room *Room) getObject(ctx context.Context, path string) (map[string]any, error) {
+	var response map[string]any
+	if err := room.do(ctx, http.MethodGet, path, nil, nil, &response); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+func interfaceInt64(value any) (int64, bool) {
+	number, ok := value.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	parsed, err := strconv.ParseInt(string(number), 10, 64)
+	return parsed, err == nil && parsed >= 0
+}

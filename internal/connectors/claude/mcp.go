@@ -107,6 +107,11 @@ func (connector *Connector) attach(_ context.Context, _ *mcp.CallToolRequest, in
 		return nil, attachOutput{}, err
 	}
 	attachment := room.Attachment()
+	if initial, ok := room.(interface {
+		AcknowledgeInitialInstructions() connectorchat.Attachment
+	}); ok {
+		attachment = initial.AcknowledgeInitialInstructions()
+	}
 	if attachment.NativeSubject != connector.expectedSubject || attachment.MemberID == "" {
 		return nil, attachOutput{}, errors.New("Teamup room returned mismatched Claude identity")
 	}
@@ -358,4 +363,20 @@ func (connector *Connector) Run(ctx context.Context, input io.Reader, output io.
 	}()
 	transport := &mcp.IOTransport{Reader: io.NopCloser(input), Writer: nopWriteCloser{output}, MaxLineLength: 1 << 20}
 	return connector.NewServer().Run(ctx, transport)
+}
+
+// RunManagedMCP serves the request-local connector process configured by the
+// session-manager plugin. It is not a BYOC bootstrap surface.
+func RunManagedMCP(ctx context.Context, input io.Reader, output io.Writer, sessionID, bindingID, driverSocket string) error {
+	driver, err := NewDriverClient(driverSocket, bindingID, sessionID)
+	if err != nil {
+		return err
+	}
+	connector, err := NewManagedConnectorWithDriver(ctx, sessionID, func(factoryCtx context.Context, subject string) (Room, error) {
+		return NewManagedLocalRoom(factoryCtx, subject)
+	}, driver)
+	if err != nil {
+		return err
+	}
+	return connector.Run(ctx, input, output)
 }

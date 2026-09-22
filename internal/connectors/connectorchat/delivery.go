@@ -35,6 +35,13 @@ type StartedDelivery struct {
 	Message     DeliveryMessage  `json:"message"`
 }
 
+type DeliveryOutcome struct {
+	State   string
+	Code    string
+	Summary string
+	Result  map[string]any
+}
+
 func EmptyJSONObject(raw json.RawMessage) bool {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
