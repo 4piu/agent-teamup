@@ -195,6 +195,57 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 		CommandID: "cmd_codex_live_final_release", InputDigest: testDigest("codex-live-final-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: acquired.Revision},
 	}))
+
+	rawController, err := codex.Launch(gateCtx, codex.LaunchOptions{
+		Executable: codexBinary, Args: []string{"app-server"}, Directory: workspace,
+		Environment: os.Environ(), ExpectedVersion: expectedVersion, CloseGrace: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawClosed := false
+	t.Cleanup(func() {
+		if !rawClosed {
+			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = rawController.Close(closeCtx)
+		}
+	})
+	if _, err = rawController.Preflight(gateCtx, codex.PreflightOptions{CWD: workspace, Model: model, ReasoningEffort: "low"}); err != nil {
+		t.Fatal(err)
+	}
+	rawThread, err := rawController.Start(gateCtx, codex.StartOptions{
+		CWD: workspace, Model: model, ReasoningEffort: "low", Sandbox: "danger-full-access",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawTurn, err := rawController.StartOnboarding(gateCtx, rawThread.Thread.ID, "codex-live-enrollment-source", "Reply with exactly READY. Do not call a tool.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if terminal, waitErr := rawController.WaitTurnTerminal(gateCtx, rawThread.Thread.ID, rawTurn.ID); waitErr != nil || terminal.Status != "completed" {
+		t.Fatalf("external enrollment source did not become durable: status=%q err=%v", terminal.Status, waitErr)
+	}
+	if err = rawController.Close(gateCtx); err != nil {
+		t.Fatal(err)
+	}
+	rawClosed = true
+	reference, err := codex.NativeConversationReference(rawThread.Thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrolled := successfulProjection(t, manager.Enroll(gateCtx, EnrollRequest{
+		CommandID: "cmd_codex_live_enroll", InputDigest: testDigest("codex-live-enroll"),
+		Input: operations.EnrollInput{ProfileID: "codex-live", NativeConversationRef: reference},
+	}))
+	if enrolled.AdapterVersion != expectedVersion || enrolled.MemberID == nil || enrolled.NativeConversationRef == nil || *enrolled.NativeConversationRef != reference || *enrolled.NativeConversationRef == *managed.NativeConversationRef {
+		t.Fatalf("enrollment did not adopt the exact distinct conversation: %+v", enrolled)
+	}
+	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
+		CommandID: "cmd_codex_live_enroll_release", InputDigest: testDigest("codex-live-enroll-release"), Operation: "controller.release",
+		Input: operations.MutationInput{BindingID: enrolled.BindingID, ExpectedRevision: enrolled.Revision},
+	}))
 }
 
 func newCodexVersionConformanceManager(t *testing.T, state *store.Store, document config.Document, runtime CodexRuntime, expectedVersion string) *NativeManager {
