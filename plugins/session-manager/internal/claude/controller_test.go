@@ -1,0 +1,187 @@
+package claude
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"testing"
+	"time"
+)
+
+var fixtureBuild struct {
+	sync.Once
+	path string
+	dir  string
+	err  error
+}
+
+func TestSubmitAndTerminalLifecycle(t *testing.T) {
+	controller := launchFixture(t, "happy", "")
+	defer controller.Close(context.Background())
+	first := "11111111-1111-4111-8111-111111111111"
+	receipt, err := controller.Submit(testContext(t), first, "first prompt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.State != "queued" || receipt.SessionID != defaultFixtureSession {
+		t.Fatalf("unexpected receipt: %+v", receipt)
+	}
+	started, err := controller.WaitStarted(testContext(t), first)
+	if err != nil || started.State != "started" {
+		t.Fatalf("started=%+v err=%v", started, err)
+	}
+	result, err := controller.WaitResult(testContext(t), first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.MessageID != first || result.LifecycleState != "completed" || result.IsError || result.Text != "fixture result" {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+
+	second := "22222222-2222-4222-8222-222222222222"
+	if _, err = controller.Submit(testContext(t), second, "follow-up"); err != nil {
+		t.Fatal(err)
+	}
+	if result, err = controller.WaitResult(testContext(t), second); err != nil || result.SessionID != receipt.SessionID {
+		t.Fatalf("follow-up result=%+v err=%v", result, err)
+	}
+	capabilities := controller.Capabilities()
+	if len(capabilities) != 3 {
+		t.Fatalf("capabilities=%v", capabilities)
+	}
+}
+
+func TestDuplicateMessageIDFailsBeforeEffect(t *testing.T) {
+	controller := launchFixture(t, "happy", "")
+	defer controller.Close(context.Background())
+	id := "11111111-1111-4111-8111-111111111111"
+	if _, err := controller.Submit(testContext(t), id, "first"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := controller.Submit(testContext(t), id, "duplicate")
+	native, ok := AsControllerError(err)
+	if !ok || !native.DefiniteNoEffect || native.OutcomeUnknown {
+		t.Fatalf("duplicate classification=%+v err=%v", native, err)
+	}
+}
+
+func TestExitBeforeReceiptIsOutcomeUnknown(t *testing.T) {
+	controller := launchFixture(t, "exit-before-queued", "")
+	defer controller.Close(context.Background())
+	_, err := controller.Submit(testContext(t), "11111111-1111-4111-8111-111111111111", "prompt")
+	native, ok := AsControllerError(err)
+	if !ok || native.Kind != ErrorTransport || !native.OutcomeUnknown || native.DefiniteNoEffect {
+		t.Fatalf("classification=%+v err=%v", native, err)
+	}
+}
+
+func TestIdentityVersionAndSyntaxDriftFailClosed(t *testing.T) {
+	for _, scenario := range []string{"wrong-session", "wrong-version", "malformed"} {
+		t.Run(scenario, func(t *testing.T) {
+			controller := launchFixture(t, scenario, defaultFixtureSession)
+			defer controller.Close(context.Background())
+			_, err := controller.Submit(testContext(t), "11111111-1111-4111-8111-111111111111", "prompt")
+			native, ok := AsControllerError(err)
+			if !ok || !native.OutcomeUnknown {
+				t.Fatalf("classification=%+v err=%v", native, err)
+			}
+		})
+	}
+}
+
+func TestFailedLifecycleIsCorrelatedResult(t *testing.T) {
+	controller := launchFixture(t, "failed", "")
+	defer controller.Close(context.Background())
+	id := "11111111-1111-4111-8111-111111111111"
+	if _, err := controller.Submit(testContext(t), id, "prompt"); err != nil {
+		t.Fatal(err)
+	}
+	result, err := controller.WaitResult(testContext(t), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError || result.LifecycleState != "failed" || result.Subtype != "error" {
+		t.Fatalf("result=%+v", result)
+	}
+}
+
+func TestValidationAndClosedTransport(t *testing.T) {
+	workspace := privateDir(t)
+	if _, err := Launch(context.Background(), LaunchOptions{Executable: fixtureBinary(t), Directory: "relative"}); err == nil {
+		t.Fatal("relative directory accepted")
+	}
+	controller := launchFixture(t, "happy", "")
+	if _, err := controller.Submit(context.Background(), "bad", "prompt"); err == nil {
+		t.Fatal("invalid UUID accepted")
+	}
+	if err := controller.Close(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := controller.Submit(context.Background(), "11111111-1111-4111-8111-111111111111", "prompt")
+	native, ok := AsControllerError(err)
+	if !ok || !native.DefiniteNoEffect {
+		t.Fatalf("closed classification=%+v err=%v workspace=%s", native, err, workspace)
+	}
+}
+
+const defaultFixtureSession = "00000000-0000-4000-8000-000000000001"
+
+func launchFixture(t *testing.T, scenario, expectedSession string) *Controller {
+	t.Helper()
+	workspace := privateDir(t)
+	controller, err := Launch(testContext(t), LaunchOptions{
+		Executable: fixtureBinary(t), Args: []string{"--scenario", scenario},
+		Directory: workspace, ExpectedSessionID: expectedSession,
+		ExpectedVersion: PinnedVersion, CloseGrace: 500 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return controller
+}
+
+func fixtureBinary(t *testing.T) string {
+	t.Helper()
+	fixtureBuild.Do(func() {
+		fixtureBuild.dir, fixtureBuild.err = os.MkdirTemp("", "teamup-claude-controller-test.")
+		if fixtureBuild.err != nil {
+			return
+		}
+		_, file, _, ok := runtime.Caller(0)
+		if !ok {
+			fixtureBuild.err = errors.New("cannot locate fixture source")
+			return
+		}
+		source := filepath.Clean(filepath.Join(filepath.Dir(file), "../../../../conformance/fixture-claude-stream"))
+		fixtureBuild.path = filepath.Join(fixtureBuild.dir, "fixture-claude-stream")
+		command := exec.Command("go", "build", "-o", fixtureBuild.path, ".")
+		command.Dir = source
+		if output, err := command.CombinedOutput(); err != nil {
+			fixtureBuild.err = errors.New(err.Error() + ": " + string(output))
+		}
+	})
+	if fixtureBuild.err != nil {
+		t.Fatal(fixtureBuild.err)
+	}
+	return fixtureBuild.path
+}
+
+func privateDir(t *testing.T) string {
+	t.Helper()
+	directory := t.TempDir()
+	if err := os.Chmod(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return directory
+}
+
+func testContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
