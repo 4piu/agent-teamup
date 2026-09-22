@@ -18,6 +18,8 @@ const (
 	FormatVersion       = 1
 	CodexAdapterID      = "codex-app-server"
 	CodexPinnedVersion  = "0.153.4"
+	ClaudeAdapterID     = "claude-stream-json"
+	ClaudePinnedVersion = "2.1.278"
 	DefaultStateFile    = "session-manager.sqlite3"
 	MaximumConfigBytes  = 256 << 10
 	MaximumProfiles     = 64
@@ -42,6 +44,7 @@ type Profile struct {
 	SupportedVersion string `json:"supported_version"`
 	Workspace        string `json:"workspace"`
 	CodexBinary      string `json:"codex_binary,omitempty"`
+	ClaudeBinary     string `json:"claude_binary,omitempty"`
 	TeamupBinary     string `json:"teamup_binary,omitempty"`
 	Model            string `json:"model,omitempty"`
 	ReasoningEffort  string `json:"reasoning_effort,omitempty"`
@@ -50,8 +53,8 @@ type Profile struct {
 	BaseInstructions string `json:"base_instructions,omitempty"`
 }
 
-// Load strictly decodes one bounded configuration document and validates the
-// first pinned Codex profile contract. It performs no provider operation.
+// Load strictly decodes one bounded configuration document and validates
+// pinned adapter profile contracts. It performs no provider operation.
 func Load(path string) (Document, error) {
 	if path == "" {
 		return Document{}, errors.New("configuration path is required")
@@ -125,11 +128,23 @@ func (document Document) Validate() error {
 }
 
 func (profile Profile) validate() error {
-	if profile.Adapter != CodexAdapterID {
-		return fmt.Errorf("adapter must be %q", CodexAdapterID)
-	}
-	if profile.SupportedVersion != CodexPinnedVersion {
-		return fmt.Errorf("supported_version must be %q", CodexPinnedVersion)
+	switch profile.Adapter {
+	case CodexAdapterID:
+		if profile.SupportedVersion != CodexPinnedVersion {
+			return fmt.Errorf("supported_version must be %q", CodexPinnedVersion)
+		}
+		if profile.ClaudeBinary != "" {
+			return errors.New("claude_binary is not valid for a Codex profile")
+		}
+	case ClaudeAdapterID:
+		if profile.SupportedVersion != ClaudePinnedVersion {
+			return fmt.Errorf("supported_version must be %q", ClaudePinnedVersion)
+		}
+		if profile.CodexBinary != "" {
+			return errors.New("codex_binary is not valid for a Claude profile")
+		}
+	default:
+		return fmt.Errorf("adapter must be %q or %q", CodexAdapterID, ClaudeAdapterID)
 	}
 	if !filepath.IsAbs(profile.Workspace) || filepath.Clean(profile.Workspace) != profile.Workspace {
 		return errors.New("workspace must be a canonical absolute path")
@@ -153,7 +168,7 @@ func (profile Profile) validate() error {
 		}
 	}
 	for name, value := range map[string]string{
-		"codex_binary": profile.CodexBinary, "teamup_binary": profile.TeamupBinary,
+		"codex_binary": profile.CodexBinary, "claude_binary": profile.ClaudeBinary, "teamup_binary": profile.TeamupBinary,
 	} {
 		if err := validateOptionalCommand(value); err != nil {
 			return fmt.Errorf("%s: %w", name, err)

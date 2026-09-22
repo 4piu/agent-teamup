@@ -125,6 +125,43 @@ func TestLoadAppliesDisclosedRuntimeDefaults(t *testing.T) {
 	}
 }
 
+func TestValidatePinnedClaudeProfile(t *testing.T) {
+	profile := Profile{
+		Adapter: ClaudeAdapterID, SupportedVersion: ClaudePinnedVersion,
+		Workspace: "/tmp/work", Model: "haiku", ReasoningEffort: "low",
+		Sandbox: "danger-full-access", ApprovalPolicy: "never", ClaudeBinary: "/opt/claude",
+	}
+	document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"claude": profile}}
+	if err := document.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, mutate := range map[string]func(*Profile){
+		"version":      func(value *Profile) { value.SupportedVersion = "latest" },
+		"codex binary": func(value *Profile) { value.CodexBinary = "/opt/codex" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := profile
+			mutate(&invalid)
+			document.Profiles["claude"] = invalid
+			if err := document.Validate(); err == nil {
+				t.Fatal("Validate accepted invalid Claude profile")
+			}
+		})
+	}
+}
+
+func TestValidateRejectsCrossAdapterBinary(t *testing.T) {
+	profile := Profile{
+		Adapter: CodexAdapterID, SupportedVersion: CodexPinnedVersion,
+		Workspace: "/tmp/work", Model: "gpt-5.6-luna", ReasoningEffort: "low",
+		Sandbox: "danger-full-access", ApprovalPolicy: "never", ClaudeBinary: "/opt/claude",
+	}
+	document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"codex": profile}}
+	if err := document.Validate(); err == nil {
+		t.Fatal("Validate accepted Claude executable in Codex profile")
+	}
+}
+
 func quote(value string) string {
 	return `"` + strings.ReplaceAll(value, `"`, `\"`) + `"`
 }

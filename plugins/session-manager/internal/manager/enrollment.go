@@ -24,6 +24,9 @@ func (manager *NativeManager) Enroll(ctx context.Context, request EnrollRequest)
 	if !present {
 		return failure("setup_required", "the requested worker profile is not configured")
 	}
+	if profile.Adapter != config.CodexAdapterID {
+		return failure("unsupported_operation", "worker enrollment is not supported by the requested adapter")
+	}
 	profile, err := manager.runtime.Prepare(profile)
 	if err != nil {
 		return failure("setup_required", "the worker executables could not be resolved")

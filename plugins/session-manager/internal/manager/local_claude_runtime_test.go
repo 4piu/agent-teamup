@@ -1,0 +1,65 @@
+package manager
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+)
+
+func TestClaudeArgumentsPinManagedStreamControls(t *testing.T) {
+	profile := config.Profile{
+		Adapter: config.ClaudeAdapterID, SupportedVersion: config.ClaudePinnedVersion,
+		Workspace: "/tmp/work", Model: "haiku", ReasoningEffort: "low",
+		Sandbox: "danger-full-access", ApprovalPolicy: "never", BaseInstructions: "Work through Teamup.",
+	}
+	sessionID := "11111111-1111-4111-8111-111111111111"
+	for _, resume := range []bool{false, true} {
+		arguments, err := claudeArguments(profile, sessionID, resume, `{"mcpServers":{"teamup":{"command":"/teamup"}}}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, required := range []string{"--print", "--verbose", "stream-json", "--replay-user-messages", "bypassPermissions", "--allow-dangerously-skip-permissions", "--strict-mcp-config", "--no-chrome", "Work through Teamup."} {
+			if !slices.Contains(arguments, required) {
+				t.Fatalf("arguments omit %q: %v", required, arguments)
+			}
+		}
+		mode := "--session-id"
+		other := "--resume"
+		if resume {
+			mode, other = other, mode
+		}
+		if !slices.Contains(arguments, mode) || slices.Contains(arguments, other) || !slices.Contains(arguments, sessionID) {
+			t.Fatalf("resume=%t arguments=%v", resume, arguments)
+		}
+	}
+}
+
+func TestClaudeArgumentsRejectIncompleteOrNarrowProfile(t *testing.T) {
+	valid := config.Profile{
+		Adapter: config.ClaudeAdapterID, SupportedVersion: config.ClaudePinnedVersion,
+		Workspace: "/tmp/work", Model: "haiku", ReasoningEffort: "low",
+		Sandbox: "danger-full-access", ApprovalPolicy: "never",
+	}
+	for name, mutate := range map[string]func(*config.Profile){
+		"adapter":  func(value *config.Profile) { value.Adapter = config.CodexAdapterID },
+		"version":  func(value *config.Profile) { value.SupportedVersion = "latest" },
+		"model":    func(value *config.Profile) { value.Model = "" },
+		"effort":   func(value *config.Profile) { value.ReasoningEffort = "" },
+		"sandbox":  func(value *config.Profile) { value.Sandbox = "read-only" },
+		"approval": func(value *config.Profile) { value.ApprovalPolicy = "on-request" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			profile := valid
+			mutate(&profile)
+			if _, err := claudeArguments(profile, "11111111-1111-4111-8111-111111111111", false, `{}`); err == nil {
+				t.Fatal("invalid profile accepted")
+			}
+		})
+	}
+	for _, mcpConfig := range []string{"", "{"} {
+		if _, err := claudeArguments(valid, "11111111-1111-4111-8111-111111111111", false, mcpConfig); err == nil {
+			t.Fatalf("invalid MCP config %q accepted", mcpConfig)
+		}
+	}
+}

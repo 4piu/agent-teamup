@@ -371,6 +371,22 @@ func TestNativeManagerSpawnReplayReleaseAndAcquireExactBinding(t *testing.T) {
 	}
 }
 
+func TestCodexManagerRefusesRecognizedClaudeProfileBeforeLaunch(t *testing.T) {
+	manager, _, runtime := nativeManagerFixture(t)
+	profile := manager.config.Profiles["default"]
+	profile.Adapter = config.ClaudeAdapterID
+	profile.SupportedVersion = config.ClaudePinnedVersion
+	profile.Model = "haiku"
+	manager.config.Profiles["default"] = profile
+	outcome := manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("claude-not-routed"),
+		Input: operations.SpawnInput{ProfileID: "default"},
+	})
+	if outcome.Terminal != "failed" || outcome.Code != "setup_required" || runtime.launched != 0 {
+		t.Fatalf("outcome=%+v launches=%d", outcome, runtime.launched)
+	}
+}
+
 func TestEnrollAdoptsExactConversationSettingsAndReusesLifecycle(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	reference, err := codex.NativeConversationReference(nativeThread)
