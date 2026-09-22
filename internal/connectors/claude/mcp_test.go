@@ -1,0 +1,246 @@
+package claude
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	testSessionID  = "123e4567-e89b-12d3-a456-426614174000"
+	otherSessionID = "223e4567-e89b-12d3-a456-426614174000"
+)
+
+type fakeRoom struct {
+	attachment connectorchat.Attachment
+	connected  bool
+	updates    []connectorchat.Instruction
+
+	mu          sync.Mutex
+	ensureCalls int
+	sendCalls   int
+	closed      int
+}
+
+func (room *fakeRoom) Attachment() connectorchat.Attachment { return room.attachment }
+
+func (room *fakeRoom) EnsureConnected(context.Context) error {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	room.ensureCalls++
+	return nil
+}
+
+func (room *fakeRoom) Connected() bool { return room.connected }
+
+func (room *fakeRoom) Snapshot(context.Context) (map[string]any, error) {
+	return map[string]any{}, nil
+}
+
+func (room *fakeRoom) History(context.Context, connectorchat.HistoryRequest, bool) (map[string]any, error) {
+	return map[string]any{}, nil
+}
+
+func (room *fakeRoom) Send(context.Context, connectorchat.SendRequest) (map[string]any, error) {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	room.sendCalls++
+	return map[string]any{}, nil
+}
+
+func (room *fakeRoom) Acknowledge(context.Context, int64) (map[string]any, error) {
+	return map[string]any{}, nil
+}
+
+func (room *fakeRoom) TakeInstructionUpdates() []connectorchat.Instruction {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	updates := append([]connectorchat.Instruction(nil), room.updates...)
+	room.updates = nil
+	return updates
+}
+
+func (room *fakeRoom) Close(context.Context) error {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	room.closed++
+	return nil
+}
+
+func TestNewManagedConnectorRequiresFencedCanonicalSession(t *testing.T) {
+	factory := func(context.Context, string) (Room, error) {
+		return nil, errors.New("unused")
+	}
+	for name, sessionID := range map[string]string{
+		"empty":        "",
+		"not a UUID":   "claude-session",
+		"noncanonical": "123E4567-E89B-12D3-A456-426614174000",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := NewManagedConnector(context.Background(), sessionID, factory); err == nil {
+				t.Fatal("constructor unexpectedly accepted invalid session")
+			}
+		})
+	}
+	if _, err := NewManagedConnector(context.Background(), testSessionID, nil); err == nil {
+		t.Fatal("constructor unexpectedly accepted nil factory")
+	}
+	if _, err := NewManagedConnector(context.Background(), testSessionID, factory); err != nil {
+		t.Fatalf("valid constructor: %v", err)
+	}
+}
+
+func TestManagedConnectorRequiresExactAttachBeforeRoomTools(t *testing.T) {
+	room := &fakeRoom{
+		attachment: connectorchat.Attachment{
+			MemberID:      "mem_claude",
+			NativeSubject: testSessionID,
+			ChannelIDs:    []string{"chn_global"},
+		},
+		connected: true,
+	}
+	factoryCalls := 0
+	connector, err := NewManagedConnector(context.Background(), testSessionID, func(_ context.Context, subject string) (Room, error) {
+		factoryCalls++
+		if subject != testSessionID {
+			t.Fatalf("factory subject = %q", subject)
+		}
+		return room, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+
+	status := callTool(t, client, "status", map[string]any{})
+	if status.IsError || factoryCalls != 0 {
+		t.Fatalf("unattached status = %+v, factory calls = %d", status, factoryCalls)
+	}
+	statusBody, ok := status.StructuredContent.(map[string]any)
+	if !ok || statusBody["attached"] != false {
+		t.Fatalf("unattached status body = %#v", status.StructuredContent)
+	}
+
+	preAttach := callTool(t, client, "send", sendArguments("pre-attach"))
+	if !preAttach.IsError || factoryCalls != 0 || room.sendCalls != 0 {
+		t.Fatalf("pre-attach send = %+v, factory calls = %d, sends = %d", preAttach, factoryCalls, room.sendCalls)
+	}
+
+	for _, subject := range []string{otherSessionID, "123E4567-E89B-12D3-A456-426614174000"} {
+		result := callTool(t, client, "attach", map[string]any{"native_subject": subject})
+		if !result.IsError || factoryCalls != 0 {
+			t.Fatalf("attach %q = %+v, factory calls = %d", subject, result, factoryCalls)
+		}
+	}
+
+	attached := callTool(t, client, "attach", map[string]any{"native_subject": testSessionID})
+	if attached.IsError || factoryCalls != 1 {
+		t.Fatalf("attach = %+v, factory calls = %d", attached, factoryCalls)
+	}
+	repeated := callTool(t, client, "attach", map[string]any{"native_subject": testSessionID})
+	if repeated.IsError || factoryCalls != 1 {
+		t.Fatalf("repeated attach = %+v, factory calls = %d", repeated, factoryCalls)
+	}
+
+	status = callTool(t, client, "status", map[string]any{})
+	statusBody, ok = status.StructuredContent.(map[string]any)
+	if status.IsError || !ok || statusBody["attached"] != true || statusBody["delivery_method"] != nil {
+		t.Fatalf("attached status = %+v body = %#v", status, status.StructuredContent)
+	}
+
+	sent := callTool(t, client, "send", sendArguments("after-attach"))
+	room.mu.Lock()
+	sendCalls := room.sendCalls
+	ensureCalls := room.ensureCalls
+	room.mu.Unlock()
+	if sent.IsError || sendCalls != 1 || ensureCalls != 1 {
+		t.Fatalf("send = %+v, sends = %d, ensures = %d", sent, sendCalls, ensureCalls)
+	}
+}
+
+func TestMismatchedRoomIdentityIsClosedAndCanRetry(t *testing.T) {
+	wrong := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_wrong", NativeSubject: otherSessionID}}
+	right := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_right", NativeSubject: testSessionID}}
+	factoryCalls := 0
+	connector, err := NewManagedConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) {
+		factoryCalls++
+		if factoryCalls == 1 {
+			return wrong, nil
+		}
+		return right, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	arguments := map[string]any{"native_subject": testSessionID}
+
+	first := callTool(t, client, "attach", arguments)
+	wrong.mu.Lock()
+	wrongClosed := wrong.closed
+	wrong.mu.Unlock()
+	if !first.IsError || factoryCalls != 1 || wrongClosed != 1 {
+		t.Fatalf("first attach = %+v, calls = %d, wrong closed = %d", first, factoryCalls, wrongClosed)
+	}
+	second := callTool(t, client, "attach", arguments)
+	if second.IsError || factoryCalls != 2 {
+		t.Fatalf("retry attach = %+v, calls = %d", second, factoryCalls)
+	}
+}
+
+func TestNilRoomDoesNotBind(t *testing.T) {
+	connector, err := NewManagedConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) {
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	result := callTool(t, client, "attach", map[string]any{"native_subject": testSessionID})
+	if !result.IsError {
+		t.Fatalf("nil-room attach unexpectedly succeeded: %+v", result)
+	}
+}
+
+func sendArguments(key string) map[string]any {
+	return map[string]any{
+		"idempotency_key":      key,
+		"channel_id":           "chn_global",
+		"recipient_member_ids": []string{"mem_other"},
+		"text":                 "hello",
+	}
+}
+
+func callTool(t *testing.T, client *mcp.ClientSession, name string, arguments map[string]any) *mcp.CallToolResult {
+	t.Helper()
+	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: arguments})
+	if err != nil {
+		t.Fatalf("call %s: %v", name, err)
+	}
+	return result
+}
+
+func connectTestMCP(t *testing.T, connector *Connector) *mcp.ClientSession {
+	t.Helper()
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	ctx, cancel := context.WithCancel(context.Background())
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- connector.NewServer().Run(ctx, serverTransport) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "claude-profile-test", Version: "1"}, nil)
+	session, err := client.Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = session.Close()
+		cancel()
+		<-serverDone
+		_ = connector.Close(context.Background())
+	})
+	return session
+}
