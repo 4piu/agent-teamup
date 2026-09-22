@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
 // A live.snapshot is encoded on one SSE data line and the public server permits
@@ -166,7 +168,7 @@ func (room *localRoom) refreshContext(ctx context.Context) error {
 		return err
 	}
 	attachment := room.Attachment()
-	channels, instructions := assignedContext(snapshot, attachment.MemberID)
+	channels, instructions := connectorchat.AssignedContext(snapshot, attachment.MemberID)
 	room.mu.Lock()
 	room.recordInstructionChangesLocked(instructions)
 	room.attachment.ChannelIDs = channels

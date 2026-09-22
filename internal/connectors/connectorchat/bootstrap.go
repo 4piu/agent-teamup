@@ -1,0 +1,65 @@
+package connectorchat
+
+import (
+	"encoding/json"
+	"errors"
+)
+
+type Profile struct {
+	AdapterID        string
+	AdapterVersion   string
+	SubjectNamespace string
+	DisplayPrefix    string
+	Description      string
+}
+
+type BootstrapResponse struct {
+	SessionHandle string `json:"session_handle"`
+	Member        struct {
+		ID string `json:"id"`
+	} `json:"member"`
+	ChannelIDs   []string      `json:"channel_ids"`
+	Instructions []Instruction `json:"instructions"`
+}
+
+type ContextSnapshot struct {
+	ThroughSequence int64 `json:"through_sequence"`
+	Cohorts         []struct {
+		ChannelID string   `json:"channel_id"`
+		MemberIDs []string `json:"member_ids"`
+	} `json:"cohorts"`
+	Instructions []Instruction `json:"instructions"`
+}
+
+func BootstrapBody(profile Profile, subject string) ([]byte, error) {
+	if profile.AdapterID == "" || profile.AdapterVersion == "" || profile.SubjectNamespace == "" || profile.DisplayPrefix == "" || profile.Description == "" || len(subject) < 8 {
+		return nil, errors.New("complete connector profile and native subject are required")
+	}
+	return json.Marshal(map[string]string{
+		"adapter_id": profile.AdapterID, "adapter_version": profile.AdapterVersion,
+		"subject_namespace": profile.SubjectNamespace, "subject_value": subject,
+		"display_name": profile.DisplayPrefix + " " + subject[:8],
+		"description":  profile.Description,
+	})
+}
+
+func AssignedContext(snapshot ContextSnapshot, memberID string) ([]string, []Instruction) {
+	assigned := make(map[string]bool)
+	channels := make([]string, 0)
+	for _, cohort := range snapshot.Cohorts {
+		for _, candidate := range cohort.MemberIDs {
+			if candidate == memberID {
+				assigned[cohort.ChannelID] = true
+				channels = append(channels, cohort.ChannelID)
+				break
+			}
+		}
+	}
+	instructions := make([]Instruction, 0, len(channels))
+	for _, instruction := range snapshot.Instructions {
+		if assigned[instruction.ChannelID] {
+			instructions = append(instructions, instruction)
+		}
+	}
+	return channels, instructions
+}

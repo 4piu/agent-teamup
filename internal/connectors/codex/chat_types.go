@@ -10,3 +10,5 @@ type historyRequest = connectorchat.HistoryRequest
 type deliverySelection = connectorchat.DeliverySelection
 type sendRequest = connectorchat.SendRequest
 type replyRequest = connectorchat.ReplyRequest
+type bootstrapResponse = connectorchat.BootstrapResponse
+type contextSnapshot = connectorchat.ContextSnapshot

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
@@ -43,24 +44,6 @@ type roomSession struct {
 	client     *http.Client
 	handle     string
 	generation uint64
-}
-
-type bootstrapResponse struct {
-	SessionHandle string `json:"session_handle"`
-	Member        struct {
-		ID string `json:"id"`
-	} `json:"member"`
-	ChannelIDs   []string      `json:"channel_ids"`
-	Instructions []Instruction `json:"instructions"`
-}
-
-type contextSnapshot struct {
-	ThroughSequence int64 `json:"through_sequence"`
-	Cohorts         []struct {
-		ChannelID string   `json:"channel_id"`
-		MemberIDs []string `json:"member_ids"`
-	} `json:"cohorts"`
-	Instructions []Instruction `json:"instructions"`
 }
 
 type localAPIError struct {
@@ -113,12 +96,14 @@ func bootstrapLocalSession(parent context.Context, subject string) (*http.Client
 		},
 	}
 	client := &http.Client{Transport: transport}
-	body, _ := json.Marshal(map[string]string{
-		"adapter_id": AdapterID, "adapter_version": AdapterVersion,
-		"subject_namespace": SubjectNamespace, "subject_value": subject,
-		"display_name": "Codex " + subject[:8],
-		"description":  "Codex BYOC conversation",
-	})
+	body, err := connectorchat.BootstrapBody(connectorchat.Profile{
+		AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
+		DisplayPrefix: "Codex", Description: "Codex BYOC conversation",
+	}, subject)
+	if err != nil {
+		transport.CloseIdleConnections()
+		return nil, bootstrapResponse{}, err
+	}
 	var response bootstrapResponse
 	requestCtx, cancelRequest := context.WithTimeout(parent, localRequestTimeout)
 	err = localRequest(requestCtx, client, http.MethodPost, "/v1/sessions/agent", body, "", &response)
@@ -179,7 +164,7 @@ func (room *localRoom) establish(ctx context.Context, observedGeneration uint64,
 		return errors.New("Teamup reattachment returned a different member for the pinned Codex thread")
 	}
 	oldClient := room.session.client
-	channels, instructions := assignedContext(snapshot, response.Member.ID)
+	channels, instructions := connectorchat.AssignedContext(snapshot, response.Member.ID)
 	if len(channels) == 0 && len(response.ChannelIDs) > 0 {
 		channels = append([]string(nil), response.ChannelIDs...)
 		instructions = append([]Instruction(nil), response.Instructions...)
@@ -277,27 +262,6 @@ func (room *localRoom) recordInstructionChangesLocked(current []Instruction) {
 			room.pendingInstructions = append(room.pendingInstructions, instruction)
 		}
 	}
-}
-
-func assignedContext(snapshot contextSnapshot, memberID string) ([]string, []Instruction) {
-	assigned := make(map[string]bool)
-	channels := make([]string, 0)
-	for _, cohort := range snapshot.Cohorts {
-		for _, candidate := range cohort.MemberIDs {
-			if candidate == memberID {
-				assigned[cohort.ChannelID] = true
-				channels = append(channels, cohort.ChannelID)
-				break
-			}
-		}
-	}
-	instructions := make([]Instruction, 0, len(channels))
-	for _, instruction := range snapshot.Instructions {
-		if assigned[instruction.ChannelID] {
-			instructions = append(instructions, instruction)
-		}
-	}
-	return channels, instructions
 }
 
 func (room *localRoom) noteReconnectFailure() {
