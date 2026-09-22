@@ -33,7 +33,6 @@ func main() {
 	}
 	scanner := bufio.NewScanner(os.Stdin)
 	encoder := json.NewEncoder(os.Stdout)
-	initialized := false
 	for scanner.Scan() {
 		var frame userFrame
 		if json.Unmarshal(scanner.Bytes(), &frame) != nil || frame.Type != "user" || frame.UUID == "" || frame.Message.Role != "user" || frame.Message.Content == "" {
@@ -53,7 +52,7 @@ func main() {
 		}
 		emit(encoder, map[string]any{"type": "command_lifecycle", "command_uuid": frame.UUID, "session_id": eventSession, "state": "queued"})
 		emit(encoder, map[string]any{"type": "command_lifecycle", "command_uuid": frame.UUID, "session_id": eventSession, "state": "started"})
-		if !initialized && *scenario != "no-init" {
+		if *scenario != "no-init" {
 			version := fixtureVersion
 			if *scenario == "wrong-version" {
 				version = "2.1.999"
@@ -63,7 +62,6 @@ func main() {
 				"claude_code_version": version,
 				"capabilities":        []string{"interrupt_receipt_v1", "interrupt_cancel_queued_v1", "msg_lifecycle_v1"},
 			})
-			initialized = true
 		}
 		emit(encoder, map[string]any{"type": "user", "uuid": frame.UUID, "session_id": eventSession, "message": frame.Message})
 		emit(encoder, map[string]any{"type": "assistant", "session_id": eventSession, "message": map[string]any{"role": "assistant", "content": "fixture"}})

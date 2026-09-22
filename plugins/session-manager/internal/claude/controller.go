@@ -363,9 +363,6 @@ func (c *Controller) accept(event streamEnvelope) error {
 		if version != c.version || !c.acceptSessionLocked(event.SessionID) {
 			return protocolError("Claude identity or version changed", true)
 		}
-		if c.initialized {
-			return protocolError("duplicate system init event", true)
-		}
 		c.initialized = true
 		for _, capability := range event.Capabilities {
 			if capability == "" || len(capability) > 128 {
