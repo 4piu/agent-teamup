@@ -115,6 +115,48 @@ func TestSharedUnixWebSocketServerExitTerminatesEveryController(t *testing.T) {
 	}
 }
 
+func TestSharedUnixWebSocketMutationAfterPeerExitIsDefiniteNoEffect(t *testing.T) {
+	fixture := newSharedAppServerFixture(t, privateDir(t))
+	controller, err := connectUnixController(testContext(t), fixture.socketPath, PinnedVersion, time.Second, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close(context.Background())
+	fixture.stop()
+	select {
+	case <-controller.Done():
+	case <-time.After(time.Second):
+		t.Fatal("controller did not observe peer exit")
+	}
+	_, err = controller.Start(testContext(t), profileStart(privateDir(t)))
+	native, ok := AsControllerError(err)
+	if !ok || native.Kind != ErrorTransport || !native.DefiniteNoEffect || native.OutcomeUnknown {
+		t.Fatalf("post-exit mutation=%+v err=%v", native, err)
+	}
+}
+
+func TestSharedUnixWebSocketLostMutationResponseIsUnknownAndNotRetried(t *testing.T) {
+	workspace := privateDir(t)
+	fixture := newSharedAppServerFixture(t, workspace)
+	fixture.dropNextResponse("thread/start")
+	controller, err := connectUnixController(testContext(t), fixture.socketPath, PinnedVersion, time.Second, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close(context.Background())
+	_, err = controller.Start(testContext(t), profileStart(workspace))
+	native, ok := AsControllerError(err)
+	if !ok || native.Kind != ErrorTransport || native.DefiniteNoEffect || !native.OutcomeUnknown {
+		t.Fatalf("lost mutation response=%+v err=%v", native, err)
+	}
+	if got := fixture.droppedEffectCount("thread/start"); got != 1 {
+		t.Fatalf("native mutation effects=%d, want exactly one", got)
+	}
+	if thread := fixture.copyThread(); thread == nil || thread["id"] != sharedFixtureThreadID {
+		t.Fatalf("accepted mutation did not reach native state: %+v", thread)
+	}
+}
+
 func TestSharedUnixWebSocketServerRequestsFailClosedWithoutAnswer(t *testing.T) {
 	methods := []string{
 		"item/commandExecution/requestApproval",
@@ -220,6 +262,8 @@ type sharedAppServerFixture struct {
 	thread                 map[string]any
 	steerEffects           map[string]int
 	serverRequestResponses int
+	dropResponseMethod     string
+	droppedEffects         map[string]int
 	workspace              string
 	home                   string
 	socketPath             string
@@ -242,7 +286,7 @@ func newSharedAppServerFixture(t *testing.T, workspace string) *sharedAppServerF
 		t.Fatal(err)
 	}
 	fixture := &sharedAppServerFixture{
-		peers: make(map[*sharedFixturePeer]struct{}), steerEffects: make(map[string]int), workspace: workspace,
+		peers: make(map[*sharedFixturePeer]struct{}), steerEffects: make(map[string]int), droppedEffects: make(map[string]int), workspace: workspace,
 		home: privateDir(t), socketPath: socketPath, listener: listener,
 	}
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
@@ -328,7 +372,16 @@ func (fixture *sharedAppServerFixture) handleRequest(peer *sharedFixturePeer, id
 		fixture.mu.Lock()
 		fixture.thread = fixture.threadShape(params.Model, effort)
 		envelope := fixture.envelopeLocked()
+		dropResponse := fixture.dropResponseMethod == "thread/start"
+		if dropResponse {
+			fixture.dropResponseMethod = ""
+			fixture.droppedEffects["thread/start"]++
+		}
 		fixture.mu.Unlock()
+		if dropResponse {
+			_ = peer.connection.Close()
+			return false
+		}
 		if peer.write(map[string]any{"id": json.RawMessage(id), "result": envelope}) != nil {
 			return false
 		}
@@ -430,6 +483,18 @@ func (fixture *sharedAppServerFixture) steerEffectCount(correlation string) int 
 	fixture.mu.Lock()
 	defer fixture.mu.Unlock()
 	return fixture.steerEffects[correlation]
+}
+
+func (fixture *sharedAppServerFixture) dropNextResponse(method string) {
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	fixture.dropResponseMethod = method
+}
+
+func (fixture *sharedAppServerFixture) droppedEffectCount(method string) int {
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	return fixture.droppedEffects[method]
 }
 
 func (fixture *sharedAppServerFixture) threadShape(model, effort string) map[string]any {
