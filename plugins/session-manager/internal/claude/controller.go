@@ -434,7 +434,13 @@ func (c *Controller) accept(event streamEnvelope) error {
 	defer c.mu.Unlock()
 	switch event.Type {
 	case "system":
-		if event.Subtype != "init" || !canonicalID.MatchString(event.SessionID) {
+		if event.Subtype != "init" {
+			if event.SessionID != "" && (!canonicalID.MatchString(event.SessionID) || !c.acceptSessionLocked(event.SessionID)) {
+				return protocolError("system event changed native session identity", true)
+			}
+			break
+		}
+		if !canonicalID.MatchString(event.SessionID) {
 			return protocolError("invalid system init event", false)
 		}
 		version := event.ClaudeVersion

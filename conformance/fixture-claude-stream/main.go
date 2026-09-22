@@ -85,6 +85,26 @@ func main() {
 		if *scenario == "wrong-session" {
 			eventSession = "00000000-0000-4000-8000-000000000099"
 		}
+		if *scenario == "active-queue" {
+			if active == "" {
+				emit(encoder, map[string]any{"type": "command_lifecycle", "command_uuid": frame.UUID, "session_id": eventSession, "state": "queued"})
+				emit(encoder, map[string]any{"type": "command_lifecycle", "command_uuid": frame.UUID, "session_id": eventSession, "state": "started"})
+				emit(encoder, map[string]any{"type": "system", "subtype": "init", "session_id": eventSession, "claude_code_version": fixtureVersion, "capabilities": []string{"interrupt_receipt_v1", "interrupt_cancel_queued_v1", "msg_lifecycle_v1"}})
+				emit(encoder, map[string]any{"type": "user", "uuid": frame.UUID, "session_id": eventSession, "message": frame.Message})
+				active = frame.UUID
+				continue
+			}
+			emit(encoder, map[string]any{"type": "command_lifecycle", "command_uuid": frame.UUID, "session_id": eventSession, "state": "queued"})
+			emit(encoder, map[string]any{"type": "result", "subtype": "success", "terminal_reason": "completed", "is_error": false, "session_id": eventSession, "result": "first result", "user_message_uuid": active})
+			emit(encoder, map[string]any{"type": "command_lifecycle", "command_uuid": active, "session_id": eventSession, "state": "completed"})
+			emit(encoder, map[string]any{"type": "command_lifecycle", "command_uuid": frame.UUID, "session_id": eventSession, "state": "started"})
+			emit(encoder, map[string]any{"type": "system", "subtype": "init", "session_id": eventSession, "claude_code_version": fixtureVersion, "capabilities": []string{"interrupt_receipt_v1", "interrupt_cancel_queued_v1", "msg_lifecycle_v1"}})
+			emit(encoder, map[string]any{"type": "user", "uuid": frame.UUID, "session_id": eventSession, "message": frame.Message})
+			emit(encoder, map[string]any{"type": "result", "subtype": "success", "terminal_reason": "completed", "is_error": false, "session_id": eventSession, "result": "second result", "user_message_uuid": frame.UUID})
+			emit(encoder, map[string]any{"type": "command_lifecycle", "command_uuid": frame.UUID, "session_id": eventSession, "state": "completed"})
+			active = ""
+			continue
+		}
 		emit(encoder, map[string]any{"type": "command_lifecycle", "command_uuid": frame.UUID, "session_id": eventSession, "state": "queued"})
 		emit(encoder, map[string]any{"type": "command_lifecycle", "command_uuid": frame.UUID, "session_id": eventSession, "state": "started"})
 		if *scenario != "no-init" {

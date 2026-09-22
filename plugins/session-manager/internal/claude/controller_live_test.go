@@ -21,7 +21,7 @@ func TestLiveTwoPromptContinuity(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspace := privateDir(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	controller, err := Launch(ctx, LaunchOptions{
 		Executable: binary,
@@ -115,5 +115,64 @@ func TestLiveInterruptReceipt(t *testing.T) {
 	}
 	if !result.IsError || result.Subtype != "error_during_execution" || result.TerminalReason != "aborted_streaming" || result.LifecycleState != "cancelled" {
 		t.Fatalf("unexpected interrupt result: %+v", result)
+	}
+}
+
+func TestLiveActiveTurnInput(t *testing.T) {
+	if os.Getenv("TEAMUP_RUN_CLAUDE_LIVE") != "1" {
+		t.Skip("set TEAMUP_RUN_CLAUDE_LIVE=1 to use the configured Claude account")
+	}
+	binary, err := exec.LookPath("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := privateDir(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	controller, err := Launch(ctx, LaunchOptions{
+		Executable: binary,
+		Args: []string{
+			"--print", "--verbose",
+			"--input-format", "stream-json",
+			"--output-format", "stream-json",
+			"--replay-user-messages",
+			"--model", "haiku", "--effort", "low",
+			"--permission-mode", "dontAsk", "--safe-mode", "--restricted",
+			"--no-session-persistence",
+		},
+		Directory: workspace, ExpectedVersion: PinnedVersion, CloseGrace: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close(context.Background())
+
+	first := "44444444-4444-4444-8444-444444444444"
+	second := "55555555-5555-4555-8555-555555555555"
+	firstReceipt, err := controller.Submit(ctx, first, "Write every integer from 1 through 50, one per line, with no other text.")
+	if err != nil {
+		t.Fatalf("first submit: %v (stderr=%q)", err, controller.Stderr())
+	}
+	secondReceipt, err := controller.Submit(ctx, second, "After finishing the prior request, reply with exactly: queued")
+	if err != nil {
+		t.Fatalf("active-turn submit: %v (stderr=%q)", err, controller.Stderr())
+	}
+	firstResult, err := controller.WaitResult(ctx, first)
+	if err != nil {
+		native, _ := AsControllerError(err)
+		if native != nil {
+			t.Fatalf("first result: %v (cause=%v stderr=%q)", err, native.Cause, controller.Stderr())
+		}
+		t.Fatalf("first result: %v (stderr=%q)", err, controller.Stderr())
+	}
+	secondResult, err := controller.WaitResult(ctx, second)
+	if err != nil {
+		t.Fatalf("second result: %v (stderr=%q)", err, controller.Stderr())
+	}
+	if firstReceipt.SessionID != secondReceipt.SessionID || firstResult.SessionID != firstReceipt.SessionID || secondResult.SessionID != firstReceipt.SessionID {
+		t.Fatalf("native session changed: first=%+v second=%+v first_result=%+v second_result=%+v", firstReceipt, secondReceipt, firstResult, secondResult)
+	}
+	if firstResult.IsError || secondResult.IsError || strings.TrimSpace(secondResult.Text) != "queued" {
+		t.Fatalf("unexpected active-turn results: first=%+v second=%+v", firstResult, secondResult)
 	}
 }

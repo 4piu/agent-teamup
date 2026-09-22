@@ -142,6 +142,32 @@ func TestInterruptRefusalIsConservativelyUnknown(t *testing.T) {
 	}
 }
 
+func TestActiveQueueKeepsDistinctCorrelations(t *testing.T) {
+	controller := launchFixture(t, "active-queue", "")
+	defer controller.Close(context.Background())
+	first := "11111111-1111-4111-8111-111111111111"
+	second := "22222222-2222-4222-8222-222222222222"
+	firstReceipt, err := controller.Submit(testContext(t), first, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondReceipt, err := controller.Submit(testContext(t), second, "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstResult, err := controller.WaitResult(testContext(t), first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondResult, err := controller.WaitResult(testContext(t), second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstReceipt.SessionID != secondReceipt.SessionID || firstResult.MessageID != first || firstResult.Text != "first result" || secondResult.MessageID != second || secondResult.Text != "second result" {
+		t.Fatalf("receipts=%+v/%+v results=%+v/%+v", firstReceipt, secondReceipt, firstResult, secondResult)
+	}
+}
+
 func TestValidationAndClosedTransport(t *testing.T) {
 	workspace := privateDir(t)
 	if _, err := Launch(context.Background(), LaunchOptions{Executable: fixtureBinary(t), Directory: "relative"}); err == nil {
