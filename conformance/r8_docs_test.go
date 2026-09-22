@@ -224,6 +224,7 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 		"docs/quick-team.md": {
 			"teamup init .", "teamup server on-demand on", "teamup server up -d",
 			"teamup connector codex install --dry-run", "teamup connector copilot install --dry-run",
+			"teamup connector opencode install --dry-run",
 			"teamup chat members", "teamup chat channels", "teamup chat send", "teamup chat watch",
 		},
 		"docs/recovery.md": {

@@ -74,6 +74,7 @@ teamup diagnostics
 teamup connector claude install --dry-run
 teamup connector codex install --dry-run
 teamup connector copilot install --dry-run
+teamup connector opencode install --dry-run
 ```
 
 An `invalid` install state means the project files are incomplete, malformed,
@@ -92,6 +93,13 @@ the Teamup-owned SessionStart identity-check hook in
 BYOC and managed profiles. Partial, conflicting, malformed, or unsafe entries
 produce `invalid`. A running Claude session may need an MCP reload or restart
 after repair.
+
+The OpenCode command checks the checksummed Teamup-owned
+`.opencode/plugins/teamup.js` file. A foreign or modified file at that exact
+path is never overwritten or removed. Reload or restart an already-running
+OpenCode project location after repair. If a managed launcher opens the wrong
+project on OpenCode `2.0.10`, verify that both its process working directory
+and `PWD` name the intended project.
 
 ## Restore a pre-migration database snapshot
 

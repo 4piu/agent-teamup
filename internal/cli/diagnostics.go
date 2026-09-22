@@ -12,6 +12,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
+	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
@@ -81,6 +82,7 @@ func collectDiagnostics(ctx context.Context, start string) (diagnosticsReport, b
 			claudeDiagnostics(claude.Evidence()),
 			codexDiagnostics(codex.Evidence()),
 			copilotDiagnostics(copilot.Evidence()),
+			opencodeDiagnostics(teamupopencode.Evidence()),
 		},
 	}
 	sort.Slice(report.Connectors, func(left, right int) bool {
@@ -105,6 +107,8 @@ func collectDiagnostics(ctx context.Context, start string) (diagnosticsReport, b
 			connector.InstallState = string(claude.InspectBootstrap(selected.Root))
 		case copilot.AdapterID:
 			connector.InstallState = string(copilot.InspectBootstrap(selected.Root))
+		case teamupopencode.AdapterID:
+			connector.InstallState = string(teamupopencode.InspectBootstrap(selected.Root))
 		}
 	}
 	report.Outcome = "succeeded"
@@ -132,6 +136,16 @@ func codexDiagnostics(profile codex.ProfileEvidence) diagnosticsConnector {
 }
 
 func copilotDiagnostics(profile copilot.ProfileEvidence) diagnosticsConnector {
+	methods := make([]diagnosticsMethod, len(profile.Methods))
+	for index, method := range profile.Methods {
+		methods[index] = diagnosticsMethod(method)
+	}
+	return newDiagnosticsConnector(profile.AdapterID, profile.AdapterVersion, profile.SubjectNamespace,
+		profile.Harness, profile.HarnessVersion, profile.Platform, profile.Surface,
+		profile.EvidenceStatus, profile.EvidenceDate, methods)
+}
+
+func opencodeDiagnostics(profile teamupopencode.ProfileEvidence) diagnosticsConnector {
 	methods := make([]diagnosticsMethod, len(profile.Methods))
 	for index, method := range profile.Methods {
 		methods[index] = diagnosticsMethod(method)

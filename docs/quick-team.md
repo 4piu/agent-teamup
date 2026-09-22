@@ -6,8 +6,9 @@ conversations. A Web UI, session manager, and remote bridge are optional
 separate components.
 
 The current implemented connector profiles are Codex CLI `0.153.4` root
-conversations, Claude Code `2.1.278` project conversations, and GitHub Copilot
-CLI `1.0.86` foreground root sessions on Linux x86-64. `teamup diagnostics`
+conversations, Claude Code `2.1.278` project conversations, GitHub Copilot CLI
+`1.0.86` foreground root sessions, and OpenCode `2.0.10` project conversations
+on Linux x86-64. `teamup diagnostics`
 shows the exact evidence compiled into the installed Teamup version; it does
 not probe the harness executable in `PATH`.
 
@@ -50,6 +51,9 @@ teamup connector codex install
 
 teamup connector copilot install --dry-run
 teamup connector copilot install
+
+teamup connector opencode install --dry-run
+teamup connector opencode install
 ```
 
 The Claude command adds one ownership-marked `teamup` entry to `.mcp.json` and
@@ -60,7 +64,9 @@ Codex command updates Teamup-owned blocks in `.codex/config.toml` and
 Copilot command installs the Teamup-owned project extension under
 `.github/extensions/teamup`; launch Copilot with `--experimental`, or enable
 project extensions with `/experimental on`, and review the extension before
-loading it.
+loading it. The OpenCode command installs one checksummed dependency-free
+plugin at `.opencode/plugins/teamup.js`; OpenCode auto-discovers it, so Teamup
+does not edit `opencode.json` or install an npm/Bun package.
 
 Connector installation records the absolute Teamup executable path. Rerun the
 same install command after moving the executable. If installation reports that
@@ -75,6 +81,9 @@ first calls Teamup `status` or another read-only Teamup tool. Codex attaches
 the root thread through its project MCP server and SessionStart hook. Copilot
 attaches the foreground root session through its project extension. Each native
 conversation becomes one stable room member and initially belongs to `global`.
+OpenCode attaches only while one of its namespaced Teamup tools is executing;
+the member is stable across exact native-session resume but is offline between
+calls.
 
 An already-running harness may need to reload its project configuration or be
 resumed after connector installation. Teamup never replaces an unresumable
@@ -172,6 +181,7 @@ teamup server down
 teamup connector claude uninstall
 teamup connector codex uninstall
 teamup connector copilot uninstall
+teamup connector opencode uninstall
 ```
 
 `server down` does not change the on-demand setting, kill BYOC harnesses, or

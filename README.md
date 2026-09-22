@@ -3,14 +3,14 @@
 Agent Teamup is a local, project-scoped chat system for human and coding-agent
 teams. The provider-independent core includes the project server lifecycle,
 durable room domain, public HTTP/SSE contract, human chat CLI, deterministic
-delivery, exact-profile Codex and GitHub Copilot CLI connectors, and optional
-components that remain separately installable.
+delivery, exact-profile Codex, Claude Code, GitHub Copilot CLI, and OpenCode
+connectors, and optional components that remain separately installable.
 
 ## Get started
 
 Use the [quick-team guide](docs/quick-team.md) to initialize one room, connect
-existing Codex or GitHub Copilot CLI conversations, and communicate from the
-human CLI. The core needs no UI or session manager.
+existing supported harness conversations, and communicate from the human CLI.
+The core needs no UI or session manager.
 
 Use the [recovery guide](docs/recovery.md) for server restarts, connector
 diagnosis, delivery uncertainty, or the exceptional offline restoration of a

@@ -18,6 +18,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
+	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
@@ -114,6 +115,8 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		return runCodexConnector(args[1:], stdin, stdout, stderr)
 	case "copilot":
 		return runCopilotConnector(args[1:], stdin, stdout, stderr)
+	case "opencode":
+		return runOpenCodeConnector(args[1:], stdin, stdout, stderr)
 	default:
 		return connectorUsage(stderr)
 	}
@@ -199,8 +202,30 @@ func runCopilotConnector(args []string, stdin io.Reader, stdout, stderr io.Write
 	return usageError(stderr, "usage: teamup connector copilot install|uninstall [--dry-run] | bridge")
 }
 
+func runOpenCodeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) < 1 {
+		return usageError(stderr, "usage: teamup connector opencode install|uninstall [--dry-run]")
+	}
+	if args[0] == "install" || args[0] == "uninstall" {
+		dryRun := len(args) == 2 && args[1] == "--dry-run"
+		if len(args) > 2 || len(args) == 2 && !dryRun {
+			return usageError(stderr, "usage: teamup connector opencode %s [--dry-run]", args[0])
+		}
+		return runOpenCodeBootstrap(args[0] == "install", dryRun, stdout, stderr)
+	}
+	if len(args) == 5 && args[0] == "tool" && args[1] == "--session-id" && args[3] == "--method" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := teamupopencode.RunTool(ctx, stdin, stdout, args[2], args[4]); err != nil && !errors.Is(err, context.Canceled) {
+			return commandError(stderr, "run OpenCode connector tool", err)
+		}
+		return ExitOK
+	}
+	return usageError(stderr, "usage: teamup connector opencode install|uninstall [--dry-run]")
+}
+
 func connectorUsage(stderr io.Writer) int {
-	return usageError(stderr, "usage: teamup connector claude install|uninstall [--dry-run]; teamup connector codex install|uninstall [--dry-run] | mcp; teamup connector copilot install|uninstall [--dry-run] | bridge")
+	return usageError(stderr, "usage: teamup connector claude install|uninstall [--dry-run]; teamup connector codex install|uninstall [--dry-run] | mcp; teamup connector copilot install|uninstall [--dry-run] | bridge; teamup connector opencode install|uninstall [--dry-run]")
 }
 
 func runClaudeAuthorization(install, dryRun bool, stdout, stderr io.Writer) int {
@@ -416,6 +441,78 @@ func runCopilotBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	}
 	if install {
 		_, _ = fmt.Fprintln(stdout, "Copilot CLI project extensions must be enabled and trusted by the harness; launch with --experimental or use Copilot's /experimental on setting, then review the project extension before loading it.")
+	}
+	return ExitOK
+}
+
+func runOpenCodeBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return commandError(stderr, "resolve current directory", err)
+	}
+	selected, err := project.Discover(context.Background(), cwd)
+	if err != nil {
+		return commandError(stderr, "discover project", err)
+	}
+	var plan teamupopencode.BootstrapPlan
+	if install {
+		executable, executableErr := os.Executable()
+		if executableErr != nil {
+			return commandError(stderr, "resolve Teamup executable", executableErr)
+		}
+		executable, err = filepath.EvalSymlinks(executable)
+		if err != nil {
+			return commandError(stderr, "resolve Teamup executable", err)
+		}
+		executable, err = filepath.Abs(executable)
+		if err != nil {
+			return commandError(stderr, "resolve Teamup executable", err)
+		}
+		plan, err = teamupopencode.PlanBootstrap(selected.Root, executable)
+	} else {
+		plan, err = teamupopencode.PlanUnbootstrap(selected.Root)
+	}
+	if err != nil {
+		return commandError(stderr, "prepare OpenCode connector", err)
+	}
+	verb := "install"
+	if !install {
+		verb = "uninstall"
+	}
+	changedFiles := 0
+	for _, change := range plan.Changes {
+		changed := change.Remove || !bytes.Equal(change.Before, change.After)
+		if changed {
+			changedFiles++
+		}
+		_, _ = fmt.Fprintf(stdout, "%s: %s\n", map[bool]string{true: "change", false: "unchanged"}[changed], change.Path)
+	}
+	_, _ = fmt.Fprintf(stdout, "adapter authorization: %s %s/%s (%s)\n", verb, teamupopencode.AdapterID, teamupopencode.AdapterVersion, teamupopencode.SubjectNamespace)
+	if dryRun {
+		_, _ = fmt.Fprintln(stdout, "Dry run only; no files were changed.")
+		return ExitOK
+	}
+	permission := httpapi.AgentAdapterPermission{
+		AdapterID: teamupopencode.AdapterID, AdapterVersion: teamupopencode.AdapterVersion,
+		SubjectNamespace: teamupopencode.SubjectNamespace,
+	}
+	authorization, err := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, install)
+	if err != nil {
+		return commandError(stderr, verb+" OpenCode adapter authorization", err)
+	}
+	if err := teamupopencode.ApplyBootstrap(selected.Root, plan); err != nil {
+		if authorization.Changed {
+			_, rollbackErr := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, !install)
+			err = errors.Join(err, rollbackErr)
+		}
+		return commandError(stderr, verb+" OpenCode project integration", err)
+	}
+	_, _ = fmt.Fprintf(stdout, "OpenCode connector %sed for project %s (%d project file changes).\n", verb, authorization.ProjectID, changedFiles)
+	if authorization.RestartRequired {
+		_, _ = fmt.Fprintln(stdout, "The running Teamup server keeps its current adapter policy; restart it before attaching OpenCode.")
+	}
+	if install {
+		_, _ = fmt.Fprintln(stdout, "OpenCode auto-discovers the Teamup project plugin; restart or reload an already-running project location, then review the namespaced teamup tools.")
 	}
 	return ExitOK
 }

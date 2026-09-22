@@ -14,6 +14,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
+	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
 )
@@ -33,10 +34,11 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	config := fmt.Sprintf(`{"format_version":1,"on_demand":true,"agent_adapters":[{"adapter_id":"%s","adapter_version":"%s","subject_namespace":"%s"},{"adapter_id":"%s","adapter_version":"%s","subject_namespace":"%s"},{"adapter_id":"%s","adapter_version":"%s","subject_namespace":"%s"}]}`,
+	config := fmt.Sprintf(`{"format_version":1,"on_demand":true,"agent_adapters":[{"adapter_id":"%s","adapter_version":"%s","subject_namespace":"%s"},{"adapter_id":"%s","adapter_version":"%s","subject_namespace":"%s"},{"adapter_id":"%s","adapter_version":"%s","subject_namespace":"%s"},{"adapter_id":"%s","adapter_version":"%s","subject_namespace":"%s"}]}`,
 		claude.AdapterID, claude.AdapterVersion, claude.SubjectNamespace,
 		codex.AdapterID, codex.AdapterVersion, codex.SubjectNamespace,
-		copilot.AdapterID, copilot.AdapterVersion, copilot.SubjectNamespace)
+		copilot.AdapterID, copilot.AdapterVersion, copilot.SubjectNamespace,
+		teamupopencode.AdapterID, teamupopencode.AdapterVersion, teamupopencode.SubjectNamespace)
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -59,6 +61,13 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := copilot.ApplyBootstrap(root, copilotPlan); err != nil {
+		t.Fatal(err)
+	}
+	opencodePlan, err := teamupopencode.PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := teamupopencode.ApplyBootstrap(root, opencodePlan); err != nil {
 		t.Fatal(err)
 	}
 
@@ -89,13 +98,18 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		!report.Project.Detected || report.Project.ProjectID != initialized.Binding.ProjectID {
 		t.Fatalf("report header = %#v", report)
 	}
-	if len(report.Connectors) != 3 || report.Connectors[0].AdapterID != claude.AdapterID ||
-		report.Connectors[1].AdapterID != codex.AdapterID || report.Connectors[2].AdapterID != copilot.AdapterID {
+	if len(report.Connectors) != 4 || report.Connectors[0].AdapterID != claude.AdapterID ||
+		report.Connectors[1].AdapterID != codex.AdapterID || report.Connectors[2].AdapterID != copilot.AdapterID ||
+		report.Connectors[3].AdapterID != teamupopencode.AdapterID {
 		t.Fatalf("connector order = %#v", report.Connectors)
 	}
 	for _, connector := range report.Connectors {
+		expectedMethods := 1
+		if connector.AdapterID == teamupopencode.AdapterID {
+			expectedMethods = 0
+		}
 		if connector.InstallState != "installed" || connector.AuthorizationState != "authorized" ||
-			connector.EvidenceStatus != "passing" || len(connector.Methods) != 1 {
+			connector.EvidenceStatus != "passing" || len(connector.Methods) != expectedMethods {
 			t.Fatalf("connector evidence = %#v", connector)
 		}
 	}
@@ -118,6 +132,8 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		"Codex CLI 0.153.4 on linux/amd64", "codex/queue-message v1",
 		"teamup.copilot/1: install installed; authorization authorized",
 		"GitHub Copilot CLI 1.0.86 on linux/amd64", "copilot/enqueue-message v1",
+		"teamup.opencode/1: install installed; authorization authorized",
+		"OpenCode 2.0.10 on linux/amd64", "project-plugin pull-on-call conversations",
 	} {
 		if !strings.Contains(human, expected) {
 			t.Fatalf("human output missing %q: %q", expected, human)
@@ -147,7 +163,7 @@ func TestDiagnosticsOutsideProjectIsRedactedAndCreatesNothing(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
 		t.Fatal(err)
 	}
-	if report.Outcome != "failed" || report.Project.Detected || len(report.Connectors) != 3 {
+	if report.Outcome != "failed" || report.Project.Detected || len(report.Connectors) != 4 {
 		t.Fatalf("outside-project report = %#v", report)
 	}
 	for _, connector := range report.Connectors {
