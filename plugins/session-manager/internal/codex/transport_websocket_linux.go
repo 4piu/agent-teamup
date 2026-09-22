@@ -21,6 +21,18 @@ type websocketTransport struct {
 	connection *websocket.Conn
 }
 
+func connectUnixController(ctx context.Context, socketPath, expectedVersion string, handshakeTimeout, closeGrace time.Duration) (*Controller, error) {
+	transport, err := dialUnixWebSocket(ctx, socketPath, handshakeTimeout)
+	if err != nil {
+		return nil, err
+	}
+	controller, err := connectTransportController(ctx, transport, expectedVersion, closeGrace)
+	if err != nil {
+		return nil, err
+	}
+	return controller, nil
+}
+
 // dialUnixWebSocket connects to one manager-owned App Server listener. The
 // endpoint is accepted only inside a same-user private directory; no TCP or
 // proxy fallback is possible.

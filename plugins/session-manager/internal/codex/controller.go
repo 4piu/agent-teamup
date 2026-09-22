@@ -72,6 +72,7 @@ type Controller struct {
 	closeErr             error
 	observed             map[string]ControllerObservation
 	expectedVersion      string
+	transportOnly        bool
 }
 
 func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
@@ -112,7 +113,8 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	controller := &Controller{cmd: cmd, transport: newLineTransport(stdout, stdin), nextID: 1, pending: make(map[string]chan pendingResponse), notify: make(chan struct{}), wait: make(chan error, 1), done: make(chan struct{}), closeGrace: options.CloseGrace, stderr: &boundedBuffer{limit: maximumStderr}, observed: make(map[string]ControllerObservation), expectedVersion: expectedVersion}
+	controller := newController(newLineTransport(stdout, stdin), expectedVersion, options.CloseGrace, false)
+	controller.cmd = cmd
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -129,20 +131,54 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 		close(controller.wait)
 		close(controller.done)
 	}()
-	var initialized struct{ UserAgent, PlatformFamily, PlatformOs, CodexHome string }
-	if err = controller.call(ctx, "initialize", map[string]any{"clientInfo": map[string]string{"name": "teamup-session-manager", "version": "1"}, "capabilities": map[string]any{"experimentalApi": true}}, &initialized, false); err != nil {
-		controller.Close(context.Background())
-		return nil, err
-	}
-	if !hasExactVersion(initialized.UserAgent, expectedVersion) || initialized.PlatformOs != "linux" || !filepath.IsAbs(initialized.CodexHome) {
-		controller.Close(context.Background())
-		return nil, &ControllerError{Kind: ErrorProtocol, Method: "initialize", Message: "incompatible App Server identity"}
-	}
-	if err = controller.write(map[string]any{"method": "initialized", "params": map[string]any{}}); err != nil {
+	if err = controller.initialize(ctx); err != nil {
 		controller.Close(context.Background())
 		return nil, err
 	}
 	return controller, nil
+}
+
+func newController(transport messageTransport, expectedVersion string, closeGrace time.Duration, transportOnly bool) *Controller {
+	return &Controller{
+		transport: transport, nextID: 1, pending: make(map[string]chan pendingResponse),
+		notify: make(chan struct{}), wait: make(chan error, 1), done: make(chan struct{}),
+		closeGrace: closeGrace, stderr: &boundedBuffer{limit: maximumStderr},
+		observed: make(map[string]ControllerObservation), expectedVersion: expectedVersion,
+		transportOnly: transportOnly,
+	}
+}
+
+func connectTransportController(ctx context.Context, transport messageTransport, expectedVersion string, closeGrace time.Duration) (*Controller, error) {
+	if transport == nil || !validExactVersion(expectedVersion) {
+		return nil, errors.New("transport and exact expected Codex version are required")
+	}
+	if closeGrace <= 0 {
+		closeGrace = 2 * time.Second
+	}
+	if closeGrace > 30*time.Second {
+		return nil, errors.New("close grace exceeds 30 seconds")
+	}
+	controller := newController(transport, expectedVersion, closeGrace, true)
+	go controller.readLoop()
+	if err := controller.initialize(ctx); err != nil {
+		_ = controller.Close(context.Background())
+		return nil, err
+	}
+	return controller, nil
+}
+
+func (c *Controller) initialize(ctx context.Context) error {
+	var initialized struct{ UserAgent, PlatformFamily, PlatformOs, CodexHome string }
+	if err := c.call(ctx, "initialize", map[string]any{"clientInfo": map[string]string{"name": "teamup-session-manager", "version": "1"}, "capabilities": map[string]any{"experimentalApi": true}}, &initialized, false); err != nil {
+		return err
+	}
+	if !hasExactVersion(initialized.UserAgent, c.expectedVersion) || initialized.PlatformOs != "linux" || !filepath.IsAbs(initialized.CodexHome) {
+		return &ControllerError{Kind: ErrorProtocol, Method: "initialize", Message: "incompatible App Server identity"}
+	}
+	if err := c.write(map[string]any{"method": "initialized", "params": map[string]any{}}); err != nil {
+		return err
+	}
+	return nil
 }
 
 func validExactVersion(value string) bool {
@@ -407,14 +443,25 @@ func (c *Controller) NextNotification(ctx context.Context) (Notification, error)
 // A caller must redact it before including it in a public result.
 func (c *Controller) Stderr() string { return c.stderr.String() }
 
-// Done closes when the owned App Server process exits. It carries no liveness
-// inference about the native conversation or Teamup member.
+// Done closes when the owned App Server process or transport-only controller
+// exits. It carries no liveness inference about the native conversation or
+// Teamup member.
 func (c *Controller) Done() <-chan struct{} { return c.done }
 
 func (c *Controller) Close(ctx context.Context) error {
 	c.closeOnce.Do(func() {
 		if c.transport != nil {
-			_ = c.transport.Close()
+			c.closeErr = c.transport.Close()
+		}
+		if c.transportOnly {
+			select {
+			case <-c.done:
+			case <-ctx.Done():
+				c.closeErr = errors.Join(c.closeErr, ctx.Err())
+			case <-time.After(c.closeGrace):
+				c.closeErr = errors.Join(c.closeErr, errors.New("App Server transport did not close"))
+			}
+			return
 		}
 		timer := time.NewTimer(c.closeGrace)
 		defer timer.Stop()
@@ -511,6 +558,16 @@ func (c *Controller) write(value any) error {
 }
 
 func (c *Controller) readLoop() {
+	if c.transportOnly {
+		defer func() {
+			c.mu.Lock()
+			terminal := c.terminalErr
+			c.mu.Unlock()
+			c.wait <- terminal
+			close(c.wait)
+			close(c.done)
+		}()
+	}
 	for {
 		if c.transport == nil {
 			c.fail(errors.New("App Server transport is unavailable"))
