@@ -504,6 +504,62 @@ func TestBYOCCompatibilityDeliveryRequiresExactRootPromptHook(t *testing.T) {
 	}
 }
 
+func TestBYOCSessionMessageDeliveryRunsDuringActiveTurn(t *testing.T) {
+	store := deliveryFixture()
+	store.pending[0].MethodID = SessionMessageMethodID
+	store.started.Delivery.MethodID = SessionMessageMethodID
+	store.finishDone = make(chan struct{}, 1)
+	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
+	driver, err := NewSessionMessageDriver(testSessionID, submitter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := &deliveryRoom{
+		fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}, connected: true},
+		store:    store,
+	}
+	connector, err := NewBYOCConnectorWithSessionMessage(context.Background(), testSessionID,
+		func(context.Context, string) (Room, error) { return room, nil }, driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	working := callTool(t, client, "session_event", map[string]any{
+		"native_subject": testSessionID, "event": "user_prompt_submit", "prompt": "human turn already active",
+	})
+	if working.IsError {
+		t.Fatalf("working hook = %+v", working)
+	}
+	var prompt string
+	select {
+	case prompt = <-submitter.prompts:
+	case <-time.After(time.Second):
+		t.Fatal("native session message incorrectly waited for idle")
+	}
+	receipt := callTool(t, client, "session_event", map[string]any{
+		"native_subject": testSessionID, "event": "user_prompt_submit", "prompt": prompt,
+	})
+	if receipt.IsError {
+		t.Fatalf("native message receipt = %+v", receipt)
+	}
+	select {
+	case <-store.finishDone:
+	case <-time.After(time.Second):
+		t.Fatal("native session message did not complete")
+	}
+	store.mu.Lock()
+	outcome := store.finish[0]
+	store.mu.Unlock()
+	if outcome.State != "succeeded" || outcome.Code != "native_session_message_observed" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	status := callTool(t, client, "status", map[string]any{})
+	body, ok := status.StructuredContent.(map[string]any)
+	if status.IsError || !ok || body["delivery_method"] != SessionMessageMethodID {
+		t.Fatalf("status = %+v body=%#v", status, status.StructuredContent)
+	}
+}
+
 func TestManagedDriverRequiresDeliveryCapableRoom(t *testing.T) {
 	connector, err := NewManagedConnectorWithDriver(context.Background(), testSessionID,
 		func(context.Context, string) (Room, error) {

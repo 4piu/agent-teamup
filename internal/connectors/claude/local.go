@@ -11,6 +11,8 @@ const QueueSuccessBoundary = "Claude emitted the exact queued lifecycle receipt 
 
 const CompatibilitySuccessBoundary = "After Claude reported the bound native session idle, its UserPromptSubmit hook observed the exact once-submitted Teamup delivery envelope on the bound tmux pane; model completion is not implied."
 
+const SessionMessageSuccessBoundary = "Claude's bound per-session inbox accepted the once-written Teamup envelope and its root UserPromptSubmit hook observed the exact native-session prompt; model completion is not implied."
+
 // NewManagedLocalRoom creates the project-local Teamup session used only by a
 // manager-owned Claude connector with a live private delivery driver.
 func NewManagedLocalRoom(parent context.Context, subject string) (Room, error) {
@@ -64,6 +66,26 @@ func NewBYOCCompatibilityLocalRoom(parent context.Context, subject string) (Room
 			"additionalProperties": false,
 		},
 		SuccessBoundary: CompatibilitySuccessBoundary,
+	}})
+}
+
+// NewBYOCSessionMessageLocalRoom creates the native per-session inbox profile.
+// Claude decides whether an accepted message begins an idle turn or enters at
+// the next active-turn tool boundary; Teamup reports only the exact hook receipt.
+func NewBYOCSessionMessageLocalRoom(parent context.Context, subject string) (Room, error) {
+	return newBYOCLocalRoom(parent, subject, []localroom.MethodAdvertisement{{
+		MethodID: SessionMessageMethodID, ContractVersion: 1, DisplayLabel: "Native session message",
+		MaximumArgumentsBytes: 2,
+		ArgumentsSchema:       map[string]any{"type": "object", "additionalProperties": false},
+		ResultSchema: map[string]any{
+			"type": "object", "required": []string{"observed_delivery_id", "native_session_id"},
+			"properties": map[string]any{
+				"observed_delivery_id": map[string]any{"type": "string"},
+				"native_session_id":    map[string]any{"type": "string", "format": "uuid"},
+			},
+			"additionalProperties": false,
+		},
+		SuccessBoundary: SessionMessageSuccessBoundary,
 	}})
 }
 

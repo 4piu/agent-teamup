@@ -90,8 +90,10 @@ actual model/effort pair reported by that Codex version:
 
 For a manager-owned Claude conversation, install the shared Claude connector
 and use a Claude profile instead. The command authorizes the adapter and also
-installs the optional pull-only BYOC entry in the project's `.mcp.json` plus
-its SessionStart identity-check hook in `.claude/settings.json`.
+installs the BYOC entry in the project's `.mcp.json` plus its identity and
+lifecycle hooks in `.claude/settings.json`. On the pinned Linux profile the
+BYOC connector advertises native session messaging when Claude provides its
+verified per-session endpoint, and otherwise remains pull-only.
 Claude enrollment and live model/effort changes are not supported; spawn, idle
 release, and exact acquire are supported:
 

@@ -24,13 +24,16 @@ type compatibilityWaiter struct {
 	once   sync.Once
 }
 
-// CompatibilityDriver submits once through a session-bound terminal and then
-// waits for Claude's UserPromptSubmit hook to echo the exact envelope. It has
-// no retry path after terminal input starts.
+// CompatibilityDriver submits one caller-identified prompt and waits for
+// Claude's UserPromptSubmit hook to echo the exact envelope. Its constructor
+// selects either the idle-only terminal compatibility contract or Claude's
+// native per-session inbox contract. Neither path retries after input starts.
 type CompatibilityDriver struct {
-	sessionID string
-	submitter TerminalSubmitter
-	timeout   time.Duration
+	sessionID         string
+	submitter         TerminalSubmitter
+	timeout           time.Duration
+	waitIdle          bool
+	allowPasteWrapper bool
 
 	mu          sync.Mutex
 	waiters     map[string]*compatibilityWaiter
@@ -39,12 +42,21 @@ type CompatibilityDriver struct {
 }
 
 func NewCompatibilityDriver(sessionID string, submitter TerminalSubmitter) (*CompatibilityDriver, error) {
+	return newPromptReceiptDriver(sessionID, submitter, true, true)
+}
+
+func NewSessionMessageDriver(sessionID string, submitter TerminalSubmitter) (*CompatibilityDriver, error) {
+	return newPromptReceiptDriver(sessionID, submitter, false, false)
+}
+
+func newPromptReceiptDriver(sessionID string, submitter TerminalSubmitter, waitIdle, allowPasteWrapper bool) (*CompatibilityDriver, error) {
 	canonical, err := canonicalSubject(sessionID)
 	if err != nil || canonical != sessionID || submitter == nil {
-		return nil, errors.New("canonical Claude session and terminal submitter are required")
+		return nil, errors.New("canonical Claude session and prompt submitter are required")
 	}
 	return &CompatibilityDriver{
 		sessionID: sessionID, submitter: submitter, timeout: compatibilityReceiptTimeout,
+		waitIdle: waitIdle, allowPasteWrapper: allowPasteWrapper,
 		waiters: make(map[string]*compatibilityWaiter), idleChanged: make(chan struct{}),
 	}, nil
 }
@@ -54,8 +66,10 @@ func (driver *CompatibilityDriver) Execute(ctx context.Context, deliveryID, text
 	if err != nil {
 		return DriverResponse{}, &DriverError{Operation: "validate", DefiniteNoEffect: true, Cause: err}
 	}
-	if err = driver.waitUntilIdle(ctx); err != nil {
-		return DriverResponse{}, err
+	if driver.waitIdle {
+		if err = driver.waitUntilIdle(ctx); err != nil {
+			return DriverResponse{}, err
+		}
 	}
 	waiter := &compatibilityWaiter{prompt: prompt, done: make(chan struct{})}
 	driver.mu.Lock()
@@ -131,9 +145,13 @@ func (driver *CompatibilityDriver) ObserveUserPrompt(sessionID, prompt string) b
 	if sessionID != driver.sessionID {
 		return false
 	}
-	canonicalPrompt, ok := canonicalCompatibilityPrompt(prompt)
-	if !ok {
-		return false
+	canonicalPrompt := prompt
+	if driver.allowPasteWrapper {
+		var ok bool
+		canonicalPrompt, ok = canonicalCompatibilityPrompt(prompt)
+		if !ok {
+			return false
+		}
 	}
 	deliveryID := compatibilityEnvelopeID(canonicalPrompt)
 	if deliveryID == "" {

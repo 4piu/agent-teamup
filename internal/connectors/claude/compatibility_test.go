@@ -178,6 +178,31 @@ func TestCompatibilityDriverWaitsForIdleBeforeTerminalEffect(t *testing.T) {
 	}
 }
 
+func TestSessionMessageDriverSubmitsWhileWorkingAndNeedsExactHook(t *testing.T) {
+	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
+	driver, err := NewSessionMessageDriver(testSessionID, submitter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	driver.timeout = time.Second
+	driver.SetIdle(false)
+	done := make(chan error, 1)
+	go func() {
+		_, executeErr := driver.Execute(context.Background(), testDeliveryID, "Native active-turn message.")
+		done <- executeErr
+	}()
+	prompt := <-submitter.prompts
+	if driver.ObserveUserPrompt(testSessionID, "\n"+prompt+"\n") {
+		t.Fatal("native message accepted terminal-only newline canonicalization")
+	}
+	if !driver.ObserveUserPrompt(testSessionID, prompt) {
+		t.Fatal("exact native session-message hook was not accepted")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCompatibilityPromptMatchesDocumentedPasteWrapperOnly(t *testing.T) {
 	expected := "<teamup_delivery id=\"del_123\">\nDo it.\n</teamup_delivery>"
 	for _, observed := range []string{

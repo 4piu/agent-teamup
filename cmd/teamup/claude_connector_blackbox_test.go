@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -150,8 +151,9 @@ func assertClaudeDiagnosticState(t *testing.T, output, installState, authorizati
 			continue
 		}
 		if connector.InstallState != installState || connector.AuthorizationState != authorizationState ||
-			connector.EvidenceStatus != "passing" || len(connector.Methods) != 2 ||
-			connector.Methods[0].MethodID != claude.CompatibilityMethodID || connector.Methods[1].MethodID != claude.QueueMethodID {
+			connector.EvidenceStatus != "passing" || len(connector.Methods) != 3 ||
+			connector.Methods[0].MethodID != claude.CompatibilityMethodID || connector.Methods[1].MethodID != claude.QueueMethodID ||
+			connector.Methods[2].MethodID != claude.SessionMessageMethodID {
 			t.Fatalf("Claude diagnostics = %+v", connector)
 		}
 		return
@@ -248,6 +250,110 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	if wrongErr == nil || !strings.Contains(string(wrongOutput), "CLAUDE_CODE_SESSION_ID must be a canonical Claude session UUID") {
 		t.Fatalf("invalid identity err=%v output=%s", wrongErr, wrongOutput)
 	}
+}
+
+func TestClaudeBYOCConnectorUsesNativeSessionSocketAndExactHookReceipt(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping Claude native-session process fixture in short mode")
+	}
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "claude-native-session-connector")
+	harness.deferDown(t, projectPath)
+	harness.mustRun(t, projectPath, "connector", "claude", "install")
+
+	socketPath := filepath.Join(harness.root, "claude-native.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketPath, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	prompts := make(chan string, 1)
+	serverDone := make(chan error, 1)
+	go func() {
+		connection, acceptErr := listener.AcceptUnix()
+		if acceptErr != nil {
+			serverDone <- acceptErr
+			return
+		}
+		defer connection.Close()
+		scanner := bufio.NewScanner(connection)
+		if !scanner.Scan() {
+			serverDone <- scanner.Err()
+			return
+		}
+		var auth map[string]any
+		if decodeErr := json.Unmarshal(scanner.Bytes(), &auth); decodeErr != nil || auth["type"] != "auth" || auth["token"] != "fixture-token" {
+			serverDone <- errors.New("invalid Claude socket auth frame")
+			return
+		}
+		if !scanner.Scan() {
+			serverDone <- scanner.Err()
+			return
+		}
+		var frame struct {
+			Type    string `json:"type"`
+			Message struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"message"`
+		}
+		if decodeErr := json.Unmarshal(scanner.Bytes(), &frame); decodeErr != nil || frame.Type != "user" || frame.Message.Role != "user" || frame.Message.Content == "" {
+			serverDone <- errors.New("invalid Claude socket message frame")
+			return
+		}
+		prompts <- frame.Message.Content
+		serverDone <- nil
+	}()
+
+	const sessionID = "323e4567-e89b-12d3-a456-426614174000"
+	command := harness.command(projectPath, []string{
+		"CLAUDE_CODE_SESSION_ID=" + sessionID,
+		"CLAUDE_PROJECT_DIR=" + projectPath,
+		"CLAUDE_CODE_MESSAGING_SOCKET=" + socketPath,
+		"CLAUDE_CODE_MESSAGING_TOKEN=fixture-token",
+	}, "connector", "claude", "mcp")
+	client := mcp.NewClient(&mcp.Implementation{Name: "claude-native-blackbox", Version: "1"}, nil)
+	connectCtx, cancelConnect := context.WithTimeout(context.Background(), 10*time.Second)
+	session, err := client.Connect(connectCtx, &mcp.CommandTransport{Command: command}, nil)
+	cancelConnect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	status, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{}})
+	statusJSON, _ := json.Marshal(status.StructuredContent)
+	if err != nil || status.IsError || !strings.Contains(string(statusJSON), `"delivery_method":"`+claude.SessionMessageMethodID+`"`) {
+		t.Fatalf("native status = %s, %v", statusJSON, err)
+	}
+	memberID := blackboxMemberID(t, harness, projectPath, "Claude "+sessionID[:8])
+	channelID := blackboxChannelID(t, harness, projectPath, "global")
+	harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
+		"--text", "native process fixture", "--delivery-method", claude.SessionMessageMethodID,
+		"--contract-version", "1", "--delivery-arguments", "{}", "--json")
+	var prompt string
+	select {
+	case prompt = <-prompts:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Claude connector did not write the native session socket")
+	}
+	if err = <-serverDone; err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "session_event", Arguments: map[string]any{
+		"native_subject": sessionID, "event": "user_prompt_submit", "prompt": prompt,
+	}})
+	if err != nil || receipt.IsError {
+		t.Fatalf("native hook receipt = %+v, %v", receipt, err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		deliveries, runErr := harness.run(projectPath, nil, "chat", "deliveries", "--recipient", memberID, "--state", "succeeded", "--json")
+		if runErr == nil && strings.Contains(deliveries, `"terminal_code":"native_session_message_observed"`) {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("native session-message delivery did not reach succeeded")
 }
 
 func TestManagedClaudeConnectorDeliveryBlackBox(t *testing.T) {

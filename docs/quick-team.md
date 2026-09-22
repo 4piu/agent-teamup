@@ -156,9 +156,26 @@ No method falls back to another. If the project plugin or its volatile
 native event stream is lost after effect begins, Teamup reports
 `outcome_unknown` rather than retrying.
 
-Claude BYOC is deliberately pull-only: it advertises no native inbound
-delivery method. Explicitly place a message in its Teamup inbox without
-claiming native delivery:
+On the pinned Linux Claude profile, a BYOC session advertises
+`claude/session-message` when its Teamup MCP child receives and validates the
+harness-owned per-session messaging socket. Claude accepts the message at an
+idle turn or the next safe active-turn tool boundary; Teamup succeeds only
+after the exact root hook observes it:
+
+```sh
+teamup chat send \
+  --channel chn_REPLACE_WITH_GLOBAL_ID \
+  --to mem_REPLACE_WITH_CLAUDE_ID \
+  --text "Please inspect the latest result." \
+  --delivery-method claude/session-message \
+  --contract-version 1 \
+  --delivery-arguments '{}'
+```
+
+If the connected Claude version/platform supplies no proven native endpoint,
+the same room tools remain available but the member advertises no delivery
+method. Explicitly place a message in that fallback inbox without claiming
+native delivery:
 
 ```sh
 teamup chat send \
@@ -169,8 +186,12 @@ teamup chat send \
 ```
 
 The flag also covers an online pull-only agent. The result contains no delivery
-row, and the agent may never read it. Ask the Claude session to check its
-Teamup inbox when timeliness matters.
+row, and the agent may never read it. Ask that session to check its Teamup
+inbox when timeliness matters. Users may separately select the idle-only tmux
+compatibility profile with `teamup connector claude install --compatibility-submit on`;
+it advertises `claude/compatibility-submit`, never
+falls back from one delivery request to another method, and is available only
+when its exact pane proof succeeds.
 
 By default, a send to an offline agent fails instead of creating work the
 agent may never see. `--allow-offline-agent` explicitly stores an inbox-only

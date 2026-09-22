@@ -50,6 +50,13 @@ func NewCompatibilityDeliveryPump(room Room, store DeliveryStore, driver NativeD
 	return &DeliveryPump{room: room, store: store, driver: driver, method: CompatibilityMethodID, outcome: compatibilityDriverOutcome}, nil
 }
 
+func NewSessionMessageDeliveryPump(room Room, store DeliveryStore, driver NativeDriver) (*DeliveryPump, error) {
+	if room == nil || store == nil || driver == nil {
+		return nil, errors.New("Claude session-message delivery room, store, and native driver are required")
+	}
+	return &DeliveryPump{room: room, store: store, driver: driver, method: SessionMessageMethodID, outcome: sessionMessageDriverOutcome}, nil
+}
+
 func (pump *DeliveryPump) Run(ctx context.Context) {
 	ticker := time.NewTicker(deliveryPollInterval)
 	defer ticker.Stop()
@@ -119,6 +126,24 @@ func compatibilityDriverOutcome(response DriverResponse, err error) DeliveryOutc
 		}}
 	}
 	return DeliveryOutcome{State: "outcome_unknown", Code: "terminal_result_unknown", Summary: "The Claude compatibility driver returned an invalid receipt after terminal input began."}
+}
+
+func sessionMessageDriverOutcome(response DriverResponse, err error) DeliveryOutcome {
+	if err != nil {
+		var failure *DriverError
+		if errors.As(err, &failure) && failure.DefiniteNoEffect {
+			return DeliveryOutcome{State: "failed", Code: "native_message_not_executed", Summary: "The bound Claude session inbox was unavailable before the native message write began."}
+		}
+		return DeliveryOutcome{State: "outcome_unknown", Code: "native_message_result_unknown", Summary: "Claude may have accepted the native session message, but its exact UserPromptSubmit hook receipt was not observed."}
+	}
+	if response.Version == driverProtocolVersion && response.Outcome == "succeeded" && response.DeliveryID != "" &&
+		response.NativeSessionID != "" && response.CommandUUID == "" && response.ReceiptState == "user_prompt_submit" && response.Code == "" && response.Summary == "" {
+		return DeliveryOutcome{State: "succeeded", Code: "native_session_message_observed", Summary: "Claude's bound native session observed the exact Teamup message from its per-session inbox.", Result: map[string]any{
+			"observed_delivery_id": response.DeliveryID,
+			"native_session_id":    response.NativeSessionID,
+		}}
+	}
+	return DeliveryOutcome{State: "outcome_unknown", Code: "native_message_result_unknown", Summary: "The Claude native session-message driver returned an invalid receipt after the socket write began."}
 }
 
 func driverOutcome(response DriverResponse, err error) DeliveryOutcome {

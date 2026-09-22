@@ -22,9 +22,10 @@ type ProfileEvidence struct {
 var profileEvidence = ProfileEvidence{
 	AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 	Harness: "Claude Code", HarnessVersion: "2.1.278", Platform: "linux/amd64",
-	Surface: "managed stream-JSON conversations (queue) and project MCP BYOC conversations (pull-only by default, opt-in tmux compatibility submit)", EvidenceStatus: "passing", EvidenceDate: "2026-09-22",
+	Surface: "managed stream-JSON conversations (queue) and project MCP BYOC conversations (native session messaging when available, pull-only fallback, opt-in tmux compatibility submit)", EvidenceStatus: "passing", EvidenceDate: "2026-09-22",
 	Methods: []MethodEvidence{
 		{MethodID: QueueMethodID, ContractVersion: 1, SuccessBoundary: QueueSuccessBoundary},
+		{MethodID: SessionMessageMethodID, ContractVersion: 1, SuccessBoundary: SessionMessageSuccessBoundary},
 		{MethodID: CompatibilityMethodID, ContractVersion: 1, SuccessBoundary: CompatibilitySuccessBoundary},
 	},
 }
