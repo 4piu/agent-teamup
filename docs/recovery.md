@@ -71,6 +71,7 @@ result before deciding whether to send a new instruction.
 
 ```sh
 teamup diagnostics
+teamup connector claude install --dry-run
 teamup connector codex install --dry-run
 teamup connector copilot install --dry-run
 ```
@@ -84,6 +85,10 @@ changes while the server is running, follow the command's restart notice.
 Teamup does not probe arbitrary installed harness versions. Compare the
 harness version you run with the exact supported profile printed by
 `diagnostics`.
+
+The Claude command checks only the authorization used by the optional managed
+session profile. It does not install project-level BYOC bootstrap or modify
+`.claude` configuration.
 
 ## Restore a pre-migration database snapshot
 

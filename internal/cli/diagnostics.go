@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
+	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
 	"github.com/4piu/agent-teamup/internal/httpapi"
@@ -77,6 +78,7 @@ func collectDiagnostics(ctx context.Context, start string) (diagnosticsReport, b
 		Outcome:       "failed",
 		Build:         buildinfo.Current(),
 		Connectors: []diagnosticsConnector{
+			claudeDiagnostics(claude.Evidence()),
 			codexDiagnostics(codex.Evidence()),
 			copilotDiagnostics(copilot.Evidence()),
 		},
@@ -99,12 +101,28 @@ func collectDiagnostics(ctx context.Context, start string) (diagnosticsReport, b
 		switch connector.AdapterID {
 		case codex.AdapterID:
 			connector.InstallState = string(codex.InspectBootstrap(selected.Root))
+		case claude.AdapterID:
+			if connector.AuthorizationState == string(runtimecore.AdapterAuthorized) {
+				connector.InstallState = "installed"
+			} else if connector.AuthorizationState == string(runtimecore.AdapterNotAuthorized) {
+				connector.InstallState = "not_installed"
+			}
 		case copilot.AdapterID:
 			connector.InstallState = string(copilot.InspectBootstrap(selected.Root))
 		}
 	}
 	report.Outcome = "succeeded"
 	return report, true
+}
+
+func claudeDiagnostics(profile claude.ProfileEvidence) diagnosticsConnector {
+	methods := make([]diagnosticsMethod, len(profile.Methods))
+	for index, method := range profile.Methods {
+		methods[index] = diagnosticsMethod(method)
+	}
+	return newDiagnosticsConnector(profile.AdapterID, profile.AdapterVersion, profile.SubjectNamespace,
+		profile.Harness, profile.HarnessVersion, profile.Platform, profile.Surface,
+		profile.EvidenceStatus, profile.EvidenceDate, methods)
 }
 
 func codexDiagnostics(profile codex.ProfileEvidence) diagnosticsConnector {

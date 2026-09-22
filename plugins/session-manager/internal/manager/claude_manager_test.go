@@ -2,9 +2,12 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
@@ -14,29 +17,53 @@ import (
 )
 
 type fakeManagedClaudeController struct {
-	sessionID string
-	submits   int
-	commandID string
-	text      string
-	closed    int
-	done      chan struct{}
+	sessionID   string
+	submits     int
+	commandID   string
+	text        string
+	closed      int
+	done        chan struct{}
+	exitOnce    sync.Once
+	active      bool
+	submitErr   error
+	resultErr   error
+	waitIdleErr error
+	closeErr    error
 }
 
 func (controller *fakeManagedClaudeController) Submit(_ context.Context, commandID, text string) (claude.Receipt, error) {
 	controller.submits++
 	controller.commandID, controller.text = commandID, text
+	if controller.submitErr != nil {
+		return claude.Receipt{}, controller.submitErr
+	}
 	return claude.Receipt{MessageID: commandID, SessionID: controller.sessionID, State: "queued"}, nil
 }
 func (controller *fakeManagedClaudeController) WaitResult(_ context.Context, commandID string) (claude.Result, error) {
+	if controller.resultErr != nil {
+		return claude.Result{}, controller.resultErr
+	}
 	return claude.Result{MessageID: commandID, SessionID: controller.sessionID, LifecycleState: "completed"}, nil
 }
-func (controller *fakeManagedClaudeController) Idle() bool                     { return true }
-func (controller *fakeManagedClaudeController) WaitIdle(context.Context) error { return nil }
-func (controller *fakeManagedClaudeController) SessionID() string              { return controller.sessionID }
-func (controller *fakeManagedClaudeController) Done() <-chan struct{}          { return controller.done }
+func (controller *fakeManagedClaudeController) Idle() bool { return !controller.active }
+func (controller *fakeManagedClaudeController) WaitIdle(context.Context) error {
+	if controller.waitIdleErr != nil {
+		return controller.waitIdleErr
+	}
+	if controller.active {
+		return errors.New("active")
+	}
+	return nil
+}
+func (controller *fakeManagedClaudeController) SessionID() string     { return controller.sessionID }
+func (controller *fakeManagedClaudeController) Done() <-chan struct{} { return controller.done }
 func (controller *fakeManagedClaudeController) Close(context.Context) error {
 	controller.closed++
-	return nil
+	controller.exitOnce.Do(func() { close(controller.done) })
+	return controller.closeErr
+}
+func (controller *fakeManagedClaudeController) crash() {
+	controller.exitOnce.Do(func() { close(controller.done) })
 }
 
 type fakeClaudePlane struct {
@@ -61,6 +88,8 @@ type fakeClaudeEvidence struct {
 	binding, member string
 	armed           chan string
 	drains          int
+	drainGraceful   bool
+	drainErr        error
 }
 
 func (evidence *fakeClaudeEvidence) Path() string                        { return "/tmp/teamup-manager-evidence.sock" }
@@ -79,7 +108,7 @@ func (evidence *fakeClaudeEvidence) AwaitAttach(ctx context.Context) (codexproxy
 }
 func (evidence *fakeClaudeEvidence) Drain(context.Context) (codexproxy.DrainResult, error) {
 	evidence.drains++
-	return codexproxy.DrainResult{Graceful: true}, nil
+	return codexproxy.DrainResult{Graceful: evidence.drainGraceful}, evidence.drainErr
 }
 func (evidence *fakeClaudeEvidence) Close() error { return nil }
 
@@ -93,6 +122,9 @@ type fakeClaudeRuntime struct {
 	bindingID      string
 	sessionID      string
 	mcpConfig      string
+	nextMember     string
+	nextSubmitErr  error
+	nextResultErr  error
 }
 
 func (runtime *fakeClaudeRuntime) Prepare(profile config.Profile) (config.Profile, error) {
@@ -102,8 +134,13 @@ func (runtime *fakeClaudeRuntime) Prepare(profile config.Profile) (config.Profil
 func (runtime *fakeClaudeRuntime) OpenControl(bindingID, sessionID string) (ClaudeControlPlane, error) {
 	runtime.opened++
 	runtime.bindingID, runtime.sessionID = bindingID, sessionID
+	member := runtime.nextMember
+	if member == "" {
+		member = nativeMember
+	}
+	runtime.nextMember = ""
 	plane := &fakeClaudePlane{
-		lifecycle: &fakeClaudeEvidence{binding: bindingID, member: nativeMember, armed: make(chan string, 1)}, sessionID: sessionID,
+		lifecycle: &fakeClaudeEvidence{binding: bindingID, member: member, armed: make(chan string, 1), drainGraceful: true}, sessionID: sessionID,
 	}
 	runtime.planes = append(runtime.planes, plane)
 	return plane, nil
@@ -120,13 +157,15 @@ func (runtime *fakeClaudeRuntime) LaunchNew(_ context.Context, _ config.Profile,
 	if sessionID != runtime.sessionID || mcpConfig != runtime.mcpConfig {
 		return nil, context.Canceled
 	}
-	controller := &fakeManagedClaudeController{sessionID: sessionID, done: make(chan struct{})}
+	controller := &fakeManagedClaudeController{sessionID: sessionID, done: make(chan struct{}), submitErr: runtime.nextSubmitErr, resultErr: runtime.nextResultErr}
+	runtime.nextSubmitErr, runtime.nextResultErr = nil, nil
 	runtime.launches = append(runtime.launches, controller)
 	return controller, nil
 }
 func (runtime *fakeClaudeRuntime) LaunchResume(context.Context, config.Profile, string, string) (ClaudeController, error) {
 	runtime.launchedResume++
-	controller := &fakeManagedClaudeController{sessionID: runtime.sessionID, done: make(chan struct{})}
+	controller := &fakeManagedClaudeController{sessionID: runtime.sessionID, done: make(chan struct{}), submitErr: runtime.nextSubmitErr, resultErr: runtime.nextResultErr}
+	runtime.nextSubmitErr, runtime.nextResultErr = nil, nil
 	runtime.launches = append(runtime.launches, controller)
 	return controller, nil
 }
@@ -204,4 +243,169 @@ func TestClaudeManagerSpawnsExactSessionAndRetainsControl(t *testing.T) {
 	if claudeRuntime.launches[1].closed != 1 || claudeRuntime.planes[1].lifecycle.drains != 1 || claudeRuntime.planes[1].closed != 1 {
 		t.Fatalf("controller=%+v plane=%+v", claudeRuntime.launches[1], claudeRuntime.planes[1])
 	}
+}
+
+func TestClaudeManagerPreservesNativeEffectBoundaryDuringOnboarding(t *testing.T) {
+	for _, test := range []struct {
+		name, terminal, code string
+		err                  error
+		controllerState      string
+	}{
+		{
+			name: "definite pre-effect rejection", terminal: "failed", code: "provider_unavailable", controllerState: "none",
+			err: &claude.ControllerError{Kind: claude.ErrorProtocol, Operation: "submit", Message: "rejected", DefiniteNoEffect: true},
+		},
+		{
+			name: "post-write receipt loss", terminal: "outcome_unknown", code: "state_unknown", controllerState: "unknown",
+			err: &claude.ControllerError{Kind: claude.ErrorTransport, Operation: "submit", Message: "lost", OutcomeUnknown: true},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			manager, state, runtime := claudeManagerFixture(t)
+			runtime.nextSubmitErr = test.err
+			outcome := manager.Spawn(context.Background(), SpawnRequest{
+				CommandID: testCommand, InputDigest: testDigest(test.name), Input: operations.SpawnInput{ProfileID: "claude"},
+			})
+			if outcome.Terminal != test.terminal || outcome.Code != test.code || len(runtime.launches) != 1 || runtime.launches[0].closed != 1 || len(runtime.planes) != 1 || runtime.planes[0].closed != 1 {
+				t.Fatalf("outcome=%+v runtime=%+v", outcome, runtime)
+			}
+			journal, found, err := state.Journal(context.Background(), testCommand)
+			if err != nil || !found {
+				t.Fatalf("journal=%+v found=%t err=%v", journal, found, err)
+			}
+			binding, err := state.Get(context.Background(), journal.BindingID)
+			if err != nil || binding.ControllerState != test.controllerState || binding.NativeLocator == "" || binding.MemberID != "" {
+				t.Fatalf("binding=%+v err=%v", binding, err)
+			}
+		})
+	}
+}
+
+func TestClaudeManagerUnexpectedExitPreservesIdentityAndAllowsAcquire(t *testing.T) {
+	manager, state, runtime := claudeManagerFixture(t)
+	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("claude-exit"), Input: operations.SpawnInput{ProfileID: "claude"},
+	}))
+	runtime.launches[0].crash()
+	deadline := time.Now().Add(2 * time.Second)
+	var current store.Binding
+	for {
+		var err error
+		current, err = state.Get(context.Background(), managed.BindingID)
+		if err == nil && current.ControllerState == "none" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("unexpected exit was not reconciled: binding=%+v err=%v", current, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if current.NativeLocator == "" || current.MemberID != nativeMember || current.AttachmentState != "unknown" {
+		t.Fatalf("reconciled binding=%+v", current)
+	}
+	acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+		CommandID: "cmd_1123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-exit-acquire"), Operation: "controller.acquire",
+		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: current.Revision},
+	}))
+	if acquired.MemberID == nil || *acquired.MemberID != nativeMember || runtime.launchedResume != 1 {
+		t.Fatalf("acquired=%+v runtime=%+v", acquired, runtime)
+	}
+	_ = manager.CloseOwned(context.Background())
+}
+
+func TestClaudeManagerReleaseIsIdleOnlyAndDrainUncertaintyIsRetained(t *testing.T) {
+	t.Run("active turn", func(t *testing.T) {
+		manager, state, runtime := claudeManagerFixture(t)
+		managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+			CommandID: testCommand, InputDigest: testDigest("claude-active-release"), Input: operations.SpawnInput{ProfileID: "claude"},
+		}))
+		runtime.launches[0].active = true
+		outcome := manager.Mutate(context.Background(), MutationRequest{
+			CommandID: "cmd_1123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-active-rejected"), Operation: "controller.release",
+			Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision},
+		})
+		if outcome.Terminal != "failed" || outcome.Code != "turn_active" || runtime.launches[0].closed != 0 || runtime.planes[0].closed != 0 {
+			t.Fatalf("outcome=%+v controller=%+v plane=%+v", outcome, runtime.launches[0], runtime.planes[0])
+		}
+		current, err := state.Get(context.Background(), managed.BindingID)
+		if err != nil || current.ControllerState != "ready" {
+			t.Fatalf("binding=%+v err=%v", current, err)
+		}
+		runtime.launches[0].active = false
+		_ = successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+			CommandID: "cmd_2123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-idle-release"), Operation: "controller.release",
+			Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: current.Revision},
+		}))
+	})
+
+	t.Run("uncertain drain", func(t *testing.T) {
+		manager, state, runtime := claudeManagerFixture(t)
+		managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+			CommandID: testCommand, InputDigest: testDigest("claude-drain-loss"), Input: operations.SpawnInput{ProfileID: "claude"},
+		}))
+		runtime.planes[0].lifecycle.drainGraceful = false
+		runtime.planes[0].lifecycle.drainErr = errors.New("lost drain acknowledgement")
+		outcome := manager.Mutate(context.Background(), MutationRequest{
+			CommandID: "cmd_1123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-drain-unknown"), Operation: "controller.release",
+			Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision},
+		})
+		if outcome.Terminal != "outcome_unknown" || outcome.Code != "state_unknown" || runtime.launches[0].closed != 0 || runtime.planes[0].closed != 0 {
+			t.Fatalf("outcome=%+v controller=%+v plane=%+v", outcome, runtime.launches[0], runtime.planes[0])
+		}
+		current, err := state.Get(context.Background(), managed.BindingID)
+		if err != nil || current.ControllerState != "unknown" || manager.claudeControls[managed.BindingID] == nil {
+			t.Fatalf("binding=%+v retained=%v err=%v", current, manager.claudeControls[managed.BindingID], err)
+		}
+		_ = manager.CloseOwned(context.Background())
+	})
+}
+
+func TestClaudeAcquireRejectsDifferentRecoveredMember(t *testing.T) {
+	manager, state, runtime := claudeManagerFixture(t)
+	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("claude-member-mismatch"), Input: operations.SpawnInput{ProfileID: "claude"},
+	}))
+	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+		CommandID: "cmd_1123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-member-release"), Operation: "controller.release",
+		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision},
+	}))
+	runtime.nextMember = nativeMember2
+	outcome := manager.Mutate(context.Background(), MutationRequest{
+		CommandID: "cmd_2123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-member-acquire"), Operation: "controller.acquire",
+		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision},
+	})
+	if outcome.Terminal != "failed" || outcome.Code != "context_mismatch" || runtime.launches[1].closed != 1 || runtime.planes[1].closed != 1 {
+		t.Fatalf("outcome=%+v runtime=%+v", outcome, runtime)
+	}
+	current, err := state.Get(context.Background(), managed.BindingID)
+	if err != nil || current.MemberID != nativeMember || current.NativeLocator == "" || current.ControllerState != "none" {
+		t.Fatalf("binding=%+v err=%v", current, err)
+	}
+}
+
+func claudeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeClaudeRuntime) {
+	t.Helper()
+	directory := t.TempDir()
+	if err := os.Chmod(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.Open(context.Background(), filepath.Join(directory, "state.sqlite3"), "prj_0123456789abcdefghjkmnpqrs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = state.Close() })
+	document := config.Document{
+		FormatVersion: config.FormatVersion, StatePath: filepath.Join(directory, "state.sqlite3"),
+		Profiles: map[string]config.Profile{"claude": {
+			Adapter: config.ClaudeAdapterID, SupportedVersion: config.ClaudePinnedVersion,
+			Workspace: t.TempDir(), Model: "haiku", ReasoningEffort: "low",
+			Sandbox: "danger-full-access", ApprovalPolicy: "never",
+		}},
+	}
+	runtime := &fakeClaudeRuntime{}
+	manager, err := NewMultiHarnessManager(state, document, &fakeRuntime{}, runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return manager, state, runtime
 }

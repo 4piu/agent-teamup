@@ -51,7 +51,9 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 	}
 
 	projectID := initializeLiveProject(t, teamupBinary, workspace)
-	authorizeLiveClaudeAdapter(t, filepath.Join(artifacts, "config"), projectID)
+	if output, commandErr := runLiveCommand(workspace, teamupBinary, "connector", "claude", "install"); commandErr != nil {
+		t.Fatalf("authorize managed Claude connector: %v (%s)", commandErr, output)
+	}
 	t.Cleanup(func() {
 		_, _ = runLiveCommand(workspace, teamupBinary, "server", "down", "--force")
 		command := exec.Command(claudeBinary, "project", "purge", "--yes", workspace)
@@ -191,29 +193,6 @@ func initializeLiveProject(t *testing.T, teamupBinary, workspace string) string 
 		t.Fatalf("create live project runtime configuration: %v (%s)", err, output)
 	}
 	return match
-}
-
-func authorizeLiveClaudeAdapter(t *testing.T, configRoot, projectID string) {
-	t.Helper()
-	path := filepath.Join(configRoot, "teamup", "projects", projectID, "config.json")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var document map[string]any
-	if err = json.Unmarshal(data, &document); err != nil {
-		t.Fatal(err)
-	}
-	document["agent_adapters"] = []map[string]string{{
-		"adapter_id": "teamup.claude", "adapter_version": "1", "subject_namespace": "claude-code-session-v1",
-	}}
-	data, err = json.Marshal(document)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func liveGlobalChannel(t *testing.T, workspace, teamupBinary string) string {

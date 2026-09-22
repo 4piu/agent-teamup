@@ -24,7 +24,7 @@
     {
       "id": "worker.spawn",
       "version": 1,
-      "description": "Create and attach one exact native Codex conversation from a named profile.",
+      "description": "Create and attach one exact native Codex or Claude conversation from a named profile.",
       "destructive": true,
       "allowed_callers": ["operator"],
       "input_schema": {
@@ -747,8 +747,8 @@
     }
   ],
   "resource_disclosures": {
-    "network": "Connects to the project-local Teamup Unix socket and to provider endpoints only through the user-installed Codex harness.",
-    "files": "Reads the selected manager configuration, Codex's user-owned authentication/conversation store, and the canonical project workspace; writes only its private state database and harness-owned conversation data.",
-    "processes": "Starts one dedicated Codex App Server and one binding-scoped Teamup connector proxy per active managed binding."
+    "network": "Connects to the project-local Teamup Unix socket and to provider endpoints only through the selected user-installed Codex or Claude harness.",
+    "files": "Reads the selected manager configuration, the selected harness's user-owned authentication/conversation store, and the canonical project workspace; writes only its private state database and harness-owned conversation data.",
+    "processes": "Starts one dedicated Codex App Server or Claude stream-JSON process and one binding-scoped Teamup connector proxy per active managed binding."
   }
 }

@@ -59,9 +59,10 @@ or reverse proxy.
 
 ## Session manager
 
-The first session-manager profile requires an external Codex CLI/App Server at
-exactly version `0.153.4`. Install and authenticate Codex in its normal
-user-owned store first. Teamup neither bundles nor copies its credentials.
+The session manager supports external Codex CLI/App Server `0.153.4` and Claude
+Code `2.1.278` managed profiles on Linux x86-64. Install and authenticate the
+selected harness in its normal user-owned store first. Teamup neither bundles
+nor copies provider credentials.
 
 Create a private JSON configuration outside the repository. Replace the
 workspace, model, and executable values with canonical absolute paths and an
@@ -85,6 +86,39 @@ actual model/effort pair reported by that Codex version:
   }
 }
 ```
+
+For a manager-owned Claude conversation, authorize the managed connector and
+use a Claude profile instead. Claude enrollment and live model/effort changes
+are not supported; spawn, idle release, and exact acquire are supported:
+
+```sh
+cd /absolute/path/to/project
+teamup connector claude install
+```
+
+```json
+{
+  "format_version": 1,
+  "profiles": {
+    "claude": {
+      "adapter": "claude-stream-json",
+      "supported_version": "2.1.278",
+      "workspace": "/absolute/path/to/project",
+      "claude_binary": "/absolute/path/to/claude",
+      "teamup_binary": "/absolute/path/to/teamup",
+      "model": "haiku",
+      "reasoning_effort": "low",
+      "sandbox": "danger-full-access",
+      "approval_policy": "never"
+    }
+  }
+}
+```
+
+The Claude profile uses a request-local MCP configuration and does not edit
+Claude's project configuration. `connector claude install` authorizes only the
+exact managed adapter for this Teamup project. Restart an already-running
+Teamup server after changing that authorization.
 
 The manager creates `session-manager.sqlite3` beside the configuration by
 default. An optional `state_path` may name another canonical absolute path or a
@@ -116,11 +150,11 @@ teamup service invoke teamup.session-manager worker.spawn \
   --idempotency-key first-managed-worker --yes
 ```
 
-The manager supports inspection, enrollment of an existing Codex conversation,
-model/effort configuration, and controller acquire/release through the same
-`service operations`/`service invoke` surface. A binding stays pinned to its
-native conversation; failure to resume it is reported instead of silently
-creating a replacement.
+The manager supports inspection and controller acquire/release for both
+harnesses. Enrollment of an existing conversation and live model/effort
+configuration are currently Codex-only. A binding stays pinned to its native
+conversation; failure to resume it is reported instead of silently creating a
+replacement.
 
 ## Discord bridge preview
 

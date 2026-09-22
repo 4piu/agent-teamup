@@ -7,7 +7,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
-const QueueSuccessBoundary = "Claude emitted an exact caller-correlated queued receipt for the bound native session."
+const QueueSuccessBoundary = "Claude emitted the exact queued lifecycle receipt for one caller-identified message on the bound native session; model completion is not implied."
 
 // NewManagedLocalRoom creates the project-local Teamup session used only by a
 // manager-owned Claude connector with a live private delivery driver.

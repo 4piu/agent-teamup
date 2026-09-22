@@ -1,0 +1,16 @@
+package claude
+
+import "testing"
+
+func TestEvidenceAdvertisesOnlyProvenManagedQueueProfile(t *testing.T) {
+	evidence := Evidence()
+	if evidence.AdapterID != AdapterID || evidence.AdapterVersion != AdapterVersion || evidence.SubjectNamespace != SubjectNamespace ||
+		evidence.HarnessVersion != "2.1.278" || evidence.EvidenceStatus != "passing" || len(evidence.Methods) != 1 ||
+		evidence.Methods[0].MethodID != QueueMethodID || evidence.Methods[0].ContractVersion != 1 || evidence.Methods[0].SuccessBoundary != QueueSuccessBoundary {
+		t.Fatalf("evidence=%+v", evidence)
+	}
+	evidence.Methods[0].MethodID = "changed"
+	if Evidence().Methods[0].MethodID != QueueMethodID {
+		t.Fatal("Evidence returned shared mutable method storage")
+	}
+}

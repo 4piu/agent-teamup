@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
 	"github.com/4piu/agent-teamup/internal/localruntime"
@@ -32,7 +33,8 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	config := fmt.Sprintf(`{"format_version":1,"on_demand":true,"agent_adapters":[{"adapter_id":"%s","adapter_version":"%s","subject_namespace":"%s"},{"adapter_id":"%s","adapter_version":"%s","subject_namespace":"%s"}]}`,
+	config := fmt.Sprintf(`{"format_version":1,"on_demand":true,"agent_adapters":[{"adapter_id":"%s","adapter_version":"%s","subject_namespace":"%s"},{"adapter_id":"%s","adapter_version":"%s","subject_namespace":"%s"},{"adapter_id":"%s","adapter_version":"%s","subject_namespace":"%s"}]}`,
+		claude.AdapterID, claude.AdapterVersion, claude.SubjectNamespace,
 		codex.AdapterID, codex.AdapterVersion, codex.SubjectNamespace,
 		copilot.AdapterID, copilot.AdapterVersion, copilot.SubjectNamespace)
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
@@ -80,8 +82,8 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		!report.Project.Detected || report.Project.ProjectID != initialized.Binding.ProjectID {
 		t.Fatalf("report header = %#v", report)
 	}
-	if len(report.Connectors) != 2 || report.Connectors[0].AdapterID != codex.AdapterID ||
-		report.Connectors[1].AdapterID != copilot.AdapterID {
+	if len(report.Connectors) != 3 || report.Connectors[0].AdapterID != claude.AdapterID ||
+		report.Connectors[1].AdapterID != codex.AdapterID || report.Connectors[2].AdapterID != copilot.AdapterID {
 		t.Fatalf("connector order = %#v", report.Connectors)
 	}
 	for _, connector := range report.Connectors {
@@ -103,6 +105,8 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	}
 	for _, expected := range []string{
 		"Teamup diagnostics (schema 1)", "Project: " + initialized.Binding.ProjectID,
+		"teamup.claude/1: install installed; authorization authorized",
+		"Claude Code 2.1.278 on linux/amd64", "claude/queue-message v1",
 		"teamup.codex/1: install installed; authorization authorized",
 		"Codex CLI 0.153.4 on linux/amd64", "codex/queue-message v1",
 		"teamup.copilot/1: install installed; authorization authorized",
@@ -136,7 +140,7 @@ func TestDiagnosticsOutsideProjectIsRedactedAndCreatesNothing(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
 		t.Fatal(err)
 	}
-	if report.Outcome != "failed" || report.Project.Detected || len(report.Connectors) != 2 {
+	if report.Outcome != "failed" || report.Project.Detected || len(report.Connectors) != 3 {
 		t.Fatalf("outside-project report = %#v", report)
 	}
 	for _, connector := range report.Connectors {

@@ -120,8 +120,15 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 }
 
 func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) >= 1 && (args[0] == "install" || args[0] == "uninstall") {
+		dryRun := len(args) == 2 && args[1] == "--dry-run"
+		if len(args) > 2 || len(args) == 2 && !dryRun {
+			return usageError(stderr, "usage: teamup connector claude %s [--dry-run]", args[0])
+		}
+		return runClaudeAuthorization(args[0] == "install", dryRun, stdout, stderr)
+	}
 	if len(args) != 7 || args[0] != "mcp" || args[1] != "--session-id" || args[3] != "--binding-id" || args[5] != "--driver-socket" {
-		return usageError(stderr, "invalid managed Claude connector launch")
+		return usageError(stderr, "usage: teamup connector claude install|uninstall [--dry-run]")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -185,7 +192,39 @@ func runCopilotConnector(args []string, stdin io.Reader, stdout, stderr io.Write
 }
 
 func connectorUsage(stderr io.Writer) int {
-	return usageError(stderr, "usage: teamup connector codex install|uninstall [--dry-run] | mcp; teamup connector copilot install|uninstall [--dry-run] | bridge")
+	return usageError(stderr, "usage: teamup connector claude install|uninstall [--dry-run]; teamup connector codex install|uninstall [--dry-run] | mcp; teamup connector copilot install|uninstall [--dry-run] | bridge")
+}
+
+func runClaudeAuthorization(install, dryRun bool, stdout, stderr io.Writer) int {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return commandError(stderr, "resolve current directory", err)
+	}
+	selected, err := project.Discover(context.Background(), cwd)
+	if err != nil {
+		return commandError(stderr, "discover project", err)
+	}
+	verb := "install"
+	if !install {
+		verb = "uninstall"
+	}
+	_, _ = fmt.Fprintf(stdout, "adapter authorization: %s %s/%s (%s)\n", verb, claude.AdapterID, claude.AdapterVersion, claude.SubjectNamespace)
+	if dryRun {
+		_, _ = fmt.Fprintln(stdout, "Dry run only; no files were changed.")
+		return ExitOK
+	}
+	permission := httpapi.AgentAdapterPermission{
+		AdapterID: claude.AdapterID, AdapterVersion: claude.AdapterVersion, SubjectNamespace: claude.SubjectNamespace,
+	}
+	authorization, err := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, install)
+	if err != nil {
+		return commandError(stderr, verb+" Claude adapter authorization", err)
+	}
+	_, _ = fmt.Fprintf(stdout, "Claude managed connector %sed for project %s.\n", verb, authorization.ProjectID)
+	if authorization.RestartRequired {
+		_, _ = fmt.Fprintln(stdout, "The running Teamup server keeps its current adapter policy; restart it before spawning or acquiring Claude workers.")
+	}
+	return ExitOK
 }
 
 func runCodexBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
@@ -499,6 +538,7 @@ func writeUsage(w io.Writer) {
   teamup chat members|channels|snapshot|history|inbox|show|acknowledge|send|deliveries|delivery|redeliver|watch
   teamup connector codex install|uninstall [--dry-run]
   teamup connector codex mcp
+  teamup connector claude install|uninstall [--dry-run]
   teamup connector copilot install|uninstall [--dry-run]
   teamup connector copilot bridge
   teamup plugin register <manifest-path> [--replace] [--json]

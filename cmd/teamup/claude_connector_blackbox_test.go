@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"net"
@@ -16,9 +17,99 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/httpapi"
+	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestManagedClaudeAuthorizationBlackBox(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping managed Claude authorization black box in short mode")
+	}
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "claude-managed-authorization")
+	selected, err := project.Discover(context.Background(), projectPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath, err := localruntime.ProjectConfigPath(selected.Binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dryRun := harness.mustRun(t, projectPath, "connector", "claude", "install", "--dry-run")
+	if !strings.Contains(dryRun, "adapter authorization: install teamup.claude/1 (claude-code-session-v1)") ||
+		!strings.Contains(dryRun, "Dry run only; no files were changed.") {
+		t.Fatalf("dry-run output = %s", dryRun)
+	}
+	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
+		t.Fatalf("dry run created project runtime config: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(projectPath, ".claude")); !os.IsNotExist(err) {
+		t.Fatalf("dry run created Claude project config: %v", err)
+	}
+
+	installed := harness.mustRun(t, projectPath, "connector", "claude", "install")
+	if !strings.Contains(installed, "Claude managed connector installed for project "+selected.Binding.ProjectID) {
+		t.Fatalf("install output = %s", installed)
+	}
+	firstConfig, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertClaudeDiagnosticState(t, harness.mustRun(t, projectPath, "diagnostics", "--json"), "installed", "authorized")
+	if _, err := os.Stat(filepath.Join(projectPath, ".claude")); !os.IsNotExist(err) {
+		t.Fatalf("authorization created Claude project config: %v", err)
+	}
+
+	second := harness.mustRun(t, projectPath, "connector", "claude", "install")
+	if !strings.Contains(second, "Claude managed connector installed for project "+selected.Binding.ProjectID) {
+		t.Fatalf("second install output = %s", second)
+	}
+	secondConfig, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(secondConfig, firstConfig) {
+		t.Fatalf("idempotent install changed runtime config\nfirst=%s\nsecond=%s", firstConfig, secondConfig)
+	}
+
+	uninstalled := harness.mustRun(t, projectPath, "connector", "claude", "uninstall")
+	if !strings.Contains(uninstalled, "Claude managed connector uninstalled for project "+selected.Binding.ProjectID) {
+		t.Fatalf("uninstall output = %s", uninstalled)
+	}
+	assertClaudeDiagnosticState(t, harness.mustRun(t, projectPath, "diagnostics", "--json"), "not_installed", "not_authorized")
+}
+
+func assertClaudeDiagnosticState(t *testing.T, output, installState, authorizationState string) {
+	t.Helper()
+	var report struct {
+		Connectors []struct {
+			AdapterID          string `json:"adapter_id"`
+			InstallState       string `json:"install_state"`
+			AuthorizationState string `json:"authorization_state"`
+			EvidenceStatus     string `json:"evidence_status"`
+			Methods            []struct {
+				MethodID string `json:"method_id"`
+			} `json:"methods"`
+		} `json:"connectors"`
+	}
+	if err := json.Unmarshal([]byte(output), &report); err != nil {
+		t.Fatalf("decode diagnostics: %v; output=%s", err, output)
+	}
+	for _, connector := range report.Connectors {
+		if connector.AdapterID != claude.AdapterID {
+			continue
+		}
+		if connector.InstallState != installState || connector.AuthorizationState != authorizationState ||
+			connector.EvidenceStatus != "passing" || len(connector.Methods) != 1 || connector.Methods[0].MethodID != claude.QueueMethodID {
+			t.Fatalf("Claude diagnostics = %+v", connector)
+		}
+		return
+	}
+	t.Fatalf("Claude diagnostics missing: %s", output)
+}
 
 func TestManagedClaudeConnectorDeliveryBlackBox(t *testing.T) {
 	if testing.Short() {
@@ -153,6 +244,181 @@ func TestManagedClaudeConnectorDeliveryBlackBox(t *testing.T) {
 	}
 }
 
+func TestManagedClaudeConnectorDriverFailureBlackBox(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping managed Claude connector process fixture in short mode")
+	}
+	for _, test := range []struct {
+		name, mode, state, code string
+		closeBeforeSend         bool
+	}{
+		{name: "driver absent before request", state: "failed", code: "native_not_executed", closeBeforeSend: true},
+		{name: "response lost after request", mode: "drop_after_request", state: "outcome_unknown", code: "native_result_unknown"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			harness := newRuntimeHarness(t)
+			projectPath := harness.newProject(t, "claude-driver-failure")
+			harness.deferDown(t, projectPath)
+			permission := httpapi.AgentAdapterPermission{
+				AdapterID: claude.AdapterID, AdapterVersion: claude.AdapterVersion, SubjectNamespace: claude.SubjectNamespace,
+			}
+			if _, err := runtimecore.ConfigureAgentAdapter(context.Background(), projectPath, permission, true); err != nil {
+				t.Fatal(err)
+			}
+			const (
+				sessionID = "123e4567-e89b-12d3-a456-426614174000"
+				bindingID = "bnd_0123456789abcdef0123456789abcdef"
+			)
+			driver := newClaudeDriverFixtureMode(t, test.mode)
+			command := harness.command(projectPath, nil, "connector", "claude", "mcp",
+				"--session-id", sessionID, "--binding-id", bindingID, "--driver-socket", driver.path)
+			client := mcp.NewClient(&mcp.Implementation{Name: "claude-failure-blackbox", Version: "1"}, nil)
+			connectCtx, cancelConnect := context.WithTimeout(context.Background(), 10*time.Second)
+			session, err := client.Connect(connectCtx, &mcp.CommandTransport{Command: command}, nil)
+			cancelConnect()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = session.Close() })
+			attached, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+				Name: "attach", Arguments: map[string]any{"native_subject": sessionID},
+			})
+			if err != nil || attached.IsError {
+				t.Fatalf("attach=%+v err=%v", attached, err)
+			}
+
+			memberID := blackboxMemberID(t, harness, projectPath, "Claude "+sessionID[:8])
+			channelID := blackboxChannelID(t, harness, projectPath, "global")
+			if test.closeBeforeSend {
+				driver.close()
+			}
+			harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
+				"--text", "Exercise the private driver failure boundary.", "--delivery-method", claude.QueueMethodID,
+				"--contract-version", "1", "--delivery-arguments", "{}", "--json")
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				output := harness.mustRun(t, projectPath, "chat", "deliveries", "--recipient", memberID, "--state", test.state, "--json")
+				if strings.Contains(output, `"terminal_code":"`+test.code+`"`) {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("delivery did not reach %s/%s: %s", test.state, test.code, output)
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		})
+	}
+}
+
+func TestManagedClaudeServerShutdownDuringNativeExecutionBecomesUnknown(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping managed Claude connector process fixture in short mode")
+	}
+	harness := newRuntimeHarness(t)
+	harness.env = append(harness.env, "TEAMUP_TEST_EFFECT_DRAIN=100ms", "TEAMUP_TEST_SHUTDOWN_BUDGET=1s")
+	projectPath := harness.newProject(t, "claude-connector-exit")
+	harness.deferDown(t, projectPath)
+	permission := httpapi.AgentAdapterPermission{
+		AdapterID: claude.AdapterID, AdapterVersion: claude.AdapterVersion, SubjectNamespace: claude.SubjectNamespace,
+	}
+	if _, err := runtimecore.ConfigureAgentAdapter(context.Background(), projectPath, permission, true); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		sessionID = "123e4567-e89b-12d3-a456-426614174000"
+		bindingID = "bnd_0123456789abcdef0123456789abcdef"
+	)
+	driver := newClaudeDriverFixtureMode(t, "block_after_request")
+	command := harness.command(projectPath, nil, "connector", "claude", "mcp",
+		"--session-id", sessionID, "--binding-id", bindingID, "--driver-socket", driver.path)
+	client := mcp.NewClient(&mcp.Implementation{Name: "claude-exit-blackbox", Version: "1"}, nil)
+	connectCtx, cancelConnect := context.WithTimeout(context.Background(), 10*time.Second)
+	session, err := client.Connect(connectCtx, &mcp.CommandTransport{Command: command}, nil)
+	cancelConnect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := false
+	t.Cleanup(func() {
+		if !closed {
+			_ = session.Close()
+		}
+	})
+	attached, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "attach", Arguments: map[string]any{"native_subject": sessionID},
+	})
+	if err != nil || attached.IsError {
+		t.Fatalf("attach=%+v err=%v", attached, err)
+	}
+	memberID := blackboxMemberID(t, harness, projectPath, "Claude "+sessionID[:8])
+	channelID := blackboxChannelID(t, harness, projectPath, "global")
+	harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
+		"--text", "Hold the native execution boundary.", "--delivery-method", claude.QueueMethodID,
+		"--contract-version", "1", "--delivery-arguments", "{}", "--json")
+	select {
+	case <-driver.requests:
+	case <-time.After(5 * time.Second):
+		t.Fatal("connector did not cross the private driver request boundary")
+	}
+	harness.mustRun(t, projectPath, "server", "down", "--force")
+	driver.releaseBlockedRequest()
+	_ = session.Close()
+	closed = true
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		output := harness.mustRun(t, projectPath, "chat", "deliveries", "--recipient", memberID, "--state", "outcome_unknown", "--json")
+		if strings.Contains(output, `"terminal_code":"server_shutdown"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server shutdown did not reconcile execution: %s", output)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func blackboxMemberID(t *testing.T, harness *runtimeHarness, projectPath, displayName string) string {
+	t.Helper()
+	output := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	var page struct {
+		Members []struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+		} `json:"members"`
+	}
+	if err := json.Unmarshal([]byte(output), &page); err != nil {
+		t.Fatal(err)
+	}
+	for _, member := range page.Members {
+		if member.DisplayName == displayName {
+			return member.ID
+		}
+	}
+	t.Fatalf("member %q not found: %s", displayName, output)
+	return ""
+}
+
+func blackboxChannelID(t *testing.T, harness *runtimeHarness, projectPath, name string) string {
+	t.Helper()
+	output := harness.mustRun(t, projectPath, "chat", "channels", "--json")
+	var page struct {
+		Channels []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"channels"`
+	}
+	if err := json.Unmarshal([]byte(output), &page); err != nil {
+		t.Fatal(err)
+	}
+	for _, channel := range page.Channels {
+		if channel.Name == name {
+			return channel.ID
+		}
+	}
+	t.Fatalf("channel %q not found: %s", name, output)
+	return ""
+}
+
 type claudeDriverRequest struct {
 	Version         int    `json:"version"`
 	BindingID       string `json:"binding_id"`
@@ -168,9 +434,16 @@ type claudeDriverFixture struct {
 	requests chan claudeDriverRequest
 	done     chan struct{}
 	once     sync.Once
+	mode     string
+	release  chan struct{}
+	relOnce  sync.Once
 }
 
 func newClaudeDriverFixture(t *testing.T) *claudeDriverFixture {
+	return newClaudeDriverFixtureMode(t, "")
+}
+
+func newClaudeDriverFixtureMode(t *testing.T, mode string) *claudeDriverFixture {
 	t.Helper()
 	directory, err := os.MkdirTemp("", "tu-claude-driver.")
 	if err != nil {
@@ -188,7 +461,10 @@ func newClaudeDriverFixture(t *testing.T) *claudeDriverFixture {
 	if err = os.Chmod(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fixture := &claudeDriverFixture{path: path, listener: listener, requests: make(chan claudeDriverRequest, 8), done: make(chan struct{})}
+	fixture := &claudeDriverFixture{
+		path: path, listener: listener, requests: make(chan claudeDriverRequest, 8),
+		done: make(chan struct{}), mode: mode, release: make(chan struct{}),
+	}
 	go fixture.serve()
 	t.Cleanup(func() {
 		fixture.close()
@@ -208,6 +484,13 @@ func (fixture *claudeDriverFixture) serve() {
 		err = json.NewDecoder(bufio.NewReader(connection)).Decode(&request)
 		if err == nil {
 			fixture.requests <- request
+			if fixture.mode == "drop_after_request" {
+				_ = connection.Close()
+				continue
+			}
+			if fixture.mode == "block_after_request" {
+				<-fixture.release
+			}
 			response := map[string]any{
 				"version": request.Version, "delivery_id": request.DeliveryID, "command_uuid": request.CommandUUID,
 				"native_session_id": request.NativeSessionID, "outcome": "succeeded", "receipt_state": "queued",
@@ -220,7 +503,12 @@ func (fixture *claudeDriverFixture) serve() {
 
 func (fixture *claudeDriverFixture) close() {
 	fixture.once.Do(func() {
+		fixture.releaseBlockedRequest()
 		_ = fixture.listener.Close()
 		<-fixture.done
 	})
+}
+
+func (fixture *claudeDriverFixture) releaseBlockedRequest() {
+	fixture.relOnce.Do(func() { close(fixture.release) })
 }
