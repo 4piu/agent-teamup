@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -210,6 +211,11 @@ func (manager *NativeManager) CloseOwned(ctx context.Context) error {
 		controls = append(controls, controller)
 		delete(manager.controls, id)
 	}
+	claudeControls := make([]*managedClaudeControl, 0, len(manager.claudeControls))
+	for id, controller := range manager.claudeControls {
+		claudeControls = append(claudeControls, controller)
+		delete(manager.claudeControls, id)
+	}
 	manager.mu.Unlock()
 	var joined error
 	for _, control := range controls {
@@ -217,6 +223,11 @@ func (manager *NativeManager) CloseOwned(ctx context.Context) error {
 		joined = errors.Join(joined, control.controller.Close(ctx))
 		joined = errors.Join(joined, control.lifecycle.Close())
 		joined = errors.Join(joined, control.cleanup())
+	}
+	for _, control := range claudeControls {
+		_, _ = control.plane.Lifecycle().Drain(ctx)
+		joined = errors.Join(joined, control.controller.Close(ctx))
+		joined = errors.Join(joined, control.plane.Close())
 	}
 	return joined
 }
@@ -244,3 +255,4 @@ func waitForIdleAfterDrain(ctx context.Context, controller CodexController, thre
 }
 
 var _ CodexController = (*codex.Controller)(nil)
+var _ ClaudeController = (*claude.Controller)(nil)

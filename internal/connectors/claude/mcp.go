@@ -16,7 +16,7 @@ import (
 const (
 	AdapterID        = "teamup.claude"
 	AdapterVersion   = "1"
-	SubjectNamespace = "claude-code/session/v1"
+	SubjectNamespace = "claude-code-session-v1"
 	QueueMethodID    = "claude/queue-message"
 	closeTimeout     = 10 * time.Second
 )

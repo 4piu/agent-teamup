@@ -62,3 +62,46 @@ func (manager *NativeManager) cleanupControl(control *managedControl) {
 	_ = control.lifecycle.Close()
 	_ = control.cleanup()
 }
+
+func (manager *NativeManager) retainClaudeControl(bindingID string, control *managedClaudeControl) {
+	manager.mu.Lock()
+	manager.claudeControls[bindingID] = control
+	manager.mu.Unlock()
+	go manager.observeClaudeControllerExit(bindingID, control)
+}
+
+func (manager *NativeManager) observeClaudeControllerExit(bindingID string, control *managedClaudeControl) {
+	<-control.controller.Done()
+	for {
+		manager.mu.Lock()
+		if manager.claudeControls[bindingID] != control {
+			manager.mu.Unlock()
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), persistenceTimeout)
+		binding, err := manager.store.Get(ctx, bindingID)
+		if err == nil && binding.ControllerState == "none" && binding.ActiveCommandID == "" {
+			delete(manager.claudeControls, bindingID)
+			cancel()
+			manager.mu.Unlock()
+			_ = control.plane.Close()
+			return
+		}
+		if err == nil {
+			_, err = manager.store.ReconcileUnexpectedControllerExit(ctx, bindingID, binding.Revision, store.EvidenceOwnedProcessAbsent)
+		}
+		cancel()
+		if err == nil {
+			delete(manager.claudeControls, bindingID)
+			manager.mu.Unlock()
+			_ = control.plane.Close()
+			return
+		}
+		manager.mu.Unlock()
+		if !errors.Is(err, store.ErrReserved) && !errors.Is(err, store.ErrRevision) {
+			return
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		<-timer.C
+	}
+}

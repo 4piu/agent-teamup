@@ -1,0 +1,203 @@
+package manager
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/google/uuid"
+)
+
+var claudeOnboardingNamespace = uuid.NewSHA1(uuid.NameSpaceURL, []byte("https://agent-teamup.local/claude-onboarding/v1"))
+
+func (manager *NativeManager) spawnClaude(ctx context.Context, request SpawnRequest, profile config.Profile) service.Outcome {
+	profile, err := manager.claudeRuntime.Prepare(profile)
+	if err != nil {
+		return failure("setup_required", "the Claude and Teamup executables could not be resolved")
+	}
+	snapshot, err := encodeProfileSnapshot(profile, "")
+	if err != nil {
+		return failure("internal_error", "the worker profile could not be recorded")
+	}
+	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
+		AdapterID: claude.AdapterID, AdapterVersion: config.ClaudePinnedVersion,
+		SubjectNamespace: claude.SubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
+	})
+	if err != nil {
+		return storeFailure(err)
+	}
+	if replay {
+		return manager.replayBinding(binding, journal, request.InputDigest, "worker.spawn", "")
+	}
+
+	sessionID := uuid.New().String()
+	plane, err := manager.claudeRuntime.OpenControl(binding.ID, sessionID)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "private Claude control endpoints could not be initialized")
+	}
+	planeRetained := false
+	defer func() {
+		if !planeRetained {
+			_ = plane.Close()
+		}
+	}()
+	mcpConfig, err := manager.claudeRuntime.ProxyConfig(profile, binding.ID, sessionID, plane.Lifecycle().Path(), plane.DriverPath())
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the managed Claude connector could not be configured")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "thread_start_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Claude creation boundary could not be recorded")
+	}
+	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
+	controller, err := manager.claudeRuntime.LaunchNew(launchCtx, profile, sessionID, mcpConfig)
+	cancelLaunch()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "Claude stream controller could not be started")
+	}
+	controllerRetained := false
+	defer func() {
+		if !controllerRetained {
+			_ = controller.Close(context.Background())
+		}
+	}()
+	if controller.SessionID() != sessionID {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "Claude started a different native conversation")
+	}
+	if err = plane.Bind(controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Claude driver could not bind the exact native conversation")
+	}
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	err = manager.store.SetNativeIdentity(persistCtx, request.CommandID, claude.SubjectNamespace, sessionID)
+	cancelPersist()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the selected Claude conversation could not be durably recorded")
+	}
+
+	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
+	member, onboardErr := manager.onboardClaude(onboardCtx, controller, plane.Lifecycle(), request.CommandID, "native_identity_recorded", sessionID, true)
+	cancelOnboard()
+	if onboardErr != nil {
+		return manager.finishClaudeOnboardingError(ctx, request.CommandID, onboardErr)
+	}
+	effective := effectiveClaudeSettings(profile)
+	persistCtx, cancelPersist = persistenceContext(ctx)
+	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &effective})
+	cancelPersist()
+	if err != nil {
+		return terminalPersistenceFailure(err)
+	}
+	manager.retainClaudeControl(done.ID, &managedClaudeControl{controller: controller, plane: plane})
+	controllerRetained, planeRetained = true, true
+	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+func (manager *NativeManager) onboardClaude(ctx context.Context, controller ClaudeController, lifecycle ProxyLifecycle, commandID, phase, sessionID string, recordMember bool) (string, error) {
+	correlation := uuid.NewSHA1(claudeOnboardingNamespace, []byte(commandID)).String()
+	if err := manager.store.RecordCorrelation(ctx, commandID, phase, "onboarding_requested", correlation); err != nil {
+		return "", &onboardingError{err: err, code: "state_unknown", summary: "the Claude onboarding correlation could not be recorded", outcomeUnknown: true}
+	}
+	type plainResult struct{ err error }
+	armChannel := make(chan plainResult, 1)
+	go func() { armChannel <- plainResult{err: lifecycle.ArmContext(ctx, sessionID)} }()
+	type evidenceResult struct {
+		value codexproxy.AttachEvidence
+		err   error
+	}
+	evidenceChannel := make(chan evidenceResult, 1)
+	go func() {
+		value, err := lifecycle.AwaitAttach(ctx)
+		evidenceChannel <- evidenceResult{value: value, err: err}
+	}()
+
+	receipt, err := controller.Submit(ctx, correlation, onboardingText)
+	if err != nil {
+		return "", classifyClaudeOnboardingError(err)
+	}
+	if receipt.MessageID != correlation || receipt.SessionID != sessionID || receipt.State != "queued" {
+		return "", &onboardingError{code: "state_unknown", summary: "Claude returned mismatched onboarding acceptance", outcomeUnknown: true}
+	}
+	type terminalResult struct {
+		value claude.Result
+		err   error
+	}
+	terminalChannel := make(chan terminalResult, 1)
+	go func() {
+		value, waitErr := controller.WaitResult(ctx, correlation)
+		terminalChannel <- terminalResult{value: value, err: waitErr}
+	}()
+
+	armed, attached, terminal := false, false, false
+	member := ""
+	for !armed || !attached || !terminal {
+		select {
+		case result := <-armChannel:
+			if result.err != nil {
+				return "", &onboardingError{err: result.err, code: "setup_required", summary: "the Claude connector could not be fenced to the native conversation"}
+			}
+			armed = true
+		case result := <-evidenceChannel:
+			if result.err != nil {
+				return "", &onboardingError{err: result.err, code: "setup_required", summary: "the Claude connector did not prove attachment"}
+			}
+			if result.value.ThreadID != sessionID || result.value.NativeSubject != sessionID {
+				return "", &onboardingError{code: "context_mismatch", summary: "the Claude connector attached to a different native conversation"}
+			}
+			member = result.value.MemberID
+			if recordMember {
+				persistCtx, cancelPersist := persistenceContext(ctx)
+				err = manager.store.RecordMemberEvidence(persistCtx, commandID, member)
+				cancelPersist()
+				if err != nil {
+					return "", &onboardingError{err: err, code: "state_unknown", summary: "the Claude connector identity evidence could not be recorded", outcomeUnknown: true}
+				}
+			}
+			attached = true
+		case result := <-terminalChannel:
+			if result.err != nil {
+				return "", &onboardingError{err: result.err, code: "state_unknown", summary: "the Claude onboarding outcome could not be established", outcomeUnknown: true}
+			}
+			if result.value.MessageID != correlation || result.value.SessionID != sessionID {
+				return "", &onboardingError{code: "state_unknown", summary: "Claude returned a mismatched onboarding result", outcomeUnknown: true}
+			}
+			if result.value.IsError {
+				code := string(result.value.FailureCode())
+				return "", &onboardingError{code: code, summary: "Claude could not complete managed onboarding"}
+			}
+			terminal = true
+		case <-ctx.Done():
+			return "", &onboardingError{err: ctx.Err(), code: "state_unknown", summary: "the Claude onboarding evidence deadline elapsed", outcomeUnknown: true}
+		}
+	}
+	return member, nil
+}
+
+func classifyClaudeOnboardingError(err error) *onboardingError {
+	if native, ok := claude.AsControllerError(err); ok && (native.OutcomeUnknown || !native.DefiniteNoEffect) {
+		return &onboardingError{err: err, code: "state_unknown", summary: "the Claude onboarding request outcome is unknown", outcomeUnknown: true}
+	}
+	return &onboardingError{err: err, code: "provider_unavailable", summary: "Claude rejected the onboarding request before effect"}
+}
+
+func (manager *NativeManager) finishClaudeOnboardingError(ctx context.Context, commandID string, err error) service.Outcome {
+	var onboarding *onboardingError
+	if !errors.As(err, &onboarding) {
+		return manager.finishFailure(ctx, commandID, "outcome_unknown", "state_unknown", "the Claude onboarding outcome is unknown")
+	}
+	terminal := "failed"
+	if onboarding.outcomeUnknown {
+		terminal = "outcome_unknown"
+	}
+	return manager.finishFailure(ctx, commandID, terminal, onboarding.code, onboarding.summary)
+}
+
+func effectiveClaudeSettings(profile config.Profile) store.Settings {
+	observed := time.Now().UTC().Format(time.RFC3339Nano)
+	model, effort, sandbox := profile.Model, profile.ReasoningEffort, profile.Sandbox
+	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, ObservedAt: &observed}
+}

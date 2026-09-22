@@ -12,7 +12,7 @@ import (
 const (
 	AdapterID        = "claude-stream-json"
 	PinnedVersion    = "2.1.278"
-	SubjectNamespace = "claude-code/session/v1"
+	SubjectNamespace = "claude-code-session-v1"
 )
 
 type ErrorKind string

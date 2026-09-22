@@ -86,11 +86,13 @@ type ClaudeRuntime interface {
 }
 
 type NativeManager struct {
-	store    *store.Store
-	config   config.Document
-	runtime  CodexRuntime
-	mu       sync.Mutex
-	controls map[string]*managedControl
+	store          *store.Store
+	config         config.Document
+	runtime        CodexRuntime
+	claudeRuntime  ClaudeRuntime
+	mu             sync.Mutex
+	controls       map[string]*managedControl
+	claudeControls map[string]*managedClaudeControl
 }
 
 type managedControl struct {
@@ -99,14 +101,26 @@ type managedControl struct {
 	cleanup    func() error
 }
 
+type managedClaudeControl struct {
+	controller ClaudeController
+	plane      ClaudeControlPlane
+}
+
 func NewNativeManager(state *store.Store, document config.Document, runtime CodexRuntime) (*NativeManager, error) {
+	return NewMultiHarnessManager(state, document, runtime, nil)
+}
+
+func NewMultiHarnessManager(state *store.Store, document config.Document, runtime CodexRuntime, claudeRuntime ClaudeRuntime) (*NativeManager, error) {
 	if state == nil || runtime == nil {
 		return nil, errors.New("manager store and Codex runtime are required")
 	}
 	if err := document.Validate(); err != nil {
 		return nil, err
 	}
-	return &NativeManager{store: state, config: document, runtime: runtime, controls: make(map[string]*managedControl)}, nil
+	return &NativeManager{
+		store: state, config: document, runtime: runtime, claudeRuntime: claudeRuntime,
+		controls: make(map[string]*managedControl), claudeControls: make(map[string]*managedClaudeControl),
+	}, nil
 }
 
 func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) service.Outcome {
@@ -118,6 +132,12 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	profile, present := manager.config.Profiles[request.Input.ProfileID]
 	if !present {
 		return failure("setup_required", "the requested worker profile is not configured")
+	}
+	if profile.Adapter == config.ClaudeAdapterID {
+		if manager.claudeRuntime == nil {
+			return failure("setup_required", "the requested adapter is recognized but not enabled by this manager")
+		}
+		return manager.spawnClaude(ctx, request, profile)
 	}
 	if profile.Adapter != config.CodexAdapterID {
 		return failure("setup_required", "the requested adapter is recognized but not yet enabled by this manager")
