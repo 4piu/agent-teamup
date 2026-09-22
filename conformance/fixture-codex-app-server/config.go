@@ -58,7 +58,7 @@ var allowedActions = map[string]map[string]bool{
 		"complete_lost_response": true, "invalid_params": true,
 	},
 	"turn/steer": {
-		"ok": true, "error_before_effect": true, "invalid_params": true,
+		"ok": true, "complete": true, "error_before_effect": true, "invalid_params": true,
 		"exit_before_effect": true, "exit_after_effect": true,
 		"invalid_response": true, "wrong_response": true,
 	},

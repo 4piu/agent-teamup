@@ -170,6 +170,38 @@ func TestReadCanSettleWorkingTurnForReleaseRace(t *testing.T) {
 	}
 }
 
+func TestSteerCompleteReturnsExactReceiptThenSettlesActiveTurn(t *testing.T) {
+	ledger := testLedger(t)
+	scenario := defaultScenario()
+	scenario.Methods["turn/start"] = []string{"durable_working"}
+	scenario.Methods["turn/steer"] = []string{"complete"}
+	server, output := testServer(t, ledger, scenario)
+	initializeServer(t, server)
+	threadID := startThread(t, server, output)
+	turnStart(t, server, output, threadID, "active-task", "durable_working")
+	threads, err := ledger.threads()
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := activeTurn(threads[threadID])
+	if active == nil {
+		t.Fatal("fixture omitted active turn")
+	}
+	handle(t, server, 42, "turn/steer", map[string]any{
+		"threadId": threadID, "expectedTurnId": active.ID, "clientUserMessageId": "delivery-correlation",
+		"input": []any{map[string]any{"type": "text", "text": "steer this turn"}},
+	})
+	response := responseMap(t, responseForID(t, output, "42"))
+	if response["turnId"] != active.ID || !strings.Contains(output.String(), `"method":"turn/completed"`) {
+		t.Fatalf("steer response=%#v output=%s", response, output.String())
+	}
+	handle(t, server, 43, "thread/read", map[string]any{"threadId": threadID, "includeTurns": true})
+	read, _ := json.Marshal(responseMap(t, responseForID(t, output, "43")))
+	if !bytes.Contains(read, []byte(`"type":"idle"`)) || !bytes.Contains(read, []byte(`"status":"completed"`)) {
+		t.Fatalf("settled thread=%s", read)
+	}
+}
+
 func TestSettingsUpdatePersistsWithoutCreatingTurn(t *testing.T) {
 	ledger := testLedger(t)
 	server, output := testServer(t, ledger, defaultScenario())

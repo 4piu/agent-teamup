@@ -11,6 +11,8 @@ The fixture implements newline-delimited JSON-RPC 2.0 over stdin/stdout:
 - exact-ID `thread/resume`
 - `thread/read`
 - `turn/start`
+- `turn/steer`
+- `turn/interrupt`
 
 It returns the v2 thread/turn shapes needed by the manager and emits
 `thread/started`, `turn/started`, `item/started`, `item/completed`, and
@@ -60,6 +62,8 @@ Supported actions:
 | `thread/resume` | `ok`, `error_before_effect`, `invalid_params`, `exit_before_effect`, `busy`, `exit_after_load` |
 | `thread/read` | `ok`, `error`, `not_loaded`, `exit_before_response`, `complete_before_response`, `complete_after_response` |
 | `turn/start` | `complete`, `fail_before_effect`, `invalid_params`, `exit_before_effect`, `accept_nondurable`, `exit_after_accept`, `durable_working`, `exit_after_durable`, `complete_lost_response` |
+| `turn/steer` | `ok`, `complete`, `error_before_effect`, `invalid_params`, `exit_before_effect`, `exit_after_effect`, `invalid_response`, `wrong_response` |
+| `turn/interrupt` | `ok`, `error_before_effect`, `invalid_params`, `exit_before_effect`, `exit_after_effect`, `invalid_response`, `missing_notification`, `completed_notification` |
 
 Every `exit_*` and `complete_lost_response` action terminates immediately with
 status 86 and intentionally writes no JSON-RPC response. The ledger still
@@ -68,6 +72,11 @@ but does not expose a durable item; `durable_working` exposes correlation while
 leaving the turn active. These distinctions let black-box tests verify
 definite-no-effect, uncertain, reconciliation, idle-release, and crash paths
 without special Teamup APIs.
+
+The test-only `turn/steer: complete` action returns the exact accepted-turn
+receipt and then completes that same active turn. It lets black-box tests steer
+a manager onboarding turn and allow the otherwise-blocked spawn operation to
+finish; it is not a production harness behavior assumption.
 
 The ledger is test evidence, not an API that production manager code may read.
 Manager conformance must derive outcomes through App Server responses and

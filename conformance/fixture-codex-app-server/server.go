@@ -833,7 +833,23 @@ func (s *server) turnSteer(request request, action string) error {
 	if action == "wrong_response" {
 		turnID = fixtureID("turn", 999999)
 	}
-	return s.writeResult(request.ID, map[string]any{"turnId": turnID})
+	if err := s.writeResult(request.ID, map[string]any{"turnId": turnID}); err != nil {
+		return err
+	}
+	if action != "complete" {
+		return nil
+	}
+	item := userItem(*active)
+	if err := s.notify("item/completed", map[string]any{
+		"threadId": params.ThreadID, "turnId": active.ID, "item": item,
+		"completedAtMs": int64(1700000000000),
+	}); err != nil {
+		return err
+	}
+	if err := s.completeTurn(thread, active); err != nil {
+		return err
+	}
+	return s.notify("turn/completed", map[string]any{"threadId": params.ThreadID, "turn": turnProjection(*active)})
 }
 
 func (s *server) turnInterrupt(request request, action string) error {
