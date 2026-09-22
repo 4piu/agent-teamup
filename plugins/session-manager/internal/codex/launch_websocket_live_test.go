@@ -5,11 +5,18 @@ package codex
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // TestLiveCodexUnixWebSocketLaunch is an opt-in, model-free gate for the exact
@@ -80,4 +87,330 @@ func TestLiveCodexUnixWebSocketLaunch(t *testing.T) {
 	if err = lease.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestLiveCodexExternalTUI is an opt-in, account-backed gate for the actual
+// Codex TUI. It creates a disposable thread with one minimal Luna/low turn,
+// resumes that exact thread through a second native client, and proves both
+// ownership directions:
+//
+//   - terminating the TUI leaves Teamup's controller usable; and
+//   - terminating Teamup's owned App Server visibly disconnects the attached
+//     TUI without claiming ownership of that user process.
+//
+// A real pseudo-terminal matters here. A pipe can make the TUI exit before it
+// opens the remote thread and would turn this into a false-positive transport
+// test. Codex 0.153.4 cannot TUI-resume a persisted zero-turn thread, so this
+// gate deletes its one-turn native conversation after the lifecycle checks.
+func TestLiveCodexExternalTUI(t *testing.T) {
+	if os.Getenv("TEAMUP_RUN_CODEX_EXTERNAL_TUI_LIVE") != "1" {
+		t.Skip("set TEAMUP_RUN_CODEX_EXTERNAL_TUI_LIVE=1 to run the account-backed external Codex TUI gate")
+	}
+	binaryName := os.Getenv("TEAMUP_CODEX_EXTERNAL_TUI_BINARY")
+	if binaryName == "" {
+		binaryName = "codex"
+	}
+	expectedVersion := os.Getenv("TEAMUP_CODEX_EXTERNAL_TUI_VERSION")
+	if expectedVersion == "" {
+		expectedVersion = PinnedVersion
+	}
+	binary, err := exec.LookPath(binaryName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err = filepath.Abs(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gateCtx, cancelGate := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancelGate()
+	workspace := privateDir(t)
+	controller, err := LaunchUnix(gateCtx, LaunchOptions{
+		Executable: binary, Args: []string{"app-server"}, Directory: workspace,
+		Environment: os.Environ(), ExpectedVersion: expectedVersion,
+		ConnectTimeout: 5 * time.Second, CloseGrace: 3 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = controller.Close(context.Background())
+		}
+	}()
+
+	model, effort, err := cheapestLiveModel(gateCtx, controller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, err := controller.Start(gateCtx, StartOptions{
+		CWD: workspace, Model: model, ReasoningEffort: effort,
+		Sandbox: "danger-full-access", Ephemeral: false,
+		BaseInstructions: "Follow the user's test instruction literally and reply briefly.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := deleteLiveThread(binary, workspace, expectedVersion, started.Thread.ID, controller, closed); err != nil {
+			t.Errorf("delete disposable live thread: %v", err)
+		}
+	}()
+	turn, err := controller.StartOnboarding(gateCtx, started.Thread.ID, "teamup-live-tui-bootstrap", "Reply exactly READY.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if terminal, waitErr := controller.WaitTurnTerminal(gateCtx, started.Thread.ID, turn.ID); waitErr != nil || terminal.Status != "completed" {
+		t.Fatalf("persist disposable TUI thread=%+v err=%v", terminal, waitErr)
+	}
+
+	first, firstOutput, err := startCodexRemoteTUI(binary, workspace, controller.UnixSocketPath(), started.Thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstStopped := false
+	defer func() {
+		if !firstStopped {
+			_ = first.stop(2 * time.Second)
+		}
+	}()
+	if err = first.mustRemainRunning(1500 * time.Millisecond); err != nil {
+		t.Fatalf("external TUI did not attach: %v; output=%q", err, firstOutput.redactedTail(controller.UnixSocketPath()))
+	}
+	read, err := controller.Read(gateCtx, started.Thread.ID, false)
+	if err != nil || read.ID != started.Thread.ID || read.Status.Type != "idle" {
+		t.Fatalf("manager controller while TUI attached=%+v err=%v", read, err)
+	}
+	if err = first.stop(3 * time.Second); err != nil {
+		t.Fatalf("stop external TUI: %v; output=%q", err, firstOutput.redactedTail(controller.UnixSocketPath()))
+	}
+	firstStopped = true
+	read, err = controller.Read(gateCtx, started.Thread.ID, false)
+	if err != nil || read.ID != started.Thread.ID || read.Status.Type != "idle" {
+		t.Fatalf("manager controller after TUI exit=%+v err=%v", read, err)
+	}
+
+	second, secondOutput, err := startCodexRemoteTUI(binary, workspace, controller.UnixSocketPath(), started.Thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondStopped := false
+	defer func() {
+		if !secondStopped {
+			_ = second.stop(2 * time.Second)
+		}
+	}()
+	if err = second.mustRemainRunning(1500 * time.Millisecond); err != nil {
+		t.Fatalf("second external TUI did not attach: %v; output=%q", err, secondOutput.redactedTail(controller.UnixSocketPath()))
+	}
+	if err = controller.Close(gateCtx); err != nil {
+		t.Fatal(err)
+	}
+	closed = true
+	if !secondOutput.waitFor(5*time.Second, "Connection lost", "Reconnecting to app-server") {
+		t.Fatalf("external TUI did not expose manager-owned server loss; output=%q", secondOutput.redactedTail(controller.UnixSocketPath()))
+	}
+	// Current Codex deliberately retries the private endpoint. The TUI belongs
+	// to the user, so Teamup must not kill it as part of controller release.
+	if err = second.mustRemainRunning(250 * time.Millisecond); err != nil {
+		t.Fatalf("external TUI did not retain user control after disconnect: %v", err)
+	}
+	if err = second.stop(3 * time.Second); err != nil {
+		t.Fatalf("stop disconnected external TUI: %v", err)
+	}
+	secondStopped = true
+}
+
+func deleteLiveThread(binary, workspace, expectedVersion, threadID string, existing *Controller, existingClosed bool) error {
+	cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelCleanup()
+	controller := existing
+	if existingClosed {
+		var err error
+		controller, err = Launch(cleanupCtx, LaunchOptions{
+			Executable: binary, Args: []string{"app-server"}, Directory: workspace,
+			Environment: os.Environ(), ExpectedVersion: expectedVersion, CloseGrace: 3 * time.Second,
+		})
+		if err != nil {
+			return err
+		}
+		defer controller.Close(context.Background())
+		thread, err := controller.Read(cleanupCtx, threadID, false)
+		if err != nil {
+			return fmt.Errorf("read persisted thread after owned server exit: %w", err)
+		}
+		if thread.ID != threadID || thread.Status.Type != "notLoaded" {
+			return fmt.Errorf("persisted thread after owned server exit has id=%s status=%s", thread.ID, thread.Status.Type)
+		}
+	}
+	var response struct{}
+	return controller.call(cleanupCtx, "thread/delete", map[string]any{"threadId": threadID}, &response, true)
+}
+
+func cheapestLiveModel(ctx context.Context, controller *Controller) (string, string, error) {
+	models, err := controller.ListModels(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	for _, preferred := range []string{"gpt-5.6-luna", "gpt-5.1-codex-mini"} {
+		for _, model := range models {
+			if model.Model != preferred {
+				continue
+			}
+			for _, effort := range model.ReasoningEfforts {
+				if effort == "low" {
+					return model.Model, effort, nil
+				}
+			}
+		}
+	}
+	for _, model := range models {
+		if model.Hidden || len(model.ReasoningEfforts) == 0 {
+			continue
+		}
+		return model.Model, model.DefaultReasoningEffort, nil
+	}
+	return "", "", errors.New("live account exposes no usable Codex model")
+}
+
+type liveTUIProcess struct {
+	command *exec.Cmd
+	done    chan error
+	master  *os.File
+	once    sync.Once
+}
+
+func startCodexRemoteTUI(binary, workspace, socketPath, threadID string) (*liveTUIProcess, *boundedLiveOutput, error) {
+	masterFD, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open PTY master: %w", err)
+	}
+	master := os.NewFile(uintptr(masterFD), "teamup-codex-tui-master")
+	cleanupMaster := true
+	defer func() {
+		if cleanupMaster {
+			_ = master.Close()
+		}
+	}()
+	if err = unix.IoctlSetPointerInt(masterFD, unix.TIOCSPTLCK, 0); err != nil {
+		return nil, nil, fmt.Errorf("unlock PTY: %w", err)
+	}
+	ptyNumber, err := unix.IoctlGetInt(masterFD, unix.TIOCGPTN)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read PTY number: %w", err)
+	}
+	if err = unix.IoctlSetWinsize(masterFD, unix.TIOCSWINSZ, &unix.Winsize{Row: 40, Col: 120}); err != nil {
+		return nil, nil, fmt.Errorf("size PTY: %w", err)
+	}
+	slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", ptyNumber), os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open PTY slave: %w", err)
+	}
+	defer slave.Close()
+
+	command := exec.Command(binary, "resume", "--remote", "unix://"+socketPath, "--no-alt-screen", threadID)
+	command.Dir = workspace
+	command.Env = append(os.Environ(), "TERM=xterm-256color")
+	command.Stdin, command.Stdout, command.Stderr = slave, slave, slave
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0, Pdeathsig: syscall.SIGKILL}
+	if err = command.Start(); err != nil {
+		return nil, nil, fmt.Errorf("start external Codex TUI: %w", err)
+	}
+	cleanupMaster = false
+	output := &boundedLiveOutput{limit: 32 << 10}
+	process := &liveTUIProcess{command: command, done: make(chan error, 1), master: master}
+	go func() { _, _ = io.Copy(output, master) }()
+	go func() {
+		process.done <- command.Wait()
+		close(process.done)
+		_ = master.Close()
+	}()
+	return process, output, nil
+}
+
+func (process *liveTUIProcess) mustRemainRunning(duration time.Duration) error {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	select {
+	case err := <-process.done:
+		if err == nil {
+			return errors.New("TUI exited before the attachment observation window")
+		}
+		return err
+	case <-timer.C:
+		return nil
+	}
+}
+
+func (process *liveTUIProcess) wait(timeout time.Duration) error {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-process.done:
+		return nil
+	case <-timer.C:
+		return errors.New("timed out waiting for TUI exit")
+	}
+}
+
+func (process *liveTUIProcess) stop(timeout time.Duration) error {
+	var signalErr error
+	process.once.Do(func() {
+		if process.command.Process != nil {
+			signalErr = process.command.Process.Signal(syscall.SIGTERM)
+		}
+	})
+	if signalErr != nil && !errors.Is(signalErr, os.ErrProcessDone) {
+		return signalErr
+	}
+	if err := process.wait(timeout); err == nil {
+		return nil
+	}
+	if process.command.Process != nil {
+		_ = process.command.Process.Kill()
+	}
+	if err := process.wait(time.Second); err != nil {
+		return errors.New("TUI did not exit after SIGKILL")
+	}
+	return nil
+}
+
+type boundedLiveOutput struct {
+	mu    sync.Mutex
+	limit int
+	data  []byte
+}
+
+func (output *boundedLiveOutput) Write(data []byte) (int, error) {
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	output.data = append(output.data, data...)
+	if len(output.data) > output.limit {
+		output.data = append([]byte(nil), output.data[len(output.data)-output.limit:]...)
+	}
+	return len(data), nil
+}
+
+func (output *boundedLiveOutput) redactedTail(socketPath string) string {
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	return strings.ReplaceAll(string(output.data), socketPath, "<private-socket>")
+}
+
+func (output *boundedLiveOutput) waitFor(timeout time.Duration, fragments ...string) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		output.mu.Lock()
+		data := string(output.data)
+		output.mu.Unlock()
+		for _, fragment := range fragments {
+			if strings.Contains(data, fragment) {
+				return true
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return false
 }
