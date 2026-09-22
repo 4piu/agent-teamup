@@ -2,6 +2,8 @@ package claude
 
 import (
 	"context"
+	cryptorand "crypto/rand"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -175,4 +177,88 @@ func TestLiveActiveTurnInput(t *testing.T) {
 	if firstResult.IsError || secondResult.IsError || strings.TrimSpace(secondResult.Text) != "queued" {
 		t.Fatalf("unexpected active-turn results: first=%+v second=%+v", firstResult, secondResult)
 	}
+}
+
+func TestLiveExactResume(t *testing.T) {
+	if os.Getenv("TEAMUP_RUN_CLAUDE_LIVE") != "1" {
+		t.Skip("set TEAMUP_RUN_CLAUDE_LIVE=1 to use the configured Claude account")
+	}
+	binary, err := exec.LookPath("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := privateDir(t)
+	t.Cleanup(func() {
+		command := exec.Command(binary, "project", "purge", "--yes", workspace)
+		if output, purgeErr := command.CombinedOutput(); purgeErr != nil {
+			t.Errorf("purge disposable Claude project: %v (%s)", purgeErr, output)
+		}
+	})
+	sessionID := testUUID(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	baseArguments := []string{
+		"--print", "--verbose",
+		"--input-format", "stream-json",
+		"--output-format", "stream-json",
+		"--replay-user-messages",
+		"--model", "haiku", "--effort", "low",
+		"--permission-mode", "dontAsk", "--safe-mode", "--restricted",
+	}
+	firstArguments := append(append([]string(nil), baseArguments...), "--session-id", sessionID)
+	firstController, err := Launch(ctx, LaunchOptions{
+		Executable: binary, Args: firstArguments, Directory: workspace,
+		ExpectedSessionID: sessionID,
+		ExpectedVersion:   PinnedVersion, CloseGrace: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstMessage := testUUID(t)
+	if _, err = firstController.Submit(ctx, firstMessage, "Remember the exact marker teamup-resume-marker and reply with exactly: stored"); err != nil {
+		firstController.Close(context.Background())
+		t.Fatalf("first submit: %v (stderr=%q)", err, firstController.Stderr())
+	}
+	firstResult, err := firstController.WaitResult(ctx, firstMessage)
+	if err != nil || firstResult.IsError {
+		firstController.Close(context.Background())
+		t.Fatalf("first result=%+v err=%v stderr=%q", firstResult, err, firstController.Stderr())
+	}
+	if err = firstController.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	resumeArguments := append(append([]string(nil), baseArguments...), "--resume", sessionID)
+	resumed, err := Launch(ctx, LaunchOptions{
+		Executable: binary, Args: resumeArguments, Directory: workspace,
+		ExpectedSessionID: sessionID,
+		ExpectedVersion:   PinnedVersion, CloseGrace: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resumed.Close(context.Background())
+	secondMessage := testUUID(t)
+	receipt, err := resumed.Submit(ctx, secondMessage, "Reply with only the exact marker I asked you to remember in the prior turn.")
+	if err != nil {
+		t.Fatalf("resume submit: %v (stderr=%q)", err, resumed.Stderr())
+	}
+	result, err := resumed.WaitResult(ctx, secondMessage)
+	if err != nil {
+		t.Fatalf("resume result: %v (stderr=%q)", err, resumed.Stderr())
+	}
+	if receipt.SessionID != sessionID || result.SessionID != sessionID || result.IsError || strings.TrimSpace(result.Text) != "teamup-resume-marker" {
+		t.Fatalf("unexpected resumed result: receipt=%+v result=%+v", receipt, result)
+	}
+}
+
+func testUUID(t *testing.T) string {
+	t.Helper()
+	var value [16]byte
+	if _, err := cryptorand.Read(value[:]); err != nil {
+		t.Fatal(err)
+	}
+	value[6] = (value[6] & 0x0f) | 0x40
+	value[8] = (value[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", value[0:4], value[4:6], value[6:8], value[8:10], value[10:16])
 }
