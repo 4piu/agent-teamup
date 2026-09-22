@@ -93,18 +93,18 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 		return manager.replayBinding(binding, journal, request.InputDigest, "worker.enroll", "")
 	}
 
-	lifecycle, cleanup, err := manager.runtime.ListenLifecycle(binding.ID)
+	plane, err := manager.runtime.OpenControl(binding.ID)
 	if err != nil {
-		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "provider_unavailable", "private connector evidence could not be initialized")
+		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "provider_unavailable", "private connector control could not be initialized")
 	}
-	lifecycleRetained := false
+	planeRetained := false
 	defer func() {
-		if !lifecycleRetained {
-			_ = lifecycle.Close()
-			_ = cleanup()
+		if !planeRetained {
+			_ = plane.Close()
 		}
 	}()
-	proxyConfig, err := manager.runtime.ProxyConfig(profile, binding.ID, lifecycle.Path())
+	lifecycle := plane.Lifecycle()
+	proxyConfig, err := manager.runtime.ProxyConfig(profile, binding.ID, lifecycle.Path(), plane.DriverPath())
 	if err != nil {
 		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "setup_required", "the managed connector could not be configured")
 	}
@@ -123,6 +123,9 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 	}
 	if observation.Thread.ID != thread.ID {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "Codex returned a different native conversation after exact resume")
+	}
+	if err = plane.Bind(controller, thread.ID); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the native delivery controller could not be bound to the selected conversation")
 	}
 	connectCtx, cancelConnect := boundedContext(ctx, proxyHandshakeTimeout)
 	err = lifecycle.WaitConnected(connectCtx)
@@ -152,9 +155,9 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainControl(done.ID, &managedControl{controller: controller, lifecycle: lifecycle, cleanup: cleanup})
+	manager.retainControl(done.ID, &managedControl{controller: controller, plane: plane})
 	retained = true
-	lifecycleRetained = true
+	planeRetained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 

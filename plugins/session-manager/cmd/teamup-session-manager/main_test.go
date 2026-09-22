@@ -19,8 +19,8 @@ func TestProxyModeRejectsIncompletePrivateLaunch(t *testing.T) {
 		{nil, nil, 1},
 		{[]string{"unknown"}, nil, 2},
 		{[]string{"proxy"}, nil, 2},
-		{[]string{"proxy", "--teamup-bin", "relative", "--codex-bin", "/bin/codex"}, nil, 1},
-		{[]string{"proxy", "--teamup-bin", "/bin/teamup", "--codex-bin", "/bin/codex"}, nil, 1},
+		{[]string{"proxy", "--teamup-bin", "relative", "--codex-bin", "/bin/codex", "--driver-socket", "/tmp/driver.sock"}, nil, 1},
+		{[]string{"proxy", "--teamup-bin", "/bin/teamup", "--codex-bin", "/bin/codex", "--driver-socket", "/tmp/driver.sock"}, nil, 1},
 	} {
 		var stderr bytes.Buffer
 		getenv := func(key string) string { return test.env[key] }

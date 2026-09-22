@@ -13,8 +13,8 @@ var managerBindingIDPattern = regexp.MustCompile(`^bnd_[0-9a-f]{32}$`)
 // CodexProxyConfig returns the request-local config overlay used by one App
 // Server. It replaces only mcp_servers.teamup for that process and does not
 // rewrite the project's persistent Codex configuration.
-func CodexProxyConfig(managerExecutable, teamupExecutable, codexExecutable, workspace, bindingID, evidenceSocket string) (map[string]any, error) {
-	for _, value := range []string{managerExecutable, teamupExecutable, codexExecutable, workspace, evidenceSocket} {
+func CodexProxyConfig(managerExecutable, teamupExecutable, codexExecutable, workspace, bindingID, evidenceSocket, driverSocket string) (map[string]any, error) {
+	for _, value := range []string{managerExecutable, teamupExecutable, codexExecutable, workspace, evidenceSocket, driverSocket} {
 		if !filepath.IsAbs(value) || filepath.Clean(value) != value {
 			return nil, errors.New("proxy launch paths must be canonical and absolute")
 		}
@@ -26,7 +26,7 @@ func CodexProxyConfig(managerExecutable, teamupExecutable, codexExecutable, work
 		"mcp_servers": map[string]any{
 			"teamup": map[string]any{
 				"command": managerExecutable,
-				"args":    []string{"proxy", "--teamup-bin", teamupExecutable, "--codex-bin", codexExecutable},
+				"args":    []string{"proxy", "--teamup-bin", teamupExecutable, "--codex-bin", codexExecutable, "--driver-socket", driverSocket},
 				"cwd":     workspace,
 				"env": map[string]string{
 					codexproxy.BindingEnvironment:   bindingID,

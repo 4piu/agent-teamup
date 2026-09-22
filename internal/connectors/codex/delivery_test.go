@@ -105,3 +105,24 @@ func TestNativeQueueCancellationAfterStartIsUnknown(t *testing.T) {
 		t.Fatalf("cancelled started process outcome = %+v", outcome)
 	}
 }
+
+func TestNativeSteerOutcomeBoundaries(t *testing.T) {
+	success := fakeSteerDriver{response: SteerDriverResponse{
+		Version: steerDriverProtocolVersion, DeliveryID: testDeliveryID, NativeThreadID: testThreadID,
+		ActiveTurnID: testTurnID, Outcome: "succeeded", ReceiptState: "steered",
+	}}
+	outcome := runNativeSteer(context.Background(), success, testDeliveryID, "message")
+	if outcome.state != "succeeded" || outcome.code != "native_turn_steered" || outcome.activeTurnID != testTurnID || outcome.nativeThreadID != testThreadID {
+		t.Fatalf("success=%+v", outcome)
+	}
+	definite := fakeSteerDriver{err: &SteerDriverError{Operation: "connect", DefiniteNoEffect: true}}
+	outcome = runNativeSteer(context.Background(), definite, testDeliveryID, "message")
+	if outcome.state != "failed" || outcome.code != "native_not_executed" {
+		t.Fatalf("definite=%+v", outcome)
+	}
+	unknown := fakeSteerDriver{err: &SteerDriverError{Operation: "read", OutcomeUnknown: true}}
+	outcome = runNativeSteer(context.Background(), unknown, testDeliveryID, "message")
+	if outcome.state != "outcome_unknown" || outcome.code != "native_result_unknown" {
+		t.Fatalf("unknown=%+v", outcome)
+	}
+}

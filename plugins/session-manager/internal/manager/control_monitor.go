@@ -59,8 +59,7 @@ func (manager *NativeManager) observeControllerExit(bindingID string, control *m
 }
 
 func (manager *NativeManager) cleanupControl(control *managedControl) {
-	_ = control.lifecycle.Close()
-	_ = control.cleanup()
+	_ = control.plane.Close()
 }
 
 func (manager *NativeManager) retainClaudeControl(bindingID string, control *managedClaudeControl) {

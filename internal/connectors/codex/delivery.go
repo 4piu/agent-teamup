@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"os/exec"
@@ -17,6 +18,8 @@ const (
 	queueCommandTimeout = 15 * time.Second
 	maximumQueueOutput  = 8 << 10
 )
+
+const SteerSuccessBoundary = "Codex atomically accepted the exact Teamup message for the manager-owned active turn identified by expectedTurnId; turn completion is not implied."
 
 type deliveryDocument = connectorchat.DeliveryDocument
 type messageDocument = connectorchat.DeliveryMessage
@@ -66,8 +69,8 @@ func (room *localRoom) executeDelivery(ctx context.Context, delivery deliveryDoc
 		return err
 	}
 
-	outcome := nativeQueueOutcome{state: "failed", code: "invalid_delivery", summary: "The connector rejected an invalid queue delivery before starting Codex."}
-	if delivery.MethodID != QueueMethodID || delivery.ContractVersion != 1 || !emptyJSONObject(delivery.Arguments) {
+	outcome := nativeQueueOutcome{state: "failed", code: "invalid_delivery", summary: "The connector rejected an invalid Codex delivery before native execution."}
+	if (delivery.MethodID != QueueMethodID && delivery.MethodID != SteerMethodID) || delivery.ContractVersion != 1 || !emptyJSONObject(delivery.Arguments) {
 		return room.finishDelivery(ctx, started.Delivery, outcome)
 	}
 	message, renderErr := renderQueueMessage(started.Message)
@@ -76,7 +79,16 @@ func (room *localRoom) executeDelivery(ctx context.Context, delivery deliveryDoc
 		outcome.summary = "The connector could not render the Teamup message; no Codex queue process was started."
 		return room.finishDelivery(ctx, started.Delivery, outcome)
 	}
-	outcome = runNativeQueue(ctx, room.codexBinary, room.Attachment().NativeSubject, message)
+	if delivery.MethodID == SteerMethodID {
+		if room.steer == nil {
+			outcome.code = "native_not_available"
+			outcome.summary = "This Codex connector has no manager-owned steer controller; no native effect occurred."
+		} else {
+			outcome = runNativeSteer(ctx, room.steer, started.Delivery.ID, message)
+		}
+	} else {
+		outcome = runNativeQueue(ctx, room.codexBinary, room.Attachment().NativeSubject, message)
+	}
 	return room.finishDelivery(ctx, started.Delivery, outcome)
 }
 
@@ -85,7 +97,29 @@ func renderQueueMessage(message messageDocument) (string, error) {
 }
 
 type nativeQueueOutcome struct {
-	state, code, summary, submissionID string
+	state, code, summary, submissionID, activeTurnID, nativeThreadID string
+}
+
+func runNativeSteer(ctx context.Context, driver SteerDriver, deliveryID, message string) nativeQueueOutcome {
+	response, err := driver.Execute(ctx, deliveryID, message)
+	if err != nil {
+		var failure *SteerDriverError
+		if errors.As(err, &failure) && failure.DefiniteNoEffect {
+			return nativeQueueOutcome{state: "failed", code: "native_not_executed", summary: "The managed Codex steer driver was unavailable before native execution."}
+		}
+		return nativeQueueOutcome{state: "outcome_unknown", code: "native_result_unknown", summary: "Codex may have accepted the steer message, but its exact active-turn receipt was unavailable."}
+	}
+	switch response.Outcome {
+	case "succeeded":
+		if response.ReceiptState == "steered" && response.ActiveTurnID != "" && response.NativeThreadID != "" && response.Code == "" && response.Summary == "" {
+			return nativeQueueOutcome{state: "succeeded", code: "native_turn_steered", summary: "Codex accepted the exact Teamup message for the bound active turn.", activeTurnID: response.ActiveTurnID, nativeThreadID: response.NativeThreadID}
+		}
+	case "failed", "outcome_unknown":
+		if response.Code != "" && response.Summary != "" && response.ReceiptState == "" && response.ActiveTurnID == "" {
+			return nativeQueueOutcome{state: response.Outcome, code: response.Code, summary: response.Summary}
+		}
+	}
+	return nativeQueueOutcome{state: "outcome_unknown", code: "native_result_unknown", summary: "The Codex steer driver returned an invalid receipt after native execution may have begun."}
 }
 
 func runNativeQueue(parent context.Context, binary, subject, message string) nativeQueueOutcome {
@@ -144,6 +178,8 @@ func (room *localRoom) finishDelivery(parent context.Context, delivery deliveryD
 	}
 	if outcome.submissionID != "" {
 		finish["result"] = map[string]any{"queued_submission_id": outcome.submissionID}
+	} else if outcome.activeTurnID != "" && outcome.nativeThreadID != "" {
+		finish["result"] = map[string]any{"native_thread_id": outcome.nativeThreadID, "active_turn_id": outcome.activeTurnID}
 	}
 	body, _ := json.Marshal(finish)
 	ctx := parent

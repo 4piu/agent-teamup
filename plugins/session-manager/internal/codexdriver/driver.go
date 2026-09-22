@@ -1,0 +1,206 @@
+// Package codexdriver adapts one manager-owned Codex controller to
+// binding-scoped active-turn steer requests. Transport is deliberately
+// separate so the delivery state machine is testable without Teamup core or a
+// live App Server.
+package codexdriver
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	"github.com/google/uuid"
+)
+
+const (
+	ProtocolVersion = 1
+	MethodID        = "codex/steer"
+	maximumText     = 16 << 10
+)
+
+var (
+	bindingPattern  = regexp.MustCompile(`^bnd_[0-9a-f]{32}$`)
+	deliveryPattern = regexp.MustCompile(`^del_[0-9abcdefghjkmnpqrstvwxyz]{26}$`)
+)
+
+// Controller is the narrow manager-owned Codex control surface needed for a
+// steer delivery. Read provides a point-in-time active-turn precondition;
+// Steer enforces that precondition atomically at the provider boundary.
+type Controller interface {
+	Read(context.Context, string, bool) (codex.Thread, error)
+	Steer(context.Context, string, string, string, string) (codex.SteerReceipt, error)
+}
+
+type Request struct {
+	Version        int    `json:"version"`
+	BindingID      string `json:"binding_id"`
+	NativeThreadID string `json:"native_thread_id"`
+	DeliveryID     string `json:"delivery_id"`
+	Text           string `json:"text"`
+}
+
+type Response struct {
+	Version        int    `json:"version"`
+	DeliveryID     string `json:"delivery_id,omitempty"`
+	NativeThreadID string `json:"native_thread_id,omitempty"`
+	ActiveTurnID   string `json:"active_turn_id,omitempty"`
+	Outcome        string `json:"outcome"`
+	Code           string `json:"code,omitempty"`
+	Summary        string `json:"summary,omitempty"`
+	ReceiptState   string `json:"receipt_state,omitempty"`
+}
+
+type execution struct {
+	fingerprint [sha256.Size]byte
+	done        chan struct{}
+	response    Response
+}
+
+// Driver is scoped to one durable worker binding. Its Controller is a deferred
+// manager-owned control that is bound exactly once to the native thread after
+// thread/start; canonical thread identity is carried on every request and the
+// controller rejects any identity other than that later binding. An identical
+// replay observes the first terminal response and never invokes the native
+// controller twice.
+type Driver struct {
+	bindingID string
+	control   Controller
+
+	mu         sync.Mutex
+	executions map[string]*execution
+}
+
+func New(bindingID string, control Controller) (*Driver, error) {
+	if !bindingPattern.MatchString(bindingID) || control == nil {
+		return nil, errors.New("exact binding and deferred Codex controller are required")
+	}
+	return &Driver{
+		bindingID:  bindingID,
+		control:    control,
+		executions: make(map[string]*execution),
+	}, nil
+}
+
+func (driver *Driver) Execute(ctx context.Context, request Request) Response {
+	if err := driver.validate(request); err != nil {
+		return failure(request, "invalid_request", "the private Codex steer request was rejected before native execution")
+	}
+	fingerprint := requestFingerprint(request)
+
+	driver.mu.Lock()
+	if existing := driver.executions[request.DeliveryID]; existing != nil {
+		if existing.fingerprint != fingerprint {
+			driver.mu.Unlock()
+			return failure(request, "delivery_conflict", "the delivery ID was already bound to different immutable input")
+		}
+		done := existing.done
+		driver.mu.Unlock()
+		select {
+		case <-done:
+			driver.mu.Lock()
+			response := existing.response
+			driver.mu.Unlock()
+			return response
+		case <-ctx.Done():
+			return unknown(request, "driver_wait_interrupted", "the original native delivery is still resolving")
+		}
+	}
+	entry := &execution{fingerprint: fingerprint, done: make(chan struct{})}
+	driver.executions[request.DeliveryID] = entry
+	driver.mu.Unlock()
+
+	response := driver.execute(ctx, request)
+	driver.mu.Lock()
+	entry.response = response
+	close(entry.done)
+	driver.mu.Unlock()
+	return response
+}
+
+func (driver *Driver) execute(ctx context.Context, request Request) Response {
+	thread, err := driver.control.Read(ctx, request.NativeThreadID, true)
+	if err != nil {
+		// Read is only the precondition observation. Regardless of why it
+		// failed, this driver has not invoked the effectful steer boundary.
+		return failure(request, "native_not_executed", "Codex state could not be read, so no steer was attempted")
+	}
+	turnID, ok := exactActiveTurn(thread, request.NativeThreadID)
+	if !ok {
+		return failure(request, "native_not_active", "the bound Codex thread did not have exactly one active turn")
+	}
+
+	receipt, err := driver.control.Steer(ctx, request.NativeThreadID, turnID, request.DeliveryID, request.Text)
+	if err != nil {
+		if native, ok := codex.AsControllerError(err); ok && native.DefiniteNoEffect {
+			return failure(request, "native_not_executed", "Codex rejected the steer before native execution")
+		}
+		return unknown(request, "native_outcome_unknown", "Codex may have accepted the steer but its exact receipt was not observed")
+	}
+	if receipt.ThreadID != request.NativeThreadID || receipt.TurnID != turnID {
+		return unknown(request, "invalid_native_receipt", "Codex returned a receipt that did not match the requested active turn")
+	}
+	return Response{
+		Version: ProtocolVersion, DeliveryID: request.DeliveryID, NativeThreadID: request.NativeThreadID,
+		ActiveTurnID: turnID, Outcome: "succeeded", ReceiptState: "steered",
+	}
+}
+
+func (driver *Driver) validate(request Request) error {
+	if request.Version != ProtocolVersion || request.BindingID != driver.bindingID ||
+		!canonicalUUID(request.NativeThreadID) || !validDeliveryID(request.DeliveryID) ||
+		len(request.Text) == 0 || len(request.Text) > maximumText ||
+		!utf8.ValidString(request.Text) || strings.IndexByte(request.Text, 0) >= 0 {
+		return errors.New("invalid driver request")
+	}
+	return nil
+}
+
+func exactActiveTurn(thread codex.Thread, threadID string) (string, bool) {
+	if thread.ID != threadID || thread.Status.Type != "active" {
+		return "", false
+	}
+	active := ""
+	for _, turn := range thread.Turns {
+		if turn.Status != "inProgress" {
+			continue
+		}
+		if active != "" || !canonicalUUID(turn.ID) {
+			return "", false
+		}
+		active = turn.ID
+	}
+	return active, active != ""
+}
+
+func failure(request Request, code, summary string) Response {
+	return Response{Version: ProtocolVersion, DeliveryID: request.DeliveryID,
+		NativeThreadID: request.NativeThreadID, Outcome: "failed", Code: code, Summary: summary}
+}
+
+func unknown(request Request, code, summary string) Response {
+	return Response{Version: ProtocolVersion, DeliveryID: request.DeliveryID,
+		NativeThreadID: request.NativeThreadID, Outcome: "outcome_unknown", Code: code, Summary: summary}
+}
+
+func requestFingerprint(request Request) [sha256.Size]byte {
+	encoded, _ := json.Marshal(request)
+	return sha256.Sum256(encoded)
+}
+
+func canonicalUUID(value string) bool {
+	parsed, err := uuid.Parse(value)
+	return err == nil && parsed.String() == value
+}
+
+func validDeliveryID(value string) bool {
+	if !deliveryPattern.MatchString(value) {
+		return false
+	}
+	return strings.ContainsRune("048cgmrw", rune(value[len(value)-1]))
+}

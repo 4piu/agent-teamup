@@ -48,16 +48,17 @@ func TestLocalRuntimeRejectsMissingOrNonExecutableFiles(t *testing.T) {
 	}
 }
 
-func TestLocalRuntimeOwnsShortPrivateLifecycleDirectory(t *testing.T) {
+func TestLocalRuntimeOwnsShortPrivateControlDirectory(t *testing.T) {
 	directory := t.TempDir()
 	runtime, err := NewLocalCodexRuntime(executableFixture(t, directory, "manager"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lifecycle, cleanup, err := runtime.ListenLifecycle(testBinding)
+	control, err := runtime.OpenControl(testBinding)
 	if err != nil {
 		t.Fatal(err)
 	}
+	lifecycle := control.Lifecycle()
 	parent := filepath.Dir(lifecycle.Path())
 	info, err := os.Stat(parent)
 	if err != nil {
@@ -66,10 +67,10 @@ func TestLocalRuntimeOwnsShortPrivateLifecycleDirectory(t *testing.T) {
 	if info.Mode().Perm() != 0o700 || len(lifecycle.Path()) > 100 {
 		t.Fatalf("lifecycle path=%q mode=%v", lifecycle.Path(), info.Mode().Perm())
 	}
-	if err = lifecycle.Close(); err != nil {
-		t.Fatal(err)
+	if control.DriverPath() == "" || filepath.Dir(control.DriverPath()) != parent {
+		t.Fatalf("driver path=%q lifecycle path=%q", control.DriverPath(), lifecycle.Path())
 	}
-	if err = cleanup(); err != nil {
+	if err = control.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = os.Stat(parent); !os.IsNotExist(err) {

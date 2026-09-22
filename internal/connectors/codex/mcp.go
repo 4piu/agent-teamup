@@ -19,6 +19,7 @@ const (
 	AdapterVersion   = "1"
 	SubjectNamespace = "codex/thread-v1"
 	QueueMethodID    = "codex/queue-message"
+	SteerMethodID    = "codex/steer"
 	threadIDMetaKey  = "threadId"
 )
 
@@ -137,6 +138,7 @@ type statusOutput struct {
 	MemberID           string        `json:"member_id,omitempty"`
 	NativeSubject      string        `json:"native_subject,omitempty"`
 	DeliveryMethod     string        `json:"delivery_method,omitempty"`
+	DeliveryMethods    []string      `json:"delivery_methods,omitempty"`
 	InstructionUpdates []Instruction `json:"instruction_updates,omitempty"`
 }
 
@@ -156,10 +158,14 @@ func (connector *Connector) status(ctx context.Context, request *mcp.CallToolReq
 	}
 	attachment := room.Attachment()
 	updates := takeUpdates(room)
+	methods := []string{QueueMethodID}
+	if local, ok := room.(*localRoom); ok {
+		methods = local.deliveryMethodIDs()
+	}
 	connector.markOnboarded()
 	return nil, statusOutput{
 		Attached: true, Connected: connected, MemberID: attachment.MemberID, NativeSubject: attachment.NativeSubject,
-		DeliveryMethod: QueueMethodID, InstructionUpdates: updates,
+		DeliveryMethod: methods[0], DeliveryMethods: methods, InstructionUpdates: updates,
 	}, nil
 }
 
@@ -383,5 +389,25 @@ func RunMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary 
 	transport := &mcp.IOTransport{
 		Reader: io.NopCloser(stdin), Writer: nopWriteCloser{stdout}, MaxLineLength: 1 << 20,
 	}
+	return connector.NewServer().Run(ctx, transport)
+}
+
+// RunManagedMCP serves a manager-owned Codex connector with an additional
+// binding-scoped native steer driver. The ordinary BYOC entry point never
+// receives these values and continues to advertise queue only.
+func RunManagedMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary, bindingID, driverSocket string) error {
+	connector := newValidatedConnector(ctx, validateCodexRootThread, func(ctx context.Context, subject string) (Room, error) {
+		driver, err := NewSteerDriverClient(driverSocket, bindingID, subject)
+		if err != nil {
+			return nil, err
+		}
+		return newLocalRoomWithSteer(ctx, subject, codexBinary, driver)
+	})
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), localRequestTimeout)
+		defer cancel()
+		_ = connector.Close(closeCtx)
+	}()
+	transport := &mcp.IOTransport{Reader: io.NopCloser(stdin), Writer: nopWriteCloser{stdout}, MaxLineLength: 1 << 20}
 	return connector.NewServer().Run(ctx, transport)
 }

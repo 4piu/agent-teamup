@@ -38,6 +38,7 @@ type localRoom struct {
 	eventCursor         int64
 	cursorSet           bool
 	pendingInstructions []Instruction
+	steer               SteerDriver
 }
 
 type roomSession struct {
@@ -56,12 +57,16 @@ func (failure *localAPIError) Error() string {
 }
 
 func newLocalRoom(parent context.Context, subject, codexBinary string) (Room, error) {
+	return newLocalRoomWithSteer(parent, subject, codexBinary, nil)
+}
+
+func newLocalRoomWithSteer(parent context.Context, subject, codexBinary string, driver SteerDriver) (Room, error) {
 	resolvedCodex, err := exec.LookPath(codexBinary)
 	if err != nil {
 		return nil, fmt.Errorf("locate Codex queue executable: %w", err)
 	}
 	roomCtx, cancel := context.WithCancel(parent)
-	room := &localRoom{subject: subject, codexBinary: resolvedCodex, cancel: cancel}
+	room := &localRoom{subject: subject, codexBinary: resolvedCodex, cancel: cancel, steer: driver}
 	if err := room.establish(parent, 0, false); err != nil {
 		cancel()
 		return nil, err
@@ -133,7 +138,7 @@ func (room *localRoom) establish(ctx context.Context, observedGeneration uint64,
 	client, response, err := bootstrapLocalSession(ctx, room.subject)
 	if err == nil {
 		statusCtx, cancelStatus := context.WithTimeout(ctx, localRequestTimeout)
-		err = localRequest(statusCtx, client, http.MethodPut, "/v1/session/agent-status", agentStatusBody(), response.SessionHandle, nil)
+		err = localRequest(statusCtx, client, http.MethodPut, "/v1/session/agent-status", room.agentStatusBody(), response.SessionHandle, nil)
 		cancelStatus()
 	}
 	var snapshot contextSnapshot
@@ -287,7 +292,7 @@ func (room *localRoom) heartbeat(ctx context.Context) {
 			requestCtx, cancel := context.WithTimeout(ctx, localRequestTimeout)
 			err := room.request(requestCtx, http.MethodPost, "/v1/session:heartbeat", nil, nil, nil)
 			if err == nil {
-				err = room.request(requestCtx, http.MethodPut, "/v1/session/agent-status", agentStatusBody(), nil, nil)
+				err = room.request(requestCtx, http.MethodPut, "/v1/session/agent-status", room.agentStatusBody(), nil, nil)
 			}
 			cancel()
 			_ = err
@@ -295,23 +300,56 @@ func (room *localRoom) heartbeat(ctx context.Context) {
 	}
 }
 
-func agentStatusBody() []byte {
+func (room *localRoom) agentStatusBody() []byte {
+	methods := []map[string]any{queueMethodAdvertisement()}
+	if room.steer != nil {
+		methods = append(methods, steerMethodAdvertisement())
+	}
 	body, _ := json.Marshal(map[string]any{
-		"methods": []map[string]any{{
-			"method_id": QueueMethodID, "contract_version": 1,
-			"display_label": "Queue message", "maximum_arguments_bytes": 2,
-			"arguments_schema": map[string]any{"type": "object", "additionalProperties": false},
-			"result_schema": map[string]any{
-				"type": "object", "required": []string{"queued_submission_id"},
-				"properties":           map[string]any{"queued_submission_id": map[string]any{"type": "string", "minLength": 1, "maxLength": 256}},
-				"additionalProperties": false,
-			},
-			"success_boundary": QueueSuccessBoundary,
-		}},
+		"methods":      methods,
 		"availability": map[string]any{"state": "available", "evidence_at": time.Now().UTC().Format(time.RFC3339Nano)},
 		"work_state":   "unknown",
 	})
 	return body
+}
+
+func queueMethodAdvertisement() map[string]any {
+	return map[string]any{
+		"method_id": QueueMethodID, "contract_version": 1,
+		"display_label": "Queue message", "maximum_arguments_bytes": 2,
+		"arguments_schema": map[string]any{"type": "object", "additionalProperties": false},
+		"result_schema": map[string]any{
+			"type": "object", "required": []string{"queued_submission_id"},
+			"properties":           map[string]any{"queued_submission_id": map[string]any{"type": "string", "minLength": 1, "maxLength": 256}},
+			"additionalProperties": false,
+		},
+		"success_boundary": QueueSuccessBoundary,
+	}
+}
+
+func steerMethodAdvertisement() map[string]any {
+	return map[string]any{
+		"method_id": SteerMethodID, "contract_version": 1,
+		"display_label": "Steer active turn", "maximum_arguments_bytes": 2,
+		"arguments_schema": map[string]any{"type": "object", "additionalProperties": false},
+		"result_schema": map[string]any{
+			"type": "object", "required": []string{"native_thread_id", "active_turn_id"},
+			"properties": map[string]any{
+				"native_thread_id": map[string]any{"type": "string", "format": "uuid"},
+				"active_turn_id":   map[string]any{"type": "string", "format": "uuid"},
+			},
+			"additionalProperties": false,
+		},
+		"success_boundary": SteerSuccessBoundary,
+	}
+}
+
+func (room *localRoom) deliveryMethodIDs() []string {
+	methods := []string{QueueMethodID}
+	if room.steer != nil {
+		methods = append(methods, SteerMethodID)
+	}
+	return methods
 }
 
 func (room *localRoom) Close(ctx context.Context) error {

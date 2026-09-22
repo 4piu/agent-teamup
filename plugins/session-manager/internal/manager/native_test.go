@@ -30,40 +30,47 @@ const (
 )
 
 type fakeNativeController struct {
-	mu              sync.Mutex
-	profile         config.Profile
-	threadID        string
-	correlation     string
-	preflightErr    error
-	accountErr      error
-	accountContext  string
-	accountContexts []string
-	accountCalls    int
-	modelsErr       error
-	updateErr       error
-	models          []codex.ModelOption
-	resolveErr      error
-	resolveModel    string
-	resolveEffort   string
-	resolveCalls    int
-	resolvedRef     string
-	updateCalls     int
-	startErr        error
-	resumeErr       error
-	readStatus      string
-	readStatuses    []string
-	readCalls       int
-	closed          int
-	startCalls      int
-	resumeCalls     int
-	onboardingCalls int
-	startWait       bool
-	resumeWait      bool
-	afterStart      func()
-	afterRead       func()
-	afterClose      func()
-	done            chan struct{}
-	exitOnce        sync.Once
+	mu               sync.Mutex
+	profile          config.Profile
+	threadID         string
+	correlation      string
+	preflightErr     error
+	accountErr       error
+	accountContext   string
+	accountContexts  []string
+	accountCalls     int
+	modelsErr        error
+	updateErr        error
+	models           []codex.ModelOption
+	resolveErr       error
+	resolveModel     string
+	resolveEffort    string
+	resolveCalls     int
+	resolvedRef      string
+	updateCalls      int
+	startErr         error
+	resumeErr        error
+	readStatus       string
+	readStatuses     []string
+	readTurns        []codex.Turn
+	readCalls        int
+	steerErr         error
+	steerCalls       int
+	steerThread      string
+	steerTurn        string
+	steerCorrelation string
+	steerText        string
+	closed           int
+	startCalls       int
+	resumeCalls      int
+	onboardingCalls  int
+	startWait        bool
+	resumeWait       bool
+	afterStart       func()
+	afterRead        func()
+	afterClose       func()
+	done             chan struct{}
+	exitOnce         sync.Once
 }
 
 func (controller *fakeNativeController) Preflight(context.Context, codex.PreflightOptions) (codex.PreflightObservation, error) {
@@ -192,14 +199,28 @@ func (controller *fakeNativeController) Read(_ context.Context, threadID string,
 	model, effort := controller.profile.Model, controller.profile.ReasoningEffort
 	thread := codex.Thread{ID: threadID, SessionID: threadID, CLIVersion: codex.PinnedVersion, CWD: controller.profile.Workspace, Model: &model, ReasoningEffort: &effort, Source: "appServer", Status: codex.ThreadStatus{Type: status}}
 	if includeTurns {
-		items, _ := json.Marshal([]map[string]any{{"type": "userMessage", "clientId": correlation}})
-		thread.Turns = []codex.Turn{{ID: nativeTurn, Status: "completed", Items: items}}
+		if controller.readTurns != nil {
+			thread.Turns = append([]codex.Turn(nil), controller.readTurns...)
+		} else {
+			items, _ := json.Marshal([]map[string]any{{"type": "userMessage", "clientId": correlation}})
+			thread.Turns = []codex.Turn{{ID: nativeTurn, Status: "completed", Items: items}}
+		}
 	}
 	if controller.afterRead != nil {
 		controller.afterRead()
 		controller.afterRead = nil
 	}
 	return thread, nil
+}
+
+func (controller *fakeNativeController) Steer(_ context.Context, threadID, turnID, correlation, text string) (codex.SteerReceipt, error) {
+	controller.steerCalls++
+	controller.steerThread, controller.steerTurn = threadID, turnID
+	controller.steerCorrelation, controller.steerText = correlation, text
+	if controller.steerErr != nil {
+		return codex.SteerReceipt{}, controller.steerErr
+	}
+	return codex.SteerReceipt{ThreadID: threadID, TurnID: turnID}, nil
 }
 func (controller *fakeNativeController) Done() <-chan struct{} {
 	controller.mu.Lock()
@@ -292,10 +313,29 @@ type fakeRuntime struct {
 	mu          sync.Mutex
 	controllers []*fakeNativeController
 	lifecycles  []*fakeEvidence
+	planes      []*fakeControlPlane
 	launched    int
 	lifecycleAt int
 	member      string
 }
+
+type fakeControlPlane struct {
+	lifecycle *fakeEvidence
+	bound     CodexController
+	threadID  string
+	closed    bool
+}
+
+func (plane *fakeControlPlane) Lifecycle() ProxyLifecycle { return plane.lifecycle }
+func (plane *fakeControlPlane) DriverPath() string        { return "/tmp/teamup-manager-driver.sock" }
+func (plane *fakeControlPlane) Bind(controller CodexController, threadID string) error {
+	if plane.bound != nil || controller == nil || threadID == "" {
+		return errors.New("invalid fake control binding")
+	}
+	plane.bound, plane.threadID = controller, threadID
+	return nil
+}
+func (plane *fakeControlPlane) Close() error { plane.closed = true; return nil }
 
 func (runtime *fakeRuntime) Prepare(profile config.Profile) (config.Profile, error) {
 	return profile, nil
@@ -312,7 +352,7 @@ func (runtime *fakeRuntime) Launch(context.Context, config.Profile) (CodexContro
 	runtime.launched++
 	return controller, nil
 }
-func (runtime *fakeRuntime) ListenLifecycle(binding string) (ProxyLifecycle, func() error, error) {
+func (runtime *fakeRuntime) OpenControl(binding string) (CodexControlPlane, error) {
 	member := runtime.member
 	if member == "" {
 		member = nativeMember
@@ -327,9 +367,11 @@ func (runtime *fakeRuntime) ListenLifecycle(binding string) (ProxyLifecycle, fun
 		runtime.lifecycles = append(runtime.lifecycles, lifecycle)
 	}
 	runtime.lifecycleAt++
-	return lifecycle, func() error { return nil }, nil
+	plane := &fakeControlPlane{lifecycle: lifecycle}
+	runtime.planes = append(runtime.planes, plane)
+	return plane, nil
 }
-func (runtime *fakeRuntime) ProxyConfig(config.Profile, string, string) (map[string]any, error) {
+func (runtime *fakeRuntime) ProxyConfig(config.Profile, string, string, string) (map[string]any, error) {
 	return map[string]any{"mcp_servers": map[string]any{"teamup": map[string]any{"command": "/fixture"}}}, nil
 }
 
@@ -344,6 +386,9 @@ func TestNativeManagerSpawnReplayReleaseAndAcquireExactBinding(t *testing.T) {
 	if replayed := manager.Spawn(context.Background(), spawn); replayed.Terminal != "succeeded" || runtime.launched != 1 {
 		t.Fatalf("spawn replay=%+v launches=%d", replayed, runtime.launched)
 	}
+	if len(runtime.planes) != 1 || runtime.planes[0].bound != runtime.controllers[0] || runtime.planes[0].threadID != nativeThread {
+		t.Fatalf("spawn control plane=%+v", runtime.planes)
+	}
 	already := MutationRequest{CommandID: "cmd_9123456789abcdefghjkmnpqrs", InputDigest: testDigest("already"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: projection.BindingID, ExpectedRevision: projection.Revision}}
 	if outcome := manager.Mutate(context.Background(), already); outcome.Terminal != "failed" || outcome.Code != "already_acquired" || runtime.launched != 1 {
 		t.Fatalf("already acquired=%+v launches=%d", outcome, runtime.launched)
@@ -353,7 +398,7 @@ func TestNativeManagerSpawnReplayReleaseAndAcquireExactBinding(t *testing.T) {
 
 	release := MutationRequest{CommandID: "cmd_1123456789abcdefghjkmnpqrs", InputDigest: testDigest("release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: projection.BindingID, ExpectedRevision: projection.Revision}}
 	released := successfulProjection(t, manager.Mutate(context.Background(), release))
-	if released.ControllerState != "none" || released.AttachmentState != "unknown" || runtime.controllers[0].closed != 1 || runtime.controllers[0].readCalls < 3 || runtime.lifecycles[0].drains != 1 {
+	if released.ControllerState != "none" || released.AttachmentState != "unknown" || runtime.controllers[0].closed != 1 || runtime.controllers[0].readCalls < 3 || runtime.lifecycles[0].drains != 1 || !runtime.planes[0].closed {
 		t.Fatalf("released=%+v controller=%+v", released, runtime.controllers[0])
 	}
 	if replayed := manager.Mutate(context.Background(), release); replayed.Terminal != "succeeded" || runtime.controllers[0].closed != 1 {
@@ -364,6 +409,9 @@ func TestNativeManagerSpawnReplayReleaseAndAcquireExactBinding(t *testing.T) {
 	acquired := successfulProjection(t, manager.Mutate(context.Background(), acquire))
 	if acquired.MemberID == nil || *acquired.MemberID != nativeMember || acquired.ControllerState != "ready" || runtime.launched != 2 || runtime.controllers[1].resumeCalls != 1 {
 		t.Fatalf("acquired=%+v launches=%d resume=%d", acquired, runtime.launched, runtime.controllers[1].resumeCalls)
+	}
+	if len(runtime.planes) != 2 || runtime.planes[1].bound != runtime.controllers[1] || runtime.planes[1].threadID != nativeThread {
+		t.Fatalf("acquire control plane=%+v", runtime.planes)
 	}
 	stored, err := state.Get(context.Background(), projection.BindingID)
 	if err != nil || stored.NativeLocator != nativeThread || stored.ActiveCommandID != "" {

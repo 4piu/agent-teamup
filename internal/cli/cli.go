@@ -189,14 +189,25 @@ func runCodexConnector(args []string, stdin io.Reader, stdout, stderr io.Writer)
 	}
 	if args[0] == "mcp" {
 		codexBinary := "codex"
-		if len(args) == 3 && args[1] == "--codex-bin" {
+		managed := false
+		bindingID, driverSocket := "", ""
+		if len(args) == 7 && args[1] == "--codex-bin" && args[3] == "--binding-id" && args[5] == "--driver-socket" {
+			codexBinary = args[2]
+			bindingID, driverSocket, managed = args[4], args[6], true
+		} else if len(args) == 3 && args[1] == "--codex-bin" {
 			codexBinary = args[2]
 		} else if len(args) != 1 {
 			return usageError(stderr, "usage: teamup connector codex mcp [--codex-bin PATH]")
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		if err := codex.RunMCP(ctx, stdin, stdout, codexBinary); err != nil && !errors.Is(err, context.Canceled) {
+		var err error
+		if managed {
+			err = codex.RunManagedMCP(ctx, stdin, stdout, codexBinary, bindingID, driverSocket)
+		} else {
+			err = codex.RunMCP(ctx, stdin, stdout, codexBinary)
+		}
+		if err != nil && !errors.Is(err, context.Canceled) {
 			return commandError(stderr, "run Codex connector", err)
 		}
 		return ExitOK

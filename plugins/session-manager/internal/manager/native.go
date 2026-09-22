@@ -37,6 +37,7 @@ type CodexController interface {
 	StartOnboarding(context.Context, string, string, string) (codex.Turn, error)
 	WaitTurnTerminal(context.Context, string, string) (codex.Turn, error)
 	Read(context.Context, string, bool) (codex.Thread, error)
+	Steer(context.Context, string, string, string, string) (codex.SteerReceipt, error)
 	Done() <-chan struct{}
 	Close(context.Context) error
 }
@@ -50,13 +51,24 @@ type ProxyLifecycle interface {
 	Close() error
 }
 
+// CodexControlPlane owns the binding-scoped lifecycle evidence and native
+// delivery endpoints. It is opened before Codex so both paths can be embedded
+// in the request-local MCP configuration, then bound exactly once to the
+// observed native thread.
+type CodexControlPlane interface {
+	Lifecycle() ProxyLifecycle
+	DriverPath() string
+	Bind(CodexController, string) error
+	Close() error
+}
+
 // CodexRuntime owns local executable resolution, process launch, and private
-// request-local evidence IPC. Tests replace it without importing Teamup core.
+// request-local control IPC. Tests replace it without importing Teamup core.
 type CodexRuntime interface {
 	Prepare(config.Profile) (config.Profile, error)
 	Launch(context.Context, config.Profile) (CodexController, error)
-	ListenLifecycle(string) (ProxyLifecycle, func() error, error)
-	ProxyConfig(config.Profile, string, string) (map[string]any, error)
+	OpenControl(string) (CodexControlPlane, error)
+	ProxyConfig(config.Profile, string, string, string) (map[string]any, error)
 }
 
 // ClaudeController is intentionally separate from CodexController. Claude's
@@ -151,8 +163,7 @@ type NativeManager struct {
 
 type managedControl struct {
 	controller CodexController
-	lifecycle  ProxyLifecycle
-	cleanup    func() error
+	plane      CodexControlPlane
 }
 
 type managedClaudeControl struct {
@@ -266,18 +277,18 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 		return manager.replayBinding(binding, journal, request.InputDigest, "worker.spawn", "")
 	}
 
-	lifecycle, cleanup, err := manager.runtime.ListenLifecycle(binding.ID)
+	plane, err := manager.runtime.OpenControl(binding.ID)
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "private connector evidence could not be initialized")
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "private connector control could not be initialized")
 	}
-	lifecycleRetained := false
+	planeRetained := false
 	defer func() {
-		if !lifecycleRetained {
-			_ = lifecycle.Close()
-			_ = cleanup()
+		if !planeRetained {
+			_ = plane.Close()
 		}
 	}()
-	proxyConfig, err := manager.runtime.ProxyConfig(profile, binding.ID, lifecycle.Path())
+	lifecycle := plane.Lifecycle()
+	proxyConfig, err := manager.runtime.ProxyConfig(profile, binding.ID, lifecycle.Path(), plane.DriverPath())
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the managed connector could not be configured")
 	}
@@ -296,6 +307,9 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	cancelPersist()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the created conversation could not be durably recorded")
+	}
+	if err = plane.Bind(controller, threadID); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the native delivery controller could not be bound to the created conversation")
 	}
 	connectCtx, cancelConnect := boundedContext(ctx, proxyHandshakeTimeout)
 	err = lifecycle.WaitConnected(connectCtx)
@@ -325,9 +339,9 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainControl(done.ID, &managedControl{controller: controller, lifecycle: lifecycle, cleanup: cleanup})
+	manager.retainControl(done.ID, &managedControl{controller: controller, plane: plane})
 	retained = true
-	lifecycleRetained = true
+	planeRetained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 

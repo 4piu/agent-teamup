@@ -57,18 +57,18 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	if preflight.AccountContext != expectedAccount {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the provider account cannot access the pinned worker context")
 	}
-	lifecycle, cleanup, err := manager.runtime.ListenLifecycle(binding.ID)
+	plane, err := manager.runtime.OpenControl(binding.ID)
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "private connector evidence could not be initialized")
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "private connector control could not be initialized")
 	}
-	lifecycleRetained := false
+	planeRetained := false
 	defer func() {
-		if !lifecycleRetained {
-			_ = lifecycle.Close()
-			_ = cleanup()
+		if !planeRetained {
+			_ = plane.Close()
 		}
 	}()
-	proxyConfig, err := manager.runtime.ProxyConfig(profile, binding.ID, lifecycle.Path())
+	lifecycle := plane.Lifecycle()
+	proxyConfig, err := manager.runtime.ProxyConfig(profile, binding.ID, lifecycle.Path(), plane.DriverPath())
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the managed connector could not be configured")
 	}
@@ -83,6 +83,9 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	}
 	if observation.Thread.ID != binding.NativeLocator {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "Codex resumed a different native conversation")
+	}
+	if err = plane.Bind(controller, binding.NativeLocator); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the native delivery controller could not be rebound to the pinned conversation")
 	}
 	connectCtx, cancelConnect := boundedContext(ctx, proxyHandshakeTimeout)
 	err = lifecycle.WaitConnected(connectCtx)
@@ -115,9 +118,9 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainControl(done.ID, &managedControl{controller: controller, lifecycle: lifecycle, cleanup: cleanup})
+	manager.retainControl(done.ID, &managedControl{controller: controller, plane: plane})
 	retained = true
-	lifecycleRetained = true
+	planeRetained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
@@ -165,7 +168,7 @@ func (manager *NativeManager) release(ctx context.Context, request MutationReque
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the connector drain boundary could not be recorded")
 	}
 	drainCtx, cancelDrain := boundedContext(ctx, releaseStepTimeout)
-	drained, err := control.lifecycle.Drain(drainCtx)
+	drained, err := control.plane.Lifecycle().Drain(drainCtx)
 	cancelDrain()
 	if err != nil || !drained.Graceful {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the managed connector drain could not be established")
@@ -191,8 +194,7 @@ func (manager *NativeManager) release(ctx context.Context, request MutationReque
 	manager.mu.Lock()
 	delete(manager.controls, binding.ID)
 	manager.mu.Unlock()
-	_ = control.lifecycle.Close()
-	_ = control.cleanup()
+	_ = control.plane.Close()
 	persistCtx, cancelPersist := persistenceContext(ctx)
 	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{})
 	cancelPersist()
@@ -229,10 +231,9 @@ func (manager *NativeManager) CloseOwned(ctx context.Context) error {
 	manager.mu.Unlock()
 	var joined error
 	for _, control := range controls {
-		_, _ = control.lifecycle.Drain(ctx)
+		_, _ = control.plane.Lifecycle().Drain(ctx)
 		joined = errors.Join(joined, control.controller.Close(ctx))
-		joined = errors.Join(joined, control.lifecycle.Close())
-		joined = errors.Join(joined, control.cleanup())
+		joined = errors.Join(joined, control.plane.Close())
 	}
 	for _, control := range claudeControls {
 		_, _ = control.plane.Lifecycle().Drain(ctx)

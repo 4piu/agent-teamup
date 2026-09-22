@@ -6,11 +6,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexdriver"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/google/uuid"
 )
 
 // LocalCodexRuntime launches the pinned local harness without a shell. The
@@ -59,26 +62,150 @@ func (runtime *LocalCodexRuntime) Launch(ctx context.Context, profile config.Pro
 	})
 }
 
-func (runtime *LocalCodexRuntime) ListenLifecycle(bindingID string) (ProxyLifecycle, func() error, error) {
-	directory, err := os.MkdirTemp("", "tu-sm.")
-	if err != nil {
-		return nil, nil, errors.New("create private lifecycle directory")
-	}
-	cleanup := func() error { return os.Remove(directory) }
-	if err = os.Chmod(directory, 0o700); err != nil {
-		_ = cleanup()
-		return nil, nil, errors.New("protect lifecycle directory")
-	}
-	listener, err := codexproxy.ListenLifecycle(directory, bindingID)
-	if err != nil {
-		_ = cleanup()
-		return nil, nil, err
-	}
-	return listener, cleanup, nil
+func (runtime *LocalCodexRuntime) ProxyConfig(profile config.Profile, bindingID, lifecycleSocket, driverSocket string) (map[string]any, error) {
+	return CodexProxyConfig(runtime.managerExecutable, profile.TeamupBinary, profile.CodexBinary, profile.Workspace, bindingID, lifecycleSocket, driverSocket)
 }
 
-func (runtime *LocalCodexRuntime) ProxyConfig(profile config.Profile, bindingID, lifecycleSocket string) (map[string]any, error) {
-	return CodexProxyConfig(runtime.managerExecutable, profile.TeamupBinary, profile.CodexBinary, profile.Workspace, bindingID, lifecycleSocket)
+func (runtime *LocalCodexRuntime) OpenControl(bindingID string) (CodexControlPlane, error) {
+	directory, err := os.MkdirTemp("", "tu-sm-codex.")
+	if err != nil {
+		return nil, errors.New("create private Codex control directory")
+	}
+	cleanupDirectory := func() { _ = os.Remove(directory) }
+	if err = os.Chmod(directory, 0o700); err != nil {
+		cleanupDirectory()
+		return nil, errors.New("protect Codex control directory")
+	}
+	lifecycle, err := codexproxy.ListenLifecycle(directory, bindingID)
+	if err != nil {
+		cleanupDirectory()
+		return nil, err
+	}
+	deferred := newDeferredCodexController()
+	driver, err := codexdriver.New(bindingID, deferred)
+	if err != nil {
+		_ = lifecycle.Close()
+		cleanupDirectory()
+		return nil, err
+	}
+	controlContext, cancel := context.WithCancel(context.Background())
+	server, err := codexdriver.Listen(controlContext, directory, driver)
+	if err != nil {
+		cancel()
+		_ = lifecycle.Close()
+		cleanupDirectory()
+		return nil, err
+	}
+	return &localCodexControl{
+		directory: directory, lifecycle: lifecycle, driver: server,
+		deferred: deferred, cancel: cancel,
+	}, nil
+}
+
+type localCodexControl struct {
+	directory string
+	lifecycle *codexproxy.LifecycleListener
+	driver    *codexdriver.Server
+	deferred  *deferredCodexController
+	cancel    context.CancelFunc
+	closeOnce sync.Once
+	closeErr  error
+}
+
+func (control *localCodexControl) Lifecycle() ProxyLifecycle { return control.lifecycle }
+func (control *localCodexControl) DriverPath() string        { return control.driver.Path() }
+func (control *localCodexControl) Bind(controller CodexController, threadID string) error {
+	return control.deferred.Bind(controller, threadID)
+}
+func (control *localCodexControl) Close() error {
+	control.closeOnce.Do(func() {
+		control.deferred.Close()
+		control.cancel()
+		control.closeErr = errors.Join(control.driver.Close(), control.lifecycle.Close())
+		if err := os.Remove(control.directory); err != nil && !errors.Is(err, os.ErrNotExist) {
+			control.closeErr = errors.Join(control.closeErr, err)
+		}
+	})
+	return control.closeErr
+}
+
+type deferredCodexController struct {
+	ready chan struct{}
+	mu    sync.Mutex
+
+	control  CodexController
+	threadID string
+	closed   bool
+	bound    bool
+}
+
+func newDeferredCodexController() *deferredCodexController {
+	return &deferredCodexController{ready: make(chan struct{})}
+}
+
+func (deferred *deferredCodexController) Bind(controller CodexController, threadID string) error {
+	if controller == nil || !canonicalNativeID(threadID) {
+		return errors.New("exact Codex controller identity is required")
+	}
+	deferred.mu.Lock()
+	defer deferred.mu.Unlock()
+	if deferred.closed || deferred.bound {
+		return errors.New("Codex control plane is no longer bindable")
+	}
+	deferred.control, deferred.threadID, deferred.bound = controller, threadID, true
+	close(deferred.ready)
+	return nil
+}
+
+func (deferred *deferredCodexController) Close() {
+	deferred.mu.Lock()
+	defer deferred.mu.Unlock()
+	if deferred.closed {
+		return
+	}
+	deferred.closed = true
+	if !deferred.bound {
+		close(deferred.ready)
+	}
+}
+
+func (deferred *deferredCodexController) controller(ctx context.Context, threadID, operation string) (CodexController, error) {
+	select {
+	case <-deferred.ready:
+	case <-ctx.Done():
+		return nil, &codex.ControllerError{Kind: codex.ErrorTimeout, Method: operation, Message: ctx.Err().Error(), DefiniteNoEffect: true, Cause: ctx.Err()}
+	}
+	deferred.mu.Lock()
+	controller, expected, closed := deferred.control, deferred.threadID, deferred.closed
+	deferred.mu.Unlock()
+	if closed || controller == nil {
+		return nil, &codex.ControllerError{Kind: codex.ErrorTransport, Method: operation, Message: "controller is unavailable", DefiniteNoEffect: true}
+	}
+	if threadID != expected {
+		return nil, &codex.ControllerError{Kind: codex.ErrorProtocol, Method: operation, Message: "native thread does not match the binding", DefiniteNoEffect: true}
+	}
+	return controller, nil
+}
+
+func (deferred *deferredCodexController) Read(ctx context.Context, threadID string, includeTurns bool) (codex.Thread, error) {
+	controller, err := deferred.controller(ctx, threadID, "thread/read")
+	if err != nil {
+		return codex.Thread{}, err
+	}
+	return controller.Read(ctx, threadID, includeTurns)
+}
+
+func (deferred *deferredCodexController) Steer(ctx context.Context, threadID, turnID, correlation, text string) (codex.SteerReceipt, error) {
+	controller, err := deferred.controller(ctx, threadID, "turn/steer")
+	if err != nil {
+		return codex.SteerReceipt{}, err
+	}
+	return controller.Steer(ctx, threadID, turnID, correlation, text)
+}
+
+func canonicalNativeID(value string) bool {
+	parsed, err := uuid.Parse(value)
+	return err == nil && parsed.String() == value
 }
 
 func resolveExecutable(value, fallback string) (string, error) {
@@ -105,3 +232,5 @@ func resolveExecutable(value, fallback string) (string, error) {
 }
 
 var _ CodexRuntime = (*LocalCodexRuntime)(nil)
+var _ CodexControlPlane = (*localCodexControl)(nil)
+var _ codexdriver.Controller = (*deferredCodexController)(nil)
