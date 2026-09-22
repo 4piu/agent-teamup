@@ -2,7 +2,9 @@ package opencode
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,7 +31,13 @@ func TestBootstrapInstallUpdateIdempotentAndUninstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range [][]byte{[]byte(`const teamupExecutable = "/opt/teamup/bin/teamup";`), []byte(`ctx.tool.transform`), []byte(`context.sessionID`), []byte(`connector", "opencode", "tool`)} {
+	for _, expected := range [][]byte{
+		[]byte(`const teamupExecutable = "/opt/teamup/bin/teamup";`),
+		[]byte(`ctx.tool.transform`), []byte(`ctx.session.hook("prompt"`), []byte(`ctx.event.subscribe`),
+		[]byte(`context.sessionID`), []byte(`["connector", "opencode", "bridge"]`),
+		[]byte(`delivery: claimed.delivery`), []byte(`resume: true`), []byte(`session.inbox.delivered`),
+		[]byte(`return async () =>`),
+	} {
 		if !bytes.Contains(installed, expected) {
 			t.Fatalf("plugin missing %s", expected)
 		}
@@ -127,5 +135,279 @@ func TestOwnedPluginRejectsModification(t *testing.T) {
 	modified := append(append([]byte(nil), generated...), []byte("// changed\n")...)
 	if _, owned := ownedPluginExecutable(modified); owned {
 		t.Fatal("modified plugin retained ownership")
+	}
+}
+
+func TestGeneratedPluginHasValidJavaScriptSyntax(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is unavailable")
+	}
+	body, err := renderPluginBody("/opt/teamup/bin/teamup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "teamup.mjs")
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command(node, "--check", path).CombinedOutput(); err != nil {
+		t.Fatalf("generated plugin syntax: %v\n%s", err, output)
+	}
+}
+
+func TestGeneratedPluginKeepsOneRootBridgeAndRejectsSubagents(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is unavailable")
+	}
+	root := t.TempDir()
+	frames := filepath.Join(root, "frames.ndjson")
+	fakeTeamup := filepath.Join(root, "teamup")
+	bridgeScript := `#!/usr/bin/env node
+const fs = require("node:fs");
+const frames = process.env.TEAMUP_TEST_FRAMES;
+let input = "";
+function write(frame) { process.stdout.write(JSON.stringify(frame) + "\n"); }
+function response(id, payload) { write({ version: 1, kind: "response", id, payload }); }
+process.stdin.on("data", (chunk) => {
+  input += chunk.toString("utf8");
+  for (;;) {
+    const newline = input.indexOf("\n");
+    if (newline < 0) return;
+    const line = input.slice(0, newline);
+    input = input.slice(newline + 1);
+    if (!line) continue;
+    const frame = JSON.parse(line);
+    fs.appendFileSync(frames, JSON.stringify(frame) + "\n");
+    if (frame.kind === "hello") {
+      write({ version: 1, kind: "event", method: "bridge.ready", payload: { adapter_id: "teamup.opencode", adapter_version: "1", native_subject: frame.payload.session_id, chat_enabled: true } });
+    } else if (frame.kind === "goodbye") {
+      process.exit(0);
+    } else if (frame.method === "bridge.ping") {
+      response(frame.id, { ok: true, chat_enabled: true });
+    } else if (frame.method === "chat.onboard") {
+      response(frame.id, { member_id: "mem_open", native_subject: "ses_0123456789abcdefghijklmnop", channel_ids: ["chn_global"], instructions: [{ channel_id: "chn_global", text: "coordinate", revision: 1 }] });
+    } else if (frame.method === "chat.instruction_updates") {
+      response(frame.id, { changed: false });
+    } else if (frame.method === "chat.status") {
+      response(frame.id, { attached: true, member_id: "mem_open" });
+    } else if (frame.method === "delivery.claim") {
+      response(frame.id, { delivery: null });
+    } else if (frame.method === "session.signal") {
+      response(frame.id, { recorded: true });
+    } else {
+      write({ version: 1, kind: "response", id: frame.id, error: { code: "request_failed", message: "unexpected method" } });
+    }
+  }
+});
+`
+	if err := os.WriteFile(fakeTeamup, []byte(bridgeScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body, err := renderPluginBody(fakeTeamup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin := filepath.Join(root, "teamup.mjs")
+	if err := os.WriteFile(plugin, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	driver := filepath.Join(root, "driver.mjs")
+	driverSource := `import { pathToFileURL } from "node:url";
+const root = process.env.TEAMUP_TEST_ROOT;
+const rootID = "ses_0123456789abcdefghijklmnop";
+const childID = "ses_child0123456789abcdefghijkl";
+const plugin = (await import(pathToFileURL(process.env.TEAMUP_TEST_PLUGIN).href)).default;
+const tools = new Map();
+let promptHook;
+const dormantEvents = (signal) => ({ async *[Symbol.asyncIterator]() { await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true })); } });
+const ctx = {
+  location: { directory: root, project: { canonical: root } },
+  session: {
+    get: async ({ sessionID }) => ({ id: sessionID, parentID: sessionID === childID ? rootID : undefined, location: { directory: root } }),
+    prompt: async () => { throw new Error("unexpected native prompt"); },
+    hook: async (name, callback) => { if (name === "prompt") promptHook = callback; return { dispose: async () => {} }; },
+  },
+  event: { subscribe: ({ signal }) => dormantEvents(signal) },
+  tool: { transform: async (callback) => {
+    callback({ namespace: () => {}, add: (definition) => tools.set(definition.name, definition) });
+    return { dispose: async () => {} };
+  } },
+};
+const cleanup = await plugin.setup(ctx);
+const event = { sessionID: rootID, messageID: "msg_user", prompt: { text: "hello" }, delivery: "steer" };
+await promptHook(event);
+const status = await tools.get("status").execute({}, { sessionID: rootID, signal: new AbortController().signal });
+let childRejected = false;
+try { await tools.get("status").execute({}, { sessionID: childID, signal: new AbortController().signal }); } catch { childRejected = true; }
+await cleanup();
+process.stdout.write(JSON.stringify({ prompt: event.prompt.text, status: JSON.parse(status.content), childRejected }));
+`
+	if err := os.WriteFile(driver, []byte(driverSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(node, driver)
+	command.Dir = root
+	command.Env = append(os.Environ(),
+		"TEAMUP_TEST_ROOT="+root,
+		"TEAMUP_TEST_PLUGIN="+plugin,
+		"TEAMUP_TEST_FRAMES="+frames,
+	)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("generated plugin runtime: %v\n%s", err, output)
+	}
+	var result struct {
+		Prompt        string         `json:"prompt"`
+		Status        map[string]any `json:"status"`
+		ChildRejected bool           `json:"childRejected"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		t.Fatalf("decode plugin result: %v\n%s", err, output)
+	}
+	if !strings.Contains(result.Prompt, "Current pinned channel instructions") || result.Status["member_id"] != "mem_open" || !result.ChildRejected {
+		t.Fatalf("plugin result = %#v", result)
+	}
+	data, err := os.ReadFile(frames)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(data), `"kind":"hello"`) != 1 || !strings.Contains(string(data), `"kind":"goodbye"`) {
+		t.Fatalf("bridge frames = %s", data)
+	}
+}
+
+func TestGeneratedPluginExecutesNativeQueueAndCorrelatedSteer(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is unavailable")
+	}
+	root := t.TempDir()
+	frames := filepath.Join(root, "frames.ndjson")
+	fakeTeamup := filepath.Join(root, "teamup")
+	bridgeScript := `#!/usr/bin/env node
+const fs = require("node:fs");
+const frames = process.env.TEAMUP_TEST_FRAMES;
+const claims = [
+  { generation: "gen-1", delivery_id: "del_queue", prompt: "queue work", native_message_id: "msg_teamup_queue", delivery: "queue" },
+  { generation: "gen-1", delivery_id: "del_steer", prompt: "steer work", native_message_id: "msg_teamup_steer", delivery: "steer" },
+];
+let claim = 0;
+let input = "";
+function write(frame) { process.stdout.write(JSON.stringify(frame) + "\n"); }
+function response(id, payload) { write({ version: 1, kind: "response", id, payload }); }
+process.stdin.on("data", (chunk) => {
+  input += chunk.toString("utf8");
+  for (;;) {
+    const newline = input.indexOf("\n");
+    if (newline < 0) return;
+    const line = input.slice(0, newline);
+    input = input.slice(newline + 1);
+    if (!line) continue;
+    const frame = JSON.parse(line);
+    fs.appendFileSync(frames, JSON.stringify(frame) + "\n");
+    if (frame.kind === "hello") write({ version: 1, kind: "event", method: "bridge.ready", payload: { adapter_id: "teamup.opencode", adapter_version: "1", native_subject: frame.payload.session_id, chat_enabled: true } });
+    else if (frame.kind === "goodbye") process.exit(0);
+    else if (frame.method === "bridge.ping") response(frame.id, { ok: true, chat_enabled: true });
+    else if (frame.method === "chat.onboard") response(frame.id, { member_id: "mem_open", native_subject: "ses_0123456789abcdefghijklmnop", channel_ids: ["chn_global"], instructions: [] });
+    else if (frame.method === "chat.instruction_updates") response(frame.id, { changed: false });
+    else if (frame.method === "chat.status") response(frame.id, { attached: true, member_id: "mem_open" });
+    else if (frame.method === "delivery.claim") response(frame.id, { delivery: claims[claim++] ?? null });
+    else if (frame.method === "delivery.effect_started") response(frame.id, { accepted: true });
+    else if (frame.method === "delivery.finish") response(frame.id, { recorded: true });
+    else if (frame.method === "session.signal") response(frame.id, { recorded: true });
+    else write({ version: 1, kind: "response", id: frame.id, error: { code: "request_failed", message: "unexpected method" } });
+  }
+});
+`
+	if err := os.WriteFile(fakeTeamup, []byte(bridgeScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body, err := renderPluginBody(fakeTeamup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin := filepath.Join(root, "teamup.mjs")
+	if err := os.WriteFile(plugin, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	driver := filepath.Join(root, "driver.mjs")
+	driverSource := `import fs from "node:fs";
+import { pathToFileURL } from "node:url";
+const root = process.env.TEAMUP_TEST_ROOT;
+const frames = process.env.TEAMUP_TEST_FRAMES;
+const sessionID = "ses_0123456789abcdefghijklmnop";
+const plugin = (await import(pathToFileURL(process.env.TEAMUP_TEST_PLUGIN).href)).default;
+const tools = new Map();
+const queuedEvents = [];
+let eventWake;
+let promptHook;
+const nativeCalls = [];
+function publish(event) { queuedEvents.push(event); if (eventWake) { const wake = eventWake; eventWake = undefined; wake(); } }
+function eventStream(signal) { return { async *[Symbol.asyncIterator]() {
+  while (!signal.aborted) {
+    if (queuedEvents.length > 0) { yield queuedEvents.shift(); continue; }
+    await new Promise((resolve) => { eventWake = resolve; signal.addEventListener("abort", resolve, { once: true }); });
+  }
+} }; }
+const ctx = {
+  location: { directory: root, project: { canonical: root } },
+  session: {
+    get: async ({ sessionID: id }) => ({ id, location: { directory: root } }),
+    hook: async (name, callback) => { if (name === "prompt") promptHook = callback; return { dispose: async () => {} }; },
+    prompt: async (input) => {
+      const event = { sessionID: input.sessionID, messageID: input.id, prompt: { text: input.text }, metadata: input.metadata, delivery: input.delivery };
+      await promptHook(event);
+      nativeCalls.push({ ...input, effectiveText: event.prompt.text });
+      if (input.delivery === "steer") publish({ type: "session.inbox.delivered", data: { sessionID: input.sessionID, inboxID: input.id } });
+      return { id: input.id, sessionID: input.sessionID, type: "user", delivery: input.delivery, payload: { text: event.prompt.text } };
+    },
+  },
+  event: { subscribe: ({ signal }) => eventStream(signal) },
+  tool: { transform: async (callback) => { callback({ namespace: () => {}, add: (definition) => tools.set(definition.name, definition) }); return { dispose: async () => {} }; } },
+};
+const cleanup = await plugin.setup(ctx);
+await tools.get("status").execute({}, { sessionID, signal: new AbortController().signal });
+const deadline = Date.now() + 4000;
+while (Date.now() < deadline) {
+  const data = fs.existsSync(frames) ? fs.readFileSync(frames, "utf8") : "";
+  if ((data.match(/\"method\":\"delivery.finish\"/g) ?? []).length >= 2) break;
+  await new Promise((resolve) => setTimeout(resolve, 25));
+}
+await cleanup();
+process.stdout.write(JSON.stringify({ nativeCalls }));
+`
+	if err := os.WriteFile(driver, []byte(driverSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(node, driver)
+	command.Dir = root
+	command.Env = append(os.Environ(), "TEAMUP_TEST_ROOT="+root, "TEAMUP_TEST_PLUGIN="+plugin, "TEAMUP_TEST_FRAMES="+frames)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("generated delivery runtime: %v\n%s", err, output)
+	}
+	var result struct {
+		NativeCalls []struct {
+			ID       string `json:"id"`
+			Delivery string `json:"delivery"`
+			Resume   bool   `json:"resume"`
+		} `json:"nativeCalls"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		t.Fatalf("decode delivery result: %v\n%s", err, output)
+	}
+	if len(result.NativeCalls) != 2 || result.NativeCalls[0].ID != "msg_teamup_queue" || result.NativeCalls[0].Delivery != "queue" || !result.NativeCalls[0].Resume ||
+		result.NativeCalls[1].ID != "msg_teamup_steer" || result.NativeCalls[1].Delivery != "steer" || !result.NativeCalls[1].Resume {
+		t.Fatalf("native calls = %#v", result.NativeCalls)
+	}
+	data, err := os.ReadFile(frames)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"outcome":"succeeded","native_message_id":"msg_teamup_queue","delivery":"queue"`) ||
+		!strings.Contains(string(data), `"outcome":"succeeded","native_message_id":"msg_teamup_steer","delivery":"steer"`) {
+		t.Fatalf("delivery frames = %s", data)
 	}
 }

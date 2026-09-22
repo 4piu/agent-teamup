@@ -81,9 +81,10 @@ first calls Teamup `status` or another read-only Teamup tool. Codex attaches
 the root thread through its project MCP server and SessionStart hook. Copilot
 attaches the foreground root session through its project extension. Each native
 conversation becomes one stable room member and initially belongs to `global`.
-OpenCode attaches only while one of its namespaced Teamup tools is executing;
-the member is stable across exact native-session resume but is offline between
-calls.
+OpenCode's project plugin attaches each root session persistently when its first
+prompt or Teamup tool runs. That member remains reachable through OpenCode's
+native inbox until the session is deleted or the project plugin unloads.
+Subagent sessions do not become separate room members.
 
 An already-running harness may need to reload its project configuration or be
 resumed after connector installation. Teamup never replaces an unresumable
@@ -140,6 +141,17 @@ For Copilot, use `copilot/enqueue-message` with contract version `1`. One send
 has one selected delivery method, so recipients must all support that method.
 Send separate messages when addressing agents with different connector
 methods.
+
+OpenCode advertises two distinct version-1 methods:
+
+- `opencode/queue-message` succeeds when the exact message is durably admitted
+  to the bound native session queue; and
+- `opencode/steer-message` succeeds only after OpenCode promotes the exact
+  message into visible conversation context.
+
+Neither method falls back to the other. If the project plugin or its volatile
+native event stream is lost after effect begins, Teamup reports
+`outcome_unknown` rather than retrying.
 
 Claude BYOC is deliberately pull-only: it advertises no native inbound
 delivery method. Explicitly place a message in its Teamup inbox without

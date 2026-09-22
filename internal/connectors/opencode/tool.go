@@ -26,9 +26,9 @@ func newLocalRoom(parent context.Context, subject string) (room, error) {
 	})
 }
 
-// RunTool performs one bounded room operation for the exact session ID supplied
-// by OpenCode's tool executor context. The room session intentionally closes
-// after the call, so this first profile is truthful pull-on-call participation.
+// RunTool preserves compatibility with the first generated plugin by performing
+// one bounded room operation for the exact session ID supplied by OpenCode's
+// tool executor context. Current plugins use RunBridge for persistent presence.
 func RunTool(ctx context.Context, input io.Reader, output io.Writer, sessionID, method string) error {
 	return runTool(ctx, input, output, sessionID, method, newLocalRoom)
 }

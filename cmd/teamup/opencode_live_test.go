@@ -6,11 +6,322 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+)
+
+func TestLiveOpenCodePersistentNativeQueueAndSteer(t *testing.T) {
+	if os.Getenv("TEAMUP_RUN_OPENCODE_NATIVE_LIVE") != "1" {
+		t.Skip("set TEAMUP_RUN_OPENCODE_NATIVE_LIVE=1 to run the model-free OpenCode native-delivery gate")
+	}
+	if testing.Short() {
+		t.Skip("skipping live OpenCode gate in short mode")
+	}
+	if _, err := exec.LookPath("opencode"); err != nil {
+		t.Skip("opencode is not installed")
+	}
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "opencode-native-live")
+	harness.deferDown(t, projectPath)
+	harness.mustRun(t, projectPath, "connector", "opencode", "install")
+	harness.mustRun(t, projectPath, "server", "up", "-d")
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	_ = listener.Close()
+	password := "teamup-opencode-native-live"
+	logFile, err := os.CreateTemp(harness.root, "opencode-serve-*.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer logFile.Close()
+	command := exec.Command("opencode", "serve", "--hostname", "127.0.0.1", "--port", fmt.Sprint(port))
+	command.Dir = projectPath
+	command.Env = replaceEnvironment(harness.env, []string{
+		"PWD=" + projectPath, "OPENCODE_SERVER_PASSWORD=" + password,
+	}, "PWD", "OPENCODE_SERVER_PASSWORD")
+	command.Stdout, command.Stderr = logFile, logFile
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- command.Wait() }()
+	t.Cleanup(func() {
+		if command.Process != nil {
+			_ = command.Process.Signal(os.Interrupt)
+		}
+		select {
+		case <-waited:
+		case <-time.After(3 * time.Second):
+			if command.Process != nil {
+				_ = command.Process.Kill()
+			}
+			<-waited
+		}
+	})
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	client := &http.Client{Timeout: 5 * time.Second}
+	api := func(method, path string, input, output any) int {
+		t.Helper()
+		var body io.Reader
+		if input != nil {
+			encoded, encodeErr := json.Marshal(input)
+			if encodeErr != nil {
+				t.Fatal(encodeErr)
+			}
+			body = bytes.NewReader(encoded)
+		}
+		request, requestErr := http.NewRequest(method, baseURL+path, body)
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		request.SetBasicAuth("opencode", password)
+		if input != nil {
+			request.Header.Set("Content-Type", "application/json")
+		}
+		response, requestErr := client.Do(request)
+		if requestErr != nil {
+			return 0
+		}
+		defer response.Body.Close()
+		data, readErr := io.ReadAll(response.Body)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if output != nil && len(data) > 0 {
+			if decodeErr := json.Unmarshal(data, output); decodeErr != nil {
+				t.Fatalf("decode OpenCode %s %s: %v; body=%s", method, path, decodeErr, data)
+			}
+		}
+		return response.StatusCode
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if api(http.MethodGet, "/api/info", nil, &map[string]any{}) == http.StatusOK {
+			break
+		}
+		select {
+		case processErr := <-waited:
+			waited <- processErr
+			logData, _ := os.ReadFile(logFile.Name())
+			t.Fatalf("OpenCode server exited early: %v\n%s", processErr, logData)
+		default:
+		}
+		if time.Now().After(deadline) {
+			logData, _ := os.ReadFile(logFile.Name())
+			t.Fatalf("OpenCode server did not become ready\n%s", logData)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	var created struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if status := api(http.MethodPost, "/api/session", map[string]any{
+		"title": "Teamup model-free native gate", "location": map[string]string{"directory": projectPath},
+	}, &created); status != http.StatusOK || created.Data.ID == "" {
+		t.Fatalf("create OpenCode session status=%d response=%+v", status, created)
+	}
+	sessionID := created.Data.ID
+	t.Cleanup(func() { _ = api(http.MethodDelete, "/api/session/"+sessionID, nil, nil) })
+	var admitted map[string]any
+	if status := api(http.MethodPost, "/api/session/"+sessionID+"/prompt", map[string]any{
+		"id": "msg_teamup_native_gate_attach", "text": "Attach Teamup without model execution.",
+		"delivery": "queue", "resume": false,
+	}, &admitted); status != http.StatusOK {
+		t.Fatalf("attach prompt status=%d response=%+v", status, admitted)
+	}
+
+	type memberDocument struct {
+		Members []struct {
+			ID          string `json:"id"`
+			Kind        string `json:"kind"`
+			Description string `json:"description"`
+			Online      bool   `json:"online"`
+		} `json:"members"`
+	}
+	memberID := ""
+	deadline = time.Now().Add(5 * time.Second)
+	for memberID == "" {
+		var members memberDocument
+		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &members); err != nil {
+			t.Fatal(err)
+		}
+		for _, member := range members.Members {
+			if member.Kind == "agent" && member.Description == "OpenCode persistent project-plugin conversation" && member.Online {
+				memberID = member.ID
+			}
+		}
+		if memberID == "" {
+			if time.Now().After(deadline) {
+				t.Fatal("persistent OpenCode member did not become online")
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
+	var secondCreated struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if status := api(http.MethodPost, "/api/session", map[string]any{
+		"title": "Teamup second root isolation gate", "location": map[string]string{"directory": projectPath},
+	}, &secondCreated); status != http.StatusOK || secondCreated.Data.ID == "" {
+		t.Fatalf("create second OpenCode session status=%d response=%+v", status, secondCreated)
+	}
+	secondSessionID := secondCreated.Data.ID
+	if status := api(http.MethodPost, "/api/session/"+secondSessionID+"/prompt", map[string]any{
+		"id": "msg_teamup_native_gate_second", "text": "Attach a second Teamup root without model execution.",
+		"delivery": "queue", "resume": false,
+	}, &map[string]any{}); status != http.StatusOK {
+		t.Fatalf("attach second root status=%d", status)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		var members memberDocument
+		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &members); err != nil {
+			t.Fatal(err)
+		}
+		onlineAgents := 0
+		for _, member := range members.Members {
+			if member.Kind == "agent" && member.Description == "OpenCode persistent project-plugin conversation" && member.Online {
+				onlineAgents++
+			}
+		}
+		if onlineAgents == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("two OpenCode roots did not create two online members: %+v", members)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if status := api(http.MethodDelete, "/api/session/"+secondSessionID, nil, nil); status != http.StatusNoContent {
+		t.Fatalf("delete second OpenCode session status=%d", status)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		var members memberDocument
+		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &members); err != nil {
+			t.Fatal(err)
+		}
+		onlineAgents, firstOnline := 0, false
+		for _, member := range members.Members {
+			if member.Kind == "agent" && member.Online {
+				onlineAgents++
+			}
+			if member.ID == memberID {
+				firstOnline = member.Online
+			}
+		}
+		if onlineAgents == 1 && firstOnline {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("deleting second OpenCode root disturbed first root: %+v", members)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	var channels struct {
+		Channels []struct{ ID, Name string } `json:"channels"`
+	}
+	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), &channels); err != nil {
+		t.Fatal(err)
+	}
+	channelID := ""
+	for _, channel := range channels.Channels {
+		if channel.Name == "global" {
+			channelID = channel.ID
+		}
+	}
+	if channelID == "" {
+		t.Fatal("global channel is missing")
+	}
+	snapshot := harness.mustRun(t, projectPath, "chat", "snapshot", "--json")
+	for _, method := range []string{QueueMethodIDForLive, SteerMethodIDForLive} {
+		if !strings.Contains(snapshot, `"method_id":"`+method+`"`) {
+			t.Fatalf("snapshot omitted %s: %s", method, snapshot)
+		}
+	}
+
+	for _, deliveryTest := range []struct {
+		method, marker, terminalCode string
+	}{
+		// Prove steer while the model-free session is idle. Its native delivered
+		// event is emitted before provider execution begins. Queue admission is
+		// deliberately second because its resumed turn may remain busy at an
+		// unavailable provider, which would correctly delay later steering.
+		{SteerMethodIDForLive, "OpenCode steer native gate.", "native_steer_delivered"},
+		{QueueMethodIDForLive, "OpenCode queue native gate.", "native_queue_admitted"},
+	} {
+		admissionJSON := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
+			"--to", memberID, "--text", deliveryTest.marker, "--delivery-method", deliveryTest.method,
+			"--contract-version", "1", "--delivery-arguments", `{}`, "--json")
+		var admission struct {
+			InitialDeliveries []struct {
+				ID string `json:"id"`
+			} `json:"initial_deliveries"`
+		}
+		if err := json.Unmarshal([]byte(admissionJSON), &admission); err != nil || len(admission.InitialDeliveries) != 1 {
+			t.Fatalf("delivery admission=%s err=%v", admissionJSON, err)
+		}
+		deliveryID := admission.InitialDeliveries[0].ID
+		deadline = time.Now().Add(5 * time.Second)
+		for {
+			shown := harness.mustRun(t, projectPath, "chat", "delivery", deliveryID, "--json")
+			if strings.Contains(shown, `"state":"succeeded"`) {
+				if !strings.Contains(shown, `"terminal_code":"`+deliveryTest.terminalCode+`"`) || !strings.Contains(shown, `"native_message_id":"msg_teamup_`) {
+					t.Fatalf("invalid successful delivery: %s", shown)
+				}
+				break
+			}
+			if strings.Contains(shown, `"state":"failed"`) || strings.Contains(shown, `"state":"outcome_unknown"`) || time.Now().After(deadline) {
+				t.Fatalf("OpenCode %s delivery did not succeed: %s", deliveryTest.method, shown)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
+
+	if status := api(http.MethodDelete, "/api/session/"+sessionID, nil, nil); status != http.StatusNoContent {
+		t.Fatalf("delete OpenCode session status=%d", status)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		var members memberDocument
+		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &members); err != nil {
+			t.Fatal(err)
+		}
+		offline := false
+		for _, member := range members.Members {
+			if member.ID == memberID {
+				offline = !member.Online
+			}
+		}
+		if offline {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("deleted OpenCode session left its Teamup bridge online")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+const (
+	QueueMethodIDForLive = "opencode/queue-message"
+	SteerMethodIDForLive = "opencode/steer-message"
 )
 
 func TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation(t *testing.T) {
@@ -137,7 +448,7 @@ func countOpenCodeMembers(t *testing.T, harness *runtimeHarness, projectPath str
 	}
 	count := 0
 	for _, member := range document.Members {
-		if member.Kind == "agent" && member.Description == "OpenCode project-plugin conversation" {
+		if member.Kind == "agent" && member.Description == "OpenCode persistent project-plugin conversation" {
 			count++
 		}
 	}

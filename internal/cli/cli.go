@@ -212,7 +212,7 @@ func runCopilotConnector(args []string, stdin io.Reader, stdout, stderr io.Write
 
 func runOpenCodeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
-		return usageError(stderr, "usage: teamup connector opencode install|uninstall [--dry-run]")
+		return usageError(stderr, "usage: teamup connector opencode install|uninstall [--dry-run] | bridge")
 	}
 	if args[0] == "install" || args[0] == "uninstall" {
 		dryRun := len(args) == 2 && args[1] == "--dry-run"
@@ -229,11 +229,19 @@ func runOpenCodeConnector(args []string, stdin io.Reader, stdout, stderr io.Writ
 		}
 		return ExitOK
 	}
-	return usageError(stderr, "usage: teamup connector opencode install|uninstall [--dry-run]")
+	if len(args) == 1 && args[0] == "bridge" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := teamupopencode.RunBridge(ctx, stdin, stdout); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
+			return commandError(stderr, "run OpenCode connector bridge", err)
+		}
+		return ExitOK
+	}
+	return usageError(stderr, "usage: teamup connector opencode install|uninstall [--dry-run] | bridge")
 }
 
 func connectorUsage(stderr io.Writer) int {
-	return usageError(stderr, "usage: teamup connector claude install|uninstall [--dry-run]; teamup connector codex install|uninstall [--dry-run] | mcp; teamup connector copilot install|uninstall [--dry-run] | bridge; teamup connector opencode install|uninstall [--dry-run]")
+	return usageError(stderr, "usage: teamup connector claude install|uninstall [--dry-run]; teamup connector codex install|uninstall [--dry-run] | mcp; teamup connector copilot install|uninstall [--dry-run] | bridge; teamup connector opencode install|uninstall [--dry-run] | bridge")
 }
 
 func runClaudeAuthorization(install, dryRun bool, stdout, stderr io.Writer) int {

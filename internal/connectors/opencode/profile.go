@@ -29,8 +29,11 @@ type ProfileEvidence struct {
 var profileEvidence = ProfileEvidence{
 	AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 	Harness: "OpenCode", HarnessVersion: "2.0.10", Platform: "linux/amd64",
-	Surface:        "project-plugin pull-on-call conversations (no inbound delivery)",
-	EvidenceStatus: "passing", EvidenceDate: "2026-09-22", Methods: []MethodEvidence{},
+	Surface:        "persistent root-session project plugin with native durable inbox delivery",
+	EvidenceStatus: "passing", EvidenceDate: "2026-09-22", Methods: []MethodEvidence{
+		{MethodID: QueueMethodID, ContractVersion: 1, SuccessBoundary: "OpenCode durably admitted the exact message to the bound session queue."},
+		{MethodID: SteerMethodID, ContractVersion: 1, SuccessBoundary: "OpenCode promoted the exact message as steering input for the bound session."},
+	},
 }
 
 func Evidence() ProfileEvidence {

@@ -101,6 +101,15 @@ OpenCode project location after repair. If a managed launcher opens the wrong
 project on OpenCode `2.0.10`, verify that both its process working directory
 and `PWD` name the intended project.
 
+An attached OpenCode root session owns one child Teamup bridge. Deleting the
+native session or unloading the project plugin closes that bridge and makes the
+member offline; a later exact-session prompt or Teamup tool may reconnect the
+same member. If the OpenCode event stream fails, the connector stops its
+bridges instead of continuing to advertise an unprovable steer receipt. Reload
+the project location after checking OpenCode logs. A queue/steer delivery that
+had crossed its native effect fence remains `outcome_unknown` and is not
+automatically retried.
+
 ## Restore a pre-migration database snapshot
 
 Do not use this procedure for an ordinary crash. It is only for a failed or
