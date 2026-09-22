@@ -21,21 +21,6 @@ const (
 	threadIDMetaKey  = "threadId"
 )
 
-// Attachment is the stable Teamup identity created for one native Codex thread.
-type Attachment struct {
-	MemberID      string        `json:"member_id"`
-	NativeSubject string        `json:"native_subject"`
-	ChannelIDs    []string      `json:"channel_ids"`
-	Instructions  []Instruction `json:"instructions"`
-}
-
-type Instruction struct {
-	ChannelID string `json:"channel_id"`
-	Text      string `json:"text"`
-	Revision  int64  `json:"revision"`
-	Removed   bool   `json:"removed,omitempty"`
-}
-
 // Room is the project chat session owned by this MCP process.
 type Room interface {
 	Attachment() Attachment
