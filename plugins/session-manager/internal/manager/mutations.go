@@ -121,7 +121,7 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainControl(done.ID, &managedControl{controller: controller, plane: plane})
+	manager.retainControl(done.ID, newManagedControl(profile, binding.NativeLocator, preflight.AccountContext, controller, plane))
 	retained = true
 	planeRetained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
@@ -180,9 +180,19 @@ func (manager *NativeManager) release(ctx context.Context, request MutationReque
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the connector drain result could not be recorded")
 	}
 	idleCtx, cancelIdle := boundedContext(ctx, releaseStepTimeout)
-	thread, err = waitForIdleAfterDrain(idleCtx, control.controller, binding.NativeLocator)
+	if control.observeExternal {
+		thread, err = control.controller.Read(idleCtx, binding.NativeLocator, false)
+	} else {
+		thread, err = waitForIdleAfterDrain(idleCtx, control.controller, binding.NativeLocator)
+	}
 	cancelIdle()
-	if err != nil || thread.Status.Type != "idle" {
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "native idleness after connector drain could not be established")
+	}
+	if thread.Status.Type == "active" && control.observeExternal {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "turn_active", "an external client has an active native turn")
+	}
+	if thread.Status.Type != "idle" {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "native idleness after connector drain could not be established")
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "drain_observed", "controller_stop_requested"); err != nil {

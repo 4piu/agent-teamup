@@ -30,47 +30,52 @@ const (
 )
 
 type fakeNativeController struct {
-	mu               sync.Mutex
-	profile          config.Profile
-	threadID         string
-	correlation      string
-	preflightErr     error
-	accountErr       error
-	accountContext   string
-	accountContexts  []string
-	accountCalls     int
-	modelsErr        error
-	updateErr        error
-	models           []codex.ModelOption
-	resolveErr       error
-	resolveModel     string
-	resolveEffort    string
-	resolveCalls     int
-	resolvedRef      string
-	updateCalls      int
-	startErr         error
-	resumeErr        error
-	readStatus       string
-	readStatuses     []string
-	readTurns        []codex.Turn
-	readCalls        int
-	steerErr         error
-	steerCalls       int
-	steerThread      string
-	steerTurn        string
-	steerCorrelation string
-	steerText        string
-	closed           int
-	startCalls       int
-	resumeCalls      int
-	onboardingCalls  int
-	startWait        bool
-	resumeWait       bool
-	afterStart       func()
-	afterRead        func()
-	afterClose       func()
-	done             chan struct{}
-	exitOnce         sync.Once
+	mu                sync.Mutex
+	profile           config.Profile
+	threadID          string
+	correlation       string
+	preflightErr      error
+	accountErr        error
+	accountContext    string
+	accountContexts   []string
+	accountCalls      int
+	modelsErr         error
+	updateErr         error
+	models            []codex.ModelOption
+	resolveErr        error
+	resolveModel      string
+	resolveEffort     string
+	resolveCalls      int
+	resolvedRef       string
+	updateCalls       int
+	startErr          error
+	resumeErr         error
+	readErr           error
+	readStatus        string
+	readStatuses      []string
+	readTurns         []codex.Turn
+	readCalls         int
+	steerErr          error
+	steerCalls        int
+	steerThread       string
+	steerTurn         string
+	steerCorrelation  string
+	steerText         string
+	closed            int
+	startCalls        int
+	resumeCalls       int
+	onboardingCalls   int
+	startWait         bool
+	resumeWait        bool
+	afterStart        func()
+	afterRead         func()
+	afterClose        func()
+	done              chan struct{}
+	notify            chan struct{}
+	notificationSeq   uint64
+	notificationWaits int
+	notifications     []codex.Notification
+	exitOnce          sync.Once
 }
 
 func (controller *fakeNativeController) Preflight(context.Context, codex.PreflightOptions) (codex.PreflightObservation, error) {
@@ -129,6 +134,8 @@ func (controller *fakeNativeController) ResolveThreadReference(_ context.Context
 	return codex.Thread{ID: id, SessionID: id, CLIVersion: codex.PinnedVersion, CWD: cwd, Model: &model, ReasoningEffort: &effort, Source: "cli", Status: codex.ThreadStatus{Type: "notLoaded"}}, nil
 }
 func (controller *fakeNativeController) UpdateSettings(_ context.Context, threadID, model, effort string) (codex.SettingsObservation, error) {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
 	controller.updateCalls++
 	if controller.updateErr != nil {
 		return codex.SettingsObservation{}, controller.updateErr
@@ -187,7 +194,11 @@ func (controller *fakeNativeController) WaitTurnTerminal(context.Context, string
 func (controller *fakeNativeController) Read(_ context.Context, threadID string, includeTurns bool) (codex.Thread, error) {
 	controller.mu.Lock()
 	correlation := controller.correlation
-	controller.mu.Unlock()
+	if controller.readErr != nil {
+		err := controller.readErr
+		controller.mu.Unlock()
+		return codex.Thread{}, err
+	}
 	status := controller.readStatus
 	if controller.readCalls < len(controller.readStatuses) {
 		status = controller.readStatuses[controller.readCalls]
@@ -197,20 +208,80 @@ func (controller *fakeNativeController) Read(_ context.Context, threadID string,
 		status = "idle"
 	}
 	model, effort := controller.profile.Model, controller.profile.ReasoningEffort
-	thread := codex.Thread{ID: threadID, SessionID: threadID, CLIVersion: codex.PinnedVersion, CWD: controller.profile.Workspace, Model: &model, ReasoningEffort: &effort, Source: "appServer", Status: codex.ThreadStatus{Type: status}}
+	workspace := controller.profile.Workspace
+	readTurns := append([]codex.Turn(nil), controller.readTurns...)
+	afterRead := controller.afterRead
+	controller.afterRead = nil
+	controller.mu.Unlock()
+	thread := codex.Thread{ID: threadID, SessionID: threadID, CLIVersion: codex.PinnedVersion, CWD: workspace, Model: &model, ReasoningEffort: &effort, Source: "appServer", Status: codex.ThreadStatus{Type: status}}
 	if includeTurns {
-		if controller.readTurns != nil {
-			thread.Turns = append([]codex.Turn(nil), controller.readTurns...)
+		if readTurns != nil {
+			thread.Turns = readTurns
 		} else {
 			items, _ := json.Marshal([]map[string]any{{"type": "userMessage", "clientId": correlation}})
 			thread.Turns = []codex.Turn{{ID: nativeTurn, Status: "completed", Items: items}}
 		}
 	}
-	if controller.afterRead != nil {
-		controller.afterRead()
-		controller.afterRead = nil
+	if afterRead != nil {
+		afterRead()
 	}
 	return thread, nil
+}
+
+func (controller *fakeNativeController) NotificationCursor() uint64 {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	return controller.notificationSeq
+}
+
+func (controller *fakeNativeController) WaitNotificationAfter(ctx context.Context, cursor uint64) (codex.Notification, error) {
+	controller.mu.Lock()
+	controller.notificationWaits++
+	controller.mu.Unlock()
+	for {
+		controller.mu.Lock()
+		if cursor > controller.notificationSeq {
+			controller.mu.Unlock()
+			return codex.Notification{}, errors.New("notification cursor is ahead")
+		}
+		if len(controller.notifications) > 0 && controller.notifications[0].Sequence > cursor+1 {
+			controller.mu.Unlock()
+			return codex.Notification{}, errors.New("notification history gap")
+		}
+		for _, event := range controller.notifications {
+			if event.Sequence > cursor {
+				controller.mu.Unlock()
+				return event, nil
+			}
+		}
+		if controller.notify == nil {
+			controller.notify = make(chan struct{})
+		}
+		if controller.done == nil {
+			controller.done = make(chan struct{})
+		}
+		notify, done := controller.notify, controller.done
+		controller.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return codex.Notification{}, ctx.Err()
+		case <-done:
+			return codex.Notification{}, errors.New("controller closed")
+		case <-notify:
+		}
+	}
+}
+
+func (controller *fakeNativeController) emitNotification(method string, params any) {
+	raw, _ := json.Marshal(params)
+	controller.mu.Lock()
+	controller.notificationSeq++
+	controller.notifications = append(controller.notifications, codex.Notification{Sequence: controller.notificationSeq, Method: method, Params: raw})
+	if controller.notify != nil {
+		close(controller.notify)
+		controller.notify = make(chan struct{})
+	}
+	controller.mu.Unlock()
 }
 
 func (controller *fakeNativeController) Steer(_ context.Context, threadID, turnID, correlation, text string) (codex.SteerReceipt, error) {
@@ -471,6 +542,180 @@ func TestCodexManagerFailsClosedWhenAttachDescriptorCannotPublish(t *testing.T) 
 	if outcome.Terminal != "failed" || outcome.Code != "provider_unavailable" || runtime.publishCalls != 1 ||
 		len(runtime.controllers) != 1 || runtime.controllers[0].closed != 1 {
 		t.Fatalf("outcome=%+v publish=%d controllers=%+v", outcome, runtime.publishCalls, runtime.controllers)
+	}
+}
+
+func TestAttachableCodexObserverReconcilesExternalSettingsAndTurnState(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	profile := manager.config.Profiles["default"]
+	profile.AllowExternalClients = true
+	manager.config.Profiles["default"] = profile
+	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("attachable-observer"), Input: operations.SpawnInput{ProfileID: "default"},
+	}))
+	controller := runtime.controllers[0]
+	waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		controller.mu.Lock()
+		waits := controller.notificationWaits
+		controller.mu.Unlock()
+		return waits > 0 && binding.Revision == created.Revision
+	})
+
+	controller.mu.Lock()
+	controller.profile.Model = "terra"
+	controller.profile.ReasoningEffort = "medium"
+	controller.readStatus = "active"
+	controller.mu.Unlock()
+	controller.emitNotification("thread/settings/updated", map[string]any{"threadId": nativeThread})
+	working := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.Revision > created.Revision && binding.TurnState == "working" && binding.EffectiveSettings.Model != nil && *binding.EffectiveSettings.Model == "terra"
+	})
+	if working.AvailabilityCode != "busy" || working.RequestedSettings.Model == nil || *working.RequestedSettings.Model != "fixture-model" ||
+		working.MemberID != nativeMember || working.NativeLocator != nativeThread || working.EffectiveSettings.ReasoningEffort == nil || *working.EffectiveSettings.ReasoningEffort != "medium" {
+		t.Fatalf("external drift projection=%+v", working)
+	}
+
+	controller.mu.Lock()
+	controller.readStatus = "idle"
+	controller.mu.Unlock()
+	controller.emitNotification("turn/completed", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "completed"}})
+	idle := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.Revision > working.Revision && binding.TurnState == "idle"
+	})
+	if idle.AvailabilityCode != "ready" || idle.EffectiveSettings.Model == nil || *idle.EffectiveSettings.Model != "terra" {
+		t.Fatalf("idle reconciliation=%+v", idle)
+	}
+}
+
+func TestAttachableCodexObserverFailsUnknownThenRecoversFromStructuredRead(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	profile := manager.config.Profiles["default"]
+	profile.AllowExternalClients = true
+	manager.config.Profiles["default"] = profile
+	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("attachable-observer-unknown"), Input: operations.SpawnInput{ProfileID: "default"},
+	}))
+	controller := runtime.controllers[0]
+	waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		controller.mu.Lock()
+		waits := controller.notificationWaits
+		controller.mu.Unlock()
+		return waits > 0 && binding.Revision == created.Revision
+	})
+
+	controller.mu.Lock()
+	controller.readErr = errors.New("fixture read unavailable")
+	controller.mu.Unlock()
+	controller.emitNotification("thread/status/changed", map[string]any{})
+	unknown := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.Revision > created.Revision && binding.TurnState == "unknown" && binding.EffectiveSettings.Model == nil
+	})
+	if unknown.AvailabilityCode != "unknown" || unknown.RequestedSettings.Model == nil || *unknown.RequestedSettings.Model != "fixture-model" {
+		t.Fatalf("unknown observation=%+v", unknown)
+	}
+
+	controller.mu.Lock()
+	controller.readErr = nil
+	controller.readStatus = "idle"
+	controller.mu.Unlock()
+	controller.emitNotification("thread/status/changed", map[string]any{"threadId": nativeThread})
+	recovered := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.Revision > unknown.Revision && binding.TurnState == "idle" && binding.EffectiveSettings.Model != nil
+	})
+	if recovered.AvailabilityCode != "ready" || recovered.EffectiveSettings.Model == nil || *recovered.EffectiveSettings.Model != "fixture-model" {
+		t.Fatalf("recovered observation=%+v", recovered)
+	}
+}
+
+func TestAttachableCodexObserverRetriesAfterConcurrentCommandReservation(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	profile := manager.config.Profiles["default"]
+	profile.AllowExternalClients = true
+	manager.config.Profiles["default"] = profile
+	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("attachable-observer-reservation"), Input: operations.SpawnInput{ProfileID: "default"},
+	}))
+	controller := runtime.controllers[0]
+	waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		controller.mu.Lock()
+		waits := controller.notificationWaits
+		controller.mu.Unlock()
+		return waits > 0 && binding.Revision == created.Revision
+	})
+	current, err := state.Get(context.Background(), created.BindingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserved, _, _, err := state.Reserve(context.Background(), store.MutationRequest{
+		CommandID: "cmd_attachable_observer_reserved", InputDigest: testDigest("attachable-observer-reserved"), BindingID: created.BindingID,
+		Operation: "worker.configure", ExpectedRevision: current.Revision, TargetSettings: &current.RequestedSettings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller.mu.Lock()
+	controller.profile.Model = "terra"
+	controller.profile.ReasoningEffort = "medium"
+	controller.readStatus = "active"
+	controller.mu.Unlock()
+	controller.emitNotification("turn/started", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "inProgress"}})
+	time.Sleep(30 * time.Millisecond)
+	stillReserved, err := state.Get(context.Background(), created.BindingID)
+	if err != nil || stillReserved.ActiveCommandID != "cmd_attachable_observer_reserved" || stillReserved.Revision != reserved.Revision {
+		t.Fatalf("observer disturbed reservation: %+v err=%v", stillReserved, err)
+	}
+	failed, err := state.Complete(context.Background(), "cmd_attachable_observer_reserved", "failed", store.Patch{
+		FailureCode: "provider_unavailable", FailureSummary: "fixture definite no effect",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconciled := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.Revision > failed.Revision && binding.ActiveCommandID == "" && binding.TurnState == "working" &&
+			binding.EffectiveSettings.Model != nil && *binding.EffectiveSettings.Model == "terra"
+	})
+	if reconciled.AvailabilityCode != "busy" || reconciled.RequestedSettings.Model == nil || *reconciled.RequestedSettings.Model != "fixture-model" {
+		t.Fatalf("post-reservation reconciliation=%+v", reconciled)
+	}
+}
+
+func TestAttachableCodexReleaseRefusesExternalTurnAfterDrain(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	profile := manager.config.Profiles["default"]
+	profile.AllowExternalClients = true
+	manager.config.Profiles["default"] = profile
+	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("attachable-release-active"), Input: operations.SpawnInput{ProfileID: "default"},
+	}))
+	controller := runtime.controllers[0]
+	waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		controller.mu.Lock()
+		waits := controller.notificationWaits
+		controller.mu.Unlock()
+		return waits > 0 && binding.Revision == created.Revision
+	})
+	controller.mu.Lock()
+	reads := controller.readCalls
+	controller.readStatuses = append(make([]string, reads), "idle", "active")
+	controller.readCalls = reads
+	controller.mu.Unlock()
+
+	outcome := manager.Mutate(context.Background(), MutationRequest{
+		CommandID: "cmd_attachable_release_active", InputDigest: testDigest("attachable-release-active-command"), Operation: "controller.release",
+		Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: created.Revision},
+	})
+	if outcome.Terminal != "failed" || outcome.Code != "turn_active" {
+		t.Fatalf("release outcome=%+v", outcome)
+	}
+	controller.mu.Lock()
+	closed := controller.closed
+	controller.mu.Unlock()
+	if closed != 0 || runtime.lifecycles[0].drains != 1 || runtime.planes[0].closed {
+		t.Fatalf("active external turn was disturbed: closed=%d drains=%d plane_closed=%v", closed, runtime.lifecycles[0].drains, runtime.planes[0].closed)
+	}
+	stored, err := state.Get(context.Background(), created.BindingID)
+	if err != nil || stored.ControllerState != "ready" || stored.ActiveCommandID != "" {
+		t.Fatalf("retained binding=%+v err=%v", stored, err)
 	}
 }
 
@@ -1038,6 +1283,11 @@ func nativeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeRunt
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = manager.CloseOwned(ctx)
+	})
 	return manager, state, runtime
 }
 
@@ -1051,6 +1301,21 @@ func successfulProjection(t *testing.T, outcome service.Outcome) store.PublicBin
 		t.Fatalf("result type=%T value=%+v", outcome.Result, outcome.Result)
 	}
 	return projection
+}
+
+func waitForStoredBinding(t *testing.T, state *store.Store, bindingID string, predicate func(store.Binding) bool) store.Binding {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		binding, err := state.Get(context.Background(), bindingID)
+		if err == nil && predicate(binding) {
+			return binding
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for binding %s: binding=%+v err=%v", bindingID, binding, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func testDigest(value string) string {

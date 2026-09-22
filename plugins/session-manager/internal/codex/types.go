@@ -10,6 +10,11 @@ import (
 
 const PinnedVersion = "0.153.4"
 
+// ValidThreadID reports whether value is the canonical native thread identity
+// accepted by the pinned App Server contract. It lets manager-side observers
+// validate notification routing without duplicating the identity grammar.
+func ValidThreadID(value string) bool { return canonicalID.MatchString(value) }
+
 type ErrorKind string
 
 const (

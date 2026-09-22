@@ -158,7 +158,7 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainControl(done.ID, &managedControl{controller: controller, plane: plane})
+	manager.retainControl(done.ID, newManagedControl(profile, thread.ID, preflight.AccountContext, controller, plane))
 	retained = true
 	planeRetained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}

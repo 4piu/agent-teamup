@@ -75,6 +75,14 @@ type codexAttachPublisher interface {
 	PublishAttach(config.Profile, string, CodexController) error
 }
 
+// codexNotificationObserver is optional because only the attachable App Server
+// topology needs to observe mutations made by another client. Observation is
+// non-destructive so request-specific notification waiters remain independent.
+type codexNotificationObserver interface {
+	NotificationCursor() uint64
+	WaitNotificationAfter(context.Context, uint64) (codex.Notification, error)
+}
+
 // ClaudeController is intentionally separate from CodexController. Claude's
 // managed surface is one persistent stream rather than an app-server client,
 // and only the operations proven for that stream belong here.
@@ -166,8 +174,13 @@ type NativeManager struct {
 }
 
 type managedControl struct {
-	controller CodexController
-	plane      CodexControlPlane
+	controller      CodexController
+	plane           CodexControlPlane
+	observeExternal bool
+	threadID        string
+	workspace       string
+	sandbox         string
+	accountContext  string
 }
 
 type managedClaudeControl struct {
@@ -346,7 +359,7 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainControl(done.ID, &managedControl{controller: controller, plane: plane})
+	manager.retainControl(done.ID, newManagedControl(profile, threadID, preflight.AccountContext, controller, plane))
 	retained = true
 	planeRetained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
@@ -594,6 +607,13 @@ func effectiveSettings(observation codex.ControllerObservation, account string) 
 		settings.ReasoningEffort = &value
 	}
 	return settings
+}
+
+func newManagedControl(profile config.Profile, threadID, account string, controller CodexController, plane CodexControlPlane) *managedControl {
+	return &managedControl{
+		controller: controller, plane: plane, observeExternal: profile.AllowExternalClients,
+		threadID: threadID, workspace: profile.Workspace, sandbox: profile.Sandbox, accountContext: account,
+	}
 }
 
 func (manager *NativeManager) publishAttach(profile config.Profile, bindingID string, controller CodexController) error {

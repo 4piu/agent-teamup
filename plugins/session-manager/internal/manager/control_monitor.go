@@ -2,9 +2,11 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
@@ -13,6 +15,167 @@ func (manager *NativeManager) retainControl(bindingID string, control *managedCo
 	manager.controls[bindingID] = control
 	manager.mu.Unlock()
 	go manager.observeControllerExit(bindingID, control)
+	if observer, ok := control.controller.(codexNotificationObserver); control.observeExternal && ok {
+		go manager.observeCodexExternalMutations(bindingID, control, observer)
+	}
+}
+
+func (manager *NativeManager) observeCodexExternalMutations(bindingID string, control *managedControl, observer codexNotificationObserver) {
+	// Register the cursor before the initial read. Any mutation racing that read
+	// is then present in the non-destructive history and cannot be missed.
+	cursor := observer.NotificationCursor()
+	if !manager.reconcileCodexAuthoritativeRead(bindingID, control) {
+		return
+	}
+	for {
+		event, err := observer.WaitNotificationAfter(context.Background(), cursor)
+		if err != nil {
+			if !manager.codexControlRetained(bindingID, control) || channelClosed(control.controller.Done()) {
+				return
+			}
+			if native, ok := codex.AsControllerError(err); ok && native.Kind == codex.ErrorTransport {
+				// A terminal notification stream cannot be repaired by moving the
+				// cursor. Persist unknown once and leave process/controller cleanup
+				// to the existing Done monitor or an explicit manager shutdown.
+				_ = manager.reconcileCodexUnknown(bindingID, control)
+				return
+			}
+			// A history gap or malformed observer state invalidates the cached
+			// axes first. A fresh exact read is the structured reconciliation
+			// boundary; it may make them known again without native mutation.
+			if !manager.reconcileCodexUnknown(bindingID, control) {
+				return
+			}
+			cursor = observer.NotificationCursor()
+			if !manager.reconcileCodexAuthoritativeRead(bindingID, control) {
+				return
+			}
+			continue
+		}
+		cursor = event.Sequence
+		if !codexDriftNotification(event.Method) {
+			continue
+		}
+		var params struct {
+			ThreadID string `json:"threadId"`
+		}
+		if json.Unmarshal(event.Params, &params) != nil || !codex.ValidThreadID(params.ThreadID) {
+			if !manager.reconcileCodexUnknown(bindingID, control) || !manager.reconcileCodexAuthoritativeRead(bindingID, control) {
+				return
+			}
+			continue
+		}
+		if params.ThreadID != control.threadID {
+			continue
+		}
+		if !manager.reconcileCodexAuthoritativeRead(bindingID, control) {
+			return
+		}
+	}
+}
+
+func codexDriftNotification(method string) bool {
+	switch method {
+	case "thread/settings/updated", "thread/status/changed", "turn/started", "turn/completed":
+		return true
+	default:
+		return false
+	}
+}
+
+func (manager *NativeManager) reconcileCodexAuthoritativeRead(bindingID string, control *managedControl) bool {
+	for {
+		if !manager.codexControlRetained(bindingID, control) || channelClosed(control.controller.Done()) {
+			return false
+		}
+		readCtx, cancelRead := context.WithTimeout(context.Background(), releaseStepTimeout)
+		thread, err := control.controller.Read(readCtx, control.threadID, false)
+		cancelRead()
+		turnState := "unknown"
+		var effective *store.Settings
+		if err == nil && thread.ID == control.threadID && thread.CWD == control.workspace && thread.Model != nil && thread.ReasoningEffort != nil {
+			switch thread.Status.Type {
+			case "idle":
+				turnState = "idle"
+			case "active":
+				turnState = "working"
+			}
+			if turnState != "unknown" {
+				now := time.Now().UTC().Format(time.RFC3339Nano)
+				model, effort := *thread.Model, *thread.ReasoningEffort
+				sandbox, account := control.sandbox, control.accountContext
+				effective = &store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, AccountContext: &account, ObservedAt: &now}
+			}
+		}
+		result := manager.persistCodexObservation(bindingID, control, turnState, effective)
+		if result != observationRetryRead {
+			return result == observationStored
+		}
+	}
+}
+
+func (manager *NativeManager) reconcileCodexUnknown(bindingID string, control *managedControl) bool {
+	for {
+		result := manager.persistCodexObservation(bindingID, control, "unknown", nil)
+		if result != observationRetryRead {
+			return result == observationStored
+		}
+	}
+}
+
+type observationResult uint8
+
+const (
+	observationStopped observationResult = iota
+	observationStored
+	observationRetryRead
+)
+
+func (manager *NativeManager) persistCodexObservation(bindingID string, control *managedControl, turnState string, effective *store.Settings) observationResult {
+	if !manager.codexControlRetained(bindingID, control) || channelClosed(control.controller.Done()) {
+		return observationStopped
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), persistenceTimeout)
+	binding, err := manager.store.Get(ctx, bindingID)
+	if err == nil && manager.codexControlRetained(bindingID, control) {
+		_, err = manager.store.ReconcileLiveObservation(ctx, bindingID, binding.Revision, turnState, effective)
+	}
+	cancel()
+	if err == nil {
+		return observationStored
+	}
+	if errors.Is(err, store.ErrReserved) || errors.Is(err, store.ErrRevision) {
+		if manager.waitCodexObservationRetry(bindingID, control) {
+			return observationRetryRead
+		}
+	}
+	return observationStopped
+}
+
+func (manager *NativeManager) codexControlRetained(bindingID string, control *managedControl) bool {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	return manager.controls[bindingID] == control
+}
+
+func (manager *NativeManager) waitCodexObservationRetry(bindingID string, control *managedControl) bool {
+	timer := time.NewTimer(10 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-control.controller.Done():
+		return false
+	case <-timer.C:
+		return manager.codexControlRetained(bindingID, control)
+	}
+}
+
+func channelClosed(channel <-chan struct{}) bool {
+	select {
+	case <-channel:
+		return true
+	default:
+		return false
+	}
 }
 
 func (manager *NativeManager) observeControllerExit(bindingID string, control *managedControl) {
