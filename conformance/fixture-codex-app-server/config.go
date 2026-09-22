@@ -57,6 +57,17 @@ var allowedActions = map[string]map[string]bool{
 		"durable_working": true, "exit_after_durable": true,
 		"complete_lost_response": true, "invalid_params": true,
 	},
+	"turn/steer": {
+		"ok": true, "error_before_effect": true, "invalid_params": true,
+		"exit_before_effect": true, "exit_after_effect": true,
+		"invalid_response": true, "wrong_response": true,
+	},
+	"turn/interrupt": {
+		"ok": true, "error_before_effect": true, "invalid_params": true,
+		"exit_before_effect": true, "exit_after_effect": true,
+		"invalid_response": true, "missing_notification": true,
+		"completed_notification": true,
+	},
 }
 
 func defaultScenario() scenario {

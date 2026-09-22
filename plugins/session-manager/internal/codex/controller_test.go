@@ -356,6 +356,134 @@ func TestUpdateSettingsRejectsInvalidInputBeforeEffect(t *testing.T) {
 	}
 }
 
+func TestSteerAndInterruptExactActiveTurn(t *testing.T) {
+	scenario := scenarioFile(t, map[string][]string{"turn/start": {"durable_working"}})
+	controller := launchFixture(t, privateDir(t), scenario)
+	defer controller.Close(context.Background())
+	started, err := controller.Start(testContext(t), profileStart(privateDir(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn, err := controller.StartOnboarding(testContext(t), started.Thread.ID, "controls-active", "work")
+	if err != nil || turn.Status != "inProgress" {
+		t.Fatalf("active turn=%+v err=%v", turn, err)
+	}
+	steered, err := controller.Steer(testContext(t), started.Thread.ID, turn.ID, "steer-correlation", "focus on the exact correction")
+	if err != nil || steered.ThreadID != started.Thread.ID || steered.TurnID != turn.ID {
+		t.Fatalf("steer=%+v err=%v", steered, err)
+	}
+	interrupted, err := controller.Interrupt(testContext(t), started.Thread.ID, turn.ID)
+	if err != nil || interrupted.ThreadID != started.Thread.ID || interrupted.TurnID != turn.ID || interrupted.Status != "interrupted" {
+		t.Fatalf("interrupt=%+v err=%v", interrupted, err)
+	}
+	read, err := controller.Read(testContext(t), started.Thread.ID, true)
+	if err != nil || read.Status.Type != "idle" || len(read.Turns) != 1 || read.Turns[0].ID != turn.ID || read.Turns[0].Status != "interrupted" {
+		t.Fatalf("post-interrupt read=%+v err=%v", read, err)
+	}
+	_, err = controller.Steer(testContext(t), started.Thread.ID, turn.ID, "late-steer", "too late")
+	native, ok := AsControllerError(err)
+	if !ok || native.Method != "turn/steer" || !native.DefiniteNoEffect || native.OutcomeUnknown {
+		t.Fatalf("late steer=%+v err=%v", native, err)
+	}
+	_, err = controller.Interrupt(testContext(t), started.Thread.ID, turn.ID)
+	native, ok = AsControllerError(err)
+	if !ok || native.Method != "turn/interrupt" || !native.DefiniteNoEffect || native.OutcomeUnknown {
+		t.Fatalf("late interrupt=%+v err=%v", native, err)
+	}
+}
+
+func TestSteerFaultBoundaries(t *testing.T) {
+	for _, test := range []struct {
+		action   string
+		definite bool
+	}{
+		{action: "invalid_params", definite: true},
+		{action: "error_before_effect"},
+		{action: "exit_before_effect"},
+		{action: "exit_after_effect"},
+		{action: "invalid_response"},
+		{action: "wrong_response"},
+	} {
+		t.Run(test.action, func(t *testing.T) {
+			scenario := scenarioFile(t, map[string][]string{"turn/start": {"durable_working"}, "turn/steer": {test.action}})
+			controller := launchFixture(t, privateDir(t), scenario)
+			defer controller.Close(context.Background())
+			started, err := controller.Start(testContext(t), profileStart(privateDir(t)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			turn, err := controller.StartOnboarding(testContext(t), started.Thread.ID, "steer-fault-active", "work")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = controller.Steer(testContext(t), started.Thread.ID, turn.ID, "steer-fault", "correction")
+			native, ok := AsControllerError(err)
+			if !ok || native.DefiniteNoEffect != test.definite || native.OutcomeUnknown == test.definite {
+				t.Fatalf("steer fault=%+v err=%v", native, err)
+			}
+		})
+	}
+}
+
+func TestInterruptFaultBoundaries(t *testing.T) {
+	for _, test := range []struct {
+		action   string
+		definite bool
+	}{
+		{action: "invalid_params", definite: true},
+		{action: "error_before_effect"},
+		{action: "exit_before_effect"},
+		{action: "exit_after_effect"},
+		{action: "invalid_response"},
+		{action: "missing_notification"},
+		{action: "completed_notification"},
+	} {
+		t.Run(test.action, func(t *testing.T) {
+			scenario := scenarioFile(t, map[string][]string{"turn/start": {"durable_working"}, "turn/interrupt": {test.action}})
+			controller := launchFixture(t, privateDir(t), scenario)
+			defer controller.Close(context.Background())
+			started, err := controller.Start(testContext(t), profileStart(privateDir(t)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			turn, err := controller.StartOnboarding(testContext(t), started.Thread.ID, "interrupt-fault-active", "work")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+			defer cancel()
+			_, err = controller.Interrupt(ctx, started.Thread.ID, turn.ID)
+			native, ok := AsControllerError(err)
+			if !ok || native.DefiniteNoEffect != test.definite || native.OutcomeUnknown == test.definite {
+				t.Fatalf("interrupt fault=%+v err=%v", native, err)
+			}
+		})
+	}
+}
+
+func TestInterruptNotificationHistoryGapFailsClosed(t *testing.T) {
+	controller := &Controller{
+		notify:              make(chan struct{}),
+		notificationHistory: []Notification{{Sequence: 3, Method: "unrelated", Params: json.RawMessage(`{}`)}},
+	}
+	err := controller.waitForInterruptedNotification(testContext(t), 0,
+		"00000000-0000-7000-8000-000000000002", "00000000-0000-7001-8000-000000000004")
+	native, ok := AsControllerError(err)
+	if !ok || native.Method != "turn/completed" || native.Kind != ErrorProtocol || !native.OutcomeUnknown || native.DefiniteNoEffect {
+		t.Fatalf("history gap=%+v err=%v", native, err)
+	}
+}
+
+func TestActiveControlsRejectInvalidInputBeforeEffect(t *testing.T) {
+	controller := &Controller{}
+	if _, err := controller.Steer(context.Background(), "bad", "bad", "correlation", "text"); err == nil {
+		t.Fatal("invalid steer input accepted")
+	}
+	if _, err := controller.Interrupt(context.Background(), "bad", "bad"); err == nil {
+		t.Fatal("invalid interrupt input accepted")
+	}
+}
+
 func TestCompetingResumeIsPinnedBusy(t *testing.T) {
 	state := privateDir(t)
 	workspace := privateDir(t)

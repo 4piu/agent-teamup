@@ -147,6 +147,18 @@ type turnStartParams struct {
 	TurnTrigger                *string           `json:"turnTrigger,omitempty"`
 }
 
+type turnSteerParams struct {
+	ThreadID            string            `json:"threadId"`
+	ExpectedTurnID      string            `json:"expectedTurnId"`
+	Input               []json.RawMessage `json:"input"`
+	ClientUserMessageID *string           `json:"clientUserMessageId,omitempty"`
+}
+
+type turnInterruptParams struct {
+	ThreadID string `json:"threadId"`
+	TurnID   string `json:"turnId"`
+}
+
 func newServer(ledger *ledger, scenario scenario, input io.Reader, output io.Writer) *server {
 	return &server{ledger: ledger, scenario: scenario, input: input, output: output,
 		loaded: make(map[string]*loadedThread), exit: os.Exit}
@@ -215,6 +227,10 @@ func (s *server) handle(request request) error {
 		return s.threadSettingsUpdate(request, action)
 	case "turn/start":
 		return s.turnStart(request, action)
+	case "turn/steer":
+		return s.turnSteer(request, action)
+	case "turn/interrupt":
+		return s.turnInterrupt(request, action)
 	default:
 		return s.writeError(request.ID, -32601, "method not found")
 	}
@@ -777,11 +793,103 @@ func (s *server) turnStart(request request, action string) error {
 	return s.notify("turn/completed", map[string]any{"threadId": params.ThreadID, "turn": turnProjection(*last)})
 }
 
+func (s *server) turnSteer(request request, action string) error {
+	var params turnSteerParams
+	if err := decodeParams(request.Params, &params); err != nil || !canonicalID.MatchString(params.ThreadID) ||
+		!canonicalID.MatchString(params.ExpectedTurnID) || len(params.Input) == 0 || params.ClientUserMessageID == nil || *params.ClientUserMessageID == "" {
+		return s.writeError(request.ID, -32602, "invalid turn/steer params")
+	}
+	thread := s.loaded[params.ThreadID]
+	if thread == nil {
+		return s.writeError(request.ID, -32600, "thread not loaded")
+	}
+	active := activeTurn(thread.persisted)
+	if active == nil {
+		return s.writeError(request.ID, -32600, "thread has no active turn")
+	}
+	if active.ID != params.ExpectedTurnID {
+		return s.writeError(request.ID, -32600, "expected turn does not match active turn")
+	}
+	if action == "error_before_effect" {
+		return s.injectedError(request.ID, request.Method)
+	}
+	if action == "invalid_params" {
+		return s.writeError(request.ID, -32602, "fixture injected invalid params")
+	}
+	if action == "exit_before_effect" {
+		return s.exitNow()
+	}
+	if _, err := s.ledger.append(ledgerEvent{Kind: "turn_steered", Method: request.Method, ThreadID: params.ThreadID,
+		TurnID: active.ID, CorrelationID: *params.ClientUserMessageID, Input: params.Input}); err != nil {
+		return err
+	}
+	if action == "exit_after_effect" {
+		return s.exitNow()
+	}
+	if action == "invalid_response" {
+		return s.writeResult(request.ID, map[string]any{})
+	}
+	turnID := active.ID
+	if action == "wrong_response" {
+		turnID = fixtureID("turn", 999999)
+	}
+	return s.writeResult(request.ID, map[string]any{"turnId": turnID})
+}
+
+func (s *server) turnInterrupt(request request, action string) error {
+	var params turnInterruptParams
+	if err := decodeParams(request.Params, &params); err != nil || !canonicalID.MatchString(params.ThreadID) || !canonicalID.MatchString(params.TurnID) {
+		return s.writeError(request.ID, -32602, "invalid turn/interrupt params")
+	}
+	thread := s.loaded[params.ThreadID]
+	if thread == nil {
+		return s.writeError(request.ID, -32600, "thread not loaded")
+	}
+	active := activeTurn(thread.persisted)
+	if active == nil {
+		return s.writeError(request.ID, -32600, "thread has no active turn")
+	}
+	if active.ID != params.TurnID {
+		return s.writeError(request.ID, -32600, "turn does not match active turn")
+	}
+	if action == "error_before_effect" {
+		return s.injectedError(request.ID, request.Method)
+	}
+	if action == "invalid_params" {
+		return s.writeError(request.ID, -32602, "fixture injected invalid params")
+	}
+	if action == "exit_before_effect" {
+		return s.exitNow()
+	}
+	status := "interrupted"
+	if action == "completed_notification" {
+		status = "completed"
+	}
+	if err := s.finishTurn(thread, active, status); err != nil {
+		return err
+	}
+	if action == "exit_after_effect" {
+		return s.exitNow()
+	}
+	if action == "invalid_response" {
+		return s.writeResult(request.ID, map[string]any{"unexpected": true})
+	}
+	if err := s.writeResult(request.ID, map[string]any{}); err != nil || action == "missing_notification" {
+		return err
+	}
+	return s.notify("turn/completed", map[string]any{"threadId": params.ThreadID, "turn": turnProjection(*active)})
+}
+
 func (s *server) completeTurn(thread *loadedThread, turn *persistedTurn) error {
-	if _, err := s.ledger.append(ledgerEvent{Kind: "turn_completed", ThreadID: thread.persisted.ID, TurnID: turn.ID}); err != nil {
+	return s.finishTurn(thread, turn, "completed")
+}
+
+func (s *server) finishTurn(thread *loadedThread, turn *persistedTurn, status string) error {
+	if _, err := s.ledger.append(ledgerEvent{Kind: "turn_completed", ThreadID: thread.persisted.ID, TurnID: turn.ID, Status: status}); err != nil {
 		return err
 	}
 	turn.Completed = true
+	turn.TerminalStatus = status
 	return nil
 }
 
@@ -831,7 +939,10 @@ func persistedThreadProjection(thread *persistedThread) map[string]any {
 func turnProjection(turn persistedTurn) map[string]any {
 	status := "inProgress"
 	if turn.Completed {
-		status = "completed"
+		status = turn.TerminalStatus
+		if status == "" {
+			status = "completed"
+		}
 	}
 	items := []any{}
 	if turn.Durable {

@@ -103,6 +103,7 @@ type StartOptions struct {
 	Sandbox          string
 	Config           map[string]any
 	BaseInstructions string
+	Ephemeral        bool
 }
 
 type ResumeOptions struct {

@@ -30,6 +30,7 @@ type ledgerEvent struct {
 	ReasoningEffort string            `json:"reasoning_effort,omitempty"`
 	StartSource     string            `json:"session_start_source,omitempty"`
 	Failure         string            `json:"failure,omitempty"`
+	Status          string            `json:"status,omitempty"`
 }
 
 type persistedThread struct {
@@ -43,11 +44,12 @@ type persistedThread struct {
 }
 
 type persistedTurn struct {
-	ID            string
-	CorrelationID string
-	Input         []json.RawMessage
-	Durable       bool
-	Completed     bool
+	ID             string
+	CorrelationID  string
+	Input          []json.RawMessage
+	Durable        bool
+	Completed      bool
+	TerminalStatus string
 }
 
 type ledger struct {
@@ -255,6 +257,10 @@ func (l *ledger) threads() (map[string]*persistedThread, error) {
 			for index := range thread.Turns {
 				if thread.Turns[index].ID == event.TurnID {
 					thread.Turns[index].Completed = true
+					thread.Turns[index].TerminalStatus = event.Status
+					if thread.Turns[index].TerminalStatus == "" {
+						thread.Turns[index].TerminalStatus = "completed"
+					}
 				}
 			}
 		}

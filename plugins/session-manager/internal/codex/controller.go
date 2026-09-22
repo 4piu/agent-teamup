@@ -24,8 +24,10 @@ const (
 )
 
 var (
-	canonicalID      = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	activeWriterBusy = regexp.MustCompile(`^thread(?: [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})? already has an active writer$`)
+	canonicalID           = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	activeWriterBusy      = regexp.MustCompile(`^thread(?: [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})? already has an active writer$`)
+	activeTurnMismatch    = regexp.MustCompile("^expected active turn id `([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})` but found `([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`$")
+	interruptTurnMismatch = regexp.MustCompile(`^expected active turn id ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}) but found ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
 )
 
 type LaunchOptions struct {
@@ -152,7 +154,7 @@ func (c *Controller) Start(ctx context.Context, options StartOptions) (Controlle
 	if options.ReasoningEffort != "" {
 		config["model_reasoning_effort"] = options.ReasoningEffort
 	}
-	params := map[string]any{"cwd": options.CWD, "ephemeral": false, "sessionStartSource": "startup", "approvalPolicy": "never", "sandbox": options.Sandbox, "config": config}
+	params := map[string]any{"cwd": options.CWD, "ephemeral": options.Ephemeral, "sessionStartSource": "startup", "approvalPolicy": "never", "sandbox": options.Sandbox, "config": config}
 	if options.Model != "" {
 		params["model"] = options.Model
 	}
@@ -682,6 +684,12 @@ func classifyRPCError(method string, effect bool, code int, message string) erro
 		}
 	}
 	if method == "turn/start" && code == -32600 && (message == "thread not loaded" || message == "thread already has an active turn") {
+		definite = true
+	}
+	if method == "turn/steer" && code == -32600 && (message == "thread not loaded" || message == "thread has no active turn" || message == "expected turn does not match active turn" || activeTurnMismatch.MatchString(message)) {
+		definite = true
+	}
+	if method == "turn/interrupt" && code == -32600 && (message == "thread not loaded" || message == "thread has no active turn" || message == "turn does not match active turn" || interruptTurnMismatch.MatchString(message)) {
 		definite = true
 	}
 	if method == "thread/settings/update" && code == -32600 && message == "thread not loaded" {
