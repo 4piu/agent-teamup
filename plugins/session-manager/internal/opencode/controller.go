@@ -34,7 +34,10 @@ const (
 	SubjectNamespace    = "opencode-session-v1"
 	maximumStartupBytes = 4 << 10
 	maximumResponse     = 1 << 20
+	maximumCatalog      = 8 << 20
 	maximumStderr       = 64 << 10
+	maximumModels       = 128
+	maximumVariants     = 8
 )
 
 var sessionIDPattern = regexp.MustCompile(`^ses_[A-Za-z0-9]{16,128}$`)
@@ -56,6 +59,25 @@ type ModelRef struct {
 	ProviderID string `json:"providerID"`
 	Variant    string `json:"variant,omitempty"`
 }
+
+// ModelOption is the bounded, UI-safe portion of OpenCode's live model
+// catalog. Model is the exact provider/model reference accepted by Teamup;
+// an empty Variants slice means that OpenCode exposes no named variant.
+type ModelOption struct {
+	Model       string
+	DisplayName string
+	Variants    []string
+}
+
+// ModelSwitchError distinguishes an HTTP rejection, which has definite no
+// effect, from transport loss or failed post-effect verification.
+type ModelSwitchError struct {
+	DefiniteNoEffect bool
+	err              error
+}
+
+func (failure *ModelSwitchError) Error() string { return failure.err.Error() }
+func (failure *ModelSwitchError) Unwrap() error { return failure.err }
 
 type Session struct {
 	ID          string          `json:"id"`
@@ -254,6 +276,107 @@ func (controller *Controller) GetSession(ctx context.Context, sessionID string) 
 	return response.Data, nil
 }
 
+// ListModels returns enabled models from the exact workspace catalog. The
+// server response is allowed to contain additive model metadata, but the
+// identity, display name, and native variants exposed to Teamup are bounded.
+func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, error) {
+	var response struct {
+		Location Location          `json:"location"`
+		Data     []json.RawMessage `json:"data"`
+	}
+	if err := controller.requestBounded(ctx, http.MethodGet, "/api/model", controller.locationQuery(), nil, &response, maximumCatalog); err != nil {
+		return nil, err
+	}
+	if response.Location.Directory != controller.workspace {
+		return nil, errors.New("OpenCode returned a mismatched model catalog location")
+	}
+	result := make([]ModelOption, 0, min(len(response.Data), maximumModels))
+	seen := make(map[string]bool)
+	for _, raw := range response.Data {
+		var model struct {
+			ID         string `json:"id"`
+			ProviderID string `json:"providerID"`
+			Name       string `json:"name"`
+			Enabled    bool   `json:"enabled"`
+			Variants   []struct {
+				ID string `json:"id"`
+			} `json:"variants"`
+		}
+		if err := json.Unmarshal(raw, &model); err != nil {
+			return nil, errors.New("OpenCode returned a malformed model catalog entry")
+		}
+		if !model.Enabled {
+			continue
+		}
+		modelRef := model.ProviderID + "/" + model.ID
+		if !validCatalogText(model.ProviderID, 64) || !validCatalogText(model.ID, 128) ||
+			!validCatalogText(modelRef, 128) || !validDisplayText(model.Name, 256) || seen[modelRef] {
+			return nil, errors.New("OpenCode returned an invalid or duplicate enabled model")
+		}
+		if len(model.Variants) > maximumVariants {
+			return nil, errors.New("OpenCode returned too many variants for one model")
+		}
+		variants := make([]string, 0, min(len(model.Variants), maximumVariants))
+		variantSeen := make(map[string]bool)
+		for _, variant := range model.Variants {
+			if !validCatalogText(variant.ID, 64) || variantSeen[variant.ID] {
+				return nil, errors.New("OpenCode returned an invalid or duplicate model variant")
+			}
+			variants = append(variants, variant.ID)
+			variantSeen[variant.ID] = true
+		}
+		if len(result) == maximumModels {
+			return nil, errors.New("OpenCode returned too many enabled models")
+		}
+		result = append(result, ModelOption{Model: modelRef, DisplayName: model.Name, Variants: variants})
+		seen[modelRef] = true
+	}
+	return result, nil
+}
+
+// SessionActive reports whether the exact session currently owns a foreground
+// drain in this manager-owned OpenCode process.
+func (controller *Controller) SessionActive(ctx context.Context, sessionID string) (bool, error) {
+	if !sessionIDPattern.MatchString(sessionID) {
+		return false, errors.New("exact OpenCode session ID is required")
+	}
+	var response struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if err := controller.request(ctx, http.MethodGet, "/api/session/active", nil, nil, &response); err != nil {
+		return false, err
+	}
+	_, active := response.Data[sessionID]
+	return active, nil
+}
+
+// SwitchModel changes only the future provider-turn model selection of one
+// exact session, then verifies the persisted native selection. It does not
+// submit a prompt or replace the session.
+func (controller *Controller) SwitchModel(ctx context.Context, sessionID string, model ModelRef) (Session, error) {
+	if !sessionIDPattern.MatchString(sessionID) {
+		return Session{}, &ModelSwitchError{DefiniteNoEffect: true, err: errors.New("exact OpenCode session ID is required")}
+	}
+	if !validModelRef(model) {
+		return Session{}, &ModelSwitchError{DefiniteNoEffect: true, err: errors.New("valid bounded OpenCode model reference is required")}
+	}
+	body := map[string]any{"model": model}
+	path := "/api/session/" + url.PathEscape(sessionID) + "/model"
+	if err := controller.request(ctx, http.MethodPost, path, nil, body, nil); err != nil {
+		var status *httpStatusError
+		definite := errors.As(err, &status) && status.status >= 400 && status.status < 500
+		return Session{}, &ModelSwitchError{DefiniteNoEffect: definite, err: err}
+	}
+	observed, err := controller.GetSession(ctx, sessionID)
+	if err != nil {
+		return Session{}, &ModelSwitchError{err: errors.New("OpenCode model switch could not be verified")}
+	}
+	if observed.Model == nil || *observed.Model != model {
+		return Session{}, &ModelSwitchError{err: errors.New("OpenCode persisted a different model selection")}
+	}
+	return observed, nil
+}
+
 func (controller *Controller) ResolveSessionReference(ctx context.Context, reference string) (Session, error) {
 	if !referencePattern.MatchString(reference) {
 		return Session{}, errors.New("valid OpenCode conversation reference is required")
@@ -395,6 +518,10 @@ func (controller *Controller) locationQuery() url.Values {
 }
 
 func (controller *Controller) request(ctx context.Context, method, path string, query url.Values, body any, output any) error {
+	return controller.requestBounded(ctx, method, path, query, body, output, maximumResponse)
+}
+
+func (controller *Controller) requestBounded(ctx context.Context, method, path string, query url.Values, body any, output any, maximum int) error {
 	endpoint := *controller.baseURL
 	endpoint.Path = path
 	endpoint.RawQuery = query.Encode()
@@ -421,16 +548,16 @@ func (controller *Controller) request(ctx context.Context, method, path string, 
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maximumResponse))
-		return fmt.Errorf("OpenCode API returned HTTP %d", response.StatusCode)
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, int64(maximum)))
+		return &httpStatusError{status: response.StatusCode}
 	}
 	if output == nil {
-		_, err = io.Copy(io.Discard, io.LimitReader(response.Body, maximumResponse))
+		_, err = io.Copy(io.Discard, io.LimitReader(response.Body, int64(maximum)))
 		return err
 	}
-	limited := io.LimitReader(response.Body, maximumResponse+1)
+	limited := io.LimitReader(response.Body, int64(maximum)+1)
 	data, err := io.ReadAll(limited)
-	if err != nil || len(data) > maximumResponse {
+	if err != nil || len(data) > maximum {
 		return errors.New("OpenCode API response exceeded its bound")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -443,6 +570,26 @@ func (controller *Controller) request(ctx context.Context, method, path string, 
 		return errors.New("OpenCode API response contained trailing data")
 	}
 	return nil
+}
+
+type httpStatusError struct{ status int }
+
+func (failure *httpStatusError) Error() string {
+	return fmt.Sprintf("OpenCode API returned HTTP %d", failure.status)
+}
+
+func validCatalogText(value string, maximum int) bool {
+	return value != "" && len(value) <= maximum && strings.TrimSpace(value) == value && !strings.ContainsAny(value, "\x00\r\n\t #")
+}
+
+func validDisplayText(value string, maximum int) bool {
+	return value != "" && len(value) <= maximum && strings.TrimSpace(value) == value && !strings.ContainsAny(value, "\x00\r\n\t")
+}
+
+func validModelRef(model ModelRef) bool {
+	return validCatalogText(model.ProviderID, 64) && validCatalogText(model.ID, 128) &&
+		validCatalogText(model.ProviderID+"/"+model.ID, 128) &&
+		(model.Variant == "" || validCatalogText(model.Variant, 64))
 }
 
 func parseStartup(line []byte) (*url.URL, error) {

@@ -196,6 +196,100 @@ func TestStartupAndIdentityValidation(t *testing.T) {
 	}
 }
 
+func TestModelCatalogAndExactSessionSwitch(t *testing.T) {
+	const sessionID = "ses_0123456789abcdefghijklmnop"
+	const workspace = "/tmp/opencode-work"
+	selected := ModelRef{ProviderID: "provider", ID: "old", Variant: "low"}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		switch {
+		case request.Method == http.MethodGet && request.URL.Path == "/api/model":
+			if request.URL.Query().Get("location[directory]") != workspace {
+				http.Error(writer, "wrong location", http.StatusBadRequest)
+				return
+			}
+			_, _ = writer.Write([]byte(`{"location":{"directory":"` + workspace + `"},"data":[` +
+				`{"id":"nested/model","modelID":"nested/model","providerID":"provider","name":"Nested","enabled":true,"variants":[{"id":"low"},{"id":"high"}],"additive":{"accepted":true}},` +
+				`{"id":"plain","modelID":"plain","providerID":"provider","name":"Plain","enabled":true,"variants":[]},` +
+				`{"id":"disabled","modelID":"disabled","providerID":"provider","name":"Disabled","enabled":false,"variants":[{"id":"low"}]}` +
+				`]}`))
+		case request.Method == http.MethodGet && request.URL.Path == "/api/session/active":
+			_, _ = writer.Write([]byte(`{"data":{}}`))
+		case request.Method == http.MethodPost && request.URL.Path == "/api/session/"+sessionID+"/model":
+			var body struct {
+				Model ModelRef `json:"model"`
+			}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			selected = body.Model
+			writer.WriteHeader(http.StatusNoContent)
+		case request.Method == http.MethodGet && request.URL.Path == "/api/session/"+sessionID:
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": Session{
+				ID: sessionID, ProjectID: "project", Location: Location{Directory: workspace}, Model: &selected,
+			}})
+		default:
+			http.NotFound(writer, request)
+		}
+	}))
+	defer server.Close()
+	parsed, err := parseStartup([]byte(`{"url":"` + server.URL + `"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller := &Controller{workspace: workspace, baseURL: parsed, password: "secret", client: server.Client()}
+	models, err := controller.ListModels(context.Background())
+	if err != nil || len(models) != 2 || models[0].Model != "provider/nested/model" ||
+		strings.Join(models[0].Variants, ",") != "low,high" || models[1].Model != "provider/plain" || len(models[1].Variants) != 0 {
+		t.Fatalf("models=%#v err=%v", models, err)
+	}
+	active, err := controller.SessionActive(context.Background(), sessionID)
+	if err != nil || active {
+		t.Fatalf("active=%v err=%v", active, err)
+	}
+	target := ModelRef{ProviderID: "provider", ID: "nested/model", Variant: "high"}
+	observed, err := controller.SwitchModel(context.Background(), sessionID, target)
+	if err != nil || observed.ID != sessionID || observed.Model == nil || *observed.Model != target {
+		t.Fatalf("observed=%#v err=%v", observed, err)
+	}
+}
+
+func TestSwitchModelClassifiesHTTPRejectionAsDefiniteNoEffect(t *testing.T) {
+	const sessionID = "ses_0123456789abcdefghijklmnop"
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		http.Error(writer, "conflict", http.StatusConflict)
+	}))
+	defer server.Close()
+	parsed, err := parseStartup([]byte(`{"url":"` + server.URL + `"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller := &Controller{workspace: "/tmp/opencode-work", baseURL: parsed, password: "secret", client: server.Client()}
+	_, err = controller.SwitchModel(context.Background(), sessionID, ModelRef{ProviderID: "provider", ID: "model"})
+	var failure *ModelSwitchError
+	if !errors.As(err, &failure) || !failure.DefiniteNoEffect {
+		t.Fatalf("error=%T %v", err, err)
+	}
+}
+
+func TestSwitchModelTreatsServerFailureAsUncertain(t *testing.T) {
+	const sessionID = "ses_0123456789abcdefghijklmnop"
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		http.Error(writer, "failed", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	parsed, err := parseStartup([]byte(`{"url":"` + server.URL + `"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller := &Controller{workspace: "/tmp/opencode-work", baseURL: parsed, password: "secret", client: server.Client()}
+	_, err = controller.SwitchModel(context.Background(), sessionID, ModelRef{ProviderID: "provider", ID: "model"})
+	var failure *ModelSwitchError
+	if !errors.As(err, &failure) || failure.DefiniteNoEffect {
+		t.Fatalf("error=%T %v", err, err)
+	}
+}
+
 func TestResolveSessionReferenceScansCompleteCatalogAndRequiresUniqueMatch(t *testing.T) {
 	const workspace = "/tmp/opencode-work"
 	const targetID = "ses_0123456789abcdefghijklmnop"

@@ -150,6 +150,18 @@ func TestValidatePinnedClaudeProfile(t *testing.T) {
 	}
 }
 
+func TestValidateOpenCodeAllowsNativeDefaultVariant(t *testing.T) {
+	profile := Profile{
+		Adapter: OpenCodeAdapterID, SupportedVersion: OpenCodePinnedVersion,
+		Workspace: "/tmp/work", Model: "provider/nested/model",
+		Sandbox: "danger-full-access", ApprovalPolicy: "never", OpenCodeBinary: "/opt/opencode",
+	}
+	document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"opencode": profile}}
+	if err := document.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestValidatePinnedCopilotProfile(t *testing.T) {
 	profile := Profile{
 		Adapter: CopilotAdapterID, SupportedVersion: CopilotPinnedVersion,

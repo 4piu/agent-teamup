@@ -120,8 +120,11 @@ type CopilotRuntime interface {
 type OpenCodeController interface {
 	CreateSession(context.Context, managedopencode.CreateOptions) (managedopencode.Session, error)
 	GetSession(context.Context, string) (managedopencode.Session, error)
+	ListModels(context.Context) ([]managedopencode.ModelOption, error)
 	ResolveSessionReference(context.Context, string) (managedopencode.Session, error)
 	Attach(context.Context, string) (managedopencode.Attachment, error)
+	SessionActive(context.Context, string) (bool, error)
+	SwitchModel(context.Context, string, managedopencode.ModelRef) (managedopencode.Session, error)
 	WaitIdle(context.Context, string) error
 	Done() <-chan struct{}
 	Close(context.Context) error

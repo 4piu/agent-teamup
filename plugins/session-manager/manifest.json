@@ -378,7 +378,7 @@
     {
       "id": "worker.configure-options",
       "version": 1,
-      "description": "Read the bounded live model and reasoning-effort choices for one acquired worker.",
+      "description": "Read the bounded live model and reasoning-effort/native-variant choices for one acquired worker.",
       "destructive": false,
       "allowed_callers": ["operator"],
       "input_schema": {
@@ -412,10 +412,10 @@
                 "model": {"type": "string", "minLength": 1, "maxLength": 128},
                 "display_name": {"type": "string", "minLength": 1, "maxLength": 256},
                 "hidden": {"type": "boolean"},
-                "default_reasoning_effort": {"type": "string", "minLength": 1, "maxLength": 64},
+                "default_reasoning_effort": {"type": ["string", "null"], "minLength": 1, "maxLength": 64},
                 "reasoning_efforts": {
                   "type": "array",
-                  "minItems": 1,
+                  "minItems": 0,
                   "maxItems": 8,
                   "uniqueItems": true,
                   "items": {"type": "string", "minLength": 1, "maxLength": 64}
@@ -440,7 +440,7 @@
     {
       "id": "worker.configure",
       "version": 1,
-      "description": "Change future-turn model defaults on one exact managed conversation without interrupting active work.",
+      "description": "Change future-turn model and reasoning-effort/native-variant defaults on one exact managed conversation.",
       "destructive": true,
       "allowed_callers": ["operator"],
       "input_schema": {

@@ -41,8 +41,8 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 		}
 		return failure("provider_unavailable", "the OpenCode conversation catalog could not be read")
 	}
-	if session.Model == nil || session.Model.Variant == "" {
-		return failure("context_mismatch", "the selected OpenCode conversation has incomplete model and native variant settings")
+	if session.Model == nil {
+		return failure("context_mismatch", "the selected OpenCode conversation has no native model setting")
 	}
 	profile.Model = session.Model.ProviderID + "/" + session.Model.ID
 	profile.ReasoningEffort = session.Model.Variant
@@ -203,10 +203,14 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 	if err != nil || profile.Workspace != binding.Workspace {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored OpenCode worker profile is invalid")
 	}
-	if binding.RequestedSettings.Model == nil || binding.RequestedSettings.ReasoningEffort == nil {
+	if binding.RequestedSettings.Model == nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored OpenCode settings are incomplete")
 	}
-	profile.Model, profile.ReasoningEffort = *binding.RequestedSettings.Model, *binding.RequestedSettings.ReasoningEffort
+	profile.Model = *binding.RequestedSettings.Model
+	profile.ReasoningEffort = ""
+	if binding.RequestedSettings.ReasoningEffort != nil {
+		profile.ReasoningEffort = *binding.RequestedSettings.ReasoningEffort
+	}
 	profile, err = manager.openCodeRuntime.Prepare(profile)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the pinned OpenCode executable and Teamup project plugin are unavailable")
@@ -233,6 +237,22 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 	cancelRead()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the pinned OpenCode conversation could not be loaded")
+	}
+	targetModel, err := openCodeModel(profile)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored OpenCode model settings are invalid")
+	}
+	if !sameOpenCodeModel(session.Model, targetModel) {
+		switchCtx, cancelSwitch := boundedContext(ctx, controllerStartupTimeout)
+		session, err = controller.SwitchModel(switchCtx, binding.NativeLocator, *targetModel)
+		cancelSwitch()
+		if err != nil {
+			var switchFailure *managedopencode.ModelSwitchError
+			if errors.As(err, &switchFailure) && switchFailure.DefiniteNoEffect {
+				return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", "OpenCode rejected the binding's requested model settings")
+			}
+			return manager.finishFailurePatch(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the OpenCode requested settings could not be restored exactly", store.Patch{ClearEffectiveSettings: true})
+		}
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact OpenCode resume result could not be recorded")
@@ -304,20 +324,31 @@ func (manager *NativeManager) releaseOpenCode(ctx context.Context, request Mutat
 
 func effectiveOpenCodeSettings(session managedopencode.Session, profile config.Profile) store.Settings {
 	model, effort := profile.Model, profile.ReasoningEffort
+	var effortPointer *string
+	if effort != "" {
+		effortPointer = &effort
+	}
 	if session.Model != nil {
 		model = session.Model.ProviderID + "/" + session.Model.ID
 		if session.Model.Variant != "" {
 			effort = session.Model.Variant
+			effortPointer = &effort
+		} else {
+			effortPointer = nil
 		}
 	}
 	sandbox := profile.Sandbox
 	observed := time.Now().UTC().Format(time.RFC3339Nano)
-	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, ObservedAt: &observed}
+	return store.Settings{Model: &model, ReasoningEffort: effortPointer, Sandbox: &sandbox, ObservedAt: &observed}
 }
 
 func requestedOpenCodeSettings(profile config.Profile) store.Settings {
 	model, effort, sandbox := profile.Model, profile.ReasoningEffort, profile.Sandbox
-	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox}
+	var effortPointer *string
+	if effort != "" {
+		effortPointer = &effort
+	}
+	return store.Settings{Model: &model, ReasoningEffort: effortPointer, Sandbox: &sandbox}
 }
 
 func sameOpenCodeModel(observed, requested *managedopencode.ModelRef) bool {

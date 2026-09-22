@@ -65,6 +65,18 @@ func TestLiveOwnedServiceLifecycleAndExactSession(t *testing.T) {
 	if loaded.ID != session.ID || loaded.Location.Directory != workspace {
 		t.Fatalf("loaded session = %#v", loaded)
 	}
+	if _, err := controller.ListModels(ctx); err != nil {
+		t.Fatalf("list models: %v", err)
+	}
+	active, err := controller.SessionActive(ctx, session.ID)
+	if err != nil || active {
+		t.Fatalf("session active=%v err=%v", active, err)
+	}
+	target := ModelRef{ProviderID: "teamup-fixture", ID: "nested/model", Variant: "deep"}
+	switched, err := controller.SwitchModel(ctx, session.ID, target)
+	if err != nil || switched.ID != session.ID || switched.Model == nil || *switched.Model != target {
+		t.Fatalf("switched session=%#v err=%v", switched, err)
+	}
 	reference, err := NativeConversationReference(session.ID)
 	if err != nil {
 		t.Fatal(err)

@@ -44,8 +44,12 @@ func TestLocalOpenCodePreparePinsVersionModelAndInstalledPlugin(t *testing.T) {
 	}
 }
 
-func TestOpenCodeModelRejectsAmbiguousReferences(t *testing.T) {
-	for _, model := range []string{"model", "/model", "provider/", "provider/model/extra", "provider/mo del", "provider/model#variant"} {
+func TestOpenCodeModelSupportsNestedNativeIDsAndRejectsInvalidReferences(t *testing.T) {
+	nested, err := openCodeModel(config.Profile{Model: "provider/owner/model", ReasoningEffort: ""})
+	if err != nil || nested.ProviderID != "provider" || nested.ID != "owner/model" || nested.Variant != "" {
+		t.Fatalf("nested=%#v err=%v", nested, err)
+	}
+	for _, model := range []string{"model", "/model", "provider/", "provider/mo del", "provider/model#variant"} {
 		profile := config.Profile{Model: model, ReasoningEffort: "low"}
 		if _, err := openCodeModel(profile); err == nil {
 			t.Fatalf("invalid model accepted: %q", model)

@@ -1444,7 +1444,8 @@ func requestedFromProfile(raw json.RawMessage) (Settings, error) {
 	if err := json.Unmarshal(raw, &object); err != nil || object == nil {
 		return Settings{}, errors.New("profile snapshot must be a JSON object")
 	}
-	if err := json.Unmarshal(raw, &profile); err != nil || !validText(profile.Model, 128) || !validText(profile.ReasoningEffort, 64) || !validText(profile.Sandbox, 128) {
+	if err := json.Unmarshal(raw, &profile); err != nil || !validText(profile.Model, 128) ||
+		(profile.ReasoningEffort != "" && !validText(profile.ReasoningEffort, 64)) || !validText(profile.Sandbox, 128) {
 		return Settings{}, errors.New("profile snapshot contains invalid requested settings")
 	}
 	if profile.AccountContext != "" && !accountPattern.MatchString(profile.AccountContext) {
@@ -1458,7 +1459,7 @@ func requestedFromProfile(raw json.RawMessage) (Settings, error) {
 
 func validateRequestedSettings(settings Settings) error {
 	if settings.Model == nil || !validText(*settings.Model, 128) ||
-		settings.ReasoningEffort == nil || !validText(*settings.ReasoningEffort, 64) ||
+		(settings.ReasoningEffort != nil && !validText(*settings.ReasoningEffort, 64)) ||
 		settings.Sandbox == nil || !validText(*settings.Sandbox, 128) ||
 		(settings.AccountContext != nil && !accountPattern.MatchString(*settings.AccountContext)) ||
 		settings.ObservedAt != nil {
@@ -1546,7 +1547,7 @@ func validateSuccess(operation string, b Binding, recoveredControllerAbsent bool
 			return ErrUnsafeState
 		}
 	case "worker.configure":
-		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ConversationState != "available" || b.ControllerState != "ready" || (b.TurnState != "idle" && b.TurnState != "working") || validateRequestedSettings(b.RequestedSettings) != nil || b.EffectiveSettings.Model == nil || b.EffectiveSettings.ReasoningEffort == nil || b.EffectiveSettings.ObservedAt == nil {
+		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ConversationState != "available" || b.ControllerState != "ready" || (b.TurnState != "idle" && b.TurnState != "working") || validateRequestedSettings(b.RequestedSettings) != nil || b.EffectiveSettings.Model == nil || b.EffectiveSettings.ObservedAt == nil {
 			return ErrUnsafeState
 		}
 	default:

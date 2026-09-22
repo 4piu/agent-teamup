@@ -29,6 +29,12 @@ type fakeOpenCodeController struct {
 	waitErr       error
 	model         *managedopencode.ModelRef
 	observedModel *managedopencode.ModelRef
+	models        []managedopencode.ModelOption
+	active        bool
+	switched      []managedopencode.ModelRef
+	listErr       error
+	activeErr     error
+	switchErr     error
 	workspace     string
 }
 
@@ -43,6 +49,9 @@ func (controller *fakeOpenCodeController) CreateSession(_ context.Context, optio
 func (controller *fakeOpenCodeController) GetSession(_ context.Context, sessionID string) (managedopencode.Session, error) {
 	controller.loaded = append(controller.loaded, sessionID)
 	return controller.session(sessionID), nil
+}
+func (controller *fakeOpenCodeController) ListModels(context.Context) ([]managedopencode.ModelOption, error) {
+	return append([]managedopencode.ModelOption(nil), controller.models...), controller.listErr
 }
 func (controller *fakeOpenCodeController) ResolveSessionReference(_ context.Context, reference string) (managedopencode.Session, error) {
 	controller.resolved = append(controller.resolved, reference)
@@ -59,6 +68,18 @@ func (controller *fakeOpenCodeController) Attach(_ context.Context, sessionID st
 func (controller *fakeOpenCodeController) WaitIdle(_ context.Context, sessionID string) error {
 	controller.waited = append(controller.waited, sessionID)
 	return controller.waitErr
+}
+func (controller *fakeOpenCodeController) SessionActive(context.Context, string) (bool, error) {
+	return controller.active, controller.activeErr
+}
+func (controller *fakeOpenCodeController) SwitchModel(_ context.Context, sessionID string, model managedopencode.ModelRef) (managedopencode.Session, error) {
+	controller.switched = append(controller.switched, model)
+	if controller.switchErr != nil {
+		return managedopencode.Session{}, controller.switchErr
+	}
+	controller.model = &model
+	controller.observedModel = &model
+	return controller.session(sessionID), nil
 }
 func (controller *fakeOpenCodeController) Done() <-chan struct{} { return controller.done }
 func (controller *fakeOpenCodeController) Close(context.Context) error {
@@ -82,6 +103,9 @@ type fakeOpenCodeRuntime struct {
 	createErr         error
 	waitErr           error
 	nextObservedModel *managedopencode.ModelRef
+	models            []managedopencode.ModelOption
+	active            bool
+	switchErr         error
 }
 
 func (runtime *fakeOpenCodeRuntime) Prepare(profile config.Profile) (config.Profile, error) {
@@ -96,6 +120,7 @@ func (runtime *fakeOpenCodeRuntime) Launch(_ context.Context, profile config.Pro
 	controller := &fakeOpenCodeController{
 		done: make(chan struct{}), memberID: member, createErr: runtime.createErr,
 		waitErr: runtime.waitErr, workspace: profile.Workspace, observedModel: runtime.nextObservedModel,
+		models: append([]managedopencode.ModelOption(nil), runtime.models...), active: runtime.active, switchErr: runtime.switchErr,
 	}
 	runtime.nextObservedModel = nil
 	runtime.controllers = append(runtime.controllers, controller)
@@ -223,6 +248,142 @@ func TestOpenCodeUnexpectedServiceExitReconciles(t *testing.T) {
 	}
 	binding, _ := state.Get(context.Background(), spawned.BindingID)
 	t.Fatalf("unexpected exit was not reconciled: %+v", binding)
+}
+
+func TestOpenCodeConfigureOptionsAndSwitchPreserveIdentity(t *testing.T) {
+	manager, state, runtime := openCodeManagerFixture(t)
+	runtime.models = []managedopencode.ModelOption{
+		{Model: "provider/model", DisplayName: "Original", Variants: []string{"low", "high"}},
+		{Model: "provider/nested/model", DisplayName: "Nested", Variants: []string{"medium", "high"}},
+		{Model: "provider/plain", DisplayName: "Plain"},
+	}
+	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("opencode-configure-spawn"), Input: operations.SpawnInput{ProfileID: "opencode"},
+	}))
+	optionsOutcome := manager.ConfigureOptions(context.Background(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: spawned.BindingID}})
+	options, ok := optionsOutcome.Result.(operations.ConfigurationOptionsResult)
+	if optionsOutcome.Terminal != "succeeded" || !ok || len(options.Models) != 3 || options.Models[0].DefaultReasoningEffort != nil || options.Effective.Model == nil || *options.Effective.Model != "provider/model" {
+		t.Fatalf("options=%+v outcome=%+v", options, optionsOutcome)
+	}
+	model, effort := "provider/nested/model", "medium"
+	configured := successfulProjection(t, manager.Configure(context.Background(), ConfigureRequest{
+		CommandID: "cmd_opencode_configure", InputDigest: testDigest("opencode-configure"),
+		Input: operations.ConfigureInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision, Model: &model, ReasoningEffort: &effort},
+	}))
+	controller := runtime.controllers[0]
+	if configured.MemberID == nil || spawned.MemberID == nil || *configured.MemberID != *spawned.MemberID ||
+		configured.NativeConversationRef == nil || spawned.NativeConversationRef == nil || *configured.NativeConversationRef != *spawned.NativeConversationRef ||
+		len(controller.switched) != 1 || controller.switched[0].ProviderID != "provider" || controller.switched[0].ID != "nested/model" || controller.switched[0].Variant != "medium" {
+		t.Fatalf("spawned=%+v configured=%+v switches=%+v", spawned, configured, controller.switched)
+	}
+	binding, err := state.Get(context.Background(), spawned.BindingID)
+	if err != nil || binding.NativeLocator != openCodeFixtureSession || binding.RequestedSettings.Model == nil || *binding.RequestedSettings.Model != model ||
+		binding.RequestedSettings.ReasoningEffort == nil || *binding.RequestedSettings.ReasoningEffort != effort {
+		t.Fatalf("binding=%+v err=%v", binding, err)
+	}
+}
+
+func TestOpenCodeConfigureVariantlessModelAndActiveTurn(t *testing.T) {
+	manager, _, runtime := openCodeManagerFixture(t)
+	runtime.models = []managedopencode.ModelOption{
+		{Model: "provider/model", DisplayName: "Original", Variants: []string{"low"}},
+		{Model: "provider/plain", DisplayName: "Plain"},
+	}
+	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("opencode-plain-spawn"), Input: operations.SpawnInput{ProfileID: "opencode"},
+	}))
+	plain := "provider/plain"
+	configured := successfulProjection(t, manager.Configure(context.Background(), ConfigureRequest{
+		CommandID: "cmd_opencode_plain", InputDigest: testDigest("opencode-plain"),
+		Input: operations.ConfigureInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision, Model: &plain},
+	}))
+	if configured.RequestedSettings.ReasoningEffort != nil || configured.EffectiveSettings.ReasoningEffort != nil || runtime.controllers[0].switched[0].Variant != "" {
+		t.Fatalf("configured=%+v switches=%+v", configured, runtime.controllers[0].switched)
+	}
+	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+		CommandID: "cmd_opencode_plain_release", InputDigest: testDigest("opencode-plain-release"), Operation: "controller.release",
+		Input: operations.MutationInput{BindingID: configured.BindingID, ExpectedRevision: configured.Revision},
+	}))
+	acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+		CommandID: "cmd_opencode_plain_acquire", InputDigest: testDigest("opencode-plain-acquire"), Operation: "controller.acquire",
+		Input: operations.MutationInput{BindingID: configured.BindingID, ExpectedRevision: released.Revision},
+	}))
+	if acquired.MemberID == nil || configured.MemberID == nil || *acquired.MemberID != *configured.MemberID || acquired.RequestedSettings.ReasoningEffort != nil {
+		t.Fatalf("configured=%+v acquired=%+v", configured, acquired)
+	}
+
+	manager2, _, runtime2 := openCodeManagerFixture(t)
+	runtime2.models = runtime.models
+	spawned2 := successfulProjection(t, manager2.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("opencode-active-spawn"), Input: operations.SpawnInput{ProfileID: "opencode"},
+	}))
+	runtime2.controllers[0].active = true
+	high := "low"
+	outcome := manager2.Configure(context.Background(), ConfigureRequest{
+		CommandID: "cmd_opencode_active", InputDigest: testDigest("opencode-active"),
+		Input: operations.ConfigureInput{BindingID: spawned2.BindingID, ExpectedRevision: spawned2.Revision, ReasoningEffort: &high},
+	})
+	if outcome.Terminal != "failed" || outcome.Code != "turn_active" || len(runtime2.controllers[0].switched) != 0 {
+		t.Fatalf("outcome=%+v switches=%+v", outcome, runtime2.controllers[0].switched)
+	}
+}
+
+func TestOpenCodeConfigureRequiresVariantWhenModelDoesNotShareCurrentOne(t *testing.T) {
+	manager, _, runtime := openCodeManagerFixture(t)
+	runtime.models = []managedopencode.ModelOption{
+		{Model: "provider/model", DisplayName: "Original", Variants: []string{"low"}},
+		{Model: "provider/other", DisplayName: "Other", Variants: []string{"high"}},
+	}
+	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("opencode-variant-spawn"), Input: operations.SpawnInput{ProfileID: "opencode"},
+	}))
+	other := "provider/other"
+	outcome := manager.Configure(context.Background(), ConfigureRequest{
+		CommandID: "cmd_opencode_variant", InputDigest: testDigest("opencode-variant"),
+		Input: operations.ConfigureInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision, Model: &other},
+	})
+	if outcome.Terminal != "failed" || outcome.Code != "unsupported_configuration" || len(runtime.controllers[0].switched) != 0 {
+		t.Fatalf("outcome=%+v switches=%+v", outcome, runtime.controllers[0].switched)
+	}
+}
+
+func TestOpenCodeSpawnAllowsNativeDefaultVariant(t *testing.T) {
+	manager, _, runtime := openCodeManagerFixture(t)
+	profile := manager.config.Profiles["opencode"]
+	profile.Model = "provider/plain"
+	profile.ReasoningEffort = ""
+	manager.config.Profiles["opencode"] = profile
+	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("opencode-default-variant-spawn"), Input: operations.SpawnInput{ProfileID: "opencode"},
+	}))
+	if spawned.RequestedSettings.ReasoningEffort != nil || spawned.EffectiveSettings.ReasoningEffort != nil ||
+		runtime.controllers[0].model == nil || runtime.controllers[0].model.Variant != "" {
+		t.Fatalf("spawned=%+v model=%+v", spawned, runtime.controllers[0].model)
+	}
+}
+
+func TestOpenCodeConfigureResponseLossIsUnknownWithoutRetry(t *testing.T) {
+	manager, state, runtime := openCodeManagerFixture(t)
+	runtime.models = []managedopencode.ModelOption{
+		{Model: "provider/model", DisplayName: "Original", Variants: []string{"low"}},
+		{Model: "provider/other", DisplayName: "Other", Variants: []string{"high"}},
+	}
+	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("opencode-loss-spawn"), Input: operations.SpawnInput{ProfileID: "opencode"},
+	}))
+	runtime.controllers[0].switchErr = context.DeadlineExceeded
+	model, effort := "provider/other", "high"
+	outcome := manager.Configure(context.Background(), ConfigureRequest{
+		CommandID: "cmd_opencode_loss", InputDigest: testDigest("opencode-loss"),
+		Input: operations.ConfigureInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision, Model: &model, ReasoningEffort: &effort},
+	})
+	if outcome.Terminal != "outcome_unknown" || outcome.Code != "state_unknown" || len(runtime.controllers[0].switched) != 1 {
+		t.Fatalf("outcome=%+v switches=%+v", outcome, runtime.controllers[0].switched)
+	}
+	binding, err := state.Get(context.Background(), spawned.BindingID)
+	if err != nil || binding.EffectiveSettings.Model != nil || binding.EffectiveSettings.ReasoningEffort != nil {
+		t.Fatalf("binding=%+v err=%v", binding, err)
+	}
 }
 
 func openCodeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeOpenCodeRuntime) {

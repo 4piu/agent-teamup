@@ -177,10 +177,15 @@ func (profile Profile) validate() error {
 	if profile.ApprovalPolicy != "never" {
 		return errors.New("approval_policy must be \"never\" in the first Codex slice")
 	}
-	for name, value := range map[string]string{"model": profile.Model, "reasoning_effort": profile.ReasoningEffort} {
-		if err := validateRequiredText(value, MaximumTextBytes); err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+	if err := validateRequiredText(profile.Model, MaximumTextBytes); err != nil {
+		return fmt.Errorf("model: %w", err)
+	}
+	if profile.Adapter == OpenCodeAdapterID {
+		if err := validateOptionalText(profile.ReasoningEffort, MaximumTextBytes); err != nil {
+			return fmt.Errorf("reasoning_effort: %w", err)
 		}
+	} else if err := validateRequiredText(profile.ReasoningEffort, MaximumTextBytes); err != nil {
+		return fmt.Errorf("reasoning_effort: %w", err)
 	}
 	for name, value := range map[string]string{"base_instructions": profile.BaseInstructions} {
 		if err := validateOptionalText(value, MaximumTextBytes); err != nil {

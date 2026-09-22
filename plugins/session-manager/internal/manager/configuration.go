@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -18,6 +19,9 @@ func (manager *NativeManager) ConfigureOptions(ctx context.Context, request Conf
 	binding, err := manager.store.Get(ctx, request.Input.BindingID)
 	if err != nil {
 		return storeFailure(err)
+	}
+	if binding.AdapterID == managedopencode.AdapterID {
+		return manager.configureOpenCodeOptions(ctx, binding)
 	}
 	if binding.AdapterID != codex.AdapterID {
 		return failure("unsupported_operation", "live model and effort discovery is not supported by this adapter")
@@ -103,6 +107,9 @@ func (manager *NativeManager) Configure(ctx context.Context, request ConfigureRe
 	current, err := manager.store.Get(ctx, request.Input.BindingID)
 	if err != nil {
 		return storeFailure(err)
+	}
+	if current.AdapterID == managedopencode.AdapterID {
+		return manager.configureOpenCode(ctx, request, current)
 	}
 	if current.AdapterID != codex.AdapterID {
 		return failure("unsupported_operation", "live model and effort changes are not supported by this adapter")
@@ -312,7 +319,7 @@ func configurationModels(models []codex.ModelOption) []operations.ConfigurationM
 	for _, model := range models {
 		result = append(result, operations.ConfigurationModel{
 			Model: model.Model, DisplayName: model.DisplayName, Hidden: model.Hidden,
-			DefaultReasoningEffort: model.DefaultReasoningEffort,
+			DefaultReasoningEffort: stringCopy(&model.DefaultReasoningEffort),
 			ReasoningEfforts:       append([]string(nil), model.ReasoningEfforts...),
 		})
 	}

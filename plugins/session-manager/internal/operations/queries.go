@@ -48,7 +48,7 @@ type ConfigurationModel struct {
 	Model                  string   `json:"model"`
 	DisplayName            string   `json:"display_name"`
 	Hidden                 bool     `json:"hidden"`
-	DefaultReasoningEffort string   `json:"default_reasoning_effort"`
+	DefaultReasoningEffort *string  `json:"default_reasoning_effort"`
 	ReasoningEfforts       []string `json:"reasoning_efforts"`
 }
 

@@ -71,7 +71,7 @@ func (runtime *LocalOpenCodeRuntime) Launch(ctx context.Context, profile config.
 
 func openCodeModel(profile config.Profile) (*managedopencode.ModelRef, error) {
 	provider, model, found := strings.Cut(profile.Model, "/")
-	if !found || provider == "" || model == "" || strings.ContainsAny(provider+model, "#\t\r\n ") || strings.Contains(model, "/") {
+	if !found || provider == "" || model == "" || strings.ContainsAny(provider+model, "#\t\r\n ") {
 		return nil, errors.New("OpenCode model must be provider/model")
 	}
 	if strings.ContainsAny(profile.ReasoningEffort, "#\t\r\n ") {
