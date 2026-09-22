@@ -9,6 +9,7 @@ const integer = { type: "integer", minimum: 0 };
 const history = { after_sequence: integer, at_or_before_sequence: integer, limit: { type: "integer", minimum: 1, maximum: 100 }, channel_id: { type: "string" }, sender_member_id: { type: "string" }, recipient_member_id: { type: "string" }, reply_to_message_id: { type: "string" }, importance: { type: "string" } };
 const delivery = object({ method_id: { type: "string" }, contract_version: { type: "integer", minimum: 1 }, arguments: { type: "object" } }, ["method_id", "contract_version", "arguments"]);
 const send = { idempotency_key: { type: "string" }, channel_id: { type: "string" }, recipient_member_ids: { type: "array", minItems: 1, items: { type: "string" } }, text: { type: "string" }, format: { type: "string", enum: ["text/plain", "text/markdown"] }, importance: { type: "string", enum: ["low", "normal", "high", "critical"] }, correlation_id: { type: "string" }, allow_offline_agent: { type: "boolean" }, delivery };
+const managerToken = process.env.TEAMUP_OPENCODE_MANAGER_TOKEN;
 
 function boundedError(value) {
   return String(value).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, maxErrorBytes);
@@ -415,6 +416,30 @@ export default {
       const bridge = await ensureBridge(event.sessionID, false);
       if (bridge) await bridge.decoratePrompt(event);
     }));
+
+    if (managerToken) {
+      registrations.push(await ctx.rpc.register({
+        id: "teamup",
+        methods: {
+          attach: {
+            input: object({ token: { type: "string" }, session_id: { type: "string" } }, ["token", "session_id"]),
+            output: object({ member_id: { type: "string" }, native_subject: { type: "string" } }, ["member_id", "native_subject"]),
+          },
+        },
+        events: {},
+      }, {
+        attach: async (input) => {
+          if (input.token !== managerToken) throw new Error("Teamup manager token is invalid");
+          const bridge = await ensureBridge(input.session_id, true);
+          const identity = await bridge.request("bridge.identity", {});
+          if (!hasExactKeys(identity, ["member_id", "native_subject"]) || typeof identity.member_id !== "string" ||
+              identity.member_id.length === 0 || identity.native_subject !== input.session_id) {
+            throw new Error("Teamup bridge returned a mismatched attachment identity");
+          }
+          return identity;
+        },
+      }));
+    }
 
     registrations.push(await ctx.tool.transform((editor) => {
       editor.namespace({ name: "teamup", description: "Communicate through the project Teamup room. Recipients and delivery behavior are explicit." });

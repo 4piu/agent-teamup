@@ -50,9 +50,10 @@ func TestRunBridgeBindsExactPluginIdentityAndServesPersistentTools(t *testing.T)
 		t.Fatal(err)
 	}
 	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"plugin_pid":%d}}`, testSessionID, root, os.Getppid())
-	request := `{"version":1,"kind":"request","id":"req-1","method":"chat.status","payload":{}}`
+	identityRequest := `{"version":1,"kind":"request","id":"req-identity","method":"bridge.identity","payload":{}}`
+	statusRequest := `{"version":1,"kind":"request","id":"req-status","method":"chat.status","payload":{}}`
 	goodbye := `{"version":1,"kind":"goodbye"}`
-	input := strings.NewReader(hello + "\n" + request + "\n" + goodbye + "\n")
+	input := strings.NewReader(hello + "\n" + identityRequest + "\n" + statusRequest + "\n" + goodbye + "\n")
 	room := &persistentFakeRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{
 		MemberID: "mem_open", NativeSubject: testSessionID, ChannelIDs: []string{"chn_global"},
 	}}}
@@ -69,18 +70,29 @@ func TestRunBridgeBindsExactPluginIdentityAndServesPersistentTools(t *testing.T)
 		t.Fatalf("subject=%q closed=%d", subject, room.closed)
 	}
 	decoder := newBridgeDecoder(&output)
-	var ready, response bridgeFrame
+	var ready, identityResponse, statusResponse bridgeFrame
 	if err := decoder.decode(&ready); err != nil {
 		t.Fatal(err)
 	}
-	if err := decoder.decode(&response); err != nil {
+	if err := decoder.decode(&identityResponse); err != nil {
 		t.Fatal(err)
 	}
-	if ready.Kind != "event" || ready.Method != "bridge.ready" || response.Kind != "response" || response.ID != "req-1" {
-		t.Fatalf("ready=%#v response=%#v", ready, response)
+	if err := decoder.decode(&statusResponse); err != nil {
+		t.Fatal(err)
+	}
+	if ready.Kind != "event" || ready.Method != "bridge.ready" || identityResponse.Kind != "response" || identityResponse.ID != "req-identity" ||
+		statusResponse.Kind != "response" || statusResponse.ID != "req-status" {
+		t.Fatalf("ready=%#v identity=%#v status=%#v", ready, identityResponse, statusResponse)
+	}
+	var identity map[string]any
+	if err := json.Unmarshal(identityResponse.Payload, &identity); err != nil {
+		t.Fatal(err)
+	}
+	if identity["member_id"] != "mem_open" || identity["native_subject"] != testSessionID {
+		t.Fatalf("identity = %#v", identity)
 	}
 	var result map[string]any
-	if err := json.Unmarshal(response.Payload, &result); err != nil {
+	if err := json.Unmarshal(statusResponse.Payload, &result); err != nil {
 		t.Fatal(err)
 	}
 	methods, ok := result["delivery_methods"].([]any)

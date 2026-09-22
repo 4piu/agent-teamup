@@ -660,6 +660,18 @@ func dispatchBridgeRequest(ctx context.Context, room persistentRoom, state *brid
 			return nil, err
 		}
 		return map[string]any{"ok": true, "chat_enabled": true}, nil
+	case "bridge.identity":
+		if err := requireEmptyPayload(payload); err != nil {
+			return nil, err
+		}
+		attachment := room.Attachment()
+		if attachment.MemberID == "" || attachment.NativeSubject == "" {
+			return nil, errors.New("OpenCode Teamup attachment identity is unavailable")
+		}
+		return map[string]any{
+			"member_id":      attachment.MemberID,
+			"native_subject": attachment.NativeSubject,
+		}, nil
 	case "chat.onboard":
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err

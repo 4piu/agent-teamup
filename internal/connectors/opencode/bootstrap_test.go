@@ -186,6 +186,8 @@ process.stdin.on("data", (chunk) => {
       process.exit(0);
     } else if (frame.method === "bridge.ping") {
       response(frame.id, { ok: true, chat_enabled: true });
+    } else if (frame.method === "bridge.identity") {
+      response(frame.id, { member_id: "mem_open", native_subject: "ses_0123456789abcdefghijklmnop" });
     } else if (frame.method === "chat.onboard") {
       response(frame.id, { member_id: "mem_open", native_subject: "ses_0123456789abcdefghijklmnop", channel_ids: ["chn_global"], instructions: [{ channel_id: "chn_global", text: "coordinate", revision: 1 }] });
     } else if (frame.method === "chat.instruction_updates") {
@@ -221,6 +223,8 @@ const childID = "ses_child0123456789abcdefghijkl";
 const plugin = (await import(pathToFileURL(process.env.TEAMUP_TEST_PLUGIN).href)).default;
 const tools = new Map();
 let promptHook;
+let rpcDefinition;
+let rpcHandlers;
 const dormantEvents = (signal) => ({ async *[Symbol.asyncIterator]() { await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true })); } });
 const ctx = {
   location: { directory: root, project: { canonical: root } },
@@ -230,19 +234,23 @@ const ctx = {
     hook: async (name, callback) => { if (name === "prompt") promptHook = callback; return { dispose: async () => {} }; },
   },
   event: { subscribe: ({ signal }) => dormantEvents(signal) },
+  rpc: { register: async (definition, handlers) => { rpcDefinition = definition; rpcHandlers = handlers; return { dispose: async () => {} }; } },
   tool: { transform: async (callback) => {
     callback({ namespace: () => {}, add: (definition) => tools.set(definition.name, definition) });
     return { dispose: async () => {} };
   } },
 };
 const cleanup = await plugin.setup(ctx);
+let invalidTokenRejected = false;
+try { await rpcHandlers.attach({ token: "wrong", session_id: rootID }); } catch { invalidTokenRejected = true; }
+const attached = await rpcHandlers.attach({ token: process.env.TEAMUP_OPENCODE_MANAGER_TOKEN, session_id: rootID });
 const event = { sessionID: rootID, messageID: "msg_user", prompt: { text: "hello" }, delivery: "steer" };
 await promptHook(event);
 const status = await tools.get("status").execute({}, { sessionID: rootID, signal: new AbortController().signal });
 let childRejected = false;
 try { await tools.get("status").execute({}, { sessionID: childID, signal: new AbortController().signal }); } catch { childRejected = true; }
 await cleanup();
-process.stdout.write(JSON.stringify({ prompt: event.prompt.text, status: JSON.parse(status.content), childRejected }));
+process.stdout.write(JSON.stringify({ prompt: event.prompt.text, status: JSON.parse(status.content), childRejected, invalidTokenRejected, attached, rpcID: rpcDefinition.id }));
 `
 	if err := os.WriteFile(driver, []byte(driverSource), 0o600); err != nil {
 		t.Fatal(err)
@@ -253,20 +261,25 @@ process.stdout.write(JSON.stringify({ prompt: event.prompt.text, status: JSON.pa
 		"TEAMUP_TEST_ROOT="+root,
 		"TEAMUP_TEST_PLUGIN="+plugin,
 		"TEAMUP_TEST_FRAMES="+frames,
+		"TEAMUP_OPENCODE_MANAGER_TOKEN=manager-secret",
 	)
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("generated plugin runtime: %v\n%s", err, output)
 	}
 	var result struct {
-		Prompt        string         `json:"prompt"`
-		Status        map[string]any `json:"status"`
-		ChildRejected bool           `json:"childRejected"`
+		Prompt               string         `json:"prompt"`
+		Status               map[string]any `json:"status"`
+		ChildRejected        bool           `json:"childRejected"`
+		InvalidTokenRejected bool           `json:"invalidTokenRejected"`
+		Attached             map[string]any `json:"attached"`
+		RPCID                string         `json:"rpcID"`
 	}
 	if err := json.Unmarshal(output, &result); err != nil {
 		t.Fatalf("decode plugin result: %v\n%s", err, output)
 	}
-	if !strings.Contains(result.Prompt, "Current pinned channel instructions") || result.Status["member_id"] != "mem_open" || !result.ChildRejected {
+	if !strings.Contains(result.Prompt, "Current pinned channel instructions") || result.Status["member_id"] != "mem_open" || !result.ChildRejected ||
+		!result.InvalidTokenRejected || result.RPCID != "teamup" || result.Attached["member_id"] != "mem_open" || result.Attached["native_subject"] != testSessionID {
 		t.Fatalf("plugin result = %#v", result)
 	}
 	data, err := os.ReadFile(frames)
