@@ -435,6 +435,75 @@ func TestManagedDriverStartsOnlyAfterExactAttachment(t *testing.T) {
 	}
 }
 
+func TestBYOCCompatibilityDeliveryRequiresExactRootPromptHook(t *testing.T) {
+	store := deliveryFixture()
+	store.pending[0].MethodID = CompatibilityMethodID
+	store.started.Delivery.MethodID = CompatibilityMethodID
+	store.finishDone = make(chan struct{}, 1)
+	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
+	driver, err := NewCompatibilityDriver(testSessionID, submitter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := &deliveryRoom{
+		fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}, connected: true},
+		store:    store,
+	}
+	connector, err := NewBYOCConnectorWithCompatibility(context.Background(), testSessionID,
+		func(context.Context, string) (Room, error) { return room, nil }, driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	// A lifecycle hook can be Claude's first Teamup interaction. It must start
+	// compatibility delivery without requiring a preceding explicit tool call.
+	idle := callTool(t, client, "session_event", map[string]any{
+		"native_subject": testSessionID, "event": "stop",
+	})
+	if idle.IsError {
+		t.Fatalf("idle hook = %+v", idle)
+	}
+	var prompt string
+	select {
+	case prompt = <-submitter.prompts:
+	case <-time.After(time.Second):
+		t.Fatal("compatibility delivery did not reach the terminal submitter")
+	}
+	ignored := callTool(t, client, "session_event", map[string]any{
+		"native_subject": testSessionID, "event": "user_prompt_submit", "agent_id": "subagent", "prompt": prompt,
+	})
+	if ignored.IsError {
+		t.Fatalf("subagent hook = %+v", ignored)
+	}
+	select {
+	case <-store.finishDone:
+		t.Fatal("subagent hook incorrectly completed root delivery")
+	case <-time.After(20 * time.Millisecond):
+	}
+	receipt := callTool(t, client, "session_event", map[string]any{
+		"native_subject": testSessionID, "event": "user_prompt_submit", "prompt": prompt,
+	})
+	if receipt.IsError {
+		t.Fatalf("root hook = %+v", receipt)
+	}
+	select {
+	case <-store.finishDone:
+	case <-time.After(time.Second):
+		t.Fatal("exact root hook did not complete compatibility delivery")
+	}
+	store.mu.Lock()
+	outcome := store.finish[0]
+	store.mu.Unlock()
+	if outcome.State != "succeeded" || outcome.Code != "compatibility_prompt_observed" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	status := callTool(t, client, "status", map[string]any{})
+	body, ok := status.StructuredContent.(map[string]any)
+	if status.IsError || !ok || body["delivery_method"] != CompatibilityMethodID {
+		t.Fatalf("status = %+v body=%#v", status, status.StructuredContent)
+	}
+}
+
 func TestManagedDriverRequiresDeliveryCapableRoom(t *testing.T) {
 	connector, err := NewManagedConnectorWithDriver(context.Background(), testSessionID,
 		func(context.Context, string) (Room, error) {

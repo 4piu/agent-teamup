@@ -105,6 +105,9 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	}
 	for _, connector := range report.Connectors {
 		expectedMethods := 1
+		if connector.AdapterID == claude.AdapterID {
+			expectedMethods = 2
+		}
 		if connector.AdapterID == teamupopencode.AdapterID {
 			expectedMethods = 3
 		}
@@ -127,7 +130,7 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	for _, expected := range []string{
 		"Teamup diagnostics (schema 1)", "Project: " + initialized.Binding.ProjectID,
 		"teamup.claude/1: install installed; authorization authorized",
-		"Claude Code 2.1.278 on linux/amd64", "claude/queue-message v1",
+		"Claude Code 2.1.278 on linux/amd64", "claude/queue-message v1", "claude/compatibility-submit v1",
 		"teamup.codex/1: install installed; authorization authorized",
 		"Codex CLI 0.153.4 on linux/amd64", "codex/queue-message v1",
 		"teamup.copilot/1: install installed; authorization authorized",

@@ -72,6 +72,7 @@ func TestClaudeBootstrapAndAuthorizationBlackBox(t *testing.T) {
 	if err != nil || !bytes.Contains(firstSettings, []byte(`"tool": "session_check"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"tool": "session_event"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"UserPromptSubmit"`)) ||
+		!bytes.Contains(firstSettings, []byte(`"prompt": "${prompt}"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"StopFailure"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"native_subject": "${session_id}"`)) {
 		t.Fatalf("Claude hook bootstrap = %s, %v", firstSettings, err)
@@ -95,6 +96,22 @@ func TestClaudeBootstrapAndAuthorizationBlackBox(t *testing.T) {
 	secondSettings, err := os.ReadFile(settingsPath)
 	if err != nil || !bytes.Equal(secondSettings, firstSettings) {
 		t.Fatalf("idempotent install changed Claude settings\nfirst=%s\nsecond=%s\nerr=%v", firstSettings, secondSettings, err)
+	}
+	enabled := harness.mustRun(t, projectPath, "connector", "claude", "install", "--compatibility-submit", "on")
+	enabledMCP, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
+	if err != nil || !strings.Contains(enabled, "Compatibility submission is enabled only for Claude sessions launched inside tmux") ||
+		!bytes.Contains(enabledMCP, []byte(`"TEAMUP_CLAUDE_COMPATIBILITY_SUBMIT": "1"`)) {
+		t.Fatalf("compatibility enable output=%s config=%s err=%v", enabled, enabledMCP, err)
+	}
+	harness.mustRun(t, projectPath, "connector", "claude", "install")
+	preservedMCP, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
+	if err != nil || !bytes.Equal(preservedMCP, enabledMCP) {
+		t.Fatalf("ordinary reinstall did not preserve compatibility mode: %s, %v", preservedMCP, err)
+	}
+	harness.mustRun(t, projectPath, "connector", "claude", "install", "--compatibility-submit", "off")
+	disabledMCP, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
+	if err != nil || bytes.Contains(disabledMCP, []byte("TEAMUP_CLAUDE_COMPATIBILITY_SUBMIT")) {
+		t.Fatalf("compatibility disable config=%s err=%v", disabledMCP, err)
 	}
 
 	uninstalled := harness.mustRun(t, projectPath, "connector", "claude", "uninstall")
@@ -133,7 +150,8 @@ func assertClaudeDiagnosticState(t *testing.T, output, installState, authorizati
 			continue
 		}
 		if connector.InstallState != installState || connector.AuthorizationState != authorizationState ||
-			connector.EvidenceStatus != "passing" || len(connector.Methods) != 1 || connector.Methods[0].MethodID != claude.QueueMethodID {
+			connector.EvidenceStatus != "passing" || len(connector.Methods) != 2 ||
+			connector.Methods[0].MethodID != claude.CompatibilityMethodID || connector.Methods[1].MethodID != claude.QueueMethodID {
 			t.Fatalf("Claude diagnostics = %+v", connector)
 		}
 		return

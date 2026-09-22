@@ -17,11 +17,12 @@ import (
 )
 
 const (
-	AdapterID        = "teamup.claude"
-	AdapterVersion   = "1"
-	SubjectNamespace = "claude-code-session-v1"
-	QueueMethodID    = "claude/queue-message"
-	closeTimeout     = 10 * time.Second
+	AdapterID             = "teamup.claude"
+	AdapterVersion        = "1"
+	SubjectNamespace      = "claude-code-session-v1"
+	QueueMethodID         = "claude/queue-message"
+	CompatibilityMethodID = "claude/compatibility-submit"
+	closeTimeout          = 10 * time.Second
 )
 
 type Room interface {
@@ -46,15 +47,17 @@ type Connector struct {
 	expectedSubject string
 	factory         RoomFactory
 
-	mu        sync.Mutex
-	room      Room
-	onboarded bool
-	closed    bool
-	stale     bool
-	driver    NativeDriver
-	deliver   context.CancelFunc
-	deliverWG sync.WaitGroup
-	byoc      bool
+	mu             sync.Mutex
+	room           Room
+	onboarded      bool
+	closed         bool
+	stale          bool
+	driver         NativeDriver
+	compatibility  *CompatibilityDriver
+	deliveryMethod string
+	deliver        context.CancelFunc
+	deliverWG      sync.WaitGroup
+	byoc           bool
 }
 
 func NewManagedConnector(ctx context.Context, expectedSubject string, factory RoomFactory) (*Connector, error) {
@@ -65,7 +68,11 @@ func NewManagedConnectorWithDriver(ctx context.Context, expectedSubject string, 
 	if driver == nil {
 		return nil, errors.New("Claude native delivery driver is required")
 	}
-	return newManagedConnector(ctx, expectedSubject, factory, driver)
+	connector, err := newManagedConnector(ctx, expectedSubject, factory, driver)
+	if err == nil {
+		connector.deliveryMethod = QueueMethodID
+	}
+	return connector, err
 }
 
 // NewBYOCConnector binds a Claude-owned stdio MCP process to the exact native
@@ -76,6 +83,20 @@ func NewBYOCConnector(ctx context.Context, expectedSubject string, factory RoomF
 		return nil, err
 	}
 	connector.byoc = true
+	return connector, nil
+}
+
+func NewBYOCConnectorWithCompatibility(ctx context.Context, expectedSubject string, factory RoomFactory, driver *CompatibilityDriver) (*Connector, error) {
+	if driver == nil || driver.sessionID != expectedSubject {
+		return nil, errors.New("Claude compatibility driver must match the fenced native session")
+	}
+	connector, err := newManagedConnector(ctx, expectedSubject, factory, driver)
+	if err != nil {
+		return nil, err
+	}
+	connector.byoc = true
+	connector.compatibility = driver
+	connector.deliveryMethod = CompatibilityMethodID
 	return connector, nil
 }
 
@@ -191,7 +212,7 @@ func (connector *Connector) status(ctx context.Context, _ *mcp.CallToolRequest, 
 	deliveryMethod := ""
 	connector.mu.Lock()
 	if connector.onboarded && connector.deliver != nil {
-		deliveryMethod = QueueMethodID
+		deliveryMethod = connector.deliveryMethod
 	}
 	connector.mu.Unlock()
 	return nil, statusOutput{
@@ -225,6 +246,7 @@ type sessionEventInput struct {
 	Event         string `json:"event" jsonschema:"Teamup-owned Claude lifecycle event name"`
 	AgentID       string `json:"agent_id,omitempty" jsonschema:"Claude subagent ID when this event originated inside a subagent"`
 	Error         string `json:"error,omitempty" jsonschema:"structured Claude StopFailure error type"`
+	Prompt        string `json:"prompt,omitempty" jsonschema:"Claude-owned submitted prompt, present only for UserPromptSubmit receipt correlation"`
 }
 
 type sessionEventOutput struct {
@@ -243,9 +265,24 @@ func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolReq
 	if err != nil {
 		return nil, sessionEventOutput{}, err
 	}
+	if connector.compatibility != nil && input.Event == "user_prompt_submit" {
+		connector.compatibility.ObserveUserPrompt(input.NativeSubject, input.Prompt)
+	}
+	if connector.compatibility != nil {
+		connector.compatibility.SetIdle(status.WorkState == "idle")
+	}
 	room, err := connector.bind()
 	if err != nil {
 		return nil, sessionEventOutput{}, err
+	}
+	// Compatibility delivery must become live when the lifecycle hook creates
+	// the room, even if Claude has not called an ordinary Teamup tool yet. Do
+	// not onboard here: the agent must still receive and acknowledge its initial
+	// room instructions on its first explicit Teamup interaction.
+	if connector.compatibility != nil {
+		if err := connector.startDeliveries(room); err != nil {
+			return nil, sessionEventOutput{}, err
+		}
 	}
 	updater, ok := room.(interface {
 		UpdateStatus(context.Context, localroom.AgentStatus) error
@@ -341,7 +378,13 @@ func (connector *Connector) startDeliveries(room Room) error {
 	if !ok {
 		return errors.New("managed Claude room does not implement core delivery storage")
 	}
-	pump, err := NewDeliveryPump(room, store, connector.driver)
+	var pump *DeliveryPump
+	var err error
+	if connector.deliveryMethod == CompatibilityMethodID {
+		pump, err = NewCompatibilityDeliveryPump(room, store, connector.driver)
+	} else {
+		pump, err = NewDeliveryPump(room, store, connector.driver)
+	}
 	if err != nil {
 		return err
 	}
@@ -499,6 +542,9 @@ func (connector *Connector) onboardBYOC() (Room, error) {
 	}); ok {
 		initial.AcknowledgeInitialInstructions()
 	}
+	if err = connector.startDeliveries(room); err != nil {
+		return nil, err
+	}
 	connector.mu.Lock()
 	connector.onboarded = true
 	connector.mu.Unlock()
@@ -615,9 +661,23 @@ func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
 	if workingDirectory != projectRoot {
 		return errors.New("Claude MCP working directory does not match CLAUDE_PROJECT_DIR")
 	}
-	connector, err := NewBYOCConnector(ctx, sessionID, func(factoryCtx context.Context, subject string) (Room, error) {
-		return NewBYOCLocalRoom(factoryCtx, subject)
-	})
+	var connector *Connector
+	if os.Getenv(compatibilityEnvironment) == "1" {
+		if submitter, submitErr := NewTmuxSubmitterFromEnvironment(os.Getenv); submitErr == nil {
+			driver, driverErr := NewCompatibilityDriver(sessionID, submitter)
+			if driverErr != nil {
+				return driverErr
+			}
+			connector, err = NewBYOCConnectorWithCompatibility(ctx, sessionID, func(factoryCtx context.Context, subject string) (Room, error) {
+				return NewBYOCCompatibilityLocalRoom(factoryCtx, subject)
+			}, driver)
+		}
+	}
+	if connector == nil && err == nil {
+		connector, err = NewBYOCConnector(ctx, sessionID, func(factoryCtx context.Context, subject string) (Room, error) {
+			return NewBYOCLocalRoom(factoryCtx, subject)
+		})
+	}
 	if err != nil {
 		return err
 	}

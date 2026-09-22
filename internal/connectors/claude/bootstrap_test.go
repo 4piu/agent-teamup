@@ -41,7 +41,7 @@ func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
 	settings, err := os.ReadFile(settingsPath)
 	if err != nil || !bytes.Contains(settings, []byte(`"tool": "session_check"`)) ||
 		!bytes.Contains(settings, []byte(`"tool": "session_event"`)) || !bytes.Contains(settings, []byte(`"UserPromptSubmit"`)) ||
-		!bytes.Contains(settings, []byte(`"StopFailure"`)) || !bytes.Contains(settings, []byte(`"Stop"`)) {
+		!bytes.Contains(settings, []byte(`"prompt": "${prompt}"`)) || !bytes.Contains(settings, []byte(`"StopFailure"`)) || !bytes.Contains(settings, []byte(`"Stop"`)) {
 		t.Fatalf("installed settings = %s, %v", settings, err)
 	}
 	if InspectBootstrap(root) != InstallInstalled {
@@ -83,9 +83,90 @@ func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
 	}
 }
 
+func TestBootstrapCompatibilityChoiceIsExplicitAndPreserved(t *testing.T) {
+	root := t.TempDir()
+	enabled := true
+	plan, err := PlanBootstrapWithOptions(root, "/opt/teamup/bin/teamup", BootstrapOptions{CompatibilitySubmit: &enabled})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(plan); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, ".mcp.json")
+	first, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(first, []byte(`"TEAMUP_CLAUDE_COMPATIBILITY_SUBMIT": "1"`)) {
+		t.Fatalf("enabled config = %s, %v", first, err)
+	}
+	repeat, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(repeat.Changes[0].Before, repeat.Changes[0].After) {
+		t.Fatal("ordinary reinstall did not preserve the explicit compatibility choice")
+	}
+	disabled := false
+	plan, err = PlanBootstrapWithOptions(root, "/opt/teamup/bin/teamup", BootstrapOptions{CompatibilitySubmit: &disabled})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(plan); err != nil {
+		t.Fatal(err)
+	}
+	last, err := os.ReadFile(path)
+	if err != nil || bytes.Contains(last, []byte(compatibilityEnvironment)) || InspectBootstrap(root) != InstallInstalled {
+		t.Fatalf("disabled config = %s, err=%v state=%s", last, err, InspectBootstrap(root))
+	}
+}
+
+func TestBootstrapMigratesOwnedPromptHookForCompatibilityReceipt(t *testing.T) {
+	root := t.TempDir()
+	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(plan); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, ".claude", "settings.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document, err := decodeJSONObject(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := document["hooks"].(map[string]any)
+	hooks["UserPromptSubmit"] = []any{claudeSessionEventHook("user_prompt_submit", false, false)}
+	legacy, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(legacy, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if state := InspectBootstrap(root); state != InstallInvalid {
+		t.Fatalf("legacy receipt hook state = %s", state)
+	}
+	repair, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(repair); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(repaired, []byte(`"prompt": "${prompt}"`)) || InspectBootstrap(root) != InstallInstalled {
+		t.Fatalf("repaired hook = %s, err=%v state=%s", repaired, err, InspectBootstrap(root))
+	}
+}
+
 func TestBootstrapRejectsForeignOrUnsafeTeamupEntry(t *testing.T) {
 	for name, content := range map[string]string{
-		"foreign":   `{"mcpServers":{"teamup":{"command":"foreign"}}}`,
+		"foreign": `{"mcpServers":{"teamup":{"command":"foreign"}}}`,
+		"foreign-environment": `{"mcpServers":{"teamup":{"type":"stdio","command":"/opt/teamup/bin/teamup",` +
+			`"args":["connector","claude","mcp"],"env":{"TEAMUP_CLAUDE_CONNECTOR":"byoc-v1","FOREIGN_SETTING":"1"}}}}`,
 		"malformed": `{not-json`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -182,7 +263,7 @@ func TestBootstrapTreatsLegacyPartialHookSetAsRepairableInvalid(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, ".claude"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	mcp, err := renderMCPConfig(nil, "/opt/teamup/bin/teamup", true)
+	mcp, err := renderMCPConfig(nil, "/opt/teamup/bin/teamup", true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

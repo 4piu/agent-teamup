@@ -65,6 +65,20 @@ server, create a chat session, execute a harness, collect logs, print local
 paths, or upload data. The reported harness version is the exact tested profile,
 not a probe of whatever executable happens to be in `PATH`.
 
+Claude BYOC installation is pull-only by default. Users who explicitly want
+idle foreground submission for Claude sessions launched inside tmux can enable
+the separately named compatibility method:
+
+```sh
+teamup connector claude install --compatibility-submit on
+```
+
+This method waits for Claude to be idle and reports success only after the
+bound session's root `UserPromptSubmit` hook observes the exact Teamup delivery
+envelope. It is not a native queue or active-turn steer method. Disable it with
+the same command using `off`; an ordinary reinstall preserves the last
+explicit choice.
+
 Print the complete third-party terms embedded in this executable:
 
 ```sh

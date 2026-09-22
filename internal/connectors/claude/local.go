@@ -9,6 +9,8 @@ import (
 
 const QueueSuccessBoundary = "Claude emitted the exact queued lifecycle receipt for one caller-identified message on the bound native session; model completion is not implied."
 
+const CompatibilitySuccessBoundary = "After Claude reported the bound native session idle, its UserPromptSubmit hook observed the exact once-submitted Teamup delivery envelope on the bound tmux pane; model completion is not implied."
+
 // NewManagedLocalRoom creates the project-local Teamup session used only by a
 // manager-owned Claude connector with a live private delivery driver.
 func NewManagedLocalRoom(parent context.Context, subject string) (Room, error) {
@@ -42,12 +44,39 @@ func NewManagedLocalRoom(parent context.Context, subject string) (Room, error) {
 // advertised because Claude Code exposes no definite external prompt receipt
 // for an arbitrary attached conversation.
 func NewBYOCLocalRoom(parent context.Context, subject string) (Room, error) {
+	return newBYOCLocalRoom(parent, subject, nil)
+}
+
+// NewBYOCCompatibilityLocalRoom creates the opt-in tmux-backed BYOC profile.
+// The separate method name prevents callers from mistaking terminal submission
+// plus hook correlation for Claude's stronger managed native queue receipt.
+func NewBYOCCompatibilityLocalRoom(parent context.Context, subject string) (Room, error) {
+	return newBYOCLocalRoom(parent, subject, []localroom.MethodAdvertisement{{
+		MethodID: CompatibilityMethodID, ContractVersion: 1, DisplayLabel: "Compatibility submit when idle",
+		MaximumArgumentsBytes: 2,
+		ArgumentsSchema:       map[string]any{"type": "object", "additionalProperties": false},
+		ResultSchema: map[string]any{
+			"type": "object", "required": []string{"observed_delivery_id", "native_session_id"},
+			"properties": map[string]any{
+				"observed_delivery_id": map[string]any{"type": "string"},
+				"native_session_id":    map[string]any{"type": "string", "format": "uuid"},
+			},
+			"additionalProperties": false,
+		},
+		SuccessBoundary: CompatibilitySuccessBoundary,
+	}})
+}
+
+func newBYOCLocalRoom(parent context.Context, subject string, methods []localroom.MethodAdvertisement) (Room, error) {
+	if methods == nil {
+		methods = []localroom.MethodAdvertisement{}
+	}
 	return localroom.New(parent, localroom.Options{
 		Profile: connectorchat.Profile{
 			AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 			DisplayPrefix: "Claude", Description: "Claude BYOC conversation",
 		},
-		Subject: subject, Methods: []localroom.MethodAdvertisement{},
+		Subject: subject, Methods: methods,
 		AvailabilityState: "available", WorkState: "unknown",
 	})
 }

@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	mcpServerName      = "teamup"
-	bootstrapMarkerKey = "TEAMUP_CLAUDE_CONNECTOR"
-	bootstrapMarker    = "byoc-v1"
-	maximumConfigBytes = 1 << 20
+	mcpServerName            = "teamup"
+	bootstrapMarkerKey       = "TEAMUP_CLAUDE_CONNECTOR"
+	bootstrapMarker          = "byoc-v1"
+	compatibilityEnvironment = "TEAMUP_CLAUDE_COMPATIBILITY_SUBMIT"
+	maximumConfigBytes       = 1 << 20
 )
 
 type InstallState string
@@ -39,27 +40,37 @@ type BootstrapPlan struct {
 	Changes []BootstrapChange
 }
 
+type BootstrapOptions struct {
+	// Nil preserves an existing Teamup-owned setting and defaults to disabled
+	// for a new installation. A non-nil value is an explicit user choice.
+	CompatibilitySubmit *bool
+}
+
 func PlanBootstrap(projectRoot, executable string) (BootstrapPlan, error) {
+	return PlanBootstrapWithOptions(projectRoot, executable, BootstrapOptions{})
+}
+
+func PlanBootstrapWithOptions(projectRoot, executable string, options BootstrapOptions) (BootstrapPlan, error) {
 	if !filepath.IsAbs(projectRoot) || !filepath.IsAbs(executable) {
 		return BootstrapPlan{}, errors.New("project root and Teamup executable must be absolute paths")
 	}
-	return planBootstrap(projectRoot, executable, true)
+	return planBootstrap(projectRoot, executable, true, options.CompatibilitySubmit)
 }
 
 func PlanUnbootstrap(projectRoot string) (BootstrapPlan, error) {
 	if !filepath.IsAbs(projectRoot) {
 		return BootstrapPlan{}, errors.New("project root must be an absolute path")
 	}
-	return planBootstrap(projectRoot, "", false)
+	return planBootstrap(projectRoot, "", false, nil)
 }
 
-func planBootstrap(projectRoot, executable string, install bool) (BootstrapPlan, error) {
+func planBootstrap(projectRoot, executable string, install bool, compatibilitySubmit *bool) (BootstrapPlan, error) {
 	mcpPath := filepath.Join(projectRoot, ".mcp.json")
 	mcpBefore, mcpMode, mcpExisted, err := readBootstrapFile(projectRoot, mcpPath)
 	if err != nil {
 		return BootstrapPlan{}, err
 	}
-	mcpAfter, err := renderMCPConfig(mcpBefore, executable, install)
+	mcpAfter, err := renderMCPConfig(mcpBefore, executable, install, compatibilitySubmit)
 	if err != nil {
 		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", mcpPath, err)
 	}
@@ -131,7 +142,7 @@ func validateBootstrapParents(projectRoot, path string) error {
 	return nil
 }
 
-func renderMCPConfig(before []byte, executable string, install bool) ([]byte, error) {
+func renderMCPConfig(before []byte, executable string, install bool, compatibilitySubmit *bool) ([]byte, error) {
 	document := map[string]any{}
 	if len(bytes.TrimSpace(before)) != 0 {
 		decoder := json.NewDecoder(bytes.NewReader(before))
@@ -156,7 +167,14 @@ func renderMCPConfig(before []byte, executable string, install bool) ([]byte, er
 		return nil, errors.New("mcpServers.teamup already exists outside Teamup ownership")
 	}
 	if install {
-		servers[mcpServerName] = managedMCPEntry(executable)
+		enabled := false
+		if current, exists := servers[mcpServerName]; exists {
+			enabled = compatibilityEnabled(current)
+		}
+		if compatibilitySubmit != nil {
+			enabled = *compatibilitySubmit
+		}
+		servers[mcpServerName] = managedMCPEntry(executable, enabled)
 	} else {
 		delete(servers, mcpServerName)
 		if len(servers) == 0 {
@@ -173,11 +191,15 @@ func renderMCPConfig(before []byte, executable string, install bool) ([]byte, er
 	return append(encoded, '\n'), nil
 }
 
-func managedMCPEntry(executable string) map[string]any {
+func managedMCPEntry(executable string, compatibilitySubmit bool) map[string]any {
+	environment := map[string]any{bootstrapMarkerKey: bootstrapMarker}
+	if compatibilitySubmit {
+		environment[compatibilityEnvironment] = "1"
+	}
 	return map[string]any{
 		"type": "stdio", "command": executable,
 		"args": []any{"connector", "claude", "mcp"},
-		"env":  map[string]any{bootstrapMarkerKey: bootstrapMarker},
+		"env":  environment,
 	}
 }
 
@@ -190,8 +212,26 @@ func ownedMCPEntry(value any) bool {
 	if !ok || !filepath.IsAbs(command) {
 		return false
 	}
-	return reflect.DeepEqual(entry["args"], []any{"connector", "claude", "mcp"}) &&
-		reflect.DeepEqual(entry["env"], map[string]any{bootstrapMarkerKey: bootstrapMarker})
+	environment, ok := entry["env"].(map[string]any)
+	if !ok || environment[bootstrapMarkerKey] != bootstrapMarker || len(environment) < 1 || len(environment) > 2 {
+		return false
+	}
+	if len(environment) == 2 {
+		value, exists := environment[compatibilityEnvironment]
+		if !exists || value != "1" {
+			return false
+		}
+	}
+	return reflect.DeepEqual(entry["args"], []any{"connector", "claude", "mcp"})
+}
+
+func compatibilityEnabled(value any) bool {
+	entry, ok := value.(map[string]any)
+	if !ok {
+		return false
+	}
+	environment, ok := entry["env"].(map[string]any)
+	return ok && environment[compatibilityEnvironment] == "1"
 }
 
 func renderClaudeSettings(before []byte, install bool) ([]byte, error) {
@@ -220,11 +260,20 @@ func renderClaudeSettings(before []byte, install bool) ([]byte, error) {
 		}
 		found := -1
 		for index, entry := range groups {
-			if reflect.DeepEqual(entry, specification.group) {
+			owned := reflect.DeepEqual(entry, specification.group)
+			legacy := false
+			for _, candidate := range specification.legacy {
+				legacy = legacy || reflect.DeepEqual(entry, candidate)
+			}
+			if owned || legacy {
 				if found != -1 {
 					return nil, fmt.Errorf("duplicate Teamup Claude %s hooks", specification.event)
 				}
 				found = index
+				if install && legacy {
+					groups[index] = specification.group
+					changed = true
+				}
 				continue
 			}
 			if containsTeamupHookHandler(entry, specification.tool) {
@@ -290,9 +339,10 @@ func claudeSessionCheckHook() map[string]any {
 }
 
 type claudeHookSpecification struct {
-	event string
-	tool  string
-	group map[string]any
+	event  string
+	tool   string
+	group  map[string]any
+	legacy []map[string]any
 }
 
 func claudeHookSpecifications() []claudeHookSpecification {
@@ -308,22 +358,29 @@ func claudeHookSpecifications() []claudeHookSpecification {
 		{name: "PermissionDenied", value: "permission_denied"},
 		{name: "Stop", value: "stop"},
 	} {
-		specifications = append(specifications, claudeHookSpecification{
-			event: event.name, tool: "session_event", group: claudeSessionEventHook(event.value, false),
-		})
+		specification := claudeHookSpecification{
+			event: event.name, tool: "session_event", group: claudeSessionEventHook(event.value, false, event.value == "user_prompt_submit"),
+		}
+		if event.value == "user_prompt_submit" {
+			specification.legacy = []map[string]any{claudeSessionEventHook(event.value, false, false)}
+		}
+		specifications = append(specifications, specification)
 	}
 	specifications = append(specifications, claudeHookSpecification{
-		event: "StopFailure", tool: "session_event", group: claudeSessionEventHook("stop_failure", true),
+		event: "StopFailure", tool: "session_event", group: claudeSessionEventHook("stop_failure", true, false),
 	})
 	return specifications
 }
 
-func claudeSessionEventHook(event string, includeError bool) map[string]any {
+func claudeSessionEventHook(event string, includeError, includePrompt bool) map[string]any {
 	input := map[string]any{
 		"native_subject": "${session_id}", "event": event, "agent_id": "${agent_id}",
 	}
 	if includeError {
 		input["error"] = "${error}"
+	}
+	if includePrompt {
+		input["prompt"] = "${prompt}"
 	}
 	return map[string]any{"hooks": []any{map[string]any{
 		"type": "mcp_tool", "server": mcpServerName, "tool": "session_event",

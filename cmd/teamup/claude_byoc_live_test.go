@@ -27,7 +27,7 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 	claudeEnvironment := replaceEnvironment(originalEnvironment, harness.env,
 		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR")
 	t.Cleanup(func() {
-		purge := exec.Command(claudeBinary, "project", "purge", projectPath)
+		purge := exec.Command(claudeBinary, "project", "purge", "--yes", projectPath)
 		purge.Env = originalEnvironment
 		_, _ = purge.CombinedOutput()
 	})

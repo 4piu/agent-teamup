@@ -22,8 +22,11 @@ type ProfileEvidence struct {
 var profileEvidence = ProfileEvidence{
 	AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 	Harness: "Claude Code", HarnessVersion: "2.1.278", Platform: "linux/amd64",
-	Surface: "managed stream-JSON conversations (queue) and project MCP BYOC conversations (pull-only)", EvidenceStatus: "passing", EvidenceDate: "2026-09-22",
-	Methods: []MethodEvidence{{MethodID: QueueMethodID, ContractVersion: 1, SuccessBoundary: QueueSuccessBoundary}},
+	Surface: "managed stream-JSON conversations (queue) and project MCP BYOC conversations (pull-only by default, opt-in tmux compatibility submit)", EvidenceStatus: "passing", EvidenceDate: "2026-09-22",
+	Methods: []MethodEvidence{
+		{MethodID: QueueMethodID, ContractVersion: 1, SuccessBoundary: QueueSuccessBoundary},
+		{MethodID: CompatibilityMethodID, ContractVersion: 1, SuccessBoundary: CompatibilitySuccessBoundary},
+	},
 }
 
 func Evidence() ProfileEvidence {

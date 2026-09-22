@@ -29,16 +29,25 @@ type NativeDriver interface {
 }
 
 type DeliveryPump struct {
-	room   Room
-	store  DeliveryStore
-	driver NativeDriver
+	room    Room
+	store   DeliveryStore
+	driver  NativeDriver
+	method  string
+	outcome func(DriverResponse, error) DeliveryOutcome
 }
 
 func NewDeliveryPump(room Room, store DeliveryStore, driver NativeDriver) (*DeliveryPump, error) {
 	if room == nil || store == nil || driver == nil {
 		return nil, errors.New("Claude delivery room, store, and native driver are required")
 	}
-	return &DeliveryPump{room: room, store: store, driver: driver}, nil
+	return &DeliveryPump{room: room, store: store, driver: driver, method: QueueMethodID, outcome: driverOutcome}, nil
+}
+
+func NewCompatibilityDeliveryPump(room Room, store DeliveryStore, driver NativeDriver) (*DeliveryPump, error) {
+	if room == nil || store == nil || driver == nil {
+		return nil, errors.New("Claude compatibility delivery room, store, and terminal driver are required")
+	}
+	return &DeliveryPump{room: room, store: store, driver: driver, method: CompatibilityMethodID, outcome: compatibilityDriverOutcome}, nil
 }
 
 func (pump *DeliveryPump) Run(ctx context.Context) {
@@ -80,7 +89,7 @@ func (pump *DeliveryPump) execute(ctx context.Context, pending connectorchat.Del
 		return errors.New("Teamup returned an invalid committed Claude delivery start")
 	}
 	outcome := DeliveryOutcome{State: "failed", Code: "invalid_delivery", Summary: "The connector rejected an invalid Claude queue delivery before native execution."}
-	if started.Delivery.MethodID != QueueMethodID || started.Delivery.ContractVersion != 1 || !connectorchat.EmptyJSONObject(started.Delivery.Arguments) {
+	if started.Delivery.MethodID != pump.method || started.Delivery.ContractVersion != 1 || !connectorchat.EmptyJSONObject(started.Delivery.Arguments) {
 		return pump.finish(ctx, started.Delivery, outcome)
 	}
 	message, renderErr := connectorchat.RenderDeliveryMessage(started.Message)
@@ -90,8 +99,26 @@ func (pump *DeliveryPump) execute(ctx context.Context, pending connectorchat.Del
 		return pump.finish(ctx, started.Delivery, outcome)
 	}
 	response, driverErr := pump.driver.Execute(ctx, started.Delivery.ID, message)
-	outcome = driverOutcome(response, driverErr)
+	outcome = pump.outcome(response, driverErr)
 	return pump.finish(ctx, started.Delivery, outcome)
+}
+
+func compatibilityDriverOutcome(response DriverResponse, err error) DeliveryOutcome {
+	if err != nil {
+		var failure *DriverError
+		if errors.As(err, &failure) && failure.DefiniteNoEffect {
+			return DeliveryOutcome{State: "failed", Code: "terminal_not_executed", Summary: "The bound Claude tmux pane was unavailable before terminal input began."}
+		}
+		return DeliveryOutcome{State: "outcome_unknown", Code: "terminal_result_unknown", Summary: "Terminal input may have reached Claude, but its exact UserPromptSubmit hook receipt was not observed."}
+	}
+	if response.Version == driverProtocolVersion && response.Outcome == "succeeded" && response.DeliveryID != "" &&
+		response.NativeSessionID != "" && response.CommandUUID == "" && response.ReceiptState == "user_prompt_submit" && response.Code == "" && response.Summary == "" {
+		return DeliveryOutcome{State: "succeeded", Code: "compatibility_prompt_observed", Summary: "Claude observed the exact terminal-submitted Teamup prompt on the bound native session.", Result: map[string]any{
+			"observed_delivery_id": response.DeliveryID,
+			"native_session_id":    response.NativeSessionID,
+		}}
+	}
+	return DeliveryOutcome{State: "outcome_unknown", Code: "terminal_result_unknown", Summary: "The Claude compatibility driver returned an invalid receipt after terminal input began."}
 }
 
 func driverOutcome(response DriverResponse, err error) DeliveryOutcome {
