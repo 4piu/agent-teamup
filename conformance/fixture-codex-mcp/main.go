@@ -18,7 +18,8 @@ type request struct {
 	ID      json.RawMessage `json:"id"`
 	Method  string          `json:"method"`
 	Params  struct {
-		Name string `json:"name"`
+		Name      string         `json:"name"`
+		Arguments map[string]any `json:"arguments"`
 	} `json:"params"`
 }
 
@@ -26,6 +27,8 @@ func main() {
 	mode := flag.String("mode", "success", "fixture response mode")
 	memberID := flag.String("member-id", "mem_00000000000000000000000000", "successful member ID")
 	nativeSubject := flag.String("native-subject", "123e4567-e89b-12d3-a456-426614174000", "successful native subject")
+	requireNativeArgument := flag.Bool("require-native-argument", false, "require tools/call native_subject to match")
+	evidenceFile := flag.String("evidence-file", "", "optional absolute tools/call evidence path")
 	delay := flag.Duration("delay", 0, "delay before response")
 	flag.Parse()
 
@@ -34,15 +37,54 @@ func main() {
 	encoder := json.NewEncoder(os.Stdout)
 	for scanner.Scan() {
 		var value request
-		if json.Unmarshal(scanner.Bytes(), &value) != nil || value.JSONRPC != "2.0" || len(value.ID) == 0 || value.Method == "" {
+		if json.Unmarshal(scanner.Bytes(), &value) != nil || value.JSONRPC != "2.0" || value.Method == "" {
+			continue
+		}
+		if len(value.ID) == 0 {
 			continue
 		}
 		if *delay > 0 {
 			time.Sleep(*delay)
 		}
+		switch value.Method {
+		case "initialize":
+			_ = encoder.Encode(map[string]any{
+				"jsonrpc": "2.0", "id": value.ID,
+				"result": map[string]any{
+					"protocolVersion": "2025-06-18",
+					"capabilities":    map[string]any{"tools": map[string]any{}},
+					"serverInfo":      map[string]any{"name": "teamup-mcp-fixture", "version": "1"},
+				},
+			})
+			continue
+		case "tools/list":
+			_ = encoder.Encode(map[string]any{
+				"jsonrpc": "2.0", "id": value.ID,
+				"result": map[string]any{"tools": []any{map[string]any{
+					"name": "attach", "description": "Attach this exact native conversation to the Teamup fixture.",
+					"inputSchema": map[string]any{
+						"type": "object", "additionalProperties": false,
+						"properties": map[string]any{"native_subject": map[string]any{"type": "string", "description": "Exact native session UUID"}},
+						"required":   []string{"native_subject"},
+					},
+				}}},
+			})
+			continue
+		}
 		if value.Method != "tools/call" || value.Params.Name != "attach" {
 			_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": value.ID, "result": map[string]any{}})
 			continue
+		}
+		argument, _ := value.Params.Arguments["native_subject"].(string)
+		if *requireNativeArgument && argument != *nativeSubject {
+			_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": value.ID, "error": map[string]any{"code": -32602, "message": "native subject mismatch"}})
+			continue
+		}
+		if *evidenceFile != "" {
+			evidence, _ := json.Marshal(map[string]any{"method": "tools/call", "tool": "attach", "native_subject": argument})
+			if err := os.WriteFile(*evidenceFile, append(evidence, '\n'), 0o600); err != nil {
+				os.Exit(4)
+			}
 		}
 		switch *mode {
 		case "success", "delayed-success":
@@ -79,7 +121,7 @@ func success(id json.RawMessage, memberID, nativeSubject string) map[string]any 
 	return map[string]any{
 		"jsonrpc": "2.0", "id": id,
 		"result": map[string]any{
-			"content": []any{}, "isError": false,
+			"content": []any{map[string]any{"type": "text", "text": "attached"}}, "isError": false,
 			"structuredContent": map[string]any{
 				"attached": true, "member_id": memberID, "native_subject": nativeSubject,
 			},

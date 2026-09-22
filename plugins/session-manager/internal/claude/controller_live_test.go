@@ -3,9 +3,12 @@ package claude
 import (
 	"context"
 	cryptorand "crypto/rand"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -252,6 +255,71 @@ func TestLiveExactResume(t *testing.T) {
 	}
 }
 
+func TestLiveMCPBinding(t *testing.T) {
+	if os.Getenv("TEAMUP_RUN_CLAUDE_LIVE") != "1" {
+		t.Skip("set TEAMUP_RUN_CLAUDE_LIVE=1 to use the configured Claude account")
+	}
+	binary, err := exec.LookPath("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := privateDir(t)
+	sessionID := testUUID(t)
+	evidencePath := filepath.Join(workspace, "mcp-evidence.json")
+	mcpConfig, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
+		"teamup-probe": map[string]any{
+			"type": "stdio", "command": buildMCPFixture(t),
+			"args": []string{"--native-subject", sessionID, "--require-native-argument", "--evidence-file", evidencePath},
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	controller, err := Launch(ctx, LaunchOptions{
+		Executable: binary,
+		Args: []string{
+			"--print", "--verbose",
+			"--input-format", "stream-json",
+			"--output-format", "stream-json",
+			"--replay-user-messages",
+			"--model", "haiku", "--effort", "low",
+			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--restricted",
+			"--allowedTools", "mcp__teamup-probe__attach",
+			"--setting-sources", "", "--strict-mcp-config", "--mcp-config", string(mcpConfig),
+			"--session-id", sessionID, "--no-session-persistence",
+		},
+		Directory: workspace, ExpectedSessionID: sessionID,
+		ExpectedVersion: PinnedVersion, CloseGrace: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close(context.Background())
+	messageID := testUUID(t)
+	prompt := "Call the teamup-probe attach tool exactly once with native_subject set to " + sessionID + ". After the tool succeeds, reply with exactly: attached"
+	if _, err = controller.Submit(ctx, messageID, prompt); err != nil {
+		t.Fatalf("submit: %v (stderr=%q)", err, controller.Stderr())
+	}
+	result, err := controller.WaitResult(ctx, messageID)
+	if err != nil || result.IsError {
+		t.Fatalf("result=%+v err=%v stderr=%q", result, err, controller.Stderr())
+	}
+	evidence, err := os.ReadFile(evidencePath)
+	if err != nil {
+		t.Fatalf("MCP evidence missing: %v (result=%+v stderr=%q)", err, result, controller.Stderr())
+	}
+	var observed struct {
+		Method        string `json:"method"`
+		Tool          string `json:"tool"`
+		NativeSubject string `json:"native_subject"`
+	}
+	if json.Unmarshal(evidence, &observed) != nil || observed.Method != "tools/call" || observed.Tool != "attach" || observed.NativeSubject != sessionID {
+		t.Fatalf("invalid MCP evidence: %s", evidence)
+	}
+}
+
 func testUUID(t *testing.T) string {
 	t.Helper()
 	var value [16]byte
@@ -261,4 +329,20 @@ func testUUID(t *testing.T) string {
 	value[6] = (value[6] & 0x0f) | 0x40
 	value[8] = (value[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", value[0:4], value[4:6], value[6:8], value[8:10], value[10:16])
+}
+
+func buildMCPFixture(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate MCP fixture source")
+	}
+	source := filepath.Clean(filepath.Join(filepath.Dir(file), "../../../../conformance/fixture-codex-mcp"))
+	path := filepath.Join(t.TempDir(), "fixture-mcp")
+	command := exec.Command("go", "build", "-o", path, ".")
+	command.Dir = source
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("build MCP fixture: %v (%s)", err, output)
+	}
+	return path
 }
