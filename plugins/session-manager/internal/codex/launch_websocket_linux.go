@@ -74,6 +74,7 @@ func LaunchUnix(ctx context.Context, options LaunchOptions) (*Controller, error)
 	controller.cmd = cmd
 	controller.unixSocketPath = socketPath
 	controller.terminateOnClose = true
+	controller.ignoreSharedUserInput.Store(true)
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}

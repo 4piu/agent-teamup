@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -76,6 +78,12 @@ type Controller struct {
 	transportOnly        bool
 	unixSocketPath       string
 	terminateOnClose     bool
+	// The pinned shared App Server broadcasts request_user_input to every
+	// connected client, even though only the turn-initiating client may answer
+	// it. The attachable manager has no request_user_input tool of its own, so
+	// it validates and ignores that foreign request without replying. Dedicated
+	// stdio controllers keep the stricter fail-closed behavior.
+	ignoreSharedUserInput atomic.Bool
 }
 
 // UnixSocketPath returns the ephemeral manager-owned endpoint only for an
@@ -645,7 +653,15 @@ func (c *Controller) readLoop() {
 		}
 		if len(header.ID) > 0 {
 			if header.Method != "" {
-				c.fail(&ControllerError{Kind: ErrorProtocol, Message: "unexpected server request"})
+				if c.ignoreSharedUserInput.Load() && header.Method == "item/tool/requestUserInput" {
+					if valid, reason := validSharedUserInputRequest(header.ID, header.Params); valid {
+						continue
+					} else {
+						c.fail(&ControllerError{Kind: ErrorProtocol, Method: header.Method, Message: "unexpected server request", Cause: errors.New(reason)})
+						return
+					}
+				}
+				c.fail(&ControllerError{Kind: ErrorProtocol, Method: header.Method, Message: "unexpected server request"})
 				return
 			}
 			var response rpcResponse
@@ -692,6 +708,48 @@ func (c *Controller) readLoop() {
 		c.mu.Unlock()
 	}
 }
+
+func validSharedUserInputRequest(id, params json.RawMessage) (bool, string) {
+	if !validServerRequestID(id) {
+		return false, "invalid request id"
+	}
+	var request struct {
+		ThreadID  string            `json:"threadId"`
+		TurnID    string            `json:"turnId"`
+		ItemID    string            `json:"itemId"`
+		Questions []json.RawMessage `json:"questions"`
+	}
+	if json.Unmarshal(params, &request) != nil {
+		return false, "invalid params"
+	}
+	if !canonicalID.MatchString(request.ThreadID) {
+		return false, "invalid thread id"
+	}
+	if !canonicalID.MatchString(request.TurnID) {
+		return false, "invalid turn id"
+	}
+	if request.ItemID == "" || len(request.ItemID) > 256 {
+		return false, "invalid item id"
+	}
+	if len(request.Questions) == 0 {
+		return false, "missing questions"
+	}
+	return true, ""
+}
+
+func validServerRequestID(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	var integerID int64
+	if json.Unmarshal(trimmed, &integerID) == nil {
+		return true
+	}
+	var id string
+	return json.Unmarshal(trimmed, &id) == nil && id != "" && len(id) <= 256
+}
+
 func (c *Controller) fail(err error) {
 	c.mu.Lock()
 	if c.terminalErr == nil {

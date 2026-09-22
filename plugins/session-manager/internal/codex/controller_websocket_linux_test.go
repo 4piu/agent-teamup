@@ -157,6 +157,88 @@ func TestSharedUnixWebSocketLostMutationResponseIsUnknownAndNotRetried(t *testin
 	}
 }
 
+func TestSharedUnixWebSocketAttachableControllerIgnoresValidatedBroadcastUserInput(t *testing.T) {
+	workspace := privateDir(t)
+	fixture := newSharedAppServerFixture(t, workspace)
+	controller, err := connectUnixController(testContext(t), fixture.socketPath, PinnedVersion, time.Second, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close(testContext(t))
+	controller.ignoreSharedUserInput.Store(true)
+	if _, err = controller.Start(testContext(t), profileStart(workspace)); err != nil {
+		t.Fatal(err)
+	}
+	fixture.broadcastRequest(0, "item/tool/requestUserInput", map[string]any{
+		"threadId": sharedFixtureThreadID,
+		"turnId":   sharedFixtureTurnID,
+		"itemId":   "fixture-request-user-input",
+		"questions": []map[string]any{{
+			"id": "choice", "header": "Choice", "question": "Choose one",
+			"options": []map[string]string{{"label": "A", "description": "Choose A"}},
+		}},
+		"isBlocking": true,
+	})
+	if !waitForSharedCondition(time.Second, func() bool {
+		_, readErr := controller.Read(testContext(t), sharedFixtureThreadID, false)
+		return readErr == nil
+	}) {
+		t.Fatal("attachable controller did not remain usable after broadcast user input")
+	}
+	if got := fixture.serverRequestResponseCount(); got != 0 {
+		t.Fatalf("Teamup answered a foreign user-input request %d times", got)
+	}
+}
+
+func TestValidServerRequestID(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{name: "zero", raw: `0`, want: true},
+		{name: "negative", raw: `-1`, want: true},
+		{name: "string", raw: `"request-1"`, want: true},
+		{name: "null", raw: `null`, want: false},
+		{name: "empty string", raw: `""`, want: false},
+		{name: "object", raw: `{}`, want: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := validServerRequestID(json.RawMessage(test.raw)); got != test.want {
+				t.Fatalf("validServerRequestID(%s)=%t, want %t", test.raw, got, test.want)
+			}
+		})
+	}
+}
+
+func TestSharedUnixWebSocketAttachableControllerRejectsMalformedBroadcastUserInput(t *testing.T) {
+	fixture := newSharedAppServerFixture(t, privateDir(t))
+	controller, err := connectUnixController(testContext(t), fixture.socketPath, PinnedVersion, time.Second, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller.ignoreSharedUserInput.Store(true)
+	fixture.broadcastRequest(0, "item/tool/requestUserInput", map[string]any{})
+	select {
+	case <-controller.Done():
+	case <-time.After(time.Second):
+		t.Fatal("attachable controller did not reject malformed broadcast user input")
+	}
+	controller.mu.Lock()
+	terminal := controller.terminalErr
+	controller.mu.Unlock()
+	native, ok := AsControllerError(terminal)
+	if !ok || native.Kind != ErrorProtocol || native.Method != "item/tool/requestUserInput" || native.Message != "unexpected server request" {
+		t.Fatalf("malformed broadcast terminal=%+v err=%v", native, terminal)
+	}
+	if err = controller.Close(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	if got := fixture.serverRequestResponseCount(); got != 0 {
+		t.Fatalf("Teamup answered malformed user-input request %d times", got)
+	}
+}
+
 func TestSharedUnixWebSocketServerRequestsFailClosedWithoutAnswer(t *testing.T) {
 	methods := []string{
 		"item/commandExecution/requestApproval",

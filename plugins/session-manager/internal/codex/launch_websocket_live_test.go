@@ -326,6 +326,153 @@ func TestLiveCodexExternalTUIPermissionOverrideIsolated(t *testing.T) {
 	}
 }
 
+// TestLiveCodexExternalRequestUserInputRouting proves the ownership rule for
+// the one ordinary attachable turn shape that can create a server request
+// without changing the managed worker's permission policy. A second client
+// starts a Plan-mode turn that asks for request_user_input. The real App Server
+// broadcasts that request: the initiating client's fail-closed controller
+// proves receipt, while Teamup validates but does not answer its copy, stays
+// usable, and interrupts the exact blocked turn.
+func TestLiveCodexExternalRequestUserInputRouting(t *testing.T) {
+	if os.Getenv("TEAMUP_RUN_CODEX_REQUEST_ROUTING_LIVE") != "1" {
+		t.Skip("set TEAMUP_RUN_CODEX_REQUEST_ROUTING_LIVE=1 to run the account-backed Codex request-routing gate")
+	}
+	binaryName := os.Getenv("TEAMUP_CODEX_REQUEST_ROUTING_BINARY")
+	if binaryName == "" {
+		binaryName = "codex"
+	}
+	expectedVersion := os.Getenv("TEAMUP_CODEX_REQUEST_ROUTING_VERSION")
+	if expectedVersion == "" {
+		expectedVersion = PinnedVersion
+	}
+	binary, err := exec.LookPath(binaryName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err = filepath.Abs(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gateCtx, cancelGate := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancelGate()
+	workspace := privateDir(t)
+	controller, err := LaunchUnix(gateCtx, LaunchOptions{
+		Executable: binary, Args: []string{"app-server"}, Directory: workspace,
+		Environment: os.Environ(), ExpectedVersion: expectedVersion,
+		ConnectTimeout: 5 * time.Second, CloseGrace: 3 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close(context.Background())
+	model, effort, err := cheapestLiveModel(gateCtx, controller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, err := controller.Start(gateCtx, StartOptions{
+		CWD: workspace, Model: model, ReasoningEffort: effort,
+		Sandbox: "danger-full-access", BaseInstructions: "Follow the user's test instruction literally and briefly.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		controllerClosed := false
+		select {
+		case <-controller.Done():
+			controllerClosed = true
+		default:
+		}
+		if err := deleteLiveThread(binary, workspace, expectedVersion, started.Thread.ID, controller, controllerClosed); err != nil {
+			t.Errorf("delete request-routing thread: %v", err)
+		}
+	}()
+	bootstrap, err := controller.StartOnboarding(gateCtx, started.Thread.ID, "teamup-live-routing-bootstrap", "Reply exactly READY.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if terminal, waitErr := controller.WaitTurnTerminal(gateCtx, started.Thread.ID, bootstrap.ID); waitErr != nil || terminal.Status != "completed" {
+		t.Fatalf("routing bootstrap=%+v err=%v", terminal, waitErr)
+	}
+
+	external, err := connectUnixController(gateCtx, controller.UnixSocketPath(), expectedVersion, 5*time.Second, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer external.Close(context.Background())
+	if _, err = external.Resume(gateCtx, ResumeOptions{
+		ThreadID: started.Thread.ID, CWD: workspace, Model: model,
+		ReasoningEffort: effort, Sandbox: "danger-full-access",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var envelope struct {
+		Turn Turn `json:"turn"`
+	}
+	params := map[string]any{
+		"threadId":            started.Thread.ID,
+		"clientUserMessageId": "teamup-live-request-routing",
+		"input": []map[string]any{{
+			"type": "text",
+			"text": "Use request_user_input now. Ask one required multiple-choice question with two short options. Do not call any other tool and do not answer the question yourself.",
+		}},
+		"approvalPolicy": "never",
+		"sandboxPolicy":  started.SandboxPolicy,
+		"collaborationMode": map[string]any{
+			"mode": "plan",
+			"settings": map[string]any{
+				"model": model, "reasoning_effort": effort,
+				"developer_instructions": nil,
+			},
+		},
+	}
+	if err = external.call(gateCtx, "turn/start", params, &envelope, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = validateTurn(envelope.Turn); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-external.Done():
+	case <-controller.Done():
+		t.Fatal("Codex routed the external client's request_user_input to Teamup")
+	case <-time.After(45 * time.Second):
+		t.Fatal("external Plan-mode turn did not produce request_user_input")
+	}
+	external.mu.Lock()
+	externalTerminal := external.terminalErr
+	external.mu.Unlock()
+	native, ok := AsControllerError(externalTerminal)
+	if !ok || native.Kind != ErrorProtocol || native.Message != "unexpected server request" {
+		t.Fatalf("external request owner terminal=%+v err=%v", native, externalTerminal)
+	}
+	select {
+	case <-controller.Done():
+		t.Fatal("Teamup controller failed with the request-owning external client")
+	default:
+	}
+	read, err := controller.Read(gateCtx, started.Thread.ID, false)
+	if err != nil || read.ID != started.Thread.ID || read.Status.Type != "active" {
+		controller.mu.Lock()
+		terminal := controller.terminalErr
+		controller.mu.Unlock()
+		native, _ := AsControllerError(terminal)
+		var cause error
+		if native != nil {
+			cause = native.Cause
+		}
+		t.Fatalf("Teamup controller after external request=%+v err=%v terminal=%v cause=%v stderr=%q", read, err, terminal, cause, controller.Stderr())
+	}
+	if _, err = controller.Interrupt(gateCtx, started.Thread.ID, envelope.Turn.ID); err != nil {
+		t.Fatalf("interrupt external request turn: %v", err)
+	}
+	terminal, err := controller.WaitTurnTerminal(gateCtx, started.Thread.ID, envelope.Turn.ID)
+	if err != nil || terminal.Status != "interrupted" {
+		t.Fatalf("request-routing cleanup turn=%+v err=%v", terminal, err)
+	}
+}
+
 // TestLiveCodexManagerCrash is a model-free real-process gate for the hard
 // ownership boundary. A helper process owns Codex and its descriptor; killing
 // that helper must kill Codex via Pdeathsig and make stale discovery fail.
