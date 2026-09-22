@@ -87,9 +87,12 @@ actual model/effort pair reported by that Codex version:
 }
 ```
 
-For a manager-owned Claude conversation, authorize the managed connector and
-use a Claude profile instead. Claude enrollment and live model/effort changes
-are not supported; spawn, idle release, and exact acquire are supported:
+For a manager-owned Claude conversation, install the shared Claude connector
+and use a Claude profile instead. The command authorizes the adapter and also
+installs the optional pull-only BYOC entry in the project's `.mcp.json` plus
+its SessionStart identity-check hook in `.claude/settings.json`.
+Claude enrollment and live model/effort changes are not supported; spawn, idle
+release, and exact acquire are supported:
 
 ```sh
 cd /absolute/path/to/project
@@ -115,10 +118,12 @@ teamup connector claude install
 }
 ```
 
-The Claude profile uses a request-local MCP configuration and does not edit
-Claude's project configuration. `connector claude install` authorizes only the
-exact managed adapter for this Teamup project. Restart an already-running
-Teamup server after changing that authorization.
+The managed Claude profile uses a request-local, strict MCP configuration and
+does not consume the project BYOC entries. Those entries are for user-started
+Claude sessions, which can use room tools but advertise no inbound native
+delivery method. The hook fails closed if an in-process Claude transition no
+longer matches the MCP child's original identity. Restart an already-running
+Teamup server after changing the adapter authorization.
 
 The manager creates `session-manager.sqlite3` beside the configuration by
 default. An optional `state_path` may name another canonical absolute path or a

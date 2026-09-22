@@ -1,0 +1,430 @@
+package claude
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+)
+
+const (
+	mcpServerName      = "teamup"
+	bootstrapMarkerKey = "TEAMUP_CLAUDE_CONNECTOR"
+	bootstrapMarker    = "byoc-v1"
+	maximumConfigBytes = 1 << 20
+)
+
+type InstallState string
+
+const (
+	InstallInstalled    InstallState = "installed"
+	InstallNotInstalled InstallState = "not_installed"
+	InstallInvalid      InstallState = "invalid"
+)
+
+type BootstrapChange struct {
+	Path    string
+	Before  []byte
+	After   []byte
+	Existed bool
+	Mode    os.FileMode
+}
+
+type BootstrapPlan struct {
+	Changes []BootstrapChange
+}
+
+func PlanBootstrap(projectRoot, executable string) (BootstrapPlan, error) {
+	if !filepath.IsAbs(projectRoot) || !filepath.IsAbs(executable) {
+		return BootstrapPlan{}, errors.New("project root and Teamup executable must be absolute paths")
+	}
+	return planBootstrap(projectRoot, executable, true)
+}
+
+func PlanUnbootstrap(projectRoot string) (BootstrapPlan, error) {
+	if !filepath.IsAbs(projectRoot) {
+		return BootstrapPlan{}, errors.New("project root must be an absolute path")
+	}
+	return planBootstrap(projectRoot, "", false)
+}
+
+func planBootstrap(projectRoot, executable string, install bool) (BootstrapPlan, error) {
+	mcpPath := filepath.Join(projectRoot, ".mcp.json")
+	mcpBefore, mcpMode, mcpExisted, err := readBootstrapFile(projectRoot, mcpPath)
+	if err != nil {
+		return BootstrapPlan{}, err
+	}
+	mcpAfter, err := renderMCPConfig(mcpBefore, executable, install)
+	if err != nil {
+		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", mcpPath, err)
+	}
+	settingsPath := filepath.Join(projectRoot, ".claude", "settings.json")
+	settingsBefore, settingsMode, settingsExisted, err := readBootstrapFile(projectRoot, settingsPath)
+	if err != nil {
+		return BootstrapPlan{}, err
+	}
+	settingsAfter, err := renderClaudeSettings(settingsBefore, install)
+	if err != nil {
+		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", settingsPath, err)
+	}
+	return BootstrapPlan{Changes: []BootstrapChange{
+		{Path: mcpPath, Before: mcpBefore, After: mcpAfter, Existed: mcpExisted, Mode: mcpMode},
+		{Path: settingsPath, Before: settingsBefore, After: settingsAfter, Existed: settingsExisted, Mode: settingsMode},
+	}}, nil
+}
+
+func readBootstrapFile(projectRoot, path string) ([]byte, os.FileMode, bool, error) {
+	if err := validateBootstrapParents(projectRoot, path); err != nil {
+		return nil, 0, false, err
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, 0o644, false, nil
+	}
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, 0, false, errors.New("refusing to modify a non-regular or symlinked Claude project config")
+	}
+	if info.Size() > maximumConfigBytes {
+		return nil, 0, false, errors.New("Claude project config exceeds 1 MiB")
+	}
+	data, err := os.ReadFile(path)
+	return data, info.Mode().Perm(), true, err
+}
+
+func validateBootstrapParents(projectRoot, path string) error {
+	root, err := os.Lstat(projectRoot)
+	if err != nil {
+		return err
+	}
+	if !root.IsDir() || root.Mode()&os.ModeSymlink != 0 {
+		return errors.New("project root must be a non-symlinked directory")
+	}
+	relative, err := filepath.Rel(projectRoot, path)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return errors.New("Claude project config must stay inside the project root")
+	}
+	current := projectRoot
+	for _, name := range strings.Split(filepath.Dir(relative), string(filepath.Separator)) {
+		if name == "." || name == "" {
+			continue
+		}
+		current = filepath.Join(current, name)
+		info, statErr := os.Lstat(current)
+		if errors.Is(statErr, os.ErrNotExist) {
+			return nil
+		}
+		if statErr != nil {
+			return statErr
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("refusing unsafe Claude project configuration directory")
+		}
+	}
+	return nil
+}
+
+func renderMCPConfig(before []byte, executable string, install bool) ([]byte, error) {
+	document := map[string]any{}
+	if len(bytes.TrimSpace(before)) != 0 {
+		decoder := json.NewDecoder(bytes.NewReader(before))
+		decoder.UseNumber()
+		if err := decoder.Decode(&document); err != nil {
+			return nil, fmt.Errorf("existing JSON is invalid: %w", err)
+		}
+		var trailing any
+		if err := decoder.Decode(&trailing); err != io.EOF {
+			return nil, errors.New("existing JSON has trailing data")
+		}
+	}
+	servers, ok := document["mcpServers"].(map[string]any)
+	if !ok {
+		if _, exists := document["mcpServers"]; exists {
+			return nil, errors.New("mcpServers must be a JSON object")
+		}
+		servers = map[string]any{}
+		document["mcpServers"] = servers
+	}
+	if current, exists := servers[mcpServerName]; exists && !ownedMCPEntry(current) {
+		return nil, errors.New("mcpServers.teamup already exists outside Teamup ownership")
+	}
+	if install {
+		servers[mcpServerName] = managedMCPEntry(executable)
+	} else {
+		delete(servers, mcpServerName)
+		if len(servers) == 0 {
+			delete(document, "mcpServers")
+		}
+	}
+	if !install && len(document) == 0 && len(bytes.TrimSpace(before)) == 0 {
+		return nil, nil
+	}
+	encoded, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(encoded, '\n'), nil
+}
+
+func managedMCPEntry(executable string) map[string]any {
+	return map[string]any{
+		"type": "stdio", "command": executable,
+		"args": []any{"connector", "claude", "mcp"},
+		"env":  map[string]any{bootstrapMarkerKey: bootstrapMarker},
+	}
+}
+
+func ownedMCPEntry(value any) bool {
+	entry, ok := value.(map[string]any)
+	if !ok || len(entry) != 4 || entry["type"] != "stdio" {
+		return false
+	}
+	command, ok := entry["command"].(string)
+	if !ok || !filepath.IsAbs(command) {
+		return false
+	}
+	return reflect.DeepEqual(entry["args"], []any{"connector", "claude", "mcp"}) &&
+		reflect.DeepEqual(entry["env"], map[string]any{bootstrapMarkerKey: bootstrapMarker})
+}
+
+func renderClaudeSettings(before []byte, install bool) ([]byte, error) {
+	document, err := decodeJSONObject(before)
+	if err != nil {
+		return nil, err
+	}
+	hooks, ok := document["hooks"].(map[string]any)
+	if !ok {
+		if _, exists := document["hooks"]; exists {
+			return nil, errors.New("hooks must be a JSON object")
+		}
+		hooks = map[string]any{}
+		document["hooks"] = hooks
+	}
+	var sessionStart []any
+	if raw, exists := hooks["SessionStart"]; exists {
+		var arrayOK bool
+		sessionStart, arrayOK = raw.([]any)
+		if !arrayOK {
+			return nil, errors.New("hooks.SessionStart must be an array")
+		}
+	}
+	owned := claudeSessionCheckHook()
+	found := -1
+	for index, entry := range sessionStart {
+		if reflect.DeepEqual(entry, owned) {
+			if found != -1 {
+				return nil, errors.New("duplicate Teamup Claude SessionStart hooks")
+			}
+			found = index
+			continue
+		}
+		if containsSessionCheckHandler(entry) {
+			return nil, errors.New("conflicting Teamup Claude session-check hook already exists")
+		}
+	}
+	if !install && found == -1 {
+		return append([]byte(nil), before...), nil
+	}
+	if install && found == -1 {
+		sessionStart = append(sessionStart, owned)
+	}
+	if !install && found != -1 {
+		sessionStart = append(sessionStart[:found], sessionStart[found+1:]...)
+	}
+	if len(sessionStart) == 0 {
+		delete(hooks, "SessionStart")
+	} else {
+		hooks["SessionStart"] = sessionStart
+	}
+	if len(hooks) == 0 {
+		delete(document, "hooks")
+	}
+	if !install && len(document) == 0 && len(bytes.TrimSpace(before)) == 0 {
+		return nil, nil
+	}
+	encoded, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(encoded, '\n'), nil
+}
+
+func decodeJSONObject(data []byte) (map[string]any, error) {
+	document := map[string]any{}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return document, nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&document); err != nil {
+		return nil, fmt.Errorf("existing JSON is invalid: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return nil, errors.New("existing JSON has trailing data")
+	}
+	return document, nil
+}
+
+func claudeSessionCheckHook() map[string]any {
+	return map[string]any{
+		"matcher": "^(resume|clear|compact|fork)$",
+		"hooks": []any{map[string]any{
+			"type": "mcp_tool", "server": mcpServerName, "tool": "session_check",
+			"input":   map[string]any{"native_subject": "${session_id}"},
+			"timeout": json.Number("30"), "statusMessage": "Verifying Claude conversation identity for Teamup",
+		}},
+	}
+}
+
+func containsSessionCheckHandler(entry any) bool {
+	group, ok := entry.(map[string]any)
+	if !ok {
+		return false
+	}
+	handlers, ok := group["hooks"].([]any)
+	if !ok {
+		return false
+	}
+	for _, raw := range handlers {
+		handler, ok := raw.(map[string]any)
+		if ok && handler["type"] == "mcp_tool" && handler["server"] == mcpServerName && handler["tool"] == "session_check" {
+			return true
+		}
+	}
+	return false
+}
+
+func ApplyBootstrap(plan BootstrapPlan) error {
+	applied := make([]BootstrapChange, 0, len(plan.Changes))
+	for _, change := range plan.Changes {
+		if bytes.Equal(change.Before, change.After) {
+			continue
+		}
+		if err := atomicWriteBootstrap(change.Path, change.After, change.Mode); err != nil {
+			return errors.Join(err, rollbackBootstrap(applied))
+		}
+		applied = append(applied, change)
+	}
+	return nil
+}
+
+func rollbackBootstrap(changes []BootstrapChange) error {
+	var result error
+	for index := len(changes) - 1; index >= 0; index-- {
+		change := changes[index]
+		if !change.Existed {
+			if err := os.Remove(change.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				result = errors.Join(result, err)
+			}
+			continue
+		}
+		result = errors.Join(result, atomicWriteBootstrap(change.Path, change.Before, change.Mode))
+	}
+	return result
+}
+
+func InspectBootstrap(projectRoot string) InstallState {
+	if !filepath.IsAbs(projectRoot) {
+		return InstallInvalid
+	}
+	mcpState := inspectMCPBootstrap(projectRoot)
+	hookState := inspectHookBootstrap(projectRoot)
+	if mcpState == InstallInstalled && hookState == InstallInstalled {
+		return InstallInstalled
+	}
+	if mcpState == InstallNotInstalled && hookState == InstallNotInstalled {
+		return InstallNotInstalled
+	}
+	return InstallInvalid
+}
+
+func inspectMCPBootstrap(projectRoot string) InstallState {
+	data, _, existed, err := readBootstrapFile(projectRoot, filepath.Join(projectRoot, ".mcp.json"))
+	if err != nil || !existed {
+		if !existed && err == nil {
+			return InstallNotInstalled
+		}
+		return InstallInvalid
+	}
+	document, err := decodeJSONObject(data)
+	if err != nil {
+		return InstallInvalid
+	}
+	servers, ok := document["mcpServers"].(map[string]any)
+	if !ok {
+		if _, exists := document["mcpServers"]; exists {
+			return InstallInvalid
+		}
+		return InstallNotInstalled
+	}
+	entry, exists := servers[mcpServerName]
+	if !exists {
+		return InstallNotInstalled
+	}
+	if !ownedMCPEntry(entry) {
+		return InstallInvalid
+	}
+	return InstallInstalled
+}
+
+func inspectHookBootstrap(projectRoot string) InstallState {
+	data, _, existed, err := readBootstrapFile(projectRoot, filepath.Join(projectRoot, ".claude", "settings.json"))
+	if err != nil || !existed {
+		if !existed && err == nil {
+			return InstallNotInstalled
+		}
+		return InstallInvalid
+	}
+	withoutHook, err := renderClaudeSettings(data, false)
+	if err != nil {
+		return InstallInvalid
+	}
+	if bytes.Equal(data, withoutHook) {
+		return InstallNotInstalled
+	}
+	return InstallInstalled
+}
+
+func atomicWriteBootstrap(path string, data []byte, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	temporary, err := os.CreateTemp(filepath.Dir(path), ".teamup-claude-*")
+	if err != nil {
+		return err
+	}
+	temporaryPath := temporary.Name()
+	defer os.Remove(temporaryPath)
+	if err := temporary.Chmod(mode.Perm()); err != nil {
+		temporary.Close()
+		return err
+	}
+	if _, err := temporary.Write(data); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Sync(); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(temporaryPath, path); err != nil {
+		return err
+	}
+	directory, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	return directory.Sync()
+}

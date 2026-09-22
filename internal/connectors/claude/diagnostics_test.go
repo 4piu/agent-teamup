@@ -1,11 +1,15 @@
 package claude
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
-func TestEvidenceAdvertisesOnlyProvenManagedQueueProfile(t *testing.T) {
+func TestEvidenceAdvertisesProvenManagedAndPullOnlySurfaces(t *testing.T) {
 	evidence := Evidence()
 	if evidence.AdapterID != AdapterID || evidence.AdapterVersion != AdapterVersion || evidence.SubjectNamespace != SubjectNamespace ||
 		evidence.HarnessVersion != "2.1.278" || evidence.EvidenceStatus != "passing" || len(evidence.Methods) != 1 ||
+		!strings.Contains(evidence.Surface, "BYOC") || !strings.Contains(evidence.Surface, "pull-only") ||
 		evidence.Methods[0].MethodID != QueueMethodID || evidence.Methods[0].ContractVersion != 1 || evidence.Methods[0].SuccessBoundary != QueueSuccessBoundary {
 		t.Fatalf("evidence=%+v", evidence)
 	}

@@ -69,11 +69,18 @@ describe("recipients, replies, and delivery state", () => {
 
   it("creates one mixed message and marks an explicitly accepted offline agent inbox-only", () => {
     const option = {...methodOptions(snapshot([member("agent_on", "agent", "Online")]), live([{id: "agent_on", online: true, methods: [method("codex/steer", 2)]}]), ["agent_on"])[0]};
-    expect(createMessageRequest({channelID: "chn_global", recipients: ["human_off", "agent_on", "agent_off"], importance: "normal", content: "one message", method: option, arguments: {mode: "safe"}, hasOfflineAgents: true})).toEqual({
+    expect(createMessageRequest({channelID: "chn_global", recipients: ["human_off", "agent_on", "agent_off"], importance: "normal", content: "one message", method: option, arguments: {mode: "safe"}, inboxOnlyAgents: true})).toEqual({
       channel_id: "chn_global", recipient_member_ids: ["human_off", "agent_on", "agent_off"], importance: "normal",
       content: {format: "text/plain", text: "one message"},
       agent_delivery: {method_id: "codex/steer", contract_version: 2, arguments: {mode: "safe"}},
       offline_agent_behavior: "inbox_only"
+    });
+  });
+
+  it("creates explicit inbox-only history for an online pull-only agent", () => {
+    expect(createMessageRequest({channelID: "chn_global", recipients: ["agent_pull"], importance: "normal", content: "poll later", inboxOnlyAgents: true})).toEqual({
+      channel_id: "chn_global", recipient_member_ids: ["agent_pull"], importance: "normal",
+      content: {format: "text/plain", text: "poll later"}, offline_agent_behavior: "inbox_only"
     });
   });
 

@@ -86,9 +86,12 @@ Teamup does not probe arbitrary installed harness versions. Compare the
 harness version you run with the exact supported profile printed by
 `diagnostics`.
 
-The Claude command checks only the authorization used by the optional managed
-session profile. It does not install project-level BYOC bootstrap or modify
-`.claude` configuration.
+The Claude command checks the ownership-marked Teamup entry in `.mcp.json`,
+the Teamup-owned SessionStart identity-check hook in
+`.claude/settings.json`, and the shared adapter authorization used by both
+BYOC and managed profiles. Partial, conflicting, malformed, or unsafe entries
+produce `invalid`. A running Claude session may need an MCP reload or restart
+after repair.
 
 ## Restore a pre-migration database snapshot
 

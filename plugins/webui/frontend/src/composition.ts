@@ -25,7 +25,7 @@ export function createMessageRequest(input: {
   replyTo?: string;
   method?: MethodOption;
   arguments?: Record<string, unknown>;
-  hasOfflineAgents: boolean;
+  inboxOnlyAgents: boolean;
 }): MessageCreateRequest {
   return {
     channel_id: input.channelID,
@@ -38,7 +38,7 @@ export function createMessageRequest(input: {
       contract_version: input.method.contract_version,
       arguments: input.arguments
     }} : {}),
-    ...(input.hasOfflineAgents ? {offline_agent_behavior: "inbox_only" as const} : {})
+    ...(input.inboxOnlyAgents ? {offline_agent_behavior: "inbox_only" as const} : {})
   };
 }
 

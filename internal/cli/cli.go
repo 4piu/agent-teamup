@@ -127,6 +127,14 @@ func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer
 		}
 		return runClaudeAuthorization(args[0] == "install", dryRun, stdout, stderr)
 	}
+	if len(args) == 1 && args[0] == "mcp" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := claude.RunBYOCMCP(ctx, stdin, stdout); err != nil && !errors.Is(err, context.Canceled) {
+			return commandError(stderr, "run Claude BYOC connector", err)
+		}
+		return ExitOK
+	}
 	if len(args) != 7 || args[0] != "mcp" || args[1] != "--session-id" || args[3] != "--binding-id" || args[5] != "--driver-socket" {
 		return usageError(stderr, "usage: teamup connector claude install|uninstall [--dry-run]")
 	}
@@ -204,9 +212,38 @@ func runClaudeAuthorization(install, dryRun bool, stdout, stderr io.Writer) int 
 	if err != nil {
 		return commandError(stderr, "discover project", err)
 	}
+	var plan claude.BootstrapPlan
+	if install {
+		executable, executableErr := os.Executable()
+		if executableErr != nil {
+			return commandError(stderr, "resolve Teamup executable", executableErr)
+		}
+		executable, err = filepath.EvalSymlinks(executable)
+		if err != nil {
+			return commandError(stderr, "resolve Teamup executable", err)
+		}
+		executable, err = filepath.Abs(executable)
+		if err != nil {
+			return commandError(stderr, "resolve Teamup executable", err)
+		}
+		plan, err = claude.PlanBootstrap(selected.Root, executable)
+	} else {
+		plan, err = claude.PlanUnbootstrap(selected.Root)
+	}
+	if err != nil {
+		return commandError(stderr, "prepare Claude connector", err)
+	}
 	verb := "install"
 	if !install {
 		verb = "uninstall"
+	}
+	changedFiles := 0
+	for _, change := range plan.Changes {
+		changed := !bytes.Equal(change.Before, change.After)
+		if changed {
+			changedFiles++
+		}
+		_, _ = fmt.Fprintf(stdout, "%s: %s\n", map[bool]string{true: "change", false: "unchanged"}[changed], change.Path)
 	}
 	_, _ = fmt.Fprintf(stdout, "adapter authorization: %s %s/%s (%s)\n", verb, claude.AdapterID, claude.AdapterVersion, claude.SubjectNamespace)
 	if dryRun {
@@ -220,9 +257,19 @@ func runClaudeAuthorization(install, dryRun bool, stdout, stderr io.Writer) int 
 	if err != nil {
 		return commandError(stderr, verb+" Claude adapter authorization", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "Claude managed connector %sed for project %s.\n", verb, authorization.ProjectID)
+	if err := claude.ApplyBootstrap(plan); err != nil {
+		if authorization.Changed {
+			_, rollbackErr := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, !install)
+			err = errors.Join(err, rollbackErr)
+		}
+		return commandError(stderr, verb+" Claude project integration", err)
+	}
+	_, _ = fmt.Fprintf(stdout, "Claude connector %sed for project %s (%d project file changes).\n", verb, authorization.ProjectID, changedFiles)
 	if authorization.RestartRequired {
-		_, _ = fmt.Fprintln(stdout, "The running Teamup server keeps its current adapter policy; restart it before spawning or acquiring Claude workers.")
+		_, _ = fmt.Fprintln(stdout, "The running Teamup server keeps its current adapter policy; restart it before attaching, spawning, or acquiring Claude workers.")
+	}
+	if install {
+		_, _ = fmt.Fprintln(stdout, "Claude must trust this project, the Teamup server, and its identity-check hook; review them with /mcp and /hooks in Claude.")
 	}
 	return ExitOK
 }

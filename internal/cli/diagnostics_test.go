@@ -47,6 +47,13 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	if err := codex.ApplyBootstrap(codexPlan); err != nil {
 		t.Fatal(err)
 	}
+	claudePlan, err := claude.PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := claude.ApplyBootstrap(claudePlan); err != nil {
+		t.Fatal(err)
+	}
 	copilotPlan, err := copilot.PlanBootstrap(root, "/opt/teamup/bin/teamup")
 	if err != nil {
 		t.Fatal(err)

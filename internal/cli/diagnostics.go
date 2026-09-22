@@ -102,11 +102,7 @@ func collectDiagnostics(ctx context.Context, start string) (diagnosticsReport, b
 		case codex.AdapterID:
 			connector.InstallState = string(codex.InspectBootstrap(selected.Root))
 		case claude.AdapterID:
-			if connector.AuthorizationState == string(runtimecore.AdapterAuthorized) {
-				connector.InstallState = "installed"
-			} else if connector.AuthorizationState == string(runtimecore.AdapterNotAuthorized) {
-				connector.InstallState = "not_installed"
-			}
+			connector.InstallState = string(claude.InspectBootstrap(selected.Root))
 		case copilot.AdapterID:
 			connector.InstallState = string(copilot.InspectBootstrap(selected.Root))
 		}

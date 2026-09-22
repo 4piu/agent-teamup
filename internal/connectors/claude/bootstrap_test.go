@@ -1,0 +1,157 @@
+package claude
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, ".mcp.json")
+	original := []byte("{\n  \"other\": \"keep\",\n  \"mcpServers\": {\n    \"foreign\": {\"type\": \"http\", \"url\": \"https://example.test/mcp\"}\n  }\n}\n")
+	if err := os.WriteFile(path, original, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(root, ".claude", "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(`{"other":"keep","hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(plan); err != nil {
+		t.Fatal(err)
+	}
+	installed, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range [][]byte{[]byte(`"other": "keep"`), []byte(`"foreign"`), []byte(`"TEAMUP_CLAUDE_CONNECTOR": "byoc-v1"`), []byte(`"connector"`)} {
+		if !bytes.Contains(installed, expected) {
+			t.Fatalf("installed config missing %s:\n%s", expected, installed)
+		}
+	}
+	settings, err := os.ReadFile(settingsPath)
+	if err != nil || !bytes.Contains(settings, []byte(`"tool": "session_check"`)) || !bytes.Contains(settings, []byte(`"Stop"`)) {
+		t.Fatalf("installed settings = %s, %v", settings, err)
+	}
+	if InspectBootstrap(root) != InstallInstalled {
+		t.Fatalf("install state = %s", InspectBootstrap(root))
+	}
+	repeat, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repeat.Changes) != 2 {
+		t.Fatalf("repeat changes = %d", len(repeat.Changes))
+	}
+	for _, change := range repeat.Changes {
+		if !bytes.Equal(change.Before, change.After) {
+			t.Fatalf("repeat install was not byte-idempotent for %s", change.Path)
+		}
+	}
+	uninstall, err := PlanUnbootstrap(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(uninstall); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(removed, []byte(`"teamup"`)) || !bytes.Contains(removed, []byte(`"foreign"`)) || !bytes.Contains(removed, []byte(`"other": "keep"`)) {
+		t.Fatalf("uninstalled config = %s", removed)
+	}
+	removedSettings, err := os.ReadFile(settingsPath)
+	if err != nil || bytes.Contains(removedSettings, []byte("session_check")) || !bytes.Contains(removedSettings, []byte(`"Stop"`)) || !bytes.Contains(removedSettings, []byte(`"other": "keep"`)) {
+		t.Fatalf("uninstalled settings = %s, %v", removedSettings, err)
+	}
+	if InspectBootstrap(root) != InstallNotInstalled {
+		t.Fatalf("uninstalled state = %s", InspectBootstrap(root))
+	}
+}
+
+func TestBootstrapRejectsForeignOrUnsafeTeamupEntry(t *testing.T) {
+	for name, content := range map[string]string{
+		"foreign":   `{"mcpServers":{"teamup":{"command":"foreign"}}}`,
+		"malformed": `{not-json`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, ".mcp.json"), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := PlanBootstrap(root, "/opt/teamup/bin/teamup"); err == nil {
+				t.Fatal("unsafe bootstrap unexpectedly accepted")
+			}
+			if InspectBootstrap(root) != InstallInvalid {
+				t.Fatalf("state = %s", InspectBootstrap(root))
+			}
+		})
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, ".mcp.json")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "target"), path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PlanBootstrap(root, "/opt/teamup/bin/teamup"); err == nil {
+		t.Fatal("symlinked bootstrap unexpectedly accepted")
+	}
+	unsafeRoot := t.TempDir()
+	if err := os.Symlink(t.TempDir(), filepath.Join(unsafeRoot, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PlanBootstrap(unsafeRoot, "/opt/teamup/bin/teamup"); err == nil {
+		t.Fatal("symlinked Claude settings directory unexpectedly accepted")
+	}
+}
+
+func TestBootstrapRejectsConflictingSessionCheckHook(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	settings := `{"hooks":{"SessionStart":[{"hooks":[{"type":"mcp_tool","server":"teamup","tool":"session_check","input":{}}]}]}}`
+	if err := os.WriteFile(filepath.Join(root, ".claude", "settings.json"), []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PlanBootstrap(root, "/opt/teamup/bin/teamup"); err == nil {
+		t.Fatal("conflicting session-check hook unexpectedly accepted")
+	}
+	if InspectBootstrap(root) != InstallInvalid {
+		t.Fatalf("state = %s", InspectBootstrap(root))
+	}
+}
+
+func TestBootstrapCanReplaceOwnedExecutablePath(t *testing.T) {
+	root := t.TempDir()
+	first, err := PlanBootstrap(root, "/old/teamup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(first); err != nil {
+		t.Fatal(err)
+	}
+	second, err := PlanBootstrap(root, "/new/teamup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(second); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, ".mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("/old/teamup")) || !bytes.Contains(data, []byte("/new/teamup")) {
+		t.Fatalf("updated config = %s", data)
+	}
+}

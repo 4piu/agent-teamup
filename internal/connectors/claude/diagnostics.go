@@ -22,7 +22,7 @@ type ProfileEvidence struct {
 var profileEvidence = ProfileEvidence{
 	AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 	Harness: "Claude Code", HarnessVersion: "2.1.278", Platform: "linux/amd64",
-	Surface: "session-manager-owned stream-JSON conversations", EvidenceStatus: "passing", EvidenceDate: "2026-09-22",
+	Surface: "managed stream-JSON conversations (queue) and project MCP BYOC conversations (pull-only)", EvidenceStatus: "passing", EvidenceDate: "2026-09-22",
 	Methods: []MethodEvidence{{MethodID: QueueMethodID, ContractVersion: 1, SuccessBoundary: QueueSuccessBoundary}},
 }
 

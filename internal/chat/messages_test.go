@@ -89,6 +89,20 @@ func TestDeliveryConfigurationMatchesOnlineAgentSet(t *testing.T) {
 	if _, err := room.repo.SendMessage(room.ctx, room.actor, request); err == nil {
 		t.Fatal("online agent admitted without delivery method")
 	}
+	pullOnly := request
+	pullOnly.IdempotencyKey = "online-pull-only"
+	pullOnly.OfflineAgents = OfflineAgentsInboxOnly
+	pullResult, err := room.repo.SendMessage(room.ctx, room.actor, pullOnly)
+	if err != nil {
+		t.Fatalf("explicit online inbox-only admission: %v", err)
+	}
+	if len(pullResult.Deliveries) != 0 || len(pullResult.Message.RecipientIDs) != 1 || pullResult.Message.RecipientIDs[0] != online.Member.ID {
+		t.Fatalf("online inbox-only admission = %#v", pullResult)
+	}
+	pullInbox, err := room.repo.ListInbox(room.ctx, online.Member.ID, 0, 10)
+	if err != nil || len(pullInbox.Messages) != 1 || pullInbox.Messages[0].ID != pullResult.Message.ID {
+		t.Fatalf("online inbox-only inbox = %#v, %v", pullInbox, err)
+	}
 	request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)}
 	mustAdvertiseMethod(t, room, online, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
 	if _, err := room.repo.SendMessage(room.ctx, room.actor, request); err != nil {

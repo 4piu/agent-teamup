@@ -70,12 +70,13 @@ export function App({controller}: AppProps) {
   const onlineAgents = snapshot ? selectedOnlineAgents(snapshot, room.live, recipients) : [];
   const offlineAgents = snapshot ? selectedOfflineAgents(snapshot, room.live, recipients) : [];
   const chosenMethod = options.find((option) => option.key === methodKey && option.enabled);
+  const inboxOnlyAgents = chosenMethod ? offlineAgents : [...offlineAgents, ...onlineAgents.map((agent) => agent.member)];
   const argumentCheck = chosenMethod ? validateMethodArguments(argumentsText, chosenMethod.contracts) : {errors: []};
   const activeRecipientMembers = members.filter((member) => member.id !== snapshot?.caller.member_id);
   const composeLocked = room.submission !== undefined;
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
   const canSubmit = Boolean(selected?.id && recipients.length > 0 && content.trim().length > 0 &&
-    (onlineAgents.length === 0 || chosenMethod) && argumentCheck.errors.length === 0 &&
+    (onlineAgents.length === 0 || chosenMethod || offlineOverride) && argumentCheck.errors.length === 0 &&
     (offlineAgents.length === 0 || offlineOverride) && room.submission?.state !== "sending" && room.submission?.state !== "uncertain");
 
   useEffect(() => {
@@ -107,7 +108,7 @@ export function App({controller}: AppProps) {
     event.preventDefault();
     if (!snapshot || !selected?.id || !canSubmit) return;
     const request = createMessageRequest({channelID: selected.id, recipients, importance, content, replyTo,
-      method: chosenMethod, arguments: argumentCheck.value, hasOfflineAgents: offlineAgents.length > 0});
+      method: chosenMethod, arguments: argumentCheck.value, inboxOnlyAgents: offlineOverride && inboxOnlyAgents.length > 0});
     setComposeError(undefined);
     try {
       await controller.submitMessage(request);
@@ -219,8 +220,8 @@ export function App({controller}: AppProps) {
           <label>Arguments as JSON<textarea disabled={composeLocked} value={argumentsText} onChange={(event) => setArgumentsText(event.target.value)} spellCheck={false} /></label>
           {argumentCheck.errors.length > 0 && <ul className="validation-errors">{argumentCheck.errors.map((error) => <li key={error}>{error}</li>)}</ul>}
         </details>}
-        {offlineAgents.length > 0 && <div className="notice warning"><strong>Offline agent recipient{offlineAgents.length > 1 ? "s" : ""}</strong>
-          <p>{offlineAgents.map((member) => member.display_name).join(", ")} may never return to read this message. No native delivery will be created.</p>
+        {inboxOnlyAgents.length > 0 && <div className="notice warning"><strong>Inbox-only agent recipient{inboxOnlyAgents.length > 1 ? "s" : ""}</strong>
+          <p>{inboxOnlyAgents.map((member) => member.display_name).join(", ")} may never read this message. No native delivery will be created for these recipients.</p>
           <label><input type="checkbox" disabled={composeLocked} checked={offlineOverride} onChange={(event) => setOfflineOverride(event.target.checked)} /> Address as inbox history only</label>
         </div>}
         <label>Plain-text message<textarea ref={composerRef} disabled={composeLocked} value={content} onChange={(event) => setContent(event.target.value)} required maxLength={65536} /></label>

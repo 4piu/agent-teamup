@@ -36,3 +36,18 @@ func NewManagedLocalRoom(parent context.Context, subject string) (Room, error) {
 		WorkState:         "unknown",
 	})
 }
+
+// NewBYOCLocalRoom creates a pull-only project room session for a
+// user-controlled Claude conversation. No inbound delivery method is
+// advertised because Claude Code exposes no definite external prompt receipt
+// for an arbitrary attached conversation.
+func NewBYOCLocalRoom(parent context.Context, subject string) (Room, error) {
+	return localroom.New(parent, localroom.Options{
+		Profile: connectorchat.Profile{
+			AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
+			DisplayPrefix: "Claude", Description: "Claude BYOC conversation",
+		},
+		Subject: subject, Methods: []localroom.MethodAdvertisement{},
+		AvailabilityState: "available", WorkState: "unknown",
+	})
+}

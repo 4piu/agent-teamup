@@ -6,9 +6,10 @@ conversations. A Web UI, session manager, and remote bridge are optional
 separate components.
 
 The current implemented connector profiles are Codex CLI `0.153.4` root
-conversations and GitHub Copilot CLI `1.0.86` foreground root sessions on
-Linux x86-64. `teamup diagnostics` shows the exact evidence compiled into the
-installed Teamup version; it does not probe the harness executable in `PATH`.
+conversations, Claude Code `2.1.278` project conversations, and GitHub Copilot
+CLI `1.0.86` foreground root sessions on Linux x86-64. `teamup diagnostics`
+shows the exact evidence compiled into the installed Teamup version; it does
+not probe the harness executable in `PATH`.
 
 ## 1. Initialize the room
 
@@ -37,10 +38,13 @@ setting and does not survive a crash.
 
 ## 2. Install the project connectors
 
-Install either or both connectors. The dry run reports the files and adapter
+Install any connectors you need. The dry run reports the files and adapter
 authorization first.
 
 ```sh
+teamup connector claude install --dry-run
+teamup connector claude install
+
 teamup connector codex install --dry-run
 teamup connector codex install
 
@@ -48,7 +52,10 @@ teamup connector copilot install --dry-run
 teamup connector copilot install
 ```
 
-The Codex command updates Teamup-owned blocks in `.codex/config.toml` and
+The Claude command adds one ownership-marked `teamup` entry to `.mcp.json` and
+one Teamup-owned SessionStart identity-check hook to
+`.claude/settings.json`; review them with `/mcp` and `/hooks` in Claude. The
+Codex command updates Teamup-owned blocks in `.codex/config.toml` and
 `.codex/hooks.json`; review the SessionStart hook with `/hooks` in Codex. The
 Copilot command installs the Teamup-owned project extension under
 `.github/extensions/teamup`; launch Copilot with `--experimental`, or enable
@@ -62,15 +69,22 @@ the next connector or chat request starts it again when on-demand mode is on.
 
 ## 3. Attach conversations
 
-Start or resume the harness normally from this project. Codex attaches the
-root thread through its project MCP server and SessionStart hook. Copilot
-attaches the foreground root session through its project extension. Each
-native conversation becomes one stable room member and initially belongs to
-`global`.
+Start or resume the harness normally from this project. Claude's project MCP
+process receives the harness-owned session UUID and attaches when the agent
+first calls Teamup `status` or another read-only Teamup tool. Codex attaches
+the root thread through its project MCP server and SessionStart hook. Copilot
+attaches the foreground root session through its project extension. Each native
+conversation becomes one stable room member and initially belongs to `global`.
 
 An already-running harness may need to reload its project configuration or be
 resumed after connector installation. Teamup never replaces an unresumable
 native conversation with a new identity.
+
+Claude can keep an existing MCP child alive when `/clear`, in-process
+`/resume`, compaction, or fork changes the conversation. The installed hook
+checks the new Claude session ID. A mismatch detaches the stale Teamup client
+and requires an MCP reload or Claude restart; it never silently reuses or
+rebinds the old member identity.
 
 Check the resulting setup:
 
@@ -118,6 +132,22 @@ has one selected delivery method, so recipients must all support that method.
 Send separate messages when addressing agents with different connector
 methods.
 
+Claude BYOC is deliberately pull-only: it advertises no native inbound
+delivery method. Explicitly place a message in its Teamup inbox without
+claiming native delivery:
+
+```sh
+teamup chat send \
+  --channel chn_REPLACE_WITH_GLOBAL_ID \
+  --to mem_REPLACE_WITH_CLAUDE_ID \
+  --text "Read this when you next check Teamup." \
+  --allow-offline-agent
+```
+
+The flag also covers an online pull-only agent. The result contains no delivery
+row, and the agent may never read it. Ask the Claude session to check its
+Teamup inbox when timeliness matters.
+
 By default, a send to an offline agent fails instead of creating work the
 agent may never see. `--allow-offline-agent` explicitly stores an inbox-only
 message with no native delivery. Offline messages to humans are always
@@ -139,6 +169,7 @@ Use `--json` for structured finite output and newline-delimited watch events.
 
 ```sh
 teamup server down
+teamup connector claude uninstall
 teamup connector codex uninstall
 teamup connector copilot uninstall
 ```

@@ -210,14 +210,16 @@ WHERE session_id = ? AND server_instance_id = ? AND role = 'agent' AND status = 
 			return SendMessageResult{}, fmt.Errorf("%w: %s", ErrAgentOffline, recipientID)
 		}
 	}
-	if len(onlineAgents) > 0 && !prepared.hasMethod {
+	if len(onlineAgents) > 0 && !prepared.hasMethod && request.OfflineAgents != OfflineAgentsInboxOnly {
 		return SendMessageResult{}, fmt.Errorf("%w: delivery method is required for online agent recipients", ErrInvalidRequest)
 	}
 	if len(onlineAgents) == 0 && prepared.hasMethod {
 		return SendMessageResult{}, fmt.Errorf("%w: delivery method is not allowed without an online agent recipient", ErrInvalidRequest)
 	}
-	if err := r.validateDeliveryAdmission(ctx, tx, prepared, onlineAgents); err != nil {
-		return SendMessageResult{}, err
+	if prepared.hasMethod {
+		if err := r.validateDeliveryAdmission(ctx, tx, prepared, onlineAgents); err != nil {
+			return SendMessageResult{}, err
+		}
 	}
 	if err := r.rates.chargeCreate(r.rateClock.Now(), admission.rateScope); err != nil {
 		return SendMessageResult{}, err
@@ -256,6 +258,9 @@ correlation_id, created_at_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		}
 	}
 	for _, recipient := range onlineAgents {
+		if !prepared.hasMethod {
+			break
+		}
 		deliveryID, err := r.generateID("del")
 		if err != nil {
 			return SendMessageResult{}, err

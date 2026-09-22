@@ -1,8 +1,10 @@
 package claude
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -92,6 +94,117 @@ func TestNewManagedConnectorRequiresFencedCanonicalSession(t *testing.T) {
 	}
 	if _, err := NewManagedConnector(context.Background(), testSessionID, factory); err != nil {
 		t.Fatalf("valid constructor: %v", err)
+	}
+}
+
+func TestBYOCConnectorUsesFencedIdentityAndLazilyOnboards(t *testing.T) {
+	room := &fakeRoom{
+		attachment: connectorchat.Attachment{
+			MemberID:      "mem_claude_byoc",
+			NativeSubject: testSessionID,
+			ChannelIDs:    []string{"chn_global"},
+		},
+		connected: true,
+	}
+	factoryCalls := 0
+	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(_ context.Context, subject string) (Room, error) {
+		factoryCalls++
+		if subject != testSessionID {
+			t.Fatalf("factory subject = %q", subject)
+		}
+		return room, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+
+	if mutation := callTool(t, client, "send", sendArguments("before onboarding")); !mutation.IsError || factoryCalls != 0 {
+		t.Fatalf("pre-onboarding mutation = %+v, factory calls = %d", mutation, factoryCalls)
+	}
+	status := callTool(t, client, "status", map[string]any{})
+	body, ok := status.StructuredContent.(map[string]any)
+	if status.IsError || !ok || body["attached"] != true || body["native_subject"] != testSessionID || body["delivery_method"] != nil || factoryCalls != 1 {
+		t.Fatalf("status = %+v body = %#v factory calls = %d", status, status.StructuredContent, factoryCalls)
+	}
+	if sent := callTool(t, client, "send", sendArguments("after onboarding")); sent.IsError {
+		t.Fatalf("post-onboarding send = %+v", sent)
+	}
+	if attached := callTool(t, client, "attach", map[string]any{}); attached.IsError || factoryCalls != 1 {
+		t.Fatalf("implicit attach = %+v, factory calls = %d", attached, factoryCalls)
+	}
+	if wrong := callTool(t, client, "attach", map[string]any{"native_subject": otherSessionID}); !wrong.IsError {
+		t.Fatalf("mismatched attach unexpectedly succeeded: %+v", wrong)
+	}
+}
+
+func TestBYOCReadToolCanPerformSafeFirstAttachment(t *testing.T) {
+	room := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude_byoc", NativeSubject: testSessionID}}
+	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) {
+		return room, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	if snapshot := callTool(t, client, "room_snapshot", map[string]any{}); snapshot.IsError {
+		t.Fatalf("lazy snapshot = %+v", snapshot)
+	}
+	if sent := callTool(t, client, "send", sendArguments("onboarded")); sent.IsError {
+		t.Fatalf("send after lazy snapshot = %+v", sent)
+	}
+}
+
+func TestBYOCSessionTransitionMismatchFailsClosed(t *testing.T) {
+	room := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude_byoc", NativeSubject: testSessionID}}
+	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) {
+		return room, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	if status := callTool(t, client, "status", map[string]any{}); status.IsError {
+		t.Fatalf("initial status = %+v", status)
+	}
+	if check := callTool(t, client, "session_check", map[string]any{"native_subject": testSessionID}); check.IsError {
+		t.Fatalf("matching check = %+v", check)
+	}
+	if mismatch := callTool(t, client, "session_check", map[string]any{"native_subject": otherSessionID}); !mismatch.IsError {
+		t.Fatalf("mismatched transition unexpectedly succeeded: %+v", mismatch)
+	}
+	room.mu.Lock()
+	closed := room.closed
+	room.mu.Unlock()
+	if closed != 1 {
+		t.Fatalf("mismatch closed room %d times", closed)
+	}
+	if status := callTool(t, client, "status", map[string]any{}); !status.IsError {
+		t.Fatalf("stale status unexpectedly succeeded: %+v", status)
+	}
+	if snapshot := callTool(t, client, "room_snapshot", map[string]any{}); !snapshot.IsError {
+		t.Fatalf("stale snapshot unexpectedly succeeded: %+v", snapshot)
+	}
+}
+
+func TestRunBYOCMCPRejectsMissingHarnessIdentityBeforeServing(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("CLAUDE_PROJECT_DIR", t.TempDir())
+	if err := RunBYOCMCP(context.Background(), bytes.NewReader(nil), &bytes.Buffer{}); err == nil {
+		t.Fatal("missing Claude-owned identity unexpectedly accepted")
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", testSessionID)
+	t.Setenv("CLAUDE_PROJECT_DIR", "relative")
+	if err := RunBYOCMCP(context.Background(), bytes.NewReader(nil), &bytes.Buffer{}); err == nil {
+		t.Fatal("relative Claude project root unexpectedly accepted")
+	}
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_PROJECT_DIR", t.TempDir())
+	if err := RunBYOCMCP(context.Background(), bytes.NewReader(nil), &bytes.Buffer{}); err == nil {
+		t.Fatalf("mismatched Claude project root unexpectedly accepted from %s", workingDirectory)
 	}
 }
 

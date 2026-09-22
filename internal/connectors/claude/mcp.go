@@ -1,10 +1,12 @@
-// Package claude implements the manager-scoped Claude Code connector profile.
+// Package claude implements managed and project-scoped Claude Code connectors.
 package claude
 
 import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -47,9 +49,11 @@ type Connector struct {
 	room      Room
 	onboarded bool
 	closed    bool
+	stale     bool
 	driver    NativeDriver
 	deliver   context.CancelFunc
 	deliverWG sync.WaitGroup
+	byoc      bool
 }
 
 func NewManagedConnector(ctx context.Context, expectedSubject string, factory RoomFactory) (*Connector, error) {
@@ -63,6 +67,17 @@ func NewManagedConnectorWithDriver(ctx context.Context, expectedSubject string, 
 	return newManagedConnector(ctx, expectedSubject, factory, driver)
 }
 
+// NewBYOCConnector binds a Claude-owned stdio MCP process to the exact native
+// session ID supplied by Claude Code in that process's environment.
+func NewBYOCConnector(ctx context.Context, expectedSubject string, factory RoomFactory) (*Connector, error) {
+	connector, err := newManagedConnector(ctx, expectedSubject, factory, nil)
+	if err != nil {
+		return nil, err
+	}
+	connector.byoc = true
+	return connector, nil
+}
+
 func newManagedConnector(ctx context.Context, expectedSubject string, factory RoomFactory, driver NativeDriver) (*Connector, error) {
 	canonical, err := canonicalSubject(expectedSubject)
 	if err != nil || canonical != expectedSubject || factory == nil {
@@ -72,12 +87,23 @@ func newManagedConnector(ctx context.Context, expectedSubject string, factory Ro
 }
 
 func (connector *Connector) NewServer() *mcp.Server {
+	instructions := "Teamup is a project chatroom. This managed Claude session must call attach with the session UUID supplied by its manager before using room tools. Recipients and delivery methods are explicit."
+	attachDescription := "Attach this manager-fenced Claude session to its exact Teamup member."
+	statusDescription := "Report this managed Claude session's Teamup attachment and connectivity."
+	if connector.byoc {
+		instructions = "Teamup is a project chatroom. This connector is bound to the Claude-owned session ID in its process environment. Call status or a read-only room tool before sending. This profile can read and send room messages but cannot receive native prompt delivery."
+		attachDescription = "Attach the Claude-owned session represented by this MCP process to its exact Teamup member. native_subject may be omitted because Claude supplies it out of band."
+		statusDescription = "Attach on first use if necessary, then report this Claude session's Teamup identity and connectivity."
+	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "teamup-claude", Version: AdapterVersion}, &mcp.ServerOptions{
-		Instructions: "Teamup is a project chatroom. This managed Claude session must call attach with the session UUID supplied by its manager before using room tools. Recipients and delivery methods are explicit.",
+		Instructions: instructions,
 		Capabilities: &mcp.ServerCapabilities{},
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "attach", Description: "Attach this manager-fenced Claude session to its exact Teamup member."}, connector.attach)
-	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Report this managed Claude session's Teamup attachment and connectivity."}, connector.status)
+	mcp.AddTool(server, &mcp.Tool{Name: "attach", Description: attachDescription}, connector.attach)
+	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: statusDescription}, connector.status)
+	if connector.byoc {
+		mcp.AddTool(server, &mcp.Tool{Name: "session_check", Description: "Verify a Claude SessionStart transition against this MCP process identity. A mismatch detaches and fails closed; it never rebinds automatically."}, connector.sessionCheck)
+	}
 	connectorchat.AddTools(server, connectorchat.ToolHandlers{
 		RoomSnapshot: connector.roomSnapshot, History: connector.history, Inbox: connector.inbox,
 		Send: connector.send, Acknowledge: connector.acknowledge, Reply: connector.reply,
@@ -86,7 +112,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 }
 
 type attachInput struct {
-	NativeSubject string `json:"native_subject" jsonschema:"exact manager-supplied Claude session UUID"`
+	NativeSubject *string `json:"native_subject,omitempty" jsonschema:"exact Claude session UUID; optional only for BYOC because Claude supplies it in the MCP process environment"`
 }
 
 type attachOutput struct {
@@ -98,9 +124,16 @@ type attachOutput struct {
 }
 
 func (connector *Connector) attach(_ context.Context, _ *mcp.CallToolRequest, input attachInput) (*mcp.CallToolResult, attachOutput, error) {
-	canonical, err := canonicalSubject(input.NativeSubject)
-	if err != nil || canonical != input.NativeSubject || input.NativeSubject != connector.expectedSubject {
-		return nil, attachOutput{}, errors.New("native_subject does not match the manager-fenced Claude session")
+	asserted := ""
+	if input.NativeSubject != nil {
+		asserted = *input.NativeSubject
+	}
+	if connector.byoc && asserted == "" {
+		asserted = connector.expectedSubject
+	}
+	canonical, err := canonicalSubject(asserted)
+	if err != nil || canonical != asserted || asserted != connector.expectedSubject {
+		return nil, attachOutput{}, errors.New("native_subject does not match this Claude session")
 	}
 	room, err := connector.bind()
 	if err != nil {
@@ -139,7 +172,13 @@ type statusOutput struct {
 
 func (connector *Connector) status(ctx context.Context, _ *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, statusOutput, error) {
 	room, err := connector.boundRoom()
+	if err != nil && connector.byoc {
+		room, err = connector.onboardBYOC()
+	}
 	if err != nil {
+		if connector.byoc {
+			return nil, statusOutput{}, err
+		}
 		return nil, statusOutput{Attached: false}, nil
 	}
 	_ = room.EnsureConnected(ctx)
@@ -158,6 +197,37 @@ func (connector *Connector) status(ctx context.Context, _ *mcp.CallToolRequest, 
 		DeliveryMethod:     deliveryMethod,
 		InstructionUpdates: room.TakeInstructionUpdates(),
 	}, nil
+}
+
+type sessionCheckInput struct {
+	NativeSubject string `json:"native_subject" jsonschema:"canonical session UUID supplied by Claude SessionStart hook input"`
+}
+
+type sessionCheckOutput struct {
+	Matched       bool   `json:"matched"`
+	NativeSubject string `json:"native_subject"`
+}
+
+func (connector *Connector) sessionCheck(ctx context.Context, _ *mcp.CallToolRequest, input sessionCheckInput) (*mcp.CallToolResult, sessionCheckOutput, error) {
+	canonical, err := canonicalSubject(input.NativeSubject)
+	if err != nil || canonical != input.NativeSubject {
+		return nil, sessionCheckOutput{}, errors.New("native_subject must be a canonical Claude session UUID")
+	}
+	if input.NativeSubject == connector.expectedSubject {
+		return nil, sessionCheckOutput{Matched: true, NativeSubject: input.NativeSubject}, nil
+	}
+	connector.mu.Lock()
+	connector.stale = true
+	room := connector.room
+	connector.room = nil
+	connector.onboarded = false
+	connector.mu.Unlock()
+	if room != nil {
+		closeCtx, cancel := context.WithTimeout(ctx, closeTimeout)
+		defer cancel()
+		_ = room.Close(closeCtx)
+	}
+	return nil, sessionCheckOutput{}, errors.New("Claude changed conversations inside the running MCP process; reload Teamup MCP or restart Claude before using room tools")
 }
 
 func (connector *Connector) startDeliveries(room Room) error {
@@ -191,7 +261,7 @@ func (connector *Connector) startDeliveries(room Room) error {
 }
 
 func (connector *Connector) roomSnapshot(ctx context.Context, _ *mcp.CallToolRequest, _ connectorchat.EmptyInput) (*mcp.CallToolResult, any, error) {
-	room, err := connector.onboardedRoom()
+	room, err := connector.roomForTool(true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -201,7 +271,7 @@ func (connector *Connector) roomSnapshot(ctx context.Context, _ *mcp.CallToolReq
 }
 
 func (connector *Connector) history(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.HistoryRequest) (*mcp.CallToolResult, any, error) {
-	room, err := connector.onboardedRoom()
+	room, err := connector.roomForTool(true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -211,7 +281,7 @@ func (connector *Connector) history(ctx context.Context, _ *mcp.CallToolRequest,
 }
 
 func (connector *Connector) inbox(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.InboxRequest) (*mcp.CallToolResult, any, error) {
-	room, err := connector.onboardedRoom()
+	room, err := connector.roomForTool(true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -225,7 +295,7 @@ func (connector *Connector) inbox(ctx context.Context, _ *mcp.CallToolRequest, i
 }
 
 func (connector *Connector) send(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.SendRequest) (*mcp.CallToolResult, any, error) {
-	room, err := connector.onboardedRoom()
+	room, err := connector.roomForTool(false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -235,7 +305,7 @@ func (connector *Connector) send(ctx context.Context, _ *mcp.CallToolRequest, in
 }
 
 func (connector *Connector) acknowledge(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.AcknowledgeInput) (*mcp.CallToolResult, any, error) {
-	room, err := connector.onboardedRoom()
+	room, err := connector.roomForTool(false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -268,6 +338,9 @@ func (connector *Connector) bind() (Room, error) {
 	if connector.closed {
 		return nil, errors.New("managed Claude connector is closed")
 	}
+	if connector.stale {
+		return nil, errors.New("Claude conversation changed; reload Teamup MCP or restart Claude")
+	}
 	if connector.room != nil {
 		return connector.room, nil
 	}
@@ -292,6 +365,9 @@ func (connector *Connector) bind() (Room, error) {
 func (connector *Connector) boundRoom() (Room, error) {
 	connector.mu.Lock()
 	defer connector.mu.Unlock()
+	if connector.stale {
+		return nil, errors.New("Claude conversation changed; reload Teamup MCP or restart Claude")
+	}
 	if connector.room == nil {
 		return nil, errors.New("managed Claude session is not attached")
 	}
@@ -301,10 +377,37 @@ func (connector *Connector) boundRoom() (Room, error) {
 func (connector *Connector) onboardedRoom() (Room, error) {
 	connector.mu.Lock()
 	defer connector.mu.Unlock()
+	if connector.stale {
+		return nil, errors.New("Claude conversation changed; reload Teamup MCP or restart Claude")
+	}
 	if connector.room == nil || !connector.onboarded {
 		return nil, errors.New("Teamup onboarding is not complete; call attach first")
 	}
 	return connector.room, nil
+}
+
+func (connector *Connector) onboardBYOC() (Room, error) {
+	room, err := connector.bind()
+	if err != nil {
+		return nil, err
+	}
+	if initial, ok := room.(interface {
+		AcknowledgeInitialInstructions() connectorchat.Attachment
+	}); ok {
+		initial.AcknowledgeInitialInstructions()
+	}
+	connector.mu.Lock()
+	connector.onboarded = true
+	connector.mu.Unlock()
+	return room, nil
+}
+
+func (connector *Connector) roomForTool(attachIfMissing bool) (Room, error) {
+	room, err := connector.onboardedRoom()
+	if err != nil && attachIfMissing && connector.byoc {
+		return connector.onboardBYOC()
+	}
+	return room, err
 }
 
 func decorate(room Room, value map[string]any, err error) {
@@ -375,6 +478,43 @@ func RunManagedMCP(ctx context.Context, input io.Reader, output io.Writer, sessi
 	connector, err := NewManagedConnectorWithDriver(ctx, sessionID, func(factoryCtx context.Context, subject string) (Room, error) {
 		return NewManagedLocalRoom(factoryCtx, subject)
 	}, driver)
+	if err != nil {
+		return err
+	}
+	return connector.Run(ctx, input, output)
+}
+
+// RunBYOCMCP serves the project-scoped connector launched by Claude Code. The
+// native identity and project root must come from Claude-owned environment
+// variables rather than model arguments or Teamup-generated credentials.
+func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
+	sessionID := os.Getenv("CLAUDE_CODE_SESSION_ID")
+	projectRoot := os.Getenv("CLAUDE_PROJECT_DIR")
+	canonical, err := canonicalSubject(sessionID)
+	if err != nil || canonical != sessionID {
+		return errors.New("CLAUDE_CODE_SESSION_ID must be a canonical Claude session UUID")
+	}
+	if !filepath.IsAbs(projectRoot) {
+		return errors.New("CLAUDE_PROJECT_DIR must be an absolute path")
+	}
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	workingDirectory, err = filepath.EvalSymlinks(workingDirectory)
+	if err != nil {
+		return err
+	}
+	projectRoot, err = filepath.EvalSymlinks(projectRoot)
+	if err != nil {
+		return err
+	}
+	if workingDirectory != projectRoot {
+		return errors.New("Claude MCP working directory does not match CLAUDE_PROJECT_DIR")
+	}
+	connector, err := NewBYOCConnector(ctx, sessionID, func(factoryCtx context.Context, subject string) (Room, error) {
+		return NewBYOCLocalRoom(factoryCtx, subject)
+	})
 	if err != nil {
 		return err
 	}

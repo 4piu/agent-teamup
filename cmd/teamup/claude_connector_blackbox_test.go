@@ -23,7 +23,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func TestManagedClaudeAuthorizationBlackBox(t *testing.T) {
+func TestClaudeBootstrapAndAuthorizationBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping managed Claude authorization black box in short mode")
 	}
@@ -46,12 +46,16 @@ func TestManagedClaudeAuthorizationBlackBox(t *testing.T) {
 	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
 		t.Fatalf("dry run created project runtime config: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join(projectPath, ".mcp.json")); !os.IsNotExist(err) {
+		t.Fatalf("dry run created Claude MCP config: %v", err)
+	}
 	if _, err := os.Stat(filepath.Join(projectPath, ".claude")); !os.IsNotExist(err) {
 		t.Fatalf("dry run created Claude project config: %v", err)
 	}
 
 	installed := harness.mustRun(t, projectPath, "connector", "claude", "install")
-	if !strings.Contains(installed, "Claude managed connector installed for project "+selected.Binding.ProjectID) {
+	if !strings.Contains(installed, "Claude connector installed for project "+selected.Binding.ProjectID) ||
+		!strings.Contains(installed, "review them with /mcp and /hooks in Claude") {
 		t.Fatalf("install output = %s", installed)
 	}
 	firstConfig, err := os.ReadFile(configPath)
@@ -59,12 +63,19 @@ func TestManagedClaudeAuthorizationBlackBox(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertClaudeDiagnosticState(t, harness.mustRun(t, projectPath, "diagnostics", "--json"), "installed", "authorized")
-	if _, err := os.Stat(filepath.Join(projectPath, ".claude")); !os.IsNotExist(err) {
-		t.Fatalf("authorization created Claude project config: %v", err)
+	firstMCP, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
+	if err != nil || !bytes.Contains(firstMCP, []byte(`"TEAMUP_CLAUDE_CONNECTOR": "byoc-v1"`)) {
+		t.Fatalf("Claude MCP bootstrap = %s, %v", firstMCP, err)
+	}
+	settingsPath := filepath.Join(projectPath, ".claude", "settings.json")
+	firstSettings, err := os.ReadFile(settingsPath)
+	if err != nil || !bytes.Contains(firstSettings, []byte(`"tool": "session_check"`)) ||
+		!bytes.Contains(firstSettings, []byte(`"native_subject": "${session_id}"`)) {
+		t.Fatalf("Claude hook bootstrap = %s, %v", firstSettings, err)
 	}
 
 	second := harness.mustRun(t, projectPath, "connector", "claude", "install")
-	if !strings.Contains(second, "Claude managed connector installed for project "+selected.Binding.ProjectID) {
+	if !strings.Contains(second, "Claude connector installed for project "+selected.Binding.ProjectID) {
 		t.Fatalf("second install output = %s", second)
 	}
 	secondConfig, err := os.ReadFile(configPath)
@@ -74,12 +85,28 @@ func TestManagedClaudeAuthorizationBlackBox(t *testing.T) {
 	if !bytes.Equal(secondConfig, firstConfig) {
 		t.Fatalf("idempotent install changed runtime config\nfirst=%s\nsecond=%s", firstConfig, secondConfig)
 	}
+	secondMCP, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
+	if err != nil || !bytes.Equal(secondMCP, firstMCP) {
+		t.Fatalf("idempotent install changed MCP config\nfirst=%s\nsecond=%s\nerr=%v", firstMCP, secondMCP, err)
+	}
+	secondSettings, err := os.ReadFile(settingsPath)
+	if err != nil || !bytes.Equal(secondSettings, firstSettings) {
+		t.Fatalf("idempotent install changed Claude settings\nfirst=%s\nsecond=%s\nerr=%v", firstSettings, secondSettings, err)
+	}
 
 	uninstalled := harness.mustRun(t, projectPath, "connector", "claude", "uninstall")
-	if !strings.Contains(uninstalled, "Claude managed connector uninstalled for project "+selected.Binding.ProjectID) {
+	if !strings.Contains(uninstalled, "Claude connector uninstalled for project "+selected.Binding.ProjectID) {
 		t.Fatalf("uninstall output = %s", uninstalled)
 	}
 	assertClaudeDiagnosticState(t, harness.mustRun(t, projectPath, "diagnostics", "--json"), "not_installed", "not_authorized")
+	removedMCP, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
+	if err != nil || bytes.Contains(removedMCP, []byte(`"teamup"`)) {
+		t.Fatalf("Claude MCP uninstall = %s, %v", removedMCP, err)
+	}
+	removedSettings, err := os.ReadFile(settingsPath)
+	if err != nil || bytes.Contains(removedSettings, []byte(`"session_check"`)) {
+		t.Fatalf("Claude hook uninstall = %s, %v", removedSettings, err)
+	}
 }
 
 func assertClaudeDiagnosticState(t *testing.T, output, installState, authorizationState string) {
@@ -109,6 +136,97 @@ func assertClaudeDiagnosticState(t *testing.T, output, installState, authorizati
 		return
 	}
 	t.Fatalf("Claude diagnostics missing: %s", output)
+}
+
+func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping Claude BYOC connector process fixture in short mode")
+	}
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "claude-byoc-connector")
+	harness.deferDown(t, projectPath)
+	harness.mustRun(t, projectPath, "connector", "claude", "install")
+
+	const sessionID = "123e4567-e89b-12d3-a456-426614174000"
+	command := harness.command(projectPath, []string{
+		"CLAUDE_CODE_SESSION_ID=" + sessionID,
+		"CLAUDE_PROJECT_DIR=" + projectPath,
+	}, "connector", "claude", "mcp")
+	client := mcp.NewClient(&mcp.Implementation{Name: "claude-byoc-blackbox", Version: "1"}, nil)
+	connectCtx, cancelConnect := context.WithTimeout(context.Background(), 10*time.Second)
+	session, err := client.Connect(connectCtx, &mcp.CommandTransport{Command: command}, nil)
+	cancelConnect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+
+	status, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{}})
+	statusJSON, _ := json.Marshal(status.StructuredContent)
+	if err != nil || status.IsError || !strings.Contains(string(statusJSON), `"native_subject":"`+sessionID+`"`) ||
+		strings.Contains(string(statusJSON), `"delivery_method"`) {
+		t.Fatalf("status = %s, %v", statusJSON, err)
+	}
+	membersOutput := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	if !strings.Contains(membersOutput, `"display_name":"Claude `+sessionID[:8]+`"`) ||
+		!strings.Contains(membersOutput, `"online":true`) {
+		t.Fatalf("BYOC member = %s", membersOutput)
+	}
+	var members struct {
+		Members []struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+		} `json:"members"`
+	}
+	if err := json.Unmarshal([]byte(membersOutput), &members); err != nil {
+		t.Fatal(err)
+	}
+	memberID := ""
+	for _, member := range members.Members {
+		if member.DisplayName == "Claude "+sessionID[:8] {
+			memberID = member.ID
+		}
+	}
+	channelsOutput := harness.mustRun(t, projectPath, "chat", "channels", "--json")
+	var channels struct {
+		Channels []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"channels"`
+	}
+	if err := json.Unmarshal([]byte(channelsOutput), &channels); err != nil {
+		t.Fatal(err)
+	}
+	channelID := ""
+	for _, channel := range channels.Channels {
+		if channel.Name == "global" {
+			channelID = channel.ID
+		}
+	}
+	if memberID == "" || channelID == "" {
+		t.Fatalf("missing BYOC member/channel: members=%s channels=%s", membersOutput, channelsOutput)
+	}
+	sent := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
+		"--text", "pull-only instruction", "--allow-offline-agent", "--json")
+	if strings.Contains(sent, `"deliveries":[{`) {
+		t.Fatalf("pull-only send fabricated native delivery: %s", sent)
+	}
+	inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "inbox", Arguments: map[string]any{"after_sequence": 0, "limit": 10},
+	})
+	inboxJSON, _ := json.Marshal(inbox.StructuredContent)
+	if err != nil || inbox.IsError || !strings.Contains(string(inboxJSON), "pull-only instruction") {
+		t.Fatalf("pull-only inbox = %s, %v", inboxJSON, err)
+	}
+
+	wrongCommand := harness.command(projectPath, []string{
+		"CLAUDE_CODE_SESSION_ID=not-a-uuid",
+		"CLAUDE_PROJECT_DIR=" + projectPath,
+	}, "connector", "claude", "mcp")
+	wrongOutput, wrongErr := wrongCommand.CombinedOutput()
+	if wrongErr == nil || !strings.Contains(string(wrongOutput), "CLAUDE_CODE_SESSION_ID must be a canonical Claude session UUID") {
+		t.Fatalf("invalid identity err=%v output=%s", wrongErr, wrongOutput)
+	}
 }
 
 func TestManagedClaudeConnectorDeliveryBlackBox(t *testing.T) {
