@@ -5,10 +5,10 @@ one or more existing coding-agent conversations. Teamup does not own those
 conversations. A Web UI, session manager, and remote bridge are optional
 separate components.
 
-The current implemented connector profiles are Codex CLI `0.153.4` root
-conversations, Claude Code `2.1.278` project conversations, GitHub Copilot CLI
-`1.0.86` foreground root sessions, and OpenCode `2.0.10` project conversations
-on Linux x86-64. `teamup diagnostics`
+The current implemented connector profiles are Codex CLI `0.153.4` and
+`0.154.0` root conversations, Claude Code `2.1.278` project conversations,
+GitHub Copilot CLI `1.0.86` foreground root sessions, and OpenCode `2.0.10`
+project conversations on Linux x86-64. `teamup diagnostics`
 shows the exact evidence compiled into the installed Teamup version; it does
 not probe the harness executable in `PATH`.
 
@@ -78,7 +78,9 @@ the next connector or chat request starts it again when on-demand mode is on.
 Start or resume the harness normally from this project. Claude's project MCP
 process receives the harness-owned session UUID and attaches when the agent
 first calls Teamup `status` or another read-only Teamup tool. Codex attaches
-the root thread through its project MCP server and SessionStart hook. Copilot
+the root thread through its project MCP server and SessionStart hook. If a
+resume races or does not invoke that hook, the first read-only Teamup tool call
+performs the same safe lazy attachment. Copilot
 attaches the foreground root session through its project extension. Each native
 conversation becomes one stable room member and initially belongs to `global`.
 OpenCode's project plugin attaches each root session persistently when its first
