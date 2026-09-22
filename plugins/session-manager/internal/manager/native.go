@@ -71,6 +71,10 @@ type CodexRuntime interface {
 	ProxyConfig(config.Profile, string, string, string) (map[string]any, error)
 }
 
+type codexAttachPublisher interface {
+	PublishAttach(config.Profile, string, CodexController) error
+}
+
 // ClaudeController is intentionally separate from CodexController. Claude's
 // managed surface is one persistent stream rather than an app-server client,
 // and only the operations proven for that stream belong here.
@@ -333,6 +337,9 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 		return manager.finishOnboardingError(ctx, request.CommandID, err)
 	}
 	settings := effectiveSettings(observation, preflight.AccountContext)
+	if err = manager.publishAttach(profile, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the private Codex attach endpoint could not be published")
+	}
 	persistCtx, cancelPersist = persistenceContext(ctx)
 	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &settings})
 	cancelPersist()
@@ -587,6 +594,17 @@ func effectiveSettings(observation codex.ControllerObservation, account string) 
 		settings.ReasoningEffort = &value
 	}
 	return settings
+}
+
+func (manager *NativeManager) publishAttach(profile config.Profile, bindingID string, controller CodexController) error {
+	if !profile.AllowExternalClients {
+		return nil
+	}
+	publisher, ok := manager.runtime.(codexAttachPublisher)
+	if !ok {
+		return errors.New("the configured Codex runtime cannot publish an attach endpoint")
+	}
+	return publisher.PublishAttach(profile, bindingID, controller)
 }
 
 type profileSnapshot struct {

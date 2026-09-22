@@ -310,13 +310,16 @@ func (evidence *fakeEvidence) Drain(ctx context.Context) (codexproxy.DrainResult
 func (evidence *fakeEvidence) Close() error { return nil }
 
 type fakeRuntime struct {
-	mu          sync.Mutex
-	controllers []*fakeNativeController
-	lifecycles  []*fakeEvidence
-	planes      []*fakeControlPlane
-	launched    int
-	lifecycleAt int
-	member      string
+	mu               sync.Mutex
+	controllers      []*fakeNativeController
+	lifecycles       []*fakeEvidence
+	planes           []*fakeControlPlane
+	launched         int
+	lifecycleAt      int
+	member           string
+	publishCalls     int
+	publishedBinding string
+	publishErr       error
 }
 
 type fakeControlPlane struct {
@@ -373,6 +376,11 @@ func (runtime *fakeRuntime) OpenControl(binding string) (CodexControlPlane, erro
 }
 func (runtime *fakeRuntime) ProxyConfig(config.Profile, string, string, string) (map[string]any, error) {
 	return map[string]any{"mcp_servers": map[string]any{"teamup": map[string]any{"command": "/fixture"}}}, nil
+}
+func (runtime *fakeRuntime) PublishAttach(_ config.Profile, bindingID string, _ CodexController) error {
+	runtime.publishCalls++
+	runtime.publishedBinding = bindingID
+	return runtime.publishErr
 }
 
 func TestNativeManagerSpawnReplayReleaseAndAcquireExactBinding(t *testing.T) {
@@ -432,6 +440,37 @@ func TestCodexManagerRefusesRecognizedClaudeProfileBeforeLaunch(t *testing.T) {
 	})
 	if outcome.Terminal != "failed" || outcome.Code != "setup_required" || runtime.launched != 0 {
 		t.Fatalf("outcome=%+v launches=%d", outcome, runtime.launched)
+	}
+}
+
+func TestCodexManagerPublishesAttachDescriptorOnlyForOptInProfile(t *testing.T) {
+	manager, _, runtime := nativeManagerFixture(t)
+	profile := manager.config.Profiles["default"]
+	profile.AllowExternalClients = true
+	manager.config.Profiles["default"] = profile
+	outcome := manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("attachable-spawn"),
+		Input: operations.SpawnInput{ProfileID: "default"},
+	})
+	projection := successfulProjection(t, outcome)
+	if runtime.publishCalls != 1 || runtime.publishedBinding != projection.BindingID {
+		t.Fatalf("publish calls=%d binding=%q projection=%+v", runtime.publishCalls, runtime.publishedBinding, projection)
+	}
+}
+
+func TestCodexManagerFailsClosedWhenAttachDescriptorCannotPublish(t *testing.T) {
+	manager, _, runtime := nativeManagerFixture(t)
+	profile := manager.config.Profiles["default"]
+	profile.AllowExternalClients = true
+	manager.config.Profiles["default"] = profile
+	runtime.publishErr = errors.New("fixture publish failure")
+	outcome := manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("attachable-publish-failure"),
+		Input: operations.SpawnInput{ProfileID: "default"},
+	})
+	if outcome.Terminal != "failed" || outcome.Code != "provider_unavailable" || runtime.publishCalls != 1 ||
+		len(runtime.controllers) != 1 || runtime.controllers[0].closed != 1 {
+		t.Fatalf("outcome=%+v publish=%d controllers=%+v", outcome, runtime.publishCalls, runtime.controllers)
 	}
 }
 

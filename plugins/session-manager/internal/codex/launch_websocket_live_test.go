@@ -31,6 +31,10 @@ func TestLiveCodexUnixWebSocketLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	binary, err = filepath.Abs(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
 	gateCtx, cancelGate := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancelGate()
 	controller, err := LaunchUnix(gateCtx, LaunchOptions{
@@ -45,6 +49,17 @@ func TestLiveCodexUnixWebSocketLaunch(t *testing.T) {
 	if socketPath == "" {
 		t.Fatal("real attachable controller omitted its private endpoint")
 	}
+	registry, err := NewAttachRegistry(filepath.Join(privateDir(t), "manager.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := registry.Publish(attachTestBinding, socketPath, binary, expectedVersion, controller.cmd.Dir, controller.Done())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if descriptor, loadErr := registry.Load(attachTestBinding); loadErr != nil || descriptor.SocketPath != socketPath || descriptor.CodexBinary != binary {
+		t.Fatalf("live descriptor=%+v err=%v", descriptor, loadErr)
+	}
 	if err = controller.Close(gateCtx); err != nil {
 		t.Fatal(err)
 	}
@@ -55,5 +70,14 @@ func TestLiveCodexUnixWebSocketLaunch(t *testing.T) {
 	}
 	if _, err = os.Lstat(filepath.Dir(socketPath)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("real attachable runtime directory survived shutdown: %v", err)
+	}
+	if !waitForAttachCondition(time.Second, func() bool {
+		_, loadErr := registry.Load(attachTestBinding)
+		return loadErr != nil
+	}) {
+		t.Fatal("live attach descriptor survived controller shutdown")
+	}
+	if err = lease.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

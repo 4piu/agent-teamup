@@ -112,6 +112,9 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the pinned conversation recovered a different Teamup member")
 	}
 	settings := effectiveSettings(observation, preflight.AccountContext)
+	if err = manager.publishAttach(profile, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the private Codex attach endpoint could not be published")
+	}
 	persistCtx, cancelPersist := persistenceContext(ctx)
 	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &settings})
 	cancelPersist()

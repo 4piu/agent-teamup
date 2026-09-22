@@ -26,9 +26,13 @@ type LocalCodexRuntime struct {
 	connectTimeout    time.Duration
 	launchStdio       func(context.Context, codex.LaunchOptions) (*codex.Controller, error)
 	launchUnix        func(context.Context, codex.LaunchOptions) (*codex.Controller, error)
+	attachRegistry    *codex.AttachRegistry
 }
 
-func NewLocalCodexRuntime(managerExecutable string, environment []string) (*LocalCodexRuntime, error) {
+func NewLocalCodexRuntime(managerExecutable string, environment []string, statePaths ...string) (*LocalCodexRuntime, error) {
+	if len(statePaths) > 1 {
+		return nil, errors.New("at most one manager state path is allowed")
+	}
 	resolved, err := resolveExecutable(managerExecutable, "")
 	if err != nil {
 		return nil, errors.New("resolve session manager executable")
@@ -36,11 +40,18 @@ func NewLocalCodexRuntime(managerExecutable string, environment []string) (*Loca
 	if environment == nil {
 		environment = os.Environ()
 	}
-	return &LocalCodexRuntime{
+	result := &LocalCodexRuntime{
 		managerExecutable: resolved, environment: append([]string(nil), environment...),
 		closeGrace: 2 * time.Second, connectTimeout: 2 * time.Second,
 		launchStdio: codex.Launch, launchUnix: codex.LaunchUnix,
-	}, nil
+	}
+	if len(statePaths) == 1 {
+		result.attachRegistry, err = codex.NewAttachRegistry(statePaths[0])
+		if err != nil {
+			return nil, errors.New("configure Codex attach registry")
+		}
+	}
+	return result, nil
 }
 
 func (runtime *LocalCodexRuntime) Prepare(profile config.Profile) (config.Profile, error) {
@@ -73,6 +84,24 @@ func (runtime *LocalCodexRuntime) Launch(ctx context.Context, profile config.Pro
 		return runtime.launchUnix(ctx, options)
 	}
 	return runtime.launchStdio(ctx, options)
+}
+
+func (runtime *LocalCodexRuntime) PublishAttach(profile config.Profile, bindingID string, controller CodexController) error {
+	if !profile.AllowExternalClients {
+		return nil
+	}
+	if runtime.attachRegistry == nil {
+		return errors.New("Codex attach registry is unavailable")
+	}
+	attachable, ok := controller.(interface{ UnixSocketPath() string })
+	if !ok || attachable.UnixSocketPath() == "" {
+		return errors.New("Codex controller has no private attach endpoint")
+	}
+	_, err := runtime.attachRegistry.Publish(
+		bindingID, attachable.UnixSocketPath(), profile.CodexBinary,
+		profile.SupportedVersion, profile.Workspace, controller.Done(),
+	)
+	return err
 }
 
 func (runtime *LocalCodexRuntime) ProxyConfig(profile config.Profile, bindingID, lifecycleSocket, driverSocket string) (map[string]any, error) {

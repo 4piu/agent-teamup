@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 )
 
 func TestProxyModeRejectsIncompletePrivateLaunch(t *testing.T) {
@@ -79,5 +81,48 @@ func TestEnsureStateDirectoryCreatesOnlyPrivateLeaf(t *testing.T) {
 	info, err := os.Stat(parent)
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
 		t.Fatalf("state directory=%v err=%v", info, err)
+	}
+}
+
+func TestCodexAttachExecutesExactPrivateRouteWithoutPrintingIt(t *testing.T) {
+	const (
+		configPath = "/private/project/session-manager.json"
+		bindingID  = "bnd_000102030405060708090a0b0c0d0e0f"
+		binary     = "/opt/codex"
+		socket     = "/private/runtime/app.sock"
+		workspace  = "/private/project"
+	)
+	var loadedConfig, loadedBinding, changedDirectory, executedPath string
+	var executedArgs []string
+	loader := func(config, binding string) (codex.AttachDescriptor, error) {
+		loadedConfig, loadedBinding = config, binding
+		return codex.AttachDescriptor{CodexBinary: binary, SocketPath: socket, Workspace: workspace}, nil
+	}
+	chdir := func(path string) error { changedDirectory = path; return nil }
+	execute := func(path string, args, _ []string) error {
+		executedPath, executedArgs = path, append([]string(nil), args...)
+		return nil
+	}
+	var stderr bytes.Buffer
+	code := runCodexAttach([]string{"attach", "--config", configPath, "--binding", bindingID}, &stderr, loader, chdir, execute)
+	if code != 0 || stderr.Len() != 0 || loadedConfig != configPath || loadedBinding != bindingID || changedDirectory != workspace ||
+		executedPath != binary || strings.Join(executedArgs, " ") != binary+" --remote unix://"+socket {
+		t.Fatalf("code=%d stderr=%q load=%q/%q cwd=%q exec=%q %#v", code, stderr.String(), loadedConfig, loadedBinding, changedDirectory, executedPath, executedArgs)
+	}
+}
+
+func TestCodexAttachFailsClosedWithoutLeakingDescriptorDetails(t *testing.T) {
+	secret := "/private/runtime/secret-app.sock"
+	loader := func(string, string) (codex.AttachDescriptor, error) {
+		return codex.AttachDescriptor{}, errors.New(secret)
+	}
+	var stderr bytes.Buffer
+	code := runCodexAttach([]string{"attach", "--config", "/config", "--binding", "bnd_000102030405060708090a0b0c0d0e0f"}, &stderr, loader, os.Chdir, func(string, []string, []string) error { return nil })
+	if code != 1 || stderr.Len() == 0 || strings.Contains(stderr.String(), secret) {
+		t.Fatalf("code=%d stderr=%q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code = runCodexAttach([]string{"attach"}, &stderr, loader, os.Chdir, nil); code != 2 || !strings.Contains(stderr.String(), "usage:") {
+		t.Fatalf("invalid args code=%d stderr=%q", code, stderr.String())
 	}
 }

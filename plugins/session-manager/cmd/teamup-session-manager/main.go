@@ -31,6 +31,9 @@ func main() {
 type environment func(string) string
 type workingDirectory func() (string, error)
 type serviceRunner func(context.Context) error
+type codexAttachLoader func(string, string) (codex.AttachDescriptor, error)
+type processExec func(string, []string, []string) error
+type changeDirectory func(string) error
 
 type durableReports struct{ state *store.Store }
 
@@ -86,6 +89,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		_, _ = fmt.Fprintln(stdout, reference)
 		return 0
 	}
+	if args[0] == "codex" {
+		return runCodexAttach(args[1:], stderr, loadCodexAttachDescriptor, os.Chdir, syscall.Exec)
+	}
 	if args[0] == "proxy-claude" {
 		return runClaudeProxy(ctx, args[1:], stdin, stdout, stderr, getenv, getwd)
 	}
@@ -128,6 +134,46 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			_, _ = fmt.Fprintln(stderr, "teamup-session-manager: connector proxy stopped")
 		}
+		return 1
+	}
+	return 0
+}
+
+func loadCodexAttachDescriptor(configPath, bindingID string) (codex.AttachDescriptor, error) {
+	document, err := config.Load(configPath)
+	if err != nil {
+		return codex.AttachDescriptor{}, err
+	}
+	registry, err := codex.NewAttachRegistry(document.StatePath)
+	if err != nil {
+		return codex.AttachDescriptor{}, err
+	}
+	return registry.Load(bindingID)
+}
+
+func runCodexAttach(args []string, stderr io.Writer, load codexAttachLoader, chdir changeDirectory, execute processExec) int {
+	if len(args) != 5 || args[0] != "attach" || args[1] != "--config" || args[3] != "--binding" ||
+		args[2] == "" || args[4] == "" {
+		_, _ = io.WriteString(stderr, "teamup-session-manager: usage: codex attach --config PATH --binding BINDING_ID\n")
+		return 2
+	}
+	if load == nil || chdir == nil || execute == nil {
+		_, _ = io.WriteString(stderr, "teamup-session-manager: Codex attach support is unavailable\n")
+		return 1
+	}
+	descriptor, err := load(args[2], args[4])
+	if err != nil {
+		_, _ = io.WriteString(stderr, "teamup-session-manager: the requested Codex binding is not attachable\n")
+		return 1
+	}
+	if err = chdir(descriptor.Workspace); err != nil {
+		_, _ = io.WriteString(stderr, "teamup-session-manager: the Codex binding workspace is unavailable\n")
+		return 1
+	}
+	if err = execute(descriptor.CodexBinary, []string{
+		descriptor.CodexBinary, "--remote", "unix://" + descriptor.SocketPath,
+	}, os.Environ()); err != nil {
+		_, _ = io.WriteString(stderr, "teamup-session-manager: Codex could not attach to the managed binding\n")
 		return 1
 	}
 	return 0
@@ -193,7 +239,7 @@ func runService(ctx context.Context) error {
 	if err != nil {
 		return errors.New("resolve session manager executable")
 	}
-	runtime, err := manager.NewLocalCodexRuntime(executable, nil)
+	runtime, err := manager.NewLocalCodexRuntime(executable, nil, document.StatePath)
 	if err != nil {
 		return err
 	}
