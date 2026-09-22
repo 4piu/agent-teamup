@@ -46,14 +46,29 @@ type Connector struct {
 	mu        sync.Mutex
 	room      Room
 	onboarded bool
+	closed    bool
+	driver    NativeDriver
+	deliver   context.CancelFunc
+	deliverWG sync.WaitGroup
 }
 
 func NewManagedConnector(ctx context.Context, expectedSubject string, factory RoomFactory) (*Connector, error) {
+	return newManagedConnector(ctx, expectedSubject, factory, nil)
+}
+
+func NewManagedConnectorWithDriver(ctx context.Context, expectedSubject string, factory RoomFactory, driver NativeDriver) (*Connector, error) {
+	if driver == nil {
+		return nil, errors.New("Claude native delivery driver is required")
+	}
+	return newManagedConnector(ctx, expectedSubject, factory, driver)
+}
+
+func newManagedConnector(ctx context.Context, expectedSubject string, factory RoomFactory, driver NativeDriver) (*Connector, error) {
 	canonical, err := canonicalSubject(expectedSubject)
 	if err != nil || canonical != expectedSubject || factory == nil {
 		return nil, errors.New("canonical manager-fenced Claude session and room factory are required")
 	}
-	return &Connector{ctx: ctx, expectedSubject: expectedSubject, factory: factory}, nil
+	return &Connector{ctx: ctx, expectedSubject: expectedSubject, factory: factory, driver: driver}, nil
 }
 
 func (connector *Connector) NewServer() *mcp.Server {
@@ -95,6 +110,9 @@ func (connector *Connector) attach(_ context.Context, _ *mcp.CallToolRequest, in
 	if attachment.NativeSubject != connector.expectedSubject || attachment.MemberID == "" {
 		return nil, attachOutput{}, errors.New("Teamup room returned mismatched Claude identity")
 	}
+	if err = connector.startDeliveries(room); err != nil {
+		return nil, attachOutput{}, err
+	}
 	connector.mu.Lock()
 	connector.onboarded = true
 	connector.mu.Unlock()
@@ -121,13 +139,50 @@ func (connector *Connector) status(ctx context.Context, _ *mcp.CallToolRequest, 
 	}
 	_ = room.EnsureConnected(ctx)
 	attachment := room.Attachment()
+	deliveryMethod := ""
+	connector.mu.Lock()
+	if connector.onboarded && connector.deliver != nil {
+		deliveryMethod = QueueMethodID
+	}
+	connector.mu.Unlock()
 	return nil, statusOutput{
 		Attached:           true,
 		Connected:          room.Connected(),
 		MemberID:           attachment.MemberID,
 		NativeSubject:      attachment.NativeSubject,
+		DeliveryMethod:     deliveryMethod,
 		InstructionUpdates: room.TakeInstructionUpdates(),
 	}, nil
+}
+
+func (connector *Connector) startDeliveries(room Room) error {
+	if connector.driver == nil {
+		return nil
+	}
+	store, ok := room.(DeliveryStore)
+	if !ok {
+		return errors.New("managed Claude room does not implement core delivery storage")
+	}
+	pump, err := NewDeliveryPump(room, store, connector.driver)
+	if err != nil {
+		return err
+	}
+	connector.mu.Lock()
+	defer connector.mu.Unlock()
+	if connector.closed {
+		return errors.New("managed Claude connector is closed")
+	}
+	if connector.deliver != nil {
+		return nil
+	}
+	deliveryCtx, cancel := context.WithCancel(connector.ctx)
+	connector.deliver = cancel
+	connector.deliverWG.Add(1)
+	go func() {
+		defer connector.deliverWG.Done()
+		pump.Run(deliveryCtx)
+	}()
+	return nil
 }
 
 func (connector *Connector) roomSnapshot(ctx context.Context, _ *mcp.CallToolRequest, _ connectorchat.EmptyInput) (*mcp.CallToolResult, any, error) {
@@ -205,6 +260,9 @@ func (connector *Connector) reply(ctx context.Context, request *mcp.CallToolRequ
 func (connector *Connector) bind() (Room, error) {
 	connector.mu.Lock()
 	defer connector.mu.Unlock()
+	if connector.closed {
+		return nil, errors.New("managed Claude connector is closed")
+	}
 	if connector.room != nil {
 		return connector.room, nil
 	}
@@ -263,9 +321,25 @@ func canonicalSubject(value string) (string, error) {
 func (connector *Connector) Close(ctx context.Context) error {
 	connector.mu.Lock()
 	room := connector.room
+	deliver := connector.deliver
 	connector.room = nil
 	connector.onboarded = false
+	connector.closed = true
+	connector.deliver = nil
 	connector.mu.Unlock()
+	if deliver != nil {
+		deliver()
+	}
+	done := make(chan struct{})
+	go func() {
+		connector.deliverWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	if room == nil {
 		return nil
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -204,6 +205,77 @@ func TestNilRoomDoesNotBind(t *testing.T) {
 	if !result.IsError {
 		t.Fatalf("nil-room attach unexpectedly succeeded: %+v", result)
 	}
+}
+
+func TestManagedDriverStartsOnlyAfterExactAttachment(t *testing.T) {
+	store := deliveryFixture()
+	store.finishDone = make(chan struct{}, 1)
+	driver := &fakeNativeDriver{response: DriverResponse{
+		Version: driverProtocolVersion, DeliveryID: testDeliveryID,
+		CommandUUID: "7373b325-44d4-5cb9-8782-2994f00144d7", NativeSessionID: testSessionID,
+		Outcome: "succeeded", ReceiptState: "queued",
+	}}
+	room := &deliveryRoom{
+		fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}, connected: true},
+		store:    store,
+	}
+	connector, err := NewManagedConnectorWithDriver(context.Background(), testSessionID,
+		func(context.Context, string) (Room, error) { return room, nil }, driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	select {
+	case <-store.finishDone:
+		t.Fatal("delivery ran before attachment")
+	default:
+	}
+	attached := callTool(t, client, "attach", map[string]any{"native_subject": testSessionID})
+	if attached.IsError {
+		t.Fatalf("attach = %+v", attached)
+	}
+	select {
+	case <-store.finishDone:
+	case <-time.After(time.Second):
+		t.Fatal("delivery pump did not finish the pending delivery")
+	}
+	status := callTool(t, client, "status", map[string]any{})
+	body, ok := status.StructuredContent.(map[string]any)
+	if status.IsError || !ok || body["delivery_method"] != QueueMethodID {
+		t.Fatalf("status = %+v body = %#v", status, status.StructuredContent)
+	}
+}
+
+func TestManagedDriverRequiresDeliveryCapableRoom(t *testing.T) {
+	connector, err := NewManagedConnectorWithDriver(context.Background(), testSessionID,
+		func(context.Context, string) (Room, error) {
+			return &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}}, nil
+		}, &fakeNativeDriver{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	result := callTool(t, client, "attach", map[string]any{"native_subject": testSessionID})
+	if !result.IsError {
+		t.Fatalf("attach unexpectedly succeeded: %+v", result)
+	}
+}
+
+type deliveryRoom struct {
+	fakeRoom
+	store *fakeDeliveryStore
+}
+
+func (room *deliveryRoom) PendingDeliveries(ctx context.Context, memberID string, limit int) ([]connectorchat.DeliveryDocument, error) {
+	return room.store.PendingDeliveries(ctx, memberID, limit)
+}
+
+func (room *deliveryRoom) StartDelivery(ctx context.Context, deliveryID string, revision int64) (connectorchat.StartedDelivery, error) {
+	return room.store.StartDelivery(ctx, deliveryID, revision)
+}
+
+func (room *deliveryRoom) FinishDelivery(ctx context.Context, delivery connectorchat.DeliveryDocument, outcome DeliveryOutcome) error {
+	return room.store.FinishDelivery(ctx, delivery, outcome)
 }
 
 func sendArguments(key string) map[string]any {

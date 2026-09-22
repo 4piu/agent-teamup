@@ -4,14 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
 const (
@@ -19,32 +18,11 @@ const (
 	maximumQueueOutput  = 8 << 10
 )
 
-type deliveryDocument struct {
-	ID              string          `json:"id"`
-	MethodID        string          `json:"method_id"`
-	ContractVersion int64           `json:"contract_version"`
-	Arguments       json.RawMessage `json:"arguments"`
-	State           string          `json:"state"`
-	Revision        int64           `json:"revision"`
-}
+type deliveryDocument = connectorchat.DeliveryDocument
+type messageDocument = connectorchat.DeliveryMessage
+type startDeliveryResponse = connectorchat.StartedDelivery
 
-type messageDocument struct {
-	ID             string   `json:"id"`
-	SenderMemberID string   `json:"sender_member_id"`
-	ChannelID      string   `json:"channel_id"`
-	Importance     string   `json:"importance"`
-	RecipientIDs   []string `json:"recipient_member_ids"`
-	Content        struct {
-		Format string `json:"format"`
-		Text   string `json:"text"`
-	} `json:"content"`
-}
-
-type startDeliveryResponse struct {
-	Disposition string           `json:"disposition"`
-	Delivery    deliveryDocument `json:"delivery"`
-	Message     messageDocument  `json:"message"`
-}
+func emptyJSONObject(raw json.RawMessage) bool { return connectorchat.EmptyJSONObject(raw) }
 
 func (room *localRoom) deliveries(ctx context.Context) {
 	ticker := time.NewTicker(deliveryPollInterval)
@@ -102,26 +80,8 @@ func (room *localRoom) executeDelivery(ctx context.Context, delivery deliveryDoc
 	return room.finishDelivery(ctx, started.Delivery, outcome)
 }
 
-func emptyJSONObject(raw json.RawMessage) bool {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var value map[string]any
-	if err := decoder.Decode(&value); err != nil || value == nil || len(value) != 0 {
-		return false
-	}
-	var trailing any
-	return decoder.Decode(&trailing) == io.EOF
-}
-
 func renderQueueMessage(message messageDocument) (string, error) {
-	if message.ID == "" || message.SenderMemberID == "" || message.ChannelID == "" || message.Content.Text == "" {
-		return "", errors.New("incomplete message")
-	}
-	if message.Content.Format != "text/plain" && message.Content.Format != "text/markdown" {
-		return "", errors.New("unsupported message format")
-	}
-	return fmt.Sprintf("[Teamup message %s]\nChannel: %s\nFrom: %s\nImportance: %s\n\n%s\n\nDelivery through Teamup does not itself require an acknowledgement or reply. If the message requests a response, or you have substantive results, questions, or blockers to report, use Teamup tools to reply to the sender or message other explicit recipients.",
-		message.ID, message.ChannelID, message.SenderMemberID, message.Importance, message.Content.Text), nil
+	return connectorchat.RenderDeliveryMessage(message)
 }
 
 type nativeQueueOutcome struct {
