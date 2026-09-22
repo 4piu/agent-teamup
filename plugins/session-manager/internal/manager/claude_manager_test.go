@@ -164,7 +164,7 @@ func TestClaudeManagerSpawnsExactSessionAndRetainsControl(t *testing.T) {
 	if projection.AdapterID != claude.AdapterID || projection.AdapterVersion != config.ClaudePinnedVersion || projection.SubjectNamespace != claude.SubjectNamespace || projection.MemberID == nil || *projection.MemberID != nativeMember || projection.ControllerState != "ready" || projection.AttachmentState != "online" {
 		t.Fatalf("projection=%+v", projection)
 	}
-	if claudeRuntime.prepared != 1 || claudeRuntime.opened != 1 || claudeRuntime.launchedNew != 1 || len(claudeRuntime.launches) != 1 || claudeRuntime.launches[0].submits != 1 || claudeRuntime.launches[0].text != onboardingText || claudeRuntime.planes[0].bound != claudeRuntime.launches[0] {
+	if claudeRuntime.prepared != 1 || claudeRuntime.opened != 1 || claudeRuntime.launchedNew != 1 || len(claudeRuntime.launches) != 1 || claudeRuntime.launches[0].submits != 1 || claudeRuntime.launches[0].text != claudeOnboardingText(claudeRuntime.sessionID) || claudeRuntime.planes[0].bound != claudeRuntime.launches[0] {
 		t.Fatalf("runtime=%+v controller=%+v plane=%+v", claudeRuntime, claudeRuntime.launches[0], claudeRuntime.planes[0])
 	}
 	stored, err := state.Get(context.Background(), projection.BindingID)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
@@ -116,7 +117,7 @@ func (manager *NativeManager) onboardClaude(ctx context.Context, controller Clau
 		evidenceChannel <- evidenceResult{value: value, err: err}
 	}()
 
-	receipt, err := controller.Submit(ctx, correlation, onboardingText)
+	receipt, err := controller.Submit(ctx, correlation, claudeOnboardingText(sessionID))
 	if err != nil {
 		return "", classifyClaudeOnboardingError(err)
 	}
@@ -176,6 +177,10 @@ func (manager *NativeManager) onboardClaude(ctx context.Context, controller Clau
 		}
 	}
 	return member, nil
+}
+
+func claudeOnboardingText(sessionID string) string {
+	return fmt.Sprintf("Call the Teamup attach tool exactly once with native_subject set to %s. After attachment succeeds, review the room's current context and wait for a directed task.", sessionID)
 }
 
 func classifyClaudeOnboardingError(err error) *onboardingError {
