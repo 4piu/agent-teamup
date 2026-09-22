@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -76,30 +77,10 @@ func (connector *Connector) NewServer() *mcp.Server {
 		Name:        "status",
 		Description: "Attach on first use if necessary, then report the Teamup identity bound to this exact Codex root thread.",
 	}, connector.status)
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "room_snapshot",
-		Description: "List current Teamup members, channels, channel cohorts and instructions, presence, and this caller's inbox cursor.",
-	}, connector.roomSnapshot)
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "history",
-		Description: "Read bounded Teamup room history. All members may read all channels; channel organizes role and topic context.",
-	}, connector.history)
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "inbox",
-		Description: "Read messages explicitly addressed to this Codex member. Use acknowledge after processing them.",
-	}, connector.inbox)
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "send",
-		Description: "Send an immutable Teamup message with explicit channel, recipients, and delivery method. Choose a stable idempotency_key and reuse it if this tool call has an uncertain result. Successful agent delivery means the selected native acceptance boundary, not task completion.",
-	}, connector.send)
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "acknowledge",
-		Description: "Advance this member's addressed-inbox cursor through a processed durable sequence.",
-	}, connector.acknowledge)
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "reply",
-		Description: "Reply to an existing Teamup message while still explicitly selecting the channel, recipients, a stable idempotency_key, and any agent delivery method.",
-	}, connector.reply)
+	connectorchat.AddTools(server, connectorchat.ToolHandlers{
+		RoomSnapshot: connector.roomSnapshot, History: connector.history, Inbox: connector.inbox,
+		Send: connector.send, Acknowledge: connector.acknowledge, Reply: connector.reply,
+	})
 	return server
 }
 
@@ -182,8 +163,6 @@ func (connector *Connector) status(ctx context.Context, request *mcp.CallToolReq
 	}, nil
 }
 
-type emptyInput struct{}
-
 func (connector *Connector) roomSnapshot(ctx context.Context, request *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
 	room, err := connector.boundChatRoom(request, true)
 	if err != nil {
@@ -204,12 +183,6 @@ func (connector *Connector) history(ctx context.Context, request *mcp.CallToolRe
 	decorateUpdates(room, value, err)
 	connector.markOnboardedAfterRead(err)
 	return nil, value, err
-}
-
-type inboxRequest struct {
-	AfterSequence      *int64 `json:"after_sequence,omitempty" jsonschema:"read addressed messages after this durable sequence"`
-	AtOrBeforeSequence *int64 `json:"at_or_before_sequence,omitempty" jsonschema:"read the newest addressed page at or before this durable sequence"`
-	Limit              int    `json:"limit,omitempty" jsonschema:"page size from 1 through 100"`
 }
 
 func (connector *Connector) inbox(ctx context.Context, request *mcp.CallToolRequest, input inboxRequest) (*mcp.CallToolResult, any, error) {
@@ -233,10 +206,6 @@ func (connector *Connector) send(ctx context.Context, request *mcp.CallToolReque
 	value, err := room.send(ctx, input)
 	decorateUpdates(room, value, err)
 	return nil, value, err
-}
-
-type acknowledgeInput struct {
-	ThroughSequence int64 `json:"through_sequence" jsonschema:"highest addressed message sequence fully processed"`
 }
 
 func (connector *Connector) acknowledge(ctx context.Context, request *mcp.CallToolRequest, input acknowledgeInput) (*mcp.CallToolResult, any, error) {
