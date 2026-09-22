@@ -72,3 +72,48 @@ func TestLiveTwoPromptContinuity(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveInterruptReceipt(t *testing.T) {
+	if os.Getenv("TEAMUP_RUN_CLAUDE_LIVE") != "1" {
+		t.Skip("set TEAMUP_RUN_CLAUDE_LIVE=1 to use the configured Claude account")
+	}
+	binary, err := exec.LookPath("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := privateDir(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	controller, err := Launch(ctx, LaunchOptions{
+		Executable: binary,
+		Args: []string{
+			"--print", "--verbose",
+			"--input-format", "stream-json",
+			"--output-format", "stream-json",
+			"--replay-user-messages",
+			"--model", "haiku", "--effort", "low",
+			"--permission-mode", "dontAsk", "--safe-mode", "--restricted",
+			"--no-session-persistence",
+		},
+		Directory: workspace, ExpectedVersion: PinnedVersion, CloseGrace: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close(context.Background())
+
+	id := "33333333-3333-4333-8333-333333333333"
+	if _, err = controller.Submit(ctx, id, "Write every integer from 1 through 10000, one per line, with no other text."); err != nil {
+		t.Fatalf("submit: %v (stderr=%q)", err, controller.Stderr())
+	}
+	if err = controller.Interrupt(ctx, id); err != nil {
+		t.Fatalf("interrupt: %v (stderr=%q)", err, controller.Stderr())
+	}
+	result, err := controller.WaitResult(ctx, id)
+	if err != nil {
+		t.Fatalf("result: %v (stderr=%q)", err, controller.Stderr())
+	}
+	if !result.IsError || result.Subtype != "error_during_execution" || result.TerminalReason != "aborted_streaming" || result.LifecycleState != "cancelled" {
+		t.Fatalf("unexpected interrupt result: %+v", result)
+	}
+}

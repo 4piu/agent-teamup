@@ -23,6 +23,14 @@ type userFrame struct {
 	} `json:"message"`
 }
 
+type controlFrame struct {
+	Type      string `json:"type"`
+	RequestID string `json:"request_id"`
+	Request   struct {
+		Subtype string `json:"subtype"`
+	} `json:"request"`
+}
+
 func main() {
 	scenario := flag.String("scenario", "happy", "fixture scenario")
 	session := flag.String("session", defaultSession, "native session UUID")
@@ -33,7 +41,34 @@ func main() {
 	}
 	scanner := bufio.NewScanner(os.Stdin)
 	encoder := json.NewEncoder(os.Stdout)
+	active := ""
 	for scanner.Scan() {
+		var header struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &header) != nil {
+			fmt.Fprintln(os.Stderr, "invalid frame")
+			os.Exit(1)
+		}
+		if header.Type == "control_request" {
+			var control controlFrame
+			if json.Unmarshal(scanner.Bytes(), &control) != nil || control.RequestID == "" || control.Request.Subtype != "interrupt" || active == "" {
+				fmt.Fprintln(os.Stderr, "invalid control frame")
+				os.Exit(1)
+			}
+			subtype := "success"
+			response := map[string]any{"type": "control_response", "response": map[string]any{"subtype": subtype, "request_id": control.RequestID, "response": map[string]any{}}}
+			if *scenario == "interrupt-error" {
+				response = map[string]any{"type": "control_response", "response": map[string]any{"subtype": "error", "request_id": control.RequestID, "error": "fixture refusal"}}
+			}
+			emit(encoder, response)
+			if *scenario != "interrupt-error" {
+				emit(encoder, map[string]any{"type": "result", "subtype": "error_during_execution", "terminal_reason": "aborted_streaming", "is_error": true, "session_id": *session, "result": "", "user_message_uuid": active})
+				emit(encoder, map[string]any{"type": "command_lifecycle", "command_uuid": active, "session_id": *session, "state": "cancelled"})
+				active = ""
+			}
+			continue
+		}
 		var frame userFrame
 		if json.Unmarshal(scanner.Bytes(), &frame) != nil || frame.Type != "user" || frame.UUID == "" || frame.Message.Role != "user" || frame.Message.Content == "" {
 			fmt.Fprintln(os.Stderr, "invalid user frame")
@@ -65,6 +100,10 @@ func main() {
 		}
 		emit(encoder, map[string]any{"type": "user", "uuid": frame.UUID, "session_id": eventSession, "message": frame.Message})
 		emit(encoder, map[string]any{"type": "assistant", "session_id": eventSession, "message": map[string]any{"role": "assistant", "content": "fixture"}})
+		if *scenario == "interrupt" || *scenario == "interrupt-error" {
+			active = frame.UUID
+			continue
+		}
 		terminal := "completed"
 		isError := false
 		subtype := "success"

@@ -3,6 +3,7 @@ package claude
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -37,6 +38,7 @@ type Controller struct {
 	writeMu      sync.Mutex
 	mu           sync.Mutex
 	deliveries   map[string]*delivery
+	controls     map[string]chan controlOutcome
 	sessionID    string
 	version      string
 	capabilities map[string]bool
@@ -66,6 +68,13 @@ type streamEnvelope struct {
 	Result          string          `json:"result"`
 	IsError         bool            `json:"is_error"`
 	Message         json.RawMessage `json:"message"`
+	Response        json.RawMessage `json:"response"`
+}
+
+type controlOutcome struct {
+	subtype string
+	message string
+	err     error
 }
 
 func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
@@ -104,7 +113,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 		return nil, err
 	}
 	c := &Controller{
-		cmd: cmd, stdin: stdin, deliveries: make(map[string]*delivery),
+		cmd: cmd, stdin: stdin, deliveries: make(map[string]*delivery), controls: make(map[string]chan controlOutcome),
 		sessionID: options.ExpectedSessionID, version: options.ExpectedVersion,
 		capabilities: make(map[string]bool), notify: make(chan struct{}),
 		wait: make(chan error, 1), done: make(chan struct{}), closeGrace: closeGrace,
@@ -243,6 +252,78 @@ func (c *Controller) WaitResult(ctx context.Context, messageID string) (Result, 
 			return Result{}, &ControllerError{Kind: ErrorTimeout, Operation: "wait-result", Message: ctx.Err().Error(), OutcomeUnknown: true, Cause: ctx.Err()}
 		case <-notify:
 		}
+	}
+}
+
+// Interrupt requests cancellation of the exact queued or running message. A
+// successful return means Claude acknowledged the interrupt request; callers
+// use WaitResult for the message's terminal outcome.
+func (c *Controller) Interrupt(ctx context.Context, messageID string) error {
+	if !canonicalID.MatchString(messageID) {
+		return errors.New("invalid message UUID")
+	}
+	c.mu.Lock()
+	d := c.deliveries[messageID]
+	if d == nil {
+		c.mu.Unlock()
+		return errors.New("unknown message UUID")
+	}
+	if terminalLifecycle(d.state) {
+		c.mu.Unlock()
+		return &ControllerError{Kind: ErrorProtocol, Operation: "interrupt", Message: "message is already terminal", DefiniteNoEffect: true}
+	}
+	if !d.queued {
+		c.mu.Unlock()
+		return &ControllerError{Kind: ErrorProtocol, Operation: "interrupt", Message: "message has no queued receipt", DefiniteNoEffect: true}
+	}
+	active := 0
+	for _, candidate := range c.deliveries {
+		if candidate.queued && !terminalLifecycle(candidate.state) {
+			active++
+		}
+	}
+	if active != 1 {
+		c.mu.Unlock()
+		return &ControllerError{Kind: ErrorProtocol, Operation: "interrupt", Message: "native interrupt target is ambiguous", DefiniteNoEffect: true}
+	}
+	if !c.initialized || !c.capabilities["interrupt_receipt_v1"] {
+		c.mu.Unlock()
+		return &ControllerError{Kind: ErrorProtocol, Operation: "interrupt", Message: "native interrupt receipt is unavailable", DefiniteNoEffect: true}
+	}
+	if c.terminalErr != nil {
+		err := c.terminalErr
+		c.mu.Unlock()
+		return &ControllerError{Kind: ErrorTransport, Operation: "interrupt", Message: "transport is closed", DefiniteNoEffect: true, Cause: err}
+	}
+	requestID, err := randomControlID()
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	response := make(chan controlOutcome, 1)
+	c.controls[requestID] = response
+	c.mu.Unlock()
+
+	frame := map[string]any{"type": "control_request", "request_id": requestID, "request": map[string]any{"subtype": "interrupt"}}
+	if err = c.write(frame); err != nil {
+		c.removeControl(requestID)
+		return &ControllerError{Kind: ErrorTransport, Operation: "interrupt", Message: "control write failed", OutcomeUnknown: true, Cause: err}
+	}
+	select {
+	case outcome := <-response:
+		if outcome.err != nil {
+			return &ControllerError{Kind: ErrorTransport, Operation: "interrupt", Message: "control response was lost", OutcomeUnknown: true, Cause: outcome.err}
+		}
+		if outcome.subtype == "error" {
+			return &ControllerError{Kind: ErrorProtocol, Operation: "interrupt", Message: outcome.message, OutcomeUnknown: true}
+		}
+		if outcome.subtype != "success" {
+			return &ControllerError{Kind: ErrorProtocol, Operation: "interrupt", Message: "invalid control response", OutcomeUnknown: true}
+		}
+		return nil
+	case <-ctx.Done():
+		c.removeControl(requestID)
+		return &ControllerError{Kind: ErrorTimeout, Operation: "interrupt", Message: ctx.Err().Error(), OutcomeUnknown: true, Cause: ctx.Err()}
 	}
 }
 
@@ -390,6 +471,24 @@ func (c *Controller) accept(event streamEnvelope) error {
 			return protocolError("invalid or duplicate correlated result", true)
 		}
 		d.result = &Result{MessageID: event.UserMessageUUID, SessionID: event.SessionID, Subtype: event.Subtype, TerminalReason: event.TerminalReason, Text: event.Result, IsError: event.IsError}
+	case "control_response":
+		var response struct {
+			Subtype   string `json:"subtype"`
+			RequestID string `json:"request_id"`
+			Error     string `json:"error"`
+		}
+		if len(event.Response) == 0 || json.Unmarshal(event.Response, &response) != nil || response.RequestID == "" || len(response.RequestID) > 128 || len(response.Error) > 1024 || (response.Subtype != "success" && response.Subtype != "error") {
+			return protocolError("invalid control response", true)
+		}
+		pending := c.controls[response.RequestID]
+		delete(c.controls, response.RequestID)
+		// A response may race caller-side timeout after its pending entry was
+		// removed. Ignore that valid late response without poisoning the stream.
+		if pending != nil {
+			pending <- controlOutcome{subtype: response.Subtype, message: response.Error}
+		}
+	case "control_request", "control_cancel_request":
+		return protocolError("unexpected host control request", true)
 	case "user", "assistant":
 		// Replayed user and assistant content are transcript data. Delivery
 		// truth comes only from lifecycle and result events.
@@ -446,11 +545,38 @@ func (c *Controller) signalLocked() {
 
 func (c *Controller) fail(err error) {
 	c.mu.Lock()
+	var controls map[string]chan controlOutcome
 	if c.terminalErr == nil {
 		c.terminalErr = err
+		controls = c.controls
+		c.controls = make(map[string]chan controlOutcome)
 		c.signalLocked()
 	}
 	c.mu.Unlock()
+	for _, pending := range controls {
+		pending <- controlOutcome{err: err}
+	}
+}
+
+func (c *Controller) removeControl(requestID string) {
+	c.mu.Lock()
+	delete(c.controls, requestID)
+	c.mu.Unlock()
+}
+
+func randomControlID() (string, error) {
+	var value [12]byte
+	if _, err := rand.Read(value[:]); err != nil {
+		return "", err
+	}
+	const hex = "0123456789abcdef"
+	encoded := make([]byte, len(value)*2+7)
+	copy(encoded, "teamup-")
+	for index, item := range value {
+		encoded[7+index*2] = hex[item>>4]
+		encoded[8+index*2] = hex[item&15]
+	}
+	return string(encoded), nil
 }
 
 type boundedBuffer struct {

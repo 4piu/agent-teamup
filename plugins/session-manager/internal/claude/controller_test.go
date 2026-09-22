@@ -109,6 +109,39 @@ func TestFailedLifecycleIsCorrelatedResult(t *testing.T) {
 	}
 }
 
+func TestInterruptReceiptAndTerminalResult(t *testing.T) {
+	controller := launchFixture(t, "interrupt", "")
+	defer controller.Close(context.Background())
+	id := "11111111-1111-4111-8111-111111111111"
+	if _, err := controller.Submit(testContext(t), id, "prompt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.Interrupt(testContext(t), id); err != nil {
+		t.Fatal(err)
+	}
+	result, err := controller.WaitResult(testContext(t), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError || result.Subtype != "error_during_execution" || result.TerminalReason != "aborted_streaming" || result.LifecycleState != "cancelled" {
+		t.Fatalf("result=%+v", result)
+	}
+}
+
+func TestInterruptRefusalIsConservativelyUnknown(t *testing.T) {
+	controller := launchFixture(t, "interrupt-error", "")
+	defer controller.Close(context.Background())
+	id := "11111111-1111-4111-8111-111111111111"
+	if _, err := controller.Submit(testContext(t), id, "prompt"); err != nil {
+		t.Fatal(err)
+	}
+	err := controller.Interrupt(testContext(t), id)
+	native, ok := AsControllerError(err)
+	if !ok || native.DefiniteNoEffect || !native.OutcomeUnknown || native.Message != "fixture refusal" {
+		t.Fatalf("classification=%+v err=%v", native, err)
+	}
+}
+
 func TestValidationAndClosedTransport(t *testing.T) {
 	workspace := privateDir(t)
 	if _, err := Launch(context.Background(), LaunchOptions{Executable: fixtureBinary(t), Directory: "relative"}); err == nil {
