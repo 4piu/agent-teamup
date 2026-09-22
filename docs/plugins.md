@@ -59,10 +59,10 @@ or reverse proxy.
 
 ## Session manager
 
-The session manager supports external Codex CLI/App Server `0.153.4` and Claude
-Code `2.1.278` managed profiles on Linux x86-64. Install and authenticate the
-selected harness in its normal user-owned store first. Teamup neither bundles
-nor copies provider credentials.
+The session manager supports external Codex CLI/App Server `0.153.4`, Claude
+Code `2.1.278`, and GitHub Copilot CLI `1.0.86` managed profiles on Linux
+x86-64. Install and authenticate the selected harness in its normal user-owned
+store first. Teamup neither bundles nor copies provider credentials.
 
 Create a private JSON configuration outside the repository. Replace the
 workspace, model, and executable values with canonical absolute paths and an
@@ -124,6 +124,39 @@ Claude sessions, which can use room tools but advertise no inbound native
 delivery method. The hook fails closed if an in-process Claude transition no
 longer matches the MCP child's original identity. Restart an already-running
 Teamup server after changing the adapter authorization.
+
+For a manager-owned Copilot conversation, authorize/install the shared Copilot
+connector and use the pinned ACP profile:
+
+```sh
+cd /absolute/path/to/project
+teamup connector copilot install
+```
+
+```json
+{
+  "format_version": 1,
+  "profiles": {
+    "copilot": {
+      "adapter": "copilot-acp",
+      "supported_version": "1.0.86",
+      "workspace": "/absolute/path/to/project",
+      "copilot_binary": "/absolute/path/to/copilot",
+      "teamup_binary": "/absolute/path/to/teamup",
+      "model": "auto",
+      "reasoning_effort": "low",
+      "sandbox": "danger-full-access",
+      "approval_policy": "never"
+    }
+  }
+}
+```
+
+This limited managed profile supports spawn, idle release, exact acquire, and
+persistent room tools through a binding-scoped loopback HTTP MCP bridge. It
+does not yet advertise managed inbound delivery, pre-existing conversation
+enrollment, or live model/effort discovery and mutation. The project extension
+installed by the same command remains the separate BYOC enqueue profile.
 
 The manager creates `session-manager.sqlite3` beside the configuration by
 default. An optional `state_path` may name another canonical absolute path or a

@@ -187,7 +187,8 @@ func runService(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	native, err := manager.NewMultiHarnessManager(state, document, runtime, claudeRuntime)
+	copilotRuntime := manager.NewLocalCopilotRuntime(nil)
+	native, err := manager.NewMultiHarnessManager(state, document, runtime, claudeRuntime, copilotRuntime)
 	if err != nil {
 		return err
 	}

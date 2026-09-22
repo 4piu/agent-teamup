@@ -20,7 +20,7 @@ func TestControllerCreateLoadPromptPermissionAndClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if capabilities.ProtocolVersion != 1 || !capabilities.LoadSession || !capabilities.HTTPMCP || !capabilities.SSEMCP || !capabilities.CloseSession || !capabilities.ListSessions {
+	if capabilities.ProtocolVersion != 1 || capabilities.AgentName != "copilot" || capabilities.AgentVersion != PinnedVersion || !capabilities.LoadSession || !capabilities.HTTPMCP || !capabilities.SSEMCP || !capabilities.CloseSession || !capabilities.ListSessions {
 		t.Fatalf("capabilities = %#v", capabilities)
 	}
 	server := fixtureServer()
@@ -129,6 +129,7 @@ func TestACPHelperProcess(t *testing.T) {
 		case "initialize":
 			writeFixtureResult(writer, id, map[string]any{
 				"protocolVersion": 1,
+				"agentInfo":       map[string]string{"name": "copilot", "version": PinnedVersion},
 				"agentCapabilities": map[string]any{
 					"loadSession": true, "mcpCapabilities": map[string]bool{"http": true, "sse": true},
 					"sessionCapabilities": map[string]any{"close": map[string]any{}, "list": map[string]any{}},

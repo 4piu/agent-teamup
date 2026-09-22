@@ -67,7 +67,7 @@ func TestLiveCopilotACPHTTPBridgeExactLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !capabilities.LoadSession || !capabilities.HTTPMCP {
+	if capabilities.AgentVersion != copilotacp.PinnedVersion || !capabilities.LoadSession || !capabilities.HTTPMCP {
 		t.Fatalf("Copilot ACP capabilities = %#v", capabilities)
 	}
 	mcpServer := bridge.MCPServer()
@@ -75,6 +75,7 @@ func TestLiveCopilotACPHTTPBridgeExactLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("Copilot ACP config options: %#v", session.ConfigOptions)
 	if err = bridge.Bind(session.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +117,7 @@ func launchLiveCopilot(t *testing.T, executable, project, isolatedHome string, e
 	t.Helper()
 	controller, err := copilotacp.Launch(context.Background(), copilotacp.LaunchOptions{
 		Executable: executable, Directory: project, Environment: environment, CloseGrace: 3 * time.Second,
-		Args: []string{"--acp", "--allow-all", "--model", "auto", "--disable-builtin-mcps", "--no-custom-instructions", "--no-auto-update", "--no-color", "--log-level", "debug", "--log-dir", filepath.Join(isolatedHome, "logs"), "-C", project},
+		Args: []string{"--acp", "--allow-all", "--model", "auto", "--reasoning-effort", "low", "--disable-builtin-mcps", "--no-custom-instructions", "--no-auto-update", "--no-color", "--log-level", "debug", "--log-dir", filepath.Join(isolatedHome, "logs"), "-C", project},
 	})
 	if err != nil {
 		t.Fatal(err)

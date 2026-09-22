@@ -57,6 +57,8 @@ type LaunchOptions struct {
 
 type Capabilities struct {
 	ProtocolVersion int
+	AgentName       string
+	AgentVersion    string
 	LoadSession     bool
 	HTTPMCP         bool
 	SSEMCP          bool

@@ -150,6 +150,32 @@ func TestValidatePinnedClaudeProfile(t *testing.T) {
 	}
 }
 
+func TestValidatePinnedCopilotProfile(t *testing.T) {
+	profile := Profile{
+		Adapter: CopilotAdapterID, SupportedVersion: CopilotPinnedVersion,
+		Workspace: "/tmp/work", Model: "auto", ReasoningEffort: "low",
+		Sandbox: "danger-full-access", ApprovalPolicy: "never", CopilotBinary: "/opt/copilot",
+	}
+	document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"copilot": profile}}
+	if err := document.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, mutate := range map[string]func(*Profile){
+		"version":       func(value *Profile) { value.SupportedVersion = "latest" },
+		"codex binary":  func(value *Profile) { value.CodexBinary = "/opt/codex" },
+		"claude binary": func(value *Profile) { value.ClaudeBinary = "/opt/claude" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := profile
+			mutate(&invalid)
+			document.Profiles["copilot"] = invalid
+			if err := document.Validate(); err == nil {
+				t.Fatal("Validate accepted invalid Copilot profile")
+			}
+		})
+	}
+}
+
 func TestValidateRejectsCrossAdapterBinary(t *testing.T) {
 	profile := Profile{
 		Adapter: CodexAdapterID, SupportedVersion: CodexPinnedVersion,

@@ -270,7 +270,7 @@ func TestProxyForwardsNonAttachWithoutEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = writer.Close()
-	if err := <-runResult; err != nil || !strings.Contains(output.String(), `"result":{}`) {
+	if err := <-runResult; err != nil || !strings.Contains(output.String(), `"name":"attach"`) {
 		t.Fatalf("non-attach forwarding: %v %s", err, output.String())
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Millisecond)

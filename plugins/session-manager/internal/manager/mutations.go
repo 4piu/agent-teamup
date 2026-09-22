@@ -216,6 +216,11 @@ func (manager *NativeManager) CloseOwned(ctx context.Context) error {
 		claudeControls = append(claudeControls, controller)
 		delete(manager.claudeControls, id)
 	}
+	copilotControls := make([]*managedCopilotControl, 0, len(manager.copilotControls))
+	for id, controller := range manager.copilotControls {
+		copilotControls = append(copilotControls, controller)
+		delete(manager.copilotControls, id)
+	}
 	manager.mu.Unlock()
 	var joined error
 	for _, control := range controls {
@@ -228,6 +233,10 @@ func (manager *NativeManager) CloseOwned(ctx context.Context) error {
 		_, _ = control.plane.Lifecycle().Drain(ctx)
 		joined = errors.Join(joined, control.controller.Close(ctx))
 		joined = errors.Join(joined, control.plane.Close())
+	}
+	for _, control := range copilotControls {
+		joined = errors.Join(joined, control.bridge.Close(ctx))
+		joined = errors.Join(joined, control.controller.Close(ctx))
 	}
 	return joined
 }

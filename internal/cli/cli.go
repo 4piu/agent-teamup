@@ -199,11 +199,11 @@ func runCopilotConnector(args []string, stdin io.Reader, stdout, stderr io.Write
 		}
 		return ExitOK
 	}
-	if len(args) == 5 && args[0] == "tool" && args[1] == "--session-id" && args[3] == "--method" {
+	if len(args) == 3 && args[0] == "hold" && args[1] == "--session-id" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		if err := copilot.RunManagedTool(ctx, stdin, stdout, args[2], args[4]); err != nil && !errors.Is(err, context.Canceled) {
-			return commandError(stderr, "run managed Copilot connector tool", err)
+		if err := copilot.RunManagedHold(ctx, stdin, stdout, args[2]); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
+			return commandError(stderr, "hold managed Copilot connector", err)
 		}
 		return ExitOK
 	}

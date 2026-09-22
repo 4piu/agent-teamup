@@ -87,6 +87,21 @@ func fakeTeamup(t *testing.T) string {
 set -eu
 test "$1" = connector
 test "$2" = copilot
+if test "$3" = hold; then
+  test "$4" = --session-id
+  session_id=$5
+  printf '{"member_id":"mem_fixture","native_subject":"%s"}\n' "$session_id"
+  while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+    method=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
+    if test "$method" = status; then
+      printf '{"id":%s,"result":{"attached":true,"connected":true,"member_id":"mem_fixture","native_subject":"%s","channel_ids":["chn_global"],"instructions":[],"delivery_methods":[]}}\n' "$id" "$session_id"
+    else
+      printf '{"id":%s,"result":{}}\n' "$id"
+    fi
+  done
+  exit 0
+fi
 test "$3" = tool
 test "$4" = --session-id
 session_id=$5

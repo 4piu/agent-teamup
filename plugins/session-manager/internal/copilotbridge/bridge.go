@@ -3,7 +3,7 @@
 package copilotbridge
 
 import (
-	"bytes"
+	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
@@ -37,8 +38,8 @@ type Options struct {
 }
 
 type AttachEvidence struct {
-	SessionID string
-	MemberID  string
+	SessionID string `json:"native_subject"`
+	MemberID  string `json:"member_id"`
 }
 
 type Bridge struct {
@@ -50,12 +51,20 @@ type Bridge struct {
 	directory   string
 	environment []string
 
-	mu        sync.RWMutex
-	sessionID string
-	attach    chan AttachEvidence
-	done      chan struct{}
-	serveErr  error
-	closeOnce sync.Once
+	mu         sync.RWMutex
+	sessionID  string
+	attach     chan AttachEvidence
+	done       chan struct{}
+	serveErr   error
+	holdErr    error
+	hold       *exec.Cmd
+	holdCancel context.CancelFunc
+	holdDone   chan struct{}
+	holdInput  io.WriteCloser
+	holdOutput *bufio.Scanner
+	rpcMu      sync.Mutex
+	nextRPC    uint64
+	closeOnce  sync.Once
 }
 
 type emptyInput struct{}
@@ -132,7 +141,7 @@ func Listen(parent context.Context, options Options) (*Bridge, error) {
 	bridge := &Bridge{
 		listener: listener, token: token, path: "/mcp/" + pathToken,
 		teamup: options.TeamupExecutable, directory: options.Directory,
-		environment: append([]string(nil), options.Environment...), attach: make(chan AttachEvidence, 1), done: make(chan struct{}),
+		environment: append([]string(nil), options.Environment...), attach: make(chan AttachEvidence, 1), done: make(chan struct{}), holdDone: make(chan struct{}),
 	}
 	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "teamup-copilot-managed", Version: "1"}, nil)
 	bridge.registerTools(mcpServer)
@@ -192,6 +201,9 @@ func (bridge *Bridge) Bind(sessionID string) error {
 		return errors.New("Copilot bridge is closed")
 	default:
 	}
+	if err := bridge.startHold(sessionID); err != nil {
+		return err
+	}
 	bridge.sessionID = sessionID
 	return nil
 }
@@ -211,18 +223,117 @@ func (bridge *Bridge) Done() <-chan struct{} { return bridge.done }
 
 func (bridge *Bridge) Close(ctx context.Context) error {
 	bridge.closeOnce.Do(func() {
+		bridge.mu.Lock()
+		if bridge.holdInput != nil {
+			_ = bridge.holdInput.Close()
+		}
+		bridge.mu.Unlock()
 		_ = bridge.server.Shutdown(ctx)
 	})
 	select {
 	case <-bridge.done:
 		bridge.mu.RLock()
-		err := bridge.serveErr
+		holdStarted := bridge.hold != nil
+		bridge.mu.RUnlock()
+		if !holdStarted {
+			bridge.mu.RLock()
+			err := bridge.serveErr
+			bridge.mu.RUnlock()
+			return err
+		}
+		select {
+		case <-bridge.holdDone:
+		case <-ctx.Done():
+			bridge.mu.RLock()
+			if bridge.holdCancel != nil {
+				bridge.holdCancel()
+			}
+			if bridge.hold != nil && bridge.hold.Process != nil {
+				_ = syscall.Kill(-bridge.hold.Process.Pid, syscall.SIGKILL)
+			}
+			bridge.mu.RUnlock()
+			return ctx.Err()
+		}
+		bridge.mu.RLock()
+		err := errors.Join(bridge.serveErr, bridge.holdErr)
 		bridge.mu.RUnlock()
 		return err
 	case <-ctx.Done():
 		_ = bridge.server.Close()
 		return ctx.Err()
 	}
+}
+
+func (bridge *Bridge) startHold(sessionID string) error {
+	holdCtx, cancel := context.WithCancel(context.Background())
+	command := exec.CommandContext(holdCtx, bridge.teamup, "connector", "copilot", "hold", "--session-id", sessionID)
+	command.Dir = bridge.directory
+	command.Env = replaceEnvironment(bridge.environment, "PWD", bridge.directory)
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		cancel()
+		return err
+	}
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		cancel()
+		return err
+	}
+	var stderr boundedBuffer
+	stderr.limit = maximumToolError
+	command.Stderr = &stderr
+	if err = command.Start(); err != nil {
+		cancel()
+		return err
+	}
+	bridge.hold, bridge.holdCancel, bridge.holdInput = command, cancel, stdin
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 32<<10), maximumToolOutput+(64<<10))
+	ready := make(chan error, 1)
+	go func() {
+		if !scanner.Scan() {
+			if scanErr := scanner.Err(); scanErr != nil {
+				ready <- scanErr
+			} else {
+				ready <- errors.New("managed Copilot presence exited before readiness")
+			}
+			return
+		}
+		var evidence AttachEvidence
+		if json.Unmarshal(scanner.Bytes(), &evidence) != nil || evidence.SessionID != sessionID || evidence.MemberID == "" {
+			ready <- errors.New("managed Copilot presence returned invalid identity evidence")
+			return
+		}
+		bridge.holdOutput = scanner
+		ready <- nil
+	}()
+	select {
+	case err = <-ready:
+	case <-time.After(10 * time.Second):
+		err = errors.New("managed Copilot presence readiness timed out")
+	}
+	if err != nil {
+		cancel()
+		_ = command.Wait()
+		close(bridge.holdDone)
+		message := strings.TrimSpace(stderr.String())
+		if message != "" {
+			return fmt.Errorf("%w: %s", err, message)
+		}
+		return err
+	}
+	go func() {
+		waitErr := command.Wait()
+		bridge.mu.Lock()
+		if holdCtx.Err() == nil && waitErr != nil {
+			bridge.holdErr = fmt.Errorf("managed Copilot presence stopped: %w", waitErr)
+		}
+		bridge.mu.Unlock()
+		close(bridge.holdDone)
+		_ = bridge.server.Close()
+	}()
+	return nil
 }
 
 func (bridge *Bridge) authorized(request *http.Request) bool {
@@ -261,34 +372,69 @@ func addTool[Input any](bridge *Bridge, server *mcp.Server, method, description 
 }
 
 func (bridge *Bridge) invoke(ctx context.Context, method string, input any) ([]byte, error) {
+	bridge.rpcMu.Lock()
+	defer bridge.rpcMu.Unlock()
 	bridge.mu.RLock()
 	sessionID := bridge.sessionID
+	stdin, scanner, cancel := bridge.holdInput, bridge.holdOutput, bridge.holdCancel
 	bridge.mu.RUnlock()
-	if sessionID == "" {
+	if sessionID == "" || stdin == nil || scanner == nil {
 		return nil, errors.New("Copilot bridge is not bound to a native session")
 	}
 	encoded, err := json.Marshal(input)
 	if err != nil {
 		return nil, err
 	}
-	command := exec.CommandContext(ctx, bridge.teamup, "connector", "copilot", "tool", "--session-id", sessionID, "--method", method)
-	command.Dir = bridge.directory
-	if bridge.environment != nil {
-		command.Env = replaceEnvironment(bridge.environment, "PWD", bridge.directory)
+	bridge.nextRPC++
+	request, err := json.Marshal(struct {
+		ID     uint64          `json:"id"`
+		Method string          `json:"method"`
+		Input  json.RawMessage `json:"input"`
+	}{ID: bridge.nextRPC, Method: method, Input: encoded})
+	if err != nil {
+		return nil, err
 	}
-	command.Stdin = bytes.NewReader(encoded)
-	var stdout, stderr boundedBuffer
-	stdout.limit, stderr.limit = maximumToolOutput, maximumToolError
-	command.Stdout, command.Stderr = &stdout, &stderr
-	if err = command.Run(); err != nil {
-		message := strings.TrimSpace(stderr.String())
-		if message == "" {
-			message = "Teamup connector tool failed"
+	request = append(request, '\n')
+	if _, err = stdin.Write(request); err != nil {
+		return nil, errors.New("managed Copilot connector request failed")
+	}
+	type scanResult struct {
+		line []byte
+		err  error
+	}
+	result := make(chan scanResult, 1)
+	go func() {
+		if !scanner.Scan() {
+			result <- scanResult{err: errors.Join(errors.New("managed Copilot connector stopped"), scanner.Err())}
+			return
 		}
-		return nil, errors.New(message)
+		result <- scanResult{line: append([]byte(nil), scanner.Bytes()...)}
+	}()
+	var line []byte
+	select {
+	case scanned := <-result:
+		if scanned.err != nil {
+			return nil, scanned.err
+		}
+		line = scanned.line
+	case <-ctx.Done():
+		cancel()
+		<-result
+		return nil, ctx.Err()
 	}
-	output := stdout.Bytes()
-	if len(output) == 0 || !json.Valid(output) {
+	var response struct {
+		ID     uint64          `json:"id"`
+		Result json.RawMessage `json:"result"`
+		Error  string          `json:"error"`
+	}
+	if json.Unmarshal(line, &response) != nil || response.ID != bridge.nextRPC || (len(response.Result) == 0) == (response.Error == "") {
+		return nil, errors.New("managed Copilot connector returned an invalid response")
+	}
+	if response.Error != "" {
+		return nil, errors.New(response.Error)
+	}
+	output := []byte(response.Result)
+	if len(output) == 0 || len(output) > maximumToolOutput || !json.Valid(output) {
 		return nil, errors.New("Teamup connector tool returned invalid JSON")
 	}
 	if method == "status" {

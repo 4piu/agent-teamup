@@ -105,3 +105,56 @@ func (manager *NativeManager) observeClaudeControllerExit(bindingID string, cont
 		<-timer.C
 	}
 }
+
+func (manager *NativeManager) retainCopilotControl(bindingID string, control *managedCopilotControl) {
+	manager.mu.Lock()
+	manager.copilotControls[bindingID] = control
+	manager.mu.Unlock()
+	go manager.observeCopilotControlExit(bindingID, control)
+}
+
+func (manager *NativeManager) observeCopilotControlExit(bindingID string, control *managedCopilotControl) {
+	select {
+	case <-control.controller.Done():
+	case <-control.bridge.Done():
+	}
+	for {
+		manager.mu.Lock()
+		if manager.copilotControls[bindingID] != control {
+			manager.mu.Unlock()
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), persistenceTimeout)
+		binding, err := manager.store.Get(ctx, bindingID)
+		if err == nil && binding.ControllerState == "none" && binding.ActiveCommandID == "" {
+			delete(manager.copilotControls, bindingID)
+			cancel()
+			manager.mu.Unlock()
+			manager.cleanupCopilotControl(control)
+			return
+		}
+		if err == nil {
+			_, err = manager.store.ReconcileUnexpectedControllerExit(ctx, bindingID, binding.Revision, store.EvidenceOwnedProcessAbsent)
+		}
+		cancel()
+		if err == nil {
+			delete(manager.copilotControls, bindingID)
+			manager.mu.Unlock()
+			manager.cleanupCopilotControl(control)
+			return
+		}
+		manager.mu.Unlock()
+		if !errors.Is(err, store.ErrReserved) && !errors.Is(err, store.ErrRevision) {
+			return
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		<-timer.C
+	}
+}
+
+func (manager *NativeManager) cleanupCopilotControl(control *managedCopilotControl) {
+	ctx, cancel := context.WithTimeout(context.Background(), releaseStepTimeout)
+	defer cancel()
+	_ = control.bridge.Close(ctx)
+	_ = control.controller.Close(ctx)
+}

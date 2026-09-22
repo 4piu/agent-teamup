@@ -199,6 +199,7 @@ var (
 	commandIDPattern = regexp.MustCompile(`^cmd_[A-Za-z0-9_-]{1,128}$`)
 	profileIDPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
 	tokenPattern     = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+	namespacePattern = regexp.MustCompile(`^[A-Za-z0-9._:/-]{1,128}$`)
 	accountPattern   = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
@@ -643,7 +644,7 @@ func safeFor(operation string, b Binding) error {
 }
 
 func (s *Store) SetNativeIdentity(ctx context.Context, commandID, namespace, locator string) error {
-	if !tokenPattern.MatchString(namespace) || !validText(locator, 4096) {
+	if !namespacePattern.MatchString(namespace) || !validText(locator, 4096) {
 		return errors.New("native identity is required")
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -1390,7 +1391,7 @@ func validateCommand(id, digest string) error {
 	return nil
 }
 func validateSpawn(r SpawnRequest) error {
-	if !profileIDPattern.MatchString(r.ProfileID) || !tokenPattern.MatchString(r.AdapterID) || !validText(r.AdapterVersion, 128) || !tokenPattern.MatchString(r.SubjectNamespace) || !validText(r.Workspace, 4096) || !filepath.IsAbs(r.Workspace) || filepath.Clean(r.Workspace) != r.Workspace || len(r.ProfileSnapshot) == 0 || len(r.ProfileSnapshot) > maximumProfileSnapshot || !json.Valid(r.ProfileSnapshot) {
+	if !profileIDPattern.MatchString(r.ProfileID) || !tokenPattern.MatchString(r.AdapterID) || !validText(r.AdapterVersion, 128) || !namespacePattern.MatchString(r.SubjectNamespace) || !validText(r.Workspace, 4096) || !filepath.IsAbs(r.Workspace) || filepath.Clean(r.Workspace) != r.Workspace || len(r.ProfileSnapshot) == 0 || len(r.ProfileSnapshot) > maximumProfileSnapshot || !json.Valid(r.ProfileSnapshot) {
 		return errors.New("invalid spawn request")
 	}
 	if _, err := requestedFromProfile(r.ProfileSnapshot); err != nil {

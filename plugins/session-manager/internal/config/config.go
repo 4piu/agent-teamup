@@ -15,16 +15,18 @@ import (
 )
 
 const (
-	FormatVersion       = 1
-	CodexAdapterID      = "codex-app-server"
-	CodexPinnedVersion  = "0.153.4"
-	ClaudeAdapterID     = "claude-stream-json"
-	ClaudePinnedVersion = "2.1.278"
-	DefaultStateFile    = "session-manager.sqlite3"
-	MaximumConfigBytes  = 256 << 10
-	MaximumProfiles     = 64
-	MaximumTextBytes    = 16 << 10
-	MaximumCommandBytes = 4 << 10
+	FormatVersion        = 1
+	CodexAdapterID       = "codex-app-server"
+	CodexPinnedVersion   = "0.153.4"
+	ClaudeAdapterID      = "claude-stream-json"
+	ClaudePinnedVersion  = "2.1.278"
+	CopilotAdapterID     = "copilot-acp"
+	CopilotPinnedVersion = "1.0.86"
+	DefaultStateFile     = "session-manager.sqlite3"
+	MaximumConfigBytes   = 256 << 10
+	MaximumProfiles      = 64
+	MaximumTextBytes     = 16 << 10
+	MaximumCommandBytes  = 4 << 10
 )
 
 var profileIDPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
@@ -45,6 +47,7 @@ type Profile struct {
 	Workspace        string `json:"workspace"`
 	CodexBinary      string `json:"codex_binary,omitempty"`
 	ClaudeBinary     string `json:"claude_binary,omitempty"`
+	CopilotBinary    string `json:"copilot_binary,omitempty"`
 	TeamupBinary     string `json:"teamup_binary,omitempty"`
 	Model            string `json:"model,omitempty"`
 	ReasoningEffort  string `json:"reasoning_effort,omitempty"`
@@ -133,18 +136,25 @@ func (profile Profile) validate() error {
 		if profile.SupportedVersion != CodexPinnedVersion {
 			return fmt.Errorf("supported_version must be %q", CodexPinnedVersion)
 		}
-		if profile.ClaudeBinary != "" {
-			return errors.New("claude_binary is not valid for a Codex profile")
+		if profile.ClaudeBinary != "" || profile.CopilotBinary != "" {
+			return errors.New("non-Codex binary is not valid for a Codex profile")
 		}
 	case ClaudeAdapterID:
 		if profile.SupportedVersion != ClaudePinnedVersion {
 			return fmt.Errorf("supported_version must be %q", ClaudePinnedVersion)
 		}
-		if profile.CodexBinary != "" {
-			return errors.New("codex_binary is not valid for a Claude profile")
+		if profile.CodexBinary != "" || profile.CopilotBinary != "" {
+			return errors.New("non-Claude binary is not valid for a Claude profile")
+		}
+	case CopilotAdapterID:
+		if profile.SupportedVersion != CopilotPinnedVersion {
+			return fmt.Errorf("supported_version must be %q", CopilotPinnedVersion)
+		}
+		if profile.CodexBinary != "" || profile.ClaudeBinary != "" {
+			return errors.New("non-Copilot binary is not valid for a Copilot profile")
 		}
 	default:
-		return fmt.Errorf("adapter must be %q or %q", CodexAdapterID, ClaudeAdapterID)
+		return fmt.Errorf("adapter must be %q, %q, or %q", CodexAdapterID, ClaudeAdapterID, CopilotAdapterID)
 	}
 	if !filepath.IsAbs(profile.Workspace) || filepath.Clean(profile.Workspace) != profile.Workspace {
 		return errors.New("workspace must be a canonical absolute path")
@@ -168,7 +178,7 @@ func (profile Profile) validate() error {
 		}
 	}
 	for name, value := range map[string]string{
-		"codex_binary": profile.CodexBinary, "claude_binary": profile.ClaudeBinary, "teamup_binary": profile.TeamupBinary,
+		"codex_binary": profile.CodexBinary, "claude_binary": profile.ClaudeBinary, "copilot_binary": profile.CopilotBinary, "teamup_binary": profile.TeamupBinary,
 	} {
 		if err := validateOptionalCommand(value); err != nil {
 			return fmt.Errorf("%s: %w", name, err)

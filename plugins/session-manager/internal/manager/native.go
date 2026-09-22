@@ -12,6 +12,8 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
@@ -87,14 +89,41 @@ type ClaudeRuntime interface {
 	LaunchResume(context.Context, config.Profile, string, string) (ClaudeController, error)
 }
 
+type CopilotController interface {
+	Initialize(context.Context) (copilotacp.Capabilities, error)
+	NewSession(context.Context, string, []copilotacp.MCPServer) (copilotacp.Session, error)
+	LoadSession(context.Context, string, string, []copilotacp.MCPServer) (copilotacp.Session, error)
+	Prompt(context.Context, string, string) (copilotacp.PromptResult, error)
+	Idle() bool
+	WaitIdle(context.Context) error
+	Done() <-chan struct{}
+	Close(context.Context) error
+}
+
+type CopilotBridge interface {
+	MCPServer() copilotacp.MCPServer
+	Bind(string) error
+	AwaitAttach(context.Context) (copilotbridge.AttachEvidence, error)
+	Done() <-chan struct{}
+	Close(context.Context) error
+}
+
+type CopilotRuntime interface {
+	Prepare(config.Profile) (config.Profile, error)
+	OpenBridge(context.Context, config.Profile) (CopilotBridge, error)
+	Launch(context.Context, config.Profile) (CopilotController, error)
+}
+
 type NativeManager struct {
-	store          *store.Store
-	config         config.Document
-	runtime        CodexRuntime
-	claudeRuntime  ClaudeRuntime
-	mu             sync.Mutex
-	controls       map[string]*managedControl
-	claudeControls map[string]*managedClaudeControl
+	store           *store.Store
+	config          config.Document
+	runtime         CodexRuntime
+	claudeRuntime   ClaudeRuntime
+	copilotRuntime  CopilotRuntime
+	mu              sync.Mutex
+	controls        map[string]*managedControl
+	claudeControls  map[string]*managedClaudeControl
+	copilotControls map[string]*managedCopilotControl
 }
 
 type managedControl struct {
@@ -108,20 +137,32 @@ type managedClaudeControl struct {
 	plane      ClaudeControlPlane
 }
 
+type managedCopilotControl struct {
+	controller CopilotController
+	bridge     CopilotBridge
+}
+
 func NewNativeManager(state *store.Store, document config.Document, runtime CodexRuntime) (*NativeManager, error) {
 	return NewMultiHarnessManager(state, document, runtime, nil)
 }
 
-func NewMultiHarnessManager(state *store.Store, document config.Document, runtime CodexRuntime, claudeRuntime ClaudeRuntime) (*NativeManager, error) {
+func NewMultiHarnessManager(state *store.Store, document config.Document, runtime CodexRuntime, claudeRuntime ClaudeRuntime, copilotRuntimes ...CopilotRuntime) (*NativeManager, error) {
 	if state == nil || runtime == nil {
 		return nil, errors.New("manager store and Codex runtime are required")
 	}
 	if err := document.Validate(); err != nil {
 		return nil, err
 	}
+	var copilotRuntime CopilotRuntime
+	if len(copilotRuntimes) > 1 {
+		return nil, errors.New("at most one Copilot runtime is allowed")
+	}
+	if len(copilotRuntimes) == 1 {
+		copilotRuntime = copilotRuntimes[0]
+	}
 	return &NativeManager{
-		store: state, config: document, runtime: runtime, claudeRuntime: claudeRuntime,
-		controls: make(map[string]*managedControl), claudeControls: make(map[string]*managedClaudeControl),
+		store: state, config: document, runtime: runtime, claudeRuntime: claudeRuntime, copilotRuntime: copilotRuntime,
+		controls: make(map[string]*managedControl), claudeControls: make(map[string]*managedClaudeControl), copilotControls: make(map[string]*managedCopilotControl),
 	}, nil
 }
 
@@ -140,6 +181,12 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 			return failure("setup_required", "the requested adapter is recognized but not enabled by this manager")
 		}
 		return manager.spawnClaude(ctx, request, profile)
+	}
+	if profile.Adapter == config.CopilotAdapterID {
+		if manager.copilotRuntime == nil {
+			return failure("setup_required", "the requested adapter is recognized but not enabled by this manager")
+		}
+		return manager.spawnCopilot(ctx, request, profile)
 	}
 	if profile.Adapter != config.CodexAdapterID {
 		return failure("setup_required", "the requested adapter is recognized but not yet enabled by this manager")
@@ -262,6 +309,15 @@ func (manager *NativeManager) Mutate(ctx context.Context, request MutationReques
 				return manager.acquireClaude(ctx, request)
 			}
 			return manager.releaseClaude(ctx, request)
+		}
+		if binding.AdapterID == copilotacp.AdapterID {
+			if manager.copilotRuntime == nil {
+				return failure("setup_required", "the binding's Copilot adapter is not enabled by this manager")
+			}
+			if request.Operation == "controller.acquire" {
+				return manager.acquireCopilot(ctx, request)
+			}
+			return manager.releaseCopilot(ctx, request)
 		}
 	}
 	switch request.Operation {

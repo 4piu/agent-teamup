@@ -24,7 +24,7 @@
     {
       "id": "worker.spawn",
       "version": 1,
-      "description": "Create and attach one exact native Codex or Claude conversation from a named profile.",
+      "description": "Create and attach one exact native Codex, Claude, or Copilot conversation from a named profile.",
       "destructive": true,
       "allowed_callers": ["operator"],
       "input_schema": {

@@ -61,9 +61,31 @@ func RunOneCall(ctx context.Context, input io.Reader, output io.Writer, method s
 		_ = callRoom.Close(closeCtx)
 	}()
 
-	result, err := executeOneCall(ctx, callRoom, method, raw)
+	result, err := ExecuteTool(ctx, callRoom, method, raw)
 	if err != nil {
 		return err
+	}
+	encoder := json.NewEncoder(output)
+	encoder.SetEscapeHTML(false)
+	return encoder.Encode(result)
+}
+
+// ExecuteTool validates and executes one room tool against an already-owned
+// logical room session. Persistent connector adapters use it to preserve one
+// online controller while accepting multiple harness tool calls.
+func ExecuteTool(ctx context.Context, callRoom ToolRoom, method string, raw []byte) (map[string]any, error) {
+	if callRoom == nil || !ValidOneCallMethod(method) {
+		return nil, errors.New("valid Teamup room and tool method are required")
+	}
+	if len(raw) == 0 || len(raw) > MaximumToolInputBytes {
+		return nil, errors.New("Teamup tool input must be bounded JSON")
+	}
+	if err := validateOneCallInput(method, raw); err != nil {
+		return nil, err
+	}
+	result, err := executeOneCall(ctx, callRoom, method, raw)
+	if err != nil {
+		return nil, err
 	}
 	if result == nil {
 		result = map[string]any{}
@@ -71,9 +93,7 @@ func RunOneCall(ctx context.Context, input io.Reader, output io.Writer, method s
 	if updates := callRoom.TakeInstructionUpdates(); len(updates) > 0 {
 		result["instruction_updates"] = updates
 	}
-	encoder := json.NewEncoder(output)
-	encoder.SetEscapeHTML(false)
-	return encoder.Encode(result)
+	return result, nil
 }
 
 func validateOneCallInput(method string, raw []byte) error {

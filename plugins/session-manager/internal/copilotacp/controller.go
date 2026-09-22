@@ -61,6 +61,8 @@ type Controller struct {
 	closeGrace time.Duration
 	closeOnce  sync.Once
 	closeErr   error
+	active     int
+	idle       chan struct{}
 }
 
 func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
@@ -95,7 +97,9 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	controller := &Controller{
 		cmd: command, stdin: stdin, nextID: 1, pending: make(map[int64]chan response),
 		done: make(chan struct{}), wait: make(chan error, 1), stderr: &boundedBuffer{limit: maximumStderr}, closeGrace: grace,
+		idle: make(chan struct{}),
 	}
+	close(controller.idle)
 	if err = command.Start(); err != nil {
 		return nil, err
 	}
@@ -117,7 +121,11 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 
 func (controller *Controller) Initialize(ctx context.Context) (Capabilities, error) {
 	var result struct {
-		ProtocolVersion   int `json:"protocolVersion"`
+		ProtocolVersion int `json:"protocolVersion"`
+		AgentInfo       struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		} `json:"agentInfo"`
 		AgentCapabilities struct {
 			LoadSession     bool `json:"loadSession"`
 			MCPCapabilities struct {
@@ -146,6 +154,8 @@ func (controller *Controller) Initialize(ctx context.Context) (Capabilities, err
 	}
 	return Capabilities{
 		ProtocolVersion: result.ProtocolVersion,
+		AgentName:       result.AgentInfo.Name,
+		AgentVersion:    result.AgentInfo.Version,
 		LoadSession:     result.AgentCapabilities.LoadSession,
 		HTTPMCP:         result.AgentCapabilities.MCPCapabilities.HTTP,
 		SSEMCP:          result.AgentCapabilities.MCPCapabilities.SSE,
@@ -191,6 +201,8 @@ func (controller *Controller) Prompt(ctx context.Context, sessionID, text string
 	if !canonicalSessionID.MatchString(sessionID) || text == "" || len(text) > 16<<10 || strings.TrimSpace(text) != text || strings.IndexByte(text, 0) >= 0 {
 		return PromptResult{}, errors.New("prompt requires an exact session ID and bounded trimmed text")
 	}
+	controller.beginPrompt()
+	defer controller.endPrompt()
 	var result struct {
 		StopReason string `json:"stopReason"`
 	}
@@ -205,6 +217,42 @@ func (controller *Controller) Prompt(ctx context.Context, sessionID, text string
 		return PromptResult{}, &ControllerError{Kind: ErrorProtocol, Operation: "session/prompt", Message: "response omitted stopReason", OutcomeUnknown: true}
 	}
 	return PromptResult{SessionID: sessionID, StopReason: result.StopReason}, nil
+}
+
+func (controller *Controller) Idle() bool {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	return controller.active == 0
+}
+
+func (controller *Controller) WaitIdle(ctx context.Context) error {
+	controller.mu.Lock()
+	idle := controller.idle
+	controller.mu.Unlock()
+	select {
+	case <-idle:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (controller *Controller) beginPrompt() {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	if controller.active == 0 {
+		controller.idle = make(chan struct{})
+	}
+	controller.active++
+}
+
+func (controller *Controller) endPrompt() {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	controller.active--
+	if controller.active == 0 {
+		close(controller.idle)
+	}
 }
 
 func (controller *Controller) Cancel(sessionID string) error {
