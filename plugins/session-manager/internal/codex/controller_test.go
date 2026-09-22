@@ -129,6 +129,25 @@ func TestPreflightReturnsOnlyRedactedEvidence(t *testing.T) {
 	}
 }
 
+func TestInspectTeamupHookReturnsExactUntrustedIdentityWithoutGrantingTrust(t *testing.T) {
+	scenario := scenarioFile(t, map[string][]string{"hooks/list": {"untrusted", "untrusted"}})
+	controller := launchFixture(t, privateDir(t), scenario)
+	defer controller.Close(context.Background())
+	workspace := privateDir(t)
+	observed, err := controller.InspectTeamupHook(testContext(t), workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observed.Key != "fixture-teamup" || observed.CurrentHash != "fixture" || !observed.Enabled || observed.TrustStatus != "untrusted" {
+		t.Fatalf("hook observation=%+v", observed)
+	}
+	_, err = controller.Preflight(testContext(t), PreflightOptions{CWD: workspace, Model: "fixture-model", ReasoningEffort: "low"})
+	preflight, ok := AsPreflightError(err)
+	if !ok || preflight.Code != PreflightSetupRequired {
+		t.Fatalf("untrusted hook passed preflight: %+v err=%v", preflight, err)
+	}
+}
+
 func TestPreflightRejectsActionablePrerequisites(t *testing.T) {
 	for _, test := range []struct {
 		method string

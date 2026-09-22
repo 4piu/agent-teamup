@@ -82,7 +82,7 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 	requested := requestedSettings(profile, preflight.AccountContext)
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
-		AdapterID: codex.AdapterID, AdapterVersion: config.CodexPinnedVersion,
+		AdapterID: codex.AdapterID, AdapterVersion: profile.SupportedVersion,
 		SubjectNamespace: codex.SubjectNamespace, Workspace: profile.Workspace,
 		ProfileSnapshot: snapshot, NativeLocator: thread.ID, RequestedSettings: requested,
 	})

@@ -267,7 +267,7 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	}
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
-		AdapterID: codex.AdapterID, AdapterVersion: config.CodexPinnedVersion,
+		AdapterID: codex.AdapterID, AdapterVersion: profile.SupportedVersion,
 		SubjectNamespace: codexSubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
 	})
 	if err != nil {

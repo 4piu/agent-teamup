@@ -18,6 +18,7 @@ const (
 	FormatVersion         = 1
 	CodexAdapterID        = "codex-app-server"
 	CodexPinnedVersion    = "0.153.4"
+	codexVersion01540     = "0.154.0"
 	ClaudeAdapterID       = "claude-stream-json"
 	ClaudePinnedVersion   = "2.1.278"
 	CopilotAdapterID      = "copilot-acp"
@@ -136,8 +137,8 @@ func (document Document) Validate() error {
 func (profile Profile) validate() error {
 	switch profile.Adapter {
 	case CodexAdapterID:
-		if profile.SupportedVersion != CodexPinnedVersion {
-			return fmt.Errorf("supported_version must be %q", CodexPinnedVersion)
+		if !CodexVersionSupported(profile.SupportedVersion) {
+			return fmt.Errorf("supported_version must be %q or %q", CodexPinnedVersion, codexVersion01540)
 		}
 		if profile.ClaudeBinary != "" || profile.CopilotBinary != "" || profile.OpenCodeBinary != "" {
 			return errors.New("non-Codex binary is not valid for a Codex profile")
@@ -201,6 +202,13 @@ func (profile Profile) validate() error {
 		}
 	}
 	return nil
+}
+
+// CodexVersionSupported reports the exact App Server releases whose complete
+// managed profile has passed Teamup's conformance gate. CodexPinnedVersion
+// remains the default and fixture baseline; this is not a semver-range claim.
+func CodexVersionSupported(version string) bool {
+	return version == CodexPinnedVersion || version == codexVersion01540
 }
 
 func validateRequiredText(value string, maximum int) error {

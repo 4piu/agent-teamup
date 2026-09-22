@@ -88,6 +88,8 @@ type hookListResponse struct {
 		} `json:"errors"`
 		Warnings []string `json:"warnings"`
 		Hooks    []struct {
+			Key         string  `json:"key"`
+			CurrentHash string  `json:"currentHash"`
 			Enabled     bool    `json:"enabled"`
 			EventName   string  `json:"eventName"`
 			HandlerType string  `json:"handlerType"`
@@ -101,32 +103,57 @@ type hookListResponse struct {
 	} `json:"data"`
 }
 
-func (c *Controller) verifyTeamupHook(ctx context.Context, cwd string) error {
+// TeamupHookObservation is the exact read-only native hook identity a human
+// reviews before granting trust. Teamup never writes that trust in production.
+type TeamupHookObservation struct {
+	Key         string
+	CurrentHash string
+	Enabled     bool
+	TrustStatus string
+}
+
+// InspectTeamupHook returns the one structurally exact project hook without
+// requiring it to be trusted. It exists so diagnostics and guarded disposable
+// conformance can inspect the same identity used by Preflight.
+func (c *Controller) InspectTeamupHook(ctx context.Context, cwd string) (TeamupHookObservation, error) {
+	if err := validateCanonicalDirectory(cwd); err != nil {
+		return TeamupHookObservation{}, errors.New("hook inspection cwd must be canonical and absolute")
+	}
 	var response hookListResponse
 	if err := c.call(ctx, "hooks/list", map[string]any{"cwds": []string{cwd}}, &response, false); err != nil {
-		return err
+		return TeamupHookObservation{}, err
 	}
 	expectedPath := filepath.Join(cwd, ".codex", "hooks.json")
-	matched := 0
-	trusted := 0
+	matches := make([]TeamupHookObservation, 0, 1)
 	for _, entry := range response.Data {
 		if entry.CWD != cwd {
 			continue
 		}
 		if len(entry.Errors) != 0 {
-			return &PreflightError{Code: PreflightSetupRequired, Summary: "Codex reported an invalid project hook configuration"}
+			return TeamupHookObservation{}, &PreflightError{Code: PreflightSetupRequired, Summary: "Codex reported an invalid project hook configuration"}
 		}
 		for _, hook := range entry.Hooks {
 			if hook.EventName != "sessionStart" || hook.HandlerType != "mcpTool" || hook.Server != "teamup" || hook.Tool != "attach" {
 				continue
 			}
-			matched++
-			if hook.Enabled && hook.Source == "project" && hook.SourcePath == expectedPath && hook.Matcher != nil && *hook.Matcher == teamupHookMatcher && hook.TrustStatus == "trusted" {
-				trusted++
+			if hook.Source != "project" || hook.SourcePath != expectedPath || hook.Matcher == nil || *hook.Matcher != teamupHookMatcher || !validBounded(hook.Key, 4096) || !validBounded(hook.CurrentHash, 1024) || !validBounded(hook.TrustStatus, 64) {
+				return TeamupHookObservation{}, &PreflightError{Code: PreflightSetupRequired, Summary: "Codex reported an invalid Teamup SessionStart hook identity"}
 			}
+			matches = append(matches, TeamupHookObservation{Key: hook.Key, CurrentHash: hook.CurrentHash, Enabled: hook.Enabled, TrustStatus: hook.TrustStatus})
 		}
 	}
-	if matched != 1 || trusted != 1 {
+	if len(matches) != 1 {
+		return TeamupHookObservation{}, &PreflightError{Code: PreflightSetupRequired, Summary: "install exactly one Teamup SessionStart hook for this project"}
+	}
+	return matches[0], nil
+}
+
+func (c *Controller) verifyTeamupHook(ctx context.Context, cwd string) error {
+	hook, err := c.InspectTeamupHook(ctx, cwd)
+	if err != nil {
+		return err
+	}
+	if !hook.Enabled || hook.TrustStatus != "trusted" {
 		return &PreflightError{Code: PreflightSetupRequired, Summary: "install and explicitly trust the Teamup SessionStart hook for this project"}
 	}
 	return nil

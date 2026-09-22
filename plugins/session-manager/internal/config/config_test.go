@@ -75,7 +75,7 @@ func TestLoadRejectsUnknownDuplicateAndCredentialFields(t *testing.T) {
 	}
 }
 
-func TestValidateRejectsUnpinnedOrInteractiveProfile(t *testing.T) {
+func TestValidateRejectsUnsupportedOrInteractiveProfile(t *testing.T) {
 	valid := Profile{
 		Adapter: CodexAdapterID, SupportedVersion: CodexPinnedVersion,
 		Workspace: "/tmp/work", Model: "gpt-5.6-luna", ReasoningEffort: "low",
@@ -95,6 +95,20 @@ func TestValidateRejectsUnpinnedOrInteractiveProfile(t *testing.T) {
 				t.Fatal("Validate accepted unsupported profile")
 			}
 		})
+	}
+}
+
+func TestValidateAcceptsEveryExactConformedCodexVersion(t *testing.T) {
+	for _, version := range []string{CodexPinnedVersion, codexVersion01540} {
+		profile := Profile{
+			Adapter: CodexAdapterID, SupportedVersion: version,
+			Workspace: "/tmp/work", Model: "gpt-5.6-luna", ReasoningEffort: "low",
+			Sandbox: "danger-full-access", ApprovalPolicy: "never",
+		}
+		document := Document{FormatVersion: FormatVersion, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"reviewer": profile}}
+		if err := document.Validate(); err != nil {
+			t.Fatalf("exact conformed Codex version %q rejected: %v", version, err)
+		}
 	}
 }
 

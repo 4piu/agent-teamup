@@ -1,0 +1,281 @@
+//go:build linux
+
+package manager
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+)
+
+// TestLiveCodexManagedExactVersionRoundTrip is the complete exact-version
+// managed-profile gate. A not-yet-supported candidate may bypass only the
+// configuration allowlist; spawn, attachment, native delivery, configuration,
+// release, and acquire all use production manager/controller code. The test
+// copies authentication into a disposable Codex home and records trust only
+// for the exact hook identity read back from that disposable project.
+func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
+	if os.Getenv("TEAMUP_RUN_CODEX_MANAGER_LIVE") != "1" {
+		t.Skip("set TEAMUP_RUN_CODEX_MANAGER_LIVE=1 to run the disposable managed Codex gate")
+	}
+	expectedVersion := os.Getenv("TEAMUP_CODEX_MANAGER_VERSION")
+	if expectedVersion == "" {
+		expectedVersion = config.CodexPinnedVersion
+	}
+	binaryName := os.Getenv("TEAMUP_CODEX_MANAGER_BINARY")
+	if binaryName == "" {
+		binaryName = "codex"
+	}
+	codexBinary, err := exec.LookPath(binaryName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceCodexHome := os.Getenv("CODEX_HOME")
+	if sourceCodexHome == "" {
+		home, homeErr := os.UserHomeDir()
+		if homeErr != nil {
+			t.Fatal(homeErr)
+		}
+		sourceCodexHome = filepath.Join(home, ".codex")
+	}
+
+	root, pluginRoot := repositoryRoots(t)
+	artifacts := privateLiveDirectory(t, "teamup-codex-manager-live.")
+	teamupBinary := buildLiveBinary(t, root, "./cmd/teamup", filepath.Join(artifacts, "teamup"))
+	managerBinary := buildLiveBinary(t, pluginRoot, "./cmd/teamup-session-manager", filepath.Join(artifacts, "teamup-session-manager"))
+	workspace := filepath.Join(artifacts, "workspace")
+	codexHome := filepath.Join(artifacts, "codex-home")
+	for _, directory := range []string{
+		workspace, codexHome, filepath.Join(artifacts, "config"), filepath.Join(artifacts, "data"),
+		filepath.Join(artifacts, "state"), filepath.Join(artifacts, "run"), filepath.Join(artifacts, "manager-state"),
+	} {
+		if err = os.Mkdir(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	copyPrivateLiveFile(t, filepath.Join(sourceCodexHome, "auth.json"), filepath.Join(codexHome, "auth.json"))
+	for name, value := range map[string]string{
+		"CODEX_HOME":      codexHome,
+		"XDG_CONFIG_HOME": filepath.Join(artifacts, "config"),
+		"XDG_DATA_HOME":   filepath.Join(artifacts, "data"),
+		"XDG_STATE_HOME":  filepath.Join(artifacts, "state"),
+		"XDG_RUNTIME_DIR": filepath.Join(artifacts, "run"),
+	} {
+		t.Setenv(name, value)
+	}
+
+	projectID := initializeLiveProject(t, teamupBinary, workspace)
+	if output, commandErr := runLiveCommand(workspace, teamupBinary, "connector", "codex", "install"); commandErr != nil {
+		t.Fatalf("authorize managed Codex connector: %v (%s)", commandErr, output)
+	}
+	trustDisposableCodexHook(t, codexBinary, expectedVersion, workspace, codexHome)
+	t.Cleanup(func() { _, _ = runLiveCommand(workspace, teamupBinary, "server", "down", "--force") })
+
+	statePath := filepath.Join(artifacts, "manager-state", "state.sqlite3")
+	state, err := store.Open(context.Background(), statePath, projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = state.Close() })
+	model := os.Getenv("TEAMUP_CODEX_MANAGER_MODEL")
+	if model == "" {
+		model = "gpt-5.6-luna"
+	}
+	document := config.Document{
+		FormatVersion: config.FormatVersion, StatePath: statePath,
+		Profiles: map[string]config.Profile{"codex-live": {
+			Adapter: config.CodexAdapterID, SupportedVersion: expectedVersion,
+			Workspace: workspace, CodexBinary: codexBinary, TeamupBinary: teamupBinary,
+			Model: model, ReasoningEffort: "low", Sandbox: "danger-full-access", ApprovalPolicy: "never",
+		}},
+	}
+	runtime, err := NewLocalCodexRuntime(managerBinary, os.Environ())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := newCodexVersionConformanceManager(t, state, document, runtime, expectedVersion)
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = manager.CloseOwned(closeCtx)
+	})
+
+	gateCtx, cancelGate := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancelGate()
+	managed := successfulProjection(t, manager.Spawn(gateCtx, SpawnRequest{
+		CommandID: "cmd_codex_live_spawn", InputDigest: testDigest("codex-live-spawn"),
+		Input: operations.SpawnInput{ProfileID: "codex-live"},
+	}))
+	if managed.AdapterVersion != expectedVersion || managed.MemberID == nil || managed.NativeConversationRef == nil {
+		t.Fatalf("managed projection omitted exact version or identity: %+v", managed)
+	}
+	stored, err := state.Get(gateCtx, managed.BindingID)
+	if err != nil || stored.NativeLocator == "" {
+		t.Fatal("managed binding omitted its private native identity")
+	}
+	nativeID := stored.NativeLocator
+
+	optionsOutcome := manager.ConfigureOptions(gateCtx, ConfigureOptionsRequest{
+		Input: operations.ConfigureOptionsInput{BindingID: managed.BindingID},
+	})
+	if optionsOutcome.Terminal != "succeeded" {
+		t.Fatalf("configuration options failed: %+v", optionsOutcome)
+	}
+	options, ok := optionsOutcome.Result.(operations.ConfigurationOptionsResult)
+	if !ok {
+		t.Fatalf("unexpected configuration-options result %T", optionsOutcome.Result)
+	}
+	if !configurationOptionSupports(options, model, "medium") {
+		t.Fatalf("live Codex catalog does not support %s/medium", model)
+	}
+	medium := "medium"
+	configured := successfulProjection(t, manager.Configure(gateCtx, ConfigureRequest{
+		CommandID: "cmd_codex_live_configure", InputDigest: testDigest("codex-live-configure"),
+		Input: operations.ConfigureInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision, ReasoningEffort: &medium},
+	}))
+	if configured.MemberID == nil || *configured.MemberID != *managed.MemberID || configured.NativeConversationRef == nil || *configured.NativeConversationRef != *managed.NativeConversationRef || configured.EffectiveSettings.ReasoningEffort == nil || *configured.EffectiveSettings.ReasoningEffort != medium {
+		t.Fatalf("configuration changed identity or omitted effective effort: %+v", configured)
+	}
+
+	manager.mu.Lock()
+	control := manager.controls[managed.BindingID]
+	manager.mu.Unlock()
+	if control == nil {
+		t.Fatal("managed Codex controller is unavailable")
+	}
+	turn, err := control.controller.StartOnboarding(gateCtx, nativeID, "codex-live-active-turn", "Run `sleep 8` using the shell, then reply with exactly READY.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForLiveEvidence(t, gateCtx, "Codex active turn", func() bool {
+		thread, readErr := control.controller.Read(gateCtx, nativeID, false)
+		return readErr == nil && thread.Status.Type == "active"
+	})
+	channelID := liveGlobalChannel(t, workspace, teamupBinary)
+	if output, commandErr := runLiveCommand(workspace, teamupBinary,
+		"chat", "send", "--channel", channelID, "--to", *managed.MemberID,
+		"--text", "Acknowledge this steering instruction after the running command.",
+		"--delivery-method", "codex/steer", "--contract-version", "1", "--delivery-arguments", "{}", "--json"); commandErr != nil {
+		t.Fatalf("send managed Codex steer: %v (%s)", commandErr, output)
+	}
+	waitForLiveEvidence(t, gateCtx, "Codex managed steer success", func() bool {
+		output, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "deliveries", "--recipient", *managed.MemberID, "--state", "succeeded", "--json")
+		return commandErr == nil && strings.Contains(output, `"active_turn_id":`) && strings.Contains(output, turn.ID)
+	})
+	terminal, err := control.controller.WaitTurnTerminal(gateCtx, nativeID, turn.ID)
+	if err != nil || terminal.Status != "completed" {
+		t.Fatalf("steered native turn did not complete: status=%q err=%v", terminal.Status, err)
+	}
+
+	released := successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
+		CommandID: "cmd_codex_live_release", InputDigest: testDigest("codex-live-release"), Operation: "controller.release",
+		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: configured.Revision},
+	}))
+	if released.ControllerState != "none" {
+		t.Fatalf("released projection=%+v", released)
+	}
+	acquired := successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
+		CommandID: "cmd_codex_live_acquire", InputDigest: testDigest("codex-live-acquire"), Operation: "controller.acquire",
+		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision},
+	}))
+	if acquired.AdapterVersion != expectedVersion || acquired.NativeConversationRef == nil || *acquired.NativeConversationRef != *managed.NativeConversationRef || acquired.MemberID == nil || *acquired.MemberID != *managed.MemberID || acquired.EffectiveSettings.ReasoningEffort == nil || *acquired.EffectiveSettings.ReasoningEffort != medium {
+		t.Fatalf("exact acquire changed version, identity, or settings: before=%+v after=%+v", managed, acquired)
+	}
+	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
+		CommandID: "cmd_codex_live_final_release", InputDigest: testDigest("codex-live-final-release"), Operation: "controller.release",
+		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: acquired.Revision},
+	}))
+}
+
+func newCodexVersionConformanceManager(t *testing.T, state *store.Store, document config.Document, runtime CodexRuntime, expectedVersion string) *NativeManager {
+	t.Helper()
+	if config.CodexVersionSupported(expectedVersion) {
+		manager, err := NewNativeManager(state, document, runtime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return manager
+	}
+	if document.Validate() == nil {
+		t.Fatal("adjacent conformance version unexpectedly passed the shipping configuration pin")
+	}
+	return &NativeManager{
+		store: state, config: document, runtime: runtime,
+		controls: make(map[string]*managedControl), claudeControls: make(map[string]*managedClaudeControl),
+		copilotControls: make(map[string]*managedCopilotControl), openCodeControls: make(map[string]*managedOpenCodeControl),
+	}
+}
+
+func copyPrivateLiveFile(t *testing.T, source, destination string) {
+	t.Helper()
+	data, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatalf("read required private live-test input: %v", err)
+	}
+	if len(data) == 0 || len(data) > 1<<20 {
+		t.Fatal("required private live-test input has an invalid size")
+	}
+	if err = os.WriteFile(destination, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func trustDisposableCodexHook(t *testing.T, binary, expectedVersion, workspace, codexHome string) {
+	t.Helper()
+	projectTrust := "[projects." + strconv.Quote(workspace) + "]\n" +
+		"trust_level = \"trusted\"\n"
+	configPath := filepath.Join(codexHome, "config.toml")
+	if err := os.WriteFile(configPath, []byte(projectTrust), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	controller, err := codex.Launch(ctx, codex.LaunchOptions{
+		Executable: binary, Args: []string{"app-server"}, Directory: workspace,
+		Environment: os.Environ(), ExpectedVersion: expectedVersion, CloseGrace: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	observation, inspectErr := controller.InspectTeamupHook(ctx, workspace)
+	closeErr := controller.Close(ctx)
+	if inspectErr != nil {
+		t.Fatal(inspectErr)
+	}
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if !observation.Enabled {
+		t.Fatal("disposable Teamup hook is disabled")
+	}
+	contents := projectTrust + "\n" +
+		"[hooks.state." + strconv.Quote(observation.Key) + "]\n" +
+		"trusted_hash = " + strconv.Quote(observation.CurrentHash) + "\n"
+	if err = os.WriteFile(configPath, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func configurationOptionSupports(options operations.ConfigurationOptionsResult, model, effort string) bool {
+	for _, option := range options.Models {
+		if option.Model != model {
+			continue
+		}
+		for _, supported := range option.ReasoningEfforts {
+			if supported == effort {
+				return true
+			}
+		}
+	}
+	return false
+}
