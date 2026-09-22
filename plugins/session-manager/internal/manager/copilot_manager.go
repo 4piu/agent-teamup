@@ -272,11 +272,14 @@ func (manager *NativeManager) onboardCopilot(ctx context.Context, controller Cop
 	if baseInstructions != "" {
 		text += " Project instructions: " + baseInstructions
 	}
-	type promptResult struct{ err error }
+	type promptResult struct {
+		value copilotacp.PromptResult
+		err   error
+	}
 	prompt := make(chan promptResult, 1)
 	go func() {
-		_, promptErr := controller.Prompt(ctx, sessionID, text)
-		prompt <- promptResult{err: promptErr}
+		value, promptErr := controller.Prompt(ctx, sessionID, text)
+		prompt <- promptResult{value: value, err: promptErr}
 	}()
 	type evidenceResult struct {
 		value copilotbridge.AttachEvidence
@@ -310,6 +313,9 @@ func (manager *NativeManager) onboardCopilot(ctx context.Context, controller Cop
 		case result := <-prompt:
 			if result.err != nil {
 				return "", classifyCopilotOnboardingError(result.err)
+			}
+			if result.value.SessionID != sessionID || result.value.StopReason == "" {
+				return "", &onboardingError{code: "state_unknown", summary: "Copilot returned a mismatched onboarding result", outcomeUnknown: true}
 			}
 			terminal = true
 		case <-ctx.Done():

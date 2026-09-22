@@ -5,6 +5,7 @@ package manager
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -108,7 +109,29 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 	}
 	waitForLiveEvidence(t, gateCtx, "Copilot persistent presence", func() bool {
 		output, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "members", "--json")
-		return commandErr == nil && strings.Contains(output, *managed.MemberID) && strings.Contains(output, `"online":true`)
+		return commandErr == nil && liveMembersOnline(output, *managed.MemberID)
+	})
+	secondOutcome := manager.Spawn(gateCtx, SpawnRequest{
+		CommandID: "cmd_copilot_live_second", InputDigest: testDigest("copilot-live-second"), Input: operations.SpawnInput{ProfileID: "copilot-live"},
+	})
+	if secondOutcome.Terminal != "succeeded" {
+		t.Fatalf("second outcome=%+v diagnostics=%s", secondOutcome, managerCopilotDiagnostics(logDirectory))
+	}
+	second := successfulProjection(t, secondOutcome)
+	if second.MemberID == nil || second.NativeConversationRef == nil || *second.MemberID == *managed.MemberID || *second.NativeConversationRef == *managed.NativeConversationRef {
+		t.Fatalf("simultaneous bindings were not isolated: first=%+v second=%+v", managed, second)
+	}
+	waitForLiveEvidence(t, gateCtx, "two isolated Copilot presences", func() bool {
+		output, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "members", "--json")
+		return commandErr == nil && liveMembersOnline(output, *managed.MemberID, *second.MemberID)
+	})
+	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
+		CommandID: "cmd_copilot_live_second_release", InputDigest: testDigest("copilot-live-second-release"), Operation: "controller.release",
+		Input: operations.MutationInput{BindingID: second.BindingID, ExpectedRevision: second.Revision},
+	}))
+	waitForLiveEvidence(t, gateCtx, "first Copilot presence survives peer release", func() bool {
+		output, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "members", "--json")
+		return commandErr == nil && liveMembersOnline(output, *managed.MemberID)
 	})
 	released := successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
 		CommandID: "cmd_copilot_live_release", InputDigest: testDigest("copilot-live-release"), Operation: "controller.release",
@@ -125,6 +148,30 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 		CommandID: "cmd_copilot_live_final_release", InputDigest: testDigest("copilot-live-final-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: acquired.Revision},
 	}))
+}
+
+func liveMembersOnline(raw string, memberIDs ...string) bool {
+	var page struct {
+		Members []struct {
+			ID     string `json:"id"`
+			Online bool   `json:"online"`
+		} `json:"members"`
+	}
+	if json.Unmarshal([]byte(raw), &page) != nil {
+		return false
+	}
+	found := make(map[string]bool, len(memberIDs))
+	for _, member := range page.Members {
+		if member.Online {
+			found[member.ID] = true
+		}
+	}
+	for _, memberID := range memberIDs {
+		if !found[memberID] {
+			return false
+		}
+	}
+	return true
 }
 
 func managerCopilotDiagnostics(root string) string {

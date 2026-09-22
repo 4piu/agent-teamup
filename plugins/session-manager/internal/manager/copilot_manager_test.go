@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
@@ -15,6 +16,7 @@ import (
 )
 
 const copilotFixtureSession = "33333333-3333-4333-8333-333333333333"
+const copilotFixtureSessionTwo = "44444444-4444-4444-8444-444444444444"
 
 type fakeCopilotController struct {
 	sessionID string
@@ -38,6 +40,7 @@ func (controller *fakeCopilotController) NewSession(_ context.Context, _ string,
 }
 func (controller *fakeCopilotController) LoadSession(_ context.Context, _ string, sessionID string, servers []copilotacp.MCPServer) (copilotacp.Session, error) {
 	controller.loads = append(controller.loads, sessionID)
+	controller.sessionID = sessionID
 	if len(servers) != 1 {
 		return copilotacp.Session{}, context.Canceled
 	}
@@ -103,9 +106,82 @@ func (runtime *fakeCopilotRuntime) OpenBridge(context.Context, config.Profile) (
 	return bridge, nil
 }
 func (runtime *fakeCopilotRuntime) Launch(context.Context, config.Profile) (CopilotController, error) {
-	controller := &fakeCopilotController{sessionID: copilotFixtureSession, done: make(chan struct{})}
+	sessionID := copilotFixtureSession
+	if len(runtime.controllers) > 0 {
+		sessionID = copilotFixtureSessionTwo
+	}
+	controller := &fakeCopilotController{sessionID: sessionID, done: make(chan struct{})}
 	runtime.controllers = append(runtime.controllers, controller)
 	return controller, nil
+}
+
+func TestCopilotManagerKeepsTwoLiveBindingsIsolated(t *testing.T) {
+	manager, _, runtime := copilotManagerFixture(t)
+	first := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("copilot-isolation-first"), Input: operations.SpawnInput{ProfileID: "copilot"},
+	}))
+	runtime.nextMember = "mem_copilot_second"
+	second := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: "cmd_copilot_isolation_second", InputDigest: testDigest("copilot-isolation-second"), Input: operations.SpawnInput{ProfileID: "copilot"},
+	}))
+	if first.BindingID == second.BindingID || first.NativeConversationRef == nil || second.NativeConversationRef == nil || *first.NativeConversationRef == *second.NativeConversationRef || first.MemberID == nil || second.MemberID == nil || *first.MemberID == *second.MemberID {
+		t.Fatalf("bindings not isolated: first=%+v second=%+v", first, second)
+	}
+	manager.mu.Lock()
+	controls := len(manager.copilotControls)
+	manager.mu.Unlock()
+	if controls != 2 {
+		t.Fatalf("live Copilot controls = %d", controls)
+	}
+}
+
+func TestCopilotUnexpectedControllerAndBridgeLossReconcile(t *testing.T) {
+	for _, loss := range []string{"controller", "bridge"} {
+		t.Run(loss, func(t *testing.T) {
+			manager, state, runtime := copilotManagerFixture(t)
+			managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+				CommandID: testCommand, InputDigest: testDigest("copilot-loss-" + loss), Input: operations.SpawnInput{ProfileID: "copilot"},
+			}))
+			if loss == "controller" {
+				_ = runtime.controllers[0].Close(context.Background())
+			} else {
+				_ = runtime.bridges[0].Close(context.Background())
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				binding, err := state.Get(context.Background(), managed.BindingID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if binding.ControllerState == "none" && binding.AttachmentState == "unknown" {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("loss was not reconciled: %+v", binding)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
+	}
+}
+
+func TestCopilotReleaseRejectsActivePrompt(t *testing.T) {
+	manager, state, runtime := copilotManagerFixture(t)
+	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("copilot-active-release-spawn"), Input: operations.SpawnInput{ProfileID: "copilot"},
+	}))
+	runtime.controllers[0].active = true
+	outcome := manager.Mutate(context.Background(), MutationRequest{
+		CommandID: "cmd_copilot_active_release", InputDigest: testDigest("copilot-active-release"), Operation: "controller.release",
+		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision},
+	})
+	if outcome.Terminal != "failed" || outcome.Code != "turn_active" {
+		t.Fatalf("outcome=%+v", outcome)
+	}
+	binding, err := state.Get(context.Background(), managed.BindingID)
+	if err != nil || binding.ControllerState != "ready" {
+		t.Fatalf("binding=%+v err=%v", binding, err)
+	}
 }
 
 func TestCopilotManagerSpawnReleaseAcquireExactSession(t *testing.T) {
