@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -34,6 +36,15 @@ func TestControllerCreateLoadPromptPermissionAndClose(t *testing.T) {
 	loaded, err := controller.LoadSession(testContext(t), filepath.Clean(t.TempDir()), fixtureSessionID, []MCPServer{server})
 	if err != nil || loaded.ID != fixtureSessionID {
 		t.Fatalf("load = %#v, %v", loaded, err)
+	}
+	workspace := filepath.Clean(t.TempDir())
+	reference, err := NativeConversationReference(fixtureSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := controller.ResolveSessionReference(testContext(t), workspace, reference)
+	if err != nil || listed.ID != fixtureSessionID || listed.CWD != workspace {
+		t.Fatalf("list resolution = %#v, %v", listed, err)
 	}
 	result, err := controller.Prompt(testContext(t), fixtureSessionID, "call the Teamup attach tool")
 	if err != nil || result.SessionID != fixtureSessionID || result.StopReason != "end_turn" {
@@ -79,6 +90,29 @@ func TestControllerRejectsUnsafeSessionInputBeforeWrite(t *testing.T) {
 	}
 }
 
+func TestControllerCloseConfirmsForcedStopAfterGrace(t *testing.T) {
+	controller, err := Launch(context.Background(), LaunchOptions{
+		Executable: os.Args[0], Args: []string{"-test.run=^TestACPHelperProcess$"}, Directory: t.TempDir(),
+		Environment: append(os.Environ(), "TEAMUP_ACP_HELPER=1", "TEAMUP_ACP_HELPER_MODE=ignore-close"), CloseGrace: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = controller.Initialize(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err = controller.Close(ctx); err != nil {
+		t.Fatalf("forced close = %v", err)
+	}
+	select {
+	case <-controller.Done():
+	case <-time.After(time.Second):
+		t.Fatal("forced process stop was not observed")
+	}
+}
+
 func fixtureServer() MCPServer {
 	return MCPServer{Type: "http", Name: "teamup", URL: "http://127.0.0.1:54321/mcp", Headers: []HTTPHeader{{Name: "Authorization", Value: "Bearer fixture"}}}
 }
@@ -111,6 +145,9 @@ func TestACPHelperProcess(t *testing.T) {
 	if os.Getenv("TEAMUP_ACP_HELPER") != "1" {
 		return
 	}
+	if os.Getenv("TEAMUP_ACP_HELPER_MODE") == "ignore-close" {
+		signal.Ignore(syscall.SIGTERM)
+	}
 	reader := bufio.NewScanner(os.Stdin)
 	writer := json.NewEncoder(os.Stdout)
 	for reader.Scan() {
@@ -139,6 +176,14 @@ func TestACPHelperProcess(t *testing.T) {
 			writeFixtureResult(writer, id, map[string]any{"sessionId": fixtureSessionID, "configOptions": []any{map[string]any{"id": "model"}}})
 		case "session/load":
 			writeFixtureResult(writer, id, map[string]any{})
+		case "session/list":
+			var params struct {
+				CWD string `json:"cwd"`
+			}
+			if json.Unmarshal(request.Params, &params) != nil || params.CWD == "" {
+				os.Exit(5)
+			}
+			writeFixtureResult(writer, id, map[string]any{"sessions": []any{map[string]any{"sessionId": fixtureSessionID, "cwd": params.CWD}}})
 		case "session/prompt":
 			if os.Getenv("TEAMUP_ACP_HELPER_MODE") == "drop-prompt" {
 				os.Exit(0)
@@ -161,6 +206,9 @@ func TestACPHelperProcess(t *testing.T) {
 		default:
 			_ = writer.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32601, "message": "not found"}})
 		}
+	}
+	if os.Getenv("TEAMUP_ACP_HELPER_MODE") == "ignore-close" {
+		select {}
 	}
 	os.Exit(0)
 }

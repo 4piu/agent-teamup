@@ -14,6 +14,108 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
+func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollRequest, profile config.Profile) service.Outcome {
+	profile, err := manager.copilotRuntime.Prepare(profile)
+	if err != nil {
+		return failure("setup_required", "the Copilot and Teamup executables could not be resolved")
+	}
+	controller, capabilities, err := manager.launchCopilot(ctx, profile)
+	if err != nil {
+		return failure("provider_unavailable", err.Error())
+	}
+	controllerRetained := false
+	defer func() {
+		if !controllerRetained {
+			_ = controller.Close(context.Background())
+		}
+	}()
+	if !capabilities.ListSessions || !capabilities.LoadSession || !capabilities.HTTPMCP {
+		return failure("unsupported_configuration", "Copilot ACP did not advertise list, exact load, and HTTP MCP support")
+	}
+	resolveCtx, cancelResolve := boundedContext(ctx, controllerStartupTimeout)
+	session, err := controller.ResolveSessionReference(resolveCtx, profile.Workspace, request.Input.NativeConversationRef)
+	cancelResolve()
+	if err != nil {
+		if resolution, ok := copilotacp.AsSessionResolutionError(err); ok && (resolution.Code == "not_found" || resolution.Code == "ambiguous") {
+			return failure("context_mismatch", resolution.Error())
+		}
+		return failure("provider_unavailable", "the Copilot session catalog could not be validated")
+	}
+	if session.ID == "" || session.CWD != profile.Workspace {
+		return failure("context_mismatch", "the selected Copilot conversation belongs to a different workspace")
+	}
+	snapshot, err := encodeProfileSnapshot(profile, "")
+	if err != nil {
+		return failure("internal_error", "the adopted Copilot worker profile could not be recorded")
+	}
+	requested := requestedCopilotSettings(profile)
+	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
+		AdapterID: copilotacp.AdapterID, AdapterVersion: config.CopilotPinnedVersion,
+		SubjectNamespace: copilotacp.SubjectNamespace, Workspace: profile.Workspace,
+		ProfileSnapshot: snapshot, NativeLocator: session.ID, RequestedSettings: requested,
+	})
+	if err != nil {
+		return storeFailure(err)
+	}
+	if replay {
+		return manager.replayBinding(binding, journal, request.InputDigest, "worker.enroll", "")
+	}
+
+	bridge, err := manager.copilotRuntime.OpenBridge(context.Background(), profile)
+	if err != nil {
+		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "provider_unavailable", "the private Copilot MCP bridge could not be initialized")
+	}
+	bridgeRetained := false
+	defer func() {
+		if !bridgeRetained {
+			closeCtx, cancel := boundedContext(context.Background(), releaseStepTimeout)
+			_ = bridge.Close(closeCtx)
+			cancel()
+		}
+	}()
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
+		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "internal_error", "the Copilot resume boundary could not be recorded")
+	}
+	resumeCtx, cancelResume := boundedContext(ctx, controllerStartupTimeout)
+	loaded, err := controller.LoadSession(resumeCtx, profile.Workspace, session.ID, []copilotacp.MCPServer{bridge.MCPServer()})
+	cancelResume()
+	if err != nil {
+		if native, ok := copilotacp.AsControllerError(err); ok && native.DefiniteNoEffect && !native.OutcomeUnknown {
+			return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "provider_unavailable", "Copilot rejected the exact conversation before resume")
+		}
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Copilot exact resume outcome is unknown")
+	}
+	if loaded.ID != session.ID {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "Copilot returned a different native conversation after exact resume")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact Copilot resume result could not be recorded")
+	}
+	if err = bridge.Bind(session.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Copilot bridge could not bind the selected conversation")
+	}
+	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
+	member, err := manager.onboardCopilot(onboardCtx, controller, bridge, request.CommandID, "resume_observed", session.ID, profile.BaseInstructions, true)
+	cancelOnboard()
+	if err != nil {
+		return manager.finishCopilotOnboardingError(ctx, request.CommandID, err)
+	}
+	if err = bridge.EnableDeliveries(); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the Copilot native delivery pump could not be enabled")
+	}
+	effective := effectiveCopilotSettings(profile)
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &effective})
+	cancelPersist()
+	if err != nil {
+		return terminalPersistenceFailure(err)
+	}
+	manager.retainCopilotControl(done.ID, &managedCopilotControl{controller: controller, bridge: bridge})
+	controllerRetained, bridgeRetained = true, true
+	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
 func (manager *NativeManager) spawnCopilot(ctx context.Context, request SpawnRequest, profile config.Profile) service.Outcome {
 	profile, err := manager.copilotRuntime.Prepare(profile)
 	if err != nil {
@@ -363,6 +465,11 @@ func effectiveCopilotSettings(profile config.Profile) store.Settings {
 	observed := time.Now().UTC().Format(time.RFC3339Nano)
 	model, effort, sandbox := profile.Model, profile.ReasoningEffort, profile.Sandbox
 	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, ObservedAt: &observed}
+}
+
+func requestedCopilotSettings(profile config.Profile) store.Settings {
+	model, effort, sandbox := profile.Model, profile.ReasoningEffort, profile.Sandbox
+	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox}
 }
 
 func decodeCopilotProfileSnapshot(raw json.RawMessage) (config.Profile, error) {

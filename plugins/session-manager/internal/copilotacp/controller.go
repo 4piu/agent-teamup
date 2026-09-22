@@ -298,14 +298,29 @@ func (controller *Controller) Close(ctx context.Context) error {
 			select {
 			case err := <-controller.wait:
 				controller.closeErr = normalizeExit(err)
+			case <-time.After(controller.closeGrace):
+				controller.closeErr = controller.killAndWait(ctx)
 			case <-ctx.Done():
-				_ = syscall.Kill(-controller.cmd.Process.Pid, syscall.SIGKILL)
-				<-controller.wait
-				controller.closeErr = ctx.Err()
+				controller.closeErr = controller.killAndWait(ctx)
 			}
 		}
 	})
 	return controller.closeErr
+}
+
+func (controller *Controller) killAndWait(ctx context.Context) error {
+	if err := syscall.Kill(-controller.cmd.Process.Pid, syscall.SIGKILL); err != nil {
+		select {
+		case waitErr := <-controller.wait:
+			return errors.Join(ctx.Err(), err, normalizeExit(waitErr))
+		default:
+			return errors.Join(ctx.Err(), err)
+		}
+	}
+	// A successful process-group SIGKILL followed by Wait is positive stop
+	// evidence. The expected signal exit is not a shutdown failure.
+	<-controller.wait
+	return nil
 }
 
 func (controller *Controller) call(ctx context.Context, method string, params any, target any, effectful bool) error {

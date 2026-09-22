@@ -93,6 +93,7 @@ type CopilotController interface {
 	Initialize(context.Context) (copilotacp.Capabilities, error)
 	NewSession(context.Context, string, []copilotacp.MCPServer) (copilotacp.Session, error)
 	LoadSession(context.Context, string, string, []copilotacp.MCPServer) (copilotacp.Session, error)
+	ResolveSessionReference(context.Context, string, string) (copilotacp.SessionInfo, error)
 	Prompt(context.Context, string, string) (copilotacp.PromptResult, error)
 	Idle() bool
 	WaitIdle(context.Context) error

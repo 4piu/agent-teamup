@@ -19,17 +19,20 @@ const copilotFixtureSession = "33333333-3333-4333-8333-333333333333"
 const copilotFixtureSessionTwo = "44444444-4444-4444-8444-444444444444"
 
 type fakeCopilotController struct {
-	sessionID string
-	done      chan struct{}
-	closeOnce sync.Once
-	newCalls  int
-	loads     []string
-	prompts   int
-	active    bool
+	sessionID  string
+	done       chan struct{}
+	closeOnce  sync.Once
+	newCalls   int
+	loads      []string
+	prompts    int
+	active     bool
+	resolveRef string
+	resolveErr error
+	loadErr    error
 }
 
 func (controller *fakeCopilotController) Initialize(context.Context) (copilotacp.Capabilities, error) {
-	return copilotacp.Capabilities{ProtocolVersion: 1, AgentVersion: config.CopilotPinnedVersion, LoadSession: true, HTTPMCP: true}, nil
+	return copilotacp.Capabilities{ProtocolVersion: 1, AgentVersion: config.CopilotPinnedVersion, LoadSession: true, HTTPMCP: true, ListSessions: true}, nil
 }
 func (controller *fakeCopilotController) NewSession(_ context.Context, _ string, servers []copilotacp.MCPServer) (copilotacp.Session, error) {
 	controller.newCalls++
@@ -41,10 +44,20 @@ func (controller *fakeCopilotController) NewSession(_ context.Context, _ string,
 func (controller *fakeCopilotController) LoadSession(_ context.Context, _ string, sessionID string, servers []copilotacp.MCPServer) (copilotacp.Session, error) {
 	controller.loads = append(controller.loads, sessionID)
 	controller.sessionID = sessionID
+	if controller.loadErr != nil {
+		return copilotacp.Session{}, controller.loadErr
+	}
 	if len(servers) != 1 {
 		return copilotacp.Session{}, context.Canceled
 	}
 	return copilotacp.Session{ID: sessionID}, nil
+}
+func (controller *fakeCopilotController) ResolveSessionReference(_ context.Context, cwd, reference string) (copilotacp.SessionInfo, error) {
+	controller.resolveRef = reference
+	if controller.resolveErr != nil {
+		return copilotacp.SessionInfo{}, controller.resolveErr
+	}
+	return copilotacp.SessionInfo{ID: controller.sessionID, CWD: cwd}, nil
 }
 func (controller *fakeCopilotController) Prompt(context.Context, string, string) (copilotacp.PromptResult, error) {
 	controller.prompts++
@@ -91,6 +104,8 @@ type fakeCopilotRuntime struct {
 	controllers []*fakeCopilotController
 	bridges     []*fakeCopilotBridge
 	nextMember  string
+	resolveErr  error
+	loadErr     error
 }
 
 func (runtime *fakeCopilotRuntime) Prepare(profile config.Profile) (config.Profile, error) {
@@ -111,9 +126,66 @@ func (runtime *fakeCopilotRuntime) Launch(context.Context, config.Profile) (Copi
 	if len(runtime.controllers) > 0 {
 		sessionID = copilotFixtureSessionTwo
 	}
-	controller := &fakeCopilotController{sessionID: sessionID, done: make(chan struct{})}
+	controller := &fakeCopilotController{sessionID: sessionID, done: make(chan struct{}), resolveErr: runtime.resolveErr, loadErr: runtime.loadErr}
 	runtime.controllers = append(runtime.controllers, controller)
 	return controller, nil
+}
+
+func TestCopilotEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.T) {
+	manager, state, runtime := copilotManagerFixture(t)
+	reference, err := copilotacp.NativeConversationReference(copilotFixtureSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed := successfulProjection(t, manager.Enroll(context.Background(), EnrollRequest{
+		CommandID: testCommand, InputDigest: testDigest("copilot-enroll"),
+		Input: operations.EnrollInput{ProfileID: "copilot", NativeConversationRef: reference},
+	}))
+	if managed.AdapterID != copilotacp.AdapterID || managed.NativeConversationRef == nil || *managed.NativeConversationRef != reference || managed.MemberID == nil || *managed.MemberID != nativeMember {
+		t.Fatalf("managed=%+v", managed)
+	}
+	controller := runtime.controllers[0]
+	if controller.resolveRef != reference || controller.newCalls != 0 || len(controller.loads) != 1 || controller.loads[0] != copilotFixtureSession || controller.prompts != 1 {
+		t.Fatalf("controller=%+v", controller)
+	}
+	binding, err := state.Get(context.Background(), managed.BindingID)
+	if err != nil || binding.NativeLocator != copilotFixtureSession || binding.ControllerState != "ready" || binding.AttachmentState != "online" {
+		t.Fatalf("binding=%+v err=%v", binding, err)
+	}
+}
+
+func TestCopilotEnrollMissingReferenceHasNoBindingOrResumeEffect(t *testing.T) {
+	manager, _, runtime := copilotManagerFixture(t)
+	runtime.resolveErr = &copilotacp.SessionResolutionError{Code: "not_found"}
+	reference, _ := copilotacp.NativeConversationReference(copilotFixtureSession)
+	outcome := manager.Enroll(context.Background(), EnrollRequest{
+		CommandID: testCommand, InputDigest: testDigest("copilot-enroll-missing"),
+		Input: operations.EnrollInput{ProfileID: "copilot", NativeConversationRef: reference},
+	})
+	if outcome.Terminal != "failed" || outcome.Code != "context_mismatch" || len(runtime.controllers) != 1 || len(runtime.controllers[0].loads) != 0 || len(runtime.bridges) != 0 {
+		t.Fatalf("outcome=%+v controllers=%+v bridges=%d", outcome, runtime.controllers, len(runtime.bridges))
+	}
+}
+
+func TestCopilotEnrollDefiniteLoadRejectionReleasesIdentityReservation(t *testing.T) {
+	manager, state, runtime := copilotManagerFixture(t)
+	runtime.loadErr = &copilotacp.ControllerError{Operation: "session/load", Message: "busy", DefiniteNoEffect: true}
+	reference, _ := copilotacp.NativeConversationReference(copilotFixtureSession)
+	outcome := manager.Enroll(context.Background(), EnrollRequest{
+		CommandID: testCommand, InputDigest: testDigest("copilot-enroll-load-rejected"),
+		Input: operations.EnrollInput{ProfileID: "copilot", NativeConversationRef: reference},
+	})
+	if outcome.Terminal != "failed" || outcome.Code != "provider_unavailable" {
+		t.Fatalf("outcome=%+v", outcome)
+	}
+	journal, found, err := state.Journal(context.Background(), testCommand)
+	if err != nil || !found {
+		t.Fatalf("journal=%+v found=%t err=%v", journal, found, err)
+	}
+	binding, err := state.Get(context.Background(), journal.BindingID)
+	if err != nil || binding.NativeLocator != "" || binding.Projection().NativeConversationRef != nil {
+		t.Fatalf("binding=%+v err=%v", binding, err)
+	}
 }
 
 func TestCopilotManagerKeepsTwoLiveBindingsIsolated(t *testing.T) {

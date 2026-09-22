@@ -152,13 +152,14 @@ teamup connector copilot install
 }
 ```
 
-This managed profile supports spawn, idle release, exact acquire, persistent
+This managed profile supports spawn, redacted-reference enrollment of an
+existing persistent conversation, idle release, exact acquire, persistent
 room tools, and `copilot/execute-prompt` v1 inbound delivery through a
 binding-scoped loopback HTTP MCP bridge. Delivery succeeds only when the exact
 ACP prompt reaches a terminal result; it is not a durable queue or steer
-receipt. Pre-existing conversation enrollment and live model/effort discovery
-and mutation remain unsupported. The project extension installed by the same
-command remains the separate BYOC enqueue profile.
+receipt. Live model/effort discovery and mutation remain unsupported. The
+project extension installed by the same command remains the separate BYOC
+enqueue profile.
 
 The manager creates `session-manager.sqlite3` beside the configuration by
 default. An optional `state_path` may name another canonical absolute path or a
@@ -190,9 +191,19 @@ teamup service invoke teamup.session-manager worker.spawn \
   --idempotency-key first-managed-worker --yes
 ```
 
-The manager supports inspection and controller acquire/release for both
-harnesses. Enrollment of an existing conversation and live model/effort
-configuration are currently Codex-only. A binding stays pinned to its native
+The manager supports inspection and controller acquire/release for Codex,
+Claude, and Copilot. Existing-conversation enrollment supports Codex and
+Copilot; live model/effort configuration remains Codex-only. Derive a public
+selector locally without putting the raw native ID into command history:
+
+```sh
+teamup-session-manager reference copilot REPLACE_WITH_NATIVE_SESSION_UUID
+teamup service invoke teamup.session-manager worker.enroll \
+  --input '{"profile_id":"copilot","native_conversation_ref":"sha256:REPLACE"}' \
+  --idempotency-key enroll-copilot-worker --yes
+```
+
+Use `reference codex` for a Codex thread. A binding stays pinned to its native
 conversation; failure to resume it is reported instead of silently creating a
 replacement.
 

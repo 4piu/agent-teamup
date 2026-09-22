@@ -24,9 +24,17 @@ func (manager *NativeManager) Enroll(ctx context.Context, request EnrollRequest)
 	if !present {
 		return failure("setup_required", "the requested worker profile is not configured")
 	}
-	if profile.Adapter != config.CodexAdapterID {
+	switch profile.Adapter {
+	case config.CodexAdapterID:
+		return manager.enrollCodex(ctx, request, profile)
+	case config.CopilotAdapterID:
+		return manager.enrollCopilot(ctx, request, profile)
+	default:
 		return failure("unsupported_operation", "worker enrollment is not supported by the requested adapter")
 	}
+}
+
+func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollRequest, profile config.Profile) service.Outcome {
 	profile, err := manager.runtime.Prepare(profile)
 	if err != nil {
 		return failure("setup_required", "the worker executables could not be resolved")

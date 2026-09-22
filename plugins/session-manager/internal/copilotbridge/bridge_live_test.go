@@ -93,6 +93,14 @@ func TestLiveCopilotACPHTTPBridgeExactLoad(t *testing.T) {
 	if _, err = second.Initialize(liveContext(t)); err != nil {
 		t.Fatal(err)
 	}
+	reference, err := copilotacp.NativeConversationReference(session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := second.ResolveSessionReference(liveContext(t), project, reference)
+	if err != nil || listed.ID != session.ID || listed.CWD != project {
+		t.Fatalf("session list resolution = %#v, %v", listed, err)
+	}
 	loaded, err := second.LoadSession(liveContext(t), project, session.ID, []copilotacp.MCPServer{mcpServer})
 	if err != nil || loaded.ID != session.ID {
 		t.Fatalf("exact load = %#v, %v", loaded, err)

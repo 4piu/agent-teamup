@@ -14,6 +14,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/manager"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -64,11 +65,17 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return 0
 	}
 	if args[0] == "reference" {
-		if len(args) != 3 || args[1] != "codex" {
-			_, _ = io.WriteString(stderr, "teamup-session-manager: usage: reference codex <native-conversation-id>\n")
+		if len(args) != 3 || (args[1] != "codex" && args[1] != "copilot") {
+			_, _ = io.WriteString(stderr, "teamup-session-manager: usage: reference <codex|copilot> <native-conversation-id>\n")
 			return 2
 		}
-		reference, err := codex.NativeConversationReference(args[2])
+		var reference string
+		var err error
+		if args[1] == "codex" {
+			reference, err = codex.NativeConversationReference(args[2])
+		} else {
+			reference, err = copilotacp.NativeConversationReference(args[2])
+		}
 		if err != nil {
 			_, _ = io.WriteString(stderr, "teamup-session-manager: invalid native conversation identity\n")
 			return 2

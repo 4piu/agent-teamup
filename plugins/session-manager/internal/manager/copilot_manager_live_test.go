@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
@@ -169,6 +170,50 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
 		CommandID: "cmd_copilot_live_final_release", InputDigest: testDigest("copilot-live-final-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: acquired.Revision},
+	}))
+
+	profile, err := copilotRuntime.Prepare(document.Profiles["copilot-live"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawBridge, err := copilotRuntime.OpenBridge(context.Background(), profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawController, capabilities, err := manager.launchCopilot(gateCtx, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !capabilities.ListSessions {
+		t.Fatal("Copilot ACP did not advertise session listing")
+	}
+	rawSession, err := rawController.NewSession(gateCtx, workspace, []copilotacp.MCPServer{rawBridge.MCPServer()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = rawController.Prompt(gateCtx, rawSession.ID, "Reply with exactly READY. Do not call any tool."); err != nil {
+		t.Fatal(err)
+	}
+	if err = rawController.Close(gateCtx); err != nil {
+		t.Fatal(err)
+	}
+	if err = rawBridge.Close(gateCtx); err != nil {
+		t.Fatal(err)
+	}
+	rawReference, err := copilotacp.NativeConversationReference(rawSession.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrolled := successfulProjection(t, manager.Enroll(gateCtx, EnrollRequest{
+		CommandID: "cmd_copilot_live_enroll", InputDigest: testDigest("copilot-live-enroll"),
+		Input: operations.EnrollInput{ProfileID: "copilot-live", NativeConversationRef: rawReference},
+	}))
+	if enrolled.NativeConversationRef == nil || *enrolled.NativeConversationRef != rawReference || enrolled.MemberID == nil || enrolled.ControllerState != "ready" || enrolled.AttachmentState != "online" {
+		t.Fatalf("enrolled pre-existing Copilot session = %+v", enrolled)
+	}
+	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
+		CommandID: "cmd_copilot_live_enroll_release", InputDigest: testDigest("copilot-live-enroll-release"), Operation: "controller.release",
+		Input: operations.MutationInput{BindingID: enrolled.BindingID, ExpectedRevision: enrolled.Revision},
 	}))
 }
 

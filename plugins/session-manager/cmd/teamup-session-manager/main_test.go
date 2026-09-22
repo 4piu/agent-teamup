@@ -55,6 +55,13 @@ func TestReferenceModeEmitsOnlyRedactedNativeReference(t *testing.T) {
 	if code != 2 || stdout.Len() != 0 || strings.Contains(stderr.String(), "private-invalid-id") {
 		t.Fatalf("invalid code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
+	stdout.Reset()
+	stderr.Reset()
+	const copilotID = "11111111-1111-4111-8111-111111111111"
+	code = run(context.Background(), []string{"reference", "copilot", copilotID}, strings.NewReader(""), &stdout, &stderr, nil, nil, nil)
+	if code != 0 || stderr.Len() != 0 || !strings.HasPrefix(strings.TrimSpace(stdout.String()), "sha256:") || strings.Contains(stdout.String(), copilotID) {
+		t.Fatalf("Copilot code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
 }
 
 func TestEnsureStateDirectoryCreatesOnlyPrivateLeaf(t *testing.T) {

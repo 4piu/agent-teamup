@@ -121,7 +121,7 @@
     {
       "id": "worker.enroll",
       "version": 1,
-      "description": "Adopt and attach one exact existing Codex conversation selected by redacted reference.",
+      "description": "Adopt and attach one exact existing supported native conversation selected by redacted reference.",
       "destructive": true,
       "allowed_callers": ["operator"],
       "input_schema": {
