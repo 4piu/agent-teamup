@@ -115,6 +115,53 @@ func TestSharedUnixWebSocketServerExitTerminatesEveryController(t *testing.T) {
 	}
 }
 
+func TestSharedUnixWebSocketServerRequestsFailClosedWithoutAnswer(t *testing.T) {
+	methods := []string{
+		"item/commandExecution/requestApproval",
+		"item/fileChange/requestApproval",
+		"item/tool/requestUserInput",
+		"mcpServer/elicitation/request",
+		"item/permissions/requestApproval",
+		"item/tool/call",
+		"account/chatgptAuthTokens/refresh",
+		"attestation/generate",
+		"currentTime/read",
+		"applyPatchApproval",
+		"execCommandApproval",
+	}
+	for _, method := range methods {
+		t.Run(method, func(t *testing.T) {
+			fixture := newSharedAppServerFixture(t, privateDir(t))
+			controller, err := connectUnixController(testContext(t), fixture.socketPath, PinnedVersion, time.Second, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixture.broadcastRequest(9001, method, map[string]any{})
+			select {
+			case <-controller.Done():
+			case <-time.After(time.Second):
+				t.Fatal("controller did not fail on an unowned server request")
+			}
+			controller.mu.Lock()
+			terminal := controller.terminalErr
+			controller.mu.Unlock()
+			native, ok := AsControllerError(terminal)
+			if !ok || native.Kind != ErrorProtocol || native.Message != "unexpected server request" {
+				t.Fatalf("terminal=%+v err=%v", native, terminal)
+			}
+			if err = controller.Close(testContext(t)); err != nil {
+				t.Fatal(err)
+			}
+			if !waitForSharedCondition(time.Second, func() bool { return fixture.peerCount() == 0 }) {
+				t.Fatal("failed controller connection remained open")
+			}
+			if got := fixture.serverRequestResponseCount(); got != 0 {
+				t.Fatalf("Teamup answered an unowned server request %d times", got)
+			}
+		})
+	}
+}
+
 func controllerSawSettings(controller *Controller, threadID, effort string) bool {
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
@@ -168,16 +215,17 @@ func waitForSharedCondition(timeout time.Duration, condition func() bool) bool {
 }
 
 type sharedAppServerFixture struct {
-	mu           sync.Mutex
-	peers        map[*sharedFixturePeer]struct{}
-	thread       map[string]any
-	steerEffects map[string]int
-	workspace    string
-	home         string
-	socketPath   string
-	server       *http.Server
-	listener     net.Listener
-	stopOnce     sync.Once
+	mu                     sync.Mutex
+	peers                  map[*sharedFixturePeer]struct{}
+	thread                 map[string]any
+	steerEffects           map[string]int
+	serverRequestResponses int
+	workspace              string
+	home                   string
+	socketPath             string
+	server                 *http.Server
+	listener               net.Listener
+	stopOnce               sync.Once
 }
 
 type sharedFixturePeer struct {
@@ -231,7 +279,13 @@ func (fixture *sharedAppServerFixture) servePeer(peer *sharedFixturePeer) {
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
 		}
-		if json.Unmarshal(data, &request) != nil || request.Method == "" {
+		if json.Unmarshal(data, &request) != nil {
+			return
+		}
+		if request.Method == "" {
+			fixture.mu.Lock()
+			fixture.serverRequestResponses++
+			fixture.mu.Unlock()
 			return
 		}
 		if len(request.ID) == 0 {
@@ -424,6 +478,30 @@ func (fixture *sharedAppServerFixture) broadcast(method string, params any) {
 	for _, peer := range peers {
 		_ = peer.write(map[string]any{"method": method, "params": params})
 	}
+}
+
+func (fixture *sharedAppServerFixture) broadcastRequest(id int64, method string, params any) {
+	fixture.mu.Lock()
+	peers := make([]*sharedFixturePeer, 0, len(fixture.peers))
+	for peer := range fixture.peers {
+		peers = append(peers, peer)
+	}
+	fixture.mu.Unlock()
+	for _, peer := range peers {
+		_ = peer.write(map[string]any{"id": id, "method": method, "params": params})
+	}
+}
+
+func (fixture *sharedAppServerFixture) peerCount() int {
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	return len(fixture.peers)
+}
+
+func (fixture *sharedAppServerFixture) serverRequestResponseCount() int {
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	return fixture.serverRequestResponses
 }
 
 func (fixture *sharedAppServerFixture) stop() {
