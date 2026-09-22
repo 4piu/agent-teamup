@@ -183,7 +183,11 @@ func runService(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	native, err := manager.NewNativeManager(state, document, runtime)
+	claudeRuntime, err := manager.NewLocalClaudeManagerRuntime(executable, nil)
+	if err != nil {
+		return err
+	}
+	native, err := manager.NewMultiHarnessManager(state, document, runtime, claudeRuntime)
 	if err != nil {
 		return err
 	}

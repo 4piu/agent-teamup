@@ -346,6 +346,45 @@ func (c *Controller) Capabilities() []string {
 	return result
 }
 
+// Idle reports whether every caller-identified message observed by this
+// controller has reached a terminal lifecycle state. It does not infer
+// idleness from process liveness or lack of recent output.
+func (c *Controller) Idle() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.idleLocked()
+}
+
+func (c *Controller) WaitIdle(ctx context.Context) error {
+	for {
+		c.mu.Lock()
+		if c.idleLocked() {
+			c.mu.Unlock()
+			return nil
+		}
+		terminal := c.terminalErr
+		notify := c.notify
+		c.mu.Unlock()
+		if terminal != nil {
+			return &ControllerError{Kind: ErrorTransport, Operation: "wait-idle", Message: "transport ended before native idleness", OutcomeUnknown: true, Cause: terminal}
+		}
+		select {
+		case <-ctx.Done():
+			return &ControllerError{Kind: ErrorTimeout, Operation: "wait-idle", Message: ctx.Err().Error(), OutcomeUnknown: true, Cause: ctx.Err()}
+		case <-notify:
+		}
+	}
+}
+
+func (c *Controller) idleLocked() bool {
+	for _, candidate := range c.deliveries {
+		if !terminalLifecycle(candidate.state) {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *Controller) Stderr() string        { return c.stderr.String() }
 func (c *Controller) Done() <-chan struct{} { return c.done }
 

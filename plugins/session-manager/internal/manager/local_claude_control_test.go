@@ -29,9 +29,11 @@ func (controller *fakeClaudeStreamController) Submit(_ context.Context, commandI
 func (controller *fakeClaudeStreamController) WaitResult(context.Context, string) (claude.Result, error) {
 	return claude.Result{}, nil
 }
-func (controller *fakeClaudeStreamController) SessionID() string           { return controller.sessionID }
-func (controller *fakeClaudeStreamController) Done() <-chan struct{}       { return controller.done }
-func (controller *fakeClaudeStreamController) Close(context.Context) error { return nil }
+func (controller *fakeClaudeStreamController) Idle() bool                     { return true }
+func (controller *fakeClaudeStreamController) WaitIdle(context.Context) error { return nil }
+func (controller *fakeClaudeStreamController) SessionID() string              { return controller.sessionID }
+func (controller *fakeClaudeStreamController) Done() <-chan struct{}          { return controller.done }
+func (controller *fakeClaudeStreamController) Close(context.Context) error    { return nil }
 
 func TestLocalClaudeControlBindsExactControllerAndServesDriver(t *testing.T) {
 	runtime := NewLocalClaudeRuntime(nil)

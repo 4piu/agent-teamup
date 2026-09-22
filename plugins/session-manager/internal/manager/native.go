@@ -62,6 +62,8 @@ type CodexRuntime interface {
 type ClaudeController interface {
 	Submit(context.Context, string, string) (claude.Receipt, error)
 	WaitResult(context.Context, string) (claude.Result, error)
+	Idle() bool
+	WaitIdle(context.Context) error
 	SessionID() string
 	Done() <-chan struct{}
 	Close(context.Context) error
@@ -247,6 +249,21 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 }
 
 func (manager *NativeManager) Mutate(ctx context.Context, request MutationRequest) service.Outcome {
+	if request.Operation == "controller.acquire" || request.Operation == "controller.release" {
+		binding, err := manager.store.Get(ctx, request.Input.BindingID)
+		if err != nil {
+			return storeFailure(err)
+		}
+		if binding.AdapterID == claude.AdapterID {
+			if manager.claudeRuntime == nil {
+				return failure("setup_required", "the binding's Claude adapter is not enabled by this manager")
+			}
+			if request.Operation == "controller.acquire" {
+				return manager.acquireClaude(ctx, request)
+			}
+			return manager.releaseClaude(ctx, request)
+		}
+	}
 	switch request.Operation {
 	case "controller.acquire":
 		return manager.acquire(ctx, request)

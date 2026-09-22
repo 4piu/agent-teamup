@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -200,4 +201,162 @@ func effectiveClaudeSettings(profile config.Profile) store.Settings {
 	observed := time.Now().UTC().Format(time.RFC3339Nano)
 	model, effort, sandbox := profile.Model, profile.ReasoningEffort, profile.Sandbox
 	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, ObservedAt: &observed}
+}
+
+func (manager *NativeManager) acquireClaude(ctx context.Context, request MutationRequest) service.Outcome {
+	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
+		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
+	})
+	if err != nil {
+		return storeFailure(err)
+	}
+	if replay || journal.Terminal != "" {
+		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
+	}
+	profile, err := decodeClaudeProfileSnapshot(binding.ProfileSnapshot)
+	if err != nil || profile.Workspace != binding.Workspace || binding.AdapterID != claude.AdapterID || binding.SubjectNamespace != claude.SubjectNamespace {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored Claude worker profile is invalid")
+	}
+	if binding.RequestedSettings.Model == nil || binding.RequestedSettings.ReasoningEffort == nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored Claude settings are incomplete")
+	}
+	profile.Model, profile.ReasoningEffort = *binding.RequestedSettings.Model, *binding.RequestedSettings.ReasoningEffort
+	profile, err = manager.claudeRuntime.Prepare(profile)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the Claude and Teamup executables are unavailable")
+	}
+	plane, err := manager.claudeRuntime.OpenControl(binding.ID, binding.NativeLocator)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "private Claude control endpoints could not be initialized")
+	}
+	planeRetained := false
+	defer func() {
+		if !planeRetained {
+			_ = plane.Close()
+		}
+	}()
+	mcpConfig, err := manager.claudeRuntime.ProxyConfig(profile, binding.ID, binding.NativeLocator, plane.Lifecycle().Path(), plane.DriverPath())
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the managed Claude connector could not be configured")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Claude resume boundary could not be recorded")
+	}
+	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
+	controller, err := manager.claudeRuntime.LaunchResume(launchCtx, profile, binding.NativeLocator, mcpConfig)
+	cancelLaunch()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the exact Claude conversation could not be resumed")
+	}
+	controllerRetained := false
+	defer func() {
+		if !controllerRetained {
+			_ = controller.Close(context.Background())
+		}
+	}()
+	if controller.SessionID() != binding.NativeLocator {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "Claude resumed a different native conversation")
+	}
+	if err = plane.Bind(controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Claude driver could not bind the resumed conversation")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact Claude resume result could not be recorded")
+	}
+	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
+	member, onboardErr := manager.onboardClaude(onboardCtx, controller, plane.Lifecycle(), request.CommandID, "resume_observed", binding.NativeLocator, false)
+	cancelOnboard()
+	if onboardErr != nil {
+		return manager.finishClaudeOnboardingError(ctx, request.CommandID, onboardErr)
+	}
+	if member != binding.MemberID {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the pinned Claude conversation recovered a different Teamup member")
+	}
+	effective := effectiveClaudeSettings(profile)
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &effective})
+	cancelPersist()
+	if err != nil {
+		return terminalPersistenceFailure(err)
+	}
+	manager.retainClaudeControl(done.ID, &managedClaudeControl{controller: controller, plane: plane})
+	controllerRetained, planeRetained = true, true
+	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+func (manager *NativeManager) releaseClaude(ctx context.Context, request MutationRequest) service.Outcome {
+	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
+		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrUnsafeState) {
+			current, readErr := manager.store.Get(ctx, request.Input.BindingID)
+			if readErr == nil && current.ControllerState == "ready" && current.TurnState == "working" {
+				return failure("turn_active", "the Claude worker has an active native turn")
+			}
+		}
+		return storeFailure(err)
+	}
+	if replay || journal.Terminal != "" {
+		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
+	}
+	manager.mu.Lock()
+	control := manager.claudeControls[binding.ID]
+	manager.mu.Unlock()
+	if control == nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the owned Claude controller handle is unavailable")
+	}
+	if !control.controller.Idle() {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "turn_active", "the Claude worker has a queued or active native turn")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "drain_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Claude connector drain boundary could not be recorded")
+	}
+	drainCtx, cancelDrain := boundedContext(ctx, releaseStepTimeout)
+	drained, err := control.plane.Lifecycle().Drain(drainCtx)
+	cancelDrain()
+	if err != nil || !drained.Graceful {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Claude connector drain could not be established")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "drain_requested", "drain_observed"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Claude connector drain result could not be recorded")
+	}
+	idleCtx, cancelIdle := boundedContext(ctx, releaseStepTimeout)
+	err = control.controller.WaitIdle(idleCtx)
+	cancelIdle()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "Claude idleness after connector drain could not be established")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "drain_observed", "controller_stop_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Claude controller stop boundary could not be recorded")
+	}
+	closeCtx, cancelClose := boundedContext(ctx, releaseStepTimeout)
+	err = control.controller.Close(closeCtx)
+	cancelClose()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the owned Claude controller shutdown could not be established")
+	}
+	manager.mu.Lock()
+	delete(manager.claudeControls, binding.ID)
+	manager.mu.Unlock()
+	if err = control.plane.Close(); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the private Claude control endpoints could not be removed")
+	}
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{})
+	cancelPersist()
+	if err != nil {
+		return terminalPersistenceFailure(err)
+	}
+	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+func decodeClaudeProfileSnapshot(raw []byte) (config.Profile, error) {
+	var snapshot profileSnapshot
+	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.Profile.Adapter != config.ClaudeAdapterID || snapshot.Profile.SupportedVersion != config.ClaudePinnedVersion {
+		return config.Profile{}, errors.New("invalid stored Claude profile snapshot")
+	}
+	return snapshot.Profile, nil
 }

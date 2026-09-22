@@ -80,6 +80,9 @@ func (manager *NativeManager) restartDisposition(ctx context.Context, journal st
 	if journal.Phase != "attachment_observed" || binding.NativeLocator == "" || binding.MemberID == "" || journal.CorrelationKey == "" {
 		return store.EvidenceUnknown, restartFailurePatch("state_unknown", "the manager stopped before durable onboarding and member evidence could be proven")
 	}
+	if binding.AdapterID != codex.AdapterID {
+		return store.EvidenceUnknown, restartFailurePatch("state_unknown", "the adapter cannot yet reconcile completed onboarding after manager restart")
+	}
 	return manager.reconcileAttachedCreation(ctx, journal, binding)
 }
 

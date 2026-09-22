@@ -30,8 +30,10 @@ func (controller *fakeManagedClaudeController) Submit(_ context.Context, command
 func (controller *fakeManagedClaudeController) WaitResult(_ context.Context, commandID string) (claude.Result, error) {
 	return claude.Result{MessageID: commandID, SessionID: controller.sessionID, LifecycleState: "completed"}, nil
 }
-func (controller *fakeManagedClaudeController) SessionID() string     { return controller.sessionID }
-func (controller *fakeManagedClaudeController) Done() <-chan struct{} { return controller.done }
+func (controller *fakeManagedClaudeController) Idle() bool                     { return true }
+func (controller *fakeManagedClaudeController) WaitIdle(context.Context) error { return nil }
+func (controller *fakeManagedClaudeController) SessionID() string              { return controller.sessionID }
+func (controller *fakeManagedClaudeController) Done() <-chan struct{}          { return controller.done }
 func (controller *fakeManagedClaudeController) Close(context.Context) error {
 	controller.closed++
 	return nil
@@ -82,14 +84,15 @@ func (evidence *fakeClaudeEvidence) Drain(context.Context) (codexproxy.DrainResu
 func (evidence *fakeClaudeEvidence) Close() error { return nil }
 
 type fakeClaudeRuntime struct {
-	prepared    int
-	opened      int
-	launchedNew int
-	launches    []*fakeManagedClaudeController
-	planes      []*fakeClaudePlane
-	bindingID   string
-	sessionID   string
-	mcpConfig   string
+	prepared       int
+	opened         int
+	launchedNew    int
+	launchedResume int
+	launches       []*fakeManagedClaudeController
+	planes         []*fakeClaudePlane
+	bindingID      string
+	sessionID      string
+	mcpConfig      string
 }
 
 func (runtime *fakeClaudeRuntime) Prepare(profile config.Profile) (config.Profile, error) {
@@ -122,7 +125,10 @@ func (runtime *fakeClaudeRuntime) LaunchNew(_ context.Context, _ config.Profile,
 	return controller, nil
 }
 func (runtime *fakeClaudeRuntime) LaunchResume(context.Context, config.Profile, string, string) (ClaudeController, error) {
-	return nil, context.Canceled
+	runtime.launchedResume++
+	controller := &fakeManagedClaudeController{sessionID: runtime.sessionID, done: make(chan struct{})}
+	runtime.launches = append(runtime.launches, controller)
+	return controller, nil
 }
 
 func TestClaudeManagerSpawnsExactSessionAndRetainsControl(t *testing.T) {
@@ -168,10 +174,34 @@ func TestClaudeManagerSpawnsExactSessionAndRetainsControl(t *testing.T) {
 	if replay := successfulProjection(t, manager.Spawn(context.Background(), request)); replay.BindingID != projection.BindingID || claudeRuntime.launchedNew != 1 {
 		t.Fatalf("replay=%+v launches=%d", replay, claudeRuntime.launchedNew)
 	}
+	if outcome := manager.ConfigureOptions(context.Background(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: projection.BindingID}}); outcome.Terminal != "failed" || outcome.Code != "unsupported_operation" {
+		t.Fatalf("Claude configure options=%+v", outcome)
+	}
+	model := "sonnet"
+	if outcome := manager.Configure(context.Background(), ConfigureRequest{
+		CommandID: "cmd_3123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-configure"),
+		Input: operations.ConfigureInput{BindingID: projection.BindingID, ExpectedRevision: projection.Revision, Model: &model},
+	}); outcome.Terminal != "failed" || outcome.Code != "unsupported_operation" {
+		t.Fatalf("Claude configure=%+v", outcome)
+	}
+	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+		CommandID: "cmd_1123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-release"), Operation: "controller.release",
+		Input: operations.MutationInput{BindingID: projection.BindingID, ExpectedRevision: projection.Revision},
+	}))
+	if released.ControllerState != "none" || released.AttachmentState != "unknown" || claudeRuntime.launches[0].closed != 1 || claudeRuntime.planes[0].lifecycle.drains != 1 || claudeRuntime.planes[0].closed != 1 {
+		t.Fatalf("released=%+v controller=%+v plane=%+v", released, claudeRuntime.launches[0], claudeRuntime.planes[0])
+	}
+	acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+		CommandID: "cmd_2123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-acquire"), Operation: "controller.acquire",
+		Input: operations.MutationInput{BindingID: projection.BindingID, ExpectedRevision: released.Revision},
+	}))
+	if acquired.MemberID == nil || *acquired.MemberID != nativeMember || acquired.ControllerState != "ready" || claudeRuntime.launchedResume != 1 || claudeRuntime.sessionID != stored.NativeLocator || len(claudeRuntime.launches) != 2 || claudeRuntime.launches[1].submits != 1 {
+		t.Fatalf("acquired=%+v runtime=%+v", acquired, claudeRuntime)
+	}
 	if err = manager.CloseOwned(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if claudeRuntime.launches[0].closed != 1 || claudeRuntime.planes[0].lifecycle.drains != 1 || claudeRuntime.planes[0].closed != 1 {
-		t.Fatalf("controller=%+v plane=%+v", claudeRuntime.launches[0], claudeRuntime.planes[0])
+	if claudeRuntime.launches[1].closed != 1 || claudeRuntime.planes[1].lifecycle.drains != 1 || claudeRuntime.planes[1].closed != 1 {
+		t.Fatalf("controller=%+v plane=%+v", claudeRuntime.launches[1], claudeRuntime.planes[1])
 	}
 }

@@ -225,6 +225,32 @@ func TestFailureCodeUsesOnlyPinnedAuthenticationEvidence(t *testing.T) {
 	}
 }
 
+func TestIdleRequiresEveryKnownDeliveryToBeTerminal(t *testing.T) {
+	controller := &Controller{
+		deliveries: map[string]*delivery{"message": {state: "queued", queued: true}},
+		notify:     make(chan struct{}),
+	}
+	if controller.Idle() {
+		t.Fatal("queued delivery reported idle")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := controller.WaitIdle(ctx)
+	native, ok := AsControllerError(err)
+	if !ok || !native.OutcomeUnknown || native.DefiniteNoEffect {
+		t.Fatalf("active wait classification=%+v err=%v", native, err)
+	}
+	controller.mu.Lock()
+	controller.deliveries["message"].state = "completed"
+	controller.mu.Unlock()
+	if !controller.Idle() {
+		t.Fatal("terminal delivery did not report idle")
+	}
+	if err := controller.WaitIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 const defaultFixtureSession = "00000000-0000-4000-8000-000000000001"
 
 func launchFixture(t *testing.T, scenario, expectedSession string) *Controller {

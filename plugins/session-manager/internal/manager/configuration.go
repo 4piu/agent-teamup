@@ -19,6 +19,9 @@ func (manager *NativeManager) ConfigureOptions(ctx context.Context, request Conf
 	if err != nil {
 		return storeFailure(err)
 	}
+	if binding.AdapterID != codex.AdapterID {
+		return failure("unsupported_operation", "live model and effort discovery is not supported by this adapter")
+	}
 	if outcome := configurationStateFailure(binding); outcome != nil {
 		return *outcome
 	}
@@ -100,6 +103,9 @@ func (manager *NativeManager) Configure(ctx context.Context, request ConfigureRe
 	current, err := manager.store.Get(ctx, request.Input.BindingID)
 	if err != nil {
 		return storeFailure(err)
+	}
+	if current.AdapterID != codex.AdapterID {
+		return failure("unsupported_operation", "live model and effort changes are not supported by this adapter")
 	}
 	target, err := configureTarget(current.RequestedSettings, request.Input)
 	if err != nil {
