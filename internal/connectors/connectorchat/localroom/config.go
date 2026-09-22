@@ -37,6 +37,29 @@ type Options struct {
 	HeartbeatInterval time.Duration
 }
 
+// AgentStatus is connector-observed native availability. Connectors that have
+// a structured harness signal may update it without changing their advertised
+// delivery contract.
+type AgentStatus struct {
+	AvailabilityState string
+	ReasonCode        string
+	Summary           string
+	WorkState         string
+}
+
+func (status AgentStatus) validate() error {
+	if status.AvailabilityState != "available" && status.AvailabilityState != "degraded" && status.AvailabilityState != "unavailable" && status.AvailabilityState != "unknown" {
+		return errors.New("invalid local room availability state")
+	}
+	if status.WorkState != "idle" && status.WorkState != "working" && status.WorkState != "waiting" && status.WorkState != "unknown" {
+		return errors.New("invalid local room work state")
+	}
+	if len(status.ReasonCode) > 64 || len(status.Summary) > 1024 {
+		return errors.New("local room availability detail is too large")
+	}
+	return nil
+}
+
 func (options *Options) normalize() error {
 	if _, err := connectorchat.BootstrapBody(options.Profile, options.Subject); err != nil {
 		return err
@@ -47,11 +70,8 @@ func (options *Options) normalize() error {
 	if options.WorkState == "" {
 		options.WorkState = "unknown"
 	}
-	if options.AvailabilityState != "available" && options.AvailabilityState != "degraded" && options.AvailabilityState != "unavailable" && options.AvailabilityState != "unknown" {
-		return errors.New("invalid local room availability state")
-	}
-	if options.WorkState != "idle" && options.WorkState != "working" && options.WorkState != "waiting" && options.WorkState != "unknown" {
-		return errors.New("invalid local room work state")
+	if err := (AgentStatus{AvailabilityState: options.AvailabilityState, WorkState: options.WorkState}).validate(); err != nil {
+		return err
 	}
 	if options.Methods == nil {
 		return errors.New("local room delivery methods array is required")

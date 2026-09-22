@@ -207,41 +207,46 @@ func renderClaudeSettings(before []byte, install bool) ([]byte, error) {
 		hooks = map[string]any{}
 		document["hooks"] = hooks
 	}
-	var sessionStart []any
-	if raw, exists := hooks["SessionStart"]; exists {
-		var arrayOK bool
-		sessionStart, arrayOK = raw.([]any)
-		if !arrayOK {
-			return nil, errors.New("hooks.SessionStart must be an array")
-		}
-	}
-	owned := claudeSessionCheckHook()
-	found := -1
-	for index, entry := range sessionStart {
-		if reflect.DeepEqual(entry, owned) {
-			if found != -1 {
-				return nil, errors.New("duplicate Teamup Claude SessionStart hooks")
+	changed := false
+	for _, specification := range claudeHookSpecifications() {
+		entries, exists := hooks[specification.event]
+		var groups []any
+		if exists {
+			var ok bool
+			groups, ok = entries.([]any)
+			if !ok {
+				return nil, fmt.Errorf("hooks.%s must be an array", specification.event)
 			}
-			found = index
-			continue
 		}
-		if containsSessionCheckHandler(entry) {
-			return nil, errors.New("conflicting Teamup Claude session-check hook already exists")
+		found := -1
+		for index, entry := range groups {
+			if reflect.DeepEqual(entry, specification.group) {
+				if found != -1 {
+					return nil, fmt.Errorf("duplicate Teamup Claude %s hooks", specification.event)
+				}
+				found = index
+				continue
+			}
+			if containsTeamupHookHandler(entry, specification.tool) {
+				return nil, fmt.Errorf("conflicting Teamup Claude %s hook already exists", specification.event)
+			}
+		}
+		if install && found == -1 {
+			groups = append(groups, specification.group)
+			changed = true
+		}
+		if !install && found != -1 {
+			groups = append(groups[:found], groups[found+1:]...)
+			changed = true
+		}
+		if len(groups) == 0 {
+			delete(hooks, specification.event)
+		} else {
+			hooks[specification.event] = groups
 		}
 	}
-	if !install && found == -1 {
+	if !changed {
 		return append([]byte(nil), before...), nil
-	}
-	if install && found == -1 {
-		sessionStart = append(sessionStart, owned)
-	}
-	if !install && found != -1 {
-		sessionStart = append(sessionStart[:found], sessionStart[found+1:]...)
-	}
-	if len(sessionStart) == 0 {
-		delete(hooks, "SessionStart")
-	} else {
-		hooks["SessionStart"] = sessionStart
 	}
 	if len(hooks) == 0 {
 		delete(document, "hooks")
@@ -284,7 +289,49 @@ func claudeSessionCheckHook() map[string]any {
 	}
 }
 
-func containsSessionCheckHandler(entry any) bool {
+type claudeHookSpecification struct {
+	event string
+	tool  string
+	group map[string]any
+}
+
+func claudeHookSpecifications() []claudeHookSpecification {
+	specifications := []claudeHookSpecification{{event: "SessionStart", tool: "session_check", group: claudeSessionCheckHook()}}
+	for _, event := range []struct {
+		name  string
+		value string
+	}{
+		{name: "UserPromptSubmit", value: "user_prompt_submit"},
+		{name: "PermissionRequest", value: "permission_request"},
+		{name: "PostToolUse", value: "post_tool_use"},
+		{name: "PostToolUseFailure", value: "post_tool_use_failure"},
+		{name: "PermissionDenied", value: "permission_denied"},
+		{name: "Stop", value: "stop"},
+	} {
+		specifications = append(specifications, claudeHookSpecification{
+			event: event.name, tool: "session_event", group: claudeSessionEventHook(event.value, false),
+		})
+	}
+	specifications = append(specifications, claudeHookSpecification{
+		event: "StopFailure", tool: "session_event", group: claudeSessionEventHook("stop_failure", true),
+	})
+	return specifications
+}
+
+func claudeSessionEventHook(event string, includeError bool) map[string]any {
+	input := map[string]any{
+		"native_subject": "${session_id}", "event": event, "agent_id": "${agent_id}",
+	}
+	if includeError {
+		input["error"] = "${error}"
+	}
+	return map[string]any{"hooks": []any{map[string]any{
+		"type": "mcp_tool", "server": mcpServerName, "tool": "session_event",
+		"input": input, "timeout": json.Number("10"),
+	}}}
+}
+
+func containsTeamupHookHandler(entry any, tool string) bool {
 	group, ok := entry.(map[string]any)
 	if !ok {
 		return false
@@ -295,7 +342,7 @@ func containsSessionCheckHandler(entry any) bool {
 	}
 	for _, raw := range handlers {
 		handler, ok := raw.(map[string]any)
-		if ok && handler["type"] == "mcp_tool" && handler["server"] == mcpServerName && handler["tool"] == "session_check" {
+		if ok && handler["type"] == "mcp_tool" && handler["server"] == mcpServerName && handler["tool"] == tool {
 			return true
 		}
 	}
@@ -383,14 +430,21 @@ func inspectHookBootstrap(projectRoot string) InstallState {
 		}
 		return InstallInvalid
 	}
-	withoutHook, err := renderClaudeSettings(data, false)
+	withHooks, err := renderClaudeSettings(data, true)
 	if err != nil {
 		return InstallInvalid
 	}
-	if bytes.Equal(data, withoutHook) {
+	withoutHooks, err := renderClaudeSettings(data, false)
+	if err != nil {
+		return InstallInvalid
+	}
+	if bytes.Equal(data, withHooks) {
+		return InstallInstalled
+	}
+	if bytes.Equal(data, withoutHooks) {
 		return InstallNotInstalled
 	}
-	return InstallInstalled
+	return InstallInvalid
 }
 
 func atomicWriteBootstrap(path string, data []byte, mode os.FileMode) error {

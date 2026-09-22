@@ -31,6 +31,7 @@ type Room struct {
 	eventCursor         int64
 	cursorSet           bool
 	pendingInstructions []connectorchat.Instruction
+	status              AgentStatus
 }
 
 type session struct {
@@ -47,7 +48,9 @@ func New(parent context.Context, options Options) (*Room, error) {
 		return nil, err
 	}
 	roomCtx, cancel := context.WithCancel(parent)
-	room := &Room{options: options, cancel: cancel}
+	room := &Room{options: options, cancel: cancel, status: AgentStatus{
+		AvailabilityState: options.AvailabilityState, WorkState: options.WorkState,
+	}}
 	if err := room.establish(parent, 0, false); err != nil {
 		cancel()
 		return nil, err
@@ -166,15 +169,38 @@ func (room *Room) bootstrap(parent context.Context) (*http.Client, connectorchat
 }
 
 func (room *Room) statusBody() []byte {
+	room.mu.RLock()
+	status := room.status
+	room.mu.RUnlock()
+	availability := map[string]any{
+		"state":       status.AvailabilityState,
+		"evidence_at": time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if status.ReasonCode != "" {
+		availability["reason_code"] = status.ReasonCode
+	}
+	if status.Summary != "" {
+		availability["summary"] = status.Summary
+	}
 	body, _ := json.Marshal(map[string]any{
-		"methods": room.options.Methods,
-		"availability": map[string]any{
-			"state":       room.options.AvailabilityState,
-			"evidence_at": time.Now().UTC().Format(time.RFC3339Nano),
-		},
-		"work_state": room.options.WorkState,
+		"methods":      room.options.Methods,
+		"availability": availability,
+		"work_state":   status.WorkState,
 	})
 	return body
+}
+
+// UpdateStatus records one structured harness observation and publishes it to
+// the room. The observation is retained for heartbeats until a newer harness
+// event replaces it; MCP process loss independently makes the member offline.
+func (room *Room) UpdateStatus(ctx context.Context, status AgentStatus) error {
+	if err := status.validate(); err != nil {
+		return err
+	}
+	room.mu.Lock()
+	room.status = status
+	room.mu.Unlock()
+	return room.do(ctx, http.MethodPut, "/v1/session/agent-status", room.statusBody(), nil, nil)
 }
 
 func (room *Room) Attachment() connectorchat.Attachment {

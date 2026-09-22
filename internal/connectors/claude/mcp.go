@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -103,6 +104,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: statusDescription}, connector.status)
 	if connector.byoc {
 		mcp.AddTool(server, &mcp.Tool{Name: "session_check", Description: "Verify a Claude SessionStart transition against this MCP process identity. A mismatch detaches and fails closed; it never rebinds automatically."}, connector.sessionCheck)
+		mcp.AddTool(server, &mcp.Tool{Name: "session_event", Description: "Record one Claude root-session lifecycle event for Teamup availability. Calls for subagents are ignored."}, connector.sessionEvent)
 	}
 	connectorchat.AddTools(server, connectorchat.ToolHandlers{
 		RoomSnapshot: connector.roomSnapshot, History: connector.history, Inbox: connector.inbox,
@@ -172,8 +174,11 @@ type statusOutput struct {
 
 func (connector *Connector) status(ctx context.Context, _ *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, statusOutput, error) {
 	room, err := connector.boundRoom()
-	if err != nil && connector.byoc {
-		room, err = connector.onboardBYOC()
+	if connector.byoc {
+		room, err = connector.onboardedRoom()
+		if err != nil {
+			room, err = connector.onboardBYOC()
+		}
 	}
 	if err != nil {
 		if connector.byoc {
@@ -209,12 +214,110 @@ type sessionCheckOutput struct {
 }
 
 func (connector *Connector) sessionCheck(ctx context.Context, _ *mcp.CallToolRequest, input sessionCheckInput) (*mcp.CallToolResult, sessionCheckOutput, error) {
-	canonical, err := canonicalSubject(input.NativeSubject)
-	if err != nil || canonical != input.NativeSubject {
-		return nil, sessionCheckOutput{}, errors.New("native_subject must be a canonical Claude session UUID")
+	if err := connector.verifyNativeSubject(ctx, input.NativeSubject); err != nil {
+		return nil, sessionCheckOutput{}, err
 	}
-	if input.NativeSubject == connector.expectedSubject {
-		return nil, sessionCheckOutput{Matched: true, NativeSubject: input.NativeSubject}, nil
+	return nil, sessionCheckOutput{Matched: true, NativeSubject: input.NativeSubject}, nil
+}
+
+type sessionEventInput struct {
+	NativeSubject string `json:"native_subject" jsonschema:"canonical session UUID supplied by Claude hook input"`
+	Event         string `json:"event" jsonschema:"Teamup-owned Claude lifecycle event name"`
+	AgentID       string `json:"agent_id,omitempty" jsonschema:"Claude subagent ID when this event originated inside a subagent"`
+	Error         string `json:"error,omitempty" jsonschema:"structured Claude StopFailure error type"`
+}
+
+type sessionEventOutput struct {
+	Observed bool `json:"observed"`
+	Root     bool `json:"root"`
+}
+
+func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolRequest, input sessionEventInput) (*mcp.CallToolResult, sessionEventOutput, error) {
+	if err := connector.verifyNativeSubject(ctx, input.NativeSubject); err != nil {
+		return nil, sessionEventOutput{}, err
+	}
+	if input.AgentID != "" {
+		return nil, sessionEventOutput{Observed: false, Root: false}, nil
+	}
+	status, err := claudeEventStatus(input.Event, input.Error)
+	if err != nil {
+		return nil, sessionEventOutput{}, err
+	}
+	room, err := connector.bind()
+	if err != nil {
+		return nil, sessionEventOutput{}, err
+	}
+	updater, ok := room.(interface {
+		UpdateStatus(context.Context, localroom.AgentStatus) error
+	})
+	if !ok {
+		return nil, sessionEventOutput{}, errors.New("Claude BYOC room cannot publish native status")
+	}
+	if err := updater.UpdateStatus(ctx, status); err != nil {
+		return nil, sessionEventOutput{}, err
+	}
+	return nil, sessionEventOutput{Observed: true, Root: true}, nil
+}
+
+func claudeEventStatus(event, failure string) (localroom.AgentStatus, error) {
+	switch event {
+	case "user_prompt_submit", "post_tool_use", "post_tool_use_failure", "permission_denied":
+		if failure != "" {
+			return localroom.AgentStatus{}, errors.New("non-failure Claude event cannot contain an error type")
+		}
+		return localroom.AgentStatus{AvailabilityState: "available", WorkState: "working"}, nil
+	case "permission_request":
+		if failure != "" {
+			return localroom.AgentStatus{}, errors.New("permission request cannot contain an error type")
+		}
+		return localroom.AgentStatus{AvailabilityState: "available", WorkState: "waiting"}, nil
+	case "stop":
+		if failure != "" {
+			return localroom.AgentStatus{}, errors.New("stop cannot contain an error type")
+		}
+		return localroom.AgentStatus{AvailabilityState: "available", WorkState: "idle"}, nil
+	case "stop_failure":
+		return claudeFailureStatus(failure)
+	default:
+		return localroom.AgentStatus{}, errors.New("unsupported Claude session event")
+	}
+}
+
+func claudeFailureStatus(failure string) (localroom.AgentStatus, error) {
+	status := localroom.AgentStatus{AvailabilityState: "unavailable", WorkState: "idle"}
+	switch failure {
+	case "rate_limit":
+		status.ReasonCode, status.Summary = "rate_limited", "Claude reported a rate limit."
+	case "authentication_failed", "oauth_org_not_allowed", "cloud_credential_error":
+		status.ReasonCode, status.Summary = "authentication_required", "Claude authentication is unavailable."
+	case "account_on_hold":
+		status.ReasonCode, status.Summary = "account_unavailable", "Claude reported that the account is on hold."
+	case "billing_error":
+		status.ReasonCode, status.Summary = "billing_error", "Claude reported a billing error."
+	case "model_not_found":
+		status.ReasonCode, status.Summary = "model_unavailable", "Claude reported that the selected model is unavailable."
+	case "overloaded", "server_error":
+		status.AvailabilityState = "degraded"
+		status.ReasonCode, status.Summary = "provider_unavailable", "Claude reported a provider-side availability failure."
+	case "invalid_request", "max_output_tokens":
+		status.AvailabilityState = "available"
+		status.ReasonCode, status.Summary = "turn_failed", "Claude ended the turn without completing it."
+	case "unknown":
+		status.AvailabilityState = "unknown"
+		status.ReasonCode, status.Summary = "unknown_failure", "Claude reported an unclassified turn failure."
+	default:
+		return localroom.AgentStatus{}, errors.New("unsupported Claude StopFailure error type")
+	}
+	return status, nil
+}
+
+func (connector *Connector) verifyNativeSubject(ctx context.Context, subject string) error {
+	canonical, err := canonicalSubject(subject)
+	if err != nil || canonical != subject {
+		return errors.New("native_subject must be a canonical Claude session UUID")
+	}
+	if subject == connector.expectedSubject {
+		return nil
 	}
 	connector.mu.Lock()
 	connector.stale = true
@@ -227,7 +330,7 @@ func (connector *Connector) sessionCheck(ctx context.Context, _ *mcp.CallToolReq
 		defer cancel()
 		_ = room.Close(closeCtx)
 	}
-	return nil, sessionCheckOutput{}, errors.New("Claude changed conversations inside the running MCP process; reload Teamup MCP or restart Claude before using room tools")
+	return errors.New("Claude changed conversations inside the running MCP process; reload Teamup MCP or restart Claude before using room tools")
 }
 
 func (connector *Connector) startDeliveries(room Room) error {

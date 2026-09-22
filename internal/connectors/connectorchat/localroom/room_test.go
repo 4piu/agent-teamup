@@ -125,6 +125,14 @@ func TestStatusAndInstructionProjection(t *testing.T) {
 	if !ok || len(methods) != 1 || status["work_state"] != "unknown" {
 		t.Fatalf("status = %#v", status)
 	}
+	room.status = AgentStatus{AvailabilityState: "unavailable", ReasonCode: "rate_limited", Summary: "Harness reported a rate limit.", WorkState: "idle"}
+	if err := json.Unmarshal(room.statusBody(), &status); err != nil {
+		t.Fatal(err)
+	}
+	availability := status["availability"].(map[string]any)
+	if status["work_state"] != "idle" || availability["state"] != "unavailable" || availability["reason_code"] != "rate_limited" {
+		t.Fatalf("dynamic status = %#v", status)
+	}
 	room.attachment.Instructions = []connectorchat.Instruction{
 		{ChannelID: "chn_global", Text: "old", Revision: 1},
 		{ChannelID: "chn_removed", Text: "remove", Revision: 1},
@@ -166,6 +174,7 @@ func testRoom(client *http.Client) *Room {
 		attachment: connectorchat.Attachment{MemberID: "mem_test", NativeSubject: options.Subject},
 		session:    session{client: client, handle: "ses_test", generation: 1},
 		options:    options,
+		status:     AgentStatus{AvailabilityState: options.AvailabilityState, WorkState: options.WorkState},
 		connected:  true,
 	}
 }

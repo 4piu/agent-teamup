@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -38,7 +39,9 @@ func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
 		}
 	}
 	settings, err := os.ReadFile(settingsPath)
-	if err != nil || !bytes.Contains(settings, []byte(`"tool": "session_check"`)) || !bytes.Contains(settings, []byte(`"Stop"`)) {
+	if err != nil || !bytes.Contains(settings, []byte(`"tool": "session_check"`)) ||
+		!bytes.Contains(settings, []byte(`"tool": "session_event"`)) || !bytes.Contains(settings, []byte(`"UserPromptSubmit"`)) ||
+		!bytes.Contains(settings, []byte(`"StopFailure"`)) || !bytes.Contains(settings, []byte(`"Stop"`)) {
 		t.Fatalf("installed settings = %s, %v", settings, err)
 	}
 	if InspectBootstrap(root) != InstallInstalled {
@@ -71,7 +74,8 @@ func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
 		t.Fatalf("uninstalled config = %s", removed)
 	}
 	removedSettings, err := os.ReadFile(settingsPath)
-	if err != nil || bytes.Contains(removedSettings, []byte("session_check")) || !bytes.Contains(removedSettings, []byte(`"Stop"`)) || !bytes.Contains(removedSettings, []byte(`"other": "keep"`)) {
+	if err != nil || bytes.Contains(removedSettings, []byte("session_check")) || bytes.Contains(removedSettings, []byte("session_event")) ||
+		!bytes.Contains(removedSettings, []byte(`"Stop"`)) || !bytes.Contains(removedSettings, []byte(`"other": "keep"`)) {
 		t.Fatalf("uninstalled settings = %s, %v", removedSettings, err)
 	}
 	if InspectBootstrap(root) != InstallNotInstalled {
@@ -131,6 +135,23 @@ func TestBootstrapRejectsConflictingSessionCheckHook(t *testing.T) {
 	}
 }
 
+func TestBootstrapRejectsConflictingSessionEventHook(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	settings := `{"hooks":{"Stop":[{"hooks":[{"type":"mcp_tool","server":"teamup","tool":"session_event","input":{}}]}]}}`
+	if err := os.WriteFile(filepath.Join(root, ".claude", "settings.json"), []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PlanBootstrap(root, "/opt/teamup/bin/teamup"); err == nil {
+		t.Fatal("conflicting session-event hook unexpectedly accepted")
+	}
+	if InspectBootstrap(root) != InstallInvalid {
+		t.Fatalf("state = %s", InspectBootstrap(root))
+	}
+}
+
 func TestBootstrapCanReplaceOwnedExecutablePath(t *testing.T) {
 	root := t.TempDir()
 	first, err := PlanBootstrap(root, "/old/teamup")
@@ -153,5 +174,41 @@ func TestBootstrapCanReplaceOwnedExecutablePath(t *testing.T) {
 	}
 	if bytes.Contains(data, []byte("/old/teamup")) || !bytes.Contains(data, []byte("/new/teamup")) {
 		t.Fatalf("updated config = %s", data)
+	}
+}
+
+func TestBootstrapTreatsLegacyPartialHookSetAsRepairableInvalid(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mcp, err := renderMCPConfig(nil, "/opt/teamup/bin/teamup", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".mcp.json"), mcp, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacy := map[string]any{"hooks": map[string]any{"SessionStart": []any{claudeSessionCheckHook()}}}
+	data, err := json.MarshalIndent(legacy, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = append(data, '\n')
+	if err := os.WriteFile(filepath.Join(root, ".claude", "settings.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if state := InspectBootstrap(root); state != InstallInvalid {
+		t.Fatalf("legacy partial state = %s", state)
+	}
+	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(plan); err != nil {
+		t.Fatal(err)
+	}
+	if state := InspectBootstrap(root); state != InstallInstalled {
+		t.Fatalf("repaired state = %s", state)
 	}
 }

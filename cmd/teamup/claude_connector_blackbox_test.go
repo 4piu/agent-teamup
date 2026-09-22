@@ -70,6 +70,9 @@ func TestClaudeBootstrapAndAuthorizationBlackBox(t *testing.T) {
 	settingsPath := filepath.Join(projectPath, ".claude", "settings.json")
 	firstSettings, err := os.ReadFile(settingsPath)
 	if err != nil || !bytes.Contains(firstSettings, []byte(`"tool": "session_check"`)) ||
+		!bytes.Contains(firstSettings, []byte(`"tool": "session_event"`)) ||
+		!bytes.Contains(firstSettings, []byte(`"UserPromptSubmit"`)) ||
+		!bytes.Contains(firstSettings, []byte(`"StopFailure"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"native_subject": "${session_id}"`)) {
 		t.Fatalf("Claude hook bootstrap = %s, %v", firstSettings, err)
 	}
@@ -104,7 +107,7 @@ func TestClaudeBootstrapAndAuthorizationBlackBox(t *testing.T) {
 		t.Fatalf("Claude MCP uninstall = %s, %v", removedMCP, err)
 	}
 	removedSettings, err := os.ReadFile(settingsPath)
-	if err != nil || bytes.Contains(removedSettings, []byte(`"session_check"`)) {
+	if err != nil || bytes.Contains(removedSettings, []byte(`"session_check"`)) || bytes.Contains(removedSettings, []byte(`"session_event"`)) {
 		t.Fatalf("Claude hook uninstall = %s, %v", removedSettings, err)
 	}
 }

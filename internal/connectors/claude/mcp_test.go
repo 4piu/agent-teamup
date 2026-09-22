@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -27,6 +28,7 @@ type fakeRoom struct {
 	ensureCalls int
 	sendCalls   int
 	closed      int
+	statuses    []localroom.AgentStatus
 }
 
 func (room *fakeRoom) Attachment() connectorchat.Attachment { return room.attachment }
@@ -71,6 +73,13 @@ func (room *fakeRoom) Close(context.Context) error {
 	room.mu.Lock()
 	defer room.mu.Unlock()
 	room.closed++
+	return nil
+}
+
+func (room *fakeRoom) UpdateStatus(_ context.Context, status localroom.AgentStatus) error {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	room.statuses = append(room.statuses, status)
 	return nil
 }
 
@@ -184,6 +193,73 @@ func TestBYOCSessionTransitionMismatchFailsClosed(t *testing.T) {
 	}
 	if snapshot := callTool(t, client, "room_snapshot", map[string]any{}); !snapshot.IsError {
 		t.Fatalf("stale snapshot unexpectedly succeeded: %+v", snapshot)
+	}
+}
+
+func TestBYOCRootSessionEventsPublishStructuredStatus(t *testing.T) {
+	room := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude_byoc", NativeSubject: testSessionID}}
+	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) {
+		return room, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	for _, event := range []map[string]any{
+		{"native_subject": testSessionID, "event": "user_prompt_submit"},
+		{"native_subject": testSessionID, "event": "permission_request"},
+		{"native_subject": testSessionID, "event": "post_tool_use"},
+		{"native_subject": testSessionID, "event": "stop"},
+		{"native_subject": testSessionID, "event": "stop_failure", "error": "rate_limit"},
+	} {
+		result := callTool(t, client, "session_event", event)
+		if result.IsError {
+			t.Fatalf("event %#v = %+v", event, result)
+		}
+	}
+	room.mu.Lock()
+	statuses := append([]localroom.AgentStatus(nil), room.statuses...)
+	room.mu.Unlock()
+	if len(statuses) != 5 || statuses[0].WorkState != "working" || statuses[1].WorkState != "waiting" ||
+		statuses[3].WorkState != "idle" || statuses[4].AvailabilityState != "unavailable" || statuses[4].ReasonCode != "rate_limited" {
+		t.Fatalf("statuses = %#v", statuses)
+	}
+	ignored := callTool(t, client, "session_event", map[string]any{
+		"native_subject": testSessionID, "event": "post_tool_use", "agent_id": "agent-sub",
+	})
+	body, ok := ignored.StructuredContent.(map[string]any)
+	if ignored.IsError || !ok || body["observed"] != false || body["root"] != false {
+		t.Fatalf("ignored subagent event = %+v body=%#v", ignored, ignored.StructuredContent)
+	}
+	room.mu.Lock()
+	count := len(room.statuses)
+	room.mu.Unlock()
+	if count != 5 {
+		t.Fatalf("subagent event published status; count = %d", count)
+	}
+}
+
+func TestBYOCSessionEventRejectsIdentityAndVocabularyDrift(t *testing.T) {
+	room := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude_byoc", NativeSubject: testSessionID}}
+	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	for _, input := range []map[string]any{
+		{"native_subject": testSessionID, "event": "invented"},
+		{"native_subject": testSessionID, "event": "stop_failure", "error": "invented"},
+		{"native_subject": testSessionID, "event": "stop", "error": "rate_limit"},
+	} {
+		if result := callTool(t, client, "session_event", input); !result.IsError {
+			t.Fatalf("invalid event unexpectedly accepted: %#v", input)
+		}
+	}
+	if result := callTool(t, client, "session_event", map[string]any{"native_subject": otherSessionID, "event": "stop"}); !result.IsError {
+		t.Fatal("mismatched event identity unexpectedly accepted")
+	}
+	if result := callTool(t, client, "status", map[string]any{}); !result.IsError {
+		t.Fatal("identity mismatch did not stale connector")
 	}
 }
 
