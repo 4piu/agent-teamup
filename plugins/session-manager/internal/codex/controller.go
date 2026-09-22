@@ -452,6 +452,46 @@ func (c *Controller) NextNotification(ctx context.Context) (Notification, error)
 	}
 }
 
+// NotificationCursor returns the latest sequence already observed by this
+// controller. WaitNotificationAfter is non-destructive, so a background state
+// observer cannot steal terminal notifications from request-specific waiters.
+func (c *Controller) NotificationCursor() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.notificationSequence
+}
+
+func (c *Controller) WaitNotificationAfter(ctx context.Context, cursor uint64) (Notification, error) {
+	for {
+		c.mu.Lock()
+		if cursor > c.notificationSequence {
+			c.mu.Unlock()
+			return Notification{}, &ControllerError{Kind: ErrorProtocol, Method: "notification", Message: "notification cursor is ahead of the controller"}
+		}
+		if len(c.notificationHistory) > 0 && c.notificationHistory[0].Sequence > cursor+1 {
+			c.mu.Unlock()
+			return Notification{}, &ControllerError{Kind: ErrorProtocol, Method: "notification", Message: "notification history has an observation gap"}
+		}
+		for _, event := range c.notificationHistory {
+			if event.Sequence > cursor {
+				c.mu.Unlock()
+				return event, nil
+			}
+		}
+		terminal := c.terminalErr
+		notify := c.notify
+		c.mu.Unlock()
+		if terminal != nil {
+			return Notification{}, &ControllerError{Kind: ErrorTransport, Method: "notification", Message: "transport ended", Cause: terminal}
+		}
+		select {
+		case <-ctx.Done():
+			return Notification{}, &ControllerError{Kind: ErrorTimeout, Method: "notification", Message: ctx.Err().Error(), Cause: ctx.Err()}
+		case <-notify:
+		}
+	}
+}
+
 // Stderr returns the bounded diagnostic tail captured from the owned process.
 // A caller must redact it before including it in a public result.
 func (c *Controller) Stderr() string { return c.stderr.String() }

@@ -708,6 +708,25 @@ func TestValidationRejectsIdentityAndPathDrift(t *testing.T) {
 	}
 }
 
+func TestNotificationObservationIsNonDestructiveAndGapAware(t *testing.T) {
+	controller := &Controller{
+		notify: make(chan struct{}), notificationSequence: 3,
+		notifications:       []Notification{{Sequence: 2, Method: "turn/started"}, {Sequence: 3, Method: "turn/completed"}},
+		notificationHistory: []Notification{{Sequence: 2, Method: "turn/started"}, {Sequence: 3, Method: "turn/completed"}},
+	}
+	if cursor := controller.NotificationCursor(); cursor != 3 {
+		t.Fatalf("cursor=%d", cursor)
+	}
+	observed, err := controller.WaitNotificationAfter(testContext(t), 1)
+	if err != nil || observed.Sequence != 2 || observed.Method != "turn/started" || len(controller.notifications) != 2 {
+		t.Fatalf("observed=%+v err=%v queued=%+v", observed, err, controller.notifications)
+	}
+	controller.notificationHistory = []Notification{{Sequence: 3, Method: "turn/completed"}}
+	if _, err = controller.WaitNotificationAfter(testContext(t), 1); err == nil {
+		t.Fatal("notification history gap was accepted")
+	}
+}
+
 func TestThreadIdentityRequiresPinnedRootEvidence(t *testing.T) {
 	workspace := privateDir(t)
 	id := "00000000-0000-7000-8000-000000000002"
