@@ -18,7 +18,15 @@ func TestLiveCodexActiveControls(t *testing.T) {
 	if os.Getenv("TEAMUP_RUN_CODEX_ACTIVE_CONTROLS_LIVE") != "1" {
 		t.Skip("set TEAMUP_RUN_CODEX_ACTIVE_CONTROLS_LIVE=1 to run the account-backed Codex control gate")
 	}
-	binary, err := exec.LookPath("codex")
+	binaryName := os.Getenv("TEAMUP_CODEX_ACTIVE_CONTROLS_BINARY")
+	if binaryName == "" {
+		binaryName = "codex"
+	}
+	expectedVersion := os.Getenv("TEAMUP_CODEX_ACTIVE_CONTROLS_VERSION")
+	if expectedVersion == "" {
+		expectedVersion = PinnedVersion
+	}
+	binary, err := exec.LookPath(binaryName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +34,7 @@ func TestLiveCodexActiveControls(t *testing.T) {
 	gateCtx, cancelGate := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancelGate()
 	controller, err := Launch(gateCtx, LaunchOptions{
-		Executable: binary, Args: []string{"app-server"}, Directory: workspace, Environment: os.Environ(), CloseGrace: 3 * time.Second,
+		Executable: binary, Args: []string{"app-server"}, Directory: workspace, Environment: os.Environ(), ExpectedVersion: expectedVersion, CloseGrace: 3 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -94,9 +102,20 @@ func TestLiveCodexActiveControls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, wrongInterruptErr := controller.Interrupt(gateCtx, thread.Thread.ID, wrongTurn)
+	wrongInterruptCtx, cancelWrongInterrupt := context.WithTimeout(gateCtx, 5*time.Second)
+	_, wrongInterruptErr := controller.Interrupt(wrongInterruptCtx, thread.Thread.ID, wrongTurn)
+	cancelWrongInterrupt()
 	wrongInterrupt, ok := AsControllerError(wrongInterruptErr)
 	if !ok || !wrongInterrupt.DefiniteNoEffect || wrongInterrupt.OutcomeUnknown {
+		observationCtx, cancelObservation := context.WithTimeout(gateCtx, 5*time.Second)
+		actual, actualErr := controller.WaitTurnTerminal(observationCtx, thread.Thread.ID, second.ID)
+		cancelObservation()
+		if actualErr == nil {
+			t.Fatalf("wrong-turn interrupt affected the actual turn: actual=%+v rejection=%+v err=%v", actual, wrongInterrupt, wrongInterruptErr)
+		}
+		cleanupCtx, cancelCleanup := context.WithTimeout(gateCtx, 10*time.Second)
+		_, _ = controller.Interrupt(cleanupCtx, thread.Thread.ID, second.ID)
+		cancelCleanup()
 		t.Fatalf("wrong-turn interrupt was not a definite no-effect rejection: %+v err=%v", wrongInterrupt, wrongInterruptErr)
 	}
 	interrupted, err := controller.Interrupt(gateCtx, thread.Thread.ID, second.ID)

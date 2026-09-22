@@ -73,7 +73,7 @@ type threadPageFetcher func(context.Context, string, *string) (threadListPage, e
 // returns the one pinned root thread matching reference. It never resumes or
 // otherwise mutates the selected thread.
 func (c *Controller) ResolveThreadReference(ctx context.Context, cwd, reference string) (Thread, error) {
-	return resolveThreadReference(ctx, cwd, reference, func(ctx context.Context, cwd string, cursor *string) (threadListPage, error) {
+	return resolveThreadReferenceVersion(ctx, cwd, reference, c.version(), func(ctx context.Context, cwd string, cursor *string) (threadListPage, error) {
 		var response threadListPage
 		if err := c.call(ctx, "thread/list", threadListParameters(cwd, cursor), &response, false); err != nil {
 			return threadListPage{}, err
@@ -99,6 +99,10 @@ func threadListParameters(cwd string, cursor *string) map[string]any {
 }
 
 func resolveThreadReference(ctx context.Context, cwd, reference string, fetch threadPageFetcher) (Thread, error) {
+	return resolveThreadReferenceVersion(ctx, cwd, reference, PinnedVersion, fetch)
+}
+
+func resolveThreadReferenceVersion(ctx context.Context, cwd, reference, expectedVersion string, fetch threadPageFetcher) (Thread, error) {
 	if err := validateCanonicalDirectory(cwd); err != nil {
 		return Thread{}, errors.New("thread catalog cwd must be canonical and absolute")
 	}
@@ -127,7 +131,7 @@ func resolveThreadReference(ctx context.Context, cwd, reference string, fetch th
 			return Thread{}, threadCatalogProtocolError("thread catalog exceeds adapter bound")
 		}
 		for _, raw := range page.Data {
-			thread, err := decodeThreadListItem(raw, cwd)
+			thread, err := decodeThreadListItemVersion(raw, cwd, expectedVersion)
 			if err != nil {
 				return Thread{}, err
 			}
@@ -180,6 +184,10 @@ func resolveThreadReference(ctx context.Context, cwd, reference string, fetch th
 }
 
 func decodeThreadListItem(raw json.RawMessage, cwd string) (Thread, error) {
+	return decodeThreadListItemVersion(raw, cwd, PinnedVersion)
+}
+
+func decodeThreadListItemVersion(raw json.RawMessage, cwd, expectedVersion string) (Thread, error) {
 	var fields map[string]json.RawMessage
 	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil || fields == nil {
 		return Thread{}, threadCatalogProtocolError("thread catalog contains an invalid entry")
@@ -189,7 +197,7 @@ func decodeThreadListItem(raw json.RawMessage, cwd string) (Thread, error) {
 			return Thread{}, threadCatalogProtocolError("thread catalog contains an incomplete entry")
 		}
 	}
-	thread, err := decodeThread(raw, "", cwd)
+	thread, err := decodeThreadVersion(raw, "", cwd, expectedVersion)
 	if err != nil {
 		return Thread{}, threadCatalogProtocolError("thread catalog contains an invalid entry")
 	}

@@ -54,11 +54,12 @@ func (runtime *LocalCodexRuntime) Launch(ctx context.Context, profile config.Pro
 		return nil, errors.New("prepared Codex executable is required")
 	}
 	return codex.Launch(ctx, codex.LaunchOptions{
-		Executable:  profile.CodexBinary,
-		Args:        []string{"app-server"},
-		Directory:   profile.Workspace,
-		Environment: append([]string(nil), runtime.environment...),
-		CloseGrace:  runtime.closeGrace,
+		Executable:      profile.CodexBinary,
+		Args:            []string{"app-server"},
+		Directory:       profile.Workspace,
+		Environment:     append([]string(nil), runtime.environment...),
+		ExpectedVersion: profile.SupportedVersion,
+		CloseGrace:      runtime.closeGrace,
 	})
 }
 

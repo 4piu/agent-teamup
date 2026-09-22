@@ -31,11 +31,12 @@ var (
 )
 
 type LaunchOptions struct {
-	Executable  string
-	Args        []string
-	Directory   string
-	Environment []string
-	CloseGrace  time.Duration
+	Executable      string
+	Args            []string
+	Directory       string
+	Environment     []string
+	ExpectedVersion string
+	CloseGrace      time.Duration
 }
 
 type rpcResponse struct {
@@ -71,6 +72,7 @@ type Controller struct {
 	closeOnce            sync.Once
 	closeErr             error
 	observed             map[string]ControllerObservation
+	expectedVersion      string
 }
 
 func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
@@ -82,6 +84,13 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	}
 	if options.CloseGrace > 30*time.Second {
 		return nil, errors.New("close grace exceeds 30 seconds")
+	}
+	expectedVersion := options.ExpectedVersion
+	if expectedVersion == "" {
+		expectedVersion = PinnedVersion
+	}
+	if !validExactVersion(expectedVersion) {
+		return nil, errors.New("exact expected Codex version is invalid")
 	}
 	cmd := exec.Command(options.Executable, options.Args...)
 	cmd.Dir = options.Directory
@@ -104,7 +113,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	controller := &Controller{cmd: cmd, stdin: stdin, nextID: 1, pending: make(map[string]chan pendingResponse), notify: make(chan struct{}), wait: make(chan error, 1), done: make(chan struct{}), closeGrace: options.CloseGrace, stderr: &boundedBuffer{limit: maximumStderr}, observed: make(map[string]ControllerObservation)}
+	controller := &Controller{cmd: cmd, stdin: stdin, nextID: 1, pending: make(map[string]chan pendingResponse), notify: make(chan struct{}), wait: make(chan error, 1), done: make(chan struct{}), closeGrace: options.CloseGrace, stderr: &boundedBuffer{limit: maximumStderr}, observed: make(map[string]ControllerObservation), expectedVersion: expectedVersion}
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -126,7 +135,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 		controller.Close(context.Background())
 		return nil, err
 	}
-	if !hasExactVersion(initialized.UserAgent, PinnedVersion) || initialized.PlatformOs != "linux" || !filepath.IsAbs(initialized.CodexHome) {
+	if !hasExactVersion(initialized.UserAgent, expectedVersion) || initialized.PlatformOs != "linux" || !filepath.IsAbs(initialized.CodexHome) {
 		controller.Close(context.Background())
 		return nil, &ControllerError{Kind: ErrorProtocol, Method: "initialize", Message: "incompatible App Server identity"}
 	}
@@ -135,6 +144,24 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 		return nil, err
 	}
 	return controller, nil
+}
+
+func validExactVersion(value string) bool {
+	parts := strings.Split(value, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || len(part) > 6 {
+			return false
+		}
+		for _, character := range part {
+			if character < '0' || character > '9' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 type controllerEnvelope struct {
@@ -165,7 +192,7 @@ func (c *Controller) Start(ctx context.Context, options StartOptions) (Controlle
 	if err := c.call(ctx, "thread/start", params, &envelope, true); err != nil {
 		return ControllerObservation{}, err
 	}
-	observation, err := decodeObservation(envelope, "", options.CWD, options.Model, options.ReasoningEffort, options.Sandbox)
+	observation, err := decodeObservation(envelope, "", options.CWD, options.Model, options.ReasoningEffort, options.Sandbox, c.version())
 	if err != nil {
 		return ControllerObservation{}, effectProtocolError(err)
 	}
@@ -194,7 +221,7 @@ func (c *Controller) Resume(ctx context.Context, options ResumeOptions) (Control
 	if err := c.call(ctx, "thread/resume", params, &envelope, true); err != nil {
 		return ControllerObservation{}, err
 	}
-	observation, err := decodeObservation(envelope, options.ThreadID, options.CWD, options.Model, options.ReasoningEffort, options.Sandbox)
+	observation, err := decodeObservation(envelope, options.ThreadID, options.CWD, options.Model, options.ReasoningEffort, options.Sandbox, c.version())
 	if err != nil {
 		return ControllerObservation{}, effectProtocolError(err)
 	}
@@ -214,7 +241,14 @@ func (c *Controller) Read(ctx context.Context, threadID string, includeTurns boo
 	if err := c.call(ctx, "thread/read", map[string]any{"threadId": threadID, "includeTurns": includeTurns}, &envelope, false); err != nil {
 		return Thread{}, err
 	}
-	return decodeThread(envelope.Thread, threadID, "")
+	return decodeThreadVersion(envelope.Thread, threadID, "", c.version())
+}
+
+func (c *Controller) version() string {
+	if c.expectedVersion != "" {
+		return c.expectedVersion
+	}
+	return PinnedVersion
 }
 
 // HasDurableUserItem checks the persisted thread projection for the exact
@@ -557,8 +591,12 @@ func (c *Controller) fail(err error) {
 }
 
 func decodeThread(raw json.RawMessage, wantedID, wantedCWD string) (Thread, error) {
+	return decodeThreadVersion(raw, wantedID, wantedCWD, PinnedVersion)
+}
+
+func decodeThreadVersion(raw json.RawMessage, wantedID, wantedCWD, expectedVersion string) (Thread, error) {
 	var thread Thread
-	if len(raw) == 0 || json.Unmarshal(raw, &thread) != nil || !canonicalID.MatchString(thread.ID) || thread.SessionID != thread.ID || thread.CLIVersion != PinnedVersion || !validRootSource(thread.Source) || thread.ParentThreadID != nil || validateCanonicalDirectory(thread.CWD) != nil {
+	if len(raw) == 0 || json.Unmarshal(raw, &thread) != nil || !canonicalID.MatchString(thread.ID) || thread.SessionID != thread.ID || thread.CLIVersion != expectedVersion || !validRootSource(thread.Source) || thread.ParentThreadID != nil || validateCanonicalDirectory(thread.CWD) != nil {
 		return Thread{}, &ControllerError{Kind: ErrorProtocol, Message: "invalid thread response"}
 	}
 	if wantedID != "" && thread.ID != wantedID {
@@ -596,8 +634,8 @@ func validRootSource(source string) bool {
 	}
 }
 
-func decodeObservation(envelope controllerEnvelope, wantedID, wantedCWD, wantedModel, wantedEffort, wantedSandbox string) (ControllerObservation, error) {
-	thread, err := decodeThread(envelope.Thread, wantedID, wantedCWD)
+func decodeObservation(envelope controllerEnvelope, wantedID, wantedCWD, wantedModel, wantedEffort, wantedSandbox, expectedVersion string) (ControllerObservation, error) {
+	thread, err := decodeThreadVersion(envelope.Thread, wantedID, wantedCWD, expectedVersion)
 	if err != nil {
 		return ControllerObservation{}, err
 	}
