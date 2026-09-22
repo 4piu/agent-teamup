@@ -1,10 +1,13 @@
 package manager
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 )
 
@@ -75,6 +78,46 @@ func TestLocalRuntimeOwnsShortPrivateControlDirectory(t *testing.T) {
 	}
 	if _, err = os.Stat(parent); !os.IsNotExist(err) {
 		t.Fatalf("runtime directory remains: %v", err)
+	}
+}
+
+func TestLocalRuntimeSelectsAttachableCodexLauncherOnlyWhenOptedIn(t *testing.T) {
+	directory := t.TempDir()
+	managerExecutable := executableFixture(t, directory, "manager")
+	codexExecutable := executableFixture(t, directory, "codex")
+	runtime, err := NewLocalCodexRuntime(managerExecutable, []string{"PATH=" + directory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdioCalled, unixCalled := 0, 0
+	launchResult := errors.New("captured launch")
+	checkOptions := func(options codex.LaunchOptions) {
+		if options.Executable != codexExecutable || len(options.Args) != 1 || options.Args[0] != "app-server" ||
+			options.Directory != directory || options.ExpectedVersion != config.CodexPinnedVersion ||
+			options.ConnectTimeout != runtime.connectTimeout || options.CloseGrace != runtime.closeGrace {
+			t.Fatalf("launch options=%+v", options)
+		}
+	}
+	runtime.launchStdio = func(_ context.Context, options codex.LaunchOptions) (*codex.Controller, error) {
+		stdioCalled++
+		checkOptions(options)
+		return nil, launchResult
+	}
+	runtime.launchUnix = func(_ context.Context, options codex.LaunchOptions) (*codex.Controller, error) {
+		unixCalled++
+		checkOptions(options)
+		return nil, launchResult
+	}
+	profile := config.Profile{
+		Adapter: config.CodexAdapterID, SupportedVersion: config.CodexPinnedVersion,
+		Workspace: directory, CodexBinary: codexExecutable,
+	}
+	if _, err = runtime.Launch(context.Background(), profile); !errors.Is(err, launchResult) || stdioCalled != 1 || unixCalled != 0 {
+		t.Fatalf("default launch err=%v stdio=%d unix=%d", err, stdioCalled, unixCalled)
+	}
+	profile.AllowExternalClients = true
+	if _, err = runtime.Launch(context.Background(), profile); !errors.Is(err, launchResult) || stdioCalled != 1 || unixCalled != 1 {
+		t.Fatalf("attachable launch err=%v stdio=%d unix=%d", err, stdioCalled, unixCalled)
 	}
 }
 

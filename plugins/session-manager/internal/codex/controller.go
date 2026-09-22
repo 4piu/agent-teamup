@@ -35,6 +35,7 @@ type LaunchOptions struct {
 	Directory       string
 	Environment     []string
 	ExpectedVersion string
+	ConnectTimeout  time.Duration
 	CloseGrace      time.Duration
 }
 
@@ -73,6 +74,18 @@ type Controller struct {
 	observed             map[string]ControllerObservation
 	expectedVersion      string
 	transportOnly        bool
+	unixSocketPath       string
+	terminateOnClose     bool
+}
+
+// UnixSocketPath returns the ephemeral manager-owned endpoint only for an
+// attachable controller. Callers must keep it out of room history and durable
+// public results; it ceases to be valid when the controller exits.
+func (c *Controller) UnixSocketPath() string {
+	if c == nil {
+		return ""
+	}
+	return c.unixSocketPath
 }
 
 func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
@@ -462,6 +475,9 @@ func (c *Controller) Close(ctx context.Context) error {
 				c.closeErr = errors.Join(c.closeErr, errors.New("App Server transport did not close"))
 			}
 			return
+		}
+		if c.terminateOnClose && c.cmd.Process != nil {
+			_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGTERM)
 		}
 		timer := time.NewTimer(c.closeGrace)
 		defer timer.Stop()

@@ -23,6 +23,9 @@ type LocalCodexRuntime struct {
 	managerExecutable string
 	environment       []string
 	closeGrace        time.Duration
+	connectTimeout    time.Duration
+	launchStdio       func(context.Context, codex.LaunchOptions) (*codex.Controller, error)
+	launchUnix        func(context.Context, codex.LaunchOptions) (*codex.Controller, error)
 }
 
 func NewLocalCodexRuntime(managerExecutable string, environment []string) (*LocalCodexRuntime, error) {
@@ -33,7 +36,11 @@ func NewLocalCodexRuntime(managerExecutable string, environment []string) (*Loca
 	if environment == nil {
 		environment = os.Environ()
 	}
-	return &LocalCodexRuntime{managerExecutable: resolved, environment: append([]string(nil), environment...), closeGrace: 2 * time.Second}, nil
+	return &LocalCodexRuntime{
+		managerExecutable: resolved, environment: append([]string(nil), environment...),
+		closeGrace: 2 * time.Second, connectTimeout: 2 * time.Second,
+		launchStdio: codex.Launch, launchUnix: codex.LaunchUnix,
+	}, nil
 }
 
 func (runtime *LocalCodexRuntime) Prepare(profile config.Profile) (config.Profile, error) {
@@ -53,14 +60,19 @@ func (runtime *LocalCodexRuntime) Launch(ctx context.Context, profile config.Pro
 	if !filepath.IsAbs(profile.CodexBinary) || filepath.Clean(profile.CodexBinary) != profile.CodexBinary {
 		return nil, errors.New("prepared Codex executable is required")
 	}
-	return codex.Launch(ctx, codex.LaunchOptions{
+	options := codex.LaunchOptions{
 		Executable:      profile.CodexBinary,
 		Args:            []string{"app-server"},
 		Directory:       profile.Workspace,
 		Environment:     append([]string(nil), runtime.environment...),
 		ExpectedVersion: profile.SupportedVersion,
+		ConnectTimeout:  runtime.connectTimeout,
 		CloseGrace:      runtime.closeGrace,
-	})
+	}
+	if profile.AllowExternalClients {
+		return runtime.launchUnix(ctx, options)
+	}
+	return runtime.launchStdio(ctx, options)
 }
 
 func (runtime *LocalCodexRuntime) ProxyConfig(profile config.Profile, bindingID, lifecycleSocket, driverSocket string) (map[string]any, error) {
