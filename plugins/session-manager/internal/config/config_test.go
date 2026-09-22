@@ -23,6 +23,7 @@ func TestLoadValidPinnedProfile(t *testing.T) {
       "reasoning_effort": "low",
       "sandbox": "danger-full-access",
       "approval_policy": "never",
+	  "allow_external_clients": true,
       "base_instructions": "Review the assigned change."
     }
   }
@@ -37,7 +38,7 @@ func TestLoadValidPinnedProfile(t *testing.T) {
 	if loaded.StatePath != filepath.Join(directory, "state", "manager.sqlite3") {
 		t.Fatalf("state path = %q", loaded.StatePath)
 	}
-	if loaded.Profiles["reviewer"].Model != "gpt-5.6-luna" {
+	if loaded.Profiles["reviewer"].Model != "gpt-5.6-luna" || !loaded.Profiles["reviewer"].AllowExternalClients {
 		t.Fatalf("profile = %#v", loaded.Profiles["reviewer"])
 	}
 }
@@ -238,6 +239,32 @@ func TestValidateRejectsCrossAdapterBinary(t *testing.T) {
 	document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"codex": profile}}
 	if err := document.Validate(); err == nil {
 		t.Fatal("Validate accepted Claude executable in Codex profile")
+	}
+}
+
+func TestValidateRejectsExternalClientsForNonCodexAdapters(t *testing.T) {
+	profiles := []Profile{
+		{
+			Adapter: ClaudeAdapterID, SupportedVersion: ClaudePinnedVersion,
+			Workspace: "/tmp/work", Model: "haiku", ReasoningEffort: "low",
+			Sandbox: "danger-full-access", ApprovalPolicy: "never", AllowExternalClients: true,
+		},
+		{
+			Adapter: CopilotAdapterID, SupportedVersion: CopilotPinnedVersion,
+			Workspace: "/tmp/work", Model: "auto", ReasoningEffort: "low",
+			Sandbox: "danger-full-access", ApprovalPolicy: "never", AllowExternalClients: true,
+		},
+		{
+			Adapter: OpenCodeAdapterID, SupportedVersion: OpenCodePinnedVersion,
+			Workspace: "/tmp/work", Model: "opencode/fixture", ReasoningEffort: "low",
+			Sandbox: "danger-full-access", ApprovalPolicy: "never", AllowExternalClients: true,
+		},
+	}
+	for _, profile := range profiles {
+		document := Document{FormatVersion: FormatVersion, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"worker": profile}}
+		if err := document.Validate(); err == nil || !strings.Contains(err.Error(), "valid only for a Codex profile") {
+			t.Fatalf("external clients accepted for adapter %q: %v", profile.Adapter, err)
+		}
 	}
 }
 

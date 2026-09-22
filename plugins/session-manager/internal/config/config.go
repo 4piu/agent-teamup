@@ -45,19 +45,20 @@ type Document struct {
 // Profile is one immutable operation snapshot source. Authentication remains
 // in Codex's normal user-owned store and is intentionally absent here.
 type Profile struct {
-	Adapter          string `json:"adapter"`
-	SupportedVersion string `json:"supported_version"`
-	Workspace        string `json:"workspace"`
-	CodexBinary      string `json:"codex_binary,omitempty"`
-	ClaudeBinary     string `json:"claude_binary,omitempty"`
-	CopilotBinary    string `json:"copilot_binary,omitempty"`
-	OpenCodeBinary   string `json:"opencode_binary,omitempty"`
-	TeamupBinary     string `json:"teamup_binary,omitempty"`
-	Model            string `json:"model,omitempty"`
-	ReasoningEffort  string `json:"reasoning_effort,omitempty"`
-	Sandbox          string `json:"sandbox"`
-	ApprovalPolicy   string `json:"approval_policy"`
-	BaseInstructions string `json:"base_instructions,omitempty"`
+	Adapter              string `json:"adapter"`
+	SupportedVersion     string `json:"supported_version"`
+	Workspace            string `json:"workspace"`
+	CodexBinary          string `json:"codex_binary,omitempty"`
+	ClaudeBinary         string `json:"claude_binary,omitempty"`
+	CopilotBinary        string `json:"copilot_binary,omitempty"`
+	OpenCodeBinary       string `json:"opencode_binary,omitempty"`
+	TeamupBinary         string `json:"teamup_binary,omitempty"`
+	Model                string `json:"model,omitempty"`
+	ReasoningEffort      string `json:"reasoning_effort,omitempty"`
+	Sandbox              string `json:"sandbox"`
+	ApprovalPolicy       string `json:"approval_policy"`
+	BaseInstructions     string `json:"base_instructions,omitempty"`
+	AllowExternalClients bool   `json:"allow_external_clients,omitempty"`
 }
 
 // Load strictly decodes one bounded configuration document and validates
@@ -166,6 +167,9 @@ func (profile Profile) validate() error {
 		}
 	default:
 		return fmt.Errorf("adapter must be %q, %q, %q, or %q", CodexAdapterID, ClaudeAdapterID, CopilotAdapterID, OpenCodeAdapterID)
+	}
+	if profile.AllowExternalClients && profile.Adapter != CodexAdapterID {
+		return errors.New("allow_external_clients is valid only for a Codex profile")
 	}
 	if !filepath.IsAbs(profile.Workspace) || filepath.Clean(profile.Workspace) != profile.Workspace {
 		return errors.New("workspace must be a canonical absolute path")
