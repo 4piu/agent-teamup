@@ -41,22 +41,22 @@ type envelope struct {
 }
 
 type Controller struct {
-	cmd        *exec.Cmd
-	stdin      io.WriteCloser
-	writeMu    sync.Mutex
-	mu         sync.Mutex
-	nextID     uint64
-	pending    map[string]chan response
-	events     []Event
-	eventSeq   uint64
-	eventReady chan struct{}
-	terminal   error
-	done       chan struct{}
-	wait       chan error
-	stderr     *boundedBuffer
-	closeGrace time.Duration
-	closeOnce  sync.Once
-	closeErr   error
+	cmd         *exec.Cmd
+	stdin       io.WriteCloser
+	writeMu     sync.Mutex
+	mu          sync.Mutex
+	nextID      uint64
+	pending     map[string]chan response
+	events      []Event
+	eventSeq    uint64
+	eventChange chan struct{}
+	terminal    error
+	done        chan struct{}
+	wait        chan error
+	stderr      *boundedBuffer
+	closeGrace  time.Duration
+	closeOnce   sync.Once
+	closeErr    error
 }
 
 func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
@@ -97,7 +97,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	}
 	controller := &Controller{
 		cmd: command, stdin: stdin, nextID: 1, pending: make(map[string]chan response),
-		eventReady: make(chan struct{}, 1), done: make(chan struct{}), wait: make(chan error, 1),
+		eventChange: make(chan struct{}), done: make(chan struct{}), wait: make(chan error, 1),
 		stderr: &boundedBuffer{limit: maximumStderr}, closeGrace: grace,
 	}
 	if err = command.Start(); err != nil {
@@ -313,6 +313,7 @@ func (controller *Controller) WaitForEventAfter(ctx context.Context, sequence ui
 			}
 		}
 		terminal := controller.terminal
+		changed := controller.eventChange
 		controller.mu.Unlock()
 		if terminal != nil {
 			return Event{}, terminal
@@ -322,7 +323,7 @@ func (controller *Controller) WaitForEventAfter(ctx context.Context, sequence ui
 			return Event{}, ctx.Err()
 		case <-controller.done:
 			return Event{}, controller.currentTerminal()
-		case <-controller.eventReady:
+		case <-changed:
 		}
 	}
 }
@@ -419,11 +420,8 @@ func (controller *Controller) readLoop(reader io.Reader) {
 			copy(controller.events, controller.events[len(controller.events)-maximumEvents:])
 			controller.events = controller.events[:maximumEvents]
 		}
+		controller.signalEventChangeLocked()
 		controller.mu.Unlock()
-		select {
-		case controller.eventReady <- struct{}{}:
-		default:
-		}
 	}
 	if err := scanner.Err(); err != nil {
 		controller.fail(&ControllerError{Kind: ErrorTransport, Operation: "read", Message: "Pi RPC stream failed", Cause: err})
@@ -439,14 +437,18 @@ func (controller *Controller) fail(err error) {
 	}
 	pending := controller.pending
 	controller.pending = make(map[string]chan response)
+	controller.signalEventChangeLocked()
 	controller.mu.Unlock()
-	select {
-	case controller.eventReady <- struct{}{}:
-	default:
-	}
 	for _, waiter := range pending {
 		close(waiter)
 	}
+}
+
+func (controller *Controller) signalEventChangeLocked() {
+	if controller.eventChange != nil {
+		close(controller.eventChange)
+	}
+	controller.eventChange = make(chan struct{})
 }
 
 func (controller *Controller) removePending(id string) {

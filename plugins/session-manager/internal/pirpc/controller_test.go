@@ -104,6 +104,38 @@ func TestWaitForEventDoesNotAcceptOlderTurn(t *testing.T) {
 	}
 }
 
+func TestEventChangeWakesAllWaiters(t *testing.T) {
+	controller, err := Launch(testContext(t), fixtureLaunchOptions(t, "prompt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close(context.Background())
+	after := controller.EventSequence()
+	type result struct {
+		event Event
+		err   error
+	}
+	turnEnd, settled := make(chan result, 1), make(chan result, 1)
+	ctx := testContext(t)
+	go func() {
+		event, waitErr := controller.WaitForEventAfter(ctx, after, "turn_end")
+		turnEnd <- result{event: event, err: waitErr}
+	}()
+	go func() {
+		event, waitErr := controller.WaitForEventAfter(ctx, after, "agent_settled")
+		settled <- result{event: event, err: waitErr}
+	}()
+	if err = controller.call(ctx, "prompt", map[string]string{"message": "broadcast"}, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	for name, channel := range map[string]<-chan result{"turn_end": turnEnd, "agent_settled": settled} {
+		observed := <-channel
+		if observed.err != nil || observed.event.Type != name {
+			t.Fatalf("%s event=%+v err=%v", name, observed.event, observed.err)
+		}
+	}
+}
+
 func TestManagedLaunchRequiresExactExistingIdentity(t *testing.T) {
 	options := fixtureLaunchOptions(t, "wrong-session")
 	options.Existing = true

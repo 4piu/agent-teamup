@@ -101,7 +101,7 @@ func launchRaw(ctx context.Context, executable string, arguments []string, direc
 	if err != nil {
 		return nil, err
 	}
-	controller := &Controller{cmd: command, stdin: stdin, nextID: 1, pending: make(map[string]chan response), done: make(chan struct{}), wait: make(chan error, 1), stderr: &boundedBuffer{limit: maximumStderr}, closeGrace: closeGrace}
+	controller := &Controller{cmd: command, stdin: stdin, nextID: 1, pending: make(map[string]chan response), eventChange: make(chan struct{}), done: make(chan struct{}), wait: make(chan error, 1), stderr: &boundedBuffer{limit: maximumStderr}, closeGrace: closeGrace}
 	if err = command.Start(); err != nil {
 		return nil, err
 	}
