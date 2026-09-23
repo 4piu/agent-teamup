@@ -7,6 +7,7 @@ import (
 	"errors"
 	"path/filepath"
 	"regexp"
+	"strings"
 )
 
 const (
@@ -46,10 +47,21 @@ func AsSessionResolutionError(err error) (*SessionResolutionError, bool) {
 // NativeConversationReference derives the public projection reference without
 // exposing the exact Copilot session UUID in service-command history.
 func NativeConversationReference(sessionID string) (string, error) {
+	return NativeConversationReferenceFor(AdapterID, SubjectNamespace, sessionID)
+}
+
+// NativeConversationReferenceFor binds an ACP UUID to one adapter identity
+// domain. Shared framing must not merge equal native UUIDs from two harnesses.
+func NativeConversationReferenceFor(adapterID, subjectNamespace, sessionID string) (string, error) {
+	if adapterID == "" || subjectNamespace == "" || len(adapterID) > 128 || len(subjectNamespace) > 128 ||
+		strings.TrimSpace(adapterID) != adapterID || strings.TrimSpace(subjectNamespace) != subjectNamespace ||
+		strings.IndexByte(adapterID, 0) >= 0 || strings.IndexByte(subjectNamespace, 0) >= 0 {
+		return "", errors.New("invalid ACP conversation reference domain")
+	}
 	if !canonicalSessionID.MatchString(sessionID) {
 		return "", errors.New("invalid exact native conversation identity")
 	}
-	sum := sha256.Sum256([]byte(AdapterID + "\x00" + SubjectNamespace + "\x00" + sessionID))
+	sum := sha256.Sum256([]byte(adapterID + "\x00" + subjectNamespace + "\x00" + sessionID))
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
@@ -57,6 +69,10 @@ func NativeConversationReference(sessionID string) (string, error) {
 // and requires exactly one valid matching session. It performs no native
 // lifecycle or prompt effect.
 func (controller *Controller) ResolveSessionReference(ctx context.Context, cwd, reference string) (SessionInfo, error) {
+	return controller.ResolveSessionReferenceFor(ctx, cwd, reference, AdapterID, SubjectNamespace)
+}
+
+func (controller *Controller) ResolveSessionReferenceFor(ctx context.Context, cwd, reference, adapterID, subjectNamespace string) (SessionInfo, error) {
 	return resolveSessionReference(ctx, cwd, reference, func(ctx context.Context, cwd string, cursor *string) (sessionListPage, error) {
 		params := map[string]any{"cwd": cwd}
 		if cursor != nil {
@@ -67,12 +83,22 @@ func (controller *Controller) ResolveSessionReference(ctx context.Context, cwd, 
 			return sessionListPage{}, err
 		}
 		return page, nil
-	})
+	}, adapterID, subjectNamespace)
 }
 
-func resolveSessionReference(ctx context.Context, cwd, reference string, fetch sessionPageFetcher) (SessionInfo, error) {
+func resolveSessionReference(ctx context.Context, cwd, reference string, fetch sessionPageFetcher, domain ...string) (SessionInfo, error) {
 	if !filepath.IsAbs(cwd) || filepath.Clean(cwd) != cwd || !nativeConversationReferencePattern.MatchString(reference) || fetch == nil {
 		return SessionInfo{}, errors.New("invalid session reference query")
+	}
+	adapterID, subjectNamespace := AdapterID, SubjectNamespace
+	if len(domain) != 0 {
+		if len(domain) != 2 {
+			return SessionInfo{}, errors.New("invalid session reference domain")
+		}
+		adapterID, subjectNamespace = domain[0], domain[1]
+		if _, err := NativeConversationReferenceFor(adapterID, subjectNamespace, "00000000-0000-4000-8000-000000000000"); err != nil {
+			return SessionInfo{}, err
+		}
 	}
 	seenSessions := make(map[string]bool)
 	seenCursors := make(map[string]bool)
@@ -93,7 +119,7 @@ func resolveSessionReference(ctx context.Context, cwd, reference string, fetch s
 				return SessionInfo{}, &SessionResolutionError{Code: "invalid_catalog"}
 			}
 			seenSessions[candidate.ID] = true
-			candidateReference, referenceErr := NativeConversationReference(candidate.ID)
+			candidateReference, referenceErr := NativeConversationReferenceFor(adapterID, subjectNamespace, candidate.ID)
 			if referenceErr != nil {
 				return SessionInfo{}, &SessionResolutionError{Code: "invalid_catalog"}
 			}

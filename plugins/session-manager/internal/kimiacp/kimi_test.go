@@ -72,6 +72,17 @@ func TestControllerLifecycleAndScalarSettings(t *testing.T) {
 	if loaded, loadErr := controller.LoadSession(testContext(t), workspace, session.ID, servers); loadErr != nil || loaded.ID != session.ID {
 		t.Fatalf("loaded=%+v err=%v", loaded, loadErr)
 	}
+	reference, err := NativeConversationReference(session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if copilotReference, _ := copilotacp.NativeConversationReference(session.ID); reference == copilotReference {
+		t.Fatal("Kimi and Copilot conversation reference domains merged")
+	}
+	resolved, err := controller.ResolveSessionReference(testContext(t), workspace, reference)
+	if err != nil || resolved.ID != session.ID || resolved.CWD != workspace {
+		t.Fatalf("resolved=%+v err=%v", resolved, err)
+	}
 }
 
 func fixtureProbeOptions(t *testing.T, scenario string) ProbeOptions {
@@ -146,6 +157,14 @@ func kimiFixtureResponse(method string, params json.RawMessage) any {
 		return map[string]any{"sessionId": fixtureSession, "configOptions": []any{}}
 	case "session/load":
 		return map[string]any{"configOptions": []any{}}
+	case "session/list":
+		var request struct {
+			CWD string `json:"cwd"`
+		}
+		if json.Unmarshal(params, &request) != nil || request.CWD == "" {
+			os.Exit(7)
+		}
+		return map[string]any{"sessions": []any{map[string]any{"sessionId": fixtureSession, "cwd": request.CWD}}}
 	case "session/set_config_option":
 		var value struct {
 			Value string `json:"value"`
