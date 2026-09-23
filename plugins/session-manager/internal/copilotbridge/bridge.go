@@ -166,8 +166,14 @@ func Listen(parent context.Context, options Options) (*Bridge, error) {
 	if options.DisplayName == "" {
 		options.DisplayName = "Copilot"
 	}
-	if (options.ConnectorName != "copilot" || options.DisplayName != "Copilot") &&
-		(options.ConnectorName != "cursor" || options.DisplayName != "Cursor") {
+	managedHarnesses := map[string]string{
+		"copilot": "Copilot",
+		"cursor":  "Cursor",
+		"grok":    "Grok Build",
+		"kimi":    "Kimi Code",
+		"qwen":    "Qwen Code",
+	}
+	if managedHarnesses[options.ConnectorName] != options.DisplayName {
 		return nil, errors.New("managed ACP bridge harness is invalid")
 	}
 	info, err := os.Stat(options.TeamupExecutable)

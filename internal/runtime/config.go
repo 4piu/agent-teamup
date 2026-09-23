@@ -19,8 +19,8 @@ import (
 
 const (
 	configFormatVersion    = 1
-	maxProjectConfigBytes  = 4096
-	maxAgentAdapterEntries = 8
+	maxProjectConfigBytes  = 16 << 10
+	maxAgentAdapterEntries = 16
 )
 
 type projectConfig struct {

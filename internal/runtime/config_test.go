@@ -5,6 +5,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -136,7 +137,7 @@ func TestMaximumAdapterAllowlistFitsProjectConfigBound(t *testing.T) {
 	entries := make([]httpapi.AgentAdapterPermission, 0, maxAgentAdapterEntries)
 	for index := 0; index < maxAgentAdapterEntries; index++ {
 		entries = append(entries, httpapi.AgentAdapterPermission{
-			AdapterID:        strings.Repeat("a", 127) + string(rune('0'+index)),
+			AdapterID:        strings.Repeat("a", 126) + fmt.Sprintf("%02d", index),
 			AdapterVersion:   strings.Repeat("b", 128),
 			SubjectNamespace: strings.Repeat("c", 128),
 		})

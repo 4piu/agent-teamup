@@ -18,7 +18,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
-	teamupcursor "github.com/4piu/agent-teamup/internal/connectors/cursor"
+	"github.com/4piu/agent-teamup/internal/connectors/managedacp"
 	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/project"
@@ -117,7 +117,9 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	case "copilot":
 		return runCopilotConnector(args[1:], stdin, stdout, stderr)
 	case "cursor":
-		return runCursorConnector(args[1:], stdin, stdout, stderr)
+		return runManagedACPConnector("cursor", args[1:], stdin, stdout, stderr)
+	case "grok", "kimi", "qwen":
+		return runManagedACPConnector(args[0], args[1:], stdin, stdout, stderr)
 	case "opencode":
 		return runOpenCodeConnector(args[1:], stdin, stdout, stderr)
 	default:
@@ -125,14 +127,54 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	}
 }
 
-func runCursorConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runManagedACPConnector(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	profile, ok := managedacp.Lookup(name)
+	if !ok {
+		return connectorUsage(stderr)
+	}
+	usage := "usage: teamup connector " + name + " install|uninstall [--dry-run] | hold --session-id SESSION_ID"
+	if len(args) >= 1 && (args[0] == "install" || args[0] == "uninstall") {
+		install := args[0] == "install"
+		dryRun := len(args) == 2 && args[1] == "--dry-run"
+		if len(args) > 2 || len(args) == 2 && !dryRun {
+			return usageError(stderr, usage)
+		}
+		cwd, err := os.Getwd()
+		if err != nil {
+			return commandError(stderr, "resolve current directory", err)
+		}
+		selected, err := project.Discover(context.Background(), cwd)
+		if err != nil {
+			return commandError(stderr, "discover project", err)
+		}
+		verb := "install"
+		if !install {
+			verb = "uninstall"
+		}
+		_, _ = fmt.Fprintf(stdout, "adapter authorization: %s %s/%s (%s)\n", verb, profile.AdapterID, profile.AdapterVersion, profile.SubjectNamespace)
+		if dryRun {
+			_, _ = fmt.Fprintln(stdout, "Dry run only; no files were changed.")
+			return ExitOK
+		}
+		authorization, err := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, httpapi.AgentAdapterPermission{
+			AdapterID: profile.AdapterID, AdapterVersion: profile.AdapterVersion, SubjectNamespace: profile.SubjectNamespace,
+		}, install)
+		if err != nil {
+			return commandError(stderr, verb+" "+profile.DisplayName+" adapter authorization", err)
+		}
+		_, _ = fmt.Fprintf(stdout, "%s managed connector %sed for project %s (0 harness project file changes).\n", profile.DisplayName, verb, authorization.ProjectID)
+		if authorization.RestartRequired {
+			_, _ = fmt.Fprintf(stdout, "The running Teamup server keeps its current adapter policy; restart it before spawning or acquiring %s workers.\n", profile.DisplayName)
+		}
+		return ExitOK
+	}
 	if len(args) != 3 || args[0] != "hold" || args[1] != "--session-id" {
-		return usageError(stderr, "usage: teamup connector cursor hold --session-id SESSION_ID")
+		return usageError(stderr, usage)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := teamupcursor.RunManagedHold(ctx, stdin, stdout, args[2]); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
-		return commandError(stderr, "hold managed Cursor connector", err)
+	if err := managedacp.RunManagedHold(ctx, stdin, stdout, name, args[2]); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
+		return commandError(stderr, "hold managed "+profile.DisplayName+" connector", err)
 	}
 	return ExitOK
 }
@@ -294,7 +336,7 @@ func runOpenCodeConnector(args []string, stdin io.Reader, stdout, stderr io.Writ
 }
 
 func connectorUsage(stderr io.Writer) int {
-	return usageError(stderr, "usage: teamup connector claude install [--dry-run] [--compatibility-submit on|off] | uninstall [--dry-run] | mcp; teamup connector codex install|uninstall [--dry-run] | mcp; teamup connector copilot install|uninstall [--dry-run] | bridge; teamup connector cursor hold --session-id SESSION_ID; teamup connector opencode install|uninstall [--dry-run] | bridge")
+	return usageError(stderr, "usage: teamup connector claude|codex|copilot|cursor|grok|kimi|opencode|qwen ...")
 }
 
 func runClaudeAuthorization(install, dryRun bool, compatibility *bool, stdout, stderr io.Writer) int {
@@ -758,7 +800,7 @@ func writeUsage(w io.Writer) {
   teamup connector claude uninstall [--dry-run]
   teamup connector copilot install|uninstall [--dry-run]
   teamup connector copilot bridge
-  teamup connector cursor hold --session-id SESSION_ID
+  teamup connector cursor|grok|kimi|qwen install|uninstall [--dry-run]
   teamup plugin register <manifest-path> [--replace] [--json]
   teamup plugin unregister <plugin-id> [--json]
   teamup plugin list [--json]

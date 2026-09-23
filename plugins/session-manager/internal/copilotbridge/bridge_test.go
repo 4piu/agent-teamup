@@ -144,6 +144,27 @@ func TestBridgeRejectsMismatchedHarnessNames(t *testing.T) {
 	}
 }
 
+func TestBridgeAcceptsFixedCandidateHarnessNames(t *testing.T) {
+	for _, harness := range []struct{ name, display string }{
+		{"grok", "Grok Build"}, {"kimi", "Kimi Code"}, {"qwen", "Qwen Code"},
+	} {
+		t.Run(harness.name, func(t *testing.T) {
+			bridge, err := Listen(context.Background(), Options{
+				TeamupExecutable: fakeTeamupFor(t, harness.name), Directory: t.TempDir(), Environment: os.Environ(),
+				ConnectorName: harness.name, DisplayName: harness.display,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if err = bridge.Close(closeCtx); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestDeliveryOutcomeIsAtomicIdempotentAndRejectsConflictingContent(t *testing.T) {
 	controller := &blockingPromptController{started: make(chan struct{}), release: make(chan struct{})}
 	bridge := &Bridge{
