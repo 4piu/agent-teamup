@@ -66,6 +66,13 @@ func TestReferenceModeEmitsOnlyRedactedNativeReference(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
+	const cursorID = "22222222-2222-4222-8222-222222222222"
+	code = run(context.Background(), []string{"reference", "cursor", cursorID}, strings.NewReader(""), &stdout, &stderr, nil, nil, nil)
+	if code != 0 || stderr.Len() != 0 || !strings.HasPrefix(strings.TrimSpace(stdout.String()), "sha256:") || strings.Contains(stdout.String(), cursorID) {
+		t.Fatalf("Cursor code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
 	const openCodeID = "ses_0123456789abcdefghijklmnop"
 	code = run(context.Background(), []string{"reference", "opencode", openCodeID}, strings.NewReader(""), &stdout, &stderr, nil, nil, nil)
 	if code != 0 || stderr.Len() != 0 || !strings.HasPrefix(strings.TrimSpace(stdout.String()), "sha256:") || strings.Contains(stdout.String(), openCodeID) {

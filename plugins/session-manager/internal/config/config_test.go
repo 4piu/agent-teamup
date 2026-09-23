@@ -281,6 +281,11 @@ func TestValidateRejectsExternalClientsForNonCodexAdapters(t *testing.T) {
 			Sandbox: "danger-full-access", ApprovalPolicy: "never", AllowExternalClients: true,
 		},
 		{
+			Adapter: CursorAdapterID, SupportedVersion: CursorPinnedVersion,
+			Workspace: "/tmp/work", Model: "cursor-small", ReasoningEffort: "low",
+			Sandbox: "danger-full-access", ApprovalPolicy: "never", AllowExternalClients: true,
+		},
+		{
 			Adapter: OpenCodeAdapterID, SupportedVersion: OpenCodePinnedVersion,
 			Workspace: "/tmp/work", Model: "opencode/fixture", ReasoningEffort: "low",
 			Sandbox: "danger-full-access", ApprovalPolicy: "never", AllowExternalClients: true,

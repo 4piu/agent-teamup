@@ -1,0 +1,539 @@
+package manager
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+)
+
+func (manager *NativeManager) spawnCursor(ctx context.Context, request SpawnRequest, profile config.Profile) service.Outcome {
+	profile, err := manager.cursorRuntime.Prepare(profile)
+	if err != nil {
+		return failure("setup_required", "the Cursor and Teamup executables could not be resolved")
+	}
+	snapshot, err := encodeProfileSnapshot(profile, "")
+	if err != nil {
+		return failure("internal_error", "the Cursor worker profile could not be recorded")
+	}
+	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
+		AdapterID: cursoracp.AdapterID, AdapterVersion: config.CursorPinnedVersion,
+		SubjectNamespace: cursoracp.SubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
+	})
+	if err != nil {
+		return storeFailure(err)
+	}
+	if replay {
+		return manager.replayBinding(binding, journal, request.InputDigest, "worker.spawn", "")
+	}
+
+	bridge, err := manager.cursorRuntime.OpenBridge(context.Background(), profile)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the private Cursor MCP bridge could not be initialized")
+	}
+	bridgeRetained := false
+	defer func() {
+		if !bridgeRetained {
+			closeCtx, cancel := boundedContext(context.Background(), releaseStepTimeout)
+			_ = bridge.Close(closeCtx)
+			cancel()
+		}
+	}()
+	controller, capabilities, err := manager.launchCursor(ctx, profile)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", err.Error())
+	}
+	controllerRetained := false
+	defer func() {
+		if !controllerRetained {
+			_ = controller.Close(context.Background())
+		}
+	}()
+	if !capabilities.LoadSession || !capabilities.HTTPMCP {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", "Cursor ACP did not advertise exact load and HTTP MCP support")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "thread_start_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Cursor creation boundary could not be recorded")
+	}
+	createCtx, cancelCreate := boundedContext(ctx, controllerStartupTimeout)
+	session, err := controller.NewSession(createCtx, profile.Workspace, []cursoracp.MCPServer{bridge.MCPServer()})
+	cancelCreate()
+	if err != nil {
+		return manager.finishCursorNativeError(ctx, request.CommandID, err)
+	}
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	err = manager.store.SetNativeIdentity(persistCtx, request.CommandID, cursoracp.SubjectNamespace, session.ID)
+	cancelPersist()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the created Cursor conversation could not be durably recorded")
+	}
+	configured, err := manager.configureCursor(ctx, controller, bridge, profile, session)
+	if err != nil {
+		return manager.finishCursorNativeError(ctx, request.CommandID, err)
+	}
+	if err = bridge.Bind(session.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Cursor bridge could not bind the created conversation")
+	}
+	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
+	member, err := manager.onboardCursor(onboardCtx, controller, bridge, request.CommandID, "native_identity_recorded", session.ID, profile.BaseInstructions, true)
+	cancelOnboard()
+	if err != nil {
+		return manager.finishCursorOnboardingError(ctx, request.CommandID, err)
+	}
+	if err = bridge.EnableDeliveries(); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the Cursor native delivery pump could not be enabled")
+	}
+	effective := effectiveCursorSettings(profile, configured)
+	persistCtx, cancelPersist = persistenceContext(ctx)
+	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &effective})
+	cancelPersist()
+	if err != nil {
+		return terminalPersistenceFailure(err)
+	}
+	manager.retainCursorControl(done.ID, &managedCursorControl{controller: controller, bridge: bridge})
+	controllerRetained, bridgeRetained = true, true
+	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRequest, profile config.Profile) service.Outcome {
+	profile, err := manager.cursorRuntime.Prepare(profile)
+	if err != nil {
+		return failure("setup_required", "the Cursor and Teamup executables could not be resolved")
+	}
+	controller, capabilities, err := manager.launchCursor(ctx, profile)
+	if err != nil {
+		return failure("provider_unavailable", err.Error())
+	}
+	controllerRetained := false
+	defer func() {
+		if !controllerRetained {
+			_ = controller.Close(context.Background())
+		}
+	}()
+	if !capabilities.ListSessions || !capabilities.LoadSession || !capabilities.HTTPMCP {
+		return failure("unsupported_configuration", "Cursor ACP did not advertise list, exact load, and HTTP MCP support")
+	}
+	resolveCtx, cancelResolve := boundedContext(ctx, controllerStartupTimeout)
+	session, err := controller.ResolveSessionReference(resolveCtx, profile.Workspace, request.Input.NativeConversationRef)
+	cancelResolve()
+	if err != nil {
+		if resolution, ok := cursoracp.AsSessionResolutionError(err); ok && (resolution.Code == "not_found" || resolution.Code == "ambiguous") {
+			return failure("context_mismatch", resolution.Error())
+		}
+		return failure("provider_unavailable", "the Cursor session catalog could not be validated")
+	}
+	if session.ID == "" || session.CWD != profile.Workspace {
+		return failure("context_mismatch", "the selected Cursor conversation belongs to a different workspace")
+	}
+	snapshot, err := encodeProfileSnapshot(profile, "")
+	if err != nil {
+		return failure("internal_error", "the adopted Cursor worker profile could not be recorded")
+	}
+	requested := requestedCursorSettings(profile)
+	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
+		AdapterID: cursoracp.AdapterID, AdapterVersion: config.CursorPinnedVersion,
+		SubjectNamespace: cursoracp.SubjectNamespace, Workspace: profile.Workspace,
+		ProfileSnapshot: snapshot, NativeLocator: session.ID, RequestedSettings: requested,
+	})
+	if err != nil {
+		return storeFailure(err)
+	}
+	if replay {
+		return manager.replayBinding(binding, journal, request.InputDigest, "worker.enroll", "")
+	}
+	bridge, err := manager.cursorRuntime.OpenBridge(context.Background(), profile)
+	if err != nil {
+		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "provider_unavailable", "the private Cursor MCP bridge could not be initialized")
+	}
+	bridgeRetained := false
+	defer func() {
+		if !bridgeRetained {
+			closeCtx, cancel := boundedContext(context.Background(), releaseStepTimeout)
+			_ = bridge.Close(closeCtx)
+			cancel()
+		}
+	}()
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
+		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "internal_error", "the Cursor resume boundary could not be recorded")
+	}
+	resumeCtx, cancelResume := boundedContext(ctx, controllerStartupTimeout)
+	loaded, err := controller.LoadSession(resumeCtx, profile.Workspace, session.ID, []cursoracp.MCPServer{bridge.MCPServer()})
+	cancelResume()
+	if err != nil {
+		return manager.finishCursorNativeError(ctx, request.CommandID, err)
+	}
+	if loaded.ID != session.ID {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "Cursor returned a different native conversation after exact resume")
+	}
+	configured, err := manager.configureCursor(ctx, controller, bridge, profile, loaded)
+	if err != nil {
+		return manager.finishCursorNativeError(ctx, request.CommandID, err)
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact Cursor resume result could not be recorded")
+	}
+	if err = bridge.Bind(session.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Cursor bridge could not bind the selected conversation")
+	}
+	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
+	member, err := manager.onboardCursor(onboardCtx, controller, bridge, request.CommandID, "resume_observed", session.ID, profile.BaseInstructions, true)
+	cancelOnboard()
+	if err != nil {
+		return manager.finishCursorOnboardingError(ctx, request.CommandID, err)
+	}
+	if err = bridge.EnableDeliveries(); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the Cursor native delivery pump could not be enabled")
+	}
+	effective := effectiveCursorSettings(profile, configured)
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &effective})
+	cancelPersist()
+	if err != nil {
+		return terminalPersistenceFailure(err)
+	}
+	manager.retainCursorControl(done.ID, &managedCursorControl{controller: controller, bridge: bridge})
+	controllerRetained, bridgeRetained = true, true
+	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+func (manager *NativeManager) acquireCursor(ctx context.Context, request MutationRequest) service.Outcome {
+	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
+		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
+	})
+	if err != nil {
+		return storeFailure(err)
+	}
+	if replay || journal.Terminal != "" {
+		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
+	}
+	profile, err := decodeCursorProfileSnapshot(binding.ProfileSnapshot)
+	if err != nil || profile.Workspace != binding.Workspace || binding.AdapterID != cursoracp.AdapterID || binding.SubjectNamespace != cursoracp.SubjectNamespace {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored Cursor worker profile is invalid")
+	}
+	if binding.RequestedSettings.Model == nil || binding.RequestedSettings.ReasoningEffort == nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored Cursor settings are incomplete")
+	}
+	profile.Model, profile.ReasoningEffort = *binding.RequestedSettings.Model, *binding.RequestedSettings.ReasoningEffort
+	profile, err = manager.cursorRuntime.Prepare(profile)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the Cursor and Teamup executables are unavailable")
+	}
+	bridge, err := manager.cursorRuntime.OpenBridge(context.Background(), profile)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the private Cursor MCP bridge could not be initialized")
+	}
+	bridgeRetained := false
+	defer func() {
+		if !bridgeRetained {
+			closeCtx, cancel := boundedContext(context.Background(), releaseStepTimeout)
+			_ = bridge.Close(closeCtx)
+			cancel()
+		}
+	}()
+	controller, capabilities, err := manager.launchCursor(ctx, profile)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", err.Error())
+	}
+	controllerRetained := false
+	defer func() {
+		if !controllerRetained {
+			_ = controller.Close(context.Background())
+		}
+	}()
+	if !capabilities.LoadSession || !capabilities.HTTPMCP {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", "Cursor ACP did not advertise exact load and HTTP MCP support")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Cursor resume boundary could not be recorded")
+	}
+	resumeCtx, cancelResume := boundedContext(ctx, controllerStartupTimeout)
+	session, err := controller.LoadSession(resumeCtx, profile.Workspace, binding.NativeLocator, []cursoracp.MCPServer{bridge.MCPServer()})
+	cancelResume()
+	if err != nil {
+		return manager.finishCursorNativeError(ctx, request.CommandID, err)
+	}
+	if session.ID != binding.NativeLocator {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "Cursor resumed a different native conversation")
+	}
+	configured, err := manager.configureCursor(ctx, controller, bridge, profile, session)
+	if err != nil {
+		return manager.finishCursorNativeError(ctx, request.CommandID, err)
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact Cursor resume result could not be recorded")
+	}
+	if err = bridge.Bind(binding.NativeLocator, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Cursor bridge could not bind the resumed conversation")
+	}
+	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
+	member, err := manager.onboardCursor(onboardCtx, controller, bridge, request.CommandID, "resume_observed", binding.NativeLocator, profile.BaseInstructions, false)
+	cancelOnboard()
+	if err != nil {
+		return manager.finishCursorOnboardingError(ctx, request.CommandID, err)
+	}
+	if member != binding.MemberID {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the pinned Cursor conversation recovered a different Teamup member")
+	}
+	if err = bridge.EnableDeliveries(); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the Cursor native delivery pump could not be enabled")
+	}
+	effective := effectiveCursorSettings(profile, configured)
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &effective})
+	cancelPersist()
+	if err != nil {
+		return terminalPersistenceFailure(err)
+	}
+	manager.retainCursorControl(done.ID, &managedCursorControl{controller: controller, bridge: bridge})
+	controllerRetained, bridgeRetained = true, true
+	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+func (manager *NativeManager) releaseCursor(ctx context.Context, request MutationRequest) service.Outcome {
+	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
+		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
+	})
+	if err != nil {
+		return storeFailure(err)
+	}
+	if replay || journal.Terminal != "" {
+		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
+	}
+	manager.mu.Lock()
+	control := manager.cursorControls[binding.ID]
+	manager.mu.Unlock()
+	if control == nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the owned Cursor controller handle is unavailable")
+	}
+	if !control.controller.Idle() {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "turn_active", "the Cursor worker has an active native turn")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "drain_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Cursor bridge drain boundary could not be recorded")
+	}
+	closeCtx, cancelClose := boundedContext(ctx, releaseStepTimeout)
+	err = control.bridge.Close(closeCtx)
+	cancelClose()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Cursor bridge shutdown could not be established")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "drain_requested", "drain_observed"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Cursor bridge drain result could not be recorded")
+	}
+	idleCtx, cancelIdle := boundedContext(ctx, releaseStepTimeout)
+	err = control.controller.WaitIdle(idleCtx)
+	cancelIdle()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "Cursor idleness after bridge shutdown could not be established")
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "drain_observed", "controller_stop_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Cursor controller stop boundary could not be recorded")
+	}
+	closeCtx, cancelClose = boundedContext(ctx, releaseStepTimeout)
+	err = control.controller.Close(closeCtx)
+	cancelClose()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the owned Cursor controller shutdown could not be established")
+	}
+	manager.mu.Lock()
+	delete(manager.cursorControls, binding.ID)
+	manager.mu.Unlock()
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{})
+	cancelPersist()
+	if err != nil {
+		return terminalPersistenceFailure(err)
+	}
+	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+func (manager *NativeManager) launchCursor(ctx context.Context, profile config.Profile) (CursorController, cursoracp.Capabilities, error) {
+	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
+	controller, err := manager.cursorRuntime.Launch(launchCtx, profile)
+	cancelLaunch()
+	if err != nil {
+		return nil, cursoracp.Capabilities{}, errors.New("Cursor ACP could not be started")
+	}
+	initializeCtx, cancelInitialize := boundedContext(ctx, controllerStartupTimeout)
+	capabilities, err := controller.Initialize(initializeCtx)
+	cancelInitialize()
+	if err != nil {
+		_ = controller.Close(context.Background())
+		return nil, cursoracp.Capabilities{}, errors.New("Cursor ACP initialization failed")
+	}
+	authenticateCtx, cancelAuthenticate := boundedContext(ctx, controllerStartupTimeout)
+	err = controller.Authenticate(authenticateCtx)
+	cancelAuthenticate()
+	if err != nil {
+		_ = controller.Close(context.Background())
+		return nil, cursoracp.Capabilities{}, errors.New("Cursor ACP authentication failed")
+	}
+	return controller, capabilities, nil
+}
+
+func (manager *NativeManager) configureCursor(ctx context.Context, controller CursorController, bridge CopilotBridge, profile config.Profile, session cursoracp.Session) (cursoracp.Session, error) {
+	if session.ID == "" {
+		return cursoracp.Session{}, errors.New("Cursor returned an empty native conversation identity")
+	}
+	settingsCtx, cancelSettings := boundedContext(ctx, controllerStartupTimeout)
+	defer cancelSettings()
+	if err := controller.SetMode(settingsCtx, session.ID, "agent"); err != nil {
+		return cursoracp.Session{}, err
+	}
+	if err := controller.SetModel(settingsCtx, session.ID, profile.Model); err != nil {
+		return cursoracp.Session{}, cursorConfigurationUncertain(err)
+	}
+	if err := controller.SetConfigOption(settingsCtx, session.ID, "effort", profile.ReasoningEffort); err != nil {
+		return cursoracp.Session{}, cursorConfigurationUncertain(err)
+	}
+	observed, err := controller.LoadSession(settingsCtx, profile.Workspace, session.ID, []cursoracp.MCPServer{bridge.MCPServer()})
+	if err != nil {
+		return cursoracp.Session{}, cursorConfigurationUncertain(err)
+	}
+	if observed.ID != session.ID || !cursorSettingsMatch(observed, profile.Model, profile.ReasoningEffort) {
+		return cursoracp.Session{}, cursorConfigurationUncertain(errors.New("Cursor did not confirm the requested session settings"))
+	}
+	return observed, nil
+}
+
+func cursorConfigurationUncertain(cause error) error {
+	return &cursoracp.ControllerError{
+		Operation: "session/configure", Message: "the complete settings outcome was not confirmed",
+		OutcomeUnknown: true, Cause: cause,
+	}
+}
+
+func cursorSettingsMatch(session cursoracp.Session, model, effort string) bool {
+	if session.Modes["currentModeId"] != "agent" || session.Models["currentModelId"] != model {
+		return false
+	}
+	for _, option := range session.ConfigOptions {
+		if option["id"] == "effort" && option["currentValue"] == effort {
+			return true
+		}
+	}
+	return false
+}
+
+func (manager *NativeManager) onboardCursor(ctx context.Context, controller CursorController, bridge CopilotBridge, commandID, phase, sessionID, baseInstructions string, recordMember bool) (string, error) {
+	correlation := "teamup-cursor-onboarding:" + commandID
+	if err := manager.store.RecordCorrelation(ctx, commandID, phase, "onboarding_requested", correlation); err != nil {
+		return "", &onboardingError{err: err, code: "state_unknown", summary: "the Cursor onboarding correlation could not be recorded", outcomeUnknown: true}
+	}
+	text := "Call the status tool from the teamup MCP server exactly once. After it succeeds, review the room's current context and wait for a directed task."
+	if baseInstructions != "" {
+		text += " Project instructions: " + baseInstructions
+	}
+	type promptResult struct {
+		value cursoracp.PromptResult
+		err   error
+	}
+	prompt := make(chan promptResult, 1)
+	go func() {
+		value, promptErr := controller.Prompt(ctx, sessionID, text)
+		prompt <- promptResult{value: value, err: promptErr}
+	}()
+	type evidenceResult struct {
+		value copilotbridge.AttachEvidence
+		err   error
+	}
+	evidence := make(chan evidenceResult, 1)
+	go func() {
+		value, evidenceErr := bridge.AwaitAttach(ctx)
+		evidence <- evidenceResult{value: value, err: evidenceErr}
+	}()
+	attached, terminal, member := false, false, ""
+	for !attached || !terminal {
+		select {
+		case result := <-evidence:
+			if result.err != nil {
+				return "", &onboardingError{err: result.err, code: "setup_required", summary: "the Cursor bridge did not prove attachment"}
+			}
+			if result.value.SessionID != sessionID || result.value.MemberID == "" {
+				return "", &onboardingError{code: "context_mismatch", summary: "the Cursor bridge attached to a different native conversation"}
+			}
+			member = result.value.MemberID
+			if recordMember {
+				persistCtx, cancelPersist := persistenceContext(ctx)
+				err := manager.store.RecordMemberEvidence(persistCtx, commandID, member)
+				cancelPersist()
+				if err != nil {
+					return "", &onboardingError{err: err, code: "state_unknown", summary: "the Cursor connector identity evidence could not be recorded", outcomeUnknown: true}
+				}
+			}
+			attached = true
+		case result := <-prompt:
+			if result.err != nil {
+				return "", classifyCursorOnboardingError(result.err)
+			}
+			if result.value.SessionID != sessionID || result.value.StopReason == "" {
+				return "", &onboardingError{code: "state_unknown", summary: "Cursor returned a mismatched onboarding result", outcomeUnknown: true}
+			}
+			terminal = true
+		case <-ctx.Done():
+			summary := fmt.Sprintf("the Cursor onboarding evidence deadline elapsed (native_terminal=%t, attachment_observed=%t)", terminal, attached)
+			return "", &onboardingError{err: ctx.Err(), code: "state_unknown", summary: summary, outcomeUnknown: true}
+		}
+	}
+	return member, nil
+}
+
+func classifyCursorOnboardingError(err error) *onboardingError {
+	if native, ok := cursoracp.AsControllerError(err); ok && (native.OutcomeUnknown || !native.DefiniteNoEffect) {
+		return &onboardingError{err: err, code: "state_unknown", summary: "the Cursor onboarding request outcome is unknown", outcomeUnknown: true}
+	}
+	return &onboardingError{err: err, code: "provider_unavailable", summary: "Cursor rejected the onboarding request before effect"}
+}
+
+func (manager *NativeManager) finishCursorOnboardingError(ctx context.Context, commandID string, err error) service.Outcome {
+	var onboarding *onboardingError
+	if !errors.As(err, &onboarding) {
+		return manager.finishFailure(ctx, commandID, "outcome_unknown", "state_unknown", "the Cursor onboarding outcome is unknown")
+	}
+	terminal := "failed"
+	if onboarding.outcomeUnknown {
+		terminal = "outcome_unknown"
+	}
+	return manager.finishFailure(ctx, commandID, terminal, onboarding.code, onboarding.summary)
+}
+
+func (manager *NativeManager) finishCursorNativeError(ctx context.Context, commandID string, err error) service.Outcome {
+	terminal, code, summary := "failed", "provider_unavailable", "Cursor rejected the native operation before effect"
+	if native, ok := cursoracp.AsControllerError(err); ok && (native.OutcomeUnknown || !native.DefiniteNoEffect) {
+		terminal, code, summary = "outcome_unknown", "state_unknown", "the Cursor native operation outcome is unknown"
+	}
+	return manager.finishFailure(ctx, commandID, terminal, code, summary)
+}
+
+func effectiveCursorSettings(profile config.Profile, observed cursoracp.Session) store.Settings {
+	if !cursorSettingsMatch(observed, profile.Model, profile.ReasoningEffort) {
+		return store.Settings{}
+	}
+	observedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	model, effort, sandbox := profile.Model, profile.ReasoningEffort, profile.Sandbox
+	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, ObservedAt: &observedAt}
+}
+
+func requestedCursorSettings(profile config.Profile) store.Settings {
+	model, effort, sandbox := profile.Model, profile.ReasoningEffort, profile.Sandbox
+	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox}
+}
+
+func decodeCursorProfileSnapshot(raw json.RawMessage) (config.Profile, error) {
+	var snapshot profileSnapshot
+	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.Profile.Adapter != config.CursorAdapterID || snapshot.Profile.SupportedVersion != config.CursorPinnedVersion {
+		return config.Profile{}, errors.New("invalid stored Cursor profile snapshot")
+	}
+	return snapshot.Profile, nil
+}

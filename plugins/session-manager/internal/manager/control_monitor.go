@@ -321,6 +321,59 @@ func (manager *NativeManager) cleanupCopilotControl(control *managedCopilotContr
 	_ = control.controller.Close(ctx)
 }
 
+func (manager *NativeManager) retainCursorControl(bindingID string, control *managedCursorControl) {
+	manager.mu.Lock()
+	manager.cursorControls[bindingID] = control
+	manager.mu.Unlock()
+	go manager.observeCursorControlExit(bindingID, control)
+}
+
+func (manager *NativeManager) observeCursorControlExit(bindingID string, control *managedCursorControl) {
+	select {
+	case <-control.controller.Done():
+	case <-control.bridge.Done():
+	}
+	for {
+		manager.mu.Lock()
+		if manager.cursorControls[bindingID] != control {
+			manager.mu.Unlock()
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), persistenceTimeout)
+		binding, err := manager.store.Get(ctx, bindingID)
+		if err == nil && binding.ControllerState == "none" && binding.ActiveCommandID == "" {
+			delete(manager.cursorControls, bindingID)
+			cancel()
+			manager.mu.Unlock()
+			manager.cleanupCursorControl(control)
+			return
+		}
+		if err == nil {
+			_, err = manager.store.ReconcileUnexpectedControllerExit(ctx, bindingID, binding.Revision, store.EvidenceOwnedProcessAbsent)
+		}
+		cancel()
+		if err == nil {
+			delete(manager.cursorControls, bindingID)
+			manager.mu.Unlock()
+			manager.cleanupCursorControl(control)
+			return
+		}
+		manager.mu.Unlock()
+		if !errors.Is(err, store.ErrReserved) && !errors.Is(err, store.ErrRevision) {
+			return
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		<-timer.C
+	}
+}
+
+func (manager *NativeManager) cleanupCursorControl(control *managedCursorControl) {
+	ctx, cancel := context.WithTimeout(context.Background(), releaseStepTimeout)
+	defer cancel()
+	_ = control.bridge.Close(ctx)
+	_ = control.controller.Close(ctx)
+}
+
 func (manager *NativeManager) retainOpenCodeControl(bindingID string, control *managedOpenCodeControl) {
 	manager.mu.Lock()
 	manager.openCodeControls[bindingID] = control

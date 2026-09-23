@@ -29,6 +29,11 @@ func (manager *NativeManager) Enroll(ctx context.Context, request EnrollRequest)
 		return manager.enrollCodex(ctx, request, profile)
 	case config.CopilotAdapterID:
 		return manager.enrollCopilot(ctx, request, profile)
+	case config.CursorAdapterID:
+		if manager.cursorRuntime == nil {
+			return failure("setup_required", "the requested adapter is recognized but not enabled by this manager")
+		}
+		return manager.enrollCursor(ctx, request, profile)
 	case config.OpenCodeAdapterID:
 		if manager.openCodeRuntime == nil {
 			return failure("setup_required", "the requested adapter is recognized but not enabled by this manager")

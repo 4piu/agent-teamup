@@ -14,6 +14,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp"
 	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -141,6 +142,31 @@ type CopilotRuntime interface {
 	Launch(context.Context, config.Profile) (CopilotController, error)
 }
 
+// CursorController is kept separate from CopilotController even though both
+// speak ACP. Cursor has a distinct authentication step, capability envelope,
+// settings surface, and exact-version policy.
+type CursorController interface {
+	Initialize(context.Context) (cursoracp.Capabilities, error)
+	Authenticate(context.Context) error
+	NewSession(context.Context, string, []cursoracp.MCPServer) (cursoracp.Session, error)
+	LoadSession(context.Context, string, string, []cursoracp.MCPServer) (cursoracp.Session, error)
+	ResolveSessionReference(context.Context, string, string) (cursoracp.SessionInfo, error)
+	SetMode(context.Context, string, string) error
+	SetModel(context.Context, string, string) error
+	SetConfigOption(context.Context, string, string, string) error
+	Prompt(context.Context, string, string) (cursoracp.PromptResult, error)
+	Idle() bool
+	WaitIdle(context.Context) error
+	Done() <-chan struct{}
+	Close(context.Context) error
+}
+
+type CursorRuntime interface {
+	Prepare(config.Profile) (config.Profile, error)
+	OpenBridge(context.Context, config.Profile) (CopilotBridge, error)
+	Launch(context.Context, config.Profile) (CursorController, error)
+}
+
 type OpenCodeController interface {
 	CreateSession(context.Context, managedopencode.CreateOptions) (managedopencode.Session, error)
 	GetSession(context.Context, string) (managedopencode.Session, error)
@@ -165,11 +191,13 @@ type NativeManager struct {
 	runtime          CodexRuntime
 	claudeRuntime    ClaudeRuntime
 	copilotRuntime   CopilotRuntime
+	cursorRuntime    CursorRuntime
 	openCodeRuntime  OpenCodeRuntime
 	mu               sync.Mutex
 	controls         map[string]*managedControl
 	claudeControls   map[string]*managedClaudeControl
 	copilotControls  map[string]*managedCopilotControl
+	cursorControls   map[string]*managedCursorControl
 	openCodeControls map[string]*managedOpenCodeControl
 }
 
@@ -193,6 +221,11 @@ type managedCopilotControl struct {
 	bridge     CopilotBridge
 }
 
+type managedCursorControl struct {
+	controller CursorController
+	bridge     CopilotBridge
+}
+
 type managedOpenCodeControl struct{ controller OpenCodeController }
 
 func NewNativeManager(state *store.Store, document config.Document, runtime CodexRuntime) (*NativeManager, error) {
@@ -211,6 +244,13 @@ func NewMultiHarnessManager(state *store.Store, document config.Document, runtim
 }
 
 func NewAllHarnessManager(state *store.Store, document config.Document, runtime CodexRuntime, claudeRuntime ClaudeRuntime, copilotRuntime CopilotRuntime, openCodeRuntime OpenCodeRuntime) (*NativeManager, error) {
+	return NewAllHarnessManagerWithCursor(state, document, runtime, claudeRuntime, copilotRuntime, openCodeRuntime, nil)
+}
+
+// NewAllHarnessManagerWithCursor enables the fixture-complete Cursor
+// candidate explicitly. The installed service continues to use
+// NewAllHarnessManager until the authenticated promotion gate passes.
+func NewAllHarnessManagerWithCursor(state *store.Store, document config.Document, runtime CodexRuntime, claudeRuntime ClaudeRuntime, copilotRuntime CopilotRuntime, openCodeRuntime OpenCodeRuntime, cursorRuntime CursorRuntime) (*NativeManager, error) {
 	if state == nil || runtime == nil {
 		return nil, errors.New("manager store and Codex runtime are required")
 	}
@@ -218,9 +258,9 @@ func NewAllHarnessManager(state *store.Store, document config.Document, runtime 
 		return nil, err
 	}
 	return &NativeManager{
-		store: state, config: document, runtime: runtime, claudeRuntime: claudeRuntime, copilotRuntime: copilotRuntime, openCodeRuntime: openCodeRuntime,
+		store: state, config: document, runtime: runtime, claudeRuntime: claudeRuntime, copilotRuntime: copilotRuntime, cursorRuntime: cursorRuntime, openCodeRuntime: openCodeRuntime,
 		controls: make(map[string]*managedControl), claudeControls: make(map[string]*managedClaudeControl), copilotControls: make(map[string]*managedCopilotControl),
-		openCodeControls: make(map[string]*managedOpenCodeControl),
+		cursorControls: make(map[string]*managedCursorControl), openCodeControls: make(map[string]*managedOpenCodeControl),
 	}, nil
 }
 
@@ -245,6 +285,12 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 			return failure("setup_required", "the requested adapter is recognized but not enabled by this manager")
 		}
 		return manager.spawnCopilot(ctx, request, profile)
+	}
+	if profile.Adapter == config.CursorAdapterID {
+		if manager.cursorRuntime == nil {
+			return failure("setup_required", "the requested adapter is recognized but not enabled by this manager")
+		}
+		return manager.spawnCursor(ctx, request, profile)
 	}
 	if profile.Adapter == config.OpenCodeAdapterID {
 		if manager.openCodeRuntime == nil {
@@ -388,6 +434,15 @@ func (manager *NativeManager) Mutate(ctx context.Context, request MutationReques
 				return manager.acquireCopilot(ctx, request)
 			}
 			return manager.releaseCopilot(ctx, request)
+		}
+		if binding.AdapterID == cursoracp.AdapterID {
+			if manager.cursorRuntime == nil {
+				return failure("setup_required", "the binding's Cursor adapter is not enabled by this manager")
+			}
+			if request.Operation == "controller.acquire" {
+				return manager.acquireCursor(ctx, request)
+			}
+			return manager.releaseCursor(ctx, request)
 		}
 		if binding.AdapterID == managedopencode.AdapterID {
 			if manager.openCodeRuntime == nil {

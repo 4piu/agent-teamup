@@ -24,7 +24,7 @@
     {
       "id": "worker.spawn",
       "version": 1,
-      "description": "Create and attach one exact native Codex, Claude, Copilot, or OpenCode conversation from a named profile.",
+      "description": "Create and attach one exact native Codex, Claude, Copilot, or OpenCode conversation from a named profile. A Cursor adapter is candidate-gated and not service-enabled until authenticated conformance passes.",
       "destructive": true,
       "allowed_callers": ["operator"],
       "input_schema": {
@@ -747,7 +747,7 @@
     }
   ],
   "resource_disclosures": {
-    "network": "Connects to the project-local Teamup Unix socket and to provider endpoints only through the selected user-installed Codex, Claude, Copilot, or OpenCode harness.",
+    "network": "Connects to the project-local Teamup Unix socket and to provider endpoints only through the selected user-installed Codex, Claude, Copilot, Cursor, or OpenCode harness.",
     "files": "Reads the selected manager configuration, the selected harness's user-owned authentication/conversation store, and the canonical project workspace; writes only its private state database and harness-owned conversation data.",
     "processes": "Starts a dedicated pinned harness controller per active managed binding and any binding-scoped Teamup connector process required by that harness."
   }
