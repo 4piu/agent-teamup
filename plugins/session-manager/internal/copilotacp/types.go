@@ -62,6 +62,7 @@ type Capabilities struct {
 	LoadSession     bool
 	HTTPMCP         bool
 	SSEMCP          bool
+	ImagePrompt     bool
 	CloseSession    bool
 	ListSessions    bool
 }

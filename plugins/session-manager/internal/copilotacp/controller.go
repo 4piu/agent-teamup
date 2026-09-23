@@ -132,6 +132,9 @@ func (controller *Controller) Initialize(ctx context.Context) (Capabilities, err
 				HTTP bool `json:"http"`
 				SSE  bool `json:"sse"`
 			} `json:"mcpCapabilities"`
+			PromptCapabilities struct {
+				Image bool `json:"image"`
+			} `json:"promptCapabilities"`
 			SessionCapabilities struct {
 				Close any `json:"close"`
 				List  any `json:"list"`
@@ -159,6 +162,7 @@ func (controller *Controller) Initialize(ctx context.Context) (Capabilities, err
 		LoadSession:     result.AgentCapabilities.LoadSession,
 		HTTPMCP:         result.AgentCapabilities.MCPCapabilities.HTTP,
 		SSEMCP:          result.AgentCapabilities.MCPCapabilities.SSE,
+		ImagePrompt:     result.AgentCapabilities.PromptCapabilities.Image,
 		CloseSession:    result.AgentCapabilities.SessionCapabilities.Close != nil,
 		ListSessions:    result.AgentCapabilities.SessionCapabilities.List != nil,
 	}, nil
