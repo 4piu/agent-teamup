@@ -13,11 +13,12 @@ func TestProfilesAreExactAndComplete(t *testing.T) {
 		"grok":   "grok-build/session-v1",
 		"kimi":   "kimi-code/session-v1",
 		"qwen":   "qwen-code/session-v1",
+		"pi":     "pi/session-v1",
 	}
 	for name, namespace := range want {
 		profile, ok := Lookup(name)
 		if !ok || profile.Name != name || profile.SubjectNamespace != namespace || profile.AdapterID == "" ||
-			profile.AdapterVersion != "1" || profile.DisplayName == "" || profile.PromptMethodID == "" || profile.Description == "" {
+			profile.AdapterVersion != "1" || profile.DisplayName == "" || (profile.PromptMethodID == "") == (len(profile.Methods) == 0) || profile.Description == "" {
 			t.Fatalf("profile %q = %+v, present=%t", name, profile, ok)
 		}
 	}

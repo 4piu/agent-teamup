@@ -1,5 +1,5 @@
 // Package managedacp defines the fixed core-side room identities for managed
-// ACP candidates. Native lifecycle and protocol behavior remain in each
+// structured-session candidates. Native lifecycle and protocol behavior remain in each
 // session-manager adapter; this package only supplies chat presence and tools.
 package managedacp
 
@@ -19,6 +19,7 @@ type Profile struct {
 	AdapterVersion   string
 	SubjectNamespace string
 	PromptMethodID   string
+	Methods          []copilot.ManagedMethod
 	Description      string
 }
 
@@ -43,6 +44,15 @@ var profiles = map[string]Profile{
 		SubjectNamespace: "qwen-code/session-v1", PromptMethodID: "qwen-code/execute-prompt",
 		Description: "Qwen Code managed ACP conversation",
 	},
+	"pi": {
+		Name: "pi", DisplayName: "Pi", AdapterID: "teamup.pi", AdapterVersion: "1",
+		SubjectNamespace: "pi/session-v1",
+		Description:      "Pi managed RPC conversation",
+		Methods: []copilot.ManagedMethod{
+			{MethodID: "pi/follow-up", DisplayLabel: "Queue Pi follow-up", SuccessBoundary: "Pi accepted the message into its native follow-up queue.", ResponseKind: "queued"},
+			{MethodID: "pi/steer-queued", DisplayLabel: "Queue Pi steering message", SuccessBoundary: "Pi accepted the message into its native steering queue; receiver execution is not yet claimed.", ResponseKind: "queued"},
+		},
+	},
 }
 
 func Lookup(name string) (Profile, bool) {
@@ -55,9 +65,13 @@ func RunManagedHold(ctx context.Context, input io.Reader, output io.Writer, name
 	if !ok {
 		return errors.New("managed ACP connector is not recognized")
 	}
-	return copilot.RunManagedHoldProfile(ctx, input, output, sessionID, connectorchat.Profile{
+	chatProfile := connectorchat.Profile{
 		AdapterID: profile.AdapterID, AdapterVersion: profile.AdapterVersion,
 		SubjectNamespace: profile.SubjectNamespace, DisplayPrefix: profile.DisplayName,
 		Description: profile.Description,
-	}, profile.PromptMethodID)
+	}
+	if len(profile.Methods) != 0 {
+		return copilot.RunManagedHoldMethods(ctx, input, output, sessionID, chatProfile, profile.Methods)
+	}
+	return copilot.RunManagedHoldProfile(ctx, input, output, sessionID, chatProfile, profile.PromptMethodID)
 }

@@ -27,18 +27,40 @@ func RunManagedHold(ctx context.Context, input io.Reader, output io.Writer, sess
 // prompt delivery. The entrypoint supplies immutable identity metadata and one
 // exact method; neither is accepted from the model or private stream.
 func RunManagedHoldProfile(ctx context.Context, input io.Reader, output io.Writer, sessionID string, profile connectorchat.Profile, promptMethodID string) error {
+	return RunManagedHoldMethods(ctx, input, output, sessionID, profile, []ManagedMethod{{
+		MethodID: promptMethodID, DisplayLabel: "Execute ACP prompt",
+		SuccessBoundary: profile.DisplayPrefix + " returned a terminal result for the exact ACP prompt.",
+		ResponseKind:    "terminal_prompt",
+	}})
+}
+
+// ManagedMethod defines one fixed native delivery contract for a managed
+// connector. It is supplied by trusted connector code, never by the private
+// stream or model.
+type ManagedMethod struct {
+	MethodID, DisplayLabel, SuccessBoundary string
+	ResponseKind                            string
+}
+
+// RunManagedHoldMethods is the multi-method form used by native harnesses such
+// as Pi that distinguish queued follow-up from queued steering.
+func RunManagedHoldMethods(ctx context.Context, input io.Reader, output io.Writer, sessionID string, profile connectorchat.Profile, methods []ManagedMethod) error {
 	canonical, err := canonicalSessionID(sessionID)
 	if err != nil || canonical != sessionID {
 		return errors.New("managed ACP session ID is invalid")
 	}
-	if profile.AdapterID == "" || profile.AdapterVersion == "" || profile.SubjectNamespace == "" || profile.DisplayPrefix == "" || profile.Description == "" || promptMethodID == "" {
+	if profile.AdapterID == "" || profile.AdapterVersion == "" || profile.SubjectNamespace == "" || profile.DisplayPrefix == "" || profile.Description == "" {
 		return errors.New("managed ACP profile is incomplete")
+	}
+	advertisements, methodIndex, err := managedMethodAdvertisements(methods)
+	if err != nil {
+		return err
 	}
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 	room, err := localroom.New(runCtx, localroom.Options{
 		Profile: profile,
-		Subject: sessionID, Methods: managedPromptMethod(promptMethodID, profile.DisplayPrefix),
+		Subject: sessionID, Methods: advertisements,
 		AvailabilityState: "available", WorkState: "unknown",
 	})
 	if err != nil {
@@ -64,7 +86,7 @@ func RunManagedHoldProfile(ctx context.Context, input io.Reader, output io.Write
 	if !ok {
 		return errors.New("managed Copilot room does not implement delivery storage")
 	}
-	pump := &managedDeliveryPump{room: room, store: store, stream: stream, methodID: promptMethodID, displayName: profile.DisplayPrefix}
+	pump := &managedDeliveryPump{room: room, store: store, stream: stream, methods: methodIndex, displayName: profile.DisplayPrefix}
 	deliveriesStarted := false
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 32<<10), connectorchat.MaximumToolInputBytes+(64<<10))

@@ -118,7 +118,7 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		return runCopilotConnector(args[1:], stdin, stdout, stderr)
 	case "cursor":
 		return runManagedACPConnector("cursor", args[1:], stdin, stdout, stderr)
-	case "grok", "kimi", "qwen":
+	case "grok", "kimi", "qwen", "pi":
 		return runManagedACPConnector(args[0], args[1:], stdin, stdout, stderr)
 	case "opencode":
 		return runOpenCodeConnector(args[1:], stdin, stdout, stderr)
@@ -336,7 +336,7 @@ func runOpenCodeConnector(args []string, stdin io.Reader, stdout, stderr io.Writ
 }
 
 func connectorUsage(stderr io.Writer) int {
-	return usageError(stderr, "usage: teamup connector claude|codex|copilot|cursor|grok|kimi|opencode|qwen ...")
+	return usageError(stderr, "usage: teamup connector claude|codex|copilot|cursor|grok|kimi|opencode|qwen|pi ...")
 }
 
 func runClaudeAuthorization(install, dryRun bool, compatibility *bool, stdout, stderr io.Writer) int {
@@ -800,7 +800,7 @@ func writeUsage(w io.Writer) {
   teamup connector claude uninstall [--dry-run]
   teamup connector copilot install|uninstall [--dry-run]
   teamup connector copilot bridge
-  teamup connector cursor|grok|kimi|qwen install|uninstall [--dry-run]
+  teamup connector cursor|grok|kimi|qwen|pi install|uninstall [--dry-run]
   teamup plugin register <manifest-path> [--replace] [--json]
   teamup plugin unregister <plugin-id> [--json]
   teamup plugin list [--json]

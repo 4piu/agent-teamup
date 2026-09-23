@@ -26,6 +26,7 @@ func TestManagedACPAuthorizationAndPresenceBlackBox(t *testing.T) {
 		{"grok", "Grok Build", "teamup.grok-build", "grok-build/session-v1"},
 		{"kimi", "Kimi Code", "teamup.kimi-code", "kimi-code/session-v1"},
 		{"qwen", "Qwen Code", "teamup.qwen-code", "qwen-code/session-v1"},
+		{"pi", "Pi", "teamup.pi", "pi/session-v1"},
 	} {
 		t.Run(candidate.name, func(t *testing.T) {
 			projectPath := harness.newProject(t, "managed-acp-"+candidate.name)

@@ -63,7 +63,7 @@ func TestManagedDeliveryPumpReportsTerminalACPPrompt(t *testing.T) {
 	store := &managedPumpStore{pending: pending, started: started, finished: make(chan struct{})}
 	stream := &managedStream{pending: make(map[uint64]chan managedFrame)}
 	stream.encode = func(frame managedFrame) error {
-		if frame.Kind != "delivery_request" || frame.DeliveryID != pending.ID || frame.Text == "" {
+		if frame.Kind != "delivery_request" || frame.Method != PromptMethodID || frame.DeliveryID != pending.ID || frame.Text == "" {
 			return errors.New("invalid request")
 		}
 		go stream.resolve(managedFrame{Kind: "delivery_response", ID: frame.ID, DeliveryID: frame.DeliveryID, Outcome: "succeeded", StopReason: "end_turn"})
@@ -71,7 +71,9 @@ func TestManagedDeliveryPumpReportsTerminalACPPrompt(t *testing.T) {
 	}
 	pump := &managedDeliveryPump{
 		room:  &managedPumpRoom{attachment: connectorchat.Attachment{MemberID: "mem_copilot"}},
-		store: store, stream: stream, methodID: PromptMethodID, displayName: "Copilot",
+		store: store, stream: stream, methods: map[string]ManagedMethod{PromptMethodID: {
+			MethodID: PromptMethodID, ResponseKind: "terminal_prompt",
+		}}, displayName: "Copilot",
 	}
 	if err := pump.executePending(context.Background()); err != nil {
 		t.Fatal(err)
@@ -82,6 +84,35 @@ func TestManagedDeliveryPumpReportsTerminalACPPrompt(t *testing.T) {
 		t.Fatal("delivery did not finish")
 	}
 	if store.outcome.State != "succeeded" || store.outcome.Code != "native_prompt_terminal" || store.outcome.Result["stop_reason"] != "end_turn" {
+		t.Fatalf("outcome=%+v", store.outcome)
+	}
+}
+
+func TestManagedDeliveryPumpReportsQueuedNativeMessage(t *testing.T) {
+	const methodID = "pi/follow-up"
+	pending := connectorchat.DeliveryDocument{ID: "del_00000000000000000000000000", MethodID: methodID, ContractVersion: 1, Arguments: json.RawMessage(`{}`), State: "pending", Revision: 1}
+	started := connectorchat.StartedDelivery{Disposition: "execute", Delivery: pending}
+	started.Delivery.State, started.Delivery.Revision = "executing", 2
+	started.Message.ID, started.Message.SenderMemberID, started.Message.ChannelID, started.Message.Importance = "msg_fixture", "mem_sender", "chn_global", "normal"
+	started.Message.Content.Format, started.Message.Content.Text = "text/plain", "Queue the work."
+	store := &managedPumpStore{pending: pending, started: started, finished: make(chan struct{})}
+	stream := &managedStream{pending: make(map[uint64]chan managedFrame)}
+	stream.encode = func(frame managedFrame) error {
+		if frame.Kind != "delivery_request" || frame.Method != methodID {
+			return errors.New("invalid queued request")
+		}
+		go stream.resolve(managedFrame{Kind: "delivery_response", ID: frame.ID, DeliveryID: frame.DeliveryID, Outcome: "succeeded", Code: "native_message_queued"})
+		return nil
+	}
+	method := ManagedMethod{MethodID: methodID, ResponseKind: "queued", SuccessBoundary: "Pi accepted the follow-up into its native queue."}
+	pump := &managedDeliveryPump{
+		room: &managedPumpRoom{attachment: connectorchat.Attachment{MemberID: "mem_pi"}}, store: store, stream: stream,
+		methods: map[string]ManagedMethod{methodID: method}, displayName: "Pi",
+	}
+	if err := pump.executePending(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if store.outcome.State != "succeeded" || store.outcome.Code != "native_message_queued" || store.outcome.Result["method_id"] != methodID {
 		t.Fatalf("outcome=%+v", store.outcome)
 	}
 }
