@@ -153,10 +153,17 @@ func (controller *Controller) Initialize(ctx context.Context) (Capabilities, err
 				EmbeddedContext bool `json:"embeddedContext"`
 			} `json:"promptCapabilities"`
 			SessionCapabilities struct {
-				Close any `json:"close"`
-				List  any `json:"list"`
+				Close  any `json:"close"`
+				List   any `json:"list"`
+				Resume any `json:"resume"`
 			} `json:"sessionCapabilities"`
 		} `json:"agentCapabilities"`
+		Metadata struct {
+			AgentVersion string `json:"agentVersion"`
+			GrokShell    bool   `json:"grokShell"`
+			MCPSDK       bool   `json:"x.ai/mcp/sdk"`
+			PluginDirs   bool   `json:"x.ai/pluginDirs"`
+		} `json:"_meta"`
 	}
 	err := controller.call(ctx, "initialize", map[string]any{
 		"protocolVersion": 1,
@@ -179,6 +186,14 @@ func (controller *Controller) Initialize(ctx context.Context) (Capabilities, err
 		}
 		authMethods[index] = method.ID
 	}
+	extensions := make(map[string]bool)
+	for name, enabled := range map[string]bool{
+		"grokShell": result.Metadata.GrokShell, "x.ai/mcp/sdk": result.Metadata.MCPSDK, "x.ai/pluginDirs": result.Metadata.PluginDirs,
+	} {
+		if enabled {
+			extensions[name] = true
+		}
+	}
 	return Capabilities{
 		ProtocolVersion: result.ProtocolVersion,
 		AgentName:       result.AgentInfo.Name,
@@ -192,6 +207,9 @@ func (controller *Controller) Initialize(ctx context.Context) (Capabilities, err
 		EmbeddedContext: result.AgentCapabilities.PromptCapabilities.EmbeddedContext,
 		CloseSession:    result.AgentCapabilities.SessionCapabilities.Close != nil,
 		ListSessions:    result.AgentCapabilities.SessionCapabilities.List != nil,
+		ResumeSession:   result.AgentCapabilities.SessionCapabilities.Resume != nil,
+		MetadataVersion: result.Metadata.AgentVersion,
+		Extensions:      extensions,
 	}, nil
 }
 
@@ -286,6 +304,19 @@ func (controller *Controller) SetConfigOption(ctx context.Context, sessionID, co
 	var result map[string]any
 	return controller.call(ctx, "session/set_config_option", map[string]string{
 		"sessionId": sessionID, "configId": configID, "value": value,
+	}, &result, true)
+}
+
+// SetConfigOptionChoice supports ACP agents whose typed select value is an
+// object rather than a bare string. It remains separate so adapters with the
+// older scalar shape cannot silently change wire format.
+func (controller *Controller) SetConfigOptionChoice(ctx context.Context, sessionID, configID, value string) error {
+	if !canonicalSessionID.MatchString(sessionID) || !validSessionValue(configID) || !validSessionValue(value) {
+		return errors.New("configuration update requires bounded exact IDs")
+	}
+	var result map[string]any
+	return controller.call(ctx, "session/set_config_option", map[string]any{
+		"sessionId": sessionID, "configId": configID, "value": map[string]string{"value": value},
 	}, &result, true)
 }
 

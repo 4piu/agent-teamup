@@ -69,6 +69,9 @@ type Capabilities struct {
 	EmbeddedContext bool
 	CloseSession    bool
 	ListSessions    bool
+	ResumeSession   bool
+	MetadataVersion string
+	Extensions      map[string]bool
 }
 
 type HTTPHeader struct {
