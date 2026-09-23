@@ -46,23 +46,24 @@ type envelope struct {
 }
 
 type Controller struct {
-	cmd        *exec.Cmd
-	stdin      io.WriteCloser
-	writeMu    sync.Mutex
-	mu         sync.Mutex
-	nextID     int64
-	pending    map[int64]chan response
-	updates    []json.RawMessage
-	updateSize int
-	terminal   error
-	done       chan struct{}
-	wait       chan error
-	stderr     *boundedBuffer
-	closeGrace time.Duration
-	closeOnce  sync.Once
-	closeErr   error
-	active     int
-	idle       chan struct{}
+	cmd                   *exec.Cmd
+	stdin                 io.WriteCloser
+	writeMu               sync.Mutex
+	mu                    sync.Mutex
+	nextID                int64
+	pending               map[int64]chan response
+	updates               []json.RawMessage
+	updateSize            int
+	terminal              error
+	done                  chan struct{}
+	wait                  chan error
+	stderr                *boundedBuffer
+	closeGrace            time.Duration
+	closeOnce             sync.Once
+	closeErr              error
+	active                int
+	idle                  chan struct{}
+	acceptedNotifications map[string]bool
 }
 
 func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
@@ -75,6 +76,16 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	}
 	if grace > 30*time.Second {
 		return nil, errors.New("close grace exceeds 30 seconds")
+	}
+	acceptedNotifications := make(map[string]bool, len(options.AcceptedNotifications))
+	if len(options.AcceptedNotifications) > 16 {
+		return nil, errors.New("too many accepted ACP notifications")
+	}
+	for _, method := range options.AcceptedNotifications {
+		if method == "" || len(method) > 128 || strings.TrimSpace(method) != method || !strings.Contains(method, "/") || acceptedNotifications[method] {
+			return nil, errors.New("invalid accepted ACP notification")
+		}
+		acceptedNotifications[method] = true
 	}
 	command := exec.Command(options.Executable, options.Args...)
 	command.Dir = options.Directory
@@ -97,7 +108,8 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	controller := &Controller{
 		cmd: command, stdin: stdin, nextID: 1, pending: make(map[int64]chan response),
 		done: make(chan struct{}), wait: make(chan error, 1), stderr: &boundedBuffer{limit: maximumStderr}, closeGrace: grace,
-		idle: make(chan struct{}),
+		idle:                  make(chan struct{}),
+		acceptedNotifications: acceptedNotifications,
 	}
 	close(controller.idle)
 	if err = command.Start(); err != nil {
@@ -168,6 +180,17 @@ func (controller *Controller) Initialize(ctx context.Context) (Capabilities, err
 	}, nil
 }
 
+// Authenticate selects one ACP-advertised authentication method. Provider
+// adapters must validate the method against their pinned initialize response;
+// this transport intentionally does not infer or initiate a fallback method.
+func (controller *Controller) Authenticate(ctx context.Context, methodID string) error {
+	if methodID == "" || len(methodID) > 128 || strings.TrimSpace(methodID) != methodID || strings.IndexByte(methodID, 0) >= 0 {
+		return errors.New("authenticate requires a bounded exact method ID")
+	}
+	var result map[string]any
+	return controller.call(ctx, "authenticate", map[string]string{"methodId": methodID}, &result, true)
+}
+
 func (controller *Controller) NewSession(ctx context.Context, cwd string, servers []MCPServer) (Session, error) {
 	if err := validateSessionRequest(cwd, servers); err != nil {
 		return Session{}, err
@@ -175,6 +198,8 @@ func (controller *Controller) NewSession(ctx context.Context, cwd string, server
 	var result struct {
 		SessionID     string           `json:"sessionId"`
 		ConfigOptions []map[string]any `json:"configOptions"`
+		Modes         map[string]any   `json:"modes"`
+		Models        map[string]any   `json:"models"`
 	}
 	if err := controller.call(ctx, "session/new", map[string]any{"cwd": cwd, "mcpServers": servers}, &result, true); err != nil {
 		return Session{}, err
@@ -182,7 +207,7 @@ func (controller *Controller) NewSession(ctx context.Context, cwd string, server
 	if !canonicalSessionID.MatchString(result.SessionID) {
 		return Session{}, &ControllerError{Kind: ErrorProtocol, Operation: "session/new", Message: "response contained an invalid session ID", OutcomeUnknown: true}
 	}
-	return Session{ID: result.SessionID, ConfigOptions: result.ConfigOptions}, nil
+	return Session{ID: result.SessionID, ConfigOptions: result.ConfigOptions, Modes: result.Modes, Models: result.Models}, nil
 }
 
 func (controller *Controller) LoadSession(ctx context.Context, cwd, sessionID string, servers []MCPServer) (Session, error) {
@@ -194,11 +219,71 @@ func (controller *Controller) LoadSession(ctx context.Context, cwd, sessionID st
 	}
 	var result struct {
 		ConfigOptions []map[string]any `json:"configOptions"`
+		Modes         map[string]any   `json:"modes"`
+		Models        map[string]any   `json:"models"`
 	}
 	if err := controller.call(ctx, "session/load", map[string]any{"cwd": cwd, "sessionId": sessionID, "mcpServers": servers}, &result, true); err != nil {
 		return Session{}, err
 	}
-	return Session{ID: sessionID, ConfigOptions: result.ConfigOptions}, nil
+	return Session{ID: sessionID, ConfigOptions: result.ConfigOptions, Modes: result.Modes, Models: result.Models}, nil
+}
+
+// ListSessions returns the complete unpaginated session catalog for providers
+// such as Cursor whose pinned ACP implementation advertises list but rejects
+// pagination cursors. Provider adapters remain responsible for applying exact
+// workspace and identity rules to this bounded result.
+func (controller *Controller) ListSessions(ctx context.Context, cwd string) ([]SessionInfo, error) {
+	if !filepath.IsAbs(cwd) || filepath.Clean(cwd) != cwd {
+		return nil, errors.New("session list cwd must be canonical and absolute")
+	}
+	var result struct {
+		Sessions []SessionInfo `json:"sessions"`
+	}
+	if err := controller.call(ctx, "session/list", map[string]string{"cwd": cwd}, &result, false); err != nil {
+		return nil, err
+	}
+	if len(result.Sessions) > maximumListedSessions {
+		return nil, &ControllerError{Kind: ErrorProtocol, Operation: "session/list", Message: "session catalog exceeds adapter bound", DefiniteNoEffect: true}
+	}
+	seen := make(map[string]bool, len(result.Sessions))
+	for _, session := range result.Sessions {
+		if !canonicalSessionID.MatchString(session.ID) || session.CWD != cwd || !filepath.IsAbs(session.CWD) ||
+			filepath.Clean(session.CWD) != session.CWD || seen[session.ID] || len(session.Title) > 1024 || len(session.UpdatedAt) > 128 {
+			return nil, &ControllerError{Kind: ErrorProtocol, Operation: "session/list", Message: "session catalog is invalid", DefiniteNoEffect: true}
+		}
+		seen[session.ID] = true
+	}
+	return result.Sessions, nil
+}
+
+func (controller *Controller) SetMode(ctx context.Context, sessionID, modeID string) error {
+	return controller.setSessionValue(ctx, "session/set_mode", sessionID, "modeId", modeID)
+}
+
+func (controller *Controller) SetModel(ctx context.Context, sessionID, modelID string) error {
+	return controller.setSessionValue(ctx, "session/set_model", sessionID, "modelId", modelID)
+}
+
+func (controller *Controller) SetConfigOption(ctx context.Context, sessionID, configID, value string) error {
+	if !canonicalSessionID.MatchString(sessionID) || !validSessionValue(configID) || !validSessionValue(value) {
+		return errors.New("configuration update requires bounded exact IDs")
+	}
+	var result map[string]any
+	return controller.call(ctx, "session/set_config_option", map[string]string{
+		"sessionId": sessionID, "configId": configID, "value": value,
+	}, &result, true)
+}
+
+func (controller *Controller) setSessionValue(ctx context.Context, method, sessionID, key, value string) error {
+	if !canonicalSessionID.MatchString(sessionID) || !validSessionValue(value) {
+		return errors.New("session update requires an exact session ID and bounded value")
+	}
+	var result map[string]any
+	return controller.call(ctx, method, map[string]string{"sessionId": sessionID, key: value}, &result, true)
+}
+
+func validSessionValue(value string) bool {
+	return value != "" && len(value) <= 512 && strings.TrimSpace(value) == value && strings.IndexByte(value, 0) < 0
 }
 
 func (controller *Controller) Prompt(ctx context.Context, sessionID, text string) (PromptResult, error) {
@@ -403,6 +488,9 @@ func (controller *Controller) readLoop(reader io.Reader) {
 		}
 		if message.Method == "session/update" {
 			controller.recordUpdate(message.Params)
+			continue
+		}
+		if controller.acceptedNotifications[message.Method] {
 			continue
 		}
 		if strings.HasPrefix(message.Method, "$/") {

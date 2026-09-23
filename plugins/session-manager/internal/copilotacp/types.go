@@ -37,7 +37,7 @@ type ControllerError struct {
 }
 
 func (failure *ControllerError) Error() string {
-	return fmt.Sprintf("Copilot ACP %s: %s", failure.Operation, failure.Message)
+	return fmt.Sprintf("ACP %s: %s", failure.Operation, failure.Message)
 }
 
 func (failure *ControllerError) Unwrap() error { return failure.Cause }
@@ -48,11 +48,12 @@ func AsControllerError(err error) (*ControllerError, bool) {
 }
 
 type LaunchOptions struct {
-	Executable  string
-	Args        []string
-	Directory   string
-	Environment []string
-	CloseGrace  time.Duration
+	Executable            string
+	Args                  []string
+	Directory             string
+	Environment           []string
+	AcceptedNotifications []string
+	CloseGrace            time.Duration
 }
 
 type Capabilities struct {
@@ -82,6 +83,15 @@ type MCPServer struct {
 type Session struct {
 	ID            string
 	ConfigOptions []map[string]any
+	Modes         map[string]any
+	Models        map[string]any
+}
+
+type SessionInfo struct {
+	ID        string `json:"sessionId"`
+	CWD       string `json:"cwd"`
+	Title     string `json:"title,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type PromptResult struct {

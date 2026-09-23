@@ -18,11 +18,6 @@ const (
 
 var nativeConversationReferencePattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-type SessionInfo struct {
-	ID  string `json:"sessionId"`
-	CWD string `json:"cwd"`
-}
-
 type sessionListPage struct {
 	Sessions   []SessionInfo `json:"sessions"`
 	NextCursor *string       `json:"nextCursor"`

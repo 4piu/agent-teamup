@@ -96,24 +96,9 @@ func Probe(ctx context.Context, options ProbeOptions) (Observation, error) {
 	if err != nil {
 		return Observation{}, fmt.Errorf("initialize Cursor ACP: %w", err)
 	}
-	capabilities := Capabilities{
-		ProtocolVersion: negotiated.ProtocolVersion,
-		LoadSession:     negotiated.LoadSession,
-		HTTPMCP:         negotiated.HTTPMCP,
-		SSEMCP:          negotiated.SSEMCP,
-		ListSessions:    negotiated.ListSessions,
-		CloseSession:    negotiated.CloseSession,
-	}
-	// The generic ACP parser did not previously need promptCapabilities. The
-	// pinned Cursor gate requires image=true, so it is added to that bounded
-	// negotiated shape rather than inferred from documentation.
-	capabilities.ImagePrompt = negotiated.ImagePrompt
-	if capabilities.ProtocolVersion != 1 || !capabilities.LoadSession || !capabilities.HTTPMCP ||
-		!capabilities.SSEMCP || !capabilities.ImagePrompt || !capabilities.ListSessions || capabilities.CloseSession {
-		return Observation{}, fmt.Errorf("Cursor ACP capability mismatch: %+v", capabilities)
-	}
-	if negotiated.AgentName != "" || negotiated.AgentVersion != "" {
-		return Observation{}, errors.New("Cursor ACP unexpectedly returned agentInfo; re-conformance is required")
+	capabilities := mapCapabilities(negotiated)
+	if err = validateCapabilities(negotiated, capabilities); err != nil {
+		return Observation{}, err
 	}
 	return Observation{Version: version, Capabilities: capabilities}, nil
 }
