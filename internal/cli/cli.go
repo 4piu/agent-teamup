@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
+	teamupamp "github.com/4piu/agent-teamup/internal/connectors/amp"
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
@@ -110,6 +111,8 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		return connectorUsage(stderr)
 	}
 	switch args[0] {
+	case "amp":
+		return runAmpConnector(args[1:], stdin, stdout, stderr)
 	case "claude":
 		return runClaudeConnector(args[1:], stdin, stdout, stderr)
 	case "codex":
@@ -175,6 +178,26 @@ func runManagedACPConnector(name string, args []string, stdin io.Reader, stdout,
 	defer stop()
 	if err := managedacp.RunManagedHold(ctx, stdin, stdout, name, args[2]); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
 		return commandError(stderr, "hold managed "+profile.DisplayName+" connector", err)
+	}
+	return ExitOK
+}
+
+func runAmpConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	const usage = "usage: teamup connector amp install|uninstall [--dry-run] | hold --thread-id THREAD_ID"
+	if len(args) >= 1 && (args[0] == "install" || args[0] == "uninstall") {
+		dryRun := len(args) == 2 && args[1] == "--dry-run"
+		if len(args) > 2 || len(args) == 2 && !dryRun {
+			return usageError(stderr, usage)
+		}
+		return runAmpBootstrap(args[0] == "install", dryRun, stdout, stderr)
+	}
+	if len(args) != 3 || args[0] != "hold" || args[1] != "--thread-id" {
+		return usageError(stderr, usage)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := teamupamp.RunHold(ctx, stdin, stdout, args[2]); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
+		return commandError(stderr, "hold Amp connector", err)
 	}
 	return ExitOK
 }
@@ -336,7 +359,7 @@ func runOpenCodeConnector(args []string, stdin io.Reader, stdout, stderr io.Writ
 }
 
 func connectorUsage(stderr io.Writer) int {
-	return usageError(stderr, "usage: teamup connector claude|codex|copilot|cursor|grok|kimi|opencode|qwen|pi ...")
+	return usageError(stderr, "usage: teamup connector amp|claude|codex|copilot|cursor|grok|kimi|opencode|qwen|pi ...")
 }
 
 func runClaudeAuthorization(install, dryRun bool, compatibility *bool, stdout, stderr io.Writer) int {
@@ -555,6 +578,74 @@ func runCopilotBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	}
 	if install {
 		_, _ = fmt.Fprintln(stdout, "Copilot CLI project extensions must be enabled and trusted by the harness; launch with --experimental or use Copilot's /experimental on setting, then review the project extension before loading it.")
+	}
+	return ExitOK
+}
+
+func runAmpBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return commandError(stderr, "resolve current directory", err)
+	}
+	selected, err := project.Discover(context.Background(), cwd)
+	if err != nil {
+		return commandError(stderr, "discover project", err)
+	}
+	var plan teamupamp.BootstrapPlan
+	if install {
+		executable, executableErr := os.Executable()
+		if executableErr != nil {
+			return commandError(stderr, "resolve Teamup executable", executableErr)
+		}
+		executable, err = filepath.EvalSymlinks(executable)
+		if err == nil {
+			executable, err = filepath.Abs(executable)
+		}
+		if err != nil {
+			return commandError(stderr, "resolve Teamup executable", err)
+		}
+		plan, err = teamupamp.PlanBootstrap(selected.Root, executable)
+	} else {
+		plan, err = teamupamp.PlanUnbootstrap(selected.Root)
+	}
+	if err != nil {
+		return commandError(stderr, "prepare Amp connector", err)
+	}
+	verb := "install"
+	if !install {
+		verb = "uninstall"
+	}
+	changedFiles := 0
+	for _, change := range plan.Changes {
+		changed := change.Remove || !bytes.Equal(change.Before, change.After)
+		if changed {
+			changedFiles++
+		}
+		_, _ = fmt.Fprintf(stdout, "%s: %s\n", map[bool]string{true: "change", false: "unchanged"}[changed], change.Path)
+	}
+	_, _ = fmt.Fprintf(stdout, "adapter authorization: %s %s/%s (%s)\n", verb, teamupamp.AdapterID, teamupamp.AdapterVersion, teamupamp.SubjectNamespace)
+	if dryRun {
+		_, _ = fmt.Fprintln(stdout, "Dry run only; no files were changed.")
+		return ExitOK
+	}
+	permission := httpapi.AgentAdapterPermission{AdapterID: teamupamp.AdapterID, AdapterVersion: teamupamp.AdapterVersion, SubjectNamespace: teamupamp.SubjectNamespace}
+	authorization, err := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, install)
+	if err != nil {
+		return commandError(stderr, verb+" Amp adapter authorization", err)
+	}
+	if err = teamupamp.ApplyBootstrap(selected.Root, plan); err != nil {
+		if authorization.Changed {
+			_, rollbackErr := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, !install)
+			err = errors.Join(err, rollbackErr)
+		}
+		return commandError(stderr, verb+" Amp project integration", err)
+	}
+	_, _ = fmt.Fprintf(stdout, "Amp connector %sed for project %s (%d project file changes).\n", verb, authorization.ProjectID, changedFiles)
+	if authorization.RestartRequired {
+		_, _ = fmt.Fprintln(stdout, "The running Teamup server keeps its current adapter policy; restart it before attaching Amp.")
+	}
+	if install {
+		_, _ = fmt.Fprintln(stdout, "Amp auto-discovers the Teamup project plugin; restart or reload the project plugin and review its exact root-thread tools before use.")
 	}
 	return ExitOK
 }
@@ -800,7 +891,7 @@ func writeUsage(w io.Writer) {
   teamup connector claude uninstall [--dry-run]
   teamup connector copilot install|uninstall [--dry-run]
   teamup connector copilot bridge
-  teamup connector cursor|grok|kimi|qwen|pi install|uninstall [--dry-run]
+  teamup connector amp|cursor|grok|kimi|qwen|pi install|uninstall [--dry-run]
   teamup plugin register <manifest-path> [--replace] [--json]
   teamup plugin unregister <plugin-id> [--json]
   teamup plugin list [--json]

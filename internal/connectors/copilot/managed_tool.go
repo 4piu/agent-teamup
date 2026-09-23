@@ -45,9 +45,18 @@ type ManagedMethod struct {
 // RunManagedHoldMethods is the multi-method form used by native harnesses such
 // as Pi that distinguish queued follow-up from queued steering.
 func RunManagedHoldMethods(ctx context.Context, input io.Reader, output io.Writer, sessionID string, profile connectorchat.Profile, methods []ManagedMethod) error {
-	canonical, err := canonicalSessionID(sessionID)
-	if err != nil || canonical != sessionID {
-		return errors.New("managed ACP session ID is invalid")
+	return RunManagedHoldSubject(ctx, input, output, sessionID, profile, methods, func(value string) bool {
+		canonical, err := canonicalSessionID(value)
+		return err == nil && canonical == value
+	})
+}
+
+// RunManagedHoldSubject is the native-subject form used by structured
+// harnesses whose stable root identity is not a UUID. The validator is trusted
+// connector code and runs before Teamup attachment or output.
+func RunManagedHoldSubject(ctx context.Context, input io.Reader, output io.Writer, subject string, profile connectorchat.Profile, methods []ManagedMethod, validSubject func(string) bool) error {
+	if validSubject == nil || !validSubject(subject) {
+		return errors.New("managed native subject or session ID is invalid")
 	}
 	if profile.AdapterID == "" || profile.AdapterVersion == "" || profile.SubjectNamespace == "" || profile.DisplayPrefix == "" || profile.Description == "" {
 		return errors.New("managed ACP profile is incomplete")
@@ -60,7 +69,7 @@ func RunManagedHoldMethods(ctx context.Context, input io.Reader, output io.Write
 	defer cancelRun()
 	room, err := localroom.New(runCtx, localroom.Options{
 		Profile: profile,
-		Subject: sessionID, Methods: advertisements,
+		Subject: subject, Methods: advertisements,
 		AvailabilityState: "available", WorkState: "unknown",
 	})
 	if err != nil {
@@ -72,7 +81,7 @@ func RunManagedHoldMethods(ctx context.Context, input io.Reader, output io.Write
 		_ = room.Close(closeCtx)
 	}()
 	attachment := room.AcknowledgeInitialInstructions()
-	if attachment.MemberID == "" || attachment.NativeSubject != sessionID {
+	if attachment.MemberID == "" || attachment.NativeSubject != subject {
 		return errors.New("managed ACP presence attached to the wrong member")
 	}
 	encoder := json.NewEncoder(output)

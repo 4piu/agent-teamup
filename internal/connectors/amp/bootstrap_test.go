@@ -1,0 +1,170 @@
+package amp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestBootstrapInstallIdempotentAndUninstall(t *testing.T) {
+	root := filepath.Clean(t.TempDir())
+	executable := filepath.Join(root, "teamup")
+	plan, err := PlanBootstrap(root, executable)
+	if err != nil || len(plan.Changes) != 1 {
+		t.Fatalf("plan=%+v err=%v", plan, err)
+	}
+	if err = ApplyBootstrap(root, plan); err != nil {
+		t.Fatal(err)
+	}
+	if InspectBootstrap(root) != InstallInstalled {
+		t.Fatal("installed plugin was not recognized")
+	}
+	installed, err := os.ReadFile(plan.Changes[0].Path)
+	if err != nil || !bytes.Contains(installed, []byte(executable)) || !bytes.Contains(installed, []byte("appendUserMessage")) {
+		t.Fatalf("installed plugin incomplete: %v", err)
+	}
+	again, err := PlanBootstrap(root, executable)
+	if err != nil || !bytes.Equal(again.Changes[0].Before, again.Changes[0].After) {
+		t.Fatalf("idempotent plan=%+v err=%v", again, err)
+	}
+	remove, err := PlanUnbootstrap(root)
+	if err != nil || !remove.Changes[0].Remove {
+		t.Fatalf("remove=%+v err=%v", remove, err)
+	}
+	if err = ApplyBootstrap(root, remove); err != nil {
+		t.Fatal(err)
+	}
+	if InspectBootstrap(root) != InstallNotInstalled {
+		t.Fatal("uninstalled plugin remains")
+	}
+}
+
+func TestBootstrapRejectsForeignAndStaleFiles(t *testing.T) {
+	root := filepath.Clean(t.TempDir())
+	if err := os.MkdirAll(filepath.Join(root, ".amp", "plugins"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, filepath.FromSlash(pluginRelativePath))
+	if err := os.WriteFile(target, []byte("foreign"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PlanBootstrap(root, filepath.Join(root, "teamup")); err == nil {
+		t.Fatal("foreign plugin was replaceable")
+	}
+	if _, err := PlanUnbootstrap(root); err == nil {
+		t.Fatal("foreign plugin was removable")
+	}
+}
+
+func TestRunHoldRejectsInvalidThreadBeforeAttachment(t *testing.T) {
+	if err := RunHold(context.Background(), bytes.NewReader(nil), &bytes.Buffer{}, "not-a-thread"); err == nil {
+		t.Fatal("invalid Amp thread was accepted")
+	}
+}
+
+func TestPinnedThreadIdentity(t *testing.T) {
+	if !ValidThreadID("T-f9941a55-3765-421e-972f-05dc1138c3a3") || ValidThreadID("f9941a55-3765-421e-972f-05dc1138c3a3") {
+		t.Fatal("Amp thread validation drifted")
+	}
+}
+
+func TestGeneratedPluginRootToolsAndQueuedSteer(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required for the generated Amp plugin fixture")
+	}
+	root := filepath.Clean(t.TempDir())
+	fake := filepath.Join(root, "teamup-fixture")
+	script := `#!/bin/sh
+set -eu
+test "$1" = connector
+test "$2" = amp
+test "$3" = hold
+test "$4" = --thread-id
+thread_id="$5"
+printf '{"kind":"ready","member_id":"mem_amp_fixture","native_subject":"%s"}\n' "$thread_id"
+while IFS= read -r frame; do
+  case "$frame" in
+    *'"kind":"delivery_enable"'*)
+	  printf '{"kind":"delivery_request","id":40,"method":"amp/append-message","delivery_id":"del_append","text":"append fixture"}\n'
+      printf '{"kind":"delivery_request","id":41,"method":"amp/steer-queued","delivery_id":"del_fixture","text":"steer fixture"}\n'
+      ;;
+    *'"kind":"delivery_response"'*) ;;
+    *'"kind":"tool_request"'*)
+      printf '{"kind":"tool_response","id":1,"result":{"attached":true,"native_subject":"%s"}}\n' "$thread_id"
+      ;;
+    *) exit 9 ;;
+  esac
+done
+`
+	if err = os.WriteFile(fake, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanBootstrap(root, fake)
+	if err != nil || ApplyBootstrap(root, plan) != nil {
+		t.Fatalf("plan=%+v err=%v", plan, err)
+	}
+	runner := filepath.Join(root, "runner.mjs")
+	runnerSource := `
+import { pathToFileURL } from "node:url"
+const plugin = await import(pathToFileURL(process.argv[2]).href)
+const handlers = new Map()
+const tools = new Map()
+const disposers = []
+const amp = {
+  logger: { log() {} },
+  registerTool(tool) { tools.set(tool.name, tool); return { unsubscribe() {} } },
+  on(name, handler) { handlers.set(name, handler); return { unsubscribe() {} } },
+  onDispose(handler) { disposers.push(handler); return { unsubscribe() {} } },
+}
+await plugin.default(amp)
+const appended = []
+const thread = {
+  id: "T-f9941a55-3765-421e-972f-05dc1138c3a3",
+  async parentThreadID() { return null },
+  async appendUserMessage(message, options) { appended.push({ message, options }) },
+}
+await handlers.get("session.start")({ thread: { id: thread.id } }, { thread })
+const status = await tools.get("teamup_status").execute({}, { thread })
+const child = { id: "T-19941a55-3765-421e-972f-05dc1138c3a3", async parentThreadID() { return thread.id } }
+let childRejected = false
+try { await tools.get("teamup_status").execute({}, { thread: child }) } catch { childRejected = true }
+for (let index = 0; index < 100 && appended.length < 2; index++) await new Promise(resolve => setTimeout(resolve, 10))
+await Promise.all(disposers.map(dispose => dispose()))
+process.stdout.write(JSON.stringify({ status: JSON.parse(status), appended, childRejected }))
+`
+	if err = os.WriteFile(runner, []byte(runnerSource), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, node, "--experimental-strip-types", runner, plan.Changes[0].Path)
+	command.Dir = root
+	output, err := command.Output()
+	if err != nil {
+		t.Fatalf("plugin fixture: %v", err)
+	}
+	var result struct {
+		Status struct {
+			Attached      bool   `json:"attached"`
+			NativeSubject string `json:"native_subject"`
+		} `json:"status"`
+		Appended []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+			Options struct {
+				Steer bool `json:"steer"`
+			} `json:"options"`
+		} `json:"appended"`
+		ChildRejected bool `json:"childRejected"`
+	}
+	if json.Unmarshal(output, &result) != nil || !result.Status.Attached || result.Status.NativeSubject != "T-f9941a55-3765-421e-972f-05dc1138c3a3" || !result.ChildRejected || len(result.Appended) != 2 || result.Appended[0].Message.Content != "append fixture" || result.Appended[0].Options.Steer || result.Appended[1].Message.Content != "steer fixture" || !result.Appended[1].Options.Steer {
+		t.Fatalf("fixture result=%s", output)
+	}
+}
