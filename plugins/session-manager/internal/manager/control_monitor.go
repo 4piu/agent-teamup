@@ -374,6 +374,59 @@ func (manager *NativeManager) cleanupCursorControl(control *managedCursorControl
 	_ = control.controller.Close(ctx)
 }
 
+func (manager *NativeManager) retainCandidateACPControl(bindingID string, control *managedCandidateACPControl) {
+	manager.mu.Lock()
+	manager.candidateControls[bindingID] = control
+	manager.mu.Unlock()
+	go manager.observeCandidateACPControlExit(bindingID, control)
+}
+
+func (manager *NativeManager) observeCandidateACPControlExit(bindingID string, control *managedCandidateACPControl) {
+	select {
+	case <-control.controller.Done():
+	case <-control.bridge.Done():
+	}
+	for {
+		manager.mu.Lock()
+		if manager.candidateControls[bindingID] != control {
+			manager.mu.Unlock()
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), persistenceTimeout)
+		binding, err := manager.store.Get(ctx, bindingID)
+		if err == nil && binding.ControllerState == "none" && binding.ActiveCommandID == "" {
+			delete(manager.candidateControls, bindingID)
+			cancel()
+			manager.mu.Unlock()
+			manager.cleanupCandidateACPControl(control)
+			return
+		}
+		if err == nil {
+			_, err = manager.store.ReconcileUnexpectedControllerExit(ctx, bindingID, binding.Revision, store.EvidenceOwnedProcessAbsent)
+		}
+		cancel()
+		if err == nil {
+			delete(manager.candidateControls, bindingID)
+			manager.mu.Unlock()
+			manager.cleanupCandidateACPControl(control)
+			return
+		}
+		manager.mu.Unlock()
+		if !errors.Is(err, store.ErrReserved) && !errors.Is(err, store.ErrRevision) {
+			return
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		<-timer.C
+	}
+}
+
+func (manager *NativeManager) cleanupCandidateACPControl(control *managedCandidateACPControl) {
+	ctx, cancel := context.WithTimeout(context.Background(), releaseStepTimeout)
+	defer cancel()
+	_ = control.bridge.Close(ctx)
+	_ = control.controller.Close(ctx)
+}
+
 func (manager *NativeManager) retainOpenCodeControl(bindingID string, control *managedOpenCodeControl) {
 	manager.mu.Lock()
 	manager.openCodeControls[bindingID] = control

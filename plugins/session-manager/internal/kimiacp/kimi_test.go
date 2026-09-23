@@ -46,6 +46,9 @@ func TestControllerLifecycleAndScalarSettings(t *testing.T) {
 	if _, err = controller.Initialize(testContext(t)); err != nil {
 		t.Fatal(err)
 	}
+	if err = controller.Authenticate(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
 	workspace := filepath.Clean(t.TempDir())
 	servers := []MCPServer{{Type: "http", Name: "teamup", URL: "http://127.0.0.1:19291/mcp", Headers: []copilotacp.HTTPHeader{{Name: "Authorization", Value: "Bearer fixture"}}}}
 	session, err := controller.NewSession(testContext(t), workspace, servers)
@@ -155,6 +158,14 @@ func kimiFixtureResponse(method string, params json.RawMessage) any {
 		}
 	case "session/new":
 		return map[string]any{"sessionId": fixtureSession, "configOptions": []any{}}
+	case "authenticate":
+		var request struct {
+			MethodID string `json:"methodId"`
+		}
+		if json.Unmarshal(params, &request) != nil || request.MethodID != "login" {
+			os.Exit(7)
+		}
+		return map[string]any{}
 	case "session/load":
 		return map[string]any{"configOptions": []any{}}
 	case "session/list":

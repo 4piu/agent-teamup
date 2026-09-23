@@ -290,6 +290,17 @@ func TestValidateCandidateAuthenticationMethodScope(t *testing.T) {
 	if err := document.Validate(); err == nil {
 		t.Fatal("Validate accepted a redundant authentication method outside Qwen")
 	}
+	qwen.AuthenticationMethod = strings.Repeat("a", MaximumAuthMethodBytes+1)
+	document.Profiles = map[string]Profile{"qwen": qwen}
+	if err := document.Validate(); err == nil {
+		t.Fatal("Validate accepted an oversized Qwen authentication method")
+	}
+	qwen.AuthenticationMethod = "fixture"
+	qwen.Model = strings.Repeat("m", MaximumACPChoiceBytes+1)
+	document.Profiles = map[string]Profile{"qwen": qwen}
+	if err := document.Validate(); err == nil {
+		t.Fatal("Validate accepted an oversized ACP model choice")
+	}
 }
 
 func TestValidatePinnedOpenCodeProfile(t *testing.T) {

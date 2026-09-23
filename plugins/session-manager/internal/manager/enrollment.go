@@ -34,6 +34,12 @@ func (manager *NativeManager) Enroll(ctx context.Context, request EnrollRequest)
 			return failure("setup_required", "the requested adapter is recognized but not enabled by this manager")
 		}
 		return manager.enrollCursor(ctx, request, profile)
+	case config.GrokAdapterID, config.KimiAdapterID, config.QwenAdapterID:
+		candidate := manager.candidateRuntimes[profile.Adapter]
+		if candidate == nil {
+			return failure("setup_required", "the requested adapter is recognized but not enabled by this manager")
+		}
+		return manager.enrollCandidateACP(ctx, request, profile, candidate)
 	case config.OpenCodeAdapterID:
 		if manager.openCodeRuntime == nil {
 			return failure("setup_required", "the requested adapter is recognized but not enabled by this manager")

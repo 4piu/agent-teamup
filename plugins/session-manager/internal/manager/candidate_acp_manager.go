@@ -1,0 +1,506 @@
+package manager
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+)
+
+func (manager *NativeManager) spawnCandidateACP(ctx context.Context, request SpawnRequest, profile config.Profile, runtime CandidateACPRuntime) service.Outcome {
+	descriptor := runtime.Descriptor()
+	profile, err := runtime.Prepare(profile)
+	if err != nil {
+		return failure("setup_required", fmt.Sprintf("the %s and Teamup executables could not be resolved", descriptor.Label))
+	}
+	snapshot, err := encodeProfileSnapshot(profile, "")
+	if err != nil {
+		return failure("internal_error", fmt.Sprintf("the %s worker profile could not be recorded", descriptor.Label))
+	}
+	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
+		AdapterID: descriptor.AdapterID, AdapterVersion: descriptor.Version, SubjectNamespace: descriptor.SubjectNamespace,
+		Workspace: profile.Workspace, ProfileSnapshot: snapshot,
+	})
+	if err != nil {
+		return storeFailure(err)
+	}
+	if replay {
+		return manager.replayBinding(binding, journal, request.InputDigest, "worker.spawn", "")
+	}
+	bridge, err := runtime.OpenBridge(context.Background(), profile)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", fmt.Sprintf("the private %s MCP bridge could not be initialized", descriptor.Label))
+	}
+	bridgeRetained := false
+	defer func() {
+		if !bridgeRetained {
+			closeCtx, cancel := boundedContext(context.Background(), releaseStepTimeout)
+			_ = bridge.Close(closeCtx)
+			cancel()
+		}
+	}()
+	controller, capabilities, err := manager.launchCandidateACP(ctx, profile, runtime)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", err.Error())
+	}
+	controllerRetained := false
+	defer func() {
+		if !controllerRetained {
+			_ = controller.Close(context.Background())
+		}
+	}()
+	if !capabilities.LoadSession || !capabilities.HTTPMCP {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", fmt.Sprintf("%s ACP did not advertise exact load and HTTP MCP support", descriptor.Label))
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "thread_start_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", fmt.Sprintf("the %s creation boundary could not be recorded", descriptor.Label))
+	}
+	createCtx, cancelCreate := boundedContext(ctx, controllerStartupTimeout)
+	session, err := controller.NewSession(createCtx, profile.Workspace, []copilotacp.MCPServer{bridge.MCPServer()})
+	cancelCreate()
+	if err != nil {
+		return manager.finishCandidateACPNativeError(ctx, request.CommandID, descriptor, err)
+	}
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	err = manager.store.SetNativeIdentity(persistCtx, request.CommandID, descriptor.SubjectNamespace, session.ID)
+	cancelPersist()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the created %s conversation could not be durably recorded", descriptor.Label))
+	}
+	settingsCtx, cancelSettings := boundedContext(ctx, controllerStartupTimeout)
+	_, err = runtime.Configure(settingsCtx, controller, bridge, profile, session)
+	cancelSettings()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the %s session settings outcome could not be confirmed", descriptor.Label))
+	}
+	if err = bridge.Bind(session.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", fmt.Sprintf("the %s bridge could not bind the created conversation", descriptor.Label))
+	}
+	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
+	member, err := manager.onboardCandidateACP(onboardCtx, controller, bridge, descriptor, request.CommandID, "native_identity_recorded", session.ID, profile.BaseInstructions, true)
+	cancelOnboard()
+	if err != nil {
+		return manager.finishCandidateACPOnboardingError(ctx, request.CommandID, descriptor, err)
+	}
+	if err = bridge.EnableDeliveries(); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", fmt.Sprintf("the %s native delivery pump could not be enabled", descriptor.Label))
+	}
+	effective := effectiveCandidateACPSettings(profile)
+	persistCtx, cancelPersist = persistenceContext(ctx)
+	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &effective})
+	cancelPersist()
+	if err != nil {
+		return terminalPersistenceFailure(err)
+	}
+	manager.retainCandidateACPControl(done.ID, &managedCandidateACPControl{controller: controller, bridge: bridge, descriptor: descriptor})
+	controllerRetained, bridgeRetained = true, true
+	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request EnrollRequest, profile config.Profile, runtime CandidateACPRuntime) service.Outcome {
+	descriptor := runtime.Descriptor()
+	profile, err := runtime.Prepare(profile)
+	if err != nil {
+		return failure("setup_required", fmt.Sprintf("the %s and Teamup executables could not be resolved", descriptor.Label))
+	}
+	controller, capabilities, err := manager.launchCandidateACP(ctx, profile, runtime)
+	if err != nil {
+		return failure("provider_unavailable", err.Error())
+	}
+	controllerRetained := false
+	defer func() {
+		if !controllerRetained {
+			_ = controller.Close(context.Background())
+		}
+	}()
+	if !capabilities.ListSessions || !capabilities.LoadSession || !capabilities.HTTPMCP {
+		return failure("unsupported_configuration", fmt.Sprintf("%s ACP did not advertise list, exact load, and HTTP MCP support", descriptor.Label))
+	}
+	resolveCtx, cancelResolve := boundedContext(ctx, controllerStartupTimeout)
+	session, err := controller.ResolveSessionReference(resolveCtx, profile.Workspace, request.Input.NativeConversationRef)
+	cancelResolve()
+	if err != nil {
+		if resolution, ok := copilotacp.AsSessionResolutionError(err); ok && (resolution.Code == "not_found" || resolution.Code == "ambiguous") {
+			return failure("context_mismatch", resolution.Error())
+		}
+		return failure("provider_unavailable", fmt.Sprintf("the %s session catalog could not be validated", descriptor.Label))
+	}
+	if session.ID == "" || session.CWD != profile.Workspace {
+		return failure("context_mismatch", fmt.Sprintf("the selected %s conversation belongs to a different workspace", descriptor.Label))
+	}
+	snapshot, err := encodeProfileSnapshot(profile, "")
+	if err != nil {
+		return failure("internal_error", fmt.Sprintf("the adopted %s worker profile could not be recorded", descriptor.Label))
+	}
+	requested := requestedCandidateACPSettings(profile)
+	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
+		AdapterID: descriptor.AdapterID, AdapterVersion: descriptor.Version, SubjectNamespace: descriptor.SubjectNamespace,
+		Workspace: profile.Workspace, ProfileSnapshot: snapshot, NativeLocator: session.ID, RequestedSettings: requested,
+	})
+	if err != nil {
+		return storeFailure(err)
+	}
+	if replay {
+		return manager.replayBinding(binding, journal, request.InputDigest, "worker.enroll", "")
+	}
+	bridge, err := runtime.OpenBridge(context.Background(), profile)
+	if err != nil {
+		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "provider_unavailable", fmt.Sprintf("the private %s MCP bridge could not be initialized", descriptor.Label))
+	}
+	bridgeRetained := false
+	defer func() {
+		if !bridgeRetained {
+			closeCtx, cancel := boundedContext(context.Background(), releaseStepTimeout)
+			_ = bridge.Close(closeCtx)
+			cancel()
+		}
+	}()
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
+		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "internal_error", fmt.Sprintf("the %s resume boundary could not be recorded", descriptor.Label))
+	}
+	resumeCtx, cancelResume := boundedContext(ctx, controllerStartupTimeout)
+	loaded, err := controller.LoadSession(resumeCtx, profile.Workspace, session.ID, []copilotacp.MCPServer{bridge.MCPServer()})
+	cancelResume()
+	if err != nil {
+		if native, ok := copilotacp.AsControllerError(err); ok && native.DefiniteNoEffect && !native.OutcomeUnknown {
+			return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "provider_unavailable", fmt.Sprintf("%s rejected the exact conversation before resume", descriptor.Label))
+		}
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the %s exact resume outcome is unknown", descriptor.Label))
+	}
+	if loaded.ID != session.ID {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("%s returned a different native conversation after exact resume", descriptor.Label))
+	}
+	settingsCtx, cancelSettings := boundedContext(ctx, controllerStartupTimeout)
+	_, err = runtime.Configure(settingsCtx, controller, bridge, profile, loaded)
+	cancelSettings()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the %s session settings outcome could not be confirmed", descriptor.Label))
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the exact %s resume result could not be recorded", descriptor.Label))
+	}
+	if err = bridge.Bind(session.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", fmt.Sprintf("the %s bridge could not bind the selected conversation", descriptor.Label))
+	}
+	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
+	member, err := manager.onboardCandidateACP(onboardCtx, controller, bridge, descriptor, request.CommandID, "resume_observed", session.ID, profile.BaseInstructions, true)
+	cancelOnboard()
+	if err != nil {
+		return manager.finishCandidateACPOnboardingError(ctx, request.CommandID, descriptor, err)
+	}
+	if err = bridge.EnableDeliveries(); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", fmt.Sprintf("the %s native delivery pump could not be enabled", descriptor.Label))
+	}
+	effective := effectiveCandidateACPSettings(profile)
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &effective})
+	cancelPersist()
+	if err != nil {
+		return terminalPersistenceFailure(err)
+	}
+	manager.retainCandidateACPControl(done.ID, &managedCandidateACPControl{controller: controller, bridge: bridge, descriptor: descriptor})
+	controllerRetained, bridgeRetained = true, true
+	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+func (manager *NativeManager) acquireCandidateACP(ctx context.Context, request MutationRequest, runtime CandidateACPRuntime) service.Outcome {
+	descriptor := runtime.Descriptor()
+	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
+		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
+	})
+	if err != nil {
+		return storeFailure(err)
+	}
+	if replay || journal.Terminal != "" {
+		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
+	}
+	profile, err := decodeCandidateACPProfileSnapshot(binding.ProfileSnapshot, descriptor)
+	if err != nil || profile.Workspace != binding.Workspace || binding.AdapterID != descriptor.AdapterID || binding.SubjectNamespace != descriptor.SubjectNamespace {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", fmt.Sprintf("the stored %s worker profile is invalid", descriptor.Label))
+	}
+	if binding.RequestedSettings.Model == nil || binding.RequestedSettings.ReasoningEffort == nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", fmt.Sprintf("the stored %s settings are incomplete", descriptor.Label))
+	}
+	profile.Model, profile.ReasoningEffort = *binding.RequestedSettings.Model, *binding.RequestedSettings.ReasoningEffort
+	profile, err = runtime.Prepare(profile)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", fmt.Sprintf("the %s and Teamup executables are unavailable", descriptor.Label))
+	}
+	bridge, err := runtime.OpenBridge(context.Background(), profile)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", fmt.Sprintf("the private %s MCP bridge could not be initialized", descriptor.Label))
+	}
+	bridgeRetained := false
+	defer func() {
+		if !bridgeRetained {
+			closeCtx, cancel := boundedContext(context.Background(), releaseStepTimeout)
+			_ = bridge.Close(closeCtx)
+			cancel()
+		}
+	}()
+	controller, capabilities, err := manager.launchCandidateACP(ctx, profile, runtime)
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", err.Error())
+	}
+	controllerRetained := false
+	defer func() {
+		if !controllerRetained {
+			_ = controller.Close(context.Background())
+		}
+	}()
+	if !capabilities.LoadSession || !capabilities.HTTPMCP {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", fmt.Sprintf("%s ACP did not advertise exact load and HTTP MCP support", descriptor.Label))
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", fmt.Sprintf("the %s resume boundary could not be recorded", descriptor.Label))
+	}
+	resumeCtx, cancelResume := boundedContext(ctx, controllerStartupTimeout)
+	session, err := controller.LoadSession(resumeCtx, profile.Workspace, binding.NativeLocator, []copilotacp.MCPServer{bridge.MCPServer()})
+	cancelResume()
+	if err != nil {
+		return manager.finishCandidateACPNativeError(ctx, request.CommandID, descriptor, err)
+	}
+	if session.ID != binding.NativeLocator {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", fmt.Sprintf("%s resumed a different native conversation", descriptor.Label))
+	}
+	settingsCtx, cancelSettings := boundedContext(ctx, controllerStartupTimeout)
+	_, err = runtime.Configure(settingsCtx, controller, bridge, profile, session)
+	cancelSettings()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the %s session settings outcome could not be confirmed", descriptor.Label))
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the exact %s resume result could not be recorded", descriptor.Label))
+	}
+	if err = bridge.Bind(binding.NativeLocator, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", fmt.Sprintf("the %s bridge could not bind the resumed conversation", descriptor.Label))
+	}
+	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
+	member, err := manager.onboardCandidateACP(onboardCtx, controller, bridge, descriptor, request.CommandID, "resume_observed", binding.NativeLocator, profile.BaseInstructions, false)
+	cancelOnboard()
+	if err != nil {
+		return manager.finishCandidateACPOnboardingError(ctx, request.CommandID, descriptor, err)
+	}
+	if member != binding.MemberID {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", fmt.Sprintf("the pinned %s conversation recovered a different Teamup member", descriptor.Label))
+	}
+	if err = bridge.EnableDeliveries(); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", fmt.Sprintf("the %s native delivery pump could not be enabled", descriptor.Label))
+	}
+	effective := effectiveCandidateACPSettings(profile)
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &effective})
+	cancelPersist()
+	if err != nil {
+		return terminalPersistenceFailure(err)
+	}
+	manager.retainCandidateACPControl(done.ID, &managedCandidateACPControl{controller: controller, bridge: bridge, descriptor: descriptor})
+	controllerRetained, bridgeRetained = true, true
+	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+func (manager *NativeManager) releaseCandidateACP(ctx context.Context, request MutationRequest, runtime CandidateACPRuntime) service.Outcome {
+	descriptor := runtime.Descriptor()
+	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
+		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
+	})
+	if err != nil {
+		return storeFailure(err)
+	}
+	if replay || journal.Terminal != "" {
+		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
+	}
+	manager.mu.Lock()
+	control := manager.candidateControls[binding.ID]
+	manager.mu.Unlock()
+	if control == nil || control.descriptor != descriptor {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the owned %s controller handle is unavailable", descriptor.Label))
+	}
+	if !control.controller.Idle() {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "turn_active", fmt.Sprintf("the %s worker has an active native turn", descriptor.Label))
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "drain_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", fmt.Sprintf("the %s bridge drain boundary could not be recorded", descriptor.Label))
+	}
+	closeCtx, cancelClose := boundedContext(ctx, releaseStepTimeout)
+	err = control.bridge.Close(closeCtx)
+	cancelClose()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the %s bridge shutdown could not be established", descriptor.Label))
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "drain_requested", "drain_observed"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the %s bridge drain result could not be recorded", descriptor.Label))
+	}
+	idleCtx, cancelIdle := boundedContext(ctx, releaseStepTimeout)
+	err = control.controller.WaitIdle(idleCtx)
+	cancelIdle()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("%s idleness after bridge shutdown could not be established", descriptor.Label))
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "drain_observed", "controller_stop_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the %s controller stop boundary could not be recorded", descriptor.Label))
+	}
+	closeCtx, cancelClose = boundedContext(ctx, releaseStepTimeout)
+	err = control.controller.Close(closeCtx)
+	cancelClose()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the owned %s controller shutdown could not be established", descriptor.Label))
+	}
+	manager.mu.Lock()
+	delete(manager.candidateControls, binding.ID)
+	manager.mu.Unlock()
+	persistCtx, cancelPersist := persistenceContext(ctx)
+	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{})
+	cancelPersist()
+	if err != nil {
+		return terminalPersistenceFailure(err)
+	}
+	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+func (manager *NativeManager) launchCandidateACP(ctx context.Context, profile config.Profile, runtime CandidateACPRuntime) (CopilotController, copilotacp.Capabilities, error) {
+	descriptor := runtime.Descriptor()
+	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
+	controller, err := runtime.Launch(launchCtx, profile)
+	cancelLaunch()
+	if err != nil {
+		return nil, copilotacp.Capabilities{}, fmt.Errorf("%s ACP could not be started", descriptor.Label)
+	}
+	initializeCtx, cancelInitialize := boundedContext(ctx, controllerStartupTimeout)
+	capabilities, err := controller.Initialize(initializeCtx)
+	cancelInitialize()
+	if err != nil {
+		_ = controller.Close(context.Background())
+		return nil, copilotacp.Capabilities{}, fmt.Errorf("%s ACP initialization failed", descriptor.Label)
+	}
+	authenticateCtx, cancelAuthenticate := boundedContext(ctx, controllerStartupTimeout)
+	err = runtime.Authenticate(authenticateCtx, controller, capabilities, profile)
+	cancelAuthenticate()
+	if err != nil {
+		_ = controller.Close(context.Background())
+		return nil, copilotacp.Capabilities{}, fmt.Errorf("%s ACP authentication failed", descriptor.Label)
+	}
+	return controller, capabilities, nil
+}
+
+func (manager *NativeManager) onboardCandidateACP(ctx context.Context, controller CopilotController, bridge CopilotBridge, descriptor CandidateACPDescriptor, commandID, phase, sessionID, baseInstructions string, recordMember bool) (string, error) {
+	correlation := "teamup-" + descriptor.ConnectorName + "-onboarding:" + commandID
+	if err := manager.store.RecordCorrelation(ctx, commandID, phase, "onboarding_requested", correlation); err != nil {
+		return "", &onboardingError{err: err, code: "state_unknown", summary: fmt.Sprintf("the %s onboarding correlation could not be recorded", descriptor.Label), outcomeUnknown: true}
+	}
+	text := "Call the status tool from the teamup MCP server exactly once. After it succeeds, review the room's current context and wait for a directed task."
+	if baseInstructions != "" {
+		text += " Project instructions: " + baseInstructions
+	}
+	type promptResult struct {
+		value copilotacp.PromptResult
+		err   error
+	}
+	prompt := make(chan promptResult, 1)
+	go func() {
+		value, promptErr := controller.Prompt(ctx, sessionID, text)
+		prompt <- promptResult{value: value, err: promptErr}
+	}()
+	type evidenceResult struct {
+		value copilotbridge.AttachEvidence
+		err   error
+	}
+	evidence := make(chan evidenceResult, 1)
+	go func() {
+		value, evidenceErr := bridge.AwaitAttach(ctx)
+		evidence <- evidenceResult{value: value, err: evidenceErr}
+	}()
+	attached, terminal, member := false, false, ""
+	for !attached || !terminal {
+		select {
+		case result := <-evidence:
+			if result.err != nil {
+				return "", &onboardingError{err: result.err, code: "setup_required", summary: fmt.Sprintf("the %s bridge did not prove attachment", descriptor.Label)}
+			}
+			if result.value.SessionID != sessionID || result.value.MemberID == "" {
+				return "", &onboardingError{code: "context_mismatch", summary: fmt.Sprintf("the %s bridge attached to a different native conversation", descriptor.Label)}
+			}
+			member = result.value.MemberID
+			if recordMember {
+				persistCtx, cancelPersist := persistenceContext(ctx)
+				err := manager.store.RecordMemberEvidence(persistCtx, commandID, member)
+				cancelPersist()
+				if err != nil {
+					return "", &onboardingError{err: err, code: "state_unknown", summary: fmt.Sprintf("the %s connector identity evidence could not be recorded", descriptor.Label), outcomeUnknown: true}
+				}
+			}
+			attached = true
+		case result := <-prompt:
+			if result.err != nil {
+				return "", classifyCandidateACPOnboardingError(result.err, descriptor)
+			}
+			if result.value.SessionID != sessionID || result.value.StopReason == "" {
+				return "", &onboardingError{code: "state_unknown", summary: fmt.Sprintf("%s returned a mismatched onboarding result", descriptor.Label), outcomeUnknown: true}
+			}
+			terminal = true
+		case <-ctx.Done():
+			summary := fmt.Sprintf("the %s onboarding evidence deadline elapsed (native_terminal=%t, attachment_observed=%t)", descriptor.Label, terminal, attached)
+			return "", &onboardingError{err: ctx.Err(), code: "state_unknown", summary: summary, outcomeUnknown: true}
+		}
+	}
+	return member, nil
+}
+
+func classifyCandidateACPOnboardingError(err error, descriptor CandidateACPDescriptor) *onboardingError {
+	if native, ok := copilotacp.AsControllerError(err); ok && (native.OutcomeUnknown || !native.DefiniteNoEffect) {
+		return &onboardingError{err: err, code: "state_unknown", summary: fmt.Sprintf("the %s onboarding request outcome is unknown", descriptor.Label), outcomeUnknown: true}
+	}
+	return &onboardingError{err: err, code: "provider_unavailable", summary: fmt.Sprintf("%s rejected the onboarding request before effect", descriptor.Label)}
+}
+
+func (manager *NativeManager) finishCandidateACPOnboardingError(ctx context.Context, commandID string, descriptor CandidateACPDescriptor, err error) service.Outcome {
+	var onboarding *onboardingError
+	if !errors.As(err, &onboarding) {
+		return manager.finishFailure(ctx, commandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the %s onboarding outcome is unknown", descriptor.Label))
+	}
+	terminal := "failed"
+	if onboarding.outcomeUnknown {
+		terminal = "outcome_unknown"
+	}
+	return manager.finishFailure(ctx, commandID, terminal, onboarding.code, onboarding.summary)
+}
+
+func (manager *NativeManager) finishCandidateACPNativeError(ctx context.Context, commandID string, descriptor CandidateACPDescriptor, err error) service.Outcome {
+	terminal, code := "failed", "provider_unavailable"
+	summary := fmt.Sprintf("%s rejected the native operation before effect", descriptor.Label)
+	if native, ok := copilotacp.AsControllerError(err); ok && (native.OutcomeUnknown || !native.DefiniteNoEffect) {
+		terminal, code = "outcome_unknown", "state_unknown"
+		summary = fmt.Sprintf("the %s native operation outcome is unknown", descriptor.Label)
+	}
+	return manager.finishFailure(ctx, commandID, terminal, code, summary)
+}
+
+func effectiveCandidateACPSettings(profile config.Profile) store.Settings {
+	observed := time.Now().UTC().Format(time.RFC3339Nano)
+	model, effort, sandbox := profile.Model, profile.ReasoningEffort, profile.Sandbox
+	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, ObservedAt: &observed}
+}
+
+func requestedCandidateACPSettings(profile config.Profile) store.Settings {
+	model, effort, sandbox := profile.Model, profile.ReasoningEffort, profile.Sandbox
+	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox}
+}
+
+func decodeCandidateACPProfileSnapshot(raw json.RawMessage, descriptor CandidateACPDescriptor) (config.Profile, error) {
+	var snapshot profileSnapshot
+	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.Profile.Adapter != descriptor.AdapterID || snapshot.Profile.SupportedVersion != descriptor.Version {
+		return config.Profile{}, fmt.Errorf("invalid stored %s profile snapshot", descriptor.Label)
+	}
+	return snapshot.Profile, nil
+}

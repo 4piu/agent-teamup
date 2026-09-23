@@ -15,29 +15,31 @@ import (
 )
 
 const (
-	FormatVersion         = 1
-	CodexAdapterID        = "codex-app-server"
-	CodexPinnedVersion    = "0.153.4"
-	codexVersion01540     = "0.154.0"
-	ClaudeAdapterID       = "claude-stream-json"
-	ClaudePinnedVersion   = "2.1.278"
-	CopilotAdapterID      = "copilot-acp"
-	CopilotPinnedVersion  = "1.0.86"
-	CursorAdapterID       = "cursor-acp"
-	CursorPinnedVersion   = "2026.09.18-9a7762b"
-	GrokAdapterID         = "grok-build-acp"
-	GrokPinnedVersion     = "1.0.41"
-	KimiAdapterID         = "kimi-code-acp"
-	KimiPinnedVersion     = "2.0.2"
-	QwenAdapterID         = "qwen-code-acp"
-	QwenPinnedVersion     = "0.24.4"
-	OpenCodeAdapterID     = "opencode-service"
-	OpenCodePinnedVersion = "2.0.10"
-	DefaultStateFile      = "session-manager.sqlite3"
-	MaximumConfigBytes    = 256 << 10
-	MaximumProfiles       = 64
-	MaximumTextBytes      = 16 << 10
-	MaximumCommandBytes   = 4 << 10
+	FormatVersion          = 1
+	CodexAdapterID         = "codex-app-server"
+	CodexPinnedVersion     = "0.153.4"
+	codexVersion01540      = "0.154.0"
+	ClaudeAdapterID        = "claude-stream-json"
+	ClaudePinnedVersion    = "2.1.278"
+	CopilotAdapterID       = "copilot-acp"
+	CopilotPinnedVersion   = "1.0.86"
+	CursorAdapterID        = "cursor-acp"
+	CursorPinnedVersion    = "2026.09.18-9a7762b"
+	GrokAdapterID          = "grok-build-acp"
+	GrokPinnedVersion      = "1.0.41"
+	KimiAdapterID          = "kimi-code-acp"
+	KimiPinnedVersion      = "2.0.2"
+	QwenAdapterID          = "qwen-code-acp"
+	QwenPinnedVersion      = "0.24.4"
+	OpenCodeAdapterID      = "opencode-service"
+	OpenCodePinnedVersion  = "2.0.10"
+	DefaultStateFile       = "session-manager.sqlite3"
+	MaximumConfigBytes     = 256 << 10
+	MaximumProfiles        = 64
+	MaximumTextBytes       = 16 << 10
+	MaximumCommandBytes    = 4 << 10
+	MaximumACPChoiceBytes  = 512
+	MaximumAuthMethodBytes = 128
 )
 
 var profileIDPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
@@ -178,7 +180,7 @@ func (profile Profile) validate() error {
 		if profile.SupportedVersion != QwenPinnedVersion {
 			return fmt.Errorf("supported_version must be %q", QwenPinnedVersion)
 		}
-		if err := validateRequiredText(profile.AuthenticationMethod, MaximumTextBytes); err != nil {
+		if err := validateRequiredText(profile.AuthenticationMethod, MaximumAuthMethodBytes); err != nil {
 			return fmt.Errorf("authentication_method: %w", err)
 		}
 	case OpenCodeAdapterID:
@@ -210,6 +212,14 @@ func (profile Profile) validate() error {
 	}
 	if err := validateRequiredText(profile.Model, MaximumTextBytes); err != nil {
 		return fmt.Errorf("model: %w", err)
+	}
+	if profile.Adapter == GrokAdapterID || profile.Adapter == KimiAdapterID || profile.Adapter == QwenAdapterID {
+		if err := validateRequiredText(profile.Model, MaximumACPChoiceBytes); err != nil {
+			return fmt.Errorf("model: %w", err)
+		}
+		if err := validateRequiredText(profile.ReasoningEffort, MaximumACPChoiceBytes); err != nil {
+			return fmt.Errorf("reasoning_effort: %w", err)
+		}
 	}
 	if profile.Adapter == OpenCodeAdapterID {
 		if err := validateOptionalText(profile.ReasoningEffort, MaximumTextBytes); err != nil {

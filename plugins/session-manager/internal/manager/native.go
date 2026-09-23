@@ -167,6 +167,27 @@ type CursorRuntime interface {
 	Launch(context.Context, config.Profile) (CursorController, error)
 }
 
+// CandidateACPDescriptor is fixed by Teamup rather than supplied by project
+// configuration. It keeps shared ACP lifecycle code from erasing each
+// harness's identity and compatibility boundary.
+type CandidateACPDescriptor struct {
+	AdapterID, Version, SubjectNamespace string
+	Label, ConnectorName, DisplayName    string
+}
+
+// CandidateACPRuntime owns harness-specific launch, authentication, and
+// settings semantics around the common bounded ACP transport. Candidate
+// runtimes are injected explicitly and are not enabled by the installed
+// service until their authenticated promotion gates pass.
+type CandidateACPRuntime interface {
+	Descriptor() CandidateACPDescriptor
+	Prepare(config.Profile) (config.Profile, error)
+	OpenBridge(context.Context, config.Profile) (CopilotBridge, error)
+	Launch(context.Context, config.Profile) (CopilotController, error)
+	Authenticate(context.Context, CopilotController, copilotacp.Capabilities, config.Profile) error
+	Configure(context.Context, CopilotController, CopilotBridge, config.Profile, copilotacp.Session) (copilotacp.Session, error)
+}
+
 type OpenCodeController interface {
 	CreateSession(context.Context, managedopencode.CreateOptions) (managedopencode.Session, error)
 	GetSession(context.Context, string) (managedopencode.Session, error)
@@ -186,19 +207,21 @@ type OpenCodeRuntime interface {
 }
 
 type NativeManager struct {
-	store            *store.Store
-	config           config.Document
-	runtime          CodexRuntime
-	claudeRuntime    ClaudeRuntime
-	copilotRuntime   CopilotRuntime
-	cursorRuntime    CursorRuntime
-	openCodeRuntime  OpenCodeRuntime
-	mu               sync.Mutex
-	controls         map[string]*managedControl
-	claudeControls   map[string]*managedClaudeControl
-	copilotControls  map[string]*managedCopilotControl
-	cursorControls   map[string]*managedCursorControl
-	openCodeControls map[string]*managedOpenCodeControl
+	store             *store.Store
+	config            config.Document
+	runtime           CodexRuntime
+	claudeRuntime     ClaudeRuntime
+	copilotRuntime    CopilotRuntime
+	cursorRuntime     CursorRuntime
+	candidateRuntimes map[string]CandidateACPRuntime
+	openCodeRuntime   OpenCodeRuntime
+	mu                sync.Mutex
+	controls          map[string]*managedControl
+	claudeControls    map[string]*managedClaudeControl
+	copilotControls   map[string]*managedCopilotControl
+	cursorControls    map[string]*managedCursorControl
+	candidateControls map[string]*managedCandidateACPControl
+	openCodeControls  map[string]*managedOpenCodeControl
 }
 
 type managedControl struct {
@@ -226,6 +249,12 @@ type managedCursorControl struct {
 	bridge     CopilotBridge
 }
 
+type managedCandidateACPControl struct {
+	controller CopilotController
+	bridge     CopilotBridge
+	descriptor CandidateACPDescriptor
+}
+
 type managedOpenCodeControl struct{ controller OpenCodeController }
 
 func NewNativeManager(state *store.Store, document config.Document, runtime CodexRuntime) (*NativeManager, error) {
@@ -251,17 +280,44 @@ func NewAllHarnessManager(state *store.Store, document config.Document, runtime 
 // candidate explicitly. The installed service continues to use
 // NewAllHarnessManager until the authenticated promotion gate passes.
 func NewAllHarnessManagerWithCursor(state *store.Store, document config.Document, runtime CodexRuntime, claudeRuntime ClaudeRuntime, copilotRuntime CopilotRuntime, openCodeRuntime OpenCodeRuntime, cursorRuntime CursorRuntime) (*NativeManager, error) {
+	return NewAllHarnessManagerWithCandidates(state, document, runtime, claudeRuntime, copilotRuntime, openCodeRuntime, cursorRuntime)
+}
+
+// NewAllHarnessManagerWithCandidates is the explicit test/promotion seam for
+// fixture-complete ACP candidates. Merely configuring a candidate profile does
+// not enable it; a matching runtime must be injected by the caller.
+func NewAllHarnessManagerWithCandidates(state *store.Store, document config.Document, runtime CodexRuntime, claudeRuntime ClaudeRuntime, copilotRuntime CopilotRuntime, openCodeRuntime OpenCodeRuntime, cursorRuntime CursorRuntime, candidates ...CandidateACPRuntime) (*NativeManager, error) {
 	if state == nil || runtime == nil {
 		return nil, errors.New("manager store and Codex runtime are required")
 	}
 	if err := document.Validate(); err != nil {
 		return nil, err
 	}
+	candidateRuntimes := make(map[string]CandidateACPRuntime, len(candidates))
+	for _, candidate := range candidates {
+		if candidate == nil {
+			return nil, errors.New("candidate ACP runtime is nil")
+		}
+		descriptor := candidate.Descriptor()
+		if !validCandidateACPDescriptor(descriptor) {
+			return nil, errors.New("candidate ACP runtime has an unrecognized descriptor")
+		}
+		if candidateRuntimes[descriptor.AdapterID] != nil {
+			return nil, fmt.Errorf("candidate ACP runtime %q is duplicated", descriptor.AdapterID)
+		}
+		candidateRuntimes[descriptor.AdapterID] = candidate
+	}
 	return &NativeManager{
 		store: state, config: document, runtime: runtime, claudeRuntime: claudeRuntime, copilotRuntime: copilotRuntime, cursorRuntime: cursorRuntime, openCodeRuntime: openCodeRuntime,
-		controls: make(map[string]*managedControl), claudeControls: make(map[string]*managedClaudeControl), copilotControls: make(map[string]*managedCopilotControl),
-		cursorControls: make(map[string]*managedCursorControl), openCodeControls: make(map[string]*managedOpenCodeControl),
+		candidateRuntimes: candidateRuntimes,
+		controls:          make(map[string]*managedControl), claudeControls: make(map[string]*managedClaudeControl), copilotControls: make(map[string]*managedCopilotControl),
+		cursorControls: make(map[string]*managedCursorControl), candidateControls: make(map[string]*managedCandidateACPControl), openCodeControls: make(map[string]*managedOpenCodeControl),
 	}, nil
+}
+
+func validCandidateACPDescriptor(value CandidateACPDescriptor) bool {
+	want, ok := candidateACPDescriptors[value.AdapterID]
+	return ok && value == want
 }
 
 func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) service.Outcome {
@@ -291,6 +347,9 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 			return failure("setup_required", "the requested adapter is recognized but not enabled by this manager")
 		}
 		return manager.spawnCursor(ctx, request, profile)
+	}
+	if candidate := manager.candidateRuntimes[profile.Adapter]; candidate != nil {
+		return manager.spawnCandidateACP(ctx, request, profile, candidate)
 	}
 	if profile.Adapter == config.OpenCodeAdapterID {
 		if manager.openCodeRuntime == nil {
@@ -443,6 +502,15 @@ func (manager *NativeManager) Mutate(ctx context.Context, request MutationReques
 				return manager.acquireCursor(ctx, request)
 			}
 			return manager.releaseCursor(ctx, request)
+		}
+		if candidate := manager.candidateRuntimes[binding.AdapterID]; candidate != nil {
+			if request.Operation == "controller.acquire" {
+				return manager.acquireCandidateACP(ctx, request, candidate)
+			}
+			return manager.releaseCandidateACP(ctx, request, candidate)
+		}
+		if _, knownCandidate := candidateACPDescriptors[binding.AdapterID]; knownCandidate {
+			return failure("setup_required", "the binding's candidate ACP adapter is not enabled by this manager")
 		}
 		if binding.AdapterID == managedopencode.AdapterID {
 			if manager.openCodeRuntime == nil {
