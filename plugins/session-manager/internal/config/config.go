@@ -25,6 +25,12 @@ const (
 	CopilotPinnedVersion  = "1.0.86"
 	CursorAdapterID       = "cursor-acp"
 	CursorPinnedVersion   = "2026.09.18-9a7762b"
+	GrokAdapterID         = "grok-build-acp"
+	GrokPinnedVersion     = "1.0.41"
+	KimiAdapterID         = "kimi-code-acp"
+	KimiPinnedVersion     = "2.0.2"
+	QwenAdapterID         = "qwen-code-acp"
+	QwenPinnedVersion     = "0.24.4"
 	OpenCodeAdapterID     = "opencode-service"
 	OpenCodePinnedVersion = "2.0.10"
 	DefaultStateFile      = "session-manager.sqlite3"
@@ -54,8 +60,12 @@ type Profile struct {
 	ClaudeBinary         string `json:"claude_binary,omitempty"`
 	CopilotBinary        string `json:"copilot_binary,omitempty"`
 	CursorBinary         string `json:"cursor_binary,omitempty"`
+	GrokBinary           string `json:"grok_binary,omitempty"`
+	KimiBinary           string `json:"kimi_binary,omitempty"`
+	QwenBinary           string `json:"qwen_binary,omitempty"`
 	OpenCodeBinary       string `json:"opencode_binary,omitempty"`
 	TeamupBinary         string `json:"teamup_binary,omitempty"`
+	AuthenticationMethod string `json:"authentication_method,omitempty"`
 	Model                string `json:"model,omitempty"`
 	ReasoningEffort      string `json:"reasoning_effort,omitempty"`
 	Sandbox              string `json:"sandbox"`
@@ -144,39 +154,45 @@ func (profile Profile) validate() error {
 		if !CodexVersionSupported(profile.SupportedVersion) {
 			return fmt.Errorf("supported_version must be %q or %q", CodexPinnedVersion, codexVersion01540)
 		}
-		if profile.ClaudeBinary != "" || profile.CopilotBinary != "" || profile.CursorBinary != "" || profile.OpenCodeBinary != "" {
-			return errors.New("non-Codex binary is not valid for a Codex profile")
-		}
 	case ClaudeAdapterID:
 		if profile.SupportedVersion != ClaudePinnedVersion {
 			return fmt.Errorf("supported_version must be %q", ClaudePinnedVersion)
-		}
-		if profile.CodexBinary != "" || profile.CopilotBinary != "" || profile.CursorBinary != "" || profile.OpenCodeBinary != "" {
-			return errors.New("non-Claude binary is not valid for a Claude profile")
 		}
 	case CopilotAdapterID:
 		if profile.SupportedVersion != CopilotPinnedVersion {
 			return fmt.Errorf("supported_version must be %q", CopilotPinnedVersion)
 		}
-		if profile.CodexBinary != "" || profile.ClaudeBinary != "" || profile.CursorBinary != "" || profile.OpenCodeBinary != "" {
-			return errors.New("non-Copilot binary is not valid for a Copilot profile")
-		}
 	case CursorAdapterID:
 		if profile.SupportedVersion != CursorPinnedVersion {
 			return fmt.Errorf("supported_version must be %q", CursorPinnedVersion)
 		}
-		if profile.CodexBinary != "" || profile.ClaudeBinary != "" || profile.CopilotBinary != "" || profile.OpenCodeBinary != "" {
-			return errors.New("non-Cursor binary is not valid for a Cursor profile")
+	case GrokAdapterID:
+		if profile.SupportedVersion != GrokPinnedVersion {
+			return fmt.Errorf("supported_version must be %q", GrokPinnedVersion)
+		}
+	case KimiAdapterID:
+		if profile.SupportedVersion != KimiPinnedVersion {
+			return fmt.Errorf("supported_version must be %q", KimiPinnedVersion)
+		}
+	case QwenAdapterID:
+		if profile.SupportedVersion != QwenPinnedVersion {
+			return fmt.Errorf("supported_version must be %q", QwenPinnedVersion)
+		}
+		if err := validateRequiredText(profile.AuthenticationMethod, MaximumTextBytes); err != nil {
+			return fmt.Errorf("authentication_method: %w", err)
 		}
 	case OpenCodeAdapterID:
 		if profile.SupportedVersion != OpenCodePinnedVersion {
 			return fmt.Errorf("supported_version must be %q", OpenCodePinnedVersion)
 		}
-		if profile.CodexBinary != "" || profile.ClaudeBinary != "" || profile.CopilotBinary != "" || profile.CursorBinary != "" {
-			return errors.New("non-OpenCode binary is not valid for an OpenCode profile")
-		}
 	default:
-		return fmt.Errorf("adapter must be %q, %q, %q, %q, or %q", CodexAdapterID, ClaudeAdapterID, CopilotAdapterID, CursorAdapterID, OpenCodeAdapterID)
+		return fmt.Errorf("adapter must be one of the pinned built-in adapters")
+	}
+	if err := profile.validateAdapterBinary(); err != nil {
+		return err
+	}
+	if profile.Adapter != QwenAdapterID && profile.AuthenticationMethod != "" {
+		return errors.New("authentication_method is valid only for a Qwen profile")
 	}
 	if profile.AllowExternalClients && profile.Adapter != CodexAdapterID {
 		return errors.New("allow_external_clients is valid only for a Codex profile")
@@ -209,10 +225,26 @@ func (profile Profile) validate() error {
 	}
 	for name, value := range map[string]string{
 		"codex_binary": profile.CodexBinary, "claude_binary": profile.ClaudeBinary, "copilot_binary": profile.CopilotBinary,
-		"cursor_binary": profile.CursorBinary, "opencode_binary": profile.OpenCodeBinary, "teamup_binary": profile.TeamupBinary,
+		"cursor_binary": profile.CursorBinary, "grok_binary": profile.GrokBinary, "kimi_binary": profile.KimiBinary,
+		"qwen_binary": profile.QwenBinary, "opencode_binary": profile.OpenCodeBinary, "teamup_binary": profile.TeamupBinary,
 	} {
 		if err := validateOptionalCommand(value); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (profile Profile) validateAdapterBinary() error {
+	values := map[string]string{
+		CodexAdapterID: profile.CodexBinary, ClaudeAdapterID: profile.ClaudeBinary,
+		CopilotAdapterID: profile.CopilotBinary, CursorAdapterID: profile.CursorBinary,
+		GrokAdapterID: profile.GrokBinary, KimiAdapterID: profile.KimiBinary,
+		QwenAdapterID: profile.QwenBinary, OpenCodeAdapterID: profile.OpenCodeBinary,
+	}
+	for adapter, value := range values {
+		if adapter != profile.Adapter && value != "" {
+			return fmt.Errorf("binary for adapter %q is not valid for a %q profile", adapter, profile.Adapter)
 		}
 	}
 	return nil

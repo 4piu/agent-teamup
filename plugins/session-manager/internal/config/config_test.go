@@ -229,6 +229,69 @@ func TestValidatePinnedCursorProfile(t *testing.T) {
 	}
 }
 
+func TestValidatePinnedCandidateACPProfiles(t *testing.T) {
+	tests := map[string]Profile{
+		"grok": {
+			Adapter: GrokAdapterID, SupportedVersion: GrokPinnedVersion,
+			Workspace: "/tmp/work", Model: "grok-code-fast-1", ReasoningEffort: "low",
+			Sandbox: "danger-full-access", ApprovalPolicy: "never", GrokBinary: "/opt/grok",
+		},
+		"kimi": {
+			Adapter: KimiAdapterID, SupportedVersion: KimiPinnedVersion,
+			Workspace: "/tmp/work", Model: "kimi-code", ReasoningEffort: "low",
+			Sandbox: "danger-full-access", ApprovalPolicy: "never", KimiBinary: "/opt/kimi",
+		},
+		"qwen": {
+			Adapter: QwenAdapterID, SupportedVersion: QwenPinnedVersion,
+			Workspace: "/tmp/work", Model: "qwen3-coder", ReasoningEffort: "low",
+			Sandbox: "danger-full-access", ApprovalPolicy: "never", QwenBinary: "/opt/qwen",
+			AuthenticationMethod: "qwen-oauth",
+		},
+	}
+	for name, profile := range tests {
+		t.Run(name, func(t *testing.T) {
+			document := Document{FormatVersion: FormatVersion, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{name: profile}}
+			if err := document.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			invalid := profile
+			invalid.SupportedVersion = "latest"
+			document.Profiles[name] = invalid
+			if err := document.Validate(); err == nil {
+				t.Fatal("Validate accepted an unpinned candidate version")
+			}
+			invalid = profile
+			invalid.CodexBinary = "/opt/codex"
+			document.Profiles[name] = invalid
+			if err := document.Validate(); err == nil {
+				t.Fatal("Validate accepted a cross-adapter binary")
+			}
+		})
+	}
+}
+
+func TestValidateCandidateAuthenticationMethodScope(t *testing.T) {
+	qwen := Profile{
+		Adapter: QwenAdapterID, SupportedVersion: QwenPinnedVersion,
+		Workspace: "/tmp/work", Model: "qwen3-coder", ReasoningEffort: "low",
+		Sandbox: "danger-full-access", ApprovalPolicy: "never", QwenBinary: "/opt/qwen",
+	}
+	document := Document{FormatVersion: FormatVersion, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"qwen": qwen}}
+	if err := document.Validate(); err == nil {
+		t.Fatal("Validate accepted a Qwen profile without an explicit authentication method")
+	}
+	grok := Profile{
+		Adapter: GrokAdapterID, SupportedVersion: GrokPinnedVersion,
+		Workspace: "/tmp/work", Model: "grok-code-fast-1", ReasoningEffort: "low",
+		Sandbox: "danger-full-access", ApprovalPolicy: "never", GrokBinary: "/opt/grok",
+		AuthenticationMethod: "grok.com",
+	}
+	document.Profiles = map[string]Profile{"grok": grok}
+	if err := document.Validate(); err == nil {
+		t.Fatal("Validate accepted a redundant authentication method outside Qwen")
+	}
+}
+
 func TestValidatePinnedOpenCodeProfile(t *testing.T) {
 	profile := Profile{
 		Adapter: OpenCodeAdapterID, SupportedVersion: OpenCodePinnedVersion,
