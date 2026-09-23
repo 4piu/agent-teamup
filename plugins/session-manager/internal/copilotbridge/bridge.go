@@ -1,5 +1,7 @@
 // Package copilotbridge provides one credentialed, binding-scoped loopback
-// Streamable HTTP MCP endpoint for a managed Copilot ACP session.
+// Streamable HTTP MCP endpoint for a managed ACP session. The package retains
+// its original name because Copilot was the first consumer; Cursor supplies
+// separate immutable identity metadata to the same private bridge.
 package copilotbridge
 
 import (
@@ -36,6 +38,8 @@ type Options struct {
 	TeamupExecutable string
 	Directory        string
 	Environment      []string
+	ConnectorName    string
+	DisplayName      string
 }
 
 type AttachEvidence struct {
@@ -71,13 +75,15 @@ type deliveryExecution struct {
 }
 
 type Bridge struct {
-	listener    net.Listener
-	server      *http.Server
-	token       string
-	path        string
-	teamup      string
-	directory   string
-	environment []string
+	listener      net.Listener
+	server        *http.Server
+	token         string
+	path          string
+	teamup        string
+	directory     string
+	environment   []string
+	connectorName string
+	displayName   string
 
 	mu         sync.RWMutex
 	sessionID  string
@@ -154,6 +160,16 @@ func Listen(parent context.Context, options Options) (*Bridge, error) {
 	if !filepath.IsAbs(options.Directory) || filepath.Clean(options.Directory) != options.Directory {
 		return nil, errors.New("canonical absolute project directory is required")
 	}
+	if options.ConnectorName == "" {
+		options.ConnectorName = "copilot"
+	}
+	if options.DisplayName == "" {
+		options.DisplayName = "Copilot"
+	}
+	if (options.ConnectorName != "copilot" || options.DisplayName != "Copilot") &&
+		(options.ConnectorName != "cursor" || options.DisplayName != "Cursor") {
+		return nil, errors.New("managed ACP bridge harness is invalid")
+	}
 	info, err := os.Stat(options.TeamupExecutable)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		return nil, errors.New("Teamup executable is not an executable regular file")
@@ -173,9 +189,10 @@ func Listen(parent context.Context, options Options) (*Bridge, error) {
 	bridge := &Bridge{
 		listener: listener, token: token, path: "/mcp/" + pathToken,
 		teamup: options.TeamupExecutable, directory: options.Directory,
-		environment: append([]string(nil), options.Environment...), attach: make(chan AttachEvidence, 1), done: make(chan struct{}), holdDone: make(chan struct{}), pending: make(map[uint64]chan streamFrame), deliveries: make(map[string]*deliveryExecution),
+		environment: append([]string(nil), options.Environment...), connectorName: options.ConnectorName, displayName: options.DisplayName,
+		attach: make(chan AttachEvidence, 1), done: make(chan struct{}), holdDone: make(chan struct{}), pending: make(map[uint64]chan streamFrame), deliveries: make(map[string]*deliveryExecution),
 	}
-	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "teamup-copilot-managed", Version: "1"}, nil)
+	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "teamup-" + options.ConnectorName + "-managed", Version: "1"}, nil)
 	bridge.registerTools(mcpServer)
 	// Copilot 1.0.86 sends the 2025-11-25 protocol marker on every HTTP
 	// request. The SDK's stateful transport rejects that marker as a newer
@@ -221,19 +238,19 @@ func (bridge *Bridge) MCPServer() copilotacp.MCPServer {
 
 func (bridge *Bridge) Bind(sessionID string, controller PromptController) error {
 	if !copilotacp.ValidSessionID(sessionID) {
-		return errors.New("exact Copilot ACP session ID is required")
+		return errors.New("exact managed ACP session ID is required")
 	}
 	if controller == nil {
-		return errors.New("Copilot ACP prompt controller is required")
+		return errors.New("managed ACP prompt controller is required")
 	}
 	bridge.mu.Lock()
 	defer bridge.mu.Unlock()
 	if bridge.sessionID != "" {
-		return errors.New("Copilot bridge is already bound")
+		return errors.New("managed ACP bridge is already bound")
 	}
 	select {
 	case <-bridge.done:
-		return errors.New("Copilot bridge is closed")
+		return errors.New("managed ACP bridge is closed")
 	default:
 	}
 	if err := bridge.startHold(sessionID); err != nil {
@@ -248,7 +265,7 @@ func (bridge *Bridge) AwaitAttach(ctx context.Context) (AttachEvidence, error) {
 	case evidence := <-bridge.attach:
 		return evidence, nil
 	case <-bridge.done:
-		return AttachEvidence{}, errors.New("Copilot bridge closed before attachment")
+		return AttachEvidence{}, errors.New("managed ACP bridge closed before attachment")
 	case <-ctx.Done():
 		return AttachEvidence{}, ctx.Err()
 	}
@@ -259,7 +276,7 @@ func (bridge *Bridge) EnableDeliveries() error {
 	bound := bridge.sessionID != "" && bridge.controller != nil
 	bridge.mu.RUnlock()
 	if !bound {
-		return errors.New("Copilot bridge is not bound")
+		return errors.New("managed ACP bridge is not bound")
 	}
 	return bridge.writeFrame(streamFrame{Kind: "delivery_enable"})
 }
@@ -311,7 +328,7 @@ func (bridge *Bridge) Close(ctx context.Context) error {
 
 func (bridge *Bridge) startHold(sessionID string) error {
 	holdCtx, cancel := context.WithCancel(context.Background())
-	command := exec.CommandContext(holdCtx, bridge.teamup, "connector", "copilot", "hold", "--session-id", sessionID)
+	command := exec.CommandContext(holdCtx, bridge.teamup, "connector", bridge.connectorName, "hold", "--session-id", sessionID)
 	command.Dir = bridge.directory
 	command.Env = replaceEnvironment(bridge.environment, "PWD", bridge.directory)
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
@@ -341,13 +358,13 @@ func (bridge *Bridge) startHold(sessionID string) error {
 			if scanErr := scanner.Err(); scanErr != nil {
 				ready <- scanErr
 			} else {
-				ready <- errors.New("managed Copilot presence exited before readiness")
+				ready <- errors.New("managed ACP presence exited before readiness")
 			}
 			return
 		}
 		var frame streamFrame
 		if json.Unmarshal(scanner.Bytes(), &frame) != nil || frame.Kind != "ready" || frame.NativeSubject != sessionID || frame.MemberID == "" {
-			ready <- errors.New("managed Copilot presence returned invalid identity evidence")
+			ready <- errors.New("managed ACP presence returned invalid identity evidence")
 			return
 		}
 		ready <- nil
@@ -355,7 +372,7 @@ func (bridge *Bridge) startHold(sessionID string) error {
 	select {
 	case err = <-ready:
 	case <-time.After(10 * time.Second):
-		err = errors.New("managed Copilot presence readiness timed out")
+		err = errors.New("managed ACP presence readiness timed out")
 	}
 	if err != nil {
 		cancel()
@@ -372,7 +389,7 @@ func (bridge *Bridge) startHold(sessionID string) error {
 		waitErr := command.Wait()
 		bridge.mu.Lock()
 		if holdCtx.Err() == nil && waitErr != nil {
-			bridge.holdErr = fmt.Errorf("managed Copilot presence stopped: %w", waitErr)
+			bridge.holdErr = fmt.Errorf("managed ACP presence stopped: %w", waitErr)
 		}
 		bridge.mu.Unlock()
 		close(bridge.holdDone)
@@ -414,7 +431,7 @@ func (bridge *Bridge) readHold(ctx context.Context, scanner *bufio.Scanner) {
 			}
 		case "delivery_request":
 			if frame.DeliveryID == "" || len(frame.DeliveryID) > 128 || frame.Text == "" || len(frame.Text) > 16<<10 {
-				_ = bridge.writeFrame(streamFrame{Kind: "delivery_response", ID: frame.ID, Outcome: "failed", Code: "invalid_request", Summary: "The private Copilot prompt request was invalid."})
+				_ = bridge.writeFrame(streamFrame{Kind: "delivery_response", ID: frame.ID, Outcome: "failed", Code: "invalid_request", Summary: "The private " + bridge.displayName + " prompt request was invalid."})
 				continue
 			}
 			go bridge.executeDelivery(ctx, frame)
@@ -449,7 +466,7 @@ func (bridge *Bridge) deliveryOutcome(ctx context.Context, request streamFrame) 
 			bridge.deliveryMu.Unlock()
 			return response
 		case <-ctx.Done():
-			return streamFrame{Outcome: "outcome_unknown", Code: "native_result_unknown", Summary: "Copilot prompt execution did not produce a terminal result before the bridge stopped."}
+			return streamFrame{Outcome: "outcome_unknown", Code: "native_result_unknown", Summary: bridge.displayName + " prompt execution did not produce a terminal result before the bridge stopped."}
 		}
 	}
 	execution := &deliveryExecution{digest: digest, done: make(chan struct{})}
@@ -470,20 +487,20 @@ func (bridge *Bridge) executePrompt(ctx context.Context, text string) streamFram
 	bridge.mu.RUnlock()
 	response := streamFrame{}
 	if controller == nil || sessionID == "" {
-		response.Outcome, response.Code, response.Summary = "failed", "native_not_executed", "The Copilot controller was unavailable before prompt execution."
+		response.Outcome, response.Code, response.Summary = "failed", "native_not_executed", "The "+bridge.displayName+" controller was unavailable before prompt execution."
 		return response
 	}
 	result, err := controller.Prompt(ctx, sessionID, text)
 	if err != nil {
 		if native, ok := copilotacp.AsControllerError(err); ok && native.DefiniteNoEffect && !native.OutcomeUnknown {
-			response.Outcome, response.Code, response.Summary = "failed", "native_not_executed", "Copilot rejected the prompt before native execution."
+			response.Outcome, response.Code, response.Summary = "failed", "native_not_executed", bridge.displayName+" rejected the prompt before native execution."
 		} else {
-			response.Outcome, response.Code, response.Summary = "outcome_unknown", "native_result_unknown", "Copilot may have accepted the prompt, but its terminal result was not observed."
+			response.Outcome, response.Code, response.Summary = "outcome_unknown", "native_result_unknown", bridge.displayName+" may have accepted the prompt, but its terminal result was not observed."
 		}
 	} else if result.SessionID != sessionID || result.StopReason == "" {
-		response.Outcome, response.Code, response.Summary = "outcome_unknown", "native_result_unknown", "Copilot returned a mismatched prompt result."
+		response.Outcome, response.Code, response.Summary = "outcome_unknown", "native_result_unknown", bridge.displayName+" returned a mismatched prompt result."
 	} else if result.StopReason == "cancelled" {
-		response.Outcome, response.Code, response.Summary = "outcome_unknown", "native_prompt_cancelled", "Copilot cancelled the prompt after native execution may have begun; completion is not claimed."
+		response.Outcome, response.Code, response.Summary = "outcome_unknown", "native_prompt_cancelled", bridge.displayName+" cancelled the prompt after native execution may have begun; completion is not claimed."
 	} else {
 		response.Outcome, response.StopReason = "succeeded", result.StopReason
 	}
@@ -493,7 +510,7 @@ func (bridge *Bridge) executePrompt(ctx context.Context, text string) streamFram
 func (bridge *Bridge) writeFrame(frame streamFrame) error {
 	encoded, err := json.Marshal(frame)
 	if err != nil || len(encoded)+1 > maximumToolOutput {
-		return errors.New("managed Copilot stream frame is invalid")
+		return errors.New("managed ACP stream frame is invalid")
 	}
 	encoded = append(encoded, '\n')
 	bridge.writeMu.Lock()
@@ -502,7 +519,7 @@ func (bridge *Bridge) writeFrame(frame streamFrame) error {
 	stdin := bridge.holdInput
 	bridge.mu.RUnlock()
 	if stdin == nil {
-		return errors.New("managed Copilot connector is unavailable")
+		return errors.New("managed ACP connector is unavailable")
 	}
 	_, err = stdin.Write(encoded)
 	return err
@@ -523,7 +540,7 @@ func (bridge *Bridge) authorized(request *http.Request) bool {
 }
 
 func (bridge *Bridge) registerTools(server *mcp.Server) {
-	addTool[emptyInput](bridge, server, "status", "Attach this exact managed Copilot conversation and report its Teamup identity and context.")
+	addTool[emptyInput](bridge, server, "status", "Attach this exact managed "+bridge.displayName+" conversation and report its Teamup identity and context.")
 	addTool[emptyInput](bridge, server, "read_instructions", "Read current Teamup channel instructions.")
 	addTool[emptyInput](bridge, server, "room_snapshot", "Read current Teamup members, channels, cohorts, instructions, presence, and inbox cursor.")
 	addTool[historyInput](bridge, server, "history", "Read bounded Teamup room history.")
@@ -549,7 +566,7 @@ func (bridge *Bridge) invoke(ctx context.Context, method string, input any) ([]b
 	cancel := bridge.holdCancel
 	bridge.mu.RUnlock()
 	if sessionID == "" {
-		return nil, errors.New("Copilot bridge is not bound to a native session")
+		return nil, errors.New("managed ACP bridge is not bound to a native session")
 	}
 	encoded, err := json.Marshal(input)
 	if err != nil {
@@ -567,7 +584,7 @@ func (bridge *Bridge) invoke(ctx context.Context, method string, input any) ([]b
 		bridge.rpcMu.Unlock()
 	}()
 	if err = bridge.writeFrame(streamFrame{Kind: "tool_request", ID: id, Method: method, Input: encoded}); err != nil {
-		return nil, errors.New("managed Copilot connector request failed")
+		return nil, errors.New("managed ACP connector request failed")
 	}
 	var frame streamFrame
 	select {
@@ -576,10 +593,10 @@ func (bridge *Bridge) invoke(ctx context.Context, method string, input any) ([]b
 		cancel()
 		return nil, ctx.Err()
 	case <-bridge.done:
-		return nil, errors.New("managed Copilot connector stopped")
+		return nil, errors.New("managed ACP connector stopped")
 	}
 	if frame.ID != id || (len(frame.Result) == 0) == (frame.Error == "") {
-		return nil, errors.New("managed Copilot connector returned an invalid response")
+		return nil, errors.New("managed ACP connector returned an invalid response")
 	}
 	if frame.Error != "" {
 		return nil, errors.New(frame.Error)

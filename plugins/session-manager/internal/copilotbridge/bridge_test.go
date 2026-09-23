@@ -87,6 +87,63 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	}
 }
 
+func TestCursorBridgeLaunchesCursorManagedPresence(t *testing.T) {
+	executable := fakeTeamupFor(t, "cursor")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	bridge, err := Listen(ctx, Options{
+		TeamupExecutable: executable,
+		Directory:        t.TempDir(),
+		Environment:      os.Environ(),
+		ConnectorName:    "cursor",
+		DisplayName:      "Cursor",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer closeCancel()
+		_ = bridge.Close(closeCtx)
+	})
+	if err = bridge.Bind(bridgeSessionID, &fixturePromptController{sessionID: bridgeSessionID}); err != nil {
+		t.Fatal(err)
+	}
+	configuration := bridge.MCPServer()
+	client := mcp.NewClient(&mcp.Implementation{Name: "cursor-bridge-test", Version: "1"}, nil)
+	httpClient := &http.Client{Transport: authTransport{token: configuration.Headers[0].Value}}
+	session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
+		Endpoint: configuration.URL, HTTPClient: httpClient, DisableStandaloneSSE: true,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{}})
+	if err != nil || result == nil || result.IsError {
+		t.Fatalf("status result = %#v, %v", result, err)
+	}
+	evidenceCtx, evidenceCancel := context.WithTimeout(context.Background(), time.Second)
+	defer evidenceCancel()
+	evidence, err := bridge.AwaitAttach(evidenceCtx)
+	if err != nil || evidence.SessionID != bridgeSessionID || evidence.MemberID != "mem_fixture" {
+		t.Fatalf("evidence = %#v, %v", evidence, err)
+	}
+}
+
+func TestBridgeRejectsMismatchedHarnessNames(t *testing.T) {
+	_, err := Listen(context.Background(), Options{
+		TeamupExecutable: fakeTeamup(t),
+		Directory:        t.TempDir(),
+		Environment:      os.Environ(),
+		ConnectorName:    "cursor",
+		DisplayName:      "Copilot",
+	})
+	if err == nil || !strings.Contains(err.Error(), "harness is invalid") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestDeliveryOutcomeIsAtomicIdempotentAndRejectsConflictingContent(t *testing.T) {
 	controller := &blockingPromptController{started: make(chan struct{}), release: make(chan struct{})}
 	bridge := &Bridge{
@@ -188,12 +245,16 @@ func (transport authTransport) RoundTrip(request *http.Request) (*http.Response,
 }
 
 func fakeTeamup(t *testing.T) string {
+	return fakeTeamupFor(t, "copilot")
+}
+
+func fakeTeamupFor(t *testing.T, connector string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "teamup")
-	script := `#!/bin/sh
+	script := strings.ReplaceAll(`#!/bin/sh
 set -eu
 test "$1" = connector
-test "$2" = copilot
+test "$2" = __CONNECTOR__
 if test "$3" = hold; then
   test "$4" = --session-id
   session_id=$5
@@ -231,7 +292,7 @@ if test "$method" = status; then
 else
   printf '{}\n'
 fi
-`
+`, "__CONNECTOR__", connector)
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}

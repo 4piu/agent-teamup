@@ -203,6 +203,32 @@ func TestValidatePinnedCopilotProfile(t *testing.T) {
 	}
 }
 
+func TestValidatePinnedCursorProfile(t *testing.T) {
+	profile := Profile{
+		Adapter: CursorAdapterID, SupportedVersion: CursorPinnedVersion,
+		Workspace: "/tmp/work", Model: "cursor-small", ReasoningEffort: "low",
+		Sandbox: "danger-full-access", ApprovalPolicy: "never", CursorBinary: "/opt/agent",
+	}
+	document := Document{FormatVersion: 1, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"cursor": profile}}
+	if err := document.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, mutate := range map[string]func(*Profile){
+		"version":        func(value *Profile) { value.SupportedVersion = "latest" },
+		"codex binary":   func(value *Profile) { value.CodexBinary = "/opt/codex" },
+		"copilot binary": func(value *Profile) { value.CopilotBinary = "/opt/copilot" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := profile
+			mutate(&invalid)
+			document.Profiles["cursor"] = invalid
+			if err := document.Validate(); err == nil {
+				t.Fatal("Validate accepted invalid Cursor profile")
+			}
+		})
+	}
+}
+
 func TestValidatePinnedOpenCodeProfile(t *testing.T) {
 	profile := Profile{
 		Adapter: OpenCodeAdapterID, SupportedVersion: OpenCodePinnedVersion,

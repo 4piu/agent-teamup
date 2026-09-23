@@ -17,18 +17,28 @@ import (
 // bounded tool calls, and relays terminal ACP-prompt deliveries over one
 // private multiplexed stdio stream.
 func RunManagedHold(ctx context.Context, input io.Reader, output io.Writer, sessionID string) error {
+	return RunManagedHoldProfile(ctx, input, output, sessionID, connectorchat.Profile{
+		AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
+		DisplayPrefix: "Copilot", Description: "GitHub Copilot CLI managed ACP conversation",
+	}, PromptMethodID)
+}
+
+// RunManagedHoldProfile provides harness-neutral managed ACP presence and
+// prompt delivery. The entrypoint supplies immutable identity metadata and one
+// exact method; neither is accepted from the model or private stream.
+func RunManagedHoldProfile(ctx context.Context, input io.Reader, output io.Writer, sessionID string, profile connectorchat.Profile, promptMethodID string) error {
 	canonical, err := canonicalSessionID(sessionID)
 	if err != nil || canonical != sessionID {
-		return errors.New("Copilot ACP session ID is invalid")
+		return errors.New("managed ACP session ID is invalid")
+	}
+	if profile.AdapterID == "" || profile.AdapterVersion == "" || profile.SubjectNamespace == "" || profile.DisplayPrefix == "" || profile.Description == "" || promptMethodID == "" {
+		return errors.New("managed ACP profile is incomplete")
 	}
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 	room, err := localroom.New(runCtx, localroom.Options{
-		Profile: connectorchat.Profile{
-			AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
-			DisplayPrefix: "Copilot", Description: "GitHub Copilot CLI managed ACP conversation",
-		},
-		Subject: sessionID, Methods: copilotManagedMethod(),
+		Profile: profile,
+		Subject: sessionID, Methods: managedPromptMethod(promptMethodID, profile.DisplayPrefix),
 		AvailabilityState: "available", WorkState: "unknown",
 	})
 	if err != nil {
@@ -41,7 +51,7 @@ func RunManagedHold(ctx context.Context, input io.Reader, output io.Writer, sess
 	}()
 	attachment := room.AcknowledgeInitialInstructions()
 	if attachment.MemberID == "" || attachment.NativeSubject != sessionID {
-		return errors.New("Copilot managed presence attached to the wrong member")
+		return errors.New("managed ACP presence attached to the wrong member")
 	}
 	encoder := json.NewEncoder(output)
 	encoder.SetEscapeHTML(false)
@@ -54,7 +64,7 @@ func RunManagedHold(ctx context.Context, input io.Reader, output io.Writer, sess
 	if !ok {
 		return errors.New("managed Copilot room does not implement delivery storage")
 	}
-	pump := &managedDeliveryPump{room: room, store: store, stream: stream}
+	pump := &managedDeliveryPump{room: room, store: store, stream: stream, methodID: promptMethodID, displayName: profile.DisplayPrefix}
 	deliveriesStarted := false
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 32<<10), connectorchat.MaximumToolInputBytes+(64<<10))

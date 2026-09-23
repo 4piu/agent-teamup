@@ -71,7 +71,7 @@ func TestManagedDeliveryPumpReportsTerminalACPPrompt(t *testing.T) {
 	}
 	pump := &managedDeliveryPump{
 		room:  &managedPumpRoom{attachment: connectorchat.Attachment{MemberID: "mem_copilot"}},
-		store: store, stream: stream,
+		store: store, stream: stream, methodID: PromptMethodID, displayName: "Copilot",
 	}
 	if err := pump.executePending(context.Background()); err != nil {
 		t.Fatal(err)

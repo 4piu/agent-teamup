@@ -98,9 +98,11 @@ type managedDeliveryStore interface {
 }
 
 type managedDeliveryPump struct {
-	room   connectorchat.ToolRoom
-	store  managedDeliveryStore
-	stream *managedStream
+	room        connectorchat.ToolRoom
+	store       managedDeliveryStore
+	stream      *managedStream
+	methodID    string
+	displayName string
 }
 
 func (pump *managedDeliveryPump) run(ctx context.Context) {
@@ -130,9 +132,9 @@ func (pump *managedDeliveryPump) executePending(ctx context.Context) error {
 		if started.Disposition != "execute" {
 			continue
 		}
-		outcome := connectorchat.DeliveryOutcome{State: "failed", Code: "invalid_delivery", Summary: "The connector rejected an invalid Copilot prompt delivery before native execution."}
+		outcome := connectorchat.DeliveryOutcome{State: "failed", Code: "invalid_delivery", Summary: "The connector rejected an invalid " + pump.displayName + " prompt delivery before native execution."}
 		if started.Delivery.ID != pending.ID || started.Delivery.State != "executing" || started.Delivery.Revision <= pending.Revision ||
-			started.Delivery.MethodID != PromptMethodID || started.Delivery.ContractVersion != 1 || !connectorchat.EmptyJSONObject(started.Delivery.Arguments) {
+			started.Delivery.MethodID != pump.methodID || started.Delivery.ContractVersion != 1 || !connectorchat.EmptyJSONObject(started.Delivery.Arguments) {
 			if finishErr := pump.finish(ctx, started.Delivery, outcome); finishErr != nil {
 				return finishErr
 			}
@@ -140,13 +142,13 @@ func (pump *managedDeliveryPump) executePending(ctx context.Context) error {
 		}
 		message, renderErr := connectorchat.RenderDeliveryMessage(started.Message)
 		if renderErr != nil {
-			outcome.Code, outcome.Summary = "invalid_message", "The connector could not render the Teamup message; no Copilot native effect occurred."
+			outcome.Code, outcome.Summary = "invalid_message", "The connector could not render the Teamup message; no "+pump.displayName+" native effect occurred."
 		} else {
 			response, driverErr := pump.stream.execute(ctx, started.Delivery.ID, message)
 			if driverErr == nil && response.DeliveryID != started.Delivery.ID {
 				driverErr = errManagedDeliveryMismatch
 			}
-			outcome = managedDriverOutcome(response, driverErr)
+			outcome = managedDriverOutcomeFor(response, driverErr, pump.displayName)
 		}
 		if finishErr := pump.finish(ctx, started.Delivery, outcome); finishErr != nil {
 			return finishErr
@@ -156,20 +158,24 @@ func (pump *managedDeliveryPump) executePending(ctx context.Context) error {
 }
 
 func managedDriverOutcome(response managedFrame, err error) connectorchat.DeliveryOutcome {
+	return managedDriverOutcomeFor(response, err, "Copilot")
+}
+
+func managedDriverOutcomeFor(response managedFrame, err error, displayName string) connectorchat.DeliveryOutcome {
 	if err != nil {
-		return connectorchat.DeliveryOutcome{State: "outcome_unknown", Code: "native_result_unknown", Summary: "Copilot may have accepted the prompt, but its terminal result was not observed."}
+		return connectorchat.DeliveryOutcome{State: "outcome_unknown", Code: "native_result_unknown", Summary: displayName + " may have accepted the prompt, but its terminal result was not observed."}
 	}
 	switch response.Outcome {
 	case "succeeded":
 		if response.StopReason != "" && response.Code == "" && response.Summary == "" {
-			return connectorchat.DeliveryOutcome{State: "succeeded", Code: "native_prompt_terminal", Summary: "Copilot completed the bound ACP prompt.", Result: map[string]any{"stop_reason": response.StopReason}}
+			return connectorchat.DeliveryOutcome{State: "succeeded", Code: "native_prompt_terminal", Summary: displayName + " completed the bound ACP prompt.", Result: map[string]any{"stop_reason": response.StopReason}}
 		}
 	case "failed", "outcome_unknown":
 		if response.Code != "" && response.Summary != "" && response.StopReason == "" {
 			return connectorchat.DeliveryOutcome{State: response.Outcome, Code: response.Code, Summary: response.Summary}
 		}
 	}
-	return connectorchat.DeliveryOutcome{State: "outcome_unknown", Code: "native_result_unknown", Summary: "The Copilot driver returned an invalid terminal response."}
+	return connectorchat.DeliveryOutcome{State: "outcome_unknown", Code: "native_result_unknown", Summary: "The " + displayName + " driver returned an invalid terminal response."}
 }
 
 func (pump *managedDeliveryPump) finish(parent context.Context, delivery connectorchat.DeliveryDocument, outcome connectorchat.DeliveryOutcome) error {
@@ -183,13 +189,17 @@ func (pump *managedDeliveryPump) finish(parent context.Context, delivery connect
 }
 
 func copilotManagedMethod() []localroom.MethodAdvertisement {
+	return managedPromptMethod(PromptMethodID, "Copilot")
+}
+
+func managedPromptMethod(methodID, displayName string) []localroom.MethodAdvertisement {
 	return []localroom.MethodAdvertisement{{
-		MethodID: PromptMethodID, ContractVersion: 1, DisplayLabel: "Execute ACP prompt", MaximumArgumentsBytes: 2,
+		MethodID: methodID, ContractVersion: 1, DisplayLabel: "Execute ACP prompt", MaximumArgumentsBytes: 2,
 		ArgumentsSchema: map[string]any{"type": "object", "additionalProperties": false},
 		ResultSchema: map[string]any{
 			"type": "object", "additionalProperties": false, "required": []string{"stop_reason"},
 			"properties": map[string]any{"stop_reason": map[string]any{"type": "string"}},
 		},
-		SuccessBoundary: "Copilot returned a terminal result for the exact ACP prompt.",
+		SuccessBoundary: displayName + " returned a terminal result for the exact ACP prompt.",
 	}}
 }

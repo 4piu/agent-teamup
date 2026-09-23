@@ -18,6 +18,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
+	teamupcursor "github.com/4piu/agent-teamup/internal/connectors/cursor"
 	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/project"
@@ -115,11 +116,25 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		return runCodexConnector(args[1:], stdin, stdout, stderr)
 	case "copilot":
 		return runCopilotConnector(args[1:], stdin, stdout, stderr)
+	case "cursor":
+		return runCursorConnector(args[1:], stdin, stdout, stderr)
 	case "opencode":
 		return runOpenCodeConnector(args[1:], stdin, stdout, stderr)
 	default:
 		return connectorUsage(stderr)
 	}
+}
+
+func runCursorConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) != 3 || args[0] != "hold" || args[1] != "--session-id" {
+		return usageError(stderr, "usage: teamup connector cursor hold --session-id SESSION_ID")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := teamupcursor.RunManagedHold(ctx, stdin, stdout, args[2]); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
+		return commandError(stderr, "hold managed Cursor connector", err)
+	}
+	return ExitOK
 }
 
 func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -279,7 +294,7 @@ func runOpenCodeConnector(args []string, stdin io.Reader, stdout, stderr io.Writ
 }
 
 func connectorUsage(stderr io.Writer) int {
-	return usageError(stderr, "usage: teamup connector claude install [--dry-run] [--compatibility-submit on|off] | uninstall [--dry-run] | mcp; teamup connector codex install|uninstall [--dry-run] | mcp; teamup connector copilot install|uninstall [--dry-run] | bridge; teamup connector opencode install|uninstall [--dry-run] | bridge")
+	return usageError(stderr, "usage: teamup connector claude install [--dry-run] [--compatibility-submit on|off] | uninstall [--dry-run] | mcp; teamup connector codex install|uninstall [--dry-run] | mcp; teamup connector copilot install|uninstall [--dry-run] | bridge; teamup connector cursor hold --session-id SESSION_ID; teamup connector opencode install|uninstall [--dry-run] | bridge")
 }
 
 func runClaudeAuthorization(install, dryRun bool, compatibility *bool, stdout, stderr io.Writer) int {
@@ -743,6 +758,7 @@ func writeUsage(w io.Writer) {
   teamup connector claude uninstall [--dry-run]
   teamup connector copilot install|uninstall [--dry-run]
   teamup connector copilot bridge
+  teamup connector cursor hold --session-id SESSION_ID
   teamup plugin register <manifest-path> [--replace] [--json]
   teamup plugin unregister <plugin-id> [--json]
   teamup plugin list [--json]

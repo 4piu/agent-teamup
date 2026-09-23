@@ -23,6 +23,8 @@ const (
 	ClaudePinnedVersion   = "2.1.278"
 	CopilotAdapterID      = "copilot-acp"
 	CopilotPinnedVersion  = "1.0.86"
+	CursorAdapterID       = "cursor-acp"
+	CursorPinnedVersion   = "2026.09.18-9a7762b"
 	OpenCodeAdapterID     = "opencode-service"
 	OpenCodePinnedVersion = "2.0.10"
 	DefaultStateFile      = "session-manager.sqlite3"
@@ -51,6 +53,7 @@ type Profile struct {
 	CodexBinary          string `json:"codex_binary,omitempty"`
 	ClaudeBinary         string `json:"claude_binary,omitempty"`
 	CopilotBinary        string `json:"copilot_binary,omitempty"`
+	CursorBinary         string `json:"cursor_binary,omitempty"`
 	OpenCodeBinary       string `json:"opencode_binary,omitempty"`
 	TeamupBinary         string `json:"teamup_binary,omitempty"`
 	Model                string `json:"model,omitempty"`
@@ -141,32 +144,39 @@ func (profile Profile) validate() error {
 		if !CodexVersionSupported(profile.SupportedVersion) {
 			return fmt.Errorf("supported_version must be %q or %q", CodexPinnedVersion, codexVersion01540)
 		}
-		if profile.ClaudeBinary != "" || profile.CopilotBinary != "" || profile.OpenCodeBinary != "" {
+		if profile.ClaudeBinary != "" || profile.CopilotBinary != "" || profile.CursorBinary != "" || profile.OpenCodeBinary != "" {
 			return errors.New("non-Codex binary is not valid for a Codex profile")
 		}
 	case ClaudeAdapterID:
 		if profile.SupportedVersion != ClaudePinnedVersion {
 			return fmt.Errorf("supported_version must be %q", ClaudePinnedVersion)
 		}
-		if profile.CodexBinary != "" || profile.CopilotBinary != "" || profile.OpenCodeBinary != "" {
+		if profile.CodexBinary != "" || profile.CopilotBinary != "" || profile.CursorBinary != "" || profile.OpenCodeBinary != "" {
 			return errors.New("non-Claude binary is not valid for a Claude profile")
 		}
 	case CopilotAdapterID:
 		if profile.SupportedVersion != CopilotPinnedVersion {
 			return fmt.Errorf("supported_version must be %q", CopilotPinnedVersion)
 		}
-		if profile.CodexBinary != "" || profile.ClaudeBinary != "" || profile.OpenCodeBinary != "" {
+		if profile.CodexBinary != "" || profile.ClaudeBinary != "" || profile.CursorBinary != "" || profile.OpenCodeBinary != "" {
 			return errors.New("non-Copilot binary is not valid for a Copilot profile")
+		}
+	case CursorAdapterID:
+		if profile.SupportedVersion != CursorPinnedVersion {
+			return fmt.Errorf("supported_version must be %q", CursorPinnedVersion)
+		}
+		if profile.CodexBinary != "" || profile.ClaudeBinary != "" || profile.CopilotBinary != "" || profile.OpenCodeBinary != "" {
+			return errors.New("non-Cursor binary is not valid for a Cursor profile")
 		}
 	case OpenCodeAdapterID:
 		if profile.SupportedVersion != OpenCodePinnedVersion {
 			return fmt.Errorf("supported_version must be %q", OpenCodePinnedVersion)
 		}
-		if profile.CodexBinary != "" || profile.ClaudeBinary != "" || profile.CopilotBinary != "" {
+		if profile.CodexBinary != "" || profile.ClaudeBinary != "" || profile.CopilotBinary != "" || profile.CursorBinary != "" {
 			return errors.New("non-OpenCode binary is not valid for an OpenCode profile")
 		}
 	default:
-		return fmt.Errorf("adapter must be %q, %q, %q, or %q", CodexAdapterID, ClaudeAdapterID, CopilotAdapterID, OpenCodeAdapterID)
+		return fmt.Errorf("adapter must be %q, %q, %q, %q, or %q", CodexAdapterID, ClaudeAdapterID, CopilotAdapterID, CursorAdapterID, OpenCodeAdapterID)
 	}
 	if profile.AllowExternalClients && profile.Adapter != CodexAdapterID {
 		return errors.New("allow_external_clients is valid only for a Codex profile")
@@ -199,7 +209,7 @@ func (profile Profile) validate() error {
 	}
 	for name, value := range map[string]string{
 		"codex_binary": profile.CodexBinary, "claude_binary": profile.ClaudeBinary, "copilot_binary": profile.CopilotBinary,
-		"opencode_binary": profile.OpenCodeBinary, "teamup_binary": profile.TeamupBinary,
+		"cursor_binary": profile.CursorBinary, "opencode_binary": profile.OpenCodeBinary, "teamup_binary": profile.TeamupBinary,
 	} {
 		if err := validateOptionalCommand(value); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
