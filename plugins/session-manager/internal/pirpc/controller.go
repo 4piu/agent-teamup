@@ -49,6 +49,7 @@ type Controller struct {
 	pending    map[string]chan response
 	events     []Event
 	eventSeq   uint64
+	eventReady chan struct{}
 	terminal   error
 	done       chan struct{}
 	wait       chan error
@@ -96,7 +97,8 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	}
 	controller := &Controller{
 		cmd: command, stdin: stdin, nextID: 1, pending: make(map[string]chan response),
-		done: make(chan struct{}), wait: make(chan error, 1), stderr: &boundedBuffer{limit: maximumStderr}, closeGrace: grace,
+		eventReady: make(chan struct{}, 1), done: make(chan struct{}), wait: make(chan error, 1),
+		stderr: &boundedBuffer{limit: maximumStderr}, closeGrace: grace,
 	}
 	if err = command.Start(); err != nil {
 		return nil, err
@@ -196,6 +198,43 @@ func (controller *Controller) AvailableThinkingLevels(ctx context.Context) ([]st
 	return append([]string(nil), result.Levels...), nil
 }
 
+// PromptAndWaitSettled starts one Pi turn and returns only after Pi emits its
+// terminal agent_settled event and confirms that the native session is idle.
+// This is deliberately stronger than the prompt command's acceptance reply.
+// The caller must serialize native turn submission for this controller.
+func (controller *Controller) PromptAndWaitSettled(ctx context.Context, text string) (Event, error) {
+	if text == "" || len(text) > 64<<10 {
+		return Event{}, errors.New("Pi prompt must be bounded and non-empty")
+	}
+	state, err := controller.GetState(ctx)
+	if err != nil {
+		return Event{}, err
+	}
+	if state.IsStreaming {
+		return Event{}, &ControllerError{Kind: ErrorRemote, Operation: "prompt", Message: "Pi already has an active turn", DefiniteNoEffect: true}
+	}
+	after := controller.EventSequence()
+	if err = controller.call(ctx, "prompt", map[string]string{"message": text}, nil, true); err != nil {
+		return Event{}, err
+	}
+	settled, err := controller.WaitForEventAfter(ctx, after, "agent_settled")
+	if err != nil {
+		kind := ErrorTransport
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			kind = ErrorTimeout
+		}
+		return Event{}, &ControllerError{Kind: kind, Operation: "prompt", Message: "Pi turn settlement was not observed", OutcomeUnknown: true, Cause: err}
+	}
+	state, err = controller.GetState(ctx)
+	if err != nil {
+		return Event{}, &ControllerError{Kind: ErrorTransport, Operation: "prompt", Message: "Pi idleness after settlement could not be confirmed", OutcomeUnknown: true, Cause: err}
+	}
+	if state.IsStreaming {
+		return Event{}, &ControllerError{Kind: ErrorProtocol, Operation: "prompt", Message: "Pi remained active after agent_settled", OutcomeUnknown: true}
+	}
+	return settled, nil
+}
+
 // FollowUp returns when Pi has accepted the instruction into its native
 // follow-up queue. It does not claim that the instruction has executed.
 func (controller *Controller) FollowUp(ctx context.Context, text string) error {
@@ -246,6 +285,46 @@ func (controller *Controller) EventsAfter(sequence uint64) []Event {
 		}
 	}
 	return result
+}
+
+// EventSequence returns the latest native event cursor observed by this
+// controller. It can be passed to WaitForEventAfter to exclude older turns.
+func (controller *Controller) EventSequence() uint64 {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	return controller.eventSeq
+}
+
+// WaitForEventAfter waits for an exact Pi event type newer than sequence.
+// Events remain bounded; callers should capture the cursor immediately before
+// the operation whose completion they intend to correlate.
+func (controller *Controller) WaitForEventAfter(ctx context.Context, sequence uint64, eventType string) (Event, error) {
+	if eventType == "" || len(eventType) > 128 || strings.TrimSpace(eventType) != eventType {
+		return Event{}, errors.New("Pi event type must be bounded and non-empty")
+	}
+	for {
+		controller.mu.Lock()
+		for _, event := range controller.events {
+			if event.Sequence > sequence && event.Type == eventType {
+				copyEvent := event
+				copyEvent.Raw = append([]byte(nil), event.Raw...)
+				controller.mu.Unlock()
+				return copyEvent, nil
+			}
+		}
+		terminal := controller.terminal
+		controller.mu.Unlock()
+		if terminal != nil {
+			return Event{}, terminal
+		}
+		select {
+		case <-ctx.Done():
+			return Event{}, ctx.Err()
+		case <-controller.done:
+			return Event{}, controller.currentTerminal()
+		case <-controller.eventReady:
+		}
+	}
 }
 
 func (controller *Controller) Done() <-chan struct{} { return controller.done }
@@ -341,6 +420,10 @@ func (controller *Controller) readLoop(reader io.Reader) {
 			controller.events = controller.events[:maximumEvents]
 		}
 		controller.mu.Unlock()
+		select {
+		case controller.eventReady <- struct{}{}:
+		default:
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		controller.fail(&ControllerError{Kind: ErrorTransport, Operation: "read", Message: "Pi RPC stream failed", Cause: err})
@@ -357,6 +440,10 @@ func (controller *Controller) fail(err error) {
 	pending := controller.pending
 	controller.pending = make(map[string]chan response)
 	controller.mu.Unlock()
+	select {
+	case controller.eventReady <- struct{}{}:
+	default:
+	}
 	for _, waiter := range pending {
 		close(waiter)
 	}

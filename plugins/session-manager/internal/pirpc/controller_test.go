@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,6 +69,38 @@ func TestManagedLifecycleQueueSettingsAndEvents(t *testing.T) {
 	events := controller.EventsAfter(0)
 	if len(events) != 2 || events[0].Type != "message_start" || events[1].Type != "message_start" {
 		t.Fatalf("events=%+v", events)
+	}
+}
+
+func TestPromptWaitsForExactSettlementAndIdle(t *testing.T) {
+	controller, err := Launch(testContext(t), fixtureLaunchOptions(t, "prompt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close(context.Background())
+	settled, err := controller.PromptAndWaitSettled(testContext(t), "join the room")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settled.Type != "agent_settled" || settled.Sequence == 0 || controller.EventSequence() < settled.Sequence {
+		t.Fatalf("settled=%+v cursor=%d", settled, controller.EventSequence())
+	}
+}
+
+func TestWaitForEventDoesNotAcceptOlderTurn(t *testing.T) {
+	controller, err := Launch(testContext(t), fixtureLaunchOptions(t, "prompt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close(context.Background())
+	if _, err = controller.PromptAndWaitSettled(testContext(t), "first"); err != nil {
+		t.Fatal(err)
+	}
+	after := controller.EventSequence()
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	if _, err = controller.WaitForEventAfter(ctx, after, "agent_settled"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("wait error=%v", err)
 	}
 }
 
@@ -169,6 +202,12 @@ func TestPiRPCHelper(t *testing.T) {
 				levels = []string{""}
 			}
 			data = map[string]any{"levels": levels}
+		case "prompt":
+			_ = encoder.Encode(map[string]any{"type": "agent_start"})
+			_ = encoder.Encode(map[string]any{"type": "turn_start"})
+			_ = encoder.Encode(map[string]any{"type": "turn_end"})
+			_ = encoder.Encode(map[string]any{"type": "agent_end"})
+			_ = encoder.Encode(map[string]any{"type": "agent_settled"})
 		case "follow_up", "steer":
 			_ = encoder.Encode(map[string]any{"type": "message_start", "role": "user", "content": request["message"]})
 		case "set_model", "set_thinking_level", "abort":
