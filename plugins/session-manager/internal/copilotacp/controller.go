@@ -153,10 +153,16 @@ func (controller *Controller) Initialize(ctx context.Context) (Capabilities, err
 				EmbeddedContext bool `json:"embeddedContext"`
 			} `json:"promptCapabilities"`
 			SessionCapabilities struct {
-				Close  any `json:"close"`
-				List   any `json:"list"`
-				Resume any `json:"resume"`
+				Close                 any `json:"close"`
+				List                  any `json:"list"`
+				Resume                any `json:"resume"`
+				Delete                any `json:"delete"`
+				Fork                  any `json:"fork"`
+				AdditionalDirectories any `json:"additionalDirectories"`
 			} `json:"sessionCapabilities"`
+			Auth struct {
+				Logout any `json:"logout"`
+			} `json:"auth"`
 		} `json:"agentCapabilities"`
 		Metadata struct {
 			AgentVersion string `json:"agentVersion"`
@@ -208,6 +214,10 @@ func (controller *Controller) Initialize(ctx context.Context) (Capabilities, err
 		CloseSession:    result.AgentCapabilities.SessionCapabilities.Close != nil,
 		ListSessions:    result.AgentCapabilities.SessionCapabilities.List != nil,
 		ResumeSession:   result.AgentCapabilities.SessionCapabilities.Resume != nil,
+		DeleteSession:   result.AgentCapabilities.SessionCapabilities.Delete != nil,
+		ForkSession:     result.AgentCapabilities.SessionCapabilities.Fork != nil,
+		AdditionalDirs:  result.AgentCapabilities.SessionCapabilities.AdditionalDirectories != nil,
+		Logout:          result.AgentCapabilities.Auth.Logout != nil,
 		MetadataVersion: result.Metadata.AgentVersion,
 		Extensions:      extensions,
 	}, nil

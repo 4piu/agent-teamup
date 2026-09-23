@@ -70,6 +70,10 @@ type Capabilities struct {
 	CloseSession    bool
 	ListSessions    bool
 	ResumeSession   bool
+	DeleteSession   bool
+	ForkSession     bool
+	AdditionalDirs  bool
+	Logout          bool
 	MetadataVersion string
 	Extensions      map[string]bool
 }
