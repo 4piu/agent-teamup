@@ -138,6 +138,9 @@ func (controller *Controller) Initialize(ctx context.Context) (Capabilities, err
 			Name    string `json:"name"`
 			Version string `json:"version"`
 		} `json:"agentInfo"`
+		AuthMethods []struct {
+			ID string `json:"id"`
+		} `json:"authMethods"`
 		AgentCapabilities struct {
 			LoadSession     bool `json:"loadSession"`
 			MCPCapabilities struct {
@@ -145,7 +148,9 @@ func (controller *Controller) Initialize(ctx context.Context) (Capabilities, err
 				SSE  bool `json:"sse"`
 			} `json:"mcpCapabilities"`
 			PromptCapabilities struct {
-				Image bool `json:"image"`
+				Image           bool `json:"image"`
+				Audio           bool `json:"audio"`
+				EmbeddedContext bool `json:"embeddedContext"`
 			} `json:"promptCapabilities"`
 			SessionCapabilities struct {
 				Close any `json:"close"`
@@ -167,14 +172,24 @@ func (controller *Controller) Initialize(ctx context.Context) (Capabilities, err
 	if result.ProtocolVersion != 1 {
 		return Capabilities{}, &ControllerError{Kind: ErrorProtocol, Operation: "initialize", Message: "unsupported protocol version", DefiniteNoEffect: true}
 	}
+	authMethods := make([]string, len(result.AuthMethods))
+	for index, method := range result.AuthMethods {
+		if method.ID == "" || len(method.ID) > 128 || strings.TrimSpace(method.ID) != method.ID || strings.IndexByte(method.ID, 0) >= 0 {
+			return Capabilities{}, &ControllerError{Kind: ErrorProtocol, Operation: "initialize", Message: "invalid authentication method", DefiniteNoEffect: true}
+		}
+		authMethods[index] = method.ID
+	}
 	return Capabilities{
 		ProtocolVersion: result.ProtocolVersion,
 		AgentName:       result.AgentInfo.Name,
 		AgentVersion:    result.AgentInfo.Version,
+		AuthMethods:     authMethods,
 		LoadSession:     result.AgentCapabilities.LoadSession,
 		HTTPMCP:         result.AgentCapabilities.MCPCapabilities.HTTP,
 		SSEMCP:          result.AgentCapabilities.MCPCapabilities.SSE,
 		ImagePrompt:     result.AgentCapabilities.PromptCapabilities.Image,
+		AudioPrompt:     result.AgentCapabilities.PromptCapabilities.Audio,
+		EmbeddedContext: result.AgentCapabilities.PromptCapabilities.EmbeddedContext,
 		CloseSession:    result.AgentCapabilities.SessionCapabilities.Close != nil,
 		ListSessions:    result.AgentCapabilities.SessionCapabilities.List != nil,
 	}, nil

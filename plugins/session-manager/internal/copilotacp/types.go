@@ -60,10 +60,13 @@ type Capabilities struct {
 	ProtocolVersion int
 	AgentName       string
 	AgentVersion    string
+	AuthMethods     []string
 	LoadSession     bool
 	HTTPMCP         bool
 	SSEMCP          bool
 	ImagePrompt     bool
+	AudioPrompt     bool
+	EmbeddedContext bool
 	CloseSession    bool
 	ListSessions    bool
 }
