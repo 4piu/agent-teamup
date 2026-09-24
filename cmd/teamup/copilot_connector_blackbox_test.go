@@ -51,7 +51,7 @@ func TestCopilotConnectorBootstrapBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(installed, []byte(harness.bin)) ||
+	if !bytes.Contains(installed, []byte(filepath.Join(projectPath, ".teamup", "bin", "teamup"))) ||
 		!bytes.Contains(installed, []byte(`["connector", "copilot", "bridge"]`)) ||
 		!bytes.Contains(installed, []byte(`@github/copilot-sdk/extension`)) {
 		t.Fatalf("installed extension is incomplete:\n%s", installed)
@@ -115,10 +115,10 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 
 	firstSubject := "11111111-1111-4111-8111-111111111111"
 	secondSubject := "22222222-2222-4222-8222-222222222222"
-	first := startCopilotBridgePeer(t, harness.bin, projectPath, firstSubject)
+	first := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, firstSubject)
 	firstMember := first.onboard(t)
-	assertCopilotBridgeRejected(t, harness.bin, projectPath, firstSubject, "member_already_online")
-	second := startCopilotBridgePeer(t, harness.bin, projectPath, secondSubject)
+	assertCopilotBridgeRejected(t, harness.projectBinary(projectPath), projectPath, firstSubject, "member_already_online")
+	second := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, secondSubject)
 	secondMember := second.onboard(t)
 	if firstMember == secondMember {
 		t.Fatalf("two Copilot subjects merged into member %s", firstMember)
@@ -126,7 +126,7 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	first.close(t)
 	second.close(t)
 
-	resumed := startCopilotBridgePeer(t, harness.bin, projectPath, firstSubject)
+	resumed := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, firstSubject)
 	defer resumed.close(t)
 	if resumedMember := resumed.onboard(t); resumedMember != firstMember {
 		t.Fatalf("resume member = %s, want %s", resumedMember, firstMember)
@@ -216,7 +216,7 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	if err := json.Unmarshal(body, &operatorMessage); err != nil || operatorMessage.Message.AcceptedSequence == 0 {
 		t.Fatalf("operator message=%s err=%v", body, err)
 	}
-	resumed = startCopilotBridgePeer(t, harness.bin, projectPath, firstSubject)
+	resumed = startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, firstSubject)
 	defer resumed.close(t)
 	if resumedMember := resumed.onboard(t); resumedMember != firstMember {
 		t.Fatalf("second resume member=%s want=%s", resumedMember, firstMember)
@@ -274,7 +274,7 @@ func TestCopilotBridgeNativeEnqueueDeliveryBlackBox(t *testing.T) {
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
 	harness.mustRun(t, projectPath, "server", "up", "-d")
-	peer := startCopilotBridgePeer(t, harness.bin, projectPath, "55555555-5555-4555-8555-555555555555")
+	peer := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, "55555555-5555-4555-8555-555555555555")
 	defer peer.close(t)
 	memberID := peer.onboard(t)
 
@@ -452,7 +452,7 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 	}
 
 	const firstSubject = "66666666-6666-4666-8666-666666666666"
-	first := startCopilotBridgePeer(t, harness.bin, projectPath, firstSubject)
+	first := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, firstSubject)
 	defer first.close(t)
 	firstMember := first.onboard(t)
 	replacedDelivery := sendDelivery(firstMember, "Replace the logical Teamup session.")
@@ -502,7 +502,7 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 	first.close(t)
 
 	const lostSubject = "77777777-7777-4777-8777-777777777777"
-	lost := startCopilotBridgePeer(t, harness.bin, projectPath, lostSubject)
+	lost := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, lostSubject)
 	defer lost.close(t)
 	lostMember := lost.onboard(t)
 	lostDelivery := sendDelivery(lostMember, "Kill the bridge after native effect start.")
@@ -517,7 +517,7 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 	if !strings.Contains(reconciled, `"state":"outcome_unknown"`) || !strings.Contains(reconciled, `"terminal_code":"session_detached"`) {
 		t.Fatalf("process-loss reconciliation=%s", reconciled)
 	}
-	resumed := startCopilotBridgePeer(t, harness.bin, projectPath, lostSubject)
+	resumed := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, lostSubject)
 	defer resumed.close(t)
 	if resumedMember := resumed.onboard(t); resumedMember != lostMember {
 		t.Fatalf("process-loss resume member=%s want=%s", resumedMember, lostMember)
@@ -537,7 +537,7 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 	// deferred session close runs. Reconcile that abrupt process loss explicitly;
 	// the already-committed success must remain terminal across the detach.
 	detach(lostMember)
-	reconnected := startCopilotBridgePeer(t, harness.bin, projectPath, lostSubject)
+	reconnected := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, lostSubject)
 	defer reconnected.close(t)
 	if reconnectedMember := reconnected.onboard(t); reconnectedMember != lostMember {
 		t.Fatalf("lost-response reconnect member=%s want=%s", reconnectedMember, lostMember)
@@ -737,7 +737,7 @@ func TestCopilotBridgeExitsWhenOutputReaderClosesBlackBox(t *testing.T) {
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
 	harness.mustRun(t, projectPath, "server", "up", "-d")
 
-	peer := startCopilotBridgePeer(t, harness.bin, projectPath, "33333333-3333-4333-8333-333333333333")
+	peer := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, "33333333-3333-4333-8333-333333333333")
 	if err := peer.stdout.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -767,7 +767,7 @@ func TestCopilotBridgeBackgroundRecoveryLeavesIntentionalShutdownStoppedBlackBox
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
 	harness.mustRun(t, projectPath, "server", "up", "-d")
 
-	peer := startCopilotBridgePeer(t, harness.bin, projectPath, "44444444-4444-4444-8444-444444444444")
+	peer := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, "44444444-4444-4444-8444-444444444444")
 	defer peer.close(t)
 	peer.onboard(t)
 	harness.mustRun(t, projectPath, "server", "down", "--force")

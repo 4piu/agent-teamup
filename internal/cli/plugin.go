@@ -14,80 +14,104 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/4piu/agent-teamup/internal/plugininstall"
 	"github.com/4piu/agent-teamup/internal/plugins"
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 func runPlugin(args []string, stdout, stderr io.Writer) int {
 	jsonRequested := pluginJSONRequested(args)
 	if len(args) == 0 {
-		return pluginUsageError(stderr, jsonRequested, "usage: teamup plugin register|unregister|list|status|enable|disable|run|stop|restart")
+		return pluginUsageError(stderr, jsonRequested, "usage: teamup plugin install|select|remove|list|status|enable|disable|run|stop|restart")
 	}
 	ctx := context.Background()
 	switch args[0] {
-	case "register":
+	case "install":
+		if len(args) < 2 || args[1] != "--local" || len(args) < 3 || len(args) > 4 || (len(args) == 4 && args[3] != "--json") {
+			return pluginUsageError(stderr, jsonRequested, "usage: teamup plugin install --local BUNDLE [--json]")
+		}
+		jsonOutput := len(args) == 4
+		cwd, err := os.Getwd()
+		if err != nil {
+			return pluginRuntimeError(stderr, jsonOutput, "project_unavailable", "the project is unavailable", "resolve project", err)
+		}
+		selected, err := project.Discover(ctx, cwd)
+		if err != nil {
+			return pluginRuntimeError(stderr, jsonOutput, "project_unavailable", "the project is unavailable", "resolve project", err)
+		}
+		result, err := plugininstall.InstallLocal(ctx, selected.Root, args[2], plugins.NewProjectReferenceChecker(selected.Root, selected.Binding.ProjectID))
+		if err != nil {
+			return pluginRuntimeError(stderr, jsonOutput, "install_failed", "the local plugin bundle could not be installed", "install local plugin", err)
+		}
+		if jsonOutput {
+			return writePluginJSON(stdout, stderr, "plugin.install", map[string]any{"plugin_id": result.PluginID, "version": result.Version, "manifest_path": result.ManifestPath, "digest": result.Digest, "revision": result.Revision, "changed": result.Changed})
+		}
+		_, _ = fmt.Fprintf(stdout, "Plugin %s version %s installed at %s (revision %d).\n", result.PluginID, result.Version, result.ManifestPath, result.Revision)
+		return ExitOK
+	case "select":
 		path, replace, jsonOutput, parseErr := parsePluginRegister(args[1:])
 		if parseErr != nil {
 			return pluginUsageError(stderr, jsonRequested, parseErr.Error())
 		}
-		registry, openErr := plugins.OpenUserRegistry()
+		registry, openErr := currentProjectRegistry()
 		if openErr != nil {
-			return pluginRuntimeError(stderr, jsonOutput, "registry_unavailable", "the plugin registry is unavailable", "open plugin registry", openErr)
+			return pluginRuntimeError(stderr, jsonOutput, "selection_unavailable", "the project plugin selection is unavailable", "open project plugin selection", openErr)
 		}
 		result, registerErr := registry.Register(ctx, path, replace)
 		if registerErr != nil {
 			code, message := pluginError(registerErr)
-			return pluginRuntimeError(stderr, jsonOutput, code, message, "register plugin", registerErr)
+			return pluginRuntimeError(stderr, jsonOutput, code, message, "select plugin", registerErr)
 		}
 		if jsonOutput {
-			return writePluginJSON(stdout, stderr, "plugin.register", map[string]any{
+			return writePluginJSON(stdout, stderr, "plugin.select", map[string]any{
 				"changed": result.Changed, "plugin": result.Registration,
 			})
 		}
 		state := "unchanged"
 		if result.Changed {
-			state = "registered"
+			state = "selected"
 		}
 		_, _ = fmt.Fprintf(stdout, "Plugin %s %s at %q (version %s, revision %d).\n",
 			result.Registration.PluginID, state, result.Registration.ManifestPath,
 			result.Registration.ObservedVersion, result.Registration.Revision)
 		return ExitOK
-	case "unregister":
-		pluginID, jsonOutput, parseErr := parsePluginSingle(args[1:], "usage: teamup plugin unregister <plugin-id> [--json]")
+	case "remove":
+		pluginID, jsonOutput, parseErr := parsePluginSingle(args[1:], "usage: teamup plugin remove <plugin-id> [--json]")
 		if parseErr != nil {
 			return pluginUsageError(stderr, jsonRequested, parseErr.Error())
 		}
-		registry, openErr := plugins.OpenUserRegistry()
+		registry, openErr := currentProjectRegistry()
 		if openErr != nil {
-			return pluginRuntimeError(stderr, jsonOutput, "registry_unavailable", "the plugin registry is unavailable", "open plugin registry", openErr)
+			return pluginRuntimeError(stderr, jsonOutput, "selection_unavailable", "the project plugin selection is unavailable", "open project plugin selection", openErr)
 		}
 		removed, unregisterErr := registry.Unregister(ctx, pluginID)
 		if unregisterErr != nil {
 			code, message := pluginError(unregisterErr)
-			return pluginRuntimeError(stderr, jsonOutput, code, message, "unregister plugin", unregisterErr)
+			return pluginRuntimeError(stderr, jsonOutput, code, message, "remove plugin selection", unregisterErr)
 		}
 		if jsonOutput {
-			return writePluginJSON(stdout, stderr, "plugin.unregister", map[string]any{"plugin": removed})
+			return writePluginJSON(stdout, stderr, "plugin.remove", map[string]any{"plugin": removed})
 		}
-		_, _ = fmt.Fprintf(stdout, "Plugin %s unregistered; external files were not removed.\n", removed.PluginID)
+		_, _ = fmt.Fprintf(stdout, "Plugin %s removed from this project; external files were not removed.\n", removed.PluginID)
 		return ExitOK
 	case "list":
 		jsonOutput := len(args) == 2 && args[1] == "--json"
 		if len(args) > 2 || len(args) == 2 && !jsonOutput {
 			return pluginUsageError(stderr, jsonRequested, "usage: teamup plugin list [--json]")
 		}
-		registry, openErr := plugins.OpenUserRegistry()
+		registry, openErr := currentProjectRegistry()
 		if openErr != nil {
-			return pluginRuntimeError(stderr, jsonOutput, "registry_unavailable", "the plugin registry is unavailable", "open plugin registry", openErr)
+			return pluginRuntimeError(stderr, jsonOutput, "selection_unavailable", "the project plugin selection is unavailable", "open project plugin selection", openErr)
 		}
 		registrations, listErr := registry.List(ctx)
 		if listErr != nil {
-			return pluginRuntimeError(stderr, jsonOutput, "registry_unavailable", "the plugin registry is unavailable", "list plugins", listErr)
+			return pluginRuntimeError(stderr, jsonOutput, "selection_unavailable", "the project plugin selection is unavailable", "list project plugins", listErr)
 		}
 		if jsonOutput {
 			return writePluginJSON(stdout, stderr, "plugin.list", map[string]any{"plugins": registrations})
 		}
 		if len(registrations) == 0 {
-			_, _ = fmt.Fprintln(stdout, "No plugins registered.")
+			_, _ = fmt.Fprintln(stdout, "No plugins selected for this project.")
 			return ExitOK
 		}
 		for _, registration := range registrations {
@@ -121,13 +145,13 @@ func runPlugin(args []string, stdout, stderr io.Writer) int {
 		}
 		kind, registered, lookupErr := registeredComponent(pluginID)
 		if lookupErr != nil {
-			return pluginRuntimeError(stderr, jsonOutput, "registry_unavailable", "the plugin registry is unavailable", "resolve plugin", lookupErr)
+			return pluginRuntimeError(stderr, jsonOutput, "selection_unavailable", "the project plugin selection is unavailable", "resolve plugin", lookupErr)
 		}
 		if registered && kind == plugins.ComponentClient {
 			if args[0] == "run" {
 				return runRegisteredClientCommand(pluginID, jsonOutput, stdout, stderr)
 			}
-			return pluginRuntimeError(stderr, jsonOutput, "unsupported_operation", "foreground clients are stopped from their invoking command", args[0]+" client", errors.New("registered clients do not support project stop or restart"))
+			return pluginRuntimeError(stderr, jsonOutput, "unsupported_operation", "foreground clients are stopped from their invoking command", args[0]+" client", errors.New("selected clients do not support project stop or restart"))
 		}
 		if args[0] == "run" {
 			var stop context.CancelFunc
@@ -331,7 +355,7 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 	if operation == "status" {
 		if values, ok := output["plugins"].([]any); ok {
 			if len(values) == 0 {
-				_, _ = fmt.Fprintln(stdout, "No plugins registered or configured for this project.")
+				_, _ = fmt.Fprintln(stdout, "No plugins selected or configured for this project.")
 				return ExitOK
 			}
 			for _, value := range values {
@@ -400,7 +424,7 @@ func pluginError(err error) (code, message string) {
 	case errors.Is(err, plugins.ErrInvalidManifest):
 		return "invalid_manifest", "the plugin manifest could not be validated"
 	case errors.Is(err, plugins.ErrRegistrationConflict):
-		return "registration_conflict", "the plugin identity is already registered at another path; use --replace to approve replacement"
+		return "selection_conflict", "the plugin identity is already selected at another path; use --replace to approve replacement"
 	case errors.Is(err, plugins.ErrRegistrationNotFound):
 		return "not_found", "the plugin registration was not found"
 	case errors.Is(err, plugins.ErrPluginStillEnabled):
@@ -434,11 +458,11 @@ func writePluginDiagnostic(stderr io.Writer, jsonOutput bool, code, message stri
 
 func parsePluginRegister(args []string) (path string, replace, jsonOutput bool, err error) {
 	if len(args) == 0 {
-		return "", false, false, fmt.Errorf("usage: teamup plugin register <manifest-path> [--replace] [--json]")
+		return "", false, false, fmt.Errorf("usage: teamup plugin select <manifest-path> [--replace] [--json]")
 	}
 	path = args[0]
 	if path == "--replace" || path == "--json" {
-		return "", false, false, fmt.Errorf("usage: teamup plugin register <manifest-path> [--replace] [--json]")
+		return "", false, false, fmt.Errorf("usage: teamup plugin select <manifest-path> [--replace] [--json]")
 	}
 	for _, argument := range args[1:] {
 		switch argument {
@@ -453,7 +477,7 @@ func parsePluginRegister(args []string) (path string, replace, jsonOutput bool, 
 			}
 			jsonOutput = true
 		default:
-			return "", false, false, fmt.Errorf("usage: teamup plugin register <manifest-path> [--replace] [--json]")
+			return "", false, false, fmt.Errorf("usage: teamup plugin select <manifest-path> [--replace] [--json]")
 		}
 	}
 	return path, replace, jsonOutput, nil

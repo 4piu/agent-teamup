@@ -15,57 +15,47 @@ import (
 
 const projectDatabaseName = "room.sqlite3"
 
-// projectSQLiteReferenceChecker treats project SQLite as the sole enablement
-// authority. It opens each database read-only and fails closed when a data-root
-// entry or database cannot be safely inspected.
+// projectSQLiteReferenceChecker consults only the selected project's room
+// database. A disabled tombstone is not an active selection reference.
 type projectSQLiteReferenceChecker struct {
-	projectsDirectory string
+	projectRoot string
+	projectID   string
+}
+
+func NewProjectReferenceChecker(projectRoot, projectID string) ReferenceChecker {
+	return projectSQLiteReferenceChecker{projectRoot: projectRoot, projectID: projectID}
 }
 
 func (checker projectSQLiteReferenceChecker) CheckPluginUnreferenced(ctx context.Context, pluginID string) error {
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return fmt.Errorf("plugin ID: %w", err)
 	}
-	info, err := os.Lstat(checker.projectsDirectory)
+	if !filepath.IsAbs(checker.projectRoot) || filepath.Clean(checker.projectRoot) != checker.projectRoot {
+		return errors.New("project plugin reference root must be clean and absolute")
+	}
+	if err := identity.Validate(checker.projectID, "prj"); err != nil {
+		return fmt.Errorf("project plugin reference ID: %w", err)
+	}
+	databasePath := filepath.Join(checker.projectRoot, ".teamup", "data", projectDatabaseName)
+	info, err := os.Lstat(filepath.Dir(databasePath))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect project data root: %w", err)
+		return fmt.Errorf("inspect project data directory: %w", err)
 	}
-	if err := validatePrivateReferenceDirectory(checker.projectsDirectory, info); err != nil {
+	if err := validatePrivateReferenceDirectory(filepath.Dir(databasePath), info); err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(checker.projectsDirectory)
-	if err != nil {
-		return fmt.Errorf("scan project plugin references: %w", err)
+	referenced, err := readOnlyProjectReferencesPlugin(ctx, databasePath, checker.projectID, pluginID)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) {
+		return nil
 	}
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := identity.Validate(entry.Name(), "prj"); err != nil {
-			return fmt.Errorf("unsafe project data entry %q while checking plugin references", entry.Name())
-		}
-		projectDirectory := filepath.Join(checker.projectsDirectory, entry.Name())
-		projectInfo, err := os.Lstat(projectDirectory)
-		if err != nil {
-			return fmt.Errorf("inspect project data directory: %w", err)
-		}
-		if err := validatePrivateReferenceDirectory(projectDirectory, projectInfo); err != nil {
-			return err
-		}
-		databasePath := filepath.Join(projectDirectory, projectDatabaseName)
-		referenced, err := readOnlyProjectReferencesPlugin(ctx, databasePath, entry.Name(), pluginID)
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) {
-			continue
-		}
-		if err != nil {
-			return fmt.Errorf("check project plugin reference: %w", err)
-		}
-		if referenced {
-			return ErrPluginStillEnabled
-		}
+	if err != nil {
+		return fmt.Errorf("check project plugin reference: %w", err)
+	}
+	if referenced {
+		return ErrPluginStillEnabled
 	}
 	return nil
 }

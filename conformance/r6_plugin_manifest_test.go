@@ -44,8 +44,8 @@ func TestR6ExternalManualForegroundService(t *testing.T) {
 	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
 	project := harness.project(t, "manual-project")
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
 	enabled := decodeObject(t, harness.run(t, project, "plugin", "enable", "fixture.service",
 		"--startup", "manual", "--config", configPath, "--json"))
 	plugin, _ := enabled["plugin"].(map[string]any)
@@ -57,7 +57,7 @@ func TestR6ExternalManualForegroundService(t *testing.T) {
 		t.Fatalf("manual enablement launched service: %v", err)
 	}
 
-	run := exec.Command(harness.teamup, "plugin", "run", "fixture.service", "--json")
+	run := exec.Command(harness.executableFor(project), "plugin", "run", "fixture.service", "--json")
 	run.Dir, run.Env = project, harness.env
 	var runOutput bytes.Buffer
 	run.Stdout, run.Stderr = &runOutput, &runOutput
@@ -92,7 +92,7 @@ func TestR6ExternalManualForegroundService(t *testing.T) {
 		t.Fatalf("manual service fence probe: data=%q err=%v", data, err)
 	}
 	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
-	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
+	harness.run(t, project, "plugin", "remove", "fixture.service", "--json")
 }
 
 func TestR6ExternalManifestEvolution(t *testing.T) {
@@ -119,8 +119,8 @@ func TestR6ExternalManifestEvolution(t *testing.T) {
 	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
 	project := harness.project(t, "evolving-project")
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
 	api := harness.api(t, project)
 	operator := api.operator()
 	status, observed := api.request(http.MethodGet, "/v1/plugins/fixture.service", nil, operator)
@@ -132,13 +132,26 @@ func TestR6ExternalManifestEvolution(t *testing.T) {
 	mutateExternalManifest(t, manifestPath, func(document map[string]any) {
 		document["requested_permissions"] = []any{"service.commands", "service.publish", "room.read"}
 	})
+	drifted := decodeObject(t, harness.run(t, project, "plugin", "status", "fixture.service", "--json"))
+	if driftedPlugin, _ := drifted["plugin"].(map[string]any); driftedPlugin["state"] != "unavailable" {
+		t.Fatalf("changed selected manifest remained available: %#v", drifted)
+	}
 	status, staleApproval := api.request(http.MethodPut, "/v1/plugins/fixture.service/enablement", map[string]any{
 		"expected_revision": 0, "startup_mode": "manual", "config_path": configPath,
 		"approved_permissions": observedPermissions,
 	}, operator)
 	staleApprovalError, _ := staleApproval["error"].(map[string]any)
-	if status != http.StatusConflict || staleApprovalError["code"] != "revision_conflict" {
+	if status != http.StatusInsufficientStorage || staleApprovalError["code"] != "storage_unavailable" {
 		t.Fatalf("stale permission approval status=%d response=%#v", status, staleApproval)
+	}
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
+	status, staleApproval = api.request(http.MethodPut, "/v1/plugins/fixture.service/enablement", map[string]any{
+		"expected_revision": 0, "startup_mode": "manual", "config_path": configPath,
+		"approved_permissions": observedPermissions,
+	}, operator)
+	staleApprovalError, _ = staleApproval["error"].(map[string]any)
+	if status != http.StatusConflict || staleApprovalError["code"] != "revision_conflict" {
+		t.Fatalf("stale selected permission approval status=%d response=%#v", status, staleApproval)
 	}
 	status, unchanged := api.request(http.MethodGet, "/v1/plugins/fixture.service", nil, operator)
 	unchangedPlugin, _ := unchanged["plugin"].(map[string]any)
@@ -148,6 +161,7 @@ func TestR6ExternalManifestEvolution(t *testing.T) {
 	mutateExternalManifest(t, manifestPath, func(document map[string]any) {
 		document["requested_permissions"] = []any{"service.commands", "service.publish"}
 	})
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
 	harness.run(t, project, "plugin", "enable", "fixture.service", "--startup", "manual", "--config", configPath, "--json")
 
 	mutateExternalManifest(t, manifestPath, func(document map[string]any) {
@@ -156,7 +170,13 @@ func TestR6ExternalManifestEvolution(t *testing.T) {
 			"network": "Changed informational disclosure only.", "files": "No additional access.",
 		}
 	})
-	compatible := decodeObject(t, harness.run(t, project, "plugin", "status", "fixture.service", "--json"))
+	changed := decodeObject(t, harness.run(t, project, "plugin", "status", "fixture.service", "--json"))
+	if changedPlugin, _ := changed["plugin"].(map[string]any); changedPlugin["state"] != "unavailable" {
+		t.Fatalf("changed disclosure bypassed selected fingerprint: %#v", changed)
+	}
+	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
+	compatible := decodeObject(t, harness.run(t, project, "plugin", "enable", "fixture.service", "--startup", "manual", "--config", configPath, "--json"))
 	compatiblePlugin, _ := compatible["plugin"].(map[string]any)
 	disclosures, _ := compatiblePlugin["resource_disclosures"].(map[string]any)
 	if compatiblePlugin["state"] != "inactive" || compatiblePlugin["observed_version"] != "1.1.0" ||
@@ -167,18 +187,20 @@ func TestR6ExternalManifestEvolution(t *testing.T) {
 	mutateExternalManifest(t, manifestPath, func(document map[string]any) {
 		document["requested_permissions"] = []any{"service.commands", "service.publish", "room.read"}
 	})
-	needsAccess := decodeObject(t, harness.run(t, project, "plugin", "status", "fixture.service", "--json"))
-	needsAccessPlugin, _ := needsAccess["plugin"].(map[string]any)
-	if needsAccessPlugin["state"] != "needs_access" {
-		t.Fatalf("permission expansion status = %#v", needsAccess)
+	needsSelection := decodeObject(t, harness.run(t, project, "plugin", "status", "fixture.service", "--json"))
+	needsSelectionPlugin, _ := needsSelection["plugin"].(map[string]any)
+	if needsSelectionPlugin["state"] != "unavailable" {
+		t.Fatalf("permission expansion without selection status = %#v", needsSelection)
 	}
 	if output, err := runR6ResultWithin(harness, project, time.Second, "plugin", "run", "fixture.service", "--json"); err == nil ||
-		!bytes.Contains(output, []byte(`"plugin_incompatible"`)) {
-		t.Fatalf("needs-access plugin launch output=%s err=%v", output, err)
+		!bytes.Contains(output, []byte(`"storage_unavailable"`)) {
+		t.Fatalf("changed plugin launch output=%s err=%v", output, err)
 	}
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("needs-access launch executed plugin: %v", err)
+		t.Fatalf("changed plugin launch executed plugin: %v", err)
 	}
+	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
 	approved := decodeObject(t, harness.run(t, project, "plugin", "enable", "fixture.service", "--startup", "manual", "--config", configPath, "--json"))
 	approvedPlugin, _ := approved["plugin"].(map[string]any)
 	approvedPermissions, _ := approvedPlugin["approved_permissions"].([]any)
@@ -202,20 +224,23 @@ func TestR6ExternalManifestEvolution(t *testing.T) {
 	mutateExternalManifest(t, manifestPath, func(document map[string]any) {
 		document["protocol"] = map[string]any{"min": 2, "max": 2}
 	})
-	incompatible := decodeObject(t, harness.run(t, project, "plugin", "status", "fixture.service", "--json"))
-	incompatiblePlugin, _ := incompatible["plugin"].(map[string]any)
-	if incompatiblePlugin["state"] != "incompatible" {
-		t.Fatalf("incompatible protocol status = %#v", incompatible)
-	}
-	if output, err := runR6ResultWithin(harness, project, time.Second, "plugin", "run", "fixture.service", "--json"); err == nil ||
-		!bytes.Contains(output, []byte(`"plugin_incompatible"`)) {
-		t.Fatalf("incompatible plugin launch output=%s err=%v", output, err)
-	}
-	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("incompatible launch executed plugin: %v", err)
+	incompatibleBeforeSelection := decodeObject(t, harness.run(t, project, "plugin", "status", "fixture.service", "--json"))
+	if plugin, _ := incompatibleBeforeSelection["plugin"].(map[string]any); plugin["state"] != "unavailable" {
+		t.Fatalf("changed protocol bypassed selected fingerprint: %#v", incompatibleBeforeSelection)
 	}
 	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
-	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
+	if output, err := harness.runResult(project, "plugin", "select", manifestPath, "--json"); err == nil ||
+		!bytes.Contains(output, []byte(`"invalid_manifest"`)) {
+		t.Fatalf("unsupported plugin protocol selection output=%s err=%v", output, err)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unsupported selection executed plugin: %v", err)
+	}
+	mutateExternalManifest(t, manifestPath, func(document map[string]any) {
+		document["protocol"] = map[string]any{"min": 1, "max": 1}
+	})
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
+	harness.run(t, project, "plugin", "remove", "fixture.service", "--json")
 }
 
 func TestR6ServerCrashDoesNotReplayServiceEffect(t *testing.T) {
@@ -242,8 +267,8 @@ func TestR6ServerCrashDoesNotReplayServiceEffect(t *testing.T) {
 	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
 	project := harness.project(t, "crash-project")
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
 	enabled := decodeObject(t, harness.run(t, project, "plugin", "enable", "fixture.service",
 		"--startup", "with-project", "--config", configPath, "--json"))
 	plugin, _ := enabled["plugin"].(map[string]any)
@@ -303,7 +328,7 @@ func TestR6ServerCrashDoesNotReplayServiceEffect(t *testing.T) {
 	}
 	harness.run(t, project, "plugin", "stop", "fixture.service", "--json")
 	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
-	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
+	harness.run(t, project, "plugin", "remove", "fixture.service", "--json")
 }
 
 func TestR6OrderlyShutdownDoesNotReplayServiceEffect(t *testing.T) {
@@ -330,8 +355,8 @@ func TestR6OrderlyShutdownDoesNotReplayServiceEffect(t *testing.T) {
 	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
 	project := harness.project(t, "shutdown-project")
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
 	enabled := decodeObject(t, harness.run(t, project, "plugin", "enable", "fixture.service",
 		"--startup", "with-project", "--config", configPath, "--json"))
 	plugin, _ := enabled["plugin"].(map[string]any)
@@ -375,7 +400,7 @@ func TestR6OrderlyShutdownDoesNotReplayServiceEffect(t *testing.T) {
 	}
 	harness.run(t, project, "plugin", "stop", "fixture.service", "--json")
 	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
-	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
+	harness.run(t, project, "plugin", "remove", "fixture.service", "--json")
 }
 
 func TestR6EnableDisableEventSnapshotAndLiveFence(t *testing.T) {
@@ -402,8 +427,8 @@ func TestR6EnableDisableEventSnapshotAndLiveFence(t *testing.T) {
 	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
 	project := harness.project(t, "commit-project")
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
 	api := harness.api(t, project)
 	operator := api.operator()
 	status, initial := api.request(http.MethodGet, "/v1/snapshot", nil, operator)
@@ -461,7 +486,7 @@ func TestR6EnableDisableEventSnapshotAndLiveFence(t *testing.T) {
 	if status != http.StatusOK || len(snapshotEnabledServices(disabledSnapshot)) != 0 {
 		t.Fatalf("disabled snapshot status=%d response=%#v", status, disabledSnapshot)
 	}
-	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
+	harness.run(t, project, "plugin", "remove", "fixture.service", "--json")
 	for _, path := range []string{manifestPath, filepath.Join(pluginDirectory, "teamup-fixture-plugin"), configPath} {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("cleanup removed external file %s: %v", path, err)
@@ -496,8 +521,8 @@ func TestR6ExternalCredentialBoundary(t *testing.T) {
 	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	registerOutput := harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
 	project := harness.project(t, "boundary-project")
+	selectOutput := harness.run(t, project, "plugin", "select", manifestPath, "--json")
 	enableOutput := harness.run(t, project, "plugin", "enable", "fixture.service",
 		"--startup", "manual", "--config", configPath, "--json")
 	restartOutput := harness.run(t, project, "plugin", "restart", "fixture.service", "--json")
@@ -547,7 +572,7 @@ func TestR6ExternalCredentialBoundary(t *testing.T) {
 	statusOutput := harness.run(t, project, "plugin", "status", "fixture.service", "--json")
 	serverOutput := harness.run(t, project, "server", "status", "--json")
 	operationsOutput := harness.run(t, project, "service", "operations", "fixture.service", "--json")
-	publicOutput := bytes.Join([][]byte{registerOutput, enableOutput, restartOutput, statusOutput, serverOutput, operationsOutput}, nil)
+	publicOutput := bytes.Join([][]byte{selectOutput, enableOutput, restartOutput, statusOutput, serverOutput, operationsOutput}, nil)
 	if bytes.Contains(publicOutput, []byte(report.SessionHandle)) {
 		t.Fatal("public CLI/status output exposed the service session handle")
 	}
@@ -558,7 +583,7 @@ func TestR6ExternalCredentialBoundary(t *testing.T) {
 		filepath.Join(harness.root, "state"), project, harnessEnvironment(harness.env, "XDG_RUNTIME_DIR"))
 	harness.run(t, project, "plugin", "stop", "fixture.service", "--json")
 	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
-	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
+	harness.run(t, project, "plugin", "remove", "fixture.service", "--json")
 }
 
 func serviceIDFromEnablement(t *testing.T, output []byte) string {
@@ -697,7 +722,7 @@ func waitProcessExit(t *testing.T, process *os.Process) {
 func runR6ResultWithin(harness *conformanceHarness, directory string, timeout time.Duration, arguments ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, harness.teamup, arguments...)
+	command := exec.CommandContext(ctx, harness.executableFor(directory), arguments...)
 	command.Dir, command.Env = directory, harness.env
 	return command.CombinedOutput()
 }
@@ -734,7 +759,7 @@ func mutateExternalManifest(t *testing.T, path string, mutate func(map[string]an
 	}
 }
 
-func TestR6ExternalPluginRegistrationCheckpoint(t *testing.T) {
+func TestR6ExternalPluginSelectionCheckpoint(t *testing.T) {
 	root := t.TempDir()
 	teamup := filepath.Join(root, "teamup")
 	pluginDirectory := filepath.Join(root, "fixture-plugin")
@@ -757,15 +782,31 @@ func TestR6ExternalPluginRegistrationCheckpoint(t *testing.T) {
 		"XDG_CONFIG_HOME="+filepath.Join(root, "config"),
 		"TEAMUP_FIXTURE_EXECUTION_SENTINEL="+marker,
 	)
+	project := filepath.Join(root, "project")
+	if err := os.Mkdir(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	init := exec.Command(teamup, "init", project)
+	init.Dir, init.Env = root, environment
+	if output, err := init.CombinedOutput(); err != nil {
+		t.Fatalf("initialize selection project: %v\n%s", err, output)
+	}
+	install := exec.Command("sh", filepath.Join("..", "scripts", "install.sh"),
+		"local", "--project", project, "--binary", teamup)
+	install.Dir, install.Env = ".", environment
+	if output, err := install.CombinedOutput(); err != nil {
+		t.Fatalf("install selection project executable: %v\n%s", err, output)
+	}
+	selected := filepath.Join(project, ".teamup", "bin", "teamup")
 
-	register := exec.Command(teamup, "plugin", "register", manifestPath, "--json")
-	register.Env = environment
-	output, err := register.CombinedOutput()
+	selectPlugin := exec.Command(selected, "plugin", "select", manifestPath, "--json")
+	selectPlugin.Dir, selectPlugin.Env = project, environment
+	output, err := selectPlugin.CombinedOutput()
 	if err != nil {
-		t.Fatalf("register external fixture: %v\n%s", err, output)
+		t.Fatalf("select external fixture: %v\n%s", err, output)
 	}
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("registration executed external fixture: %v", err)
+		t.Fatalf("selection executed external fixture: %v", err)
 	}
 	var envelope struct {
 		Operation string `json:"operation"`
@@ -776,21 +817,21 @@ func TestR6ExternalPluginRegistrationCheckpoint(t *testing.T) {
 		} `json:"plugin"`
 	}
 	if err := json.Unmarshal(output, &envelope); err != nil {
-		t.Fatalf("register JSON: %v\n%s", err, output)
+		t.Fatalf("select JSON: %v\n%s", err, output)
 	}
-	if envelope.Operation != "plugin.register" || envelope.Outcome != "succeeded" ||
+	if envelope.Operation != "plugin.select" || envelope.Outcome != "succeeded" ||
 		envelope.Plugin.PluginID != "fixture.service" || envelope.Plugin.ManifestPath != manifestPath {
-		t.Fatalf("register envelope = %#v", envelope)
+		t.Fatalf("select envelope = %#v", envelope)
 	}
 
-	unregister := exec.Command(teamup, "plugin", "unregister", "fixture.service", "--json")
-	unregister.Env = environment
-	if output, err := unregister.CombinedOutput(); err != nil {
-		t.Fatalf("unregister external fixture: %v\n%s", err, output)
+	removePlugin := exec.Command(selected, "plugin", "remove", "fixture.service", "--json")
+	removePlugin.Dir, removePlugin.Env = project, environment
+	if output, err := removePlugin.CombinedOutput(); err != nil {
+		t.Fatalf("remove external fixture: %v\n%s", err, output)
 	}
 	for _, path := range []string{manifestPath, filepath.Join(pluginDirectory, "teamup-fixture-plugin")} {
 		if _, err := os.Stat(path); err != nil {
-			t.Fatalf("unregister removed external file %s: %v", path, err)
+			t.Fatalf("remove deleted external file %s: %v", path, err)
 		}
 	}
 }
@@ -829,8 +870,8 @@ func TestR6ProjectPluginEnablementCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
 	project := harness.project(t, "project")
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
 	enabled := decodeObject(t, harness.run(t, project,
 		"plugin", "enable", "fixture.service", "--startup", "with-project", "--config", configPath, "--json"))
 	plugin, _ := enabled["plugin"].(map[string]any)
@@ -990,18 +1031,18 @@ func TestR6ProjectPluginEnablementCheckpoint(t *testing.T) {
 		t.Fatalf("stopped service projection = %#v (status %d)", stoppedService, status)
 	}
 
-	if output, err := harness.runResult(project, "plugin", "unregister", "fixture.service", "--json"); err == nil {
-		t.Fatalf("unregister accepted enabled plugin: %s", output)
+	if output, err := harness.runResult(project, "plugin", "remove", "fixture.service", "--json"); err == nil {
+		t.Fatalf("remove accepted enabled plugin: %s", output)
 	}
 	disabled := decodeObject(t, harness.run(t, project, "plugin", "disable", "fixture.service", "--json"))
 	disabledPlugin, _ := disabled["plugin"].(map[string]any)
 	if disabledPlugin["enabled"] != false || disabledPlugin["service_id"] != plugin["service_id"] {
 		t.Fatalf("disable result = %#v", disabled)
 	}
-	harness.run(t, project, "plugin", "unregister", "fixture.service", "--json")
+	harness.run(t, project, "plugin", "remove", "fixture.service", "--json")
 	for _, path := range []string{manifestPath, filepath.Join(pluginDirectory, "teamup-fixture-plugin"), configPath, effects, fenceProbe} {
 		if _, err := os.Stat(path); err != nil {
-			t.Fatalf("unregister removed external file %s: %v", path, err)
+			t.Fatalf("remove deleted external file %s: %v", path, err)
 		}
 	}
 }

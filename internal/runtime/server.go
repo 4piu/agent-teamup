@@ -35,6 +35,7 @@ const (
 
 const (
 	childMarkerEnvironment    = "TEAMUP_INTERNAL_SERVER_CHILD"
+	childRootEnvironment      = "TEAMUP_INTERNAL_PROJECT_ROOT"
 	childProjectEnvironment   = "TEAMUP_INTERNAL_PROJECT_ID"
 	childNonceEnvironment     = "TEAMUP_INTERNAL_INSTANCE_NONCE"
 	childSocketEnvironment    = "TEAMUP_INTERNAL_SOCKET_PATH"
@@ -55,6 +56,7 @@ type healthDocument struct {
 }
 
 type childServer struct {
+	projectRoot    string
 	projectID      string
 	nonce          string
 	socketPath     string
@@ -102,6 +104,7 @@ func RunServerChild() error {
 		return errors.New("invalid internal idle grace")
 	}
 	server := &childServer{
+		projectRoot:    os.Getenv(childRootEnvironment),
 		projectID:      os.Getenv(childProjectEnvironment),
 		nonce:          os.Getenv(childNonceEnvironment),
 		socketPath:     os.Getenv(childSocketEnvironment),
@@ -123,8 +126,11 @@ func RunServerChild() error {
 	if err != nil {
 		return err
 	}
-	if server.projectID == "" || server.nonce == "" || server.socketPath == "" || server.lockPath == "" || server.descriptorPath == "" {
+	if server.projectRoot == "" || server.projectID == "" || server.nonce == "" || server.socketPath == "" || server.lockPath == "" || server.descriptorPath == "" {
 		return errors.New("incomplete internal server environment")
+	}
+	if _, err := selectedCoreExecutable(server.projectRoot); err != nil {
+		return fmt.Errorf("server child executable selection: %w", err)
 	}
 	handshakeFD, err := strconv.Atoi(os.Getenv(childHandshakeEnvironment))
 	if err != nil || handshakeFD < 3 {
@@ -161,9 +167,6 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		return fmt.Errorf("listen on project socket: %w", err)
 	}
 	defer listener.Close()
-	if err := os.Chmod(server.socketPath, 0o600); err != nil {
-		return err
-	}
 
 	server.mu.Lock()
 	server.resetIdleLocked()
@@ -408,7 +411,7 @@ func (server *childServer) shutdownHTTP(httpServer *http.Server) error {
 }
 
 func (server *childServer) initializeDomain() error {
-	paths, err := localruntime.ResolvePaths(server.projectID)
+	paths, err := localruntime.ResolvePaths(server.projectRoot, server.projectID)
 	if err != nil {
 		return fmt.Errorf("resolve chat paths: %w", err)
 	}
@@ -441,10 +444,10 @@ func (server *childServer) initializeDomain() error {
 		_ = store.Close()
 		return fmt.Errorf("bootstrap project chat: %w", err)
 	}
-	registry, err := plugins.OpenUserRegistry()
+	registry, err := plugins.NewProjectRegistry(server.projectRoot, plugins.NewProjectReferenceChecker(server.projectRoot, server.projectID))
 	if err != nil {
 		_ = store.Close()
-		return fmt.Errorf("open user plugin registry: %w", err)
+		return fmt.Errorf("open project plugin selection: %w", err)
 	}
 	var serviceSessions *session.Manager
 	if server.serviceSessionConfig.LeaseDuration != 0 {

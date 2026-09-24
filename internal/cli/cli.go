@@ -24,6 +24,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 // Stable process exit codes.
@@ -68,6 +69,8 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 		return runLicenses(args[1:], stdout, stderr)
 	case "init":
 		return runInit(args[1:], stdout, stderr)
+	case "destroy":
+		return runDestroy(args[1:], stdin, stdout, stderr)
 	case "server":
 		return runServer(args[1:], stdout, stderr)
 	case "chat":
@@ -369,6 +372,32 @@ func connectorHarnessUsage(stderr io.Writer, name string) int {
 	return usageError(stderr, "usage: teamup connector %s install|uninstall [--dry-run]", name)
 }
 
+// projectExecutable is the only executable path written into project harness
+// bootstrap files. A user-level invoker is not a substitute for a selected
+// project installation.
+func projectExecutable(root string) (string, error) {
+	path := filepath.Join(root, ".teamup", "bin", "teamup")
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", fmt.Errorf("project Teamup executable is unavailable at %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return "", fmt.Errorf("project Teamup executable at %s is not a regular executable", path)
+	}
+	return path, nil
+}
+
+func verifiedProjectExecutable(root string) (string, error) {
+	path, err := projectExecutable(root)
+	if err != nil {
+		return "", err
+	}
+	if err := toolchain.VerifyCore(root, path); err != nil {
+		return "", fmt.Errorf("verify project Teamup executable: %w", err)
+	}
+	return path, nil
+}
+
 func runClaudeAuthorization(install, dryRun bool, compatibility *bool, stdout, stderr io.Writer) int {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -380,17 +409,10 @@ func runClaudeAuthorization(install, dryRun bool, compatibility *bool, stdout, s
 	}
 	var plan claude.BootstrapPlan
 	if install {
-		executable, executableErr := os.Executable()
-		if executableErr != nil {
-			return commandError(stderr, "resolve Teamup executable", executableErr)
-		}
-		executable, err = filepath.EvalSymlinks(executable)
+		var executable string
+		executable, err = verifiedProjectExecutable(selected.Root)
 		if err != nil {
-			return commandError(stderr, "resolve Teamup executable", err)
-		}
-		executable, err = filepath.Abs(executable)
-		if err != nil {
-			return commandError(stderr, "resolve Teamup executable", err)
+			return commandError(stderr, "resolve project Teamup executable", err)
 		}
 		plan, err = claude.PlanBootstrapWithOptions(selected.Root, executable, claude.BootstrapOptions{CompatibilitySubmit: compatibility})
 	} else {
@@ -454,13 +476,10 @@ func runCodexBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	}
 	var plan codex.BootstrapPlan
 	if install {
-		executable, executableErr := os.Executable()
-		if executableErr != nil {
-			return commandError(stderr, "resolve Teamup executable", executableErr)
-		}
-		executable, err = filepath.EvalSymlinks(executable)
+		var executable string
+		executable, err = verifiedProjectExecutable(selected.Root)
 		if err != nil {
-			return commandError(stderr, "resolve Teamup executable", err)
+			return commandError(stderr, "resolve project Teamup executable", err)
 		}
 		codexExecutable, lookupErr := exec.LookPath("codex")
 		if lookupErr != nil {
@@ -529,17 +548,10 @@ func runCopilotBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	}
 	var plan copilot.BootstrapPlan
 	if install {
-		executable, executableErr := os.Executable()
-		if executableErr != nil {
-			return commandError(stderr, "resolve Teamup executable", executableErr)
-		}
-		executable, err = filepath.EvalSymlinks(executable)
+		var executable string
+		executable, err = verifiedProjectExecutable(selected.Root)
 		if err != nil {
-			return commandError(stderr, "resolve Teamup executable", err)
-		}
-		executable, err = filepath.Abs(executable)
-		if err != nil {
-			return commandError(stderr, "resolve Teamup executable", err)
+			return commandError(stderr, "resolve project Teamup executable", err)
 		}
 		plan, err = copilot.PlanBootstrap(selected.Root, executable)
 	} else {
@@ -600,16 +612,10 @@ func runAmpBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	}
 	var plan teamupamp.BootstrapPlan
 	if install {
-		executable, executableErr := os.Executable()
-		if executableErr != nil {
-			return commandError(stderr, "resolve Teamup executable", executableErr)
-		}
-		executable, err = filepath.EvalSymlinks(executable)
-		if err == nil {
-			executable, err = filepath.Abs(executable)
-		}
+		var executable string
+		executable, err = verifiedProjectExecutable(selected.Root)
 		if err != nil {
-			return commandError(stderr, "resolve Teamup executable", err)
+			return commandError(stderr, "resolve project Teamup executable", err)
 		}
 		plan, err = teamupamp.PlanBootstrap(selected.Root, executable)
 	} else {
@@ -668,17 +674,10 @@ func runOpenCodeBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	}
 	var plan teamupopencode.BootstrapPlan
 	if install {
-		executable, executableErr := os.Executable()
-		if executableErr != nil {
-			return commandError(stderr, "resolve Teamup executable", executableErr)
-		}
-		executable, err = filepath.EvalSymlinks(executable)
+		var executable string
+		executable, err = verifiedProjectExecutable(selected.Root)
 		if err != nil {
-			return commandError(stderr, "resolve Teamup executable", err)
-		}
-		executable, err = filepath.Abs(executable)
-		if err != nil {
-			return commandError(stderr, "resolve Teamup executable", err)
+			return commandError(stderr, "resolve project Teamup executable", err)
 		}
 		plan, err = teamupopencode.PlanBootstrap(selected.Root, executable)
 	} else {

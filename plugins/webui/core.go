@@ -30,8 +30,7 @@ func newCoreClient(socketPath string) *coreClient {
 	transport := &http.Transport{
 		DisableCompression: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var dialer net.Dialer
-			return dialer.DialContext(ctx, "unix", socketPath)
+			return dialVerifiedCore(ctx, socketPath)
 		},
 	}
 	return &coreClient{httpClient: &http.Client{Transport: transport}}

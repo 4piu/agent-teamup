@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
@@ -326,7 +327,7 @@ func ensureChatClient(ctx context.Context) (*chatAPIClient, error) {
 	transport := &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", status.SocketPath)
+			return localruntime.DialVerified(ctx, status.SocketPath)
 		},
 	}
 	return &chatAPIClient{http: &http.Client{Transport: transport}}, nil

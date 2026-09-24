@@ -32,6 +32,9 @@ func TestR7DLiveRunnerPreservesEvidenceAndAgentIsolation(t *testing.T) {
 		`TEAMUP_R7D_PREPARE_DONE=0`,
 		`if ((TEAMUP_R7D_PREPARE_DONE == 0))`,
 		`TEAMUP_R7D_RUNNER_SHA256=$(sha256sum "$TEAMUP_R7D_RUNNER"`,
+		`"$repo/scripts/install.sh" local --project "$TEAMUP_R7D_PROJECT" --binary "$TEAMUP_R7D_SOURCE_BIN"`,
+		`run_teamup plugin select "$TEAMUP_R7D_PLUGIN_DIR/manifest.json"`,
+		`run_teamup plugin remove "$plugin_id"`,
 		`printf '  %s agent %q\n' "$TEAMUP_R7D_RUNNER" "$TEAMUP_R7D_ROOT"`,
 		`-u TEAMUP_R7D_DISCORD_TOKEN_FILE`,
 		`phase ROOT bridge-restart|server-restart|idle-cycle|bridge-disable`,
@@ -46,17 +49,18 @@ func TestR7DLiveRunnerPreservesEvidenceAndAgentIsolation(t *testing.T) {
 	if bytes.Contains(script, []byte("pgrep -f")) {
 		t.Error("live runner must compare executable paths literally, not as pgrep regular expressions")
 	}
+	pin := bytes.Index(script, []byte(`"$repo/scripts/install.sh" local --project "$TEAMUP_R7D_PROJECT" --binary "$TEAMUP_R7D_SOURCE_BIN"`))
 	install := bytes.Index(script, []byte(`run_teamup connector "$TEAMUP_R7D_AGENT_CONNECTOR" install`))
 	start := bytes.Index(script, []byte("run_teamup server up -d"))
-	if install < 0 || start < 0 || install >= start {
-		t.Fatalf("connector install must precede first server start: install=%d start=%d", install, start)
+	if pin < 0 || install < 0 || start < 0 || pin >= install || install >= start {
+		t.Fatalf("project pin and connector install must precede first server start: pin=%d connector=%d start=%d", pin, install, start)
 	}
 	command := exec.Command("bash", "-n", path)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("live runner syntax: %v\n%s", err, output)
 	}
 
-	documentation, err := os.ReadFile(filepath.Join(repository, "dev-notes", "implementation", "27-r7d-discord-live-evidence.md"))
+	documentation, err := os.ReadFile(filepath.Join(repository, "dev-notes", "archive", "implementation", "27-r7d-discord-live-evidence.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,12 +85,13 @@ func TestR7DLiveRunnerRefusesPurgeFromInsideDisposableRoot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "teamup-live.[literal-path]")
 	project := filepath.Join(root, "project")
 	pluginDirectory := filepath.Join(root, "plugin")
-	teamup := filepath.Join(root, "bin", "teamup")
+	sourceTeamup := filepath.Join(root, "bin", "teamup")
+	teamup := filepath.Join(project, ".teamup", "bin", "teamup")
 	runner := filepath.Join(root, "bin", "r7d-discord-live-gate")
 	evidence := filepath.Join(root, "evidence.md")
 
 	for _, directory := range []string{
-		project, pluginDirectory, filepath.Dir(teamup), filepath.Join(root, "home"),
+		project, pluginDirectory, filepath.Dir(sourceTeamup), filepath.Dir(teamup), filepath.Join(root, "home"),
 		filepath.Join(root, "xdg", "config"), filepath.Join(root, "xdg", "data"),
 		filepath.Join(root, "xdg", "state"), filepath.Join(root, "xdg", "cache"),
 		filepath.Join(root, "xdg", "runtime"),
@@ -114,6 +119,7 @@ func TestR7DLiveRunnerRefusesPurgeFromInsideDisposableRoot(t *testing.T) {
 	}
 	context := fmt.Sprintf(`TEAMUP_R7D_ROOT=%q
 TEAMUP_R7D_PROJECT=%q
+TEAMUP_R7D_SOURCE_BIN=%q
 TEAMUP_R7D_TEAMUP_BIN=%q
 TEAMUP_R7D_RUNNER=%q
 TEAMUP_R7D_RUNNER_SHA256=%q
@@ -127,7 +133,7 @@ TEAMUP_R7D_XDG_DATA=%q
 TEAMUP_R7D_XDG_STATE=%q
 TEAMUP_R7D_XDG_CACHE=%q
 TEAMUP_R7D_XDG_RUNTIME=%q
-`, root, project, teamup, runner, runnerDigest, pluginDirectory, filepath.Join(root, "config.json"), evidence,
+`, root, project, sourceTeamup, teamup, runner, runnerDigest, pluginDirectory, filepath.Join(root, "config.json"), evidence,
 		filepath.Join(root, "home"), filepath.Join(root, "xdg", "config"),
 		filepath.Join(root, "xdg", "data"), filepath.Join(root, "xdg", "state"),
 		filepath.Join(root, "xdg", "cache"), filepath.Join(root, "xdg", "runtime"))
@@ -154,13 +160,14 @@ func TestR7DLiveRunnerNamedPhasesUsePreparedEnvironment(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "teamup-r7d-phases")
 	project := filepath.Join(root, "project")
 	pluginDirectory := filepath.Join(root, "plugin")
-	teamup := filepath.Join(root, "bin", "teamup")
+	sourceTeamup := filepath.Join(root, "bin", "teamup")
+	teamup := filepath.Join(project, ".teamup", "bin", "teamup")
 	runner := filepath.Join(root, "bin", "r7d-discord-live-gate")
 	evidence := filepath.Join(root, "evidence.md")
 	logPath := filepath.Join(root, "teamup-calls.log")
 
 	for _, directory := range []string{
-		project, pluginDirectory, filepath.Dir(teamup), filepath.Join(root, "home"),
+		project, pluginDirectory, filepath.Dir(sourceTeamup), filepath.Dir(teamup), filepath.Join(root, "home"),
 		filepath.Join(root, "xdg", "config"), filepath.Join(root, "xdg", "data"),
 		filepath.Join(root, "xdg", "state"), filepath.Join(root, "xdg", "cache"),
 		filepath.Join(root, "xdg", "runtime"),
@@ -198,6 +205,7 @@ fi
 	}
 	context := fmt.Sprintf(`TEAMUP_R7D_ROOT=%q
 TEAMUP_R7D_PROJECT=%q
+TEAMUP_R7D_SOURCE_BIN=%q
 TEAMUP_R7D_TEAMUP_BIN=%q
 TEAMUP_R7D_RUNNER=%q
 TEAMUP_R7D_RUNNER_SHA256=%q
@@ -211,7 +219,7 @@ TEAMUP_R7D_XDG_DATA=%q
 TEAMUP_R7D_XDG_STATE=%q
 TEAMUP_R7D_XDG_CACHE=%q
 TEAMUP_R7D_XDG_RUNTIME=%q
-`, root, project, teamup, runner, runnerDigest, pluginDirectory, filepath.Join(root, "config.json"), evidence,
+`, root, project, sourceTeamup, teamup, runner, runnerDigest, pluginDirectory, filepath.Join(root, "config.json"), evidence,
 		filepath.Join(root, "home"), filepath.Join(root, "xdg", "config"),
 		filepath.Join(root, "xdg", "data"), filepath.Join(root, "xdg", "state"),
 		filepath.Join(root, "xdg", "cache"), filepath.Join(root, "xdg", "runtime"))

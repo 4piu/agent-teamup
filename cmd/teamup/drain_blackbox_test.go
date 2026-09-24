@@ -120,7 +120,7 @@ func assertRuntimeFilesGone(t *testing.T, fixture externalExecutingDelivery) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	paths, err := localruntime.ResolvePaths(selected.Binding.ProjectID)
+	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"path/filepath"
 	"strings"
 )
 
@@ -97,12 +96,6 @@ func gitCommandError(operation string, err error) error {
 		}
 	}
 	return fmt.Errorf("inspect git project: %s: %w", operation, err)
-}
-
-// legacyGitBindingPath is used only to migrate bindings written before Teamup
-// standardized on the project-local .teamup directory.
-func legacyGitBindingPath(project *gitProject) string {
-	return filepath.Join(project.commonDir, "teamup", "project.json")
 }
 
 func (project *gitProject) isPrimaryWorktree() bool {

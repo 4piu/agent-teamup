@@ -209,11 +209,8 @@ func TestDescriptorReadersNeverObservePartialPublication(t *testing.T) {
 
 func testRuntimePaths(t *testing.T, value byte) Paths {
 	t.Helper()
-	home := t.TempDir()
-	runtimeBase := shortTempDir(t)
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_RUNTIME_DIR", runtimeBase)
-	paths, err := ResolvePaths(testProjectID(t, value))
+	id := testProjectID(t, value)
+	paths, err := ResolvePaths(testProjectRoot(t, id), id)
 	if err != nil {
 		t.Fatal(err)
 	}

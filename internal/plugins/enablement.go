@@ -198,8 +198,3 @@ func equalPermissionSets(left, right []Permission) bool {
 	right = CanonicalPermissions(right)
 	return slicesEqual(left, right)
 }
-
-func validateRegistrationValue(registration Registration) error {
-	document := registryDocument{FormatVersion: RegistryFormatVersion, Registrations: []Registration{registration}}
-	return validateRegistryDocument(document)
-}

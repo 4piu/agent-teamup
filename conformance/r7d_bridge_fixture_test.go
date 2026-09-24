@@ -94,10 +94,10 @@ func startExternalBridgeFixture(t *testing.T, harness *conformanceHarness, proje
 	if err := os.WriteFile(configPath, config, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
 	enabled := harness.run(t, project, "plugin", "enable", pluginID, "--startup", "manual", "--config", configPath, "--json")
 	serviceID := serviceIDFromEnablement(t, enabled)
-	run := exec.Command(harness.teamup, "plugin", "run", pluginID, "--json")
+	run := exec.Command(harness.executableFor(project), "plugin", "run", pluginID, "--json")
 	run.Dir, run.Env = project, harness.env
 	fixture := &externalBridgeFixture{t: t, harness: harness, project: project, pluginID: pluginID, serviceID: serviceID,
 		run: run, fenceFile: fenceFile, manifestPath: manifestPath, configPath: configPath}
@@ -703,13 +703,19 @@ func TestR7DBridgePermissionExpansionRequiresReapproval(t *testing.T) {
 	})
 	observed := decodeObject(t, harness.run(t, project, "plugin", "status", fixture.pluginID, "--json"))
 	plugin, _ := observed["plugin"].(map[string]any)
-	if plugin["state"] != "needs_access" {
-		t.Fatalf("permission expansion status=%#v", observed)
+	if plugin["state"] != "unavailable" {
+		t.Fatalf("changed selection status=%#v", observed)
 	}
-	// Observation alone cannot grant the new permission to the running service.
+	// Changed external files cannot grant permission to the running service.
 	if got := fixture.request(input).Status; got != http.StatusForbidden {
 		t.Fatalf("unapproved expansion status=%d", got)
 	}
+	if output, err := harness.runResult(project, "plugin", "select", fixture.manifestPath, "--json"); err == nil {
+		t.Fatalf("reselected an enabled service: %s", output)
+	}
+	harness.run(t, project, "plugin", "disable", fixture.pluginID, "--json")
+	fixture.stop()
+	harness.run(t, project, "plugin", "select", fixture.manifestPath, "--json")
 	harness.run(t, project, "plugin", "enable", fixture.pluginID, "--startup", "manual", "--config", fixture.configPath, "--json")
 	harness.run(t, project, "plugin", "restart", fixture.pluginID, "--json")
 	waitServiceAvailability(t, api, operator, fixture.serviceID, "ready")

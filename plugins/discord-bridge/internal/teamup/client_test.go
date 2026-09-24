@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -29,8 +29,7 @@ func testBootstrap(socket string) Bootstrap {
 
 func unixTestServer(t *testing.T, handler http.Handler) (Bootstrap, func()) {
 	t.Helper()
-	directory := t.TempDir()
-	socket := filepath.Join(directory, "teamup.sock")
+	socket := fmt.Sprintf("@teamup-v1-u%d-prj_00000000000000000000000000", os.Geteuid())
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +39,6 @@ func unixTestServer(t *testing.T, handler http.Handler) (Bootstrap, func()) {
 	return testBootstrap(socket), func() {
 		server.Close()
 		listener.Close()
-		os.Remove(socket)
 	}
 }
 

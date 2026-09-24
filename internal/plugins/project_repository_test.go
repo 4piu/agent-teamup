@@ -119,6 +119,9 @@ func TestProjectRepositoryRejectsPermissionApprovalDrift(t *testing.T) {
 	mutateStatusManifest(t, fixture.manifest, func(document map[string]any) {
 		document["requested_permissions"] = []string{"service.publish", "events.read"}
 	})
+	if _, err := fixture.registry.Register(context.Background(), fixture.manifest, false); err != nil {
+		t.Fatal(err)
+	}
 	_, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
 		StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
 	})
@@ -319,7 +322,7 @@ func newProjectRepositoryFixture(t *testing.T) *projectRepositoryFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	registry, err := NewRegistry(privateRegistryDirectory(t), noProjectReferences())
+	registry, err := NewProjectRegistry(privateRegistryDirectory(t), noProjectReferences())
 	if err != nil {
 		t.Fatal(err)
 	}

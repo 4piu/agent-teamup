@@ -96,6 +96,9 @@ func (document Bootstrap) Validate() error {
 	if document.SocketPath == "" || document.ConfigPath == "" || document.SessionHandle == "" {
 		return errors.New("bootstrap omits socket, config, or session authority")
 	}
+	if document.SocketPath != fmt.Sprintf("@teamup-v1-u%d-%s", os.Geteuid(), document.ProjectID) {
+		return errors.New("bootstrap socket_path is not the bound project abstract address")
+	}
 	if document.HeartbeatIntervalMS < 100 || document.HeartbeatIntervalMS > int64((5*time.Minute)/time.Millisecond) {
 		return errors.New("bootstrap heartbeat interval is outside the supported bound")
 	}

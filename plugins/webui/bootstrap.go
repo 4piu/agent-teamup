@@ -50,7 +50,7 @@ func ReadClientBootstrap(reader io.Reader) (ClientBootstrap, error) {
 	if bootstrap.ProtocolVersion != supportedProtocolVersion ||
 		bootstrap.PluginID != webUIPluginID || !validProjectID(bootstrap.ProjectID) ||
 		!canonicalAbsolutePath(bootstrap.ProjectRoot) ||
-		!canonicalAbsolutePath(bootstrap.SocketPath) || bootstrap.ConfigPath != nil {
+		!validCoreEndpoint(bootstrap.ProjectID, bootstrap.SocketPath) || bootstrap.ConfigPath != nil {
 		return bootstrap, errors.New("client bootstrap contains unsupported or invalid fields")
 	}
 	resolvedRoot, err := filepath.EvalSymlinks(bootstrap.ProjectRoot)
@@ -62,6 +62,10 @@ func ReadClientBootstrap(reader io.Reader) (ClientBootstrap, error) {
 
 func canonicalAbsolutePath(value string) bool {
 	return value != "" && !strings.ContainsRune(value, 0) && filepath.IsAbs(value) && filepath.Clean(value) == value
+}
+
+func validCoreEndpoint(projectID, address string) bool {
+	return validProjectID(projectID) && address == fmt.Sprintf("@teamup-v1-u%d-%s", os.Geteuid(), projectID)
 }
 
 func validProjectID(value string) bool {

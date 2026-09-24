@@ -1,14 +1,16 @@
 package teamup
 
 import (
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
 
-const validBootstrap = `{
+var validBootstrap = fmt.Sprintf(`{
   "protocol_version":1,
   "project_id":"prj_0123456789abcdefghjkmnpqrs",
-  "socket_path":"/tmp/teamup.sock",
+  "socket_path":"@teamup-v1-u%d-prj_0123456789abcdefghjkmnpqrs",
   "plugin_id":"teamup.session-manager",
   "service_id":"svc_0123456789abcdefghjkmnpqrs",
   "permissions":["service.publish","service.commands"],
@@ -16,7 +18,7 @@ const validBootstrap = `{
   "session_handle":"opaque-secret",
   "expires_at":"2030-01-02T03:04:05Z",
   "heartbeat_interval_ms":1000
-}`
+}`, os.Geteuid())
 
 func TestDecodeBootstrap(t *testing.T) {
 	document, err := DecodeBootstrap(strings.NewReader(validBootstrap))

@@ -56,7 +56,7 @@ func (repository *ProjectRepository) IssueServiceSession(ctx context.Context, pl
 		if err != nil {
 			return err
 		}
-		manifest, err := loadManifestForEvaluation(registration.ManifestPath)
+		manifest, err := loadSelectedManifest(registration, true)
 		if err != nil {
 			return ErrServiceNotEnabled
 		}

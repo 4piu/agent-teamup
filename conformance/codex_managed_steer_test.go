@@ -54,8 +54,8 @@ func TestManagedCodexSteerDeliveryUsesExactActiveTurn(t *testing.T) {
 		"CODEX_HOME="+codexHome,
 		"PATH="+fixtureBin+":"+os.Getenv("PATH"),
 	)
-	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
 	project := harness.project(t, "managed-codex-steer")
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
 	harness.run(t, project, "connector", "codex", "install")
 	configPath := filepath.Join(pluginDirectory, "config.json")
 	configDocument := map[string]any{
@@ -63,7 +63,7 @@ func TestManagedCodexSteerDeliveryUsesExactActiveTurn(t *testing.T) {
 		"state_path":     filepath.Join(managerState, "state.sqlite3"),
 		"profiles": map[string]any{"default": map[string]any{
 			"adapter": configAdapterID, "supported_version": configCodexVersion,
-			"workspace": project, "codex_binary": fakeCodex, "teamup_binary": harness.teamup,
+			"workspace": project, "codex_binary": fakeCodex, "teamup_binary": harness.executableFor(project),
 			"model": "fixture-model", "reasoning_effort": "low",
 			"sandbox": "danger-full-access", "approval_policy": "never",
 		}},

@@ -114,7 +114,7 @@ func (descriptor Descriptor) Validate() error {
 	if !validNonce(descriptor.InstanceNonce) {
 		return errors.New("invalid instance_nonce")
 	}
-	if err := ValidateSocketPath(descriptor.SocketPath); err != nil {
+	if err := ValidateAbstractEndpoint(descriptor.ProjectID, os.Geteuid(), descriptor.SocketPath); err != nil {
 		return err
 	}
 	switch descriptor.State {

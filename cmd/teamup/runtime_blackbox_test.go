@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -106,7 +107,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	paths, err := localruntime.ResolvePaths(selected.Binding.ProjectID)
+	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +143,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	incompatiblePaths, err := localruntime.ResolvePaths(incompatibleProject.Binding.ProjectID)
+	incompatiblePaths, err := localruntime.ResolvePaths(incompatibleProject.Root, incompatibleProject.Binding.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +178,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	windowPaths, err := localruntime.ResolvePaths(windowProject.Binding.ProjectID)
+	windowPaths, err := localruntime.ResolvePaths(windowProject.Root, windowProject.Binding.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +198,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 		if discoverErr != nil {
 			t.Fatal(discoverErr)
 		}
-		ackPaths, pathsErr := localruntime.ResolvePaths(ackProject.Binding.ProjectID)
+		ackPaths, pathsErr := localruntime.ResolvePaths(ackProject.Root, ackProject.Binding.ProjectID)
 		if pathsErr != nil {
 			t.Fatal(pathsErr)
 		}
@@ -255,7 +256,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serializedPaths, err := localruntime.ResolvePaths(serializedProject.Binding.ProjectID)
+	serializedPaths, err := localruntime.ResolvePaths(serializedProject.Root, serializedProject.Binding.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,6 +377,14 @@ func (harness *runtimeHarness) newProject(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	harness.mustRun(t, harness.root, "init", path)
+	install := exec.Command("sh", filepath.Join("..", "..", "scripts", "install.sh"),
+		"local", "--project", path, "--binary", harness.bin)
+	install.Dir = "."
+	install.Env = append(append([]string{}, harness.env...),
+		"GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	if output, err := install.CombinedOutput(); err != nil {
+		t.Fatalf("install project executable: %v\n%s", err, output)
+	}
 	first, err := project.Discover(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
@@ -392,10 +401,18 @@ func (harness *runtimeHarness) newProject(t *testing.T, name string) string {
 }
 
 func (harness *runtimeHarness) command(directory string, extraEnvironment []string, arguments ...string) *exec.Cmd {
-	command := exec.Command(harness.bin, arguments...)
+	selectedBinary := harness.projectBinary(directory)
+	if info, err := os.Lstat(selectedBinary); err != nil || !info.Mode().IsRegular() {
+		selectedBinary = harness.bin // Before init/install, only bootstrap commands are valid.
+	}
+	command := exec.Command(selectedBinary, arguments...)
 	command.Dir = directory
 	command.Env = append(append([]string{}, harness.env...), extraEnvironment...)
 	return command
+}
+
+func (harness *runtimeHarness) projectBinary(projectPath string) string {
+	return filepath.Join(projectPath, ".teamup", "bin", "teamup")
 }
 
 func (harness *runtimeHarness) run(directory string, extraEnvironment []string, arguments ...string) (string, error) {
@@ -453,6 +470,15 @@ func waitForAbsent(t *testing.T, path string) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
+		if strings.HasPrefix(path, "@") {
+			connection, err := net.DialTimeout("unix", path, 100*time.Millisecond)
+			if err != nil {
+				return
+			}
+			_ = connection.Close()
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
 		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 			return
 		}

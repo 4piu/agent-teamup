@@ -1,0 +1,367 @@
+package destroy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/4piu/agent-teamup/internal/connectors/amp"
+	"github.com/4piu/agent-teamup/internal/connectors/claude"
+	"github.com/4piu/agent-teamup/internal/connectors/codex"
+	"github.com/4piu/agent-teamup/internal/connectors/copilot"
+	"github.com/4piu/agent-teamup/internal/connectors/opencode"
+	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/plugininstall"
+	"github.com/4piu/agent-teamup/internal/plugins"
+	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/toolchain"
+)
+
+func testRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if _, err := project.Init(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".teamup", "run"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func writeTestFile(t *testing.T, path, contents string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPreviewAndExecutePreserveForeignHarnessConfiguration(t *testing.T) {
+	root := testRoot(t)
+	foreign := filepath.Join(root, ".claude", "notes.txt")
+	writeTestFile(t, foreign, "keep native conversation information")
+	foreignMCP := filepath.Join(root, ".mcp.json")
+	writeTestFile(t, foreignMCP, `{"mcpServers":{"foreign":{"command":"/bin/true"}}}`)
+	writeTestFile(t, filepath.Join(root, ".teamup", "data", "room.sqlite3"), "room data")
+	if p, err := amp.PlanBootstrap(root, "/opt/teamup"); err != nil || amp.ApplyBootstrap(root, p) != nil {
+		t.Fatalf("amp install: %v", err)
+	}
+	if p, err := claude.PlanBootstrap(root, "/opt/teamup"); err != nil || claude.ApplyBootstrap(p) != nil {
+		t.Fatalf("claude install: %v", err)
+	}
+	if p, err := codex.PlanBootstrap(root, "/opt/teamup", "/opt/codex"); err != nil || codex.ApplyBootstrap(p) != nil {
+		t.Fatalf("codex install: %v", err)
+	}
+	if p, err := copilot.PlanBootstrap(root, "/opt/teamup"); err != nil || copilot.ApplyBootstrap(root, p) != nil {
+		t.Fatalf("copilot install: %v", err)
+	}
+	if p, err := opencode.PlanBootstrap(root, "/opt/teamup"); err != nil || opencode.ApplyBootstrap(root, p) != nil {
+		t.Fatalf("opencode install: %v", err)
+	}
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Targets) == 0 || plan.Targets[len(plan.Targets)-1].Path != filepath.Join(root, ".teamup") {
+		t.Fatalf("state directory is not final target: %+v", plan.Targets)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".teamup", "project.json")); err != nil {
+		t.Fatalf("preview changed project: %v", err)
+	}
+	if err := Execute(context.Background(), plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".teamup")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state remains: %v", err)
+	}
+	if contents, err := os.ReadFile(foreign); err != nil || string(contents) != "keep native conversation information" {
+		t.Fatalf("foreign harness file changed: %q, %v", contents, err)
+	}
+	if contents, err := os.ReadFile(foreignMCP); err != nil || !strings.Contains(string(contents), `"foreign"`) || strings.Contains(string(contents), `"teamup"`) {
+		t.Fatalf("foreign MCP configuration changed incorrectly: %q, %v", contents, err)
+	}
+	for _, rel := range []string{".amp/plugins/teamup.ts", ".github/extensions/teamup/extension.mjs", ".opencode/plugins/teamup.js"} {
+		if _, err := os.Lstat(filepath.Join(root, rel)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("owned connector %s remains: %v", rel, err)
+		}
+	}
+}
+
+func TestUnknownStateStopsBeforeAnyCleanup(t *testing.T) {
+	root := testRoot(t)
+	unknown := filepath.Join(root, ".teamup", "personal.txt")
+	writeTestFile(t, unknown, "keep")
+	if _, err := Preview(context.Background(), root); err == nil || !strings.Contains(err.Error(), "unrecognized file") {
+		t.Fatalf("unknown state accepted: %v", err)
+	}
+	if _, err := os.Stat(unknown); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExecuteRejectsDriftBeforeConnectorOrStateMutation(t *testing.T) {
+	root := testRoot(t)
+	owned := filepath.Join(root, ".teamup", "config.json")
+	writeTestFile(t, owned, "one")
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, owned, "two")
+	if err := Execute(context.Background(), plan); err == nil || !strings.Contains(err.Error(), "changed after preview") {
+		t.Fatalf("state drift accepted: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".teamup", "project.json")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRuntimeDescriptorRequiresNormalShutdown(t *testing.T) {
+	root := testRoot(t)
+	descriptor := filepath.Join(root, ".teamup", "run", "runtime.json")
+	writeTestFile(t, descriptor, "descriptor")
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.RequiresStop {
+		t.Fatal("active runtime descriptor was not reported")
+	}
+	if err := Execute(context.Background(), plan); err == nil || !strings.Contains(err.Error(), "stop the server") {
+		t.Fatalf("runtime descriptor did not block: %v", err)
+	}
+	if _, err := os.Stat(descriptor); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(descriptor); err != nil {
+		t.Fatal(err)
+	}
+	if err := Execute(context.Background(), plan); err != nil {
+		t.Fatalf("shutdown transition rejected: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".amp", "plugins", "teamup.ts")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("uninstalled Amp stub created: %v", err)
+	}
+}
+
+func TestLiveSocketWithoutDescriptorBlocksDestroy(t *testing.T) {
+	root := testRoot(t)
+	binding, err := project.ReadBinding(filepath.Join(root, ".teamup", "project.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err := localruntime.AbstractEndpoint(binding.ProjectID, os.Geteuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.RequiresStop {
+		t.Fatal("live runtime socket without descriptor was missed")
+	}
+	if err := Execute(context.Background(), plan); err == nil {
+		t.Fatal("live socket was allowed through destroy")
+	}
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := Execute(context.Background(), plan); err != nil {
+		t.Fatalf("closed socket was not accepted: %v", err)
+	}
+}
+
+func TestGracefulShutdownMayCheckpointSQLite(t *testing.T) {
+	root := testRoot(t)
+	database := filepath.Join(root, ".teamup", "data", "room.sqlite3")
+	wal := database + "-wal"
+	writeTestFile(t, database, "before")
+	writeTestFile(t, wal, "checkpoint")
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, database, "after graceful shutdown")
+	if err := os.Remove(wal); err != nil {
+		t.Fatal(err)
+	}
+	if err := Execute(context.Background(), plan); err != nil {
+		t.Fatalf("expected SQLite shutdown transition rejected: %v", err)
+	}
+}
+
+func TestNewEmptyDirectoryRejectsPreviewDrift(t *testing.T) {
+	root := testRoot(t)
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, ".teamup", "logs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := Execute(context.Background(), plan); err == nil || !strings.Contains(err.Error(), "changed after preview") {
+		t.Fatalf("directory drift accepted: %v", err)
+	}
+}
+
+func TestPartialStateRetainsEnoughBindingToRetry(t *testing.T) {
+	root := testRoot(t)
+	doc := toolchain.Document{
+		FormatVersion: toolchain.FormatVersion,
+		Platform:      toolchain.Platform,
+		Core: toolchain.Core{
+			Source:           "local",
+			Version:          "test",
+			Commit:           "test",
+			BuildTime:        "test",
+			ExecutableSHA256: strings.Repeat("a", 64),
+		},
+	}
+	if err := toolchain.Create(root, doc); err != nil {
+		t.Fatal(err)
+	}
+	// This is the state after a prior cleanup removed the core but failed
+	// before removing the pin. The pin still identifies every remaining
+	// managed bundle and must allow a safe retry.
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatalf("partial state could not be inventoried: %v", err)
+	}
+	if err := Execute(context.Background(), plan); err != nil {
+		t.Fatalf("partial state could not be removed: %v", err)
+	}
+}
+
+func TestDestroyRecognizesSelectedAndDeselectedManagedBundles(t *testing.T) {
+	root := testRoot(t)
+	doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
+		Core: toolchain.Core{Source: "local", Version: "test", Commit: "test", BuildTime: "test",
+			ExecutableSHA256: strings.Repeat("a", 64)}}
+	if err := toolchain.Create(root, doc); err != nil {
+		t.Fatal(err)
+	}
+	allow := plugins.ReferenceCheckerFunc(func(context.Context, string) error { return nil })
+	first, err := plugininstall.InstallLocal(context.Background(), root, testManagedBundle(t, "1.0.0"), allow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := plugininstall.InstallLocal(context.Background(), root, testManagedBundle(t, "2.0.0"), allow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := toolchain.Update(root, func(doc *toolchain.Document) error {
+		delete(doc.Plugins, "fixture.service")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A previous interrupted cleanup may have removed some recorded files.
+	// The ledger still proves ownership of every remaining member.
+	if err := os.Remove(filepath.Join(filepath.Dir(first.ManifestPath), "LICENSE")); err != nil {
+		t.Fatal(err)
+	}
+	unknown := filepath.Join(filepath.Dir(second.ManifestPath), "user-file")
+	writeTestFile(t, unknown, "keep")
+	if _, err := Preview(context.Background(), root); err == nil {
+		t.Fatal("unrecorded file inside managed bundle was accepted")
+	}
+	if err := os.Remove(unknown); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatalf("old managed bundle rejected: %v", err)
+	}
+	var firstSeen, secondSeen bool
+	for _, target := range plan.Targets {
+		if target.Path == first.ManifestPath {
+			firstSeen = true
+		}
+		if target.Path == second.ManifestPath {
+			secondSeen = true
+		}
+	}
+	if !firstSeen || !secondSeen {
+		t.Fatalf("managed bundles absent from preview: %+v", plan.Targets)
+	}
+	if err := Execute(context.Background(), plan); err != nil {
+		t.Fatalf("managed bundles not removed: %v", err)
+	}
+}
+
+func testManagedBundle(t *testing.T, version string) string {
+	t.Helper()
+	bundle := filepath.Join(t.TempDir(), "bundle")
+	if err := os.Mkdir(bundle, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, contents := range map[string]string{
+		"fixture-service":         "#!/bin/sh\nexit 0\n",
+		"LICENSE":                 "fixture license",
+		"THIRD_PARTY_NOTICES.txt": "fixture notices",
+	} {
+		mode := os.FileMode(0o600)
+		if name == "fixture-service" {
+			mode = 0o700
+		}
+		if err := os.WriteFile(filepath.Join(bundle, name), []byte(contents), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := map[string]any{
+		"manifest_version": 1, "plugin_id": "fixture.service", "component_kind": "service",
+		"display_name": "Fixture Service", "plugin_version": version,
+		"protocol":      map[string]any{"min": 1, "max": 1},
+		"entrypoint":    map[string]any{"executable": "fixture-service", "arguments": []string{}},
+		"startup_modes": []string{"manual"}, "requested_permissions": []string{"service.publish"},
+		"operations": []any{},
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "manifest.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return bundle
+}
+
+func TestSymlinkInsideStateIsNeverFollowed(t *testing.T) {
+	root := testRoot(t)
+	outside := filepath.Join(t.TempDir(), "outside")
+	writeTestFile(t, outside, "keep")
+	if err := os.Symlink(outside, filepath.Join(root, ".teamup", "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Preview(context.Background(), root); err == nil {
+		t.Fatal("symlink was accepted")
+	}
+	if contents, err := os.ReadFile(outside); err != nil || string(contents) != "keep" {
+		t.Fatalf("outside target changed: %q, %v", contents, err)
+	}
+}
+
+func TestUnownedConnectorBlocksWholePlan(t *testing.T) {
+	root := testRoot(t)
+	path := filepath.Join(root, ".opencode", "plugins", "teamup.js")
+	writeTestFile(t, path, "// user plugin")
+	if _, err := Preview(context.Background(), root); err == nil {
+		t.Fatal("unowned connector accepted")
+	}
+	if contents, err := os.ReadFile(path); err != nil || string(contents) != "// user plugin" {
+		t.Fatalf("foreign connector changed: %q, %v", contents, err)
+	}
+}

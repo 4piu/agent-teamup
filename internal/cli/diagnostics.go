@@ -99,7 +99,7 @@ func collectDiagnostics(ctx context.Context, start string) (diagnosticsReport, b
 			AdapterID: connector.AdapterID, AdapterVersion: connector.AdapterVersion,
 			SubjectNamespace: connector.SubjectNamespace,
 		}
-		connector.AuthorizationState = string(runtimecore.InspectAgentAdapterAuthorization(selected.Binding.ProjectID, permission))
+		connector.AuthorizationState = string(runtimecore.InspectAgentAdapterAuthorization(selected.Root, selected.Binding.ProjectID, permission))
 		switch connector.AdapterID {
 		case codex.AdapterID:
 			connector.InstallState = string(codex.InspectBootstrap(selected.Root))

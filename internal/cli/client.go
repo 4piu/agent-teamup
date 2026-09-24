@@ -15,7 +15,7 @@ import (
 )
 
 func registeredComponent(pluginID string) (plugins.ComponentKind, bool, error) {
-	registry, err := plugins.OpenUserRegistry()
+	registry, err := currentProjectRegistry()
 	if err != nil {
 		return "", false, err
 	}
@@ -30,7 +30,15 @@ func registeredComponent(pluginID string) (plugins.ComponentKind, bool, error) {
 }
 
 func runRegisteredClientCommand(pluginID string, jsonOutput bool, stdout, stderr io.Writer) int {
-	registry, err := plugins.OpenUserRegistry()
+	cwd, err := os.Getwd()
+	if err != nil {
+		return pluginRuntimeError(stderr, jsonOutput, "project_unavailable", "the current project is unavailable", "resolve current directory", err)
+	}
+	selected, err := project.Discover(context.Background(), cwd)
+	if err != nil {
+		return pluginRuntimeError(stderr, jsonOutput, "project_unavailable", "the current project is unavailable", "discover project", err)
+	}
+	registry, err := plugins.NewProjectRegistry(selected.Root, plugins.NewProjectReferenceChecker(selected.Root, selected.Binding.ProjectID))
 	if err != nil {
 		return pluginRuntimeError(stderr, jsonOutput, "registry_unavailable", "the plugin registry is unavailable", "open plugin registry", err)
 	}
@@ -43,14 +51,6 @@ func runRegisteredClientCommand(pluginID string, jsonOutput bool, stdout, stderr
 		return pluginRuntimeError(stderr, jsonOutput, "incompatible", "the registered plugin is not a client", "resolve client", plugins.ErrRegisteredPluginNotClient)
 	}
 
-	cwd, err := os.Getwd()
-	if err != nil {
-		return pluginRuntimeError(stderr, jsonOutput, "project_unavailable", "the current project is unavailable", "resolve current directory", err)
-	}
-	selected, err := project.Discover(context.Background(), cwd)
-	if err != nil {
-		return pluginRuntimeError(stderr, jsonOutput, "project_unavailable", "the current project is unavailable", "discover project", err)
-	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	status, err := runtimecore.Ensure(ctx, selected.Root)
@@ -81,6 +81,18 @@ func runRegisteredClientCommand(pluginID string, jsonOutput bool, stdout, stderr
 	}
 	_, _ = fmt.Fprintf(stdout, "Client %s exited.\n", pluginID)
 	return ExitOK
+}
+
+func currentProjectRegistry() (*plugins.Registry, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	selected, err := project.Discover(context.Background(), cwd)
+	if err != nil {
+		return nil, err
+	}
+	return plugins.NewProjectRegistry(selected.Root, plugins.NewProjectReferenceChecker(selected.Root, selected.Binding.ProjectID))
 }
 
 func cleanClientCancellation(err error) bool {

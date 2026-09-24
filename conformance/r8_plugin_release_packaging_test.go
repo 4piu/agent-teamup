@@ -64,7 +64,7 @@ func TestR8PluginReleaseBuilderRequiresProjectLicense(t *testing.T) {
 	}
 }
 
-func TestR8PluginReleasesAreReproducibleAndRegistrable(t *testing.T) {
+func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 	if testing.Short() || os.Getenv("TEAMUP_RUN_PLUGIN_RELEASE_CONFORMANCE") != "1" {
 		t.Skip("set TEAMUP_RUN_PLUGIN_RELEASE_CONFORMANCE=1 to build every optional plugin artifact")
 	}
@@ -82,7 +82,7 @@ func TestR8PluginReleasesAreReproducibleAndRegistrable(t *testing.T) {
 	baseBuild.Dir = repository
 	baseBuild.Env = append(os.Environ(), "GOTOOLCHAIN=local")
 	if output, err := baseBuild.CombinedOutput(); err != nil {
-		t.Fatalf("build registration probe: %v\n%s", err, output)
+		t.Fatalf("build selection probe: %v\n%s", err, output)
 	}
 
 	const version = "0.0.0-plugin-conformance"
@@ -160,16 +160,18 @@ func TestR8PluginReleasesAreReproducibleAndRegistrable(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			xdg := filepath.Join(t.TempDir(), "config")
-			register := exec.Command(baseBinary, "plugin", "register", filepath.Join(bundleRoot, "manifest.json"))
-			register.Dir = repository
-			register.Env = append(os.Environ(), "XDG_CONFIG_HOME="+xdg)
-			if output, err := register.CombinedOutput(); err != nil {
-				t.Fatalf("register released plugin without execution: %v\n%s", err, output)
+			project := filepath.Join(extractRoot, "project")
+			if err := os.Mkdir(project, 0o700); err != nil {
+				t.Fatal(err)
 			}
-			listed := exec.Command(baseBinary, "plugin", "list", "--json")
-			listed.Dir = repository
-			listed.Env = register.Env
+			environment := releaseEnvironment(os.Environ(), "HOME="+filepath.Join(extractRoot, "home"))
+			runReleaseCommand(t, baseBinary, project, environment, "init", ".")
+			runReleaseCommand(t, filepath.Join(repository, "scripts", "install.sh"), repository, environment,
+				"local", "--project", project, "--binary", baseBinary)
+			selected := filepath.Join(project, ".teamup", "bin", "teamup")
+			runReleaseCommand(t, selected, project, environment, "plugin", "install", "--local", bundleRoot)
+			listed := exec.Command(selected, "plugin", "list", "--json")
+			listed.Dir, listed.Env = project, environment
 			output, err := listed.CombinedOutput()
 			if err != nil || !bytes.Contains(output, []byte(`"observed_version":"`+version+`"`)) {
 				t.Fatalf("list released plugin: %v\n%s", err, output)

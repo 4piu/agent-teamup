@@ -9,8 +9,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
-	"strings"
 	"time"
 )
 
@@ -44,7 +44,7 @@ func discoverRuntime(teamup, project string) (runtimeDiscovery, error) {
 		return runtimeDiscovery{}, errors.New("invalid teamup server discovery")
 	}
 	if value.ProjectID == "" || value.State != "running" && value.State != "idle_grace" ||
-		value.SocketPath == "" || !strings.HasPrefix(value.SocketPath, "/") {
+		value.SocketPath != fmt.Sprintf("@teamup-v1-u%d-%s", os.Geteuid(), value.ProjectID) {
 		return runtimeDiscovery{}, fmt.Errorf("incomplete teamup server discovery (project=%t state=%q socket=%t)",
 			value.ProjectID != "", value.State, value.SocketPath != "")
 	}

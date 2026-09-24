@@ -5,7 +5,6 @@ package conformance
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,6 +116,9 @@ func TestR8QuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 	})
 
 	runReleaseCommand(t, target, project, environment, "init", ".")
+	runReleaseCommand(t, filepath.Join(repository, "scripts", "install.sh"), repository, environment,
+		"local", "--project", project, "--binary", target)
+	target = filepath.Join(project, ".teamup", "bin", "teamup")
 	runReleaseCommand(t, target, project, environment, "server", "on-demand", "on")
 	dryRun := runReleaseCommand(t, target, project, environment, "connector", "codex", "install", "--dry-run")
 	if !bytes.Contains(dryRun, []byte("Dry run only")) {
@@ -178,43 +180,9 @@ func TestR8QuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 	runReleaseCommand(t, target, project, environment, "server", "ensure")
 	assertDocsHistoryContains(t, target, project, environment, durableText)
 
-	// Exercise the documented offline recovery shape. Storage-level tests create
-	// a real older-schema snapshot; here the clean-user gate verifies the public
-	// path derivation, preservation of the current DB/sidecars, and reopening of
-	// a restored private snapshot without repository-local state.
-	runReleaseCommand(t, target, project, environment, "server", "down")
-	databaseDirectory := filepath.Join(data, "teamup", "projects", diagnostics.Project.ProjectID)
-	database := filepath.Join(databaseDirectory, "room.sqlite3")
-	backup := database + ".pre-migration.bak"
-	databaseBytes, err := os.ReadFile(database)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(backup, databaseBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	recoveryDirectory := filepath.Join(databaseDirectory, "recovery-doc-test")
-	if err := os.Mkdir(recoveryDirectory, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"room.sqlite3", "room.sqlite3-wal", "room.sqlite3-shm"} {
-		source := filepath.Join(databaseDirectory, name)
-		destination := filepath.Join(recoveryDirectory, name)
-		if err := os.Rename(source, destination); err != nil && !errors.Is(err, os.ErrNotExist) {
-			t.Fatal(err)
-		}
-	}
-	restoredBytes, err := os.ReadFile(backup)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(database, restoredBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runReleaseCommand(t, target, project, environment, "server", "up", "-d")
-	assertDocsHistoryContains(t, target, project, environment, durableText)
-	if _, err := os.Stat(filepath.Join(recoveryDirectory, "room.sqlite3")); err != nil {
-		t.Fatalf("offline recovery did not preserve the prior database: %v", err)
+	database := filepath.Join(project, ".teamup", "data", "room.sqlite3")
+	if info, err := os.Stat(database); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("project-local room database is unavailable: info=%v err=%v", info, err)
 	}
 }
 
@@ -222,22 +190,22 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 	t.Helper()
 	checks := map[string][]string{
 		"docs/quick-team.md": {
-			"teamup init .", "teamup server on-demand on", "teamup server up -d",
+			"/tmp/teamup-dev init /absolute/path/to/project", "./scripts/install.sh local --project", "teamup server up -d",
 			"teamup connector codex install --dry-run", "teamup connector copilot install --dry-run",
 			"teamup connector opencode install --dry-run",
 			"teamup chat members", "teamup chat channels", "teamup chat send", "teamup chat watch",
 		},
 		"docs/recovery.md": {
 			"teamup diagnostics", "teamup server status --json", "teamup server ensure",
-			"teamup server down --force", "room.sqlite3.pre-migration.bak",
-			"${XDG_DATA_HOME:-\"$HOME/.local/share\"}",
+			"teamup server down --force", "There is no automatic migration",
+			".teamup/data/room.sqlite3",
 		},
 		"docs/plugins.md": {
-			"sha256sum --check", "teamup plugin register", "--replace",
+			"plugin install --local", "teamup plugin select", "--replace",
 			"teamup webui", "teamup plugin enable teamup.session-manager",
 			"teamup service operations teamup.session-manager",
 			"teamup plugin enable teamup.discord-bridge", "teamup server up -d",
-			"teamup plugin unregister teamup.session-manager",
+			"teamup plugin remove teamup.session-manager",
 		},
 	}
 	for relative, required := range checks {

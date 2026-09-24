@@ -1,37 +1,31 @@
 package plugins
 
 import (
-	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
-	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
-const (
-	RegistryFormatVersion = 1
-	MaxRegistryBytes      = 256 << 10
-	MaxRegistrations      = 256
-)
+const MaxRegistrations = 256
 
 var (
-	ErrRegistrationConflict = errors.New("plugin identity is registered at another path")
-	ErrRegistrationNotFound = errors.New("plugin registration was not found")
-	ErrPluginStillEnabled   = errors.New("plugin is still enabled by a project")
+	ErrRegistrationConflict = errors.New("plugin identity is selected at another path")
+	ErrRegistrationNotFound = errors.New("plugin selection was not found")
+	ErrPluginStillEnabled   = errors.New("plugin is still enabled by this project")
+	ErrSelectionChanged     = errors.New("selected plugin manifest differs from its recorded fingerprint")
 )
 
-// ReferenceChecker proves that removing a user registration cannot leave a
-// dangling project enablement. Enablement creation must serialize through the
-// same registry lock before R6 checkpoint 2 exposes it.
+// ReferenceChecker tests only the selected project's enablement authority.
+// Unselect and enable serialize through the toolchain update lock.
 type ReferenceChecker interface {
 	CheckPluginUnreferenced(context.Context, string) error
 }
@@ -42,11 +36,14 @@ func (function ReferenceCheckerFunc) CheckPluginUnreferenced(ctx context.Context
 	return function(ctx, pluginID)
 }
 
-// Registration is the bounded observation recorded when the user explicitly
-// trusts one manifest path. Activation always rereads ManifestPath.
+// Registration is an observation of one exact project selection. The
+// manifest is reread before activation; no plugin entrypoint runs here.
 type Registration struct {
 	PluginID             string          `json:"plugin_id"`
 	ManifestPath         string          `json:"manifest_path"`
+	ManifestSHA256       string          `json:"manifest_sha256,omitempty"`
+	ExecutableSHA256     string          `json:"executable_sha256,omitempty"`
+	Source               string          `json:"source,omitempty"`
 	ComponentKind        ComponentKind   `json:"component_kind"`
 	ObservedVersion      string          `json:"observed_version"`
 	Protocol             ProtocolRange   `json:"protocol"`
@@ -54,219 +51,258 @@ type Registration struct {
 	RequestedPermissions []Permission    `json:"requested_permissions"`
 	ResourceDisclosures  json.RawMessage `json:"resource_disclosures,omitempty"`
 	Revision             int64           `json:"revision"`
-	RegisteredAt         time.Time       `json:"registered_at"`
-	UpdatedAt            time.Time       `json:"updated_at"`
+	RegisteredAt         time.Time       `json:"registered_at,omitempty"`
+	UpdatedAt            time.Time       `json:"updated_at,omitempty"`
+	unavailable          bool
 }
 
-// RegistrationResult reports an explicit registry mutation.
 type RegistrationResult struct {
 	Registration Registration
 	Changed      bool
 }
 
-// Registry serializes one user-level registration file with a private lock.
+// Registry is the project's toolchain selection view. It owns no separate
+// registry file and never consults user-level plugin configuration.
 type Registry struct {
-	directory  string
-	path       string
-	lockPath   string
-	now        func() time.Time
+	root       string
 	references ReferenceChecker
 }
 
-type registryDocument struct {
-	FormatVersion int            `json:"format_version"`
-	Registrations []Registration `json:"registrations"`
-}
-
-// OpenUserRegistry resolves the rootless XDG registration location.
-func OpenUserRegistry() (*Registry, error) {
-	directory, err := localruntime.ResolveUserConfigDir()
-	if err != nil {
-		return nil, err
-	}
-	dataDirectory, err := localruntime.ResolveUserDataDir()
-	if err != nil {
-		return nil, err
-	}
-	return NewRegistry(directory, projectSQLiteReferenceChecker{projectsDirectory: filepath.Join(dataDirectory, "projects")})
-}
-
-// NewRegistry constructs a registry rooted in an existing private directory.
-// The explicit constructor keeps tests isolated without changing process-wide
-// XDG variables.
-func NewRegistry(directory string, references ReferenceChecker) (*Registry, error) {
-	if !filepath.IsAbs(directory) {
-		return nil, errors.New("plugin registry directory must be absolute")
-	}
+func NewProjectRegistry(projectRoot string, references ReferenceChecker) (*Registry, error) {
 	if references == nil {
-		return nil, errors.New("plugin registry reference checker is required")
+		return nil, errors.New("project plugin reference checker is required")
 	}
-	info, err := os.Lstat(directory)
-	if err != nil {
-		return nil, fmt.Errorf("inspect plugin registry directory: %w", err)
+	if !filepath.IsAbs(projectRoot) || filepath.Clean(projectRoot) != projectRoot {
+		return nil, errors.New("project root must be clean and absolute")
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm() != 0o700 {
-		return nil, errors.New("plugin registry directory must be a private same-user directory")
+	if _, err := toolchain.Read(projectRoot); err != nil {
+		return nil, fmt.Errorf("open project plugin selections: %w", err)
 	}
-	return &Registry{
-		directory:  directory,
-		path:       filepath.Join(directory, "plugins.json"),
-		lockPath:   filepath.Join(directory, "plugins.lock"),
-		now:        time.Now,
-		references: references,
-	}, nil
+	return &Registry{root: projectRoot, references: references}, nil
 }
 
-func (registry *Registry) Path() string { return registry.path }
+func (registry *Registry) Path() string { return toolchain.Path(registry.root) }
 
-// Register validates but never executes the manifest entrypoint.
+// Register selects an explicitly supplied external manifest in this project.
+// A different selected path requires replace. It does not enable or grant.
 func (registry *Registry) Register(ctx context.Context, manifestPath string, replace bool) (RegistrationResult, error) {
-	manifest, err := LoadManifest(manifestPath)
+	if err := ctx.Err(); err != nil {
+		return RegistrationResult{}, err
+	}
+	manifest, fingerprint, err := loadManifestSnapshot(manifestPath, false)
 	if err != nil {
 		return RegistrationResult{}, err
 	}
-	lock, err := registry.acquire(ctx)
-	if err != nil {
-		return RegistrationResult{}, err
-	}
-	defer lock.release()
-	document, err := registry.read()
-	if err != nil {
-		return RegistrationResult{}, err
-	}
-	index := sort.Search(len(document.Registrations), func(index int) bool {
-		return document.Registrations[index].PluginID >= manifest.PluginID
-	})
-	now := registry.now().UTC()
-	registration := registrationFromManifest(manifest, now)
-	changed := true
-	if index < len(document.Registrations) && document.Registrations[index].PluginID == manifest.PluginID {
-		current := document.Registrations[index]
-		if current.ManifestPath != manifest.Path && !replace {
-			return RegistrationResult{}, fmt.Errorf("%w: %s already has a different registered path", ErrRegistrationConflict, manifest.PluginID)
+	var result RegistrationResult
+	err = toolchain.Update(registry.root, func(document *toolchain.Document) error {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		registration.RegisteredAt = current.RegisteredAt
-		registration.Revision = current.Revision
-		if equalRegistrationObservation(current, registration) {
-			return RegistrationResult{Registration: cloneRegistration(current)}, nil
-		}
-		registration.Revision++
-		registration.UpdatedAt = now
-		document.Registrations[index] = registration
-	} else {
-		if len(document.Registrations) >= MaxRegistrations {
-			return RegistrationResult{}, fmt.Errorf("plugin registry exceeds %d entries", MaxRegistrations)
-		}
-		for _, current := range document.Registrations {
-			if current.ManifestPath == manifest.Path {
-				return RegistrationResult{}, fmt.Errorf("manifest path is already registered as %s", current.PluginID)
+		if len(document.Plugins) >= MaxRegistrations {
+			if _, exists := document.Plugins[manifest.PluginID]; !exists {
+				return fmt.Errorf("project plugin selections exceed %d entries", MaxRegistrations)
 			}
 		}
-		document.Registrations = append(document.Registrations, Registration{})
-		copy(document.Registrations[index+1:], document.Registrations[index:])
-		document.Registrations[index] = registration
-	}
-	if err := registry.write(document); err != nil {
-		return RegistrationResult{}, err
-	}
-	return RegistrationResult{Registration: cloneRegistration(registration), Changed: changed}, nil
+		if len(document.PluginRevisions) >= MaxRegistrations {
+			if _, exists := document.PluginRevisions[manifest.PluginID]; !exists {
+				return fmt.Errorf("project plugin revision history exceeds %d identities", MaxRegistrations)
+			}
+		}
+		for id, selection := range document.Plugins {
+			if id != manifest.PluginID && selection.Manifest == manifest.Path && selection.Source == "external" {
+				return fmt.Errorf("manifest path is already selected as %s", id)
+			}
+		}
+		current, exists := document.Plugins[manifest.PluginID]
+		if exists && (current.Source != "external" || current.Manifest != manifest.Path) && !replace {
+			return fmt.Errorf("%w: %s already has a different selected source", ErrRegistrationConflict, manifest.PluginID)
+		}
+		next := toolchain.Plugin{
+			Source: "external", Version: manifest.PluginVersion,
+			Manifest: manifest.Path, ManifestSHA256: fingerprint, Revision: 1,
+		}
+		if previous := document.PluginRevisions[manifest.PluginID]; previous > 0 {
+			next.Revision = previous
+		}
+		if exists {
+			if current == next {
+				result = RegistrationResult{Registration: registrationFromSelection(manifest, next), Changed: false}
+				return nil
+			}
+			if err := registry.references.CheckPluginUnreferenced(ctx, manifest.PluginID); err != nil {
+				return err
+			}
+		}
+		if exists || document.PluginRevisions[manifest.PluginID] > 0 {
+			next.Revision++
+		}
+		document.PluginRevisions[manifest.PluginID] = next.Revision
+		document.Plugins[manifest.PluginID] = next
+		result = RegistrationResult{Registration: registrationFromSelection(manifest, next), Changed: true}
+		return nil
+	})
+	return result, err
 }
 
-// List returns registrations ordered by plugin identity.
 func (registry *Registry) List(ctx context.Context) ([]Registration, error) {
-	lock, err := registry.acquire(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	document, err := toolchain.Read(registry.root)
 	if err != nil {
 		return nil, err
 	}
-	defer lock.release()
-	document, err := registry.read()
-	if err != nil {
-		return nil, err
+	if len(document.Plugins) > MaxRegistrations {
+		return nil, fmt.Errorf("project plugin selections exceed %d entries", MaxRegistrations)
 	}
-	result := make([]Registration, len(document.Registrations))
-	for index, registration := range document.Registrations {
-		result[index] = cloneRegistration(registration)
+	ids := make([]string, 0, len(document.Plugins))
+	for id := range document.Plugins {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	result := make([]Registration, 0, len(ids))
+	for _, id := range ids {
+		result = append(result, registry.observe(id, document.Plugins[id]))
 	}
 	return result, nil
 }
 
-// Get returns one current registration without activating it.
 func (registry *Registry) Get(ctx context.Context, pluginID string) (Registration, error) {
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return Registration{}, fmt.Errorf("plugin ID: %w", err)
 	}
-	registrations, err := registry.List(ctx)
+	if err := ctx.Err(); err != nil {
+		return Registration{}, err
+	}
+	document, err := toolchain.Read(registry.root)
 	if err != nil {
 		return Registration{}, err
 	}
-	index := sort.Search(len(registrations), func(index int) bool { return registrations[index].PluginID >= pluginID })
-	if index == len(registrations) || registrations[index].PluginID != pluginID {
+	selection, exists := document.Plugins[pluginID]
+	if !exists {
 		return Registration{}, fmt.Errorf("%w: %s", ErrRegistrationNotFound, pluginID)
 	}
-	return registrations[index], nil
+	return registry.observe(pluginID, selection), nil
 }
 
-// WithRegistration holds the user-registry lock while callback observes one
-// registration. Project enablement creation uses this boundary so unregister
-// cannot prove the identity unreferenced until the project config commit is
-// durable. Callback must not call another Registry method.
+// WithRegistration keeps the project selection lock until the callback's
+// enablement transaction finishes. A missing or drifted manifest fails closed.
 func (registry *Registry) WithRegistration(ctx context.Context, pluginID string, callback func(Registration) error) error {
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return fmt.Errorf("plugin ID: %w", err)
 	}
 	if callback == nil {
-		return errors.New("plugin registration callback is required")
+		return errors.New("plugin selection callback is required")
 	}
-	lock, err := registry.acquire(ctx)
-	if err != nil {
-		return err
-	}
-	defer lock.release()
-	document, err := registry.read()
-	if err != nil {
-		return err
-	}
-	index := sort.Search(len(document.Registrations), func(index int) bool {
-		return document.Registrations[index].PluginID >= pluginID
+	return toolchain.Update(registry.root, func(document *toolchain.Document) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		selection, exists := document.Plugins[pluginID]
+		if !exists {
+			return fmt.Errorf("%w: %s", ErrRegistrationNotFound, pluginID)
+		}
+		registration := registry.observe(pluginID, selection)
+		if registration.unavailable {
+			return fmt.Errorf("%w: %s", ErrSelectionChanged, pluginID)
+		}
+		return callback(cloneRegistration(registration))
 	})
-	if index == len(document.Registrations) || document.Registrations[index].PluginID != pluginID {
-		return fmt.Errorf("%w: %s", ErrRegistrationNotFound, pluginID)
-	}
-	return callback(cloneRegistration(document.Registrations[index]))
 }
 
-// Unregister removes only Teamup's path record. The caller must first prove
-// that no project still enables the plugin; this package never deletes plugin
-// files.
+// Unregister removes this project's selection only after its enablement is
+// absent or disabled. External and managed bundle files remain untouched.
 func (registry *Registry) Unregister(ctx context.Context, pluginID string) (Registration, error) {
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return Registration{}, fmt.Errorf("plugin ID: %w", err)
 	}
-	lock, err := registry.acquire(ctx)
-	if err != nil {
-		return Registration{}, err
-	}
-	defer lock.release()
-	document, err := registry.read()
-	if err != nil {
-		return Registration{}, err
-	}
-	index := sort.Search(len(document.Registrations), func(index int) bool {
-		return document.Registrations[index].PluginID >= pluginID
+	var removed Registration
+	err := toolchain.Update(registry.root, func(document *toolchain.Document) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		selection, exists := document.Plugins[pluginID]
+		if !exists {
+			return fmt.Errorf("%w: %s", ErrRegistrationNotFound, pluginID)
+		}
+		if err := registry.references.CheckPluginUnreferenced(ctx, pluginID); err != nil {
+			return err
+		}
+		removed = registry.observe(pluginID, selection)
+		delete(document.Plugins, pluginID)
+		document.PluginRevisions[pluginID] = selection.Revision
+		return nil
 	})
-	if index == len(document.Registrations) || document.Registrations[index].PluginID != pluginID {
-		return Registration{}, fmt.Errorf("%w: %s", ErrRegistrationNotFound, pluginID)
+	return removed, err
+}
+
+func (registry *Registry) observe(pluginID string, selection toolchain.Plugin) Registration {
+	path := selection.Manifest
+	if selection.Source != "external" {
+		path = filepath.Join(registry.root, selection.Manifest)
 	}
-	if err := registry.references.CheckPluginUnreferenced(ctx, pluginID); err != nil {
-		return Registration{}, err
+	absent := Registration{
+		PluginID: pluginID, ManifestPath: path, ManifestSHA256: selection.ManifestSHA256,
+		ExecutableSHA256: selection.ExecutableSHA256,
+		Source:           selection.Source, ObservedVersion: selection.Version,
+		Revision: selection.Revision, unavailable: true,
 	}
-	removed := cloneRegistration(document.Registrations[index])
-	document.Registrations = append(document.Registrations[:index], document.Registrations[index+1:]...)
-	if err := registry.write(document); err != nil {
-		return Registration{}, err
+	manifest, err := loadSelectedManifest(absent, false)
+	if err != nil || manifest.PluginID != pluginID || manifest.PluginVersion != selection.Version {
+		return absent
 	}
-	return removed, nil
+	registration := registrationFromSelection(manifest, selection)
+	return registration
+}
+
+func loadManifestSnapshot(path string, evaluation bool) (Manifest, string, error) {
+	canonical, data, err := readManifest(path)
+	if err != nil {
+		return Manifest{}, "", fmt.Errorf("%w: read selected plugin manifest: %v", ErrInvalidManifest, err)
+	}
+	digest := sha256.Sum256(data)
+	fingerprint := hex.EncodeToString(digest[:])
+	var manifest Manifest
+	if evaluation {
+		manifest, err = decodeManifestIgnoringProtocolCompatibility(data)
+	} else {
+		manifest, err = decodeManifest(data)
+	}
+	if err != nil {
+		return Manifest{}, "", fmt.Errorf("%w: %v", ErrInvalidManifest, err)
+	}
+	manifest.Path = canonical
+	manifest.Entrypoint.Executable, err = resolveExecutable(canonical, manifest.Entrypoint.Executable)
+	if err != nil {
+		return Manifest{}, "", fmt.Errorf("%w: entrypoint: %v", ErrInvalidManifest, err)
+	}
+	return manifest, fingerprint, nil
+}
+
+func loadSelectedManifest(registration Registration, evaluation bool) (Manifest, error) {
+	manifest, fingerprint, err := loadManifestSnapshot(registration.ManifestPath, evaluation)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if registration.ManifestSHA256 != "" && (fingerprint != registration.ManifestSHA256 || manifest.Path != registration.ManifestPath) {
+		return Manifest{}, ErrSelectionChanged
+	}
+	if registration.Source == "local" || registration.Source == "release" {
+		digest, err := toolchain.SHA256File(manifest.Entrypoint.Executable)
+		if err != nil || digest != registration.ExecutableSHA256 {
+			return Manifest{}, ErrSelectionChanged
+		}
+	}
+	return manifest, nil
+}
+
+func registrationFromSelection(manifest Manifest, selection toolchain.Plugin) Registration {
+	registration := registrationFromManifest(manifest, time.Time{})
+	registration.Source = selection.Source
+	registration.ManifestSHA256 = selection.ManifestSHA256
+	registration.ExecutableSHA256 = selection.ExecutableSHA256
+	registration.Revision = selection.Revision
+	return registration
 }
 
 func registrationFromManifest(manifest Manifest, now time.Time) Registration {
@@ -278,24 +314,18 @@ func registrationFromManifest(manifest Manifest, now time.Time) Registration {
 		ResourceDisclosures:  append(json.RawMessage(nil), manifest.ResourceDisclosures...),
 		Revision:             1, RegisteredAt: now, UpdatedAt: now,
 	}
-	sort.Slice(registration.StartupModes, func(left, right int) bool {
-		return registration.StartupModes[left] < registration.StartupModes[right]
-	})
+	sort.Slice(registration.StartupModes, func(left, right int) bool { return registration.StartupModes[left] < registration.StartupModes[right] })
 	sort.Slice(registration.RequestedPermissions, func(left, right int) bool {
 		return registration.RequestedPermissions[left] < registration.RequestedPermissions[right]
 	})
 	return registration
 }
 
-func equalRegistrationObservation(left, right Registration) bool {
-	left.Revision, right.Revision = 0, 0
-	left.RegisteredAt, right.RegisteredAt = time.Time{}, time.Time{}
-	left.UpdatedAt, right.UpdatedAt = time.Time{}, time.Time{}
-	return left.PluginID == right.PluginID && left.ManifestPath == right.ManifestPath &&
-		left.ComponentKind == right.ComponentKind && left.ObservedVersion == right.ObservedVersion &&
-		left.Protocol == right.Protocol && slicesEqual(left.StartupModes, right.StartupModes) &&
-		slicesEqual(left.RequestedPermissions, right.RequestedPermissions) &&
-		bytes.Equal(left.ResourceDisclosures, right.ResourceDisclosures)
+func cloneRegistration(value Registration) Registration {
+	value.StartupModes = append([]StartupMode(nil), value.StartupModes...)
+	value.RequestedPermissions = append([]Permission{}, value.RequestedPermissions...)
+	value.ResourceDisclosures = append(json.RawMessage(nil), value.ResourceDisclosures...)
+	return value
 }
 
 func slicesEqual[T comparable](left, right []T) bool {
@@ -310,197 +340,32 @@ func slicesEqual[T comparable](left, right []T) bool {
 	return true
 }
 
-func cloneRegistration(value Registration) Registration {
-	value.StartupModes = append([]StartupMode(nil), value.StartupModes...)
-	value.RequestedPermissions = append([]Permission{}, value.RequestedPermissions...)
-	value.ResourceDisclosures = append(json.RawMessage(nil), value.ResourceDisclosures...)
-	return value
-}
-
-func (registry *Registry) read() (registryDocument, error) {
-	document := registryDocument{FormatVersion: RegistryFormatVersion, Registrations: []Registration{}}
-	fd, err := syscall.Open(registry.path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
-	if errors.Is(err, syscall.ENOENT) {
-		return document, nil
+func validateRegistrationValue(registration Registration) error {
+	if registration.unavailable {
+		return ErrSelectionChanged
 	}
-	if err != nil {
-		return registryDocument{}, fmt.Errorf("open plugin registry: %w", err)
+	if err := validateIdentifier(registration.PluginID, MaxPluginIDBytes); err != nil {
+		return err
 	}
-	file := os.NewFile(uintptr(fd), registry.path)
-	defer file.Close()
-	var stat syscall.Stat_t
-	if err := syscall.Fstat(fd, &stat); err != nil {
-		return registryDocument{}, fmt.Errorf("inspect plugin registry: %w", err)
+	if registration.Revision < 1 || !filepath.IsAbs(registration.ManifestPath) ||
+		filepath.Clean(registration.ManifestPath) != registration.ManifestPath ||
+		strings.IndexByte(registration.ManifestPath, 0) >= 0 {
+		return errors.New("invalid plugin selection path or revision")
 	}
-	if stat.Mode&syscall.S_IFMT != syscall.S_IFREG || stat.Uid != uint32(os.Geteuid()) || stat.Mode&0o077 != 0 || stat.Size > MaxRegistryBytes {
-		return registryDocument{}, errors.New("unsafe plugin registry metadata")
+	if err := validateLabel(registration.ObservedVersion, MaxPluginVersionBytes); err != nil {
+		return err
 	}
-	data, err := io.ReadAll(io.LimitReader(file, MaxRegistryBytes+1))
-	if err != nil || len(data) > MaxRegistryBytes {
-		return registryDocument{}, errors.New("invalid plugin registry size")
+	if registration.ComponentKind != ComponentService && registration.ComponentKind != ComponentConnector && registration.ComponentKind != ComponentClient {
+		return errors.New("invalid selected component kind")
 	}
-	if err := rejectDuplicateNames(data); err != nil {
-		return registryDocument{}, fmt.Errorf("decode plugin registry: %w", err)
+	if registration.Protocol.Min < 1 || registration.Protocol.Max < registration.Protocol.Min {
+		return errors.New("invalid selected protocol range")
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&document); err != nil {
-		return registryDocument{}, fmt.Errorf("decode plugin registry: %w", err)
+	if err := validateStartupModes(registration.ComponentKind, registration.StartupModes); err != nil {
+		return err
 	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return registryDocument{}, errors.New("plugin registry contains trailing JSON")
-	}
-	if err := validateRegistryDocument(document); err != nil {
-		return registryDocument{}, err
-	}
-	return document, nil
-}
-
-func validateRegistryDocument(document registryDocument) error {
-	if document.FormatVersion != RegistryFormatVersion || document.Registrations == nil {
-		return errors.New("invalid plugin registry version or fields")
-	}
-	if len(document.Registrations) > MaxRegistrations {
-		return fmt.Errorf("plugin registry exceeds %d entries", MaxRegistrations)
-	}
-	previous := ""
-	paths := make(map[string]struct{}, len(document.Registrations))
-	for index, registration := range document.Registrations {
-		if err := validateIdentifier(registration.PluginID, MaxPluginIDBytes); err != nil {
-			return fmt.Errorf("registration %d plugin_id: %w", index, err)
-		}
-		if index > 0 && registration.PluginID <= previous {
-			return errors.New("plugin registrations must be uniquely sorted by plugin_id")
-		}
-		previous = registration.PluginID
-		if !filepath.IsAbs(registration.ManifestPath) || strings.IndexByte(registration.ManifestPath, 0) >= 0 || filepath.Clean(registration.ManifestPath) != registration.ManifestPath {
-			return fmt.Errorf("registration %s has non-canonical manifest path", registration.PluginID)
-		}
-		if _, exists := paths[registration.ManifestPath]; exists {
-			return errors.New("plugin registry contains a duplicate manifest path")
-		}
-		paths[registration.ManifestPath] = struct{}{}
-		if registration.ComponentKind != ComponentService && registration.ComponentKind != ComponentConnector && registration.ComponentKind != ComponentClient {
-			return fmt.Errorf("registration %s has invalid component kind", registration.PluginID)
-		}
-		if err := validateLabel(registration.ObservedVersion, MaxPluginVersionBytes); err != nil {
-			return fmt.Errorf("registration %s observed_version: %w", registration.PluginID, err)
-		}
-		if registration.Protocol.Min < 1 || registration.Protocol.Max < registration.Protocol.Min {
-			return fmt.Errorf("registration %s has invalid protocol range", registration.PluginID)
-		}
-		if err := validateStartupModes(registration.ComponentKind, registration.StartupModes); err != nil {
-			return fmt.Errorf("registration %s: %w", registration.PluginID, err)
-		}
-		if err := validatePermissions(registration.ComponentKind, registration.RequestedPermissions); err != nil {
-			return fmt.Errorf("registration %s: %w", registration.PluginID, err)
-		}
-		if registration.ComponentKind == ComponentService {
-			publish := false
-			for _, permission := range registration.RequestedPermissions {
-				publish = publish || permission == PermissionServicePublish
-			}
-			if !publish {
-				return fmt.Errorf("registration %s service lacks service.publish", registration.PluginID)
-			}
-		}
-		if registration.ResourceDisclosures != nil {
-			canonical, err := canonicalJSONObject(registration.ResourceDisclosures, MaxManifestBytes)
-			if err != nil || !bytes.Equal(canonical, registration.ResourceDisclosures) {
-				return fmt.Errorf("registration %s has invalid resource disclosures", registration.PluginID)
-			}
-		}
-		if registration.Revision < 1 || registration.RegisteredAt.IsZero() || registration.UpdatedAt.Before(registration.RegisteredAt) {
-			return fmt.Errorf("registration %s has invalid revision or timestamps", registration.PluginID)
-		}
+	if err := validatePermissions(registration.ComponentKind, registration.RequestedPermissions); err != nil {
+		return err
 	}
 	return nil
-}
-
-func (registry *Registry) write(document registryDocument) error {
-	if err := validateRegistryDocument(document); err != nil {
-		return err
-	}
-	data, err := json.Marshal(document)
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	if len(data) > MaxRegistryBytes {
-		return fmt.Errorf("plugin registry exceeds %d bytes", MaxRegistryBytes)
-	}
-	temporary, err := os.CreateTemp(registry.directory, ".plugins.json.tmp-")
-	if err != nil {
-		return fmt.Errorf("create plugin registry temporary file: %w", err)
-	}
-	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
-	if err := temporary.Chmod(0o600); err != nil {
-		temporary.Close()
-		return err
-	}
-	if _, err := temporary.Write(data); err != nil {
-		temporary.Close()
-		return err
-	}
-	if err := temporary.Sync(); err != nil {
-		temporary.Close()
-		return err
-	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(temporaryPath, registry.path); err != nil {
-		return err
-	}
-	directory, err := os.Open(registry.directory)
-	if err != nil {
-		return err
-	}
-	defer directory.Close()
-	return directory.Sync()
-}
-
-type registryLock struct{ file *os.File }
-
-func (registry *Registry) acquire(ctx context.Context) (*registryLock, error) {
-	fd, err := syscall.Open(registry.lockPath, syscall.O_CREAT|syscall.O_RDWR|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open plugin registry lock: %w", err)
-	}
-	file := os.NewFile(uintptr(fd), registry.lockPath)
-	var stat syscall.Stat_t
-	if err := syscall.Fstat(fd, &stat); err != nil {
-		file.Close()
-		return nil, err
-	}
-	if stat.Mode&syscall.S_IFMT != syscall.S_IFREG || stat.Uid != uint32(os.Geteuid()) || stat.Mode&0o077 != 0 {
-		file.Close()
-		return nil, errors.New("unsafe plugin registry lock metadata")
-	}
-	for {
-		err = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			return &registryLock{file: file}, nil
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
-			file.Close()
-			return nil, fmt.Errorf("lock plugin registry: %w", err)
-		}
-		select {
-		case <-ctx.Done():
-			file.Close()
-			return nil, ctx.Err()
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-}
-
-func (lock *registryLock) release() {
-	if lock == nil || lock.file == nil {
-		return
-	}
-	_ = syscall.Flock(int(lock.file.Fd()), syscall.LOCK_UN)
-	_ = lock.file.Close()
 }

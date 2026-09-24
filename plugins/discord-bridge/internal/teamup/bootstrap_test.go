@@ -1,13 +1,15 @@
 package teamup
 
 import (
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
 )
 
 func validBootstrapJSON() string {
-	return `{"protocol_version":1,"project_id":"prj_00000000000000000000000000","socket_path":"/tmp/teamup.sock","plugin_id":"teamup.discord-bridge","service_id":"svc_00000000000000000000000000","permissions":["service.publish","room.read","events.read","bridge.messages"],"config_path":"/tmp/bridge.json","session_handle":"secret-handle","expires_at":"` + time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano) + `","heartbeat_interval_ms":1000}`
+	return fmt.Sprintf(`{"protocol_version":1,"project_id":"prj_00000000000000000000000000","socket_path":"@teamup-v1-u%d-prj_00000000000000000000000000","plugin_id":"teamup.discord-bridge","service_id":"svc_00000000000000000000000000","permissions":["service.publish","room.read","events.read","bridge.messages"],"config_path":"/tmp/bridge.json","session_handle":"secret-handle","expires_at":"%s","heartbeat_interval_ms":1000}`, os.Geteuid(), time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano))
 }
 
 func TestDecodeBootstrapStrictAndExactPermissions(t *testing.T) {

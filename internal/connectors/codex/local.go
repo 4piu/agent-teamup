@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
@@ -97,7 +98,7 @@ func bootstrapLocalSession(parent context.Context, subject string) (*http.Client
 	transport := &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", status.SocketPath)
+			return localruntime.DialVerified(ctx, status.SocketPath)
 		},
 	}
 	client := &http.Client{Transport: transport}

@@ -3,6 +3,7 @@
 package localruntime
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -15,6 +16,39 @@ import (
 )
 
 const crossUIDPeerSocketEnvironment = "TEAMUP_TEST_CROSS_UID_PEER_SOCKET"
+
+func TestDialVerifiedAbstractEndpoint(t *testing.T) {
+	address, err := AbstractEndpoint(testProjectID(t, 0x47), os.Geteuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: address, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	accepted := make(chan error, 1)
+	go func() {
+		connection, err := listener.AcceptUnix()
+		if err != nil {
+			accepted <- err
+			return
+		}
+		defer connection.Close()
+		accepted <- VerifyAcceptedPeer(connection)
+	}()
+	connection, err := DialVerified(context.Background(), address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	if err := <-accepted; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DialVerified(context.Background(), "/tmp/pathname.sock"); err == nil {
+		t.Fatal("pathname endpoint accepted")
+	}
+}
 
 func TestVerifyPeerUID(t *testing.T) {
 	if err := verifyPeerUID(1000, 1000); err != nil {

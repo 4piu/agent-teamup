@@ -505,7 +505,7 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
 	enabled := harness.run(t, project, "plugin", "enable", "teamup.discord-bridge", "--startup", "manual", "--config", configPath, "--json")
 	serviceID := serviceIDFromEnablement(t, enabled)
 	harness.run(t, project, "plugin", "restart", "teamup.discord-bridge", "--json")
@@ -864,8 +864,8 @@ func TestR7DDiscordBridgeOnDemandDoesNotHoldServer(t *testing.T) {
 	if err := os.WriteFile(configPath, config, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
 	project := harness.project(t, "discord-on-demand")
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
 	harness.run(t, project, "server", "up", "-d")
 	enabled := harness.run(t, project, "plugin", "enable", "teamup.discord-bridge", "--startup", "with-project", "--config", configPath, "--json")
 	serviceID := serviceIDFromEnablement(t, enabled)

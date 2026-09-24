@@ -74,7 +74,7 @@ func buildBinary(t *testing.T, directory, output string, target ...string) {
 
 func (harness *conformanceHarness) run(t *testing.T, directory string, arguments ...string) []byte {
 	t.Helper()
-	command := exec.Command(harness.teamup, arguments...)
+	command := exec.Command(harness.executableFor(directory), arguments...)
 	command.Dir, command.Env = directory, harness.env
 	data, err := command.CombinedOutput()
 	if err != nil {
@@ -84,9 +84,17 @@ func (harness *conformanceHarness) run(t *testing.T, directory string, arguments
 }
 
 func (harness *conformanceHarness) runResult(directory string, arguments ...string) ([]byte, error) {
-	command := exec.Command(harness.teamup, arguments...)
+	command := exec.Command(harness.executableFor(directory), arguments...)
 	command.Dir, command.Env = directory, harness.env
 	return command.CombinedOutput()
+}
+
+func (harness *conformanceHarness) executableFor(directory string) string {
+	selected := filepath.Join(directory, ".teamup", "bin", "teamup")
+	if info, err := os.Lstat(selected); err == nil && info.Mode().IsRegular() {
+		return selected
+	}
+	return harness.teamup // Used only for pre-install project initialization.
 }
 
 func (harness *conformanceHarness) runtimeHTTP(t *testing.T, project string) *http.Client {
@@ -109,8 +117,16 @@ func (harness *conformanceHarness) project(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	harness.run(t, harness.root, "init", project)
+	install := exec.Command("sh", filepath.Join("..", "scripts", "install.sh"),
+		"local", "--project", project, "--binary", harness.teamup)
+	install.Dir = "."
+	install.Env = append(append([]string{}, harness.env...),
+		"GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	if output, err := install.CombinedOutput(); err != nil {
+		t.Fatalf("install project executable: %v\n%s", err, output)
+	}
 	t.Cleanup(func() {
-		command := exec.Command(harness.teamup, "server", "down", "--force")
+		command := exec.Command(harness.executableFor(project), "server", "down", "--force")
 		command.Dir, command.Env = project, harness.env
 		_ = command.Run()
 	})
@@ -240,7 +256,7 @@ func (api *externalAPI) updateInstruction(channelID, text, handle string) {
 
 func (harness *conformanceHarness) startFixture(t *testing.T, project, stateDir string) *fixtureProcess {
 	t.Helper()
-	command := exec.Command(harness.fixture, "--teamup", harness.teamup, "--project", project, "--state-dir", stateDir)
+	command := exec.Command(harness.fixture, "--teamup", harness.executableFor(project), "--project", project, "--state-dir", stateDir)
 	command.Dir, command.Env = project, harness.env
 	stdin, err := command.StdinPipe()
 	if err != nil {

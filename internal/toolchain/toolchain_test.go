@@ -1,0 +1,89 @@
+package toolchain
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/4piu/agent-teamup/internal/project"
+)
+
+func TestExactCorePinAndStrictUpdate(t *testing.T) {
+	root := t.TempDir()
+	if _, err := project.Init(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	binDir := filepath.Join(root, ".teamup", "bin")
+	if err := os.Mkdir(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(binDir, "teamup")
+	fixture := []byte("#!/bin/sh\nprintf '%s\\n' '{\"name\":\"teamup\",\"version\":\"1.2.3\",\"commit\":\"abc\",\"build_time\":\"now\"}'\n")
+	if err := os.WriteFile(binary, fixture, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := SHA256File(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := Document{FormatVersion: FormatVersion, Platform: Platform, Core: Core{Source: "local", Version: "1.2.3", Commit: "abc", BuildTime: "now", ExecutableSHA256: digest}}
+	if err := Create(root, doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyCore(root, binary); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(Path(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Update(root, func(*Document) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(Path(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("read-only update rewrote toolchain")
+	}
+	if err := os.WriteFile(binary, append(fixture, []byte("# changed\n")...), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyCore(root, binary); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("expected hash mismatch, got %v", err)
+	}
+}
+
+func TestReadRejectsUnknownDuplicateAndUnsafeSelection(t *testing.T) {
+	root := t.TempDir()
+	if _, err := project.Init(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	base := Document{FormatVersion: FormatVersion, Platform: Platform, Core: Core{Source: "local", Version: "dev", Commit: "abc", BuildTime: "now", ExecutableSHA256: strings.Repeat("a", 64)}}
+	data, err := json.Marshal(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{
+		strings.Replace(string(data), `"platform":"linux_amd64"`, `"platform":"linux_amd64","platform":"linux_amd64"`, 1),
+		strings.Replace(string(data), `"platform":"linux_amd64"`, `"platform":"linux_amd64","unknown":1`, 1),
+		strings.Replace(string(data), `"platform":"linux_amd64"`, `"platform":"other"`, 1),
+	} {
+		if err := os.WriteFile(Path(root), []byte(invalid), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Read(root); err == nil {
+			t.Fatalf("accepted invalid toolchain %s", invalid)
+		}
+	}
+	base.Plugins = map[string]Plugin{}
+	base.PluginRevisions = map[string]int64{"example.plugin": 1}
+	base.Plugins["example.plugin"] = Plugin{Source: "local", Version: "1.0", Revision: 1, Manifest: ".teamup/plugins/../../escape/manifest.json", ManifestSHA256: strings.Repeat("b", 64), ExecutableSHA256: strings.Repeat("c", 64)}
+	if err := base.Validate(); err == nil {
+		t.Fatal("accepted traversal manifest path")
+	}
+}

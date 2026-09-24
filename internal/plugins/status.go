@@ -65,7 +65,7 @@ func Evaluate(registration *Registration, enablement *Enablement) PluginStatus {
 		status.State = PluginStateUnavailable
 		return status
 	}
-	manifest, err := loadManifestForEvaluation(registration.ManifestPath)
+	manifest, err := loadSelectedManifest(*registration, true)
 	if err != nil {
 		status.State = PluginStateUnavailable
 		return status
@@ -209,26 +209,6 @@ func manifestIdentityCompatible(manifest Manifest, registration Registration, en
 		return true
 	}
 	return enablement.PluginID == registration.PluginID && enablement.ComponentKind == registration.ComponentKind
-}
-
-// loadManifestForEvaluation applies the full safe-file and manifest contract
-// while allowing a structurally valid future protocol range to be represented
-// as incompatible instead of collapsing it into unavailable.
-func loadManifestForEvaluation(path string) (Manifest, error) {
-	canonicalPath, data, err := readManifest(path)
-	if err != nil {
-		return Manifest{}, err
-	}
-	manifest, err := decodeManifestIgnoringProtocolCompatibility(data)
-	if err != nil {
-		return Manifest{}, err
-	}
-	manifest.Path = canonicalPath
-	manifest.Entrypoint.Executable, err = resolveExecutable(canonicalPath, manifest.Entrypoint.Executable)
-	if err != nil {
-		return Manifest{}, err
-	}
-	return manifest, nil
 }
 
 func decodeManifestIgnoringProtocolCompatibility(data []byte) (Manifest, error) {

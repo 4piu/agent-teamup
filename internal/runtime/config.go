@@ -42,8 +42,8 @@ const (
 // InspectAgentAdapterAuthorization reads existing project configuration
 // without creating runtime directories or starting/contacting a server. Any
 // unsafe or malformed configuration is deliberately collapsed to unknown.
-func InspectAgentAdapterAuthorization(projectID string, permission httpapi.AgentAdapterPermission) AdapterAuthorizationState {
-	path, err := localruntime.ProjectConfigPath(projectID)
+func InspectAgentAdapterAuthorization(projectRoot, projectID string, permission httpapi.AgentAdapterPermission) AdapterAuthorizationState {
+	path, err := localruntime.ProjectConfigPath(projectRoot, projectID)
 	if err != nil {
 		return AdapterAuthUnknown
 	}
@@ -262,33 +262,13 @@ func writeConfig(path string, config projectConfig) error {
 }
 
 func ensurePrivateTree(projectDirectory string) error {
-	projectsDirectory := filepath.Dir(projectDirectory)
-	teamupDirectory := filepath.Dir(projectsDirectory)
-	if err := os.MkdirAll(filepath.Dir(teamupDirectory), 0o700); err != nil {
+	info, err := os.Lstat(projectDirectory)
+	if err != nil {
 		return err
 	}
-	for _, directory := range []string{teamupDirectory, projectsDirectory, projectDirectory} {
-		created := false
-		if err := os.Mkdir(directory, 0o700); err == nil {
-			created = true
-		} else if !errors.Is(err, os.ErrExist) {
-			return err
-		}
-		info, err := os.Lstat(directory)
-		if err != nil {
-			return err
-		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || stat.Uid != uint32(os.Geteuid()) {
-			return fmt.Errorf("unsafe private directory %q", directory)
-		}
-		if created && info.Mode().Perm() != 0o700 {
-			if err := os.Chmod(directory, 0o700); err != nil {
-				return err
-			}
-		} else if !created && info.Mode().Perm() != 0o700 {
-			return fmt.Errorf("unsafe private directory mode for %q", directory)
-		}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm() != 0o700 {
+		return fmt.Errorf("unsafe private project directory %q", projectDirectory)
 	}
 	return nil
 }

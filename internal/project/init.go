@@ -25,42 +25,14 @@ func Init(ctx context.Context, selectedRoot string) (Project, error) {
 		return Project{}, &InvalidError{Path: root, Err: err}
 	}
 
-	var legacyPath string
 	if git != nil {
 		root = git.worktreeTop
-		// The old binding was shared by every linked worktree. Preserve that
-		// identity only for the primary worktree; linked worktrees now receive
-		// independent project identities regardless of initialization order.
-		if git.isPrimaryWorktree() {
-			legacyPath = legacyGitBindingPath(git)
-		}
 	}
 	target := filepath.Join(root, ".teamup", "project.json")
 
 	binding, exists, err := readBindingIfExists(target)
 	if err != nil {
 		return Project{}, err
-	}
-	var legacy Binding
-	legacyExists := false
-	if legacyPath != "" {
-		legacy, legacyExists, err = readBindingIfExists(legacyPath)
-		if err != nil {
-			return Project{}, err
-		}
-		if exists && legacyExists && !bindingBytesEqual(binding, legacy) {
-			return Project{}, &ConflictError{
-				Root:       root,
-				FirstPath:  target,
-				FirstID:    binding.ProjectID,
-				SecondPath: legacyPath,
-				SecondID:   legacy.ProjectID,
-			}
-		}
-		if !exists && legacyExists {
-			binding = legacy
-			exists = true
-		}
 	}
 	if !exists {
 		projectID, generateErr := identity.Generate("prj")
@@ -77,20 +49,6 @@ func Init(ctx context.Context, selectedRoot string) (Project, error) {
 	winner, err := publishBinding(target, binding)
 	if err != nil {
 		return Project{}, err
-	}
-	if legacyExists {
-		if !bindingBytesEqual(winner, legacy) {
-			return Project{}, &ConflictError{
-				Root:       root,
-				FirstPath:  target,
-				FirstID:    winner.ProjectID,
-				SecondPath: legacyPath,
-				SecondID:   legacy.ProjectID,
-			}
-		}
-		if err := removeLegacyBinding(legacyPath, legacy); err != nil {
-			return Project{}, err
-		}
 	}
 	return Project{Root: root, BindingPath: target, Binding: winner}, nil
 }
@@ -145,33 +103,6 @@ func ensureProjectIgnore(directory string) error {
 	}
 	if err := syncDirectory(directory); err != nil {
 		return &InvalidError{Path: directory, Err: err}
-	}
-	return nil
-}
-
-func removeLegacyBinding(path string, expected Binding) error {
-	current, exists, err := readBindingIfExists(path)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return nil
-	}
-	if !bindingBytesEqual(current, expected) {
-		return &InvalidError{Path: path, Err: errors.New("legacy binding changed during migration")}
-	}
-	parent := filepath.Dir(path)
-	if err := os.Remove(path); err != nil {
-		return &InvalidError{Path: path, Err: fmt.Errorf("remove migrated legacy binding: %w", err)}
-	}
-	if err := syncDirectory(parent); err != nil {
-		return &InvalidError{Path: parent, Err: err}
-	}
-	// Remove the old Teamup directory only when migration left it empty.
-	if err := os.Remove(parent); err == nil {
-		if syncErr := syncDirectory(filepath.Dir(parent)); syncErr != nil {
-			return &InvalidError{Path: filepath.Dir(parent), Err: syncErr}
-		}
 	}
 	return nil
 }

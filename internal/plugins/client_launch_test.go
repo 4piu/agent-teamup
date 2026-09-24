@@ -20,13 +20,17 @@ import (
 
 const clientLaunchTestProjectID = "prj_00000000000000000000000000"
 
+func clientLaunchTestSocket() string {
+	return fmt.Sprintf("@teamup-v1-u%d-%s", os.Geteuid(), clientLaunchTestProjectID)
+}
+
 func TestRegisteredClientReceivesOnlyBoundedNonSecretBootstrap(t *testing.T) {
 	registry, pluginID, output := newClientLaunchFixture(t, "exit")
 	t.Setenv("TEAMUP_AMBIENT_SECRET", "must-not-pass")
 	var stdout, stderr strings.Builder
 	err := RunRegisteredClient(context.Background(), registry, pluginID, ClientLaunchContext{
 		ProjectID: clientLaunchTestProjectID, ProjectRoot: t.TempDir(),
-		SocketPath: filepath.Join(t.TempDir(), "server.sock"),
+		SocketPath: clientLaunchTestSocket(),
 	}, &stdout, &stderr)
 	if err != nil {
 		t.Fatal(err)
@@ -51,13 +55,13 @@ func TestRegisteredClientReceivesOnlyBoundedNonSecretBootstrap(t *testing.T) {
 
 func TestRegisteredClientCancellationStopsExactChild(t *testing.T) {
 	registry, pluginID, output := newClientLaunchFixture(t, "wait")
-	projectRoot, socketRoot := t.TempDir(), t.TempDir()
+	projectRoot := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
 	go func() {
 		result <- RunRegisteredClient(ctx, registry, pluginID, ClientLaunchContext{
 			ProjectID: clientLaunchTestProjectID, ProjectRoot: projectRoot,
-			SocketPath: filepath.Join(socketRoot, "server.sock"),
+			SocketPath: clientLaunchTestSocket(),
 		}, io.Discard, io.Discard)
 	}()
 	document := waitClientHelperOutput(t, output)
@@ -77,13 +81,13 @@ func TestRegisteredClientCancellationStopsExactChild(t *testing.T) {
 
 func TestRegisteredClientCancellationEscalatesAndReapsStubbornChild(t *testing.T) {
 	registry, pluginID, output := newClientLaunchFixture(t, "ignore-term")
-	projectRoot, socketRoot := t.TempDir(), t.TempDir()
+	projectRoot := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
 	go func() {
 		result <- RunRegisteredClient(ctx, registry, pluginID, ClientLaunchContext{
 			ProjectID: clientLaunchTestProjectID, ProjectRoot: projectRoot,
-			SocketPath: filepath.Join(socketRoot, "server.sock"),
+			SocketPath: clientLaunchTestSocket(),
 		}, io.Discard, io.Discard)
 	}()
 	document := waitClientHelperOutput(t, output)
@@ -118,7 +122,7 @@ func TestClientCancellationMarksCleanupFailure(t *testing.T) {
 
 func TestRegisteredClientRejectsNonClientBeforeExecution(t *testing.T) {
 	directory := privateRegistryDirectory(t)
-	registry, err := NewRegistry(directory, ReferenceCheckerFunc(func(context.Context, string) error { return nil }))
+	registry, err := NewProjectRegistry(directory, ReferenceCheckerFunc(func(context.Context, string) error { return nil }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +140,7 @@ func TestRegisteredClientRejectsNonClientBeforeExecution(t *testing.T) {
 	}
 	err = RunRegisteredClient(context.Background(), registry, registered.Registration.PluginID, ClientLaunchContext{
 		ProjectID: clientLaunchTestProjectID, ProjectRoot: t.TempDir(),
-		SocketPath: filepath.Join(t.TempDir(), "server.sock"),
+		SocketPath: clientLaunchTestSocket(),
 	}, io.Discard, io.Discard)
 	if !errors.Is(err, ErrRegisteredPluginNotClient) {
 		t.Fatalf("non-client launch error = %v", err)
@@ -192,7 +196,7 @@ func newClientLaunchFixture(t *testing.T, mode string) (*Registry, string, strin
 	manifest["operations"] = []any{}
 	manifestPath := filepath.Join(directory, "client.json")
 	writeManifest(t, manifestPath, marshalManifest(t, manifest))
-	registry, err := NewRegistry(directory, ReferenceCheckerFunc(func(context.Context, string) error { return nil }))
+	registry, err := NewProjectRegistry(directory, ReferenceCheckerFunc(func(context.Context, string) error { return nil }))
 	if err != nil {
 		t.Fatal(err)
 	}

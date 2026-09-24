@@ -48,15 +48,16 @@ var serverHelp = map[string]helpCommand{
 }
 
 var pluginHelp = map[string]helpCommand{
-	"register":   {"teamup plugin register <manifest-path> [--replace] [--json]", "Register a user-installed plugin manifest without enabling it for this project."},
-	"unregister": {"teamup plugin unregister <plugin-id> [--json]", "Remove a user-level registration without deleting external plugin files."},
-	"list":       {"teamup plugin list [--json]", "List user-registered plugins."},
-	"enable":     {"teamup plugin enable <plugin-id> [--startup manual|with-project] [--config PATH] [--json]", "Enable a registered plugin for the current project."},
-	"disable":    {"teamup plugin disable <plugin-id> [--json]", "Disable a plugin for the current project."},
-	"status":     {"teamup plugin status [plugin-id] [--json]", "Inspect project plugin state."},
-	"run":        {"teamup plugin run <plugin-id> [--json]", "Run an enabled service or foreground client."},
-	"stop":       {"teamup plugin stop <plugin-id> [--json]", "Stop a running project service."},
-	"restart":    {"teamup plugin restart <plugin-id> [--json]", "Restart a running project service."},
+	"install": {"teamup plugin install --local BUNDLE [--json]", "Copy an explicit local plugin bundle into this project's immutable plugin store and select it. Does not enable it."},
+	"select":  {"teamup plugin select <manifest-path> [--replace] [--json]", "Select a local plugin manifest for this project without enabling it."},
+	"remove":  {"teamup plugin remove <plugin-id> [--json]", "Remove a project plugin selection without deleting external files."},
+	"list":    {"teamup plugin list [--json]", "List this project's selected plugins."},
+	"enable":  {"teamup plugin enable <plugin-id> [--startup manual|with-project] [--config PATH] [--json]", "Enable a selected plugin for the current project."},
+	"disable": {"teamup plugin disable <plugin-id> [--json]", "Disable a plugin for the current project."},
+	"status":  {"teamup plugin status [plugin-id] [--json]", "Inspect project plugin state."},
+	"run":     {"teamup plugin run <plugin-id> [--json]", "Run an enabled service or foreground client."},
+	"stop":    {"teamup plugin stop <plugin-id> [--json]", "Stop a running project service."},
+	"restart": {"teamup plugin restart <plugin-id> [--json]", "Restart a running project service."},
 }
 
 func runHelp(args []string, stdout, stderr io.Writer) int {
@@ -86,11 +87,12 @@ Usage:
 
 Commands:
   init         Initialize the current Teamup project.
+  destroy     Preview and remove this project's Teamup-owned state.
   server       Inspect and control the project chat server.
   chat         Read the room and communicate with members.
   connector    Install or remove coding-harness integrations.
-  plugin       Register and control optional components.
-  webui        Start the registered Web UI client.
+  plugin       Select and control optional components.
+  webui        Start the selected Web UI client.
   service      Inspect or invoke plugin service operations.
   diagnostics  Inspect local build, project, and connector state.
   version      Print version information.
@@ -112,6 +114,8 @@ Run 'teamup help <command>' for commands, options, and behavior.
 			return "", false
 		}
 		return "Usage:\n  teamup init [path]\n\nCreate or reuse path/.teamup/project.json and initialize the project's durable room. Git worktrees use their own worktree root.\n", true
+	case "destroy":
+		return simpleHelp(args, "teamup destroy [--dry-run|--yes]", "Preview Teamup-owned targets, then stop the project server and remove connector stubs and .teamup. Room history is deleted; native harness conversations are preserved. Without --yes, type the project ID to confirm. A dry run changes nothing.")
 	case "server":
 		return resolveCommandGroupHelp("server", "Control the current project's server lifecycle. 'up' and 'down' never change the persisted on-demand preference.", serverHelp, args[1:])
 	case "chat":
@@ -119,7 +123,7 @@ Run 'teamup help <command>' for commands, options, and behavior.
 	case "connector":
 		return resolveConnectorHelp(args[1:])
 	case "plugin":
-		return resolveCommandGroupHelp("plugin", "Register plugins at user level, then enable and operate them per project.", pluginHelp, args[1:])
+		return resolveCommandGroupHelp("plugin", "Install or select plugins for this project, then enable and operate them here.", pluginHelp, args[1:])
 	case "service":
 		if len(args) == 1 {
 			return `Usage:
@@ -136,7 +140,7 @@ effectful operations require confirmation unless --yes is supplied.
 		}
 		return resolveCommandGroupHelp("service", "Inspect or invoke public plugin service operations.", commands, args[1:])
 	case "webui":
-		return simpleHelp(args, "teamup webui", "Start the registered Teamup Web UI as a foreground client.")
+		return simpleHelp(args, "teamup webui", "Start the selected Teamup Web UI as a foreground client.")
 	case "diagnostics":
 		return simpleHelp(args, "teamup diagnostics [--json]", "Report bounded, redacted, read-only build, project, connector, and plugin diagnostics.")
 	case "version":
@@ -184,7 +188,7 @@ func commandOrder(group string) []string {
 	case "chat":
 		return []string{"members", "channels", "snapshot", "history", "inbox", "show", "acknowledge", "send", "deliveries", "delivery", "redeliver", "watch"}
 	case "plugin":
-		return []string{"register", "unregister", "list", "enable", "disable", "status", "run", "stop", "restart"}
+		return []string{"install", "select", "remove", "list", "enable", "disable", "status", "run", "stop", "restart"}
 	case "service":
 		return []string{"operations", "invoke"}
 	default:

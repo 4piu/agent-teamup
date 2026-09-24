@@ -27,7 +27,7 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	}
 	configRoot := filepath.Join(t.TempDir(), "config")
 	t.Setenv("XDG_CONFIG_HOME", configRoot)
-	configPath, err := localruntime.ProjectConfigPath(initialized.Binding.ProjectID)
+	configPath, err := localruntime.ProjectConfigPath(initialized.Root, initialized.Binding.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	}
 	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Chdir(root)
-	before := snapshotTrees(t, root, configRoot)
+	before := snapshotTrees(t, root)
 
 	code, stdout, stderr := invoke(t, []string{"diagnostics", "--json"}, nil)
 	if code != ExitOK || stderr != "" {
@@ -119,7 +119,7 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	if _, err := os.Lstat(marker); !os.IsNotExist(err) {
 		t.Fatalf("diagnostics executed a harness: %v", err)
 	}
-	if after := snapshotTrees(t, root, configRoot); !reflect.DeepEqual(after, before) {
+	if after := snapshotTrees(t, root); !reflect.DeepEqual(after, before) {
 		t.Fatalf("diagnostics mutated inspected trees\nbefore=%#v\nafter=%#v", before, after)
 	}
 
@@ -191,7 +191,7 @@ func TestDiagnosticsCollapsesMalformedAuthorizationWithoutLeakingIt(t *testing.T
 	}
 	configRoot := filepath.Join(t.TempDir(), "config")
 	t.Setenv("XDG_CONFIG_HOME", configRoot)
-	configPath, err := localruntime.ProjectConfigPath(initialized.Binding.ProjectID)
+	configPath, err := localruntime.ProjectConfigPath(initialized.Root, initialized.Binding.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -234,7 +234,7 @@ func (repository *ProjectRepository) Enable(
 	request.ConfigPath = canonicalConfigPath
 	var result EnablementResult
 	err = repository.registry.WithRegistration(ctx, pluginID, func(registration Registration) error {
-		manifest, err := LoadManifest(registration.ManifestPath)
+		manifest, err := loadSelectedManifest(registration, false)
 		if err != nil {
 			return err
 		}

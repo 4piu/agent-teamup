@@ -79,7 +79,7 @@ func NewClient(document Bootstrap) (*Client, error) {
 	transport := &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", document.SocketPath)
+			return dialVerifiedCore(ctx, document.SocketPath)
 		},
 	}
 	return &Client{document: document, http: &http.Client{Transport: transport}}, nil

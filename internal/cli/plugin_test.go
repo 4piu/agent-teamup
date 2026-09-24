@@ -2,15 +2,20 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
-func TestPluginRegistrationCLIIsRootlessAndDoesNotExecute(t *testing.T) {
+func TestPluginSelectionCLIIsProjectLocalAndDoesNotExecute(t *testing.T) {
 	root := t.TempDir()
+	withCLIPluginProject(t, root)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	pluginDirectory := filepath.Join(root, "plugin")
@@ -26,7 +31,7 @@ func TestPluginRegistrationCLIIsRootlessAndDoesNotExecute(t *testing.T) {
 	writeCLIPluginManifest(t, manifest, "fixture.service", "fixture")
 
 	var stdout, stderr bytes.Buffer
-	code := Run([]string{"plugin", "register", manifest, "--json"}, os.Getenv, &stdout, &stderr)
+	code := Run([]string{"plugin", "select", manifest, "--json"}, os.Getenv, &stdout, &stderr)
 	if code != ExitOK || stderr.Len() != 0 {
 		t.Fatalf("register exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
@@ -37,7 +42,7 @@ func TestPluginRegistrationCLIIsRootlessAndDoesNotExecute(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &registered); err != nil {
 		t.Fatal(err)
 	}
-	if registered["operation"] != "plugin.register" || registered["outcome"] != "succeeded" || registered["changed"] != true {
+	if registered["operation"] != "plugin.select" || registered["outcome"] != "succeeded" || registered["changed"] != true {
 		t.Fatalf("register JSON = %#v", registered)
 	}
 
@@ -50,8 +55,8 @@ func TestPluginRegistrationCLIIsRootlessAndDoesNotExecute(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	code = Run([]string{"plugin", "unregister", "fixture.service", "--json"}, os.Getenv, &stdout, &stderr)
-	if code != ExitOK || !strings.Contains(stdout.String(), "plugin.unregister") {
+	code = Run([]string{"plugin", "remove", "fixture.service", "--json"}, os.Getenv, &stdout, &stderr)
+	if code != ExitOK || !strings.Contains(stdout.String(), "plugin.remove") {
 		t.Fatalf("unregister exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 	for _, path := range []string{manifest, executable} {
@@ -124,6 +129,7 @@ func TestProjectPluginHumanOutputLabelsApprovedPermissionsAndDisclosures(t *test
 
 func TestPluginJSONDiagnosticsAreStructuredAndRedacted(t *testing.T) {
 	root := t.TempDir()
+	withCLIPluginProject(t, root)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	secretDirectory := filepath.Join(root, "secret-manifest-location")
@@ -135,13 +141,14 @@ func TestPluginJSONDiagnosticsAreStructuredAndRedacted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	assertPluginJSONError(t, []string{"plugin", "register", invalidManifest, "--json"}, ExitFailure, "invalid_manifest", secretDirectory)
-	assertPluginJSONError(t, []string{"plugin", "unregister", "missing.plugin", "--json"}, ExitFailure, "not_found", "")
+	assertPluginJSONError(t, []string{"plugin", "select", invalidManifest, "--json"}, ExitFailure, "invalid_manifest", secretDirectory)
+	assertPluginJSONError(t, []string{"plugin", "remove", "missing.plugin", "--json"}, ExitFailure, "not_found", "")
 	assertPluginJSONError(t, []string{"plugin", "list", "--json", "--json"}, ExitUsage, "usage_error", "")
 }
 
-func TestPluginJSONRegistrationConflict(t *testing.T) {
+func TestPluginJSONSelectionConflict(t *testing.T) {
 	root := t.TempDir()
+	withCLIPluginProject(t, root)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
 	firstDirectory := filepath.Join(root, "first")
@@ -159,10 +166,35 @@ func TestPluginJSONRegistrationConflict(t *testing.T) {
 	writeCLIPluginManifest(t, first, "fixture.service", "fixture")
 	writeCLIPluginManifest(t, second, "fixture.service", "fixture")
 	var stdout, stderr bytes.Buffer
-	if code := Run([]string{"plugin", "register", first}, os.Getenv, &stdout, &stderr); code != ExitOK {
+	if code := Run([]string{"plugin", "select", first}, os.Getenv, &stdout, &stderr); code != ExitOK {
 		t.Fatalf("initial register exit=%d stderr=%q", code, stderr.String())
 	}
-	assertPluginJSONError(t, []string{"plugin", "register", second, "--json"}, ExitFailure, "registration_conflict", secondDirectory)
+	assertPluginJSONError(t, []string{"plugin", "select", second, "--json"}, ExitFailure, "selection_conflict", secondDirectory)
+}
+
+func withCLIPluginProject(t *testing.T, root string) {
+	t.Helper()
+	if _, err := project.Init(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	if err := toolchain.Create(root, toolchain.Document{
+		FormatVersion: toolchain.FormatVersion,
+		Platform:      toolchain.Platform,
+		Core: toolchain.Core{
+			Source: "local", Version: "dev", Commit: "unknown", BuildTime: "unknown",
+			ExecutableSHA256: strings.Repeat("a", 64),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(previous) })
 }
 
 func assertPluginJSONError(t *testing.T, args []string, wantExit int, wantCode, redacted string) {

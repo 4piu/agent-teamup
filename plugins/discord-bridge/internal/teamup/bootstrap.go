@@ -109,10 +109,11 @@ func (document Bootstrap) Validate() error {
 	if document.PluginID != PluginID {
 		return fmt.Errorf("unexpected plugin identity %q", document.PluginID)
 	}
-	for name, value := range map[string]string{"socket_path": document.SocketPath, "config_path": document.ConfigPath} {
-		if !canonicalAbsolutePath(value) {
-			return fmt.Errorf("bootstrap %s is not a canonical absolute path", name)
-		}
+	if document.SocketPath != fmt.Sprintf("@teamup-v1-u%d-%s", os.Geteuid(), document.ProjectID) {
+		return errors.New("bootstrap socket_path is not the bound project abstract address")
+	}
+	if !canonicalAbsolutePath(document.ConfigPath) {
+		return errors.New("bootstrap config_path is not a canonical absolute path")
 	}
 	if document.SessionHandle == "" || len(document.SessionHandle) > 4096 || strings.IndexByte(document.SessionHandle, 0) >= 0 {
 		return errors.New("bootstrap session authority is invalid")

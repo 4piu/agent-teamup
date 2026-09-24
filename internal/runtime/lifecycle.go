@@ -18,6 +18,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 var ErrOnDemandDisabled = errors.New("on-demand activation is disabled")
@@ -57,7 +58,32 @@ func Init(ctx context.Context, path string) (project.Project, error) {
 			return project.Project{}, err
 		}
 	}
-	return project.Init(ctx, path)
+	selected, err := project.Init(ctx, path)
+	if err != nil {
+		return project.Project{}, err
+	}
+	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
+	if err != nil {
+		return project.Project{}, err
+	}
+	lock, err := localruntime.AcquireLifecycleLock(ctx, paths.LifecycleLock)
+	if err != nil {
+		return project.Project{}, err
+	}
+	defer lock.Release()
+	configPath := filepath.Join(paths.ConfigDir, "config.json")
+	config, err := readConfig(configPath)
+	if err != nil {
+		return project.Project{}, err
+	}
+	if _, err := os.Lstat(configPath); errors.Is(err, os.ErrNotExist) {
+		if err := writeConfig(configPath, config); err != nil {
+			return project.Project{}, err
+		}
+	} else if err != nil {
+		return project.Project{}, err
+	}
+	return selected, nil
 }
 
 // SetOnDemand persists the activation preference without changing a server.
@@ -211,7 +237,7 @@ func resolve(ctx context.Context, start string) (resolvedProject, error) {
 	if err != nil {
 		return resolvedProject{}, err
 	}
-	paths, err := localruntime.ResolvePaths(selected.Binding.ProjectID)
+	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
 	if err != nil {
 		return resolvedProject{}, err
 	}
@@ -228,6 +254,10 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		return Status{}, nil, err
 	}
 	defer lock.Release()
+	executable, err := selectedCoreExecutable(resolved.project.Root)
+	if err != nil {
+		return Status{}, nil, err
+	}
 	resolved.config, err = readConfig(filepath.Join(resolved.paths.ConfigDir, "config.json"))
 	if err != nil {
 		return Status{}, nil, err
@@ -267,10 +297,6 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 	if err != nil {
 		return Status{}, nil, err
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		return Status{}, nil, err
-	}
 	if options.idleGrace <= 0 {
 		options.idleGrace = DefaultIdleGrace
 	}
@@ -289,6 +315,7 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 	command.ExtraFiles = []*os.File{handshakeRead}
 	command.Env = append(os.Environ(),
 		childMarkerEnvironment+"=1",
+		childRootEnvironment+"="+resolved.project.Root,
 		childProjectEnvironment+"="+resolved.project.Binding.ProjectID,
 		childNonceEnvironment+"="+nonce,
 		childSocketEnvironment+"="+resolved.paths.SocketPath,
@@ -549,36 +576,17 @@ func postControl(ctx context.Context, socketPath, endpoint string, lockHeld bool
 
 func unixHTTPClient(socketPath string) *http.Client {
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		dialer := net.Dialer{}
-		return dialer.DialContext(ctx, "unix", socketPath)
+		return localruntime.DialVerified(ctx, socketPath)
 	}, DisableKeepAlives: true}
 	return &http.Client{Transport: transport, Timeout: 2 * time.Second}
 }
 
 func validateSocket(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || info.Mode()&os.ModeSocket == 0 || info.Mode()&os.ModeSymlink != 0 || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o077 != 0 {
-		return errors.New("unsafe Unix socket metadata")
-	}
-	return nil
+	return localruntime.ValidateSocketPath(path)
 }
 
 func cleanupSocket(path string) error {
-	_, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if err := validateSocket(path); err != nil {
-		return err
-	}
-	return os.Remove(path)
+	return validateSocket(path)
 }
 
 func cleanupPublishedFiles(socketPath, descriptorPath string) error {
@@ -601,44 +609,23 @@ func removeDescriptor(path string) error {
 }
 
 func reconcileUnpublishedSocket(ctx context.Context, path string) error {
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		_, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if err := validateSocket(path); err != nil {
-			return err
-		}
-		probeContext, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-		_, healthErr := getHealth(probeContext, path)
-		cancel()
-		if healthErr != nil && connectionRefused(healthErr) {
-			return cleanupSocket(path)
-		}
-		if time.Now().After(deadline) {
-			if healthErr == nil {
-				return errors.New("live server socket exists without a published descriptor")
-			}
-			return fmt.Errorf("ambiguous unpublished server socket: %w", healthErr)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(20 * time.Millisecond):
-		}
+	if err := validateSocket(path); err != nil {
+		return err
 	}
+	probeContext, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	_, healthErr := getHealth(probeContext, path)
+	if connectionRefused(healthErr) {
+		return nil
+	}
+	if healthErr == nil {
+		return errors.New("live server endpoint exists without a published descriptor")
+	}
+	return fmt.Errorf("ambiguous unpublished server endpoint: %w", healthErr)
 }
 
 func reconcileStaleSocket(ctx context.Context, path string) error {
-	_, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	if err := validateSocket(path); err != nil {
 		return err
 	}
 	probeContext, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
@@ -650,7 +637,7 @@ func reconcileStaleSocket(ctx context.Context, path string) error {
 	if !connectionRefused(healthErr) {
 		return fmt.Errorf("ambiguous stale server socket: %w", healthErr)
 	}
-	return cleanupSocket(path)
+	return nil
 }
 
 func connectionRefused(err error) bool {
@@ -718,6 +705,38 @@ func boolEnvironment(value bool) string {
 		return "1"
 	}
 	return "0"
+}
+
+func selectedCoreExecutable(projectRoot string) (string, error) {
+	bin := filepath.Join(projectRoot, ".teamup", "bin")
+	info, err := os.Lstat(bin)
+	if err != nil {
+		return "", fmt.Errorf("inspect project executable directory: %w", err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm() != 0o700 {
+		return "", errors.New("unsafe project executable directory")
+	}
+	selected := filepath.Join(bin, "teamup")
+	if err := toolchain.VerifyCore(projectRoot, selected); err != nil {
+		return "", fmt.Errorf("verify selected project executable: %w", err)
+	}
+	current, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	currentInfo, err := os.Stat(current)
+	if err != nil {
+		return "", err
+	}
+	selectedInfo, err := os.Stat(selected)
+	if err != nil {
+		return "", err
+	}
+	if !os.SameFile(currentInfo, selectedInfo) {
+		return "", errors.New("current executable is not the selected project executable")
+	}
+	return selected, nil
 }
 
 func abortStarted(command *exec.Cmd, paths localruntime.Paths) {

@@ -399,7 +399,7 @@ func TestGitLinkedWorktreesUseIndependentBindings(t *testing.T) {
 	}
 }
 
-func TestGitLegacyBindingMigratesToProjectDirectory(t *testing.T) {
+func TestGitLegacyBindingIsIgnored(t *testing.T) {
 	requireGit(t)
 	ctx := context.Background()
 	repository := filepath.Join(t.TempDir(), "repository")
@@ -409,7 +409,7 @@ func TestGitLegacyBindingMigratesToProjectDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyPath := legacyGitBindingPath(git)
+	legacyPath := filepath.Join(git.commonDir, "teamup", "project.json")
 	legacy := Binding{FormatVersion: 1, ProjectID: deterministicProjectID(t, 0x33)}
 	writeBinding(t, legacyPath, legacy)
 
@@ -417,14 +417,14 @@ func TestGitLegacyBindingMigratesToProjectDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Binding.ProjectID != legacy.ProjectID {
-		t.Fatalf("migrated ID = %q, want %q", got.Binding.ProjectID, legacy.ProjectID)
+	if got.Binding.ProjectID == legacy.ProjectID {
+		t.Fatalf("legacy ID was reused: %q", got.Binding.ProjectID)
 	}
 	if got.BindingPath != filepath.Join(repository, ".teamup", "project.json") {
-		t.Fatalf("migrated binding path = %q", got.BindingPath)
+		t.Fatalf("project binding path = %q", got.BindingPath)
 	}
-	if _, err := os.Lstat(legacyPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("legacy binding still exists or cannot be checked: %v", err)
+	if _, err := ReadBinding(legacyPath); err != nil {
+		t.Fatalf("legacy binding was touched: %v", err)
 	}
 }
 
@@ -438,7 +438,7 @@ func TestLinkedWorktreeDoesNotClaimLegacySharedBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyPath := legacyGitBindingPath(git)
+	legacyPath := filepath.Join(git.commonDir, "teamup", "project.json")
 	legacy := Binding{FormatVersion: 1, ProjectID: deterministicProjectID(t, 0x3a)}
 	writeBinding(t, legacyPath, legacy)
 
@@ -459,15 +459,15 @@ func TestLinkedWorktreeDoesNotClaimLegacySharedBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if primaryProject.Binding.ProjectID != legacy.ProjectID {
-		t.Fatalf("primary ID = %q, want legacy %q", primaryProject.Binding.ProjectID, legacy.ProjectID)
+	if primaryProject.Binding.ProjectID == legacy.ProjectID {
+		t.Fatalf("primary ID reused legacy %q", primaryProject.Binding.ProjectID)
 	}
-	if _, err := os.Lstat(legacyPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("legacy binding still exists or cannot be checked: %v", err)
+	if _, err := ReadBinding(legacyPath); err != nil {
+		t.Fatalf("legacy binding was touched: %v", err)
 	}
 }
 
-func TestGitLegacyMigrationRejectsConflictingProjectBinding(t *testing.T) {
+func TestGitProjectBindingWinsOverLegacyLocation(t *testing.T) {
 	requireGit(t)
 	ctx := context.Background()
 	repository := filepath.Join(t.TempDir(), "repository")
@@ -478,16 +478,18 @@ func TestGitLegacyMigrationRejectsConflictingProjectBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	canonicalPath := filepath.Join(repository, ".teamup", "project.json")
-	legacyPath := legacyGitBindingPath(git)
+	legacyPath := filepath.Join(git.commonDir, "teamup", "project.json")
 	canonical := Binding{FormatVersion: 1, ProjectID: deterministicProjectID(t, 0x44)}
 	legacy := Binding{FormatVersion: 1, ProjectID: deterministicProjectID(t, 0x55)}
 	writeBinding(t, canonicalPath, canonical)
 	writeBinding(t, legacyPath, legacy)
 
-	_, err = Init(ctx, repository)
-	var conflict *ConflictError
-	if !errors.As(err, &conflict) {
-		t.Fatalf("Init error = %T %v, want *ConflictError", err, err)
+	selected, err := Init(ctx, repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selected.Binding.ProjectID != canonical.ProjectID {
+		t.Fatalf("selected ID = %q, want %q", selected.Binding.ProjectID, canonical.ProjectID)
 	}
 	for path, want := range map[string]Binding{canonicalPath: canonical, legacyPath: legacy} {
 		got, readErr := ReadBinding(path)

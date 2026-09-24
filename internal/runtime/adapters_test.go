@@ -31,7 +31,7 @@ func TestConfigureAgentAdapterIsExactAndIdempotent(t *testing.T) {
 	if err != nil || again.Changed {
 		t.Fatalf("second add result = %+v, err %v", again, err)
 	}
-	paths, err := localruntime.ResolvePaths(initialized.Binding.ProjectID)
+	paths, err := localruntime.ResolvePaths(initialized.Root, initialized.Binding.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/localruntime"
 )
 
 const (
@@ -120,7 +121,7 @@ func resolveClientManifest(registration Registration) (Manifest, error) {
 	if registration.ComponentKind != ComponentClient {
 		return Manifest{}, ErrRegisteredPluginNotClient
 	}
-	manifest, err := LoadManifest(registration.ManifestPath)
+	manifest, err := loadSelectedManifest(registration, false)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -137,14 +138,13 @@ func validateClientLaunchContext(launch ClientLaunchContext) error {
 	if err := identity.Validate(launch.ProjectID, "prj"); err != nil {
 		return fmt.Errorf("client launch project ID: %w", err)
 	}
-	for name, value := range map[string]string{
-		"project root": launch.ProjectRoot,
-		"socket path":  launch.SocketPath,
-	} {
-		if value == "" || len(value) > MaxPluginPathBytes || strings.IndexByte(value, 0) >= 0 ||
-			!filepath.IsAbs(value) || filepath.Clean(value) != value {
-			return fmt.Errorf("client launch %s must be a canonical absolute path", name)
-		}
+	if launch.ProjectRoot == "" || len(launch.ProjectRoot) > MaxPluginPathBytes ||
+		strings.IndexByte(launch.ProjectRoot, 0) >= 0 || !filepath.IsAbs(launch.ProjectRoot) ||
+		filepath.Clean(launch.ProjectRoot) != launch.ProjectRoot {
+		return errors.New("client launch project root must be a canonical absolute path")
+	}
+	if err := localruntime.ValidateAbstractEndpoint(launch.ProjectID, os.Geteuid(), launch.SocketPath); err != nil {
+		return fmt.Errorf("client launch socket address: %w", err)
 	}
 	if launch.ConfigPath != "" {
 		if err := validateCanonicalPluginPath(launch.ConfigPath); err != nil {

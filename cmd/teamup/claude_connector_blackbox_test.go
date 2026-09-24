@@ -34,7 +34,11 @@ func TestClaudeBootstrapAndAuthorizationBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	configPath, err := localruntime.ProjectConfigPath(selected.Binding.ProjectID)
+	configPath, err := localruntime.ProjectConfigPath(selected.Root, selected.Binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configBefore, err := os.ReadFile(configPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,8 +48,9 @@ func TestClaudeBootstrapAndAuthorizationBlackBox(t *testing.T) {
 		!strings.Contains(dryRun, "Dry run only; no files were changed.") {
 		t.Fatalf("dry-run output = %s", dryRun)
 	}
-	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
-		t.Fatalf("dry run created project runtime config: %v", err)
+	configAfter, err := os.ReadFile(configPath)
+	if err != nil || !bytes.Equal(configAfter, configBefore) {
+		t.Fatalf("dry run changed project runtime config: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(projectPath, ".mcp.json")); !os.IsNotExist(err) {
 		t.Fatalf("dry run created Claude MCP config: %v", err)

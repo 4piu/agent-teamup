@@ -1,0 +1,393 @@
+// Package toolchain owns the exact, project-local core and plugin selection.
+package toolchain
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+	"syscall"
+
+	"github.com/4piu/agent-teamup/internal/project"
+)
+
+const FormatVersion = 1
+const Platform = "linux_amd64"
+const maxDocumentBytes = 1 << 20
+
+var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var idPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
+
+// Document is the complete project-local selection. An empty Plugins map is valid.
+type Document struct {
+	FormatVersion   int               `json:"format_version"`
+	Platform        string            `json:"platform"`
+	Core            Core              `json:"core"`
+	Plugins         map[string]Plugin `json:"plugins,omitempty"`
+	PluginRevisions map[string]int64  `json:"plugin_revisions,omitempty"`
+}
+
+type Core struct {
+	Source           string `json:"source"`
+	Version          string `json:"version"`
+	Commit           string `json:"commit"`
+	BuildTime        string `json:"build_time"`
+	ArchiveSHA256    string `json:"archive_sha256,omitempty"`
+	ExecutableSHA256 string `json:"executable_sha256"`
+}
+
+type Plugin struct {
+	Source           string `json:"source"`
+	Version          string `json:"version"`
+	Revision         int64  `json:"revision"`
+	ArchiveSHA256    string `json:"archive_sha256,omitempty"`
+	ExecutableSHA256 string `json:"executable_sha256,omitempty"`
+	Manifest         string `json:"manifest"`
+	ManifestSHA256   string `json:"manifest_sha256"`
+}
+
+func Path(root string) string { return filepath.Join(root, ".teamup", "toolchain.json") }
+
+// Read accepts only a regular, owned project pin with a strict v1 schema.
+func Read(root string) (Document, error) {
+	if err := validateRoot(root); err != nil {
+		return Document{}, err
+	}
+	path := Path(root)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return Document{}, err
+	}
+	if err := checkOwnedRegular(info); err != nil {
+		return Document{}, fmt.Errorf("toolchain %s: %w", path, err)
+	}
+	if info.Size() > maxDocumentBytes {
+		return Document{}, errors.New("toolchain exceeds size limit")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Document{}, err
+	}
+	if len(data) > maxDocumentBytes {
+		return Document{}, errors.New("toolchain exceeds size limit")
+	}
+	if err := rejectDuplicateKeys(data); err != nil {
+		return Document{}, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var doc Document
+	if err := decoder.Decode(&doc); err != nil {
+		return Document{}, fmt.Errorf("decode toolchain: %w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return Document{}, errors.New("toolchain has trailing data")
+	}
+	if err := doc.Validate(); err != nil {
+		return Document{}, err
+	}
+	if doc.Plugins == nil {
+		doc.Plugins = map[string]Plugin{}
+	}
+	if doc.PluginRevisions == nil {
+		doc.PluginRevisions = map[string]int64{}
+	}
+	return doc, nil
+}
+
+// Update modifies an existing selection and publishes a same-directory atomic
+// replacement. The callback runs while an exclusive project-local file lock is held.
+func Update(root string, change func(*Document) error) error {
+	if change == nil {
+		return errors.New("nil toolchain update")
+	}
+	unlock, err := lock(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	doc, err := Read(root)
+	if err != nil {
+		return err
+	}
+	original := cloneDocument(doc)
+	if err := change(&doc); err != nil {
+		return err
+	}
+	if reflect.DeepEqual(doc, original) {
+		return nil
+	}
+	return write(root, doc, false)
+}
+
+func cloneDocument(doc Document) Document {
+	clone := doc
+	clone.Plugins = make(map[string]Plugin, len(doc.Plugins))
+	for id, plugin := range doc.Plugins {
+		clone.Plugins[id] = plugin
+	}
+	clone.PluginRevisions = make(map[string]int64, len(doc.PluginRevisions))
+	for id, revision := range doc.PluginRevisions {
+		clone.PluginRevisions[id] = revision
+	}
+	return clone
+}
+
+// Create publishes the initial selection and refuses to replace an existing pin.
+func Create(root string, doc Document) error {
+	unlock, err := lock(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return write(root, doc, true)
+}
+
+func (doc Document) Validate() error {
+	if len(doc.Plugins) > 256 || len(doc.PluginRevisions) > 256 {
+		return errors.New("toolchain plugin selection limit exceeded")
+	}
+	if doc.FormatVersion != FormatVersion {
+		return fmt.Errorf("unsupported toolchain format_version %d", doc.FormatVersion)
+	}
+	if doc.Platform != Platform {
+		return fmt.Errorf("unsupported toolchain platform %q", doc.Platform)
+	}
+	if doc.Core.Source != "local" && doc.Core.Source != "release" {
+		return errors.New("invalid core source")
+	}
+	for _, value := range []string{doc.Core.Version, doc.Core.Commit, doc.Core.BuildTime} {
+		if !safeIdentity(value) {
+			return errors.New("invalid core build identity")
+		}
+	}
+	if !digestPattern.MatchString(doc.Core.ExecutableSHA256) {
+		return errors.New("invalid core executable_sha256")
+	}
+	if doc.Core.Source == "release" && !digestPattern.MatchString(doc.Core.ArchiveSHA256) {
+		return errors.New("release core requires archive_sha256")
+	}
+	if doc.Core.Source == "local" && doc.Core.ArchiveSHA256 != "" {
+		return errors.New("local core cannot claim release archive_sha256")
+	}
+	for id, plugin := range doc.Plugins {
+		if !idPattern.MatchString(id) || len(id) > 128 {
+			return fmt.Errorf("invalid plugin ID %q", id)
+		}
+		if plugin.Source != "external" && plugin.Source != "local" && plugin.Source != "release" {
+			return fmt.Errorf("plugin %q has invalid source", id)
+		}
+		if !safeIdentity(plugin.Version) {
+			return fmt.Errorf("plugin %q has invalid version", id)
+		}
+		if plugin.Revision <= 0 {
+			return fmt.Errorf("plugin %q has invalid revision", id)
+		}
+		if doc.PluginRevisions[id] != plugin.Revision {
+			return fmt.Errorf("plugin %q revision does not match ledger", id)
+		}
+		if !digestPattern.MatchString(plugin.ManifestSHA256) {
+			return fmt.Errorf("plugin %q has invalid manifest_sha256", id)
+		}
+		if plugin.Source == "release" && !digestPattern.MatchString(plugin.ArchiveSHA256) {
+			return fmt.Errorf("plugin %q requires archive_sha256", id)
+		}
+		if plugin.Source != "release" && plugin.ArchiveSHA256 != "" {
+			return fmt.Errorf("plugin %q cannot claim release archive_sha256", id)
+		}
+		if plugin.ExecutableSHA256 != "" && !digestPattern.MatchString(plugin.ExecutableSHA256) {
+			return fmt.Errorf("plugin %q has invalid executable_sha256", id)
+		}
+		if plugin.Source != "external" && !digestPattern.MatchString(plugin.ExecutableSHA256) {
+			return fmt.Errorf("managed plugin %q requires executable_sha256", id)
+		}
+		if plugin.Source == "external" && plugin.ExecutableSHA256 != "" {
+			return fmt.Errorf("external plugin %q cannot claim managed executable_sha256", id)
+		}
+		if plugin.Source == "external" {
+			if !filepath.IsAbs(plugin.Manifest) || filepath.Clean(plugin.Manifest) != plugin.Manifest {
+				return fmt.Errorf("plugin %q has unsafe external manifest path", id)
+			}
+		} else if !safeManagedManifest(plugin.Manifest) {
+			return fmt.Errorf("plugin %q has unsafe managed manifest path", id)
+		}
+	}
+	for id, revision := range doc.PluginRevisions {
+		if !idPattern.MatchString(id) || len(id) > 128 || revision <= 0 {
+			return fmt.Errorf("invalid plugin revision ledger entry %q", id)
+		}
+	}
+	return nil
+}
+
+// VerifyCore checks the selected executable bytes and embedded build identity.
+// It never falls back to another executable from PATH.
+func VerifyCore(root, executablePath string) error {
+	doc, err := Read(root)
+	if err != nil {
+		return err
+	}
+	info, err := os.Lstat(executablePath)
+	if err != nil {
+		return err
+	}
+	if err := checkOwnedRegular(info); err != nil {
+		return fmt.Errorf("core executable: %w", err)
+	}
+	if info.Mode()&0o111 == 0 {
+		return errors.New("core executable is not executable")
+	}
+	digest, err := SHA256File(executablePath)
+	if err != nil {
+		return err
+	}
+	if digest != doc.Core.ExecutableSHA256 {
+		return errors.New("core executable does not match toolchain SHA-256")
+	}
+	identity, err := ProbeCore(executablePath)
+	if err != nil {
+		return err
+	}
+	if identity.Version != doc.Core.Version || identity.Commit != doc.Core.Commit || identity.BuildTime != doc.Core.BuildTime {
+		return errors.New("core executable build identity does not match toolchain")
+	}
+	return nil
+}
+
+func SHA256File(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func safeIdentity(value string) bool {
+	if value == "" || len(value) > 256 {
+		return false
+	}
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func safeManagedManifest(path string) bool {
+	if filepath.IsAbs(path) || filepath.Clean(path) != path || strings.Contains(path, "\\") {
+		return false
+	}
+	parts := strings.Split(path, string(filepath.Separator))
+	if len(parts) < 5 || parts[0] != ".teamup" || parts[1] != "plugins" || parts[len(parts)-1] != "manifest.json" {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func validateRoot(root string) error {
+	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
+		return errors.New("project root must be a clean absolute path")
+	}
+	info, err := os.Lstat(root)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("project root is not a real directory")
+	}
+	teamup := filepath.Join(root, ".teamup")
+	info, err = os.Lstat(teamup)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New(".teamup is not a real directory")
+	}
+	if _, err := project.ReadBinding(filepath.Join(teamup, "project.json")); err != nil {
+		return fmt.Errorf("project binding: %w", err)
+	}
+	return nil
+}
+
+func checkOwnedRegular(info os.FileInfo) error {
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("path is not a regular file")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Geteuid()) {
+		return errors.New("file is not owned by current user")
+	}
+	if info.Mode().Perm()&0o022 != 0 {
+		return errors.New("file is writable by group or others")
+	}
+	return nil
+}
+
+func rejectDuplicateKeys(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	var walk func() error
+	walk = func() error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delim, ok := token.(json.Delim)
+		if !ok {
+			return nil
+		}
+		switch delim {
+		case '{':
+			seen := map[string]bool{}
+			for decoder.More() {
+				key, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				name, ok := key.(string)
+				if !ok {
+					return errors.New("invalid object key")
+				}
+				if seen[name] {
+					return fmt.Errorf("duplicate JSON key %q", name)
+				}
+				seen[name] = true
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+			_, err := decoder.Token()
+			return err
+		case '[':
+			for decoder.More() {
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+			_, err := decoder.Token()
+			return err
+		default:
+			return errors.New("unexpected JSON delimiter")
+		}
+	}
+	return walk()
+}

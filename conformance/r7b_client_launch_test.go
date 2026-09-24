@@ -9,13 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
 
-func TestR7BExternalRegisteredClientLaunch(t *testing.T) {
+func TestR7BExternalSelectedClientLaunch(t *testing.T) {
 	harness := newConformanceHarness(t)
 	harness.env = append(harness.env, "TEAMUP_AMBIENT_CLIENT_SECRET=must-not-pass")
 	clientDirectory := filepath.Join(harness.root, "fixture-client")
@@ -37,8 +38,8 @@ func TestR7BExternalRegisteredClientLaunch(t *testing.T) {
 	entrypoint["arguments"] = []any{firstOutput, "exit"}
 	manifestPath := filepath.Join(clientDirectory, "manifest.json")
 	writeExternalJSON(t, manifestPath, manifest)
-	harness.run(t, harness.root, "plugin", "register", manifestPath, "--json")
 	project := harness.project(t, "client-project")
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
 
 	if output, err := harness.runResult(project, "plugin", "enable", "teamup.webui", "--json"); err == nil ||
 		!bytes.Contains(output, []byte(`"code":"invalid_request"`)) {
@@ -67,7 +68,12 @@ func TestR7BExternalRegisteredClientLaunch(t *testing.T) {
 		entrypoint := document["entrypoint"].(map[string]any)
 		entrypoint["arguments"] = []any{secondOutput, "wait"}
 	})
-	run := exec.Command(harness.teamup, "plugin", "run", "teamup.webui", "--json")
+	if output, err := harness.runResult(project, "plugin", "run", "teamup.webui", "--json"); err == nil ||
+		!bytes.Contains(output, []byte(`"storage_unavailable"`)) {
+		t.Fatalf("changed client ran without reselection: output=%s err=%v", output, err)
+	}
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
+	run := exec.Command(harness.executableFor(project), "plugin", "run", "teamup.webui", "--json")
 	run.Dir, run.Env = project, harness.env
 	var runOutput bytes.Buffer
 	run.Stdout, run.Stderr = &runOutput, &runOutput
@@ -113,6 +119,10 @@ func TestR7BExternalRegisteredClientLaunch(t *testing.T) {
 		entrypoint := document["entrypoint"].(map[string]any)
 		entrypoint["arguments"] = []any{disabledOutput, "exit"}
 	})
+	if listed := harness.run(t, disabledProject, "plugin", "list", "--json"); !bytes.Contains(listed, []byte(`"plugins":[]`)) {
+		t.Fatalf("unselected client was visible in another project: %s", listed)
+	}
+	harness.run(t, disabledProject, "plugin", "select", manifestPath, "--json")
 	if output, err := harness.runResult(disabledProject, "plugin", "run", "teamup.webui", "--json"); err == nil ||
 		!bytes.Contains(output, []byte(`"code":"server_unavailable"`)) {
 		t.Fatalf("on-demand-disabled client output=%s err=%v", output, err)
@@ -142,7 +152,8 @@ func assertExternalClientBootstrap(t *testing.T, output externalClientOutput, pr
 		t.Fatal(err)
 	}
 	if bootstrap.ProtocolVersion != 1 || bootstrap.ProjectID == "" || bootstrap.ProjectRoot != project ||
-		bootstrap.SocketPath == "" || bootstrap.PluginID != pluginID || output.BootstrapFD != "3" || output.PID <= 1 {
+		bootstrap.SocketPath != "@teamup-v1-u"+strconv.Itoa(os.Geteuid())+"-"+bootstrap.ProjectID ||
+		bootstrap.PluginID != pluginID || output.BootstrapFD != "3" || output.PID <= 1 {
 		t.Fatalf("client output=%#v bootstrap=%#v", output, bootstrap)
 	}
 }
