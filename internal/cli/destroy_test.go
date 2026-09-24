@@ -41,15 +41,22 @@ func TestDestroyCLIRequiresConfirmationAndPreservesOutsideFile(t *testing.T) {
 	}
 	out.Reset()
 	diagnostic.Reset()
-	if code := RunWithIO([]string{"destroy"}, os.Getenv, strings.NewReader("wrong\n"), &out, &diagnostic); code != ExitOperationFailed {
-		t.Fatalf("mismatched confirmation exit %d: %s", code, diagnostic.String())
-	}
-	if _, err := os.Stat(filepath.Join(root, ".teamup", "project.json")); err != nil {
-		t.Fatalf("cancelled destroy removed project: %v", err)
+	for _, answer := range []string{"wrong\n", project.Binding.ProjectID + "\n"} {
+		out.Reset()
+		diagnostic.Reset()
+		if code := RunWithIO([]string{"destroy"}, os.Getenv, strings.NewReader(answer), &out, &diagnostic); code != ExitOperationFailed {
+			t.Fatalf("mismatched confirmation %q exit %d: %s", answer, code, diagnostic.String())
+		}
+		if !strings.Contains(out.String(), "Type yes to destroy") {
+			t.Fatalf("confirmation prompt missing: %s", out.String())
+		}
+		if _, err := os.Stat(filepath.Join(root, ".teamup", "project.json")); err != nil {
+			t.Fatalf("cancelled destroy removed project: %v", err)
+		}
 	}
 	out.Reset()
 	diagnostic.Reset()
-	if code := RunWithIO([]string{"destroy"}, os.Getenv, strings.NewReader(project.Binding.ProjectID+"\n"), &out, &diagnostic); code != ExitOK {
+	if code := RunWithIO([]string{"destroy"}, os.Getenv, strings.NewReader("yes\n"), &out, &diagnostic); code != ExitOK {
 		t.Fatalf("confirmed destroy exit %d: %s", code, diagnostic.String())
 	}
 	if _, err := os.Stat(filepath.Join(root, ".teamup")); !os.IsNotExist(err) {

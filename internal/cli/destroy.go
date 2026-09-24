@@ -57,13 +57,13 @@ func runDestroy(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	_, _ = fmt.Fprintln(stdout, "This permanently deletes Teamup room history and project state. Native harness conversations are preserved.")
 	if !yes {
-		_, _ = fmt.Fprintf(stdout, "Type project ID %s to confirm: ", plan.ProjectID)
+		_, _ = fmt.Fprint(stdout, "Type yes to destroy this Teamup project: ")
 		line, readErr := bufio.NewReader(stdin).ReadString('\n')
 		if readErr != nil && readErr != io.EOF {
 			return commandError(stderr, "read destruction confirmation", readErr)
 		}
-		if strings.TrimSpace(line) != plan.ProjectID {
-			_, _ = fmt.Fprintln(stderr, "teamup: destruction cancelled; project ID did not match")
+		if strings.TrimSpace(line) != "yes" {
+			_, _ = fmt.Fprintln(stderr, "teamup: destruction cancelled; confirmation was not yes")
 			return ExitOperationFailed
 		}
 	}

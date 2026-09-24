@@ -40,6 +40,7 @@ the selected executable or start the server. If you change your mind before
 installation, the same initiating executable can run `teamup destroy` (or
 `teamup destroy --dry-run` to preview) on that init-only project. Once a
 project executable is selected, run `destroy` through `.teamup/bin/teamup`.
+Interactive destruction asks you to type `yes` after showing the exact targets.
 
 The local binding is stored at `.teamup/project.json`, room data at
 `.teamup/data/room.sqlite3`, and the selected executable at

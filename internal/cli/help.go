@@ -126,7 +126,7 @@ plugin, Web UI, or service commands. Git worktrees use their own worktree root.
 	case "destroy":
 		return simpleHelp(args, "teamup destroy [--dry-run|--yes]", `Preview owned targets, then stop the project server and remove connector
 stubs and .teamup. Any room history is deleted; native harness conversations
-are preserved. Without --yes, type the project ID to confirm. A dry run
+are preserved. Without --yes, type yes to confirm. A dry run
 changes nothing. An init-only project can be destroyed before executable
 installation.`)
 	case "server":
