@@ -257,7 +257,7 @@ func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer
 
 func claudeConnectorUsage(stderr io.Writer, install bool) int {
 	if install {
-		return usageError(stderr, "usage: teamup connector claude install [--dry-run]")
+		return usageError(stderr, "usage: teamup connector claude install [--dry-run] [--compatibility-submit on|off]")
 	}
 	return usageError(stderr, "usage: teamup connector claude uninstall [--dry-run]")
 }

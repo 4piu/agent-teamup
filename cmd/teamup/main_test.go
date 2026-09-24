@@ -65,4 +65,50 @@ func TestExecutableBlackBox(t *testing.T) {
 	if string(enabledOutput) != "black-box\n" {
 		t.Fatalf("enabled output = %q", enabledOutput)
 	}
+
+	projectRoot := t.TempDir()
+	userFile := filepath.Join(projectRoot, "user.txt")
+	if err := os.WriteFile(userFile, []byte("preserve"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runInProject := func(args ...string) (string, error) {
+		command := exec.Command(binary, args...)
+		command.Dir = projectRoot
+		output, err := command.CombinedOutput()
+		return string(output), err
+	}
+	if output, err := runInProject("init", "."); err != nil {
+		t.Fatalf("init unpinned project: %v\n%s", err, output)
+	}
+	if output, err := runInProject("destroy", "--dry-run"); err != nil || !strings.Contains(output, "Dry run only") {
+		t.Fatalf("dry-run unpinned project: %v\n%s", err, output)
+	}
+	if output, err := runInProject("destroy", "--yes"); err != nil || !strings.Contains(output, "project destroyed") {
+		t.Fatalf("destroy unpinned project: %v\n%s", err, output)
+	}
+	if _, err := os.Lstat(filepath.Join(projectRoot, ".teamup")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("init-only state survived destroy: %v", err)
+	}
+	if data, err := os.ReadFile(userFile); err != nil || string(data) != "preserve" {
+		t.Fatalf("user file changed: %q, %v", data, err)
+	}
+	if output, err := runInProject("init", "."); err != nil {
+		t.Fatalf("reinitialize project: %v\n%s", err, output)
+	}
+	roomPath := filepath.Join(projectRoot, ".teamup", "data", "room.sqlite3")
+	if err := os.WriteFile(roomPath, []byte("state"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := runInProject("destroy", "--dry-run"); err == nil || !strings.Contains(output, "selected executable is unavailable") {
+		t.Fatalf("unpinned room state must block unselected destroy: %v\n%s", err, output)
+	}
+	if err := os.Remove(roomPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectRoot, ".teamup", "toolchain.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := runInProject("destroy", "--dry-run"); err == nil || !strings.Contains(output, "selected executable is unavailable") {
+		t.Fatalf("partial pin must block unselected destroy: %v\n%s", err, output)
+	}
 }

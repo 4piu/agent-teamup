@@ -92,7 +92,7 @@ func runPlugin(args []string, stdout, stderr io.Writer) int {
 		if jsonOutput {
 			return writePluginJSON(stdout, stderr, "plugin.remove", map[string]any{"plugin": removed})
 		}
-		_, _ = fmt.Fprintf(stdout, "Plugin %s removed from this project; external files were not removed.\n", removed.PluginID)
+		_, _ = fmt.Fprintf(stdout, "Plugin %s removed from this project; bundle files were not removed.\n", removed.PluginID)
 		return ExitOK
 	case "list":
 		jsonOutput := len(args) == 2 && args[1] == "--json"
@@ -426,7 +426,7 @@ func pluginError(err error) (code, message string) {
 	case errors.Is(err, plugins.ErrRegistrationConflict):
 		return "selection_conflict", "the plugin identity is already selected at another path; use --replace to approve replacement"
 	case errors.Is(err, plugins.ErrRegistrationNotFound):
-		return "not_found", "the plugin registration was not found"
+		return "not_found", "the plugin selection was not found"
 	case errors.Is(err, plugins.ErrPluginStillEnabled):
 		return "plugin_enabled", "the plugin is still enabled by a project"
 	default:

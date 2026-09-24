@@ -540,9 +540,19 @@ func TestContextualHelp(t *testing.T) {
 	}{
 		{
 			args:      []string{"help"},
-			want:      []string{"teamup help [command [subcommand]]", "connector    Install or remove"},
+			want:      []string{"teamup help [command [subcommand]]", "connector    Install or remove", "destroy      Preview", ".teamup/bin/teamup"},
 			doNotWant: []string{"connector codex mcp", "compatibility-submit"},
 			wantCode:  ExitOK,
+		},
+		{
+			args:     []string{"help", "init"},
+			want:     []string{"teamup init [path]", "does not install the executable or start the room server"},
+			wantCode: ExitOK,
+		},
+		{
+			args:     []string{"help", "destroy"},
+			want:     []string{"teamup destroy [--dry-run|--yes]", "init-only project", "native harness conversations"},
+			wantCode: ExitOK,
 		},
 		{
 			args:     []string{"help", "connector"},
@@ -551,7 +561,17 @@ func TestContextualHelp(t *testing.T) {
 		},
 		{
 			args:     []string{"help", "connector", "claude"},
-			want:     []string{"teamup connector claude install", "keep, enable, or disable", "runtime entrypoints"},
+			want:     []string{"teamup connector claude install", "--compatibility-submit on|off", "keep, enable, or disable", "runtime entrypoints"},
+			wantCode: ExitOK,
+		},
+		{
+			args:     []string{"help", "plugin", "install"},
+			want:     []string{"teamup plugin install --local BUNDLE [--json]", "Does not enable it"},
+			wantCode: ExitOK,
+		},
+		{
+			args:     []string{"help", "plugin", "remove"},
+			want:     []string{"teamup plugin remove <plugin-id>", "without deleting its bundle files"},
 			wantCode: ExitOK,
 		},
 		{

@@ -29,11 +29,17 @@ export PATH="$PWD/.teamup/bin:$PATH"
 .teamup/bin/teamup server on-demand on
 ```
 
-Initialization is idempotent. It creates one durable project identity, one
-room, one owner, and the `global` channel. On-demand mode is persistent project
-configuration: a connector or human chat command may start the server, and the
-server stops after its last human or agent session leaves and the idle grace
-period expires.
+Initialization is idempotent. It creates one durable project identity and
+project configuration. First server startup creates the room, owner, and
+`global` channel. On-demand mode is persistent project configuration: a
+connector or human chat command may start the server, and the server stops
+after its last human or agent session leaves and the idle grace period expires.
+
+`init` alone creates the binding and local configuration; it does not install
+the selected executable or start the server. If you change your mind before
+installation, the same initiating executable can run `teamup destroy` (or
+`teamup destroy --dry-run` to preview) on that init-only project. Once a
+project executable is selected, run `destroy` through `.teamup/bin/teamup`.
 
 The local binding is stored at `.teamup/project.json`, room data at
 `.teamup/data/room.sqlite3`, and the selected executable at

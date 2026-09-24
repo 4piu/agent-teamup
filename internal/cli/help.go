@@ -19,7 +19,7 @@ var chatHelp = map[string]helpCommand{
 	"inbox":       {"teamup chat inbox [--after N] [--at-or-before N] [--limit N] [--json]", "Read messages addressed to the current human member."},
 	"show":        {"teamup chat show MESSAGE [--json]", "Show one message and its durable metadata."},
 	"acknowledge": {"teamup chat acknowledge MESSAGE [--json]", "Advance the current human member's acknowledgement through a message."},
-	"send": {"teamup chat send --channel ID --to ID [--to ID ...] (--text TEXT|--text-file PATH|-) [message options] [delivery options] [--json]", `Create one message with explicit recipients.
+	"send": {"teamup chat send --channel ID --to ID [--to ID ...] (--text TEXT | --text-file PATH) [message options] [delivery options] [--json]", `Create one message with explicit recipients. Use --text-file - to read text from stdin.
 
 Message options:
   --format text/plain|text/markdown
@@ -42,7 +42,7 @@ Native delivery requires all three:
 var serverHelp = map[string]helpCommand{
 	"status":    {"teamup server status [--json]", "Inspect project server state without starting it."},
 	"ensure":    {"teamup server ensure [--json]", "Reuse or demand-start the project server according to its on-demand setting."},
-	"up":        {"teamup server up [-d]", "Start the server with a process-local manual hold. Use -d to detach."},
+	"up":        {"teamup server up [-d]", "Start the server with a runtime-only manual hold. Use -d to detach."},
 	"down":      {"teamup server down [--force]", "Stop the current server without changing its persisted on-demand setting."},
 	"on-demand": {"teamup server on-demand on|off", "Change whether trusted local clients may start a stopped project server."},
 }
@@ -50,7 +50,7 @@ var serverHelp = map[string]helpCommand{
 var pluginHelp = map[string]helpCommand{
 	"install": {"teamup plugin install --local BUNDLE [--json]", "Copy an explicit local plugin bundle into this project's immutable plugin store and select it. Does not enable it."},
 	"select":  {"teamup plugin select <manifest-path> [--replace] [--json]", "Select a local plugin manifest for this project without enabling it."},
-	"remove":  {"teamup plugin remove <plugin-id> [--json]", "Remove a project plugin selection without deleting external files."},
+	"remove":  {"teamup plugin remove <plugin-id> [--json]", "Remove a project plugin selection without deleting its bundle files."},
 	"list":    {"teamup plugin list [--json]", "List this project's selected plugins."},
 	"enable":  {"teamup plugin enable <plugin-id> [--startup manual|with-project] [--config PATH] [--json]", "Enable a selected plugin for the current project."},
 	"disable": {"teamup plugin disable <plugin-id> [--json]", "Disable a plugin for the current project."},
@@ -87,11 +87,11 @@ Usage:
 
 Commands:
   init         Initialize the current Teamup project.
-  destroy     Preview and remove this project's Teamup-owned state.
+  destroy      Preview and remove this project's Teamup-owned state.
   server       Inspect and control the project chat server.
   chat         Read the room and communicate with members.
   connector    Install or remove coding-harness integrations.
-  plugin       Select and control optional components.
+  plugin       Install, select, and control optional components.
   webui        Start the selected Web UI client.
   service      Inspect or invoke plugin service operations.
   diagnostics  Inspect local build, project, and connector state.
@@ -100,6 +100,8 @@ Commands:
   help         Show this index or detailed command help.
 
 Run 'teamup help <command>' for commands, options, and behavior.
+After init, install the project executable at .teamup/bin/teamup before using
+server, chat, connector, plugin, Web UI, or service commands.
 `, true
 	}
 
@@ -113,9 +115,20 @@ Run 'teamup help <command>' for commands, options, and behavior.
 		if len(args) != 1 {
 			return "", false
 		}
-		return "Usage:\n  teamup init [path]\n\nCreate or reuse path/.teamup/project.json and initialize the project's durable room. Git worktrees use their own worktree root.\n", true
+		return `Usage:
+  teamup init [path]
+
+Create or reuse the project binding and local configuration under path/.teamup.
+This does not install the executable or start the room server. Install the
+project executable at .teamup/bin/teamup before server, chat, connector,
+plugin, Web UI, or service commands. Git worktrees use their own worktree root.
+`, true
 	case "destroy":
-		return simpleHelp(args, "teamup destroy [--dry-run|--yes]", "Preview Teamup-owned targets, then stop the project server and remove connector stubs and .teamup. Room history is deleted; native harness conversations are preserved. Without --yes, type the project ID to confirm. A dry run changes nothing.")
+		return simpleHelp(args, "teamup destroy [--dry-run|--yes]", `Preview owned targets, then stop the project server and remove connector
+stubs and .teamup. Any room history is deleted; native harness conversations
+are preserved. Without --yes, type the project ID to confirm. A dry run
+changes nothing. An init-only project can be destroyed before executable
+installation.`)
 	case "server":
 		return resolveCommandGroupHelp("server", "Control the current project's server lifecycle. 'up' and 'down' never change the persisted on-demand preference.", serverHelp, args[1:])
 	case "chat":
@@ -123,7 +136,7 @@ Run 'teamup help <command>' for commands, options, and behavior.
 	case "connector":
 		return resolveConnectorHelp(args[1:])
 	case "plugin":
-		return resolveCommandGroupHelp("plugin", "Install or select plugins for this project, then enable and operate them here.", pluginHelp, args[1:])
+		return resolveCommandGroupHelp("plugin", "Install or select plugins for this project, then enable and operate them here. Local installation copies a bundle; external selection keeps its original files.", pluginHelp, args[1:])
 	case "service":
 		if len(args) == 1 {
 			return `Usage:
@@ -248,14 +261,20 @@ Run 'teamup help connector <harness>' for behavior and support boundaries.
 	if description == "" {
 		return "", false
 	}
+	installUsage := fmt.Sprintf("teamup connector %s install [--dry-run]", name)
+	additionalOptions := ""
+	if name == "claude" {
+		installUsage += " [--compatibility-submit on|off]"
+		additionalOptions = "\n\n--compatibility-submit on|off sets the idle-only tmux method explicitly,\nincluding in non-interactive installs. It is not valid for uninstall.\n"
+	}
 	return fmt.Sprintf(`Usage:
-  teamup connector %s install [--dry-run]
+  %s
   teamup connector %s uninstall [--dry-run]
 
 %s
 
 --dry-run previews project-file and adapter-authorization changes without
 writing them. Connector runtime entrypoints are installed plumbing and are not
-ordinary user commands.
-`, name, name, description), true
+ordinary user commands.%s
+`, installUsage, name, description, additionalOptions), true
 }

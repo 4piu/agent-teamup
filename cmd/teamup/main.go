@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 
 func main() {
 	if requiresProjectPin(os.Args[1:]) {
-		if err := verifySelectedInvocation(); err != nil {
+		if err := verifySelectedInvocation(os.Args[1:]); err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "teamup: project executable: %v\n", err)
 			os.Exit(cli.ExitUnavailable)
 		}
@@ -33,7 +34,7 @@ func requiresProjectPin(args []string) bool {
 	}
 }
 
-func verifySelectedInvocation() error {
+func verifySelectedInvocation(args []string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return err
@@ -43,6 +44,15 @@ func verifySelectedInvocation() error {
 		return fmt.Errorf("discover project: %w", err)
 	}
 	pinned := filepath.Join(selected.Root, ".teamup", "bin", "teamup")
+	if args[0] == "destroy" {
+		unselected, err := unselectedInitOnlyProject(selected.Root, pinned)
+		if err != nil {
+			return err
+		}
+		if unselected {
+			return nil
+		}
+	}
 	invoked, err := os.Executable()
 	if err != nil {
 		return err
@@ -62,4 +72,26 @@ func verifySelectedInvocation() error {
 		return fmt.Errorf("selected executable is invalid: %w", err)
 	}
 	return nil
+}
+
+// An initialized project has no selected binary yet. It may be destroyed
+// with the initiating executable, but the exception must not apply to a
+// partial installation or a project with room/runtime state.
+func unselectedInitOnlyProject(root, pinned string) (bool, error) {
+	for _, path := range []string{
+		toolchain.Path(root), pinned,
+		filepath.Join(root, ".teamup", "data", "room.sqlite3"),
+		filepath.Join(root, ".teamup", "data", "room.sqlite3-wal"),
+		filepath.Join(root, ".teamup", "data", "room.sqlite3-shm"),
+		filepath.Join(root, ".teamup", "data", "room.sqlite3-journal"),
+		filepath.Join(root, ".teamup", "run", "runtime.json"),
+		filepath.Join(root, ".teamup", "plugin-bundles.json"),
+	} {
+		if _, err := os.Lstat(path); err == nil {
+			return false, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return false, fmt.Errorf("inspect project selection: %w", err)
+		}
+	}
+	return true, nil
 }
