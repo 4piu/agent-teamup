@@ -1,50 +1,53 @@
 # Optional plugins
 
-Teamup's optional components are separate user-installed bundles. The base
-installer does not download, update, enable, or remove them. Registration is
-user-level trust in one local manifest path; service enablement separately
-grants one project the permissions declared by that manifest.
+The `teamup` examples below assume the selected project's `.teamup/bin` is
+first in `PATH`, as in the [quick-team guide](quick-team.md). Calling
+`.teamup/bin/teamup` explicitly is equivalent.
+
+Teamup's optional components are separate bundles selected by each project.
+The base installer does not download or enable them. A local bundle install
+copies a validated bundle into `.teamup/plugins`, records the exact selection
+in `.teamup/toolchain.json`, and leaves service enablement as a separate,
+project-specific permission decision. No user-level plugin registry is used.
 
 No release bundles are published yet because Teamup's root project license has
-not been selected. The commands below are the installation contract for those
-bundles once they are available and also apply to locally built release
-archives.
+not been selected. The current installer accepts an explicit local bundle
+directory; remote acquisition is not implemented.
 
 ## Install or update a bundle
 
-Each release bundle has an adjacent `.sha256` file. For example, from the
-directory containing a Web UI download:
+Build or unpack a first-party bundle into a directory containing
+`manifest.json`, its declared executable, `LICENSE`, and
+`THIRD_PARTY_NOTICES.txt`. From an initialized, pinned project:
 
 ```sh
-sha256sum --check teamup-webui_1.2.3_linux_amd64.tar.gz.sha256
-install -d -m 0700 "$HOME/.local/share/teamup/plugins"
-tar -xzf teamup-webui_1.2.3_linux_amd64.tar.gz \
-  -C "$HOME/.local/share/teamup/plugins"
-teamup plugin register \
-  "$HOME/.local/share/teamup/plugins/teamup-webui_1.2.3_linux_amd64/manifest.json"
+cd /absolute/path/to/project
+.teamup/bin/teamup plugin install --local /absolute/path/to/unpacked-bundle
+.teamup/bin/teamup plugin list
 ```
 
-Use `${XDG_DATA_HOME}/teamup/plugins` instead when `XDG_DATA_HOME` is set.
-The checksum detects a damaged or substituted download; it is not publisher
-authentication. Inspect the source and release provenance before trusting a
-bundle.
+The local install copies files into an immutable digest-named project path and
+selects that exact manifest. It does not execute or enable the plugin. Inspect
+the source and provenance before trusting a bundle. If using a downloaded
+archive, verify its published checksum before unpacking; a checksum alone is
+not publisher authentication.
 
-The extracted directory must remain in place after registration. Teamup stores
-its canonical manifest path and executes that registered path; it does not copy
-the files. `teamup plugin list` shows the current user-level registrations.
+The source directory can be removed after a successful local install. `plugin
+list` shows only this project's selected bundles. For local development,
+`plugin select /absolute/path/to/manifest.json` selects an external manifest
+without copying it; keep that directory in place while selected.
 
-To update, extract the new version into a new directory and register its
-manifest with `--replace`. First close a foreground client or disable/stop the
-service in every project where it is active. Keep the old directory until no
-old process uses it:
+To update, first close a foreground client or disable/stop the service in this
+project, then install the new local bundle. An enabled selection cannot be
+replaced. For an external development selection, use `--replace` explicitly:
 
 ```sh
-teamup plugin register /absolute/path/to/new/manifest.json --replace
+teamup plugin select /absolute/path/to/new/manifest.json --replace
 ```
 
 ## Web UI
 
-The Web UI is a foreground client. Register it, enter an initialized Teamup
+The Web UI is a foreground client. Install or select it, enter an initialized Teamup
 project, and run:
 
 ```sh
@@ -82,7 +85,7 @@ actual model/effort pair reported by that Codex version:
       "supported_version": "0.153.4",
       "workspace": "/absolute/path/to/project",
       "codex_binary": "/absolute/path/to/codex",
-      "teamup_binary": "/absolute/path/to/teamup",
+      "teamup_binary": "/absolute/path/to/project/.teamup/bin/teamup",
       "model": "replace-with-a-supported-model-id",
       "reasoning_effort": "low",
       "sandbox": "danger-full-access",
@@ -97,7 +100,7 @@ actual model/effort pair reported by that Codex version:
 dedicated-stdio topology. When enabled on exact `0.153.4` or `0.154.0`, the
 manager owns one private App Server while allowing Codex's native TUI to attach
 to a ready binding. Find the binding ID through `worker.list`, `worker.inspect`,
-or the Web UI, then run the registered session-manager executable directly:
+or the Web UI, then run the selected session-manager executable directly:
 
 ```sh
 /absolute/path/to/teamup-session-manager codex attach \
@@ -138,7 +141,7 @@ teamup connector claude install
       "supported_version": "2.1.278",
       "workspace": "/absolute/path/to/project",
       "claude_binary": "/absolute/path/to/claude",
-      "teamup_binary": "/absolute/path/to/teamup",
+      "teamup_binary": "/absolute/path/to/project/.teamup/bin/teamup",
       "model": "haiku",
       "reasoning_effort": "low",
       "sandbox": "danger-full-access",
@@ -172,7 +175,7 @@ teamup connector copilot install
       "supported_version": "1.0.86",
       "workspace": "/absolute/path/to/project",
       "copilot_binary": "/absolute/path/to/copilot",
-      "teamup_binary": "/absolute/path/to/teamup",
+      "teamup_binary": "/absolute/path/to/project/.teamup/bin/teamup",
       "model": "auto",
       "reasoning_effort": "low",
       "sandbox": "danger-full-access",
@@ -236,7 +239,7 @@ default. An optional `state_path` may name another canonical absolute path or a
 path relative to the configuration. Keep the configuration directory private;
 the state database is created as an owner-only regular file.
 
-After registering the bundle, enable it in the selected project:
+After installing the bundle, enable it in the selected project:
 
 ```sh
 cd /absolute/path/to/project
@@ -305,7 +308,7 @@ file itself must also be owner-owned mode `0600`:
 }
 ```
 
-Register the bundle, then from the Teamup project run:
+Install the bundle, then from the Teamup project run:
 
 ```sh
 teamup server up -d
@@ -318,21 +321,22 @@ teamup plugin status teamup.discord-bridge
 The manual server hold keeps this project reachable only for the lifetime of
 that server process. Teamup does not provide machine-reboot or crash recovery;
 use an external supervisor around foreground `teamup server up` and the normal
-registered `plugin run` path if that is required. Never put the bot token in an
+selected `plugin run` path if that is required. Never put the bot token in an
 argument, environment variable, manifest, or repository file.
 
 ## Disable or remove
 
-Disable a service separately in every project where it is enabled, then remove
-its user-level registration:
+Disable a service, then remove its selection from this project:
 
 ```sh
 teamup plugin disable teamup.session-manager
-teamup plugin unregister teamup.session-manager
+teamup plugin remove teamup.session-manager
 ```
 
-For the Web UI, close it and unregister `teamup.webui`; it has no project
-enablement. Unregistration removes only Teamup's manifest-path record. It does
-not delete extracted bundle files, configuration, state databases, provider
-credentials, or Discord resources. Remove those external files yourself only
-after confirming that no project or process still uses them.
+For the Web UI, close it and run `teamup plugin remove teamup.webui`; it has no
+project enablement. Removing a selection does not delete an external manifest
+directory, plugin configuration, provider credentials, or Discord resources.
+`teamup destroy --dry-run` previews complete project cleanup; `teamup destroy`
+requires confirmation and preserves native harness conversations. Plugin-owned
+configuration, credentials, or state deliberately placed outside `.teamup`
+are outside its deletion boundary; remove those separately if no longer needed.

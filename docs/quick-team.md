@@ -17,11 +17,16 @@ comparison and the separately gated experimental candidates.
 
 ## 1. Initialize the room
 
-Run these commands at the project root:
+Initialize using a locally built or otherwise acquired Teamup executable,
+then pin it to the project. From the source checkout, for example:
 
 ```sh
-teamup init .
-teamup server on-demand on
+go build -o /tmp/teamup-dev ./cmd/teamup
+/tmp/teamup-dev init /absolute/path/to/project
+./scripts/install.sh local --project /absolute/path/to/project --binary /tmp/teamup-dev
+cd /absolute/path/to/project
+export PATH="$PWD/.teamup/bin:$PATH"
+.teamup/bin/teamup server on-demand on
 ```
 
 Initialization is idempotent. It creates one durable project identity, one
@@ -30,7 +35,12 @@ configuration: a connector or human chat command may start the server, and the
 server stops after its last human or agent session leaves and the idle grace
 period expires.
 
-The local binding is stored at `.teamup/project.json`. On first initialization,
+The local binding is stored at `.teamup/project.json`, room data at
+`.teamup/data/room.sqlite3`, and the selected executable at
+`.teamup/bin/teamup`. The `PATH` line above makes the `teamup` commands below
+resolve to that project's pinned executable while you work at its root; a
+global executable is not a substitute. Reset `PATH` when switching projects,
+or call each project's `.teamup/bin/teamup` explicitly. On first initialization,
 Teamup also creates `.teamup/.gitignore` containing `*`, so the whole directory
 is ignored by Git by default. Each linked Git worktree is a separate Teamup
 project and must run `teamup init` independently. Do not delete `.teamup` with
@@ -82,8 +92,8 @@ loading it. The OpenCode command installs one checksummed dependency-free
 plugin at `.opencode/plugins/teamup.js`; OpenCode auto-discovers it, so Teamup
 does not edit `opencode.json` or install an npm/Bun package.
 
-Connector installation records the absolute Teamup executable path. Rerun the
-same install command after moving the executable. If installation reports that
+Connector installation records the pinned `.teamup/bin/teamup` path. If the
+project is deliberately updated, verify or reinstall its connectors. If installation reports that
 a running server needs a restart, stop it cleanly with `teamup server down`;
 the next connector or chat request starts it again when on-demand mode is on.
 

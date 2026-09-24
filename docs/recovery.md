@@ -116,57 +116,17 @@ the project location after checking OpenCode logs. A queue, steer, or
 interrupt-and-steer delivery that had crossed its native effect fence remains
 `outcome_unknown` and is not automatically retried.
 
-## Restore a pre-migration database snapshot
+## Project-local state and unsupported formats
 
-Do not use this procedure for an ordinary crash. It is only for a failed or
-unwanted schema migration when the retained
-`room.sqlite3.pre-migration.bak` file exists.
+The current room database is `.teamup/data/room.sqlite3`. The selected
+executable and its exact pin are `.teamup/bin/teamup` and
+`.teamup/toolchain.json`. There is no automatic migration or pre-migration
+snapshot restore path. If the selected executable rejects a schema, pin, or
+project identity, stop and preserve the entire `.teamup` directory for
+diagnosis. Do not reinitialize the project or substitute another room database
+to bypass the failure.
 
-The snapshot is a validated, transactionally consistent copy made immediately
-before the most recent migration batch. Restoring it discards every room
-change made after that point. Stop the server and preserve the current database
-for diagnosis before copying the snapshot:
-
-```sh
-teamup server down
-teamup server status
-```
-
-Confirm that status is `not_running`. Obtain the project ID from
-`teamup diagnostics`, then set it explicitly below:
-
-```sh
-PROJECT_ID=prj_REPLACE_WITH_PROJECT_ID
-TEAMUP_DATA_ROOT=${XDG_DATA_HOME:-"$HOME/.local/share"}
-DB_DIR="$TEAMUP_DATA_ROOT/teamup/projects/$PROJECT_ID"
-RECOVERY_DIR="$DB_DIR/recovery-$(date -u +%Y%m%dT%H%M%SZ)"
-
-test -f "$DB_DIR/room.sqlite3.pre-migration.bak"
-mkdir -m 700 -- "$RECOVERY_DIR"
-
-for name in room.sqlite3 room.sqlite3-wal room.sqlite3-shm; do
-  if test -e "$DB_DIR/$name"; then
-    mv -- "$DB_DIR/$name" "$RECOVERY_DIR/$name"
-  fi
-done
-
-cp -- "$DB_DIR/room.sqlite3.pre-migration.bak" "$DB_DIR/room.sqlite3"
-chmod 600 "$DB_DIR/room.sqlite3"
-```
-
-Keep the recovery directory and retained snapshot until the restored room has
-been verified. Start the project with a Teamup executable compatible with the
-snapshot's migration level. Starting the newer executable that caused the
-problem may immediately retry the same migration.
-
-```sh
-teamup server up -d
-teamup chat snapshot
-teamup chat history
-```
-
-If verification fails, stop and preserve all files. Do not run `teamup init`
-to manufacture a new project identity, delete the database, or copy another
-project's database into this project. Teamup verifies the durable project ID
-and fails closed on mismatches, newer schemas, changed migration checksums, and
-corruption.
+For intentional complete removal, run `.teamup/bin/teamup destroy --dry-run`
+first. `destroy` verifies owned connector entries, stops the server through its
+normal shutdown, and removes Teamup project state after confirmation. It does
+not remove native harness conversations.

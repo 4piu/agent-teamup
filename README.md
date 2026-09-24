@@ -17,10 +17,9 @@ native delivery, managed lifecycle, exact resume, and settings support across
 available and experimental profiles.
 
 Use the [recovery guide](docs/recovery.md) for server restarts, connector
-diagnosis, delivery uncertainty, or the exceptional offline restoration of a
-pre-migration database snapshot.
+diagnosis, and delivery uncertainty.
 
-Use the [optional plugins guide](docs/plugins.md) to install, register, and run
+Use the [optional plugins guide](docs/plugins.md) to install, select, and run
 the Web UI, session manager, or Discord bridge without adding them to the base
 executable.
 
@@ -34,23 +33,29 @@ go vet ./...
 go test ./...
 ```
 
-Until a first release is published, a rootless source install can place the
-development executable in the normal per-user binary directory:
+Until a first release is published, build a local development binary and pin
+it to an initialized project without requiring root:
 
 ```sh
-mkdir -p "$HOME/.local/bin"
-go build -o "$HOME/.local/bin/teamup" ./cmd/teamup
+go build -o /tmp/teamup-dev ./cmd/teamup
+/tmp/teamup-dev init /absolute/path/to/project
+./scripts/install.sh local --project /absolute/path/to/project --binary /tmp/teamup-dev
+cd /absolute/path/to/project
+.teamup/bin/teamup diagnostics
 ```
 
-The release installer remains deliberately unpublished until the repository
-has an owner-selected license. It also installs into `$HOME/.local/bin` by
-default and never requires root.
+The release installer remains unpublished until the repository has an
+owner-selected license. The local installer copies the exact executable to
+`.teamup/bin/teamup` and records its hash/build identity in
+`.teamup/toolchain.json`. Run project commands through that pinned path; an
+unselected executable fails closed. Rebuild and rerun the local installer to
+update a project deliberately.
 
 Show build metadata in human-readable or JSON form:
 
 ```sh
-go run ./cmd/teamup version
-go run ./cmd/teamup version --json
+.teamup/bin/teamup version
+.teamup/bin/teamup version --json
 ```
 
 Release builds may inject `internal/buildinfo.Version`, `Commit`, and `BuildTime` with Go linker flags. CLI command output goes to standard output; diagnostics and usage errors go to standard error. Stable process exit codes are `0` for success, `1` for an execution failure, and `2` for invalid command usage.
