@@ -12,27 +12,50 @@ import (
 
 // VerifyAcceptedPeer rejects a Unix connection not owned by this effective UID.
 func VerifyAcceptedPeer(connection *net.UnixConn) error {
+	return verifyUnixPeer(connection, uint32(os.Geteuid()), peerCredentials)
+}
+
+// VerifyDialedPeer rejects a dialed Unix peer not owned by this effective UID.
+// It must be called before writing application data to the connection.
+func VerifyDialedPeer(connection *net.UnixConn) error {
+	return verifyUnixPeer(connection, uint32(os.Geteuid()), peerCredentials)
+}
+
+type peerCredentialReader func(*net.UnixConn) (*syscall.Ucred, error)
+
+func verifyUnixPeer(connection *net.UnixConn, expected uint32, readCredentials peerCredentialReader) error {
 	if connection == nil {
-		return errors.New("local runtime: nil accepted Unix connection")
+		return errors.New("local runtime: nil Unix connection")
 	}
+	if readCredentials == nil {
+		return errors.New("local runtime: missing peer credential reader")
+	}
+	credential, err := readCredentials(connection)
+	if err != nil {
+		return fmt.Errorf("local runtime: inspect peer credentials: %w", err)
+	}
+	if credential == nil {
+		return errors.New("local runtime: missing peer credentials")
+	}
+	return verifyPeerUID(credential.Uid, expected)
+}
+
+func peerCredentials(connection *net.UnixConn) (*syscall.Ucred, error) {
 	raw, err := connection.SyscallConn()
 	if err != nil {
-		return fmt.Errorf("local runtime: access accepted connection: %w", err)
+		return nil, fmt.Errorf("access Unix connection: %w", err)
 	}
 	var credential *syscall.Ucred
 	var controlErr error
 	if err := raw.Control(func(fd uintptr) {
 		credential, controlErr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
 	}); err != nil {
-		return fmt.Errorf("local runtime: inspect peer credentials: %w", err)
+		return nil, err
 	}
 	if controlErr != nil {
-		return fmt.Errorf("local runtime: inspect peer credentials: %w", controlErr)
+		return nil, controlErr
 	}
-	if credential == nil {
-		return errors.New("local runtime: missing peer credentials")
-	}
-	return verifyPeerUID(credential.Uid, uint32(os.Geteuid()))
+	return credential, nil
 }
 
 func verifyPeerUID(peer, expected uint32) error {

@@ -3,6 +3,7 @@
 package localruntime
 
 import (
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -21,6 +22,25 @@ func TestVerifyPeerUID(t *testing.T) {
 	}
 	if err := verifyPeerUID(1001, 1000); err == nil {
 		t.Fatal("different peer UID accepted")
+	}
+}
+
+func TestVerifyUnixPeerFailsClosedWhenCredentialsAreUnavailable(t *testing.T) {
+	connection := &net.UnixConn{}
+	if err := verifyUnixPeer(connection, 1000, func(*net.UnixConn) (*syscall.Ucred, error) {
+		return nil, nil
+	}); err == nil || !strings.Contains(err.Error(), "missing peer credentials") {
+		t.Fatalf("missing credentials verification = %v", err)
+	}
+	if err := verifyUnixPeer(connection, 1000, func(*net.UnixConn) (*syscall.Ucred, error) {
+		return nil, errors.New("unavailable")
+	}); err == nil || !strings.Contains(err.Error(), "unavailable") {
+		t.Fatalf("unavailable credentials verification = %v", err)
+	}
+	if err := verifyUnixPeer(connection, 1000, func(*net.UnixConn) (*syscall.Ucred, error) {
+		return &syscall.Ucred{Uid: 1001}, nil
+	}); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("wrong credentials verification = %v", err)
 	}
 }
 
@@ -47,6 +67,9 @@ func TestVerifyAcceptedPeerRealUnixSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
+	if err := VerifyDialedPeer(client); err != nil {
+		t.Fatal(err)
+	}
 
 	select {
 	case err := <-result:
