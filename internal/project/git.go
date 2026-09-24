@@ -11,6 +11,7 @@ import (
 
 type gitProject struct {
 	worktreeTop string
+	gitDir      string
 	commonDir   string
 }
 
@@ -54,6 +55,7 @@ func inspectGit(ctx context.Context, directory string) (*gitProject, error) {
 		"rev-parse",
 		"--path-format=absolute",
 		"--show-toplevel",
+		"--git-dir",
 		"--git-common-dir",
 	)
 	command.Env = append(command.Environ(), "LC_ALL=C")
@@ -63,18 +65,22 @@ func inspectGit(ctx context.Context, directory string) (*gitProject, error) {
 	}
 
 	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
-	if len(lines) != 2 || lines[0] == "" || lines[1] == "" {
+	if len(lines) != 3 || lines[0] == "" || lines[1] == "" || lines[2] == "" {
 		return nil, fmt.Errorf("inspect git project: unexpected rev-parse output %q", output)
 	}
 	top, err := canonicalExistingDirectory(lines[0])
 	if err != nil {
 		return nil, err
 	}
-	common, err := canonicalExistingDirectory(lines[1])
+	gitDir, err := canonicalExistingDirectory(lines[1])
 	if err != nil {
 		return nil, err
 	}
-	return &gitProject{worktreeTop: top, commonDir: common}, nil
+	common, err := canonicalExistingDirectory(lines[2])
+	if err != nil {
+		return nil, err
+	}
+	return &gitProject{worktreeTop: top, gitDir: gitDir, commonDir: common}, nil
 }
 
 func isNotGitRepository(stderr []byte) bool {
@@ -93,6 +99,12 @@ func gitCommandError(operation string, err error) error {
 	return fmt.Errorf("inspect git project: %s: %w", operation, err)
 }
 
-func gitBindingPath(project *gitProject) string {
+// legacyGitBindingPath is used only to migrate bindings written before Teamup
+// standardized on the project-local .teamup directory.
+func legacyGitBindingPath(project *gitProject) string {
 	return filepath.Join(project.commonDir, "teamup", "project.json")
+}
+
+func (project *gitProject) isPrimaryWorktree() bool {
+	return project.gitDir == project.commonDir
 }

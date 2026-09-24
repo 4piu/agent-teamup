@@ -30,6 +30,13 @@ configuration: a connector or human chat command may start the server, and the
 server stops after its last human or agent session leaves and the idle grace
 period expires.
 
+The local binding is stored at `.teamup/project.json`. On first initialization,
+Teamup also creates `.teamup/.gitignore` containing `*`, so the whole directory
+is ignored by Git by default. Each linked Git worktree is a separate Teamup
+project and must run `teamup init` independently. Do not delete `.teamup` with
+commands such as `git clean -fdx`: the binding is what reconnects this workspace
+to its existing room data.
+
 For a server that must remain reachable while every member is offline, use a
 runtime-only manual hold instead:
 

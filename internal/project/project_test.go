@@ -117,6 +117,34 @@ func TestInitIsIdempotentAndUsesPrivatePermissions(t *testing.T) {
 	if got := fileInfo.Mode().Perm(); got != 0o600 {
 		t.Fatalf("binding file mode = %#o, want 0600", got)
 	}
+	ignore, err := os.ReadFile(filepath.Join(root, ".teamup", ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(ignore); got != projectIgnoreContents {
+		t.Fatalf("project ignore = %q, want %q", got, projectIgnoreContents)
+	}
+}
+
+func TestInitPreservesExistingProjectIgnore(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "project")
+	mustMkdirAll(t, filepath.Join(root, ".teamup"))
+	ignorePath := filepath.Join(root, ".teamup", ".gitignore")
+	const custom = "*\n!.gitignore\n"
+	if err := os.WriteFile(ignorePath, []byte(custom), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Init(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(ignorePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != custom {
+		t.Fatalf("project ignore = %q, want preserved %q", got, custom)
+	}
 }
 
 func TestConcurrentInitConvergesOnWinner(t *testing.T) {
@@ -304,7 +332,33 @@ func TestGitIndependentCloneDoesNotInheritBinding(t *testing.T) {
 	}
 }
 
-func TestGitLinkedWorktreesShareBinding(t *testing.T) {
+func TestGitInitUsesIgnoredProjectDirectory(t *testing.T) {
+	requireGit(t)
+	ctx := context.Background()
+	repository := filepath.Join(t.TempDir(), "repository")
+	initGitRepository(t, repository)
+	nested := filepath.Join(repository, "nested")
+	mustMkdirAll(t, nested)
+
+	project, err := Init(ctx, nested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPath := filepath.Join(repository, ".teamup", "project.json")
+	if project.BindingPath != wantPath {
+		t.Fatalf("binding path = %q, want %q", project.BindingPath, wantPath)
+	}
+	command := exec.Command("git", "-C", repository, "status", "--porcelain", "--untracked-files=all")
+	output, err := command.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(output) != 0 {
+		t.Fatalf("Teamup project directory appears in Git status:\n%s", output)
+	}
+}
+
+func TestGitLinkedWorktreesUseIndependentBindings(t *testing.T) {
 	requireGit(t)
 	ctx := context.Background()
 	base := t.TempDir()
@@ -320,15 +374,21 @@ func TestGitLinkedWorktreesShareBinding(t *testing.T) {
 	nested := filepath.Join(linked, "nested")
 	mustMkdirAll(t, nested)
 
-	linkedProject, err := Discover(ctx, nested)
+	_, err = Discover(ctx, nested)
+	var notFound *NotFoundError
+	if !errors.As(err, &notFound) {
+		t.Fatalf("linked Discover error = %T %v, want *NotFoundError", err, err)
+	}
+	linkedProject, err := Init(ctx, nested)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if linkedProject.Binding.ProjectID != mainProject.Binding.ProjectID {
-		t.Fatalf("linked ID = %q, main ID %q", linkedProject.Binding.ProjectID, mainProject.Binding.ProjectID)
+	if linkedProject.Binding.ProjectID == mainProject.Binding.ProjectID {
+		t.Fatalf("linked ID = %q, unexpectedly matches main ID", linkedProject.Binding.ProjectID)
 	}
-	if linkedProject.BindingPath != mainProject.BindingPath {
-		t.Fatalf("linked binding = %q, main binding %q", linkedProject.BindingPath, mainProject.BindingPath)
+	wantLinkedPath := filepath.Join(linked, ".teamup", "project.json")
+	if linkedProject.BindingPath != wantLinkedPath {
+		t.Fatalf("linked binding = %q, want %q", linkedProject.BindingPath, wantLinkedPath)
 	}
 	wantLinkedRoot, err := canonicalExistingDirectory(linked)
 	if err != nil {
@@ -339,48 +399,104 @@ func TestGitLinkedWorktreesShareBinding(t *testing.T) {
 	}
 }
 
-func TestEqualScopeGitAndFilesystemConflict(t *testing.T) {
+func TestGitLegacyBindingMigratesToProjectDirectory(t *testing.T) {
 	requireGit(t)
 	ctx := context.Background()
 	repository := filepath.Join(t.TempDir(), "repository")
 	initGitRepository(t, repository)
 
-	gitProject, err := Init(ctx, repository)
+	git, err := inspectGit(ctx, repository)
 	if err != nil {
 		t.Fatal(err)
 	}
-	filesystemPath := filepath.Join(repository, ".teamup", "project.json")
-	other := Binding{FormatVersion: 1, ProjectID: deterministicProjectID(t, 0x33)}
-	if other.ProjectID == gitProject.Binding.ProjectID {
-		t.Fatal("test generated duplicate IDs")
-	}
-	writeBinding(t, filesystemPath, other)
+	legacyPath := legacyGitBindingPath(git)
+	legacy := Binding{FormatVersion: 1, ProjectID: deterministicProjectID(t, 0x33)}
+	writeBinding(t, legacyPath, legacy)
 
-	_, err = Discover(ctx, repository)
-	var conflict *ConflictError
-	if !errors.As(err, &conflict) {
-		t.Fatalf("Discover error = %T %v, want *ConflictError", err, err)
+	got, err := Init(ctx, repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Binding.ProjectID != legacy.ProjectID {
+		t.Fatalf("migrated ID = %q, want %q", got.Binding.ProjectID, legacy.ProjectID)
+	}
+	if got.BindingPath != filepath.Join(repository, ".teamup", "project.json") {
+		t.Fatalf("migrated binding path = %q", got.BindingPath)
+	}
+	if _, err := os.Lstat(legacyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy binding still exists or cannot be checked: %v", err)
 	}
 }
 
-func TestEqualScopeMatchingBindingsPreferGit(t *testing.T) {
+func TestLinkedWorktreeDoesNotClaimLegacySharedBinding(t *testing.T) {
+	requireGit(t)
+	ctx := context.Background()
+	base := t.TempDir()
+	repository := filepath.Join(base, "repository")
+	initGitRepository(t, repository)
+	git, err := inspectGit(ctx, repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := legacyGitBindingPath(git)
+	legacy := Binding{FormatVersion: 1, ProjectID: deterministicProjectID(t, 0x3a)}
+	writeBinding(t, legacyPath, legacy)
+
+	linked := filepath.Join(base, "linked")
+	runGit(t, repository, "worktree", "add", "--quiet", "-b", "teamup-legacy-linked", linked)
+	linkedProject, err := Init(ctx, linked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linkedProject.Binding.ProjectID == legacy.ProjectID {
+		t.Fatal("linked worktree claimed the formerly shared project identity")
+	}
+	if _, err := ReadBinding(legacyPath); err != nil {
+		t.Fatalf("legacy binding was removed by linked initialization: %v", err)
+	}
+
+	primaryProject, err := Init(ctx, repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if primaryProject.Binding.ProjectID != legacy.ProjectID {
+		t.Fatalf("primary ID = %q, want legacy %q", primaryProject.Binding.ProjectID, legacy.ProjectID)
+	}
+	if _, err := os.Lstat(legacyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy binding still exists or cannot be checked: %v", err)
+	}
+}
+
+func TestGitLegacyMigrationRejectsConflictingProjectBinding(t *testing.T) {
 	requireGit(t)
 	ctx := context.Background()
 	repository := filepath.Join(t.TempDir(), "repository")
 	initGitRepository(t, repository)
 
-	gitProject, err := Init(ctx, repository)
+	git, err := inspectGit(ctx, repository)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeBinding(t, filepath.Join(repository, ".teamup", "project.json"), gitProject.Binding)
+	canonicalPath := filepath.Join(repository, ".teamup", "project.json")
+	legacyPath := legacyGitBindingPath(git)
+	canonical := Binding{FormatVersion: 1, ProjectID: deterministicProjectID(t, 0x44)}
+	legacy := Binding{FormatVersion: 1, ProjectID: deterministicProjectID(t, 0x55)}
+	writeBinding(t, canonicalPath, canonical)
+	writeBinding(t, legacyPath, legacy)
 
-	got, err := Discover(ctx, repository)
-	if err != nil {
-		t.Fatal(err)
+	_, err = Init(ctx, repository)
+	var conflict *ConflictError
+	if !errors.As(err, &conflict) {
+		t.Fatalf("Init error = %T %v, want *ConflictError", err, err)
 	}
-	if got.Kind != KindGit || got.BindingPath != gitProject.BindingPath {
-		t.Fatalf("matching equal-scope result = %#v, want Git binding", got)
+	for path, want := range map[string]Binding{canonicalPath: canonical, legacyPath: legacy} {
+		got, readErr := ReadBinding(path)
+		if readErr != nil {
+			t.Fatalf("ReadBinding(%q): %v", path, readErr)
+		}
+		if !bindingBytesEqual(got, want) {
+			t.Fatalf("binding at %q = %#v, want %#v", path, got, want)
+		}
 	}
 }
 

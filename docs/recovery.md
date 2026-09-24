@@ -19,6 +19,12 @@ teamup server status --json
 build, exact tested connector profiles, project bootstrap state, and adapter
 authorization without starting or contacting the server.
 
+The project identity binding is `.teamup/project.json`; the directory is
+ignored by Git through `.teamup/.gitignore`. If the binding is missing, do not
+immediately run `teamup init`: that creates a new identity and will not locate
+the prior room. Restore the original binding from a local backup or recover its
+project ID from trusted diagnostics/support evidence before making changes.
+
 ## Recover a stopped or crashed server
 
 With on-demand activation enabled:
