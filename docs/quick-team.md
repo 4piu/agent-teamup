@@ -12,6 +12,9 @@ project conversations on Linux x86-64. `teamup diagnostics`
 shows the exact evidence compiled into the installed Teamup version; it does
 not probe the harness executable in `PATH`.
 
+See the [harness support matrix](harness-support.md) for a feature-by-feature
+comparison and the separately gated experimental candidates.
+
 ## 1. Initialize the room
 
 Run these commands at the project root:

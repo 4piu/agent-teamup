@@ -59,6 +59,9 @@ or reverse proxy.
 
 ## Session manager
 
+The [harness support matrix](harness-support.md) compares the available and
+experimental profiles feature by feature.
+
 The session manager supports external Codex CLI/App Server `0.153.4` and
 `0.154.0`, Claude Code `2.1.278`, GitHub Copilot CLI `1.0.86`, and OpenCode
 `2.0.10` managed profiles on Linux x86-64. Codex support is exact-version, not

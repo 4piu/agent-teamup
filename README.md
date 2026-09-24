@@ -12,6 +12,10 @@ Use the [quick-team guide](docs/quick-team.md) to initialize one room, connect
 existing supported harness conversations, and communicate from the human CLI.
 The core needs no UI or session manager.
 
+Use the [harness support matrix](docs/harness-support.md) to compare BYOC chat,
+native delivery, managed lifecycle, exact resume, and settings support across
+available and experimental profiles.
+
 Use the [recovery guide](docs/recovery.md) for server restarts, connector
 diagnosis, delivery uncertainty, or the exceptional offline restoration of a
 pre-migration database snapshot.
