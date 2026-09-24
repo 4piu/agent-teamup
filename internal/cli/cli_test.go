@@ -530,6 +530,116 @@ func TestUsageStreamsAndExitCodes(t *testing.T) {
 	}
 }
 
+func TestContextualHelp(t *testing.T) {
+	tests := []struct {
+		args       []string
+		want       []string
+		doNotWant  []string
+		wantCode   int
+		wantStderr bool
+	}{
+		{
+			args:      []string{"help"},
+			want:      []string{"teamup help [command [subcommand]]", "connector    Install or remove"},
+			doNotWant: []string{"connector codex mcp", "compatibility-submit"},
+			wantCode:  ExitOK,
+		},
+		{
+			args:     []string{"help", "connector"},
+			want:     []string{"teamup connector <harness> install", "Harnesses:", "harness-specific questions"},
+			wantCode: ExitOK,
+		},
+		{
+			args:     []string{"help", "connector", "claude"},
+			want:     []string{"teamup connector claude install", "keep, enable, or disable", "runtime entrypoints"},
+			wantCode: ExitOK,
+		},
+		{
+			args:     []string{"help", "server", "status"},
+			want:     []string{"teamup server status [--json]", "without starting it"},
+			wantCode: ExitOK,
+		},
+		{
+			args:     []string{"help", "chat", "send"},
+			want:     []string{"teamup chat send", "--delivery-method ID", "--allow-offline-agent"},
+			wantCode: ExitOK,
+		},
+		{
+			args:       []string{"help", "missing"},
+			want:       []string{"unknown help topic"},
+			wantCode:   ExitUsage,
+			wantStderr: true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(strings.Join(test.args, "_"), func(t *testing.T) {
+			code, stdout, stderr := invoke(t, test.args, nil)
+			if code != test.wantCode {
+				t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+			}
+			output := stdout
+			if test.wantStderr {
+				output = stderr
+				if stdout != "" {
+					t.Fatalf("unexpected stdout=%q", stdout)
+				}
+			} else if stderr != "" {
+				t.Fatalf("unexpected stderr=%q", stderr)
+			}
+			for _, value := range test.want {
+				if !strings.Contains(output, value) {
+					t.Fatalf("output missing %q:\n%s", value, output)
+				}
+			}
+			for _, value := range test.doNotWant {
+				if strings.Contains(output, value) {
+					t.Fatalf("output unexpectedly contains %q:\n%s", value, output)
+				}
+			}
+		})
+	}
+}
+
+func TestClaudeInstallQuestion(t *testing.T) {
+	for input, want := range map[string]*bool{
+		"\n":        nil,
+		"keep\n":    nil,
+		"enable\n":  boolPointer(true),
+		"disable\n": boolPointer(false),
+	} {
+		var output bytes.Buffer
+		got, err := promptClaudeCompatibility(strings.NewReader(input), &output)
+		if err != nil {
+			t.Fatalf("input %q: %v", input, err)
+		}
+		if (got == nil) != (want == nil) || got != nil && *got != *want {
+			t.Fatalf("input %q returned %v, want %v", input, got, want)
+		}
+		if !strings.Contains(output.String(), "Choice [keep]") {
+			t.Fatalf("input %q prompt=%q", input, output.String())
+		}
+	}
+	if _, err := promptClaudeCompatibility(strings.NewReader("maybe\n"), io.Discard); err == nil {
+		t.Fatal("invalid Claude install choice was accepted")
+	}
+}
+
+func boolPointer(value bool) *bool { return &value }
+
+func TestConnectorUsageHidesRuntimeEntrypoints(t *testing.T) {
+	for _, harness := range []string{"amp", "claude", "codex", "copilot", "cursor", "opencode"} {
+		code, stdout, stderr := invoke(t, []string{"connector", harness}, nil)
+		if code != ExitUsage || stdout != "" || !strings.Contains(stderr, "install|uninstall [--dry-run]") {
+			t.Fatalf("%s: exit=%d stdout=%q stderr=%q", harness, code, stdout, stderr)
+		}
+		for _, internal := range []string{" mcp", " bridge", " hold", " tool"} {
+			if strings.Contains(stderr, internal) {
+				t.Fatalf("%s usage exposed runtime entrypoint %q: %s", harness, internal, stderr)
+			}
+		}
+	}
+}
+
 func TestVersionWriteFailure(t *testing.T) {
 	var stderr bytes.Buffer
 	code := Run([]string{"version", "--json"}, nil, failingWriter{}, &stderr)

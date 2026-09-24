@@ -59,11 +59,7 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 
 	switch args[0] {
 	case "help", "--help", "-h":
-		if len(args) != 1 {
-			return usageError(stderr, "help accepts no arguments")
-		}
-		writeUsage(stdout)
-		return ExitOK
+		return runHelp(args[1:], stdout, stderr)
 	case "version":
 		return runVersion(args[1:], stdout, stderr)
 	case "diagnostics":
@@ -107,7 +103,7 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 }
 
 func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) < 2 {
+	if len(args) == 0 {
 		return connectorUsage(stderr)
 	}
 	switch args[0] {
@@ -135,7 +131,7 @@ func runManagedACPConnector(name string, args []string, stdin io.Reader, stdout,
 	if !ok {
 		return connectorUsage(stderr)
 	}
-	usage := "usage: teamup connector " + name + " install|uninstall [--dry-run] | hold --session-id SESSION_ID"
+	usage := "usage: teamup connector " + name + " install|uninstall [--dry-run]"
 	if len(args) >= 1 && (args[0] == "install" || args[0] == "uninstall") {
 		install := args[0] == "install"
 		dryRun := len(args) == 2 && args[1] == "--dry-run"
@@ -183,7 +179,7 @@ func runManagedACPConnector(name string, args []string, stdin io.Reader, stdout,
 }
 
 func runAmpConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	const usage = "usage: teamup connector amp install|uninstall [--dry-run] | hold --thread-id THREAD_ID"
+	const usage = "usage: teamup connector amp install|uninstall [--dry-run]"
 	if len(args) >= 1 && (args[0] == "install" || args[0] == "uninstall") {
 		dryRun := len(args) == 2 && args[1] == "--dry-run"
 		if len(args) > 2 || len(args) == 2 && !dryRun {
@@ -228,6 +224,13 @@ func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer
 				return claudeConnectorUsage(stderr, install)
 			}
 		}
+		if install && compatibility == nil && interactiveInput(stdin) {
+			var promptErr error
+			compatibility, promptErr = promptClaudeCompatibility(stdin, stdout)
+			if promptErr != nil {
+				return commandError(stderr, "read Claude install choice", promptErr)
+			}
+		}
 		return runClaudeAuthorization(install, dryRun, compatibility, stdout, stderr)
 	}
 	if len(args) == 1 && args[0] == "mcp" {
@@ -239,7 +242,7 @@ func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer
 		return ExitOK
 	}
 	if len(args) != 7 || args[0] != "mcp" || args[1] != "--session-id" || args[3] != "--binding-id" || args[5] != "--driver-socket" {
-		return usageError(stderr, "usage: teamup connector claude install [--dry-run] [--compatibility-submit on|off] | uninstall [--dry-run] | mcp")
+		return usageError(stderr, "usage: teamup connector claude install|uninstall [--dry-run]")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -251,14 +254,14 @@ func runClaudeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer
 
 func claudeConnectorUsage(stderr io.Writer, install bool) int {
 	if install {
-		return usageError(stderr, "usage: teamup connector claude install [--dry-run] [--compatibility-submit on|off]")
+		return usageError(stderr, "usage: teamup connector claude install [--dry-run]")
 	}
 	return usageError(stderr, "usage: teamup connector claude uninstall [--dry-run]")
 }
 
 func runCodexConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
-		return usageError(stderr, "usage: teamup connector codex install|uninstall [--dry-run] | mcp")
+		return connectorHarnessUsage(stderr, "codex")
 	}
 	if args[0] == "install" || args[0] == "uninstall" {
 		dryRun := len(args) == 2 && args[1] == "--dry-run"
@@ -292,12 +295,12 @@ func runCodexConnector(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		}
 		return ExitOK
 	}
-	return usageError(stderr, "usage: teamup connector codex install|uninstall [--dry-run] | mcp")
+	return connectorHarnessUsage(stderr, "codex")
 }
 
 func runCopilotConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
-		return usageError(stderr, "usage: teamup connector copilot install|uninstall [--dry-run] | bridge")
+		return connectorHarnessUsage(stderr, "copilot")
 	}
 	if args[0] == "install" || args[0] == "uninstall" {
 		dryRun := len(args) == 2 && args[1] == "--dry-run"
@@ -325,12 +328,12 @@ func runCopilotConnector(args []string, stdin io.Reader, stdout, stderr io.Write
 		}
 		return ExitOK
 	}
-	return usageError(stderr, "usage: teamup connector copilot install|uninstall [--dry-run] | bridge")
+	return connectorHarnessUsage(stderr, "copilot")
 }
 
 func runOpenCodeConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
-		return usageError(stderr, "usage: teamup connector opencode install|uninstall [--dry-run] | bridge")
+		return connectorHarnessUsage(stderr, "opencode")
 	}
 	if args[0] == "install" || args[0] == "uninstall" {
 		dryRun := len(args) == 2 && args[1] == "--dry-run"
@@ -355,11 +358,15 @@ func runOpenCodeConnector(args []string, stdin io.Reader, stdout, stderr io.Writ
 		}
 		return ExitOK
 	}
-	return usageError(stderr, "usage: teamup connector opencode install|uninstall [--dry-run] | bridge")
+	return connectorHarnessUsage(stderr, "opencode")
 }
 
 func connectorUsage(stderr io.Writer) int {
 	return usageError(stderr, "usage: teamup connector amp|claude|codex|copilot|cursor|grok|kimi|opencode|qwen|pi ...")
+}
+
+func connectorHarnessUsage(stderr io.Writer, name string) int {
+	return usageError(stderr, "usage: teamup connector %s install|uninstall [--dry-run]", name)
 }
 
 func runClaudeAuthorization(install, dryRun bool, compatibility *bool, stdout, stderr io.Writer) int {
@@ -874,37 +881,4 @@ func runTestCommand(args []string, stdout, stderr io.Writer) int {
 func usageError(stderr io.Writer, format string, args ...any) int {
 	_, _ = fmt.Fprintf(stderr, "teamup: "+format+"\n", args...)
 	return ExitUsage
-}
-
-func writeUsage(w io.Writer) {
-	_, _ = io.WriteString(w, `Usage:
-  teamup init [path]
-  teamup server status [--json]
-  teamup server ensure [--json]
-  teamup server up [-d]
-  teamup server down [--force]
-  teamup server on-demand on|off
-  teamup chat members|channels|snapshot|history|inbox|show|acknowledge|send|deliveries|delivery|redeliver|watch
-  teamup connector codex install|uninstall [--dry-run]
-  teamup connector codex mcp
-  teamup connector claude install [--dry-run] [--compatibility-submit on|off]
-  teamup connector claude uninstall [--dry-run]
-  teamup connector copilot install|uninstall [--dry-run]
-  teamup connector copilot bridge
-  teamup connector amp|cursor|grok|kimi|qwen|pi install|uninstall [--dry-run]
-  teamup plugin register <manifest-path> [--replace] [--json]
-  teamup plugin unregister <plugin-id> [--json]
-  teamup plugin list [--json]
-  teamup plugin enable <plugin-id> [--startup manual|with-project] [--config PATH] [--json]
-  teamup plugin disable <plugin-id> [--json]
-  teamup plugin status [plugin-id] [--json]
-  teamup plugin run|stop|restart <plugin-id> [--json]
-  teamup webui
-  teamup service operations <service> [--json]
-  teamup service invoke <service> <operation-id> [--input JSON] [--idempotency-key KEY] [--correlation-id ID] [--yes] [--json]
-  teamup version [--json]
-  teamup diagnostics [--json]
-  teamup licenses
-  teamup help
-`)
 }

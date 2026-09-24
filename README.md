@@ -81,14 +81,23 @@ Users who explicitly want idle terminal submission for Claude sessions
 launched inside tmux can select the separately named compatibility method:
 
 ```sh
-teamup connector claude install --compatibility-submit on
+teamup connector claude install
 ```
 
-The compatibility method waits for Claude to be idle and reports success only after the
+Choose `enable` at the install prompt. Choose `disable` on a later install to
+remove it; `keep` preserves the current choice and is the safe default. The
+compatibility method waits for Claude to be idle and reports success only after the
 bound session's root `UserPromptSubmit` hook observes the exact Teamup delivery
-envelope. It is not a native queue or active-turn steer method. Disable it with
-the same command using `off`; an ordinary reinstall preserves the last
-explicit choice.
+envelope. It is not a native queue or active-turn steer method.
+
+The top-level help is a short command index. Contextual help provides the
+commands and options for one area without mixing in connector runtime plumbing:
+
+```sh
+teamup help connector
+teamup help connector claude
+teamup help chat send
+```
 
 Print the complete third-party terms embedded in this executable:
 

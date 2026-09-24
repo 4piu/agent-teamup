@@ -69,6 +69,10 @@ teamup connector opencode install
 The Claude command adds one ownership-marked `teamup` entry to `.mcp.json` and
 one Teamup-owned SessionStart identity-check hook to
 `.claude/settings.json`; review them with `/mcp` and `/hooks` in Claude. The
+interactive installer also asks whether to keep, enable, or disable Claude's
+optional idle-only tmux compatibility delivery method. `keep` preserves an
+existing choice and defaults to disabled on a new installation; non-interactive
+installs use that same safe behavior. The
 Codex command updates Teamup-owned blocks in `.codex/config.toml` and
 `.codex/hooks.json`; review the SessionStart hook with `/hooks` in Codex. The
 Copilot command installs the Teamup-owned project extension under
@@ -200,8 +204,9 @@ teamup chat send \
 The flag also covers an online pull-only agent. The result contains no delivery
 row, and the agent may never read it. Ask that session to check its Teamup
 inbox when timeliness matters. Users may separately select the idle-only tmux
-compatibility profile with `teamup connector claude install --compatibility-submit on`;
-it advertises `claude/compatibility-submit`, never
+compatibility profile by running `teamup connector claude install` and choosing
+`enable` at its interactive prompt. It advertises
+`claude/compatibility-submit`, never
 falls back from one delivery request to another method, and is available only
 when its exact pane proof succeeds.
 
