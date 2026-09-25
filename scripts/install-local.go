@@ -36,21 +36,38 @@ func run(args []string) error {
 		return usage()
 	}
 	flags := flag.NewFlagSet("local", flag.ContinueOnError)
-	projectRoot := flags.String("project", "", "absolute path to an initialized project")
-	selectedBinary := flags.String("binary", "", "absolute path to a local Teamup executable")
+	projectRoot := flags.String("project", "", "initialized project path (default: caller's current directory)")
+	selectedBinary := flags.String("binary", "", "path to a local Teamup executable")
 	expectedSHA := flags.String("expected-sha256", "", "expected executable SHA-256")
 	if err := flags.Parse(args[1:]); err != nil {
 		return usage()
 	}
-	if flags.NArg() != 0 || *projectRoot == "" || *selectedBinary == "" {
+	if flags.NArg() != 0 || *selectedBinary == "" {
 		return usage()
 	}
-	if !filepath.IsAbs(*projectRoot) || filepath.Clean(*projectRoot) != *projectRoot || !filepath.IsAbs(*selectedBinary) || filepath.Clean(*selectedBinary) != *selectedBinary {
-		return errors.New("--project and --binary must be clean absolute paths")
+	projectProvided := false
+	flags.Visit(func(option *flag.Flag) {
+		if option.Name == "project" {
+			projectProvided = true
+		}
+	})
+	if projectProvided && *projectRoot == "" {
+		return usage()
 	}
-	if resolved, err := filepath.EvalSymlinks(*projectRoot); err != nil || resolved != *projectRoot {
-		return errors.New("--project must be a canonical real directory")
+	callerDir, err := installerCallerDirectory()
+	if err != nil {
+		return err
 	}
+	projectInput := *projectRoot
+	if projectInput == "" {
+		projectInput = "."
+	}
+	canonicalProject, err := canonicalProjectPath(callerDir, projectInput)
+	if err != nil {
+		return err
+	}
+	*projectRoot = canonicalProject
+	*selectedBinary = resolveCallerPath(callerDir, *selectedBinary)
 	info, err := os.Lstat(*selectedBinary)
 	if err != nil {
 		return err
@@ -208,7 +225,45 @@ func run(args []string) error {
 }
 
 func usage() error {
-	return errors.New("usage: scripts/install.sh local --project /absolute/project --binary /absolute/teamup [--expected-sha256 64-hex-digest]")
+	return errors.New("usage: scripts/install.sh local [--project PATH] --binary PATH [--expected-sha256 64-hex-digest]")
+}
+
+func installerCallerDirectory() (string, error) {
+	directory := os.Getenv("TEAMUP_INSTALL_CALLER_DIR")
+	if directory == "" {
+		var err error
+		directory, err = os.Getwd()
+		if err != nil {
+			return "", fmt.Errorf("resolve caller directory: %w", err)
+		}
+	}
+	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
+		return "", errors.New("caller directory is not a clean absolute path")
+	}
+	canonical, err := filepath.EvalSymlinks(directory)
+	if err != nil || canonical != directory {
+		return "", errors.New("caller directory is not canonical")
+	}
+	return directory, nil
+}
+
+func resolveCallerPath(callerDir, path string) string {
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path)
+	}
+	return filepath.Join(callerDir, path)
+}
+
+func canonicalProjectPath(callerDir, path string) (string, error) {
+	resolved, err := filepath.EvalSymlinks(resolveCallerPath(callerDir, path))
+	if err != nil {
+		return "", fmt.Errorf("resolve --project: %w", err)
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() {
+		return "", errors.New("--project must resolve to a real directory")
+	}
+	return filepath.Clean(resolved), nil
 }
 
 func ownedExecutable(info os.FileInfo) error {

@@ -45,7 +45,11 @@ cd /absolute/path/to/project
 ```
 
 The release installer remains unpublished until the repository has an
-owner-selected license. The local installer copies the exact executable to
+owner-selected license. The current script is a source-checkout installer for
+an explicit local executable; it requires Go and does not download releases.
+`--project` defaults to the directory from which you invoke the script, and
+relative `--project` and `--binary` paths resolve from that directory. The
+local installer copies the exact executable to
 `.teamup/bin/teamup` and records its hash/build identity in
 `.teamup/toolchain.json`. Run project commands through that pinned path; an
 unselected executable fails closed. Rebuild and rerun the local installer to

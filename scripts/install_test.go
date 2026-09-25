@@ -17,7 +17,10 @@ func TestLocalProjectInstallAndUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	projectRoot := t.TempDir()
+	projectRoot := filepath.Join(t.TempDir(), "project with space")
+	if err := os.Mkdir(projectRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := project.Init(context.Background(), projectRoot); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +55,28 @@ func TestLocalProjectInstallAndUpdate(t *testing.T) {
 	}
 	if firstDoc.Core.Source != "local" || firstDoc.Core.Version != "1.2.3" {
 		t.Fatalf("unexpected first core: %+v", firstDoc.Core)
+	}
+	relativeBinary, err := filepath.Rel(projectRoot, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installFromProject := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command(filepath.Join(repo, "scripts", "install.sh"), args...)
+		cmd.Dir = projectRoot
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("install from project %v: %v\n%s", args, err, output)
+		}
+	}
+	installFromProject("local", "--project", ".", "--binary", relativeBinary)
+	installFromProject("local", "--binary", relativeBinary)
+	emptyProject := exec.Command(filepath.Join(repo, "scripts", "install.sh"), "local", "--project", "", "--binary", relativeBinary)
+	emptyProject.Dir = projectRoot
+	if output, err := emptyProject.CombinedOutput(); err == nil || !strings.Contains(string(output), "usage:") {
+		t.Fatalf("explicit empty --project was accepted: %v\n%s", err, output)
+	}
+	if err := toolchain.VerifyCore(projectRoot, target); err != nil {
+		t.Fatalf("relative/default project installation: %v", err)
 	}
 	// Emulate an interruption after the binary rename and before pin publication.
 	backup := filepath.Join(projectRoot, ".teamup", "bin", ".teamup-backup-test")

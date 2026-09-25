@@ -29,6 +29,14 @@ export PATH="$PWD/.teamup/bin:$PATH"
 .teamup/bin/teamup server on-demand on
 ```
 
+The current script installs an explicit local build, not a published release.
+It requires Go and the source checkout. `--project` may be relative and
+defaults to the directory where you invoke the script; `--binary` may also be
+relative. Both are resolved from your invoking directory even though the
+script runs its Go code from the source checkout. For example, from an
+initialized project root, invoke the checkout's installer with
+`/path/to/agent-teamup/scripts/install.sh local --binary /tmp/teamup-dev`.
+
 Initialization is idempotent. It creates one durable project identity and
 project configuration. First server startup creates the room, owner, and
 `global` channel. On-demand mode is persistent project configuration: a
