@@ -47,10 +47,10 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 		output, err := command.CombinedOutput()
 		return string(output), err
 	}
-	if output, err := run(projectRoot, manager, "help", "install"); err != nil || !strings.Contains(output, "teamup install") {
+	if output, err := run(projectRoot, manager, "help", "install"); err != nil || !strings.Contains(output, "teamup install") || !strings.Contains(output, "--sha256") {
 		t.Fatalf("standalone help: %v\n%s", err, output)
 	}
-	if output, err := run(projectRoot, manager, "help", "enable"); err != nil || !strings.Contains(output, "teamup enable") {
+	if output, err := run(projectRoot, manager, "help", "enable"); err != nil || !strings.Contains(output, "teamup enable") || !strings.Contains(output, "--startup") {
 		t.Fatalf("standalone enable help: %v\n%s", err, output)
 	}
 	if output, err := run(projectRoot, manager, "install"); err == nil || !strings.Contains(output, "usage: teamup install") {
@@ -62,7 +62,7 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(projectRoot, ".teamup", "toolchain.json")); !os.IsNotExist(err) {
 		t.Fatalf("init unexpectedly selected a core: %v", err)
 	}
-	if output, err := run(projectRoot, manager, "version", "--json"); err != nil || !strings.Contains(output, `"core_status":"not_installed"`) {
+	if output, err := run(projectRoot, manager, "version", "--json"); err != nil || !strings.Contains(output, `"schema_version":1`) || !strings.Contains(output, `"core_status":"not_installed"`) {
 		t.Fatalf("init-only version: %v\n%s", err, output)
 	}
 	if output, err := run(projectRoot, manager, "plugin", "list", "--json"); err == nil || !strings.Contains(output, "selected core is unavailable") {

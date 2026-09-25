@@ -107,7 +107,7 @@ expected_json="{\"name\":\"teamup\",\"version\":\"${version}\",\"commit\":\"${co
 actual_json=$($binary version --json)
 [[ $actual_json == "$expected_json" ]] || fail "built executable reports unexpected version metadata"
 manager_json=$(cd -- "$work_dir" && "$manager" version --json)
-expected_manager_json="{\"manager\":$expected_json,\"core_status\":\"no_project\"}"
+expected_manager_json="{\"schema_version\":1,\"manager\":$expected_json,\"core_status\":\"no_project\"}"
 [[ $manager_json == "$expected_manager_json" ]] || fail "built standalone manager reports unexpected version metadata"
 $binary licenses >"$work_dir/embedded-notices"
 cmp -s "$repo_dir/internal/notices/THIRD_PARTY_NOTICES.txt" "$work_dir/embedded-notices" ||

@@ -60,7 +60,20 @@ func runHelp(args []string) error {
 	case "init":
 		page = "Usage: teamup init [path]\n\nCreate or reuse a project binding. No core is installed or server started.\n"
 	case "install":
-		page = "Usage: teamup install <core@version|plugin@version|local-path|https-url> [--sha256 DIGEST]\n\nInstall and pin one artifact for the current project. Installation does not enable a plugin.\n"
+		page = `Usage:
+  teamup install core@latest
+  teamup install core@VERSION
+  teamup install webui@VERSION
+  teamup install <local-path>
+  teamup install <https-url> [--sha256 DIGEST]
+
+Install and pin one artifact in an initialized project. Local paths may name
+a core executable, plugin bundle directory, or package archive. First-party
+release checksums are fetched automatically. --sha256 is optional for an
+explicit HTTPS URL; without it, the downloaded hash is pinned but the
+publisher is not independently verified. Installing a plugin does not enable
+or launch it.
+`
 	case "destroy":
 		page = "Usage: teamup destroy [--dry-run|--yes]\n\nPreview and remove project-owned state after confirmation. Native harness conversations are preserved.\n"
 	case "version":
@@ -69,8 +82,10 @@ func runHelp(args []string) error {
 		page = "Usage: teamup licenses\n\nShow manager third-party notices.\n"
 	case "help":
 		page = "Usage: teamup help [command [subcommand...]]\n\nShow manager help without a project or core.\n"
-	case "enable", "disable":
-		page = "Usage: teamup " + args[0] + " <plugin-id>\n\nChange enablement of a selected service or connector plugin.\n"
+	case "enable":
+		page = "Usage: teamup enable <plugin-id> [--startup manual|with-project] [--config PATH] [--json]\n\nEnable a selected service or connector plugin in this project.\n"
+	case "disable":
+		page = "Usage: teamup disable <plugin-id> [--json]\n\nDisable a selected service or connector plugin in this project.\n"
 	case "server", "chat", "connector", "plugin", "webui", "service", "diagnostics":
 		return dispatch(append([]string{"help"}, args...))
 	default:
@@ -85,10 +100,11 @@ func runVersion(args []string) error {
 		return usageError("usage: teamup version [--json]")
 	}
 	result := struct {
-		Manager buildinfo.Info  `json:"manager"`
-		Core    *buildinfo.Info `json:"core,omitempty"`
-		Status  string          `json:"core_status"`
-	}{Manager: buildinfo.Current(), Status: "no_project"}
+		SchemaVersion int             `json:"schema_version"`
+		Manager       buildinfo.Info  `json:"manager"`
+		Core          *buildinfo.Info `json:"core,omitempty"`
+		Status        string          `json:"core_status"`
+	}{SchemaVersion: 1, Manager: buildinfo.Current(), Status: "no_project"}
 	if selected, err := currentProject(); err == nil {
 		path := corePath(selected.Root)
 		if _, err := os.Lstat(toolchain.Path(selected.Root)); errors.Is(err, os.ErrNotExist) {
@@ -345,8 +361,14 @@ func runDestroy(args []string) error {
 	for _, arg := range args {
 		switch arg {
 		case "--dry-run":
+			if dryRun {
+				return usageError("--dry-run was specified more than once")
+			}
 			dryRun = true
 		case "--yes":
+			if yes {
+				return usageError("--yes was specified more than once")
+			}
 			yes = true
 		default:
 			return usageError("usage: teamup destroy [--dry-run|--yes]")
@@ -382,7 +404,8 @@ func runDestroy(args []string) error {
 	if err != nil || string(data) != "*\n" {
 		return errors.New("init-only destruction refused: project ignore differs from Teamup default")
 	}
-	_, _ = fmt.Fprintf(os.Stdout, "Remove init-only Teamup state at %s (native conversations unaffected).\n", state)
+	_, _ = fmt.Fprintf(os.Stdout, "Remove init-only Teamup state at %s (native conversations unaffected):\n", state)
+	_, _ = fmt.Fprintf(os.Stdout, "  remove %s\n  remove %s\n  remove %s\n", filepath.Join(state, "project.json"), ignore, state)
 	if dryRun {
 		return nil
 	}
