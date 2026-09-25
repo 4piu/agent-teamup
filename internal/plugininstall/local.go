@@ -34,11 +34,25 @@ type Result struct {
 	Changed      bool
 }
 
+// Source identifies how an already validated bundle was acquired. Archive
+// digests are recorded only for downloaded packages; the immutable bundle
+// digest remains the local installed-artifact identity.
+type Source struct {
+	Kind          string
+	Reference     string
+	ArchiveSHA256 string
+}
+
 // InstallLocal copies an explicit local bundle into an immutable project-owned
 // directory and selects it. It does not execute or enable the plugin. A changed
 // selection must be unreferenced according to references; callers should use
 // the project's plugin reference checker.
 func InstallLocal(ctx context.Context, projectRoot, bundlePath string, references plugins.ReferenceChecker) (Result, error) {
+	return InstallBundle(ctx, projectRoot, bundlePath, references, Source{Kind: "local"})
+}
+
+// InstallBundle copies and selects a local or downloaded plugin bundle.
+func InstallBundle(ctx context.Context, projectRoot, bundlePath string, references plugins.ReferenceChecker, sourceInfo Source) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -48,7 +62,8 @@ func InstallLocal(ctx context.Context, projectRoot, bundlePath string, reference
 	if bundlePath == "" {
 		return Result{}, errors.New("explicit local plugin bundle path is required")
 	}
-	if _, err := toolchain.Read(projectRoot); err != nil {
+	selection, err := toolchain.Read(projectRoot)
+	if err != nil {
 		return Result{}, fmt.Errorf("read project toolchain: %w", err)
 	}
 	if err := checkDirectory(filepath.Join(projectRoot, ".teamup")); err != nil {
@@ -120,8 +135,16 @@ func InstallLocal(ctx context.Context, projectRoot, bundlePath string, reference
 	finalDir := filepath.Join(pluginsRoot, manifest.PluginID, manifest.PluginVersion, digest)
 	ledgerKey := filepath.Join("plugins", manifest.PluginID, manifest.PluginVersion, digest)
 	manifestRel := filepath.Join(".teamup", "plugins", manifest.PluginID, manifest.PluginVersion, digest, "manifest.json")
-	next := toolchain.Plugin{Source: "local", Version: manifest.PluginVersion, Manifest: manifestRel,
+	next := toolchain.Plugin{Source: sourceInfo.Kind, SourceRef: sourceInfo.Reference,
+		ArchiveSHA256: sourceInfo.ArchiveSHA256, Version: manifest.PluginVersion, Manifest: manifestRel,
 		ManifestSHA256: manifestSHA, ExecutableSHA256: executableSHA}
+	// Reject invalid source metadata before touching selection state.
+	next.Revision = 1
+	selection.Plugins[manifest.PluginID] = next
+	selection.PluginRevisions[manifest.PluginID] = 1
+	if err := selection.Validate(); err != nil {
+		return Result{}, fmt.Errorf("invalid plugin artifact source: %w", err)
+	}
 	result := Result{PluginID: manifest.PluginID, Version: manifest.PluginVersion, ManifestPath: filepath.Join(finalDir, "manifest.json"), Digest: digest}
 	err = toolchain.Update(projectRoot, func(document *toolchain.Document) error {
 		if err := ctx.Err(); err != nil {
@@ -232,7 +255,8 @@ func InstallLocal(ctx context.Context, projectRoot, bundlePath string, reference
 }
 
 func sameArtifact(current, next toolchain.Plugin) bool {
-	return current.Source == next.Source && current.Version == next.Version && current.Manifest == next.Manifest &&
+	return current.Source == next.Source && current.SourceRef == next.SourceRef && current.ArchiveSHA256 == next.ArchiveSHA256 &&
+		current.Version == next.Version && current.Manifest == next.Manifest &&
 		current.ManifestSHA256 == next.ManifestSHA256 && current.ExecutableSHA256 == next.ExecutableSHA256
 }
 

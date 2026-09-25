@@ -6,7 +6,7 @@ usage() {
   cat >&2 <<'EOF'
 Usage: scripts/build-release.sh VERSION COMMIT SOURCE_DATE_EPOCH OUTPUT_DIR
 
-Build the deterministic Linux x86-64 Teamup base release artifact.
+Build separate deterministic Linux x86-64 Teamup manager and core artifacts.
 
 VERSION must be an unprefixed semantic version such as 1.2.3 or 1.2.3-rc.1.
 COMMIT must be the full lowercase 40-character Git commit.
@@ -61,11 +61,13 @@ fi
 
 build_time=$(date -u -d "@$source_epoch" '+%Y-%m-%dT%H:%M:%SZ') ||
   fail "SOURCE_DATE_EPOCH is outside the supported date range"
-artifact="teamup_${version}_linux_amd64.tar.gz"
+manager_artifact="teamup_${version}_linux_amd64.tar.gz"
+core_artifact="teamup-core_${version}_linux_amd64.tar.gz"
 
 mkdir -p -- "$output_dir"
 output_dir=$(CDPATH= cd -- "$output_dir" && pwd)
-[[ ! -e $output_dir/$artifact ]] || fail "output already exists: $output_dir/$artifact"
+[[ ! -e $output_dir/$manager_artifact ]] || fail "output already exists: $output_dir/$manager_artifact"
+[[ ! -e $output_dir/$core_artifact ]] || fail "output already exists: $output_dir/$core_artifact"
 [[ ! -e $output_dir/SHA256SUMS ]] || fail "output already exists: $output_dir/SHA256SUMS"
 
 work_dir=$(mktemp -d "${TMPDIR:-/tmp}/teamup-release.XXXXXXXX")
@@ -114,7 +116,8 @@ expected_json="{\"name\":\"teamup\",\"version\":\"${version}\",\"commit\":\"${co
 actual_json=$($binary version --json)
 [[ $actual_json == "$expected_json" ]] || fail "built executable reports unexpected version metadata"
 manager_json=$(cd -- "$work_dir" && "$manager" version --json)
-[[ $manager_json == "$expected_json" ]] || fail "built manager did not launch its adjacent core"
+expected_manager_json="{\"manager\":$expected_json,\"core_status\":\"no_project\"}"
+[[ $manager_json == "$expected_manager_json" ]] || fail "built standalone manager reports unexpected version metadata"
 $binary licenses >"$work_dir/embedded-notices"
 cmp -s "$repo_dir/internal/notices/THIRD_PARTY_NOTICES.txt" "$work_dir/embedded-notices" ||
   fail "built executable reports unexpected third-party notices"
@@ -134,7 +137,7 @@ if ldd "$manager" >"$work_dir/manager-ldd.stdout" 2>"$work_dir/manager-ldd.stder
   fail "built manager unexpectedly has dynamic dependencies"
 fi
 
-archive_tmp=$work_dir/$artifact
+manager_archive_tmp=$work_dir/$manager_artifact
 TZ=UTC tar \
   --sort=name \
   --format=ustar \
@@ -144,18 +147,32 @@ TZ=UTC tar \
   --mode=0755 \
   --mtime="@$source_epoch" \
   -C "$stage_dir" \
-  -cf - teamup teamup-core | gzip -n -9 >"$archive_tmp"
+  -cf - teamup | gzip -n -9 >"$manager_archive_tmp"
+
+core_archive_tmp=$work_dir/$core_artifact
+TZ=UTC tar \
+  --sort=name \
+  --format=ustar \
+  --owner=0 \
+  --group=0 \
+  --numeric-owner \
+  --mode=0755 \
+  --mtime="@$source_epoch" \
+  -C "$stage_dir" \
+  -cf - teamup-core | gzip -n -9 >"$core_archive_tmp"
 
 checksum_tmp=$work_dir/SHA256SUMS
 (
   cd -- "$work_dir"
-  sha256sum "$artifact" >SHA256SUMS
+  sha256sum "$manager_artifact" "$core_artifact" >SHA256SUMS
 )
 
-mv -- "$archive_tmp" "$output_dir/$artifact"
+mv -- "$manager_archive_tmp" "$output_dir/$manager_artifact"
+mv -- "$core_archive_tmp" "$output_dir/$core_artifact"
 mv -- "$checksum_tmp" "$output_dir/SHA256SUMS"
 trap - EXIT HUP INT TERM
 rm -rf -- "$work_dir"
 
-printf '%s\n' "$output_dir/$artifact"
+printf '%s\n' "$output_dir/$manager_artifact"
+printf '%s\n' "$output_dir/$core_artifact"
 printf '%s\n' "$output_dir/SHA256SUMS"

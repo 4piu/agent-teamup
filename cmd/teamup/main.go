@@ -2,17 +2,27 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/4piu/agent-teamup/internal/cli"
+	"github.com/4piu/agent-teamup/internal/management"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "__management" {
+		if err := runManagement(os.Args[2:]); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "teamup-core management: %v\n", err)
+			os.Exit(cli.ExitFailure)
+		}
+		return
+	}
 	if requiresProjectPin(os.Args[1:]) {
 		if err := verifySelectedInvocation(os.Args[1:]); err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "teamup: project executable: %v\n", err)
@@ -20,6 +30,25 @@ func main() {
 		}
 	}
 	os.Exit(cli.Run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+}
+
+func runManagement(args []string) error {
+	if len(args) == 1 && args[0] == "info" {
+		return json.NewEncoder(os.Stdout).Encode(management.CurrentCore())
+	}
+	if len(args) == 2 && args[0] == "check-plugin-unreferenced" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		selected, err := project.Discover(context.Background(), cwd)
+		if err != nil {
+			return err
+		}
+		return plugins.NewProjectReferenceChecker(selected.Root, selected.Binding.ProjectID).
+			CheckPluginUnreferenced(context.Background(), args[1])
+	}
+	return errors.New("unknown management command")
 }
 
 func requiresProjectPin(args []string) bool {

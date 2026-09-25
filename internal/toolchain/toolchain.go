@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -37,6 +38,7 @@ type Document struct {
 
 type Core struct {
 	Source           string `json:"source"`
+	SourceRef        string `json:"source_ref,omitempty"`
 	Version          string `json:"version"`
 	Commit           string `json:"commit"`
 	BuildTime        string `json:"build_time"`
@@ -46,6 +48,7 @@ type Core struct {
 
 type Plugin struct {
 	Source           string `json:"source"`
+	SourceRef        string `json:"source_ref,omitempty"`
 	Version          string `json:"version"`
 	Revision         int64  `json:"revision"`
 	ArchiveSHA256    string `json:"archive_sha256,omitempty"`
@@ -162,8 +165,11 @@ func (doc Document) Validate() error {
 	if doc.Platform != Platform {
 		return fmt.Errorf("unsupported toolchain platform %q", doc.Platform)
 	}
-	if doc.Core.Source != "local" && doc.Core.Source != "release" {
+	if doc.Core.Source != "local" && doc.Core.Source != "release" && doc.Core.Source != "url" {
 		return errors.New("invalid core source")
+	}
+	if err := validateSourceRef(doc.Core.Source, doc.Core.SourceRef); err != nil {
+		return fmt.Errorf("core source: %w", err)
 	}
 	for _, value := range []string{doc.Core.Version, doc.Core.Commit, doc.Core.BuildTime} {
 		if !safeIdentity(value) {
@@ -173,8 +179,8 @@ func (doc Document) Validate() error {
 	if !digestPattern.MatchString(doc.Core.ExecutableSHA256) {
 		return errors.New("invalid core executable_sha256")
 	}
-	if doc.Core.Source == "release" && !digestPattern.MatchString(doc.Core.ArchiveSHA256) {
-		return errors.New("release core requires archive_sha256")
+	if (doc.Core.Source == "release" || doc.Core.Source == "url") && !digestPattern.MatchString(doc.Core.ArchiveSHA256) {
+		return errors.New("downloaded core requires archive_sha256")
 	}
 	if doc.Core.Source == "local" && doc.Core.ArchiveSHA256 != "" {
 		return errors.New("local core cannot claim release archive_sha256")
@@ -183,8 +189,11 @@ func (doc Document) Validate() error {
 		if !idPattern.MatchString(id) || len(id) > 128 {
 			return fmt.Errorf("invalid plugin ID %q", id)
 		}
-		if plugin.Source != "external" && plugin.Source != "local" && plugin.Source != "release" {
+		if plugin.Source != "external" && plugin.Source != "local" && plugin.Source != "release" && plugin.Source != "url" {
 			return fmt.Errorf("plugin %q has invalid source", id)
+		}
+		if err := validateSourceRef(plugin.Source, plugin.SourceRef); err != nil {
+			return fmt.Errorf("plugin %q source: %w", id, err)
 		}
 		if !safeIdentity(plugin.Version) {
 			return fmt.Errorf("plugin %q has invalid version", id)
@@ -198,10 +207,10 @@ func (doc Document) Validate() error {
 		if !digestPattern.MatchString(plugin.ManifestSHA256) {
 			return fmt.Errorf("plugin %q has invalid manifest_sha256", id)
 		}
-		if plugin.Source == "release" && !digestPattern.MatchString(plugin.ArchiveSHA256) {
-			return fmt.Errorf("plugin %q requires archive_sha256", id)
+		if (plugin.Source == "release" || plugin.Source == "url") && !digestPattern.MatchString(plugin.ArchiveSHA256) {
+			return fmt.Errorf("downloaded plugin %q requires archive_sha256", id)
 		}
-		if plugin.Source != "release" && plugin.ArchiveSHA256 != "" {
+		if plugin.Source != "release" && plugin.Source != "url" && plugin.ArchiveSHA256 != "" {
 			return fmt.Errorf("plugin %q cannot claim release archive_sha256", id)
 		}
 		if plugin.ExecutableSHA256 != "" && !digestPattern.MatchString(plugin.ExecutableSHA256) {
@@ -225,6 +234,20 @@ func (doc Document) Validate() error {
 		if !idPattern.MatchString(id) || len(id) > 128 || revision <= 0 {
 			return fmt.Errorf("invalid plugin revision ledger entry %q", id)
 		}
+	}
+	return nil
+}
+
+func validateSourceRef(source, reference string) error {
+	if source != "url" {
+		if reference != "" {
+			return errors.New("source_ref is only valid for an explicit URL")
+		}
+		return nil
+	}
+	parsed, err := url.Parse(reference)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" || parsed.RawQuery != "" || len(reference) > 2048 {
+		return errors.New("source_ref must be a bounded HTTPS URL without credentials, query, or fragment")
 	}
 	return nil
 }

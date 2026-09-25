@@ -1,0 +1,62 @@
+// Package management defines the small versioned manager/core package seam.
+package management
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/buildinfo"
+)
+
+const ProtocolVersion = 1
+
+// Info is intentionally independent of room and connector state. The probe
+// must not create a native or Teamup session.
+type Info struct {
+	ProtocolVersion    int    `json:"protocol_version"`
+	Component          string `json:"component"`
+	Version            string `json:"version"`
+	Commit             string `json:"commit"`
+	BuildTime          string `json:"build_time"`
+	MinManagerProtocol int    `json:"min_manager_protocol"`
+}
+
+func CurrentCore() Info {
+	build := buildinfo.Current()
+	return Info{ProtocolVersion: ProtocolVersion, Component: "core", Version: build.Version,
+		Commit: build.Commit, BuildTime: build.BuildTime, MinManagerProtocol: ProtocolVersion}
+}
+
+// Probe runs only the bounded metadata command on a candidate core.
+func Probe(path string) (Info, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, path, "__management", "info").Output()
+	if err != nil {
+		return Info{}, fmt.Errorf("probe core management info: %w", err)
+	}
+	if len(output) > 4096 {
+		return Info{}, errors.New("core management info exceeds size limit")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(output))
+	decoder.DisallowUnknownFields()
+	var info Info
+	if err := decoder.Decode(&info); err != nil {
+		return Info{}, fmt.Errorf("decode core management info: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return Info{}, errors.New("core management info has trailing data")
+	}
+	if info.ProtocolVersion != ProtocolVersion || info.Component != "core" || info.MinManagerProtocol > ProtocolVersion ||
+		info.MinManagerProtocol < 1 || info.Version == "" || info.Commit == "" || info.BuildTime == "" {
+		return Info{}, errors.New("unsupported or invalid core management info")
+	}
+	return info, nil
+}

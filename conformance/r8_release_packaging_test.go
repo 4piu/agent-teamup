@@ -28,10 +28,11 @@ type releaseVersion struct {
 }
 
 type releaseArchive struct {
-	data    []byte
-	core    []byte
-	manager []byte
-	headers map[string]tar.Header
+	managerArchive []byte
+	coreArchive    []byte
+	core           []byte
+	manager        []byte
+	headers        map[string]tar.Header
 }
 
 func TestR8BaseReleaseIsReproducible(t *testing.T) {
@@ -51,8 +52,8 @@ func TestR8BaseReleaseIsReproducible(t *testing.T) {
 	first := buildReleaseFromExport(t, repository, version, commit, epochText)
 	second := buildReleaseFromExport(t, repository, version, commit, epochText)
 
-	if !bytes.Equal(first.data, second.data) {
-		t.Fatal("identical release inputs produced different archive bytes")
+	if !bytes.Equal(first.managerArchive, second.managerArchive) || !bytes.Equal(first.coreArchive, second.coreArchive) {
+		t.Fatal("identical release inputs produced different manager/core archive bytes")
 	}
 	if !bytes.Equal(first.core, second.core) || !bytes.Equal(first.manager, second.manager) {
 		t.Fatal("identical release inputs produced different executable bytes")
@@ -103,9 +104,12 @@ func TestR8BaseReleaseIsReproducible(t *testing.T) {
 	if err != nil {
 		t.Fatalf("manager version dispatch: %v", err)
 	}
-	var managerInfo releaseVersion
-	if err := json.Unmarshal(managerOutput, &managerInfo); err != nil || managerInfo != want {
-		t.Fatalf("manager version = %#v, %v; want %#v", managerInfo, err, want)
+	var managerInfo struct {
+		Manager    releaseVersion `json:"manager"`
+		CoreStatus string         `json:"core_status"`
+	}
+	if err := json.Unmarshal(managerOutput, &managerInfo); err != nil || managerInfo.Manager != want || managerInfo.CoreStatus != "no_project" {
+		t.Fatalf("manager version = %#v, %v; want manager %#v without a project", managerInfo, err, want)
 	}
 	noticeCommand := exec.Command(binaryPath, "licenses")
 	noticeOutput, err := noticeCommand.Output()
@@ -163,31 +167,51 @@ func buildReleaseFromExport(t *testing.T, repository, version, commit, epoch str
 	output := filepath.Join(root, "output")
 	buildReleaseInto(t, repository, version, commit, epoch, output)
 
-	name := fmt.Sprintf("teamup_%s_linux_amd64.tar.gz", version)
-	archivePath := filepath.Join(output, name)
-	data, err := os.ReadFile(archivePath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	managerName := fmt.Sprintf("teamup_%s_linux_amd64.tar.gz", version)
+	coreName := fmt.Sprintf("teamup-core_%s_linux_amd64.tar.gz", version)
 	checksum, err := os.ReadFile(filepath.Join(output, "SHA256SUMS"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	fields := strings.Fields(string(checksum))
-	if len(fields) != 2 || fields[1] != name {
-		t.Fatalf("checksum record = %q", checksum)
+	checksums := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(checksum)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			t.Fatalf("checksum record = %q", line)
+		}
+		checksums[fields[1]] = fields[0]
+	}
+	if len(checksums) != 2 {
+		t.Fatalf("expected two checksums, got %q", checksum)
+	}
+	managerArchive, managerFiles, managerHeaders := readReleaseArchive(t, filepath.Join(output, managerName), checksums[managerName])
+	coreArchive, coreFiles, coreHeaders := readReleaseArchive(t, filepath.Join(output, coreName), checksums[coreName])
+	if len(managerFiles) != 1 || managerFiles["teamup"] == nil || len(coreFiles) != 1 || coreFiles["teamup-core"] == nil {
+		t.Fatalf("unexpected independent archives: manager=%v core=%v", managerHeaders, coreHeaders)
+	}
+	for name, header := range coreHeaders {
+		managerHeaders[name] = header
+	}
+	return releaseArchive{managerArchive: managerArchive, coreArchive: coreArchive,
+		core: coreFiles["teamup-core"], manager: managerFiles["teamup"], headers: managerHeaders}
+}
+
+func readReleaseArchive(t *testing.T, archivePath, checksum string) ([]byte, map[string][]byte, map[string]tar.Header) {
+	t.Helper()
+	data, err := os.ReadFile(archivePath)
+	if err != nil {
+		t.Fatal(err)
 	}
 	sum := sha256.Sum256(data)
-	if fields[0] != hex.EncodeToString(sum[:]) {
-		t.Fatalf("checksum = %q, want %x", fields[0], sum)
+	if checksum != hex.EncodeToString(sum[:]) {
+		t.Fatalf("checksum = %q, want %x", checksum, sum)
 	}
 	mutated := append([]byte(nil), data...)
 	mutated[len(mutated)/2] ^= 1
 	mutatedSum := sha256.Sum256(mutated)
-	if fields[0] == hex.EncodeToString(mutatedSum[:]) {
+	if checksum == hex.EncodeToString(mutatedSum[:]) {
 		t.Fatal("checksum accepted a mutated archive")
 	}
-
 	gzipReader, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
@@ -212,14 +236,10 @@ func buildReleaseFromExport(t *testing.T, repository, version, commit, epoch str
 		}
 		headers[header.Name] = *header
 	}
-	if len(files) != 2 || files["teamup"] == nil || files["teamup-core"] == nil {
-		t.Fatalf("unexpected archive entries: %v", headers)
-	}
 	if err := gzipReader.Close(); err != nil {
 		t.Fatal(err)
 	}
-
-	return releaseArchive{data: data, core: files["teamup-core"], manager: files["teamup"], headers: headers}
+	return data, files, headers
 }
 
 func buildReleaseInto(t *testing.T, repository, version, commit, epoch, output string) {
