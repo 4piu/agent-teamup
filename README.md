@@ -36,6 +36,11 @@ go test ./...
 Until a first release is published, build the rootless user-level manager and
 its adjacent bootstrap core, then pin that core to an initialized project:
 
+> This is the **current, temporary** development workflow. The selected
+> [manager-owned installation contract](dev-notes/implementation/39-manager-package-control-contract.md)
+> will replace the adjacent global core and separate install script with
+> `teamup init` followed by `teamup install SOURCE`. It is not implemented yet.
+
 ```sh
 mkdir -p "$HOME/.local/bin"
 go build -o "$HOME/.local/bin/teamup-core" ./cmd/teamup

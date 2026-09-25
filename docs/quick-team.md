@@ -20,6 +20,10 @@ comparison and the separately gated experimental candidates.
 Install the local manager and its adjacent bootstrap core, then pin the core
 to the project. From the source checkout, for example:
 
+> This describes the **current implementation**, not the selected
+> [manager-owned installation target](../dev-notes/implementation/39-manager-package-control-contract.md).
+> The future manager will not require a global bootstrap core.
+
 ```sh
 mkdir -p "$HOME/.local/bin"
 go build -o "$HOME/.local/bin/teamup-core" ./cmd/teamup
