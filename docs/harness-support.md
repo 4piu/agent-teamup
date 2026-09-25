@@ -81,5 +81,5 @@ Run `teamup diagnostics` to inspect the exact profiles compiled into your
 installed build. It is read-only and does not start a harness or contact a
 provider.
 
-For implementation evidence and promotion gates, see the
-[harness support notebook](../dev-notes/agent-harness-support/README.md).
+Detailed implementation evidence and promotion gates are maintained locally
+and are not distributed with this repository.
