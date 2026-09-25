@@ -34,7 +34,7 @@ func main() {
 
 func runManagement(args []string) error {
 	if len(args) == 1 && args[0] == "info" {
-		return json.NewEncoder(os.Stdout).Encode(management.CurrentCore())
+		return json.NewEncoder(os.Stdout).Encode(management.CurrentCore(plugins.PluginProtocolVersion))
 	}
 	if len(args) == 2 && args[0] == "check-plugin-unreferenced" {
 		cwd, err := os.Getwd()

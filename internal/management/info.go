@@ -25,12 +25,14 @@ type Info struct {
 	Commit             string `json:"commit"`
 	BuildTime          string `json:"build_time"`
 	MinManagerProtocol int    `json:"min_manager_protocol"`
+	PluginProtocol     int    `json:"plugin_protocol"`
 }
 
-func CurrentCore() Info {
+func CurrentCore(pluginProtocol int) Info {
 	build := buildinfo.Current()
 	return Info{ProtocolVersion: ProtocolVersion, Component: "core", Version: build.Version,
-		Commit: build.Commit, BuildTime: build.BuildTime, MinManagerProtocol: ProtocolVersion}
+		Commit: build.Commit, BuildTime: build.BuildTime, MinManagerProtocol: ProtocolVersion,
+		PluginProtocol: pluginProtocol}
 }
 
 // Probe runs only the bounded metadata command on a candidate core.
@@ -55,7 +57,7 @@ func Probe(path string) (Info, error) {
 		return Info{}, errors.New("core management info has trailing data")
 	}
 	if info.ProtocolVersion != ProtocolVersion || info.Component != "core" || info.MinManagerProtocol > ProtocolVersion ||
-		info.MinManagerProtocol < 1 || info.Version == "" || info.Commit == "" || info.BuildTime == "" {
+		info.MinManagerProtocol < 1 || info.PluginProtocol < 1 || info.Version == "" || info.Commit == "" || info.BuildTime == "" {
 		return Info{}, errors.New("unsupported or invalid core management info")
 	}
 	return info, nil

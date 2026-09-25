@@ -70,6 +70,9 @@ func ResolveRelease(ctx context.Context, client *http.Client, apiBase, packageNa
 			if len(releases) < 100 {
 				break
 			}
+			if page == 5 {
+				return Release{}, errors.New("release history exceeds bounded discovery window; select an exact version")
+			}
 		}
 		if !found {
 			return Release{}, errors.New("no eligible stable first-party release contains this package and checksum")

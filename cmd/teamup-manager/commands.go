@@ -184,11 +184,8 @@ func runInstall(args []string) error {
 	if strings.HasSuffix(source, ".tar.gz") {
 		return installArchive(selected, absolute, plugininstall.Source{Kind: "local"}, optionalSHA(args), "", "")
 	}
-	options := []string{"local", "--project", selected.Root, "--binary", absolute}
-	if len(args) == 3 {
-		options = append(options, "--expected-sha256", args[2])
-	}
-	return coreinstall.Run(options)
+	return coreinstall.Install(coreinstall.Options{ProjectRoot: selected.Root, BinaryPath: absolute,
+		ExpectedSHA256: optionalSHA(args), SourceKind: "local", CallerDir: selected.Root})
 }
 
 func optionalSHA(args []string) string {
@@ -258,14 +255,12 @@ func installArchive(selected project.Project, archive string, source plugininsta
 	if version != "" && identity.Version != version {
 		return errors.New("core archive version does not match selected release")
 	}
-	options := []string{"local", "--project", selected.Root, "--binary", artifact, "--source", source.Kind}
+	archiveSHA := ""
 	if source.Kind != "local" {
-		options = append(options, "--archive-sha256", digest)
+		archiveSHA = digest
 	}
-	if source.Reference != "" {
-		options = append(options, "--source-ref", source.Reference)
-	}
-	return coreinstall.Run(options)
+	return coreinstall.Install(coreinstall.Options{ProjectRoot: selected.Root, BinaryPath: artifact,
+		SourceKind: source.Kind, SourceRef: source.Reference, ArchiveSHA256: archiveSHA, CallerDir: selected.Root})
 }
 
 func installPlugin(selected project.Project, bundle string, source plugininstall.Source, version, packageName string) error {
@@ -273,14 +268,18 @@ func installPlugin(selected project.Project, bundle string, source plugininstall
 	if err := toolchain.VerifyCore(selected.Root, path); err != nil {
 		return fmt.Errorf("install a project core before a plugin: %w", err)
 	}
-	if _, err := management.Probe(path); err != nil {
+	coreInfo, err := management.Probe(path)
+	if err != nil {
 		return err
 	}
+	manifest, err := plugins.LoadManifest(filepath.Join(bundle, "manifest.json"))
+	if err != nil {
+		return err
+	}
+	if coreInfo.PluginProtocol < manifest.Protocol.Min || coreInfo.PluginProtocol > manifest.Protocol.Max {
+		return errors.New("plugin bundle does not support the selected core's plugin protocol")
+	}
 	if version != "" || packageName != "" {
-		manifest, err := plugins.LoadManifest(filepath.Join(bundle, "manifest.json"))
-		if err != nil {
-			return err
-		}
 		if manifest.PluginVersion != version {
 			return errors.New("plugin bundle version does not match selected release")
 		}

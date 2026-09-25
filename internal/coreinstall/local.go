@@ -21,12 +21,19 @@ import (
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
-// Run accepts the legacy local-installer argument shape while manager package
-// acquisition is moved to this package. It never initializes a project.
+// Options is one staged core installation request. CallerDir is explicit for
+// development helpers; a manager passing absolute paths may use the project
+// root. Neither option installs a project binding.
+type Options struct {
+	ProjectRoot, BinaryPath, ExpectedSHA256 string
+	SourceKind, ArchiveSHA256, SourceRef    string
+	CallerDir                               string
+}
+
+// Run accepts the source-checkout installer argument shape. The standalone
+// manager calls Install directly and does not depend on this parser or helper
+// environment variables.
 func Run(args []string) error {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		return errors.New("local project installation currently supports only linux_amd64")
-	}
 	if len(args) == 0 || args[0] != "local" {
 		return usage()
 	}
@@ -34,9 +41,6 @@ func Run(args []string) error {
 	projectRoot := flags.String("project", "", "initialized project path (default: caller's current directory)")
 	selectedBinary := flags.String("binary", "", "path to a local Teamup executable")
 	expectedSHA := flags.String("expected-sha256", "", "expected executable SHA-256")
-	sourceKind := flags.String("source", "local", "artifact source: local, release, or url")
-	archiveSHA := flags.String("archive-sha256", "", "downloaded archive SHA-256")
-	sourceRef := flags.String("source-ref", "", "explicit HTTPS URL for a URL source")
 	if err := flags.Parse(args[1:]); err != nil {
 		return usage()
 	}
@@ -56,6 +60,33 @@ func Run(args []string) error {
 	if err != nil {
 		return err
 	}
+	return Install(Options{ProjectRoot: *projectRoot, BinaryPath: *selectedBinary, ExpectedSHA256: *expectedSHA,
+		SourceKind: "local", CallerDir: callerDir})
+}
+
+// Install validates and activates one exact core artifact in an initialized
+// project. It preserves the prior selected pair on pre-activation failure.
+func Install(options Options) error {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		return errors.New("local project installation currently supports only linux_amd64")
+	}
+	if options.BinaryPath == "" {
+		return errors.New("core binary path is required")
+	}
+	if options.SourceKind == "" {
+		options.SourceKind = "local"
+	}
+	callerDir := options.CallerDir
+	if callerDir == "" {
+		var err error
+		callerDir, err = os.Getwd()
+		if err != nil {
+			return err
+		}
+	}
+	projectRoot, selectedBinary := &options.ProjectRoot, &options.BinaryPath
+	expectedSHA, sourceKind := &options.ExpectedSHA256, &options.SourceKind
+	archiveSHA, sourceRef := &options.ArchiveSHA256, &options.SourceRef
 	projectInput := *projectRoot
 	if projectInput == "" {
 		projectInput = "."

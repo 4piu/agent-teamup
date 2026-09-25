@@ -39,7 +39,7 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 			t.Fatalf("build %s: %v\n%s", pkg, err, output)
 		}
 	}
-	var extraEnv []string
+	extraEnv := []string{"TEAMUP_INSTALL_CALLER_DIR=/not/a/real/caller"}
 	run := func(dir, executable string, args ...string) (string, error) {
 		command := exec.Command(executable, args...)
 		command.Dir = dir
@@ -137,7 +137,7 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	if err := os.WriteFile(certFile, certificate, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	extraEnv = []string{"SSL_CERT_FILE=" + certFile}
+	extraEnv = append(extraEnv, "SSL_CERT_FILE="+certFile)
 	url := server.URL + "/teamup-core.tar.gz"
 	if output, err := run(projectRoot, manager, "install", url, "--sha256", strings.Repeat("0", 64)); err == nil || !strings.Contains(output, "mismatch") {
 		t.Fatalf("wrong URL checksum accepted: %v\n%s", err, output)
@@ -173,5 +173,43 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	}
 	if output, err := run(projectRoot, manager, "version", "--json"); err != nil || !strings.Contains(output, `"core_status":"invalid"`) {
 		t.Fatalf("manager did not report missing selected core: %v\n%s", err, output)
+	}
+}
+
+func TestManagerDestroysInitOnlyProjectWithoutCore(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping manager build")
+	}
+	repo, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	manager := filepath.Join(t.TempDir(), "teamup")
+	build := exec.Command("go", "build", "-o", manager, "./cmd/teamup-manager")
+	build.Dir = repo
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build manager: %v\n%s", err, output)
+	}
+	run := func(args ...string) (string, error) {
+		command := exec.Command(manager, args...)
+		command.Dir = root
+		output, err := command.CombinedOutput()
+		return string(output), err
+	}
+	if output, err := run("init"); err != nil {
+		t.Fatalf("init-only project: %v\n%s", err, output)
+	}
+	if output, err := run("destroy", "--dry-run"); err != nil || !strings.Contains(output, "Remove init-only") {
+		t.Fatalf("init-only preview: %v\n%s", err, output)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".teamup", "project.json")); err != nil {
+		t.Fatalf("dry run changed project: %v", err)
+	}
+	if output, err := run("destroy", "--yes"); err != nil || !strings.Contains(output, "destroyed") {
+		t.Fatalf("init-only destroy: %v\n%s", err, output)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".teamup")); !os.IsNotExist(err) {
+		t.Fatalf("init-only state remains: %v", err)
 	}
 }

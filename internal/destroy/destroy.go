@@ -455,8 +455,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 				}
 				if bundle.PluginID != id || bundle.Version != selected.Version ||
 					ownedBundles.Files[bundle.ManifestPath] != selected.ManifestSHA256 ||
-					ownedBundles.Files[bundle.ExecutablePath] != selected.ExecutableSHA256 ||
-					(selected.Source == "release" && bundle.Digest != selected.ArchiveSHA256) {
+					ownedBundles.Files[bundle.ExecutablePath] != selected.ExecutableSHA256 {
 					return fmt.Errorf("destroy: selected plugin %s does not match managed ownership ledger", id)
 				}
 				matched = true

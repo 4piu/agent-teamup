@@ -302,6 +302,34 @@ func TestDestroyRecognizesSelectedAndDeselectedManagedBundles(t *testing.T) {
 	}
 }
 
+func TestDestroyAcceptsDownloadedPluginArchiveIdentity(t *testing.T) {
+	for _, source := range []plugininstall.Source{
+		{Kind: "release", ArchiveSHA256: strings.Repeat("b", 64)},
+		{Kind: "url", ArchiveSHA256: strings.Repeat("c", 64), Reference: "https://example.test/plugin.tar.gz"},
+	} {
+		t.Run(source.Kind, func(t *testing.T) {
+			root := testRoot(t)
+			doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
+				Core: toolchain.Core{Source: "local", Version: "test", Commit: "test", BuildTime: "test",
+					ExecutableSHA256: strings.Repeat("a", 64)}}
+			if err := toolchain.Create(root, doc); err != nil {
+				t.Fatal(err)
+			}
+			allow := plugins.ReferenceCheckerFunc(func(context.Context, string) error { return nil })
+			if _, err := plugininstall.InstallBundle(context.Background(), root, testManagedBundle(t, "1.0.0"), allow, source); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := Preview(context.Background(), root)
+			if err != nil {
+				t.Fatalf("downloaded bundle rejected during destroy preview: %v", err)
+			}
+			if err := Execute(context.Background(), plan); err != nil {
+				t.Fatalf("downloaded bundle could not be destroyed: %v", err)
+			}
+		})
+	}
+}
+
 func testManagedBundle(t *testing.T, version string) string {
 	t.Helper()
 	bundle := filepath.Join(t.TempDir(), "bundle")
