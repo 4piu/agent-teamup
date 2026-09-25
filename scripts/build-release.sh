@@ -95,19 +95,10 @@ cmp -s "$repo_dir/internal/notices/THIRD_PARTY_NOTICES.txt" "$work_dir/generated
 
 (
   cd -- "$repo_dir"
-  env \
-    CGO_ENABLED=0 \
-    GOARCH=amd64 \
-    GOENV=off \
-    GOEXPERIMENT= \
-    GOFLAGS= \
-    GOOS=linux \
-    GOAMD64=v1 \
-    GOTOOLCHAIN=local \
-    GOWORK=off \
-    SOURCE_DATE_EPOCH=$source_epoch \
-    go build -buildvcs=false -trimpath -ldflags="$ldflags" -o "$binary" ./cmd/teamup
-    go build -buildvcs=false -trimpath -ldflags="$ldflags" -o "$manager" ./cmd/teamup-manager
+  export CGO_ENABLED=0 GOARCH=amd64 GOENV=off GOEXPERIMENT= GOFLAGS= GOOS=linux
+  export GOAMD64=v1 GOTOOLCHAIN=local GOWORK=off SOURCE_DATE_EPOCH="$source_epoch"
+  go build -buildvcs=false -trimpath -ldflags="$ldflags" -o "$binary" ./cmd/teamup
+  go build -buildvcs=false -trimpath -ldflags="$ldflags" -o "$manager" ./cmd/teamup-manager
 )
 chmod 0755 -- "$binary"
 chmod 0755 -- "$manager"
