@@ -17,16 +17,18 @@ comparison and the separately gated experimental candidates.
 
 ## 1. Initialize the room
 
-Initialize using a locally built or otherwise acquired Teamup executable,
-then pin it to the project. From the source checkout, for example:
+Install the local manager and its adjacent bootstrap core, then pin the core
+to the project. From the source checkout, for example:
 
 ```sh
-go build -o /tmp/teamup-dev ./cmd/teamup
-/tmp/teamup-dev init /absolute/path/to/project
-./scripts/install.sh local --project /absolute/path/to/project --binary /tmp/teamup-dev
+mkdir -p "$HOME/.local/bin"
+go build -o "$HOME/.local/bin/teamup-core" ./cmd/teamup
+go build -o "$HOME/.local/bin/teamup" ./cmd/teamup-manager
+export PATH="$HOME/.local/bin:$PATH"
+teamup init /absolute/path/to/project
+./scripts/install.sh local --project /absolute/path/to/project --binary "$HOME/.local/bin/teamup-core"
 cd /absolute/path/to/project
-export PATH="$PWD/.teamup/bin:$PATH"
-.teamup/bin/teamup server on-demand on
+teamup server on-demand on
 ```
 
 The current script installs an explicit local build, not a published release.
@@ -35,7 +37,7 @@ defaults to the directory where you invoke the script; `--binary` may also be
 relative. Both are resolved from your invoking directory even though the
 script runs its Go code from the source checkout. For example, from an
 initialized project root, invoke the checkout's installer with
-`/path/to/agent-teamup/scripts/install.sh local --binary /tmp/teamup-dev`.
+`/path/to/agent-teamup/scripts/install.sh local --binary "$HOME/.local/bin/teamup-core"`.
 
 Initialization is idempotent. It creates one durable project identity and
 project configuration. First server startup creates the room, owner, and
@@ -45,17 +47,18 @@ after its last human or agent session leaves and the idle grace period expires.
 
 `init` alone creates the binding and local configuration; it does not install
 the selected executable or start the server. If you change your mind before
-installation, the same initiating executable can run `teamup destroy` (or
+installation, the manager can run `teamup destroy` (or
 `teamup destroy --dry-run` to preview) on that init-only project. Once a
-project executable is selected, run `destroy` through `.teamup/bin/teamup`.
+project core is selected, the same command dispatches through it.
 Interactive destruction asks you to type `yes` after showing the exact targets.
 
 The local binding is stored at `.teamup/project.json`, room data at
 `.teamup/data/room.sqlite3`, and the selected executable at
-`.teamup/bin/teamup`. The `PATH` line above makes the `teamup` commands below
-resolve to that project's pinned executable while you work at its root; a
-global executable is not a substitute. Reset `PATH` when switching projects,
-or call each project's `.teamup/bin/teamup` explicitly. On first initialization,
+`.teamup/bin/teamup-core`. The user-level `teamup` manager discovers the
+current project and replaces itself with that project's exact selected core.
+It does not hold project state or use the bootstrap core as a fallback for a
+missing or invalid selection. You can also call the project core directly.
+On first initialization,
 Teamup also creates `.teamup/.gitignore` containing `*`, so the whole directory
 is ignored by Git by default. Each linked Git worktree is a separate Teamup
 project and must run `teamup init` independently. Do not delete `.teamup` with
@@ -107,7 +110,7 @@ loading it. The OpenCode command installs one checksummed dependency-free
 plugin at `.opencode/plugins/teamup.js`; OpenCode auto-discovers it, so Teamup
 does not edit `opencode.json` or install an npm/Bun package.
 
-Connector installation records the pinned `.teamup/bin/teamup` path. If the
+Connector installation records the pinned `.teamup/bin/teamup-core` path. If the
 project is deliberately updated, verify or reinstall its connectors. If installation reports that
 a running server needs a restart, stop it cleanly with `teamup server down`;
 the next connector or chat request starts it again when on-demand mode is on.

@@ -16,7 +16,7 @@ func TestProjectExecutableRequiresLocalRegularExecutable(t *testing.T) {
 	if err := os.MkdirAll(bin, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(bin, "teamup")
+	path := filepath.Join(bin, "teamup-core")
 	if err := os.WriteFile(path, []byte("binary"), 0o600); err != nil {
 		t.Fatal(err)
 	}

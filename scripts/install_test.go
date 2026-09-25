@@ -39,7 +39,7 @@ func TestLocalProjectInstallAndUpdate(t *testing.T) {
 	if err := install(first, "--expected-sha256", strings.Repeat("0", 64)); err == nil {
 		t.Fatal("accepted incorrect expected digest")
 	}
-	target := filepath.Join(projectRoot, ".teamup", "bin", "teamup")
+	target := filepath.Join(projectRoot, ".teamup", "bin", "teamup-core")
 	if _, err := os.Lstat(target); !os.IsNotExist(err) {
 		t.Fatalf("target exists after failed validation: %v", err)
 	}

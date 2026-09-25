@@ -110,7 +110,7 @@ func run(args []string) error {
 	if err := secureBinDir(binDir); err != nil {
 		return err
 	}
-	target := filepath.Join(binDir, "teamup")
+	target := filepath.Join(binDir, "teamup-core")
 	if err := recoverPending(*projectRoot, target); err != nil {
 		return fmt.Errorf("recover interrupted installation: %w", err)
 	}
@@ -220,7 +220,7 @@ func run(args []string) error {
 	if err := recoverPending(*projectRoot, target); err != nil {
 		return fmt.Errorf("finalize installation: %w", err)
 	}
-	fmt.Printf("installed teamup %s (%s) at %s\n", identity.Version, digest, target)
+	fmt.Printf("installed teamup-core %s (%s) at %s\n", identity.Version, digest, target)
 	return nil
 }
 

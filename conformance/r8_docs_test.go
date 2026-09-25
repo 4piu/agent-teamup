@@ -85,11 +85,14 @@ func TestR8QuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 	}
 
 	target := filepath.Join(binDirectory, "teamup")
-	build := exec.Command("go", "build", "-o", target, "./cmd/teamup")
-	build.Dir = repository
-	build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build rootless documentation binary: %v\n%s", err, output)
+	bootstrap := filepath.Join(binDirectory, "teamup-core")
+	for path, pkg := range map[string]string{target: "./cmd/teamup-manager", bootstrap: "./cmd/teamup"} {
+		build := exec.Command("go", "build", "-o", path, pkg)
+		build.Dir = repository
+		build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")
+		if output, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build rootless documentation binary %s: %v\n%s", pkg, err, output)
+		}
 	}
 
 	// Connector installation only needs to resolve the harness path. Existing
@@ -117,8 +120,7 @@ func TestR8QuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 
 	runReleaseCommand(t, target, project, environment, "init", ".")
 	runReleaseCommand(t, filepath.Join(repository, "scripts", "install.sh"), repository, environment,
-		"local", "--project", project, "--binary", target)
-	target = filepath.Join(project, ".teamup", "bin", "teamup")
+		"local", "--project", project, "--binary", bootstrap)
 	runReleaseCommand(t, target, project, environment, "server", "on-demand", "on")
 	dryRun := runReleaseCommand(t, target, project, environment, "connector", "codex", "install", "--dry-run")
 	if !bytes.Contains(dryRun, []byte("Dry run only")) {
@@ -190,7 +192,7 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 	t.Helper()
 	checks := map[string][]string{
 		"docs/quick-team.md": {
-			"/tmp/teamup-dev init /absolute/path/to/project", "./scripts/install.sh local --project", "teamup server up -d",
+			"teamup init /absolute/path/to/project", "./scripts/install.sh local --project", "teamup server up -d",
 			"teamup connector codex install --dry-run", "teamup connector copilot install --dry-run",
 			"teamup connector opencode install --dry-run",
 			"teamup chat members", "teamup chat channels", "teamup chat send", "teamup chat watch",

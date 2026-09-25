@@ -100,8 +100,9 @@ Commands:
   help         Show this index or detailed command help.
 
 Run 'teamup help <command>' for commands, options, and behavior.
-After init, install the project executable at .teamup/bin/teamup before using
-server, chat, connector, plugin, Web UI, or service commands.
+After init, install the project core at .teamup/bin/teamup-core before using
+server, chat, connector, plugin, Web UI, or service commands. The optional
+user-level teamup manager dispatches to this selected core.
 `, true
 	}
 
@@ -120,7 +121,7 @@ server, chat, connector, plugin, Web UI, or service commands.
 
 Create or reuse the project binding and local configuration under path/.teamup.
 This does not install the executable or start the room server. Install the
-project executable at .teamup/bin/teamup before server, chat, connector,
+project core at .teamup/bin/teamup-core before server, chat, connector,
 plugin, Web UI, or service commands. Git worktrees use their own worktree root.
 `, true
 	case "destroy":

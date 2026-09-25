@@ -1,8 +1,8 @@
 # Optional plugins
 
-The `teamup` examples below assume the selected project's `.teamup/bin` is
-first in `PATH`, as in the [quick-team guide](quick-team.md). Calling
-`.teamup/bin/teamup` explicitly is equivalent.
+The `teamup` examples below use the user-level manager from the
+[quick-team guide](quick-team.md). It dispatches to the selected project's
+`.teamup/bin/teamup-core`; calling that core explicitly is equivalent.
 
 Teamup's optional components are separate bundles selected by each project.
 The base installer does not download or enable them. A local bundle install
@@ -22,8 +22,8 @@ Build or unpack a first-party bundle into a directory containing
 
 ```sh
 cd /absolute/path/to/project
-.teamup/bin/teamup plugin install --local /absolute/path/to/unpacked-bundle
-.teamup/bin/teamup plugin list
+.teamup/bin/teamup-core plugin install --local /absolute/path/to/unpacked-bundle
+.teamup/bin/teamup-core plugin list
 ```
 
 The local install copies files into an immutable digest-named project path and
@@ -85,7 +85,7 @@ actual model/effort pair reported by that Codex version:
       "supported_version": "0.153.4",
       "workspace": "/absolute/path/to/project",
       "codex_binary": "/absolute/path/to/codex",
-      "teamup_binary": "/absolute/path/to/project/.teamup/bin/teamup",
+      "teamup_binary": "/absolute/path/to/project/.teamup/bin/teamup-core",
       "model": "replace-with-a-supported-model-id",
       "reasoning_effort": "low",
       "sandbox": "danger-full-access",
@@ -141,7 +141,7 @@ teamup connector claude install
       "supported_version": "2.1.278",
       "workspace": "/absolute/path/to/project",
       "claude_binary": "/absolute/path/to/claude",
-      "teamup_binary": "/absolute/path/to/project/.teamup/bin/teamup",
+      "teamup_binary": "/absolute/path/to/project/.teamup/bin/teamup-core",
       "model": "haiku",
       "reasoning_effort": "low",
       "sandbox": "danger-full-access",
@@ -175,7 +175,7 @@ teamup connector copilot install
       "supported_version": "1.0.86",
       "workspace": "/absolute/path/to/project",
       "copilot_binary": "/absolute/path/to/copilot",
-      "teamup_binary": "/absolute/path/to/project/.teamup/bin/teamup",
+      "teamup_binary": "/absolute/path/to/project/.teamup/bin/teamup-core",
       "model": "auto",
       "reasoning_effort": "low",
       "sandbox": "danger-full-access",

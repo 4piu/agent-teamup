@@ -28,38 +28,42 @@ executable.
 The base executable is pure Go. Its embedded storage uses the pure-Go `modernc.org/sqlite` driver, so release builds do not require a C toolchain or system SQLite library.
 
 ```sh
-go build ./cmd/teamup
+go build ./cmd/teamup ./cmd/teamup-manager
 go vet ./...
 go test ./...
 ```
 
-Until a first release is published, build a local development binary and pin
-it to an initialized project without requiring root:
+Until a first release is published, build the rootless user-level manager and
+its adjacent bootstrap core, then pin that core to an initialized project:
 
 ```sh
-go build -o /tmp/teamup-dev ./cmd/teamup
-/tmp/teamup-dev init /absolute/path/to/project
-./scripts/install.sh local --project /absolute/path/to/project --binary /tmp/teamup-dev
+mkdir -p "$HOME/.local/bin"
+go build -o "$HOME/.local/bin/teamup-core" ./cmd/teamup
+go build -o "$HOME/.local/bin/teamup" ./cmd/teamup-manager
+export PATH="$HOME/.local/bin:$PATH"
+teamup init /absolute/path/to/project
+./scripts/install.sh local --project /absolute/path/to/project --binary "$HOME/.local/bin/teamup-core"
 cd /absolute/path/to/project
-.teamup/bin/teamup diagnostics
+teamup diagnostics
 ```
 
 The release installer remains unpublished until the repository has an
 owner-selected license. The current script is a source-checkout installer for
-an explicit local executable; it requires Go and does not download releases.
+an explicit local core; it requires Go and does not download releases.
 `--project` defaults to the directory from which you invoke the script, and
 relative `--project` and `--binary` paths resolve from that directory. The
-local installer copies the exact executable to
-`.teamup/bin/teamup` and records its hash/build identity in
-`.teamup/toolchain.json`. Run project commands through that pinned path; an
-unselected executable fails closed. Rebuild and rerun the local installer to
-update a project deliberately.
+local installer copies the exact core to `.teamup/bin/teamup-core` and records
+its hash/build identity in `.teamup/toolchain.json`. The user-level `teamup`
+manager resolves the current project and executes that pinned core; it never
+substitutes its adjacent bootstrap core for a missing or invalid project pin.
+Connector configuration also calls the pinned core directly. Rebuild and
+rerun the local installer to update a project deliberately.
 
 Show build metadata in human-readable or JSON form:
 
 ```sh
-.teamup/bin/teamup version
-.teamup/bin/teamup version --json
+teamup version
+teamup version --json
 ```
 
 Release builds may inject `internal/buildinfo.Version`, `Commit`, and `BuildTime` with Go linker flags. CLI command output goes to standard output; diagnostics and usage errors go to standard error. Stable process exit codes are `0` for success, `1` for an execution failure, and `2` for invalid command usage.

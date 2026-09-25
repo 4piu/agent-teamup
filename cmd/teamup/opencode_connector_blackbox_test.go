@@ -39,7 +39,7 @@ func TestOpenCodeBootstrapAndPullOnCallRoundTrip(t *testing.T) {
 		t.Fatalf("install = %s", installed)
 	}
 	plugin, err := os.ReadFile(pluginPath)
-	if err != nil || !bytes.Contains(plugin, []byte(filepath.Join(projectPath, ".teamup", "bin", "teamup"))) || !bytes.Contains(plugin, []byte("ctx.tool.transform")) || bytes.Contains(plugin, []byte("@opencode/plugin")) {
+	if err != nil || !bytes.Contains(plugin, []byte(filepath.Join(projectPath, ".teamup", "bin", "teamup-core"))) || !bytes.Contains(plugin, []byte("ctx.tool.transform")) || bytes.Contains(plugin, []byte("@opencode/plugin")) {
 		t.Fatalf("plugin = %s, %v", plugin, err)
 	}
 	if repeated := harness.mustRun(t, projectPath, "connector", "opencode", "install"); !strings.Contains(repeated, "0 project file changes") {

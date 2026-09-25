@@ -51,7 +51,7 @@ func TestCopilotConnectorBootstrapBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(installed, []byte(filepath.Join(projectPath, ".teamup", "bin", "teamup"))) ||
+	if !bytes.Contains(installed, []byte(filepath.Join(projectPath, ".teamup", "bin", "teamup-core"))) ||
 		!bytes.Contains(installed, []byte(`["connector", "copilot", "bridge"]`)) ||
 		!bytes.Contains(installed, []byte(`@github/copilot-sdk/extension`)) {
 		t.Fatalf("installed extension is incomplete:\n%s", installed)

@@ -168,7 +168,7 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 			runReleaseCommand(t, baseBinary, project, environment, "init", ".")
 			runReleaseCommand(t, filepath.Join(repository, "scripts", "install.sh"), repository, environment,
 				"local", "--project", project, "--binary", baseBinary)
-			selected := filepath.Join(project, ".teamup", "bin", "teamup")
+			selected := filepath.Join(project, ".teamup", "bin", "teamup-core")
 			runReleaseCommand(t, selected, project, environment, "plugin", "install", "--local", bundleRoot)
 			listed := exec.Command(selected, "plugin", "list", "--json")
 			listed.Dir, listed.Env = project, environment

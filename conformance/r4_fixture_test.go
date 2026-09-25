@@ -90,7 +90,7 @@ func (harness *conformanceHarness) runResult(directory string, arguments ...stri
 }
 
 func (harness *conformanceHarness) executableFor(directory string) string {
-	selected := filepath.Join(directory, ".teamup", "bin", "teamup")
+	selected := filepath.Join(directory, ".teamup", "bin", "teamup-core")
 	if info, err := os.Lstat(selected); err == nil && info.Mode().IsRegular() {
 		return selected
 	}

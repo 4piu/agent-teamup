@@ -376,7 +376,7 @@ func connectorHarnessUsage(stderr io.Writer, name string) int {
 // bootstrap files. A user-level invoker is not a substitute for a selected
 // project installation.
 func projectExecutable(root string) (string, error) {
-	path := filepath.Join(root, ".teamup", "bin", "teamup")
+	path := filepath.Join(root, ".teamup", "bin", "teamup-core")
 	info, err := os.Lstat(path)
 	if err != nil {
 		return "", fmt.Errorf("project Teamup executable is unavailable at %s: %w", path, err)

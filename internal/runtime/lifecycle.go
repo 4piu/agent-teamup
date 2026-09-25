@@ -717,7 +717,7 @@ func selectedCoreExecutable(projectRoot string) (string, error) {
 	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm() != 0o700 {
 		return "", errors.New("unsafe project executable directory")
 	}
-	selected := filepath.Join(bin, "teamup")
+	selected := filepath.Join(bin, "teamup-core")
 	if err := toolchain.VerifyCore(projectRoot, selected); err != nil {
 		return "", fmt.Errorf("verify selected project executable: %w", err)
 	}

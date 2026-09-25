@@ -41,7 +41,7 @@ func TestAmpAuthorizationBootstrapAndPresenceBlackBox(t *testing.T) {
 		t.Fatalf("install=%q", installed)
 	}
 	plugin, err := os.ReadFile(pluginPath)
-	if err != nil || !bytes.Contains(plugin, []byte(filepath.Join(projectPath, ".teamup", "bin", "teamup"))) || !bytes.Contains(plugin, []byte("appendUserMessage")) {
+	if err != nil || !bytes.Contains(plugin, []byte(filepath.Join(projectPath, ".teamup", "bin", "teamup-core"))) || !bytes.Contains(plugin, []byte("appendUserMessage")) {
 		t.Fatalf("plugin=%s err=%v", plugin, err)
 	}
 	if repeated := harness.mustRun(t, projectPath, "connector", "amp", "install"); !strings.Contains(repeated, "0 project file changes") {

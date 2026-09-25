@@ -82,7 +82,8 @@ trap abort HUP INT TERM
 
 stage_dir=$work_dir/stage
 mkdir -p -- "$stage_dir"
-binary=$stage_dir/teamup
+binary=$stage_dir/teamup-core
+manager=$stage_dir/teamup
 module=github.com/4piu/agent-teamup/internal/buildinfo
 ldflags="-s -w -buildid= -X ${module}.Version=${version} -X ${module}.Commit=${commit} -X ${module}.BuildTime=${build_time}"
 
@@ -104,12 +105,16 @@ cmp -s "$repo_dir/internal/notices/THIRD_PARTY_NOTICES.txt" "$work_dir/generated
     GOWORK=off \
     SOURCE_DATE_EPOCH=$source_epoch \
     go build -buildvcs=false -trimpath -ldflags="$ldflags" -o "$binary" ./cmd/teamup
+    go build -buildvcs=false -trimpath -ldflags="$ldflags" -o "$manager" ./cmd/teamup-manager
 )
 chmod 0755 -- "$binary"
+chmod 0755 -- "$manager"
 
 expected_json="{\"name\":\"teamup\",\"version\":\"${version}\",\"commit\":\"${commit}\",\"build_time\":\"${build_time}\"}"
 actual_json=$($binary version --json)
 [[ $actual_json == "$expected_json" ]] || fail "built executable reports unexpected version metadata"
+manager_json=$(cd -- "$work_dir" && "$manager" version --json)
+[[ $manager_json == "$expected_json" ]] || fail "built manager did not launch its adjacent core"
 $binary licenses >"$work_dir/embedded-notices"
 cmp -s "$repo_dir/internal/notices/THIRD_PARTY_NOTICES.txt" "$work_dir/embedded-notices" ||
   fail "built executable reports unexpected third-party notices"
@@ -120,6 +125,13 @@ grep -q 'ELF 64-bit LSB.*x86-64.*statically linked' <<<"$file_description" ||
 grep -q ', stripped$' <<<"$file_description" || fail "built executable is not stripped"
 if ldd "$binary" >"$work_dir/ldd.stdout" 2>"$work_dir/ldd.stderr"; then
   fail "built executable unexpectedly has dynamic dependencies"
+fi
+manager_description=$(file --brief "$manager")
+grep -q 'ELF 64-bit LSB.*x86-64.*statically linked' <<<"$manager_description" ||
+  fail "built manager is not a static Linux x86-64 ELF"
+grep -q ', stripped$' <<<"$manager_description" || fail "built manager is not stripped"
+if ldd "$manager" >"$work_dir/manager-ldd.stdout" 2>"$work_dir/manager-ldd.stderr"; then
+  fail "built manager unexpectedly has dynamic dependencies"
 fi
 
 archive_tmp=$work_dir/$artifact
@@ -132,7 +144,7 @@ TZ=UTC tar \
   --mode=0755 \
   --mtime="@$source_epoch" \
   -C "$stage_dir" \
-  -cf - teamup | gzip -n -9 >"$archive_tmp"
+  -cf - teamup teamup-core | gzip -n -9 >"$archive_tmp"
 
 checksum_tmp=$work_dir/SHA256SUMS
 (

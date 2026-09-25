@@ -412,7 +412,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 	allowedDirs := map[string]bool{".": true, "data": true, "logs": true, "run": true, "exchange": true, "bin": true, "plugins": true}
 	allowedFiles := map[string]bool{
 		"project.json": true, ".gitignore": true, "config.json": true,
-		"toolchain.json": true, "toolchain.lock": true, "plugin-bundles.json": true, "bin/teamup": true,
+		"toolchain.json": true, "toolchain.lock": true, "plugin-bundles.json": true, "bin/teamup-core": true,
 		"data/room.sqlite3": true, "data/room.sqlite3-wal": true,
 		"data/room.sqlite3-shm": true, "data/room.sqlite3-journal": true,
 		"run/lifecycle.lock": true,
@@ -522,11 +522,11 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		return fmt.Errorf("destroy: state inventory: %w", err)
 	}
 	if pin != nil {
-		corePath := filepath.Join(state, "bin", "teamup")
+		corePath := filepath.Join(state, "bin", "teamup-core")
 		if hash := fileHash(plan.snapshots, corePath); hash != "" && hash != pin.Core.ExecutableSHA256 {
 			return errors.New("destroy: selected core executable does not match toolchain")
 		}
-	} else if fileHash(plan.snapshots, filepath.Join(state, "bin", "teamup")) != "" {
+	} else if fileHash(plan.snapshots, filepath.Join(state, "bin", "teamup-core")) != "" {
 		return errors.New("destroy: installed core has no toolchain ownership record")
 	}
 	// These recovery artifacts must be resolved by the installer first.

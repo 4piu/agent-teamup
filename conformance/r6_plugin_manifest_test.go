@@ -797,7 +797,7 @@ func TestR6ExternalPluginSelectionCheckpoint(t *testing.T) {
 	if output, err := install.CombinedOutput(); err != nil {
 		t.Fatalf("install selection project executable: %v\n%s", err, output)
 	}
-	selected := filepath.Join(project, ".teamup", "bin", "teamup")
+	selected := filepath.Join(project, ".teamup", "bin", "teamup-core")
 
 	selectPlugin := exec.Command(selected, "plugin", "select", manifestPath, "--json")
 	selectPlugin.Dir, selectPlugin.Env = project, environment

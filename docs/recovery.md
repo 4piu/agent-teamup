@@ -119,14 +119,14 @@ interrupt-and-steer delivery that had crossed its native effect fence remains
 ## Project-local state and unsupported formats
 
 The current room database is `.teamup/data/room.sqlite3`. The selected
-executable and its exact pin are `.teamup/bin/teamup` and
+executable and its exact pin are `.teamup/bin/teamup-core` and
 `.teamup/toolchain.json`. There is no automatic migration or pre-migration
 snapshot restore path. If the selected executable rejects a schema, pin, or
 project identity, stop and preserve the entire `.teamup` directory for
 diagnosis. Do not reinitialize the project or substitute another room database
 to bypass the failure.
 
-For intentional complete removal, run `.teamup/bin/teamup destroy --dry-run`
+For intentional complete removal, run `.teamup/bin/teamup-core destroy --dry-run`
 first. `destroy` verifies owned connector entries, stops the server through its
 normal shutdown, and removes Teamup project state after confirmation. It does
 not remove native harness conversations.

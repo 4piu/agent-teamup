@@ -28,9 +28,10 @@ type releaseVersion struct {
 }
 
 type releaseArchive struct {
-	data   []byte
-	binary []byte
-	header tar.Header
+	data    []byte
+	core    []byte
+	manager []byte
+	headers map[string]tar.Header
 }
 
 func TestR8BaseReleaseIsReproducible(t *testing.T) {
@@ -53,21 +54,29 @@ func TestR8BaseReleaseIsReproducible(t *testing.T) {
 	if !bytes.Equal(first.data, second.data) {
 		t.Fatal("identical release inputs produced different archive bytes")
 	}
-	if !bytes.Equal(first.binary, second.binary) {
+	if !bytes.Equal(first.core, second.core) || !bytes.Equal(first.manager, second.manager) {
 		t.Fatal("identical release inputs produced different executable bytes")
 	}
-	if first.header.Name != "teamup" || first.header.Typeflag != tar.TypeReg {
-		t.Fatalf("archive entry = %q type %d, want regular file teamup", first.header.Name, first.header.Typeflag)
-	}
-	if first.header.Mode != 0o755 || first.header.Uid != 0 || first.header.Gid != 0 {
-		t.Fatalf("archive metadata mode=%#o uid=%d gid=%d", first.header.Mode, first.header.Uid, first.header.Gid)
-	}
-	if first.header.ModTime.Unix() != epoch {
-		t.Fatalf("archive mtime=%d, want %d", first.header.ModTime.Unix(), epoch)
+	for _, name := range []string{"teamup", "teamup-core"} {
+		header, ok := first.headers[name]
+		if !ok || header.Typeflag != tar.TypeReg {
+			t.Fatalf("archive lacks regular file %s", name)
+		}
+		if header.Mode != 0o755 || header.Uid != 0 || header.Gid != 0 {
+			t.Fatalf("%s metadata mode=%#o uid=%d gid=%d", name, header.Mode, header.Uid, header.Gid)
+		}
+		if header.ModTime.Unix() != epoch {
+			t.Fatalf("%s mtime=%d, want %d", name, header.ModTime.Unix(), epoch)
+		}
 	}
 
-	binaryPath := filepath.Join(t.TempDir(), "teamup")
-	if err := os.WriteFile(binaryPath, first.binary, 0o755); err != nil {
+	bin := t.TempDir()
+	binaryPath := filepath.Join(bin, "teamup-core")
+	if err := os.WriteFile(binaryPath, first.core, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	managerPath := filepath.Join(bin, "teamup")
+	if err := os.WriteFile(managerPath, first.manager, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	command := exec.Command(binaryPath, "version", "--json")
@@ -87,6 +96,16 @@ func TestR8BaseReleaseIsReproducible(t *testing.T) {
 	}
 	if got != want {
 		t.Fatalf("release version = %#v, want %#v", got, want)
+	}
+	managerVersion := exec.Command(managerPath, "version", "--json")
+	managerVersion.Dir = bin
+	managerOutput, err := managerVersion.Output()
+	if err != nil {
+		t.Fatalf("manager version dispatch: %v", err)
+	}
+	var managerInfo releaseVersion
+	if err := json.Unmarshal(managerOutput, &managerInfo); err != nil || managerInfo != want {
+		t.Fatalf("manager version = %#v, %v; want %#v", managerInfo, err, want)
 	}
 	noticeCommand := exec.Command(binaryPath, "licenses")
 	noticeOutput, err := noticeCommand.Output()
@@ -121,7 +140,7 @@ func TestR8LocalProjectInstallSelectsExecutable(t *testing.T) {
 	}
 	runReleaseCommand(t, filepath.Join(repository, "scripts", "install.sh"), repository, environment,
 		"local", "--project", project, "--binary", sourceBinary)
-	selected := filepath.Join(project, ".teamup", "bin", "teamup")
+	selected := filepath.Join(project, ".teamup", "bin", "teamup-core")
 	selectedBytes, err := os.ReadFile(selected)
 	if err != nil {
 		t.Fatal(err)
@@ -174,22 +193,33 @@ func buildReleaseFromExport(t *testing.T, repository, version, commit, epoch str
 		t.Fatal(err)
 	}
 	tarReader := tar.NewReader(gzipReader)
-	header, err := tarReader.Next()
-	if err != nil {
-		t.Fatal(err)
+	files := map[string][]byte{}
+	headers := map[string]tar.Header{}
+	for {
+		header, err := tarReader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := files[header.Name]; exists {
+			t.Fatalf("duplicate archive entry %q", header.Name)
+		}
+		files[header.Name], err = io.ReadAll(tarReader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		headers[header.Name] = *header
 	}
-	binary, err := io.ReadAll(tarReader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if next, err := tarReader.Next(); err != io.EOF {
-		t.Fatalf("archive has an extra entry %#v or error %v", next, err)
+	if len(files) != 2 || files["teamup"] == nil || files["teamup-core"] == nil {
+		t.Fatalf("unexpected archive entries: %v", headers)
 	}
 	if err := gzipReader.Close(); err != nil {
 		t.Fatal(err)
 	}
 
-	return releaseArchive{data: data, binary: binary, header: *header}
+	return releaseArchive{data: data, core: files["teamup-core"], manager: files["teamup"], headers: headers}
 }
 
 func buildReleaseInto(t *testing.T, repository, version, commit, epoch, output string) {

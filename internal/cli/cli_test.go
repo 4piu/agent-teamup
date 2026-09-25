@@ -540,7 +540,7 @@ func TestContextualHelp(t *testing.T) {
 	}{
 		{
 			args:      []string{"help"},
-			want:      []string{"teamup help [command [subcommand]]", "connector    Install or remove", "destroy      Preview", ".teamup/bin/teamup"},
+			want:      []string{"teamup help [command [subcommand]]", "connector    Install or remove", "destroy      Preview", ".teamup/bin/teamup-core"},
 			doNotWant: []string{"connector codex mcp", "compatibility-submit"},
 			wantCode:  ExitOK,
 		},
