@@ -5,14 +5,16 @@ The `teamup` examples below use the user-level manager from the
 `.teamup/bin/teamup-core`; calling that core explicitly is equivalent.
 
 Teamup's optional components are separate bundles selected by each project.
-The base installer does not download or enable them. A local bundle install
+The manager downloads release/URL bundles only when asked; it never enables
+them as part of installation. A local bundle install
 copies a validated bundle into `.teamup/plugins`, records the exact selection
 in `.teamup/toolchain.json`, and leaves service enablement as a separate,
 project-specific permission decision. No user-level plugin registry is used.
 
 No release bundles are published yet because Teamup's root project license has
-not been selected. The current installer accepts an explicit local bundle
-directory; remote acquisition is not implemented.
+not been selected. The manager accepts a local bundle directory or `.tar.gz`
+archive, an explicit HTTPS archive URL, or a first-party package selector
+when releases become available.
 
 ## Install or update a bundle
 
@@ -22,15 +24,16 @@ Build or unpack a first-party bundle into a directory containing
 
 ```sh
 cd /absolute/path/to/project
-.teamup/bin/teamup-core plugin install --local /absolute/path/to/unpacked-bundle
-.teamup/bin/teamup-core plugin list
+teamup install /absolute/path/to/unpacked-bundle
+teamup plugin list
 ```
 
-The local install copies files into an immutable digest-named project path and
-selects that exact manifest. It does not execute or enable the plugin. Inspect
-the source and provenance before trusting a bundle. If using a downloaded
-archive, verify its published checksum before unpacking; a checksum alone is
-not publisher authentication.
+The manager copies files into an immutable digest-named project path and
+selects that exact manifest. It does not launch or enable the plugin. For a
+first-party release it fetches the published checksum automatically. For an
+explicit HTTPS URL, `--sha256` is optional: without an independently obtained
+checksum, Teamup records the downloaded hash but does not independently
+authenticate the publisher.
 
 The source directory can be removed after a successful local install. `plugin
 list` shows only this project's selected bundles. For local development,
@@ -243,7 +246,7 @@ After installing the bundle, enable it in the selected project:
 
 ```sh
 cd /absolute/path/to/project
-teamup plugin enable teamup.session-manager \
+teamup enable teamup.session-manager \
   --startup with-project --config /absolute/private/path/session-manager.json
 teamup server up -d
 teamup plugin run teamup.session-manager
@@ -312,7 +315,7 @@ Install the bundle, then from the Teamup project run:
 
 ```sh
 teamup server up -d
-teamup plugin enable teamup.discord-bridge \
+teamup enable teamup.discord-bridge \
   --startup with-project --config /absolute/private/path/discord-bridge.json
 teamup plugin run teamup.discord-bridge
 teamup plugin status teamup.discord-bridge
@@ -329,7 +332,7 @@ argument, environment variable, manifest, or repository file.
 Disable a service, then remove its selection from this project:
 
 ```sh
-teamup plugin disable teamup.session-manager
+teamup disable teamup.session-manager
 teamup plugin remove teamup.session-manager
 ```
 

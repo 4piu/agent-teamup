@@ -48,7 +48,6 @@ var serverHelp = map[string]helpCommand{
 }
 
 var pluginHelp = map[string]helpCommand{
-	"install": {"teamup plugin install --local BUNDLE [--json]", "Copy an explicit local plugin bundle into this project's immutable plugin store and select it. Does not enable it."},
 	"select":  {"teamup plugin select <manifest-path> [--replace] [--json]", "Select a local plugin manifest for this project without enabling it."},
 	"remove":  {"teamup plugin remove <plugin-id> [--json]", "Remove a project plugin selection without deleting its bundle files."},
 	"list":    {"teamup plugin list [--json]", "List this project's selected plugins."},
@@ -91,7 +90,7 @@ Commands:
   server       Inspect and control the project chat server.
   chat         Read the room and communicate with members.
   connector    Install or remove coding-harness integrations.
-  plugin       Install, select, and control optional components.
+  plugin       Inspect, select external manifests, and control optional components.
   webui        Start the selected Web UI client.
   service      Inspect or invoke plugin service operations.
   diagnostics  Inspect local build, project, and connector state.
@@ -100,9 +99,9 @@ Commands:
   help         Show this index or detailed command help.
 
 Run 'teamup help <command>' for commands, options, and behavior.
-After init, install the project core at .teamup/bin/teamup-core before using
-server, chat, connector, plugin, Web UI, or service commands. The optional
-user-level teamup manager dispatches to this selected core.
+Use the standalone teamup manager to run 'teamup init' and then
+'teamup install SOURCE' before server, chat, connector, plugin, Web UI, or
+service commands. It dispatches these commands to the selected project core.
 `, true
 	}
 
@@ -119,10 +118,10 @@ user-level teamup manager dispatches to this selected core.
 		return `Usage:
   teamup init [path]
 
-Create or reuse the project binding and local configuration under path/.teamup.
-This does not install the executable or start the room server. Install the
-project core at .teamup/bin/teamup-core before server, chat, connector,
-plugin, Web UI, or service commands. Git worktrees use their own worktree root.
+Create or reuse the project binding under path/.teamup. This does not install
+the executable or start the room server. Use the standalone manager's
+'teamup install SOURCE' before server, chat, connector, plugin, Web UI, or
+service commands. Git worktrees use their own worktree root.
 `, true
 	case "destroy":
 		return simpleHelp(args, "teamup destroy [--dry-run|--yes]", `Preview owned targets, then stop the project server and remove connector
@@ -137,7 +136,7 @@ installation.`)
 	case "connector":
 		return resolveConnectorHelp(args[1:])
 	case "plugin":
-		return resolveCommandGroupHelp("plugin", "Install or select plugins for this project, then enable and operate them here. Local installation copies a bundle; external selection keeps its original files.", pluginHelp, args[1:])
+		return resolveCommandGroupHelp("plugin", "Inspect and operate plugins for this project. Use manager-owned 'teamup install SOURCE' to install a bundle; external selection keeps its original files.", pluginHelp, args[1:])
 	case "service":
 		if len(args) == 1 {
 			return `Usage:
@@ -202,7 +201,7 @@ func commandOrder(group string) []string {
 	case "chat":
 		return []string{"members", "channels", "snapshot", "history", "inbox", "show", "acknowledge", "send", "deliveries", "delivery", "redeliver", "watch"}
 	case "plugin":
-		return []string{"install", "select", "remove", "list", "enable", "disable", "status", "run", "stop", "restart"}
+		return []string{"select", "remove", "list", "enable", "disable", "status", "run", "stop", "restart"}
 	case "service":
 		return []string{"operations", "invoke"}
 	default:

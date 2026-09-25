@@ -1,6 +1,12 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,14 +39,22 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 			t.Fatalf("build %s: %v\n%s", pkg, err, output)
 		}
 	}
+	var extraEnv []string
 	run := func(dir, executable string, args ...string) (string, error) {
 		command := exec.Command(executable, args...)
 		command.Dir = dir
+		command.Env = append(os.Environ(), extraEnv...)
 		output, err := command.CombinedOutput()
 		return string(output), err
 	}
 	if output, err := run(projectRoot, manager, "help", "install"); err != nil || !strings.Contains(output, "teamup install") {
 		t.Fatalf("standalone help: %v\n%s", err, output)
+	}
+	if output, err := run(projectRoot, manager, "help", "enable"); err != nil || !strings.Contains(output, "teamup enable") {
+		t.Fatalf("standalone enable help: %v\n%s", err, output)
+	}
+	if output, err := run(projectRoot, manager, "install"); err == nil || !strings.Contains(output, "usage: teamup install") {
+		t.Fatalf("missing install source: %v\n%s", err, output)
 	}
 	if output, err := run(projectRoot, manager, "init", "."); err != nil {
 		t.Fatalf("manager init: %v\n%s", err, output)
@@ -94,6 +108,42 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	}
 	if output, err := run(projectRoot, manager, "plugin", "list", "--json"); err != nil || !strings.Contains(output, "fixture.client") {
 		t.Fatalf("manager plugin selection: %v\n%s", err, output)
+	}
+	coreBytes, err := os.ReadFile(bootstrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	compressed := gzip.NewWriter(&archive)
+	packed := tar.NewWriter(compressed)
+	if err := packed.WriteHeader(&tar.Header{Name: "teamup-core", Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(coreBytes))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := packed.Write(coreBytes); err != nil {
+		t.Fatal(err)
+	}
+	if err := packed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := compressed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		_, _ = writer.Write(archive.Bytes())
+	}))
+	defer server.Close()
+	certFile := filepath.Join(root, "release-fixture-cert.pem")
+	certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	if err := os.WriteFile(certFile, certificate, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	extraEnv = []string{"SSL_CERT_FILE=" + certFile}
+	url := server.URL + "/teamup-core.tar.gz"
+	if output, err := run(projectRoot, manager, "install", url, "--sha256", strings.Repeat("0", 64)); err == nil || !strings.Contains(output, "mismatch") {
+		t.Fatalf("wrong URL checksum accepted: %v\n%s", err, output)
+	}
+	if output, err := run(projectRoot, manager, "install", url); err != nil || !strings.Contains(output, "Trusting explicit HTTPS") {
+		t.Fatalf("URL installation without CLI checksum: %v\n%s", err, output)
 	}
 	hiddenBootstrap := bootstrap + ".hidden"
 	if err := os.Rename(bootstrap, hiddenBootstrap); err != nil {

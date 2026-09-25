@@ -33,36 +33,33 @@ go vet ./...
 go test ./...
 ```
 
-Until a first release is published, build the rootless user-level manager and
-its adjacent bootstrap core, then pin that core to an initialized project:
-
-> This is the **current, temporary** development workflow. The selected
-> [manager-owned installation contract](dev-notes/implementation/39-manager-package-control-contract.md)
-> will replace the adjacent global core and separate install script with
-> `teamup init` followed by `teamup install SOURCE`. It is not implemented yet.
+Until a first release is published, build the standalone rootless manager and
+a local core artifact, then install that core into one initialized project:
 
 ```sh
 mkdir -p "$HOME/.local/bin"
-go build -o "$HOME/.local/bin/teamup-core" ./cmd/teamup
 go build -o "$HOME/.local/bin/teamup" ./cmd/teamup-manager
+build_dir=$(mktemp -d)
+go build -o "$build_dir/teamup-core" ./cmd/teamup
 export PATH="$HOME/.local/bin:$PATH"
 teamup init /absolute/path/to/project
-./scripts/install.sh local --project /absolute/path/to/project --binary "$HOME/.local/bin/teamup-core"
 cd /absolute/path/to/project
+teamup install "$build_dir/teamup-core"
+rm -r -- "$build_dir"
 teamup diagnostics
 ```
 
-The release installer remains unpublished until the repository has an
-owner-selected license. The current script is a source-checkout installer for
-an explicit local core; it requires Go and does not download releases.
-`--project` defaults to the directory from which you invoke the script, and
-relative `--project` and `--binary` paths resolve from that directory. The
-local installer copies the exact core to `.teamup/bin/teamup-core` and records
-its hash/build identity in `.teamup/toolchain.json`. The user-level `teamup`
-manager resolves the current project and executes that pinned core; it never
-substitutes its adjacent bootstrap core for a missing or invalid project pin.
-Connector configuration also calls the pinned core directly. Rebuild and
-rerun the local installer to update a project deliberately.
+Public release artifacts remain unpublished until the repository has an
+owner-selected license. The standalone manager supports local bundles,
+explicit HTTPS archives, and first-party release selectors such as
+`core@latest` once releases exist. It obtains first-party checksums itself;
+`--sha256` is optional for an explicit URL. Without an independently obtained
+checksum, the manager pins the downloaded hash but cannot independently
+authenticate the publisher. The source-checkout `scripts/install.sh` remains
+a development helper, not a required runtime component. The manager copies
+the selected core to `.teamup/bin/teamup-core`, records its exact identity in
+`.teamup/toolchain.json`, and never uses a global bootstrap core as fallback.
+Connector configuration calls that pinned core directly.
 
 Show build metadata in human-readable or JSON form:
 

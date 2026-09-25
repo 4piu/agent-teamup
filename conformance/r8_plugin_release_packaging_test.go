@@ -78,12 +78,14 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 	}
 
 	baseBinary := filepath.Join(t.TempDir(), "teamup")
+	managerBinary := filepath.Join(t.TempDir(), "teamup-manager")
 	baseBuild := exec.Command("go", "build", "-buildvcs=false", "-trimpath", "-o", baseBinary, "./cmd/teamup")
 	baseBuild.Dir = repository
 	baseBuild.Env = append(os.Environ(), "GOTOOLCHAIN=local")
 	if output, err := baseBuild.CombinedOutput(); err != nil {
 		t.Fatalf("build selection probe: %v\n%s", err, output)
 	}
+	buildBinary(t, repository, managerBinary, "./cmd/teamup-manager")
 
 	const version = "0.0.0-plugin-conformance"
 	tests := []struct {
@@ -165,11 +167,10 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 				t.Fatal(err)
 			}
 			environment := releaseEnvironment(os.Environ(), "HOME="+filepath.Join(extractRoot, "home"))
-			runReleaseCommand(t, baseBinary, project, environment, "init", ".")
-			runReleaseCommand(t, filepath.Join(repository, "scripts", "install.sh"), repository, environment,
-				"local", "--project", project, "--binary", baseBinary)
+			runReleaseCommand(t, managerBinary, project, environment, "init", ".")
+			runReleaseCommand(t, managerBinary, project, environment, "install", baseBinary)
 			selected := filepath.Join(project, ".teamup", "bin", "teamup-core")
-			runReleaseCommand(t, selected, project, environment, "plugin", "install", "--local", bundleRoot)
+			runReleaseCommand(t, managerBinary, project, environment, "install", bundleRoot)
 			listed := exec.Command(selected, "plugin", "list", "--json")
 			listed.Dir, listed.Env = project, environment
 			output, err := listed.CombinedOutput()

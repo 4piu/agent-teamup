@@ -101,15 +101,18 @@ func releaseAssets(document releaseDocument, name, version string) (Release, boo
 		checksum = "SHA256SUMS"
 	}
 	result := Release{Version: version, ArchiveName: archive}
+	archiveCount, checksumCount := 0, 0
 	for _, asset := range document.Assets {
 		if asset.Name == archive {
 			result.ArchiveURL = asset.URL
+			archiveCount++
 		}
 		if asset.Name == checksum {
 			result.ChecksumURL = asset.URL
+			checksumCount++
 		}
 	}
-	return result, result.ArchiveURL != "" && result.ChecksumURL != ""
+	return result, archiveCount == 1 && checksumCount == 1 && result.ArchiveURL != "" && result.ChecksumURL != ""
 }
 
 func compareStable(a, b string) int {
@@ -146,11 +149,18 @@ func ReleaseChecksum(ctx context.Context, client *http.Client, source, archiveNa
 	if err != nil {
 		return "", err
 	}
+	var selected string
 	for _, line := range strings.Split(string(data), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 2 && strings.TrimPrefix(fields[1], "*") == archiveName && isDigest(fields[0]) {
-			return fields[0], nil
+			if selected != "" {
+				return "", errors.New("published checksum names the selected archive more than once")
+			}
+			selected = fields[0]
 		}
+	}
+	if selected != "" {
+		return selected, nil
 	}
 	return "", errors.New("published checksum does not name the selected archive")
 }

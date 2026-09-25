@@ -16,9 +16,17 @@ import (
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "teamup: %v\n", err)
+		var invalid usageError
+		if errors.As(err, &invalid) {
+			os.Exit(2)
+		}
 		os.Exit(4)
 	}
 }
+
+type usageError string
+
+func (err usageError) Error() string { return string(err) }
 
 func run(args []string) error {
 	if len(args) == 0 {

@@ -14,40 +14,16 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/4piu/agent-teamup/internal/plugininstall"
 	"github.com/4piu/agent-teamup/internal/plugins"
-	"github.com/4piu/agent-teamup/internal/project"
 )
 
 func runPlugin(args []string, stdout, stderr io.Writer) int {
 	jsonRequested := pluginJSONRequested(args)
 	if len(args) == 0 {
-		return pluginUsageError(stderr, jsonRequested, "usage: teamup plugin install|select|remove|list|status|enable|disable|run|stop|restart")
+		return pluginUsageError(stderr, jsonRequested, "usage: teamup plugin select|remove|list|status|enable|disable|run|stop|restart")
 	}
 	ctx := context.Background()
 	switch args[0] {
-	case "install":
-		if len(args) < 2 || args[1] != "--local" || len(args) < 3 || len(args) > 4 || (len(args) == 4 && args[3] != "--json") {
-			return pluginUsageError(stderr, jsonRequested, "usage: teamup plugin install --local BUNDLE [--json]")
-		}
-		jsonOutput := len(args) == 4
-		cwd, err := os.Getwd()
-		if err != nil {
-			return pluginRuntimeError(stderr, jsonOutput, "project_unavailable", "the project is unavailable", "resolve project", err)
-		}
-		selected, err := project.Discover(ctx, cwd)
-		if err != nil {
-			return pluginRuntimeError(stderr, jsonOutput, "project_unavailable", "the project is unavailable", "resolve project", err)
-		}
-		result, err := plugininstall.InstallLocal(ctx, selected.Root, args[2], plugins.NewProjectReferenceChecker(selected.Root, selected.Binding.ProjectID))
-		if err != nil {
-			return pluginRuntimeError(stderr, jsonOutput, "install_failed", "the local plugin bundle could not be installed", "install local plugin", err)
-		}
-		if jsonOutput {
-			return writePluginJSON(stdout, stderr, "plugin.install", map[string]any{"plugin_id": result.PluginID, "version": result.Version, "manifest_path": result.ManifestPath, "digest": result.Digest, "revision": result.Revision, "changed": result.Changed})
-		}
-		_, _ = fmt.Fprintf(stdout, "Plugin %s version %s installed at %s (revision %d).\n", result.PluginID, result.Version, result.ManifestPath, result.Revision)
-		return ExitOK
 	case "select":
 		path, replace, jsonOutput, parseErr := parsePluginRegister(args[1:])
 		if parseErr != nil {

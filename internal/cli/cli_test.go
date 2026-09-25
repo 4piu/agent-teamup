@@ -540,13 +540,13 @@ func TestContextualHelp(t *testing.T) {
 	}{
 		{
 			args:      []string{"help"},
-			want:      []string{"teamup help [command [subcommand]]", "connector    Install or remove", "destroy      Preview", ".teamup/bin/teamup-core"},
+			want:      []string{"teamup help [command [subcommand]]", "connector    Install or remove", "destroy      Preview", "teamup install SOURCE"},
 			doNotWant: []string{"connector codex mcp", "compatibility-submit"},
 			wantCode:  ExitOK,
 		},
 		{
 			args:     []string{"help", "init"},
-			want:     []string{"teamup init [path]", "does not install the executable or start the room server"},
+			want:     []string{"teamup init [path]", "does not install", "the executable or start the room server"},
 			wantCode: ExitOK,
 		},
 		{
@@ -565,8 +565,8 @@ func TestContextualHelp(t *testing.T) {
 			wantCode: ExitOK,
 		},
 		{
-			args:     []string{"help", "plugin", "install"},
-			want:     []string{"teamup plugin install --local BUNDLE [--json]", "Does not enable it"},
+			args:     []string{"help", "plugin"},
+			want:     []string{"teamup install SOURCE", "select        Select"},
 			wantCode: ExitOK,
 		},
 		{

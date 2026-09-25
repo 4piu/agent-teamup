@@ -17,39 +17,36 @@ comparison and the separately gated experimental candidates.
 
 ## 1. Initialize the room
 
-Install the local manager and its adjacent bootstrap core, then pin the core
-to the project. From the source checkout, for example:
-
-> This describes the **current implementation**, not the selected
-> [manager-owned installation target](../dev-notes/implementation/39-manager-package-control-contract.md).
-> The future manager will not require a global bootstrap core.
+Build the standalone manager and a local core artifact from the source
+checkout, then pin the core to the project:
 
 ```sh
 mkdir -p "$HOME/.local/bin"
-go build -o "$HOME/.local/bin/teamup-core" ./cmd/teamup
 go build -o "$HOME/.local/bin/teamup" ./cmd/teamup-manager
+build_dir=$(mktemp -d)
+go build -o "$build_dir/teamup-core" ./cmd/teamup
 export PATH="$HOME/.local/bin:$PATH"
 teamup init /absolute/path/to/project
-./scripts/install.sh local --project /absolute/path/to/project --binary "$HOME/.local/bin/teamup-core"
 cd /absolute/path/to/project
+teamup install "$build_dir/teamup-core"
+rm -r -- "$build_dir"
 teamup server on-demand on
 ```
 
-The current script installs an explicit local build, not a published release.
-It requires Go and the source checkout. `--project` may be relative and
-defaults to the directory where you invoke the script; `--binary` may also be
-relative. Both are resolved from your invoking directory even though the
-script runs its Go code from the source checkout. For example, from an
-initialized project root, invoke the checkout's installer with
-`/path/to/agent-teamup/scripts/install.sh local --binary "$HOME/.local/bin/teamup-core"`.
+`teamup install` accepts a local core executable or package archive, an
+explicit HTTPS archive URL, or a first-party release selector after releases
+are published. The local build path may be relative to your invoking
+directory. Installing copies the artifact into the project, so the temporary
+build directory can be removed afterward.
 
 Initialization is idempotent. It creates one durable project identity and
-project configuration. First server startup creates the room, owner, and
+`.teamup/.gitignore`; runtime configuration is created when the selected core
+first needs it. First server startup creates the room, owner, and
 `global` channel. On-demand mode is persistent project configuration: a
 connector or human chat command may start the server, and the server stops
 after its last human or agent session leaves and the idle grace period expires.
 
-`init` alone creates the binding and local configuration; it does not install
+`init` alone creates the binding and ignore file; it does not install
 the selected executable or start the server. If you change your mind before
 installation, the manager can run `teamup destroy` (or
 `teamup destroy --dry-run` to preview) on that init-only project. Once a
@@ -60,7 +57,7 @@ The local binding is stored at `.teamup/project.json`, room data at
 `.teamup/data/room.sqlite3`, and the selected executable at
 `.teamup/bin/teamup-core`. The user-level `teamup` manager discovers the
 current project and replaces itself with that project's exact selected core.
-It does not hold project state or use the bootstrap core as a fallback for a
+It does not hold project state or use a global core as a fallback for a
 missing or invalid selection. You can also call the project core directly.
 On first initialization,
 Teamup also creates `.teamup/.gitignore` containing `*`, so the whole directory

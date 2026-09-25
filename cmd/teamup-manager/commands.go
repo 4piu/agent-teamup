@@ -53,7 +53,7 @@ func runHelp(args []string) error {
 		return nil
 	}
 	if len(args) > 1 && args[0] != "server" && args[0] != "chat" && args[0] != "connector" && args[0] != "plugin" && args[0] != "service" {
-		return fmt.Errorf("unknown help topic %q", strings.Join(args, " "))
+		return usageError(fmt.Sprintf("unknown help topic %q", strings.Join(args, " ")))
 	}
 	var page string
 	switch args[0] {
@@ -74,7 +74,7 @@ func runHelp(args []string) error {
 	case "server", "chat", "connector", "plugin", "webui", "service", "diagnostics":
 		return dispatch(append([]string{"help"}, args...))
 	default:
-		return fmt.Errorf("unknown help topic %q", strings.Join(args, " "))
+		return usageError(fmt.Sprintf("unknown help topic %q", strings.Join(args, " ")))
 	}
 	_, _ = fmt.Fprint(os.Stdout, page)
 	return nil
@@ -82,7 +82,7 @@ func runHelp(args []string) error {
 
 func runVersion(args []string) error {
 	if len(args) > 1 || len(args) == 1 && args[0] != "--json" {
-		return errors.New("usage: teamup version [--json]")
+		return usageError("usage: teamup version [--json]")
 	}
 	result := struct {
 		Manager buildinfo.Info  `json:"manager"`
@@ -92,7 +92,11 @@ func runVersion(args []string) error {
 	if selected, err := currentProject(); err == nil {
 		path := corePath(selected.Root)
 		if _, err := os.Lstat(toolchain.Path(selected.Root)); errors.Is(err, os.ErrNotExist) {
-			result.Status = "not_installed"
+			if _, coreErr := os.Lstat(path); errors.Is(coreErr, os.ErrNotExist) {
+				result.Status = "not_installed"
+			} else {
+				result.Status = "invalid"
+			}
 		} else if err != nil {
 			result.Status = "invalid"
 		} else if err := toolchain.VerifyCore(selected.Root, path); err != nil {
@@ -117,14 +121,14 @@ func runVersion(args []string) error {
 
 func runLicenses(args []string) error {
 	if len(args) != 0 {
-		return errors.New("usage: teamup licenses")
+		return usageError("usage: teamup licenses")
 	}
 	return notices.WriteThirdParty(os.Stdout)
 }
 
 func runInit(args []string) error {
 	if len(args) > 1 {
-		return errors.New("usage: teamup init [path]")
+		return usageError("usage: teamup init [path]")
 	}
 	path := "."
 	if len(args) == 1 {
@@ -140,7 +144,7 @@ func runInit(args []string) error {
 
 func runInstall(args []string) error {
 	if len(args) != 1 && !(len(args) == 3 && args[1] == "--sha256") {
-		return errors.New("usage: teamup install SOURCE [--sha256 DIGEST]")
+		return usageError("usage: teamup install SOURCE [--sha256 DIGEST]")
 	}
 	selected, err := currentProject()
 	if err != nil {
@@ -148,7 +152,7 @@ func runInstall(args []string) error {
 	}
 	source := args[0]
 	if source == "" {
-		return errors.New("install source is empty")
+		return usageError("install source is empty")
 	}
 	if strings.HasPrefix(source, "https://") {
 		return installURL(selected, source, optionalSHA(args))
@@ -164,7 +168,7 @@ func runInstall(args []string) error {
 	if err != nil {
 		if strings.Contains(source, "@") && !strings.ContainsRune(source, os.PathSeparator) {
 			if len(args) == 3 {
-				return errors.New("--sha256 is for an explicit URL or local archive, not a release selector")
+				return usageError("--sha256 is for an explicit URL or local archive, not a release selector")
 			}
 			name, version, _ := strings.Cut(source, "@")
 			return installRelease(selected, name, version)
@@ -173,7 +177,7 @@ func runInstall(args []string) error {
 	}
 	if info.IsDir() {
 		if len(args) == 3 {
-			return errors.New("--sha256 applies to archive/download bytes, not an unpacked plugin directory")
+			return usageError("--sha256 applies to archive/download bytes, not an unpacked plugin directory")
 		}
 		return installPlugin(selected, absolute, plugininstall.Source{Kind: "local"}, "", "")
 	}
@@ -209,7 +213,7 @@ func installURL(selected project.Project, source, expected string) error {
 
 func installRelease(selected project.Project, name, version string) error {
 	if name == "" || version == "" {
-		return errors.New("usage: teamup install PACKAGE@VERSION")
+		return usageError("usage: teamup install PACKAGE@VERSION")
 	}
 	release, err := packageacquire.ResolveRelease(context.Background(), nil, "", name, version)
 	if err != nil {
@@ -346,11 +350,11 @@ func runDestroy(args []string) error {
 		case "--yes":
 			yes = true
 		default:
-			return errors.New("usage: teamup destroy [--dry-run|--yes]")
+			return usageError("usage: teamup destroy [--dry-run|--yes]")
 		}
 	}
 	if dryRun && yes {
-		return errors.New("--dry-run and --yes cannot be combined")
+		return usageError("--dry-run and --yes cannot be combined")
 	}
 	selected, err := currentProject()
 	if err != nil {
