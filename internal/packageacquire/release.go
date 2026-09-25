@@ -183,7 +183,7 @@ func fetchBounded(ctx context.Context, client *http.Client, source string, limit
 	if err := validateURL(source); err != nil {
 		return nil, err
 	}
-	client = safeClient(client, 30*time.Second)
+	client = safeClient(client, 30*time.Second, true)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil {
 		return nil, err

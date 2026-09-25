@@ -30,7 +30,7 @@ func Download(ctx context.Context, client *http.Client, source, stateDir, expect
 		err = errors.New("expected SHA-256 must be 64 lowercase hex characters")
 		return
 	}
-	bounded := safeClient(client, 2*time.Minute)
+	bounded := safeClient(client, 2*time.Minute, expected != "")
 	request, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if reqErr != nil {
 		err = reqErr
@@ -90,7 +90,7 @@ func validateURL(raw string) error {
 	return nil
 }
 
-func safeClient(client *http.Client, timeout time.Duration) *http.Client {
+func safeClient(client *http.Client, timeout time.Duration, allowCrossHost bool) *http.Client {
 	if client == nil {
 		client = &http.Client{}
 	}
@@ -101,6 +101,9 @@ func safeClient(client *http.Client, timeout time.Duration) *http.Client {
 	bounded.CheckRedirect = func(request *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return errors.New("too many package redirects")
+		}
+		if !allowCrossHost && len(via) != 0 && request.URL.Host != via[0].URL.Host {
+			return errors.New("package URL without expected checksum redirected to another host")
 		}
 		return validateURL(request.URL.String())
 	}

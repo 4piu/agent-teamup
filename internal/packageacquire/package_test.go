@@ -101,6 +101,22 @@ func TestDownloadPinsWithoutUserChecksumAndRejectsMismatch(t *testing.T) {
 	}
 }
 
+func TestUncheckedURLCannotRedirectToAnotherHost(t *testing.T) {
+	target := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		_, _ = writer.Write([]byte("payload"))
+	}))
+	defer target.Close()
+	source := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		http.Redirect(writer, request, target.URL+"/bundle.tar.gz", http.StatusFound)
+	}))
+	defer source.Close()
+	_, _, cleanup, err := Download(context.Background(), source.Client(), source.URL+"/bundle.tar.gz", t.TempDir(), "")
+	defer cleanup()
+	if err == nil || !strings.Contains(err.Error(), "another host") {
+		t.Fatalf("unchecked cross-host redirect was accepted: %v", err)
+	}
+}
+
 func TestResolveLatestReleaseByVersionAndChecksum(t *testing.T) {
 	var server *httptest.Server
 	server = httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
