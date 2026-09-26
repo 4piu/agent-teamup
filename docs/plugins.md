@@ -6,16 +6,17 @@ per project. Installing a bundle does not enable it or grant it access to the
 room. No user-level plugin registry is used.
 
 No release bundles are published yet because the repository's root license has
-not been selected. For now, select a development plugin from its local manifest,
-as shown in the [README](../README.md#build-optional-plugins-for-local-development).
-The manager can also install a complete locally built bundle directory or
-archive, or accept an explicit HTTPS archive URL. First-party release selectors
-will work when releases exist.
+not been selected. For now, build a development plugin and either select its
+local manifest or install a staged local bundle, as shown in the
+[README](../README.md#build-optional-plugins-for-local-development). The
+manager also accepts complete archives and explicit HTTPS archive URLs.
+First-party release selectors will work when releases exist.
 
 ## Install and configure a bundle
 
-A bundle contains `manifest.json`, its declared executable, `LICENSE`, and
-`THIRD_PARTY_NOTICES.txt`. From an initialized project with a pinned core:
+A bundle contains `manifest.json`, its declared executable, and
+`THIRD_PARTY_NOTICES.txt`. `LICENSE` is optional for installation; first-party
+release bundles include it. From an initialized project with a pinned core:
 
 ```sh
 cd /absolute/path/to/project

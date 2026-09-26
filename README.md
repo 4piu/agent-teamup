@@ -88,10 +88,23 @@ then `teamup enable teamup.discord-bridge`. See the
 Development selection keeps the executable at its source path: leave it there
 while selected, stop/disable the plugin before rebuilding or replacing it,
 and use `teamup plugin remove <plugin-id>` when done. This path does not copy
-or install an immutable bundle. `teamup install <bundle-directory>` does, but
-requires a complete bundle with `LICENSE` and third-party notices. This
-checkout has no selected root `LICENSE` yet, so development selection is the
-usable route until that licensing decision is made.
+or install an immutable bundle. To copy a development plugin into the project
+instead, stage only its required files (here, the session manager):
+
+```sh
+dev_bundle=$(mktemp -d)
+cp "$repo_dir/plugins/session-manager/manifest.json" \
+  "$repo_dir/plugins/session-manager/THIRD_PARTY_NOTICES.txt" \
+  "$repo_dir/plugins/session-manager/teamup-session-manager" "$dev_bundle/"
+(cd /absolute/path/to/project && teamup install "$dev_bundle")
+rm -r -- "$dev_bundle"
+```
+
+Substitute the Web UI or Discord bridge module and binary to install either
+of those. A local bundle needs the manifest, executable, and third-party
+notices; `LICENSE` is optional. Official release bundles still include the
+selected project license. `teamup install` copies the exact files into the
+project and does not enable a service.
 
 Public release artifacts remain unpublished until the repository has an
 owner-selected license. The standalone manager supports local bundles,

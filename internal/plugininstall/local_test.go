@@ -85,16 +85,37 @@ func TestInstallLocalRejectsReferencedSelectionWithoutChangingPin(t *testing.T) 
 	}
 }
 
-func TestInstallLocalRejectsIncompleteOrUnsafeBundle(t *testing.T) {
+func TestInstallLocalWithoutLicense(t *testing.T) {
 	root := testProject(t)
 	bundle := testBundle(t, "1.0.0")
 	if err := os.Remove(filepath.Join(bundle, "LICENSE")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InstallLocal(context.Background(), root, bundle, unreferenced()); err == nil {
-		t.Fatal("accepted bundle without license")
+	selected, err := InstallLocal(context.Background(), root, bundle, unreferenced())
+	if err != nil {
+		t.Fatalf("install without license: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(bundle, "LICENSE"), []byte("fixture license"), 0o600); err != nil {
+	if _, err := os.Lstat(filepath.Join(filepath.Dir(selected.ManifestPath), "LICENSE")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected installed license: %v", err)
+	}
+	if _, err := InspectOwnedBundles(root); err != nil {
+		t.Fatalf("inspect license-free bundle: %v", err)
+	}
+	if replayed, err := InstallLocal(context.Background(), root, bundle, unreferenced()); err != nil || replayed.Changed {
+		t.Fatalf("repeat license-free install: %#v, %v", replayed, err)
+	}
+}
+
+func TestInstallLocalRejectsIncompleteOrUnsafeBundle(t *testing.T) {
+	root := testProject(t)
+	bundle := testBundle(t, "1.0.0")
+	if err := os.Remove(filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallLocal(context.Background(), root, bundle, unreferenced()); err == nil {
+		t.Fatal("accepted bundle without third-party notices")
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt"), []byte("no third-party dependencies"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join(bundle, "LICENSE"), filepath.Join(bundle, "extra-link")); err != nil {

@@ -153,11 +153,11 @@ func validateLedger(ledger bundleLedger) error {
 			return fmt.Errorf("invalid plugin bundle ledger key %q", key)
 		}
 		if !validDigest(receipt.ManifestSHA256) || !validDigest(receipt.ExecutableSHA256) ||
-			!safeRelative(receipt.Executable) || len(receipt.Files) < 4 || len(receipt.Files) > maxBundleFiles ||
+			!safeRelative(receipt.Executable) || len(receipt.Files) < 3 || len(receipt.Files) > maxBundleFiles ||
 			len(receipt.Directories) > maxBundleFiles {
 			return fmt.Errorf("invalid plugin bundle receipt %q", key)
 		}
-		for _, required := range []string{"manifest.json", receipt.Executable, "LICENSE", "THIRD_PARTY_NOTICES.txt"} {
+		for _, required := range []string{"manifest.json", receipt.Executable, "THIRD_PARTY_NOTICES.txt"} {
 			if _, present := receipt.Files[required]; !present {
 				return fmt.Errorf("plugin bundle %q lacks required file %q", key, required)
 			}

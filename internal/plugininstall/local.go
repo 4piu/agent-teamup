@@ -103,7 +103,7 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, referenc
 	if err := copyBundle(ctx, source, stage, executableRel); err != nil {
 		return Result{}, err
 	}
-	for _, name := range []string{"manifest.json", executableRel, "LICENSE", "THIRD_PARTY_NOTICES.txt"} {
+	for _, name := range []string{"manifest.json", executableRel, "THIRD_PARTY_NOTICES.txt"} {
 		if err := checkRegular(filepath.Join(stage, name)); err != nil {
 			return Result{}, fmt.Errorf("required plugin file %q: %w", name, err)
 		}
