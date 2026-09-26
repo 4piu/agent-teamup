@@ -65,7 +65,7 @@ func TestEvaluateRegistrationAndEnablementStates(t *testing.T) {
 	t.Run("incompatible protocol", func(t *testing.T) {
 		registration, enablement := statusFixture(t, []string{"service.publish"})
 		mutateStatusManifest(t, registration.ManifestPath, func(document map[string]any) {
-			document["protocol"] = map[string]any{"min": 2, "max": 3}
+			document["protocol"] = map[string]any{"min": 3, "max": 4}
 		})
 		if status := Evaluate(&registration, &enablement); status.State != PluginStateIncompatible {
 			t.Fatalf("status = %#v", status)

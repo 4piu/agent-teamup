@@ -1,9 +1,7 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -62,10 +60,9 @@ func (server *Server) getPlugin(writer http.ResponseWriter, request *http.Reques
 }
 
 type pluginEnablementRequest struct {
-	ExpectedRevision    *int64                `json:"expected_revision"`
-	StartupMode         *string               `json:"startup_mode"`
-	ConfigPath          json.RawMessage       `json:"config_path"`
-	ApprovedPermissions *[]plugins.Permission `json:"approved_permissions"`
+	ExpectedRevision        *int64                    `json:"expected_revision"`
+	ApprovedPermissions     *[]plugins.Permission     `json:"approved_permissions"`
+	ApprovedManagedAdapters *[]plugins.ManagedAdapter `json:"approved_managed_adapters"`
 }
 
 func (server *Server) putPluginEnablement(writer http.ResponseWriter, request *http.Request, snapshot session.Session, _ chatActor) {
@@ -82,17 +79,8 @@ func (server *Server) putPluginEnablement(writer http.ResponseWriter, request *h
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	if body.ExpectedRevision == nil || *body.ExpectedRevision < 0 || body.StartupMode == nil || body.ConfigPath == nil || body.ApprovedPermissions == nil {
-		writeError(writer, invalidRequest(errors.New("expected_revision, startup_mode, config_path, and approved_permissions are required")))
-		return
-	}
-	if *body.StartupMode != string(plugins.StartupManual) && *body.StartupMode != string(plugins.StartupWithProject) {
-		writeError(writer, invalidRequest(errors.New("startup_mode must be manual or with_project")))
-		return
-	}
-	configPath, err := decodeNullableConfigPath(body.ConfigPath)
-	if err != nil {
-		writeError(writer, invalidRequest(err))
+	if body.ExpectedRevision == nil || *body.ExpectedRevision < 0 || body.ApprovedPermissions == nil || body.ApprovedManagedAdapters == nil {
+		writeError(writer, invalidRequest(errors.New("expected_revision, approved_permissions, and approved_managed_adapters are required")))
 		return
 	}
 	if server.pluginAdministration == nil {
@@ -100,10 +88,9 @@ func (server *Server) putPluginEnablement(writer http.ResponseWriter, request *h
 		return
 	}
 	result, err := server.pluginAdministration.Enable(request.Context(), snapshot, pluginID, plugins.EnableRequest{
-		ExpectedRevision:    *body.ExpectedRevision,
-		StartupMode:         plugins.StartupMode(*body.StartupMode),
-		ConfigPath:          configPath,
-		ApprovedPermissions: *body.ApprovedPermissions,
+		ExpectedRevision:        *body.ExpectedRevision,
+		ApprovedPermissions:     *body.ApprovedPermissions,
+		ApprovedManagedAdapters: *body.ApprovedManagedAdapters,
 	})
 	if err != nil {
 		writeError(writer, mapPluginError(err))
@@ -114,7 +101,7 @@ func (server *Server) putPluginEnablement(writer http.ResponseWriter, request *h
 		writeError(writer, mapPluginError(err))
 		return
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"changed": result.Changed, "plugin": status})
+	writeJSON(writer, http.StatusOK, map[string]any{"changed": result.Changed, "plugin": status, "start_failure": result.StartFailure})
 }
 
 func (server *Server) pluginAction(writer http.ResponseWriter, request *http.Request, snapshot session.Session, _ chatActor) {
@@ -193,17 +180,6 @@ func (server *Server) writePluginStatus(writer http.ResponseWriter, request *htt
 		return
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"plugin": status})
-}
-
-func decodeNullableConfigPath(raw json.RawMessage) (string, error) {
-	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return "", nil
-	}
-	var value string
-	if err := json.Unmarshal(raw, &value); err != nil || value == "" {
-		return "", errors.New("config_path must be null or a non-empty string")
-	}
-	return value, nil
 }
 
 func requirePluginOperator(writer http.ResponseWriter, snapshot session.Session) bool {

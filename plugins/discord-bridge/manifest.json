@@ -1,10 +1,10 @@
 {
-  "manifest_version": 1,
+  "manifest_version": 2,
   "plugin_id": "teamup.discord-bridge",
   "component_kind": "service",
   "display_name": "Teamup Discord Bridge",
   "plugin_version": "0.1.0-dev",
-  "protocol": {"min": 1, "max": 1},
+  "protocol": {"min": 2, "max": 2},
   "entrypoint": {"executable": "teamup-discord-bridge", "arguments": []},
   "startup_modes": ["manual", "with_project"],
   "requested_permissions": ["service.publish", "room.read", "events.read", "bridge.messages"],

@@ -19,7 +19,7 @@ import (
 
 func testBootstrap(socket string) Bootstrap {
 	return Bootstrap{
-		ProtocolVersion: 1, ProjectID: "prj_00000000000000000000000000", SocketPath: socket,
+		ProtocolVersion: 2, ProjectID: "prj_00000000000000000000000000", SocketPath: socket,
 		PluginID: PluginID, ServiceID: "svc_00000000000000000000000000",
 		Permissions: []string{"service.publish", "room.read", "events.read", "bridge.messages"},
 		ConfigPath:  "/tmp/config", SessionHandle: "service-secret", ExpiresAt: time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano),

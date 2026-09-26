@@ -36,13 +36,14 @@ Manager commands:
   install    Install and pin a project core or plugin.
   enable     Enable a selected service or connector plugin.
   disable    Disable a selected service or connector plugin.
+  configure  Guide first-party plugin settings in this project.
   destroy    Preview or remove Teamup project state.
   version    Show manager and selected core identity.
   licenses   Show manager third-party notices.
   help       Show this index or contextual command help.
 
 Core commands (available after installing a core):
-  server, chat, connector, plugin, webui, service, diagnostics
+  server, chat, connector, plugin, worker, webui, service, diagnostics
 
 Start with 'teamup init', then 'teamup install /path/to/teamup-core'.
 `
@@ -52,7 +53,7 @@ func runHelp(args []string) error {
 		_, _ = fmt.Fprint(os.Stdout, commandIndex)
 		return nil
 	}
-	if len(args) > 1 && args[0] != "server" && args[0] != "chat" && args[0] != "connector" && args[0] != "plugin" && args[0] != "service" {
+	if len(args) > 1 && args[0] != "server" && args[0] != "chat" && args[0] != "connector" && args[0] != "plugin" && args[0] != "service" && args[0] != "worker" {
 		return usageError(fmt.Sprintf("unknown help topic %q", strings.Join(args, " ")))
 	}
 	var page string
@@ -83,10 +84,12 @@ or launch it.
 	case "help":
 		page = "Usage: teamup help [command [subcommand...]]\n\nShow manager help without a project or core.\n"
 	case "enable":
-		page = "Usage: teamup enable <plugin-id> [--startup manual|with-project] [--config PATH] [--json]\n\nEnable a selected service or connector plugin in this project.\n"
+		page = "Usage: teamup enable <plugin-id> [--json]\n\nReview exact plugin permissions and managed adapters, guide missing first-party setup, then enable and start a service once.\n"
 	case "disable":
-		page = "Usage: teamup disable <plugin-id> [--json]\n\nDisable a selected service or connector plugin in this project.\n"
-	case "server", "chat", "connector", "plugin", "webui", "service", "diagnostics":
+		page = "Usage: teamup disable <plugin-id> [--yes] [--json]\n\nRevoke a plugin and stop its service; session manager requires confirmation.\n"
+	case "configure":
+		page = "Usage: teamup configure <plugin-id> [--json]\n\nEdit supported first-party plugin settings without silently restarting a service.\n"
+	case "server", "chat", "connector", "plugin", "worker", "webui", "service", "diagnostics":
 		return dispatch(append([]string{"help"}, args...))
 	default:
 		return usageError(fmt.Sprintf("unknown help topic %q", strings.Join(args, " ")))

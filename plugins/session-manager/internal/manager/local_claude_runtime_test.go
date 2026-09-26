@@ -35,6 +35,17 @@ func TestClaudeArgumentsPinManagedStreamControls(t *testing.T) {
 	}
 }
 
+func TestClaudeArgumentsAllowNativeDefaultWithoutInventedFlags(t *testing.T) {
+	profile := config.Profile{
+		Adapter: config.ClaudeAdapterID, SupportedVersion: config.ClaudePinnedVersion,
+		Workspace: "/tmp/work", Sandbox: "danger-full-access", ApprovalPolicy: "never",
+	}
+	arguments, err := claudeArguments(profile, "11111111-1111-4111-8111-111111111111", false, `{}`)
+	if err != nil || slices.Contains(arguments, "--model") || slices.Contains(arguments, "--effort") {
+		t.Fatalf("native-default Claude arguments=%v err=%v", arguments, err)
+	}
+}
+
 func TestClaudeArgumentsRejectIncompleteOrNarrowProfile(t *testing.T) {
 	valid := config.Profile{
 		Adapter: config.ClaudeAdapterID, SupportedVersion: config.ClaudePinnedVersion,

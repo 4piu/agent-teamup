@@ -36,7 +36,7 @@ func TestProjectRepositoryEnableCASActivityAndStableTombstone(t *testing.T) {
 	ctx := context.Background()
 
 	created, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ExpectedRevision: 0, StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+		ExpectedRevision: 0, ApprovedPermissions: projectRepositoryPermissions(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func TestProjectRepositoryEnableCASActivityAndStableTombstone(t *testing.T) {
 	}
 
 	replayed, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ExpectedRevision: 1, StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+		ExpectedRevision: 1, ApprovedPermissions: projectRepositoryPermissions(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func TestProjectRepositoryEnableCASActivityAndStableTombstone(t *testing.T) {
 		t.Fatalf("idempotent enable = %#v", replayed)
 	}
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ExpectedRevision: 0, StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+		ExpectedRevision: 0, ApprovedPermissions: projectRepositoryPermissions(),
 	}); !errors.Is(err, ErrEnablementRevisionConflict) {
 		t.Fatalf("stale enable error = %v", err)
 	}
@@ -80,7 +80,7 @@ func TestProjectRepositoryEnableCASActivityAndStableTombstone(t *testing.T) {
 
 	fixture.now = fixture.now.Add(time.Second)
 	reenabled, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ExpectedRevision: 2, StartupMode: StartupWithProject, ApprovedPermissions: projectRepositoryPermissions(),
+		ExpectedRevision: 2, ApprovedPermissions: projectRepositoryPermissions(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func TestProjectRepositoryRejectsPermissionApprovalDrift(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
-		StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+		ApprovedPermissions: projectRepositoryPermissions(),
 	})
 	if !errors.Is(err, ErrEnablementApprovalConflict) {
 		t.Fatalf("permission drift error = %v", err)
@@ -133,7 +133,7 @@ func TestProjectRepositoryRejectsPermissionApprovalDrift(t *testing.T) {
 	}
 }
 
-func TestProjectRepositoryCanonicalizesConfigAndRejectsInvalidPaths(t *testing.T) {
+func TestProjectRepositoryDerivesProjectConfigPathAndRejectsCallerPath(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	target := filepath.Join(t.TempDir(), "plugin-config.json")
 	if err := os.WriteFile(target, []byte("{}"), 0o600); err != nil {
@@ -143,24 +143,30 @@ func TestProjectRepositoryCanonicalizesConfigAndRejectsInvalidPaths(t *testing.T
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
+		ExpectedRevision: 0, ConfigPath: link, ApprovedPermissions: projectRepositoryPermissions(),
+	}); !errors.Is(err, ErrEnablementInvalidRequest) {
+		t.Fatalf("caller config path accepted: %v", err)
+	}
 	result, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ExpectedRevision: 0, StartupMode: StartupManual, ConfigPath: link, ApprovedPermissions: projectRepositoryPermissions(),
+		ExpectedRevision: 0, ApprovedPermissions: projectRepositoryPermissions(),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Enablement.ConfigPath != target {
-		t.Fatalf("config path = %q, want canonical %q", result.Enablement.ConfigPath, target)
+	want := filepath.Join(fixture.registry.root, ".teamup", "plugin-config", projectRepositoryPluginID, "active")
+	if result.Enablement.ConfigPath != want {
+		t.Fatalf("config path = %q, want %q", result.Enablement.ConfigPath, want)
 	}
 
 	other := newProjectRepositoryFixture(t)
 	if _, err := other.repository.Enable(context.Background(), other.actor, projectRepositoryPluginID, EnableRequest{
-		StartupMode: StartupManual, ConfigPath: "relative.json", ApprovedPermissions: projectRepositoryPermissions(),
+		ConfigPath: "relative.json", ApprovedPermissions: projectRepositoryPermissions(),
 	}); err == nil {
 		t.Fatal("relative config path was accepted")
 	}
 	if _, err := other.repository.Enable(context.Background(), other.actor, projectRepositoryPluginID, EnableRequest{
-		StartupMode: StartupManual, ConfigPath: filepath.Join(t.TempDir(), "missing.json"), ApprovedPermissions: projectRepositoryPermissions(),
+		ConfigPath: filepath.Join(t.TempDir(), "missing.json"), ApprovedPermissions: projectRepositoryPermissions(),
 	}); err == nil {
 		t.Fatal("missing config path was accepted")
 	}
@@ -171,7 +177,7 @@ func TestProjectRepositoryRequiresCurrentOperatorAndHonorsDrain(t *testing.T) {
 	wrongRole := fixture.actor
 	wrongRole.Role = session.RoleAgent
 	if _, err := fixture.repository.Enable(context.Background(), wrongRole, projectRepositoryPluginID, EnableRequest{
-		StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+		ApprovedPermissions: projectRepositoryPermissions(),
 	}); !errors.Is(err, ErrEnablementForbidden) {
 		t.Fatalf("wrong-role error = %v", err)
 	}
@@ -181,7 +187,7 @@ WHERE session_id = ?`, fixture.now.UnixMicro(), fixture.actor.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
-		StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+		ApprovedPermissions: projectRepositoryPermissions(),
 	}); !errors.Is(err, ErrEnablementForbidden) {
 		t.Fatalf("revoked durable session error = %v", err)
 	}
@@ -189,7 +195,7 @@ WHERE session_id = ?`, fixture.now.UnixMicro(), fixture.actor.ID); err != nil {
 		t.Fatal("unexpected drain transition results")
 	}
 	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
-		StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+		ApprovedPermissions: projectRepositoryPermissions(),
 	}); !errors.Is(err, ErrEnablementDraining) {
 		t.Fatalf("enable while draining error = %v", err)
 	}
@@ -206,7 +212,7 @@ BEGIN SELECT RAISE(ABORT, 'activity rejected'); END`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
-		StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+		ApprovedPermissions: projectRepositoryPermissions(),
 	}); err == nil {
 		t.Fatal("enable succeeded despite activity failure")
 	}
@@ -230,7 +236,7 @@ func TestProjectRepositoryConcurrentFirstEnableHasSingleWinner(t *testing.T) {
 			<-start
 			_, errorsByCaller[index] = fixture.repository.Enable(
 				context.Background(), fixture.actor, projectRepositoryPluginID,
-				EnableRequest{ExpectedRevision: 0, StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions()},
+				EnableRequest{ExpectedRevision: 0, ApprovedPermissions: projectRepositoryPermissions()},
 			)
 		}()
 	}
@@ -259,7 +265,7 @@ func TestProjectRepositoryConcurrentFirstEnableHasSingleWinner(t *testing.T) {
 func TestProjectRepositoryActivityFailureRollsBackDisablement(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
-		StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+		ApprovedPermissions: projectRepositoryPermissions(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +293,7 @@ func TestProjectRepositoryStatusMergesRegistrationAndTombstone(t *testing.T) {
 		t.Fatalf("registered status = %#v, %v", status, err)
 	}
 	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
-		StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+		ApprovedPermissions: projectRepositoryPermissions(),
 	}); err != nil {
 		t.Fatal(err)
 	}

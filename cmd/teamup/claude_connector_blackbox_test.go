@@ -368,8 +368,11 @@ func TestManagedClaudeConnectorDeliveryBlackBox(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "claude-managed-connector")
 	harness.deferDown(t, projectPath)
+	// This connector-only fixture has no session-manager service. Authorize
+	// its exact managed triple explicitly; production derives the same grant
+	// from the enabled manager manifest instead of BYOC configuration.
 	permission := httpapi.AgentAdapterPermission{
-		AdapterID: claude.AdapterID, AdapterVersion: claude.AdapterVersion, SubjectNamespace: claude.SubjectNamespace,
+		AdapterID: claude.ManagedAdapterID, AdapterVersion: claude.ManagedAdapterVersion, SubjectNamespace: claude.SubjectNamespace,
 	}
 	if _, err := runtimecore.ConfigureAgentAdapter(context.Background(), projectPath, permission, true); err != nil {
 		t.Fatal(err)
@@ -510,7 +513,7 @@ func TestManagedClaudeConnectorDriverFailureBlackBox(t *testing.T) {
 			projectPath := harness.newProject(t, "claude-driver-failure")
 			harness.deferDown(t, projectPath)
 			permission := httpapi.AgentAdapterPermission{
-				AdapterID: claude.AdapterID, AdapterVersion: claude.AdapterVersion, SubjectNamespace: claude.SubjectNamespace,
+				AdapterID: claude.ManagedAdapterID, AdapterVersion: claude.ManagedAdapterVersion, SubjectNamespace: claude.SubjectNamespace,
 			}
 			if _, err := runtimecore.ConfigureAgentAdapter(context.Background(), projectPath, permission, true); err != nil {
 				t.Fatal(err)
@@ -569,7 +572,7 @@ func TestManagedClaudeServerShutdownDuringNativeExecutionBecomesUnknown(t *testi
 	projectPath := harness.newProject(t, "claude-connector-exit")
 	harness.deferDown(t, projectPath)
 	permission := httpapi.AgentAdapterPermission{
-		AdapterID: claude.AdapterID, AdapterVersion: claude.AdapterVersion, SubjectNamespace: claude.SubjectNamespace,
+		AdapterID: claude.ManagedAdapterID, AdapterVersion: claude.ManagedAdapterVersion, SubjectNamespace: claude.SubjectNamespace,
 	}
 	if _, err := runtimecore.ConfigureAgentAdapter(context.Background(), projectPath, permission, true); err != nil {
 		t.Fatal(err)

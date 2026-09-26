@@ -2,7 +2,7 @@ import {useEffect, useMemo, useState, type RefObject} from "react";
 import {roomPermissions} from "./admin";
 import {correlateBindings, managerConfirmation, managerOperation, managerOperationIDs, managerService, pluginActionDisabled, synchronizeBindingFields, type ManagerOperationID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
-import type {PluginPermission, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
+import type {ManagedAdapter, PluginPermission, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
 export function RuntimePanel({controller, close, panelRef}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>}) {
   const [runtime, setRuntime] = useState<RuntimeView>(() => controller.runtime.current());
@@ -36,57 +36,91 @@ export function RuntimePanel({controller, close, panelRef}: {controller: RoomCon
 }
 
 function PluginCard({plugin, runtime, controller}: {plugin: PluginStatus; runtime: RuntimeView; controller: RoomController}) {
-  const [startup, setStartup] = useState<"manual" | "with_project">(plugin.startup_mode ?? "manual");
-  const [config, setConfig] = useState(plugin.config_path ?? "");
   const [permissions, setPermissions] = useState<PluginPermission[]>(plugin.approved_permissions.filter((permission) => plugin.requested_permissions.includes(permission)));
+  const [adapters, setAdapters] = useState<ManagedAdapter[]>(plugin.approved_managed_adapters?.filter((adapter) => plugin.requested_managed_adapters?.some((requested) => sameAdapter(adapter, requested))) ?? []);
   const [reviewed, setReviewed] = useState(false); const [error, setError] = useState<string>();
 	useEffect(() => {
-		setStartup(plugin.startup_mode ?? "manual");
-		setConfig(plugin.config_path ?? "");
 		setPermissions(plugin.approved_permissions.filter((permission) => plugin.requested_permissions.includes(permission)));
+		setAdapters(plugin.approved_managed_adapters?.filter((adapter) => plugin.requested_managed_adapters?.some((requested) => sameAdapter(adapter, requested))) ?? []);
 		setReviewed(false);
 	}, [plugin.registration_revision, plugin.enablement_revision]);
   const pending = runtime.pluginPending[plugin.plugin_id];
   const exactPermissions = permissions.length === plugin.requested_permissions.length && plugin.requested_permissions.every((permission) => permissions.includes(permission));
-  const act = async (action: "disable" | "run" | "stop" | "restart") => { setError(undefined); try { await controller.runtime.pluginAction(plugin.plugin_id, action); } catch (cause) { setError(describe(cause)); } };
+  const requestedAdapters = plugin.requested_managed_adapters ?? [];
+  const exactAdapters = adapters.length === requestedAdapters.length && requestedAdapters.every((adapter) => adapters.some((approved) => sameAdapter(adapter, approved)));
+  const act = async (action: "disable" | "run" | "stop" | "restart") => {
+    if (action === "disable" && plugin.plugin_id === "teamup.session-manager" && !window.confirm("Disable session manager and stop its owned controllers? The active controller count is unknown and may change. Native conversations and room history remain.")) return;
+    setError(undefined); try { await controller.runtime.pluginAction(plugin.plugin_id, action); } catch (cause) { setError(describe(cause)); }
+  };
   return <details className="runtime-card"><summary>{plugin.plugin_id} · {plugin.state}{plugin.enabled ? " · enabled" : ""}</summary>
-    <dl className="detail-grid"><dt>Kind</dt><dd>{plugin.component_kind ?? "unknown"}</dd><dt>Version</dt><dd>{plugin.observed_version ?? "unknown"}</dd><dt>Startup</dt><dd>{plugin.startup_mode ?? "not configured"}</dd><dt>Runtime</dt><dd>{plugin.runtime_state ?? "not started"}</dd><dt>Service</dt><dd>{plugin.service_availability ?? "not applicable"}</dd></dl>
+    <dl className="detail-grid"><dt>Kind</dt><dd>{plugin.component_kind ?? "unknown"}</dd><dt>Version</dt><dd>{plugin.observed_version ?? "unknown"}</dd><dt>Enabled</dt><dd>{plugin.enabled ? "yes" : "no"}</dd><dt>Runtime</dt><dd>{plugin.runtime_state ?? "not started"}</dd><dt>Service availability</dt><dd>{plugin.service_availability ?? "not applicable"}</dd></dl>
+    {plugin.last_failure && <p className="validation-error">Last service failure: {plugin.last_failure}</p>}
     <p>Requested: {plugin.requested_permissions.join(", ") || "none"}</p><p>Approved: {plugin.approved_permissions.join(", ") || "none"}</p><p>Effective: {plugin.effective_permissions.join(", ") || "none"}</p>
+    <p>Managed adapters requested: {requestedAdapters.map(adapterLabel).join(", ") || "none"}</p><p>Managed adapters approved: {(plugin.approved_managed_adapters ?? []).map(adapterLabel).join(", ") || "none"}</p>
     {plugin.registration_changed && <p className="validation-error">Registration changed; permissions require explicit review.</p>}
     {plugin.resource_disclosures && <details><summary>Informational resource disclosure</summary><pre>{JSON.stringify(plugin.resource_disclosures, null, 2)}</pre></details>}
-    {plugin.component_kind !== "client" ? <><form className="compact-form" onSubmit={async (event) => { event.preventDefault(); if (!reviewed) return; setError(undefined); try { await controller.runtime.pluginEnable(plugin, startup, config.trim() || null, permissions); setReviewed(false); } catch (cause) { setError(describe(cause)); } }}>
-      <label>Startup mode<select value={startup} onChange={(event) => setStartup(event.target.value as "manual" | "with_project")}><option value="manual">manual</option><option value="with_project">with_project</option></select></label>
-      <label>Absolute project config path (optional)<input value={config} onChange={(event) => setConfig(event.target.value)} /></label>
+    {plugin.component_kind !== "client" ? <><form className="compact-form" onSubmit={async (event) => { event.preventDefault(); if (!reviewed) return; setError(undefined); try { await controller.runtime.pluginEnable(plugin, permissions, adapters); setReviewed(false); } catch (cause) { setError(describe(cause)); } }}>
       <fieldset><legend>Approved Teamup API permissions</legend>{plugin.requested_permissions.map((permission) => <label className="check-label" key={permission}><input type="checkbox" checked={permissions.includes(permission)} onChange={(event) => setPermissions(event.target.checked ? [...permissions, permission] : permissions.filter((value) => value !== permission))} /> {permission}</label>)}</fieldset>
-      <label className="check-label"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} /> I reviewed startup, config, disclosures, and every approved permission.</label>
-      {!exactPermissions && <p>All requested permissions must be approved exactly; partial grants are not a valid enablement.</p>}
-      <button type="submit" disabled={!reviewed || !exactPermissions}>Enable or update approval</button>
+      {requestedAdapters.length > 0 && <fieldset><legend>Managed adapter authority</legend>{requestedAdapters.map((adapter) => <label className="check-label" key={adapterLabel(adapter)}><input type="checkbox" checked={adapters.some((approved) => sameAdapter(adapter, approved))} onChange={(event) => setAdapters(event.target.checked ? [...adapters, adapter] : adapters.filter((value) => !sameAdapter(value, adapter)))} /> {adapterLabel(adapter)}</label>)}</fieldset>}
+      <label className="check-label"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} /> I reviewed the disclosures and every requested grant. Enabling starts an available service now.</label>
+      {(!exactPermissions || !exactAdapters) && <p>All requested permissions and managed adapters must be approved exactly; partial grants are not valid enablement.</p>}
+      <button type="submit" disabled={!reviewed || !exactPermissions || !exactAdapters}>Enable or update approval</button>
     </form>
+    {plugin.plugin_id === "teamup.discord-bridge" && <p>Configure Discord settings in a terminal with <code>teamup configure teamup.discord-bridge</code> before enabling. Settings are project-local.</p>}
     {error && <p className="validation-error" role="alert">{error}</p>}{pending && <p role="status">Pending: {pending}</p>}
     <div className="message-actions">{plugin.enabled && <button type="button" disabled={pluginActionDisabled("disable", pending)} onClick={() => void act("disable")}>Disable</button>}
       {plugin.enabled && <><button type="button" disabled={pluginActionDisabled("run", pending)} onClick={() => void act("run")}>Run foreground</button><button type="button" disabled={pluginActionDisabled("stop", pending)} onClick={() => void act("stop")}>Stop owned process</button><button type="button" disabled={pluginActionDisabled("restart", pending)} onClick={() => void act("restart")}>Restart explicitly</button></>}</div></> : <p>This client is registration-only and manually launched. Project enablement and managed runtime actions do not apply.</p>}
   </details>;
 }
 
+function sameAdapter(a: ManagedAdapter, b: ManagedAdapter): boolean { return a.adapter_id === b.adapter_id && a.adapter_version === b.adapter_version && a.subject_namespace === b.subject_namespace; }
+function adapterLabel(adapter: ManagedAdapter): string { return `${adapter.adapter_id}/${adapter.adapter_version}/${adapter.subject_namespace}`; }
+
 function ManagerForms({service, controller, disabled}: {service: ServiceView; controller: RoomController; disabled: boolean}) {
+  const commands = controller.runtime.current().commands;
+  const optionsResult = commands.filter((command) => command.service_id === service.service_id && command.operation_id === "worker.spawn-options" && command.state === "succeeded")
+    .sort((left, right) => right.creation_sequence - left.creation_sequence)[0]?.result;
+  const spawnOptions = readSpawnOptions(optionsResult);
+  const [optionsError, setOptionsError] = useState<string>();
   return <div className="manager-forms">
+    {optionsError && <p className="validation-error" role="alert">{optionsError}</p>}
     {managerOperationIDs.map((id) => {
       const operation = managerOperation(service, id);
       if (!operation) return null;
       if (id === "worker.list") return <button disabled={disabled} key={id} type="button" onClick={() => void controller.runtime.refreshWorkers()}>Refresh worker bindings</button>;
-      return <ManagerOperationForm disabled={disabled} key={id} id={id} operation={operation} service={service} controller={controller} />;
+      if (id === "worker.spawn-options") return <button disabled={disabled} key={id} type="button" onClick={() => { setOptionsError(undefined); void controller.runtime.submitManager(id, {}).catch((cause) => setOptionsError(describe(cause))); }}>Load worker launch choices</button>;
+      return <ManagerOperationForm disabled={disabled} key={id} id={id} operation={operation} service={service} controller={controller} spawnOptions={spawnOptions} />;
     })}
   </div>;
 }
 
-function ManagerOperationForm({id, operation, service, controller, binding, disabled}: {id: ManagerOperationID; operation: ServiceOperation; service: ServiceView; controller: RoomController; binding?: WorkerBindingSummary; disabled: boolean}) {
+interface SpawnHarnessOption { harness_id: string; availability_code: string; reason: string | null; model_selection: "catalog" | "explicit" | "unavailable"; default_model: string | null; default_reasoning_effort: string | null; models: Array<{model: string; reasoning_efforts: string[]}> }
+interface SpawnOptions { observed_at: string; harnesses: SpawnHarnessOption[] }
+function readSpawnOptions(value: unknown): SpawnOptions | undefined {
+  const result = record(value);
+  if (!result || typeof result.observed_at !== "string" || !Array.isArray(result.harnesses)) return undefined;
+  const harnesses = result.harnesses.filter((item): item is SpawnHarnessOption => {
+    const entry = record(item);
+    return Boolean(entry && typeof entry.harness_id === "string" && typeof entry.availability_code === "string" &&
+      (entry.model_selection === "catalog" || entry.model_selection === "explicit" || entry.model_selection === "unavailable") && Array.isArray(entry.models));
+  });
+  return {observed_at: result.observed_at, harnesses};
+}
+
+function ManagerOperationForm({id, operation, service, controller, binding, disabled, spawnOptions}: {id: ManagerOperationID; operation: ServiceOperation; service: ServiceView; controller: RoomController; binding?: WorkerBindingSummary; disabled: boolean; spawnOptions?: SpawnOptions}) {
   const [fields, setFields] = useState<Record<string, string>>({binding_id: binding?.binding_id ?? "", expected_revision: binding ? String(binding.revision) : "", limit: "100"});
   const [error, setError] = useState<string>();
 	useEffect(() => {
 		if (binding) setFields((current) => synchronizeBindingFields(current, binding));
 	}, [binding?.binding_id, binding?.revision]);
   const set = (key: string, value: string) => setFields((current) => ({...current, [key]: value}));
-  const labels: Record<ManagerOperationID, string> = {"worker.spawn": "Spawn worker", "worker.enroll": "Enroll exact conversation", "worker.list": "List workers", "worker.inspect": "Inspect binding", "worker.configure-options": "Load configuration choices", "worker.configure": "Configure worker", "controller.acquire": "Acquire controller", "controller.release": "Release controller"};
+  const labels: Record<ManagerOperationID, string> = {"worker.spawn-options": "Load worker launch choices", "worker.spawn": "Spawn worker", "worker.enroll": "Enroll exact conversation", "worker.list": "List workers", "worker.inspect": "Inspect binding", "worker.configure-options": "Load configuration choices", "worker.configure": "Configure worker", "controller.acquire": "Acquire controller", "controller.release": "Release controller"};
+  const launch = id === "worker.spawn" || id === "worker.enroll";
+  const selectedHarness = spawnOptions?.harnesses.find((entry) => entry.harness_id === fields.harness_id);
+  const selectedModel = selectedHarness?.models.find((entry) => entry.model === (fields.model || selectedHarness.default_model));
+  const presetOnly = selectedHarness?.availability_code === "unverified" && selectedHarness.model_selection === "unavailable";
+  const modelRequired = id === "worker.spawn" && selectedHarness && (selectedHarness.model_selection === "catalog" || selectedHarness.model_selection === "explicit") && !selectedHarness.default_model && !fields.model && !fields.profile_id;
+  const launchUnavailable = launch && (!selectedHarness || (!presetOnly && (selectedHarness.model_selection === "unavailable" || selectedHarness.availability_code !== "ready")) || Boolean(modelRequired));
   const submit = async (event: React.FormEvent) => {
     event.preventDefault(); setError(undefined);
     const confirmation = managerConfirmation(operation, service);
@@ -94,13 +128,21 @@ function ManagerOperationForm({id, operation, service, controller, binding, disa
     try { await controller.runtime.submitManager(id, fields); } catch (cause) { setError(describe(cause)); }
   };
   return <form className="compact-form operation-form" onSubmit={submit}><fieldset disabled={disabled}><legend>{labels[id]}</legend><p>{operation.description}</p>
-    {(id === "worker.spawn" || id === "worker.enroll") && <label>Profile ID<input required value={fields.profile_id ?? ""} onChange={(event) => set("profile_id", event.target.value)} /></label>}
+    {launch && <><p>Observed launch choices: {spawnOptions?.observed_at ?? "not loaded"}. Refresh before creating a worker; discovery is not a reservation.</p>
+      <label>Harness<select required value={fields.harness_id ?? ""} onChange={(event) => setFields((current) => ({...current, harness_id: event.target.value, model: "", reasoning_effort: ""}))}><option value="">Choose a harness</option>{spawnOptions?.harnesses.map((entry) => <option key={entry.harness_id} value={entry.harness_id} disabled={entry.availability_code !== "ready" && entry.availability_code !== "unverified"}>{entry.harness_id}{entry.reason ? ` — ${entry.reason}` : ""}</option>)}</select></label>
+      {selectedHarness?.model_selection === "catalog" && <label>Model<select value={fields.model ?? ""} onChange={(event) => setFields((current) => ({...current, model: event.target.value, reasoning_effort: ""}))}><option value="" disabled={id === "worker.spawn" && !selectedHarness.default_model}>{id === "worker.enroll" ? "Keep existing conversation settings" : `Use observed default${selectedHarness.default_model ? ` (${selectedHarness.default_model})` : " (unknown)"}`}</option>{selectedHarness.models.map((entry) => <option key={entry.model} value={entry.model}>{entry.model}</option>)}</select></label>}
+      {selectedHarness?.model_selection === "explicit" && <label>Model (validated before creation)<input required={id === "worker.spawn" && !selectedHarness.default_model} value={fields.model ?? ""} onChange={(event) => set("model", event.target.value)} placeholder={id === "worker.enroll" ? "Keep existing conversation settings" : selectedHarness.default_model ?? "Exact native model ID"} /></label>}
+      {selectedModel && selectedModel.reasoning_efforts.length > 0 && <label>Reasoning effort<select value={fields.reasoning_effort ?? ""} onChange={(event) => set("reasoning_effort", event.target.value)}><option value="">Use observed default{selectedHarness?.default_reasoning_effort ? ` (${selectedHarness.default_reasoning_effort})` : ""}</option>{selectedModel.reasoning_efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}</select></label>}
+      <label>Profile ID (optional preset)<input value={fields.profile_id ?? ""} onChange={(event) => set("profile_id", event.target.value)} /></label>
+      {presetOnly && <p>This harness cannot enumerate model and effort choices. Leave the optional preset blank to use its provider default, or name a preset; Teamup will validate the launch before creating a conversation.</p>}
+      {selectedHarness?.reason && <p>{selectedHarness.reason}</p>}
+    </>}
     {id === "worker.enroll" && <label>Redacted native conversation reference<input required placeholder="sha256:…" value={fields.native_conversation_ref ?? ""} onChange={(event) => set("native_conversation_ref", event.target.value)} /></label>}
     {["worker.inspect", "worker.configure-options", "worker.configure", "controller.acquire", "controller.release"].includes(id) && <label>Binding ID<input required={id !== "worker.inspect"} value={fields.binding_id ?? ""} onChange={(event) => set("binding_id", event.target.value)} /></label>}
     {id === "worker.inspect" && <label>Originating command ID (use instead of binding ID)<input value={fields.origin_command_id ?? ""} onChange={(event) => set("origin_command_id", event.target.value)} /></label>}
     {["worker.configure", "controller.acquire", "controller.release"].includes(id) && <label>Expected binding revision<input required type="number" min="1" value={fields.expected_revision ?? ""} onChange={(event) => set("expected_revision", event.target.value)} /></label>}
     {id === "worker.configure" && <><label>Model (optional)<input value={fields.model ?? ""} onChange={(event) => set("model", event.target.value)} /></label><label>Reasoning effort (optional)<input value={fields.reasoning_effort ?? ""} onChange={(event) => set("reasoning_effort", event.target.value)} /></label></>}
-    {error && <p className="validation-error" role="alert">{error}</p>}<button type="submit">{labels[id]}</button></fieldset>
+    {error && <p className="validation-error" role="alert">{error}</p>}<button type="submit" disabled={Boolean(launchUnavailable)}>{labels[id]}</button></fieldset>
   </form>;
 }
 

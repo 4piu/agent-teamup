@@ -28,13 +28,12 @@ var (
 )
 
 // ClientLaunchContext is non-secret discovery state for one explicit
-// foreground client invocation. ConfigPath is optional client-owned input; it
-// is never interpreted by Teamup.
+// foreground client invocation. The plugin's config directory is derived from
+// the project root and selected plugin identity, never caller-supplied.
 type ClientLaunchContext struct {
 	ProjectID   string
 	ProjectRoot string
 	SocketPath  string
-	ConfigPath  string
 }
 
 type clientBootstrapDocument struct {
@@ -76,16 +75,12 @@ func RunRegisteredClient(
 		if err != nil {
 			return err
 		}
-		var configPath *string
-		if launch.ConfigPath != "" {
-			value := launch.ConfigPath
-			configPath = &value
-		}
+		configPath := filepath.Join(launch.ProjectRoot, ".teamup", "plugin-config", manifest.PluginID, "active")
 		document := clientBootstrapDocument{
 			ProtocolVersion: PluginProtocolVersion,
 			ProjectID:       launch.ProjectID, ProjectRoot: launch.ProjectRoot,
 			SocketPath: launch.SocketPath, PluginID: manifest.PluginID,
-			ConfigPath: configPath,
+			ConfigPath: &configPath,
 		}
 		payload, err := json.Marshal(document)
 		if err != nil || len(payload) == 0 || len(payload) > MaxBootstrapBytes {
@@ -145,11 +140,6 @@ func validateClientLaunchContext(launch ClientLaunchContext) error {
 	}
 	if err := localruntime.ValidateAbstractEndpoint(launch.ProjectID, os.Geteuid(), launch.SocketPath); err != nil {
 		return fmt.Errorf("client launch socket address: %w", err)
-	}
-	if launch.ConfigPath != "" {
-		if err := validateCanonicalPluginPath(launch.ConfigPath); err != nil {
-			return fmt.Errorf("client launch config path: %w", err)
-		}
 	}
 	return nil
 }

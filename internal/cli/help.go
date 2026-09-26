@@ -48,15 +48,16 @@ var serverHelp = map[string]helpCommand{
 }
 
 var pluginHelp = map[string]helpCommand{
-	"select":  {"teamup plugin select <manifest-path> [--replace] [--json]", "Select a local plugin manifest for this project without enabling it."},
-	"remove":  {"teamup plugin remove <plugin-id> [--json]", "Remove a project plugin selection without deleting its bundle files."},
-	"list":    {"teamup plugin list [--json]", "List this project's selected plugins."},
-	"enable":  {"teamup plugin enable <plugin-id> [--startup manual|with-project] [--config PATH] [--json]", "Enable a selected plugin for the current project."},
-	"disable": {"teamup plugin disable <plugin-id> [--json]", "Disable a plugin for the current project."},
-	"status":  {"teamup plugin status [plugin-id] [--json]", "Inspect project plugin state."},
-	"run":     {"teamup plugin run <plugin-id> [--json]", "Run an enabled service or foreground client."},
-	"stop":    {"teamup plugin stop <plugin-id> [--json]", "Stop a running project service."},
-	"restart": {"teamup plugin restart <plugin-id> [--json]", "Restart a running project service."},
+	"select":    {"teamup plugin select <manifest-path> [--replace] [--json]", "Select a local plugin manifest for this project without enabling it."},
+	"remove":    {"teamup plugin remove <plugin-id> [--json]", "Remove a project plugin selection without deleting its bundle files."},
+	"list":      {"teamup plugin list [--json]", "List this project's selected plugins."},
+	"enable":    {"teamup plugin enable <plugin-id> [--json]", "Approve the selected plugin and start its service immediately on the running server. First-party missing setup is guided in a terminal."},
+	"configure": {"teamup configure <plugin-id> [--json]", "Edit guided first-party settings or show a third-party plugin's project-local settings directory."},
+	"disable":   {"teamup plugin disable <plugin-id> [--yes] [--json]", "Revoke a plugin immediately and stop its owned service. Session-manager disable requires confirmation."},
+	"status":    {"teamup plugin status [plugin-id] [--json]", "Inspect project plugin state."},
+	"run":       {"teamup plugin run <plugin-id> [--json]", "Run an enabled service or foreground client."},
+	"stop":      {"teamup plugin stop <plugin-id> [--json]", "Stop a running project service."},
+	"restart":   {"teamup plugin restart <plugin-id> [--json]", "Restart a running project service."},
 }
 
 func runHelp(args []string, stdout, stderr io.Writer) int {
@@ -91,8 +92,10 @@ Commands:
   chat         Read the room and communicate with members.
   connector    Install or remove coding-harness integrations.
   plugin       Inspect, select external manifests, and control optional components.
+  configure    Edit first-party plugin settings or show third-party setup guidance.
   webui        Start the selected Web UI client.
   service      Inspect or invoke plugin service operations.
+  worker       Inspect launch choices, spawn, or enroll managed workers.
   diagnostics  Inspect local build, project, and connector state.
   version      Print version information.
   licenses     Print bundled third-party notices.
@@ -137,6 +140,8 @@ installation.`)
 		return resolveConnectorHelp(args[1:])
 	case "plugin":
 		return resolveCommandGroupHelp("plugin", "Inspect and operate plugins for this project. Use manager-owned 'teamup install SOURCE' to install a bundle; external selection keeps its original files.", pluginHelp, args[1:])
+	case "configure":
+		return simpleHelp(args, "teamup configure <plugin-id> [--json]", "Run guided setup for a supported first-party plugin. Settings are project-local; an active service is not restarted automatically.")
 	case "service":
 		if len(args) == 1 {
 			return `Usage:
@@ -152,6 +157,13 @@ effectful operations require confirmation unless --yes is supplied.
 			"invoke":     {"teamup service invoke <service> <operation-id> [--input JSON] [--idempotency-key KEY] [--correlation-id ID] [--yes] [--json]", "Invoke one public service operation. --input must be one bounded JSON object."},
 		}
 		return resolveCommandGroupHelp("service", "Inspect or invoke public plugin service operations.", commands, args[1:])
+	case "worker":
+		commands := map[string]helpCommand{
+			"options": {"teamup worker options [--harness ID] [--json]", "Ask the active session manager for observed harness, model, and effort choices without creating a conversation."},
+			"spawn":   {"teamup worker spawn [--harness ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]", "Create a pinned managed worker. Without --harness, a terminal presents selectable known choices."},
+			"enroll":  {"teamup worker enroll [--harness ID] [--reference REF] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]", "Adopt one exact existing native conversation. Missing choices are prompted in a terminal."},
+		}
+		return resolveCommandGroupHelp("worker", "The session manager owns worker creation; Teamup never silently replaces a pinned native conversation. Effectful actions require confirmation.", commands, args[1:])
 	case "webui":
 		return simpleHelp(args, "teamup webui", "Start the selected Teamup Web UI as a foreground client.")
 	case "diagnostics":

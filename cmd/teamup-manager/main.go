@@ -48,6 +48,8 @@ func run(args []string) error {
 		return runDestroy(args[1:])
 	case "enable", "disable":
 		return dispatch(append([]string{"plugin"}, args...))
+	case "configure":
+		return dispatch(args)
 	default:
 		return dispatch(args)
 	}

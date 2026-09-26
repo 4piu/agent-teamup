@@ -86,7 +86,9 @@ export interface RoomSnapshot {
   live: LiveSnapshot;
 }
 
-export type PluginPermission = "service.publish" | "service.commands" | "room.read" | "events.read";
+export type PluginPermission = "service.publish" | "service.commands" | "room.read" | "events.read" | "bridge.messages";
+
+export interface ManagedAdapter { adapter_id: string; adapter_version: string; subject_namespace: string }
 
 export interface PluginStatus {
   state: string;
@@ -100,6 +102,9 @@ export interface PluginStatus {
   requested_permissions: PluginPermission[];
   approved_permissions: PluginPermission[];
   effective_permissions: PluginPermission[];
+  requested_managed_adapters: ManagedAdapter[];
+  approved_managed_adapters: ManagedAdapter[];
+  effective_managed_adapters: ManagedAdapter[];
   registration_revision?: number;
   enablement_revision?: number;
   registration_changed?: boolean;

@@ -11,7 +11,7 @@ import (
 
 func validManifestValue(executable string) map[string]any {
 	return map[string]any{
-		"manifest_version": 1,
+		"manifest_version": ManifestVersion,
 		"plugin_id":        "fixture.echo",
 		"component_kind":   "service",
 		"display_name":     "Fixture Echo",
@@ -372,7 +372,7 @@ func TestManifestKindsStartupAndPermissionRules(t *testing.T) {
 		want   string
 	}{
 		{"unsupported kind", func(v map[string]any) { v["component_kind"] = "asset" }, "component_kind"},
-		{"protocol too new", func(v map[string]any) { v["protocol"] = map[string]any{"min": 2, "max": 3} }, "protocol range"},
+		{"protocol too new", func(v map[string]any) { v["protocol"] = map[string]any{"min": 3, "max": 4} }, "protocol range"},
 		{"duplicate startup", func(v map[string]any) { v["startup_modes"] = []any{"manual", "manual"} }, "duplicate startup"},
 		{"client with project", func(v map[string]any) { v["component_kind"] = "client" }, "with_project"},
 		{"connector permission", func(v map[string]any) {

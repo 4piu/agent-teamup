@@ -8,7 +8,7 @@ import (
 )
 
 var validBootstrap = fmt.Sprintf(`{
-  "protocol_version":1,
+  "protocol_version":2,
   "project_id":"prj_0123456789abcdefghjkmnpqrs",
   "socket_path":"@teamup-v1-u%d-prj_0123456789abcdefghjkmnpqrs",
   "plugin_id":"teamup.session-manager",

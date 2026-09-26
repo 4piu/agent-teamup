@@ -1515,6 +1515,7 @@ func enrollMatchesBindingWithoutLocator(request EnrollRequest, binding Binding) 
 
 func requestedFromProfile(raw json.RawMessage) (Settings, error) {
 	var profile struct {
+		Adapter         string `json:"adapter"`
 		Model           string `json:"model"`
 		ReasoningEffort string `json:"reasoning_effort"`
 		Sandbox         string `json:"sandbox"`
@@ -1524,7 +1525,12 @@ func requestedFromProfile(raw json.RawMessage) (Settings, error) {
 	if err := json.Unmarshal(raw, &object); err != nil || object == nil {
 		return Settings{}, errors.New("profile snapshot must be a JSON object")
 	}
-	if err := json.Unmarshal(raw, &profile); err != nil || !validText(profile.Model, 128) ||
+	if err := json.Unmarshal(raw, &profile); err != nil {
+		return Settings{}, errors.New("profile snapshot contains invalid requested settings")
+	}
+	defaultsUnobserved := profile.Adapter == "claude-stream-json" || profile.Adapter == "copilot-acp"
+	if (profile.Model == "" && (!defaultsUnobserved || profile.ReasoningEffort != "")) ||
+		(profile.Model != "" && !validText(profile.Model, 128)) ||
 		(profile.ReasoningEffort != "" && !validText(profile.ReasoningEffort, 64)) || !validText(profile.Sandbox, 128) {
 		return Settings{}, errors.New("profile snapshot contains invalid requested settings")
 	}
@@ -1538,7 +1544,8 @@ func requestedFromProfile(raw json.RawMessage) (Settings, error) {
 }
 
 func validateRequestedSettings(settings Settings) error {
-	if settings.Model == nil || !validText(*settings.Model, 128) ||
+	if (settings.Model == nil && settings.ReasoningEffort != nil) ||
+		(settings.Model != nil && !validText(*settings.Model, 128)) ||
 		(settings.ReasoningEffort != nil && !validText(*settings.ReasoningEffort, 64)) ||
 		settings.Sandbox == nil || !validText(*settings.Sandbox, 128) ||
 		(settings.AccountContext != nil && !accountPattern.MatchString(*settings.AccountContext)) ||

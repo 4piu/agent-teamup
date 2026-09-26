@@ -157,6 +157,12 @@ EOF
   while IFS='|' read -r module version directory replacement_path replacement_version replacement_directory; do
     [[ -n $module && -n $version && -d $directory ]] ||
       fail "invalid linked module record: $module|$version|$directory"
+    # The session manager reuses this repository's owned connector utilities.
+    # That exact local module is first-party source, not a patched external
+    # dependency. All other replacements keep the confinement rule below.
+    if [[ $module == github.com/4piu/agent-teamup && $replacement_directory == "$repo_dir" && -z $replacement_version ]]; then
+      continue
+    fi
     local_replacement=
     if [[ -n $replacement_path ]]; then
       [[ -n $replacement_directory && -d $replacement_directory ]] ||

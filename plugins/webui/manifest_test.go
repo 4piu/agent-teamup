@@ -17,6 +17,7 @@ func TestManifestIsManualPermissionlessClient(t *testing.T) {
 		ComponentKind   string   `json:"component_kind"`
 		StartupModes    []string `json:"startup_modes"`
 		Permissions     []string `json:"requested_permissions"`
+		ManagedAdapters []any    `json:"managed_adapters"`
 		Operations      []any    `json:"operations"`
 		Entrypoint      struct {
 			Executable string   `json:"executable"`
@@ -26,10 +27,10 @@ func TestManifestIsManualPermissionlessClient(t *testing.T) {
 	if err := json.Unmarshal(data, &document); err != nil {
 		t.Fatal(err)
 	}
-	if document.ManifestVersion != 1 || document.PluginID != webUIPluginID || document.ComponentKind != "client" {
+	if document.ManifestVersion != 2 || document.PluginID != webUIPluginID || document.ComponentKind != "client" {
 		t.Fatalf("manifest identity = %#v", document)
 	}
-	if len(document.StartupModes) != 1 || document.StartupModes[0] != "manual" || len(document.Permissions) != 0 || len(document.Operations) != 0 {
+	if len(document.StartupModes) != 1 || document.StartupModes[0] != "manual" || len(document.Permissions) != 0 || len(document.ManagedAdapters) != 0 || len(document.Operations) != 0 {
 		t.Fatalf("manifest authority = %#v", document)
 	}
 	if document.Entrypoint.Executable != "teamup-webui" || len(document.Entrypoint.Arguments) != 0 {

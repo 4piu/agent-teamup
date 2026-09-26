@@ -29,6 +29,7 @@ type localRoom struct {
 	attachment          Attachment
 	session             roomSession
 	subject             string
+	bootstrapProfile    connectorchat.Profile
 	codexBinary         string
 	cancel              context.CancelFunc
 	group               sync.WaitGroup
@@ -62,12 +63,19 @@ func newLocalRoom(parent context.Context, subject, codexBinary string) (Room, er
 }
 
 func newLocalRoomWithSteer(parent context.Context, subject, codexBinary string, driver SteerDriver) (Room, error) {
+	return newLocalRoomWithSteerAndProfile(parent, subject, codexBinary, driver, connectorchat.Profile{
+		AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
+		DisplayPrefix: "Codex", Description: "Codex BYOC conversation",
+	})
+}
+
+func newLocalRoomWithSteerAndProfile(parent context.Context, subject, codexBinary string, driver SteerDriver, profile connectorchat.Profile) (Room, error) {
 	resolvedCodex, err := exec.LookPath(codexBinary)
 	if err != nil {
 		return nil, fmt.Errorf("locate Codex queue executable: %w", err)
 	}
 	roomCtx, cancel := context.WithCancel(parent)
-	room := &localRoom{subject: subject, codexBinary: resolvedCodex, cancel: cancel, steer: driver}
+	room := &localRoom{subject: subject, bootstrapProfile: profile, codexBinary: resolvedCodex, cancel: cancel, steer: driver}
 	if err := room.establish(parent, 0, false); err != nil {
 		cancel()
 		return nil, err
@@ -88,7 +96,7 @@ func newLocalRoomWithSteer(parent context.Context, subject, codexBinary string, 
 	return room, nil
 }
 
-func bootstrapLocalSession(parent context.Context, subject string) (*http.Client, bootstrapResponse, error) {
+func bootstrapLocalSession(parent context.Context, subject string, profile connectorchat.Profile) (*http.Client, bootstrapResponse, error) {
 	ensureCtx, cancelEnsure := context.WithTimeout(parent, localRequestTimeout)
 	status, err := runtimecore.Ensure(ensureCtx, "")
 	cancelEnsure()
@@ -102,10 +110,7 @@ func bootstrapLocalSession(parent context.Context, subject string) (*http.Client
 		},
 	}
 	client := &http.Client{Transport: transport}
-	body, err := connectorchat.BootstrapBody(connectorchat.Profile{
-		AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
-		DisplayPrefix: "Codex", Description: "Codex BYOC conversation",
-	}, subject)
+	body, err := connectorchat.BootstrapBody(profile, subject)
 	if err != nil {
 		transport.CloseIdleConnections()
 		return nil, bootstrapResponse{}, err
@@ -136,7 +141,7 @@ func (room *localRoom) establish(ctx context.Context, observedGeneration uint64,
 		return errors.New("Teamup reattachment is waiting for its bounded retry delay")
 	}
 
-	client, response, err := bootstrapLocalSession(ctx, room.subject)
+	client, response, err := bootstrapLocalSession(ctx, room.subject, room.bootstrapProfile)
 	if err == nil {
 		statusCtx, cancelStatus := context.WithTimeout(ctx, localRequestTimeout)
 		err = localRequest(statusCtx, client, http.MethodPut, "/v1/session/agent-status", room.agentStatusBody(), response.SessionHandle, nil)

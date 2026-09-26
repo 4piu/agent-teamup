@@ -241,11 +241,26 @@ type persistentRoom interface {
 type persistentRoomFactory func(context.Context, string) (persistentRoom, error)
 
 func newPersistentRoom(parent context.Context, subject string) (persistentRoom, error) {
+	return persistentRoomWithProfile(parent, subject, connectorchat.Profile{
+		AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
+		DisplayPrefix: "OpenCode", Description: "OpenCode persistent project-plugin conversation",
+	})
+}
+
+func newManagedPersistentRoom(parent context.Context, subject string) (persistentRoom, error) {
+	return persistentRoomWithProfile(parent, subject, managedBootstrapProfile())
+}
+
+func managedBootstrapProfile() connectorchat.Profile {
+	return connectorchat.Profile{
+		AdapterID: "opencode-service", AdapterVersion: "2.0.10", SubjectNamespace: SubjectNamespace,
+		DisplayPrefix: "OpenCode", Description: "Managed OpenCode conversation",
+	}
+}
+
+func persistentRoomWithProfile(parent context.Context, subject string, profile connectorchat.Profile) (persistentRoom, error) {
 	return localroom.New(parent, localroom.Options{
-		Profile: connectorchat.Profile{
-			AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
-			DisplayPrefix: "OpenCode", Description: "OpenCode persistent project-plugin conversation",
-		},
+		Profile: profile,
 		Subject: subject, Methods: openCodeMethods(),
 		AvailabilityState: "available", WorkState: "unknown",
 	})
@@ -514,6 +529,13 @@ func validNativeMessageID(value string) bool {
 // Teamup room session. Project and native identity are supplied by the trusted
 // plugin hello, never by a model-facing tool argument.
 func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
+	if os.Getenv("TEAMUP_OPENCODE_MANAGER_TOKEN") != "" {
+		// The project plugin and bridge inherit this launch-scoped token only
+		// from a manager-owned OpenCode controller. BYOC remains on its own
+		// adapter policy; the token itself is verified by the plugin's private
+		// manager attachment RPC, never sent to Teamup core.
+		return runBridge(ctx, input, output, newManagedPersistentRoom)
+	}
 	return runBridge(ctx, input, output, newPersistentRoom)
 }
 

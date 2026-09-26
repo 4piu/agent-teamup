@@ -24,6 +24,17 @@ func TestCopilotArgumentsPinManagedACPControls(t *testing.T) {
 	}
 }
 
+func TestCopilotArgumentsAllowNativeDefaultWithoutInventedFlags(t *testing.T) {
+	profile := config.Profile{
+		Adapter: config.CopilotAdapterID, SupportedVersion: config.CopilotPinnedVersion,
+		Workspace: "/tmp/work", Sandbox: "danger-full-access", ApprovalPolicy: "never",
+	}
+	arguments, err := copilotArguments(profile)
+	if err != nil || slices.Contains(arguments, "--model") || slices.Contains(arguments, "--reasoning-effort") {
+		t.Fatalf("native-default Copilot arguments=%v err=%v", arguments, err)
+	}
+}
+
 func TestCopilotArgumentsRejectIncompleteOrNarrowProfile(t *testing.T) {
 	valid := config.Profile{
 		Adapter: config.CopilotAdapterID, SupportedVersion: config.CopilotPinnedVersion,

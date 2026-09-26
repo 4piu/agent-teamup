@@ -14,15 +14,16 @@ func TestRunValidatesCompleteReleaseManifestAndExpectedIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := map[string]any{
-		"manifest_version":      1,
+		"manifest_version":      2,
 		"plugin_id":             "fixture.client",
 		"component_kind":        "client",
 		"display_name":          "Fixture Client",
 		"plugin_version":        "1.2.3",
-		"protocol":              map[string]any{"min": 1, "max": 1},
+		"protocol":              map[string]any{"min": 2, "max": 2},
 		"entrypoint":            map[string]any{"executable": "fixture-client", "arguments": []any{}},
 		"startup_modes":         []any{"manual"},
 		"requested_permissions": []any{},
+		"managed_adapters":      []any{},
 		"operations":            []any{},
 	}
 	manifestPath := filepath.Join(directory, "manifest.json")
@@ -42,6 +43,8 @@ func TestRunValidatesCompleteReleaseManifestAndExpectedIdentity(t *testing.T) {
 		{name: "exact protocol", mutate: func(document map[string]any, _ []string) {
 			document["protocol"] = map[string]any{"min": 1, "max": 2}
 		}},
+		{name: "old manifest", mutate: func(document map[string]any, _ []string) { document["manifest_version"] = 1 }},
+		{name: "old protocol", mutate: func(document map[string]any, _ []string) { document["protocol"] = map[string]any{"min": 1, "max": 1} }},
 		{name: "expected executable", mutate: func(_ map[string]any, args []string) { args[4] = "different-client" }},
 		{name: "strict unknown field", mutate: func(document map[string]any, _ []string) { document["unknown"] = true }},
 	}

@@ -326,10 +326,14 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	} else if found {
 		return manager.replay(ctx, journal, request.InputDigest, "worker.spawn", "")
 	}
-	profile, present := manager.config.Profiles[request.Input.ProfileID]
-	if !present {
-		return failure("setup_required", "the requested worker profile is not configured")
+	profile, selected, err := manager.selectedSpawn(request.Input)
+	if err != nil {
+		if errors.Is(err, errUnobservedDefaultModel) {
+			return failure("setup_required", err.Error())
+		}
+		return failure("unsupported_configuration", err.Error())
 	}
+	request.Input = selected
 	if profile.Adapter == config.ClaudeAdapterID {
 		if manager.claudeRuntime == nil {
 			return failure("setup_required", "the requested adapter is recognized but not enabled by this manager")
@@ -360,7 +364,7 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	if profile.Adapter != config.CodexAdapterID {
 		return failure("setup_required", "the requested adapter is recognized but not yet enabled by this manager")
 	}
-	profile, err := manager.runtime.Prepare(profile)
+	profile, err = manager.runtime.Prepare(profile)
 	if err != nil {
 		return failure("setup_required", "the worker executables could not be resolved")
 	}
@@ -376,6 +380,25 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 			_ = controller.Close(context.Background())
 		}
 	}()
+	if profile.ReasoningEffort == "" {
+		catalogCtx, cancelCatalog := boundedContext(ctx, configurationStepTimeout)
+		models, catalogErr := controller.ListModels(catalogCtx)
+		cancelCatalog()
+		if catalogErr != nil {
+			return failure("provider_unavailable", "the Codex model catalog could not be validated before creation")
+		}
+		selected := false
+		for _, option := range models {
+			if option.Model == profile.Model {
+				profile.ReasoningEffort = option.DefaultReasoningEffort
+				selected = true
+				break
+			}
+		}
+		if !selected {
+			return failure("unsupported_configuration", "the selected Codex model is not in the live catalog")
+		}
+	}
 
 	preflightCtx, cancelPreflight := boundedContext(ctx, controllerStartupTimeout)
 	preflight, err := controller.Preflight(preflightCtx, preflightOptions(profile))

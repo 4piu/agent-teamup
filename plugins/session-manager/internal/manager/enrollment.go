@@ -20,10 +20,11 @@ func (manager *NativeManager) Enroll(ctx context.Context, request EnrollRequest)
 		return manager.replay(ctx, journal, request.InputDigest, "worker.enroll", "")
 	}
 
-	profile, present := manager.config.Profiles[request.Input.ProfileID]
-	if !present {
-		return failure("setup_required", "the requested worker profile is not configured")
+	profile, selected, err := manager.selectedEnroll(request.Input)
+	if err != nil {
+		return failure("unsupported_configuration", err.Error())
 	}
+	request.Input = selected
 	switch profile.Adapter {
 	case config.CodexAdapterID:
 		return manager.enrollCodex(ctx, request, profile)
@@ -76,6 +77,10 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 	}
 	if thread.Model == nil || thread.ReasoningEffort == nil {
 		return failure("context_mismatch", "the selected native conversation has incomplete settings")
+	}
+	if request.Input.Model != nil && *request.Input.Model != *thread.Model ||
+		request.Input.ReasoningEffort != nil && *request.Input.ReasoningEffort != *thread.ReasoningEffort {
+		return failure("unsupported_configuration", "the requested settings differ from the exact native conversation")
 	}
 	profile.Model = *thread.Model
 	profile.ReasoningEffort = *thread.ReasoningEffort

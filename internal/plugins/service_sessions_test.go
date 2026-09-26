@@ -13,7 +13,7 @@ func TestServiceSessionIssueAuthenticateFenceAndStableIdentity(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()
 	enabled, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+		ApprovedPermissions: projectRepositoryPermissions(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func TestLookupServiceDoesNotRenewAndStillChecksPermissionAndFence(t *testing.T)
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+		ApprovedPermissions: projectRepositoryPermissions(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestDisableAtomicallyFencesServiceSession(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+		ApprovedPermissions: projectRepositoryPermissions(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestEnablementChangeAtomicallyFencesServiceSession(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+		ApprovedPermissions: projectRepositoryPermissions(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -126,8 +126,14 @@ func TestEnablementChangeAtomicallyFencesServiceSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mutateStatusManifest(t, fixture.manifest, func(document map[string]any) {
+		document["resource_disclosures"] = map[string]any{"change": "explicitly reapproved"}
+	})
+	if _, err := fixture.registry.Register(ctx, fixture.manifest, false); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ExpectedRevision: 1, StartupMode: StartupWithProject, ApprovedPermissions: projectRepositoryPermissions(),
+		ExpectedRevision: 1, ApprovedPermissions: projectRepositoryPermissions(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +155,7 @@ func TestServiceSessionExpiryAndRestartReconciliation(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+		ApprovedPermissions: projectRepositoryPermissions(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +197,7 @@ func TestServiceSessionConditionalRevokeCannotFenceReplacement(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		StartupMode: StartupManual, ApprovedPermissions: projectRepositoryPermissions(),
+		ApprovedPermissions: projectRepositoryPermissions(),
 	}); err != nil {
 		t.Fatal(err)
 	}

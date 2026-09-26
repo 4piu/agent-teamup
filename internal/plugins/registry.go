@@ -39,20 +39,21 @@ func (function ReferenceCheckerFunc) CheckPluginUnreferenced(ctx context.Context
 // Registration is an observation of one exact project selection. The
 // manifest is reread before activation; no plugin entrypoint runs here.
 type Registration struct {
-	PluginID             string          `json:"plugin_id"`
-	ManifestPath         string          `json:"manifest_path"`
-	ManifestSHA256       string          `json:"manifest_sha256,omitempty"`
-	ExecutableSHA256     string          `json:"executable_sha256,omitempty"`
-	Source               string          `json:"source,omitempty"`
-	ComponentKind        ComponentKind   `json:"component_kind"`
-	ObservedVersion      string          `json:"observed_version"`
-	Protocol             ProtocolRange   `json:"protocol"`
-	StartupModes         []StartupMode   `json:"startup_modes"`
-	RequestedPermissions []Permission    `json:"requested_permissions"`
-	ResourceDisclosures  json.RawMessage `json:"resource_disclosures,omitempty"`
-	Revision             int64           `json:"revision"`
-	RegisteredAt         time.Time       `json:"registered_at,omitempty"`
-	UpdatedAt            time.Time       `json:"updated_at,omitempty"`
+	PluginID             string           `json:"plugin_id"`
+	ManifestPath         string           `json:"manifest_path"`
+	ManifestSHA256       string           `json:"manifest_sha256,omitempty"`
+	ExecutableSHA256     string           `json:"executable_sha256,omitempty"`
+	Source               string           `json:"source,omitempty"`
+	ComponentKind        ComponentKind    `json:"component_kind"`
+	ObservedVersion      string           `json:"observed_version"`
+	Protocol             ProtocolRange    `json:"protocol"`
+	StartupModes         []StartupMode    `json:"startup_modes"`
+	RequestedPermissions []Permission     `json:"requested_permissions"`
+	ManagedAdapters      []ManagedAdapter `json:"managed_adapters"`
+	ResourceDisclosures  json.RawMessage  `json:"resource_disclosures,omitempty"`
+	Revision             int64            `json:"revision"`
+	RegisteredAt         time.Time        `json:"registered_at,omitempty"`
+	UpdatedAt            time.Time        `json:"updated_at,omitempty"`
 	unavailable          bool
 }
 
@@ -311,6 +312,7 @@ func registrationFromManifest(manifest Manifest, now time.Time) Registration {
 		ComponentKind: manifest.ComponentKind, ObservedVersion: manifest.PluginVersion,
 		Protocol: manifest.Protocol, StartupModes: append([]StartupMode(nil), manifest.StartupModes...),
 		RequestedPermissions: append([]Permission{}, manifest.RequestedPermissions...),
+		ManagedAdapters:      append([]ManagedAdapter{}, manifest.ManagedAdapters...),
 		ResourceDisclosures:  append(json.RawMessage(nil), manifest.ResourceDisclosures...),
 		Revision:             1, RegisteredAt: now, UpdatedAt: now,
 	}
@@ -324,6 +326,7 @@ func registrationFromManifest(manifest Manifest, now time.Time) Registration {
 func cloneRegistration(value Registration) Registration {
 	value.StartupModes = append([]StartupMode(nil), value.StartupModes...)
 	value.RequestedPermissions = append([]Permission{}, value.RequestedPermissions...)
+	value.ManagedAdapters = append([]ManagedAdapter{}, value.ManagedAdapters...)
 	value.ResourceDisclosures = append(json.RawMessage(nil), value.ResourceDisclosures...)
 	return value
 }
@@ -365,6 +368,9 @@ func validateRegistrationValue(registration Registration) error {
 		return err
 	}
 	if err := validatePermissions(registration.ComponentKind, registration.RequestedPermissions); err != nil {
+		return err
+	}
+	if err := validateManagedAdapters(registration.ComponentKind, registration.ManagedAdapters); err != nil {
 		return err
 	}
 	return nil

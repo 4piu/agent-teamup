@@ -473,7 +473,8 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	}
 
 	pluginDirectory := filepath.Join(harness.root, "discord-plugin")
-	stateDirectory := filepath.Join(pluginDirectory, "state")
+	activeConfig := filepath.Join(project, ".teamup", "plugin-config", "teamup.discord-bridge", "active")
+	stateDirectory := filepath.Join(activeConfig, "state")
 	if err := os.MkdirAll(stateDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -488,11 +489,11 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := startFakeDiscordProvider(t, filepath.Join(harness.root, "discord.sock"))
-	tokenPath := filepath.Join(pluginDirectory, "token")
+	tokenPath := filepath.Join(activeConfig, "bot-token")
 	if err := os.WriteFile(tokenPath, []byte("teamup-fixture-unix:"+filepath.Join(harness.root, "discord.sock")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	configPath := filepath.Join(pluginDirectory, "config.json")
+	configPath := filepath.Join(activeConfig, "config.json")
 	config, err := json.Marshal(map[string]any{
 		"format_version": 1, "discord_guild_id": discordFixtureGuild,
 		"discord_channel_id": discordFixtureChannel, "discord_owner_user_id": discordFixtureOwner,
@@ -506,9 +507,8 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	}
 
 	harness.run(t, project, "plugin", "select", manifestPath, "--json")
-	enabled := harness.run(t, project, "plugin", "enable", "teamup.discord-bridge", "--startup", "manual", "--config", configPath, "--json")
+	enabled := harness.run(t, project, "plugin", "enable", "teamup.discord-bridge", "--json")
 	serviceID := serviceIDFromEnablement(t, enabled)
-	harness.run(t, project, "plugin", "restart", "teamup.discord-bridge", "--json")
 	provider.waitGateway(1)
 	waitServiceAvailability(t, api, operator, serviceID, "ready")
 	if provider.actionCount("/commands") != 1 {
@@ -727,19 +727,17 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 		t.Fatalf("rate-limited provider request retried automatically: %d", provider.actionCount("/messages"))
 	}
 
-	// A project-server restart tears the bridge down. Manual startup does not
-	// silently restore remote reachability; the supervisor/user must start it.
+	// A project-server restart tears the bridge down and makes one fresh
+	// with_project startup attempt, without replaying terminal provider effects.
 	harness.run(t, project, "server", "down", "--force")
 	harness.run(t, project, "server", "up", "-d")
 	api = harness.api(t, project)
 	operator = api.operator()
-	time.Sleep(150 * time.Millisecond)
-	if provider.actionCount("/commands") != 3 {
-		t.Fatalf("manual bridge restarted with the server: registrations=%d", provider.actionCount("/commands"))
-	}
-	harness.run(t, project, "plugin", "restart", "teamup.discord-bridge", "--json")
 	provider.waitGateway(5)
 	waitServiceAvailability(t, api, operator, serviceID, "ready")
+	if provider.actionCount("/commands") != 4 {
+		t.Fatalf("with_project bridge did not register once after server restart: registrations=%d", provider.actionCount("/commands"))
+	}
 	time.Sleep(100 * time.Millisecond)
 	if provider.actionCount("/messages") != 4 {
 		t.Fatalf("server restart replayed terminal outbound: %d", provider.actionCount("/messages"))
@@ -833,8 +831,10 @@ func TestR7DDiscordBridgeOnDemandDoesNotHoldServer(t *testing.T) {
 	}
 	harness := newConformanceHarness(t)
 	harness.env = replaceEnvironment(harness.env, "TEAMUP_TEST_IDLE_GRACE=1200ms")
+	project := harness.project(t, "discord-on-demand")
 	pluginDirectory := filepath.Join(harness.root, "discord-on-demand-plugin")
-	stateDirectory := filepath.Join(pluginDirectory, "state")
+	activeConfig := filepath.Join(project, ".teamup", "plugin-config", "teamup.discord-bridge", "active")
+	stateDirectory := filepath.Join(activeConfig, "state")
 	if err := os.MkdirAll(stateDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -848,11 +848,11 @@ func TestR7DDiscordBridgeOnDemandDoesNotHoldServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := startFakeDiscordProvider(t, filepath.Join(harness.root, "discord-on-demand.sock"))
-	tokenPath := filepath.Join(pluginDirectory, "token")
+	tokenPath := filepath.Join(activeConfig, "bot-token")
 	if err := os.WriteFile(tokenPath, []byte("teamup-fixture-unix:"+filepath.Join(harness.root, "discord-on-demand.sock")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	configPath := filepath.Join(pluginDirectory, "config.json")
+	configPath := filepath.Join(activeConfig, "config.json")
 	config, err := json.Marshal(map[string]any{
 		"format_version": 1, "discord_guild_id": discordFixtureGuild,
 		"discord_channel_id": discordFixtureChannel, "discord_owner_user_id": discordFixtureOwner,
@@ -864,10 +864,9 @@ func TestR7DDiscordBridgeOnDemandDoesNotHoldServer(t *testing.T) {
 	if err := os.WriteFile(configPath, config, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	project := harness.project(t, "discord-on-demand")
 	harness.run(t, project, "plugin", "select", manifestPath, "--json")
 	harness.run(t, project, "server", "up", "-d")
-	enabled := harness.run(t, project, "plugin", "enable", "teamup.discord-bridge", "--startup", "with-project", "--config", configPath, "--json")
+	enabled := harness.run(t, project, "plugin", "enable", "teamup.discord-bridge", "--json")
 	serviceID := serviceIDFromEnablement(t, enabled)
 	harness.run(t, project, "server", "down", "--force")
 	harness.run(t, project, "server", "ensure", "--json")

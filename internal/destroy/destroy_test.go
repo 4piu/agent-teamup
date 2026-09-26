@@ -330,6 +330,84 @@ func TestDestroyAcceptsDownloadedPluginArchiveIdentity(t *testing.T) {
 	}
 }
 
+func TestDestroyPreviewsAndRemovesPrivatePluginConfigWithoutShowingContents(t *testing.T) {
+	root := testRoot(t)
+	doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
+		Core: toolchain.Core{Source: "local", Version: "test", Commit: "test", BuildTime: "test",
+			ExecutableSHA256: strings.Repeat("a", 64)}}
+	if err := toolchain.Create(root, doc); err != nil {
+		t.Fatal(err)
+	}
+	bundle := testManagedBundle(t, "1.0.0")
+	defaultDir := filepath.Join(bundle, "config-defaults")
+	writeTestFile(t, filepath.Join(defaultDir, "settings.json"), "packaged")
+	allow := plugins.ReferenceCheckerFunc(func(context.Context, string) error { return nil })
+	if _, err := plugininstall.InstallLocal(context.Background(), root, bundle, allow); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(root, ".teamup", "plugin-config", "fixture.service", "active", "token")
+	writeTestFile(t, secret, "private credential")
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, target := range plan.Targets {
+		if strings.Contains(target.Path, "private credential") {
+			t.Fatal("secret contents appeared in preview")
+		}
+		if target.Path == secret {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("active plugin config not previewed")
+	}
+	if err := Execute(context.Background(), plan); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDestroyRejectsPluginConfigSymlinkAndUnknownPlugin(t *testing.T) {
+	root := testRoot(t)
+	doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform,
+		Core: toolchain.Core{Source: "local", Version: "test", Commit: "test", BuildTime: "test",
+			ExecutableSHA256: strings.Repeat("a", 64)}}
+	if err := toolchain.Create(root, doc); err != nil {
+		t.Fatal(err)
+	}
+	allow := plugins.ReferenceCheckerFunc(func(context.Context, string) error { return nil })
+	if _, err := plugininstall.InstallLocal(context.Background(), root, testManagedBundle(t, "1.0.0"), allow); err != nil {
+		t.Fatal(err)
+	}
+	active := filepath.Join(root, ".teamup", "plugin-config", "fixture.service", "active")
+	if err := os.MkdirAll(active, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	foreign := filepath.Join(root, "foreign")
+	writeTestFile(t, foreign, "preserve")
+	link := filepath.Join(active, "link")
+	if err := os.Symlink(foreign, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Preview(context.Background(), root); err == nil {
+		t.Fatal("plugin config symlink accepted")
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	unknown := filepath.Join(root, ".teamup", "plugin-config", "unknown.plugin", "active")
+	if err := os.MkdirAll(unknown, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Preview(context.Background(), root); err == nil {
+		t.Fatal("unknown plugin config tree accepted")
+	}
+	if data, err := os.ReadFile(foreign); err != nil || string(data) != "preserve" {
+		t.Fatalf("foreign target changed: %q, %v", data, err)
+	}
+}
+
 func testManagedBundle(t *testing.T, version string) string {
 	t.Helper()
 	bundle := filepath.Join(t.TempDir(), "bundle")
@@ -350,9 +428,9 @@ func testManagedBundle(t *testing.T, version string) string {
 		}
 	}
 	manifest := map[string]any{
-		"manifest_version": 1, "plugin_id": "fixture.service", "component_kind": "service",
+		"manifest_version": plugins.ManifestVersion, "plugin_id": "fixture.service", "component_kind": "service",
 		"display_name": "Fixture Service", "plugin_version": version,
-		"protocol":      map[string]any{"min": 1, "max": 1},
+		"protocol":      map[string]any{"min": plugins.PluginProtocolVersion, "max": plugins.PluginProtocolVersion},
 		"entrypoint":    map[string]any{"executable": "fixture-service", "arguments": []string{}},
 		"startup_modes": []string{"manual"}, "requested_permissions": []string{"service.publish"},
 		"operations": []any{},

@@ -198,6 +198,9 @@ func validateManifest(manifest *Manifest) error {
 	if err := validatePermissions(manifest.ComponentKind, manifest.RequestedPermissions); err != nil {
 		return err
 	}
+	if err := validateManagedAdapters(manifest.ComponentKind, manifest.ManagedAdapters); err != nil {
+		return err
+	}
 	if err := validateOperations(manifest.ComponentKind, manifest.Operations); err != nil {
 		return err
 	}
@@ -294,6 +297,59 @@ func validatePermissions(kind ComponentKind, permissions []Permission) error {
 		seen[permission] = struct{}{}
 	}
 	return nil
+}
+
+func validateManagedAdapters(kind ComponentKind, adapters []ManagedAdapter) error {
+	if len(adapters) > MaxManagedAdapters {
+		return fmt.Errorf("managed_adapters exceeds %d items", MaxManagedAdapters)
+	}
+	if kind != ComponentService && len(adapters) != 0 {
+		return errors.New("only services may request managed adapter authority")
+	}
+	for index, adapter := range adapters {
+		if err := validateManagedAdapterName(adapter.AdapterID, 128, false); err != nil {
+			return fmt.Errorf("managed_adapters[%d].adapter_id: %w", index, err)
+		}
+		if err := validateManagedAdapterName(adapter.AdapterVersion, 128, false); err != nil {
+			return fmt.Errorf("managed_adapters[%d].adapter_version: %w", index, err)
+		}
+		if err := validateManagedAdapterName(adapter.SubjectNamespace, 128, true); err != nil {
+			return fmt.Errorf("managed_adapters[%d].subject_namespace: %w", index, err)
+		}
+		if index > 0 && !managedAdapterLess(adapters[index-1], adapter) {
+			return errors.New("managed_adapters must be sorted and duplicate-free")
+		}
+	}
+	return nil
+}
+
+func validateManagedAdapterName(value string, maximum int, allowSlash bool) error {
+	if value == "" || len(value) > maximum || !utf8.ValidString(value) || value != strings.TrimSpace(value) {
+		return errors.New("must be a non-empty bounded name without surrounding whitespace")
+	}
+	previousSeparator := false
+	for index, character := range value {
+		alphanumeric := character >= 'a' && character <= 'z' || character >= '0' && character <= '9'
+		separator := character == '.' || character == '-' || character == '_' || allowSlash && character == '/'
+		if !alphanumeric && !separator || separator && (index == 0 || previousSeparator) {
+			return errors.New("must use lowercase ASCII name segments")
+		}
+		previousSeparator = separator
+	}
+	if previousSeparator {
+		return errors.New("must end with a letter or digit")
+	}
+	return nil
+}
+
+func managedAdapterLess(left, right ManagedAdapter) bool {
+	if left.AdapterID != right.AdapterID {
+		return left.AdapterID < right.AdapterID
+	}
+	if left.AdapterVersion != right.AdapterVersion {
+		return left.AdapterVersion < right.AdapterVersion
+	}
+	return left.SubjectNamespace < right.SubjectNamespace
 }
 
 func validateOperations(kind ComponentKind, operations []Operation) error {

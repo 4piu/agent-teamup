@@ -17,19 +17,20 @@ const MaxPluginPathBytes = 4096
 // ApprovedPermissions is a canonical, sorted ceiling: activation narrows it to
 // the current manifest request and never grows it implicitly.
 type Enablement struct {
-	PluginID             string        `json:"plugin_id"`
-	ComponentKind        ComponentKind `json:"component_kind"`
-	ServiceID            string        `json:"service_id,omitempty"`
-	StartupMode          StartupMode   `json:"startup_mode"`
-	ApprovedPermissions  []Permission  `json:"approved_permissions"`
-	ConfigPath           string        `json:"config_path,omitempty"`
-	RegistrationPath     string        `json:"registration_path"`
-	RegistrationRevision int64         `json:"registration_revision"`
-	Revision             int64         `json:"revision"`
-	Enabled              bool          `json:"enabled"`
-	EnabledAt            time.Time     `json:"enabled_at"`
-	DisabledAt           time.Time     `json:"disabled_at,omitempty"`
-	UpdatedAt            time.Time     `json:"updated_at"`
+	PluginID                string           `json:"plugin_id"`
+	ComponentKind           ComponentKind    `json:"component_kind"`
+	ServiceID               string           `json:"service_id,omitempty"`
+	StartupMode             StartupMode      `json:"startup_mode"`
+	ApprovedPermissions     []Permission     `json:"approved_permissions"`
+	ApprovedManagedAdapters []ManagedAdapter `json:"approved_managed_adapters"`
+	ConfigPath              string           `json:"config_path,omitempty"`
+	RegistrationPath        string           `json:"registration_path"`
+	RegistrationRevision    int64            `json:"registration_revision"`
+	Revision                int64            `json:"revision"`
+	Enabled                 bool             `json:"enabled"`
+	EnabledAt               time.Time        `json:"enabled_at"`
+	DisabledAt              time.Time        `json:"disabled_at,omitempty"`
+	UpdatedAt               time.Time        `json:"updated_at"`
 }
 
 // ValidateEnablement validates the canonical persisted form. It deliberately
@@ -60,6 +61,9 @@ func ValidateEnablement(enablement Enablement) error {
 	}
 	if !strictlySortedPermissions(enablement.ApprovedPermissions) {
 		return errors.New("approved_permissions must be uniquely sorted")
+	}
+	if err := validateManagedAdapters(enablement.ComponentKind, enablement.ApprovedManagedAdapters); err != nil {
+		return fmt.Errorf("approved_managed_adapters: %w", err)
 	}
 	if enablement.ComponentKind == ComponentService &&
 		!permissionPresent(enablement.ApprovedPermissions, PermissionServicePublish) {
@@ -130,6 +134,9 @@ func ValidateEnablementAgainst(enablement Enablement, registration Registration,
 	}
 	if !equalPermissionSets(enablement.ApprovedPermissions, manifest.RequestedPermissions) {
 		return errors.New("approved_permissions must equal the manifest's complete current request")
+	}
+	if !slicesEqual(enablement.ApprovedManagedAdapters, manifest.ManagedAdapters) {
+		return errors.New("approved_managed_adapters must equal the manifest's complete current request")
 	}
 	return nil
 }

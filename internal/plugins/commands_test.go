@@ -585,7 +585,6 @@ func newServiceCommandFixture(t *testing.T) (*projectRepositoryFixture, *Host, S
 		t.Fatal(err)
 	}
 	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
-		StartupMode:         StartupManual,
 		ApprovedPermissions: []Permission{PermissionServiceCommands, PermissionServicePublish},
 	}); err != nil {
 		t.Fatal(err)

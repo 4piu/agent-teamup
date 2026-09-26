@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/storage"
@@ -41,17 +42,19 @@ type ProjectRepositoryConfig struct {
 // EnableRequest is the complete owner-selected project configuration. Revision
 // zero creates a first enablement; later writes must name the current revision.
 type EnableRequest struct {
-	ExpectedRevision    int64
-	StartupMode         StartupMode
-	ConfigPath          string
-	ApprovedPermissions []Permission
+	ExpectedRevision        int64
+	StartupMode             StartupMode
+	ConfigPath              string
+	ApprovedPermissions     []Permission
+	ApprovedManagedAdapters []ManagedAdapter
 }
 
 // EnablementResult distinguishes a durable transition from a direct idempotent
 // replay. Unchanged operations do not append duplicate activity records.
 type EnablementResult struct {
-	Enablement Enablement
-	Changed    bool
+	Enablement   Enablement
+	Changed      bool
+	StartFailure string
 }
 
 // ProjectRepository owns SQLite-authoritative project plugin enablement. Its
@@ -67,6 +70,11 @@ type ProjectRepository struct {
 	serviceSessions         *session.Manager
 	serviceTerminals        map[string]struct{}
 	serviceTerminalCodes    map[string]string
+	// admissionMu serializes a complete agent authorization+session creation
+	// against enablement commits. The order is admissionMu, registry lock,
+	// repository.mu, then SQLite; never acquire admissionMu while holding any
+	// of the latter locks.
+	admissionMu sync.Mutex
 
 	mu       sync.Mutex
 	draining bool
@@ -216,6 +224,46 @@ func (repository *ProjectRepository) Statuses(ctx context.Context) ([]PluginStat
 	return statuses, nil
 }
 
+// AdmitAgentBootstrap keeps the authorization decision and logical-session
+// creation on one side of every enable/disable commit. The callback must
+// create exactly one agent session and must not acquire a plugin registry
+// update lock.
+func (repository *ProjectRepository) AdmitAgentBootstrap(
+	ctx context.Context, adapter ManagedAdapter, byocAllowed bool,
+	issue func() error,
+) error {
+	if issue == nil {
+		return errors.New("agent session issuer is required")
+	}
+	repository.admissionMu.Lock()
+	defer repository.admissionMu.Unlock()
+	if !byocAllowed {
+		statuses, err := repository.Statuses(ctx)
+		if err != nil {
+			return err
+		}
+		allowed := false
+		for _, status := range statuses {
+			if !status.Enabled || status.State != PluginStateInactive {
+				continue
+			}
+			for _, approved := range status.EffectiveManagedAdapters {
+				if approved == adapter {
+					allowed = true
+					break
+				}
+			}
+			if allowed {
+				break
+			}
+		}
+		if !allowed {
+			return chat.ErrForbidden
+		}
+	}
+	return issue()
+}
+
 // Enable serializes registration observation and the reference-changing
 // project commit under the same user-registry lock used by unregister.
 func (repository *ProjectRepository) Enable(
@@ -224,16 +272,16 @@ func (repository *ProjectRepository) Enable(
 	pluginID string,
 	request EnableRequest,
 ) (EnablementResult, error) {
+	repository.admissionMu.Lock()
+	defer repository.admissionMu.Unlock()
 	if request.ExpectedRevision < 0 {
 		return EnablementResult{}, fmt.Errorf("%w: expected revision cannot be negative", ErrEnablementInvalidRequest)
 	}
-	canonicalConfigPath, err := canonicalPluginConfigPath(request.ConfigPath)
-	if err != nil {
-		return EnablementResult{}, fmt.Errorf("%w: %v", ErrEnablementInvalidRequest, err)
+	if request.ConfigPath != "" || request.StartupMode != "" {
+		return EnablementResult{}, fmt.Errorf("%w: startup mode and config path are no longer caller selections", ErrEnablementInvalidRequest)
 	}
-	request.ConfigPath = canonicalConfigPath
 	var result EnablementResult
-	err = repository.registry.WithRegistration(ctx, pluginID, func(registration Registration) error {
+	err := repository.registry.WithRegistration(ctx, pluginID, func(registration Registration) error {
 		manifest, err := loadSelectedManifest(registration, false)
 		if err != nil {
 			return err
@@ -246,6 +294,10 @@ func (repository *ProjectRepository) Enable(
 		}
 		if !validPermissionSet(request.ApprovedPermissions) ||
 			!slicesEqual(CanonicalPermissions(request.ApprovedPermissions), CanonicalPermissions(manifest.RequestedPermissions)) {
+			return ErrEnablementApprovalConflict
+		}
+		if err := validateManagedAdapters(manifest.ComponentKind, request.ApprovedManagedAdapters); err != nil ||
+			!slicesEqual(request.ApprovedManagedAdapters, manifest.ManagedAdapters) {
 			return ErrEnablementApprovalConflict
 		}
 		result, err = repository.enableLocked(ctx, actor, registration, manifest, request)
@@ -317,8 +369,9 @@ func (repository *ProjectRepository) enableLocked(
 		}
 		current = Enablement{
 			PluginID: registration.PluginID, ComponentKind: manifest.ComponentKind,
-			StartupMode: request.StartupMode, ApprovedPermissions: []Permission{},
-			RegistrationPath: registration.ManifestPath, RegistrationRevision: registration.Revision,
+			StartupMode: selectedStartupMode(manifest.ComponentKind), ApprovedPermissions: []Permission{},
+			ApprovedManagedAdapters: []ManagedAdapter{},
+			RegistrationPath:        registration.ManifestPath, RegistrationRevision: registration.Revision,
 			Revision: 1, EnabledAt: now, UpdatedAt: now,
 		}
 		if manifest.ComponentKind == ComponentService {
@@ -341,11 +394,12 @@ func (repository *ProjectRepository) enableLocked(
 	candidate := current
 	candidate.Enabled = true
 	candidate.DisabledAt = time.Time{}
-	candidate.StartupMode = request.StartupMode
-	candidate.ConfigPath = request.ConfigPath
+	candidate.StartupMode = selectedStartupMode(manifest.ComponentKind)
+	candidate.ConfigPath = filepath.Join(repository.registry.root, ".teamup", "plugin-config", manifest.PluginID, "active")
 	candidate.RegistrationPath = registration.ManifestPath
 	candidate.RegistrationRevision = registration.Revision
 	candidate.ApprovedPermissions = CanonicalPermissions(manifest.RequestedPermissions)
+	candidate.ApprovedManagedAdapters = append([]ManagedAdapter{}, manifest.ManagedAdapters...)
 	if err := ValidateEnablementAgainst(candidate, registration, manifest); err != nil {
 		return EnablementResult{}, fmt.Errorf("%w: %v", ErrEnablementInvalidRequest, err)
 	}
@@ -384,6 +438,8 @@ func (repository *ProjectRepository) Disable(
 	actor session.Session,
 	pluginID string,
 ) (EnablementResult, error) {
+	repository.admissionMu.Lock()
+	defer repository.admissionMu.Unlock()
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return EnablementResult{}, fmt.Errorf("plugin ID: %w", err)
 	}
@@ -673,6 +729,27 @@ FROM plugin_enablement_permissions WHERE plugin_id = ? ORDER BY permission`, ena
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("read plugin permissions: %w", err)
 	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close plugin permission rows: %w", err)
+	}
+	managedRows, err := querier.QueryContext(ctx, `SELECT adapter_id, adapter_version, subject_namespace
+FROM plugin_enablement_managed_adapters WHERE plugin_id = ?
+ORDER BY adapter_id, adapter_version, subject_namespace`, enablement.PluginID)
+	if err != nil {
+		return fmt.Errorf("read plugin managed adapters: %w", err)
+	}
+	defer managedRows.Close()
+	enablement.ApprovedManagedAdapters = []ManagedAdapter{}
+	for managedRows.Next() {
+		var adapter ManagedAdapter
+		if err := managedRows.Scan(&adapter.AdapterID, &adapter.AdapterVersion, &adapter.SubjectNamespace); err != nil {
+			return fmt.Errorf("scan plugin managed adapter: %w", err)
+		}
+		enablement.ApprovedManagedAdapters = append(enablement.ApprovedManagedAdapters, adapter)
+	}
+	if err := managedRows.Err(); err != nil {
+		return fmt.Errorf("read plugin managed adapters: %w", err)
+	}
 	return nil
 }
 
@@ -722,6 +799,16 @@ created_at_us, updated_at_us, disabled_at_us
 			return fmt.Errorf("insert plugin permission: %w", err)
 		}
 	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM plugin_enablement_managed_adapters WHERE plugin_id = ?", enablement.PluginID); err != nil {
+		return fmt.Errorf("replace plugin managed adapters: %w", err)
+	}
+	for _, adapter := range enablement.ApprovedManagedAdapters {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO plugin_enablement_managed_adapters(
+plugin_id, adapter_id, adapter_version, subject_namespace) VALUES(?, ?, ?, ?)`,
+			enablement.PluginID, adapter.AdapterID, adapter.AdapterVersion, adapter.SubjectNamespace); err != nil {
+			return fmt.Errorf("insert plugin managed adapter: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -734,6 +821,7 @@ func nullablePluginString(value string) any {
 
 func cloneEnablement(value Enablement) Enablement {
 	value.ApprovedPermissions = append([]Permission{}, value.ApprovedPermissions...)
+	value.ApprovedManagedAdapters = append([]ManagedAdapter{}, value.ApprovedManagedAdapters...)
 	return value
 }
 
@@ -743,5 +831,13 @@ func equalPersistedEnablement(left, right Enablement) bool {
 		left.ConfigPath == right.ConfigPath && left.RegistrationPath == right.RegistrationPath &&
 		left.RegistrationRevision == right.RegistrationRevision && left.Enabled == right.Enabled &&
 		left.EnabledAt.Equal(right.EnabledAt) && left.DisabledAt.Equal(right.DisabledAt) &&
-		slicesEqual(left.ApprovedPermissions, right.ApprovedPermissions)
+		slicesEqual(left.ApprovedPermissions, right.ApprovedPermissions) &&
+		slicesEqual(left.ApprovedManagedAdapters, right.ApprovedManagedAdapters)
+}
+
+func selectedStartupMode(kind ComponentKind) StartupMode {
+	if kind == ComponentService {
+		return StartupWithProject
+	}
+	return StartupManual
 }

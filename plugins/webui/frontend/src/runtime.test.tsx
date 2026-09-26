@@ -33,8 +33,8 @@ class RuntimeTransport implements RoomTransport {
 
 const now = "2026-01-01T00:00:00Z";
 const operation = (id: string, destructive = false): ServiceOperation => ({id, version: 1, description: id, destructive, allowed_callers: ["operator"], input_schema: {type: "object"}, result_schema: {type: "object"}});
-const plugin = (enabled = true): PluginStatus => ({state: enabled ? "active" : "registered", plugin_id: "teamup.session-manager", component_kind: "service", service_id: "svc_manager", enabled, enablement_revision: enabled ? 1 : undefined, requested_permissions: ["service.commands", "service.publish"], approved_permissions: ["service.commands", "service.publish"], effective_permissions: ["service.commands", "service.publish"]});
-const service = (overrides: Partial<ServiceView> = {}): ServiceView => ({service_id: "svc_manager", plugin_id: "teamup.session-manager", enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: managerOperationIDs.map((id) => operation(id, ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release"].includes(id))), ...overrides});
+const plugin = (enabled = true): PluginStatus => ({state: enabled ? "active" : "registered", plugin_id: "teamup.session-manager", component_kind: "service", service_id: "svc_manager", enabled, enablement_revision: enabled ? 1 : undefined, requested_permissions: ["service.commands", "service.publish"], approved_permissions: ["service.commands", "service.publish"], effective_permissions: ["service.commands", "service.publish"], requested_managed_adapters: [], approved_managed_adapters: [], effective_managed_adapters: []});
+const service = (overrides: Partial<ServiceView> = {}): ServiceView => ({service_id: "svc_manager", plugin_id: "teamup.session-manager", enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: managerOperationIDs.map((id) => ({...operation(id, ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release"].includes(id)), version: id === "worker.spawn" || id === "worker.enroll" ? 2 : 1})), ...overrides});
 const command = (id: string, state: ServiceCommand["state"], result?: Record<string, unknown>): ServiceCommand => ({creation_sequence: Number(id.replace(/\D/g, "")) || 1, command_id: id, service_id: "svc_manager", operation_id: "worker.list", operation_version: 1, destructive: false, arguments: {}, requester_role: "operator", state, revision: state === "accepted" ? 1 : 2, created_at: now, updated_at: now, ...(result ? {result} : {})});
 const binding = (id: string, memberID: string): WorkerBindingSummary => ({binding_id: id, origin_command_id: "cmd_origin", revision: 1, binding_state: "managed", profile_id: "default", member_id: memberID, conversation_state: "available", controller_state: "ready", turn_state: "idle", attachment_state: "online", availability_code: "ready", availability_observed_at: now, created_at: now, updated_at: now, last_acquired_at: null, last_released_at: null, last_online_at: now, last_failure_at: null});
 const settle = async () => { for (let index = 0; index < 16; index++) await Promise.resolve(); };
@@ -47,12 +47,13 @@ describe("manager catalog and exact operation shapes", () => {
     expect(managerService([plugin()], [service({fresh: false})])).toBeUndefined();
     expect(managerService([plugin()], [service({availability: "stale"})])).toBeUndefined();
     expect(managerService([plugin()], [service({enablement_revision: 2})])).toBeUndefined();
-    expect(managerOperation(service({operations: [{...operation("worker.spawn"), version: 2}]}), "worker.spawn")).toBeUndefined();
+    expect(managerOperation(service({operations: [{...operation("worker.spawn"), version: 1}]}), "worker.spawn")).toBeUndefined();
   });
 
-  it("builds all eight exact v1 argument forms including inspect XOR", () => {
-    expect(managerArguments("worker.spawn", {profile_id: "default"})).toEqual({profile_id: "default"});
-    expect(managerArguments("worker.enroll", {profile_id: "default", native_conversation_ref: `sha256:${"a".repeat(64)}`})).toEqual({profile_id: "default", native_conversation_ref: `sha256:${"a".repeat(64)}`});
+  it("builds strict worker v2 and exact remaining argument forms including inspect XOR", () => {
+    expect(managerArguments("worker.spawn-options", {})).toEqual({});
+    expect(managerArguments("worker.spawn", {harness_id: "codex", model: "luna"})).toEqual({harness_id: "codex", model: "luna"});
+    expect(managerArguments("worker.enroll", {harness_id: "claude", profile_id: "default", native_conversation_ref: `sha256:${"a".repeat(64)}`})).toEqual({harness_id: "claude", profile_id: "default", native_conversation_ref: `sha256:${"a".repeat(64)}`});
     expect(managerArguments("worker.list", {limit: 100, cursor: "next"})).toEqual({limit: 100, cursor: "next"});
     expect(managerArguments("worker.inspect", {origin_command_id: "cmd_x"})).toEqual({origin_command_id: "cmd_x"});
     expect(() => managerArguments("worker.inspect", {binding_id: "bnd_x", origin_command_id: "cmd_x"})).toThrow("exactly one");
@@ -179,14 +180,16 @@ describe("plugin administration", () => {
   });
 
   it("uses frozen enablement/process routes and requires the exact permission set", async () => {
-    const ordinary = {...plugin(false), plugin_id: "example.service", component_kind: "service" as const};
+    const adapter = {adapter_id: "codex", adapter_version: "1", subject_namespace: "thread"};
+    const ordinary = {...plugin(false), plugin_id: "example.service", component_kind: "service" as const, requested_managed_adapters: [adapter]};
     const transport = new RuntimeTransport([ordinary], []); const controller = new RuntimeController(transport);
     await controller.open();
-    await expect(controller.pluginEnable(ordinary, "manual", null, ["service.commands"])).rejects.toThrow("exactly equal");
-    await controller.pluginEnable(ordinary, "with_project", "/project/.teamup/example.json", ordinary.requested_permissions);
+    await expect(controller.pluginEnable(ordinary, ["service.commands"], [adapter])).rejects.toThrow("exactly equal");
+    await expect(controller.pluginEnable(ordinary, ordinary.requested_permissions, [])).rejects.toThrow("managed adapters");
+    await controller.pluginEnable(ordinary, ordinary.requested_permissions, [adapter]);
     await controller.pluginAction(ordinary.plugin_id, "stop"); await controller.pluginAction(ordinary.plugin_id, "restart"); await controller.pluginAction(ordinary.plugin_id, "disable");
     const enable = transport.calls.find((call) => call.path.endsWith("/enablement"))!;
-    expect(JSON.parse(String(enable.init?.body))).toEqual({expected_revision: 0, startup_mode: "with_project", config_path: "/project/.teamup/example.json", approved_permissions: ordinary.requested_permissions});
+    expect(JSON.parse(String(enable.init?.body))).toEqual({expected_revision: 0, approved_permissions: ordinary.requested_permissions, approved_managed_adapters: [adapter]});
     expect(transport.calls.map((call) => call.path)).toEqual(expect.arrayContaining(["/api/v1/plugins/example.service:stop", "/api/v1/plugins/example.service:restart", "/api/v1/plugins/example.service:disable"]));
     controller.close();
   });
@@ -194,7 +197,7 @@ describe("plugin administration", () => {
   it("never exposes project enablement or process control for client components", async () => {
     const client = {...plugin(false), plugin_id: "example.client", component_kind: "client" as const};
     const transport = new RuntimeTransport([client], []); const controller = new RuntimeController(transport); await controller.open();
-    await expect(controller.pluginEnable(client, "manual", null, client.requested_permissions)).rejects.toThrow("launched manually");
+    await expect(controller.pluginEnable(client, client.requested_permissions, [])).rejects.toThrow("launched manually");
     await expect(controller.pluginAction(client.plugin_id, "run")).rejects.toThrow("no managed runtime");
     expect(transport.calls.some((call) => call.path.includes("example.client"))).toBe(false);
     controller.close();

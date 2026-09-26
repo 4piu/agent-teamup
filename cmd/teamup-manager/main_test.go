@@ -50,8 +50,14 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	if output, err := run(projectRoot, manager, "help", "install"); err != nil || !strings.Contains(output, "teamup install") || !strings.Contains(output, "--sha256") {
 		t.Fatalf("standalone help: %v\n%s", err, output)
 	}
-	if output, err := run(projectRoot, manager, "help", "enable"); err != nil || !strings.Contains(output, "teamup enable") || !strings.Contains(output, "--startup") {
+	if output, err := run(projectRoot, manager, "help", "enable"); err != nil || !strings.Contains(output, "teamup enable") || strings.Contains(output, "--startup") || strings.Contains(output, "--config") {
 		t.Fatalf("standalone enable help: %v\n%s", err, output)
+	}
+	if output, err := run(projectRoot, manager, "help", "configure"); err != nil || !strings.Contains(output, "teamup configure") || !strings.Contains(output, "first-party") {
+		t.Fatalf("standalone configure help: %v\n%s", err, output)
+	}
+	if output, err := run(projectRoot, manager, "help", "disable"); err != nil || !strings.Contains(output, "--yes") || !strings.Contains(output, "session manager") {
+		t.Fatalf("standalone disable help: %v\n%s", err, output)
 	}
 	if output, err := run(projectRoot, manager, "install"); err == nil || !strings.Contains(output, "usage: teamup install") {
 		t.Fatalf("missing install source: %v\n%s", err, output)
@@ -89,7 +95,7 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := map[string]string{
-		"manifest.json":           `{"manifest_version":1,"plugin_id":"fixture.client","component_kind":"client","display_name":"Fixture Client","plugin_version":"1.0.0","protocol":{"min":1,"max":1},"entrypoint":{"executable":"fixture-client","arguments":[]},"startup_modes":["manual"],"requested_permissions":[],"operations":[]}`,
+		"manifest.json":           `{"manifest_version":2,"plugin_id":"fixture.client","component_kind":"client","display_name":"Fixture Client","plugin_version":"1.0.0","protocol":{"min":2,"max":2},"entrypoint":{"executable":"fixture-client","arguments":[]},"startup_modes":["manual"],"requested_permissions":[],"managed_adapters":[],"operations":[]}`,
 		"fixture-client":          "#!/bin/sh\nexit 0\n",
 		"LICENSE":                 "fixture license\n",
 		"THIRD_PARTY_NOTICES.txt": "none\n",
@@ -108,6 +114,15 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	}
 	if output, err := run(projectRoot, manager, "plugin", "list", "--json"); err != nil || !strings.Contains(output, "fixture.client") {
 		t.Fatalf("manager plugin selection: %v\n%s", err, output)
+	}
+	if output, err := run(projectRoot, manager, "configure", "fixture.client"); err != nil || !strings.Contains(output, "No guided setup") || !strings.Contains(output, ".teamup/plugin-config/fixture.client/active") {
+		t.Fatalf("manager did not delegate project-local configure: %v\n%s", err, output)
+	}
+	if output, err := run(projectRoot, manager, "help", "worker", "spawn"); err != nil || !strings.Contains(output, "--harness") || !strings.Contains(output, "--model") {
+		t.Fatalf("manager did not dispatch worker help: %v\n%s", err, output)
+	}
+	if output, err := run(projectRoot, manager, "worker", "spawn"); err == nil || !strings.Contains(output, "--harness is required") {
+		t.Fatalf("manager did not dispatch non-interactive worker usage: %v\n%s", err, output)
 	}
 	coreBytes, err := os.ReadFile(bootstrap)
 	if err != nil {

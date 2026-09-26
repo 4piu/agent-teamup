@@ -93,3 +93,10 @@ func (policy *AgentBootstrapAllowlist) AuthorizeAgentBootstrap(_ context.Context
 	}
 	return nil
 }
+
+func (policy *AgentBootstrapAllowlist) AdmitAgentBootstrap(ctx context.Context, request AgentBootstrapRequest, issue func() (chat.AgentAttachment, error)) (chat.AgentAttachment, error) {
+	if err := policy.AuthorizeAgentBootstrap(ctx, request); err != nil {
+		return chat.AgentAttachment{}, err
+	}
+	return issue()
+}

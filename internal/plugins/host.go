@@ -8,9 +8,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/session"
@@ -221,12 +223,33 @@ func (host *Host) Enable(
 ) (EnablementResult, error) {
 	host.lifecycleMu.Lock()
 	defer host.lifecycleMu.Unlock()
+	prior := host.RuntimeStatus(pluginID)
 	result, err := host.repository.Enable(ctx, actor, pluginID, request)
-	if err != nil || !result.Changed {
+	if err != nil {
 		return result, err
 	}
-	_, stopErr := host.stopIfRunning(ctx, pluginID, "enablement_changed")
-	return result, stopErr
+	if result.Changed && (prior.State == RuntimeRunning || prior.State == RuntimeStarting) {
+		// A changed grant fences the old service. Artifact/config changes never
+		// silently restart a running process; the operator must disable and
+		// re-enable it after inspecting the impact.
+		_, stopErr := host.stopIfRunning(ctx, pluginID, "enablement_changed")
+		return result, stopErr
+	}
+	if result.Enablement.ComponentKind != ComponentService || prior.State == RuntimeRunning || prior.State == RuntimeStarting {
+		return result, nil
+	}
+	if _, startErr := host.startSerialized(ctx, pluginID); startErr != nil {
+		result.StartFailure = startErr.Error()
+		host.mu.Lock()
+		if host.processes[pluginID] == nil {
+			host.last[pluginID] = ProcessStatus{
+				PluginID: pluginID, ServiceID: result.Enablement.ServiceID,
+				State: RuntimeNotStarted, LastFailure: "start_failed",
+			}
+		}
+		host.mu.Unlock()
+	}
+	return result, nil
 }
 
 func (host *Host) Disable(ctx context.Context, actor session.Session, pluginID string) (EnablementResult, error) {
@@ -268,6 +291,10 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string) (Process
 			return ProcessStatus{}, ErrProcessAlreadyRunning
 		}
 		return ProcessStatus{}, err
+	}
+	if err := ensurePluginConfigActive(host.repository.registry.root, pluginID, bootstrap.ConfigPath); err != nil {
+		_ = host.repository.RevokeServiceSessionIfCurrent(ctx, bootstrap.ServiceID, bootstrap.Issued.Session.ID, "config_unavailable")
+		return ProcessStatus{}, fmt.Errorf("prepare plugin configuration directory: %w", err)
 	}
 	document := bootstrapDocument{
 		ProtocolVersion: PluginProtocolVersion, ProjectID: host.projectID, SocketPath: host.socketPath,
@@ -372,6 +399,36 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string) (Process
 		return status, errors.New("plugin process stopped during bootstrap")
 	}
 	return status, nil
+}
+
+// Services without packaged defaults still need a private conventional
+// directory for their own state. Create only the known project-owned path;
+// never follow an existing symlink or loosen an existing directory.
+func ensurePluginConfigActive(projectRoot, pluginID, configPath string) error {
+	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
+		return err
+	}
+	state := filepath.Join(projectRoot, ".teamup")
+	active := filepath.Join(state, "plugin-config", pluginID, "active")
+	if configPath != active {
+		return errors.New("plugin configuration path differs from the selected project directory")
+	}
+	for _, directory := range []string{state, filepath.Dir(filepath.Dir(active)), filepath.Dir(active), active} {
+		if directory != state {
+			if err := os.Mkdir(directory, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+				return err
+			}
+		}
+		info, err := os.Lstat(directory)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+			return fmt.Errorf("unsafe plugin configuration directory %s", directory)
+		}
+		owner, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || owner.Uid != uint32(os.Geteuid()) {
+			return fmt.Errorf("plugin configuration directory is not owned by the current user: %s", directory)
+		}
+	}
+	return nil
 }
 
 func bootstrapEnvironment(environment []string) []string {

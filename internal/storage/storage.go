@@ -26,6 +26,7 @@ var (
 	ErrWrongProject      = errors.New("database belongs to a different project")
 	ErrMigrationChecksum = errors.New("migration checksum mismatch")
 	ErrDatabaseNewer     = errors.New("database schema is newer than this executable")
+	ErrLegacyFormat      = errors.New("existing project database uses an unsupported older format; no migration was performed")
 )
 
 // Options exists primarily so migration behavior can be tested without
@@ -33,6 +34,9 @@ var (
 type Options struct {
 	Migrations fs.FS
 	Now        func() time.Time
+	// RequireCurrentFormat prevents a production executable from silently
+	// upgrading pre-C6 room state. Custom migration tests may leave this false.
+	RequireCurrentFormat bool
 }
 
 // Store is a project-bound SQLite database. All transactions begun through
@@ -48,7 +52,7 @@ type Store struct {
 // Open creates or opens path, applies embedded forward-only migrations, and
 // binds the database to projectID.
 func Open(projectID, path string) (*Store, error) {
-	return OpenWithOptions(projectID, path, Options{})
+	return OpenWithOptions(projectID, path, Options{RequireCurrentFormat: true})
 }
 
 // OpenWithOptions is Open with injectable migrations and clock.
@@ -105,6 +109,19 @@ func OpenWithOptions(projectID, path string, opts Options) (*Store, error) {
 	}
 	var beforeMigration func(int, int) error
 	if !created && bound {
+		if opts.RequireCurrentFormat {
+			migrations, loadErr := loadMigrations(migrationFS)
+			if loadErr != nil {
+				return cleanup(loadErr)
+			}
+			applied, readErr := readAppliedMigrations(ctx, db)
+			if readErr != nil {
+				return cleanup(readErr)
+			}
+			if len(applied) < len(migrations) {
+				return cleanup(fmt.Errorf("%w: applied %d of %d migrations", ErrLegacyFormat, len(applied), len(migrations)))
+			}
+		}
 		beforeMigration = func(_, _ int) error {
 			if err := createPreMigrationBackup(ctx, db, absPath, projectID); err != nil {
 				return fmt.Errorf("create pre-migration backup: %w", err)

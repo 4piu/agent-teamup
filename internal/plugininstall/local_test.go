@@ -189,6 +189,130 @@ func TestOwnershipLedgerRejectsMissingLedgerWithUnknownStore(t *testing.T) {
 	}
 }
 
+func TestPluginConfigDefaultsBootstrapAndPreserveActiveAcrossSelections(t *testing.T) {
+	root := testProject(t)
+	first := testBundle(t, "1.0.0")
+	writeTestDefaults(t, first, "first")
+	one, err := InstallLocal(context.Background(), root, first, unreferenced())
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(root, ".teamup", "plugin-config", "fixture.service")
+	active := filepath.Join(config, "active", "nested", "settings.json")
+	candidateOne := filepath.Join(config, "defaults", "1.0.0-"+one.Digest, "nested", "settings.json")
+	if data, err := os.ReadFile(active); err != nil || string(data) != "first" {
+		t.Fatalf("initial active settings = %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(candidateOne); err != nil || string(data) != "first" {
+		t.Fatalf("initial defaults = %q, %v", data, err)
+	}
+	if err := os.WriteFile(active, []byte("user edit"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second := testBundle(t, "2.0.0")
+	writeTestDefaults(t, second, "second")
+	two, err := InstallLocal(context.Background(), root, second, unreferenced())
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidateTwo := filepath.Join(config, "defaults", "2.0.0-"+two.Digest, "nested", "settings.json")
+	if data, err := os.ReadFile(candidateTwo); err != nil || string(data) != "second" {
+		t.Fatalf("upgrade defaults = %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(active); err != nil || string(data) != "user edit" {
+		t.Fatalf("upgrade changed active settings = %q, %v", data, err)
+	}
+	for _, bundle := range []string{second, first} {
+		if _, err := InstallLocal(context.Background(), root, bundle, unreferenced()); err != nil {
+			t.Fatalf("reselection: %v", err)
+		}
+	}
+	if data, err := os.ReadFile(active); err != nil || string(data) != "user edit" {
+		t.Fatalf("reselection changed active settings = %q, %v", data, err)
+	}
+	if _, err := InspectOwnedConfig(root); err != nil {
+		t.Fatalf("config inventory: %v", err)
+	}
+}
+
+func TestPluginConfigExistingEmptyActiveIsNotInitialized(t *testing.T) {
+	root := testProject(t)
+	active := filepath.Join(root, ".teamup", "plugin-config", "fixture.service", "active")
+	if err := os.MkdirAll(active, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bundle := testBundle(t, "1.0.0")
+	writeTestDefaults(t, bundle, "packaged")
+	if _, err := InstallLocal(context.Background(), root, bundle, unreferenced()); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(active)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("existing empty active directory changed: %v, %v", entries, err)
+	}
+}
+
+func TestPluginConfigCandidateConflictFailsWithoutSelectionChange(t *testing.T) {
+	root := testProject(t)
+	bundle := testBundle(t, "1.0.0")
+	writeTestDefaults(t, bundle, "packaged")
+	selected, err := InstallLocal(context.Background(), root, bundle, unreferenced())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(toolchain.Path(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := filepath.Join(root, ".teamup", "plugin-config", "fixture.service", "defaults", "1.0.0-"+selected.Digest, "nested", "settings.json")
+	if err := os.Chmod(candidate, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(candidate, []byte("conflict"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallLocal(context.Background(), root, bundle, unreferenced()); err == nil {
+		t.Fatal("conflicting candidate accepted")
+	}
+	after, err := os.ReadFile(toolchain.Path(root))
+	if err != nil || string(before) != string(after) {
+		t.Fatalf("failed reinstall changed selection: %v", err)
+	}
+}
+
+func TestPluginConfigRejectsExecutableDefaultBeforeSelection(t *testing.T) {
+	root := testProject(t)
+	bundle := testBundle(t, "1.0.0")
+	writeTestDefaults(t, bundle, "packaged")
+	if err := os.Chmod(filepath.Join(bundle, "config-defaults", "nested", "settings.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallLocal(context.Background(), root, bundle, unreferenced()); err == nil {
+		t.Fatal("executable config default accepted")
+	}
+	doc, err := toolchain.Read(root)
+	if err != nil || len(doc.Plugins) != 0 {
+		t.Fatalf("rejected defaults changed selection: %v, %v", doc.Plugins, err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".teamup", "plugin-config")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed defaults left config tree: %v", err)
+	}
+	if _, err := InspectOwnedBundles(root); err != nil {
+		t.Fatalf("failed defaults left an unowned bundle: %v", err)
+	}
+}
+
+func writeTestDefaults(t *testing.T, bundle, contents string) {
+	t.Helper()
+	directory := filepath.Join(bundle, "config-defaults", "nested")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "settings.json"), []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func testProject(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
@@ -223,9 +347,9 @@ func testBundle(t *testing.T, version string) string {
 		}
 	}
 	manifest := map[string]any{
-		"manifest_version": 1, "plugin_id": "fixture.service", "component_kind": "service",
+		"manifest_version": plugins.ManifestVersion, "plugin_id": "fixture.service", "component_kind": "service",
 		"display_name": "Fixture Service", "plugin_version": version,
-		"protocol":      map[string]any{"min": 1, "max": 1},
+		"protocol":      map[string]any{"min": plugins.PluginProtocolVersion, "max": plugins.PluginProtocolVersion},
 		"entrypoint":    map[string]any{"executable": "fixture-service", "arguments": []string{}},
 		"startup_modes": []string{"manual"}, "requested_permissions": []string{"service.publish"},
 		"operations": []any{},

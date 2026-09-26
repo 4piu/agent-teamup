@@ -70,16 +70,20 @@ func (runtime *LocalCopilotRuntime) Launch(ctx context.Context, profile config.P
 }
 
 func copilotArguments(profile config.Profile) ([]string, error) {
-	if profile.Adapter != config.CopilotAdapterID || profile.SupportedVersion != config.CopilotPinnedVersion || profile.Model == "" || profile.ReasoningEffort == "" {
+	if profile.Adapter != config.CopilotAdapterID || profile.SupportedVersion != config.CopilotPinnedVersion || (profile.Model == "") != (profile.ReasoningEffort == "") {
 		return nil, errors.New("complete pinned Copilot profile is required")
 	}
 	if profile.Sandbox != "danger-full-access" || profile.ApprovalPolicy != "never" {
 		return nil, errors.New("Copilot managed v1 requires the disclosed full-access profile")
 	}
-	return []string{
-		"--acp", "--allow-all", "--model", profile.Model, "--reasoning-effort", profile.ReasoningEffort,
+	arguments := []string{
+		"--acp", "--allow-all",
 		"--disable-builtin-mcps", "--no-experimental", "--no-custom-instructions", "--no-auto-update", "--no-color", "-C", profile.Workspace,
-	}, nil
+	}
+	if profile.Model != "" {
+		arguments = append(arguments, "--model", profile.Model, "--reasoning-effort", profile.ReasoningEffort)
+	}
+	return arguments, nil
 }
 
 var _ CopilotRuntime = (*LocalCopilotRuntime)(nil)

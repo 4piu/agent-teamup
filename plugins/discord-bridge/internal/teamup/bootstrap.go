@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	ProtocolVersion      = 1
+	ProtocolVersion      = 2
 	BootstrapFDEnv       = "TEAMUP_BOOTSTRAP_FD"
 	MaximumBootstrapSize = 64 << 10
 	PluginID             = "teamup.discord-bridge"

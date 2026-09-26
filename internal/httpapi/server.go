@@ -32,6 +32,7 @@ const (
 // it can create or attach a durable agent member.
 type AgentBootstrapPolicy interface {
 	AuthorizeAgentBootstrap(context.Context, AgentBootstrapRequest) error
+	AdmitAgentBootstrap(context.Context, AgentBootstrapRequest, func() (chat.AgentAttachment, error)) (chat.AgentAttachment, error)
 }
 
 type AgentBootstrapPolicyFunc func(context.Context, AgentBootstrapRequest) error
@@ -40,12 +41,23 @@ func (f AgentBootstrapPolicyFunc) AuthorizeAgentBootstrap(ctx context.Context, r
 	return f(ctx, request)
 }
 
+func (f AgentBootstrapPolicyFunc) AdmitAgentBootstrap(ctx context.Context, request AgentBootstrapRequest, issue func() (chat.AgentAttachment, error)) (chat.AgentAttachment, error) {
+	if err := f(ctx, request); err != nil {
+		return chat.AgentAttachment{}, err
+	}
+	return issue()
+}
+
 // DenyAgentBootstrap is the production default until connector configuration
 // supplies a policy implementation.
 type DenyAgentBootstrap struct{}
 
 func (DenyAgentBootstrap) AuthorizeAgentBootstrap(context.Context, AgentBootstrapRequest) error {
 	return chat.ErrForbidden
+}
+
+func (DenyAgentBootstrap) AdmitAgentBootstrap(context.Context, AgentBootstrapRequest, func() (chat.AgentAttachment, error)) (chat.AgentAttachment, error) {
+	return chat.AgentAttachment{}, chat.ErrForbidden
 }
 
 type Config struct {
@@ -531,21 +543,23 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 		writeError(writer, invalidRequest(errors.New("invalid agent bootstrap metadata")))
 		return
 	}
-	if err := server.agentBootstrap.AuthorizeAgentBootstrap(request.Context(), body); err != nil {
-		if errors.Is(err, chat.ErrForbidden) {
-			writeError(writer, mapError(err))
-		} else {
-			writeError(writer, apiError{Status: http.StatusInternalServerError, Code: "internal_error", Message: "an internal server error occurred"})
-		}
-		return
-	}
-	attachment, err := server.repository.IssueAgentSession(request.Context(), chat.AgentSessionRequest{
-		Subject:     chat.AgentSubject{Namespace: body.SubjectNamespace, Value: body.SubjectValue},
-		DisplayName: body.DisplayName, Description: body.Description,
-		AdapterID: body.AdapterID, AdapterVersion: body.AdapterVersion,
+	issueAttempted := false
+	attachment, err := server.agentBootstrap.AdmitAgentBootstrap(request.Context(), body, func() (chat.AgentAttachment, error) {
+		issueAttempted = true
+		return server.repository.IssueAgentSession(request.Context(), chat.AgentSessionRequest{
+			Subject:     chat.AgentSubject{Namespace: body.SubjectNamespace, Value: body.SubjectValue},
+			DisplayName: body.DisplayName, Description: body.Description,
+			AdapterID: body.AdapterID, AdapterVersion: body.AdapterVersion,
+		})
 	})
 	if err != nil {
-		writeError(writer, mapError(err))
+		if !issueAttempted && !errors.Is(err, chat.ErrForbidden) {
+			writeError(writer, apiError{Status: http.StatusInternalServerError, Code: "internal_error", Message: "an internal server error occurred"})
+		} else if errors.Is(err, chat.ErrForbidden) {
+			writeError(writer, mapError(err))
+		} else {
+			writeError(writer, mapError(err))
+		}
 		return
 	}
 	response := agentBootstrapResponse{

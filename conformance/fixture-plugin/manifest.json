@@ -1,12 +1,12 @@
 {
-  "manifest_version": 1,
+  "manifest_version": 2,
   "plugin_id": "fixture.service",
   "component_kind": "service",
   "display_name": "Teamup C3 Fixture Service",
   "plugin_version": "1.0.0",
   "protocol": {
-    "min": 1,
-    "max": 1
+    "min": 2,
+    "max": 2
   },
   "entrypoint": {
     "executable": "teamup-fixture-plugin",

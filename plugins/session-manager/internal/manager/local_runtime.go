@@ -64,6 +64,11 @@ func (runtime *LocalCodexRuntime) Prepare(profile config.Profile) (config.Profil
 	if err != nil {
 		return config.Profile{}, errors.New("resolve Teamup executable")
 	}
+	if profile.Workspace != "" {
+		if err := prepareCodexManagedHook(profile.Workspace); err != nil {
+			return config.Profile{}, err
+		}
+	}
 	return profile, nil
 }
 
@@ -105,7 +110,7 @@ func (runtime *LocalCodexRuntime) PublishAttach(profile config.Profile, bindingI
 }
 
 func (runtime *LocalCodexRuntime) ProxyConfig(profile config.Profile, bindingID, lifecycleSocket, driverSocket string) (map[string]any, error) {
-	return CodexProxyConfig(runtime.managerExecutable, profile.TeamupBinary, profile.CodexBinary, profile.Workspace, bindingID, lifecycleSocket, driverSocket)
+	return CodexProxyConfig(runtime.managerExecutable, profile.TeamupBinary, profile.CodexBinary, profile.Workspace, bindingID, lifecycleSocket, driverSocket, profile.SupportedVersion)
 }
 
 func (runtime *LocalCodexRuntime) OpenControl(bindingID string) (CodexControlPlane, error) {

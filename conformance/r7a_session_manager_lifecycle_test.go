@@ -15,6 +15,42 @@ import (
 	"time"
 )
 
+func TestR7ASessionManagerEnableWithoutPrewrittenConfig(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping session-manager process conformance in short mode")
+	}
+	harness := newConformanceHarness(t)
+	bundle := filepath.Join(harness.root, "config-free-session-manager-bundle")
+	if err := os.Mkdir(bundle, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	buildBinary(t, filepath.Join("..", "plugins", "session-manager"),
+		filepath.Join(bundle, "teamup-session-manager"), "./cmd/teamup-session-manager")
+	manifest, err := os.ReadFile(filepath.Join("..", "plugins", "session-manager", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(bundle, "manifest.json")
+	if err := os.WriteFile(manifestPath, manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project := harness.project(t, "config-free-session-manager")
+	active := filepath.Join(project, ".teamup", "plugin-config", "teamup.session-manager", "active")
+	if _, err := os.Lstat(active); !os.IsNotExist(err) {
+		t.Fatalf("active config was prewritten: %v", err)
+	}
+	harness.run(t, project, "server", "up", "-d")
+	harness.run(t, project, "plugin", "select", manifestPath, "--json")
+	enabled := harness.run(t, project, "plugin", "enable", "teamup.session-manager", "--json")
+	serviceID := serviceIDFromEnablement(t, enabled)
+	api := harness.api(t, project)
+	waitServiceAvailability(t, api, api.operator(), serviceID, "ready")
+	if info, err := os.Lstat(active); err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("service did not create private active config: info=%v err=%v", info, err)
+	}
+	harness.run(t, project, "plugin", "disable", "teamup.session-manager", "--yes", "--json")
+}
+
 func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping session-manager process conformance in short mode")
@@ -42,12 +78,9 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	}
 
 	codexHome := filepath.Join(harness.root, "codex-home")
-	managerState := filepath.Join(harness.root, "manager-state")
 	serviceReportGate := filepath.Join(harness.root, "service-report-gate")
-	for _, directory := range []string{codexHome, managerState} {
-		if err = os.Mkdir(directory, 0o700); err != nil {
-			t.Fatal(err)
-		}
+	if err = os.Mkdir(codexHome, 0o700); err != nil {
+		t.Fatal(err)
 	}
 	scenarioPath := filepath.Join(codexHome, "scenario.json")
 	scenario := `{"version":1,"methods":{"turn/start":["complete","complete","complete","complete","complete","durable_working","durable_working","durable_working","durable_working","durable_working"]}}`
@@ -60,12 +93,11 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 		"PATH="+fixtureBin+":"+os.Getenv("PATH"),
 	)
 	project := harness.project(t, "managed-codex")
+	harness.run(t, project, "server", "up", "-d")
 	harness.run(t, project, "plugin", "select", manifestPath, "--json")
-	harness.run(t, project, "connector", "codex", "install")
 	configPath := filepath.Join(pluginDirectory, "config.json")
 	configDocument := map[string]any{
 		"format_version": 1,
-		"state_path":     filepath.Join(managerState, "state.sqlite3"),
 		"profiles": map[string]any{"default": map[string]any{
 			"adapter": configAdapterID, "supported_version": configCodexVersion,
 			"workspace": project, "codex_binary": fakeCodex, "teamup_binary": harness.executableFor(project),
@@ -80,18 +112,19 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	if err = os.WriteFile(configPath, encodedConfig, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	copyPluginActiveConfig(t, project, "teamup.session-manager", configPath, "session-manager.json")
 	enabled := decodeObject(t, harness.run(t, project, "plugin", "enable", "teamup.session-manager",
-		"--startup", "with-project", "--config", configPath, "--json"))
+		"--json"))
 	plugin, _ := enabled["plugin"].(map[string]any)
 	serviceID, _ := plugin["service_id"].(string)
 	if serviceID == "" {
 		t.Fatalf("enablement omitted service ID: %#v", enabled)
 	}
-	// Enabling starts an on-demand server for the configuration change, but a
-	// with-project service receives its startup attempt when the project server
-	// itself starts. Hold that server for the duration of this lifecycle test.
-	harness.run(t, project, "server", "down", "--force")
-	harness.run(t, project, "server", "up", "-d")
+	if failure, _ := enabled["start_failure"].(string); failure != "" {
+		t.Fatalf("session manager did not start: %s", failure)
+	}
+	// The manual server hold keeps this long-running lifecycle test stable;
+	// enabling the selected service itself performs its first start attempt.
 	api := harness.api(t, project)
 	operator := api.operator()
 	waitServiceAvailability(t, api, operator, serviceID, "ready")
@@ -99,7 +132,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	byocMemberID := attachAndPublish(t, byoc, "byoc", "queue")
 
 	spawnOutput, spawnErr := harness.runResult(project, "service", "invoke", "teamup.session-manager", "worker.spawn",
-		"--input", `{"profile_id":"default"}`, "--idempotency-key", "r7a-spawn", "--yes", "--json")
+		"--input", `{"harness_id":"codex","profile_id":"default"}`, "--idempotency-key", "r7a-spawn", "--yes", "--json")
 	if spawnErr != nil {
 		ledger, _ := os.ReadFile(filepath.Join(codexHome, "ledger.ndjson"))
 		t.Fatalf("managed spawn: %v\n%s\nfixture ledger:\n%s", spawnErr, spawnOutput, ledger)
@@ -118,7 +151,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	}
 
 	replayEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "worker.spawn",
-		"--input", `{"profile_id":"default"}`, "--idempotency-key", "r7a-spawn", "--yes", "--json"))
+		"--input", `{"harness_id":"codex","profile_id":"default"}`, "--idempotency-key", "r7a-spawn", "--yes", "--json"))
 	replayResult := serviceResultDocument(t, serviceCommandDocument(t, replayEnvelope))
 	if replayResult["binding_id"] != bindingID || replayResult["member_id"] != memberID || replayResult["revision"] != spawnResult["revision"] ||
 		countFixtureEvents(t, codexHome, "thread_started") != 1 {
@@ -126,7 +159,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	}
 
 	secondEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "worker.spawn",
-		"--input", `{"profile_id":"default"}`, "--idempotency-key", "r7a-spawn-second", "--yes", "--json"))
+		"--input", `{"harness_id":"codex","profile_id":"default"}`, "--idempotency-key", "r7a-spawn-second", "--yes", "--json"))
 	secondResult := serviceResultDocument(t, serviceCommandDocument(t, secondEnvelope))
 	secondBindingID, _ := secondResult["binding_id"].(string)
 	secondMemberID, _ := secondResult["member_id"].(string)
@@ -380,7 +413,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	partialResultChannel := make(chan commandResult, 1)
 	go func() {
 		data, runErr := harness.runResult(project, "service", "invoke", serviceID, "worker.spawn",
-			"--input", `{"profile_id":"default"}`, "--idempotency-key", "r7a-partial-spawn", "--yes", "--json")
+			"--input", `{"harness_id":"codex","profile_id":"default"}`, "--idempotency-key", "r7a-partial-spawn", "--yes", "--json")
 		partialResultChannel <- commandResult{data: data, err: runErr}
 	}()
 	waitFixtureEventCount(t, codexHome, "thread_started", 3)
@@ -429,7 +462,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 		t.Fatalf("partial restart replayed or replaced native state: bindings=%#v", bindings)
 	}
 	replayPartialRaw, _ := harness.runResult(project, "service", "invoke", serviceID, "worker.spawn",
-		"--input", `{"profile_id":"default"}`, "--idempotency-key", "r7a-partial-spawn", "--yes", "--json")
+		"--input", `{"harness_id":"codex","profile_id":"default"}`, "--idempotency-key", "r7a-partial-spawn", "--yes", "--json")
 	replayPartial := decodeObject(t, replayPartialRaw)
 	if serviceCommandDocument(t, replayPartial)["state"] != "outcome_unknown" ||
 		countFixtureEvents(t, codexHome, "thread_started") != 3 || countFixtureEvents(t, codexHome, "turn_durable") != durableBeforePartial+1 {

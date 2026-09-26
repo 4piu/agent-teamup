@@ -1,12 +1,12 @@
 {
-  "manifest_version": 1,
+  "manifest_version": 2,
   "plugin_id": "teamup.webui",
   "component_kind": "client",
   "display_name": "Teamup Client Fixture",
   "plugin_version": "1.0.0",
   "protocol": {
-    "min": 1,
-    "max": 1
+    "min": 2,
+    "max": 2
   },
   "entrypoint": {
     "executable": "teamup-fixture-client",

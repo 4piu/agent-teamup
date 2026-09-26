@@ -22,11 +22,39 @@ type fakeClient struct {
 	failPublishAfter int
 }
 
+func TestPublishedCatalogMatchesCurrentManagerOperations(t *testing.T) {
+	want := map[string]int{
+		"worker.spawn-options":     1,
+		"worker.spawn":             2,
+		"worker.enroll":            2,
+		"worker.list":              1,
+		"worker.inspect":           1,
+		"worker.configure-options": 1,
+		"worker.configure":         1,
+		"controller.acquire":       1,
+		"controller.release":       1,
+	}
+	got := catalog()
+	if len(got) != len(want) {
+		t.Fatalf("catalog has %d operations, want %d", len(got), len(want))
+	}
+	for _, operation := range got {
+		version, exists := want[operation.ID]
+		if !exists || operation.Version != version || len(operation.AllowedCallers) != 1 || operation.AllowedCallers[0] != "operator" {
+			t.Fatalf("unexpected operation: %+v", operation)
+		}
+		delete(want, operation.ID)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing operations: %+v", want)
+	}
+}
+
 func (client *fakeClient) Publish(_ context.Context, ready bool, operations []teamup.PublishedOperation) error {
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	client.publishes++
-	if !ready || len(operations) != 8 {
+	if !ready || len(operations) != 9 {
 		return errors.New("bad catalog")
 	}
 	if client.failPublishAfter > 0 && client.publishes >= client.failPublishAfter {

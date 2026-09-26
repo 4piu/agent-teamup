@@ -13,7 +13,7 @@ import (
 func TestConfigureOptionsReturnsLiveBoundedProjectionWithoutMutation(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-		CommandID: testCommand, InputDigest: testDigest("options-spawn"), Input: operations.SpawnInput{ProfileID: "default"},
+		CommandID: testCommand, InputDigest: testDigest("options-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	outcome := manager.ConfigureOptions(context.Background(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: managed.BindingID}})
 	if outcome.Terminal != "succeeded" {
@@ -32,7 +32,7 @@ func TestConfigureOptionsReturnsLiveBoundedProjectionWithoutMutation(t *testing.
 func TestConfigureChangesExactBindingAndAcquireReappliesCurrentRequest(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-		CommandID: testCommand, InputDigest: testDigest("configure-spawn"), Input: operations.SpawnInput{ProfileID: "default"},
+		CommandID: testCommand, InputDigest: testDigest("configure-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	model, effort := "terra", "medium"
 	request := ConfigureRequest{
@@ -60,7 +60,7 @@ func TestConfigureChangesExactBindingAndAcquireReappliesCurrentRequest(t *testin
 func TestConfigureSamePairAdvancesRevisionWithoutNativeUpdateAndReplays(t *testing.T) {
 	manager, _, runtime := nativeManagerFixture(t)
 	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-		CommandID: testCommand, InputDigest: testDigest("same-spawn"), Input: operations.SpawnInput{ProfileID: "default"},
+		CommandID: testCommand, InputDigest: testDigest("same-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	model := "fixture-model"
 	request := ConfigureRequest{
@@ -80,7 +80,7 @@ func TestConfigureSamePairAdvancesRevisionWithoutNativeUpdateAndReplays(t *testi
 func TestConfigureActiveTurnChangesOnlySubsequentTurnDefaults(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-		CommandID: testCommand, InputDigest: testDigest("active-spawn"), Input: operations.SpawnInput{ProfileID: "default"},
+		CommandID: testCommand, InputDigest: testDigest("active-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	runtime.controllers[0].readStatus = "active"
 	model := "terra"
@@ -97,7 +97,7 @@ func TestConfigureActiveTurnChangesOnlySubsequentTurnDefaults(t *testing.T) {
 func TestConfigureRejectsUnsupportedPairBeforeEffect(t *testing.T) {
 	manager, _, runtime := nativeManagerFixture(t)
 	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-		CommandID: testCommand, InputDigest: testDigest("unsupported-spawn"), Input: operations.SpawnInput{ProfileID: "default"},
+		CommandID: testCommand, InputDigest: testDigest("unsupported-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	model := "missing"
 	outcome := manager.Configure(context.Background(), ConfigureRequest{
@@ -112,7 +112,7 @@ func TestConfigureRejectsUnsupportedPairBeforeEffect(t *testing.T) {
 func TestConfigureUnknownClearsEffectiveEvidenceAndRetainsOwnedCleanup(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-		CommandID: testCommand, InputDigest: testDigest("unknown-configure-spawn"), Input: operations.SpawnInput{ProfileID: "default"},
+		CommandID: testCommand, InputDigest: testDigest("unknown-configure-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	runtime.controllers[0].updateErr = &codex.ControllerError{Kind: codex.ErrorTransport, Method: "thread/settings/update", Message: "response lost", OutcomeUnknown: true}
 	model := "terra"
@@ -154,7 +154,7 @@ func TestConfigureUnknownClearsEffectiveEvidenceAndRetainsOwnedCleanup(t *testin
 func TestConfigureOptionsAndMutationRejectAccountDrift(t *testing.T) {
 	manager, _, runtime := nativeManagerFixture(t)
 	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-		CommandID: testCommand, InputDigest: testDigest("account-drift-spawn"), Input: operations.SpawnInput{ProfileID: "default"},
+		CommandID: testCommand, InputDigest: testDigest("account-drift-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	runtime.controllers[0].accountContext = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 	options := manager.ConfigureOptions(context.Background(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: managed.BindingID}})
@@ -175,7 +175,7 @@ func TestConfigurationDetectsAccountDriftAcrossLiveSequence(t *testing.T) {
 	t.Run("options", func(t *testing.T) {
 		manager, _, runtime := nativeManagerFixture(t)
 		managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-			CommandID: testCommand, InputDigest: testDigest("options-account-sequence-spawn"), Input: operations.SpawnInput{ProfileID: "default"},
+			CommandID: testCommand, InputDigest: testDigest("options-account-sequence-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 		}))
 		runtime.controllers[0].accountContexts = []string{nativeAccount, "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}
 		outcome := manager.ConfigureOptions(context.Background(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: managed.BindingID}})
@@ -187,7 +187,7 @@ func TestConfigurationDetectsAccountDriftAcrossLiveSequence(t *testing.T) {
 	t.Run("before effect", func(t *testing.T) {
 		manager, _, runtime := nativeManagerFixture(t)
 		managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-			CommandID: testCommand, InputDigest: testDigest("pre-effect-account-sequence-spawn"), Input: operations.SpawnInput{ProfileID: "default"},
+			CommandID: testCommand, InputDigest: testDigest("pre-effect-account-sequence-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 		}))
 		runtime.controllers[0].accountContexts = []string{nativeAccount, "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}
 		model := "terra"
@@ -200,7 +200,7 @@ func TestConfigurationDetectsAccountDriftAcrossLiveSequence(t *testing.T) {
 	t.Run("after effect", func(t *testing.T) {
 		manager, state, runtime := nativeManagerFixture(t)
 		managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-			CommandID: testCommand, InputDigest: testDigest("post-effect-account-sequence-spawn"), Input: operations.SpawnInput{ProfileID: "default"},
+			CommandID: testCommand, InputDigest: testDigest("post-effect-account-sequence-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 		}))
 		runtime.controllers[0].accountContexts = []string{nativeAccount, nativeAccount, "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}
 		model := "terra"
@@ -215,7 +215,7 @@ func TestConfigurationDetectsAccountDriftAcrossLiveSequence(t *testing.T) {
 func TestUncertainConfigureControllerRemainsOwnedUntilManagerClose(t *testing.T) {
 	manager, _, runtime := nativeManagerFixture(t)
 	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-		CommandID: testCommand, InputDigest: testDigest("unknown-close-spawn"), Input: operations.SpawnInput{ProfileID: "default"},
+		CommandID: testCommand, InputDigest: testDigest("unknown-close-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	runtime.controllers[0].updateErr = &codex.ControllerError{Kind: codex.ErrorTransport, Method: "thread/settings/update", Message: "response lost", OutcomeUnknown: true}
 	model := "terra"
@@ -230,7 +230,7 @@ func TestUncertainConfigureControllerRemainsOwnedUntilManagerClose(t *testing.T)
 func TestConfigureRestartDispositionDoesNotReplayUpdate(t *testing.T) {
 	manager, state, _ := nativeManagerFixture(t)
 	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-		CommandID: testCommand, InputDigest: testDigest("restart-configure-spawn"), Input: operations.SpawnInput{ProfileID: "default"},
+		CommandID: testCommand, InputDigest: testDigest("restart-configure-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	model, effort := "terra", "medium"
 	target := store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: managed.RequestedSettings.Sandbox, AccountContext: managed.RequestedSettings.AccountContext}

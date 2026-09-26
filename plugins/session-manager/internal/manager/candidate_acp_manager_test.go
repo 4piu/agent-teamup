@@ -65,7 +65,7 @@ func TestCandidateACPManagerLifecycleForFrozenRoster(t *testing.T) {
 		t.Run(adapter, func(t *testing.T) {
 			manager, state, runtime := candidateACPManagerFixture(t, adapter, true)
 			spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-				CommandID: testCommand, InputDigest: testDigest(adapter + "-spawn"), Input: operations.SpawnInput{ProfileID: "candidate"},
+				CommandID: testCommand, InputDigest: testDigest(adapter + "-spawn"), Input: operations.SpawnInput{HarnessID: "candidate", ProfileID: "candidate"},
 			}))
 			if spawned.AdapterID != adapter || spawned.MemberID == nil || *spawned.MemberID != nativeMember || runtime.authenticated != 1 || runtime.configured != 1 {
 				t.Fatalf("spawned=%+v runtime=%+v", spawned, runtime)
@@ -99,7 +99,7 @@ func TestCandidateACPManagerEnrollsExactDomainReference(t *testing.T) {
 			}
 			managed := successfulProjection(t, manager.Enroll(context.Background(), EnrollRequest{
 				CommandID: testCommand, InputDigest: testDigest(adapter + "-enroll"),
-				Input: operations.EnrollInput{ProfileID: "candidate", NativeConversationRef: reference},
+				Input: operations.EnrollInput{HarnessID: "candidate", ProfileID: "candidate", NativeConversationRef: reference},
 			}))
 			controller := runtime.controllers[0]
 			if managed.NativeConversationRef == nil || *managed.NativeConversationRef != reference || controller.resolveRef != reference || controller.newCalls != 0 || len(controller.loads) != 2 || runtime.configured != 1 {
@@ -112,7 +112,7 @@ func TestCandidateACPManagerEnrollsExactDomainReference(t *testing.T) {
 func TestCandidateACPProfilesRemainDisabledWithoutInjectedRuntime(t *testing.T) {
 	manager, state, _ := candidateACPManagerFixture(t, config.GrokAdapterID, false)
 	outcome := manager.Spawn(context.Background(), SpawnRequest{
-		CommandID: testCommand, InputDigest: testDigest("candidate-disabled"), Input: operations.SpawnInput{ProfileID: "candidate"},
+		CommandID: testCommand, InputDigest: testDigest("candidate-disabled"), Input: operations.SpawnInput{HarnessID: "candidate", ProfileID: "candidate"},
 	})
 	if outcome.Terminal != "failed" || outcome.Code != "setup_required" {
 		t.Fatalf("outcome=%+v", outcome)
@@ -126,7 +126,7 @@ func TestCandidateACPConfigurationFailureIsOutcomeUnknown(t *testing.T) {
 	manager, state, runtime := candidateACPManagerFixture(t, config.GrokAdapterID, true)
 	runtime.configureErr = &copilotacp.ControllerError{Operation: "session/set_config_option", Message: "lost response", OutcomeUnknown: true}
 	outcome := manager.Spawn(context.Background(), SpawnRequest{
-		CommandID: testCommand, InputDigest: testDigest("candidate-config-unknown"), Input: operations.SpawnInput{ProfileID: "candidate"},
+		CommandID: testCommand, InputDigest: testDigest("candidate-config-unknown"), Input: operations.SpawnInput{HarnessID: "candidate", ProfileID: "candidate"},
 	})
 	if outcome.Terminal != "outcome_unknown" || outcome.Code != "state_unknown" {
 		t.Fatalf("outcome=%+v", outcome)
@@ -146,7 +146,7 @@ func TestCandidateACPUnexpectedControllerAndBridgeLossReconcile(t *testing.T) {
 		t.Run(loss, func(t *testing.T) {
 			manager, state, runtime := candidateACPManagerFixture(t, config.GrokAdapterID, true)
 			managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-				CommandID: testCommand, InputDigest: testDigest("candidate-loss-" + loss), Input: operations.SpawnInput{ProfileID: "candidate"},
+				CommandID: testCommand, InputDigest: testDigest("candidate-loss-" + loss), Input: operations.SpawnInput{HarnessID: "candidate", ProfileID: "candidate"},
 			}))
 			if loss == "controller" {
 				_ = runtime.controllers[0].Close(context.Background())

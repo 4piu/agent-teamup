@@ -50,6 +50,9 @@ type Document struct {
 	FormatVersion int                `json:"format_version"`
 	StatePath     string             `json:"state_path,omitempty"`
 	Profiles      map[string]Profile `json:"profiles"`
+	// Workspace is derived from the canonical service config directory. It is
+	// never accepted from plugin-private JSON.
+	Workspace string `json:"-"`
 }
 
 // Profile is one immutable operation snapshot source. Authentication remains
@@ -81,6 +84,13 @@ type Profile struct {
 func Load(path string) (Document, error) {
 	if path == "" {
 		return Document{}, errors.New("configuration path is required")
+	}
+	info, statErr := os.Lstat(path)
+	if statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+		return loadActiveDirectory(path)
+	}
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return Document{}, fmt.Errorf("inspect configuration: %w", statErr)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -127,6 +137,47 @@ func Load(path string) (Document, error) {
 	return document, nil
 }
 
+func loadActiveDirectory(path string) (Document, error) {
+	active, err := filepath.Abs(path)
+	if err != nil || filepath.Clean(active) != active || filepath.Base(active) != "active" ||
+		filepath.Base(filepath.Dir(active)) != "teamup.session-manager" ||
+		filepath.Base(filepath.Dir(filepath.Dir(active))) != "plugin-config" ||
+		filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(active)))) != ".teamup" {
+		return Document{}, errors.New("session manager config directory is not the canonical project active directory")
+	}
+	workspace := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(active))))
+	for _, directory := range []string{workspace, filepath.Join(workspace, ".teamup"), filepath.Join(workspace, ".teamup", "plugin-config"), filepath.Join(workspace, ".teamup", "plugin-config", "teamup.session-manager"), active} {
+		info, err := os.Lstat(directory)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return Document{}, errors.New("session manager project configuration tree is unavailable or unsafe")
+		}
+	}
+	configPath := filepath.Join(active, "session-manager.json")
+	if configInfo, err := os.Lstat(configPath); err == nil {
+		if !configInfo.Mode().IsRegular() || configInfo.Mode()&os.ModeSymlink != 0 {
+			return Document{}, errors.New("session manager settings must be a regular file")
+		}
+		document, err := Load(configPath)
+		if err != nil {
+			return Document{}, err
+		}
+		for _, profile := range document.Profiles {
+			if profile.Workspace != workspace {
+				return Document{}, errors.New("named worker profile belongs to another project")
+			}
+		}
+		relativeState, err := filepath.Rel(active, document.StatePath)
+		if err != nil || relativeState == "." || relativeState == ".." || strings.HasPrefix(relativeState, ".."+string(filepath.Separator)) {
+			return Document{}, errors.New("session manager state must remain in its project active directory")
+		}
+		document.Workspace = workspace
+		return document, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Document{}, fmt.Errorf("inspect session manager settings: %w", err)
+	}
+	return Document{FormatVersion: FormatVersion, StatePath: filepath.Join(active, DefaultStateFile), Profiles: map[string]Profile{}, Workspace: workspace}, nil
+}
+
 // Validate checks only deterministic local configuration invariants. Harness,
 // account, hook, model, and workspace availability belong to adapter preflight.
 func (document Document) Validate() error {
@@ -136,8 +187,11 @@ func (document Document) Validate() error {
 	if !filepath.IsAbs(document.StatePath) || filepath.Clean(document.StatePath) != document.StatePath {
 		return errors.New("state_path must resolve to a canonical absolute path")
 	}
-	if len(document.Profiles) == 0 || len(document.Profiles) > MaximumProfiles {
-		return fmt.Errorf("profiles must contain 1 to %d entries", MaximumProfiles)
+	if len(document.Profiles) > MaximumProfiles {
+		return fmt.Errorf("profiles must contain at most %d entries", MaximumProfiles)
+	}
+	if document.Workspace != "" && (!filepath.IsAbs(document.Workspace) || filepath.Clean(document.Workspace) != document.Workspace) {
+		return errors.New("workspace must be canonical and absolute")
 	}
 	for id, profile := range document.Profiles {
 		if !profileIDPattern.MatchString(id) {

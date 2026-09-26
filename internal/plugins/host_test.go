@@ -18,6 +18,40 @@ import (
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
+func TestEnsurePluginConfigActiveCreatesOnlyPrivateOwnedTree(t *testing.T) {
+	root := t.TempDir()
+	state := filepath.Join(root, ".teamup")
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	active := filepath.Join(state, "plugin-config", "teamup.session-manager", "active")
+	if err := ensurePluginConfigActive(root, "teamup.session-manager", active); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensurePluginConfigActive(root, "teamup.session-manager", active); err != nil {
+		t.Fatalf("idempotent active directory: %v", err)
+	}
+	for _, directory := range []string{filepath.Dir(filepath.Dir(active)), filepath.Dir(active), active} {
+		info, err := os.Lstat(directory)
+		if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+			t.Fatalf("configuration directory %s = %v, %v", directory, info, err)
+		}
+	}
+	if err := ensurePluginConfigActive(root, "teamup.session-manager", filepath.Join(state, "other")); err == nil {
+		t.Fatal("accepted caller-supplied plugin config path")
+	}
+	otherRoot := t.TempDir()
+	if err := os.Remove(active); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(otherRoot, active); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensurePluginConfigActive(root, "teamup.session-manager", active); err == nil {
+		t.Fatal("followed symlinked active configuration")
+	}
+}
+
 func TestHostPassesSecretOnlyThroughInheritedBootstrapAndStopsOwnedProcess(t *testing.T) {
 	fixture, host, paths := newHostFixture(t, StartupManual, false, false)
 	status, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
@@ -394,8 +428,7 @@ func TestHostDisableAndLeaseExpiryStopOwnedProcesses(t *testing.T) {
 		t.Fatal("disable did not fence and stop the owned process")
 	}
 	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ExpectedRevision: disabled.Enablement.Revision, StartupMode: StartupManual,
-		ApprovedPermissions: projectRepositoryPermissions(),
+		ExpectedRevision: disabled.Enablement.Revision, ApprovedPermissions: projectRepositoryPermissions(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -477,12 +510,8 @@ func TestServicePublicationIsAuthenticatedManifestBoundedAndFresh(t *testing.T) 
 		t.Fatal(err)
 	}
 	if _, err := host.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ExpectedRevision: 1, StartupMode: StartupManual,
-		ApprovedPermissions: []Permission{PermissionServiceCommands, PermissionServicePublish},
+		ExpectedRevision: 1, ApprovedPermissions: []Permission{PermissionServiceCommands, PermissionServicePublish},
 	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
 	}
 	document := readHostBootstrap(t, paths.bootstrap)
@@ -617,7 +646,7 @@ func newHostFixture(t *testing.T, startup StartupMode, exitAfterBootstrap, ignor
 	t.Helper()
 	fixture := newProjectRepositoryFixture(t)
 	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
-		StartupMode: startup, ApprovedPermissions: projectRepositoryPermissions(),
+		ApprovedPermissions: projectRepositoryPermissions(),
 	}); err != nil {
 		t.Fatal(err)
 	}

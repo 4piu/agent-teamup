@@ -93,21 +93,22 @@ func TestPluginAdministrationRoutesRequireOperatorAndStrictBodies(t *testing.T) 
 		t.Fatalf("get status=%d body=%s", response.Code, response.Body.String())
 	}
 	for _, body := range []string{
-		`{"expected_revision":0,"startup_mode":"manual"}`,
-		`{"expected_revision":0,"startup_mode":"manual","config_path":null}`,
-		`{"expected_revision":0,"startup_mode":"manual","config_path":null,"approved_permissions":[],"extra":true}`,
-		`{"expected_revision":-1,"startup_mode":"manual","config_path":null,"approved_permissions":[]}`,
-		`{"expected_revision":0,"startup_mode":"manual","config_path":"","approved_permissions":[]}`,
+		`{"expected_revision":0,"approved_permissions":[]}`,
+		`{"expected_revision":0,"approved_managed_adapters":[]}`,
+		`{"expected_revision":0,"approved_permissions":[],"approved_managed_adapters":[],"extra":true}`,
+		`{"expected_revision":-1,"approved_permissions":[],"approved_managed_adapters":[]}`,
+		`{"expected_revision":0,"startup_mode":"manual","approved_permissions":[],"approved_managed_adapters":[]}`,
+		`{"expected_revision":0,"config_path":null,"approved_permissions":[],"approved_managed_adapters":[]}`,
 	} {
 		response := fixture.request(http.MethodPut, "/v1/plugins/fixture.service/enablement", body, operator, nil)
 		if response.Code != http.StatusBadRequest {
 			t.Fatalf("strict enable body=%s status=%d response=%s", body, response.Code, response.Body.String())
 		}
 	}
-	valid := `{"expected_revision":0,"startup_mode":"manual","config_path":null,"approved_permissions":["service.publish"]}`
+	valid := `{"expected_revision":0,"approved_permissions":["service.publish"],"approved_managed_adapters":[]}`
 	response := fixture.request(http.MethodPut, "/v1/plugins/fixture.service/enablement", valid, operator, nil)
 	if response.Code != http.StatusOK || administration.enableActor.Role != session.RoleOperator ||
-		administration.enableRequest.StartupMode != plugins.StartupManual || administration.enableRequest.ConfigPath != "" ||
+		administration.enableRequest.StartupMode != "" || administration.enableRequest.ConfigPath != "" ||
 		len(administration.enableRequest.ApprovedPermissions) != 1 || administration.enableRequest.ApprovedPermissions[0] != plugins.PermissionServicePublish {
 		t.Fatalf("enable status=%d request=%#v actor=%#v body=%s", response.Code, administration.enableRequest, administration.enableActor, response.Body.String())
 	}

@@ -15,7 +15,7 @@ import (
 const (
 	clientBootstrapEnvironment = "TEAMUP_CLIENT_BOOTSTRAP_FD"
 	maximumBootstrapBytes      = 64 << 10
-	supportedProtocolVersion   = 1
+	supportedProtocolVersion   = 2
 	webUIPluginID              = "teamup.webui"
 )
 
@@ -50,12 +50,24 @@ func ReadClientBootstrap(reader io.Reader) (ClientBootstrap, error) {
 	if bootstrap.ProtocolVersion != supportedProtocolVersion ||
 		bootstrap.PluginID != webUIPluginID || !validProjectID(bootstrap.ProjectID) ||
 		!canonicalAbsolutePath(bootstrap.ProjectRoot) ||
-		!validCoreEndpoint(bootstrap.ProjectID, bootstrap.SocketPath) || bootstrap.ConfigPath != nil {
+		!validCoreEndpoint(bootstrap.ProjectID, bootstrap.SocketPath) || bootstrap.ConfigPath == nil ||
+		*bootstrap.ConfigPath != filepath.Join(bootstrap.ProjectRoot, ".teamup", "plugin-config", webUIPluginID, "active") {
 		return bootstrap, errors.New("client bootstrap contains unsupported or invalid fields")
 	}
 	resolvedRoot, err := filepath.EvalSymlinks(bootstrap.ProjectRoot)
 	if err != nil || resolvedRoot != bootstrap.ProjectRoot {
 		return bootstrap, errors.New("client bootstrap project root is not canonical")
+	}
+	if info, err := os.Lstat(*bootstrap.ConfigPath); err == nil {
+		if !info.IsDir() {
+			return bootstrap, errors.New("client bootstrap config path is not a directory")
+		}
+		resolvedConfig, resolveErr := filepath.EvalSymlinks(*bootstrap.ConfigPath)
+		if resolveErr != nil || resolvedConfig != *bootstrap.ConfigPath {
+			return bootstrap, errors.New("client bootstrap config directory contains a symlink")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return bootstrap, errors.New("client bootstrap config directory cannot be inspected")
 	}
 	return bootstrap, nil
 }

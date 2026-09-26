@@ -1,12 +1,12 @@
 {
-  "manifest_version": 1,
+  "manifest_version": 2,
   "plugin_id": "teamup.session-manager",
   "component_kind": "service",
   "display_name": "Teamup Session Manager",
   "plugin_version": "0.1.0-dev",
   "protocol": {
-    "min": 1,
-    "max": 1
+    "min": 2,
+    "max": 2
   },
   "entrypoint": {
     "executable": "teamup-session-manager",
@@ -20,19 +20,69 @@
     "service.commands",
     "service.publish"
   ],
+  "managed_adapters": [
+    {"adapter_id": "claude-stream-json", "adapter_version": "2.1.278", "subject_namespace": "claude-code-session-v1"},
+    {"adapter_id": "codex-app-server", "adapter_version": "0.153.4", "subject_namespace": "codex-root"},
+    {"adapter_id": "codex-app-server", "adapter_version": "0.154.0", "subject_namespace": "codex-root"},
+    {"adapter_id": "copilot-acp", "adapter_version": "1.0.86", "subject_namespace": "copilot/session-v1"},
+    {"adapter_id": "opencode-service", "adapter_version": "2.0.10", "subject_namespace": "opencode-session-v1"}
+  ],
   "operations": [
     {
-      "id": "worker.spawn",
+      "id": "worker.spawn-options",
       "version": 1,
-      "description": "Create and attach one exact native Codex, Claude, Copilot, or OpenCode conversation from a named profile. Cursor, Grok Build, Kimi Code, and Qwen Code adapters are candidate-gated and not service-enabled until authenticated conformance passes.",
+      "description": "Inspect supported managed harnesses, observed availability, and selectable model/effort choices without creating a native conversation.",
+      "destructive": false,
+      "allowed_callers": ["operator"],
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object", "additionalProperties": false,
+        "properties": {"harness_id": {"enum": ["codex", "claude", "copilot", "opencode"]}}
+      },
+      "result_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object", "additionalProperties": false,
+        "required": ["observed_at", "harnesses"],
+        "properties": {
+          "observed_at": {"type": "string", "format": "date-time"},
+          "harnesses": {"type": "array", "maxItems": 4, "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["harness_id", "availability_code", "reason", "model_selection", "default_model", "default_reasoning_effort", "models"],
+            "properties": {
+              "harness_id": {"enum": ["codex", "claude", "copilot", "opencode"]},
+              "availability_code": {"enum": ["ready", "busy", "setup_required", "auth_required", "quota_exhausted", "provider_unavailable", "context_mismatch", "unverified", "unknown"]},
+              "reason": {"type": ["string", "null"], "maxLength": 512},
+              "model_selection": {"enum": ["catalog", "explicit", "unavailable"]},
+              "default_model": {"type": ["string", "null"], "maxLength": 128},
+              "default_reasoning_effort": {"type": ["string", "null"], "maxLength": 64},
+              "models": {"type": "array", "maxItems": 256, "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["model", "reasoning_efforts"],
+                "properties": {
+                  "model": {"type": "string", "minLength": 1, "maxLength": 128},
+                  "reasoning_efforts": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 64}}
+                }
+              }}
+            }
+          }}
+        }
+      }
+    },
+    {
+      "id": "worker.spawn",
+      "version": 2,
+      "description": "Create and attach one exact native Codex, Claude, Copilot, or OpenCode conversation from explicit harness choices or an optional named preset.",
       "destructive": true,
       "allowed_callers": ["operator"],
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "additionalProperties": false,
-        "required": ["profile_id"],
+        "required": ["harness_id"],
         "properties": {
+          "harness_id": {"enum": ["codex", "claude", "copilot", "opencode"]},
+          "model": {"type": "string", "minLength": 1, "maxLength": 128},
+          "reasoning_effort": {"type": "string", "minLength": 1, "maxLength": 64},
           "profile_id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z][a-z0-9._-]{0,63}$"}
         }
       },
@@ -120,7 +170,7 @@
     },
     {
       "id": "worker.enroll",
-      "version": 1,
+      "version": 2,
       "description": "Adopt and attach one exact existing supported native conversation selected by redacted reference.",
       "destructive": true,
       "allowed_callers": ["operator"],
@@ -128,8 +178,11 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "additionalProperties": false,
-        "required": ["profile_id", "native_conversation_ref"],
+        "required": ["harness_id", "native_conversation_ref"],
         "properties": {
+          "harness_id": {"enum": ["codex", "claude", "copilot", "opencode"]},
+          "model": {"type": "string", "minLength": 1, "maxLength": 128},
+          "reasoning_effort": {"type": "string", "minLength": 1, "maxLength": 64},
           "profile_id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z][a-z0-9._-]{0,63}$"},
           "native_conversation_ref": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
         }

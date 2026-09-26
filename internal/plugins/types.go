@@ -4,12 +4,13 @@ package plugins
 import "encoding/json"
 
 const (
-	ManifestVersion              = 1
-	PluginProtocolVersion        = 1
+	ManifestVersion              = 2
+	PluginProtocolVersion        = 2
 	MaxManifestBytes             = 256 << 10
 	MaxEntrypointArguments       = 32
 	MaxEntrypointArgsBytes       = 16 << 10
 	MaxPermissions               = 16
+	MaxManagedAdapters           = 32
 	MaxOperations                = 64
 	MaxOperationDescriptionBytes = 1 << 10
 	MaxOperationSchemaBytes      = 64 << 10
@@ -39,6 +40,14 @@ const (
 
 // Permission is one enforceable Teamup API grant requested by a service.
 type Permission string
+
+// ManagedAdapter is an exact, non-secret agent bootstrap authority requested
+// by a service. It is never a credential or a wildcard over harness versions.
+type ManagedAdapter struct {
+	AdapterID        string `json:"adapter_id"`
+	AdapterVersion   string `json:"adapter_version"`
+	SubjectNamespace string `json:"subject_namespace"`
+}
 
 const (
 	PermissionServicePublish  Permission = "service.publish"
@@ -84,18 +93,19 @@ type Operation struct {
 // Manifest is one validated plugin component. Path is populated by
 // LoadManifest and is not part of the JSON document.
 type Manifest struct {
-	Path                 string          `json:"-"`
-	ManifestVersion      int             `json:"manifest_version"`
-	PluginID             string          `json:"plugin_id"`
-	ComponentKind        ComponentKind   `json:"component_kind"`
-	DisplayName          string          `json:"display_name"`
-	PluginVersion        string          `json:"plugin_version"`
-	Protocol             ProtocolRange   `json:"protocol"`
-	Entrypoint           Entrypoint      `json:"entrypoint"`
-	StartupModes         []StartupMode   `json:"startup_modes"`
-	RequestedPermissions []Permission    `json:"requested_permissions"`
-	Operations           []Operation     `json:"operations"`
-	ResourceDisclosures  json.RawMessage `json:"resource_disclosures,omitempty"`
+	Path                 string           `json:"-"`
+	ManifestVersion      int              `json:"manifest_version"`
+	PluginID             string           `json:"plugin_id"`
+	ComponentKind        ComponentKind    `json:"component_kind"`
+	DisplayName          string           `json:"display_name"`
+	PluginVersion        string           `json:"plugin_version"`
+	Protocol             ProtocolRange    `json:"protocol"`
+	Entrypoint           Entrypoint       `json:"entrypoint"`
+	StartupModes         []StartupMode    `json:"startup_modes"`
+	RequestedPermissions []Permission     `json:"requested_permissions"`
+	ManagedAdapters      []ManagedAdapter `json:"managed_adapters,omitempty"`
+	Operations           []Operation      `json:"operations"`
+	ResourceDisclosures  json.RawMessage  `json:"resource_disclosures,omitempty"`
 }
 
 // ValidatePluginID validates the public plugin identity grammar without

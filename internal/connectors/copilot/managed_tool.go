@@ -17,10 +17,14 @@ import (
 // bounded tool calls, and relays terminal ACP-prompt deliveries over one
 // private multiplexed stdio stream.
 func RunManagedHold(ctx context.Context, input io.Reader, output io.Writer, sessionID string) error {
-	return RunManagedHoldProfile(ctx, input, output, sessionID, connectorchat.Profile{
-		AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
+	return RunManagedHoldProfile(ctx, input, output, sessionID, managedBootstrapProfile(), PromptMethodID)
+}
+
+func managedBootstrapProfile() connectorchat.Profile {
+	return connectorchat.Profile{
+		AdapterID: "copilot-acp", AdapterVersion: "1.0.86", SubjectNamespace: SubjectNamespace,
 		DisplayPrefix: "Copilot", Description: "GitHub Copilot CLI managed ACP conversation",
-	}, PromptMethodID)
+	}
 }
 
 // RunManagedHoldProfile provides harness-neutral managed ACP presence and

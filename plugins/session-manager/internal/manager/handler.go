@@ -35,6 +35,10 @@ type ConfigureOptionsRequest struct {
 	Input operations.ConfigureOptionsInput
 }
 
+type SpawnOptionsRequest struct {
+	Input operations.SpawnOptionsInput
+}
+
 type ConfigureRequest struct {
 	CommandID   string
 	InputDigest string
@@ -45,6 +49,7 @@ type ConfigureRequest struct {
 // terminal outcome because only the native adapter can distinguish definite
 // rejection from uncertain effect.
 type Mutator interface {
+	SpawnOptions(context.Context, SpawnOptionsRequest) service.Outcome
 	Spawn(context.Context, SpawnRequest) service.Outcome
 	Enroll(context.Context, EnrollRequest) service.Outcome
 	Mutate(context.Context, MutationRequest) service.Outcome
@@ -67,7 +72,11 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 	if !operations.ValidCommandID(command.ID) {
 		return failure("invalid_command", "the command identity is invalid")
 	}
-	if command.OperationVersion != 1 {
+	wantVersion := 1
+	if command.OperationID == "worker.spawn" || command.OperationID == "worker.enroll" {
+		wantVersion = 2
+	}
+	if command.OperationVersion != wantVersion {
 		return failure("unsupported_operation", "the requested operation version is not supported")
 	}
 	expectedDestructive, known := destructiveOperation(command.OperationID)
@@ -79,6 +88,12 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 	}
 
 	switch command.OperationID {
+	case "worker.spawn-options":
+		input, _, err := operations.DecodeSpawnOptions(command.Arguments)
+		if err != nil {
+			return invalidArguments()
+		}
+		return validateMutationOutcome(handler.Mutator.SpawnOptions(ctx, SpawnOptionsRequest{Input: input}))
 	case "worker.list":
 		input, _, err := operations.DecodeList(command.Arguments)
 		if err != nil {
@@ -132,7 +147,7 @@ func destructiveOperation(operation string) (bool, bool) {
 	switch operation {
 	case "worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release":
 		return true, true
-	case "worker.list", "worker.inspect", "worker.configure-options":
+	case "worker.list", "worker.inspect", "worker.configure-options", "worker.spawn-options":
 		return false, true
 	default:
 		return false, false

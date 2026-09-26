@@ -13,14 +13,23 @@ const CompatibilitySuccessBoundary = "After Claude reported the bound native ses
 
 const SessionMessageSuccessBoundary = "Claude's bound per-session inbox accepted the once-written Teamup envelope and its root UserPromptSubmit hook observed the exact native-session prompt; model completion is not implied."
 
+const (
+	ManagedAdapterID      = "claude-stream-json"
+	ManagedAdapterVersion = "2.1.278"
+)
+
+func managedBootstrapProfile() connectorchat.Profile {
+	return connectorchat.Profile{
+		AdapterID: ManagedAdapterID, AdapterVersion: ManagedAdapterVersion, SubjectNamespace: SubjectNamespace,
+		DisplayPrefix: "Claude", Description: "Claude managed conversation",
+	}
+}
+
 // NewManagedLocalRoom creates the project-local Teamup session used only by a
 // manager-owned Claude connector with a live private delivery driver.
 func NewManagedLocalRoom(parent context.Context, subject string) (Room, error) {
 	return localroom.New(parent, localroom.Options{
-		Profile: connectorchat.Profile{
-			AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
-			DisplayPrefix: "Claude", Description: "Claude managed conversation",
-		},
+		Profile: managedBootstrapProfile(),
 		Subject: subject,
 		Methods: []localroom.MethodAdvertisement{{
 			MethodID: QueueMethodID, ContractVersion: 1, DisplayLabel: "Queue message",

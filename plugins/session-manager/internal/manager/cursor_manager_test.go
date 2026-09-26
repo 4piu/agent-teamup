@@ -127,7 +127,7 @@ func (runtime *fakeCursorRuntime) Launch(context.Context, config.Profile) (Curso
 func TestCursorManagerSpawnReleaseAcquireExactSession(t *testing.T) {
 	manager, state, runtime := cursorManagerFixture(t)
 	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-		CommandID: testCommand, InputDigest: testDigest("cursor-spawn"), Input: operations.SpawnInput{ProfileID: "cursor"},
+		CommandID: testCommand, InputDigest: testDigest("cursor-spawn"), Input: operations.SpawnInput{HarnessID: "cursor", ProfileID: "cursor"},
 	}))
 	if spawned.AdapterID != cursoracp.AdapterID || spawned.MemberID == nil || *spawned.MemberID != nativeMember || runtime.controllers[0].newCalls != 1 || runtime.controllers[0].prompts != 1 {
 		t.Fatalf("spawned=%+v controller=%+v", spawned, runtime.controllers[0])
@@ -157,7 +157,7 @@ func TestCursorEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.T)
 	}
 	managed := successfulProjection(t, manager.Enroll(context.Background(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("cursor-enroll"),
-		Input: operations.EnrollInput{ProfileID: "cursor", NativeConversationRef: reference},
+		Input: operations.EnrollInput{HarnessID: "cursor", ProfileID: "cursor", NativeConversationRef: reference},
 	}))
 	controller := runtime.controllers[0]
 	if managed.AdapterID != cursoracp.AdapterID || controller.resolveRef != reference || controller.newCalls != 0 || len(controller.loads) != 2 || controller.loads[0] != cursorFixtureSession || controller.prompts != 1 {
@@ -169,7 +169,7 @@ func TestCursorProfileRemainsDisabledWithoutExplicitCandidateRuntime(t *testing.
 	manager, state, _ := cursorManagerFixture(t)
 	manager.cursorRuntime = nil
 	outcome := manager.Spawn(context.Background(), SpawnRequest{
-		CommandID: testCommand, InputDigest: testDigest("cursor-disabled"), Input: operations.SpawnInput{ProfileID: "cursor"},
+		CommandID: testCommand, InputDigest: testDigest("cursor-disabled"), Input: operations.SpawnInput{HarnessID: "cursor", ProfileID: "cursor"},
 	})
 	if outcome.Terminal != "failed" || outcome.Code != "setup_required" {
 		t.Fatalf("outcome=%+v", outcome)

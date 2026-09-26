@@ -36,12 +36,18 @@ func (source queryStore) List(context.Context, string, int) ([]store.Binding, st
 }
 
 type mutationRecorder struct {
+	spawnOptions     []SpawnOptionsRequest
 	spawn            []SpawnRequest
 	enroll           []EnrollRequest
 	mutate           []MutationRequest
 	configureOptions []ConfigureOptionsRequest
 	configure        []ConfigureRequest
 	outcome          service.Outcome
+}
+
+func (recorder *mutationRecorder) SpawnOptions(_ context.Context, request SpawnOptionsRequest) service.Outcome {
+	recorder.spawnOptions = append(recorder.spawnOptions, request)
+	return recorder.outcome
 }
 
 func (recorder *mutationRecorder) Spawn(_ context.Context, request SpawnRequest) service.Outcome {
@@ -74,8 +80,9 @@ func TestHandlerDispatchesStrictTypedOperations(t *testing.T) {
 	}{
 		{"worker.list", false, `{}`},
 		{"worker.inspect", false, `{"binding_id":"` + testBinding + `"}`},
-		{"worker.spawn", true, `{"profile_id":"default"}`},
-		{"worker.enroll", true, `{"profile_id":"default","native_conversation_ref":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`},
+		{"worker.spawn-options", false, `{}`},
+		{"worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`},
+		{"worker.enroll", true, `{"harness_id":"codex","profile_id":"default","native_conversation_ref":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`},
 		{"worker.configure-options", false, `{"binding_id":"` + testBinding + `"}`},
 		{"worker.configure", true, `{"binding_id":"` + testBinding + `","expected_revision":7,"model":"terra"}`},
 		{"controller.acquire", true, `{"binding_id":"` + testBinding + `","expected_revision":7}`},
@@ -110,6 +117,12 @@ func TestHandlerDispatchesStrictTypedOperations(t *testing.T) {
 					t.Fatalf("configure request=%+v", recorder.configure)
 				}
 			default:
+				if test.operation == "worker.spawn-options" {
+					if len(recorder.spawnOptions) != 1 {
+						t.Fatalf("spawn options requests=%+v", recorder.spawnOptions)
+					}
+					break
+				}
 				if len(recorder.spawn) != 0 || len(recorder.enroll) != 0 || len(recorder.mutate) != 0 || len(recorder.configureOptions) != 0 || len(recorder.configure) != 0 {
 					t.Fatal("query invoked native mutator")
 				}
@@ -122,17 +135,17 @@ func TestHandlerRejectsCommandEnvelopeBeforeDispatch(t *testing.T) {
 	for name, mutate := range map[string]func(*teamup.Command){
 		"caller":      func(command *teamup.Command) { command.RequesterRole = "agent" },
 		"command_id":  func(command *teamup.Command) { command.ID = "cmd_not-canonical" },
-		"version":     func(command *teamup.Command) { command.OperationVersion = 2 },
+		"version":     func(command *teamup.Command) { command.OperationVersion = 1 },
 		"operation":   func(command *teamup.Command) { command.OperationID = "worker.delete" },
 		"destructive": func(command *teamup.Command) { command.Destructive = false },
 		"arguments": func(command *teamup.Command) {
-			command.Arguments = json.RawMessage(`{"profile_id":"default","extra":true}`)
+			command.Arguments = json.RawMessage(`{"harness_id":"codex","profile_id":"default","extra":true}`)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			recorder := &mutationRecorder{outcome: service.Outcome{Terminal: "succeeded", Result: struct{}{}}}
 			handler := Handler{Queries: queryStore{binding: fixtureBinding()}, Mutator: recorder}
-			value := command("worker.spawn", true, `{"profile_id":"default"}`)
+			value := command("worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`)
 			mutate(&value)
 			outcome := handler.Handle(context.Background(), value)
 			if outcome.Terminal != "failed" || outcome.Code == "" || len(recorder.spawn) != 0 || len(recorder.enroll) != 0 || len(recorder.mutate) != 0 {
@@ -149,23 +162,23 @@ func TestHandlerMapsQueryAndMutatorFailures(t *testing.T) {
 	if inspect.Terminal != "failed" || inspect.Code != "binding_not_found" {
 		t.Fatalf("inspect=%+v", inspect)
 	}
-	spawn := handler.Handle(context.Background(), command("worker.spawn", true, `{"profile_id":"default"}`))
+	spawn := handler.Handle(context.Background(), command("worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`))
 	if spawn.Terminal != "outcome_unknown" || spawn.Code != "native_response_lost" {
 		t.Fatalf("spawn=%+v", spawn)
 	}
 	recorder.outcome = service.Outcome{Terminal: "succeeded"}
-	invalid := handler.Handle(context.Background(), command("worker.spawn", true, `{"profile_id":"default"}`))
+	invalid := handler.Handle(context.Background(), command("worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`))
 	if invalid.Terminal != "failed" || invalid.Code != "internal_error" {
 		t.Fatalf("invalid native outcome=%+v", invalid)
 	}
 	fatal := errors.New("terminal persistence is ambiguous")
 	recorder.outcome = service.Outcome{Fatal: fatal}
-	aborted := handler.Handle(context.Background(), command("worker.spawn", true, `{"profile_id":"default"}`))
+	aborted := handler.Handle(context.Background(), command("worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`))
 	if !errors.Is(aborted.Fatal, fatal) || aborted.Terminal != "" {
 		t.Fatalf("fatal native outcome was converted: %+v", aborted)
 	}
 	recorder.outcome = service.Outcome{Terminal: "failed", Code: "bad", Summary: "bad", Fatal: fatal}
-	malformedFatal := handler.Handle(context.Background(), command("worker.spawn", true, `{"profile_id":"default"}`))
+	malformedFatal := handler.Handle(context.Background(), command("worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`))
 	if !errors.Is(malformedFatal.Fatal, fatal) || malformedFatal.Terminal != "" || malformedFatal.Code != "" {
 		t.Fatalf("malformed fatal outcome became reportable: %+v", malformedFatal)
 	}
@@ -177,8 +190,12 @@ func TestHandlerMapsQueryAndMutatorFailures(t *testing.T) {
 }
 
 func command(operation string, destructive bool, arguments string) teamup.Command {
+	version := 1
+	if operation == "worker.spawn" || operation == "worker.enroll" {
+		version = 2
+	}
 	return teamup.Command{
-		ID: testCommand, OperationID: operation, OperationVersion: 1,
+		ID: testCommand, OperationID: operation, OperationVersion: version,
 		Destructive: destructive, Arguments: json.RawMessage(arguments), RequesterRole: "operator",
 	}
 }

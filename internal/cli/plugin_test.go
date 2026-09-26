@@ -82,27 +82,23 @@ func TestPluginUsageDoesNotCreateRegistry(t *testing.T) {
 }
 
 func TestProjectPluginCommandGrammar(t *testing.T) {
-	pluginID, startup, configPath, jsonOutput, err := parsePluginEnable([]string{
-		"fixture.service", "--startup", "with-project", "--json",
-	})
-	if err != nil || pluginID != "fixture.service" || startup != "with_project" || configPath != "" || !jsonOutput {
-		t.Fatalf("parsed id=%q startup=%q config=%q json=%t err=%v", pluginID, startup, configPath, jsonOutput, err)
-	}
-	config := filepath.Join(t.TempDir(), "plugin-config.json")
-	if err := os.WriteFile(config, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, _, canonical, _, err := parsePluginEnable([]string{"fixture.service", "--config", config})
-	if err != nil || canonical != config {
-		t.Fatalf("canonical config=%q err=%v", canonical, err)
+	pluginID, jsonOutput, err := parsePluginSingle([]string{"fixture.service", "--json"}, "usage")
+	if err != nil || pluginID != "fixture.service" || !jsonOutput {
+		t.Fatalf("parsed id=%q json=%t err=%v", pluginID, jsonOutput, err)
 	}
 	for _, arguments := range [][]string{
-		{}, {"--json"}, {"fixture.service", "--startup", "automatic"},
+		{}, {"--json"}, {"fixture.service", "--startup", "manual"},
 		{"fixture.service", "--config", "missing"}, {"fixture.service", "--json", "--json"},
 	} {
-		if _, _, _, _, err := parsePluginEnable(arguments); err == nil {
+		if _, _, err := parsePluginSingle(arguments, "usage"); err == nil {
 			t.Fatalf("invalid enable arguments accepted: %v", arguments)
 		}
+	}
+	if id, jsonOutput, err := parsePluginDisable([]string{"teamup.session-manager", "--yes", "--json"}); err != nil || id != "teamup.session-manager" || !jsonOutput {
+		t.Fatalf("disable grammar = %q %t %v", id, jsonOutput, err)
+	}
+	if _, _, err := parsePluginDisable([]string{"fixture.service", "--yes"}); err == nil {
+		t.Fatal("--yes for an ordinary plugin was accepted")
 	}
 	if value, jsonOutput, err := parsePluginOptional([]string{"fixture.service", "--json"}, "usage"); err != nil || value != "fixture.service" || !jsonOutput {
 		t.Fatalf("optional parse value=%q json=%t err=%v", value, jsonOutput, err)
@@ -116,14 +112,29 @@ func TestProjectPluginHumanOutputLabelsApprovedPermissionsAndDisclosures(t *test
 	var stdout, stderr bytes.Buffer
 	code := writeProjectPluginHuman(&stdout, &stderr, "enable", map[string]any{"plugin": map[string]any{
 		"plugin_id": "fixture.service", "state": "inactive", "enablement_revision": float64(1),
-		"manifest_path": "/plugin/manifest.json", "observed_version": "1.0.0", "startup_mode": "manual",
+		"manifest_path": "/plugin/manifest.json", "observed_version": "1.0.0", "enabled": true,
+		"runtime_state": "exited", "service_availability": "unavailable", "last_failure": "setup required",
 		"requested_permissions": []any{"service.publish"}, "approved_permissions": []any{"service.publish"},
 		"effective_permissions": []any{"service.publish"}, "resource_disclosures": map[string]any{"network": "local"},
+		"requested_managed_adapters": []any{map[string]any{"adapter_id": "codex", "adapter_version": "1", "subject_namespace": "thread"}},
 	}})
 	if code != ExitOK || stderr.Len() != 0 ||
 		!strings.Contains(stdout.String(), "Approved Teamup permissions: service.publish") ||
-		!strings.Contains(stdout.String(), "Resource disclosures (informational):") {
+		!strings.Contains(stdout.String(), "Resource disclosures (informational):") ||
+		!strings.Contains(stdout.String(), "Enabled: true") || !strings.Contains(stdout.String(), "Service availability: unavailable") ||
+		!strings.Contains(stdout.String(), "Last service failure: setup required") ||
+		!strings.Contains(stdout.String(), "Requested managed adapters: codex/1/thread") {
 		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestSessionManagerDisableRequiresExplicitConfirmation(t *testing.T) {
+	var output, diagnostic bytes.Buffer
+	if pluginDisableConfirmed([]string{"teamup.session-manager"}, strings.NewReader("yes\n"), &output, &diagnostic) {
+		t.Fatal("non-interactive input was treated as an interactive confirmation")
+	}
+	if !pluginDisableConfirmed([]string{"teamup.session-manager", "--yes"}, strings.NewReader(""), &output, &diagnostic) {
+		t.Fatal("explicit --yes was rejected")
 	}
 }
 
@@ -231,12 +242,13 @@ func writeCLIPluginExecutable(t *testing.T, directory, name string) {
 func writeCLIPluginManifest(t *testing.T, path, pluginID, executable string) {
 	t.Helper()
 	document := map[string]any{
-		"manifest_version": 1, "plugin_id": pluginID, "component_kind": "service",
+		"manifest_version": 2, "plugin_id": pluginID, "component_kind": "service",
 		"display_name": "Fixture Service", "plugin_version": "1.0.0",
-		"protocol":              map[string]any{"min": 1, "max": 1},
+		"protocol":              map[string]any{"min": 2, "max": 2},
 		"entrypoint":            map[string]any{"executable": executable, "arguments": []string{}},
 		"startup_modes":         []string{"manual", "with_project"},
 		"requested_permissions": []string{"service.publish"}, "operations": []any{},
+		"managed_adapters": []any{},
 	}
 	data, err := json.Marshal(document)
 	if err != nil {

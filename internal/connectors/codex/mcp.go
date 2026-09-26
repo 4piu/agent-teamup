@@ -15,12 +15,14 @@ import (
 )
 
 const (
-	AdapterID        = "teamup.codex"
-	AdapterVersion   = "1"
-	SubjectNamespace = "codex/thread-v1"
-	QueueMethodID    = "codex/queue-message"
-	SteerMethodID    = "codex/steer"
-	threadIDMetaKey  = "threadId"
+	AdapterID               = "teamup.codex"
+	AdapterVersion          = "1"
+	SubjectNamespace        = "codex/thread-v1"
+	ManagedAdapterID        = "codex-app-server"
+	ManagedSubjectNamespace = "codex-root"
+	QueueMethodID           = "codex/queue-message"
+	SteerMethodID           = "codex/steer"
+	threadIDMetaKey         = "threadId"
 )
 
 // Room is the project chat session owned by this MCP process.
@@ -395,13 +397,17 @@ func RunMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary 
 // RunManagedMCP serves a manager-owned Codex connector with an additional
 // binding-scoped native steer driver. The ordinary BYOC entry point never
 // receives these values and continues to advertise queue only.
-func RunManagedMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary, bindingID, driverSocket string) error {
+func RunManagedMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary, bindingID, driverSocket, adapterVersion string) error {
+	profile, err := managedBootstrapProfile(adapterVersion)
+	if err != nil {
+		return err
+	}
 	connector := newValidatedConnector(ctx, validateCodexRootThread, func(ctx context.Context, subject string) (Room, error) {
 		driver, err := NewSteerDriverClient(driverSocket, bindingID, subject)
 		if err != nil {
 			return nil, err
 		}
-		return newLocalRoomWithSteer(ctx, subject, codexBinary, driver)
+		return newLocalRoomWithSteerAndProfile(ctx, subject, codexBinary, driver, profile)
 	})
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), localRequestTimeout)
@@ -410,4 +416,14 @@ func RunManagedMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codex
 	}()
 	transport := &mcp.IOTransport{Reader: io.NopCloser(stdin), Writer: nopWriteCloser{stdout}, MaxLineLength: 1 << 20}
 	return connector.NewServer().Run(ctx, transport)
+}
+
+func managedBootstrapProfile(version string) (connectorchat.Profile, error) {
+	if version != "0.153.4" && version != "0.154.0" {
+		return connectorchat.Profile{}, errors.New("unsupported managed Codex adapter version")
+	}
+	return connectorchat.Profile{
+		AdapterID: ManagedAdapterID, AdapterVersion: version, SubjectNamespace: ManagedSubjectNamespace,
+		DisplayPrefix: "Codex", Description: "Managed Codex conversation",
+	}, nil
 }

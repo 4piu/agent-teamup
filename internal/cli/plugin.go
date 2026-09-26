@@ -10,17 +10,16 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/plugins"
 )
 
-func runPlugin(args []string, stdout, stderr io.Writer) int {
+func runPlugin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	jsonRequested := pluginJSONRequested(args)
 	if len(args) == 0 {
-		return pluginUsageError(stderr, jsonRequested, "usage: teamup plugin select|remove|list|status|enable|disable|run|stop|restart")
+		return pluginUsageError(stderr, jsonRequested, "usage: teamup plugin select|remove|list|status|enable|configure|disable|run|stop|restart")
 	}
 	ctx := context.Background()
 	switch args[0] {
@@ -100,19 +99,31 @@ func runPlugin(args []string, stdout, stderr io.Writer) int {
 		if parseErr != nil {
 			return pluginUsageError(stderr, jsonRequested, parseErr.Error())
 		}
-		return runProjectPluginCommand(ctx, "status", pluginID, plugins.StartupManual, "", jsonOutput, stdout, stderr)
+		return runProjectPluginCommand(ctx, "status", pluginID, jsonOutput, stdout, stderr)
 	case "enable":
-		pluginID, startup, configPath, jsonOutput, parseErr := parsePluginEnable(args[1:])
+		pluginID, jsonOutput, parseErr := parsePluginSingle(args[1:], "usage: teamup plugin enable <plugin-id> [--json]")
 		if parseErr != nil {
 			return pluginUsageError(stderr, jsonRequested, parseErr.Error())
 		}
-		return runProjectPluginCommand(ctx, "enable", pluginID, startup, configPath, jsonOutput, stdout, stderr)
+		if code := prepareFirstPartySetup(pluginID, jsonOutput, stdin, stdout, stderr); code != ExitOK {
+			return code
+		}
+		return runProjectPluginCommand(ctx, "enable", pluginID, jsonOutput, stdout, stderr)
+	case "configure":
+		pluginID, jsonOutput, parseErr := parsePluginSingle(args[1:], "usage: teamup configure <plugin-id> [--json]")
+		if parseErr != nil {
+			return pluginUsageError(stderr, jsonRequested, parseErr.Error())
+		}
+		return runFirstPartyConfigure(pluginID, jsonOutput, stdin, stdout, stderr)
 	case "disable":
-		pluginID, jsonOutput, parseErr := parsePluginSingle(args[1:], "usage: teamup plugin disable <plugin-id> [--json]")
+		pluginID, jsonOutput, parseErr := parsePluginDisable(args[1:])
 		if parseErr != nil {
 			return pluginUsageError(stderr, jsonRequested, parseErr.Error())
 		}
-		return runProjectPluginCommand(ctx, "disable", pluginID, plugins.StartupManual, "", jsonOutput, stdout, stderr)
+		if pluginID == "teamup.session-manager" && !pluginDisableConfirmed(args[1:], stdin, stdout, stderr) {
+			return pluginUsageError(stderr, jsonOutput, "disabling session manager stops its owned controllers (active count unknown); native conversations and room history remain. Confirm in a terminal or pass --yes")
+		}
+		return runProjectPluginCommand(ctx, "disable", pluginID, jsonOutput, stdout, stderr)
 	case "run", "stop", "restart":
 		usage := "usage: teamup plugin " + args[0] + " <plugin-id> [--json]"
 		pluginID, jsonOutput, parseErr := parsePluginSingle(args[1:], usage)
@@ -134,7 +145,7 @@ func runPlugin(args []string, stdout, stderr io.Writer) int {
 			ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 			defer stop()
 		}
-		return runProjectPluginCommand(ctx, args[0], pluginID, plugins.StartupManual, "", jsonOutput, stdout, stderr)
+		return runProjectPluginCommand(ctx, args[0], pluginID, jsonOutput, stdout, stderr)
 	default:
 		return pluginUsageError(stderr, jsonRequested, "unknown plugin command")
 	}
@@ -157,64 +168,51 @@ func parsePluginOptional(args []string, usage string) (value string, jsonOutput 
 	return value, jsonOutput, nil
 }
 
-func parsePluginEnable(args []string) (pluginID string, startup plugins.StartupMode, configPath string, jsonOutput bool, err error) {
-	startup = plugins.StartupManual
+func parsePluginDisable(args []string) (string, bool, error) {
+	usage := "usage: teamup plugin disable <plugin-id> [--yes] [--json]"
 	if len(args) == 0 || strings.HasPrefix(args[0], "--") {
-		return "", "", "", false, errors.New("usage: teamup plugin enable <plugin-id> [--startup manual|with-project] [--config PATH] [--json]")
+		return "", false, errors.New(usage)
 	}
-	pluginID = args[0]
-	startupSeen, configSeen := false, false
-	for index := 1; index < len(args); index++ {
-		switch args[index] {
+	pluginID := args[0]
+	jsonOutput, yes := false, false
+	for _, argument := range args[1:] {
+		switch argument {
 		case "--json":
 			if jsonOutput {
-				return "", "", "", false, errors.New("--json was specified more than once")
+				return "", false, errors.New("--json was specified more than once")
 			}
 			jsonOutput = true
-		case "--startup":
-			if startupSeen || index+1 == len(args) {
-				return "", "", "", false, errors.New("--startup requires one value")
+		case "--yes":
+			if yes {
+				return "", false, errors.New("--yes was specified more than once")
 			}
-			index++
-			startupSeen = true
-			switch args[index] {
-			case "manual":
-				startup = plugins.StartupManual
-			case "with-project":
-				startup = plugins.StartupWithProject
-			default:
-				return "", "", "", false, errors.New("--startup must be manual or with-project")
-			}
-		case "--config":
-			if configSeen || index+1 == len(args) {
-				return "", "", "", false, errors.New("--config requires one path")
-			}
-			index++
-			configSeen = true
-			configPath, err = canonicalCLIPluginConfig(args[index])
-			if err != nil {
-				return "", "", "", false, err
-			}
+			yes = true
 		default:
-			return "", "", "", false, errors.New("usage: teamup plugin enable <plugin-id> [--startup manual|with-project] [--config PATH] [--json]")
+			return "", false, errors.New(usage)
 		}
 	}
-	return pluginID, startup, configPath, jsonOutput, nil
+	if yes && pluginID != "teamup.session-manager" {
+		return "", false, errors.New("--yes is only used when disabling session manager")
+	}
+	return pluginID, jsonOutput, nil
 }
 
-func canonicalCLIPluginConfig(path string) (string, error) {
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return "", errors.New("could not resolve --config path")
+func pluginDisableConfirmed(args []string, stdin io.Reader, stdout, stderr io.Writer) bool {
+	for _, argument := range args {
+		if argument == "--yes" {
+			return true
+		}
 	}
-	canonical, err := filepath.EvalSymlinks(absolute)
-	if err != nil {
-		return "", errors.New("could not resolve --config path")
+	if !interactiveInput(stdin) {
+		return false
 	}
-	return filepath.Clean(canonical), nil
+	_, _ = fmt.Fprint(stdout, "Disabling session manager stops its owned controllers (active count unknown); native conversations and room history remain. Continue? [y/N] ")
+	var response string
+	_, _ = fmt.Fscanln(stdin, &response)
+	return response == "y" || response == "yes"
 }
 
-func runProjectPluginCommand(ctx context.Context, operation, pluginID string, startup plugins.StartupMode, configPath string, jsonOutput bool, stdout, stderr io.Writer) int {
+func runProjectPluginCommand(ctx context.Context, operation, pluginID string, jsonOutput bool, stdout, stderr io.Writer) int {
 	client, err := ensureChatClient(ctx)
 	if err != nil {
 		return pluginRuntimeError(stderr, jsonOutput, "server_unavailable", "the project server is unavailable", operation+" plugin", err)
@@ -242,6 +240,7 @@ func runProjectPluginCommand(ctx context.Context, operation, pluginID string, st
 		}
 		expected := int64(0)
 		approvedPermissions := []plugins.Permission{}
+		approvedManagedAdapters := []any{}
 		if document, ok := current["plugin"].(map[string]any); ok {
 			if value, valid := numberInt64(document["enablement_revision"]); valid {
 				expected = value
@@ -249,6 +248,9 @@ func runProjectPluginCommand(ctx context.Context, operation, pluginID string, st
 			approvedPermissions, err = pluginPermissions(document["requested_permissions"])
 			if err != nil {
 				break
+			}
+			if requested, ok := document["requested_managed_adapters"].([]any); ok {
+				approvedManagedAdapters = requested
 			}
 		} else {
 			err = errors.New("local API returned invalid plugin status")
@@ -264,14 +266,11 @@ func runProjectPluginCommand(ctx context.Context, operation, pluginID string, st
 				preview = strings.Join(values, ", ")
 			}
 			_, _ = fmt.Fprintf(stdout, "Approving Teamup permissions: %s\n", preview)
-		}
-		var configValue any
-		if configPath != "" {
-			configValue = configPath
+			_, _ = fmt.Fprintf(stdout, "Approving managed adapters: %d exact profiles\n", len(approvedManagedAdapters))
 		}
 		body, _ := json.Marshal(map[string]any{
-			"expected_revision": expected, "startup_mode": startup, "config_path": configValue,
-			"approved_permissions": approvedPermissions,
+			"expected_revision": expected, "approved_permissions": approvedPermissions,
+			"approved_managed_adapters": approvedManagedAdapters,
 		})
 		data, _, requestErr := client.request(ctx, http.MethodPut, pluginPath+"/enablement", body, operator.Handle, nil)
 		if requestErr != nil {
@@ -355,12 +354,21 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 	if manifestPath, present := plugin["manifest_path"].(string); present && manifestPath != "" {
 		_, _ = fmt.Fprintf(stdout, "Manifest: %s (version %v)\n", manifestPath, plugin["observed_version"])
 	}
-	if startupMode, present := plugin["startup_mode"].(string); present && startupMode != "" {
-		_, _ = fmt.Fprintf(stdout, "Startup: %s\n", startupMode)
+	if enabled, ok := plugin["enabled"].(bool); ok {
+		_, _ = fmt.Fprintf(stdout, "Enabled: %t\n", enabled)
+	}
+	if availability, ok := plugin["service_availability"].(string); ok && availability != "" {
+		_, _ = fmt.Fprintf(stdout, "Service availability: %s\n", availability)
+	}
+	if failure, ok := plugin["last_failure"].(string); ok && failure != "" {
+		_, _ = fmt.Fprintf(stdout, "Last service failure: %s\n", failure)
 	}
 	writePluginPermissionLine(stdout, "Requested Teamup permissions", plugin["requested_permissions"])
 	writePluginPermissionLine(stdout, "Approved Teamup permissions", plugin["approved_permissions"])
 	writePluginPermissionLine(stdout, "Effective Teamup permissions", plugin["effective_permissions"])
+	writePluginAdapterLine(stdout, "Requested managed adapters", plugin["requested_managed_adapters"])
+	writePluginAdapterLine(stdout, "Approved managed adapters", plugin["approved_managed_adapters"])
+	writePluginAdapterLine(stdout, "Effective managed adapters", plugin["effective_managed_adapters"])
 	if disclosures, present := plugin["resource_disclosures"]; present {
 		encoded, err := json.Marshal(disclosures)
 		if err != nil {
@@ -384,6 +392,21 @@ func writePluginPermissionLine(output io.Writer, label string, value any) {
 		text = strings.Join(permissions, ", ")
 	}
 	_, _ = fmt.Fprintf(output, "%s: %s\n", label, text)
+}
+
+func writePluginAdapterLine(output io.Writer, label string, value any) {
+	items, _ := value.([]any)
+	if len(items) == 0 {
+		_, _ = fmt.Fprintf(output, "%s: none\n", label)
+		return
+	}
+	for _, item := range items {
+		adapter, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		_, _ = fmt.Fprintf(output, "%s: %v/%v/%v\n", label, adapter["adapter_id"], adapter["adapter_version"], adapter["subject_namespace"])
+	}
 }
 
 func pluginJSONRequested(args []string) bool {

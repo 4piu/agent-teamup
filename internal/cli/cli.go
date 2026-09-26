@@ -78,7 +78,9 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 	case "connector":
 		return runConnector(args[1:], stdin, stdout, stderr)
 	case "plugin":
-		return runPlugin(args[1:], stdout, stderr)
+		return runPlugin(args[1:], stdin, stdout, stderr)
+	case "configure":
+		return runPlugin(append([]string{"configure"}, args[1:]...), stdin, stdout, stderr)
 	case "webui":
 		if len(args) != 1 {
 			return usageError(stderr, "usage: teamup webui")
@@ -86,6 +88,8 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 		return runRegisteredClientCommand("teamup.webui", false, stdout, stderr)
 	case "service":
 		return runService(args[1:], stdin, stdout, stderr)
+	case "worker":
+		return runWorker(args[1:], stdin, stdout, stderr)
 	case "__server-child":
 		if len(args) != 1 {
 			return usageError(stderr, "invalid internal server command")
@@ -277,9 +281,11 @@ func runCodexConnector(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		codexBinary := "codex"
 		managed := false
 		bindingID, driverSocket := "", ""
-		if len(args) == 7 && args[1] == "--codex-bin" && args[3] == "--binding-id" && args[5] == "--driver-socket" {
+		adapterVersion := ""
+		if len(args) == 9 && args[1] == "--codex-bin" && args[3] == "--binding-id" && args[5] == "--driver-socket" && args[7] == "--adapter-version" {
 			codexBinary = args[2]
 			bindingID, driverSocket, managed = args[4], args[6], true
+			adapterVersion = args[8]
 		} else if len(args) == 3 && args[1] == "--codex-bin" {
 			codexBinary = args[2]
 		} else if len(args) != 1 {
@@ -289,7 +295,7 @@ func runCodexConnector(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		defer stop()
 		var err error
 		if managed {
-			err = codex.RunManagedMCP(ctx, stdin, stdout, codexBinary, bindingID, driverSocket)
+			err = codex.RunManagedMCP(ctx, stdin, stdout, codexBinary, bindingID, driverSocket, adapterVersion)
 		} else {
 			err = codex.RunMCP(ctx, stdin, stdout, codexBinary)
 		}

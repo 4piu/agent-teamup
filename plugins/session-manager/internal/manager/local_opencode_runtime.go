@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 )
@@ -37,8 +38,9 @@ func (runtime *LocalOpenCodeRuntime) Prepare(profile config.Profile) (config.Pro
 	if err != nil {
 		return config.Profile{}, errors.New("resolve OpenCode executable")
 	}
-	if _, err = openCodeModel(profile); err != nil {
-		return config.Profile{}, err
+	profile.TeamupBinary, err = resolveExecutable(profile.TeamupBinary, "teamup")
+	if err != nil {
+		return config.Profile{}, errors.New("resolve Teamup executable")
 	}
 	versionCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -47,6 +49,13 @@ func (runtime *LocalOpenCodeRuntime) Prepare(profile config.Profile) (config.Pro
 	output, err := command.Output()
 	if err != nil || len(output) > 4096 || !strings.Contains(string(output), config.OpenCodePinnedVersion) {
 		return config.Profile{}, errors.New("the pinned OpenCode version is unavailable")
+	}
+	plan, err := teamupopencode.PlanBootstrap(profile.Workspace, profile.TeamupBinary)
+	if err != nil {
+		return config.Profile{}, errors.New("the owned OpenCode connector could not be prepared without modifying unrelated files")
+	}
+	if err = teamupopencode.ApplyBootstrap(profile.Workspace, plan); err != nil {
+		return config.Profile{}, errors.New("the owned OpenCode connector could not be installed")
 	}
 	pluginPath := filepath.Join(profile.Workspace, ".opencode", "plugins", "teamup.js")
 	info, err := os.Lstat(pluginPath)

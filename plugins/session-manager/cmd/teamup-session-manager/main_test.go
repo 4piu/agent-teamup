@@ -21,8 +21,9 @@ func TestProxyModeRejectsIncompletePrivateLaunch(t *testing.T) {
 		{nil, nil, 1},
 		{[]string{"unknown"}, nil, 2},
 		{[]string{"proxy"}, nil, 2},
-		{[]string{"proxy", "--teamup-bin", "relative", "--codex-bin", "/bin/codex", "--driver-socket", "/tmp/driver.sock"}, nil, 1},
-		{[]string{"proxy", "--teamup-bin", "/bin/teamup", "--codex-bin", "/bin/codex", "--driver-socket", "/tmp/driver.sock"}, nil, 1},
+		{[]string{"proxy", "--teamup-bin", "relative", "--codex-bin", "/bin/codex", "--driver-socket", "/tmp/driver.sock", "--adapter-version", "0.154.0"}, nil, 1},
+		{[]string{"proxy", "--teamup-bin", "/bin/teamup", "--codex-bin", "/bin/codex", "--driver-socket", "/tmp/driver.sock", "--adapter-version", "0.154.0"}, nil, 1},
+		{[]string{"proxy", "--teamup-bin", "/bin/teamup", "--codex-bin", "/bin/codex", "--driver-socket", "/tmp/driver.sock", "--adapter-version", "0.999.0"}, nil, 2},
 	} {
 		var stderr bytes.Buffer
 		getenv := func(key string) string { return test.env[key] }
@@ -41,6 +42,16 @@ func TestServiceModeDelegatesWithoutProxyArguments(t *testing.T) {
 	})
 	if code != 0 || !called {
 		t.Fatalf("code=%d called=%v", code, called)
+	}
+}
+
+func TestServiceModeReportsStartupFailure(t *testing.T) {
+	var stderr bytes.Buffer
+	code := run(context.Background(), nil, strings.NewReader(""), &bytes.Buffer{}, &stderr, os.Getenv, os.Getwd, func(context.Context) error {
+		return errors.New("publish initial service health: invalid publication")
+	})
+	if code != 1 || !strings.Contains(stderr.String(), "publish initial service health: invalid publication") {
+		t.Fatalf("code=%d stderr=%q", code, stderr.String())
 	}
 }
 

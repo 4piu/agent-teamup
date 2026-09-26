@@ -273,7 +273,7 @@ func TestCodexFullCrashOwnerHelper(t *testing.T) {
 	defer cancel()
 	managed := successfulProjection(t, manager.Spawn(ctx, SpawnRequest{
 		CommandID: "cmd_codex_full_crash_spawn", InputDigest: testDigest("codex-full-crash-spawn"),
-		Input: operations.SpawnInput{ProfileID: "codex-crash-live"},
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "codex-crash-live"},
 	}))
 	if managed.MemberID == nil || managed.NativeConversationRef == nil {
 		t.Fatalf("full crash spawn omitted identity: %+v", managed)

@@ -25,30 +25,33 @@ const (
 // PluginStatus is the result of resolving project enablement through the
 // user's current registration and rereading that manifest.
 type PluginStatus struct {
-	State                PluginState         `json:"state"`
-	PluginID             string              `json:"plugin_id,omitempty"`
-	ComponentKind        ComponentKind       `json:"component_kind,omitempty"`
-	ServiceID            string              `json:"service_id,omitempty"`
-	ManifestPath         string              `json:"manifest_path,omitempty"`
-	ObservedVersion      string              `json:"observed_version,omitempty"`
-	Enabled              bool                `json:"enabled"`
-	StartupMode          StartupMode         `json:"startup_mode,omitempty"`
-	ConfigPath           string              `json:"config_path,omitempty"`
-	RequestedPermissions []Permission        `json:"requested_permissions"`
-	ApprovedPermissions  []Permission        `json:"approved_permissions"`
-	EffectivePermissions []Permission        `json:"effective_permissions"`
-	RegistrationRevision int64               `json:"registration_revision,omitempty"`
-	EnablementRevision   int64               `json:"enablement_revision,omitempty"`
-	RegistrationChanged  bool                `json:"registration_changed,omitempty"`
-	ResourceDisclosures  json.RawMessage     `json:"resource_disclosures,omitempty"`
-	RuntimeState         RuntimeState        `json:"runtime_state,omitempty"`
-	RuntimeGeneration    uint64              `json:"runtime_generation,omitempty"`
-	RuntimeStartedAt     *time.Time          `json:"runtime_started_at,omitempty"`
-	RuntimeExitedAt      *time.Time          `json:"runtime_exited_at,omitempty"`
-	LastFailure          string              `json:"last_failure,omitempty"`
-	ServiceAvailability  ServiceAvailability `json:"service_availability,omitempty"`
-	HealthPublishedAt    *time.Time          `json:"health_published_at,omitempty"`
-	HealthFreshUntil     *time.Time          `json:"health_fresh_until,omitempty"`
+	State                    PluginState         `json:"state"`
+	PluginID                 string              `json:"plugin_id,omitempty"`
+	ComponentKind            ComponentKind       `json:"component_kind,omitempty"`
+	ServiceID                string              `json:"service_id,omitempty"`
+	ManifestPath             string              `json:"manifest_path,omitempty"`
+	ObservedVersion          string              `json:"observed_version,omitempty"`
+	Enabled                  bool                `json:"enabled"`
+	StartupMode              StartupMode         `json:"startup_mode,omitempty"`
+	ConfigPath               string              `json:"config_path,omitempty"`
+	RequestedPermissions     []Permission        `json:"requested_permissions"`
+	ApprovedPermissions      []Permission        `json:"approved_permissions"`
+	EffectivePermissions     []Permission        `json:"effective_permissions"`
+	RequestedManagedAdapters []ManagedAdapter    `json:"requested_managed_adapters"`
+	ApprovedManagedAdapters  []ManagedAdapter    `json:"approved_managed_adapters"`
+	EffectiveManagedAdapters []ManagedAdapter    `json:"effective_managed_adapters"`
+	RegistrationRevision     int64               `json:"registration_revision,omitempty"`
+	EnablementRevision       int64               `json:"enablement_revision,omitempty"`
+	RegistrationChanged      bool                `json:"registration_changed,omitempty"`
+	ResourceDisclosures      json.RawMessage     `json:"resource_disclosures,omitempty"`
+	RuntimeState             RuntimeState        `json:"runtime_state,omitempty"`
+	RuntimeGeneration        uint64              `json:"runtime_generation,omitempty"`
+	RuntimeStartedAt         *time.Time          `json:"runtime_started_at,omitempty"`
+	RuntimeExitedAt          *time.Time          `json:"runtime_exited_at,omitempty"`
+	LastFailure              string              `json:"last_failure,omitempty"`
+	ServiceAvailability      ServiceAvailability `json:"service_availability,omitempty"`
+	HealthPublishedAt        *time.Time          `json:"health_published_at,omitempty"`
+	HealthFreshUntil         *time.Time          `json:"health_fresh_until,omitempty"`
 }
 
 // Evaluate resolves current disk state without launching or contacting a
@@ -82,6 +85,7 @@ func evaluateResolvedManifest(registration Registration, enablement Enablement, 
 	status.ManifestPath = manifest.Path
 	status.ObservedVersion = manifest.PluginVersion
 	status.RequestedPermissions = CanonicalPermissions(manifest.RequestedPermissions)
+	status.RequestedManagedAdapters = append([]ManagedAdapter{}, manifest.ManagedAdapters...)
 	status.ResourceDisclosures = append(json.RawMessage(nil), manifest.ResourceDisclosures...)
 	if !manifestIdentityCompatible(manifest, registration, enablementPointer) ||
 		manifest.Protocol.Min > PluginProtocolVersion || manifest.Protocol.Max < PluginProtocolVersion {
@@ -109,7 +113,12 @@ func evaluateResolvedManifest(registration Registration, enablement Enablement, 
 		status.State = PluginStateNeedsAccess
 		return status
 	}
+	if !managedAdaptersSubset(manifest.ManagedAdapters, enablement.ApprovedManagedAdapters) {
+		status.State = PluginStateNeedsAccess
+		return status
+	}
 	status.EffectivePermissions = effective
+	status.EffectiveManagedAdapters = append([]ManagedAdapter{}, manifest.ManagedAdapters...)
 	status.State = PluginStateInactive
 	return status
 }
@@ -149,9 +158,29 @@ func EffectivePermissions(requested, approved []Permission) ([]Permission, bool)
 	return CanonicalPermissions(requested), true
 }
 
+func managedAdaptersSubset(requested, approved []ManagedAdapter) bool {
+	if len(requested) == 0 {
+		return true
+	}
+	if len(requested) > len(approved) {
+		return false
+	}
+	approvedSet := make(map[ManagedAdapter]struct{}, len(approved))
+	for _, adapter := range approved {
+		approvedSet[adapter] = struct{}{}
+	}
+	for _, adapter := range requested {
+		if _, exists := approvedSet[adapter]; !exists {
+			return false
+		}
+	}
+	return true
+}
+
 func statusFromInputs(registration *Registration, enablement *Enablement) PluginStatus {
 	status := PluginStatus{
 		RequestedPermissions: []Permission{}, ApprovedPermissions: []Permission{}, EffectivePermissions: []Permission{},
+		RequestedManagedAdapters: []ManagedAdapter{}, ApprovedManagedAdapters: []ManagedAdapter{}, EffectiveManagedAdapters: []ManagedAdapter{},
 	}
 	if registration != nil {
 		status.PluginID = registration.PluginID
@@ -160,6 +189,7 @@ func statusFromInputs(registration *Registration, enablement *Enablement) Plugin
 		status.ObservedVersion = registration.ObservedVersion
 		status.RegistrationRevision = registration.Revision
 		status.RequestedPermissions = CanonicalPermissions(registration.RequestedPermissions)
+		status.RequestedManagedAdapters = append([]ManagedAdapter{}, registration.ManagedAdapters...)
 		status.ResourceDisclosures = append(json.RawMessage(nil), registration.ResourceDisclosures...)
 	}
 	if enablement != nil {
@@ -170,6 +200,7 @@ func statusFromInputs(registration *Registration, enablement *Enablement) Plugin
 		status.ServiceID = enablement.ServiceID
 		status.ConfigPath = enablement.ConfigPath
 		status.ApprovedPermissions = append([]Permission{}, enablement.ApprovedPermissions...)
+		status.ApprovedManagedAdapters = append([]ManagedAdapter{}, enablement.ApprovedManagedAdapters...)
 		status.EnablementRevision = enablement.Revision
 		if registration == nil {
 			status.ManifestPath = enablement.RegistrationPath

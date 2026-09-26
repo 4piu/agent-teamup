@@ -197,7 +197,7 @@ func TestClaudeManagerSpawnsExactSessionAndRetainsControl(t *testing.T) {
 	}
 	request := SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("claude-spawn"),
-		Input: operations.SpawnInput{ProfileID: "claude"},
+		Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"},
 	}
 	projection := successfulProjection(t, manager.Spawn(context.Background(), request))
 	if projection.AdapterID != claude.AdapterID || projection.AdapterVersion != config.ClaudePinnedVersion || projection.SubjectNamespace != claude.SubjectNamespace || projection.MemberID == nil || *projection.MemberID != nativeMember || projection.ControllerState != "ready" || projection.AttachmentState != "online" {
@@ -264,7 +264,7 @@ func TestClaudeManagerPreservesNativeEffectBoundaryDuringOnboarding(t *testing.T
 			manager, state, runtime := claudeManagerFixture(t)
 			runtime.nextSubmitErr = test.err
 			outcome := manager.Spawn(context.Background(), SpawnRequest{
-				CommandID: testCommand, InputDigest: testDigest(test.name), Input: operations.SpawnInput{ProfileID: "claude"},
+				CommandID: testCommand, InputDigest: testDigest(test.name), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"},
 			})
 			if outcome.Terminal != test.terminal || outcome.Code != test.code || len(runtime.launches) != 1 || runtime.launches[0].closed != 1 || len(runtime.planes) != 1 || runtime.planes[0].closed != 1 {
 				t.Fatalf("outcome=%+v runtime=%+v", outcome, runtime)
@@ -284,7 +284,7 @@ func TestClaudeManagerPreservesNativeEffectBoundaryDuringOnboarding(t *testing.T
 func TestClaudeManagerUnexpectedExitPreservesIdentityAndAllowsAcquire(t *testing.T) {
 	manager, state, runtime := claudeManagerFixture(t)
 	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-		CommandID: testCommand, InputDigest: testDigest("claude-exit"), Input: operations.SpawnInput{ProfileID: "claude"},
+		CommandID: testCommand, InputDigest: testDigest("claude-exit"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"},
 	}))
 	runtime.launches[0].crash()
 	deadline := time.Now().Add(2 * time.Second)
@@ -317,7 +317,7 @@ func TestClaudeManagerReleaseIsIdleOnlyAndDrainUncertaintyIsRetained(t *testing.
 	t.Run("active turn", func(t *testing.T) {
 		manager, state, runtime := claudeManagerFixture(t)
 		managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-			CommandID: testCommand, InputDigest: testDigest("claude-active-release"), Input: operations.SpawnInput{ProfileID: "claude"},
+			CommandID: testCommand, InputDigest: testDigest("claude-active-release"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"},
 		}))
 		runtime.launches[0].active = true
 		outcome := manager.Mutate(context.Background(), MutationRequest{
@@ -341,7 +341,7 @@ func TestClaudeManagerReleaseIsIdleOnlyAndDrainUncertaintyIsRetained(t *testing.
 	t.Run("uncertain drain", func(t *testing.T) {
 		manager, state, runtime := claudeManagerFixture(t)
 		managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-			CommandID: testCommand, InputDigest: testDigest("claude-drain-loss"), Input: operations.SpawnInput{ProfileID: "claude"},
+			CommandID: testCommand, InputDigest: testDigest("claude-drain-loss"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"},
 		}))
 		runtime.planes[0].lifecycle.drainGraceful = false
 		runtime.planes[0].lifecycle.drainErr = errors.New("lost drain acknowledgement")
@@ -363,7 +363,7 @@ func TestClaudeManagerReleaseIsIdleOnlyAndDrainUncertaintyIsRetained(t *testing.
 func TestClaudeAcquireRejectsDifferentRecoveredMember(t *testing.T) {
 	manager, state, runtime := claudeManagerFixture(t)
 	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
-		CommandID: testCommand, InputDigest: testDigest("claude-member-mismatch"), Input: operations.SpawnInput{ProfileID: "claude"},
+		CommandID: testCommand, InputDigest: testDigest("claude-member-mismatch"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"},
 	}))
 	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
 		CommandID: "cmd_1123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-member-release"), Operation: "controller.release",
@@ -408,4 +408,28 @@ func claudeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeClau
 		t.Fatal(err)
 	}
 	return manager, state, runtime
+}
+
+func TestClaudeDirectSpawnUsesNativeDefaultsWithoutInventingSettings(t *testing.T) {
+	manager, _, runtime := claudeManagerFixture(t)
+	manager.config.Workspace = manager.config.Profiles["claude"].Workspace
+	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("claude-direct-default"),
+		Input: operations.SpawnInput{HarnessID: "claude"},
+	}))
+	if spawned.ProfileID != directProfileID || spawned.RequestedSettings.Model != nil || spawned.RequestedSettings.ReasoningEffort != nil ||
+		spawned.EffectiveSettings.Model != nil || spawned.EffectiveSettings.ReasoningEffort != nil || runtime.launchedNew != 1 {
+		t.Fatalf("direct Claude settings were fabricated: %+v", spawned)
+	}
+	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+		CommandID: "cmd_claude_direct_release", InputDigest: testDigest("claude-direct-release"), Operation: "controller.release",
+		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
+	}))
+	acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+		CommandID: "cmd_claude_direct_acquire", InputDigest: testDigest("claude-direct-acquire"), Operation: "controller.acquire",
+		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: released.Revision},
+	}))
+	if acquired.BindingID != spawned.BindingID || acquired.ProfileID != directProfileID || runtime.launchedResume != 1 {
+		t.Fatalf("direct Claude binding was not reacquired exactly: %+v", acquired)
+	}
 }

@@ -31,12 +31,22 @@ var (
 )
 
 type SpawnInput struct {
-	ProfileID string `json:"profile_id"`
+	HarnessID       string  `json:"harness_id"`
+	Model           *string `json:"model,omitempty"`
+	ReasoningEffort *string `json:"reasoning_effort,omitempty"`
+	ProfileID       string  `json:"profile_id,omitempty"`
 }
 
 type EnrollInput struct {
-	ProfileID             string `json:"profile_id"`
-	NativeConversationRef string `json:"native_conversation_ref"`
+	HarnessID             string  `json:"harness_id"`
+	Model                 *string `json:"model,omitempty"`
+	ReasoningEffort       *string `json:"reasoning_effort,omitempty"`
+	ProfileID             string  `json:"profile_id,omitempty"`
+	NativeConversationRef string  `json:"native_conversation_ref"`
+}
+
+type SpawnOptionsInput struct {
+	HarnessID string `json:"harness_id,omitempty"`
 }
 
 type ListInput struct {
@@ -69,29 +79,83 @@ func ValidCommandID(value string) bool { return commandIDPattern.MatchString(val
 
 func DecodeSpawn(raw json.RawMessage) (SpawnInput, string, error) {
 	var input SpawnInput
+	if err := rejectNullFields(raw, "model", "reasoning_effort", "profile_id"); err != nil {
+		return input, "", err
+	}
 	digest, err := decode(raw, &input)
 	if err != nil {
 		return input, "", err
 	}
-	if !profileIDPattern.MatchString(input.ProfileID) {
-		return input, "", errors.New("profile_id is invalid")
+	if err := validateLaunch(input.HarnessID, input.Model, input.ReasoningEffort, input.ProfileID); err != nil {
+		return input, "", err
 	}
 	return input, digest, nil
 }
 
 func DecodeEnroll(raw json.RawMessage) (EnrollInput, string, error) {
 	var input EnrollInput
+	if err := rejectNullFields(raw, "model", "reasoning_effort", "profile_id"); err != nil {
+		return input, "", err
+	}
 	digest, err := decode(raw, &input)
 	if err != nil {
 		return input, "", err
 	}
-	if !profileIDPattern.MatchString(input.ProfileID) {
-		return input, "", errors.New("profile_id is invalid")
+	if err := validateLaunch(input.HarnessID, input.Model, input.ReasoningEffort, input.ProfileID); err != nil {
+		return input, "", err
 	}
 	if !nativeConversationRefPattern.MatchString(input.NativeConversationRef) {
 		return input, "", errors.New("native_conversation_ref is invalid")
 	}
 	return input, digest, nil
+}
+
+func DecodeSpawnOptions(raw json.RawMessage) (SpawnOptionsInput, string, error) {
+	var input SpawnOptionsInput
+	if err := rejectNullFields(raw, "harness_id"); err != nil {
+		return input, "", err
+	}
+	digest, err := decode(raw, &input)
+	if err != nil {
+		return input, "", err
+	}
+	if input.HarnessID != "" && !validHarnessID(input.HarnessID) {
+		return input, "", errors.New("harness_id is invalid")
+	}
+	return input, digest, nil
+}
+
+func validateLaunch(harness string, model, effort *string, profile string) error {
+	if !validHarnessID(harness) {
+		return errors.New("harness_id is invalid")
+	}
+	if profile != "" && !profileIDPattern.MatchString(profile) {
+		return errors.New("profile_id is invalid")
+	}
+	if model != nil && !validSetting(*model, 128) {
+		return errors.New("model is invalid")
+	}
+	if effort != nil && !validSetting(*effort, 64) {
+		return errors.New("reasoning_effort is invalid")
+	}
+	return nil
+}
+
+func validHarnessID(value string) bool {
+	return value == "codex" || value == "claude" || value == "copilot" || value == "opencode"
+}
+
+func rejectNullFields(raw []byte, names ...string) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return errors.New("arguments are invalid")
+	}
+	for _, name := range names {
+		if value, present := fields[name]; present && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return fmt.Errorf("%s must not be null", name)
+		}
+	}
+	return nil
 }
 
 func DecodeList(raw json.RawMessage) (ListInput, string, error) {

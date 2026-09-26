@@ -43,6 +43,52 @@ func TestLoadValidPinnedProfile(t *testing.T) {
 	}
 }
 
+func TestLoadEmptyProjectActiveDirectoryNeedsNoNamedProfile(t *testing.T) {
+	project := t.TempDir()
+	active := filepath.Join(project, ".teamup", "plugin-config", "teamup.session-manager", "active")
+	if err := os.MkdirAll(active, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	document, err := Load(active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if document.Workspace != project || len(document.Profiles) != 0 || document.StatePath != filepath.Join(active, DefaultStateFile) {
+		t.Fatalf("project config = %+v", document)
+	}
+	if err := document.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadActiveDirectoryRejectsSymlinkedTreeAndExternalState(t *testing.T) {
+	project := t.TempDir()
+	pluginRoot := filepath.Join(project, ".teamup", "plugin-config", "teamup.session-manager")
+	active := filepath.Join(pluginRoot, "active")
+	if err := os.MkdirAll(active, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	settings := []byte(`{"format_version":1,"state_path":"/tmp/external-manager.sqlite3","profiles":{}}`)
+	if err := os.WriteFile(filepath.Join(active, "session-manager.json"), settings, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(active); err == nil {
+		t.Fatal("external session manager state path was accepted")
+	}
+	if err := os.Remove(filepath.Join(active, "session-manager.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(active, filepath.Join(pluginRoot, "real-active")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(pluginRoot, "real-active"), active); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(active); err == nil {
+		t.Fatal("symlinked active directory was accepted")
+	}
+}
+
 func TestLoadRejectsUnknownDuplicateAndCredentialFields(t *testing.T) {
 	base := `{
   "format_version": 1,

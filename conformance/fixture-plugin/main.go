@@ -186,7 +186,7 @@ func readConfig(path string) (fixtureConfig, error) {
 	if path == "" {
 		return fixtureConfig{}, nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(filepath.Join(path, "config.json"))
 	if err != nil {
 		return fixtureConfig{}, fmt.Errorf("read config: %w", err)
 	}
@@ -352,7 +352,7 @@ func readBootstrap() (bootstrapDocument, error) {
 	if err := decodeStrict(data, &document); err != nil {
 		return bootstrapDocument{}, fmt.Errorf("decode bootstrap: %w", err)
 	}
-	if document.ProtocolVersion != 1 || document.ProjectID == "" || document.SocketPath == "" ||
+	if document.ProtocolVersion != 2 || document.ProjectID == "" || document.SocketPath == "" ||
 		document.PluginID == "" || document.ServiceID == "" || document.SessionHandle == "" ||
 		document.ExpiresAt == "" || document.HeartbeatIntervalMS <= 0 {
 		return bootstrapDocument{}, errors.New("bootstrap document is incomplete")

@@ -95,8 +95,10 @@ func startExternalBridgeFixture(t *testing.T, harness *conformanceHarness, proje
 		t.Fatal(err)
 	}
 	harness.run(t, project, "plugin", "select", manifestPath, "--json")
-	enabled := harness.run(t, project, "plugin", "enable", pluginID, "--startup", "manual", "--config", configPath, "--json")
+	copyPluginActiveConfig(t, project, pluginID, configPath, "config.json")
+	enabled := harness.run(t, project, "plugin", "enable", pluginID, "--json")
 	serviceID := serviceIDFromEnablement(t, enabled)
+	harness.run(t, project, "plugin", "stop", pluginID, "--json")
 	run := exec.Command(harness.executableFor(project), "plugin", "run", pluginID, "--json")
 	run.Dir, run.Env = project, harness.env
 	fixture := &externalBridgeFixture{t: t, harness: harness, project: project, pluginID: pluginID, serviceID: serviceID,
@@ -716,8 +718,7 @@ func TestR7DBridgePermissionExpansionRequiresReapproval(t *testing.T) {
 	harness.run(t, project, "plugin", "disable", fixture.pluginID, "--json")
 	fixture.stop()
 	harness.run(t, project, "plugin", "select", fixture.manifestPath, "--json")
-	harness.run(t, project, "plugin", "enable", fixture.pluginID, "--startup", "manual", "--config", fixture.configPath, "--json")
-	harness.run(t, project, "plugin", "restart", fixture.pluginID, "--json")
+	harness.run(t, project, "plugin", "enable", fixture.pluginID, "--json")
 	waitServiceAvailability(t, api, operator, fixture.serviceID, "ready")
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {

@@ -40,11 +40,8 @@ func TestManagedCodexSteerDeliveryUsesExactActiveTurn(t *testing.T) {
 	}
 
 	codexHome := filepath.Join(harness.root, "codex-home")
-	managerState := filepath.Join(harness.root, "manager-state")
-	for _, directory := range []string{codexHome, managerState} {
-		if err = os.Mkdir(directory, 0o700); err != nil {
-			t.Fatal(err)
-		}
+	if err = os.Mkdir(codexHome, 0o700); err != nil {
+		t.Fatal(err)
 	}
 	scenario := `{"version":1,"methods":{"turn/start":["durable_working"],"turn/steer":["complete"]}}`
 	if err = os.WriteFile(filepath.Join(codexHome, "scenario.json"), []byte(scenario), 0o600); err != nil {
@@ -55,12 +52,11 @@ func TestManagedCodexSteerDeliveryUsesExactActiveTurn(t *testing.T) {
 		"PATH="+fixtureBin+":"+os.Getenv("PATH"),
 	)
 	project := harness.project(t, "managed-codex-steer")
+	harness.run(t, project, "server", "up", "-d")
 	harness.run(t, project, "plugin", "select", manifestPath, "--json")
-	harness.run(t, project, "connector", "codex", "install")
 	configPath := filepath.Join(pluginDirectory, "config.json")
 	configDocument := map[string]any{
 		"format_version": 1,
-		"state_path":     filepath.Join(managerState, "state.sqlite3"),
 		"profiles": map[string]any{"default": map[string]any{
 			"adapter": configAdapterID, "supported_version": configCodexVersion,
 			"workspace": project, "codex_binary": fakeCodex, "teamup_binary": harness.executableFor(project),
@@ -75,22 +71,24 @@ func TestManagedCodexSteerDeliveryUsesExactActiveTurn(t *testing.T) {
 	if err = os.WriteFile(configPath, encodedConfig, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	copyPluginActiveConfig(t, project, "teamup.session-manager", configPath, "session-manager.json")
 	enabled := decodeObject(t, harness.run(t, project, "plugin", "enable", "teamup.session-manager",
-		"--startup", "with-project", "--config", configPath, "--json"))
+		"--json"))
 	plugin, _ := enabled["plugin"].(map[string]any)
 	serviceID, _ := plugin["service_id"].(string)
 	if serviceID == "" {
 		t.Fatalf("enablement omitted service ID: %#v", enabled)
 	}
-	harness.run(t, project, "server", "down", "--force")
-	harness.run(t, project, "server", "up", "-d")
+	if failure, _ := enabled["start_failure"].(string); failure != "" {
+		t.Fatalf("session manager did not start: %s", failure)
+	}
 	api := harness.api(t, project)
 	waitServiceAvailability(t, api, api.operator(), serviceID, "ready")
 
 	spawnResult := make(chan commandResult, 1)
 	go func() {
 		data, runErr := harness.runResult(project, "service", "invoke", serviceID, "worker.spawn",
-			"--input", `{"profile_id":"default"}`, "--idempotency-key", "managed-steer-spawn", "--yes", "--json")
+			"--input", `{"harness_id":"codex","profile_id":"default"}`, "--idempotency-key", "managed-steer-spawn", "--yes", "--json")
 		spawnResult <- commandResult{data: data, err: runErr}
 	}()
 

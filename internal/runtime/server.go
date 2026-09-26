@@ -185,13 +185,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		policy = httpapi.DenyAgentBootstrap{}
 	}
 	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
-		productionPolicy := policy
-		policy = httpapi.AgentBootstrapPolicyFunc(func(ctx context.Context, request httpapi.AgentBootstrapRequest) error {
-			if request.AdapterID == "fixture.local" && request.AdapterVersion == "1" && request.SubjectNamespace == "fixture" {
-				return nil
-			}
-			return productionPolicy.AuthorizeAgentBootstrap(ctx, request)
-		})
+		policy = fixtureBootstrapPolicy{production: policy}
 	}
 	api, err := httpapi.New(httpapi.Config{
 		Repository: server.repository, AgentBootstrap: policy,
@@ -476,7 +470,7 @@ func (server *childServer) initializeDomain() error {
 	server.repository = repository
 	server.plugins = pluginRepository
 	server.pluginHost = pluginHost
-	server.agentBootstrap = policy
+	server.agentBootstrap = projectAgentBootstrapPolicy{byoc: policy, plugins: pluginRepository}
 	server.reapInterval = manager.ReapInterval()
 	server.refreshDemand()
 	return nil

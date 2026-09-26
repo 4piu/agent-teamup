@@ -41,19 +41,16 @@ func TestR7ASessionManagerEnrollsExactExistingConversation(t *testing.T) {
 	}
 
 	codexHome := filepath.Join(harness.root, "enrollment-codex-home")
-	managerState := filepath.Join(harness.root, "enrollment-manager-state")
-	for _, directory := range []string{codexHome, managerState} {
-		if err = os.Mkdir(directory, 0o700); err != nil {
-			t.Fatal(err)
-		}
+	if err = os.Mkdir(codexHome, 0o700); err != nil {
+		t.Fatal(err)
 	}
 	harness.env = replaceEnvironment(harness.env,
 		"CODEX_HOME="+codexHome,
 		"PATH="+fixtureBin+":"+os.Getenv("PATH"),
 	)
 	project := harness.project(t, "enrolled-codex")
+	harness.run(t, project, "server", "up", "-d")
 	harness.run(t, project, "plugin", "select", manifestPath, "--json")
-	harness.run(t, project, "connector", "codex", "install")
 
 	// Keep a newer decoy in the same workspace. Enrollment must consume the
 	// complete catalog and resume the exact hashed selection, not the newest
@@ -67,7 +64,6 @@ func TestR7ASessionManagerEnrollsExactExistingConversation(t *testing.T) {
 	configPath := filepath.Join(pluginDirectory, "config.json")
 	configDocument := map[string]any{
 		"format_version": 1,
-		"state_path":     filepath.Join(managerState, "state.sqlite3"),
 		"profiles": map[string]any{"default": map[string]any{
 			"adapter": configAdapterID, "supported_version": configCodexVersion,
 			"workspace": project, "codex_binary": fakeCodex, "teamup_binary": harness.executableFor(project),
@@ -82,15 +78,17 @@ func TestR7ASessionManagerEnrollsExactExistingConversation(t *testing.T) {
 	if err = os.WriteFile(configPath, encodedConfig, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	copyPluginActiveConfig(t, project, "teamup.session-manager", configPath, "session-manager.json")
 	enabled := decodeObject(t, harness.run(t, project, "plugin", "enable", "teamup.session-manager",
-		"--startup", "with-project", "--config", configPath, "--json"))
+		"--json"))
 	plugin, _ := enabled["plugin"].(map[string]any)
 	serviceID, _ := plugin["service_id"].(string)
 	if serviceID == "" {
 		t.Fatalf("enablement omitted service ID: %#v", enabled)
 	}
-	harness.run(t, project, "server", "down", "--force")
-	harness.run(t, project, "server", "up", "-d")
+	if failure, _ := enabled["start_failure"].(string); failure != "" {
+		t.Fatalf("session manager did not start: %s", failure)
+	}
 	api := harness.api(t, project)
 	waitServiceAvailability(t, api, api.operator(), serviceID, "ready")
 
@@ -104,7 +102,7 @@ func TestR7ASessionManagerEnrollsExactExistingConversation(t *testing.T) {
 	if len(reference) != len("sha256:")+64 || !strings.HasPrefix(reference, "sha256:") || strings.Contains(reference, targetThread) {
 		t.Fatalf("invalid public native reference %q", reference)
 	}
-	enrollInput, err := json.Marshal(map[string]any{"profile_id": "default", "native_conversation_ref": reference})
+	enrollInput, err := json.Marshal(map[string]any{"harness_id": "codex", "profile_id": "default", "native_conversation_ref": reference})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +152,7 @@ func TestR7ASessionManagerEnrollsExactExistingConversation(t *testing.T) {
 	// later explicit enrollment instead of silently taking it over.
 	closeDecoyWriter := startExternalCodexWriter(t, fakeCodex, project, harness.env, decoyThread)
 	decoyReference := deriveNativeReference(t, managerBinary, project, harness.env, decoyThread)
-	busyInput, _ := json.Marshal(map[string]any{"profile_id": "default", "native_conversation_ref": decoyReference})
+	busyInput, _ := json.Marshal(map[string]any{"harness_id": "codex", "profile_id": "default", "native_conversation_ref": decoyReference})
 	resumesBeforeBusy := countFixtureThreadEvents(t, codexHome, "thread_resumed", decoyThread)
 	busyOutput, _ := harness.runResult(project, "service", "invoke", serviceID, "worker.enroll",
 		"--input", string(busyInput), "--idempotency-key", "r7a-enroll-busy", "--yes", "--json")

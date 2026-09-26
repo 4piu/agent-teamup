@@ -13,17 +13,27 @@ const (
 )
 
 func TestStrictInputsAndCanonicalDigest(t *testing.T) {
-	first, firstDigest, err := DecodeSpawn(json.RawMessage(`{"profile_id":"default"}`))
-	if err != nil || first.ProfileID != "default" {
+	first, firstDigest, err := DecodeSpawn(json.RawMessage(`{"harness_id":"codex","profile_id":"default"}`))
+	if err != nil || first.HarnessID != "codex" || first.ProfileID != "default" {
 		t.Fatalf("spawn=%+v digest=%q err=%v", first, firstDigest, err)
 	}
-	_, secondDigest, err := DecodeSpawn(json.RawMessage("{\n  \"profile_id\": \"default\"\n}"))
+	_, secondDigest, err := DecodeSpawn(json.RawMessage("{\n  \"profile_id\": \"default\", \"harness_id\": \"codex\"\n}"))
 	if err != nil || secondDigest != firstDigest {
 		t.Fatalf("canonical digest %q != %q: %v", secondDigest, firstDigest, err)
 	}
-	for _, raw := range []string{`{}`, `{"profile_id":"Default"}`, `{"profile_id":"default","extra":true}`, `{"profile_id":"default","profile_id":"other"}`, `{"profile_id":"default"}{}`} {
+	for _, raw := range []string{`{}`, `{"harness_id":"codex","profile_id":"Default"}`, `{"harness_id":"codex","extra":true}`, `{"harness_id":"codex","harness_id":"claude"}`, `{"harness_id":"codex"}{}`, `{"harness_id":"cursor"}`, `{"harness_id":"codex","model":null}`} {
 		if _, _, err := DecodeSpawn(json.RawMessage(raw)); err == nil {
 			t.Fatalf("accepted invalid spawn %s", raw)
+		}
+	}
+	model, effort := "luna", "low"
+	selected, _, err := DecodeSpawn(json.RawMessage(`{"harness_id":"codex","model":"luna","reasoning_effort":"low"}`))
+	if err != nil || selected.Model == nil || *selected.Model != model || selected.ReasoningEffort == nil || *selected.ReasoningEffort != effort || selected.ProfileID != "" {
+		t.Fatalf("direct spawn=%+v err=%v", selected, err)
+	}
+	for _, raw := range []string{`{"harness_id":"codex","reasoning_effort":null}`, `{"harness_id":"codex","profile_id":null}`, `{"harness_id":"codex","model":""}`, `{"harness_id":"codex","model":" luna"}`, `{"harness_id":"codex","reasoning_effort":"` + strings.Repeat("x", 65) + `"}`} {
+		if _, _, err := DecodeSpawn(json.RawMessage(raw)); err == nil {
+			t.Fatalf("accepted invalid direct spawn %s", raw)
 		}
 	}
 
@@ -38,19 +48,35 @@ func TestStrictInputsAndCanonicalDigest(t *testing.T) {
 
 func TestDecodeEnrollStrict(t *testing.T) {
 	reference := "sha256:" + strings.Repeat("a", 64)
-	input, digest, err := DecodeEnroll(json.RawMessage(`{"profile_id":"default","native_conversation_ref":"` + reference + `"}`))
-	if err != nil || input.ProfileID != "default" || input.NativeConversationRef != reference || len(digest) != 64 {
+	input, digest, err := DecodeEnroll(json.RawMessage(`{"harness_id":"codex","profile_id":"default","native_conversation_ref":"` + reference + `"}`))
+	if err != nil || input.HarnessID != "codex" || input.ProfileID != "default" || input.NativeConversationRef != reference || len(digest) != 64 {
 		t.Fatalf("input=%+v digest=%q err=%v", input, digest, err)
 	}
 	for _, raw := range []string{
 		`{}`,
-		`{"profile_id":"Default","native_conversation_ref":"` + reference + `"}`,
-		`{"profile_id":"default","native_conversation_ref":"sha256:abc"}`,
-		`{"profile_id":"default","native_conversation_ref":"sha256:` + strings.Repeat("A", 64) + `"}`,
-		`{"profile_id":"default","native_conversation_ref":"` + reference + `","native_conversation_id":"secret"}`,
+		`{"harness_id":"codex","profile_id":"Default","native_conversation_ref":"` + reference + `"}`,
+		`{"harness_id":"codex","native_conversation_ref":"sha256:abc"}`,
+		`{"harness_id":"codex","native_conversation_ref":"sha256:` + strings.Repeat("A", 64) + `"}`,
+		`{"harness_id":"codex","native_conversation_ref":"` + reference + `","native_conversation_id":"secret"}`,
 	} {
 		if _, _, err := DecodeEnroll(json.RawMessage(raw)); err == nil {
 			t.Fatalf("invalid enrollment accepted: %s", raw)
+		}
+	}
+}
+
+func TestDecodeSpawnOptionsStrict(t *testing.T) {
+	all, _, err := DecodeSpawnOptions(json.RawMessage(`{}`))
+	if err != nil || all.HarnessID != "" {
+		t.Fatalf("all spawn options=%+v err=%v", all, err)
+	}
+	filtered, _, err := DecodeSpawnOptions(json.RawMessage(`{"harness_id":"copilot"}`))
+	if err != nil || filtered.HarnessID != "copilot" {
+		t.Fatalf("filtered spawn options=%+v err=%v", filtered, err)
+	}
+	for _, raw := range []string{`{"harness_id":null}`, `{"harness_id":"cursor"}`, `{"harness_id":"codex","extra":true}`, `{"harness_id":"codex","harness_id":"claude"}`} {
+		if _, _, err := DecodeSpawnOptions(json.RawMessage(raw)); err == nil {
+			t.Fatalf("accepted invalid spawn-options input %s", raw)
 		}
 	}
 }

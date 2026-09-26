@@ -99,7 +99,7 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 	gateCtx, cancelGate := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancelGate()
 	spawnOutcome := manager.Spawn(gateCtx, SpawnRequest{
-		CommandID: "cmd_copilot_live_spawn", InputDigest: testDigest("copilot-live-spawn"), Input: operations.SpawnInput{ProfileID: "copilot-live"},
+		CommandID: "cmd_copilot_live_spawn", InputDigest: testDigest("copilot-live-spawn"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot-live"},
 	})
 	if spawnOutcome.Terminal != "succeeded" {
 		t.Fatalf("outcome=%+v diagnostics=%s", spawnOutcome, managerCopilotDiagnostics(logDirectory))
@@ -135,7 +135,7 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 		return control != nil && control.controller.Idle()
 	})
 	secondOutcome := manager.Spawn(gateCtx, SpawnRequest{
-		CommandID: "cmd_copilot_live_second", InputDigest: testDigest("copilot-live-second"), Input: operations.SpawnInput{ProfileID: "copilot-live"},
+		CommandID: "cmd_copilot_live_second", InputDigest: testDigest("copilot-live-second"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot-live"},
 	})
 	if secondOutcome.Terminal != "succeeded" {
 		t.Fatalf("second outcome=%+v diagnostics=%s", secondOutcome, managerCopilotDiagnostics(logDirectory))
@@ -206,7 +206,7 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 	}
 	enrolled := successfulProjection(t, manager.Enroll(gateCtx, EnrollRequest{
 		CommandID: "cmd_copilot_live_enroll", InputDigest: testDigest("copilot-live-enroll"),
-		Input: operations.EnrollInput{ProfileID: "copilot-live", NativeConversationRef: rawReference},
+		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot-live", NativeConversationRef: rawReference},
 	}))
 	if enrolled.NativeConversationRef == nil || *enrolled.NativeConversationRef != rawReference || enrolled.MemberID == nil || enrolled.ControllerState != "ready" || enrolled.AttachmentState != "online" {
 		t.Fatalf("enrolled pre-existing Copilot session = %+v", enrolled)

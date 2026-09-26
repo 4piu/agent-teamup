@@ -125,7 +125,7 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 	defer cancelGate()
 	managed := successfulProjection(t, manager.Spawn(gateCtx, SpawnRequest{
 		CommandID: "cmd_codex_live_spawn", InputDigest: testDigest("codex-live-spawn"),
-		Input: operations.SpawnInput{ProfileID: "codex-live"},
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "codex-live"},
 	}))
 	if managed.AdapterVersion != expectedVersion || managed.MemberID == nil || managed.NativeConversationRef == nil {
 		t.Fatalf("managed projection omitted exact version or identity: %+v", managed)
@@ -332,7 +332,7 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 	}
 	enrolled := successfulProjection(t, manager.Enroll(gateCtx, EnrollRequest{
 		CommandID: "cmd_codex_live_enroll", InputDigest: testDigest("codex-live-enroll"),
-		Input: operations.EnrollInput{ProfileID: "codex-live", NativeConversationRef: reference},
+		Input: operations.EnrollInput{HarnessID: "codex", ProfileID: "codex-live", NativeConversationRef: reference},
 	}))
 	if enrolled.AdapterVersion != expectedVersion || enrolled.MemberID == nil || *enrolled.MemberID != rawMemberID || enrolled.NativeConversationRef == nil || *enrolled.NativeConversationRef != reference || *enrolled.NativeConversationRef == *managed.NativeConversationRef {
 		t.Fatalf("enrollment did not adopt the exact distinct conversation: %+v", enrolled)

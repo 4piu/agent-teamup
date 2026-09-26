@@ -5,16 +5,16 @@ Teamup source and which integrations are still experimental. Support is pinned
 to the exact versions below; a similarly named product or a newer executable
 is not automatically compatible.
 
-Current conformance platform: **Linux x86-64**. Last updated: **2026-09-23**.
+Current conformance platform: **Linux x86-64**. Last updated: **2026-09-25**.
 
 ## Legend
 
 - ✅ **Available** — enabled in the normal product path and passed its required
-  live conformance gates.
+  live conformance gates for the stated behavior.
 - ◐ **Conditional** — available only in the stated profile, platform, or with
-  weaker semantics.
-- 🧪 **Candidate** — implementation or model-free evidence exists, but the
-  normal installed service does not enable this feature yet.
+  weaker semantics; read the cell's qualification.
+- 🧪 **Candidate** — implementation or model-free evidence exists, but this is
+  not a release-supported path or its exact native live gate is still pending.
 - ⬜ **Not offered** — Teamup makes no support claim for this feature.
 
 Symbols always include text so the matrix does not depend on color alone.
@@ -23,14 +23,36 @@ Symbols always include text so the matrix does not depend on color alone.
 
 | Harness | Existing chat (BYOC) | Native delivery | Managed spawn/release | Adopt existing chat | Exact managed reacquire | Model/effort changes |
 |---|---|---|---|---|---|---|
-| **Codex CLI `0.153.4` / `0.154.0`** | ✅ Room tools and stable root identity | ✅ Queue; managed active-turn steer | ✅ Available | ✅ Available | ✅ Same conversation and member | ✅ Model and effort |
-| **Claude Code `2.1.278` managed**; **`2.1.277` / `2.1.278` / `2.1.280` BYOC** | ✅ Room tools and root-session identity | ◐ Native session message on pinned Linux builds; optional idle-only tmux submit; managed queue | ✅ Available | ⬜ Not offered | ✅ Same conversation and member | ⬜ No live changes |
-| **GitHub Copilot CLI `1.0.86`** | ✅ Project-extension room tools | ✅ BYOC enqueue; managed terminal prompt | ✅ Available | ✅ Available | ✅ Same conversation and member | ⬜ No live changes advertised by ACP |
-| **OpenCode `2.0.10`** | ✅ Persistent project-plugin room tools | ✅ Queue, steer, and interrupt-then-steer | ✅ Available | ✅ Available | ✅ Same conversation and member | ✅ Model and optional variant while idle |
+| **Codex CLI `0.153.4` / `0.154.0`** | ✅ Room tools and stable root identity | ✅ Queue; managed active-turn steer | ◐ Existing pinned-profile evidence; automated C6 launch gate pending | ✅ Available | ✅ Same conversation and member | ✅ Model and effort |
+| **Claude Code `2.1.278` managed**; **`2.1.277` / `2.1.278` / `2.1.280` BYOC** | ✅ Room tools and root-session identity | ◐ Native session message on pinned Linux builds; optional idle-only tmux submit; managed queue | ◐ Existing pinned-profile evidence; automated C6 launch gate pending | ⬜ Not offered | ✅ Same conversation and member | ⬜ No live changes |
+| **GitHub Copilot CLI `1.0.86`** | ✅ Project-extension room tools | ✅ BYOC enqueue; managed terminal prompt | ◐ Existing pinned-profile evidence; automated C6 launch gate pending | ✅ Available | ✅ Same conversation and member | ⬜ No live changes advertised by ACP |
+| **OpenCode `2.0.10`** | ✅ Persistent project-plugin room tools | ✅ Queue, steer, and interrupt-then-steer | ◐ Existing pinned-profile evidence; automated C6 launch gate pending | ✅ Available | ✅ Same conversation and member | ✅ Model and optional variant while idle |
 
 BYOC means Teamup joins a conversation that the user starts and controls.
 Managed support requires the separately installed session-manager plugin;
 installing the core alone does not make Teamup own harness processes.
+
+The C6 managed workflow is `teamup install` (session-manager bundle),
+`teamup enable teamup.session-manager`, then `teamup worker options` and
+`teamup worker spawn`. Enablement takes effect on the running server; a
+startup failure is reported as enabled but unavailable. Managed launch
+prepares its Teamup-owned connector automatically, so `teamup connector
+<harness> install` is only for BYOC. `worker.spawn-options` reports observed
+availability and model/effort choices, not a reservation. Codex and OpenCode
+can advertise native catalogs but do not claim an unobserved default model;
+select a listed model for profileless spawn. Claude and Copilot may use their
+native defaults when model/effort are omitted, but Teamup does not claim to
+know which defaults the harness selected. Explicit Claude/Copilot choices
+require a matching named preset. Codex first-use project-hook trust still
+requires a human decision.
+
+The new automatic path has deterministic tests but has **not** passed its
+exact-version end-to-end native gate. The locally installed Codex, Claude,
+and OpenCode versions differ from their pinned adapter versions; the exact
+Copilot gate has not yet run. Existing pinned-profile evidence does not prove
+that unattended C6 setup works on a different version or without harness
+trust. In particular, Claude exact-conversation enrollment remains unsupported
+and fails before native effect.
 
 The delivery methods have deliberately different success boundaries:
 

@@ -209,7 +209,7 @@ var _ ClaudeControlPlane = (*localClaudeControl)(nil)
 var _ claudedriver.Controller = (*deferredClaudeController)(nil)
 
 func claudeArguments(profile config.Profile, sessionID string, resume bool, mcpConfig string) ([]string, error) {
-	if profile.Adapter != config.ClaudeAdapterID || profile.SupportedVersion != config.ClaudePinnedVersion || profile.Model == "" || profile.ReasoningEffort == "" {
+	if profile.Adapter != config.ClaudeAdapterID || profile.SupportedVersion != config.ClaudePinnedVersion || (profile.Model == "") != (profile.ReasoningEffort == "") {
 		return nil, errors.New("complete pinned Claude profile is required")
 	}
 	if profile.Sandbox != "danger-full-access" || profile.ApprovalPolicy != "never" {
@@ -221,11 +221,14 @@ func claudeArguments(profile config.Profile, sessionID string, resume bool, mcpC
 	arguments := []string{
 		"--print", "--verbose",
 		"--input-format", "stream-json", "--output-format", "stream-json",
-		"--replay-user-messages", "--model", profile.Model, "--effort", profile.ReasoningEffort,
+		"--replay-user-messages",
 		"--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions",
 		"--setting-sources", "", "--strict-mcp-config", "--mcp-config", mcpConfig,
 		"--allowedTools", "mcp__teamup__attach",
 		"--no-chrome",
+	}
+	if profile.Model != "" {
+		arguments = append(arguments, "--model", profile.Model, "--effort", profile.ReasoningEffort)
 	}
 	if profile.BaseInstructions != "" {
 		arguments = append(arguments, "--append-system-prompt", profile.BaseInstructions)

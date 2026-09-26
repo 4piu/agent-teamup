@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -372,7 +373,7 @@ func readBootstrap() (bootstrapDocument, error) {
 	if err := decodeStrict(io.LimitReader(file, 64<<10), &document); err != nil {
 		return document, err
 	}
-	if document.ProtocolVersion != 1 || document.ProjectID == "" || document.SocketPath == "" || document.PluginID == "" ||
+	if document.ProtocolVersion != 2 || document.ProjectID == "" || document.SocketPath == "" || document.PluginID == "" ||
 		document.ServiceID == "" || document.SessionHandle == "" || document.ConfigPath == "" || document.HeartbeatIntervalMS <= 0 {
 		return document, errors.New("bootstrap document is incomplete")
 	}
@@ -380,7 +381,7 @@ func readBootstrap() (bootstrapDocument, error) {
 }
 
 func readConfig(path string) (fixtureConfig, error) {
-	file, err := os.Open(path)
+	file, err := os.Open(filepath.Join(path, "config.json"))
 	if err != nil {
 		return fixtureConfig{}, err
 	}

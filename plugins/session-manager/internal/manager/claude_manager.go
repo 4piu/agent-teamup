@@ -204,8 +204,8 @@ func (manager *NativeManager) finishClaudeOnboardingError(ctx context.Context, c
 
 func effectiveClaudeSettings(profile config.Profile) store.Settings {
 	observed := time.Now().UTC().Format(time.RFC3339Nano)
-	model, effort, sandbox := profile.Model, profile.ReasoningEffort, profile.Sandbox
-	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, ObservedAt: &observed}
+	sandbox := profile.Sandbox
+	return store.Settings{Model: textPointer(profile.Model), ReasoningEffort: textPointer(profile.ReasoningEffort), Sandbox: &sandbox, ObservedAt: &observed}
 }
 
 func (manager *NativeManager) acquireClaude(ctx context.Context, request MutationRequest) service.Outcome {
@@ -223,10 +223,13 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 	if err != nil || profile.Workspace != binding.Workspace || binding.AdapterID != claude.AdapterID || binding.SubjectNamespace != claude.SubjectNamespace {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored Claude worker profile is invalid")
 	}
-	if binding.RequestedSettings.Model == nil || binding.RequestedSettings.ReasoningEffort == nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored Claude settings are incomplete")
+	profile.Model, profile.ReasoningEffort = "", ""
+	if binding.RequestedSettings.Model != nil {
+		profile.Model = *binding.RequestedSettings.Model
 	}
-	profile.Model, profile.ReasoningEffort = *binding.RequestedSettings.Model, *binding.RequestedSettings.ReasoningEffort
+	if binding.RequestedSettings.ReasoningEffort != nil {
+		profile.ReasoningEffort = *binding.RequestedSettings.ReasoningEffort
+	}
 	profile, err = manager.claudeRuntime.Prepare(profile)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the Claude and Teamup executables are unavailable")

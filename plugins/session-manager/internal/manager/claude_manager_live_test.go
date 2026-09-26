@@ -94,7 +94,7 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 	defer cancelGate()
 	spawn := SpawnRequest{
 		CommandID: "cmd_4123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-live-spawn"),
-		Input: operations.SpawnInput{ProfileID: "claude-live"},
+		Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude-live"},
 	}
 	managed := successfulProjection(t, manager.Spawn(gateCtx, spawn))
 	if managed.MemberID == nil || managed.NativeConversationRef == nil {

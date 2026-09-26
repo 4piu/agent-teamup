@@ -44,7 +44,12 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 	if session.Model == nil {
 		return failure("context_mismatch", "the selected OpenCode conversation has no native model setting")
 	}
-	profile.Model = session.Model.ProviderID + "/" + session.Model.ID
+	selectedModel := session.Model.ProviderID + "/" + session.Model.ID
+	if request.Input.Model != nil && *request.Input.Model != selectedModel ||
+		request.Input.ReasoningEffort != nil && *request.Input.ReasoningEffort != session.Model.Variant {
+		return failure("unsupported_configuration", "the requested settings differ from the exact OpenCode conversation")
+	}
+	profile.Model = selectedModel
 	profile.ReasoningEffort = session.Model.Variant
 	snapshot, err := encodeProfileSnapshot(profile, "")
 	if err != nil {
@@ -126,6 +131,15 @@ func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRe
 			cancel()
 		}
 	}()
+	catalogCtx, cancelCatalog := boundedContext(ctx, configurationStepTimeout)
+	models, catalogErr := controller.ListModels(catalogCtx)
+	cancelCatalog()
+	if catalogErr != nil {
+		return failure("provider_unavailable", "the OpenCode model catalog could not be validated before creation")
+	}
+	if !supportsOpenCodeSpawnModel(models, profile.Model, profile.ReasoningEffort) {
+		return failure("unsupported_configuration", "the OpenCode model and effort are not jointly supported")
+	}
 
 	snapshot, err := encodeProfileSnapshot(profile, "")
 	if err != nil {
@@ -186,6 +200,23 @@ func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRe
 	manager.retainOpenCodeControl(done.ID, &managedOpenCodeControl{controller: controller})
 	retained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+func supportsOpenCodeSpawnModel(models []managedopencode.ModelOption, model, effort string) bool {
+	for _, option := range models {
+		if option.Model != model {
+			continue
+		}
+		if effort == "" {
+			return len(option.Variants) == 0
+		}
+		for _, variant := range option.Variants {
+			if variant == effort {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (manager *NativeManager) acquireOpenCode(ctx context.Context, request MutationRequest) service.Outcome {

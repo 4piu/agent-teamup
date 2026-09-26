@@ -146,6 +146,7 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, referenc
 		return Result{}, fmt.Errorf("invalid plugin artifact source: %w", err)
 	}
 	result := Result{PluginID: manifest.PluginID, Version: manifest.PluginVersion, ManifestPath: filepath.Join(finalDir, "manifest.json"), Digest: digest}
+	var configRollback func() error
 	err = toolchain.Update(projectRoot, func(document *toolchain.Document) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -160,6 +161,10 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, referenc
 		current, selected := document.Plugins[manifest.PluginID]
 		if selected && sameArtifact(current, next) {
 			if err := verifyExistingBundle(finalDir, digest, manifestSHA, executableRel, executableSHA); err != nil {
+				return err
+			}
+			configRollback, err = installConfigDefaults(ctx, projectRoot, finalDir, manifest.PluginID, manifest.PluginVersion, digest)
+			if err != nil {
 				return err
 			}
 			if _, ok := ledger.Bundles[ledgerKey]; !ok {
@@ -226,6 +231,14 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, referenc
 		} else if err := verifyExistingBundle(finalDir, digest, manifestSHA, executableRel, executableSHA); err != nil {
 			return err
 		}
+		configRollback, err = installConfigDefaults(ctx, projectRoot, finalDir, manifest.PluginID, manifest.PluginVersion, digest)
+		if err != nil {
+			if created {
+				return errors.Join(err, cleanupNewBundle(finalDir, digest, manifestSHA, executableRel, executableSHA,
+					errors.Is(versionStatErr, os.ErrNotExist), errors.Is(idStatErr, os.ErrNotExist)))
+			}
+			return err
+		}
 		if _, recorded := ledger.Bundles[ledgerKey]; !recorded {
 			ledger.Bundles[ledgerKey] = receipt
 			if err := writeLedger(projectRoot, ledger); err != nil {
@@ -249,6 +262,9 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, referenc
 		return nil
 	})
 	if err != nil {
+		if configRollback != nil {
+			err = errors.Join(err, configRollback())
+		}
 		return Result{}, err
 	}
 	return result, nil

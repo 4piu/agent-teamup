@@ -409,7 +409,7 @@ func (plan Plan) applyConnectors() error {
 
 func (plan *Plan) inventory(ctx context.Context) error {
 	state := filepath.Join(plan.Root, ".teamup")
-	allowedDirs := map[string]bool{".": true, "data": true, "logs": true, "run": true, "exchange": true, "bin": true, "plugins": true}
+	allowedDirs := map[string]bool{".": true, "data": true, "logs": true, "run": true, "exchange": true, "bin": true, "plugins": true, "plugin-config": true}
 	allowedFiles := map[string]bool{
 		"project.json": true, ".gitignore": true, "config.json": true,
 		"toolchain.json": true, "toolchain.lock": true, "plugin-bundles.json": true, "bin/teamup-core": true,
@@ -439,6 +439,24 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		rel, err := filepath.Rel(state, path)
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("destroy: managed plugin directory escapes state: %s", path)
+		}
+		allowedDirs[rel] = true
+	}
+	ownedConfig, err := plugininstall.InspectOwnedConfig(plan.Root)
+	if err != nil {
+		return fmt.Errorf("destroy: plugin config ownership: %w", err)
+	}
+	for path := range ownedConfig.Files {
+		rel, err := filepath.Rel(state, path)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("destroy: plugin config file escapes state: %s", path)
+		}
+		allowedFiles[rel] = true
+	}
+	for _, path := range ownedConfig.Directories {
+		rel, err := filepath.Rel(state, path)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("destroy: plugin config directory escapes state: %s", path)
 		}
 		allowedDirs[rel] = true
 	}

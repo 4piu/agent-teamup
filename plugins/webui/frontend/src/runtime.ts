@@ -1,9 +1,9 @@
 import {validateMethodArguments} from "./composition";
 import {TransportResponseLostError, type RoomTransport} from "./transport";
-import type {PluginPermission, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
+import type {ManagedAdapter, PluginPermission, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
 export const managerPluginID = "teamup.session-manager";
-export const managerOperationIDs = ["worker.spawn", "worker.enroll", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "controller.acquire", "controller.release"] as const;
+export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "controller.acquire", "controller.release"] as const;
 export type ManagerOperationID = typeof managerOperationIDs[number];
 export const foregroundRunPending = "run request owns this foreground generation";
 
@@ -36,13 +36,22 @@ export function managerService(plugins: PluginStatus[], services: ServiceView[])
 }
 
 export function managerOperation(service: ServiceView | undefined, id: ManagerOperationID): ServiceOperation | undefined {
-  return service?.operations.find((operation) => operation.id === id && operation.version === 1 && operation.allowed_callers.includes("operator"));
+  const version = id === "worker.spawn" || id === "worker.enroll" ? 2 : 1;
+  return service?.operations.find((operation) => operation.id === id && operation.version === version && operation.allowed_callers.includes("operator"));
 }
 
 export function managerArguments(id: ManagerOperationID, fields: Record<string, string | number | undefined>): Record<string, unknown> {
   switch (id) {
-    case "worker.spawn": return {profile_id: requiredString(fields.profile_id, "profile")};
-    case "worker.enroll": return {profile_id: requiredString(fields.profile_id, "profile"), native_conversation_ref: requiredString(fields.native_conversation_ref, "conversation reference")};
+    case "worker.spawn-options": return fields.harness_id ? {harness_id: String(fields.harness_id)} : {};
+    case "worker.spawn":
+    case "worker.enroll": {
+      const result: Record<string, unknown> = {harness_id: requiredString(fields.harness_id, "harness")};
+      if (fields.model) result.model = String(fields.model);
+      if (fields.reasoning_effort) result.reasoning_effort = String(fields.reasoning_effort);
+      if (fields.profile_id) result.profile_id = String(fields.profile_id);
+      if (id === "worker.enroll") result.native_conversation_ref = requiredString(fields.native_conversation_ref, "conversation reference");
+      return result;
+    }
     case "worker.list": return {...(fields.limit ? {limit: Number(fields.limit)} : {}), ...(fields.cursor ? {cursor: String(fields.cursor)} : {})};
     case "worker.inspect": {
       const bindingID = typeof fields.binding_id === "string" ? fields.binding_id : "";
@@ -199,13 +208,17 @@ export class RuntimeController {
     }
   }
 
-  async pluginEnable(plugin: PluginStatus, startupMode: "manual" | "with_project", configPath: string | null, permissions: PluginPermission[]): Promise<void> {
+  async pluginEnable(plugin: PluginStatus, permissions: PluginPermission[], adapters: ManagedAdapter[]): Promise<void> {
     if (plugin.component_kind === "client") throw new Error("Client plugins are registered and launched manually; project enablement does not apply.");
     if (permissions.length !== plugin.requested_permissions.length || !plugin.requested_permissions.every((permission) => permissions.includes(permission))) {
       throw new Error("Approved permissions must exactly equal the plugin's requested permissions.");
     }
+    const requested = plugin.requested_managed_adapters ?? [];
+    if (adapters.length !== requested.length || !requested.every((adapter) => adapters.some((approved) => adapter.adapter_id === approved.adapter_id && adapter.adapter_version === approved.adapter_version && adapter.subject_namespace === approved.subject_namespace))) {
+      throw new Error("Approved managed adapters must exactly equal the plugin's requested adapters.");
+    }
     await this.transport.fetchJSON(`/api/v1/plugins/${encodeURIComponent(plugin.plugin_id)}/enablement`, {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
-      expected_revision: plugin.enablement_revision ?? 0, startup_mode: startupMode, config_path: configPath, approved_permissions: permissions
+      expected_revision: plugin.enablement_revision ?? 0, approved_permissions: permissions, approved_managed_adapters: adapters
     })});
     await this.refresh();
   }

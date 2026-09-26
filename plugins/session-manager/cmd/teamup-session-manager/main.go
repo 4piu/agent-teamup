@@ -63,8 +63,12 @@ func (reports durableReports) MarkReportSettled(ctx context.Context, commandID s
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv environment, getwd workingDirectory, runService serviceRunner) int {
 	if len(args) == 0 {
-		if runService == nil || runService(ctx) != nil {
+		if runService == nil {
 			_, _ = io.WriteString(stderr, "teamup-session-manager: service stopped\n")
+			return 1
+		}
+		if err := runService(ctx); err != nil {
+			_, _ = fmt.Fprintf(stderr, "teamup-session-manager: service stopped: %v\n", err)
 			return 1
 		}
 		return 0
@@ -102,7 +106,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		_, _ = io.WriteString(stderr, "teamup-session-manager: unsupported mode\n")
 		return 2
 	}
-	if len(args) != 7 || args[1] != "--teamup-bin" || args[3] != "--codex-bin" || args[5] != "--driver-socket" {
+	if len(args) != 9 || args[1] != "--teamup-bin" || args[3] != "--codex-bin" || args[5] != "--driver-socket" || args[7] != "--adapter-version" || !config.CodexVersionSupported(args[8]) {
 		_, _ = io.WriteString(stderr, "teamup-session-manager: invalid proxy launch\n")
 		return 2
 	}
@@ -126,7 +130,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		ConnectorExecutable: args[2],
 		ConnectorArgs: []string{
 			"connector", "codex", "mcp", "--codex-bin", args[4],
-			"--binding-id", bindingID, "--driver-socket", args[6],
+			"--binding-id", bindingID, "--driver-socket", args[6], "--adapter-version", args[8],
 		},
 		Directory:      directory,
 		Environment:    os.Environ(),

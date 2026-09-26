@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -29,7 +30,7 @@ func run(ctx context.Context, adapter discord.Adapter) error {
 	if err != nil {
 		return err
 	}
-	document, err := config.Load(bootstrap.ConfigPath)
+	document, err := config.Load(filepath.Join(bootstrap.ConfigPath, "config.json"))
 	if err != nil {
 		return err
 	}

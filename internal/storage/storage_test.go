@@ -73,8 +73,8 @@ func TestOpenFreshReopenAndSettings(t *testing.T) {
 	if err := reopened.DB().QueryRow("SELECT count(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 6 {
-		t.Fatalf("migration count = %d, want 6", count)
+	if count != 7 {
+		t.Fatalf("migration count = %d, want 7", count)
 	}
 }
 
@@ -159,7 +159,7 @@ VALUES(?, 'room.read')`, sessionID)
 		t.Fatal(err)
 	}
 
-	upgraded := openTestStore(t, testProjectA, path)
+	upgraded := openMigrationTestStore(t, testProjectA, path)
 	defer upgraded.Close()
 	assertSingleInt(t, upgraded.DB(), `SELECT count(*) FROM plugin_enablement_permissions
 WHERE plugin_id = 'fixture.legacy' AND permission = 'room.read'`, 1)
@@ -174,6 +174,33 @@ VALUES('fixture.legacy', 'bridge.messages')`)
 	if violations != 0 {
 		t.Fatalf("foreign_key_check found %d violations", violations)
 	}
+}
+
+func TestProductionOpenRejectsLegacyRoomWithoutMutation(t *testing.T) {
+	path := privateDBPath(t)
+	legacy, err := OpenWithOptions(testProjectA, path, Options{Migrations: migrationPrefixFS(t, 6)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertAgentMember(t, legacy.DB(), testMemberA, "preserve this worker")
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Open(testProjectA, path); !errors.Is(err, ErrLegacyFormat) {
+		t.Fatalf("production Open error = %v, want ErrLegacyFormat", err)
+	}
+	if _, err := os.Lstat(PreMigrationBackupPath(path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy refusal unexpectedly created backup: %v", err)
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	assertSingleInt(t, db, "SELECT count(*) FROM schema_migrations", 6)
+	assertSingleText(t, db, "SELECT display_name FROM members WHERE member_id = '"+testMemberA+"'", "preserve this worker")
+	assertSingleInt(t, db, "SELECT count(*) FROM sqlite_schema WHERE name = 'plugin_enablement_managed_adapters'", 0)
 }
 
 func TestOpenRejectsWrongProjectWithoutChangingBinding(t *testing.T) {
@@ -551,9 +578,9 @@ func TestBrokenMigrationRetainsUsablePreMigrationBackup(t *testing.T) {
 	assertSingleText(t, backupDB, "SELECT value FROM recovery_probe", "safe")
 }
 
-func TestEveryPriorSchemaPrefixMigratesWithRepresentativeData(t *testing.T) {
-	for prefix := 1; prefix < 6; prefix++ {
-		t.Run(fmt.Sprintf("v%d_to_v6", prefix), func(t *testing.T) {
+func TestInjectedMigrationEngineUpgradesPriorSchemaPrefixes(t *testing.T) {
+	for prefix := 1; prefix < 7; prefix++ {
+		t.Run(fmt.Sprintf("v%d_to_v7", prefix), func(t *testing.T) {
 			path := privateDBPath(t)
 			oldStore, err := OpenWithOptions(testProjectA, path, Options{Migrations: migrationPrefixFS(t, prefix)})
 			if err != nil {
@@ -567,12 +594,12 @@ channel_id, name, is_global, status, created_at_us, updated_at_us
 				t.Fatal(err)
 			}
 
-			current, err := Open(testProjectA, path)
+			current, err := OpenWithOptions(testProjectA, path, Options{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer current.Close()
-			assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 6)
+			assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 7)
 			assertSingleText(t, current.DB(), "PRAGMA integrity_check", "ok")
 			assertSingleInt(t, current.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
 			assertSingleText(t, current.DB(), "SELECT display_name FROM members WHERE member_id = '"+testMemberA+"'", "compatibility-worker")
@@ -673,7 +700,7 @@ arguments_json, state, created_at_us, updated_at_us
 		t.Fatal(err)
 	}
 
-	upgraded := openTestStore(t, testProjectA, path)
+	upgraded := openMigrationTestStore(t, testProjectA, path)
 	rows, err := upgraded.DB().Query(`SELECT sequence, delivery_id
 FROM delivery_creation_sequences ORDER BY sequence`)
 	if err != nil {
@@ -1065,6 +1092,20 @@ func TestStorageCrashHelper(t *testing.T) {
 func openTestStore(t *testing.T, projectID, path string) *Store {
 	t.Helper()
 	store, err := Open(projectID, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	return store
+}
+
+func openMigrationTestStore(t *testing.T, projectID, path string) *Store {
+	t.Helper()
+	store, err := OpenWithOptions(projectID, path, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
