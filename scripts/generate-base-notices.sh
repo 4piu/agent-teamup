@@ -8,7 +8,7 @@ usage() {
 Usage: scripts/generate-base-notices.sh OUTPUT
 
 Generate the deterministic third-party notice inventory for packages linked
-into ./cmd/teamup. OUTPUT is atomically replaced. The script does not generate
+into ./cmd/teamup-core. OUTPUT is atomically replaced. The script does not generate
 or select Teamup's own project license.
 EOF
 }
@@ -63,7 +63,7 @@ module_list=$work_dir/modules
   cd -- "$repo_dir"
   GOWORK=off go list -deps \
     -f '{{with .Module}}{{if and (not .Main) .Path}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}{{end}}' \
-    ./cmd/teamup
+    ./cmd/teamup-core
 ) | awk 'NF' | sort -u >"$module_list"
 [[ -s $module_list ]] || fail "linked module inventory is empty"
 

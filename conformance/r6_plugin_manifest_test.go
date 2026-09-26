@@ -788,7 +788,7 @@ func TestR6ExternalPluginSelectionCheckpoint(t *testing.T) {
 	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	buildBinary(t, "..", teamup, "./cmd/teamup")
+	buildBinary(t, "..", teamup, "./cmd/teamup-core")
 	buildBinary(t, "fixture-plugin", filepath.Join(pluginDirectory, "teamup-fixture-plugin"), ".")
 	manifestData, err := os.ReadFile(filepath.Join("fixture-plugin", "manifest.json"))
 	if err != nil {

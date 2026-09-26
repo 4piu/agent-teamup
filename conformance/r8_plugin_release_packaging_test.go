@@ -79,13 +79,13 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 
 	baseBinary := filepath.Join(t.TempDir(), "teamup")
 	managerBinary := filepath.Join(t.TempDir(), "teamup-manager")
-	baseBuild := exec.Command("go", "build", "-buildvcs=false", "-trimpath", "-o", baseBinary, "./cmd/teamup")
+	baseBuild := exec.Command("go", "build", "-buildvcs=false", "-trimpath", "-o", baseBinary, "./cmd/teamup-core")
 	baseBuild.Dir = repository
 	baseBuild.Env = append(os.Environ(), "GOTOOLCHAIN=local")
 	if output, err := baseBuild.CombinedOutput(); err != nil {
 		t.Fatalf("build selection probe: %v\n%s", err, output)
 	}
-	buildBinary(t, repository, managerBinary, "./cmd/teamup-manager")
+	buildBinary(t, repository, managerBinary, "./cmd/teamup")
 
 	const version = "0.0.0-plugin-conformance"
 	tests := []struct {

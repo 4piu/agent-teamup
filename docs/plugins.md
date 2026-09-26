@@ -6,9 +6,11 @@ per project. Installing a bundle does not enable it or grant it access to the
 room. No user-level plugin registry is used.
 
 No release bundles are published yet because the repository's root license has
-not been selected. For now, install a locally built bundle directory or archive;
-the manager also accepts an explicit HTTPS archive URL. First-party release
-selectors will work when releases exist.
+not been selected. For now, select a development plugin from its local manifest,
+as shown in the [README](../README.md#build-optional-plugins-for-local-development).
+The manager can also install a complete locally built bundle directory or
+archive, or accept an explicit HTTPS archive URL. First-party release selectors
+will work when releases exist.
 
 ## Install and configure a bundle
 

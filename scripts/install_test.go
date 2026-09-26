@@ -174,7 +174,7 @@ func (e *installError) Error() string { return e.err.Error() + ": " + e.output }
 
 func buildCore(t *testing.T, repo, output, version, commit string) string {
 	t.Helper()
-	cmd := exec.Command("go", "build", "-o", output, "-ldflags", "-X github.com/4piu/agent-teamup/internal/buildinfo.Version="+version+" -X github.com/4piu/agent-teamup/internal/buildinfo.Commit="+commit, "./cmd/teamup")
+	cmd := exec.Command("go", "build", "-o", output, "-ldflags", "-X github.com/4piu/agent-teamup/internal/buildinfo.Version="+version+" -X github.com/4piu/agent-teamup/internal/buildinfo.Commit="+commit, "./cmd/teamup-core")
 	cmd.Dir = repo
 	if data, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build core: %v: %s", err, data)

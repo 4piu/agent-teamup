@@ -136,7 +136,7 @@ func TestR8LocalProjectInstallSelectsExecutable(t *testing.T) {
 		t.Fatal(err)
 	}
 	sourceBinary := filepath.Join(root, "teamup-source")
-	buildBinary(t, repository, sourceBinary, "./cmd/teamup")
+	buildBinary(t, repository, sourceBinary, "./cmd/teamup-core")
 	environment := releaseEnvironment(os.Environ(), "HOME="+filepath.Join(root, "home"))
 	runReleaseCommand(t, sourceBinary, project, environment, "init", ".")
 	if output, err := releaseCommand(sourceBinary, project, environment, "plugin", "list", "--json"); err == nil {

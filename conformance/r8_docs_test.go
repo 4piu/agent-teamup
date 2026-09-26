@@ -86,7 +86,7 @@ func TestR8QuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 
 	target := filepath.Join(binDirectory, "teamup")
 	bootstrap := filepath.Join(binDirectory, "teamup-core")
-	for path, pkg := range map[string]string{target: "./cmd/teamup-manager", bootstrap: "./cmd/teamup"} {
+	for path, pkg := range map[string]string{target: "./cmd/teamup", bootstrap: "./cmd/teamup-core"} {
 		build := exec.Command("go", "build", "-o", path, pkg)
 		build.Dir = repository
 		build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")

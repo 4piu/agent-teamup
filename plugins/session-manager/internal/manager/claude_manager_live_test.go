@@ -32,7 +32,7 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 	}
 	root, pluginRoot := repositoryRoots(t)
 	artifacts := privateLiveDirectory(t, "teamup-claude-manager-live.")
-	teamupBinary := buildLiveBinary(t, root, "./cmd/teamup", filepath.Join(artifacts, "teamup"))
+	teamupBinary := buildLiveBinary(t, root, "./cmd/teamup-core", filepath.Join(artifacts, "teamup"))
 	managerBinary := buildLiveBinary(t, pluginRoot, "./cmd/teamup-session-manager", filepath.Join(artifacts, "teamup-session-manager"))
 
 	workspace := filepath.Join(artifacts, "workspace")

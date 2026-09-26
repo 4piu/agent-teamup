@@ -30,7 +30,7 @@ func newConformanceHarness(t *testing.T) *conformanceHarness {
 	root := t.TempDir()
 	teamup := filepath.Join(root, "teamup")
 	fixture := filepath.Join(root, "fixture-connector")
-	buildBinary(t, "..", teamup, "./cmd/teamup")
+	buildBinary(t, "..", teamup, "./cmd/teamup-core")
 	buildBinary(t, filepath.Join("fixture-connector"), fixture, ".")
 	home := filepath.Join(root, "home")
 	runtimeDir, err := os.MkdirTemp("", "teamup-r4-")

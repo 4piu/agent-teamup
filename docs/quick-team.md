@@ -22,9 +22,9 @@ checkout, then pin the core to the project:
 
 ```sh
 mkdir -p "$HOME/.local/bin"
-go build -o "$HOME/.local/bin/teamup" ./cmd/teamup-manager
+go build -o "$HOME/.local/bin/teamup" ./cmd/teamup
 build_dir=$(mktemp -d)
-go build -o "$build_dir/teamup-core" ./cmd/teamup
+go build -o "$build_dir/teamup-core" ./cmd/teamup-core
 export PATH="$HOME/.local/bin:$PATH"
 teamup init /absolute/path/to/project
 cd /absolute/path/to/project

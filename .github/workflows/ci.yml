@@ -151,6 +151,7 @@ jobs:
         run: |
           go test ./...
           go build -o /tmp/teamup ./cmd/teamup
+          go build -o /tmp/teamup-core ./cmd/teamup-core
           (cd conformance/fixture-connector && GOWORK=off go test ./... && GOWORK=off go build -o /tmp/teamup-fixture-connector .)
           (cd conformance/fixture-client && GOWORK=off go test ./... && GOWORK=off go build -o /tmp/teamup-fixture-client .)
           (cd conformance/fixture-plugin && GOWORK=off go test ./... && GOWORK=off go build -o /tmp/teamup-fixture-plugin .)

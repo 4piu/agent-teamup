@@ -43,7 +43,7 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 	}
 	root, _ := repositoryRoots(t)
 	artifacts := privateLiveDirectory(t, "teamup-copilot-manager-live.")
-	teamupBinary := buildLiveBinary(t, root, "./cmd/teamup", filepath.Join(artifacts, "teamup"))
+	teamupBinary := buildLiveBinary(t, root, "./cmd/teamup-core", filepath.Join(artifacts, "teamup"))
 	workspace := filepath.Join(artifacts, "workspace")
 	isolatedCopilotHome := filepath.Join(artifacts, "copilot-home")
 	logDirectory := filepath.Join(artifacts, "copilot-logs")

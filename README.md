@@ -28,7 +28,7 @@ executable.
 The base executable is pure Go. Its embedded storage uses the pure-Go `modernc.org/sqlite` driver, so release builds do not require a C toolchain or system SQLite library.
 
 ```sh
-go build ./cmd/teamup ./cmd/teamup-manager
+go build ./cmd/teamup ./cmd/teamup-core
 go vet ./...
 go test ./...
 ```
@@ -38,9 +38,9 @@ a local core artifact, then install that core into one initialized project:
 
 ```sh
 mkdir -p "$HOME/.local/bin"
-go build -o "$HOME/.local/bin/teamup" ./cmd/teamup-manager
+go build -o "$HOME/.local/bin/teamup" ./cmd/teamup
 build_dir=$(mktemp -d)
-go build -o "$build_dir/teamup-core" ./cmd/teamup
+go build -o "$build_dir/teamup-core" ./cmd/teamup-core
 export PATH="$HOME/.local/bin:$PATH"
 teamup init /absolute/path/to/project
 cd /absolute/path/to/project
@@ -48,6 +48,50 @@ teamup install "$build_dir/teamup-core"
 rm -r -- "$build_dir"
 teamup diagnostics
 ```
+
+### Build optional plugins for local development
+
+Each first-party plugin is a separate Go module. Build only the ones you want
+to use; the commands below leave the executable beside its manifest. From
+this repository root:
+
+```sh
+repo_dir=$(pwd -P)
+(cd plugins/session-manager && go build -o teamup-session-manager ./cmd/teamup-session-manager)
+(cd plugins/webui && go build -o teamup-webui ./cmd/teamup-webui)
+(cd plugins/discord-bridge && go build -o teamup-discord-bridge ./cmd/teamup-discord-bridge)
+```
+
+The Web UI Go binary embeds `plugins/webui/assets/`. If you change its
+frontend, rebuild those assets first with
+`(cd plugins/webui && npm ci --ignore-scripts && npm run build)`.
+
+In a project with a selected core, link a development plugin directly to its
+manifest, then enable a service or launch the foreground client:
+
+```sh
+cd /absolute/path/to/project
+teamup plugin select "$repo_dir/plugins/session-manager/manifest.json"
+teamup server up -d
+teamup enable teamup.session-manager
+teamup worker options
+
+teamup plugin select "$repo_dir/plugins/webui/manifest.json"
+teamup webui
+```
+
+For the Discord bridge, select
+`"$repo_dir/plugins/discord-bridge/manifest.json"`, run
+`teamup configure teamup.discord-bridge` to provide its private settings,
+then `teamup enable teamup.discord-bridge`. See the
+[plugin guide](docs/plugins.md) for its external Discord prerequisites.
+Development selection keeps the executable at its source path: leave it there
+while selected, stop/disable the plugin before rebuilding or replacing it,
+and use `teamup plugin remove <plugin-id>` when done. This path does not copy
+or install an immutable bundle. `teamup install <bundle-directory>` does, but
+requires a complete bundle with `LICENSE` and third-party notices. This
+checkout has no selected root `LICENSE` yet, so development selection is the
+usable route until that licensing decision is made.
 
 Public release artifacts remain unpublished until the repository has an
 owner-selected license. The standalone manager supports local bundles,
