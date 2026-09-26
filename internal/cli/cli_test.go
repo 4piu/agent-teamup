@@ -565,9 +565,10 @@ func TestContextualHelp(t *testing.T) {
 			wantCode: ExitOK,
 		},
 		{
-			args:     []string{"help", "plugin"},
-			want:     []string{"teamup install SOURCE", "select        Select"},
-			wantCode: ExitOK,
+			args:      []string{"help", "plugin"},
+			want:      []string{"teamup install SOURCE", "remove        Remove", "configure     Edit"},
+			doNotWant: []string{"select        ", "external selection"},
+			wantCode:  ExitOK,
 		},
 		{
 			args:     []string{"help", "plugin", "remove"},

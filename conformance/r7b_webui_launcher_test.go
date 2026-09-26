@@ -53,7 +53,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	manifestPath := filepath.Join(pluginDirectory, "manifest.json")
 	installRootlessArtifact(t, filepath.Join("..", "plugins", "webui", "manifest.json"), manifestPath, 0o600)
 	project := harness.project(t, "webui-project")
-	harness.run(t, project, "plugin", "select", manifestPath, "--json")
+	harness.installBundle(t, project, manifestPath)
 	command := exec.Command(harness.executableFor(project), "webui")
 	command.Dir, command.Env = project, harness.env
 	var commandOutput bytes.Buffer

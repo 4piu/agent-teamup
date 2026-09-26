@@ -48,10 +48,9 @@ var serverHelp = map[string]helpCommand{
 }
 
 var pluginHelp = map[string]helpCommand{
-	"select":    {"teamup plugin select <manifest-path> [--replace] [--json]", "Select a local plugin manifest for this project without enabling it."},
-	"remove":    {"teamup plugin remove <plugin-id> [--json]", "Remove a project plugin selection without deleting its bundle files."},
-	"list":      {"teamup plugin list [--json]", "List this project's selected plugins."},
-	"enable":    {"teamup plugin enable <plugin-id> [--json]", "Approve the selected plugin and start its service immediately on the running server. First-party missing setup is guided in a terminal."},
+	"remove":    {"teamup plugin remove <plugin-id> [--json]", "Remove an installed plugin from this project without deleting its bundle files."},
+	"list":      {"teamup plugin list [--json]", "List this project's installed plugins."},
+	"enable":    {"teamup plugin enable <plugin-id> [--json]", "Approve an installed plugin and start its service immediately on the running server. First-party missing setup is guided in a terminal."},
 	"configure": {"teamup configure <plugin-id> [--json]", "Edit guided first-party settings or show a third-party plugin's project-local settings directory."},
 	"disable":   {"teamup plugin disable <plugin-id> [--yes] [--json]", "Revoke a plugin immediately and stop its owned service. Session-manager disable requires confirmation."},
 	"status":    {"teamup plugin status [plugin-id] [--json]", "Inspect project plugin state."},
@@ -91,7 +90,7 @@ Commands:
   server       Inspect and control the project chat server.
   chat         Read the room and communicate with members.
   connector    Install or remove coding-harness integrations.
-  plugin       Inspect, select external manifests, and control optional components.
+  plugin       Inspect and control optional components.
   configure    Edit first-party plugin settings or show third-party setup guidance.
   webui        Start the selected Web UI client.
   service      Inspect or invoke plugin service operations.
@@ -139,7 +138,7 @@ installation.`)
 	case "connector":
 		return resolveConnectorHelp(args[1:])
 	case "plugin":
-		return resolveCommandGroupHelp("plugin", "Inspect and operate plugins for this project. Use manager-owned 'teamup install SOURCE' to install a bundle; external selection keeps its original files.", pluginHelp, args[1:])
+		return resolveCommandGroupHelp("plugin", "Inspect and operate plugins for this project. Use 'teamup install SOURCE' to install a bundle.", pluginHelp, args[1:])
 	case "configure":
 		return simpleHelp(args, "teamup configure <plugin-id> [--json]", "Run guided setup for a supported first-party plugin. Settings are project-local; an active service is not restarted automatically.")
 	case "service":
@@ -213,7 +212,7 @@ func commandOrder(group string) []string {
 	case "chat":
 		return []string{"members", "channels", "snapshot", "history", "inbox", "show", "acknowledge", "send", "deliveries", "delivery", "redeliver", "watch"}
 	case "plugin":
-		return []string{"select", "remove", "list", "enable", "disable", "status", "run", "stop", "restart"}
+		return []string{"remove", "list", "enable", "configure", "disable", "status", "run", "stop", "restart"}
 	case "service":
 		return []string{"operations", "invoke"}
 	default:

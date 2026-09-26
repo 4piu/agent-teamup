@@ -39,7 +39,7 @@ func TestR7BExternalSelectedClientLaunch(t *testing.T) {
 	manifestPath := filepath.Join(clientDirectory, "manifest.json")
 	writeExternalJSON(t, manifestPath, manifest)
 	project := harness.project(t, "client-project")
-	harness.run(t, project, "plugin", "select", manifestPath, "--json")
+	harness.installBundle(t, project, manifestPath)
 
 	if output, err := harness.runResult(project, "plugin", "enable", "teamup.webui", "--json"); err == nil ||
 		!bytes.Contains(output, []byte(`"code":"invalid_request"`)) {
@@ -68,11 +68,14 @@ func TestR7BExternalSelectedClientLaunch(t *testing.T) {
 		entrypoint := document["entrypoint"].(map[string]any)
 		entrypoint["arguments"] = []any{secondOutput, "wait"}
 	})
-	if output, err := harness.runResult(project, "plugin", "run", "teamup.webui", "--json"); err == nil ||
-		!bytes.Contains(output, []byte(`"storage_unavailable"`)) {
-		t.Fatalf("changed client ran without reselection: output=%s err=%v", output, err)
+	if output, err := harness.runResult(project, "plugin", "run", "teamup.webui", "--json"); err != nil ||
+		!bytes.Contains(output, []byte(`"outcome":"succeeded"`)) {
+		t.Fatalf("installed client was affected by source changes: output=%s err=%v", output, err)
 	}
-	harness.run(t, project, "plugin", "select", manifestPath, "--json")
+	if _, err := os.Stat(secondOutput); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("source change affected installed client output: %v", err)
+	}
+	harness.installBundle(t, project, manifestPath)
 	run := exec.Command(harness.executableFor(project), "plugin", "run", "teamup.webui", "--json")
 	run.Dir, run.Env = project, harness.env
 	var runOutput bytes.Buffer
@@ -122,7 +125,7 @@ func TestR7BExternalSelectedClientLaunch(t *testing.T) {
 	if listed := harness.run(t, disabledProject, "plugin", "list", "--json"); !bytes.Contains(listed, []byte(`"plugins":[]`)) {
 		t.Fatalf("unselected client was visible in another project: %s", listed)
 	}
-	harness.run(t, disabledProject, "plugin", "select", manifestPath, "--json")
+	harness.installBundle(t, disabledProject, manifestPath)
 	if output, err := harness.runResult(disabledProject, "plugin", "run", "teamup.webui", "--json"); err == nil ||
 		!bytes.Contains(output, []byte(`"code":"server_unavailable"`)) {
 		t.Fatalf("on-demand-disabled client output=%s err=%v", output, err)

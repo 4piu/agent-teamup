@@ -189,7 +189,7 @@ func (doc Document) Validate() error {
 		if !idPattern.MatchString(id) || len(id) > 128 {
 			return fmt.Errorf("invalid plugin ID %q", id)
 		}
-		if plugin.Source != "external" && plugin.Source != "local" && plugin.Source != "release" && plugin.Source != "url" {
+		if plugin.Source != "local" && plugin.Source != "release" && plugin.Source != "url" {
 			return fmt.Errorf("plugin %q has invalid source", id)
 		}
 		if err := validateSourceRef(plugin.Source, plugin.SourceRef); err != nil {
@@ -216,17 +216,10 @@ func (doc Document) Validate() error {
 		if plugin.ExecutableSHA256 != "" && !digestPattern.MatchString(plugin.ExecutableSHA256) {
 			return fmt.Errorf("plugin %q has invalid executable_sha256", id)
 		}
-		if plugin.Source != "external" && !digestPattern.MatchString(plugin.ExecutableSHA256) {
+		if !digestPattern.MatchString(plugin.ExecutableSHA256) {
 			return fmt.Errorf("managed plugin %q requires executable_sha256", id)
 		}
-		if plugin.Source == "external" && plugin.ExecutableSHA256 != "" {
-			return fmt.Errorf("external plugin %q cannot claim managed executable_sha256", id)
-		}
-		if plugin.Source == "external" {
-			if !filepath.IsAbs(plugin.Manifest) || filepath.Clean(plugin.Manifest) != plugin.Manifest {
-				return fmt.Errorf("plugin %q has unsafe external manifest path", id)
-			}
-		} else if !safeManagedManifest(plugin.Manifest) {
+		if !safeManagedManifest(plugin.Manifest) {
 			return fmt.Errorf("plugin %q has unsafe managed manifest path", id)
 		}
 	}

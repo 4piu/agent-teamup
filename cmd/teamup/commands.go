@@ -306,7 +306,7 @@ func installPlugin(selected project.Project, bundle string, source plugininstall
 			return errors.New("plugin bundle identity does not match selected release package")
 		}
 	}
-	return withQuiescentProject(selected, func() error {
+	return withProjectLifecycleLock(selected, func() error {
 		result, err := plugininstall.InstallBundle(context.Background(), selected.Root, bundle,
 			pluginReferenceCheck{path: path, root: selected.Root}, source)
 		if err != nil {
@@ -334,7 +334,7 @@ func (check pluginReferenceCheck) CheckPluginUnreferenced(ctx context.Context, i
 	return nil
 }
 
-func withQuiescentProject(selected project.Project, action func() error) error {
+func withProjectLifecycleLock(selected project.Project, action func() error) error {
 	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
 	if err != nil {
 		return err
@@ -346,14 +346,6 @@ func withQuiescentProject(selected project.Project, action func() error) error {
 		return err
 	}
 	defer lock.Release()
-	descriptor, err := localruntime.ReadDescriptor(paths.DescriptorPath)
-	if err == nil {
-		if err := localruntime.ValidateLiveProcess(descriptor); err == nil {
-			return errors.New("project server is active; stop it before installing")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("cannot establish project quiescence: %w", err)
-	}
 	return action()
 }
 

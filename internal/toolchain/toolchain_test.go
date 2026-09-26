@@ -86,4 +86,9 @@ func TestReadRejectsUnknownDuplicateAndUnsafeSelection(t *testing.T) {
 	if err := base.Validate(); err == nil {
 		t.Fatal("accepted traversal manifest path")
 	}
+	base.Plugins["example.plugin"] = Plugin{Source: "external", Version: "1.0", Revision: 1,
+		Manifest: "/tmp/plugin/manifest.json", ManifestSHA256: strings.Repeat("b", 64)}
+	if err := base.Validate(); err == nil {
+		t.Fatal("accepted removed external plugin selection")
+	}
 }

@@ -18,7 +18,6 @@ import (
 const MaxRegistrations = 256
 
 var (
-	ErrRegistrationConflict = errors.New("plugin identity is selected at another path")
 	ErrRegistrationNotFound = errors.New("plugin selection was not found")
 	ErrPluginStillEnabled   = errors.New("plugin is still enabled by this project")
 	ErrSelectionChanged     = errors.New("selected plugin manifest differs from its recorded fingerprint")
@@ -57,11 +56,6 @@ type Registration struct {
 	unavailable          bool
 }
 
-type RegistrationResult struct {
-	Registration Registration
-	Changed      bool
-}
-
 // Registry is the project's toolchain selection view. It owns no separate
 // registry file and never consults user-level plugin configuration.
 type Registry struct {
@@ -83,67 +77,6 @@ func NewProjectRegistry(projectRoot string, references ReferenceChecker) (*Regis
 }
 
 func (registry *Registry) Path() string { return toolchain.Path(registry.root) }
-
-// Register selects an explicitly supplied external manifest in this project.
-// A different selected path requires replace. It does not enable or grant.
-func (registry *Registry) Register(ctx context.Context, manifestPath string, replace bool) (RegistrationResult, error) {
-	if err := ctx.Err(); err != nil {
-		return RegistrationResult{}, err
-	}
-	manifest, fingerprint, err := loadManifestSnapshot(manifestPath, false)
-	if err != nil {
-		return RegistrationResult{}, err
-	}
-	var result RegistrationResult
-	err = toolchain.Update(registry.root, func(document *toolchain.Document) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if len(document.Plugins) >= MaxRegistrations {
-			if _, exists := document.Plugins[manifest.PluginID]; !exists {
-				return fmt.Errorf("project plugin selections exceed %d entries", MaxRegistrations)
-			}
-		}
-		if len(document.PluginRevisions) >= MaxRegistrations {
-			if _, exists := document.PluginRevisions[manifest.PluginID]; !exists {
-				return fmt.Errorf("project plugin revision history exceeds %d identities", MaxRegistrations)
-			}
-		}
-		for id, selection := range document.Plugins {
-			if id != manifest.PluginID && selection.Manifest == manifest.Path && selection.Source == "external" {
-				return fmt.Errorf("manifest path is already selected as %s", id)
-			}
-		}
-		current, exists := document.Plugins[manifest.PluginID]
-		if exists && (current.Source != "external" || current.Manifest != manifest.Path) && !replace {
-			return fmt.Errorf("%w: %s already has a different selected source", ErrRegistrationConflict, manifest.PluginID)
-		}
-		next := toolchain.Plugin{
-			Source: "external", Version: manifest.PluginVersion,
-			Manifest: manifest.Path, ManifestSHA256: fingerprint, Revision: 1,
-		}
-		if previous := document.PluginRevisions[manifest.PluginID]; previous > 0 {
-			next.Revision = previous
-		}
-		if exists {
-			if current == next {
-				result = RegistrationResult{Registration: registrationFromSelection(manifest, next), Changed: false}
-				return nil
-			}
-			if err := registry.references.CheckPluginUnreferenced(ctx, manifest.PluginID); err != nil {
-				return err
-			}
-		}
-		if exists || document.PluginRevisions[manifest.PluginID] > 0 {
-			next.Revision++
-		}
-		document.PluginRevisions[manifest.PluginID] = next.Revision
-		document.Plugins[manifest.PluginID] = next
-		result = RegistrationResult{Registration: registrationFromSelection(manifest, next), Changed: true}
-		return nil
-	})
-	return result, err
-}
 
 func (registry *Registry) List(ctx context.Context) ([]Registration, error) {
 	if err := ctx.Err(); err != nil {
@@ -212,7 +145,7 @@ func (registry *Registry) WithRegistration(ctx context.Context, pluginID string,
 }
 
 // Unregister removes this project's selection only after its enablement is
-// absent or disabled. External and managed bundle files remain untouched.
+// absent or disabled. Managed bundle files remain untouched.
 func (registry *Registry) Unregister(ctx context.Context, pluginID string) (Registration, error) {
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return Registration{}, fmt.Errorf("plugin ID: %w", err)
@@ -238,10 +171,7 @@ func (registry *Registry) Unregister(ctx context.Context, pluginID string) (Regi
 }
 
 func (registry *Registry) observe(pluginID string, selection toolchain.Plugin) Registration {
-	path := selection.Manifest
-	if selection.Source != "external" {
-		path = filepath.Join(registry.root, selection.Manifest)
-	}
+	path := filepath.Join(registry.root, selection.Manifest)
 	absent := Registration{
 		PluginID: pluginID, ManifestPath: path, ManifestSHA256: selection.ManifestSHA256,
 		ExecutableSHA256: selection.ExecutableSHA256,
@@ -285,14 +215,12 @@ func loadSelectedManifest(registration Registration, evaluation bool) (Manifest,
 	if err != nil {
 		return Manifest{}, err
 	}
-	if registration.ManifestSHA256 != "" && (fingerprint != registration.ManifestSHA256 || manifest.Path != registration.ManifestPath) {
+	if fingerprint != registration.ManifestSHA256 || manifest.Path != registration.ManifestPath {
 		return Manifest{}, ErrSelectionChanged
 	}
-	if registration.Source == "local" || registration.Source == "release" {
-		digest, err := toolchain.SHA256File(manifest.Entrypoint.Executable)
-		if err != nil || digest != registration.ExecutableSHA256 {
-			return Manifest{}, ErrSelectionChanged
-		}
+	digest, err := toolchain.SHA256File(manifest.Entrypoint.Executable)
+	if err != nil || digest != registration.ExecutableSHA256 {
+		return Manifest{}, ErrSelectionChanged
 	}
 	return manifest, nil
 }

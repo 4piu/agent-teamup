@@ -1,43 +1,34 @@
 # Optional plugins
 
-The user-level `teamup` manager dispatches project commands to that project's
+The `teamup` manager dispatches project commands to that project's
 `.teamup/bin/teamup-core`. Optional components are separate bundles selected
 per project. Installing a bundle does not enable it or grant it access to the
 room. No user-level plugin registry is used.
 
-No release bundles are published yet. For now, build a development plugin and
-either select its local manifest or install a staged local bundle, as shown in
-the [README](../README.md#build-optional-plugins-for-local-development). The
-manager also accepts complete archives and explicit HTTPS archive URLs.
-First-party release selectors will work when releases exist.
+No release bundles are published yet. From the source checkout, use the
+[development helper](development.md) to build and install the plugins you
+need. It produces complete bundles and keeps generated files in the checkout;
+you do not need to assemble files or set executable paths. Once releases
+exist, the manager will also accept published archives and release selectors.
 
 ## Install and configure a bundle
 
-A bundle contains `manifest.json`, its declared executable, and
-`THIRD_PARTY_NOTICES.txt`. `LICENSE` is optional for installation and release
-packaging; when supplied, it is copied into the bundle. From an initialized
-project with a pinned core:
+A bundle contains `manifest.json`, its executable, and
+`THIRD_PARTY_NOTICES.txt`. A `LICENSE` file is optional; Teamup preserves one
+when supplied. From a bootstrapped source project:
 
 ```sh
-cd /absolute/path/to/project
-teamup install /absolute/path/to/unpacked-bundle
-teamup plugin list
+./scripts/dev.sh install-plugin session-manager
+./scripts/dev.sh teamup plugin list
 ```
 
 The manager copies the bundle to an immutable digest-named location under
 `.teamup/plugins` and records its exact selection in `.teamup/toolchain.json`.
-The source directory can then be removed. For local development,
-`teamup plugin select /absolute/path/to/manifest.json` selects an external
-manifest without copying it; keep that source directory in place. An enabled
-selection must be disabled before replacement. The public manifest and plugin
+The generated build directory can then be cleaned without deleting the
+installed copy. You can install another plugin while the room server is
+running; installation alone does not start it. An enabled service must be
+disabled before replacing its selected bundle. The public manifest and plugin
 protocol are version 2; older bundles are rejected rather than migrated.
-
-To replace an external development selection after disabling its service,
-review the new manifest and run:
-
-```sh
-teamup plugin select /absolute/path/to/new/manifest.json --replace
-```
 
 Plugins may bundle non-secret `config-defaults/`. Teamup stores each exact
 candidate beside the mutable project settings:
@@ -55,8 +46,8 @@ reports setup required. Third-party plugins own their private format; run
 `teamup configure <plugin-id>` to see the conventional directory and follow
 that plugin's setup instructions. Teamup does not offer a generic form editor.
 
-`teamup enable <plugin-id>` displays the selected bundle's exact Teamup API
-permissions and managed-adapter authority for approval. On a running server,
+`teamup enable <plugin-id>` displays the selected bundle's Teamup API
+permissions and any worker-management authority for approval. On a running server,
 the grant takes effect immediately and Teamup attempts to start the service
 once. If startup fails, the plugin remains enabled but unavailable, with the
 failure shown by `teamup plugin status <plugin-id>`. Repeating `enable` may
@@ -76,8 +67,8 @@ are not accepted as command-line values.
 The Web UI is a foreground client, not an enabled service:
 
 ```sh
-teamup install /absolute/path/to/webui-bundle
-teamup webui
+./scripts/dev.sh install-plugin webui
+./scripts/dev.sh teamup webui
 ```
 
 `teamup plugin run teamup.webui` is equivalent. Closing its last browser
@@ -91,18 +82,18 @@ manager. It does not edit arbitrary third-party plugin settings.
 
 ## Session manager
 
-The [harness support matrix](harness-support.md) gives exact pinned versions
+The [harness support matrix](harness-support.md) gives tested versions
 and feature boundaries. Install and authenticate the chosen harness through
 its normal user-owned store first; Teamup does not bundle provider credentials.
 Then install and enable the session-manager bundle:
 
 ```sh
-teamup install /absolute/path/to/session-manager-bundle
-teamup server up -d
-teamup enable teamup.session-manager
-teamup service operations teamup.session-manager
-teamup worker options
-teamup worker spawn
+./scripts/dev.sh install-plugin session-manager
+./scripts/dev.sh teamup server up -d
+./scripts/dev.sh teamup enable teamup.session-manager
+./scripts/dev.sh teamup service operations teamup.session-manager
+./scripts/dev.sh teamup worker options
+./scripts/dev.sh teamup worker spawn
 ```
 
 `worker spawn` presents numbered harness, model, and effort choices when run
@@ -118,23 +109,26 @@ a conversation.
 For scripts, supply the selections and confirmation explicitly:
 
 ```sh
-teamup worker spawn --harness codex --model REPLACE_WITH_ADVERTISED_ID --yes
-teamup worker spawn --harness claude --yes
+./scripts/dev.sh teamup worker spawn --harness codex --model REPLACE_WITH_ADVERTISED_ID --yes
+./scripts/dev.sh teamup worker spawn --harness claude --yes
 ```
 
-`worker.spawn` v2 and `worker.enroll` v2 require an explicit harness ID; they
-never silently replace an unresumable pinned conversation. The same operations
+Scripted spawn and enrollment require an explicit harness ID; they never
+silently replace a conversation that cannot be resumed. The same operations
 remain available through `teamup service invoke` for advanced clients.
-Existing-conversation enrollment uses an exact redacted native reference:
+Existing-conversation enrollment requires a redacted reference to the exact
+native conversation. The development helper derives one from a Codex thread,
+Copilot session, or OpenCode root-session ID:
 
 ```sh
-/absolute/path/to/teamup-session-manager reference copilot REPLACE_WITH_NATIVE_SESSION_UUID
-teamup worker enroll --harness copilot --reference sha256:REPLACE --yes
+worker_ref=$(./scripts/dev.sh reference copilot REPLACE_WITH_NATIVE_SESSION_UUID)
+./scripts/dev.sh teamup worker enroll --harness copilot --reference "$worker_ref" --yes
 ```
 
 Use `reference codex` for a Codex thread or `reference opencode` for an
-OpenCode root-session ID. Claude exact enrollment is not implemented; the
-manager rejects it before native effect. A native conversation remains owned
+OpenCode root-session ID. `worker enroll` can prompt for the reference in a
+terminal. Claude existing-conversation enrollment is not implemented; Teamup
+rejects it before starting native work. A native conversation remains owned
 by its harness and survives Teamup process loss.
 
 Managed spawn/enroll prepares Teamup-owned connector material automatically
@@ -151,25 +145,24 @@ there. Advanced named presets may be placed in
 `.teamup/plugin-config/teamup.session-manager/active/session-manager.json`;
 they are optional and must belong to the same project. Its `state_path`, if
 provided, must also remain inside that active directory. Updating this file
-does not silently restart the service. The exact Codex native TUI attach
-profile remains experimental; see the manager's `codex attach` command help
-before relying on it.
+does not silently restart the service. Direct attachment to a managed Codex
+TUI remains experimental and is not part of the ordinary commands.
 
 Disabling session manager stops Teamup-owned controllers and preserves native
 conversations and room history. The active controller count may be unknown
 or change before shutdown, so the CLI asks for confirmation; scripts must
 pass `teamup disable teamup.session-manager --yes`.
 
-The new automatic managed-setup path has deterministic tests, but its exact-
-version native end-to-end gate is still pending for each advertised harness.
-Locally installed Codex, Claude, and OpenCode versions currently differ from
-the pinned versions, and the exact Copilot gate has not yet run. Do not treat
-that gap as evidence of compatibility with an untested newer harness.
+The new automatic managed setup has been tested without provider accounts,
+but it has not yet been verified end to end with every supported harness
+version. Locally installed Codex, Claude, and OpenCode versions differ from
+the tested versions, and the corresponding Copilot first-launch test has not
+yet run. Do not assume this setup works with an untested newer version.
 
 ## Discord bridge preview
 
-The Discord bridge has deterministic tests but is not release-supported until
-its disposable live Discord gate passes. It connects one bot to one guild,
+The Discord bridge has local tests but is not release-supported until it is
+tested with a disposable Discord bot. It connects one bot to one guild,
 one text channel, and one owner account; it uses application commands and
 does not ingest ordinary Discord messages. Restrict that channel's Discord
 ACLs to the intended users.
@@ -178,11 +171,11 @@ First create the bot in Discord and store its token in an existing canonical,
 non-symlink regular file owned by your OS user with mode `0600`. Then:
 
 ```sh
-teamup install /absolute/path/to/discord-bridge-bundle
-teamup configure teamup.discord-bridge
-teamup server up -d
-teamup enable teamup.discord-bridge
-teamup plugin status teamup.discord-bridge
+./scripts/dev.sh install-plugin discord-bridge
+./scripts/dev.sh teamup configure teamup.discord-bridge
+./scripts/dev.sh teamup server up -d
+./scripts/dev.sh teamup enable teamup.discord-bridge
+./scripts/dev.sh teamup plugin status teamup.discord-bridge
 ```
 
 The guided `configure` command asks for the guild, channel, and owner IDs and
@@ -202,8 +195,8 @@ manifest, argument, or environment variable.
 ## Disable or remove
 
 ```sh
-teamup disable teamup.session-manager  # confirms worker-controller shutdown
-teamup plugin remove teamup.session-manager
+./scripts/dev.sh teamup disable teamup.session-manager  # confirms worker-controller shutdown
+./scripts/dev.sh teamup plugin remove teamup.session-manager
 ```
 
 For the Web UI, close it and run `teamup plugin remove teamup.webui`; it has

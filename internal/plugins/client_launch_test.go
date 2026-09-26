@@ -132,13 +132,13 @@ func TestRegisteredClientRejectsNonClientBeforeExecution(t *testing.T) {
 	}
 	manifest := validManifestValue(executable)
 	manifest["entrypoint"] = map[string]any{"executable": executable, "arguments": []string{}}
-	manifestPath := filepath.Join(directory, "service.json")
-	writeManifest(t, manifestPath, marshalManifest(t, manifest))
-	registered, err := registry.Register(context.Background(), manifestPath, false)
-	if err != nil {
+	manifestPath := filepath.Join(testManagedBundleDirectory(directory, "fixture.echo", "1.0.0"), "manifest.json")
+	if err := os.MkdirAll(filepath.Dir(manifestPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	err = RunRegisteredClient(context.Background(), registry, registered.Registration.PluginID, ClientLaunchContext{
+	writeManifest(t, manifestPath, marshalManifest(t, manifest))
+	registered := selectTestBundle(t, registry, manifestPath)
+	err = RunRegisteredClient(context.Background(), registry, registered.PluginID, ClientLaunchContext{
 		ProjectID: clientLaunchTestProjectID, ProjectRoot: t.TempDir(),
 		SocketPath: clientLaunchTestSocket(),
 	}, io.Discard, io.Discard)
@@ -194,17 +194,17 @@ func newClientLaunchFixture(t *testing.T, mode string) (*Registry, string, strin
 	manifest["startup_modes"] = []string{"manual"}
 	manifest["requested_permissions"] = []string{}
 	manifest["operations"] = []any{}
-	manifestPath := filepath.Join(directory, "client.json")
+	manifestPath := filepath.Join(testManagedBundleDirectory(directory, "fixture.client", "1.0.0"), "manifest.json")
+	if err := os.MkdirAll(filepath.Dir(manifestPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	writeManifest(t, manifestPath, marshalManifest(t, manifest))
 	registry, err := NewProjectRegistry(directory, ReferenceCheckerFunc(func(context.Context, string) error { return nil }))
 	if err != nil {
 		t.Fatal(err)
 	}
-	registration, err := registry.Register(context.Background(), manifestPath, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return registry, registration.Registration.PluginID, output
+	registration := selectTestBundle(t, registry, manifestPath)
+	return registry, registration.PluginID, output
 }
 
 func waitClientHelperOutput(t *testing.T, path string) clientHelperOutput {

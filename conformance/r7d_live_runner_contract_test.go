@@ -9,13 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
 func TestR7DLiveRunnerPreservesEvidenceAndAgentIsolation(t *testing.T) {
 	repository := gitOutput(t, "rev-parse", "--show-toplevel")
-	path := filepath.Join(repository, "dev-notes", "probes", "r7d_discord_live_gate.sh")
+	path := filepath.Join(repository, "conformance", "testdata", "r7d_discord_live_gate.sh")
 	script, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -33,7 +32,7 @@ func TestR7DLiveRunnerPreservesEvidenceAndAgentIsolation(t *testing.T) {
 		`if ((TEAMUP_R7D_PREPARE_DONE == 0))`,
 		`TEAMUP_R7D_RUNNER_SHA256=$(sha256sum "$TEAMUP_R7D_RUNNER"`,
 		`"$repo/scripts/install.sh" local --project "$TEAMUP_R7D_PROJECT" --binary "$TEAMUP_R7D_SOURCE_BIN"`,
-		`run_teamup plugin select "$TEAMUP_R7D_PLUGIN_DIR/manifest.json"`,
+		`run_manager install "$TEAMUP_R7D_PLUGIN_DIR"`,
 		`run_teamup plugin remove "$plugin_id"`,
 		`printf '  %s agent %q\n' "$TEAMUP_R7D_RUNNER" "$TEAMUP_R7D_ROOT"`,
 		`-u TEAMUP_R7D_DISCORD_TOKEN_FILE`,
@@ -41,6 +40,11 @@ func TestR7DLiveRunnerPreservesEvidenceAndAgentIsolation(t *testing.T) {
 		`stamp=$(date -u +%Y%m%dT%H%M%S%NZ)`,
 		`executable_is_live "$TEAMUP_R7D_TEAMUP_BIN"`,
 		`root_has_live_cwd "$root"`,
+		`r7d_discord_live_gate.sh agent ROOT [-- HARNESS_ARGS...]`,
+		`r7d_discord_live_gate.sh phase ROOT bridge-restart|server-restart|idle-cycle|bridge-disable`,
+		`r7d_discord_live_gate.sh cleanup ROOT [--purge]`,
+		`Exit Codex before running cleanup.`,
+		`exit Copilot before running cleanup.`,
 	} {
 		if !bytes.Contains(script, []byte(required)) {
 			t.Errorf("live runner is missing contract fragment %q", required)
@@ -59,29 +63,11 @@ func TestR7DLiveRunnerPreservesEvidenceAndAgentIsolation(t *testing.T) {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("live runner syntax: %v\n%s", err, output)
 	}
-
-	documentation, err := os.ReadFile(filepath.Join(repository, "dev-notes", "archive", "implementation", "27-r7d-discord-live-evidence.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, required := range []string{
-		"TEAMUP_R7D_AGENT_CONNECTOR=codex|copilot",
-		"ROOT/bin/r7d-discord-live-gate agent ROOT",
-		"phase ROOT bridge-restart",
-		"phase ROOT server-restart",
-		"phase ROOT idle-cycle",
-		"phase ROOT bridge-disable",
-		"Exit the disposable Codex/Copilot conversation first",
-	} {
-		if !strings.Contains(string(documentation), required) {
-			t.Errorf("live evidence guide is missing %q", required)
-		}
-	}
 }
 
 func TestR7DLiveRunnerRefusesPurgeFromInsideDisposableRoot(t *testing.T) {
 	repository := gitOutput(t, "rev-parse", "--show-toplevel")
-	sourceRunner := filepath.Join(repository, "dev-notes", "probes", "r7d_discord_live_gate.sh")
+	sourceRunner := filepath.Join(repository, "conformance", "testdata", "r7d_discord_live_gate.sh")
 	root := filepath.Join(t.TempDir(), "teamup-live.[literal-path]")
 	project := filepath.Join(root, "project")
 	pluginDirectory := filepath.Join(root, "plugin")
@@ -156,7 +142,7 @@ TEAMUP_R7D_XDG_RUNTIME=%q
 
 func TestR7DLiveRunnerNamedPhasesUsePreparedEnvironment(t *testing.T) {
 	repository := gitOutput(t, "rev-parse", "--show-toplevel")
-	sourceRunner := filepath.Join(repository, "dev-notes", "probes", "r7d_discord_live_gate.sh")
+	sourceRunner := filepath.Join(repository, "conformance", "testdata", "r7d_discord_live_gate.sh")
 	root := filepath.Join(t.TempDir(), "teamup-r7d-phases")
 	project := filepath.Join(root, "project")
 	pluginDirectory := filepath.Join(root, "plugin")

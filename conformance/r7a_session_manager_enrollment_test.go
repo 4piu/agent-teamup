@@ -50,7 +50,7 @@ func TestR7ASessionManagerEnrollsExactExistingConversation(t *testing.T) {
 	)
 	project := harness.project(t, "enrolled-codex")
 	harness.run(t, project, "server", "up", "-d")
-	harness.run(t, project, "plugin", "select", manifestPath, "--json")
+	harness.installBundle(t, project, manifestPath)
 
 	// Keep a newer decoy in the same workspace. Enrollment must consume the
 	// complete catalog and resume the exact hashed selection, not the newest

@@ -5,6 +5,9 @@ conversations are not. Ordinary server recovery therefore starts a replacement
 process and reconnects clients. It does not restore files, create a replacement
 conversation, or kill a bring-your-own-chat (BYOC) harness.
 
+The examples below use the installed `teamup` command. When running from a
+source checkout, use `./scripts/dev.sh teamup` in its place.
+
 ## Inspect without changing state
 
 Run these commands from the affected project:
@@ -89,7 +92,7 @@ anything. A moved Teamup executable is repaired by rerunning the applicable
 install command, which refreshes its recorded absolute path. If authorization
 changes while the server is running, follow the command's restart notice.
 
-Teamup does not probe arbitrary installed harness versions. Compare the
+Teamup does not check arbitrary installed harness versions. Compare the
 harness version you run with the exact supported profile printed by
 `diagnostics`.
 
@@ -126,7 +129,14 @@ project identity, stop and preserve the entire `.teamup` directory for
 diagnosis. Do not reinitialize the project or substitute another room database
 to bypass the failure.
 
-For intentional complete removal, run `.teamup/bin/teamup-core destroy --dry-run`
-first. `destroy` verifies owned connector entries, stops the server through its
+The current source build may reject a room database created by an earlier
+development build because the recorded migration checksum changed, even
+though the database tables did not. Teamup will not reset or migrate it
+automatically. Preserve `.teamup` and any copy of the earlier core for
+diagnosis; run `destroy` only if you intend to discard that project's Teamup
+state.
+
+For intentional complete removal, run `teamup destroy --dry-run` first.
+`destroy` verifies owned connector entries, stops the server through its
 normal shutdown, and removes Teamup project state after confirmation. It does
 not remove native harness conversations.

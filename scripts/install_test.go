@@ -114,13 +114,18 @@ func TestLocalProjectInstallAndUpdate(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(projectRoot, ".teamup", "core-install.json")); !os.IsNotExist(err) {
 		t.Fatalf("recovery record remains: %v", err)
 	}
-	manifest := filepath.Join(sourceDir, "manifest.json")
+	manifest := filepath.Join(projectRoot, ".teamup", "plugins", "fixture.plugin", "1.0.0", strings.Repeat("a", 64), "manifest.json")
+	if err := os.MkdirAll(filepath.Dir(manifest), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(manifest, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := toolchain.Update(projectRoot, func(doc *toolchain.Document) error {
 		doc.PluginRevisions["fixture.plugin"] = 1
-		doc.Plugins["fixture.plugin"] = toolchain.Plugin{Source: "external", Version: "1.0.0", Revision: 1, Manifest: manifest, ManifestSHA256: strings.Repeat("a", 64)}
+		doc.Plugins["fixture.plugin"] = toolchain.Plugin{Source: "local", Version: "1.0.0", Revision: 1,
+			Manifest:       filepath.Join(".teamup", "plugins", "fixture.plugin", "1.0.0", strings.Repeat("a", 64), "manifest.json"),
+			ManifestSHA256: strings.Repeat("b", 64), ExecutableSHA256: strings.Repeat("c", 64)}
 		return nil
 	}); err != nil {
 		t.Fatal(err)

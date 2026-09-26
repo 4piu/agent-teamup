@@ -506,9 +506,7 @@ func TestServicePublicationIsAuthenticatedManifestBoundedAndFresh(t *testing.T) 
 			"result_schema":   map[string]any{"type": "object", "additionalProperties": false},
 		}}
 	})
-	if _, err := fixture.registry.Register(context.Background(), fixture.manifest, false); err != nil {
-		t.Fatal(err)
-	}
+	selectTestBundle(t, fixture.registry, fixture.manifest)
 	if _, err := host.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
 		ExpectedRevision: 1, ApprovedPermissions: []Permission{PermissionServiceCommands, PermissionServicePublish},
 	}); err != nil {
@@ -547,9 +545,7 @@ func TestServicePublicationIsAuthenticatedManifestBoundedAndFresh(t *testing.T) 
 		operation["version"] = float64(2)
 		operation["description"] = "Replacement operation"
 	})
-	if _, err := fixture.registry.Register(context.Background(), fixture.manifest, false); err != nil {
-		t.Fatal(err)
-	}
+	selectTestBundle(t, fixture.registry, fixture.manifest)
 	fixture.now = fixture.now.Add(30 * time.Second)
 	notReady, err := host.PublishService(context.Background(), credential, document.ServiceID, ServicePublicationRequest{
 		Ready: boolPointer(false), Operations: []PublishedOperation{{
@@ -684,9 +680,7 @@ while :; do sleep 1; done
 			paths.bootstrap, paths.environment, paths.arguments, paths.starts, exitMode, termMode,
 		}
 	})
-	if _, err := fixture.registry.Register(context.Background(), fixture.manifest, false); err != nil {
-		t.Fatal(err)
-	}
+	selectTestBundle(t, fixture.registry, fixture.manifest)
 	t.Setenv("TEAMUP_TEST_AMBIENT_SECRET", "ambient-plugin-secret")
 	host, err := NewHost(fixture.repository, HostConfig{
 		ProjectID: fixture.store.ProjectID(), SocketPath: paths.socket,

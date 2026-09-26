@@ -53,7 +53,7 @@ func TestManagedCodexSteerDeliveryUsesExactActiveTurn(t *testing.T) {
 	)
 	project := harness.project(t, "managed-codex-steer")
 	harness.run(t, project, "server", "up", "-d")
-	harness.run(t, project, "plugin", "select", manifestPath, "--json")
+	harness.installBundle(t, project, manifestPath)
 	configPath := filepath.Join(pluginDirectory, "config.json")
 	configDocument := map[string]any{
 		"format_version": 1,

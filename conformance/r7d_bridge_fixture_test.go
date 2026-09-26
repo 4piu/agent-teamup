@@ -94,7 +94,7 @@ func startExternalBridgeFixture(t *testing.T, harness *conformanceHarness, proje
 	if err := os.WriteFile(configPath, config, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	harness.run(t, project, "plugin", "select", manifestPath, "--json")
+	harness.installBundle(t, project, manifestPath)
 	copyPluginActiveConfig(t, project, pluginID, configPath, "config.json")
 	enabled := harness.run(t, project, "plugin", "enable", pluginID, "--json")
 	serviceID := serviceIDFromEnablement(t, enabled)
@@ -705,19 +705,21 @@ func TestR7DBridgePermissionExpansionRequiresReapproval(t *testing.T) {
 	})
 	observed := decodeObject(t, harness.run(t, project, "plugin", "status", fixture.pluginID, "--json"))
 	plugin, _ := observed["plugin"].(map[string]any)
-	if plugin["state"] != "unavailable" {
-		t.Fatalf("changed selection status=%#v", observed)
+	if plugin["state"] != "active" || plugin["service_availability"] != "ready" {
+		t.Fatalf("changing the source bundle affected the installed service: %#v", observed)
 	}
-	// Changed external files cannot grant permission to the running service.
+	// Changing source files cannot grant permission to the installed service.
 	if got := fixture.request(input).Status; got != http.StatusForbidden {
 		t.Fatalf("unapproved expansion status=%d", got)
 	}
-	if output, err := harness.runResult(project, "plugin", "select", fixture.manifestPath, "--json"); err == nil {
-		t.Fatalf("reselected an enabled service: %s", output)
+	install := exec.Command(harness.manager, "install", filepath.Dir(fixture.manifestPath))
+	install.Dir, install.Env = project, harness.env
+	if output, err := install.CombinedOutput(); err == nil {
+		t.Fatalf("replaced an enabled service: %s", output)
 	}
 	harness.run(t, project, "plugin", "disable", fixture.pluginID, "--json")
 	fixture.stop()
-	harness.run(t, project, "plugin", "select", fixture.manifestPath, "--json")
+	harness.installBundle(t, project, fixture.manifestPath)
 	harness.run(t, project, "plugin", "enable", fixture.pluginID, "--json")
 	waitServiceAvailability(t, api, operator, fixture.serviceID, "ready")
 	deadline := time.Now().Add(5 * time.Second)

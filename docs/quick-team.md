@@ -6,71 +6,59 @@ conversations. A Web UI, session manager, and remote bridge are optional
 separate components.
 
 The current implemented connector profiles are Codex CLI `0.153.4` and
-`0.154.0` root conversations, Claude Code `2.1.278` project conversations,
-GitHub Copilot CLI `1.0.86` foreground root sessions, and OpenCode `2.0.10`
-project conversations on Linux x86-64. `teamup diagnostics`
-shows the exact evidence compiled into the installed Teamup version; it does
-not probe the harness executable in `PATH`.
+`0.154.0` root conversations, Claude Code `2.1.277`, `2.1.278`, and `2.1.280`
+project conversations, GitHub Copilot CLI `1.0.86` foreground root sessions,
+and OpenCode `2.0.10` project conversations on Linux x86-64. `teamup diagnostics`
+shows the versions supported by the installed Teamup build; it does not check
+the harness executable in `PATH`.
 
 See the [harness support matrix](harness-support.md) for a feature-by-feature
-comparison and the separately gated experimental candidates.
+comparison and the experimental integrations.
 
 ## 1. Initialize the room
 
-Build the standalone manager and a local core artifact from the source
-checkout, then pin the core to the project:
+From the Teamup source checkout, prepare the project with the development
+helper. It builds and installs the local core without adding a development
+executable to your home directory:
 
 ```sh
-mkdir -p "$HOME/.local/bin"
-go build -o "$HOME/.local/bin/teamup" ./cmd/teamup
-build_dir=$(mktemp -d)
-go build -o "$build_dir/teamup-core" ./cmd/teamup-core
-export PATH="$HOME/.local/bin:$PATH"
-teamup init /absolute/path/to/project
-cd /absolute/path/to/project
-teamup install "$build_dir/teamup-core"
-rm -r -- "$build_dir"
-teamup server on-demand on
+./scripts/dev.sh bootstrap
 ```
 
-`teamup install` accepts a local core executable or package archive, an
-explicit HTTPS archive URL, or a first-party release selector after releases
-are published. The local build path may be relative to your invoking
-directory. Installing copies the artifact into the project, so the temporary
-build directory can be removed afterward.
+Run the examples below from that checkout. To use another project, add
+`--project /path/to/project` before each helper command. The
+[development guide](development.md) covers builds, plugins, and cleanup.
 
-Initialization is idempotent. It creates one durable project identity and
-`.teamup/.gitignore`; runtime configuration is created when the selected core
-first needs it. First server startup creates the room, owner, and
-`global` channel. On-demand mode is persistent project configuration: a
-connector or human chat command may start the server, and the server stops
+Initialization is idempotent. The helper turns on on-demand startup for a new
+project and leaves an existing project's preference alone. It creates one
+durable project identity and `.teamup/.gitignore`; runtime configuration is
+created when the selected core first needs it. First server startup creates
+the room, owner, and `global` channel. On-demand mode is persistent project
+configuration: a connector or human chat command may start the server, and it stops
 after its last human or agent session leaves and the idle grace period expires.
 
-`init` alone creates the binding and ignore file; it does not install
-the selected executable or start the server. If you change your mind before
-installation, the manager can run `teamup destroy` (or
-`teamup destroy --dry-run` to preview) on that init-only project. Once a
-project core is selected, the same command dispatches through it.
+The underlying `teamup init` command alone creates the binding and ignore
+file; it does not install a core or start the server. If you change your mind,
+run `./scripts/dev.sh teamup destroy --dry-run` to preview removal.
 Interactive destruction asks you to type `yes` after showing the exact targets.
 
 The local binding is stored at `.teamup/project.json`, room data at
 `.teamup/data/room.sqlite3`, and the selected executable at
-`.teamup/bin/teamup-core`. The user-level `teamup` manager discovers the
-current project and replaces itself with that project's exact selected core.
-It does not hold project state or use a global core as a fallback for a
-missing or invalid selection. You can also call the project core directly.
-On first initialization,
-Teamup also creates `.teamup/.gitignore` containing `*`, so the whole directory
-is ignored by Git by default. Each linked Git worktree is a separate Teamup
-project and must run `teamup init` independently. Do not delete `.teamup` with
-commands such as `git clean -fdx`: the binding is what reconnects this workspace
+`.teamup/bin/teamup-core`. The `teamup` manager discovers the current project
+and launches that project's selected core. It does not hold project state or
+use a global core as a fallback for a missing or invalid selection. The
+development helper runs the manager for you. `.teamup/.gitignore` contains
+`*`, so the whole directory is ignored by Git by default. Each linked Git
+worktree is a separate Teamup project and must run `teamup init` independently.
+Do not delete `.teamup` with commands such as `git clean -fdx`: the binding
+reconnects this workspace
 to its existing room data.
 
 For a server that must remain reachable while every member is offline, use a
 runtime-only manual hold instead:
 
 ```sh
-teamup server up -d
+./scripts/dev.sh teamup server up -d
 ```
 
 The hold lasts only for that server process. It does not change the on-demand
@@ -82,17 +70,17 @@ Install any connectors you need. The dry run reports the files and adapter
 authorization first.
 
 ```sh
-teamup connector claude install --dry-run
-teamup connector claude install
+./scripts/dev.sh teamup connector claude install --dry-run
+./scripts/dev.sh teamup connector claude install
 
-teamup connector codex install --dry-run
-teamup connector codex install
+./scripts/dev.sh teamup connector codex install --dry-run
+./scripts/dev.sh teamup connector codex install
 
-teamup connector copilot install --dry-run
-teamup connector copilot install
+./scripts/dev.sh teamup connector copilot install --dry-run
+./scripts/dev.sh teamup connector copilot install
 
-teamup connector opencode install --dry-run
-teamup connector opencode install
+./scripts/dev.sh teamup connector opencode install --dry-run
+./scripts/dev.sh teamup connector opencode install
 ```
 
 The Claude command adds one ownership-marked `teamup` entry to `.mcp.json` and
@@ -144,10 +132,10 @@ rebinds the old member identity.
 Check the resulting setup:
 
 ```sh
-teamup diagnostics
-teamup chat members
-teamup chat channels
-teamup chat snapshot
+./scripts/dev.sh teamup diagnostics
+./scripts/dev.sh teamup chat members
+./scripts/dev.sh teamup chat channels
+./scripts/dev.sh teamup chat snapshot
 ```
 
 The first column of `members` and `channels` is the ID used by send commands.
@@ -164,7 +152,7 @@ Send to the human owner or another human recipient without a native delivery
 method:
 
 ```sh
-teamup chat send \
+./scripts/dev.sh teamup chat send \
   --channel chn_REPLACE_WITH_GLOBAL_ID \
   --to mem_REPLACE_WITH_HUMAN_ID \
   --text "Please review the current result."
@@ -173,7 +161,7 @@ teamup chat send \
 Send to an online Codex member using its advertised method:
 
 ```sh
-teamup chat send \
+./scripts/dev.sh teamup chat send \
   --channel chn_REPLACE_WITH_GLOBAL_ID \
   --to mem_REPLACE_WITH_CODEX_ID \
   --text "Please inspect the failing test." \
@@ -208,7 +196,7 @@ idle turn or the next safe active-turn tool boundary; Teamup succeeds only
 after the exact root hook observes it:
 
 ```sh
-teamup chat send \
+./scripts/dev.sh teamup chat send \
   --channel chn_REPLACE_WITH_GLOBAL_ID \
   --to mem_REPLACE_WITH_CLAUDE_ID \
   --text "Please inspect the latest result." \
@@ -223,7 +211,7 @@ method. Explicitly place a message in that fallback inbox without claiming
 native delivery:
 
 ```sh
-teamup chat send \
+./scripts/dev.sh teamup chat send \
   --channel chn_REPLACE_WITH_GLOBAL_ID \
   --to mem_REPLACE_WITH_CLAUDE_ID \
   --text "Read this when you next check Teamup." \
@@ -247,9 +235,9 @@ allowed.
 Read current state or follow new events:
 
 ```sh
-teamup chat history
-teamup chat inbox
-teamup chat watch
+./scripts/dev.sh teamup chat history
+./scripts/dev.sh teamup chat inbox
+./scripts/dev.sh teamup chat watch
 ```
 
 `watch` keeps the human client online until interrupted. Finite chat commands
@@ -259,11 +247,11 @@ Use `--json` for structured finite output and newline-delimited watch events.
 ## 5. Stop or remove integration
 
 ```sh
-teamup server down
-teamup connector claude uninstall
-teamup connector codex uninstall
-teamup connector copilot uninstall
-teamup connector opencode uninstall
+./scripts/dev.sh teamup server down
+./scripts/dev.sh teamup connector claude uninstall
+./scripts/dev.sh teamup connector codex uninstall
+./scripts/dev.sh teamup connector copilot uninstall
+./scripts/dev.sh teamup connector opencode uninstall
 ```
 
 `server down` does not change the on-demand setting, kill BYOC harnesses, or

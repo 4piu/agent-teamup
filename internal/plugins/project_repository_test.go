@@ -119,9 +119,7 @@ func TestProjectRepositoryRejectsPermissionApprovalDrift(t *testing.T) {
 	mutateStatusManifest(t, fixture.manifest, func(document map[string]any) {
 		document["requested_permissions"] = []string{"service.publish", "events.read"}
 	})
-	if _, err := fixture.registry.Register(context.Background(), fixture.manifest, false); err != nil {
-		t.Fatal(err)
-	}
+	selectTestBundle(t, fixture.registry, fixture.manifest)
 	_, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
 		ApprovedPermissions: projectRepositoryPermissions(),
 	})
@@ -332,10 +330,8 @@ func newProjectRepositoryFixture(t *testing.T) *projectRepositoryFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest, _ := writeRegistryTestManifest(t, filepath.Join(t.TempDir(), "plugin"), projectRepositoryPluginID, "1.0.0", "")
-	if _, err := registry.Register(context.Background(), manifest, false); err != nil {
-		t.Fatal(err)
-	}
+	manifest, _ := writeRegistryTestManifest(t, testManagedBundleDirectory(registry.root, projectRepositoryPluginID, "1.0.0"), projectRepositoryPluginID, "1.0.0", "")
+	selectTestBundle(t, registry, manifest)
 	now := time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC)
 	sessionID := generatePluginTestID(t, "ses", 0x32)
 	const serverInstanceID = "server-test-instance"

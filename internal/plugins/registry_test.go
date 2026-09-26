@@ -24,12 +24,9 @@ func TestProjectSelectionIsLocalAndDoesNotExecute(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(t.TempDir(), "started")
-	manifest, executable := writeRegistryTestManifest(t, filepath.Join(t.TempDir(), "plugin"), "fixture.service", "1.0.0", marker)
-	result, err := first.Register(context.Background(), manifest, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.Changed || result.Registration.Revision != 1 || result.Registration.ManifestSHA256 == "" {
+	manifest, executable := writeRegistryTestManifest(t, testManagedBundleDirectory(firstRoot, "fixture.service", "1.0.0"), "fixture.service", "1.0.0", marker)
+	result := selectTestBundle(t, first, manifest)
+	if result.Revision != 1 || result.ManifestSHA256 == "" {
 		t.Fatalf("selection = %#v", result)
 	}
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
@@ -45,8 +42,8 @@ func TestProjectSelectionIsLocalAndDoesNotExecute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if selected := document.Plugins["fixture.service"]; selected.Source != "external" || selected.Manifest != manifest ||
-		selected.ManifestSHA256 != result.Registration.ManifestSHA256 {
+	if selected := document.Plugins["fixture.service"]; selected.Source != "local" || selected.Manifest != filepath.Join(".teamup", "plugins", "fixture.service", "1.0.0", strings.Repeat("a", 64), "manifest.json") ||
+		selected.ManifestSHA256 != result.ManifestSHA256 {
 		t.Fatalf("toolchain selection = %#v", selected)
 	}
 	if _, err := first.Unregister(context.Background(), "fixture.service"); err != nil {
@@ -54,54 +51,45 @@ func TestProjectSelectionIsLocalAndDoesNotExecute(t *testing.T) {
 	}
 	for _, path := range []string{manifest, executable} {
 		if _, err := os.Stat(path); err != nil {
-			t.Fatalf("unselect removed external file %s: %v", path, err)
+			t.Fatalf("unselect removed bundle file %s: %v", path, err)
 		}
 	}
 }
 
 func TestProjectSelectionRevisionAndExplicitReplacement(t *testing.T) {
-	registry, err := NewProjectRegistry(privateRegistryDirectory(t), noProjectReferences())
+	root := privateRegistryDirectory(t)
+	registry, err := NewProjectRegistry(root, noProjectReferences())
 	if err != nil {
 		t.Fatal(err)
 	}
-	one, _ := writeRegistryTestManifest(t, filepath.Join(t.TempDir(), "one"), "fixture.service", "1.0.0", "")
-	two, _ := writeRegistryTestManifest(t, filepath.Join(t.TempDir(), "two"), "fixture.service", "2.0.0", "")
-	initial, err := registry.Register(context.Background(), one, false)
-	if err != nil {
-		t.Fatal(err)
+	one, _ := writeRegistryTestManifest(t, testManagedBundleDirectory(root, "fixture.service", "1.0.0"), "fixture.service", "1.0.0", "")
+	two, _ := writeRegistryTestManifest(t, testManagedBundleDirectory(root, "fixture.service", "2.0.0"), "fixture.service", "2.0.0", "")
+	initial := selectTestBundle(t, registry, one)
+	replayed := selectTestBundle(t, registry, one)
+	if replayed.Revision != initial.Revision {
+		t.Fatalf("idempotent selection = %#v", replayed)
 	}
-	replayed, err := registry.Register(context.Background(), one, false)
-	if err != nil || replayed.Changed || replayed.Registration.Revision != initial.Registration.Revision {
-		t.Fatalf("idempotent selection = %#v, %v", replayed, err)
+	replaced := selectTestBundle(t, registry, two)
+	if replaced.Revision != 2 {
+		t.Fatalf("replacement = %#v", replaced)
 	}
-	if _, err := registry.Register(context.Background(), two, false); !errors.Is(err, ErrRegistrationConflict) {
-		t.Fatalf("implicit replacement error = %v", err)
-	}
-	replaced, err := registry.Register(context.Background(), two, true)
-	if err != nil || replaced.Registration.Revision != 2 {
-		t.Fatalf("replacement = %#v, %v", replaced, err)
-	}
-	back, err := registry.Register(context.Background(), one, true)
-	if err != nil || back.Registration.Revision != 3 {
-		t.Fatalf("A-B-A revision = %#v, %v", back, err)
+	back := selectTestBundle(t, registry, one)
+	if back.Revision != 3 {
+		t.Fatalf("A-B-A revision = %#v", back)
 	}
 	if _, err := registry.Unregister(context.Background(), "fixture.service"); err != nil {
 		t.Fatal(err)
 	}
-	selectedAgain, err := registry.Register(context.Background(), one, false)
-	if err != nil || selectedAgain.Registration.Revision != 4 {
-		t.Fatalf("remove-reselect revision = %#v, %v", selectedAgain, err)
+	selectedAgain := selectTestBundle(t, registry, one)
+	if selectedAgain.Revision != 4 {
+		t.Fatalf("remove-reselect revision = %#v", selectedAgain)
 	}
 }
 
 func TestManagedSelectionVerifiesExecutableIdentity(t *testing.T) {
 	root := privateRegistryDirectory(t)
 	bundle := filepath.Join(root, ".teamup", "plugins", "fixture.service", "1.0.0", strings.Repeat("a", 64))
-	manifestPath, executablePath := writeRegistryTestManifest(t, bundle, "fixture.service", "1.0.0", "")
-	managedManifest := filepath.Join(bundle, "manifest.json")
-	if err := os.Rename(manifestPath, managedManifest); err != nil {
-		t.Fatal(err)
-	}
+	managedManifest, executablePath := writeRegistryTestManifest(t, bundle, "fixture.service", "1.0.0", "")
 	manifestHash, err := toolchain.SHA256File(managedManifest)
 	if err != nil {
 		t.Fatal(err)
@@ -139,14 +127,13 @@ func TestManagedSelectionVerifiesExecutableIdentity(t *testing.T) {
 }
 
 func TestProjectSelectionFingerprintDriftFailsClosed(t *testing.T) {
-	registry, err := NewProjectRegistry(privateRegistryDirectory(t), noProjectReferences())
+	root := privateRegistryDirectory(t)
+	registry, err := NewProjectRegistry(root, noProjectReferences())
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest, _ := writeRegistryTestManifest(t, filepath.Join(t.TempDir(), "plugin"), "fixture.service", "1.0.0", "")
-	if _, err := registry.Register(context.Background(), manifest, false); err != nil {
-		t.Fatal(err)
-	}
+	manifest, _ := writeRegistryTestManifest(t, testManagedBundleDirectory(root, "fixture.service", "1.0.0"), "fixture.service", "1.0.0", "")
+	selectTestBundle(t, registry, manifest)
 	data, err := os.ReadFile(manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -173,9 +160,9 @@ func TestProjectSelectionFingerprintDriftFailsClosed(t *testing.T) {
 	if err := registry.WithRegistration(context.Background(), "fixture.service", func(Registration) error { return nil }); !errors.Is(err, ErrSelectionChanged) {
 		t.Fatalf("drifted selection was trusted: %v", err)
 	}
-	updated, err := registry.Register(context.Background(), manifest, false)
-	if err != nil || updated.Registration.Revision != 2 {
-		t.Fatalf("explicit reselection = %#v, %v", updated, err)
+	updated := selectTestBundle(t, registry, manifest)
+	if updated.Revision != 2 {
+		t.Fatalf("explicit reselection = %#v", updated)
 	}
 }
 
@@ -185,12 +172,15 @@ func TestProjectSelectionRemovalChecksOnlyProjectReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest, _ := writeRegistryTestManifest(t, filepath.Join(t.TempDir(), "plugin"), "fixture.service", "1.0.0", "")
-	if _, err := registry.Register(context.Background(), manifest, false); err != nil {
+	manifest, _ := writeRegistryTestManifest(t, testManagedBundleDirectory(root, "fixture.service", "1.0.0"), "fixture.service", "1.0.0", "")
+	// Seed the selection without invoking the blocking checker.
+	seedRegistry, err := NewProjectRegistry(root, noProjectReferences())
+	if err != nil {
 		t.Fatal(err)
 	}
-	secondManifest, _ := writeRegistryTestManifest(t, filepath.Join(t.TempDir(), "second"), "fixture.service", "2.0.0", "")
-	if _, err := registry.Register(context.Background(), secondManifest, true); !errors.Is(err, ErrPluginStillEnabled) {
+	selectTestBundle(t, seedRegistry, manifest)
+	secondManifest, _ := writeRegistryTestManifest(t, testManagedBundleDirectory(root, "fixture.service", "2.0.0"), "fixture.service", "2.0.0", "")
+	if err := replaceTestBundle(registry, secondManifest); !errors.Is(err, ErrPluginStillEnabled) {
 		t.Fatalf("enabled selection replacement error = %v", err)
 	}
 	if _, err := registry.Unregister(context.Background(), "fixture.service"); !errors.Is(err, ErrPluginStillEnabled) {
@@ -253,6 +243,61 @@ func noProjectReferences() ReferenceChecker {
 	return ReferenceCheckerFunc(func(context.Context, string) error { return nil })
 }
 
+func testManagedBundleDirectory(root, pluginID, version string) string {
+	return filepath.Join(root, ".teamup", "plugins", pluginID, version, strings.Repeat("a", 64))
+}
+
+// selectTestBundle simulates the installer's project-local selection for tests
+// of the registry and runtime. Production selection is owned by plugininstall.
+func selectTestBundle(t *testing.T, registry *Registry, manifestPath string) Registration {
+	t.Helper()
+	if err := replaceTestBundle(registry, manifestPath); err != nil {
+		t.Fatal(err)
+	}
+	manifest, _, err := loadManifestSnapshot(manifestPath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registration, err := registry.Get(context.Background(), manifest.PluginID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return registration
+}
+
+func replaceTestBundle(registry *Registry, manifestPath string) error {
+	manifest, fingerprint, err := loadManifestSnapshot(manifestPath, false)
+	if err != nil {
+		return err
+	}
+	relative, err := filepath.Rel(registry.root, manifest.Path)
+	if err != nil || !strings.HasPrefix(relative, filepath.Join(".teamup", "plugins")+string(filepath.Separator)) {
+		return errors.New("test manifest must be in a managed bundle")
+	}
+	executableSHA, err := toolchain.SHA256File(manifest.Entrypoint.Executable)
+	if err != nil {
+		return err
+	}
+	return toolchain.Update(registry.root, func(document *toolchain.Document) error {
+		current, exists := document.Plugins[manifest.PluginID]
+		if exists && (current.Manifest != relative || current.ManifestSHA256 != fingerprint || current.ExecutableSHA256 != executableSHA || current.Version != manifest.PluginVersion) {
+			if err := registry.references.CheckPluginUnreferenced(context.Background(), manifest.PluginID); err != nil {
+				return err
+			}
+		}
+		if exists && current.Manifest == relative && current.ManifestSHA256 == fingerprint && current.ExecutableSHA256 == executableSHA && current.Version == manifest.PluginVersion {
+			return nil
+		}
+		revision := document.PluginRevisions[manifest.PluginID] + 1
+		document.PluginRevisions[manifest.PluginID] = revision
+		document.Plugins[manifest.PluginID] = toolchain.Plugin{
+			Source: "local", Version: manifest.PluginVersion, Revision: revision,
+			Manifest: relative, ManifestSHA256: fingerprint, ExecutableSHA256: executableSHA,
+		}
+		return nil
+	})
+}
+
 func writeRegistryTestManifest(t *testing.T, directory, pluginID, version, marker string) (string, string) {
 	t.Helper()
 	if err := os.MkdirAll(directory, 0o700); err != nil {
@@ -279,7 +324,7 @@ func writeRegistryTestManifest(t *testing.T, directory, pluginID, version, marke
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest := filepath.Join(directory, "plugin.json")
+	manifest := filepath.Join(directory, "manifest.json")
 	if err := os.WriteFile(manifest, data, 0o600); err != nil {
 		t.Fatal(err)
 	}

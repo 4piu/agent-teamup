@@ -1,0 +1,113 @@
+# Develop Teamup from source
+
+The development helper builds Teamup in this checkout without installing a
+development executable in your home directory. It keeps generated files under
+the ignored `build/dev` directory. Run these commands from the repository root
+with Go installed. Building the Web UI also requires Node.js and npm.
+
+## Prepare a project
+
+```sh
+./scripts/dev.sh bootstrap
+./scripts/dev.sh teamup diagnostics
+```
+
+`bootstrap` builds the `teamup` manager and `teamup-core` server, initializes
+the current directory if necessary, installs the core in `.teamup`, and turns
+on on-demand startup for a new project. It does not change an existing
+project's on-demand preference. The helper targets the invoking working
+directory by default. From the source checkout, target another project with:
+
+```sh
+./scripts/dev.sh --project /path/to/project bootstrap
+./scripts/dev.sh --project /path/to/project teamup diagnostics
+```
+
+Paths supplied to `--project` may be relative to the current directory. Use
+the same option with later project commands. The `teamup` wrapper runs the
+development manager against the chosen project, so you do not need to adjust
+`PATH` or locate the generated executable:
+
+```sh
+./scripts/dev.sh teamup help
+./scripts/dev.sh teamup connector codex install
+./scripts/dev.sh teamup chat members
+```
+
+If you change the manager or core source, stop the project server and close
+active connector sessions before running `bootstrap` again; Teamup refuses to
+replace a core while they are active. The stable core path stays the same, but
+check connector compatibility before resuming a harness. Room data remains
+under `.teamup`, and rebuilding does not intentionally create a new room.
+Breaking source changes may reject an older development room database; back
+up `.teamup` before upgrading and see the [recovery guide](recovery.md) if
+startup fails.
+
+## Build and install optional plugins
+
+Choose `session-manager`, `webui`, or `discord-bridge`. A plugin build produces
+a ready-to-install bundle with its manifest, executable, and third-party
+notices. You do not need to copy these files or select a manifest yourself:
+
+```sh
+./scripts/dev.sh build-plugin session-manager
+./scripts/dev.sh install-plugin session-manager
+./scripts/dev.sh teamup server up -d
+./scripts/dev.sh teamup enable teamup.session-manager
+./scripts/dev.sh teamup worker options
+```
+
+`build-plugin` prints the bundle directory under `build/dev/bundles/`.
+`install-plugin` builds that bundle and installs an independent copy into the
+chosen project's `.teamup/plugins` directory; it does not enable the plugin.
+To try the Web UI:
+
+```sh
+./scripts/dev.sh install-plugin webui
+./scripts/dev.sh teamup webui
+```
+
+The Web UI plugin build automatically runs its npm install and frontend build
+before compiling the Go executable. You need no separate asset step. The
+Discord bridge also needs your own Discord bot and private settings; follow
+the [plugins guide](plugins.md) before enabling it.
+
+For supported managed harnesses, the helper can also generate the redacted
+reference needed to enroll an existing conversation:
+
+```sh
+./scripts/dev.sh reference copilot REPLACE_WITH_NATIVE_SESSION_UUID
+```
+
+The command builds the session-manager development bundle and runs its
+reference utility; it does not create or enroll a worker. See the
+[plugins guide](plugins.md) for enrollment.
+
+To install a plugin into another project, pass `--project` before the helper
+command:
+
+```sh
+./scripts/dev.sh --project /path/to/project bootstrap
+./scripts/dev.sh --project /path/to/project install-plugin webui
+./scripts/dev.sh --project /path/to/project teamup webui
+```
+
+An already enabled service must be disabled before replacing its installed
+bundle. After installing the updated bundle, enable it explicitly again;
+Teamup does not silently restart a running service.
+
+## Check and clean development builds
+
+```sh
+go vet ./...
+go test ./...
+./scripts/dev.sh clean
+```
+
+`clean` removes only generated files under this checkout's `build/dev`. It
+does not remove a project's `.teamup` state or its installed plugin copies.
+To preview a project's complete Teamup cleanup, use
+`./scripts/dev.sh teamup destroy --dry-run` before `destroy`.
+
+For packaging and command details beyond the helper, run
+`./scripts/dev.sh teamup help install` or the relevant contextual help page.

@@ -462,9 +462,6 @@ func (plan *Plan) inventory(ctx context.Context) error {
 	}
 	if pin != nil {
 		for id, selected := range pin.Plugins {
-			if selected.Source == "external" {
-				continue
-			}
 			manifestPath := filepath.Join(plan.Root, selected.Manifest)
 			var matched bool
 			for _, bundle := range ownedBundles.Bundles {

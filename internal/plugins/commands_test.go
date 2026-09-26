@@ -581,9 +581,7 @@ func newServiceCommandFixture(t *testing.T) (*projectRepositoryFixture, *Host, S
 			},
 		}}
 	})
-	if _, err := fixture.registry.Register(context.Background(), fixture.manifest, true); err != nil {
-		t.Fatal(err)
-	}
+	selectTestBundle(t, fixture.registry, fixture.manifest)
 	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
 		ApprovedPermissions: []Permission{PermissionServiceCommands, PermissionServicePublish},
 	}); err != nil {

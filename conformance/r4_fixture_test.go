@@ -21,7 +21,7 @@ import (
 )
 
 type conformanceHarness struct {
-	root, teamup, fixture string
+	root, teamup, manager, fixture string
 	env                   []string
 }
 
@@ -29,8 +29,10 @@ func newConformanceHarness(t *testing.T) *conformanceHarness {
 	t.Helper()
 	root := t.TempDir()
 	teamup := filepath.Join(root, "teamup")
+	manager := filepath.Join(root, "teamup-manager")
 	fixture := filepath.Join(root, "fixture-connector")
 	buildBinary(t, "..", teamup, "./cmd/teamup-core")
+	buildBinary(t, "..", manager, "./cmd/teamup")
 	buildBinary(t, filepath.Join("fixture-connector"), fixture, ".")
 	home := filepath.Join(root, "home")
 	runtimeDir, err := os.MkdirTemp("", "teamup-r4-")
@@ -57,7 +59,28 @@ func newConformanceHarness(t *testing.T) *conformanceHarness {
 		"TEAMUP_TEST_EFFECT_DRAIN=500ms",
 		"TEAMUP_TEST_SHUTDOWN_BUDGET=1200ms",
 	)
-	return &conformanceHarness{root: root, teamup: teamup, fixture: fixture, env: env}
+	return &conformanceHarness{root: root, teamup: teamup, manager: manager, fixture: fixture, env: env}
+}
+
+// installBundle selects a complete local bundle through the public manager.
+// Most process fixtures generate their manifest and binary in a private test
+// directory; notices are added here so that directory is installable as-is.
+func (harness *conformanceHarness) installBundle(t *testing.T, project, manifestPath string) {
+	t.Helper()
+	bundle := filepath.Dir(manifestPath)
+	notices := filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt")
+	if _, err := os.Lstat(notices); os.IsNotExist(err) {
+		if err := os.WriteFile(notices, []byte("Test fixture has no third-party dependencies.\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(harness.manager, "install", bundle)
+	command.Dir, command.Env = project, harness.env
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("install fixture bundle %s: %v\n%s", bundle, err, output)
+	}
 }
 
 func buildBinary(t *testing.T, directory, output string, target ...string) {

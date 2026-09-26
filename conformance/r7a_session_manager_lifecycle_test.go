@@ -40,7 +40,7 @@ func TestR7ASessionManagerEnableWithoutPrewrittenConfig(t *testing.T) {
 		t.Fatalf("active config was prewritten: %v", err)
 	}
 	harness.run(t, project, "server", "up", "-d")
-	harness.run(t, project, "plugin", "select", manifestPath, "--json")
+	harness.installBundle(t, project, manifestPath)
 	enabled := harness.run(t, project, "plugin", "enable", "teamup.session-manager", "--json")
 	serviceID := serviceIDFromEnablement(t, enabled)
 	api := harness.api(t, project)
@@ -94,7 +94,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	)
 	project := harness.project(t, "managed-codex")
 	harness.run(t, project, "server", "up", "-d")
-	harness.run(t, project, "plugin", "select", manifestPath, "--json")
+	harness.installBundle(t, project, manifestPath)
 	configPath := filepath.Join(pluginDirectory, "config.json")
 	configDocument := map[string]any{
 		"format_version": 1,

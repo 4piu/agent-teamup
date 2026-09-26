@@ -192,7 +192,7 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 	t.Helper()
 	checks := map[string][]string{
 		"docs/quick-team.md": {
-			"teamup init /absolute/path/to/project", "teamup install \"$build_dir/teamup-core\"", "teamup server up -d",
+			"./scripts/dev.sh bootstrap", "./scripts/dev.sh teamup server up -d",
 			"teamup connector codex install --dry-run", "teamup connector copilot install --dry-run",
 			"teamup connector opencode install --dry-run",
 			"teamup chat members", "teamup chat channels", "teamup chat send", "teamup chat watch",
@@ -203,11 +203,15 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 			".teamup/data/room.sqlite3",
 		},
 		"docs/plugins.md": {
-			"teamup install /absolute/path/to/unpacked-bundle", "teamup plugin select", "--replace",
+			"./scripts/dev.sh install-plugin session-manager", "./scripts/dev.sh install-plugin webui",
 			"teamup webui", "teamup enable teamup.session-manager",
 			"teamup service operations teamup.session-manager",
 			"teamup enable teamup.discord-bridge", "teamup server up -d",
 			"teamup plugin remove teamup.session-manager",
+		},
+		"docs/development.md": {
+			"./scripts/dev.sh bootstrap", "./scripts/dev.sh build-plugin session-manager",
+			"./scripts/dev.sh install-plugin session-manager", "./scripts/dev.sh clean",
 		},
 	}
 	for relative, required := range checks {

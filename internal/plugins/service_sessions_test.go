@@ -129,9 +129,7 @@ func TestEnablementChangeAtomicallyFencesServiceSession(t *testing.T) {
 	mutateStatusManifest(t, fixture.manifest, func(document map[string]any) {
 		document["resource_disclosures"] = map[string]any{"change": "explicitly reapproved"}
 	})
-	if _, err := fixture.registry.Register(ctx, fixture.manifest, false); err != nil {
-		t.Fatal(err)
-	}
+	selectTestBundle(t, fixture.registry, fixture.manifest)
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
 		ExpectedRevision: 1, ApprovedPermissions: projectRepositoryPermissions(),
 	}); err != nil {

@@ -19,9 +19,7 @@ func TestManagedAdapterGrantIsLiveAndIndependentOfBYOC(t *testing.T) {
 			"subject_namespace": adapter.SubjectNamespace,
 		}}
 	})
-	if _, err := fixture.registry.Register(ctx, fixture.manifest, false); err != nil {
-		t.Fatal(err)
-	}
+	selectTestBundle(t, fixture.registry, fixture.manifest)
 	called := 0
 	issue := func() error { called++; return nil }
 	if err := fixture.repository.AdmitAgentBootstrap(ctx, adapter, false, issue); !errors.Is(err, chat.ErrForbidden) || called != 0 {
@@ -56,9 +54,7 @@ func TestManagedAdmissionAndDisableCommitSerialize(t *testing.T) {
 			"subject_namespace": adapter.SubjectNamespace,
 		}}
 	})
-	if _, err := fixture.registry.Register(ctx, fixture.manifest, false); err != nil {
-		t.Fatal(err)
-	}
+	selectTestBundle(t, fixture.registry, fixture.manifest)
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
 		ApprovedPermissions: projectRepositoryPermissions(), ApprovedManagedAdapters: []ManagedAdapter{adapter},
 	}); err != nil {
