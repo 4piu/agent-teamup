@@ -102,14 +102,14 @@ rm -r -- "$dev_bundle"
 
 Substitute the Web UI or Discord bridge module and binary to install either
 of those. A local bundle needs the manifest, executable, and third-party
-notices; `LICENSE` is optional. Official release bundles still include the
-selected project license. `teamup install` copies the exact files into the
-project and does not enable a service.
+notices; `LICENSE` is optional. When supplied, it is retained in release
+archives too. `teamup install` copies the exact files into the project and
+does not enable a service.
 
-Public release artifacts remain unpublished until the repository has an
-owner-selected license. The standalone manager supports local bundles,
-explicit HTTPS archives, and first-party release selectors such as
-`core@latest` once releases exist. It obtains first-party checksums itself;
+No public release artifacts have been published yet. The standalone manager
+supports local bundles, explicit HTTPS archives, and first-party release
+selectors such as `core@latest` once releases exist. It obtains first-party
+checksums itself;
 `--sha256` is optional for an explicit URL. Without an independently obtained
 checksum, the manager pins the downloaded hash but cannot independently
 authenticate the publisher. The source-checkout `scripts/install.sh` remains
@@ -178,8 +178,8 @@ teamup licenses
 ```
 
 The generated inventory follows the packages actually linked into the base
-command. It is separate from Teamup's own project license, which must be
-selected before publication.
+command. It is separate from any project license the publisher chooses to
+include; packaging does not require one.
 
 The current chat client surface is available under `teamup chat`: `members`,
 `channels`, `snapshot`, `history`, `inbox`, `show`, `acknowledge`, `send`, and

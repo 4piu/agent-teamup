@@ -40,7 +40,7 @@ type pluginReleaseEntry struct {
 	data   []byte
 }
 
-func TestR8PluginReleaseBuilderRequiresProjectLicense(t *testing.T) {
+func TestR8PluginReleaseBuilderRejectsNonFileLicense(t *testing.T) {
 	repository := gitOutput(t, "rev-parse", "--show-toplevel")
 	root := t.TempDir()
 	source := filepath.Join(root, "source")
@@ -48,7 +48,18 @@ func TestR8PluginReleaseBuilderRequiresProjectLicense(t *testing.T) {
 		t.Fatal(err)
 	}
 	exportGitHead(t, repository, source)
-	if err := os.Remove(filepath.Join(source, "LICENSE")); err != nil && !os.IsNotExist(err) {
+	licensePath := filepath.Join(source, "LICENSE")
+	if err := os.Remove(licensePath); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(licensePath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	currentBuilder, err := os.ReadFile(filepath.Join(repository, "scripts", "build-plugin-release.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "scripts", "build-plugin-release.sh"), currentBuilder, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	outputDirectory := filepath.Join(root, "output")
@@ -56,11 +67,11 @@ func TestR8PluginReleaseBuilderRequiresProjectLicense(t *testing.T) {
 		"session-manager", "0.0.0-conformance", strings.Repeat("0", 40), "0", outputDirectory)
 	builder.Dir = source
 	output, err := builder.CombinedOutput()
-	if err == nil || !bytes.Contains(output, []byte("repository LICENSE must exist")) {
-		t.Fatalf("missing project license result: err=%v\n%s", err, output)
+	if err == nil || !bytes.Contains(output, []byte("repository LICENSE must be a regular file when present")) {
+		t.Fatalf("non-file license result: err=%v\n%s", err, output)
 	}
 	if _, err := os.Stat(outputDirectory); !os.IsNotExist(err) {
-		t.Fatalf("missing-license build created output directory: %v", err)
+		t.Fatalf("invalid-license build created output directory: %v", err)
 	}
 }
 
@@ -98,8 +109,8 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			first := buildPluginReleaseFromExport(t, repository, test.name, test.binary, version, commit, epochText)
-			second := buildPluginReleaseFromExport(t, repository, test.name, test.binary, version, commit, epochText)
+			first := buildPluginReleaseFromExport(t, repository, test.name, test.binary, version, commit, epochText, false)
+			second := buildPluginReleaseFromExport(t, repository, test.name, test.binary, version, commit, epochText, false)
 			if !bytes.Equal(first.archive, second.archive) {
 				t.Fatal("identical plugin release inputs produced different archive bytes")
 			}
@@ -107,7 +118,6 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 			bundle := fmt.Sprintf("%s_%s_linux_amd64", test.binary, version)
 			wantNames := []string{
 				bundle + "/",
-				bundle + "/LICENSE",
 				bundle + "/THIRD_PARTY_NOTICES.txt",
 				bundle + "/manifest.json",
 				bundle + "/" + test.binary,
@@ -130,7 +140,7 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 			if entries[bundle+"/"].header.Typeflag != tar.TypeDir || entries[bundle+"/"].header.Mode != 0o755 {
 				t.Fatalf("bundle directory metadata = %#v", entries[bundle+"/"].header)
 			}
-			for _, name := range []string{"LICENSE", "THIRD_PARTY_NOTICES.txt", "manifest.json"} {
+			for _, name := range []string{"THIRD_PARTY_NOTICES.txt", "manifest.json"} {
 				entry := entries[bundle+"/"+name]
 				if entry.header.Typeflag != tar.TypeReg || entry.header.Mode != 0o644 || len(entry.data) == 0 {
 					t.Fatalf("data entry %s has type=%d mode=%#o bytes=%d", name, entry.header.Typeflag, entry.header.Mode, len(entry.data))
@@ -145,8 +155,8 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 			if err := json.Unmarshal(entries[bundle+"/manifest.json"].data, &manifest); err != nil {
 				t.Fatalf("decode release manifest: %v", err)
 			}
-			if manifest.ManifestVersion != 1 || manifest.PluginID != test.pluginID || manifest.ComponentKind != test.kind ||
-				manifest.PluginVersion != version || manifest.Protocol.Min != 1 || manifest.Protocol.Max != 1 ||
+			if manifest.ManifestVersion != 2 || manifest.PluginID != test.pluginID || manifest.ComponentKind != test.kind ||
+				manifest.PluginVersion != version || manifest.Protocol.Min != 2 || manifest.Protocol.Max != 2 ||
 				manifest.Entrypoint.Executable != test.binary || manifest.Entrypoint.Arguments == nil {
 				t.Fatalf("unexpected release manifest: %#v", manifest)
 			}
@@ -156,7 +166,7 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 			if err := os.Mkdir(bundleRoot, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			for _, name := range []string{"LICENSE", "THIRD_PARTY_NOTICES.txt", "manifest.json", test.binary} {
+			for _, name := range []string{"THIRD_PARTY_NOTICES.txt", "manifest.json", test.binary} {
 				entry := entries[bundle+"/"+name]
 				if err := os.WriteFile(filepath.Join(bundleRoot, name), entry.data, os.FileMode(entry.header.Mode)); err != nil {
 					t.Fatal(err)
@@ -179,6 +189,19 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 			}
 		})
 	}
+	t.Run("session-manager-with-license", func(t *testing.T) {
+		withLicense := buildPluginReleaseFromExport(t, repository, "session-manager", "teamup-session-manager", version, commit, epochText, true)
+		bundle := fmt.Sprintf("teamup-session-manager_%s_linux_amd64", version)
+		for _, entry := range withLicense.entries {
+			if entry.header.Name == bundle+"/LICENSE" {
+				if entry.header.Typeflag != tar.TypeReg || entry.header.Mode != 0o644 || len(entry.data) == 0 {
+					t.Fatalf("included license metadata or content invalid: %#v", entry.header)
+				}
+				return
+			}
+		}
+		t.Fatal("provided license missing from release archive")
+	})
 }
 
 type builtPluginRelease struct {
@@ -186,7 +209,7 @@ type builtPluginRelease struct {
 	entries []pluginReleaseEntry
 }
 
-func buildPluginReleaseFromExport(t *testing.T, repository, plugin, binary, version, commit, epoch string) builtPluginRelease {
+func buildPluginReleaseFromExport(t *testing.T, repository, plugin, binary, version, commit, epoch string, includeLicense bool) builtPluginRelease {
 	t.Helper()
 	root := t.TempDir()
 	source := filepath.Join(root, "source")
@@ -194,7 +217,19 @@ func buildPluginReleaseFromExport(t *testing.T, repository, plugin, binary, vers
 		t.Fatal(err)
 	}
 	exportGitHead(t, repository, source)
-	if err := os.WriteFile(filepath.Join(source, "LICENSE"), []byte("Teamup conformance fixture license; not for distribution.\n"), 0o644); err != nil {
+	currentBuilder, err := os.ReadFile(filepath.Join(repository, "scripts", "build-plugin-release.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "scripts", "build-plugin-release.sh"), currentBuilder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	licensePath := filepath.Join(source, "LICENSE")
+	if includeLicense {
+		if err := os.WriteFile(licensePath, []byte("Teamup conformance fixture license; not for distribution.\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.Remove(licensePath); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	outputDirectory := filepath.Join(root, "output")

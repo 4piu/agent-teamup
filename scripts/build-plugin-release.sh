@@ -13,8 +13,8 @@ VERSION must be an unprefixed semantic version such as 1.2.3 or 1.2.3-rc.1.
 COMMIT must be the full lowercase 40-character Git commit.
 SOURCE_DATE_EPOCH must be that commit's non-negative Unix timestamp.
 
-The repository root must contain the selected project LICENSE. Official
-artifacts require every exact declared toolchain. Set
+If the repository root contains a LICENSE, it is included in the archive.
+Official artifacts require every exact declared toolchain. Set
 TEAMUP_RELEASE_ALLOW_TOOLCHAIN_MISMATCH=1 only for local conformance testing;
 artifacts produced with that override are not eligible for publication.
 EOF
@@ -73,8 +73,12 @@ license_source=$repo_dir/LICENSE
 [[ -f $manifest_source ]] || fail "cannot locate plugin manifest: $plugin"
 [[ -s $notice_source && -f $notice_source ]] ||
   fail "plugin third-party notice inventory is missing: $notice_source"
-[[ -s $license_source && -f $license_source ]] ||
-  fail "repository LICENSE must exist before completing a plugin archive"
+include_license=0
+if [[ -e $license_source || -L $license_source ]]; then
+  [[ -f $license_source ]] ||
+    fail "repository LICENSE must be a regular file when present"
+  include_license=1
+fi
 
 for command_name in go date install tar gzip sha256sum file ldd mktemp cmp cp sed grep awk; do
   command -v "$command_name" >/dev/null 2>&1 || fail "required command not found: $command_name"
@@ -183,7 +187,9 @@ sed "s/\"plugin_version\": \"0.1.0-dev\"/\"plugin_version\": \"$version\"/" \
     "$manifest" "$plugin_id" "$component_kind" "$version" "$binary_name"
 ) || fail "stamped manifest failed strict release validation"
 
-install -m 0644 -- "$license_source" "$stage_dir/LICENSE"
+if [[ $include_license == 1 ]]; then
+  install -m 0644 -- "$license_source" "$stage_dir/LICENSE"
+fi
 install -m 0644 -- "$notice_source" "$stage_dir/THIRD_PARTY_NOTICES.txt"
 chmod 0644 -- "$manifest"
 
