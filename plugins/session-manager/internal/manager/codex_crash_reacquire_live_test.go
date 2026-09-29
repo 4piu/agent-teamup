@@ -114,7 +114,7 @@ func TestLiveCodexManagerCrashReacquire(t *testing.T) {
 		"TEAMUP_TEST_CODEX_FULL_CRASH_PROJECT="+projectID,
 		"TEAMUP_TEST_CODEX_FULL_CRASH_STATE="+statePath,
 		"TEAMUP_TEST_CODEX_FULL_CRASH_MANAGER="+managerBinary,
-		"TEAMUP_TEST_CODEX_FULL_CRASH_TEAMUP="+teamupBinary,
+		"TEAMUP_TEST_CODEX_FULL_CRASH_TEAMUP="+selectedLiveCoreBinary(workspace),
 		"TEAMUP_TEST_CODEX_FULL_CRASH_CODEX="+codexBinary,
 		"TEAMUP_TEST_CODEX_FULL_CRASH_WORKSPACE="+workspace,
 		"TEAMUP_TEST_CODEX_FULL_CRASH_MODEL="+model,
@@ -197,7 +197,7 @@ func TestLiveCodexManagerCrashReacquire(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer state.Close()
-	document := fullCrashDocument(statePath, workspace, codexBinary, teamupBinary, model)
+	document := fullCrashDocument(statePath, workspace, codexBinary, selectedLiveCoreBinary(workspace), model)
 	runtime, err := NewLocalCodexRuntime(managerBinary, os.Environ(), statePath)
 	if err != nil {
 		t.Fatal(err)
@@ -316,7 +316,7 @@ func TestCodexFullCrashOwnerHelper(t *testing.T) {
 
 func fullCrashDocument(statePath, workspace, codexBinary, teamupBinary, model string) config.Document {
 	return config.Document{
-		FormatVersion: config.FormatVersion, StatePath: statePath,
+		FormatVersion: config.FormatVersion, StatePath: statePath, Workspace: workspace,
 		Profiles: map[string]config.Profile{"codex-crash-live": {
 			Adapter:   config.CodexAdapterID,
 			Workspace: workspace, CodexBinary: codexBinary, TeamupBinary: teamupBinary,

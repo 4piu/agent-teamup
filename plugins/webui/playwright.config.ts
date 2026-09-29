@@ -5,6 +5,8 @@ export default defineConfig({
   timeout: 30_000,
   expect: {timeout: 5_000},
   fullyParallel: false,
+  // Both viewport projects share one mutable mock server; serialize them.
+  workers: 1,
   use: {
     baseURL: "http://127.0.0.1:4179/test-launch/",
     browserName: "chromium",

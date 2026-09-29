@@ -98,10 +98,10 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 		model = "gpt-5.6-luna"
 	}
 	document := config.Document{
-		FormatVersion: config.FormatVersion, StatePath: statePath,
+		FormatVersion: config.FormatVersion, StatePath: statePath, Workspace: workspace,
 		Profiles: map[string]config.Profile{"codex-live": {
 			Adapter:   config.CodexAdapterID,
-			Workspace: workspace, CodexBinary: codexBinary, TeamupBinary: teamupBinary,
+			Workspace: workspace, CodexBinary: codexBinary, TeamupBinary: selectedLiveCoreBinary(workspace),
 			Model: model, ReasoningEffort: "low", Sandbox: "danger-full-access", ApprovalPolicy: "never",
 		}},
 	}

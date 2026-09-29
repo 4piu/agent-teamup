@@ -77,10 +77,10 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = state.Close() })
 	document := config.Document{
-		FormatVersion: config.FormatVersion, StatePath: statePath,
+		FormatVersion: config.FormatVersion, StatePath: statePath, Workspace: workspace,
 		Profiles: map[string]config.Profile{"copilot-live": {
 			Adapter:   config.CopilotAdapterID,
-			Workspace: workspace, CopilotBinary: copilotBinary, TeamupBinary: teamupBinary,
+			Workspace: workspace, CopilotBinary: copilotBinary, TeamupBinary: selectedLiveCoreBinary(workspace),
 			Model: "auto", ReasoningEffort: "low", Sandbox: "danger-full-access", ApprovalPolicy: "never",
 		}},
 	}

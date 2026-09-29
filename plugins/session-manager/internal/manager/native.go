@@ -826,6 +826,9 @@ func preEffectOutcome(err error) service.Outcome {
 	if preflight, ok := codex.AsPreflightError(err); ok {
 		return failure(string(preflight.Code), preflight.Summary)
 	}
+	if native, ok := codex.AsControllerError(err); ok {
+		return failure("provider_unavailable", fmt.Sprintf("Codex preflight %s failed (%s)", native.Method, native.Kind))
+	}
 	return failure("provider_unavailable", "Codex preflight could not be completed")
 }
 

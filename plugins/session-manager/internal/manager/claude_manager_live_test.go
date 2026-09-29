@@ -69,10 +69,10 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = state.Close() })
 	document := config.Document{
-		FormatVersion: config.FormatVersion, StatePath: statePath,
+		FormatVersion: config.FormatVersion, StatePath: statePath, Workspace: workspace,
 		Profiles: map[string]config.Profile{"claude-live": {
 			Adapter:   config.ClaudeAdapterID,
-			Workspace: workspace, ClaudeBinary: claudeBinary, TeamupBinary: teamupBinary,
+			Workspace: workspace, ClaudeBinary: claudeBinary, TeamupBinary: selectedLiveCoreBinary(workspace),
 			Model: "haiku", ReasoningEffort: "low", Sandbox: "danger-full-access", ApprovalPolicy: "never",
 		}},
 	}
@@ -184,7 +184,7 @@ func buildLiveBinary(t *testing.T, directory, target, output string) string {
 
 func initializeLiveProject(t *testing.T, teamupBinary, workspace string) string {
 	t.Helper()
-	root, _ := repositoryRoots(t)
+	root, pluginRoot := repositoryRoots(t)
 	managerDirectory := filepath.Join(filepath.Dir(teamupBinary), "manager-bin")
 	if err := os.Mkdir(managerDirectory, 0o700); err != nil {
 		t.Fatal(err)
@@ -202,10 +202,38 @@ func initializeLiveProject(t *testing.T, teamupBinary, workspace string) string 
 	if output, err = runLiveCommand(workspace, managerBinary, "install", teamupBinary); err != nil {
 		t.Fatalf("install disposable selected core for connector launch: %v (%s)", err, output)
 	}
+	// These in-process manager gates use a real core admission policy. Install
+	// and enable the first-party service so its managed adapter IDs are pinned
+	// by the server, even though the gate itself owns a separate manager state.
+	bundle := filepath.Join(filepath.Dir(teamupBinary), "session-manager-bundle")
+	if err = os.Mkdir(bundle, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pluginExecutable := filepath.Join(bundle, "teamup-session-manager")
+	buildLiveBinary(t, pluginRoot, "./cmd/teamup-session-manager", pluginExecutable)
+	for _, name := range []string{"manifest.json", "THIRD_PARTY_NOTICES.txt"} {
+		contents, readErr := os.ReadFile(filepath.Join(pluginRoot, name))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if err = os.WriteFile(filepath.Join(bundle, name), contents, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if output, err = runLiveCommand(workspace, managerBinary, "install", bundle); err != nil {
+		t.Fatalf("install live managed adapter bundle: %v (%s)", err, output)
+	}
+	if output, err = runLiveCommand(workspace, managerBinary, "enable", "teamup.session-manager"); err != nil {
+		t.Fatalf("enable live managed adapter bundle: %v (%s)", err, output)
+	}
 	if output, err = runLiveCommand(workspace, teamupBinary, "server", "on-demand", "on"); err != nil {
 		t.Fatalf("create live project runtime configuration: %v (%s)", err, output)
 	}
 	return match
+}
+
+func selectedLiveCoreBinary(workspace string) string {
+	return filepath.Join(workspace, ".teamup", "bin", "teamup-core")
 }
 
 func liveGlobalChannel(t *testing.T, workspace, teamupBinary string) string {
