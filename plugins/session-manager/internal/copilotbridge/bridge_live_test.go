@@ -68,7 +68,7 @@ func TestLiveCopilotACPHTTPBridgeExactLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if capabilities.AgentVersion != copilotacp.PinnedVersion || !capabilities.LoadSession || !capabilities.HTTPMCP {
+	if !capabilities.LoadSession || !capabilities.HTTPMCP {
 		t.Fatalf("Copilot ACP capabilities = %#v", capabilities)
 	}
 	mcpServer := bridge.MCPServer()

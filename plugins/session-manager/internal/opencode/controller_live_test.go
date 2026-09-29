@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -14,7 +13,7 @@ import (
 // OpenCode data/config/cache roots and never invokes a model.
 func TestLiveOwnedServiceLifecycleAndExactSession(t *testing.T) {
 	if os.Getenv("TEAMUP_OPENCODE_LIVE") != "1" {
-		t.Skip("set TEAMUP_OPENCODE_LIVE=1 to run the pinned real-harness gate")
+		t.Skip("set TEAMUP_OPENCODE_LIVE=1 to run the model-free real-harness gate")
 	}
 	executable, err := exec.LookPath("opencode")
 	if err != nil {
@@ -23,10 +22,6 @@ func TestLiveOwnedServiceLifecycleAndExactSession(t *testing.T) {
 	executable, err = filepath.Abs(executable)
 	if err != nil {
 		t.Fatal(err)
-	}
-	version, err := exec.Command(executable, "--version").CombinedOutput()
-	if err != nil || !strings.Contains(string(version), PinnedVersion) {
-		t.Fatalf("pinned OpenCode %s is required: %v %q", PinnedVersion, err, version)
 	}
 	root := t.TempDir()
 	workspace := filepath.Join(root, "work")

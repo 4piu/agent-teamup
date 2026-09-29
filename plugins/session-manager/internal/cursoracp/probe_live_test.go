@@ -11,7 +11,7 @@ import (
 
 func TestLiveCursorACPModelFreeHandshake(t *testing.T) {
 	if os.Getenv("TEAMUP_RUN_CURSOR_ACP_LIVE") != "1" {
-		t.Skip("set TEAMUP_RUN_CURSOR_ACP_LIVE=1 for the pinned model-free Cursor ACP gate")
+		t.Skip("set TEAMUP_RUN_CURSOR_ACP_LIVE=1 for the model-free Cursor ACP gate")
 	}
 	executable := os.Getenv("TEAMUP_CURSOR_BINARY")
 	if executable == "" {

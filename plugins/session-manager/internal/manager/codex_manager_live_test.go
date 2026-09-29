@@ -19,20 +19,15 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
-// TestLiveCodexManagedExactVersionRoundTrip is the complete exact-version
-// managed-profile and adjacent BYOC gate. A not-yet-supported candidate may
-// bypass only the manager configuration allowlist; spawn, attachment, native
+// TestLiveCodexManagedExactIdentityRoundTrip is the complete exact-identity
+// managed-profile and adjacent BYOC gate. Spawn, attachment, native
 // delivery, configuration, release, acquire, BYOC queueing, lazy reconnect,
 // and enrollment all use production code. The test copies authentication into
 // a disposable Codex home and records trust only for the exact hook identity
 // read back from that disposable project.
-func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
+func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 	if os.Getenv("TEAMUP_RUN_CODEX_MANAGER_LIVE") != "1" {
 		t.Skip("set TEAMUP_RUN_CODEX_MANAGER_LIVE=1 to run the disposable managed Codex gate")
-	}
-	expectedVersion := os.Getenv("TEAMUP_CODEX_MANAGER_VERSION")
-	if expectedVersion == "" {
-		expectedVersion = config.CodexPinnedVersion
 	}
 	binaryName := os.Getenv("TEAMUP_CODEX_MANAGER_BINARY")
 	if binaryName == "" {
@@ -89,7 +84,7 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 	if err != nil || !strings.Contains(string(installedConfig), strconv.Quote(codexBinary)) {
 		t.Fatal("disposable project connector did not pin the selected exact Codex binary")
 	}
-	trustDisposableCodexHook(t, codexBinary, expectedVersion, workspace, codexHome)
+	trustDisposableCodexHook(t, codexBinary, workspace, codexHome)
 	t.Cleanup(func() { _, _ = runLiveCommand(workspace, teamupBinary, "server", "down", "--force") })
 
 	statePath := filepath.Join(artifacts, "manager-state", "state.sqlite3")
@@ -105,7 +100,7 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 	document := config.Document{
 		FormatVersion: config.FormatVersion, StatePath: statePath,
 		Profiles: map[string]config.Profile{"codex-live": {
-			Adapter: config.CodexAdapterID, SupportedVersion: expectedVersion,
+			Adapter:   config.CodexAdapterID,
 			Workspace: workspace, CodexBinary: codexBinary, TeamupBinary: teamupBinary,
 			Model: model, ReasoningEffort: "low", Sandbox: "danger-full-access", ApprovalPolicy: "never",
 		}},
@@ -130,14 +125,17 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 		CommandID: "cmd_codex_live_spawn", InputDigest: testDigest("codex-live-spawn"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "codex-live"},
 	}))
-	if managed.AdapterVersion != expectedVersion || managed.MemberID == nil || managed.NativeConversationID == nil {
-		t.Fatalf("managed projection omitted exact version or identity: %+v", managed)
+	if managed.AdapterVersion != "1" || managed.MemberID == nil || managed.NativeConversationID == nil {
+		t.Fatalf("managed projection omitted Teamup adapter version or exact identity: %+v", managed)
 	}
 	stored, err := state.Get(gateCtx, managed.BindingID)
 	if err != nil || stored.NativeLocator == "" {
 		t.Fatal("managed binding omitted its private native identity")
 	}
 	nativeID := stored.NativeLocator
+	if *managed.NativeConversationID != nativeID {
+		t.Fatalf("public native ID %q differs from stored exact ID %q", *managed.NativeConversationID, nativeID)
+	}
 
 	optionsOutcome := manager.ConfigureOptions(gateCtx, ConfigureOptionsRequest{
 		Input: operations.ConfigureOptionsInput{BindingID: managed.BindingID},
@@ -202,8 +200,8 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 		CommandID: "cmd_codex_live_acquire", InputDigest: testDigest("codex-live-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision},
 	}))
-	if acquired.AdapterVersion != expectedVersion || acquired.NativeConversationID == nil || *acquired.NativeConversationID != *managed.NativeConversationID || acquired.MemberID == nil || *acquired.MemberID != *managed.MemberID || acquired.EffectiveSettings.ReasoningEffort == nil || *acquired.EffectiveSettings.ReasoningEffort != medium {
-		t.Fatalf("exact acquire changed version, identity, or settings: before=%+v after=%+v", managed, acquired)
+	if acquired.AdapterVersion != "1" || acquired.NativeConversationID == nil || *acquired.NativeConversationID != nativeID || acquired.MemberID == nil || *acquired.MemberID != *managed.MemberID || acquired.EffectiveSettings.ReasoningEffort == nil || *acquired.EffectiveSettings.ReasoningEffort != medium {
+		t.Fatalf("exact acquire changed adapter version, identity, or settings: before=%+v after=%+v", managed, acquired)
 	}
 	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
 		CommandID: "cmd_codex_live_final_release", InputDigest: testDigest("codex-live-final-release"), Operation: "controller.release",
@@ -212,7 +210,7 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 
 	rawController, err := codex.Launch(gateCtx, codex.LaunchOptions{
 		Executable: codexBinary, Args: []string{"app-server"}, Directory: workspace,
-		Environment: os.Environ(), ExpectedVersion: expectedVersion, CloseGrace: 2 * time.Second,
+		Environment: os.Environ(), CloseGrace: 2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -283,7 +281,7 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 
 	resumedController, err := codex.Launch(gateCtx, codex.LaunchOptions{
 		Executable: codexBinary, Args: []string{"app-server"}, Directory: workspace,
-		Environment: os.Environ(), ExpectedVersion: expectedVersion, CloseGrace: 2 * time.Second,
+		Environment: os.Environ(), CloseGrace: 2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -334,7 +332,7 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 		CommandID: "cmd_codex_live_enroll", InputDigest: testDigest("codex-live-enroll"),
 		Input: operations.EnrollInput{HarnessID: "codex", ProfileID: "codex-live", NativeConversationID: reference},
 	}))
-	if enrolled.AdapterVersion != expectedVersion || enrolled.MemberID == nil || *enrolled.MemberID != rawMemberID || enrolled.NativeConversationID == nil || *enrolled.NativeConversationID != reference || *enrolled.NativeConversationID == *managed.NativeConversationID {
+	if enrolled.AdapterVersion != "1" || enrolled.MemberID == nil || *enrolled.MemberID != rawMemberID || enrolled.NativeConversationID == nil || *enrolled.NativeConversationID != reference || *enrolled.NativeConversationID == nativeID {
 		t.Fatalf("enrollment did not adopt the exact distinct conversation: %+v", enrolled)
 	}
 	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
@@ -381,7 +379,7 @@ func copyPrivateLiveFile(t *testing.T, source, destination string) {
 	}
 }
 
-func trustDisposableCodexHook(t *testing.T, binary, expectedVersion, workspace, codexHome string) {
+func trustDisposableCodexHook(t *testing.T, binary, workspace, codexHome string) {
 	t.Helper()
 	projectTrust := "[projects." + strconv.Quote(workspace) + "]\n" +
 		"trust_level = \"trusted\"\n"
@@ -393,7 +391,7 @@ func trustDisposableCodexHook(t *testing.T, binary, expectedVersion, workspace, 
 	defer cancel()
 	controller, err := codex.Launch(ctx, codex.LaunchOptions{
 		Executable: binary, Args: []string{"app-server"}, Directory: workspace,
-		Environment: os.Environ(), ExpectedVersion: expectedVersion, CloseGrace: 2 * time.Second,
+		Environment: os.Environ(), CloseGrace: 2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -34,7 +34,7 @@ func TestLiveGeminiACPModelFreeHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if observation.Version != PinnedVersion {
+	if observation.Version == "" {
 		t.Fatalf("observation = %#v", observation)
 	}
 }

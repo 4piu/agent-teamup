@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// TestLiveCodexActiveControls is an opt-in account-backed gate for the pinned
+// TestLiveCodexActiveControls is an opt-in account-backed gate for the installed
 // App Server. It uses an ephemeral Luna/low thread and leaves no resumable
 // native conversation behind.
 func TestLiveCodexActiveControls(t *testing.T) {
@@ -22,10 +22,6 @@ func TestLiveCodexActiveControls(t *testing.T) {
 	if binaryName == "" {
 		binaryName = "codex"
 	}
-	expectedVersion := os.Getenv("TEAMUP_CODEX_ACTIVE_CONTROLS_VERSION")
-	if expectedVersion == "" {
-		expectedVersion = PinnedVersion
-	}
 	binary, err := exec.LookPath(binaryName)
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +30,7 @@ func TestLiveCodexActiveControls(t *testing.T) {
 	gateCtx, cancelGate := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancelGate()
 	controller, err := Launch(gateCtx, LaunchOptions{
-		Executable: binary, Args: []string{"app-server"}, Directory: workspace, Environment: os.Environ(), ExpectedVersion: expectedVersion, CloseGrace: 3 * time.Second,
+		Executable: binary, Args: []string{"app-server"}, Directory: workspace, Environment: os.Environ(), CloseGrace: 3 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -33,10 +33,6 @@ func TestLiveCodexUnixWebSocketLaunch(t *testing.T) {
 	if binaryName == "" {
 		binaryName = "codex"
 	}
-	expectedVersion := os.Getenv("TEAMUP_CODEX_WEBSOCKET_VERSION")
-	if expectedVersion == "" {
-		expectedVersion = PinnedVersion
-	}
 	binary, err := exec.LookPath(binaryName)
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +45,7 @@ func TestLiveCodexUnixWebSocketLaunch(t *testing.T) {
 	defer cancelGate()
 	controller, err := LaunchUnix(gateCtx, LaunchOptions{
 		Executable: binary, Args: []string{"app-server"}, Directory: privateDir(t),
-		Environment: os.Environ(), ExpectedVersion: expectedVersion,
+		Environment:    os.Environ(),
 		ConnectTimeout: 5 * time.Second, CloseGrace: 3 * time.Second,
 	})
 	if err != nil {
@@ -63,7 +59,7 @@ func TestLiveCodexUnixWebSocketLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lease, err := registry.Publish(attachTestBinding, socketPath, binary, expectedVersion, controller.cmd.Dir, controller.Done())
+	lease, err := registry.Publish(attachTestBinding, socketPath, binary, "", controller.cmd.Dir, controller.Done())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +99,7 @@ func TestLiveCodexUnixWebSocketLaunch(t *testing.T) {
 //
 // A real pseudo-terminal matters here. A pipe can make the TUI exit before it
 // opens the remote thread and would turn this into a false-positive transport
-// test. Codex 0.153.4 cannot TUI-resume a persisted zero-turn thread, so this
+// test. Some Codex releases cannot TUI-resume a persisted zero-turn thread, so this
 // gate deletes its one-turn native conversation after the lifecycle checks.
 func TestLiveCodexExternalTUI(t *testing.T) {
 	if os.Getenv("TEAMUP_RUN_CODEX_EXTERNAL_TUI_LIVE") != "1" {
@@ -112,10 +108,6 @@ func TestLiveCodexExternalTUI(t *testing.T) {
 	binaryName := os.Getenv("TEAMUP_CODEX_EXTERNAL_TUI_BINARY")
 	if binaryName == "" {
 		binaryName = "codex"
-	}
-	expectedVersion := os.Getenv("TEAMUP_CODEX_EXTERNAL_TUI_VERSION")
-	if expectedVersion == "" {
-		expectedVersion = PinnedVersion
 	}
 	binary, err := exec.LookPath(binaryName)
 	if err != nil {
@@ -131,7 +123,7 @@ func TestLiveCodexExternalTUI(t *testing.T) {
 	workspace := privateDir(t)
 	controller, err := LaunchUnix(gateCtx, LaunchOptions{
 		Executable: binary, Args: []string{"app-server"}, Directory: workspace,
-		Environment: os.Environ(), ExpectedVersion: expectedVersion,
+		Environment:    os.Environ(),
 		ConnectTimeout: 5 * time.Second, CloseGrace: 3 * time.Second,
 	})
 	if err != nil {
@@ -157,7 +149,7 @@ func TestLiveCodexExternalTUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := deleteLiveThread(binary, workspace, expectedVersion, started.Thread.ID, controller, closed); err != nil {
+		if err := deleteLiveThread(binary, workspace, started.Thread.ID, controller, closed); err != nil {
 			t.Errorf("delete disposable live thread: %v", err)
 		}
 	}()
@@ -238,10 +230,6 @@ func TestLiveCodexExternalTUIPermissionOverrideIsolated(t *testing.T) {
 	if binaryName == "" {
 		binaryName = "codex"
 	}
-	expectedVersion := os.Getenv("TEAMUP_CODEX_APPROVAL_ROUTING_VERSION")
-	if expectedVersion == "" {
-		expectedVersion = PinnedVersion
-	}
 	binary, err := exec.LookPath(binaryName)
 	if err != nil {
 		t.Fatal(err)
@@ -255,7 +243,7 @@ func TestLiveCodexExternalTUIPermissionOverrideIsolated(t *testing.T) {
 	workspace := privateDir(t)
 	controller, err := LaunchUnix(gateCtx, LaunchOptions{
 		Executable: binary, Args: []string{"app-server"}, Directory: workspace,
-		Environment: os.Environ(), ExpectedVersion: expectedVersion,
+		Environment:    os.Environ(),
 		ConnectTimeout: 5 * time.Second, CloseGrace: 3 * time.Second,
 	})
 	if err != nil {
@@ -274,7 +262,7 @@ func TestLiveCodexExternalTUIPermissionOverrideIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := deleteLiveThread(binary, workspace, expectedVersion, started.Thread.ID, controller, false); err != nil {
+		if err := deleteLiveThread(binary, workspace, started.Thread.ID, controller, false); err != nil {
 			t.Errorf("delete approval-routing thread: %v", err)
 		}
 	}()
@@ -303,7 +291,7 @@ func TestLiveCodexExternalTUIPermissionOverrideIsolated(t *testing.T) {
 	overrideRejected := output.contains("Permission overrides are not supported when resuming a remote task")
 	select {
 	case <-controller.Done():
-		t.Fatal("Teamup controller failed while the external TUI loaded the pinned permission policy")
+		t.Fatal("Teamup controller failed while the external TUI loaded the persisted permission policy")
 	default:
 	}
 	if overrideRejected {
@@ -341,10 +329,6 @@ func TestLiveCodexExternalRequestUserInputRouting(t *testing.T) {
 	if binaryName == "" {
 		binaryName = "codex"
 	}
-	expectedVersion := os.Getenv("TEAMUP_CODEX_REQUEST_ROUTING_VERSION")
-	if expectedVersion == "" {
-		expectedVersion = PinnedVersion
-	}
 	binary, err := exec.LookPath(binaryName)
 	if err != nil {
 		t.Fatal(err)
@@ -359,7 +343,7 @@ func TestLiveCodexExternalRequestUserInputRouting(t *testing.T) {
 	workspace := privateDir(t)
 	controller, err := LaunchUnix(gateCtx, LaunchOptions{
 		Executable: binary, Args: []string{"app-server"}, Directory: workspace,
-		Environment: os.Environ(), ExpectedVersion: expectedVersion,
+		Environment:    os.Environ(),
 		ConnectTimeout: 5 * time.Second, CloseGrace: 3 * time.Second,
 	})
 	if err != nil {
@@ -384,7 +368,7 @@ func TestLiveCodexExternalRequestUserInputRouting(t *testing.T) {
 			controllerClosed = true
 		default:
 		}
-		if err := deleteLiveThread(binary, workspace, expectedVersion, started.Thread.ID, controller, controllerClosed); err != nil {
+		if err := deleteLiveThread(binary, workspace, started.Thread.ID, controller, controllerClosed); err != nil {
 			t.Errorf("delete request-routing thread: %v", err)
 		}
 	}()
@@ -396,7 +380,7 @@ func TestLiveCodexExternalRequestUserInputRouting(t *testing.T) {
 		t.Fatalf("routing bootstrap=%+v err=%v", terminal, waitErr)
 	}
 
-	external, err := connectUnixController(gateCtx, controller.UnixSocketPath(), expectedVersion, 5*time.Second, 3*time.Second)
+	external, err := connectUnixController(gateCtx, controller.UnixSocketPath(), "", 5*time.Second, 3*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,10 +468,6 @@ func TestLiveCodexManagerCrash(t *testing.T) {
 	if binaryName == "" {
 		binaryName = "codex"
 	}
-	expectedVersion := os.Getenv("TEAMUP_CODEX_MANAGER_CRASH_VERSION")
-	if expectedVersion == "" {
-		expectedVersion = PinnedVersion
-	}
 	binary, err := exec.LookPath(binaryName)
 	if err != nil {
 		t.Fatal(err)
@@ -504,7 +484,6 @@ func TestLiveCodexManagerCrash(t *testing.T) {
 		"TEAMUP_TEST_CODEX_CRASH_BINARY="+binary,
 		"TEAMUP_TEST_CODEX_CRASH_WORKSPACE="+workspace,
 		"TEAMUP_TEST_CODEX_CRASH_STATE="+statePath,
-		"TEAMUP_TEST_CODEX_CRASH_VERSION="+expectedVersion,
 	)
 	stdout, err := command.StdoutPipe()
 	if err != nil {
@@ -607,12 +586,11 @@ func TestCodexCrashOwnerHelper(t *testing.T) {
 	workspace := os.Getenv("TEAMUP_TEST_CODEX_CRASH_WORKSPACE")
 	statePath := os.Getenv("TEAMUP_TEST_CODEX_CRASH_STATE")
 	binary := os.Getenv("TEAMUP_TEST_CODEX_CRASH_BINARY")
-	expectedVersion := os.Getenv("TEAMUP_TEST_CODEX_CRASH_VERSION")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	controller, err := LaunchUnix(ctx, LaunchOptions{
 		Executable: binary, Args: []string{"app-server"}, Directory: workspace,
-		Environment: os.Environ(), ExpectedVersion: expectedVersion,
+		Environment:    os.Environ(),
 		ConnectTimeout: 5 * time.Second, CloseGrace: 3 * time.Second,
 	})
 	if err != nil {
@@ -622,7 +600,7 @@ func TestCodexCrashOwnerHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = registry.Publish(attachTestBinding, controller.UnixSocketPath(), binary, expectedVersion, workspace, controller.Done()); err != nil {
+	if _, err = registry.Publish(attachTestBinding, controller.UnixSocketPath(), binary, "", workspace, controller.Done()); err != nil {
 		t.Fatal(err)
 	}
 	if err = json.NewEncoder(os.Stdout).Encode(map[string]any{
@@ -633,7 +611,7 @@ func TestCodexCrashOwnerHelper(t *testing.T) {
 	select {}
 }
 
-func deleteLiveThread(binary, workspace, expectedVersion, threadID string, existing *Controller, existingClosed bool) error {
+func deleteLiveThread(binary, workspace, threadID string, existing *Controller, existingClosed bool) error {
 	cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelCleanup()
 	controller := existing
@@ -641,7 +619,7 @@ func deleteLiveThread(binary, workspace, expectedVersion, threadID string, exist
 		var err error
 		controller, err = Launch(cleanupCtx, LaunchOptions{
 			Executable: binary, Args: []string{"app-server"}, Directory: workspace,
-			Environment: os.Environ(), ExpectedVersion: expectedVersion, CloseGrace: 3 * time.Second,
+			Environment: os.Environ(), CloseGrace: 3 * time.Second,
 		})
 		if err != nil {
 			return err

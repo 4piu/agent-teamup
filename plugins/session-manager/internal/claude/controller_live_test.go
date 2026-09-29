@@ -39,7 +39,7 @@ func TestLiveTwoPromptContinuity(t *testing.T) {
 			"--permission-mode", "dontAsk", "--safe-mode", "--restricted",
 			"--no-session-persistence",
 		},
-		Directory: workspace, ExpectedVersion: PinnedVersion, CloseGrace: 2 * time.Second,
+		Directory: workspace, CloseGrace: 2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func TestLiveInterruptReceipt(t *testing.T) {
 			"--permission-mode", "dontAsk", "--safe-mode", "--restricted",
 			"--no-session-persistence",
 		},
-		Directory: workspace, ExpectedVersion: PinnedVersion, CloseGrace: 2 * time.Second,
+		Directory: workspace, CloseGrace: 2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -145,7 +145,7 @@ func TestLiveActiveTurnInput(t *testing.T) {
 			"--permission-mode", "dontAsk", "--safe-mode", "--restricted",
 			"--no-session-persistence",
 		},
-		Directory: workspace, ExpectedVersion: PinnedVersion, CloseGrace: 2 * time.Second,
+		Directory: workspace, CloseGrace: 2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -212,7 +212,7 @@ func TestLiveExactResume(t *testing.T) {
 	firstController, err := Launch(ctx, LaunchOptions{
 		Executable: binary, Args: firstArguments, Directory: workspace,
 		ExpectedSessionID: sessionID,
-		ExpectedVersion:   PinnedVersion, CloseGrace: 2 * time.Second,
+		CloseGrace:        2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -235,7 +235,7 @@ func TestLiveExactResume(t *testing.T) {
 	resumed, err := Launch(ctx, LaunchOptions{
 		Executable: binary, Args: resumeArguments, Directory: workspace,
 		ExpectedSessionID: sessionID,
-		ExpectedVersion:   PinnedVersion, CloseGrace: 2 * time.Second,
+		CloseGrace:        2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -291,7 +291,7 @@ func TestLiveMCPBinding(t *testing.T) {
 			"--session-id", sessionID, "--no-session-persistence",
 		},
 		Directory: workspace, ExpectedSessionID: sessionID,
-		ExpectedVersion: PinnedVersion, CloseGrace: 2 * time.Second,
+		CloseGrace: 2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -342,7 +342,7 @@ func TestLiveUnauthenticatedResult(t *testing.T) {
 			"--permission-mode", "dontAsk", "--safe-mode", "--restricted", "--no-session-persistence",
 		},
 		Directory: workspace, Environment: environment,
-		ExpectedVersion: PinnedVersion, CloseGrace: 2 * time.Second,
+		CloseGrace: 2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -79,7 +79,7 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 	document := config.Document{
 		FormatVersion: config.FormatVersion, StatePath: statePath,
 		Profiles: map[string]config.Profile{"copilot-live": {
-			Adapter: config.CopilotAdapterID, SupportedVersion: config.CopilotPinnedVersion,
+			Adapter:   config.CopilotAdapterID,
 			Workspace: workspace, CopilotBinary: copilotBinary, TeamupBinary: teamupBinary,
 			Model: "auto", ReasoningEffort: "low", Sandbox: "danger-full-access", ApprovalPolicy: "never",
 		}},
@@ -105,8 +105,11 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 		t.Fatalf("outcome=%+v diagnostics=%s", spawnOutcome, managerCopilotDiagnostics(logDirectory))
 	}
 	managed := successfulProjection(t, spawnOutcome)
-	if managed.MemberID == nil || managed.NativeConversationID == nil {
+	if managed.AdapterVersion != "1" || managed.MemberID == nil || managed.NativeConversationID == nil {
 		t.Fatalf("managed projection omitted identity: %+v", managed)
+	}
+	if binding, readErr := state.Get(gateCtx, managed.BindingID); readErr != nil || binding.NativeLocator != *managed.NativeConversationID {
+		t.Fatalf("managed projection changed the exact native ID: binding=%+v err=%v", binding, readErr)
 	}
 	waitForLiveEvidence(t, gateCtx, "Copilot persistent presence", func() bool {
 		output, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "members", "--json")
@@ -141,7 +144,7 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 		t.Fatalf("second outcome=%+v diagnostics=%s", secondOutcome, managerCopilotDiagnostics(logDirectory))
 	}
 	second := successfulProjection(t, secondOutcome)
-	if second.MemberID == nil || second.NativeConversationID == nil || *second.MemberID == *managed.MemberID || *second.NativeConversationID == *managed.NativeConversationID {
+	if second.AdapterVersion != "1" || second.MemberID == nil || second.NativeConversationID == nil || *second.MemberID == *managed.MemberID || *second.NativeConversationID == *managed.NativeConversationID {
 		t.Fatalf("simultaneous bindings were not isolated: first=%+v second=%+v", managed, second)
 	}
 	waitForLiveEvidence(t, gateCtx, "two isolated Copilot presences", func() bool {
@@ -164,7 +167,7 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 		CommandID: "cmd_copilot_live_acquire", InputDigest: testDigest("copilot-live-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision},
 	}))
-	if acquired.NativeConversationID == nil || *acquired.NativeConversationID != *managed.NativeConversationID || acquired.MemberID == nil || *acquired.MemberID != *managed.MemberID {
+	if acquired.AdapterVersion != "1" || acquired.NativeConversationID == nil || *acquired.NativeConversationID != *managed.NativeConversationID || acquired.MemberID == nil || *acquired.MemberID != *managed.MemberID {
 		t.Fatalf("exact acquire changed identity: before=%+v after=%+v", managed, acquired)
 	}
 	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
@@ -205,7 +208,7 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 		CommandID: "cmd_copilot_live_enroll", InputDigest: testDigest("copilot-live-enroll"),
 		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot-live", NativeConversationID: rawReference},
 	}))
-	if enrolled.NativeConversationID == nil || *enrolled.NativeConversationID != rawReference || enrolled.MemberID == nil || enrolled.ControllerState != "ready" || enrolled.AttachmentState != "online" {
+	if enrolled.AdapterVersion != "1" || enrolled.NativeConversationID == nil || *enrolled.NativeConversationID != rawReference || enrolled.MemberID == nil || enrolled.ControllerState != "ready" || enrolled.AttachmentState != "online" {
 		t.Fatalf("enrolled pre-existing Copilot session = %+v", enrolled)
 	}
 	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{

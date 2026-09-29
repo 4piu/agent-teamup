@@ -50,10 +50,6 @@ func TestLiveCodexManagerCrashReacquire(t *testing.T) {
 	if os.Getenv("TEAMUP_RUN_CODEX_FULL_CRASH_LIVE") != "1" {
 		t.Skip("set TEAMUP_RUN_CODEX_FULL_CRASH_LIVE=1 to run the account-backed full Codex crash/reacquire gate")
 	}
-	expectedVersion := os.Getenv("TEAMUP_CODEX_FULL_CRASH_VERSION")
-	if expectedVersion == "" {
-		expectedVersion = config.CodexPinnedVersion
-	}
 	binaryName := os.Getenv("TEAMUP_CODEX_FULL_CRASH_BINARY")
 	if binaryName == "" {
 		binaryName = "codex"
@@ -104,7 +100,7 @@ func TestLiveCodexManagerCrashReacquire(t *testing.T) {
 	if output, commandErr := runLiveCommand(workspace, teamupBinary, "connector", "codex", "install"); commandErr != nil {
 		t.Fatalf("authorize managed Codex connector: %v (%s)", commandErr, output)
 	}
-	trustDisposableCodexHook(t, codexBinary, expectedVersion, workspace, codexHome)
+	trustDisposableCodexHook(t, codexBinary, workspace, codexHome)
 	t.Cleanup(func() { _, _ = runLiveCommand(workspace, teamupBinary, "server", "down", "--force") })
 
 	statePath := filepath.Join(artifacts, "manager-state", "state.sqlite3")
@@ -121,7 +117,6 @@ func TestLiveCodexManagerCrashReacquire(t *testing.T) {
 		"TEAMUP_TEST_CODEX_FULL_CRASH_TEAMUP="+teamupBinary,
 		"TEAMUP_TEST_CODEX_FULL_CRASH_CODEX="+codexBinary,
 		"TEAMUP_TEST_CODEX_FULL_CRASH_WORKSPACE="+workspace,
-		"TEAMUP_TEST_CODEX_FULL_CRASH_VERSION="+expectedVersion,
 		"TEAMUP_TEST_CODEX_FULL_CRASH_MODEL="+model,
 	)
 	stdout, err := command.StdoutPipe()
@@ -202,7 +197,7 @@ func TestLiveCodexManagerCrashReacquire(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer state.Close()
-	document := fullCrashDocument(statePath, workspace, codexBinary, teamupBinary, expectedVersion, model)
+	document := fullCrashDocument(statePath, workspace, codexBinary, teamupBinary, model)
 	runtime, err := NewLocalCodexRuntime(managerBinary, os.Environ(), statePath)
 	if err != nil {
 		t.Fatal(err)
@@ -259,13 +254,12 @@ func TestCodexFullCrashOwnerHelper(t *testing.T) {
 	teamupBinary := os.Getenv("TEAMUP_TEST_CODEX_FULL_CRASH_TEAMUP")
 	codexBinary := os.Getenv("TEAMUP_TEST_CODEX_FULL_CRASH_CODEX")
 	workspace := os.Getenv("TEAMUP_TEST_CODEX_FULL_CRASH_WORKSPACE")
-	expectedVersion := os.Getenv("TEAMUP_TEST_CODEX_FULL_CRASH_VERSION")
 	model := os.Getenv("TEAMUP_TEST_CODEX_FULL_CRASH_MODEL")
 	state, err := store.Open(context.Background(), statePath, projectID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	document := fullCrashDocument(statePath, workspace, codexBinary, teamupBinary, expectedVersion, model)
+	document := fullCrashDocument(statePath, workspace, codexBinary, teamupBinary, model)
 	runtime, err := NewLocalCodexRuntime(managerBinary, os.Environ(), statePath)
 	if err != nil {
 		t.Fatal(err)
@@ -280,7 +274,7 @@ func TestCodexFullCrashOwnerHelper(t *testing.T) {
 		CommandID: "cmd_codex_full_crash_spawn", InputDigest: testDigest("codex-full-crash-spawn"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "codex-crash-live"},
 	}))
-	if managed.MemberID == nil || managed.NativeConversationID == nil {
+	if managed.AdapterVersion != "1" || managed.MemberID == nil || managed.NativeConversationID == nil {
 		t.Fatalf("full crash spawn omitted identity: %+v", managed)
 	}
 	binding, err := state.Get(ctx, managed.BindingID)
@@ -320,11 +314,11 @@ func TestCodexFullCrashOwnerHelper(t *testing.T) {
 	select {}
 }
 
-func fullCrashDocument(statePath, workspace, codexBinary, teamupBinary, expectedVersion, model string) config.Document {
+func fullCrashDocument(statePath, workspace, codexBinary, teamupBinary, model string) config.Document {
 	return config.Document{
 		FormatVersion: config.FormatVersion, StatePath: statePath,
 		Profiles: map[string]config.Profile{"codex-crash-live": {
-			Adapter: config.CodexAdapterID, SupportedVersion: expectedVersion,
+			Adapter:   config.CodexAdapterID,
 			Workspace: workspace, CodexBinary: codexBinary, TeamupBinary: teamupBinary,
 			Model: model, ReasoningEffort: "low", Sandbox: "danger-full-access", ApprovalPolicy: "never",
 			AllowExternalClients: true,

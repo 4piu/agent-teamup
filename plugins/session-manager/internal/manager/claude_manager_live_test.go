@@ -71,7 +71,7 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 	document := config.Document{
 		FormatVersion: config.FormatVersion, StatePath: statePath,
 		Profiles: map[string]config.Profile{"claude-live": {
-			Adapter: config.ClaudeAdapterID, SupportedVersion: config.ClaudePinnedVersion,
+			Adapter:   config.ClaudeAdapterID,
 			Workspace: workspace, ClaudeBinary: claudeBinary, TeamupBinary: teamupBinary,
 			Model: "haiku", ReasoningEffort: "low", Sandbox: "danger-full-access", ApprovalPolicy: "never",
 		}},
@@ -97,8 +97,11 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 		Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude-live"},
 	}
 	managed := successfulProjection(t, manager.Spawn(gateCtx, spawn))
-	if managed.MemberID == nil || managed.NativeConversationID == nil {
+	if managed.AdapterVersion != "1" || managed.MemberID == nil || managed.NativeConversationID == nil {
 		t.Fatalf("managed projection omitted identity: %+v", managed)
+	}
+	if binding, readErr := state.Get(gateCtx, managed.BindingID); readErr != nil || binding.NativeLocator != *managed.NativeConversationID {
+		t.Fatalf("managed projection changed the exact native ID: binding=%+v err=%v", binding, readErr)
 	}
 
 	channelID := liveGlobalChannel(t, workspace, teamupBinary)
@@ -135,7 +138,7 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 		CommandID: "cmd_6123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-live-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision},
 	}))
-	if acquired.NativeConversationID == nil || *acquired.NativeConversationID != *managed.NativeConversationID || acquired.MemberID == nil || *acquired.MemberID != *managed.MemberID {
+	if acquired.AdapterVersion != "1" || acquired.NativeConversationID == nil || *acquired.NativeConversationID != *managed.NativeConversationID || acquired.MemberID == nil || *acquired.MemberID != *managed.MemberID {
 		t.Fatalf("exact acquire changed identity: before=%+v after=%+v", managed, acquired)
 	}
 	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
