@@ -3,9 +3,6 @@ package plugininstall
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -111,7 +108,7 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 		stagedManifest.Entrypoint.Executable != filepath.Join(stage, executableRel) {
 		return Result{}, errors.New("copied plugin identity or executable changed")
 	}
-	digest, err := bundleDigest(stage)
+	digest, err := toolchain.BundleDigest(stage)
 	if err != nil {
 		return Result{}, err
 	}
@@ -132,7 +129,7 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	manifestRel := filepath.Join(".teamup", "plugins", manifest.PluginID, manifest.PluginVersion, digest, "manifest.json")
 	next := toolchain.Plugin{Source: sourceInfo.Kind, SourceRef: sourceInfo.Reference,
 		ArchiveSHA256: sourceInfo.ArchiveSHA256, Version: manifest.PluginVersion, Manifest: manifestRel,
-		ManifestSHA256: manifestSHA, ExecutableSHA256: executableSHA}
+		ManifestSHA256: manifestSHA, ExecutableSHA256: executableSHA, BundleSHA256: digest}
 	// Reject invalid source metadata before touching selection state.
 	next.Revision = 1
 	selection.Plugins[manifest.PluginID] = next
@@ -263,7 +260,8 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 func sameArtifact(current, next toolchain.Plugin) bool {
 	return current.Source == next.Source && current.SourceRef == next.SourceRef && current.ArchiveSHA256 == next.ArchiveSHA256 &&
 		current.Version == next.Version && current.Manifest == next.Manifest &&
-		current.ManifestSHA256 == next.ManifestSHA256 && current.ExecutableSHA256 == next.ExecutableSHA256
+		current.ManifestSHA256 == next.ManifestSHA256 && current.ExecutableSHA256 == next.ExecutableSHA256 &&
+		current.BundleSHA256 == next.BundleSHA256
 }
 
 func safePathPart(value string) bool {
@@ -383,49 +381,7 @@ func copyBundle(ctx context.Context, source, stage, executableRel string) error 
 }
 
 func bundleDigest(root string) (string, error) {
-	hash := sha256.New()
-	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		if rel == "." {
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		var size [8]byte
-		if entry.IsDir() {
-			_, _ = hash.Write([]byte{0})
-		} else {
-			_, _ = hash.Write([]byte{1})
-		}
-		binary.BigEndian.PutUint64(size[:], uint64(len(rel)))
-		_, _ = hash.Write(size[:])
-		_, _ = hash.Write([]byte(rel))
-		if entry.IsDir() {
-			return nil
-		}
-		binary.BigEndian.PutUint64(size[:], uint64(info.Size()))
-		_, _ = hash.Write(size[:])
-		if info.Mode().Perm()&0o100 != 0 {
-			_, _ = hash.Write([]byte{1})
-		} else {
-			_, _ = hash.Write([]byte{0})
-		}
-		file, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		_, err = io.Copy(hash, file)
-		return errors.Join(err, file.Close())
-	})
-	return hex.EncodeToString(hash.Sum(nil)), err
+	return toolchain.BundleDigest(root)
 }
 
 func makeReadOnly(root string) error {
@@ -513,7 +469,7 @@ func verifyExistingBundle(path, digest, manifestSHA, executableRel, executableSH
 	}); err != nil {
 		return err
 	}
-	actual, err := bundleDigest(path)
+	actual, err := toolchain.BundleDigest(path)
 	if err != nil || actual != digest {
 		return errors.New("existing managed plugin bundle differs from its digest")
 	}

@@ -101,7 +101,7 @@ func TestDisableAtomicallyFencesServiceSession(t *testing.T) {
 	}
 }
 
-func TestEnablementChangeAtomicallyFencesServiceSession(t *testing.T) {
+func TestRedundantEnableAfterSelectionKeepsServiceSession(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
@@ -120,16 +120,16 @@ func TestEnablementChangeAtomicallyFencesServiceSession(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle); !errors.Is(err, session.ErrSessionRevoked) {
-		t.Fatalf("changed-enablement service authentication = %v", err)
+	if _, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle); err != nil {
+		t.Fatalf("redundant enable fenced service authentication: %v", err)
 	}
 	var revision int64
 	var status, code string
-	if err := fixture.store.DB().QueryRow(`SELECT enablement_revision, status, close_code
+	if err := fixture.store.DB().QueryRow(`SELECT enablement_revision, status, coalesce(close_code, '')
 FROM plugin_service_sessions WHERE session_id = ?`, bootstrap.Issued.Session.ID).Scan(&revision, &status, &code); err != nil {
 		t.Fatal(err)
 	}
-	if revision != 1 || status != "revoked" || code != "enablement_changed" {
+	if revision != 1 || status != "active" || code != "" {
 		t.Fatalf("service session revision=%d status=%q code=%q", revision, status, code)
 	}
 }

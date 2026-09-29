@@ -19,9 +19,9 @@ import (
 	"time"
 )
 
-func TestR6ExternalManualForegroundService(t *testing.T) {
+func TestR6ServerOwnedServiceLifecycle(t *testing.T) {
 	harness := newConformanceHarness(t)
-	pluginDirectory := filepath.Join(harness.root, "manual-fixture")
+	pluginDirectory := filepath.Join(harness.root, "owned-fixture")
 	if err := os.Mkdir(pluginDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -34,8 +34,8 @@ func TestR6ExternalManualForegroundService(t *testing.T) {
 	if err := os.WriteFile(manifestPath, manifestData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	marker := filepath.Join(harness.root, "manual-started")
-	fenceProbe := filepath.Join(harness.root, "manual-fence-probe")
+	marker := filepath.Join(harness.root, "owned-started")
+	fenceProbe := filepath.Join(harness.root, "owned-fence-probe")
 	configPath := filepath.Join(pluginDirectory, "config.json")
 	configData, err := json.Marshal(map[string]any{"started_file": marker, "fence_probe_file": fenceProbe})
 	if err != nil {
@@ -44,7 +44,7 @@ func TestR6ExternalManualForegroundService(t *testing.T) {
 	if err := os.WriteFile(configPath, configData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	project := harness.project(t, "manual-project")
+	project := harness.project(t, "owned-project")
 	harness.installBundle(t, project, manifestPath)
 	copyPluginActiveConfig(t, project, "fixture.service", configPath, "config.json")
 	enabled := decodeObject(t, harness.run(t, project, "plugin", "enable", "fixture.service",
@@ -52,7 +52,7 @@ func TestR6ExternalManualForegroundService(t *testing.T) {
 	plugin, _ := enabled["plugin"].(map[string]any)
 	serviceID, _ := plugin["service_id"].(string)
 	if serviceID == "" {
-		t.Fatalf("manual enablement omitted service ID: %#v", enabled)
+		t.Fatalf("enablement omitted service ID: %#v", enabled)
 	}
 	api := harness.api(t, project)
 	operator := api.operator()
@@ -61,41 +61,23 @@ func TestR6ExternalManualForegroundService(t *testing.T) {
 		t.Fatalf("enablement did not start service: data=%q err=%v", data, err)
 	}
 	harness.run(t, project, "plugin", "stop", "fixture.service", "--json")
+	if data, err := os.ReadFile(fenceProbe); err != nil || string(data) != "401\n" {
+		t.Fatalf("stopped service fence probe: data=%q err=%v", data, err)
+	}
 	if err := os.Remove(marker); err != nil {
 		t.Fatal(err)
 	}
-
-	run := exec.Command(harness.executableFor(project), "plugin", "run", "fixture.service", "--json")
-	run.Dir, run.Env = project, harness.env
-	var runOutput bytes.Buffer
-	run.Stdout, run.Stderr = &runOutput, &runOutput
-	if err := run.Start(); err != nil {
+	if err := os.Remove(fenceProbe); err != nil {
 		t.Fatal(err)
 	}
-	waited := false
-	t.Cleanup(func() {
-		if !waited && run.Process != nil {
-			_ = run.Process.Kill()
-		}
-	})
+	harness.run(t, project, "plugin", "restart", "fixture.service", "--json")
 	waitServiceAvailability(t, api, operator, serviceID, "ready")
 	if data, err := os.ReadFile(marker); err != nil || string(data) != "started\n" {
-		t.Fatalf("manual run did not launch configured fixture: data=%q err=%v", data, err)
+		t.Fatalf("restart did not launch configured fixture: data=%q err=%v", data, err)
 	}
 	harness.run(t, project, "plugin", "stop", "fixture.service", "--json")
-	done := make(chan error, 1)
-	go func() { done <- run.Wait() }()
-	select {
-	case err := <-done:
-		waited = true
-		if err != nil {
-			t.Fatalf("foreground plugin run: %v\n%s", err, runOutput.String())
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatalf("foreground plugin run did not finish after stop: %s", runOutput.String())
-	}
 	if data, err := os.ReadFile(fenceProbe); err != nil || string(data) != "401\n" {
-		t.Fatalf("manual service fence probe: data=%q err=%v", data, err)
+		t.Fatalf("restarted service fence probe: data=%q err=%v", data, err)
 	}
 	harness.run(t, project, "plugin", "disable", "fixture.service", "--json")
 	harness.run(t, project, "plugin", "remove", "fixture.service", "--json")

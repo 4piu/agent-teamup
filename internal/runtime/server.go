@@ -68,7 +68,6 @@ type childServer struct {
 	manual               bool
 	realDemand           bool
 	fixtureDemand        bool
-	foregroundRuns       int
 	state                string
 	idle                 *time.Timer
 	idleDeadline         time.Time
@@ -196,7 +195,6 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		ServiceAuthentication: server.plugins,
 		ServiceCommands:       server.pluginHost,
 		Ready:                 server.isReady, OnPresenceChanged: server.refreshDemand,
-		OnForegroundChanged: server.adjustForegroundDemand,
 	})
 	if err != nil {
 		return err
@@ -654,18 +652,7 @@ func (server *childServer) idleExpiryAppliesLocked(generation uint64) bool {
 }
 
 func (server *childServer) effectiveDemandLocked() bool {
-	return server.realDemand || server.fixtureDemand || server.foregroundRuns > 0
-}
-
-func (server *childServer) adjustForegroundDemand(delta int) {
-	server.mu.Lock()
-	server.foregroundRuns += delta
-	if server.foregroundRuns < 0 {
-		server.foregroundRuns = 0
-	}
-	server.resetIdleLocked()
-	server.mu.Unlock()
-	server.publishRuntime()
+	return server.realDemand || server.fixtureDemand
 }
 
 func (server *childServer) refreshDemand() {

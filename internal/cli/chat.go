@@ -338,8 +338,7 @@ func (client *chatAPIClient) close() { client.http.CloseIdleConnections() }
 func (client *chatAPIClient) request(ctx context.Context, method, path string, body []byte, handle string, headers map[string]string) ([]byte, http.Header, error) {
 	requestCtx := ctx
 	var cancel context.CancelFunc
-	foregroundPluginRun := method == http.MethodPost && strings.HasPrefix(path, "/v1/plugins/") && strings.HasSuffix(path, ":run")
-	if !foregroundPluginRun && (method != http.MethodGet || path != "/v1/events" && !strings.HasPrefix(path, "/v1/events?")) {
+	if method != http.MethodGet || path != "/v1/events" && !strings.HasPrefix(path, "/v1/events?") {
 		requestCtx, cancel = context.WithTimeout(ctx, chatRequestTimeout)
 		defer cancel()
 	}

@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -25,9 +24,6 @@ type externalBridgeFixture struct {
 	pluginID     string
 	serviceID    string
 	client       *http.Client
-	run          *exec.Cmd
-	output       bytes.Buffer
-	waited       bool
 	fenceFile    string
 	manifestPath string
 	configPath   string
@@ -93,15 +89,8 @@ func startExternalBridgeFixture(t *testing.T, harness *conformanceHarness, proje
 	copyPluginActiveConfig(t, project, pluginID, configPath, "config.json")
 	enabled := harness.run(t, project, "plugin", "enable", pluginID, "--json")
 	serviceID := serviceIDFromEnablement(t, enabled)
-	harness.run(t, project, "plugin", "stop", pluginID, "--json")
-	run := exec.Command(harness.executableFor(project), "plugin", "run", pluginID, "--json")
-	run.Dir, run.Env = project, harness.env
 	fixture := &externalBridgeFixture{t: t, harness: harness, project: project, pluginID: pluginID, serviceID: serviceID,
-		run: run, fenceFile: fenceFile, manifestPath: manifestPath, configPath: configPath}
-	run.Stdout, run.Stderr = &fixture.output, &fixture.output
-	if err := run.Start(); err != nil {
-		t.Fatal(err)
-	}
+		fenceFile: fenceFile, manifestPath: manifestPath, configPath: configPath}
 	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", controlSocket)
 	}}
@@ -119,27 +108,12 @@ func startExternalBridgeFixture(t *testing.T, harness *conformanceHarness, proje
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	_ = run.Process.Kill()
-	_ = run.Wait()
-	t.Fatalf("bridge fixture %s did not start: %s", pluginID, fixture.output.String())
+	t.Fatalf("bridge fixture %s did not start after enable", pluginID)
 	return nil
 }
 
 func (fixture *externalBridgeFixture) stop() {
-	if fixture.waited || fixture.run.Process == nil {
-		return
-	}
 	_, _ = fixture.harness.runResult(fixture.project, "plugin", "stop", fixture.pluginID, "--json")
-	done := make(chan error, 1)
-	go func() { done <- fixture.run.Wait() }()
-	select {
-	case <-done:
-		fixture.waited = true
-	case <-time.After(3 * time.Second):
-		_ = fixture.run.Process.Kill()
-		<-done
-		fixture.waited = true
-	}
 	fixture.client.CloseIdleConnections()
 }
 
@@ -156,7 +130,7 @@ func (fixture *externalBridgeFixture) control(path string, input any, target any
 	request.Header.Set("Content-Type", "application/json")
 	response, err := fixture.client.Do(request)
 	if err != nil {
-		fixture.t.Fatalf("bridge fixture request: %v; output=%s", err, fixture.output.String())
+		fixture.t.Fatalf("bridge fixture request: %v", err)
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
@@ -283,7 +257,6 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 			{Method: http.MethodGet, Path: "/v1/plugins"},
 			{Method: http.MethodGet, Path: "/v1/services"},
 			{Method: http.MethodGet, Path: "/v1/service-commands"},
-			{Method: http.MethodPost, Path: "/v1/service-commands:claim"},
 			{Method: http.MethodPost, Path: "/v1/session:heartbeat"},
 			{Method: http.MethodDelete, Path: "/v1/session"},
 		} {
@@ -291,6 +264,9 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 			if got != http.StatusUnauthorized && got != http.StatusForbidden {
 				t.Fatalf("service reached %s %s: %d", request.Method, request.Path, got)
 			}
+		}
+		if got := all.request(externalWireRequest{Method: http.MethodPost, Path: "/v1/service-commands:claim"}).Status; got != http.StatusNoContent {
+			t.Fatalf("service claim on empty queue status=%d", got)
 		}
 
 		input := externalWireRequest{Method: http.MethodPost, Path: "/v1/bridge/messages",
@@ -484,17 +460,6 @@ func TestR7DExternalBridgeGenerationFencing(t *testing.T) {
 	// Restart fences the old generation before its signal cleanup probe and
 	// launches a fresh process with a fresh inherited credential.
 	harness.run(t, project, "plugin", "restart", fixture.pluginID, "--json")
-	doneOld := make(chan error, 1)
-	go func() { doneOld <- fixture.run.Wait() }()
-	select {
-	case err := <-doneOld:
-		fixture.waited = true
-		if err != nil {
-			t.Fatalf("restarted old fixture: %v output=%s", err, fixture.output.String())
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatalf("old fixture generation did not exit: %s", fixture.output.String())
-	}
 	data, err := os.ReadFile(fixture.fenceFile)
 	if err != nil || string(data) != "401\n" {
 		t.Fatalf("stale generation fence probe data=%q err=%v", data, err)

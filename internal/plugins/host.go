@@ -23,6 +23,8 @@ const (
 	DefaultPluginStopGrace  = 2 * time.Second
 	defaultBootstrapTimeout = 2 * time.Second
 	bootstrapFDEnvironment  = "TEAMUP_BOOTSTRAP_FD"
+	maxUnexpectedRestarts   = 3
+	recoveryResetAfter      = time.Minute
 )
 
 var (
@@ -52,6 +54,8 @@ type ProcessStatus struct {
 	StartedAt    *time.Time   `json:"started_at,omitempty"`
 	ExitedAt     *time.Time   `json:"exited_at,omitempty"`
 	LastFailure  string       `json:"last_failure,omitempty"`
+	Version      string       `json:"version,omitempty"`
+	ManifestPath string       `json:"manifest_path,omitempty"`
 	ExpectedStop bool         `json:"-"`
 }
 
@@ -73,29 +77,36 @@ type Host struct {
 	bootstrapTimeout time.Duration
 	now              func() time.Time
 	startCommand     func(*exec.Cmd) error
+	// afterRecoveryStart is a package-test scheduling seam. Production leaves
+	// it nil; it has no authority over process or bundle selection.
+	afterRecoveryStart func()
 
-	lifecycleMu       sync.Mutex
-	mu                sync.Mutex
-	draining          bool
-	nextGeneration    uint64
-	processes         map[string]*ownedProcess
-	last              map[string]ProcessStatus
-	automaticAttempts map[string]struct{}
+	lifecycleMu      sync.Mutex
+	mu               sync.Mutex
+	draining         bool
+	nextGeneration   uint64
+	processes        map[string]*ownedProcess
+	last             map[string]ProcessStatus
+	recoveryAttempts map[string]int
+	recoveryPending  map[string]bool
+	recoveryEpoch    map[string]uint64
 }
 
 type ownedProcess struct {
-	pluginID    string
-	serviceID   string
-	sessionID   string
-	generation  uint64
-	cmd         *exec.Cmd
-	done        chan struct{}
-	waitErr     error
-	state       RuntimeState
-	startedAt   time.Time
-	stopReason  string
-	operations  []Operation
-	publication *ServicePublication
+	pluginID     string
+	serviceID    string
+	sessionID    string
+	generation   uint64
+	cmd          *exec.Cmd
+	done         chan struct{}
+	waitErr      error
+	state        RuntimeState
+	startedAt    time.Time
+	stopReason   string
+	operations   []Operation
+	publication  *ServicePublication
+	version      string
+	manifestPath string
 }
 
 type bootstrapDocument struct {
@@ -134,7 +145,8 @@ func NewHost(repository *ProjectRepository, config HostConfig) (*Host, error) {
 		stopGrace: config.StopGrace, bootstrapTimeout: config.BootstrapTimeout, now: config.Now,
 		startCommand: func(command *exec.Cmd) error { return command.Start() },
 		processes:    make(map[string]*ownedProcess), last: make(map[string]ProcessStatus),
-		automaticAttempts: make(map[string]struct{}),
+		recoveryAttempts: make(map[string]int), recoveryPending: make(map[string]bool),
+		recoveryEpoch: make(map[string]uint64),
 	}, nil
 }
 
@@ -148,46 +160,13 @@ func (host *Host) Start(ctx context.Context, actor session.Session, pluginID str
 	return host.start(ctx, pluginID)
 }
 
-// Run holds the caller until the exact launched generation exits. Cancelling
-// the caller stops that generation, so an external supervisor can own the
-// foreground command lifetime without owning or rediscovering an OS PID.
-func (host *Host) Run(ctx context.Context, actor session.Session, pluginID string) (ProcessStatus, error) {
-	started, err := host.Start(ctx, actor, pluginID)
-	if err != nil {
-		return started, err
-	}
-	host.mu.Lock()
-	process := host.processes[pluginID]
-	if process == nil || process.generation != started.Generation {
-		status := host.last[pluginID]
-		host.mu.Unlock()
-		if status.LastFailure != "" {
-			return status, errors.New("plugin process exited unsuccessfully")
-		}
-		return status, nil
-	}
-	host.mu.Unlock()
-	select {
-	case <-process.done:
-		status := host.RuntimeStatus(pluginID)
-		if status.LastFailure != "" {
-			return status, errors.New("plugin process exited unsuccessfully")
-		}
-		return status, nil
-	case <-ctx.Done():
-		stopContext, cancel := context.WithTimeout(context.Background(), host.stopGrace+host.bootstrapTimeout)
-		_, stopErr := host.stopGeneration(stopContext, process, "run_cancelled")
-		cancel()
-		return host.RuntimeStatus(pluginID), errors.Join(ctx.Err(), stopErr)
-	}
-}
-
 func (host *Host) Restart(ctx context.Context, actor session.Session, pluginID string) (ProcessStatus, error) {
 	if err := host.repository.authorizeOperatorCurrent(ctx, actor); err != nil {
 		return ProcessStatus{}, err
 	}
 	host.lifecycleMu.Lock()
 	defer host.lifecycleMu.Unlock()
+	host.cancelRecovery(pluginID)
 	if _, err := host.stopIfRunning(ctx, pluginID, "operator_restart"); err != nil {
 		return ProcessStatus{}, err
 	}
@@ -227,13 +206,8 @@ func (host *Host) Enable(
 	if err != nil {
 		return result, err
 	}
-	if result.Changed && (prior.State == RuntimeRunning || prior.State == RuntimeStarting) {
-		// A changed grant fences the old service. Artifact/config changes never
-		// silently restart a running process; the operator must disable and
-		// re-enable it after inspecting the impact.
-		_, stopErr := host.stopIfRunning(ctx, pluginID, "enablement_changed")
-		return result, stopErr
-	}
+	// An unchanged running process remains on its lifetime pin even when a
+	// newer bundle has been selected. A redundant enable has no process effect.
 	if result.Enablement.ComponentKind != ComponentService || prior.State == RuntimeRunning || prior.State == RuntimeStarting {
 		return result, nil
 	}
@@ -258,6 +232,7 @@ func (host *Host) Disable(ctx context.Context, actor session.Session, pluginID s
 	if err != nil {
 		return result, err
 	}
+	host.cancelRecovery(pluginID)
 	_, stopErr := host.stopIfRunning(ctx, pluginID, "plugin_disabled")
 	return result, stopErr
 }
@@ -346,6 +321,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string) (Process
 		generation: host.nextGeneration, cmd: command, done: make(chan struct{}), state: RuntimeStarting,
 		startedAt:  host.now().UTC(),
 		operations: cloneOperations(bootstrap.Operations),
+		version:    bootstrap.Version, manifestPath: bootstrap.ManifestPath,
 	}
 	host.processes[pluginID] = process
 	host.mu.Unlock()
@@ -461,13 +437,101 @@ func (host *Host) wait(process *ownedProcess) {
 		failure := ""
 		if fenceErr != nil {
 			failure = "session_fence_failed"
-		} else if waitErr != nil && process.stopReason == "" {
-			failure = "process_exit_unsuccessful"
+		} else if process.stopReason == "" {
+			failure = "unexpected_process_exit"
+			if waitErr != nil {
+				failure = "process_exit_unsuccessful"
+			}
 		}
 		host.last[process.pluginID] = host.processStatusLocked(process, exitedAt, failure)
+		if process.stopReason == "" && !host.draining {
+			host.scheduleRecoveryLocked(process)
+		}
 	}
 	host.mu.Unlock()
 	close(process.done)
+}
+
+// A service is retried only after an unexpected owned-process loss. The
+// bounded burst prevents an invalid executable or persistent crash from
+// becoming a hot loop; a stable minute starts a fresh burst.
+func (host *Host) scheduleRecoveryLocked(process *ownedProcess) {
+	if host.recoveryPending[process.pluginID] || host.draining {
+		return
+	}
+	if host.now().Sub(process.startedAt) >= recoveryResetAfter {
+		host.recoveryAttempts[process.pluginID] = 0
+	}
+	if host.recoveryAttempts[process.pluginID] >= maxUnexpectedRestarts {
+		return
+	}
+	host.recoveryAttempts[process.pluginID]++
+	attempt := host.recoveryAttempts[process.pluginID]
+	epoch := host.recoveryEpoch[process.pluginID]
+	host.recoveryPending[process.pluginID] = true
+	go host.recoverAfterDelay(process.pluginID, process.serviceID, epoch, attempt)
+}
+
+func (host *Host) recoverAfterDelay(pluginID, serviceID string, epoch uint64, attempt int) {
+	delay := time.Duration(1<<(attempt-1)) * 200 * time.Millisecond
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	<-timer.C
+	host.lifecycleMu.Lock()
+	defer host.lifecycleMu.Unlock()
+	host.mu.Lock()
+	if host.recoveryEpoch[pluginID] != epoch {
+		// An intentional stop/restart invalidated this timer. A later crash
+		// may already have queued a new recovery under the next epoch.
+		host.mu.Unlock()
+		return
+	}
+	if host.draining || !host.recoveryPending[pluginID] || host.processes[pluginID] != nil {
+		host.recoveryPending[pluginID] = false
+		host.mu.Unlock()
+		return
+	}
+	host.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), host.bootstrapTimeout+host.stopGrace)
+	_, err := host.startSerialized(ctx, pluginID)
+	cancel()
+	if host.afterRecoveryStart != nil {
+		host.afterRecoveryStart()
+	}
+	host.mu.Lock()
+	host.recoveryPending[pluginID] = false
+	// The replacement may have exited before startSerialized returned. Its
+	// wait callback saw recoveryPending and deliberately did not enqueue a
+	// second worker; claim that handoff here after clearing the pending bit.
+	if (err != nil || host.processes[pluginID] == nil) && host.recoveryEpoch[pluginID] == epoch && !host.draining {
+		if err != nil {
+			host.recordRecoveryFailureLocked(pluginID, serviceID)
+		}
+		host.scheduleRecoveryLocked(&ownedProcess{pluginID: pluginID, serviceID: serviceID, startedAt: host.now()})
+	}
+	host.mu.Unlock()
+}
+
+func (host *Host) recordRecoveryFailureLocked(pluginID, serviceID string) {
+	if host.processes[pluginID] != nil {
+		return
+	}
+	status := host.last[pluginID]
+	if status.PluginID == "" {
+		status = ProcessStatus{PluginID: pluginID, ServiceID: serviceID, State: RuntimeNotStarted}
+	}
+	status.LastFailure = "unexpected_restart_failed"
+	host.last[pluginID] = status
+}
+
+func (host *Host) cancelRecovery(pluginID string) bool {
+	host.mu.Lock()
+	pending := host.recoveryPending[pluginID]
+	host.recoveryEpoch[pluginID]++
+	host.recoveryAttempts[pluginID] = 0
+	host.recoveryPending[pluginID] = false
+	host.mu.Unlock()
+	return pending
 }
 
 func (host *Host) processStatusLocked(process *ownedProcess, exitedAt time.Time, failure string) ProcessStatus {
@@ -476,6 +540,7 @@ func (host *Host) processStatusLocked(process *ownedProcess, exitedAt time.Time,
 		PluginID: process.pluginID, ServiceID: process.serviceID, SessionID: process.sessionID,
 		Generation: process.generation, State: process.state, StartedAt: &startedAt, LastFailure: failure,
 		ExpectedStop: process.stopReason != "",
+		Version:      process.version, ManifestPath: process.manifestPath,
 	}
 	if !exitedAt.IsZero() {
 		value := exitedAt
@@ -498,6 +563,25 @@ func (host *Host) RuntimeStatus(pluginID string) ProcessStatus {
 
 func (host *Host) overlayRuntime(status *PluginStatus) {
 	runtimeStatus := host.RuntimeStatus(status.PluginID)
+	host.repository.mu.Lock()
+	pin, pinned := host.repository.servicePins[status.PluginID]
+	host.repository.mu.Unlock()
+	if pinned {
+		status.PinnedVersion = pin.manifest.PluginVersion
+		status.PinnedManifestPath = pin.manifest.Path
+		status.RestartNeeded = status.ObservedVersion != pin.manifest.PluginVersion ||
+			status.ManifestPath != pin.manifest.Path
+		status.ManagedAdapters = append([]ManagedAdapter{}, pin.manifest.ManagedAdapters...)
+		if status.Enabled && (runtimeStatus.State == RuntimeRunning || runtimeStatus.State == RuntimeStarting || runtimeStatus.State == RuntimeStopping) {
+			// The selected bundle is prospective; the owned process still runs
+			// the validated pin and must not inherit a newer selection's state.
+			status.State = PluginStateInactive
+			status.ComponentKind = pin.manifest.ComponentKind
+		}
+	}
+	if runtimeStatus.State == RuntimeRunning || runtimeStatus.State == RuntimeStarting || runtimeStatus.State == RuntimeStopping {
+		status.RunningVersion = runtimeStatus.Version
+	}
 	status.RuntimeState = runtimeStatus.State
 	status.RuntimeGeneration = runtimeStatus.Generation
 	status.RuntimeStartedAt = runtimeStatus.StartedAt
@@ -554,7 +638,14 @@ func (host *Host) Stop(ctx context.Context, actor session.Session, pluginID stri
 	}
 	host.lifecycleMu.Lock()
 	defer host.lifecycleMu.Unlock()
-	return host.stop(ctx, pluginID, "operator_stop")
+	cancelledRecovery := host.cancelRecovery(pluginID)
+	status, err := host.stop(ctx, pluginID, "operator_stop")
+	if cancelledRecovery && errors.Is(err, ErrProcessNotRunning) {
+		// The child already exited, but Stop did prevent its scheduled
+		// replacement. Report that completed operator action as success.
+		return status, nil
+	}
+	return status, err
 }
 
 func (host *Host) stop(ctx context.Context, pluginID, code string) (ProcessStatus, error) {
@@ -621,8 +712,8 @@ func (host *Host) stopIfRunning(ctx context.Context, pluginID, code string) (Pro
 	return status, err
 }
 
-// StartAutomatic consumes each with-project service's one automatic attempt
-// before launch. Failures are returned for diagnostics and never retried.
+// StartAutomatic starts enabled services once at server startup. Unexpected
+// subsequent process loss is handled by the bounded recovery policy.
 func (host *Host) StartAutomatic(ctx context.Context) map[string]error {
 	statuses, err := host.repository.Statuses(ctx)
 	if err != nil {
@@ -631,15 +722,6 @@ func (host *Host) StartAutomatic(ctx context.Context) map[string]error {
 	result := make(map[string]error)
 	for _, status := range statuses {
 		if !status.Enabled || status.ComponentKind != ComponentService {
-			continue
-		}
-		host.mu.Lock()
-		_, attempted := host.automaticAttempts[status.ServiceID]
-		if !attempted {
-			host.automaticAttempts[status.ServiceID] = struct{}{}
-		}
-		host.mu.Unlock()
-		if attempted {
 			continue
 		}
 		if _, startErr := host.start(ctx, status.PluginID); startErr != nil {
@@ -696,6 +778,9 @@ func (host *Host) BeginDrain() bool {
 	host.mu.Lock()
 	first := !host.draining
 	host.draining = true
+	for pluginID := range host.recoveryEpoch {
+		host.recoveryEpoch[pluginID]++
+	}
 	host.mu.Unlock()
 	host.repository.BeginDrain()
 	return first

@@ -98,12 +98,16 @@ func TestManagedSelectionVerifiesExecutableIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bundleHash, err := toolchain.BundleDigest(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := toolchain.Update(root, func(document *toolchain.Document) error {
 		document.PluginRevisions["fixture.service"] = 1
 		document.Plugins["fixture.service"] = toolchain.Plugin{
 			Source: "local", Version: "1.0.0", Revision: 1,
 			Manifest:       filepath.Join(".teamup", "plugins", "fixture.service", "1.0.0", strings.Repeat("a", 64), "manifest.json"),
-			ManifestSHA256: manifestHash, ExecutableSHA256: executableHash,
+			ManifestSHA256: manifestHash, ExecutableSHA256: executableHash, BundleSHA256: bundleHash,
 		}
 		return nil
 	}); err != nil {
@@ -278,21 +282,25 @@ func replaceTestBundle(registry *Registry, manifestPath string) error {
 	if err != nil {
 		return err
 	}
+	bundleSHA, err := toolchain.BundleDigest(filepath.Dir(manifest.Path))
+	if err != nil {
+		return err
+	}
 	return toolchain.Update(registry.root, func(document *toolchain.Document) error {
 		current, exists := document.Plugins[manifest.PluginID]
-		if exists && (current.Manifest != relative || current.ManifestSHA256 != fingerprint || current.ExecutableSHA256 != executableSHA || current.Version != manifest.PluginVersion) {
+		if exists && (current.Manifest != relative || current.ManifestSHA256 != fingerprint || current.ExecutableSHA256 != executableSHA || current.BundleSHA256 != bundleSHA || current.Version != manifest.PluginVersion) {
 			if err := registry.references.CheckPluginUnreferenced(context.Background(), manifest.PluginID); err != nil {
 				return err
 			}
 		}
-		if exists && current.Manifest == relative && current.ManifestSHA256 == fingerprint && current.ExecutableSHA256 == executableSHA && current.Version == manifest.PluginVersion {
+		if exists && current.Manifest == relative && current.ManifestSHA256 == fingerprint && current.ExecutableSHA256 == executableSHA && current.BundleSHA256 == bundleSHA && current.Version == manifest.PluginVersion {
 			return nil
 		}
 		revision := document.PluginRevisions[manifest.PluginID] + 1
 		document.PluginRevisions[manifest.PluginID] = revision
 		document.Plugins[manifest.PluginID] = toolchain.Plugin{
 			Source: "local", Version: manifest.PluginVersion, Revision: revision,
-			Manifest: relative, ManifestSHA256: fingerprint, ExecutableSHA256: executableSHA,
+			Manifest: relative, ManifestSHA256: fingerprint, ExecutableSHA256: executableSHA, BundleSHA256: bundleSHA,
 		}
 		return nil
 	})

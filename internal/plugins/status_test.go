@@ -175,6 +175,10 @@ func refreshStatusRegistration(t *testing.T, registration *Registration) {
 	registration.Source = "local"
 	registration.ManifestSHA256 = manifestSHA
 	registration.ExecutableSHA256 = executableSHA
+	registration.BundleSHA256, err = toolchain.BundleDigest(filepath.Dir(registration.ManifestPath))
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func mutateStatusManifest(t *testing.T, path string, mutate func(map[string]any)) {

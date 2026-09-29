@@ -40,7 +40,7 @@ func TestInstallLocalExactSelectionAndRevision(t *testing.T) {
 	if selection.Source != "local" || selection.Revision != 1 || selection.Manifest != filepath.Join(".teamup", "plugins", "fixture.service", "1.0.0", result.Digest, "manifest.json") {
 		t.Fatalf("exact toolchain selection = %#v", selection)
 	}
-	if selection.ManifestSHA256 == "" || selection.ExecutableSHA256 == "" {
+	if selection.ManifestSHA256 == "" || selection.ExecutableSHA256 == "" || selection.BundleSHA256 != result.Digest {
 		t.Fatalf("missing selected digests: %#v", selection)
 	}
 	if info, err := os.Stat(filepath.Dir(result.ManifestPath)); err != nil || info.Mode().Perm() != 0o700 {

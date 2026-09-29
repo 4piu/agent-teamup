@@ -28,8 +28,15 @@ func TestManagedAdapterDeclarationIsLiveAndIndependentOfBYOC(t *testing.T) {
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	newManifest, _ := writeRegistryTestManifest(t,
+		testManagedBundleDirectory(fixture.registry.root, projectRepositoryPluginID, "2.0.0"),
+		projectRepositoryPluginID, "2.0.0", "")
+	selectTestBundle(t, fixture.registry, newManifest)
 	if err := fixture.repository.AdmitAgentBootstrap(ctx, adapter, false, issue); err != nil || called != 1 {
-		t.Fatalf("approved managed admission: error=%v called=%d", err, called)
+		t.Fatalf("pinned managed admission after selection: error=%v called=%d", err, called)
 	}
 	if _, err := fixture.repository.Disable(ctx, fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
@@ -54,6 +61,9 @@ func TestManagedAdmissionAndDisableCommitSerialize(t *testing.T) {
 	})
 	selectTestBundle(t, fixture.registry, fixture.manifest)
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
 	}
 	entered := make(chan struct{})

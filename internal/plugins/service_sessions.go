@@ -20,12 +20,23 @@ var (
 // ServiceBootstrap is the one-time secret-bearing result passed to a launched
 // service. The handle must never be persisted, logged, or placed in argv.
 type ServiceBootstrap struct {
-	Issued     session.Issued
-	PluginID   string
-	ServiceID  string
-	ConfigPath string
-	Entrypoint Entrypoint
-	Operations []Operation
+	Issued       session.Issued
+	PluginID     string
+	ServiceID    string
+	ConfigPath   string
+	Entrypoint   Entrypoint
+	Operations   []Operation
+	Version      string
+	ManifestPath string
+}
+
+// servicePin is an immutable, validated bundle selected for one server
+// lifetime. The registration fingerprints are checked again before each
+// execution, so a missing or modified bundle fails rather than switching to
+// a later selection.
+type servicePin struct {
+	registration Registration
+	manifest     Manifest
 }
 
 // ServiceSession is a secret-free authenticated service projection.
@@ -36,14 +47,27 @@ type ServiceSession struct {
 	EnablementRevision int64
 }
 
-// IssueServiceSession creates one current process-local service session after
-// re-reading the enabled registration. It never starts a process.
+// IssueServiceSession creates one current process-local service session from
+// the lifetime pin. It never starts a process.
 func (repository *ProjectRepository) IssueServiceSession(ctx context.Context, pluginID string) (ServiceBootstrap, error) {
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return ServiceBootstrap{}, fmt.Errorf("plugin ID: %w", err)
 	}
+	repository.mu.Lock()
+	pin, pinned := repository.servicePins[pluginID]
+	repository.mu.Unlock()
+	if pinned {
+		return repository.issuePinnedServiceSession(ctx, pluginID, pin)
+	}
 	var bootstrap ServiceBootstrap
 	err := repository.registry.WithRegistration(ctx, pluginID, func(registration Registration) error {
+		if err := validateBundleFingerprint(registration); err != nil {
+			return err
+		}
+		manifest, err := loadSelectedManifest(registration, false)
+		if err != nil {
+			return err
+		}
 		repository.mu.Lock()
 		defer repository.mu.Unlock()
 		if repository.draining {
@@ -53,33 +77,68 @@ func (repository *ProjectRepository) IssueServiceSession(ctx context.Context, pl
 		if err != nil {
 			return err
 		}
-		manifest, err := loadSelectedManifest(registration, true)
-		if err != nil {
-			return ErrServiceNotEnabled
-		}
-		status := evaluateResolvedManifest(registration, enablement, manifest)
 		if !enablement.Enabled || enablement.ComponentKind != ComponentService {
 			return ErrServiceNotEnabled
 		}
-		if status.State != PluginStateInactive {
-			switch status.State {
-			case PluginStateIncompatible:
+		if existing, present := repository.servicePins[pluginID]; present {
+			pin = existing
+		} else {
+			if status := evaluateResolvedManifest(registration, enablement, manifest); status.State != PluginStateInactive {
 				return ErrEnablementComponentConflict
-			default:
-				return ErrServiceNotEnabled
 			}
+			pin = servicePin{registration: registration, manifest: manifest}
+			repository.servicePins[pluginID] = pin
 		}
-		if err := repository.issueServiceSessionLocked(ctx, enablement, &bootstrap); err != nil {
-			return err
-		}
-		bootstrap.Entrypoint = Entrypoint{
-			Executable: manifest.Entrypoint.Executable,
-			Arguments:  append([]string(nil), manifest.Entrypoint.Arguments...),
-		}
-		bootstrap.Operations = cloneOperations(manifest.Operations)
-		return nil
+		return repository.issuePinnedServiceSessionLocked(ctx, enablement, pin, &bootstrap)
 	})
 	return bootstrap, err
+}
+
+func (repository *ProjectRepository) issuePinnedServiceSession(
+	ctx context.Context, pluginID string, pin servicePin,
+) (ServiceBootstrap, error) {
+	// Do not trust a path merely because it was validated at first activation.
+	// Installer-owned bundles are immutable, and this check detects accidental
+	// deletion or mutation before another generation can execute.
+	if err := validateBundleFingerprint(pin.registration); err != nil {
+		return ServiceBootstrap{}, err
+	}
+	if _, err := loadSelectedManifest(pin.registration, false); err != nil {
+		return ServiceBootstrap{}, err
+	}
+	repository.mu.Lock()
+	defer repository.mu.Unlock()
+	if repository.draining {
+		return ServiceBootstrap{}, ErrEnablementDraining
+	}
+	enablement, err := readProjectEnablement(ctx, repository.store.DB(), pluginID)
+	if err != nil {
+		return ServiceBootstrap{}, err
+	}
+	if !enablement.Enabled || enablement.ComponentKind != ComponentService {
+		return ServiceBootstrap{}, ErrServiceNotEnabled
+	}
+	var bootstrap ServiceBootstrap
+	if err := repository.issuePinnedServiceSessionLocked(ctx, enablement, pin, &bootstrap); err != nil {
+		return ServiceBootstrap{}, err
+	}
+	return bootstrap, nil
+}
+
+func (repository *ProjectRepository) issuePinnedServiceSessionLocked(
+	ctx context.Context, enablement Enablement, pin servicePin, bootstrap *ServiceBootstrap,
+) error {
+	if err := repository.issueServiceSessionLocked(ctx, enablement, bootstrap); err != nil {
+		return err
+	}
+	bootstrap.Entrypoint = Entrypoint{
+		Executable: pin.manifest.Entrypoint.Executable,
+		Arguments:  append([]string(nil), pin.manifest.Entrypoint.Arguments...),
+	}
+	bootstrap.Operations = cloneOperations(pin.manifest.Operations)
+	bootstrap.Version = pin.manifest.PluginVersion
+	bootstrap.ManifestPath = pin.manifest.Path
+	return nil
 }
 
 func (repository *ProjectRepository) issueServiceSessionLocked(

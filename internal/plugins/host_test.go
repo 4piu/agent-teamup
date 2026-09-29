@@ -126,28 +126,21 @@ func TestHostKillsUncooperativeOwnedProcessWithinGrace(t *testing.T) {
 	}
 }
 
-func TestHostAutomaticStartAttemptsOnceAndExplicitStartStillWorks(t *testing.T) {
-	fixture, host, paths := newHostFixture(t, true, false)
+func TestHostAutomaticStartOwnsEnabledService(t *testing.T) {
+	fixture, host, paths := newHostFixture(t, false, false)
 	if failures := host.StartAutomatic(context.Background()); len(failures) != 0 {
 		t.Fatalf("automatic start failures = %v", failures)
 	}
-	waitProcessState(t, host, projectRepositoryPluginID, RuntimeExited)
-	if failures := host.StartAutomatic(context.Background()); len(failures) != 0 {
-		t.Fatalf("second automatic start failures = %v", failures)
+	_ = waitReadFile(t, paths.starts)
+	if status := host.RuntimeStatus(projectRepositoryPluginID); status.Generation == 0 {
+		t.Fatalf("automatic start status = %#v", status)
 	}
-	if starts := strings.Count(waitReadFile(t, paths.starts), "started\n"); starts != 1 {
-		t.Fatalf("automatic process starts = %d, want 1", starts)
-	}
-	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+	if _, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
-	}
-	waitProcessState(t, host, projectRepositoryPluginID, RuntimeExited)
-	if starts := strings.Count(waitReadFile(t, paths.starts), "started\n"); starts != 2 {
-		t.Fatalf("starts after explicit launch = %d, want 2", starts)
 	}
 }
 
-func TestHostAutomaticStartFailureIsVisibleAndNotRetried(t *testing.T) {
+func TestHostAutomaticStartFailureIsVisible(t *testing.T) {
 	fixture, host, _ := newHostFixture(t, false, false)
 	executable := filepath.Join(filepath.Dir(fixture.manifest), "fixture-service")
 	if err := os.WriteFile(executable, []byte("not an executable format"), 0o700); err != nil {
@@ -164,8 +157,242 @@ func TestHostAutomaticStartFailureIsVisibleAndNotRetried(t *testing.T) {
 	if status.RuntimeState != RuntimeNotStarted || status.LastFailure != "automatic_start_failed" || status.RuntimeStartedAt != nil {
 		t.Fatalf("failed automatic status = %#v", status)
 	}
+}
+
+func TestHostPinsOldBundleAcrossSelectionEnableAndRestart(t *testing.T) {
+	fixture, host, _ := newHostFixture(t, false, false)
+	first, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Version != "1.0.0" || first.ManifestPath != fixture.manifest {
+		t.Fatalf("first generation did not identify selected bundle: %#v", first)
+	}
+	newManifest, _ := writeRegistryTestManifest(t,
+		testManagedBundleDirectory(fixture.registry.root, projectRepositoryPluginID, "2.0.0"),
+		projectRepositoryPluginID, "2.0.0", "")
+	selectTestBundle(t, fixture.registry, newManifest)
+	status, err := host.Status(context.Background(), projectRepositoryPluginID)
+	if err != nil || status.ObservedVersion != "2.0.0" || status.PinnedVersion != "1.0.0" ||
+		status.RunningVersion != "1.0.0" || !status.RestartNeeded {
+		t.Fatalf("selected/pinned/running status = %#v, %v", status, err)
+	}
+	enabled, err := host.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{ExpectedRevision: 1})
+	if err != nil || enabled.Changed || host.RuntimeStatus(projectRepositoryPluginID).Generation != first.Generation {
+		t.Fatalf("redundant enable changed running generation: %#v, %v", enabled, err)
+	}
+	restarted, err := host.Restart(context.Background(), fixture.actor, projectRepositoryPluginID)
+	if err != nil || restarted.Version != "1.0.0" || restarted.ManifestPath != fixture.manifest {
+		t.Fatalf("restart selected newer bytes: %#v, %v", restarted, err)
+	}
+	disabled, err := host.Disable(context.Background(), fixture.actor, projectRepositoryPluginID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reenabled, err := host.Enable(context.Background(), fixture.actor, projectRepositoryPluginID,
+		EnableRequest{ExpectedRevision: disabled.Enablement.Revision})
+	if err != nil || !reenabled.Changed {
+		t.Fatalf("re-enable selected bundle: %#v, %v", reenabled, err)
+	}
+	if current := host.RuntimeStatus(projectRepositoryPluginID); current.Version != "1.0.0" || current.ManifestPath != fixture.manifest {
+		t.Fatalf("re-enable left lifetime pin: %#v", current)
+	}
+	if _, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := session.NewManager("next-server-instance", session.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := NewProjectRepository(fixture.store, fixture.registry, "next-server-instance", ProjectRepositoryConfig{
+		Now: func() time.Time { return fixture.now }, ServiceSessionManager: manager,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootstrap, err := next.IssueServiceSession(context.Background(), projectRepositoryPluginID)
+	if err != nil || bootstrap.Version != "2.0.0" || bootstrap.ManifestPath != newManifest {
+		t.Fatalf("next server did not select newer bundle: %#v, %v", bootstrap, err)
+	}
+}
+
+func TestHostRejectsChangedAncillaryBundleBytes(t *testing.T) {
+	t.Run("before first pin", func(t *testing.T) {
+		fixture, host, _ := newHostFixture(t, false, false)
+		ancillary := filepath.Join(filepath.Dir(fixture.manifest), "defaults.json")
+		if err := os.WriteFile(ancillary, []byte(`{"value":1}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); !errors.Is(err, ErrSelectionChanged) {
+			t.Fatalf("altered bundle started before pin: %v", err)
+		}
+	})
+	t.Run("between generations", func(t *testing.T) {
+		fixture, host, paths := newHostFixture(t, false, false)
+		ancillary := filepath.Join(filepath.Dir(fixture.manifest), "defaults.json")
+		if err := os.WriteFile(ancillary, []byte(`{"value":1}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		selectTestBundle(t, fixture.registry, fixture.manifest)
+		if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+			t.Fatal(err)
+		}
+		_ = waitReadFile(t, paths.starts)
+		if _, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(ancillary, []byte(`{"value":2}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); !errors.Is(err, ErrSelectionChanged) {
+			t.Fatalf("altered ancillary file restarted: %v", err)
+		}
+		if got := strings.Count(waitReadFile(t, paths.starts), "started\n"); got != 1 {
+			t.Fatalf("changed ancillary file launched another generation: starts=%d", got)
+		}
+	})
+}
+
+func TestHostUnexpectedExitGetsBoundedRestart(t *testing.T) {
+	fixture, host, paths := newHostFixture(t, true, false)
+	// Force every replacement's wait callback to complete before the
+	// recovery goroutine clears its pending bit. No restart may be lost at
+	// that handoff even when the child exits immediately after bootstrap.
+	var missedExit atomic.Bool
+	host.afterRecoveryStart = func() {
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			if host.RuntimeStatus(projectRepositoryPluginID).State == RuntimeExited {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		missedExit.Store(true)
+	}
 	if failures := host.StartAutomatic(context.Background()); len(failures) != 0 {
-		t.Fatalf("automatic attempt was retried: %v", failures)
+		t.Fatalf("startup failures = %v", failures)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(paths.starts)
+		if err == nil && strings.Count(string(data), "started\n") >= 1+maxUnexpectedRestarts {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	data := waitReadFile(t, paths.starts)
+	if got := strings.Count(data, "started\n"); got != 1+maxUnexpectedRestarts {
+		t.Fatalf("bounded restart count = %d, want %d", got, 1+maxUnexpectedRestarts)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if data = waitReadFile(t, paths.starts); strings.Count(data, "started\n") != 1+maxUnexpectedRestarts {
+		t.Fatalf("unexpected restart kept looping: %q", data)
+	}
+	if status := host.RuntimeStatus(projectRepositoryPluginID); status.State != RuntimeExited || status.LastFailure == "" {
+		t.Fatalf("exhausted restart status = %#v", status)
+	}
+	if missedExit.Load() {
+		t.Fatal("fast-exit scheduling seam did not observe completed wait")
+	}
+	_ = fixture
+}
+
+func TestHostUnexpectedRecoveryUsesPinnedBundleAfterSelection(t *testing.T) {
+	fixture, host, _ := newHostFixture(t, false, false)
+	first, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newManifest, _ := writeRegistryTestManifest(t,
+		testManagedBundleDirectory(fixture.registry.root, projectRepositoryPluginID, "2.0.0"),
+		projectRepositoryPluginID, "2.0.0", "")
+	selectTestBundle(t, fixture.registry, newManifest)
+	host.mu.Lock()
+	process := host.processes[projectRepositoryPluginID]
+	host.mu.Unlock()
+	if err := process.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		status := host.RuntimeStatus(projectRepositoryPluginID)
+		if status.Generation > first.Generation && status.State == RuntimeRunning {
+			if status.Version != "1.0.0" || status.ManifestPath != fixture.manifest {
+				t.Fatalf("unexpected recovery selected newer bytes: %#v", status)
+			}
+			if _, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("unexpected recovery did not start: %#v", host.RuntimeStatus(projectRepositoryPluginID))
+}
+
+func TestStaleRecoveryTimerDoesNotClearCurrentEpoch(t *testing.T) {
+	fixture, host, _ := newHostFixture(t, false, false)
+	enablement, err := fixture.repository.Get(context.Background(), projectRepositoryPluginID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A prior timer belongs to epoch zero. Operator restart invalidates it;
+	// a later crash has queued a new retry under epoch one.
+	host.mu.Lock()
+	host.recoveryEpoch[projectRepositoryPluginID] = 1
+	host.recoveryPending[projectRepositoryPluginID] = true
+	host.mu.Unlock()
+	host.recoverAfterDelay(projectRepositoryPluginID, enablement.ServiceID, 0, 1)
+	host.mu.Lock()
+	pending := host.recoveryPending[projectRepositoryPluginID]
+	host.mu.Unlock()
+	if !pending {
+		t.Fatal("stale timer cleared the current epoch's recovery")
+	}
+	host.recoverAfterDelay(projectRepositoryPluginID, enablement.ServiceID, 1, 1)
+	if status := host.RuntimeStatus(projectRepositoryPluginID); status.State != RuntimeRunning {
+		t.Fatalf("current epoch retry did not launch: %#v", status)
+	}
+	if _, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStopCancelsPendingUnexpectedRecovery(t *testing.T) {
+	fixture, host, paths := newHostFixture(t, false, false)
+	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	_ = waitReadFile(t, paths.starts)
+	host.mu.Lock()
+	process := host.processes[projectRepositoryPluginID]
+	host.mu.Unlock()
+	if err := process.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		host.mu.Lock()
+		pending := host.recoveryPending[projectRepositoryPluginID]
+		host.mu.Unlock()
+		if pending {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	host.mu.Lock()
+	pending := host.recoveryPending[projectRepositoryPluginID]
+	host.mu.Unlock()
+	if !pending {
+		t.Fatal("unexpected exit did not queue a retry")
+	}
+	stopped, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID)
+	if err != nil || stopped.State != RuntimeExited {
+		t.Fatalf("stop pending recovery = %#v, %v", stopped, err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if got := strings.Count(waitReadFile(t, paths.starts), "started\n"); got != 1 {
+		t.Fatalf("cancelled recovery launched another generation: starts=%d", got)
 	}
 }
 
@@ -393,27 +620,6 @@ func assertHostMutationBlocked[T any](t *testing.T, result <-chan T, operation s
 	}
 }
 
-func TestHostForegroundRunCancellationStopsExactGeneration(t *testing.T) {
-	fixture, host, paths := newHostFixture(t, false, true)
-	ctx, cancel := context.WithCancel(context.Background())
-	result := make(chan error, 1)
-	go func() {
-		_, err := host.Run(ctx, fixture.actor, projectRepositoryPluginID)
-		result <- err
-	}()
-	_ = readHostBootstrap(t, paths.bootstrap)
-	cancel()
-	select {
-	case err := <-result:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("foreground cancellation error = %v", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("foreground run did not stop after cancellation")
-	}
-	waitProcessState(t, host, projectRepositoryPluginID, RuntimeExited)
-}
-
 func TestHostDisableAndLeaseExpiryStopOwnedProcesses(t *testing.T) {
 	fixture, host, _ := newHostFixture(t, false, false)
 	started, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
@@ -537,7 +743,7 @@ func TestServicePublicationIsAuthenticatedManifestBoundedAndFresh(t *testing.T) 
 	}
 	view, err := host.Service(context.Background(), document.ServiceID)
 	if err != nil || !view.Fresh || view.Availability != ServiceAvailabilityReady ||
-		view.EnablementRevision != 2 || len(view.Operations) != 1 {
+		view.EnablementRevision != 1 || len(view.Operations) != 1 {
 		t.Fatalf("service view = %#v, %v", view, err)
 	}
 	mutateStatusManifest(t, fixture.manifest, func(document map[string]any) {

@@ -55,6 +55,7 @@ type Plugin struct {
 	ExecutableSHA256 string `json:"executable_sha256,omitempty"`
 	Manifest         string `json:"manifest"`
 	ManifestSHA256   string `json:"manifest_sha256"`
+	BundleSHA256     string `json:"bundle_sha256"`
 }
 
 func Path(root string) string { return filepath.Join(root, ".teamup", "toolchain.json") }
@@ -206,6 +207,9 @@ func (doc Document) Validate() error {
 		}
 		if !digestPattern.MatchString(plugin.ManifestSHA256) {
 			return fmt.Errorf("plugin %q has invalid manifest_sha256", id)
+		}
+		if !digestPattern.MatchString(plugin.BundleSHA256) {
+			return fmt.Errorf("plugin %q has invalid bundle_sha256", id)
 		}
 		if (plugin.Source == "release" || plugin.Source == "url") && !digestPattern.MatchString(plugin.ArchiveSHA256) {
 			return fmt.Errorf("downloaded plugin %q requires archive_sha256", id)

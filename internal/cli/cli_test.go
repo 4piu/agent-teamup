@@ -71,15 +71,9 @@ func TestChatOptionGrammar(t *testing.T) {
 	}
 }
 
-func TestForegroundPluginRunHasNoGenericRequestDeadline(t *testing.T) {
+func TestPluginActionUsesGenericRequestDeadline(t *testing.T) {
 	transport := &deadlineRecordingTransport{}
 	client := &chatAPIClient{http: &http.Client{Transport: transport}}
-	if _, _, err := client.request(context.Background(), http.MethodPost, "/v1/plugins/fixture.service:run", nil, "handle", nil); err != nil {
-		t.Fatal(err)
-	}
-	if transport.hasDeadline {
-		t.Fatal("foreground plugin run inherited the generic request timeout")
-	}
 	if _, _, err := client.request(context.Background(), http.MethodPost, "/v1/plugins/fixture.service:stop", nil, "handle", nil); err != nil {
 		t.Fatal(err)
 	}

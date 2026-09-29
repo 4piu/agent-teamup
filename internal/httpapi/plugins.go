@@ -18,7 +18,6 @@ type PluginAdministration interface {
 	Status(context.Context, string) (plugins.PluginStatus, error)
 	Enable(context.Context, session.Session, string, plugins.EnableRequest) (plugins.EnablementResult, error)
 	Disable(context.Context, session.Session, string) (plugins.EnablementResult, error)
-	Run(context.Context, session.Session, string) (plugins.ProcessStatus, error)
 	Stop(context.Context, session.Session, string) (plugins.ProcessStatus, error)
 	Restart(context.Context, session.Session, string) (plugins.ProcessStatus, error)
 }
@@ -141,10 +140,6 @@ func (server *Server) pluginAction(writer http.ResponseWriter, request *http.Req
 	var process plugins.ProcessStatus
 	var err error
 	switch action {
-	case "run":
-		server.onForegroundChanged(1)
-		defer server.onForegroundChanged(-1)
-		process, err = server.pluginAdministration.Run(request.Context(), snapshot, pluginID)
 	case "stop":
 		process, err = server.pluginAdministration.Stop(request.Context(), snapshot, pluginID)
 	case "restart":

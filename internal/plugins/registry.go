@@ -42,6 +42,7 @@ type Registration struct {
 	ManifestPath        string           `json:"manifest_path"`
 	ManifestSHA256      string           `json:"manifest_sha256,omitempty"`
 	ExecutableSHA256    string           `json:"executable_sha256,omitempty"`
+	BundleSHA256        string           `json:"bundle_sha256"`
 	Source              string           `json:"source,omitempty"`
 	ComponentKind       ComponentKind    `json:"component_kind"`
 	ObservedVersion     string           `json:"observed_version"`
@@ -172,8 +173,8 @@ func (registry *Registry) observe(pluginID string, selection toolchain.Plugin) R
 	path := filepath.Join(registry.root, selection.Manifest)
 	absent := Registration{
 		PluginID: pluginID, ManifestPath: path, ManifestSHA256: selection.ManifestSHA256,
-		ExecutableSHA256: selection.ExecutableSHA256,
-		Source:           selection.Source, ObservedVersion: selection.Version,
+		ExecutableSHA256: selection.ExecutableSHA256, BundleSHA256: selection.BundleSHA256,
+		Source: selection.Source, ObservedVersion: selection.Version,
 		Revision: selection.Revision, unavailable: true,
 	}
 	manifest, err := loadSelectedManifest(absent, false)
@@ -223,11 +224,23 @@ func loadSelectedManifest(registration Registration, evaluation bool) (Manifest,
 	return manifest, nil
 }
 
+func validateBundleFingerprint(registration Registration) error {
+	if len(registration.BundleSHA256) != 64 {
+		return ErrSelectionChanged
+	}
+	digest, err := toolchain.BundleDigest(filepath.Dir(registration.ManifestPath))
+	if err != nil || digest != registration.BundleSHA256 {
+		return ErrSelectionChanged
+	}
+	return nil
+}
+
 func registrationFromSelection(manifest Manifest, selection toolchain.Plugin) Registration {
 	registration := registrationFromManifest(manifest, time.Time{})
 	registration.Source = selection.Source
 	registration.ManifestSHA256 = selection.ManifestSHA256
 	registration.ExecutableSHA256 = selection.ExecutableSHA256
+	registration.BundleSHA256 = selection.BundleSHA256
 	registration.Revision = selection.Revision
 	return registration
 }
@@ -273,6 +286,12 @@ func validateRegistrationValue(registration Registration) error {
 		filepath.Clean(registration.ManifestPath) != registration.ManifestPath ||
 		strings.IndexByte(registration.ManifestPath, 0) >= 0 {
 		return errors.New("invalid plugin selection path or revision")
+	}
+	if len(registration.BundleSHA256) != 64 || strings.ToLower(registration.BundleSHA256) != registration.BundleSHA256 {
+		return errors.New("invalid selected bundle fingerprint")
+	}
+	if _, err := hex.DecodeString(registration.BundleSHA256); err != nil {
+		return errors.New("invalid selected bundle fingerprint")
 	}
 	if err := validateLabel(registration.ObservedVersion, MaxPluginVersionBytes); err != nil {
 		return err

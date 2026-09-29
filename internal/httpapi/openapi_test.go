@@ -77,7 +77,6 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/plugins": {"get"}, "/v1/plugins/{plugin_id}": {"get"},
 		"/v1/plugins/{plugin_id}/enablement":              {"put"},
 		"/v1/plugins/{plugin_id}:disable":                 {"post"},
-		"/v1/plugins/{plugin_id}:run":                     {"post"},
 		"/v1/plugins/{plugin_id}:stop":                    {"post"},
 		"/v1/plugins/{plugin_id}:restart":                 {"post"},
 		"/v1/services":                                    {"get"},

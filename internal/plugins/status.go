@@ -30,6 +30,10 @@ type PluginStatus struct {
 	ServiceID            string              `json:"service_id,omitempty"`
 	ManifestPath         string              `json:"manifest_path,omitempty"`
 	ObservedVersion      string              `json:"observed_version,omitempty"`
+	PinnedVersion        string              `json:"pinned_version,omitempty"`
+	PinnedManifestPath   string              `json:"pinned_manifest_path,omitempty"`
+	RunningVersion       string              `json:"running_version,omitempty"`
+	RestartNeeded        bool                `json:"restart_needed"`
 	Enabled              bool                `json:"enabled"`
 	ConfigPath           string              `json:"config_path,omitempty"`
 	ManagedAdapters      []ManagedAdapter    `json:"managed_adapters"`

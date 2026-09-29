@@ -40,11 +40,6 @@ func (fixture *fixturePluginAdministration) Disable(_ context.Context, actor ses
 	return plugins.EnablementResult{Changed: true, Enablement: fixtureEnablement(pluginID, false)}, nil
 }
 
-func (fixture *fixturePluginAdministration) Run(_ context.Context, actor session.Session, pluginID string) (plugins.ProcessStatus, error) {
-	fixture.processActor, fixture.processAction = actor, "run"
-	return fixtureProcessStatus(pluginID), nil
-}
-
 func (fixture *fixturePluginAdministration) Stop(_ context.Context, actor session.Session, pluginID string) (plugins.ProcessStatus, error) {
 	fixture.processActor, fixture.processAction = actor, "stop"
 	return fixtureProcessStatus(pluginID), nil
@@ -80,8 +75,6 @@ func TestPluginAdministrationRoutesRequireOperatorAndStrictBodies(t *testing.T) 
 		ManagedAdapters: []plugins.ManagedAdapter{},
 	}}
 	fixture.server.pluginAdministration = administration
-	foregroundDeltas := []int{}
-	fixture.server.onForegroundChanged = func(delta int) { foregroundDeltas = append(foregroundDeltas, delta) }
 	operator, _ := bootstrapOperator(t, fixture, false)
 
 	if response := fixture.request(http.MethodGet, "/v1/plugins", "", operator, nil); response.Code != http.StatusOK {
@@ -114,14 +107,14 @@ func TestPluginAdministrationRoutesRequireOperatorAndStrictBodies(t *testing.T) 
 	if response.Code != http.StatusOK || administration.disableActor.Role != session.RoleOperator {
 		t.Fatalf("disable status=%d actor=%#v body=%s", response.Code, administration.disableActor, response.Body.String())
 	}
-	for _, action := range []string{"run", "stop", "restart"} {
+	for _, action := range []string{"stop", "restart"} {
 		response = fixture.request(http.MethodPost, "/v1/plugins/fixture.service:"+action, "", operator, nil)
 		if response.Code != http.StatusOK || administration.processActor.Role != session.RoleOperator || administration.processAction != action {
 			t.Fatalf("%s status=%d action=%q body=%s", action, response.Code, administration.processAction, response.Body.String())
 		}
 	}
-	if len(foregroundDeltas) != 2 || foregroundDeltas[0] != 1 || foregroundDeltas[1] != -1 {
-		t.Fatalf("foreground demand transitions = %v", foregroundDeltas)
+	if response := fixture.request(http.MethodPost, "/v1/plugins/fixture.service:run", "", operator, nil); response.Code != http.StatusNotFound {
+		t.Fatalf("removed run status=%d body=%s", response.Code, response.Body.String())
 	}
 
 	agentResponse := fixture.request(http.MethodPost, "/v1/sessions/agent",

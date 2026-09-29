@@ -66,6 +66,9 @@ type ProjectRepository struct {
 	serviceSessions         *session.Manager
 	serviceTerminals        map[string]struct{}
 	serviceTerminalCodes    map[string]string
+	// servicePins belongs to this server instance, not project policy. A pin is
+	// established by the first validated activation and survives stop/disable.
+	servicePins map[string]servicePin
 	// admissionMu serializes a complete agent authorization+session creation
 	// against enablement commits. The order is admissionMu, registry lock,
 	// repository.mu, then SQLite; never acquire admissionMu while holding any
@@ -109,6 +112,7 @@ func NewProjectRepository(
 		now: config.Now, entropy: config.Entropy, onDurableEventCommitted: config.OnDurableEventCommitted,
 		serviceSessions: config.ServiceSessionManager, serviceTerminals: make(map[string]struct{}),
 		serviceTerminalCodes: make(map[string]string),
+		servicePins:          make(map[string]servicePin),
 	}
 	if err := repository.reconcileServiceSessions(context.Background()); err != nil {
 		return nil, err
@@ -231,16 +235,21 @@ func (repository *ProjectRepository) AdmitAgentBootstrap(
 	repository.admissionMu.Lock()
 	defer repository.admissionMu.Unlock()
 	if !byocAllowed {
-		statuses, err := repository.Statuses(ctx)
+		enablements, err := repository.List(ctx)
 		if err != nil {
 			return err
 		}
 		allowed := false
-		for _, status := range statuses {
-			if !status.Enabled || status.State != PluginStateInactive {
+		repository.mu.Lock()
+		for _, enablement := range enablements {
+			if !enablement.Enabled || enablement.ComponentKind != ComponentService {
 				continue
 			}
-			for _, declared := range status.ManagedAdapters {
+			pin, present := repository.servicePins[enablement.PluginID]
+			if !present {
+				continue
+			}
+			for _, declared := range pin.manifest.ManagedAdapters {
 				if declared.AdapterID == adapter.AdapterID && declared.SubjectNamespace == adapter.SubjectNamespace {
 					allowed = true
 					break
@@ -250,6 +259,7 @@ func (repository *ProjectRepository) AdmitAgentBootstrap(
 				break
 			}
 		}
+		repository.mu.Unlock()
 		if !allowed {
 			return chat.ErrForbidden
 		}
@@ -369,6 +379,13 @@ func (repository *ProjectRepository) enableLocked(
 		}
 		if current.ComponentKind != manifest.ComponentKind {
 			return EnablementResult{}, fmt.Errorf("%w: stored %q, current %q", ErrEnablementComponentConflict, current.ComponentKind, manifest.ComponentKind)
+		}
+		// Enablement is keyed by plugin identity, not the current selection.
+		// Repeating enable after an install must not fence an unchanged running
+		// service or change its pinned bundle. A disabled service may be enabled
+		// from the new selection, but execution still uses this server's pin.
+		if current.Enabled {
+			return EnablementResult{Enablement: cloneEnablement(current)}, nil
 		}
 		current.Revision++
 		current.UpdatedAt = now

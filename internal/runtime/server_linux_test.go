@@ -45,32 +45,6 @@ func TestServiceSessionTestDurationsAreGuardedAndValidated(t *testing.T) {
 	}
 }
 
-func TestForegroundPluginRunCreatesTransientOnDemandHold(t *testing.T) {
-	server := &childServer{idleGrace: time.Hour, idleFire: make(chan uint64, 1)}
-	server.mu.Lock()
-	server.resetIdleLocked()
-	if server.idle == nil {
-		server.mu.Unlock()
-		t.Fatal("idle server did not arm its shutdown grace")
-	}
-	server.mu.Unlock()
-	server.adjustForegroundDemand(1)
-	server.mu.Lock()
-	if !server.effectiveDemandLocked() || server.idle != nil {
-		server.mu.Unlock()
-		t.Fatal("foreground run did not hold the on-demand server")
-	}
-	server.mu.Unlock()
-	server.adjustForegroundDemand(-1)
-	server.mu.Lock()
-	defer server.mu.Unlock()
-	if server.effectiveDemandLocked() || server.idle == nil {
-		t.Fatal("completed foreground run did not restore idle shutdown")
-	}
-	server.idle.Stop()
-	server.idle = nil
-}
-
 func TestIdleGraceIsNotExtendedByUnchangedAbsence(t *testing.T) {
 	server := &childServer{idleGrace: 100 * time.Millisecond, idleFire: make(chan uint64, 1)}
 	server.mu.Lock()
