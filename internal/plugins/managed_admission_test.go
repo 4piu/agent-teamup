@@ -77,7 +77,7 @@ func TestBuiltInManagedIdentitiesReservedWithoutSelectedManager(t *testing.T) {
 			t.Fatalf("independent BYOC namespace for %s rejected: %v", known.adapterID, err)
 		}
 	}
-	byoc := ManagedAdapter{AdapterID: "teamup.third-party", AdapterVersion: "1", SubjectNamespace: "codex-root"}
+	byoc := ManagedAdapter{AdapterID: "teamup.third-party", AdapterVersion: "1", SubjectNamespace: "codex"}
 	if err := fixture.repository.AdmitAgentBootstrap(ctx, byoc, issue); err != nil {
 		t.Fatalf("unrelated BYOC adapter rejected: %v", err)
 	}

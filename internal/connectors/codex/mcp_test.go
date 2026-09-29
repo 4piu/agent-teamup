@@ -11,10 +11,10 @@ import (
 
 const testThreadID = "123e4567-e89b-12d3-a456-426614174000"
 
-func TestManagedBootstrapProfileIsSeparateFromBYOC(t *testing.T) {
+func TestManagedBootstrapProfileSharesNativeIdentityWithBYOC(t *testing.T) {
 	profile := managedBootstrapProfile()
 	if profile.AdapterID != ManagedAdapterID || profile.AdapterVersion != AdapterVersion ||
-		profile.SubjectNamespace != ManagedSubjectNamespace || profile.AdapterID == AdapterID {
+		profile.SubjectNamespace != SubjectNamespace || profile.AdapterID == AdapterID {
 		t.Fatalf("managed profile = %+v", profile)
 	}
 }

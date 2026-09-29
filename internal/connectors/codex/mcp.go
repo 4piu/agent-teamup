@@ -16,14 +16,13 @@ import (
 )
 
 const (
-	AdapterID               = "teamup.codex"
-	AdapterVersion          = "1"
-	SubjectNamespace        = "codex/thread-v1"
-	ManagedAdapterID        = "codex-app-server"
-	ManagedSubjectNamespace = "codex-root"
-	QueueMethodID           = "codex/queue-message"
-	SteerMethodID           = "codex/steer"
-	threadIDMetaKey         = "threadId"
+	AdapterID        = "teamup.codex"
+	AdapterVersion   = "1"
+	SubjectNamespace = "codex"
+	ManagedAdapterID = "codex-app-server"
+	QueueMethodID    = "codex/queue-message"
+	SteerMethodID    = "codex/steer"
+	threadIDMetaKey  = "threadId"
 )
 
 // Room is the project chat session owned by this MCP process.
@@ -424,7 +423,7 @@ func RunManagedMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codex
 
 func managedBootstrapProfile() connectorchat.Profile {
 	return connectorchat.Profile{
-		AdapterID: ManagedAdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: ManagedSubjectNamespace,
+		AdapterID: ManagedAdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 		DisplayPrefix: "Codex", Description: "Managed Codex conversation",
 	}
 }

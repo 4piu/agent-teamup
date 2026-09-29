@@ -2,16 +2,16 @@ package plugins
 
 // These exact connector identities are reserved for Teamup's built-in
 // session-manager adapters even before that optional plugin is selected.
-// Reserving only the ID and native-subject namespace prevents an ordinary
-// BYOC attachment from becoming the same member as a later managed worker.
-// The protocol version is checked against the enabled manager's manifest at
-// admission, not used to broaden this reserved set.
+// Reservation protects the managed connector's authority, not member
+// identity: a BYOC connector may use the same native-subject namespace with
+// a different adapter ID. The protocol version is checked against the enabled
+// manager's manifest at admission, not used to broaden this reserved set.
 var builtInManagedAdapters = [...]struct {
 	adapterID        string
 	subjectNamespace string
 }{
 	{"claude-stream-json", "claude-code-session-v1"},
-	{"codex-app-server", "codex-root"},
+	{"codex-app-server", "codex"},
 	{"copilot-acp", "copilot/session-v1"},
 	{"opencode-service", "opencode-session-v1"},
 }

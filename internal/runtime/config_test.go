@@ -124,7 +124,7 @@ func TestRuntimeDomainAdmitsUnlistedBYOCAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = server.repository.ShutdownSessions(context.Background()); _ = server.store.Close() })
-	request := httpapi.AgentBootstrapRequest{AdapterID: "teamup.codex", AdapterVersion: "1", SubjectNamespace: "codex/thread-v1", SubjectValue: "thread-one"}
+	request := httpapi.AgentBootstrapRequest{AdapterID: "teamup.codex", AdapterVersion: "1", SubjectNamespace: "codex", SubjectValue: "thread-one"}
 	if err := server.agentBootstrap.AuthorizeAgentBootstrap(context.Background(), request); err != nil {
 		t.Fatalf("BYOC admission = %v", err)
 	}

@@ -12,7 +12,7 @@ const PinnedVersion = "0.153.4"
 
 const (
 	AdapterID        = "codex-app-server"
-	SubjectNamespace = "codex-root"
+	SubjectNamespace = "codex"
 )
 
 // ValidThreadID reports whether value is the canonical native thread identity

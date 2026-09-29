@@ -209,7 +209,7 @@ func fixtureBinding() store.Binding {
 		ID: testBinding, OriginCommandID: testCommand, ProfileID: "default", Revision: 7,
 		BindingState: "managed", ConversationState: "available", ControllerState: "ready",
 		TurnState: "idle", AttachmentState: "online", AvailabilityCode: "ready",
-		AdapterID: "codex-app-server", AdapterVersion: "0.153.4", SubjectNamespace: "codex-root",
+		AdapterID: "codex-app-server", AdapterVersion: "0.153.4", SubjectNamespace: "codex",
 		Workspace: "/tmp/project", CreatedAt: now, UpdatedAt: now,
 	}
 }

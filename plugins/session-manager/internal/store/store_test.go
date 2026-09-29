@@ -288,10 +288,10 @@ func TestNativeIdentityCollision(t *testing.T) {
 	b2, _, _, _ := s.CreateSpawn(context.Background(), spawn("cmd_two"))
 	beginThreadStart(t, s, "cmd_one")
 	beginThreadStart(t, s, "cmd_two")
-	if err := s.SetNativeIdentity(context.Background(), "cmd_one", "codex-root", "thread-1"); err != nil {
+	if err := s.SetNativeIdentity(context.Background(), "cmd_one", "codex", "thread-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetNativeIdentity(context.Background(), "cmd_two", "codex-root", "thread-1"); !errors.Is(err, ErrIdentity) {
+	if err := s.SetNativeIdentity(context.Background(), "cmd_two", "codex", "thread-1"); !errors.Is(err, ErrIdentity) {
 		t.Fatalf("collision=%v (%s %s)", err, b1.ID, b2.ID)
 	}
 }
@@ -1231,7 +1231,7 @@ CREATE TABLE journals (
  failure_code TEXT NOT NULL DEFAULT '', failure_summary TEXT NOT NULL DEFAULT '', resulting_revision INTEGER NOT NULL DEFAULT 0,
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 INSERT INTO bindings(id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,workspace,profile_snapshot,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,created_at,updated_at)
-VALUES('legacy','cmd_legacy_origin','default','codex-app-server','0.153.4','codex-root','/tmp/project',CAST('{"model":"luna","reasoning_effort":"low","sandbox":"danger-full-access"}' AS BLOB),1,'managed','available','none','idle','unknown','ready','2026-09-20T00:00:00Z','2026-09-20T00:00:00Z');
+VALUES('legacy','cmd_legacy_origin','default','codex-app-server','0.153.4','codex','/tmp/project',CAST('{"model":"luna","reasoning_effort":"low","sandbox":"danger-full-access"}' AS BLOB),1,'managed','available','none','idle','unknown','ready','2026-09-20T00:00:00Z','2026-09-20T00:00:00Z');
 INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,terminal,result,resulting_revision,created_at,updated_at)
 VALUES('cmd_legacy_terminal','` + strings.Repeat("0", 64) + `','worker.spawn','legacy',0,'terminal','succeeded','{}',1,'2026-09-20T00:00:00Z','2026-09-20T00:00:00Z');
 PRAGMA user_version=1;`)
@@ -1274,14 +1274,14 @@ func testStore(t *testing.T, project string) *Store {
 	return s
 }
 func spawn(command string) SpawnRequest {
-	return SpawnRequest{CommandID: command, InputDigest: digest(command), ProfileID: "default", AdapterID: "codex-app-server", AdapterVersion: "0.153.4", SubjectNamespace: "codex-root", Workspace: "/tmp/project", ProfileSnapshot: json.RawMessage(`{"model":"luna","reasoning_effort":"low","sandbox":"danger-full-access"}`)}
+	return SpawnRequest{CommandID: command, InputDigest: digest(command), ProfileID: "default", AdapterID: "codex-app-server", AdapterVersion: "0.153.4", SubjectNamespace: "codex", Workspace: "/tmp/project", ProfileSnapshot: json.RawMessage(`{"model":"luna","reasoning_effort":"low","sandbox":"danger-full-access"}`)}
 }
 func enroll(command, locator string) EnrollRequest {
 	model, effort, sandbox := "terra", "medium", "danger-full-access"
 	profile := json.RawMessage(`{"model":"terra","reasoning_effort":"medium","sandbox":"danger-full-access"}`)
 	return EnrollRequest{
 		CommandID: command, InputDigest: digest(command), ProfileID: "default",
-		AdapterID: "codex-app-server", AdapterVersion: "0.153.4", SubjectNamespace: "codex-root",
+		AdapterID: "codex-app-server", AdapterVersion: "0.153.4", SubjectNamespace: "codex",
 		Workspace: "/tmp/project", ProfileSnapshot: profile, NativeLocator: locator,
 		RequestedSettings: Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox},
 	}
@@ -1293,7 +1293,7 @@ func managed(t *testing.T, s *Store, command string) Binding {
 		t.Fatal(err)
 	}
 	beginThreadStart(t, s, command)
-	if err = s.SetNativeIdentity(context.Background(), command, "codex-root", "thread-"+command); err != nil {
+	if err = s.SetNativeIdentity(context.Background(), command, "codex", "thread-"+command); err != nil {
 		t.Fatal(err)
 	}
 	member := "member-" + command

@@ -14,7 +14,7 @@
   },
   "managed_adapters": [
     {"adapter_id": "claude-stream-json", "adapter_version": "1", "subject_namespace": "claude-code-session-v1"},
-    {"adapter_id": "codex-app-server", "adapter_version": "1", "subject_namespace": "codex-root"},
+    {"adapter_id": "codex-app-server", "adapter_version": "1", "subject_namespace": "codex"},
     {"adapter_id": "copilot-acp", "adapter_version": "1", "subject_namespace": "copilot/session-v1"},
     {"adapter_id": "opencode-service", "adapter_version": "1", "subject_namespace": "opencode-session-v1"}
   ],

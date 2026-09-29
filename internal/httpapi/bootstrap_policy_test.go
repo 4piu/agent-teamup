@@ -7,7 +7,7 @@ import (
 )
 
 func TestAgentBootstrapIdentityValidation(t *testing.T) {
-	request := AgentBootstrapRequest{AdapterID: "teamup.codex", AdapterVersion: "1", SubjectNamespace: "codex/thread-v1"}
+	request := AgentBootstrapRequest{AdapterID: "teamup.codex", AdapterVersion: "1", SubjectNamespace: "codex"}
 	if err := ValidateAgentBootstrapIdentity(request); err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestAgentBootstrapRejectsMalformedIdentityBeforeAdmission(t *testing.T) {
 		return nil
 	}))
 	response := fixture.request(http.MethodPost, "/v1/sessions/agent",
-		`{"adapter_id":"teamup.*","adapter_version":"1","subject_namespace":"codex/thread-v1","subject_value":"123e4567-e89b-12d3-a456-426614174000","display_name":"Codex"}`, "", nil)
+		`{"adapter_id":"teamup.*","adapter_version":"1","subject_namespace":"codex","subject_value":"123e4567-e89b-12d3-a456-426614174000","display_name":"Codex"}`, "", nil)
 	if response.Code != http.StatusBadRequest || called {
 		t.Fatalf("status=%d admitted=%v body=%s", response.Code, called, response.Body.String())
 	}

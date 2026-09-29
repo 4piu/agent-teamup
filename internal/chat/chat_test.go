@@ -154,6 +154,55 @@ WHERE member_id = ? AND channel_id = ?`, 1, first, room.boot.Global.ID)
 	}
 }
 
+func TestNativeConversationIdentitySurvivesAdapterChange(t *testing.T) {
+	room := newRoomFixture(t)
+	byoc := testAgentRequest("same-native-conversation")
+	byoc.Subject.Namespace = "codex"
+	byoc.AdapterID = "teamup.codex"
+	first, err := room.repo.IssueAgentSession(room.ctx, byoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	managed := byoc
+	managed.AdapterID = "codex-app-server"
+	if _, err := room.repo.IssueAgentSession(room.ctx, managed); !errors.Is(err, ErrMemberAlreadyOnline) {
+		t.Fatalf("second controller of the same native conversation was admitted: %v", err)
+	}
+	if _, err := room.repo.CloseSession(room.ctx, first.Issued.Handle); err != nil {
+		t.Fatal(err)
+	}
+	second, err := room.repo.IssueAgentSession(room.ctx, managed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Member.ID != first.Member.ID || second.Issued.Session.ID == first.Issued.Session.ID {
+		t.Fatalf("adapter change split the native conversation: first=%s second=%s", first.Member.ID, second.Member.ID)
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM agent_members", 1)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channel_cohort_members WHERE member_id = ?", 1, first.Member.ID)
+	if _, err := room.repo.CloseSession(room.ctx, second.Issued.Handle); err != nil {
+		t.Fatal(err)
+	}
+	returned, err := room.repo.IssueAgentSession(room.ctx, byoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if returned.Member.ID != first.Member.ID {
+		t.Fatalf("return to BYOC split the native conversation: first=%s returned=%s", first.Member.ID, returned.Member.ID)
+	}
+
+	otherHarness := testAgentRequest("same-native-conversation")
+	otherHarness.Subject.Namespace = "other-harness"
+	other, err := room.repo.IssueAgentSession(room.ctx, otherHarness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.Member.ID == first.Member.ID {
+		t.Fatal("another harness reused the Codex member for a colliding native ID")
+	}
+}
+
 func TestLogicalSessionFenceHeartbeatDetachCloseAndExpiry(t *testing.T) {
 	room := newRoomFixture(t)
 	request := testAgentRequest("session-flow")
