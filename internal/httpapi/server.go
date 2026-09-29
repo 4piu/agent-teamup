@@ -202,6 +202,8 @@ func (server *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/channels/{channel_id}/instructions", server.authenticatedNoQuery(server.putInstruction))
 	mux.HandleFunc("POST /v1/messages", server.authenticatedNoQuery(server.createMessage))
 	mux.HandleFunc("POST /v1/bridge/messages", server.createBridgeMessage)
+	mux.HandleFunc("GET /v1/managed/members/{member_id}/delivery-fence", server.getManagedDeliveryFence)
+	mux.HandleFunc("POST /v1/managed/members/{member_action}", server.managedMemberAction)
 	mux.HandleFunc("GET /v1/messages", server.roomReadAuthenticated(server.listMessages))
 	mux.HandleFunc("GET /v1/messages/{message_id}", server.roomReadAuthenticatedNoQuery(server.getMessage))
 	mux.HandleFunc("POST /v1/messages/{message_id}/deliveries", server.authenticatedNoQuery(server.redeliverMessage))
@@ -236,6 +238,8 @@ func (server *Server) Register(mux *http.ServeMux) {
 		"/v1/channels", "/v1/channels/{channel_id}", "/v1/channels/{channel_id}/cohort",
 		"/v1/channels/{channel_id}/instructions", "/v1/messages", "/v1/bridge/messages", "/v1/messages/{message_id}",
 		"/v1/messages/{message_id}/deliveries", "/v1/deliveries", "/v1/deliveries/{delivery_id}",
+		"/v1/managed/members/{member_id}/delivery-fence",
+		"/v1/managed/members/{member_action}",
 		"/v1/members/{member_id}/inbox", "/v1/members/{member_id}/inbox-cursor",
 		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/events",
 		"/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",

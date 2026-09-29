@@ -32,6 +32,7 @@ var (
 	ErrRateLimited              = errors.New("chat command rate limit reached")
 	ErrServerStopping           = errors.New("server is stopping")
 	ErrBridgeServiceFence       = errors.New("bridge service session is not current")
+	ErrManagedDeliveryFenced    = errors.New("managed agent delivery is paused")
 )
 
 type Clock interface {
@@ -197,6 +198,7 @@ type Actor struct {
 	Role      session.Role
 	SessionID string
 	MemberID  string
+	ServiceID string
 }
 
 func ActorFromSession(snapshot session.Session) Actor {

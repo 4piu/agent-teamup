@@ -135,6 +135,17 @@ CREATE TABLE agent_members (
     UNIQUE (connector_namespace, connector_subject_value)
 ) STRICT;
 
+-- Managed controllers can pause native delivery without dismissing the room
+-- member. Keep released rows to fence stale Pause/Resume retries across cycles.
+CREATE TABLE managed_delivery_fences (
+    member_id       TEXT PRIMARY KEY REFERENCES agent_members(member_id) ON DELETE RESTRICT,
+    state           TEXT NOT NULL CHECK (state IN ('fenced', 'released')),
+    revision        INTEGER NOT NULL CHECK (revision >= 1),
+    operation_token TEXT NOT NULL CHECK (length(operation_token) BETWEEN 1 AND 128
+                        AND operation_token NOT GLOB '*[^A-Za-z0-9._~-]*'),
+    updated_at_us   INTEGER NOT NULL CHECK (updated_at_us >= 0)
+) STRICT;
+
 -- Transactional-code invariant: setting current_session_id MUST atomically
 -- verify that the referenced session is active, role='agent', and acts as this
 -- same member. Every later agent mutation/start/finish MUST compare the
@@ -222,8 +233,13 @@ CREATE TABLE durable_events (
     event_type           TEXT    NOT NULL CHECK (length(event_type) > 0),
     schema_version       INTEGER NOT NULL CHECK (schema_version > 0),
     committed_at_us      INTEGER NOT NULL CHECK (committed_at_us >= 0),
-    actor_role           TEXT    NOT NULL CHECK (actor_role IN ('operator', 'agent', 'system')),
+    actor_role           TEXT    NOT NULL CHECK (actor_role IN ('operator', 'agent', 'system', 'service')),
     actor_member_id      TEXT    REFERENCES members(member_id) ON DELETE RESTRICT,
+    actor_service_id     TEXT    CHECK (actor_service_id IS NULL OR (
+                                length(actor_service_id) = 30
+                                AND substr(actor_service_id, 1, 4) = 'svc_'
+                                AND substr(actor_service_id, 5) NOT GLOB
+                                    '*[^0123456789abcdefghjkmnpqrstvwxyz]*')),
     affected_entity_type TEXT    NOT NULL CHECK (length(affected_entity_type) > 0),
     affected_entity_id   TEXT    NOT NULL CHECK (length(affected_entity_id) > 0),
     affected_revision    INTEGER CHECK (affected_revision IS NULL OR affected_revision >= 1),
@@ -234,9 +250,10 @@ CREATE TABLE durable_events (
                                  CHECK (json_valid(payload_json)
                                         AND json_type(payload_json) = 'object'),
     CHECK (
-        (actor_role = 'system' AND actor_member_id IS NULL)
-        OR actor_role = 'operator'
-        OR (actor_role = 'agent' AND actor_member_id IS NOT NULL)
+        (actor_role = 'system' AND actor_member_id IS NULL AND actor_service_id IS NULL)
+        OR (actor_role = 'operator' AND actor_service_id IS NULL)
+        OR (actor_role = 'agent' AND actor_member_id IS NOT NULL AND actor_service_id IS NULL)
+        OR (actor_role = 'service' AND actor_member_id IS NULL AND actor_service_id IS NOT NULL)
     ),
     CHECK (idempotency_key IS NULL OR
            (length(idempotency_key) BETWEEN 1 AND 128

@@ -25,6 +25,7 @@ var publicEventResources = map[string]struct {
 	"member.session.detached":         {"member", "mem"},
 	"member.dismissed":                {"member", "mem"},
 	"member.restored":                 {"member", "mem"},
+	"member.delivery_fence.updated":   {"member", "mem"},
 	"channel.created":                 {"channel", "chn"},
 	"channel.updated":                 {"channel", "chn"},
 	"channel.archived":                {"channel", "chn"},
@@ -72,7 +73,7 @@ func (r *Repository) ListPublicEvents(ctx context.Context, afterSequence int64, 
 	}
 	page := PublicEventPage{Events: []PublicDurableEvent{}, ThroughSequence: afterSequence}
 	rows, err := tx.QueryContext(ctx, `SELECT sequence, event_type, schema_version,
-e.committed_at_us, e.actor_role, e.actor_member_id, e.affected_entity_type,
+e.committed_at_us, e.actor_role, e.actor_member_id, e.actor_service_id, e.affected_entity_type,
 e.affected_entity_id, e.affected_revision, e.correlation_id,
 b.service_id, b.represented_member_id
 FROM durable_events e
@@ -84,7 +85,7 @@ WHERE e.sequence > ? AND e.sequence <= ? ORDER BY e.sequence LIMIT ?`, afterSequ
 	for rows.Next() {
 		var raw storedPublicEvent
 		if err := rows.Scan(&raw.sequence, &raw.eventType, &raw.schemaVersion,
-			&raw.committedAtUS, &raw.actorRole, &raw.actorMemberID, &raw.entityType,
+			&raw.committedAtUS, &raw.actorRole, &raw.actorMemberID, &raw.directServiceID, &raw.entityType,
 			&raw.entityID, &raw.revision, &raw.correlationID,
 			&raw.serviceID, &raw.representedMemberID); err != nil {
 			rows.Close()
@@ -112,6 +113,7 @@ type storedPublicEvent struct {
 	committedAtUS       int64
 	actorRole           string
 	actorMemberID       sql.NullString
+	directServiceID     sql.NullString
 	entityType          string
 	entityID            string
 	revision            sql.NullInt64
@@ -129,7 +131,13 @@ func projectPublicEvent(raw storedPublicEvent) (PublicDurableEvent, bool) {
 	if !ok || raw.entityType != resource.resourceType || identity.Validate(raw.entityID, resource.idPrefix) != nil {
 		return PublicDurableEvent{}, false
 	}
-	if raw.serviceID.Valid || raw.representedMemberID.Valid {
+	if raw.directServiceID.Valid {
+		if raw.actorRole != "service" || raw.actorMemberID.Valid ||
+			raw.serviceID.Valid || raw.representedMemberID.Valid ||
+			identity.Validate(raw.directServiceID.String, "svc") != nil {
+			return PublicDurableEvent{}, false
+		}
+	} else if raw.serviceID.Valid || raw.representedMemberID.Valid {
 		if !raw.serviceID.Valid || !raw.representedMemberID.Valid ||
 			identity.Validate(raw.serviceID.String, "svc") != nil ||
 			identity.Validate(raw.representedMemberID.String, "mem") != nil {
@@ -169,6 +177,9 @@ func projectPublicEvent(raw storedPublicEvent) (PublicDurableEvent, bool) {
 		event.ActorMemberID = ""
 		event.ActorServiceID = raw.serviceID.String
 		event.RepresentedMemberID = raw.representedMemberID.String
+	}
+	if raw.directServiceID.Valid {
+		event.ActorServiceID = raw.directServiceID.String
 	}
 	if raw.revision.Valid {
 		revision := raw.revision.Int64

@@ -62,6 +62,9 @@ func (r *Repository) StartDelivery(
 		if delivery.State != DeliveryPending || executingSessionID != "" {
 			return ErrDeliveryAlreadyStarted
 		}
+		if err := rejectManagedFenceTx(ctx, tx, delivery.RecipientMemberID); err != nil {
+			return err
+		}
 		var successor bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
 SELECT 1 FROM deliveries WHERE predecessor_delivery_id = ?)`, delivery.ID).Scan(&successor); err != nil {

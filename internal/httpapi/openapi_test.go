@@ -66,13 +66,16 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/channels/{channel_id}:archive": {"post"}, "/v1/channels/{channel_id}/cohort": {"get", "put"},
 		"/v1/channels/{channel_id}/instructions": {"get", "put"},
 		"/v1/messages":                           {"get", "post"}, "/v1/messages/{message_id}": {"get"},
-		"/v1/bridge/messages":                  {"post"},
-		"/v1/messages/{message_id}/deliveries": {"post"},
-		"/v1/deliveries":                       {"get"},
-		"/v1/deliveries/{delivery_id}":         {"get"},
-		"/v1/deliveries/{delivery_id}:start":   {"post"},
-		"/v1/deliveries/{delivery_id}:finish":  {"post"},
-		"/v1/members/{member_id}/inbox":        {"get"}, "/v1/members/{member_id}/inbox-cursor": {"get", "put"},
+		"/v1/bridge/messages":                                {"post"},
+		"/v1/managed/members/{member_id}/delivery-fence":     {"get"},
+		"/v1/managed/members/{member_id}:fence-deliveries":   {"post"},
+		"/v1/managed/members/{member_id}:release-deliveries": {"post"},
+		"/v1/messages/{message_id}/deliveries":               {"post"},
+		"/v1/deliveries":                                     {"get"},
+		"/v1/deliveries/{delivery_id}":                       {"get"},
+		"/v1/deliveries/{delivery_id}:start":                 {"post"},
+		"/v1/deliveries/{delivery_id}:finish":                {"post"},
+		"/v1/members/{member_id}/inbox":                      {"get"}, "/v1/members/{member_id}/inbox-cursor": {"get", "put"},
 		"/v1/project": {"get"}, "/v1/snapshot": {"get"},
 		"/v1/plugins": {"get"}, "/v1/plugins/{plugin_id}": {"get"},
 		"/v1/plugins/{plugin_id}/enablement":              {"put"},
@@ -134,6 +137,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"PublishedOperation", "ServiceOperation", "ServicePublicationRequest", "ServicePublication", "ServiceView",
 		"ServiceCommand", "ServiceCommandSubmitRequest", "ServiceCommandResponse",
 		"ServiceCommandAdmissionResponse", "ServiceCommandPage",
+		"ManagedDeliveryFence", "ManagedFenceResponse",
 	} {
 		schema, ok := schemas[name].(map[string]any)
 		if !ok || schema["additionalProperties"] != false {
@@ -178,7 +182,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	for _, code := range []string{
 		"invalid_request", "unauthenticated", "forbidden", "not_found", "method_not_allowed",
 		"idempotency_conflict", "revision_conflict", "member_already_online", "member_dismissed",
-		"stale_session", "channel_archived", "recipient_offline", "resource_conflict",
+		"stale_session", "channel_archived", "recipient_offline", "recipient_paused", "resource_conflict",
 		"delivery_not_latest", "delivery_not_redeliverable", "delivery_already_started",
 		"plugin_unavailable", "plugin_incompatible", "service_unavailable",
 		"rate_limited", "content_too_large", "server_stopping", "internal_error", "storage_unavailable",
@@ -187,7 +191,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 			t.Errorf("Error.code enum is missing HTTP literal %s", code)
 		}
 	}
-	for _, event := range []string{"delivery.created", "delivery.executing", "delivery.succeeded", "delivery.failed", "delivery.outcome_unknown", "delivery.cancelled", "service.enablement.updated", "service.command.accepted", "service.command.dispatched", "service.command.succeeded", "service.command.failed", "service.command.outcome_unknown", "service.command.cancelled"} {
+	for _, event := range []string{"member.delivery_fence.updated", "delivery.created", "delivery.executing", "delivery.succeeded", "delivery.failed", "delivery.outcome_unknown", "delivery.cancelled", "service.enablement.updated", "service.command.accepted", "service.command.dispatched", "service.command.succeeded", "service.command.failed", "service.command.outcome_unknown", "service.command.cancelled"} {
 		if !events[event] {
 			t.Errorf("public durable event enum is missing %s", event)
 		}

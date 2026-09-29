@@ -114,6 +114,8 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusConflict, Code: "channel_archived", Message: "channel is archived"}
 	case errors.Is(err, chat.ErrAgentOffline):
 		return apiError{Status: http.StatusConflict, Code: "recipient_offline", Message: "an agent recipient is offline"}
+	case errors.Is(err, chat.ErrManagedDeliveryFenced):
+		return apiError{Status: http.StatusConflict, Code: "recipient_paused", Message: "managed agent delivery is paused"}
 	case errors.Is(err, chat.ErrConflict), errors.Is(err, chat.ErrGlobalChannel):
 		return apiError{Status: http.StatusConflict, Code: "resource_conflict", Message: "resource conflicts with current state"}
 	case errors.Is(err, chat.ErrCursorBeyondWatermark):

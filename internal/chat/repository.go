@@ -293,17 +293,21 @@ func (r *Repository) appendEvent(
 	}
 	role := string(actor.Role)
 	var memberID any
+	var serviceID any
 	if role == "" {
 		role = "system"
 	} else if actor.MemberID != "" {
 		memberID = actor.MemberID
 	}
+	if role == string(session.RoleService) && actor.ServiceID != "" {
+		serviceID = actor.ServiceID
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO durable_events(
 event_id, event_type, schema_version, committed_at_us, actor_role,
-actor_member_id, affected_entity_type, affected_entity_id, affected_revision,
+actor_member_id, actor_service_id, affected_entity_type, affected_entity_id, affected_revision,
 operation, payload_json
-) VALUES(?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		eventID, eventType, r.now().UnixMicro(), role, memberID,
+) VALUES(?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		eventID, eventType, r.now().UnixMicro(), role, memberID, serviceID,
 		entityType, entityID, revision, eventType, string(payloadJSON),
 	)
 	if err != nil {

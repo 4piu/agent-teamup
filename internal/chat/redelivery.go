@@ -103,6 +103,9 @@ func (r *Repository) RedeliverDelivery(
 			return err
 		}
 
+		if err := rejectManagedFenceTx(ctx, tx, request.RecipientMemberID); err != nil {
+			return err
+		}
 		recipient, err := r.onlineRedeliveryRecipientTx(ctx, tx, request.RecipientMemberID)
 		if err != nil {
 			return err

@@ -217,6 +217,11 @@ WHERE session_id = ? AND server_instance_id = ? AND role = 'agent' AND status = 
 		return SendMessageResult{}, fmt.Errorf("%w: delivery method is not allowed without an online agent recipient", ErrInvalidRequest)
 	}
 	if prepared.hasMethod {
+		for _, recipient := range onlineAgents {
+			if err := rejectManagedFenceTx(ctx, tx, recipient.memberID); err != nil {
+				return SendMessageResult{}, err
+			}
+		}
 		if err := r.validateDeliveryAdmission(ctx, tx, prepared, onlineAgents); err != nil {
 			return SendMessageResult{}, err
 		}
