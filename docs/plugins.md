@@ -188,7 +188,8 @@ project workspace from its active directory and stores its state database
 there. Advanced named presets may be placed in
 `.teamup/plugin-config/teamup.session-manager/active/session-manager.json`;
 they are optional and must belong to the same project. Its `state_path`, if
-provided, must also remain inside that active directory. Updating this file
+provided, must be relative to that active directory and stay within it.
+Updating this file
 does not silently restart the service. Direct attachment to a managed Codex
 TUI remains experimental and is not part of the ordinary commands.
 
