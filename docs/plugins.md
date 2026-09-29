@@ -71,8 +71,8 @@ The Web UI is a foreground client, not an enabled service:
 ./scripts/dev.sh teamup webui
 ```
 
-`teamup plugin run teamup.webui` is equivalent. Closing its last browser
-session ends the launcher after a short grace period; `Ctrl-C` also stops it.
+Closing its last browser session ends the launcher after a short grace
+period; `Ctrl-C` also stops it.
 Its listener is an unguessable per-launch IPv4 loopback URL. Do not expose it
 through a LAN bind or reverse proxy. Worker controls appear only when the
 session-manager service is installed, enabled, and ready. The Web UI displays

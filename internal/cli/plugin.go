@@ -8,10 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/plugins"
 )
@@ -19,7 +16,7 @@ import (
 func runPlugin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	jsonRequested := pluginJSONRequested(args)
 	if len(args) == 0 {
-		return pluginUsageError(stderr, jsonRequested, "usage: teamup plugin remove|list|status|enable|configure|disable|run|stop|restart")
+		return pluginUsageError(stderr, jsonRequested, "usage: teamup plugin remove|list|status|enable|configure|disable|stop|restart")
 	}
 	ctx := context.Background()
 	switch args[0] {
@@ -97,7 +94,7 @@ func runPlugin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return pluginUsageError(stderr, jsonOutput, "disabling session manager stops its owned controllers (active count unknown); native conversations and room history remain. Confirm in a terminal or pass --yes")
 		}
 		return runProjectPluginCommand(ctx, "disable", pluginID, jsonOutput, stdout, stderr)
-	case "run", "stop", "restart":
+	case "stop", "restart":
 		usage := "usage: teamup plugin " + args[0] + " <plugin-id> [--json]"
 		pluginID, jsonOutput, parseErr := parsePluginSingle(args[1:], usage)
 		if parseErr != nil {
@@ -108,15 +105,7 @@ func runPlugin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return pluginRuntimeError(stderr, jsonOutput, "selection_unavailable", "the project plugin selection is unavailable", "resolve plugin", lookupErr)
 		}
 		if registered && kind == plugins.ComponentClient {
-			if args[0] == "run" {
-				return runRegisteredClientCommand(pluginID, jsonOutput, stdout, stderr)
-			}
 			return pluginRuntimeError(stderr, jsonOutput, "unsupported_operation", "foreground clients are stopped from their invoking command", args[0]+" client", errors.New("client plugins do not support project stop or restart"))
-		}
-		if args[0] == "run" {
-			var stop context.CancelFunc
-			ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-			defer stop()
 		}
 		return runProjectPluginCommand(ctx, args[0], pluginID, jsonOutput, stdout, stderr)
 	default:
@@ -258,7 +247,7 @@ func runProjectPluginCommand(ctx context.Context, operation, pluginID string, js
 			break
 		}
 		err = decodeJSONObject(data, &output)
-	case "run", "stop", "restart":
+	case "stop", "restart":
 		data, _, requestErr := client.request(ctx, http.MethodPost, pluginPath+":"+operation, nil, operator.Handle, nil)
 		if requestErr != nil {
 			err = requestErr
@@ -267,9 +256,6 @@ func runProjectPluginCommand(ctx context.Context, operation, pluginID string, js
 		err = decodeJSONObject(data, &output)
 	}
 	if err != nil {
-		if operation == "run" && errors.Is(err, context.Canceled) {
-			return ExitOK
-		}
 		code, message := "command_failed", "the plugin operation failed"
 		var apiErr *cliAPIError
 		if errors.As(err, &apiErr) {
@@ -319,7 +305,7 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 	}
 	_, _ = fmt.Fprintf(stdout, "Plugin %v %s (state %v, revision %v).\n", plugin["plugin_id"], map[string]string{
 		"enable": "enabled", "disable": "disabled", "status": "status",
-		"run": "run completed", "stop": "stopped", "restart": "restarted",
+		"stop": "stopped", "restart": "restarted",
 	}[operation], plugin["state"], plugin["enablement_revision"])
 	if runtimeState, present := plugin["runtime_state"].(string); present {
 		_, _ = fmt.Fprintf(stdout, "Runtime: %s\n", runtimeState)

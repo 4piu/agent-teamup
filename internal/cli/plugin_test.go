@@ -28,6 +28,18 @@ func TestPluginUsageDoesNotCreateRegistry(t *testing.T) {
 	}
 }
 
+func TestPluginRunIsNotACommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"plugin", "run", "fixture.client"}, os.Getenv, &stdout, &stderr); code != ExitUsage || stdout.Len() != 0 || !strings.Contains(stderr.String(), "unknown plugin command") {
+		t.Fatalf("plugin run exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Run([]string{"help", "plugin", "run"}, os.Getenv, &stdout, &stderr); code != ExitUsage || stdout.Len() != 0 {
+		t.Fatalf("help plugin run exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestProjectPluginCommandGrammar(t *testing.T) {
 	pluginID, jsonOutput, err := parsePluginSingle([]string{"fixture.service", "--json"}, "usage")
 	if err != nil || pluginID != "fixture.service" || !jsonOutput {

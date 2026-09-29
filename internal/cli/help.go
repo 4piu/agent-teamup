@@ -54,7 +54,6 @@ var pluginHelp = map[string]helpCommand{
 	"configure": {"teamup configure <plugin-id> [--json]", "Edit guided first-party settings or show a third-party plugin's project-local settings directory."},
 	"disable":   {"teamup plugin disable <plugin-id> [--yes] [--json]", "Revoke a plugin immediately and stop its owned service. Session-manager disable requires confirmation."},
 	"status":    {"teamup plugin status [plugin-id] [--json]", "Inspect project plugin state."},
-	"run":       {"teamup plugin run <plugin-id> [--json]", "Run an enabled service or foreground client."},
 	"stop":      {"teamup plugin stop <plugin-id> [--json]", "Stop a running project service."},
 	"restart":   {"teamup plugin restart <plugin-id> [--json]", "Restart a running project service."},
 }
@@ -212,7 +211,7 @@ func commandOrder(group string) []string {
 	case "chat":
 		return []string{"members", "channels", "snapshot", "history", "inbox", "show", "acknowledge", "send", "deliveries", "delivery", "redeliver", "watch"}
 	case "plugin":
-		return []string{"remove", "list", "enable", "configure", "disable", "status", "run", "stop", "restart"}
+		return []string{"remove", "list", "enable", "configure", "disable", "status", "stop", "restart"}
 	case "service":
 		return []string{"operations", "invoke"}
 	default:
