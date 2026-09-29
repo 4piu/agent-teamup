@@ -30,14 +30,270 @@ type workerModelOption struct {
 }
 
 type workerCommand struct {
-	verb, harness, model, effort, profile, nativeID string
-	json, yes                                       bool
+	verb, harness, model, effort, profile, nativeID, bindingID string
+	json, yes                                                  bool
+}
+
+type workerBindingSummary struct {
+	BindingID       string `json:"binding_id"`
+	Revision        int64  `json:"revision"`
+	BindingState    string `json:"binding_state"`
+	PauseState      string `json:"pause_state"`
+	ProfileID       string `json:"profile_id"`
+	ControllerState string `json:"controller_state"`
+	TurnState       string `json:"turn_state"`
+}
+
+type workerBinding struct {
+	BindingID            string  `json:"binding_id"`
+	Revision             int64   `json:"revision"`
+	BindingState         string  `json:"binding_state"`
+	PauseState           string  `json:"pause_state"`
+	ProfileID            string  `json:"profile_id"`
+	MemberID             *string `json:"member_id"`
+	AdapterID            string  `json:"adapter_id"`
+	SubjectNamespace     string  `json:"subject_namespace"`
+	NativeConversationID *string `json:"native_conversation_id"`
+	ConversationState    string  `json:"conversation_state"`
+	ControllerState      string  `json:"controller_state"`
+	TurnState            string  `json:"turn_state"`
+	AttachmentState      string  `json:"attachment_state"`
+}
+
+type workerBindingPage struct {
+	Bindings   []json.RawMessage `json:"bindings"`
+	NextCursor *string           `json:"next_cursor"`
+}
+
+func runWorkerBindingCommand(command workerCommand, stdin io.Reader, stdout, stderr io.Writer) int {
+	if command.verb == "list" {
+		bindings, code := listWorkerBindings(command.json, stderr)
+		if code != ExitOK {
+			return code
+		}
+		if command.json {
+			return writePluginJSON(stdout, stderr, "worker.list", map[string]any{"bindings": bindings})
+		}
+		if len(bindings) == 0 {
+			_, _ = fmt.Fprintln(stdout, "No managed worker bindings.")
+			return ExitOK
+		}
+		for _, raw := range bindings {
+			var binding workerBindingSummary
+			_ = json.Unmarshal(raw, &binding)
+			_, _ = fmt.Fprintf(stdout, "%s  %s  profile=%s  controller=%s  pause=%s  turn=%s  revision=%d\n", binding.BindingID, binding.BindingState, binding.ProfileID, binding.ControllerState, binding.PauseState, binding.TurnState, binding.Revision)
+		}
+		return ExitOK
+	}
+
+	interactive := interactiveInput(stdin)
+	if command.bindingID == "" && (command.json || !interactive) {
+		return pluginUsageError(stderr, command.json, "BINDING is required without an interactive terminal; run teamup worker list to inspect bindings")
+	}
+	if (command.verb == "pause" || command.verb == "resume" || command.verb == "stop-task") && !command.yes && (command.json || !interactive) {
+		return pluginUsageError(stderr, command.json, "worker pause, resume, or stop-task requires --yes without an interactive terminal")
+	}
+	reader := bufio.NewReader(stdin)
+	if command.bindingID == "" {
+		bindings, code := listWorkerBindings(false, stderr)
+		if code != ExitOK {
+			return code
+		}
+		if command.verb == "stop-task" {
+			bindings, code = stopTaskChoices(bindings, stderr)
+			if code != ExitOK {
+				return code
+			}
+		}
+		selected, err := promptWorkerBinding(bindings, reader, stdout)
+		if err != nil {
+			return pluginUsageError(stderr, false, err.Error())
+		}
+		command.bindingID = selected
+	}
+	result, binding, code := inspectWorkerBinding(command.bindingID, command.json, stderr)
+	if code != ExitOK {
+		return code
+	}
+	if command.verb == "show" {
+		if command.json {
+			return writePluginJSON(stdout, stderr, "worker.show", map[string]any{"binding": result})
+		}
+		_, _ = fmt.Fprintf(stdout, "Binding: %s (revision %d)\nProfile: %s\nAdapter: %s\nNative namespace: %s\n", binding.BindingID, binding.Revision, binding.ProfileID, binding.AdapterID, binding.SubjectNamespace)
+		if binding.NativeConversationID != nil {
+			_, _ = fmt.Fprintf(stdout, "Native conversation: %s\n", *binding.NativeConversationID)
+		}
+		_, _ = fmt.Fprintf(stdout, "State: %s; conversation: %s; controller: %s; pause: %s; turn: %s; attachment: %s\n", binding.BindingState, binding.ConversationState, binding.ControllerState, binding.PauseState, binding.TurnState, binding.AttachmentState)
+		return ExitOK
+	}
+	if command.verb == "stop-task" && !canStopWorkerTask(binding) {
+		return pluginUsageError(stderr, command.json, "stop-task is available only for a Codex worker while Pause is pausing")
+	}
+	if !command.yes {
+		if command.verb == "stop-task" {
+			_, _ = fmt.Fprintf(stdout, "Stop the current task for binding %s (revision %d, profile %s, pause %s)? The worker remains managed. [y/N] ", binding.BindingID, binding.Revision, binding.ProfileID, binding.PauseState)
+		} else {
+			_, _ = fmt.Fprintf(stdout, "%s binding %s (revision %d, profile %s, controller %s, pause %s)? [y/N] ", strings.ToUpper(command.verb[:1])+command.verb[1:], binding.BindingID, binding.Revision, binding.ProfileID, binding.ControllerState, binding.PauseState)
+		}
+		line, err := reader.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return pluginUsageError(stderr, false, "could not read confirmation")
+		}
+		if answer := strings.ToLower(strings.TrimSpace(line)); answer != "y" && answer != "yes" {
+			return pluginUsageError(stderr, false, "worker action was not confirmed")
+		}
+	}
+	arguments, err := workerMutationArguments(command.verb, binding, command.json)
+	if err != nil {
+		return pluginRuntimeError(stderr, command.json, "invalid_binding", "could not encode the inspected binding", command.verb+" worker", err)
+	}
+	return runService(arguments, reader, stdout, stderr)
+}
+
+func workerMutationArguments(verb string, binding workerBinding, jsonOutput bool) ([]string, error) {
+	if binding.BindingID == "" || binding.Revision < 1 {
+		return nil, errors.New("binding identity and revision are required")
+	}
+	operation := "controller.pause"
+	if verb == "resume" {
+		operation = "controller.acquire"
+	} else if verb == "stop-task" {
+		if !canStopWorkerTask(binding) {
+			return nil, errors.New("stop-task is available only for a Codex worker while Pause is pausing")
+		}
+		operation = "controller.stop-task"
+	} else if verb != "pause" {
+		return nil, errors.New("unsupported worker mutation")
+	}
+	input, err := json.Marshal(map[string]any{"binding_id": binding.BindingID, "expected_revision": binding.Revision})
+	if err != nil {
+		return nil, err
+	}
+	arguments := []string{"invoke", "teamup.session-manager", operation, "--input", string(input), "--yes"}
+	if jsonOutput {
+		arguments = append(arguments, "--json")
+	}
+	return arguments, nil
+}
+
+func canStopWorkerTask(binding workerBinding) bool {
+	return binding.AdapterID == "codex-app-server" && binding.PauseState == "pausing"
+}
+
+func stopTaskChoices(bindings []json.RawMessage, stderr io.Writer) ([]json.RawMessage, int) {
+	choices := make([]json.RawMessage, 0)
+	for _, raw := range bindings {
+		var summary workerBindingSummary
+		_ = json.Unmarshal(raw, &summary)
+		result, binding, code := inspectWorkerBinding(summary.BindingID, false, stderr)
+		if code != ExitOK {
+			return nil, code
+		}
+		if canStopWorkerTask(binding) {
+			choices = append(choices, result)
+		}
+	}
+	return choices, ExitOK
+}
+
+func promptWorkerBinding(bindings []json.RawMessage, reader *bufio.Reader, output io.Writer) (string, error) {
+	if len(bindings) == 0 {
+		return "", errors.New("there are no managed worker bindings")
+	}
+	_, _ = fmt.Fprintln(output, "Choose a managed worker binding:")
+	for index, raw := range bindings {
+		var binding workerBindingSummary
+		_ = json.Unmarshal(raw, &binding)
+		_, _ = fmt.Fprintf(output, "  [%d] %s (profile %s; controller %s; pause %s; revision %d)\n", index+1, binding.BindingID, binding.ProfileID, binding.ControllerState, binding.PauseState, binding.Revision)
+	}
+	index, err := promptWorkerIndex(reader, output, len(bindings), "Binding")
+	if err != nil {
+		return "", err
+	}
+	var selected workerBindingSummary
+	_ = json.Unmarshal(bindings[index], &selected)
+	return selected.BindingID, nil
+}
+
+func listWorkerBindings(jsonOutput bool, stderr io.Writer) ([]json.RawMessage, int) {
+	bindings := make([]json.RawMessage, 0)
+	seen := map[string]bool{}
+	seenCursors := map[string]bool{}
+	cursor := ""
+	for {
+		input := map[string]any{"limit": 100}
+		if cursor != "" {
+			input["cursor"] = cursor
+		}
+		result, code := queryWorkerManager("worker.list", input, jsonOutput, stderr)
+		if code != ExitOK {
+			return nil, code
+		}
+		var page workerBindingPage
+		if err := json.Unmarshal(result, &page); err != nil || page.Bindings == nil || page.NextCursor != nil && *page.NextCursor == "" {
+			return nil, pluginRuntimeError(stderr, jsonOutput, "invalid_manager_result", "session manager returned an invalid binding list", "list workers", errors.New("invalid binding list"))
+		}
+		for _, raw := range page.Bindings {
+			var binding workerBindingSummary
+			if err := json.Unmarshal(raw, &binding); err != nil || binding.BindingID == "" || binding.Revision < 1 || seen[binding.BindingID] {
+				return nil, pluginRuntimeError(stderr, jsonOutput, "invalid_manager_result", "session manager returned an invalid or duplicate binding", "list workers", errors.New("invalid binding summary"))
+			}
+			seen[binding.BindingID] = true
+			bindings = append(bindings, raw)
+		}
+		if page.NextCursor == nil {
+			return bindings, ExitOK
+		}
+		if seenCursors[*page.NextCursor] {
+			break
+		}
+		seenCursors[*page.NextCursor] = true
+		cursor = *page.NextCursor
+	}
+	return nil, pluginRuntimeError(stderr, jsonOutput, "invalid_manager_result", "session manager returned a cyclic binding list", "list workers", errors.New("binding pagination did not finish"))
+}
+
+func inspectWorkerBinding(bindingID string, jsonOutput bool, stderr io.Writer) (json.RawMessage, workerBinding, int) {
+	result, code := queryWorkerManager("worker.inspect", map[string]any{"binding_id": bindingID}, jsonOutput, stderr)
+	if code != ExitOK {
+		return nil, workerBinding{}, code
+	}
+	var binding workerBinding
+	if err := json.Unmarshal(result, &binding); err != nil || binding.BindingID != bindingID || binding.Revision < 1 || binding.BindingState == "" {
+		return nil, workerBinding{}, pluginRuntimeError(stderr, jsonOutput, "invalid_manager_result", "session manager returned an invalid inspected binding", "inspect worker", errors.New("invalid binding identity or revision"))
+	}
+	return result, binding, ExitOK
+}
+
+func queryWorkerManager(operation string, input any, jsonOutput bool, stderr io.Writer) (json.RawMessage, int) {
+	encoded, err := json.Marshal(input)
+	if err != nil {
+		return nil, pluginRuntimeError(stderr, jsonOutput, "invalid_input", "could not encode worker query", "query workers", err)
+	}
+	var output bytes.Buffer
+	code := runService([]string{"invoke", "teamup.session-manager", operation, "--input", string(encoded), "--json"}, strings.NewReader(""), &output, stderr)
+	if code != ExitOK {
+		return nil, code
+	}
+	var envelope struct {
+		Command struct {
+			State  string          `json:"state"`
+			Result json.RawMessage `json:"result"`
+		} `json:"command"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &envelope); err != nil || envelope.Command.State != "succeeded" || len(envelope.Command.Result) == 0 || string(envelope.Command.Result) == "null" {
+		return nil, pluginRuntimeError(stderr, jsonOutput, "invalid_manager_result", "session manager returned an invalid worker query result", "query workers", errors.New("invalid service command result"))
+	}
+	return envelope.Command.Result, ExitOK
 }
 
 func runWorker(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	command, err := parseWorkerCommand(args)
 	if err != nil {
 		return pluginUsageError(stderr, hasJSONFlag(args), err.Error())
+	}
+	if command.verb == "list" || command.verb == "show" || command.verb == "pause" || command.verb == "resume" || command.verb == "stop-task" {
+		return runWorkerBindingCommand(command, stdin, stdout, stderr)
 	}
 	if command.verb == "options" {
 		options, code := fetchWorkerOptions(command.harness, stdout, stderr)
@@ -112,12 +368,12 @@ func runWorker(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func parseWorkerCommand(args []string) (workerCommand, error) {
-	usage := "usage: teamup worker options [--harness ID] [--json] | spawn [--harness ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json] | enroll [--harness ID] [--native-id ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]"
+	usage := "usage: teamup worker list [--json] | show [BINDING] [--json] | pause|resume|stop-task [BINDING] [--yes] [--json] | options [--harness ID] [--json] | spawn [--harness ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json] | enroll [--harness ID] [--native-id ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]"
 	if len(args) == 0 {
 		return workerCommand{}, errors.New(usage)
 	}
 	command := workerCommand{verb: args[0]}
-	if command.verb != "options" && command.verb != "spawn" && command.verb != "enroll" {
+	if command.verb != "options" && command.verb != "spawn" && command.verb != "enroll" && command.verb != "list" && command.verb != "show" && command.verb != "pause" && command.verb != "resume" && command.verb != "stop-task" {
 		return workerCommand{}, errors.New(usage)
 	}
 	seen := map[string]bool{}
@@ -154,6 +410,10 @@ func parseWorkerCommand(args []string) (workerCommand, error) {
 				command.nativeID = value
 			}
 		default:
+			if (command.verb == "show" || command.verb == "pause" || command.verb == "resume" || command.verb == "stop-task") && command.bindingID == "" && !strings.HasPrefix(flag, "-") {
+				command.bindingID = flag
+				continue
+			}
 			return workerCommand{}, errors.New(usage)
 		}
 	}
@@ -163,7 +423,12 @@ func parseWorkerCommand(args []string) (workerCommand, error) {
 	if command.verb == "spawn" && command.nativeID != "" {
 		return workerCommand{}, errors.New(usage)
 	}
-	for _, value := range []string{command.harness, command.model, command.effort, command.profile, command.nativeID} {
+	if command.verb == "list" || command.verb == "show" || command.verb == "pause" || command.verb == "resume" || command.verb == "stop-task" {
+		if command.harness != "" || command.model != "" || command.effort != "" || command.profile != "" || command.nativeID != "" || (command.verb == "list" || command.verb == "show") && command.yes {
+			return workerCommand{}, errors.New(usage)
+		}
+	}
+	for _, value := range []string{command.harness, command.model, command.effort, command.profile, command.nativeID, command.bindingID} {
 		if strings.TrimSpace(value) != value || strings.IndexByte(value, 0) >= 0 {
 			return workerCommand{}, errors.New("worker choices must be non-empty canonical values")
 		}

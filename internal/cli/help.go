@@ -93,7 +93,7 @@ Commands:
   configure    Edit first-party plugin settings or show third-party setup guidance.
   webui        Start the selected Web UI client.
   service      Inspect or invoke plugin service operations.
-  worker       Inspect launch choices, spawn, or enroll managed workers.
+  worker       List, inspect, and control managed workers.
   diagnostics  Inspect local build, project, and connector state.
   version      Print version information.
   licenses     Print bundled third-party notices.
@@ -157,11 +157,16 @@ effectful operations require confirmation unless --yes is supplied.
 		return resolveCommandGroupHelp("service", "Inspect or invoke public plugin service operations.", commands, args[1:])
 	case "worker":
 		commands := map[string]helpCommand{
-			"options": {"teamup worker options [--harness ID] [--json]", "Ask the active session manager for observed harness, model, and effort choices without creating a conversation."},
-			"spawn":   {"teamup worker spawn [--harness ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]", "Create a pinned managed worker. Without --harness, a terminal presents selectable known choices."},
-			"enroll":  {"teamup worker enroll [--harness ID] [--native-id ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]", "Adopt one exact existing native conversation. Missing choices are prompted in a terminal."},
+			"list":      {"teamup worker list [--json]", "List current managed worker bindings and their state."},
+			"show":      {"teamup worker show [BINDING] [--json]", "Inspect one current binding. A terminal can select from a numbered list."},
+			"pause":     {"teamup worker pause [BINDING] [--yes] [--json]", "Pause one existing binding using its current manager revision. A terminal can select a binding."},
+			"resume":    {"teamup worker resume [BINDING] [--yes] [--json]", "Reacquire the pinned native conversation of one paused binding. This does not restart its interrupted turn."},
+			"stop-task": {"teamup worker stop-task [BINDING] [--yes] [--json]", "Stop the current task of a Codex worker while Pause is pausing. This is a separate action and does not dismiss the worker."},
+			"options":   {"teamup worker options [--harness ID] [--json]", "Ask the active session manager for observed harness, model, and effort choices without creating a conversation."},
+			"spawn":     {"teamup worker spawn [--harness ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]", "Create a pinned managed worker. Without --harness, a terminal presents selectable known choices."},
+			"enroll":    {"teamup worker enroll [--harness ID] [--native-id ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]", "Adopt one exact existing native conversation. Missing choices are prompted in a terminal."},
 		}
-		return resolveCommandGroupHelp("worker", "The session manager owns worker creation; Teamup never silently replaces a pinned native conversation. Effectful actions require confirmation.", commands, args[1:])
+		return resolveCommandGroupHelp("worker", "The session manager owns managed worker bindings and native conversation identity. Pause, resume, and stop-task use a fresh binding revision and require confirmation.", commands, args[1:])
 	case "webui":
 		return simpleHelp(args, "teamup webui", "Start the selected Teamup Web UI as a foreground client.")
 	case "diagnostics":
