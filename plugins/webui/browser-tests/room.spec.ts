@@ -130,6 +130,60 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   await page.keyboard.press("Escape"); await expect(runtime).toBeFocused();
 });
 
+test("managed Pause requires current adapter inspection and shows the non-interrupting transition", async ({page, request}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
+  const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", status: "active", revision: 1,
+    created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z", online: true};
+  await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, members: [...original.members, worker]}});
+  const now = "2026-09-21T12:00:00Z";
+  const binding = {binding_id: "bnd_00000000000000000000000000", origin_command_id: "cmd_00000000000000000000000000", revision: 1,
+    binding_state: "managed", pause_state: "none", profile_id: "default", member_id: worker.id, conversation_state: "available",
+    controller_state: "ready", turn_state: "working", attachment_state: "online", availability_code: "ready",
+    availability_observed_at: now, created_at: now, updated_at: now};
+  const operations = ["worker.list", "worker.inspect", "controller.pause"].map((id) => ({id, version: 1, description: id,
+    destructive: id === "controller.pause", allowed_callers: ["operator"], input_schema: {type: "object"}, result_schema: {type: "object"}}));
+  let pauseRequested = false;
+  let sequence = 0;
+  let lastPause: Record<string, unknown> | undefined;
+  await page.route("**/api/v1/**", async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    const reply = async (value: unknown) => route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify(value)});
+    if (path.endsWith("/api/v1/plugins")) return reply({plugins: [{plugin_id: "teamup.session-manager", component_kind: "service", state: "active",
+      service_id: "svc_manager", enabled: true, enablement_revision: 1, restart_needed: false, managed_adapters: []}]});
+    if (path.endsWith("/api/v1/services")) return reply({services: [{service_id: "svc_manager", plugin_id: "teamup.session-manager",
+      enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations}]});
+    if (path.endsWith("/api/v1/service-commands") && route.request().method() === "GET") return reply({commands: [], through_creation_sequence: 0, has_more: false});
+    if (path.endsWith("/api/v1/services/svc_manager/commands") && route.request().method() === "POST") {
+      const input = route.request().postDataJSON() as {operation_id: string; arguments: Record<string, unknown>};
+      sequence++;
+      if (input.operation_id === "controller.pause") { pauseRequested = true; lastPause = input.arguments; }
+      const current = pauseRequested ? {...binding, pause_state: "pausing", revision: 2} : binding;
+      const result = input.operation_id === "worker.list" ? {bindings: [current], next_cursor: null} :
+        input.operation_id === "worker.inspect" ? {...current, adapter_id: "codex-app-server"} : current;
+      return reply({command: {creation_sequence: sequence, command_id: `cmd_${sequence}`, service_id: "svc_manager",
+        operation_id: input.operation_id, operation_version: 1, destructive: input.operation_id === "controller.pause",
+        arguments: input.arguments, requester_role: "operator", state: "succeeded", revision: 2,
+        created_at: now, updated_at: now, result}});
+    }
+    return route.continue();
+  });
+  await loadRoom(page);
+  await page.getByRole("button", {name: "Runtime / Workers"}).click();
+  const panel = page.getByRole("dialog", {name: "Runtime and workers"});
+  const workerView = panel.locator(".binding");
+  await expect(workerView.getByText("bnd_00000000000000000000000000", {exact: false})).toBeVisible();
+  await expect(workerView.getByRole("button", {name: "Pause worker"})).toHaveCount(0);
+  await workerView.getByRole("button", {name: "Inspect binding"}).click();
+  await expect(workerView.getByRole("button", {name: "Pause worker"})).toBeVisible();
+  page.once("dialog", (dialog) => void dialog.accept());
+  await workerView.getByRole("button", {name: "Pause worker"}).click();
+  await expect(workerView.getByText("Pausing — new deliveries are blocked. The current task may still be running; controller release is pending.")).toBeVisible();
+  expect(lastPause).toEqual({binding_id: binding.binding_id, expected_revision: 1});
+  await expect(workerView.getByRole("button", {name: "Pause worker"})).toHaveCount(0);
+});
+
 test("phone exposes one keyboard-safe drawer without overflow", async ({page}, testInfo) => {
   test.skip(testInfo.project.name !== "phone", "phone-only flow");
   await page.emulateMedia({reducedMotion: "reduce"});

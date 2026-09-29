@@ -184,6 +184,13 @@ func buildLiveBinary(t *testing.T, directory, target, output string) string {
 
 func initializeLiveProject(t *testing.T, teamupBinary, workspace string) string {
 	t.Helper()
+	root, _ := repositoryRoots(t)
+	managerDirectory := filepath.Join(filepath.Dir(teamupBinary), "manager-bin")
+	if err := os.Mkdir(managerDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	managerBinary := buildLiveBinary(t, root, "./cmd/teamup", filepath.Join(managerDirectory, "teamup"))
+	t.Setenv("PATH", managerDirectory+string(os.PathListSeparator)+os.Getenv("PATH"))
 	output, err := runLiveCommand(filepath.Dir(workspace), teamupBinary, "init", workspace)
 	if err != nil {
 		t.Fatalf("initialize live project: %v (%s)", err, output)
@@ -191,6 +198,9 @@ func initializeLiveProject(t *testing.T, teamupBinary, workspace string) string 
 	match := regexp.MustCompile(`prj_[0-9abcdefghjkmnpqrstvwxyz]{26}`).FindString(output)
 	if match == "" {
 		t.Fatalf("init omitted project identity: %s", output)
+	}
+	if output, err = runLiveCommand(workspace, managerBinary, "install", teamupBinary); err != nil {
+		t.Fatalf("install disposable selected core for connector launch: %v (%s)", err, output)
 	}
 	if output, err = runLiveCommand(workspace, teamupBinary, "server", "on-demand", "on"); err != nil {
 		t.Fatalf("create live project runtime configuration: %v (%s)", err, output)
