@@ -3,7 +3,7 @@ import {TransportResponseLostError, type RoomTransport} from "./transport";
 import type {PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
 export const managerPluginID = "teamup.session-manager";
-export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "controller.acquire", "controller.release", "controller.pause"] as const;
+export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"] as const;
 export type ManagerOperationID = typeof managerOperationIDs[number];
 export interface RuntimeView {
   open: boolean;
@@ -62,7 +62,8 @@ export function managerArguments(id: ManagerOperationID, fields: Record<string, 
     }
     case "controller.acquire":
     case "controller.release":
-    case "controller.pause": return {binding_id: requiredString(fields.binding_id, "binding"), expected_revision: requiredRevision(fields.expected_revision)};
+    case "controller.pause":
+    case "controller.stop-task": return {binding_id: requiredString(fields.binding_id, "binding"), expected_revision: requiredRevision(fields.expected_revision)};
   }
 }
 
@@ -74,7 +75,8 @@ export function managerConfirmation(operation: ServiceOperation, service: Servic
     "worker.configure": "change provider configuration while keeping the same worker identity and conversation",
     "controller.acquire": "acquire native writer control for the exact pinned conversation",
     "controller.release": "stop Teamup control while idle and release the native conversation for external use",
-    "controller.pause": "block new deliveries now, then release the managed controller after its current task finishes; the current task is not interrupted"
+    "controller.pause": "block new deliveries now, then release the managed controller after its current task finishes; the current task is not interrupted",
+    "controller.stop-task": "request interruption of the current Codex task while this worker is Pausing; success requires Codex to confirm that exact task ended as interrupted"
   };
   return `${effect[operation.id] ?? operation.description}. Owner service: ${service.plugin_id} (${service.service_id}).`;
 }
@@ -362,7 +364,7 @@ export class RuntimeController {
     this.patch({bindings: [...unique.values()], provenanceKnown: true, listRefreshing: false});
   }
   private refreshAfterTerminal(command: ServiceCommand): void {
-    if (command.state === "succeeded" && ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause"].includes(command.operation_id)) {
+    if (command.state === "succeeded" && ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"].includes(command.operation_id)) {
       void this.refreshWorkers();
     }
   }

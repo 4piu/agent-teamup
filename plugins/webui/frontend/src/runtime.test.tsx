@@ -35,7 +35,7 @@ class RuntimeTransport implements RoomTransport {
 const now = "2026-01-01T00:00:00Z";
 const operation = (id: string, destructive = false): ServiceOperation => ({id, version: 1, description: id, destructive, allowed_callers: ["operator"], input_schema: {type: "object"}, result_schema: {type: "object"}});
 const plugin = (enabled = true): PluginStatus => ({state: enabled ? "active" : "registered", plugin_id: "teamup.session-manager", component_kind: "service", service_id: "svc_manager", enabled, enablement_revision: enabled ? 1 : undefined, restart_needed: false, managed_adapters: []});
-const service = (overrides: Partial<ServiceView> = {}): ServiceView => ({service_id: "svc_manager", plugin_id: "teamup.session-manager", enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: managerOperationIDs.map((id) => ({...operation(id, ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause"].includes(id)), version: id === "worker.enroll" ? 3 : id === "worker.spawn" ? 2 : 1})), ...overrides});
+const service = (overrides: Partial<ServiceView> = {}): ServiceView => ({service_id: "svc_manager", plugin_id: "teamup.session-manager", enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: managerOperationIDs.map((id) => ({...operation(id, ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause", "controller.stop-task"].includes(id)), version: id === "worker.enroll" ? 3 : id === "worker.spawn" ? 2 : 1})), ...overrides});
 const command = (id: string, state: ServiceCommand["state"], result?: Record<string, unknown>): ServiceCommand => ({creation_sequence: Number(id.replace(/\D/g, "")) || 1, command_id: id, service_id: "svc_manager", operation_id: "worker.list", operation_version: 1, destructive: false, arguments: {}, requester_role: "operator", state, revision: state === "accepted" ? 1 : 2, created_at: now, updated_at: now, ...(result ? {result} : {})});
 const binding = (id: string, memberID: string): WorkerBindingSummary => ({binding_id: id, origin_command_id: "cmd_origin", revision: 1, binding_state: "managed", pause_state: "none", profile_id: "default", member_id: memberID, conversation_state: "available", controller_state: "ready", turn_state: "idle", attachment_state: "online", availability_code: "ready", availability_observed_at: now, created_at: now, updated_at: now, last_acquired_at: null, last_released_at: null, last_online_at: now, last_failure_at: null});
 const settle = async () => { for (let index = 0; index < 16; index++) await Promise.resolve(); };
@@ -65,6 +65,7 @@ describe("manager catalog and exact operation shapes", () => {
     expect(managerArguments("controller.acquire", {binding_id: "bnd_x", expected_revision: 4})).toEqual({binding_id: "bnd_x", expected_revision: 4});
     expect(managerArguments("controller.release", {binding_id: "bnd_x", expected_revision: 4})).toEqual({binding_id: "bnd_x", expected_revision: 4});
     expect(managerArguments("controller.pause", {binding_id: "bnd_x", expected_revision: 4})).toEqual({binding_id: "bnd_x", expected_revision: 4});
+    expect(managerArguments("controller.stop-task", {binding_id: "bnd_x", expected_revision: 4})).toEqual({binding_id: "bnd_x", expected_revision: 4});
   });
 
   it("shows Claude for spawning but excludes it from exact enrollment", () => {
@@ -78,6 +79,7 @@ describe("manager catalog and exact operation shapes", () => {
   it("names destructive effect and owner while preserving unknown provenance", () => {
     expect(managerConfirmation(operation("controller.release", true), service())).toContain("release the native conversation");
     expect(managerConfirmation(operation("controller.pause", true), service())).toContain("current task is not interrupted");
+    expect(managerConfirmation(operation("controller.stop-task", true), service())).toContain("Codex to confirm");
     expect(managerConfirmation(operation("controller.release", true), service())).toContain("teamup.session-manager (svc_manager)");
     const correlated = correlateBindings([binding("bnd_1", "mem_a")], ["mem_a", "mem_b"]);
     expect(correlated.byMember.get("mem_a")?.binding_id).toBe("bnd_1");
@@ -130,6 +132,20 @@ describe("managed Pause controls", () => {
     expect(renderBinding(pausing)).not.toContain("Pause worker");
     expect(renderBinding(paused)).toContain("Paused — new deliveries are blocked and the managed controller is released");
     expect(renderBinding(errored)).toContain("Pause or resume needs attention");
+  });
+
+  it("offers a separate Stop task only for an inspected Pausing and working Codex binding", () => {
+    const active = binding("bnd_1", "mem_a");
+    const pausing = {...active, pause_state: "pausing" as const, turn_state: "working", revision: 2};
+    expect(renderBinding(pausing)).not.toContain("<legend>Stop task</legend>");
+    expect(renderBinding(pausing, [inspected("codex-app-server", {...pausing, revision: 1})])).not.toContain("<legend>Stop task</legend>");
+    expect(renderBinding(pausing, [inspected("claude-stream-json", pausing)])).not.toContain("<legend>Stop task</legend>");
+    expect(renderBinding({...pausing, turn_state: "idle"}, [inspected("codex-app-server", {...pausing, turn_state: "idle"})])).not.toContain("<legend>Stop task</legend>");
+    expect(renderBinding({...pausing, controller_state: "none"}, [inspected("codex-app-server", {...pausing, controller_state: "none"})])).not.toContain("<legend>Stop task</legend>");
+    const markup = renderBinding(pausing, [inspected("codex-app-server", pausing)]);
+    expect(markup).toContain("<legend>Stop task</legend>");
+    expect(markup).not.toContain("<legend>Pause worker</legend>");
+    expect(renderBinding({...pausing, pause_state: "paused"}, [inspected("codex-app-server", {...pausing, pause_state: "paused"})])).not.toContain("<legend>Stop task</legend>");
   });
 });
 
@@ -330,5 +346,15 @@ describe("runtime result rendering", () => {
     expect(markup).not.toContain("<script>");
     expect(markup).not.toContain("<img src=x");
     expect(markup).toContain("No automatic retry");
+  });
+
+  it("distinguishes confirmed interruption from an unknown Stop task outcome", () => {
+    const base = {...command("cmd_10", "succeeded", {binding_id: "bnd_1"}), operation_id: "controller.stop-task"};
+    expect(renderToStaticMarkup(<CommandHistory commands={[base]} plugins={[plugin()]} />)).toContain("confirmed the exact task ended as interrupted");
+    const unknown = {...base, state: "outcome_unknown" as const, result: undefined};
+    const markup = renderToStaticMarkup(<CommandHistory commands={[unknown]} plugins={[plugin()]} />);
+    expect(markup).toContain("task may have been interrupted");
+    expect(markup).toContain("No automatic retry");
+    expect(markup).not.toContain("confirmed the exact task ended as interrupted");
   });
 });
