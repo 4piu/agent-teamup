@@ -255,6 +255,89 @@ func TestLiveExactResume(t *testing.T) {
 	}
 }
 
+// A persisted Claude conversation must be loaded by its exact ID after the
+// room's working directory changes. Both paths are purged from native state.
+func TestLiveExactResumeAfterWorkspaceMove(t *testing.T) {
+	if os.Getenv("TEAMUP_RUN_CLAUDE_LIVE") != "1" {
+		t.Skip("set TEAMUP_RUN_CLAUDE_LIVE=1 to use the configured Claude account")
+	}
+	binary, err := exec.LookPath("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, move := range []string{"whole-project", "teamup-only"} {
+		t.Run(move, func(t *testing.T) {
+			root := privateDir(t)
+			before, after := filepath.Join(root, "before"), filepath.Join(root, "after")
+			if err := os.Mkdir(before, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				for _, directory := range []string{before, after} {
+					command := exec.Command(binary, "project", "purge", "--yes", directory)
+					if output, purgeErr := command.CombinedOutput(); purgeErr != nil && !strings.Contains(string(output), "No Claude Code project state found") {
+						t.Errorf("purge disposable Claude project %q: %v (%s)", directory, purgeErr, output)
+					}
+				}
+			})
+			sessionID := testUUID(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			baseArguments := []string{
+				"--print", "--verbose", "--input-format", "stream-json",
+				"--output-format", "stream-json", "--replay-user-messages",
+				"--model", "haiku", "--effort", "low",
+				"--permission-mode", "dontAsk", "--safe-mode", "--restricted",
+			}
+			first, err := Launch(ctx, LaunchOptions{
+				Executable: binary, Args: append(append([]string(nil), baseArguments...), "--session-id", sessionID),
+				Directory: before, ExpectedSessionID: sessionID, CloseGrace: 2 * time.Second,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			marker := "teamup-move-" + strings.ReplaceAll(move, "-", "")
+			firstMessage := testUUID(t)
+			if _, err := first.Submit(ctx, firstMessage, "Remember the exact marker "+marker+" and reply with exactly: stored"); err != nil {
+				_ = first.Close(context.Background())
+				t.Fatal(err)
+			}
+			firstResult, err := first.WaitResult(ctx, firstMessage)
+			if err != nil || firstResult.IsError {
+				_ = first.Close(context.Background())
+				t.Fatalf("first result=%+v err=%v stderr=%q", firstResult, err, first.Stderr())
+			}
+			if err := first.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if move == "whole-project" {
+				if err := os.Rename(before, after); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Mkdir(after, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			resumed, err := Launch(ctx, LaunchOptions{
+				Executable: binary, Args: append(append([]string(nil), baseArguments...), "--resume", sessionID),
+				Directory: after, ExpectedSessionID: sessionID, CloseGrace: 2 * time.Second,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resumed.Close(context.Background())
+			secondMessage := testUUID(t)
+			receipt, err := resumed.Submit(ctx, secondMessage, "Reply with only the exact marker I asked you to remember in the prior turn.")
+			if err != nil {
+				t.Fatalf("resume submit: %v (stderr=%q)", err, resumed.Stderr())
+			}
+			result, err := resumed.WaitResult(ctx, secondMessage)
+			if err != nil || result.IsError || receipt.SessionID != sessionID || result.SessionID != sessionID || strings.TrimSpace(result.Text) != marker {
+				t.Fatalf("resumed result: receipt=%+v result=%+v err=%v stderr=%q", receipt, result, err, resumed.Stderr())
+			}
+		})
+	}
+}
+
 func TestLiveMCPBinding(t *testing.T) {
 	if os.Getenv("TEAMUP_RUN_CLAUDE_LIVE") != "1" {
 		t.Skip("set TEAMUP_RUN_CLAUDE_LIVE=1 to use the configured Claude account")
