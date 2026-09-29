@@ -277,6 +277,8 @@ describe("message admission", () => {
     const controller = new RoomController(transport);
     await expect(controller.submitMessage(request)).rejects.toBeInstanceOf(TransportResponseLostError);
     expect(controller.current().submission?.state).toBe("uncertain");
+    await expect(controller.submitMessage({...request, content: {format: "text/plain", text: "different"}})).rejects.toThrow("Resolve the previous exact message");
+    expect(transport.calls.filter((item) => item.path === "/api/v1/messages" && item.init?.method === "POST")).toHaveLength(1);
     await controller.retryUncertainMessage();
     const posts = transport.calls.filter((item) => item.path === "/api/v1/messages" && item.init?.method === "POST");
     expect(posts).toHaveLength(2);
@@ -403,6 +405,22 @@ describe("browser transport", () => {
       status: 400, headers: {"Content-Type": "application/json"}
     })));
     await expect(transport.fetchJSON("/api/v1/messages", {method: "POST"})).rejects.toMatchObject({status: 400});
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps mutation identity on ambiguous 5xx but accepts an explicit pre-send proof", async () => {
+    const transport = createBrowserTransport({csrfToken: "memory-only-token"});
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(`{"error":{"code":"upstream_unavailable"}}`, {
+      status: 502, headers: {"X-Teamup-Proxy-Admission": "unknown"}
+    })));
+    await expect(transport.fetchJSON("/api/v1/messages", {method: "POST"})).rejects.toBeInstanceOf(TransportResponseLostError);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(`{"error":{"code":"upstream_unavailable"}}`, {
+      status: 502, headers: {"X-Teamup-Proxy-Admission": "not-sent"}
+    })));
+    await expect(transport.fetchJSON("/api/v1/messages", {method: "POST"})).rejects.toMatchObject({status: 502});
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(`{"error":{"code":"core_failure"}}`, {status: 503})));
+    await expect(transport.fetchJSON("/api/v1/messages", {method: "POST"})).rejects.toBeInstanceOf(TransportResponseLostError);
+    await expect(transport.fetchJSON("/api/v1/snapshot", {method: "GET"})).rejects.toMatchObject({status: 503});
     vi.unstubAllGlobals();
   });
 });

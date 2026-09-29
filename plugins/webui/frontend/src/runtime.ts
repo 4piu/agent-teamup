@@ -322,7 +322,7 @@ export class RuntimeController {
       else if (response.command.operation_id !== "worker.list") this.refreshAfterTerminal(response.command);
       return response.command;
     } catch (error) {
-      if (error instanceof TransportResponseLostError) this.patch({uncertainCommand: {operationID: pending.operation.id, message: "The command admission response was lost. Retry only this exact request with its existing idempotency key, or discard it."}, admissionBusy: false});
+      if (error instanceof TransportResponseLostError) this.patch({uncertainCommand: {operationID: pending.operation.id, message: "The command may have been admitted. Retry only this exact request with its existing idempotency key. Discarding the retry token and submitting again may duplicate the effect."}, admissionBusy: false});
       else {
         this.pendingCommand = undefined;
         const failedList = pending.operation.id === "worker.list";

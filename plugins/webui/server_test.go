@@ -27,12 +27,15 @@ type coreFixture struct {
 	server     *http.Server
 	listener   net.Listener
 
-	bootstraps atomic.Int32
-	heartbeats atomic.Int32
-	closes     atomic.Int32
-	messages   atomic.Int32
-	streams    atomic.Int32
-	rejectAuth atomic.Bool
+	bootstraps              atomic.Int32
+	heartbeats              atomic.Int32
+	closes                  atomic.Int32
+	messages                atomic.Int32
+	streams                 atomic.Int32
+	rejectAuth              atomic.Bool
+	dropNextMessageResponse atomic.Bool
+	messageMu               sync.Mutex
+	messageBodies           map[string]string
 }
 
 func newCoreFixture(t *testing.T) *coreFixture {
@@ -42,7 +45,7 @@ func newCoreFixture(t *testing.T) *coreFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture := &coreFixture{socketPath: listener.Addr().String(), listener: listener}
+	fixture := &coreFixture{socketPath: listener.Addr().String(), listener: listener, messageBodies: make(map[string]string)}
 	fixture.server = &http.Server{Handler: http.HandlerFunc(fixture.handle)}
 	go func() { _ = fixture.server.Serve(listener) }()
 	t.Cleanup(func() {
@@ -91,10 +94,28 @@ func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Req
 			http.Error(writer, "bad request", http.StatusBadRequest)
 			return
 		}
-		fixture.messages.Add(1)
+		data, _ := io.ReadAll(request.Body)
+		fixture.messageMu.Lock()
+		previous, replay := fixture.messageBodies["idem-1"]
+		if !replay {
+			fixture.messageBodies["idem-1"] = string(data)
+			fixture.messages.Add(1)
+		}
+		fixture.messageMu.Unlock()
+		if replay && previous != string(data) {
+			http.Error(writer, "idempotency body conflict", http.StatusConflict)
+			return
+		}
+		if fixture.dropNextMessageResponse.Swap(false) {
+			connection, _, err := writer.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = connection.Close()
+			}
+			return
+		}
 		writer.Header().Set("Content-Type", "application/json")
 		writer.WriteHeader(http.StatusCreated)
-		_, _ = io.WriteString(writer, `{"message":{"id":"msg_safe"}}`)
+		_, _ = io.WriteString(writer, fmt.Sprintf(`{"message":{"id":"msg_safe"},"idempotency_replayed":%t}`, replay))
 	case request.Method == http.MethodGet && request.URL.Path == "/v1/events":
 		if !fixture.authorized(request) || request.Header.Get("Accept") != "text/event-stream" {
 			http.Error(writer, "bad stream", http.StatusBadRequest)
@@ -381,6 +402,53 @@ func TestSecureBootstrapProxyAndReload(t *testing.T) {
 	}
 	if fixture.closes.Load() != 1 {
 		t.Fatalf("session closes = %d", fixture.closes.Load())
+	}
+}
+
+func TestProxyMarksPostCommitResponseLossAndDefinitePreSendFailure(t *testing.T) {
+	fixture := newCoreFixture(t)
+	running := startTestLauncher(t, fixture, Options{})
+	cookie, csrf := bootstrapBrowser(t, running)
+	send := func() *http.Response {
+		t.Helper()
+		request := browserRequest(t, http.MethodPost, running.baseURL+"/api/v1/messages", cookie, strings.NewReader(`{"content":"one exact body"}`))
+		request.Header.Set("Origin", running.origin)
+		request.Header.Set("X-Teamup-CSRF", csrf)
+		request.Header.Set("Idempotency-Key", "idem-1")
+		request.Header.Set("Content-Type", "application/json")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+
+	fixture.dropNextMessageResponse.Store(true)
+	response := send()
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusBadGateway || response.Header.Get("X-Teamup-Proxy-Admission") != "unknown" || fixture.messages.Load() != 1 {
+		t.Fatalf("post-commit loss status = %s, admission = %q, messages = %d", response.Status, response.Header.Get("X-Teamup-Proxy-Admission"), fixture.messages.Load())
+	}
+	response = send()
+	var replay struct {
+		IdempotencyReplayed bool `json:"idempotency_replayed"`
+	}
+	decodeErr := json.NewDecoder(response.Body).Decode(&replay)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusCreated || decodeErr != nil || !replay.IdempotencyReplayed || fixture.messages.Load() != 1 {
+		t.Fatalf("exact replay status = %s, replay = %#v, decode = %v, messages = %d", response.Status, replay, decodeErr, fixture.messages.Load())
+	}
+
+	// A failed operator bootstrap happens before this API request is constructed.
+	running.instance.core.mu.Lock()
+	running.instance.core.handle = ""
+	running.instance.core.mu.Unlock()
+	_ = fixture.server.Close()
+	_ = fixture.listener.Close()
+	response = send()
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusBadGateway || response.Header.Get("X-Teamup-Proxy-Admission") != "not-sent" || fixture.messages.Load() != 1 {
+		t.Fatalf("pre-send failure status = %s, admission = %q, messages = %d", response.Status, response.Header.Get("X-Teamup-Proxy-Admission"), fixture.messages.Load())
 	}
 }
 

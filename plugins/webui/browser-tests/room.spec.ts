@@ -14,6 +14,25 @@ async function expectAccessible(page: Page) {
 
 test.beforeEach(async ({request}) => { await request.post("http://127.0.0.1:4179/test/reset"); });
 
+test("proxy response loss after admission keeps the exact browser send", async ({page, request}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
+  await loadRoom(page);
+  await page.getByRole("checkbox", {name: /Remote Boss/}).check();
+  await page.getByRole("textbox", {name: "Plain-text message"}).fill("Only one admission");
+  await request.post("http://127.0.0.1:4179/test/lose-next-message-response");
+  await page.getByRole("button", {name: "Send message"}).click();
+  await expect(page.getByRole("button", {name: "Retry exact request"})).toBeVisible();
+  await expect(page.getByRole("textbox", {name: "Plain-text message"})).toHaveValue("Only one admission");
+  await expect(page.getByRole("button", {name: "Send message"})).toBeDisabled();
+  await page.getByRole("button", {name: "Retry exact request"}).click();
+  await expect(page.getByRole("article", {name: "Message from Local Boss"}).getByText("Only one admission")).toBeVisible();
+  const observed = await (await request.get("http://127.0.0.1:4179/test/message-attempts")).json();
+  expect(observed.admissions).toBe(1);
+  expect(observed.attempts).toHaveLength(2);
+  expect(observed.attempts[0].key).toMatch(/^[0-9a-f-]{36}$/);
+  expect(observed.attempts[1]).toEqual(observed.attempts[0]);
+});
+
 test("an archived channel cannot silently retarget an unsent draft", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();

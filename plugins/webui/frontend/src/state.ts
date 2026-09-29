@@ -138,7 +138,7 @@ export class RoomController {
   }
 
   async submitMessage(request: MessageCreateRequest): Promise<MessageAdmissionResponse> {
-    if (this.state.submission?.state === "sending") throw new Error("A message submission is already in progress.");
+    if (this.state.submission) throw new Error("Resolve the previous exact message submission before sending another message.");
     const pending = {request: structuredClone(request), idempotencyKey: crypto.randomUUID()};
     this.uncertainSubmission = pending;
     return await this.performMessageSubmission(pending);
@@ -292,7 +292,7 @@ export class RoomController {
       });
     } catch (error) {
       if (error instanceof TransportResponseLostError) {
-        this.patch({submission: {state: "uncertain", message: "The response was lost. Retry only this exact request with its existing idempotency key, or discard it."}});
+        this.patch({submission: {state: "uncertain", message: "The message may have been admitted. Retry only this exact request with its existing idempotency key. Discarding the retry token and sending again may create a duplicate."}});
       } else {
         this.uncertainSubmission = undefined;
         this.patch({submission: undefined});

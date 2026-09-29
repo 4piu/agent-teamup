@@ -35,6 +35,13 @@ export function createBrowserTransport(session: BrowserSession): RoomTransport {
       if (!response.ok) {
         let document: unknown;
         try { document = await response.json(); } catch { /* status remains definitive */ }
+        // A proxy or core 5xx after a mutation is not proof that admission had
+        // no effect. Only the proxy's explicit pre-send marker permits a new
+        // request; otherwise callers retain their original body and key.
+        if (method !== "GET" && method !== "HEAD" && response.status >= 500 &&
+          response.headers.get("X-Teamup-Proxy-Admission") !== "not-sent") {
+          throw new TransportResponseLostError(new HTTPError(response.status, document));
+        }
         throw new HTTPError(response.status, document);
       }
       try { return await response.json() as T; }

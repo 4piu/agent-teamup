@@ -26,6 +26,16 @@ type coreClient struct {
 	closed bool
 }
 
+// A failed operator bootstrap cannot have sent the requested API mutation.
+// Once Do starts, a network error cannot prove that the core did not commit it.
+type coreRequestError struct {
+	cause              error
+	mayHaveReachedCore bool
+}
+
+func (err *coreRequestError) Error() string { return err.cause.Error() }
+func (err *coreRequestError) Unwrap() error { return err.cause }
+
 func newCoreClient(socketPath string) *coreClient {
 	transport := &http.Transport{
 		DisableCompression: true,
@@ -116,11 +126,11 @@ func (client *coreClient) close(ctx context.Context) error {
 func (client *coreClient) authorizedRequest(ctx context.Context, method, path string, body io.Reader, headers http.Header) (*http.Response, error) {
 	handle, err := client.operatorHandle(ctx)
 	if err != nil {
-		return nil, err
+		return nil, &coreRequestError{cause: err}
 	}
 	request, err := http.NewRequestWithContext(ctx, method, "http://teamup"+path, body)
 	if err != nil {
-		return nil, err
+		return nil, &coreRequestError{cause: err}
 	}
 	request.Header.Set("Authorization", teamupAuthorizationScheme+" "+handle)
 	for key, values := range headers {
@@ -129,14 +139,17 @@ func (client *coreClient) authorizedRequest(ctx context.Context, method, path st
 		}
 	}
 	response, err := client.httpClient.Do(request)
-	if err == nil && response.StatusCode == http.StatusUnauthorized {
+	if err != nil {
+		return nil, &coreRequestError{cause: err, mayHaveReachedCore: true}
+	}
+	if response.StatusCode == http.StatusUnauthorized {
 		// Sessions are intentionally process-local. A restarted core rejects the
 		// old handle; invalidate only the exact handle used for this request so
 		// the next browser read or heartbeat performs a fresh same-UID operator
 		// bootstrap. The rejected request itself is never retried implicitly.
 		client.invalidateRejectedHandle(handle)
 	}
-	return response, err
+	return response, nil
 }
 
 func (client *coreClient) operatorHandle(ctx context.Context) (string, error) {

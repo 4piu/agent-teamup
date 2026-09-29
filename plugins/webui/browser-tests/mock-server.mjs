@@ -19,6 +19,10 @@ const baselineSnapshot = {
 };
 let snapshot = structuredClone(baselineSnapshot);
 let lastMessage;
+let loseNextMessageResponse = false;
+let messageAdmissions = 0;
+let messageAttempts = [];
+let messagesByKey = new Map();
 let lastChannelCreate;
 let rejectNextChannelCreate = false;
 const roomStreams = new Set();
@@ -32,8 +36,8 @@ const securityHeaders = {
   "X-Frame-Options": "DENY"
 };
 
-function json(response, value, status = 200) {
-  response.writeHead(status, {...securityHeaders, "Content-Type": "application/json; charset=utf-8"});
+function json(response, value, status = 200, extraHeaders = {}) {
+  response.writeHead(status, {...securityHeaders, "Content-Type": "application/json; charset=utf-8", ...extraHeaders});
   response.end(JSON.stringify(value));
 }
 async function body(request) {
@@ -60,11 +64,14 @@ createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1:4179");
   if (url.pathname === "/health") return json(response, {ok: true});
   if (url.pathname === "/test/last-message") return json(response, lastMessage ?? null);
+  if (url.pathname === "/test/message-attempts") return json(response, {admissions: messageAdmissions, attempts: messageAttempts});
+  if (url.pathname === "/test/lose-next-message-response" && request.method === "POST") { loseNextMessageResponse = true; return json(response, {ok: true}); }
   if (url.pathname === "/test/last-channel-create") return json(response, lastChannelCreate ?? null);
   if (url.pathname === "/test/snapshot" && request.method === "GET") return json(response, snapshot);
   if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastChannelCreate = undefined; rejectNextChannelCreate = false;
+    loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map();
     return json(response, {ok: true});
   }
   if (url.pathname === "/test/reject-next-channel-create" && request.method === "POST") { rejectNextChannelCreate = true; return json(response, {ok: true}); }
@@ -89,9 +96,18 @@ createServer(async (request, response) => {
   if (request.method === "GET" && path === "/api/v1/services") return json(response, {services: []});
   if (request.method === "GET" && path === "/api/v1/service-commands") return json(response, {commands: [], through_creation_sequence: 0, has_more: false});
   if (request.method === "POST" && path === "/api/v1/messages") {
-    lastMessage = await body(request);
-    const message = {id: "msg_browser", accepted_sequence: 1, sender_member_id: "human_self", ...lastMessage, created_at: now};
-    return json(response, {message, initial_deliveries: [], idempotency_replayed: false}, 201);
+    const input = await body(request);
+    const key = request.headers["idempotency-key"] ?? "";
+    messageAttempts.push({key, body: input});
+    const previous = messagesByKey.get(key);
+    if (previous && JSON.stringify(previous) !== JSON.stringify(input)) return json(response, {error: {code: "idempotency_conflict"}}, 409);
+    if (!previous) { messagesByKey.set(key, input); messageAdmissions++; lastMessage = input; }
+    if (loseNextMessageResponse) {
+      loseNextMessageResponse = false;
+      return json(response, {error: {code: "upstream_unavailable"}}, 502, {"X-Teamup-Proxy-Admission": "unknown"});
+    }
+    const message = {id: "msg_browser", accepted_sequence: 1, sender_member_id: "human_self", ...input, created_at: now};
+    return json(response, {message, initial_deliveries: [], idempotency_replayed: Boolean(previous)}, 201);
   }
   if (request.method === "POST" && path === "/api/v1/channels") {
     const input = await body(request);

@@ -348,7 +348,17 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	}
 	response, err := launcher.core.authorizedRequest(request.Context(), request.Method, upstreamPath, request.Body, headers)
 	if err != nil {
-		http.Error(writer, "project room unavailable", http.StatusBadGateway)
+		var requestError *coreRequestError
+		outcome := "unknown"
+		if errors.As(err, &requestError) && !requestError.mayHaveReachedCore {
+			outcome = "not-sent"
+		}
+		writer.Header().Set("X-Teamup-Proxy-Admission", outcome)
+		writer.Header().Set("Content-Type", "application/json")
+		writer.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(writer).Encode(map[string]any{"error": map[string]any{
+			"code": "upstream_unavailable", "message": "The project room did not return a response.",
+		}})
 		return
 	}
 	defer response.Body.Close()

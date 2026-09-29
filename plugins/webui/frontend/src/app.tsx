@@ -237,8 +237,8 @@ export function App({controller}: AppProps) {
         {composeError && <p className="validation-error" role="alert">{composeError}</p>}
         {room.submission && <div className="notice warning" role="status"><p>{room.submission.message}</p>
           {room.submission.state === "uncertain" && <div className="message-actions">
-            <button type="button" onClick={async () => { try { await controller.retryUncertainMessage(); setContent(""); setReplyTo(undefined); setRecipients([]); setOfflineOverride(false); setArgumentsText("{}"); setDraftChannelID(undefined); } catch (error) { setComposeError(error instanceof Error ? error.message : "Retry failed."); } }}>Retry exact request</button>
-            <button type="button" onClick={() => controller.discardUncertainMessage()}>Keep draft and discard retry token</button>
+            <button type="button" onClick={async () => { try { await controller.retryUncertainMessage(); setContent(""); setReplyTo(undefined); setRecipients([]); setOfflineOverride(false); setArgumentsText("{}"); setDraftChannelID(undefined); setComposeError(undefined); } catch (error) { setComposeError(error instanceof Error ? error.message : "Retry failed."); } }}>Retry exact request</button>
+            <button type="button" onClick={() => { controller.discardUncertainMessage(); setComposeError(undefined); }}>Keep draft and discard retry token (new send may duplicate)</button>
           </div>}
         </div>}
         <button className="send-button" type="submit" disabled={!canSubmit}>Send message</button>
