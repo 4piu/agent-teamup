@@ -49,7 +49,7 @@ func (runtime *LocalClaudeRuntime) Prepare(profile config.Profile) (config.Profi
 	if err != nil {
 		return config.Profile{}, errors.New("resolve Claude executable")
 	}
-	profile.TeamupBinary, err = resolveExecutable(profile.TeamupBinary, "teamup")
+	profile.TeamupBinary, err = resolveTeamupExecutable(profile.TeamupBinary, profile.Workspace)
 	if err != nil {
 		return config.Profile{}, errors.New("resolve Teamup executable")
 	}

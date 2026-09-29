@@ -60,7 +60,7 @@ func (runtime *LocalCodexRuntime) Prepare(profile config.Profile) (config.Profil
 	if err != nil {
 		return config.Profile{}, errors.New("resolve Codex executable")
 	}
-	profile.TeamupBinary, err = resolveExecutable(profile.TeamupBinary, "teamup")
+	profile.TeamupBinary, err = resolveTeamupExecutable(profile.TeamupBinary, profile.Workspace)
 	if err != nil {
 		return config.Profile{}, errors.New("resolve Teamup executable")
 	}
@@ -276,6 +276,18 @@ func resolveExecutable(value, fallback string) (string, error) {
 		return "", errors.New("executable path is not an executable regular file")
 	}
 	return resolved, nil
+}
+
+const projectCoreRelativePath = ".teamup/bin/teamup-core"
+
+func resolveTeamupExecutable(value, workspace string) (string, error) {
+	if value == projectCoreRelativePath {
+		if !filepath.IsAbs(workspace) || filepath.Clean(workspace) != workspace {
+			return "", errors.New("project core requires a current room workspace")
+		}
+		value = filepath.Join(workspace, projectCoreRelativePath)
+	}
+	return resolveExecutable(value, "teamup")
 }
 
 var _ CodexRuntime = (*LocalCodexRuntime)(nil)

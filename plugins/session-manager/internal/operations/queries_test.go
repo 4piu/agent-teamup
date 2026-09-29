@@ -44,7 +44,7 @@ func (fixture queryFixture) List(_ context.Context, after string, _ int) ([]stor
 
 func TestInspectProjectsWithoutNativeLocator(t *testing.T) {
 	now := time.Date(2026, 9, 20, 21, 0, 0, 0, time.UTC)
-	binding := store.Binding{ID: testBinding, OriginCommandID: testCommand, ProfileID: "default", AdapterID: "codex-app-server", AdapterVersion: "0.153.4", SubjectNamespace: "codex", NativeLocator: "secret-thread", Workspace: "/tmp/project", Revision: 2, BindingState: "creating", ConversationState: "unknown", ControllerState: "starting", TurnState: "unknown", AttachmentState: "pending", AvailabilityCode: "unverified", CreatedAt: now, UpdatedAt: now}
+	binding := store.Binding{ID: testBinding, OriginCommandID: testCommand, ProfileID: "default", AdapterID: "codex-app-server", AdapterVersion: "0.153.4", SubjectNamespace: "codex", NativeLocator: "secret-thread", Revision: 2, BindingState: "creating", ConversationState: "unknown", ControllerState: "starting", TurnState: "unknown", AttachmentState: "pending", AvailabilityCode: "unverified", CreatedAt: now, UpdatedAt: now}
 	fixture := queryFixture{bindings: []store.Binding{binding}}
 	id := testBinding
 	result, err := Inspect(context.Background(), fixture, InspectInput{BindingID: &id})

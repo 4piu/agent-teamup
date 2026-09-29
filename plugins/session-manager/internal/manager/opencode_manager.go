@@ -61,8 +61,8 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: managedopencode.AdapterID, AdapterVersion: managedAdapterVersion,
-		SubjectNamespace: managedopencode.SubjectNamespace, Workspace: profile.Workspace,
-		ProfileSnapshot: snapshot, NativeLocator: session.ID, RequestedSettings: requested,
+		SubjectNamespace: managedopencode.SubjectNamespace,
+		ProfileSnapshot:  snapshot, NativeLocator: session.ID, RequestedSettings: requested,
 	})
 	if err != nil {
 		return storeFailure(err)
@@ -150,7 +150,7 @@ func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRe
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: managedopencode.AdapterID, AdapterVersion: managedAdapterVersion,
-		SubjectNamespace: managedopencode.SubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
+		SubjectNamespace: managedopencode.SubjectNamespace, ProfileSnapshot: snapshot,
 	})
 	if err != nil {
 		return storeFailure(err)

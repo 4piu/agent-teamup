@@ -102,8 +102,8 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: codex.AdapterID, AdapterVersion: managedAdapterVersion,
-		SubjectNamespace: codex.SubjectNamespace, Workspace: profile.Workspace,
-		ProfileSnapshot: snapshot, NativeLocator: thread.ID, RequestedSettings: requested,
+		SubjectNamespace: codex.SubjectNamespace,
+		ProfileSnapshot:  snapshot, NativeLocator: thread.ID, RequestedSettings: requested,
 	})
 	if err != nil {
 		return storeFailure(err)

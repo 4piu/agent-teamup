@@ -29,7 +29,7 @@ func (manager *NativeManager) spawnClaude(ctx context.Context, request SpawnRequ
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: claude.AdapterID, AdapterVersion: managedAdapterVersion,
-		SubjectNamespace: claude.SubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
+		SubjectNamespace: claude.SubjectNamespace, ProfileSnapshot: snapshot,
 	})
 	if err != nil {
 		return storeFailure(err)

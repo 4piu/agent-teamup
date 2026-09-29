@@ -1198,7 +1198,7 @@ func TestRestartReconciliationNeverPromptsAndUsesRecordedEvidence(t *testing.T) 
 	if _, _, _, err = state.CreateSpawn(context.Background(), store.SpawnRequest{
 		CommandID: "cmd_4123456789abcdefghjkmnpqrs", InputDigest: testDigest("restart-reserved"),
 		ProfileID: "default", AdapterID: config.CodexAdapterID, AdapterVersion: config.CodexPinnedVersion,
-		SubjectNamespace: codexSubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
+		SubjectNamespace: codexSubjectNamespace, ProfileSnapshot: snapshot,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1206,7 +1206,7 @@ func TestRestartReconciliationNeverPromptsAndUsesRecordedEvidence(t *testing.T) 
 	recoveredBinding, _, _, err := state.CreateSpawn(context.Background(), store.SpawnRequest{
 		CommandID: recoveredCommand, InputDigest: testDigest("restart-recovered"),
 		ProfileID: "default", AdapterID: config.CodexAdapterID, AdapterVersion: config.CodexPinnedVersion,
-		SubjectNamespace: codexSubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
+		SubjectNamespace: codexSubjectNamespace, ProfileSnapshot: snapshot,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1263,7 +1263,7 @@ func TestRestartReconcilesAttachedEnrollmentAndReleasesReservedIdentity(t *testi
 	attached, _, _, err := state.CreateEnroll(context.Background(), store.EnrollRequest{
 		CommandID: attachedCommand, InputDigest: testDigest("restart-attached-enroll"), ProfileID: "default",
 		AdapterID: codex.AdapterID, AdapterVersion: config.CodexPinnedVersion, SubjectNamespace: codex.SubjectNamespace,
-		Workspace: profile.Workspace, ProfileSnapshot: snapshot, NativeLocator: nativeThread, RequestedSettings: settings,
+		ProfileSnapshot: snapshot, NativeLocator: nativeThread, RequestedSettings: settings,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1285,7 +1285,7 @@ func TestRestartReconcilesAttachedEnrollmentAndReleasesReservedIdentity(t *testi
 	_, _, _, err = state.CreateEnroll(context.Background(), store.EnrollRequest{
 		CommandID: reservedCommand, InputDigest: testDigest("restart-reserved-enroll"), ProfileID: "default",
 		AdapterID: codex.AdapterID, AdapterVersion: config.CodexPinnedVersion, SubjectNamespace: codex.SubjectNamespace,
-		Workspace: profile.Workspace, ProfileSnapshot: snapshot, NativeLocator: nativeThread2, RequestedSettings: settings,
+		ProfileSnapshot: snapshot, NativeLocator: nativeThread2, RequestedSettings: settings,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1305,7 +1305,7 @@ func TestRestartReconcilesAttachedEnrollmentAndReleasesReservedIdentity(t *testi
 	retry := store.EnrollRequest{
 		CommandID: "cmd_6123456789abcdefghjkmnpqrs", InputDigest: testDigest("restart-reserved-retry"), ProfileID: "default",
 		AdapterID: codex.AdapterID, AdapterVersion: config.CodexPinnedVersion, SubjectNamespace: codex.SubjectNamespace,
-		Workspace: profile.Workspace, ProfileSnapshot: snapshot, NativeLocator: nativeThread2, RequestedSettings: settings,
+		ProfileSnapshot: snapshot, NativeLocator: nativeThread2, RequestedSettings: settings,
 	}
 	if _, _, replay, retryErr := state.CreateEnroll(context.Background(), retry); retryErr != nil || replay {
 		t.Fatalf("reserved identity retry replay=%v err=%v", replay, retryErr)

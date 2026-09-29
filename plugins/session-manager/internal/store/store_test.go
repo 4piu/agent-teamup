@@ -19,6 +19,38 @@ import (
 
 const testProjectID = "prj_0123456789abcdefghjkmnpqrs"
 
+func TestFreshBindingSchemaHasNoWorkspaceAndOldVersionFailsClosed(t *testing.T) {
+	directory := t.TempDir()
+	if err := os.Chmod(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, "state.sqlite3")
+	state, err := Open(context.Background(), path, testProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var columns int
+	if err := state.db.QueryRow(`SELECT count(*) FROM pragma_table_info('bindings') WHERE name='workspace'`).Scan(&columns); err != nil || columns != 0 {
+		t.Fatalf("durable workspace column remains: count=%d err=%v", columns, err)
+	}
+	if err := state.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path}).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA user_version=5`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := Open(context.Background(), path, testProjectID); opened != nil || err == nil || !strings.Contains(err.Error(), "incompatible") {
+		t.Fatalf("previous state format did not fail closed: state=%v err=%v", opened, err)
+	}
+}
+
 func TestCreateEnrollAtomicallyReservesPrivateIdentityAndAdoptedSettings(t *testing.T) {
 	s := testStore(t, testProjectID)
 	request := enroll("cmd_enroll", "thread-private-enrollment")
@@ -61,11 +93,10 @@ func TestCreateEnrollReplayAndConflictAreBoundToExactReservation(t *testing.T) {
 	if err != nil || !replay || second.ID != first.ID || secondJournal.Operation != "worker.enroll" {
 		t.Fatalf("replay: binding=%+v journal=%+v replay=%v err=%v", second, secondJournal, replay, err)
 	}
-	relocated := request
-	relocated.Workspace = "/tmp/relocated-project"
-	relocated.ProfileSnapshot = json.RawMessage(`{"model":"terra","reasoning_effort":"medium","sandbox":"danger-full-access","workspace":"/tmp/relocated-project"}`)
-	if replayed, _, wasReplay, replayErr := s.CreateEnroll(context.Background(), relocated); replayErr != nil || !wasReplay || replayed.ID != first.ID {
-		t.Fatalf("relocated replay: binding=%+v replay=%v err=%v", replayed, wasReplay, replayErr)
+	changedSnapshot := request
+	changedSnapshot.ProfileSnapshot = json.RawMessage(`{"model":"terra","reasoning_effort":"medium","sandbox":"danger-full-access"}`)
+	if replayed, _, wasReplay, replayErr := s.CreateEnroll(context.Background(), changedSnapshot); replayErr != nil || !wasReplay || replayed.ID != first.ID {
+		t.Fatalf("snapshot replay: binding=%+v replay=%v err=%v", replayed, wasReplay, replayErr)
 	}
 
 	differentDigest := request
@@ -86,8 +117,8 @@ func TestCreateEnrollReplayAndConflictAreBoundToExactReservation(t *testing.T) {
 	if _, _, _, err = s.CreateSpawn(context.Background(), SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.ProfileID,
 		AdapterID: request.AdapterID, AdapterVersion: request.AdapterVersion,
-		SubjectNamespace: request.SubjectNamespace, Workspace: request.Workspace,
-		ProfileSnapshot: request.ProfileSnapshot,
+		SubjectNamespace: request.SubjectNamespace,
+		ProfileSnapshot:  request.ProfileSnapshot,
 	}); !errors.Is(err, ErrCommandConflict) {
 		t.Fatalf("operation conflict=%v", err)
 	}
@@ -1249,10 +1280,11 @@ PRAGMA user_version=1;`)
 
 func TestSpawnValidationBoundsAndObjectSnapshot(t *testing.T) {
 	s := testStore(t, testProjectID)
-	tests := []SpawnRequest{spawn("cmd_valid_array"), spawn("cmd_missing_version"), spawn("cmd_oversized")}
+	tests := []SpawnRequest{spawn("cmd_valid_array"), spawn("cmd_missing_version"), spawn("cmd_oversized"), spawn("cmd_retained_workspace")}
 	tests[0].ProfileSnapshot = json.RawMessage(`[]`)
 	tests[1].AdapterVersion = ""
 	tests[2].ProfileSnapshot = json.RawMessage(`{"value":"` + strings.Repeat("x", maximumProfileSnapshot) + `"}`)
+	tests[3].ProfileSnapshot = json.RawMessage(`{"model":"luna","reasoning_effort":"low","sandbox":"danger-full-access","workspace":"/old/project"}`)
 	for index, request := range tests {
 		if _, _, _, err := s.CreateSpawn(context.Background(), request); err == nil {
 			t.Fatalf("invalid spawn %d accepted", index)
@@ -1274,7 +1306,7 @@ func testStore(t *testing.T, project string) *Store {
 	return s
 }
 func spawn(command string) SpawnRequest {
-	return SpawnRequest{CommandID: command, InputDigest: digest(command), ProfileID: "default", AdapterID: "codex-app-server", AdapterVersion: "0.153.4", SubjectNamespace: "codex", Workspace: "/tmp/project", ProfileSnapshot: json.RawMessage(`{"model":"luna","reasoning_effort":"low","sandbox":"danger-full-access"}`)}
+	return SpawnRequest{CommandID: command, InputDigest: digest(command), ProfileID: "default", AdapterID: "codex-app-server", AdapterVersion: "0.153.4", SubjectNamespace: "codex", ProfileSnapshot: json.RawMessage(`{"model":"luna","reasoning_effort":"low","sandbox":"danger-full-access"}`)}
 }
 func enroll(command, locator string) EnrollRequest {
 	model, effort, sandbox := "terra", "medium", "danger-full-access"
@@ -1282,7 +1314,7 @@ func enroll(command, locator string) EnrollRequest {
 	return EnrollRequest{
 		CommandID: command, InputDigest: digest(command), ProfileID: "default",
 		AdapterID: "codex-app-server", AdapterVersion: "0.153.4", SubjectNamespace: "codex",
-		Workspace: "/tmp/project", ProfileSnapshot: profile, NativeLocator: locator,
+		ProfileSnapshot: profile, NativeLocator: locator,
 		RequestedSettings: Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox},
 	}
 }

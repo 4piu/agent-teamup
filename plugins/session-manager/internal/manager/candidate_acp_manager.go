@@ -27,7 +27,7 @@ func (manager *NativeManager) spawnCandidateACP(ctx context.Context, request Spa
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: descriptor.AdapterID, AdapterVersion: managedAdapterVersion, SubjectNamespace: descriptor.SubjectNamespace,
-		Workspace: profile.Workspace, ProfileSnapshot: snapshot,
+		ProfileSnapshot: snapshot,
 	})
 	if err != nil {
 		return storeFailure(err)
@@ -136,7 +136,7 @@ func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request En
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: descriptor.AdapterID, AdapterVersion: managedAdapterVersion, SubjectNamespace: descriptor.SubjectNamespace,
-		Workspace: profile.Workspace, ProfileSnapshot: snapshot, NativeLocator: session.ID, RequestedSettings: requested,
+		ProfileSnapshot: snapshot, NativeLocator: session.ID, RequestedSettings: requested,
 	})
 	if err != nil {
 		return storeFailure(err)

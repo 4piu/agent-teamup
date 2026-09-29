@@ -210,6 +210,6 @@ func fixtureBinding() store.Binding {
 		BindingState: "managed", ConversationState: "available", ControllerState: "ready",
 		TurnState: "idle", AttachmentState: "online", AvailabilityCode: "ready",
 		AdapterID: "codex-app-server", AdapterVersion: "0.153.4", SubjectNamespace: "codex",
-		Workspace: "/tmp/project", CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now, UpdatedAt: now,
 	}
 }

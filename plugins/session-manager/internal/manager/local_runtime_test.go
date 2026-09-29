@@ -1,6 +1,7 @@
 package manager
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -27,6 +28,80 @@ func TestLocalRuntimePinsResolvedExecutablesInPreparedProfile(t *testing.T) {
 	if profile.CodexBinary != codexExecutable || profile.TeamupBinary != teamupExecutable {
 		t.Fatalf("prepared profile=%+v", profile)
 	}
+}
+
+func TestProjectCoreSnapshotRebasesWithoutChangingExternalExecutable(t *testing.T) {
+	base := t.TempDir()
+	first := filepath.Join(base, "first")
+	selected := filepath.Join(first, projectCoreRelativePath)
+	if err := os.MkdirAll(filepath.Dir(selected), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(selected, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	external := executableFixture(t, base, "codex-external")
+	externalTeamup := executableFixture(t, base, "teamup-external")
+	snapshot, err := encodeProfileSnapshot(config.Profile{
+		Adapter: config.CodexAdapterID, Workspace: first,
+		CodexBinary: external, TeamupBinary: selected,
+		Model: "fixture", ReasoningEffort: "low", Sandbox: "danger-full-access",
+	}, "account-context")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(snapshot) == "" || string(snapshot) == "null" ||
+		containsSnapshotPath(snapshot, first) || containsSnapshotPath(snapshot, "workspace") {
+		t.Fatalf("room path leaked into durable profile snapshot: %s", snapshot)
+	}
+	second := filepath.Join(base, "second")
+	if err := os.Rename(first, second); err != nil {
+		t.Fatal(err)
+	}
+	restored, _, err := decodeProfileSnapshot(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored.Workspace = second
+	resolved, err := resolveTeamupExecutable(restored.TeamupBinary, restored.Workspace)
+	if err != nil || resolved != filepath.Join(second, projectCoreRelativePath) {
+		t.Fatalf("moved project core=%q err=%v", resolved, err)
+	}
+	if restored.CodexBinary != external {
+		t.Fatalf("external harness executable changed: %q", restored.CodexBinary)
+	}
+	externalSnapshot, err := encodeProfileSnapshot(config.Profile{
+		Adapter: config.CodexAdapterID, Workspace: first,
+		CodexBinary: external, TeamupBinary: externalTeamup,
+		Model: "fixture", ReasoningEffort: "low", Sandbox: "danger-full-access",
+	}, "account-context")
+	if err != nil {
+		t.Fatal(err)
+	}
+	externalProfile, _, err := decodeProfileSnapshot(externalSnapshot)
+	if err != nil || externalProfile.TeamupBinary != externalTeamup {
+		t.Fatalf("explicit external Teamup executable changed: profile=%+v err=%v", externalProfile, err)
+	}
+	externalProfile.Workspace = second
+	if resolved, err := resolveTeamupExecutable(externalProfile.TeamupBinary, second); err != nil || resolved != externalTeamup {
+		t.Fatalf("external Teamup executable was rebased: %q err=%v", resolved, err)
+	}
+	if err := os.Remove(external); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveExecutable(restored.CodexBinary, "codex"); err == nil {
+		t.Fatal("missing explicit harness executable silently fell back to PATH")
+	}
+	if err := os.Remove(externalTeamup); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveTeamupExecutable(externalProfile.TeamupBinary, second); err == nil {
+		t.Fatal("missing explicit Teamup executable silently changed to the moved room core")
+	}
+}
+
+func containsSnapshotPath(snapshot []byte, needle string) bool {
+	return bytes.Contains(snapshot, []byte(needle))
 }
 
 func TestLocalRuntimeRejectsMissingOrNonExecutableFiles(t *testing.T) {

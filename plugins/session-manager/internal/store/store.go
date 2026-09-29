@@ -34,7 +34,7 @@ var (
 
 type Binding struct {
 	ID, OriginCommandID, ProfileID, AdapterID, AdapterVersion                    string
-	SubjectNamespace, NativeLocator, MemberID, Workspace                         string
+	SubjectNamespace, NativeLocator, MemberID                                    string
 	ProfileSnapshot                                                              json.RawMessage
 	Revision                                                                     int64
 	BindingState, ConversationState, ControllerState, TurnState, AttachmentState string
@@ -138,8 +138,8 @@ func formatOptionalTime(v *time.Time) *string {
 }
 
 type SpawnRequest struct {
-	CommandID, InputDigest, ProfileID, AdapterID, AdapterVersion, SubjectNamespace, Workspace string
-	ProfileSnapshot                                                                           json.RawMessage
+	CommandID, InputDigest, ProfileID, AdapterID, AdapterVersion, SubjectNamespace string
+	ProfileSnapshot                                                                json.RawMessage
 }
 
 // EnrollRequest contains the fully resolved, plugin-private native identity
@@ -147,10 +147,10 @@ type SpawnRequest struct {
 // context have been adopted. The exact locator is projected only through
 // authorized manager operations; it is an identity, not an authentication secret.
 type EnrollRequest struct {
-	CommandID, InputDigest, ProfileID, AdapterID, AdapterVersion, SubjectNamespace, Workspace string
-	ProfileSnapshot                                                                           json.RawMessage
-	NativeLocator                                                                             string
-	RequestedSettings                                                                         Settings
+	CommandID, InputDigest, ProfileID, AdapterID, AdapterVersion, SubjectNamespace string
+	ProfileSnapshot                                                                json.RawMessage
+	NativeLocator                                                                  string
+	RequestedSettings                                                              Settings
 }
 
 type MutationRequest struct {
@@ -225,7 +225,7 @@ func Open(ctx context.Context, path, projectID string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if existingVersion != 0 && existingVersion != 5 {
+	if existingVersion != 0 && existingVersion != 6 {
 		db.Close()
 		return nil, errors.New("state database schema is incompatible with this manager")
 	}
@@ -284,7 +284,7 @@ CREATE TABLE IF NOT EXISTS manager_meta (singleton INTEGER PRIMARY KEY CHECK(sin
 CREATE TABLE IF NOT EXISTS bindings (
  id TEXT PRIMARY KEY, origin_command_id TEXT NOT NULL UNIQUE, profile_id TEXT NOT NULL, adapter_id TEXT NOT NULL,
  adapter_version TEXT NOT NULL, subject_namespace TEXT NOT NULL, native_locator TEXT, member_id TEXT,
- workspace TEXT NOT NULL, profile_snapshot BLOB NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
+ profile_snapshot BLOB NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
  pause_state TEXT NOT NULL DEFAULT 'none', pause_command_id TEXT, pause_token TEXT,
  pause_fence_expected_revision INTEGER NOT NULL DEFAULT -1, pause_fence_revision INTEGER NOT NULL DEFAULT 0,
  binding_state TEXT NOT NULL, conversation_state TEXT NOT NULL, controller_state TEXT NOT NULL,
@@ -309,7 +309,7 @@ CREATE INDEX IF NOT EXISTS bindings_created ON bindings(created_at,id);`
 	if err := s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version != 0 && version != 5 {
+	if version != 0 && version != 6 {
 		return errors.New("state database schema is incompatible with this manager")
 	}
 	if version == 0 {
@@ -330,7 +330,7 @@ CREATE INDEX IF NOT EXISTS bindings_created ON bindings(created_at,id);`
 		return err
 	}
 	if version == 0 {
-		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=5`); err != nil {
+		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=6`); err != nil {
 			return err
 		}
 	}
@@ -386,7 +386,7 @@ func (s *Store) CreateSpawn(ctx context.Context, request SpawnRequest) (Binding,
 	}
 	now := time.Now().UTC()
 	stamp := now.Format(time.RFC3339Nano)
-	_, err = tx.ExecContext(ctx, `INSERT INTO bindings(id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,workspace,profile_snapshot,requested_model,requested_reasoning_effort,requested_sandbox,requested_account_context,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,availability_observed_at,active_command_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,'creating','unknown','starting','unknown','pending','unverified',?,?,?,?)`, id, request.CommandID, request.ProfileID, request.AdapterID, request.AdapterVersion, request.SubjectNamespace, request.Workspace, []byte(request.ProfileSnapshot), nullableSetting(requested.Model), nullableSetting(requested.ReasoningEffort), nullableSetting(requested.Sandbox), nullableSetting(requested.AccountContext), stamp, request.CommandID, stamp, stamp)
+	_, err = tx.ExecContext(ctx, `INSERT INTO bindings(id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,profile_snapshot,requested_model,requested_reasoning_effort,requested_sandbox,requested_account_context,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,availability_observed_at,active_command_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,'creating','unknown','starting','unknown','pending','unverified',?,?,?,?)`, id, request.CommandID, request.ProfileID, request.AdapterID, request.AdapterVersion, request.SubjectNamespace, []byte(request.ProfileSnapshot), nullableSetting(requested.Model), nullableSetting(requested.ReasoningEffort), nullableSetting(requested.Sandbox), nullableSetting(requested.AccountContext), stamp, request.CommandID, stamp, stamp)
 	if err != nil {
 		return Binding{}, Journal{}, false, err
 	}
@@ -440,7 +440,7 @@ func (s *Store) CreateEnroll(ctx context.Context, request EnrollRequest) (Bindin
 	}
 	now := time.Now().UTC()
 	stamp := now.Format(time.RFC3339Nano)
-	_, err = tx.ExecContext(ctx, `INSERT INTO bindings(id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,native_locator,workspace,profile_snapshot,requested_model,requested_reasoning_effort,requested_sandbox,requested_account_context,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,availability_observed_at,active_command_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,'creating','unknown','starting','unknown','pending','unverified',?,?,?,?)`, id, request.CommandID, request.ProfileID, request.AdapterID, request.AdapterVersion, request.SubjectNamespace, request.NativeLocator, request.Workspace, []byte(request.ProfileSnapshot), nullableSetting(request.RequestedSettings.Model), nullableSetting(request.RequestedSettings.ReasoningEffort), nullableSetting(request.RequestedSettings.Sandbox), nullableSetting(request.RequestedSettings.AccountContext), stamp, request.CommandID, stamp, stamp)
+	_, err = tx.ExecContext(ctx, `INSERT INTO bindings(id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,native_locator,profile_snapshot,requested_model,requested_reasoning_effort,requested_sandbox,requested_account_context,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,availability_observed_at,active_command_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,'creating','unknown','starting','unknown','pending','unverified',?,?,?,?)`, id, request.CommandID, request.ProfileID, request.AdapterID, request.AdapterVersion, request.SubjectNamespace, request.NativeLocator, []byte(request.ProfileSnapshot), nullableSetting(request.RequestedSettings.Model), nullableSetting(request.RequestedSettings.ReasoningEffort), nullableSetting(request.RequestedSettings.Sandbox), nullableSetting(request.RequestedSettings.AccountContext), stamp, request.CommandID, stamp, stamp)
 	if isUnique(err) {
 		return Binding{}, Journal{}, false, ErrIdentity
 	}
@@ -1377,7 +1377,7 @@ func (s *Store) List(ctx context.Context, after string, limit int) ([]Binding, s
 	return out, next, rows.Err()
 }
 
-const bindingSelect = `SELECT id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,COALESCE(native_locator,''),COALESCE(member_id,''),workspace,profile_snapshot,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,COALESCE(requested_model,''),COALESCE(requested_reasoning_effort,''),COALESCE(requested_sandbox,''),COALESCE(requested_account_context,''),COALESCE(effective_model,''),COALESCE(effective_reasoning_effort,''),COALESCE(effective_sandbox,''),COALESCE(effective_account_context,''),COALESCE(effective_settings_observed_at,''),COALESCE(availability_retry_at,''),COALESCE(availability_summary,''),COALESCE(active_command_id,''),created_at,updated_at,COALESCE(availability_observed_at,''),COALESCE(last_acquired_at,''),COALESCE(last_released_at,''),COALESCE(last_online_at,''),COALESCE(last_failure_at,''),COALESCE(last_failure_code,''),COALESCE(last_failure_summary,''),pause_state,COALESCE(pause_command_id,''),COALESCE(pause_token,''),pause_fence_expected_revision,pause_fence_revision FROM bindings`
+const bindingSelect = `SELECT id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,COALESCE(native_locator,''),COALESCE(member_id,''),profile_snapshot,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,COALESCE(requested_model,''),COALESCE(requested_reasoning_effort,''),COALESCE(requested_sandbox,''),COALESCE(requested_account_context,''),COALESCE(effective_model,''),COALESCE(effective_reasoning_effort,''),COALESCE(effective_sandbox,''),COALESCE(effective_account_context,''),COALESCE(effective_settings_observed_at,''),COALESCE(availability_retry_at,''),COALESCE(availability_summary,''),COALESCE(active_command_id,''),created_at,updated_at,COALESCE(availability_observed_at,''),COALESCE(last_acquired_at,''),COALESCE(last_released_at,''),COALESCE(last_online_at,''),COALESCE(last_failure_at,''),COALESCE(last_failure_code,''),COALESCE(last_failure_summary,''),pause_state,COALESCE(pause_command_id,''),COALESCE(pause_token,''),pause_fence_expected_revision,pause_fence_revision FROM bindings`
 const journalSelect = `SELECT command_id,input_digest,operation,binding_id,target_revision,phase,COALESCE(correlation_key,''),terminal,COALESCE(result,''),failure_code,failure_summary,resulting_revision,report_pending,created_at,updated_at FROM journals`
 
 type scanner interface{ Scan(...any) error }
@@ -1387,7 +1387,7 @@ func scanBinding(r scanner) (Binding, error) {
 	var c, u, availability, retryAt, availabilitySummary, acquired, released, online, failureAt, failureCode, failureSummary string
 	var requestedModel, requestedEffort, requestedSandbox, requestedAccount string
 	var effectiveModel, effectiveEffort, effectiveSandbox, effectiveAccount, effectiveObservedAt string
-	e := r.Scan(&b.ID, &b.OriginCommandID, &b.ProfileID, &b.AdapterID, &b.AdapterVersion, &b.SubjectNamespace, &b.NativeLocator, &b.MemberID, &b.Workspace, &b.ProfileSnapshot, &b.Revision, &b.BindingState, &b.ConversationState, &b.ControllerState, &b.TurnState, &b.AttachmentState, &b.AvailabilityCode, &requestedModel, &requestedEffort, &requestedSandbox, &requestedAccount, &effectiveModel, &effectiveEffort, &effectiveSandbox, &effectiveAccount, &effectiveObservedAt, &retryAt, &availabilitySummary, &b.ActiveCommandID, &c, &u, &availability, &acquired, &released, &online, &failureAt, &failureCode, &failureSummary, &b.PauseState, &b.PauseCommandID, &b.PauseToken, &b.PauseFenceExpectedRevision, &b.PauseFenceRevision)
+	e := r.Scan(&b.ID, &b.OriginCommandID, &b.ProfileID, &b.AdapterID, &b.AdapterVersion, &b.SubjectNamespace, &b.NativeLocator, &b.MemberID, &b.ProfileSnapshot, &b.Revision, &b.BindingState, &b.ConversationState, &b.ControllerState, &b.TurnState, &b.AttachmentState, &b.AvailabilityCode, &requestedModel, &requestedEffort, &requestedSandbox, &requestedAccount, &effectiveModel, &effectiveEffort, &effectiveSandbox, &effectiveAccount, &effectiveObservedAt, &retryAt, &availabilitySummary, &b.ActiveCommandID, &c, &u, &availability, &acquired, &released, &online, &failureAt, &failureCode, &failureSummary, &b.PauseState, &b.PauseCommandID, &b.PauseToken, &b.PauseFenceExpectedRevision, &b.PauseFenceRevision)
 	if errors.Is(e, sql.ErrNoRows) {
 		return b, ErrNotFound
 	}
@@ -1438,7 +1438,7 @@ func validateCommand(id, digest string) error {
 	return nil
 }
 func validateSpawn(r SpawnRequest) error {
-	if !profileIDPattern.MatchString(r.ProfileID) || !tokenPattern.MatchString(r.AdapterID) || !validText(r.AdapterVersion, 128) || !namespacePattern.MatchString(r.SubjectNamespace) || !validText(r.Workspace, 4096) || !filepath.IsAbs(r.Workspace) || filepath.Clean(r.Workspace) != r.Workspace || len(r.ProfileSnapshot) == 0 || len(r.ProfileSnapshot) > maximumProfileSnapshot || !json.Valid(r.ProfileSnapshot) {
+	if !profileIDPattern.MatchString(r.ProfileID) || !tokenPattern.MatchString(r.AdapterID) || !validText(r.AdapterVersion, 128) || !namespacePattern.MatchString(r.SubjectNamespace) || len(r.ProfileSnapshot) == 0 || len(r.ProfileSnapshot) > maximumProfileSnapshot || !json.Valid(r.ProfileSnapshot) {
 		return errors.New("invalid spawn request")
 	}
 	if _, err := requestedFromProfile(r.ProfileSnapshot); err != nil {
@@ -1451,8 +1451,8 @@ func validateEnroll(r EnrollRequest) error {
 	base := SpawnRequest{
 		CommandID: r.CommandID, InputDigest: r.InputDigest, ProfileID: r.ProfileID,
 		AdapterID: r.AdapterID, AdapterVersion: r.AdapterVersion,
-		SubjectNamespace: r.SubjectNamespace, Workspace: r.Workspace,
-		ProfileSnapshot: r.ProfileSnapshot,
+		SubjectNamespace: r.SubjectNamespace,
+		ProfileSnapshot:  r.ProfileSnapshot,
 	}
 	if err := validateSpawn(base); err != nil {
 		return errors.New("invalid enroll request")
@@ -1489,6 +1489,9 @@ func requestedFromProfile(raw json.RawMessage) (Settings, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &object); err != nil || object == nil {
 		return Settings{}, errors.New("profile snapshot must be a JSON object")
+	}
+	if _, retained := object["workspace"]; retained {
+		return Settings{}, errors.New("profile snapshot must not retain a workspace path")
 	}
 	if err := json.Unmarshal(raw, &profile); err != nil {
 		return Settings{}, errors.New("profile snapshot contains invalid requested settings")

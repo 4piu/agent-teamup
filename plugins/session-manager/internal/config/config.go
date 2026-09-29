@@ -57,9 +57,11 @@ type Document struct {
 // Profile is one immutable operation snapshot source. Authentication remains
 // in Codex's normal user-owned store and is intentionally absent here.
 type Profile struct {
-	Adapter              string `json:"adapter"`
-	SupportedVersion     string `json:"supported_version"`
-	Workspace            string `json:"workspace"`
+	Adapter          string `json:"adapter"`
+	SupportedVersion string `json:"supported_version"`
+	// Workspace is assigned from the active room at runtime, never persisted
+	// in a named profile or an operation snapshot.
+	Workspace            string `json:"-"`
 	CodexBinary          string `json:"codex_binary,omitempty"`
 	ClaudeBinary         string `json:"claude_binary,omitempty"`
 	CopilotBinary        string `json:"copilot_binary,omitempty"`
@@ -115,6 +117,9 @@ func Load(path string) (Document, error) {
 	if err != nil {
 		return Document{}, fmt.Errorf("resolve configuration path: %w", err)
 	}
+	if filepath.IsAbs(document.StatePath) {
+		return Document{}, errors.New("state_path must be relative to the session manager settings")
+	}
 	if document.StatePath == "" {
 		document.StatePath = filepath.Join(filepath.Dir(absoluteConfig), DefaultStateFile)
 	} else if !filepath.IsAbs(document.StatePath) {
@@ -169,6 +174,9 @@ func loadActiveDirectory(path string) (Document, error) {
 			return Document{}, errors.New("session manager state must remain in its project active directory")
 		}
 		document.Workspace = workspace
+		if err := document.Validate(); err != nil {
+			return Document{}, err
+		}
 		return document, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Document{}, fmt.Errorf("inspect session manager settings: %w", err)
@@ -225,7 +233,7 @@ func (profile Profile) validate() error {
 	if profile.AllowExternalClients && profile.Adapter != CodexAdapterID {
 		return errors.New("allow_external_clients is valid only for a Codex profile")
 	}
-	if !filepath.IsAbs(profile.Workspace) || filepath.Clean(profile.Workspace) != profile.Workspace {
+	if profile.Workspace != "" && (!filepath.IsAbs(profile.Workspace) || filepath.Clean(profile.Workspace) != profile.Workspace) {
 		return errors.New("workspace must be a canonical absolute path")
 	}
 	switch profile.Sandbox {

@@ -10,7 +10,6 @@ import (
 func TestLoadValidPinnedProfile(t *testing.T) {
 	directory := t.TempDir()
 	path := filepath.Join(directory, "manager.json")
-	workspace := filepath.Join(directory, "workspace")
 	document := `{
   "format_version": 1,
   "state_path": "state/manager.sqlite3",
@@ -18,7 +17,6 @@ func TestLoadValidPinnedProfile(t *testing.T) {
     "reviewer": {
       "adapter": "codex-app-server",
       "supported_version": "0.153.4",
-      "workspace": ` + quote(workspace) + `,
       "model": "gpt-5.6-luna",
       "reasoning_effort": "low",
       "sandbox": "danger-full-access",
@@ -38,7 +36,7 @@ func TestLoadValidPinnedProfile(t *testing.T) {
 	if loaded.StatePath != filepath.Join(directory, "state", "manager.sqlite3") {
 		t.Fatalf("state path = %q", loaded.StatePath)
 	}
-	if loaded.Profiles["reviewer"].Model != "gpt-5.6-luna" || !loaded.Profiles["reviewer"].AllowExternalClients {
+	if loaded.Profiles["reviewer"].Model != "gpt-5.6-luna" || !loaded.Profiles["reviewer"].AllowExternalClients || loaded.Profiles["reviewer"].Workspace != "" {
 		t.Fatalf("profile = %#v", loaded.Profiles["reviewer"])
 	}
 }
@@ -61,6 +59,73 @@ func TestLoadEmptyProjectActiveDirectoryNeedsNoNamedProfile(t *testing.T) {
 	}
 }
 
+func TestActiveDirectoryRebindsWorkspaceAndStateAfterMove(t *testing.T) {
+	base := t.TempDir()
+	first := filepath.Join(base, "first")
+	active := filepath.Join(first, ".teamup", "plugin-config", "teamup.session-manager", "active")
+	if err := os.MkdirAll(active, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	settings := []byte(`{"format_version":1,"state_path":"state/manager.sqlite3","profiles":{"reviewer":{"adapter":"codex-app-server","model":"gpt-5.6-luna","reasoning_effort":"low","sandbox":"danger-full-access","approval_policy":"never"}}}`)
+	if err := os.WriteFile(filepath.Join(active, "session-manager.json"), settings, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := Load(active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Workspace != first || before.Profiles["reviewer"].Workspace != first || before.StatePath != filepath.Join(active, "state", "manager.sqlite3") {
+		t.Fatalf("initial room paths = %+v", before)
+	}
+	second := filepath.Join(base, "second")
+	if err := os.Rename(first, second); err != nil {
+		t.Fatal(err)
+	}
+	movedActive := filepath.Join(second, ".teamup", "plugin-config", "teamup.session-manager", "active")
+	after, err := Load(movedActive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Workspace != second || after.Profiles["reviewer"].Workspace != second || after.StatePath != filepath.Join(movedActive, "state", "manager.sqlite3") {
+		t.Fatalf("moved room paths = %+v", after)
+	}
+	retained, err := os.ReadFile(filepath.Join(movedActive, "session-manager.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(settings) != string(retained) {
+		t.Fatal("moving the room rewrote its settings")
+	}
+}
+
+func TestActiveDirectoryRebindsWhenOnlyTeamupDirectoryMoves(t *testing.T) {
+	base := t.TempDir()
+	first, second := filepath.Join(base, "first"), filepath.Join(base, "second")
+	for _, workspace := range []string{first, second} {
+		if err := os.MkdirAll(workspace, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	active := filepath.Join(first, ".teamup", "plugin-config", "teamup.session-manager", "active")
+	if err := os.MkdirAll(active, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(active, "session-manager.json"), []byte(`{"format_version":1,"profiles":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(first, ".teamup"), filepath.Join(second, ".teamup")); err != nil {
+		t.Fatal(err)
+	}
+	movedActive := filepath.Join(second, ".teamup", "plugin-config", "teamup.session-manager", "active")
+	document, err := Load(movedActive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if document.Workspace != second || document.StatePath != filepath.Join(movedActive, DefaultStateFile) {
+		t.Fatalf("room-only move retained an old path: %+v", document)
+	}
+}
+
 func TestLoadActiveDirectoryRejectsSymlinkedTreeAndExternalState(t *testing.T) {
 	project := t.TempDir()
 	pluginRoot := filepath.Join(project, ".teamup", "plugin-config", "teamup.session-manager")
@@ -74,6 +139,13 @@ func TestLoadActiveDirectoryRejectsSymlinkedTreeAndExternalState(t *testing.T) {
 	}
 	if _, err := Load(active); err == nil {
 		t.Fatal("external session manager state path was accepted")
+	}
+	settings = []byte(`{"format_version":1,"state_path":` + quote(filepath.Join(active, "manager.sqlite3")) + `,"profiles":{}}`)
+	if err := os.WriteFile(filepath.Join(active, "session-manager.json"), settings, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(active); err == nil {
+		t.Fatal("absolute room-local state path was accepted")
 	}
 	if err := os.Remove(filepath.Join(active, "session-manager.json")); err != nil {
 		t.Fatal(err)
@@ -96,7 +168,6 @@ func TestLoadRejectsUnknownDuplicateAndCredentialFields(t *testing.T) {
     "reviewer": {
       "adapter": "codex-app-server",
       "supported_version": "0.153.4",
-      "workspace": "/tmp/work",
       "model": "gpt-5.6-luna",
       "reasoning_effort": "low",
       "sandbox": "danger-full-access",
@@ -107,7 +178,8 @@ func TestLoadRejectsUnknownDuplicateAndCredentialFields(t *testing.T) {
 	tests := map[string]string{
 		"unknown":    `,"unexpected":true`,
 		"credential": `,"api_key":"secret"`,
-		"duplicate":  `,"workspace":"/tmp/other"`,
+		"duplicate":  `,"model":"other"`,
+		"workspace":  `,"workspace":"/tmp/other"`,
 	}
 	for name, suffix := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -166,7 +238,6 @@ func TestLoadAppliesDisclosedRuntimeDefaults(t *testing.T) {
     "reviewer": {
       "adapter": "codex-app-server",
       "supported_version": "0.153.4",
-      "workspace": "/tmp/work",
       "model": "gpt-5.6-luna",
       "reasoning_effort": "low"
     }

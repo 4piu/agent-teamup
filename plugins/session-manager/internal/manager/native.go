@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -413,7 +414,7 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: codex.AdapterID, AdapterVersion: managedAdapterVersion,
-		SubjectNamespace: codexSubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
+		SubjectNamespace: codexSubjectNamespace, ProfileSnapshot: snapshot,
 	})
 	if err != nil {
 		return storeFailure(err)
@@ -811,6 +812,12 @@ type profileSnapshot struct {
 }
 
 func encodeProfileSnapshot(profile config.Profile, account string) (json.RawMessage, error) {
+	// A selected core is room-owned. Keep its stable relative location so a
+	// moved .teamup resolves the current binary, while explicit external harness
+	// and manager paths remain exact and fail visibly if no longer available.
+	if profile.Workspace != "" && profile.TeamupBinary == filepath.Join(profile.Workspace, projectCoreRelativePath) {
+		profile.TeamupBinary = projectCoreRelativePath
+	}
 	return json.Marshal(profileSnapshot{Profile: profile, AccountContext: account})
 }
 

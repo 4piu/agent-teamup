@@ -44,8 +44,8 @@ func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollR
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: copilotacp.AdapterID, AdapterVersion: managedAdapterVersion,
-		SubjectNamespace: copilotacp.SubjectNamespace, Workspace: profile.Workspace,
-		ProfileSnapshot: snapshot, NativeLocator: session.ID, RequestedSettings: requested,
+		SubjectNamespace: copilotacp.SubjectNamespace,
+		ProfileSnapshot:  snapshot, NativeLocator: session.ID, RequestedSettings: requested,
 	})
 	if err != nil {
 		return storeFailure(err)
@@ -120,7 +120,7 @@ func (manager *NativeManager) spawnCopilot(ctx context.Context, request SpawnReq
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: copilotacp.AdapterID, AdapterVersion: managedAdapterVersion,
-		SubjectNamespace: copilotacp.SubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
+		SubjectNamespace: copilotacp.SubjectNamespace, ProfileSnapshot: snapshot,
 	})
 	if err != nil {
 		return storeFailure(err)

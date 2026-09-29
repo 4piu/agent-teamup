@@ -37,7 +37,7 @@ func (runtime *LocalCopilotRuntime) Prepare(profile config.Profile) (config.Prof
 	if err != nil {
 		return config.Profile{}, errors.New("resolve Copilot executable")
 	}
-	profile.TeamupBinary, err = resolveExecutable(profile.TeamupBinary, "teamup")
+	profile.TeamupBinary, err = resolveTeamupExecutable(profile.TeamupBinary, profile.Workspace)
 	if err != nil {
 		return config.Profile{}, errors.New("resolve Teamup executable")
 	}

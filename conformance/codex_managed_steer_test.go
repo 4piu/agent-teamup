@@ -59,7 +59,7 @@ func TestManagedCodexSteerDeliveryUsesExactActiveTurn(t *testing.T) {
 		"format_version": 1,
 		"profiles": map[string]any{"default": map[string]any{
 			"adapter": configAdapterID, "supported_version": configCodexVersion,
-			"workspace": project, "codex_binary": fakeCodex, "teamup_binary": harness.executableFor(project),
+			"codex_binary": fakeCodex, "teamup_binary": harness.executableFor(project),
 			"model": "fixture-model", "reasoning_effort": "low",
 			"sandbox": "danger-full-access", "approval_policy": "never",
 		}},

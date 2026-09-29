@@ -27,7 +27,7 @@ func (manager *NativeManager) spawnCursor(ctx context.Context, request SpawnRequ
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: cursoracp.AdapterID, AdapterVersion: managedAdapterVersion,
-		SubjectNamespace: cursoracp.SubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
+		SubjectNamespace: cursoracp.SubjectNamespace, ProfileSnapshot: snapshot,
 	})
 	if err != nil {
 		return storeFailure(err)
@@ -134,8 +134,8 @@ func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRe
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: cursoracp.AdapterID, AdapterVersion: managedAdapterVersion,
-		SubjectNamespace: cursoracp.SubjectNamespace, Workspace: profile.Workspace,
-		ProfileSnapshot: snapshot, NativeLocator: session.ID, RequestedSettings: requested,
+		SubjectNamespace: cursoracp.SubjectNamespace,
+		ProfileSnapshot:  snapshot, NativeLocator: session.ID, RequestedSettings: requested,
 	})
 	if err != nil {
 		return storeFailure(err)
