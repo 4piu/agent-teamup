@@ -33,6 +33,7 @@ func TestPublishedCatalogMatchesCurrentManagerOperations(t *testing.T) {
 		"worker.configure":         1,
 		"controller.acquire":       1,
 		"controller.release":       1,
+		"controller.pause":         1,
 	}
 	got := catalog()
 	if len(got) != len(want) {
@@ -54,7 +55,7 @@ func (client *fakeClient) Publish(_ context.Context, ready bool, operations []te
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	client.publishes++
-	if !ready || len(operations) != 9 {
+	if !ready || len(operations) != 10 {
 		return errors.New("bad catalog")
 	}
 	if client.failPublishAfter > 0 && client.publishes >= client.failPublishAfter {

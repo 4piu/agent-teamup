@@ -234,16 +234,25 @@ func runService(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err = native.ReconcileRestart(ctx); err != nil {
-		return err
-	}
 	client, err := teamup.NewClient(bootstrap)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
+	native.SetPauseFenceClient(client)
+	if err = native.ReconcileRestart(ctx); err != nil {
+		return err
+	}
+	pauseCtx, stopPause := context.WithCancel(ctx)
+	pauseDone := make(chan struct{})
+	go func() {
+		defer close(pauseDone)
+		native.RunPauseReconciler(pauseCtx)
+	}()
 	handler := manager.Handler{Queries: state, Mutator: native}
 	runErr := service.Run(ctx, client, handler, durableReports{state: state}, service.Options{HeartbeatInterval: time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond})
+	stopPause()
+	<-pauseDone
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	closeErr := native.CloseOwned(shutdownCtx)
 	cancel()

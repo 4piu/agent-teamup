@@ -71,6 +71,82 @@ type Client struct {
 	http     *http.Client
 }
 
+// DeliveryFence is the core's durable native-delivery admission state for
+// one managed room member.
+type DeliveryFence struct {
+	MemberID       string `json:"member_id"`
+	State          string `json:"state"`
+	Revision       int64  `json:"revision"`
+	OperationToken string `json:"operation_token,omitempty"`
+}
+
+type deliveryFenceEnvelope struct {
+	Fence DeliveryFence `json:"fence"`
+}
+
+func (client *Client) DeliveryFence(ctx context.Context, memberID string) (DeliveryFence, error) {
+	var result deliveryFenceEnvelope
+	err := client.request(ctx, http.MethodGet, managedFencePath(memberID, "/delivery-fence"), nil, http.StatusOK, &result)
+	if err != nil {
+		return DeliveryFence{}, err
+	}
+	return result.Fence, validateDeliveryFence(memberID, result.Fence)
+}
+
+func (client *Client) FenceDeliveries(ctx context.Context, memberID string, expectedRevision int64, token string) (DeliveryFence, error) {
+	return client.changeDeliveryFence(ctx, memberID, "fence-deliveries", expectedRevision, token)
+}
+
+func (client *Client) ReleaseDeliveries(ctx context.Context, memberID string, expectedRevision int64, token string) (DeliveryFence, error) {
+	return client.changeDeliveryFence(ctx, memberID, "release-deliveries", expectedRevision, token)
+}
+
+// RecoverDeliveries atomically replaces the original Pause fence, whether an
+// ambiguous release is still pending or has already committed. Confirmation
+// of the new token is a barrier against a delayed old release request.
+func (client *Client) RecoverDeliveries(ctx context.Context, memberID string, originalRevision int64, originalToken, recoveryToken string) (DeliveryFence, error) {
+	if originalRevision < 1 || originalToken == "" || recoveryToken == "" || originalToken == recoveryToken {
+		return DeliveryFence{}, errors.New("invalid managed recovery fence request")
+	}
+	body, err := json.Marshal(map[string]any{"expected_revision": originalRevision, "operation_token": originalToken, "recovery_token": recoveryToken})
+	if err != nil {
+		return DeliveryFence{}, err
+	}
+	var result deliveryFenceEnvelope
+	err = client.request(ctx, http.MethodPost, managedFencePath(memberID, ":recover-deliveries"), body, http.StatusOK, &result)
+	if err != nil {
+		return DeliveryFence{}, err
+	}
+	return result.Fence, validateDeliveryFence(memberID, result.Fence)
+}
+
+func (client *Client) changeDeliveryFence(ctx context.Context, memberID, action string, expectedRevision int64, token string) (DeliveryFence, error) {
+	if expectedRevision < 0 || token == "" {
+		return DeliveryFence{}, errors.New("invalid managed delivery fence request")
+	}
+	body, err := json.Marshal(map[string]any{"expected_revision": expectedRevision, "operation_token": token})
+	if err != nil {
+		return DeliveryFence{}, err
+	}
+	var result deliveryFenceEnvelope
+	err = client.request(ctx, http.MethodPost, managedFencePath(memberID, ":"+action), body, http.StatusOK, &result)
+	if err != nil {
+		return DeliveryFence{}, err
+	}
+	return result.Fence, validateDeliveryFence(memberID, result.Fence)
+}
+
+func managedFencePath(memberID, suffix string) string {
+	return "/v1/managed/members/" + url.PathEscape(memberID) + suffix
+}
+
+func validateDeliveryFence(memberID string, fence DeliveryFence) error {
+	if fence.MemberID != memberID || fence.Revision < 0 || (fence.State != "released" && fence.State != "fenced") {
+		return errors.New("Teamup API returned an invalid managed delivery fence")
+	}
+	return nil
+}
+
 // NewClient connects only to the project-local Unix socket from bootstrap.
 func NewClient(document Bootstrap) (*Client, error) {
 	if err := document.Validate(); err != nil {

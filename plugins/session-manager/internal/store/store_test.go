@@ -1202,7 +1202,7 @@ func TestOpenRejectsUnsafePathsProjectsAndNewerSchemaWithoutMigration(t *testing
 	}
 }
 
-func TestOpenMigratesVersionOneObservationAndCorrelationColumns(t *testing.T) {
+func TestOpenRejectsPrePauseSchemaWithoutMigration(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
@@ -1242,48 +1242,8 @@ PRAGMA user_version=1;`)
 		t.Fatal(err)
 	}
 	s, err := Open(ctx, path, testProjectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	var version int
-	if err = s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != 4 {
-		t.Fatalf("migrated version=%d err=%v", version, err)
-	}
-	for table, columns := range map[string][]string{
-		"bindings": {"availability_retry_at", "availability_summary", "effective_model", "effective_reasoning_effort", "effective_sandbox", "effective_account_context", "effective_settings_observed_at", "requested_model", "requested_reasoning_effort", "requested_sandbox", "requested_account_context"},
-		"journals": {"correlation_key", "report_pending"},
-	} {
-		rows, err := s.db.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		found := make(map[string]bool)
-		for rows.Next() {
-			var cid int
-			var name, kind string
-			var notNull, primaryKey int
-			var defaultValue any
-			if err := rows.Scan(&cid, &name, &kind, &notNull, &defaultValue, &primaryKey); err != nil {
-				rows.Close()
-				t.Fatal(err)
-			}
-			found[name] = true
-		}
-		rows.Close()
-		for _, column := range columns {
-			if !found[column] {
-				t.Fatalf("migration omitted %s.%s", table, column)
-			}
-		}
-	}
-	pending, err := s.ListPendingReports(ctx, 100)
-	if err != nil || len(pending) != 1 || pending[0].CommandID != "cmd_legacy_terminal" || pending[0].Terminal != "succeeded" {
-		t.Fatalf("legacy terminal proof was not retained: %+v %v", pending, err)
-	}
-	legacy, err := s.Get(ctx, "legacy")
-	if err != nil || legacy.RequestedSettings.Model == nil || *legacy.RequestedSettings.Model != "luna" || legacy.RequestedSettings.ReasoningEffort == nil || *legacy.RequestedSettings.ReasoningEffort != "low" || legacy.RequestedSettings.Sandbox == nil || *legacy.RequestedSettings.Sandbox != "danger-full-access" || legacy.RequestedSettings.ObservedAt != nil {
-		t.Fatalf("legacy requested settings were not backfilled: %+v err=%v", legacy.RequestedSettings, err)
+	if s != nil || err == nil || !strings.Contains(err.Error(), "incompatible") {
+		t.Fatalf("old database should be rejected without migration: store=%v err=%v", s, err)
 	}
 }
 

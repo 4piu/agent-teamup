@@ -28,6 +28,22 @@ func (manager *NativeManager) ReconcileRestart(ctx context.Context) error {
 			if getErr != nil {
 				return getErr
 			}
+			if journal.Operation == "controller.pause" {
+				if _, reconcileErr := manager.store.MarkPauseCommandUnknown(ctx, journal.CommandID, "manager_restarted", "Pause fence status requires reconciliation after manager restart"); reconcileErr != nil {
+					return reconcileErr
+				}
+				continue
+			}
+			if journal.Operation == "controller.acquire" && journal.Phase == "resume_attached" && binding.PauseState == "resuming" {
+				if markErr := manager.store.MarkResumeCommandUnknown(ctx, journal.CommandID, "manager_restarted", "the exact controller was lost before resume could be finalized"); markErr != nil {
+					return markErr
+				}
+				// A transient core failure is not grounds to kill this manager and
+				// its other workers. The durable unknown journal is retried by the
+				// background reconciler after startup.
+				_ = manager.reconcilePreparedResume(ctx, binding, journal.CommandID)
+				continue
+			}
 			evidence, patch := manager.restartDisposition(ctx, journal, binding)
 			if _, reconcileErr := manager.store.ReconcileAbandoned(ctx, journal.CommandID, evidence, patch); reconcileErr != nil {
 				return reconcileErr
@@ -37,10 +53,32 @@ func (manager *NativeManager) ReconcileRestart(ctx context.Context) error {
 			break
 		}
 	}
+	prepared, err := manager.store.ListUncertainPreparedResumes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, journal := range prepared {
+		binding, getErr := manager.store.Get(ctx, journal.BindingID)
+		if getErr != nil {
+			return getErr
+		}
+		if binding.PauseState == "resuming" {
+			_ = manager.reconcilePreparedResume(ctx, binding, journal.CommandID)
+		}
+	}
 	for _, prior := range affected {
 		current, getErr := manager.store.Get(ctx, prior.ID)
 		if getErr != nil {
 			return getErr
+		}
+		if current.PauseState == "pausing" {
+			if _, reconcileErr := manager.store.MarkPauseError(ctx, current.ID, current.Revision, "manager_restarted", "the previous native task outcome and controller exit were not observed"); reconcileErr != nil {
+				return reconcileErr
+			}
+			continue
+		}
+		if current.PauseState != "none" {
+			continue
 		}
 		if current.ActiveCommandID == "" && current.ControllerState == "unknown" {
 			if _, reconcileErr := manager.store.ReconcileControllerAbsent(ctx, current.ID, current.Revision, store.EvidenceOwnedProcessAbsent); reconcileErr != nil {

@@ -113,6 +113,70 @@ func TestReportKeepsEveryConflictVisible(t *testing.T) {
 	}
 }
 
+func TestManagedDeliveryFenceWireUsesServiceSession(t *testing.T) {
+	document, err := DecodeBootstrap(strings.NewReader(validBootstrap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := 0
+	client := &Client{document: document, http: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		steps++
+		if request.Header.Get("Authorization") != "TeamupSession opaque-secret" {
+			t.Fatal("service session missing")
+		}
+		var body []byte
+		if request.Body != nil {
+			body, _ = io.ReadAll(request.Body)
+		}
+		switch steps {
+		case 1:
+			if request.Method != http.MethodGet || request.URL.Path != "/v1/managed/members/mem_example/delivery-fence" {
+				t.Fatalf("GET %s %s", request.Method, request.URL.Path)
+			}
+			return response(http.StatusOK, `{"fence":{"member_id":"mem_example","state":"released","revision":0}}`), nil
+		case 2:
+			if request.Method != http.MethodPost || request.URL.Path != "/v1/managed/members/mem_example:fence-deliveries" ||
+				!bytes.Contains(body, []byte(`"expected_revision":0`)) || !bytes.Contains(body, []byte(`"operation_token":"cmd_pause"`)) {
+				t.Fatalf("fence request: %s %s %s", request.Method, request.URL.Path, body)
+			}
+			return response(http.StatusOK, `{"fence":{"member_id":"mem_example","state":"fenced","revision":1,"operation_token":"cmd_pause"},"cancelled_deliveries":2}`), nil
+		case 3:
+			if request.Method != http.MethodPost || request.URL.Path != "/v1/managed/members/mem_example:release-deliveries" ||
+				!bytes.Contains(body, []byte(`"expected_revision":1`)) {
+				t.Fatalf("release request: %s %s %s", request.Method, request.URL.Path, body)
+			}
+			return response(http.StatusOK, `{"fence":{"member_id":"mem_example","state":"released","revision":2,"operation_token":"cmd_pause"}}`), nil
+		case 4:
+			if request.Method != http.MethodPost || request.URL.Path != "/v1/managed/members/mem_example:recover-deliveries" ||
+				!bytes.Contains(body, []byte(`"expected_revision":1`)) || !bytes.Contains(body, []byte(`"operation_token":"cmd_pause"`)) ||
+				!bytes.Contains(body, []byte(`"recovery_token":"resume-recover-example"`)) {
+				t.Fatalf("recovery request: %s %s %s", request.Method, request.URL.Path, body)
+			}
+			return response(http.StatusOK, `{"fence":{"member_id":"mem_example","state":"fenced","revision":3,"operation_token":"resume-recover-example"}}`), nil
+		default:
+			t.Fatal("unexpected managed fence request")
+			return nil, nil
+		}
+	})}}
+	ctx := context.Background()
+	initial, err := client.DeliveryFence(ctx, "mem_example")
+	if err != nil || initial.State != "released" || initial.Revision != 0 {
+		t.Fatalf("initial=%+v %v", initial, err)
+	}
+	fenced, err := client.FenceDeliveries(ctx, "mem_example", 0, "cmd_pause")
+	if err != nil || fenced.State != "fenced" || fenced.Revision != 1 {
+		t.Fatalf("fenced=%+v %v", fenced, err)
+	}
+	released, err := client.ReleaseDeliveries(ctx, "mem_example", 1, "cmd_pause")
+	if err != nil || released.State != "released" || released.Revision != 2 {
+		t.Fatalf("released=%+v %v", released, err)
+	}
+	recovered, err := client.RecoverDeliveries(ctx, "mem_example", 1, "cmd_pause", "resume-recover-example")
+	if err != nil || recovered.State != "fenced" || recovered.Revision != 3 || recovered.OperationToken != "resume-recover-example" {
+		t.Fatalf("recovered=%+v %v", recovered, err)
+	}
+}
+
 func response(status int, body string) *http.Response {
 	return &http.Response{
 		StatusCode: status, Header: make(http.Header),

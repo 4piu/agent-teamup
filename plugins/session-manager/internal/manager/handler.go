@@ -135,7 +135,7 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 			return invalidArguments()
 		}
 		return validateMutationOutcome(handler.Mutator.Configure(ctx, ConfigureRequest{CommandID: command.ID, InputDigest: digest, Input: input}))
-	case "controller.acquire", "controller.release":
+	case "controller.acquire", "controller.release", "controller.pause":
 		input, digest, err := operations.DecodeMutation(command.Arguments)
 		if err != nil {
 			return invalidArguments()
@@ -148,7 +148,7 @@ func (handler Handler) Handle(ctx context.Context, command teamup.Command) servi
 
 func destructiveOperation(operation string) (bool, bool) {
 	switch operation {
-	case "worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release":
+	case "worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause":
 		return true, true
 	case "worker.list", "worker.inspect", "worker.configure-options", "worker.spawn-options":
 		return false, true

@@ -20,6 +20,7 @@ var publishedOperations = []teamup.PublishedOperation{
 	{ID: "worker.configure", Version: 1, AllowedCallers: []string{"operator"}},
 	{ID: "controller.acquire", Version: 1, AllowedCallers: []string{"operator"}},
 	{ID: "controller.release", Version: 1, AllowedCallers: []string{"operator"}},
+	{ID: "controller.pause", Version: 1, AllowedCallers: []string{"operator"}},
 }
 
 type Client interface {

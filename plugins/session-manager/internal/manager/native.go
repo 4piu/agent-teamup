@@ -204,6 +204,7 @@ type OpenCodeRuntime interface {
 
 type NativeManager struct {
 	store             *store.Store
+	fences            PauseFenceClient
 	config            config.Document
 	runtime           CodexRuntime
 	claudeRuntime     ClaudeRuntime
@@ -218,6 +219,7 @@ type NativeManager struct {
 	cursorControls    map[string]*managedCursorControl
 	candidateControls map[string]*managedCandidateACPControl
 	openCodeControls  map[string]*managedOpenCodeControl
+	pauseDrained      map[string]bool
 }
 
 type managedControl struct {
@@ -308,6 +310,7 @@ func NewAllHarnessManagerWithCandidates(state *store.Store, document config.Docu
 		candidateRuntimes: candidateRuntimes,
 		controls:          make(map[string]*managedControl), claudeControls: make(map[string]*managedClaudeControl), copilotControls: make(map[string]*managedCopilotControl),
 		cursorControls: make(map[string]*managedCursorControl), candidateControls: make(map[string]*managedCandidateACPControl), openCodeControls: make(map[string]*managedOpenCodeControl),
+		pauseDrained: make(map[string]bool),
 	}, nil
 }
 
@@ -490,6 +493,35 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 }
 
 func (manager *NativeManager) Mutate(ctx context.Context, request MutationRequest) service.Outcome {
+	if request.Operation == "controller.pause" {
+		return manager.pause(ctx, request)
+	}
+	if request.Operation == "controller.acquire" {
+		prior, err := manager.store.Get(ctx, request.Input.BindingID)
+		if err != nil {
+			return storeFailure(err)
+		}
+		if prior.PauseState == "resuming" {
+			journal, found, journalErr := manager.store.Journal(ctx, request.CommandID)
+			if journalErr != nil {
+				return storeFailure(journalErr)
+			}
+			if found && journal.Operation == request.Operation && journal.BindingID == request.Input.BindingID &&
+				journal.InputDigest == request.InputDigest && journal.TargetRevision == request.Input.ExpectedRevision &&
+				journal.Phase == "resume_attached" && journal.Terminal == "" {
+				return manager.finishPausedAcquire(ctx, request.CommandID, request.Input.BindingID)
+			}
+		}
+		outcome := manager.mutateController(ctx, request)
+		if outcome.Terminal == "succeeded" && (prior.PauseState == "paused" || prior.PauseState == "resuming") {
+			return manager.finishPausedAcquire(ctx, request.CommandID, request.Input.BindingID)
+		}
+		return outcome
+	}
+	return manager.mutateController(ctx, request)
+}
+
+func (manager *NativeManager) mutateController(ctx context.Context, request MutationRequest) service.Outcome {
 	if request.Operation == "controller.acquire" || request.Operation == "controller.release" {
 		binding, err := manager.store.Get(ctx, request.Input.BindingID)
 		if err != nil {

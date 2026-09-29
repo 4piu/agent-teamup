@@ -18,6 +18,7 @@ type BindingSummary struct {
 	OriginCommandID        string  `json:"origin_command_id"`
 	Revision               int64   `json:"revision"`
 	BindingState           string  `json:"binding_state"`
+	PauseState             string  `json:"pause_state"`
 	ProfileID              string  `json:"profile_id"`
 	MemberID               *string `json:"member_id"`
 	ConversationState      string  `json:"conversation_state"`
@@ -97,7 +98,7 @@ func List(ctx context.Context, source QueryStore, input ListInput) (ListResult, 
 		}
 		result.Bindings = append(result.Bindings, BindingSummary{
 			BindingID: binding.ID, OriginCommandID: binding.OriginCommandID,
-			Revision: binding.Revision, BindingState: binding.BindingState,
+			Revision: binding.Revision, BindingState: binding.BindingState, PauseState: binding.PauseState,
 			ProfileID: binding.ProfileID, MemberID: member,
 			ConversationState: binding.ConversationState, ControllerState: binding.ControllerState,
 			TurnState: binding.TurnState, AttachmentState: binding.AttachmentState,
