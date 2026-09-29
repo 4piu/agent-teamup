@@ -299,6 +299,15 @@ func (manager *NativeManager) reconcilePauses(ctx context.Context) {
 }
 
 func (manager *NativeManager) finishPauseWhenIdle(ctx context.Context, binding store.Binding) {
+	// Stop task owns a separate command while Pause is releasing in the
+	// background. Serialize its exact native read/interrupt with this drain.
+	manager.pauseActionMu.Lock()
+	defer manager.pauseActionMu.Unlock()
+	current, readErr := manager.store.Get(ctx, binding.ID)
+	if readErr != nil || current.PauseState != "pausing" || current.ActiveCommandID != "" {
+		return
+	}
+	binding = current
 	idle, err := manager.pauseNativeIdle(ctx, binding)
 	if err != nil {
 		// A read failure can be transient. The fence remains while the next
@@ -331,7 +340,7 @@ func (manager *NativeManager) finishPauseWhenIdle(ctx context.Context, binding s
 		return
 	}
 	persistCtx, cancel := persistenceContext(ctx)
-	current, err := manager.store.Get(persistCtx, binding.ID)
+	current, err = manager.store.Get(persistCtx, binding.ID)
 	if err == nil && current.PauseState == "pausing" {
 		_, _ = manager.store.FinishPauseRelease(persistCtx, binding.ID, current.Revision)
 	}

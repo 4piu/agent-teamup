@@ -22,7 +22,7 @@ import (
 
 const (
 	codexSubjectNamespace = codex.SubjectNamespace
-	onboardingText        = "Join the configured Teamup room, review its current context, and then wait for a directed task."
+	onboardingText        = "Call the configured Teamup MCP room_snapshot or status tool once for this conversation, review the room's current context, then finish this onboarding turn. Do not call the continuous chat watch command; future directed tasks will be delivered separately."
 )
 
 // CodexController is the exact native surface used by the first manager
@@ -213,6 +213,7 @@ type NativeManager struct {
 	candidateRuntimes map[string]CandidateACPRuntime
 	openCodeRuntime   OpenCodeRuntime
 	mu                sync.Mutex
+	pauseActionMu     sync.Mutex
 	controls          map[string]*managedControl
 	claudeControls    map[string]*managedClaudeControl
 	copilotControls   map[string]*managedCopilotControl
@@ -495,6 +496,9 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 func (manager *NativeManager) Mutate(ctx context.Context, request MutationRequest) service.Outcome {
 	if request.Operation == "controller.pause" {
 		return manager.pause(ctx, request)
+	}
+	if request.Operation == "controller.stop-task" {
+		return manager.stopTask(ctx, request)
 	}
 	if request.Operation == "controller.acquire" {
 		prior, err := manager.store.Get(ctx, request.Input.BindingID)

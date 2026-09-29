@@ -34,6 +34,16 @@ func (manager *NativeManager) ReconcileRestart(ctx context.Context) error {
 				}
 				continue
 			}
+			if journal.Operation == "controller.stop-task" {
+				terminal, code, summary := "failed", "provider_unavailable", "the manager stopped before submitting the native interrupt"
+				if journal.Phase == "interrupt_requested" {
+					terminal, code, summary = "outcome_unknown", "state_unknown", "the manager stopped after the exact interrupt may have been submitted"
+				}
+				if _, reconcileErr := manager.store.CompleteStopTask(ctx, journal.CommandID, terminal, code, summary); reconcileErr != nil {
+					return reconcileErr
+				}
+				continue
+			}
 			if journal.Operation == "controller.acquire" && journal.Phase == "resume_attached" && binding.PauseState == "resuming" {
 				if markErr := manager.store.MarkResumeCommandUnknown(ctx, journal.CommandID, "manager_restarted", "the exact controller was lost before resume could be finalized"); markErr != nil {
 					return markErr

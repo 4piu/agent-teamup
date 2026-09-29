@@ -61,6 +61,13 @@ type fakeNativeController struct {
 	steerTurn         string
 	steerCorrelation  string
 	steerText         string
+	interruptErr      error
+	interruptCalls    int
+	interruptThread   string
+	interruptTurn     string
+	interruptReceipt  *codex.InterruptReceipt
+	interruptStarted  chan struct{}
+	interruptRelease  <-chan struct{}
 	closed            int
 	startCalls        int
 	resumeCalls       int
@@ -304,6 +311,36 @@ func (controller *fakeNativeController) Steer(_ context.Context, threadID, turnI
 		return codex.SteerReceipt{}, controller.steerErr
 	}
 	return codex.SteerReceipt{ThreadID: threadID, TurnID: turnID}, nil
+}
+func (controller *fakeNativeController) Interrupt(ctx context.Context, threadID, turnID string) (codex.InterruptReceipt, error) {
+	controller.mu.Lock()
+	controller.interruptCalls++
+	controller.interruptThread, controller.interruptTurn = threadID, turnID
+	started, release := controller.interruptStarted, controller.interruptRelease
+	err := controller.interruptErr
+	receipt := controller.interruptReceipt
+	controller.mu.Unlock()
+	if started != nil {
+		close(started)
+	}
+	if release != nil {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return codex.InterruptReceipt{}, ctx.Err()
+		}
+	}
+	if err != nil {
+		return codex.InterruptReceipt{}, err
+	}
+	if receipt != nil {
+		return *receipt, nil
+	}
+	controller.mu.Lock()
+	controller.readStatus = "idle"
+	controller.readTurns = []codex.Turn{{ID: turnID, Status: "interrupted"}}
+	controller.mu.Unlock()
+	return codex.InterruptReceipt{ThreadID: threadID, TurnID: turnID, Status: "interrupted"}, nil
 }
 func (controller *fakeNativeController) Done() <-chan struct{} {
 	controller.mu.Lock()
