@@ -85,6 +85,33 @@ func TestProjectPluginHumanOutputLabelsManagedAdaptersAndDisclosures(t *testing.
 	}
 }
 
+func TestProjectPluginHumanOutputDistinguishesBundleStates(t *testing.T) {
+	plugin := map[string]any{
+		"plugin_id": "fixture.service", "state": "inactive", "enablement_revision": float64(2),
+		"observed_version": "2.0.0", "manifest_path": "/new/manifest.json",
+		"pinned_version": "1.0.0", "pinned_manifest_path": "/old/manifest.json",
+		"runtime_state": "exited", "restart_needed": true, "enabled": true,
+	}
+	var stdout, stderr bytes.Buffer
+	if code := writeProjectPluginHuman(&stdout, &stderr, "status", map[string]any{"plugin": plugin}); code != ExitOK {
+		t.Fatalf("status exit=%d stderr=%q", code, stderr.String())
+	}
+	for _, expected := range []string{
+		"Selected bundle: 2.0.0", "Selected manifest: /new/manifest.json",
+		"Server-lifetime pin: 1.0.0", "Pinned manifest: /old/manifest.json",
+		"Running bundle: none", "Runtime: exited", "Server restart needed",
+	} {
+		if !strings.Contains(stdout.String(), expected) {
+			t.Fatalf("missing %q in %q", expected, stdout.String())
+		}
+	}
+	stdout.Reset()
+	if code := writeProjectPluginHuman(&stdout, &stderr, "status", map[string]any{"plugins": []any{plugin}}); code != ExitOK ||
+		!strings.Contains(stdout.String(), "selected=2.0.0\tpinned=1.0.0\trunning=none\truntime=exited\trestart-needed=true") {
+		t.Fatalf("list exit=%d output=%q diagnostic=%q", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestSessionManagerDisableRequiresExplicitConfirmation(t *testing.T) {
 	var output, diagnostic bytes.Buffer
 	if pluginDisableConfirmed([]string{"teamup.session-manager"}, strings.NewReader("yes\n"), &output, &diagnostic) {

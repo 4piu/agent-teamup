@@ -310,7 +310,7 @@ func installPlugin(selected project.Project, bundle string, source plugininstall
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(os.Stdout, "Selected plugin %s %s (%s); enablement and running services are unchanged.\n", result.PluginID, result.Version, result.Digest)
+		_, _ = fmt.Fprintf(os.Stdout, "Selected plugin %s %s (%s). Enablement and running service bytes were not changed by this install. Runtime state was not checked; run 'teamup plugin status %s' to inspect the current pin, process, and restart need.\n", result.PluginID, result.Version, result.Digest, result.PluginID)
 		return nil
 	})
 }

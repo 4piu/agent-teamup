@@ -177,6 +177,9 @@ func pluginDisableConfirmed(args []string, stdin io.Reader, stdout, stderr io.Wr
 func runProjectPluginCommand(ctx context.Context, operation, pluginID string, jsonOutput bool, stdout, stderr io.Writer) int {
 	client, err := ensureChatClient(ctx)
 	if err != nil {
+		if operation == "status" {
+			return pluginRuntimeError(stderr, jsonOutput, "server_unavailable", "plugin status is unavailable because the project server cannot be reached", operation+" plugin", fmt.Errorf("server unavailable; plugin pin and process state were not verified: %w", err))
+		}
 		return pluginRuntimeError(stderr, jsonOutput, "server_unavailable", "the project server is unavailable", operation+" plugin", err)
 	}
 	defer client.close()
@@ -254,7 +257,13 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 			}
 			for _, value := range values {
 				plugin, _ := value.(map[string]any)
-				_, _ = fmt.Fprintf(stdout, "%v\t%v\tenabled=%v\n", plugin["plugin_id"], plugin["state"], plugin["enabled"])
+				if plugin == nil {
+					return commandError(stderr, "write plugin output", errors.New("local API returned invalid plugin status"))
+				}
+				_, _ = fmt.Fprintf(stdout, "%v\tstate=%v\tenabled=%v\tselected=%s\tpinned=%s\trunning=%s\truntime=%s\trestart-needed=%v\n",
+					plugin["plugin_id"], plugin["state"], plugin["enabled"], pluginVersion(plugin, "observed_version"),
+					pluginVersion(plugin, "pinned_version"), pluginVersion(plugin, "running_version"),
+					pluginVersion(plugin, "runtime_state"), plugin["restart_needed"])
 			}
 			return ExitOK
 		}
@@ -270,8 +279,17 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 	if runtimeState, present := plugin["runtime_state"].(string); present {
 		_, _ = fmt.Fprintf(stdout, "Runtime: %s\n", runtimeState)
 	}
+	_, _ = fmt.Fprintf(stdout, "Selected bundle: %s\n", pluginVersion(plugin, "observed_version"))
 	if manifestPath, present := plugin["manifest_path"].(string); present && manifestPath != "" {
-		_, _ = fmt.Fprintf(stdout, "Manifest: %s (version %v)\n", manifestPath, plugin["observed_version"])
+		_, _ = fmt.Fprintf(stdout, "Selected manifest: %s\n", manifestPath)
+	}
+	_, _ = fmt.Fprintf(stdout, "Server-lifetime pin: %s\n", pluginVersion(plugin, "pinned_version"))
+	if manifestPath, present := plugin["pinned_manifest_path"].(string); present && manifestPath != "" {
+		_, _ = fmt.Fprintf(stdout, "Pinned manifest: %s\n", manifestPath)
+	}
+	_, _ = fmt.Fprintf(stdout, "Running bundle: %s\n", pluginVersion(plugin, "running_version"))
+	if restartNeeded, ok := plugin["restart_needed"].(bool); ok && restartNeeded {
+		_, _ = fmt.Fprintln(stdout, "Server restart needed to activate the selected service bundle.")
 	}
 	if enabled, ok := plugin["enabled"].(bool); ok {
 		_, _ = fmt.Fprintf(stdout, "Enabled: %t\n", enabled)
@@ -291,6 +309,13 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 		_, _ = fmt.Fprintf(stdout, "Resource disclosures (informational): %s\n", encoded)
 	}
 	return ExitOK
+}
+
+func pluginVersion(plugin map[string]any, field string) string {
+	if value, ok := plugin[field].(string); ok && value != "" {
+		return value
+	}
+	return "none"
 }
 
 func writePluginAdapterLine(output io.Writer, label string, value any) {

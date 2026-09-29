@@ -579,7 +579,7 @@ func (host *Host) overlayRuntime(status *PluginStatus) {
 			status.ComponentKind = pin.manifest.ComponentKind
 		}
 	}
-	if runtimeStatus.State == RuntimeRunning || runtimeStatus.State == RuntimeStarting || runtimeStatus.State == RuntimeStopping {
+	if runtimeStatus.State == RuntimeRunning {
 		status.RunningVersion = runtimeStatus.Version
 	}
 	status.RuntimeState = runtimeStatus.State

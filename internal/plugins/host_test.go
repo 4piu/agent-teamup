@@ -157,6 +157,9 @@ func TestHostAutomaticStartFailureIsVisible(t *testing.T) {
 	if status.RuntimeState != RuntimeNotStarted || status.LastFailure != "automatic_start_failed" || status.RuntimeStartedAt != nil {
 		t.Fatalf("failed automatic status = %#v", status)
 	}
+	if status.RunningVersion != "" {
+		t.Fatalf("failed start was displayed as a running bundle: %#v", status)
+	}
 }
 
 func TestHostPinsOldBundleAcrossSelectionEnableAndRestart(t *testing.T) {
@@ -189,6 +192,11 @@ func TestHostPinsOldBundleAcrossSelectionEnableAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	disabledStatus, err := host.Status(context.Background(), projectRepositoryPluginID)
+	if err != nil || disabledStatus.PinnedVersion != "1.0.0" || disabledStatus.RunningVersion != "" ||
+		!disabledStatus.RestartNeeded || disabledStatus.Enabled {
+		t.Fatalf("disabled service status lost pin or claimed running: %#v, %v", disabledStatus, err)
+	}
 	reenabled, err := host.Enable(context.Background(), fixture.actor, projectRepositoryPluginID,
 		EnableRequest{ExpectedRevision: disabled.Enablement.Revision})
 	if err != nil || !reenabled.Changed {
@@ -199,6 +207,11 @@ func TestHostPinsOldBundleAcrossSelectionEnableAndRestart(t *testing.T) {
 	}
 	if _, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
+	}
+	stopped, err := host.Status(context.Background(), projectRepositoryPluginID)
+	if err != nil || stopped.PinnedVersion != "1.0.0" || stopped.RunningVersion != "" ||
+		!stopped.RestartNeeded || stopped.RuntimeState != RuntimeExited {
+		t.Fatalf("stopped service did not preserve its pin or clear running version: %#v, %v", stopped, err)
 	}
 	manager, err := session.NewManager("next-server-instance", session.Config{})
 	if err != nil {
