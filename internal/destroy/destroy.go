@@ -427,9 +427,10 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		"toolchain.json": true, "toolchain.lock": true, "plugin-bundles.json": true, "bin/teamup-core": true,
 		"data/room.sqlite3": true, "data/room.sqlite3-wal": true,
 		"data/room.sqlite3-shm": true, "data/room.sqlite3-journal": true,
-		"run/lifecycle.lock":   true,
-		"run/acquisition.lock": true,
-		"run/runtime.json":     true,
+		"logs/latest-startup.json": true,
+		"run/lifecycle.lock":       true,
+		"run/acquisition.lock":     true,
+		"run/runtime.json":         true,
 	}
 	var pin *toolchain.Document
 	if doc, err := toolchain.Read(plan.Root); err == nil {

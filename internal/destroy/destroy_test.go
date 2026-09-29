@@ -113,6 +113,30 @@ func TestPreviewAndExecuteInitOnlyProject(t *testing.T) {
 	}
 }
 
+func TestDestroyRemovesOwnedStartupDiagnosticButRejectsOtherLogFiles(t *testing.T) {
+	root := testRoot(t)
+	logPath := filepath.Join(root, ".teamup", "logs", "latest-startup.json")
+	writeTestFile(t, logPath, `{"room_id":"test"}`)
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatalf("owned startup diagnostic blocked destroy: %v", err)
+	}
+	foreign := filepath.Join(root, ".teamup", "logs", "personal.txt")
+	writeTestFile(t, foreign, "keep")
+	if _, err := Preview(context.Background(), root); err == nil || !strings.Contains(err.Error(), "unrecognized file") {
+		t.Fatalf("unknown log was treated as owned: %v", err)
+	}
+	if err := os.Remove(foreign); err != nil {
+		t.Fatal(err)
+	}
+	if err := Execute(context.Background(), plan); err != nil {
+		t.Fatalf("owned startup diagnostic was not removed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".teamup")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state remains after destroy: %v", err)
+	}
+}
+
 func TestUnknownStateStopsBeforeAnyCleanup(t *testing.T) {
 	root := testRoot(t)
 	unknown := filepath.Join(root, ".teamup", "personal.txt")
