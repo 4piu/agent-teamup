@@ -135,9 +135,9 @@ existing-conversation enrollment is not implemented; Teamup
 rejects it before starting native work. A native conversation remains owned
 by its harness and survives Teamup process loss.
 
-Codex enrollment is available, but enrolling a conversation already connected
-through its project connector currently creates a different room member. Do
-not rely on room-member continuity for that transfer yet.
+Enrolling an existing Codex conversation after its BYOC connector disconnects
+retains the same room member and history. Teamup does not allow a second active
+controller to attach to that member while the first remains online.
 
 To inspect and control a managed worker:
 

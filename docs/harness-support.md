@@ -23,7 +23,7 @@ Symbols always include text so the matrix does not depend on color alone.
 
 | Harness | Existing chat (BYOC) | Native delivery | Managed spawn/release | Pause / Stop task | Adopt existing chat | Exact managed reacquire | Model/effort changes |
 |---|---|---|---|---|---|---|---|
-| **Codex CLI `0.153.4` / `0.154.0`** | ✅ Room tools and stable root identity | ✅ Queue; managed active-turn steer | ◐ Live spawn, release, and reacquire observed; transfer continuity unresolved | ◐ Pause and Stop task implemented; live managed test pending | ◐ BYOC-to-managed member continuity needs correction | ✅ Same managed conversation and member | ✅ Model and effort |
+| **Codex CLI `0.153.4` / `0.154.0`** | ✅ Room tools and stable root identity | ✅ Queue; managed active-turn steer | ✅ Live spawn, release, and reacquire | ◐ Pause and Stop task implemented; live managed test pending | ✅ Same conversation and room member | ✅ Same managed conversation and member | ✅ Model and effort |
 | **Claude Code `2.1.278` managed**; **`2.1.277` / `2.1.278` / `2.1.280` existing chats** | ✅ Room tools and root-session identity | ◐ Native session message on tested Linux versions; optional idle-only tmux submit; managed queue | ◐ Automatic first launch still needs a live test | ◐ Pause implemented; live managed test pending; Stop task not offered | ⬜ Not offered | ✅ Same conversation and member | ⬜ No live changes |
 | **GitHub Copilot CLI `1.0.86`** | ✅ Project-extension room tools | ✅ Existing-chat enqueue; managed terminal prompt | ◐ Automatic first launch still needs a live test | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ⬜ No live changes advertised by ACP |
 | **OpenCode `2.0.10`** | ✅ Persistent project-plugin room tools | ✅ Queue, steer, and interrupt-then-steer | ◐ Automatic first launch still needs a live test | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ✅ Model and optional variant while idle |
@@ -51,9 +51,8 @@ end to end with every harness installation. Codex Pause and Stop task and
 Claude Pause also await full live managed verification. A harness may still
 ask you to trust its project configuration. Claude cannot yet adopt an
 existing conversation; Teamup rejects that request before starting native
-work. Codex enrollment of a conversation already connected through its
-project connector currently creates a different room member. Do not rely on
-room-member continuity for that transfer yet.
+work. After its BYOC connector disconnects, enrolling the exact same Codex
+conversation for managed control retains its room member.
 
 The delivery methods have deliberately different success boundaries:
 
