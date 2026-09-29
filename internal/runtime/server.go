@@ -71,7 +71,9 @@ type childServer struct {
 	foregroundRuns       int
 	state                string
 	idle                 *time.Timer
-	idleFire             chan struct{}
+	idleDeadline         time.Time
+	idleGeneration       uint64
+	idleFire             chan uint64
 	stop                 chan stopRequest
 	repository           *chat.Repository
 	plugins              *plugins.ProjectRepository
@@ -113,7 +115,7 @@ func RunServerChild() error {
 		idleGrace:      idleGrace,
 		manual:         os.Getenv(childManualEnvironment) == "1",
 		state:          "starting",
-		idleFire:       make(chan struct{}, 1),
+		idleFire:       make(chan uint64, 1),
 		stop:           make(chan stopRequest, 1),
 		effectDrain:    DefaultEffectDrain,
 		shutdownBudget: DefaultChildShutdownBudget,
@@ -230,11 +232,12 @@ waitForStop:
 		select {
 		case stopRequest = <-server.stop:
 			break waitForStop
-		case <-server.idleFire:
+		case generation := <-server.idleFire:
 			server.mu.Lock()
-			idleStillApplies := !server.manual && !server.effectiveDemandLocked()
+			idleStillApplies := server.idleExpiryAppliesLocked(generation)
 			if idleStillApplies {
 				server.idle = nil
+				server.idleDeadline = time.Time{}
 			}
 			server.mu.Unlock()
 			if idleStillApplies {
@@ -610,18 +613,44 @@ func (server *childServer) testPresence(writer http.ResponseWriter, request *htt
 }
 
 func (server *childServer) resetIdleLocked() {
+	shouldIdle := !server.manual && !server.effectiveDemandLocked()
+	if shouldIdle && server.idle != nil {
+		return // An unchanged absence does not restart its grace period.
+	}
+	if !shouldIdle && server.idle == nil {
+		return
+	}
 	if server.idle != nil {
 		server.idle.Stop()
 		server.idle = nil
 	}
-	if !server.manual && !server.effectiveDemandLocked() {
+	server.idleDeadline = time.Time{}
+	server.idleGeneration++
+	// A previous expiry may already have been queued when demand returned.
+	select {
+	case <-server.idleFire:
+	default:
+	}
+	if shouldIdle {
+		generation := server.idleGeneration
+		server.idleDeadline = time.Now().Add(server.idleGrace)
 		server.idle = time.AfterFunc(server.idleGrace, func() {
-			select {
-			case server.idleFire <- struct{}{}:
-			default:
+			server.mu.Lock()
+			defer server.mu.Unlock()
+			if server.idleExpiryAppliesLocked(generation) {
+				select {
+				case server.idleFire <- generation:
+				default:
+				}
 			}
 		})
 	}
+}
+
+func (server *childServer) idleExpiryAppliesLocked(generation uint64) bool {
+	return server.idle != nil && generation == server.idleGeneration &&
+		!server.manual && !server.effectiveDemandLocked() &&
+		!time.Now().Before(server.idleDeadline)
 }
 
 func (server *childServer) effectiveDemandLocked() bool {

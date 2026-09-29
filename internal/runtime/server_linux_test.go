@@ -46,7 +46,7 @@ func TestServiceSessionTestDurationsAreGuardedAndValidated(t *testing.T) {
 }
 
 func TestForegroundPluginRunCreatesTransientOnDemandHold(t *testing.T) {
-	server := &childServer{idleGrace: time.Hour, idleFire: make(chan struct{}, 1)}
+	server := &childServer{idleGrace: time.Hour, idleFire: make(chan uint64, 1)}
 	server.mu.Lock()
 	server.resetIdleLocked()
 	if server.idle == nil {
@@ -69,6 +69,68 @@ func TestForegroundPluginRunCreatesTransientOnDemandHold(t *testing.T) {
 	}
 	server.idle.Stop()
 	server.idle = nil
+}
+
+func TestIdleGraceIsNotExtendedByUnchangedAbsence(t *testing.T) {
+	server := &childServer{idleGrace: 100 * time.Millisecond, idleFire: make(chan uint64, 1)}
+	server.mu.Lock()
+	server.resetIdleLocked()
+	firstTimer, firstDeadline, firstGeneration := server.idle, server.idleDeadline, server.idleGeneration
+	server.mu.Unlock()
+	defer firstTimer.Stop()
+
+	for range 3 {
+		time.Sleep(20 * time.Millisecond) // Model healthy reaper ticks shorter than grace.
+		server.mu.Lock()
+		server.resetIdleLocked()
+		if server.idle != firstTimer || !server.idleDeadline.Equal(firstDeadline) || server.idleGeneration != firstGeneration {
+			server.mu.Unlock()
+			t.Fatal("unchanged absence restarted the idle grace")
+		}
+		server.mu.Unlock()
+	}
+
+	select {
+	case generation := <-server.idleFire:
+		server.mu.Lock()
+		applies := server.idleExpiryAppliesLocked(generation)
+		server.mu.Unlock()
+		if !applies || generation != firstGeneration {
+			t.Fatalf("idle expiry generation %d did not apply to original deadline", generation)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("idle grace did not expire after unchanged absence")
+	}
+}
+
+func TestDemandTransitionCancelsGraceAndOldExpiryCannotStopNewInterval(t *testing.T) {
+	server := &childServer{idleGrace: time.Hour, idleFire: make(chan uint64, 1)}
+	server.mu.Lock()
+	server.resetIdleLocked()
+	oldGeneration, oldDeadline := server.idleGeneration, server.idleDeadline
+	server.idleFire <- oldGeneration // The old timer fired just before demand returned.
+	server.fixtureDemand = true
+	server.resetIdleLocked()
+	if server.idle != nil || !server.idleDeadline.IsZero() || len(server.idleFire) != 0 {
+		server.mu.Unlock()
+		t.Fatal("new demand did not cancel and drain old idle expiry")
+	}
+	server.fixtureDemand = false
+	server.resetIdleLocked()
+	newGeneration, newDeadline, newTimer := server.idleGeneration, server.idleDeadline, server.idle
+	server.mu.Unlock()
+	defer newTimer.Stop()
+	if newGeneration == oldGeneration || !newDeadline.After(oldDeadline) {
+		t.Fatal("new absence did not start a fresh idle grace")
+	}
+	server.mu.Lock()
+	server.idleDeadline = time.Now().Add(-time.Millisecond) // Even after expiry, the old token is invalid.
+	staleApplies := server.idleExpiryAppliesLocked(oldGeneration)
+	currentApplies := server.idleExpiryAppliesLocked(newGeneration)
+	server.mu.Unlock()
+	if staleApplies || !currentApplies {
+		t.Fatalf("expiry identities: stale=%t current=%t", staleApplies, currentApplies)
+	}
 }
 
 func newDrainTestServer(t *testing.T) (*childServer, *storage.Store, chat.BootstrapResult, session.Issued) {
@@ -96,7 +158,7 @@ func newDrainTestServer(t *testing.T) (*childServer, *storage.Store, chat.Bootst
 	}
 	server := &childServer{
 		repository: repository, store: store, state: "ready", idleGrace: time.Second,
-		idleFire: make(chan struct{}, 1), stop: make(chan stopRequest, 1),
+		idleFire: make(chan uint64, 1), stop: make(chan stopRequest, 1),
 		effectDrain: 25 * time.Millisecond, shutdownBudget: 200 * time.Millisecond,
 	}
 	api, err := httpapi.New(httpapi.Config{Repository: repository, Ready: server.isReady})
