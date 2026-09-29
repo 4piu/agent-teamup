@@ -155,6 +155,131 @@ func TestLiveCopilotACPHTTPBridgeExactLoad(t *testing.T) {
 	closeController(t, second)
 }
 
+// One low-effort turn makes the disposable native session durable. Exact load
+// after a move proves ID reachability with a new CWD, not prior-history use.
+func TestLiveCopilotACPExactLoadAfterWorkspaceMove(t *testing.T) {
+	if os.Getenv("TEAMUP_RUN_COPILOT_ACP_LIVE") != "1" {
+		t.Skip("set TEAMUP_RUN_COPILOT_ACP_LIVE=1 to run the real Copilot ACP gate")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copilot, err := exec.LookPath("copilot")
+	if err != nil {
+		copilot = filepath.Join(home, ".bun", "bin", "copilot")
+		if _, err := os.Stat(copilot); err != nil {
+			t.Skip("Copilot CLI is not installed")
+		}
+	}
+	sourceConfig := filepath.Join(home, ".copilot", "config.json")
+	if _, err := os.Stat(sourceConfig); err != nil {
+		t.Skip("Copilot authentication configuration is unavailable")
+	}
+	for _, move := range []string{"whole-project", "teamup-only"} {
+		t.Run(move, func(t *testing.T) {
+			root := t.TempDir()
+			isolatedHome := filepath.Join(root, "copilot-home")
+			if err := os.Mkdir(isolatedHome, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(sourceConfig, filepath.Join(isolatedHome, "config.json")); err != nil {
+				t.Fatal(err)
+			}
+			before, after := filepath.Join(root, "before"), filepath.Join(root, "after")
+			if err := os.Mkdir(before, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if output, err := exec.Command("git", "-C", before, "init", "--quiet").CombinedOutput(); err != nil {
+				t.Fatalf("initialize disposable repository: %v: %s", err, output)
+			}
+			environment := replaceEnvironment(os.Environ(), "COPILOT_HOME", isolatedHome)
+			bridgeCtx, cancelBridge := context.WithCancel(context.Background())
+			defer cancelBridge()
+			bridge, err := Listen(bridgeCtx, Options{
+				TeamupExecutable: fakeTeamup(t), Directory: before,
+				Environment: replaceEnvironment(environment, "PWD", before),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				_ = bridge.Close(closeCtx)
+			}()
+			servers := []copilotacp.MCPServer{bridge.MCPServer()}
+			first := launchLiveCopilot(t, copilot, before, isolatedHome, replaceEnvironment(environment, "PWD", before))
+			if _, err := first.Initialize(liveContext(t)); err != nil {
+				closeController(t, first)
+				t.Fatal(err)
+			}
+			session, err := first.NewSession(liveContext(t), before, servers)
+			if err != nil {
+				closeController(t, first)
+				t.Fatal(err)
+			}
+			marker := "teamup-copilot-" + strings.ReplaceAll(move, "-", "")
+			result, err := first.Prompt(liveContext(t), session.ID, "Remember the exact marker "+marker+" and reply with exactly: stored")
+			if err != nil || result.SessionID != session.ID || result.StopReason != "end_turn" {
+				closeController(t, first)
+				t.Fatalf("durable first turn: result=%+v err=%v", result, err)
+			}
+			closeController(t, first)
+			if move == "whole-project" {
+				if err := os.Rename(before, after); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Mkdir(after, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			second := launchLiveCopilot(t, copilot, after, isolatedHome, replaceEnvironment(environment, "PWD", after))
+			defer closeController(t, second)
+			if _, err := second.Initialize(liveContext(t)); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := second.LoadSession(liveContext(t), after, session.ID, servers)
+			if err != nil || loaded.ID != session.ID {
+				t.Fatalf("exact load after %s: session=%q loaded=%+v err=%v", move, session.ID, loaded, err)
+			}
+			listed, err := second.ListSessions(liveContext(t), after)
+			if err != nil {
+				t.Fatalf("list after exact load: %v", err)
+			}
+			for _, candidate := range listed {
+				if candidate.ID == session.ID {
+					t.Logf("loaded exact Copilot session %q with native cwd %q (requested %q)", candidate.ID, candidate.CWD, after)
+				}
+			}
+			beforePromptUpdates := len(second.Updates())
+			continued, err := second.Prompt(liveContext(t), session.ID, "Use the shell tool to run exactly `pwd`, report its output, then recall the exact marker from my previous message.")
+			if err != nil || continued.SessionID != session.ID || continued.StopReason != "end_turn" {
+				t.Fatalf("prompt after exact load: result=%+v err=%v", continued, err)
+			}
+			updates := second.Updates()
+			var observed strings.Builder
+			var assistantText strings.Builder
+			for _, update := range updates[beforePromptUpdates:] {
+				observed.Write(update)
+				var envelope struct {
+					Update struct {
+						Kind    string `json:"sessionUpdate"`
+						Content struct {
+							Text string `json:"text"`
+						} `json:"content"`
+					} `json:"update"`
+				}
+				if json.Unmarshal(update, &envelope) == nil && envelope.Update.Kind == "agent_message_chunk" {
+					assistantText.WriteString(envelope.Update.Content.Text)
+				}
+			}
+			if !updatesContain(updates[beforePromptUpdates:], "pwd") || !strings.Contains(observed.String(), after) || strings.Contains(observed.String(), before) || !strings.Contains(assistantText.String(), marker) {
+				t.Fatalf("continued session did not prove history and new working directory: called pwd=%t new=%t old=%t marker=%t", updatesContain(updates[beforePromptUpdates:], "pwd"), strings.Contains(observed.String(), after), strings.Contains(observed.String(), before), strings.Contains(assistantText.String(), marker))
+			}
+		})
+	}
+}
+
 func updatesContain(updates []json.RawMessage, value string) bool {
 	for _, update := range updates {
 		var envelope struct {
