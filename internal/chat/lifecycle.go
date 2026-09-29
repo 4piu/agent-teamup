@@ -172,11 +172,6 @@ func (r *Repository) RestoreMember(ctx context.Context, actor Actor, memberID st
 			result = member
 			return nil
 		}
-		if err := enforceCountLimit(ctx, tx,
-			"SELECT count(*) FROM channel_cohort_members WHERE channel_id = (SELECT channel_id FROM channels WHERE is_global = 1)",
-			r.limits.MaxCohortMembers, "global cohort members"); err != nil {
-			return err
-		}
 		now := r.now().UnixMicro()
 		if _, err := tx.ExecContext(ctx, `UPDATE members SET
 status = 'active', revision = revision + 1, updated_at_us = max(?, updated_at_us), dismissed_at_us = NULL

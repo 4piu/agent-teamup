@@ -148,8 +148,8 @@ func TestPublicEventProjectionIncludesServiceEnablementChanges(t *testing.T) {
 	}
 }
 
-func TestTransactionalResourceCaps(t *testing.T) {
-	room := newRoomFixtureWithLimits(t, Limits{MaxMembers: 3, MaxChannels: 2, MaxCohortMembers: 2})
+func TestCohortReplacementRejectsInvalidMemberAtomically(t *testing.T) {
+	room := newRoomFixture(t)
 	firstAgent, _, err := room.repo.FindOrCreateAgent(room.ctx,
 		AgentSubject{Namespace: "fixture/local", Value: "first-agent"}, "First agent", "")
 	if err != nil {
@@ -160,36 +160,18 @@ func TestTransactionalResourceCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := room.repo.FindOrCreateAgent(room.ctx,
-		AgentSubject{Namespace: "fixture/local", Value: "extra-agent"}, "Extra agent", ""); !errors.Is(err, ErrResourceLimit) {
-		t.Fatalf("member cap = %v", err)
-	}
-	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM members"); got != 3 {
-		t.Fatalf("member cap partially wrote: %d", got)
-	}
-
 	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "only-channel-key", "only-channel", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := room.repo.CreateChannel(room.ctx, room.actor, "extra-channel-key", "extra-channel", ""); !errors.Is(err, ErrResourceLimit) {
-		t.Fatalf("channel cap = %v", err)
-	}
-	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM channels"); got != 2 {
-		t.Fatalf("channel cap partially wrote: %d", got)
-	}
-
-	// Lowering the injectable repository limit after fixture creation isolates
-	// cohort replacement from the global-cohort admission cap.
-	room.repo.limits.MaxCohortMembers = 1
 	if _, err := room.repo.SetChannelCohort(room.ctx, room.actor, channel.ID, channel.Revision,
-		[]string{firstAgent.ID, secondAgent.ID}); !errors.Is(err, ErrResourceLimit) {
-		t.Fatalf("cohort cap = %v", err)
+		[]string{firstAgent.ID, "mem_missing", secondAgent.ID}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("invalid cohort member = %v", err)
 	}
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channel_cohort_members WHERE channel_id = ?", 0, channel.ID)
 	unchanged, err := room.repo.GetChannel(room.ctx, channel.ID)
 	if err != nil || unchanged.Revision != channel.Revision {
-		t.Fatalf("cohort cap partially advanced revision: %#v, %v", unchanged, err)
+		t.Fatalf("invalid cohort replacement partially advanced revision: %#v, %v", unchanged, err)
 	}
 }
 

@@ -94,9 +94,6 @@ AND operation = 'channel.create' AND idempotency_key = ?`,
 		if !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("read channel idempotency: %w", err)
 		}
-		if err := enforceCountLimit(ctx, tx, "SELECT count(*) FROM channels", r.limits.MaxChannels, "project channels"); err != nil {
-			return err
-		}
 		channelID, err := r.generateID("chn")
 		if err != nil {
 			return err
@@ -258,9 +255,6 @@ func (r *Repository) SetChannelCohort(
 		}
 		if channel.Revision != expectedRevision {
 			return ErrStaleRevision
-		}
-		if len(memberIDs) > r.limits.MaxCohortMembers {
-			return fmt.Errorf("%w: maximum cohort members is %d", ErrResourceLimit, r.limits.MaxCohortMembers)
 		}
 		for _, memberID := range memberIDs {
 			var kind, status string

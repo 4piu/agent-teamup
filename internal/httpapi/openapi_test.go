@@ -208,6 +208,33 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	}
 }
 
+func TestOpenAPIEntityCollectionsHaveNoLifetimeCeiling(t *testing.T) {
+	data, err := os.ReadFile("../../protocol/openapi-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root any
+	if err := json.Unmarshal(data, &root); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		"components/schemas/LiveSnapshot/properties/members",
+		"components/schemas/Cohort/properties/member_ids",
+		"components/schemas/Snapshot/properties/members",
+		"components/schemas/Snapshot/properties/channels",
+		"components/schemas/Snapshot/properties/cohorts",
+		"components/schemas/Snapshot/properties/instructions",
+	} {
+		collection, ok := resolveJSONPointer(root, path).(map[string]any)
+		if !ok {
+			t.Fatalf("missing collection schema %s", path)
+		}
+		if ceiling, bounded := collection["maxItems"]; bounded {
+			t.Fatalf("entity collection %s still promises maxItems=%v", path, ceiling)
+		}
+	}
+}
+
 func resolveJSONPointer(root any, pointer string) any {
 	value := root
 	for _, segment := range strings.Split(pointer, "/") {

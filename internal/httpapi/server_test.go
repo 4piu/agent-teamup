@@ -82,6 +82,62 @@ func decodeResponse(t *testing.T, response *httptest.ResponseRecorder, target an
 	}
 }
 
+func TestLargeCohortAndSnapshotResponses(t *testing.T) {
+	const agentCount = 257 // Cross the former live/snapshot member and cohort ceilings.
+	fixture := newAPIFixture(t, nil)
+	operator, _ := bootstrapOperator(t, fixture, true)
+	created := fixture.request(http.MethodPost, "/v1/channels", `{"name":"large cohort"}`, operator,
+		map[string]string{"Idempotency-Key": "large-cohort-channel"})
+	if created.Code != http.StatusCreated {
+		t.Fatalf("channel create status=%d body=%s", created.Code, created.Body.String())
+	}
+	var channel channelDocument
+	decodeResponse(t, created, &channel)
+	memberIDs := make([]string, 0, agentCount)
+	for index := 0; index < agentCount; index++ {
+		member, _, err := fixture.repo.FindOrCreateAgent(context.Background(),
+			chat.AgentSubject{Namespace: "fixture/http-large-cohort", Value: fmt.Sprintf("agent-%03d", index)},
+			fmt.Sprintf("Agent %03d", index), "")
+		if err != nil {
+			t.Fatalf("create agent %d: %v", index, err)
+		}
+		memberIDs = append(memberIDs, member.ID)
+	}
+	body, err := json.Marshal(cohortUpdateRequest{ExpectedRevision: channel.Revision, MemberIDs: memberIDs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := fixture.request(http.MethodPut, "/v1/channels/"+channel.ID+"/cohort", string(body), operator, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("large cohort status=%d body=%s", response.Code, response.Body.String())
+	}
+	var cohort struct {
+		MemberIDs []string `json:"member_ids"`
+	}
+	decodeResponse(t, response, &cohort)
+	if len(cohort.MemberIDs) != len(memberIDs) {
+		t.Fatalf("cohort response members=%d, want %d", len(cohort.MemberIDs), len(memberIDs))
+	}
+	snapshot := fixture.request(http.MethodGet, "/v1/snapshot", "", operator, nil)
+	if snapshot.Code != http.StatusOK {
+		t.Fatalf("snapshot status=%d body=%s", snapshot.Code, snapshot.Body.String())
+	}
+	var snapshotBody struct {
+		Members []memberDocument `json:"members"`
+		Cohorts []cohortDocument `json:"cohorts"`
+	}
+	decodeResponse(t, snapshot, &snapshotBody)
+	var cohortMemberCount int
+	for _, item := range snapshotBody.Cohorts {
+		if item.ChannelID == channel.ID {
+			cohortMemberCount = len(item.MemberIDs)
+		}
+	}
+	if len(snapshotBody.Members) != agentCount+1 || len(snapshotBody.Cohorts) != 2 || cohortMemberCount != agentCount {
+		t.Fatalf("snapshot members=%d cohorts=%#v", len(snapshotBody.Members), snapshotBody.Cohorts)
+	}
+}
+
 func bootstrapOperator(t *testing.T, fixture *apiFixture, attached bool) (string, string) {
 	t.Helper()
 	response := fixture.request(http.MethodPost, "/v1/sessions/operator", `{"attach_human":`+map[bool]string{true: "true", false: "false"}[attached]+`}`, "", nil)

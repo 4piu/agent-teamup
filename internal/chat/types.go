@@ -49,9 +49,6 @@ type Config struct {
 }
 
 const (
-	DefaultMaxProjectMembers                  = 256
-	DefaultMaxProjectChannels                 = 128
-	DefaultMaxCohortMembers                   = 128
 	DefaultMaxPendingDeliveriesPerRecipient   = 128
 	DefaultMaxPendingDeliveriesPerProject     = 4096
 	DefaultMaxExecutingDeliveriesPerRecipient = 1
@@ -60,12 +57,9 @@ const (
 	maxConfigurableDeliveriesPerChain         = 64
 )
 
-// Limits bounds durable project collections. Zero fields select defaults;
-// tests may inject smaller positive values.
+// Limits bounds delivery work. Zero fields select defaults; tests may inject
+// smaller positive values. Room entities are not subject to lifetime quotas.
 type Limits struct {
-	MaxMembers                         int
-	MaxChannels                        int
-	MaxCohortMembers                   int
 	MaxPendingDeliveriesPerRecipient   int
 	MaxPendingDeliveriesPerProject     int
 	MaxExecutingDeliveriesPerRecipient int

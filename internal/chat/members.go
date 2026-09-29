@@ -36,10 +36,6 @@ func (r *Repository) BootstrapProject(ctx context.Context, humanDisplayName, hum
 		if humanCount != 0 || globalCount != 0 {
 			return fmt.Errorf("%w: partial project bootstrap", ErrInvariant)
 		}
-		if r.limits.MaxMembers < 1 || r.limits.MaxChannels < 1 {
-			return fmt.Errorf("%w: configured project limits do not permit bootstrap", ErrResourceLimit)
-		}
-
 		now := r.now()
 		humanID, err := r.generateID("mem")
 		if err != nil {
@@ -169,14 +165,6 @@ func (r *Repository) findOrCreateAgentTx(
 		return member, false, nil
 	}
 	if !errors.Is(err, ErrNotFound) {
-		return Member{}, false, err
-	}
-	if err := enforceCountLimit(ctx, tx, "SELECT count(*) FROM members", r.limits.MaxMembers, "project members"); err != nil {
-		return Member{}, false, err
-	}
-	if err := enforceCountLimit(ctx, tx,
-		"SELECT count(*) FROM channel_cohort_members WHERE channel_id = (SELECT channel_id FROM channels WHERE is_global = 1)",
-		r.limits.MaxCohortMembers, "global cohort members"); err != nil {
 		return Member{}, false, err
 	}
 	now := r.now()

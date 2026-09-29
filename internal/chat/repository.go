@@ -65,8 +65,7 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 	}
 	config.Limits = normalizeLimits(config.Limits)
 	config.RateLimits = normalizeRateLimits(config.RateLimits)
-	if config.Limits.MaxMembers < 1 || config.Limits.MaxChannels < 1 || config.Limits.MaxCohortMembers < 1 ||
-		config.Limits.MaxPendingDeliveriesPerRecipient < 1 || config.Limits.MaxPendingDeliveriesPerProject < 1 ||
+	if config.Limits.MaxPendingDeliveriesPerRecipient < 1 || config.Limits.MaxPendingDeliveriesPerProject < 1 ||
 		config.Limits.MaxExecutingDeliveriesPerRecipient < 1 || config.Limits.MaxExecutingDeliveriesPerProject < 1 ||
 		config.Limits.MaxDeliveriesPerChain < 1 {
 		return nil, errors.New("chat resource limits must be positive")
@@ -135,15 +134,6 @@ func validRateLimits(limits RateLimits) bool {
 }
 
 func normalizeLimits(limits Limits) Limits {
-	if limits.MaxMembers == 0 {
-		limits.MaxMembers = DefaultMaxProjectMembers
-	}
-	if limits.MaxChannels == 0 {
-		limits.MaxChannels = DefaultMaxProjectChannels
-	}
-	if limits.MaxCohortMembers == 0 {
-		limits.MaxCohortMembers = DefaultMaxCohortMembers
-	}
 	if limits.MaxPendingDeliveriesPerRecipient == 0 {
 		limits.MaxPendingDeliveriesPerRecipient = DefaultMaxPendingDeliveriesPerRecipient
 	}
@@ -160,20 +150,6 @@ func normalizeLimits(limits Limits) Limits {
 		limits.MaxDeliveriesPerChain = DefaultMaxDeliveriesPerChain
 	}
 	return limits
-}
-
-func enforceCountLimit(ctx context.Context, tx *sql.Tx, query string, limit int, resource string, args ...any) error {
-	if limit < 1 {
-		return fmt.Errorf("%w: %s limit must be positive", ErrInvalidRequest, resource)
-	}
-	var count int
-	if err := tx.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
-		return fmt.Errorf("count %s: %w", resource, err)
-	}
-	if count >= limit {
-		return fmt.Errorf("%w: maximum %s is %d", ErrResourceLimit, resource, limit)
-	}
-	return nil
 }
 
 func (r *Repository) now() time.Time {

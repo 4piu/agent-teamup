@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/storage"
@@ -169,10 +170,11 @@ func TestR8LongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 	}
 }
 
-func TestR8DefaultResourceBoundsAreAtomic(t *testing.T) {
+func TestR8RoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 	room := newRoomFixture(t)
-	firstWave := make([]Member, 0, DefaultMaxCohortMembers)
-	for index := 0; index < DefaultMaxCohortMembers; index++ {
+	const agentWaveSize = 129 // More than the former 128-member cohort ceiling.
+	firstWave := make([]Member, 0, agentWaveSize)
+	for index := 0; index < agentWaveSize; index++ {
 		member, created, err := room.repo.FindOrCreateAgent(room.ctx,
 			AgentSubject{Namespace: "fixture/r8-limit", Value: fmt.Sprintf("first-%03d", index)},
 			fmt.Sprintf("First %03d", index), "")
@@ -181,42 +183,64 @@ func TestR8DefaultResourceBoundsAreAtomic(t *testing.T) {
 		}
 		firstWave = append(firstWave, member)
 	}
-	assertR8RejectedWithoutDurableMutation(t, room, ErrResourceLimit, func() error {
-		_, _, err := room.repo.FindOrCreateAgent(room.ctx,
-			AgentSubject{Namespace: "fixture/r8-limit", Value: "cohort-overflow"}, "Overflow", "")
-		return err
-	})
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channel_cohort_members WHERE channel_id = ?", agentWaveSize, room.boot.Global.ID)
 	for _, member := range firstWave {
 		if _, err := room.repo.DismissMember(room.ctx, room.actor, member.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
-	remaining := DefaultMaxProjectMembers - 1 - len(firstWave)
-	for index := 0; index < remaining; index++ {
-		_, created, err := room.repo.FindOrCreateAgent(room.ctx,
+	if _, _, err := room.repo.FindOrCreateAgent(room.ctx,
+		AgentSubject{Namespace: "fixture/r8-limit", Value: "first-000"}, "First 000", ""); !errors.Is(err, ErrMemberDismissed) {
+		t.Fatalf("dismissed agent reattachment = %v", err)
+	}
+	retained, err := room.repo.GetMember(room.ctx, firstWave[0].ID)
+	if err != nil || retained.Status != MemberDismissed {
+		t.Fatalf("retained dismissed identity = %#v, %v", retained, err)
+	}
+	secondWave := make([]Member, 0, agentWaveSize)
+	for index := 0; index < agentWaveSize; index++ {
+		member, created, err := room.repo.FindOrCreateAgent(room.ctx,
 			AgentSubject{Namespace: "fixture/r8-limit", Value: fmt.Sprintf("second-%03d", index)},
 			fmt.Sprintf("Second %03d", index), "")
 		if err != nil || !created {
 			t.Fatalf("create retained member %d: created=%t err=%v", index, created, err)
 		}
+		secondWave = append(secondWave, member)
 	}
-	assertR8RejectedWithoutDurableMutation(t, room, ErrResourceLimit, func() error {
-		_, _, err := room.repo.FindOrCreateAgent(room.ctx,
-			AgentSubject{Namespace: "fixture/r8-limit", Value: "member-overflow"}, "Overflow", "")
-		return err
-	})
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM members", DefaultMaxProjectMembers)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM members", 1+2*agentWaveSize)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channel_cohort_members WHERE channel_id = ?", agentWaveSize, room.boot.Global.ID)
 
-	for index := 1; index < DefaultMaxProjectChannels; index++ {
-		if _, err := room.repo.CreateChannel(room.ctx, room.actor, fmt.Sprintf("stress-key-%03d", index), fmt.Sprintf("stress-%03d", index), ""); err != nil {
+	var cohortChannel Channel
+	var archivedChannel Channel
+	for index := 0; index < 129; index++ { // More than the former 128-channel ceiling including global.
+		result, err := room.repo.CreateChannel(room.ctx, room.actor, fmt.Sprintf("stress-key-%03d", index), fmt.Sprintf("stress-%03d", index), "")
+		if err != nil {
 			t.Fatalf("create channel %d: %v", index, err)
 		}
+		if index == 0 {
+			cohortChannel = result.Channel
+		}
+		if index == 1 {
+			archivedChannel = result.Channel
+		}
 	}
-	assertR8RejectedWithoutDurableMutation(t, room, ErrResourceLimit, func() error {
-		_, err := room.repo.CreateChannel(room.ctx, room.actor, "channel-overflow-key", "channel-overflow", "")
-		return err
-	})
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM channels", DefaultMaxProjectChannels)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM channels", 130)
+	cohortMemberIDs := make([]string, 0, len(secondWave))
+	for _, member := range secondWave {
+		cohortMemberIDs = append(cohortMemberIDs, member.ID)
+	}
+	if _, err := room.repo.SetChannelCohort(room.ctx, room.actor, cohortChannel.ID, cohortChannel.Revision,
+		cohortMemberIDs); err != nil {
+		t.Fatalf("replace cohort with %d members: %v", len(secondWave), err)
+	}
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channel_cohort_members WHERE channel_id = ?", agentWaveSize, cohortChannel.ID)
+	if _, err := room.repo.ArchiveChannel(room.ctx, room.actor, archivedChannel.ID, archivedChannel.Revision); err != nil {
+		t.Fatal(err)
+	}
+	archived, err := room.repo.GetChannel(room.ctx, archivedChannel.ID)
+	if err != nil || archived.Status != "archived" {
+		t.Fatalf("retained archived channel = %#v, %v", archived, err)
+	}
 
 	maximumInstruction := strings.Repeat("x", maxInstructionBytes)
 	channels, err := room.repo.ListChannels(room.ctx)
@@ -224,7 +248,14 @@ func TestR8DefaultResourceBoundsAreAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, channel := range channels {
-		if _, err := room.repo.UpdateInstruction(room.ctx, room.actor, channel.ID, 0, maximumInstruction); err != nil {
+		if channel.Status == "archived" {
+			continue
+		}
+		text := "Current instruction"
+		if channel.Global {
+			text = maximumInstruction
+		}
+		if _, err := room.repo.UpdateInstruction(room.ctx, room.actor, channel.ID, 0, text); err != nil {
 			t.Fatalf("set maximum instruction for %s: %v", channel.ID, err)
 		}
 	}
@@ -232,7 +263,8 @@ func TestR8DefaultResourceBoundsAreAtomic(t *testing.T) {
 		_, err := room.repo.UpdateInstruction(room.ctx, room.actor, room.boot.Global.ID, 1, maximumInstruction+"x")
 		return err
 	})
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM channel_instructions", DefaultMaxProjectChannels)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM channel_instructions", 129)
+	started := time.Now()
 	snapshot, err := room.repo.ReadDurableSnapshot(room.ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -241,13 +273,14 @@ func TestR8DefaultResourceBoundsAreAtomic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(encoded) >= 24<<20 {
-		t.Fatalf("maximum default snapshot encoded to %d bytes", len(encoded))
+	t.Logf("room fixture snapshot: %d bytes, %s read and encode", len(encoded), time.Since(started))
+	if len(snapshot.Members) != 1+2*agentWaveSize || len(snapshot.Channels) != 130 {
+		t.Fatalf("snapshot lost retained entities: %d members, %d channels", len(snapshot.Members), len(snapshot.Channels))
 	}
 	// Dismissal, channel administration, and instruction administration each
 	// retain compact activity rows; this records current no-pruning growth.
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM activity_records",
-		DefaultMaxCohortMembers+(DefaultMaxProjectChannels-1)+DefaultMaxProjectChannels)
+		agentWaveSize+129+1+1+129)
 	assertR8SQLiteIntegrity(t, room.store)
 }
 
