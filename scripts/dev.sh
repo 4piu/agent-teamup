@@ -10,7 +10,6 @@ Commands:
   bootstrap              Build the development manager/core and install the core.
   build-plugin NAME      Build an installable plugin bundle and print its path.
   install-plugin NAME    Build and install a plugin into the project.
-  reference HARNESS ID   Generate a managed-session reference without a binary path.
   teamup ARGS...         Run the development manager for the project.
   clean                  Remove only generated development build artifacts.
 
@@ -127,12 +126,6 @@ case "$command_name" in
     build_manager
     bundle=$(build_plugin "$1")
     (cd -- "$selected_project" && "$bin_dir/teamup" install "$bundle")
-    ;;
-  reference)
-    [[ $# -eq 2 ]] || fail 'reference requires a harness and native conversation ID'
-    selected_project=$(project_root)
-    bundle=$(build_plugin session-manager)
-    (cd -- "$selected_project" && "$bundle/teamup-session-manager" reference "$@")
     ;;
   teamup)
     [[ $# -gt 0 ]] || fail 'teamup requires a command; try teamup help'
