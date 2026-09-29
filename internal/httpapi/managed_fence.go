@@ -67,7 +67,7 @@ func (server *Server) managedMemberAction(writer http.ResponseWriter, request *h
 	writer.Header().Set("Cache-Control", "no-store")
 	value := request.PathValue("member_action")
 	memberID, action, found := strings.Cut(value, ":")
-	if !found || (action != "fence-deliveries" && action != "release-deliveries") {
+	if !found || (action != "fence-deliveries" && action != "release-deliveries" && action != "recover-deliveries") {
 		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
 		return
 	}
@@ -77,6 +77,31 @@ func (server *Server) managedMemberAction(writer http.ResponseWriter, request *h
 	}
 	actor, auth, ok := server.managedFenceActor(writer, request)
 	if !ok {
+		return
+	}
+	if action == "recover-deliveries" {
+		var body struct {
+			ExpectedRevision *int64 `json:"expected_revision"`
+			OperationToken   string `json:"operation_token"`
+			RecoveryToken    string `json:"recovery_token"`
+		}
+		if err := decodeStrictLimit(request, &body, maxAgentStatusBodyBytes); err != nil {
+			writeError(writer, invalidRequest(err))
+			return
+		}
+		if body.ExpectedRevision == nil {
+			writeError(writer, invalidRequest(errors.New("expected_revision is required")))
+			return
+		}
+		result, err := server.repository.ManagedRecoverFence(request.Context(), actor, memberID, chat.ManagedFenceRecoveryRequest{
+			ExpectedRevision: *body.ExpectedRevision, OperationToken: body.OperationToken, RecoveryToken: body.RecoveryToken,
+		})
+		if err != nil {
+			writeError(writer, mapError(err))
+			return
+		}
+		setExpiryHeader(writer, auth)
+		writeJSON(writer, http.StatusOK, result)
 		return
 	}
 	var body struct {

@@ -58,6 +58,26 @@ WHERE service_id = ?`, fixtureServiceID); err != nil {
 	if response.Code != http.StatusConflict {
 		t.Fatalf("old pause = %d %s", response.Code, response.Body.String())
 	}
+	recoveryBody := `{"expected_revision":1,"operation_token":"pause-1","recovery_token":"recover-1"}`
+	if response = fixture.request(http.MethodPost, path+":recover-deliveries", recoveryBody, operator, nil); response.Code != http.StatusUnauthorized && response.Code != http.StatusForbidden {
+		t.Fatalf("operator recovery = %d %s", response.Code, response.Body.String())
+	}
+	if response = fixture.request(http.MethodPost, path+":recover-deliveries", `{"expected_revision":1,"operation_token":"pause-1","recovery_token":"recover-1","extra":true}`, handle, nil); response.Code != http.StatusBadRequest {
+		t.Fatalf("recovery unknown field = %d %s", response.Code, response.Body.String())
+	}
+	response = fixture.request(http.MethodPost, path+":recover-deliveries", recoveryBody, handle, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("recovery = %d %s", response.Code, response.Body.String())
+	}
+	decodeResponse(t, response, &result)
+	if result.Fence.State != "fenced" || result.Fence.OperationToken != "recover-1" || result.Fence.Revision != 3 || result.Replayed {
+		t.Fatalf("recovery result = %#v", result)
+	}
+	response = fixture.request(http.MethodPost, path+":recover-deliveries", recoveryBody, handle, nil)
+	decodeResponse(t, response, &result)
+	if response.Code != http.StatusOK || !result.Replayed {
+		t.Fatalf("recovery replay = %d %#v", response.Code, result)
+	}
 	if _, err := fixture.store.DB().Exec(`UPDATE plugin_enablements SET enabled = 0, disabled_at_us = updated_at_us WHERE service_id = ?`, fixtureServiceID); err != nil {
 		t.Fatal(err)
 	}

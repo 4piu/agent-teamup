@@ -40,6 +40,15 @@ type ManagedFenceRequest struct {
 	OperationToken   string `json:"operation_token"`
 }
 
+// ManagedFenceRecoveryRequest atomically retires an uncertain release token.
+// ExpectedRevision is the revision of the original fenced state, not a
+// recently observed revision: an accepted release may still be in flight.
+type ManagedFenceRecoveryRequest struct {
+	ExpectedRevision int64  `json:"expected_revision"`
+	OperationToken   string `json:"operation_token"`
+	RecoveryToken    string `json:"recovery_token"`
+}
+
 type ManagedFenceResult struct {
 	Fence               ManagedDeliveryFence `json:"fence"`
 	CancelledDeliveries int                  `json:"cancelled_deliveries"`
@@ -50,6 +59,16 @@ func validateManagedFenceRequest(memberID string, request ManagedFenceRequest) e
 	if identity.Validate(memberID, "mem") != nil || request.ExpectedRevision < 0 ||
 		!managedFenceTokenPattern.MatchString(request.OperationToken) {
 		return fmt.Errorf("%w: invalid managed fence request", ErrInvalidRequest)
+	}
+	return nil
+}
+
+func validateManagedFenceRecoveryRequest(memberID string, request ManagedFenceRecoveryRequest) error {
+	if identity.Validate(memberID, "mem") != nil || request.ExpectedRevision < 1 ||
+		!managedFenceTokenPattern.MatchString(request.OperationToken) ||
+		!managedFenceTokenPattern.MatchString(request.RecoveryToken) ||
+		request.OperationToken == request.RecoveryToken {
+		return fmt.Errorf("%w: invalid managed fence recovery request", ErrInvalidRequest)
 	}
 	return nil
 }
@@ -155,51 +174,11 @@ WHERE member_id = ? AND state = 'released' AND revision = ?`, request.OperationT
 		if err != nil {
 			return fmt.Errorf("set managed delivery fence: %w", err)
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT delivery_id, revision FROM deliveries
-WHERE recipient_member_id = ? AND state = 'pending' ORDER BY created_at_us, delivery_id`, memberID)
+		result.CancelledDeliveries, err = r.cancelPendingManagedDeliveriesTx(ctx, tx, actor, memberID, now)
 		if err != nil {
-			return fmt.Errorf("list managed pending deliveries: %w", err)
-		}
-		type pending struct {
-			id       string
-			revision int64
-		}
-		var pendingRows []pending
-		for rows.Next() {
-			var item pending
-			if err := rows.Scan(&item.id, &item.revision); err != nil {
-				rows.Close()
-				return err
-			}
-			pendingRows = append(pendingRows, item)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
 			return err
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		for _, item := range pendingRows {
-			updated, err := tx.ExecContext(ctx, `UPDATE deliveries SET
-state = 'cancelled', revision = revision + 1,
-updated_at_us = max(?, updated_at_us, created_at_us),
-terminal_at_us = max(?, created_at_us),
-terminal_code = 'worker_paused', terminal_summary = 'delivery cancelled before execution because worker was paused'
-WHERE delivery_id = ? AND state = 'pending' AND revision = ?`, now, now, item.id, item.revision)
-			if err != nil {
-				return fmt.Errorf("cancel paused delivery: %w", err)
-			}
-			if err := requireOneRow(updated); err != nil {
-				return err
-			}
-			revision := item.revision + 1
-			if err := r.appendEvent(ctx, tx, Actor{Role: session.RoleService, ServiceID: actor.ServiceID}, "delivery.cancelled", "delivery", item.id, &revision, nil); err != nil {
-				return err
-			}
 		}
 		result.Fence, err = loadManagedFenceTx(ctx, tx, memberID)
-		result.CancelledDeliveries = len(pendingRows)
 		if err != nil {
 			return err
 		}
@@ -207,6 +186,53 @@ WHERE delivery_id = ? AND state = 'pending' AND revision = ?`, now, now, item.id
 			&result.Fence.Revision, map[string]any{"state": result.Fence.State})
 	})
 	return result, err
+}
+
+func (r *Repository) cancelPendingManagedDeliveriesTx(ctx context.Context, tx *sql.Tx, actor ManagedServiceActor, memberID string, now int64) (int, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT delivery_id, revision FROM deliveries
+WHERE recipient_member_id = ? AND state = 'pending' ORDER BY created_at_us, delivery_id`, memberID)
+	if err != nil {
+		return 0, fmt.Errorf("list managed pending deliveries: %w", err)
+	}
+	type pending struct {
+		id       string
+		revision int64
+	}
+	var pendingRows []pending
+	for rows.Next() {
+		var item pending
+		if err := rows.Scan(&item.id, &item.revision); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		pendingRows = append(pendingRows, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	for _, item := range pendingRows {
+		updated, err := tx.ExecContext(ctx, `UPDATE deliveries SET
+state = 'cancelled', revision = revision + 1,
+updated_at_us = max(?, updated_at_us, created_at_us),
+terminal_at_us = max(?, created_at_us),
+terminal_code = 'worker_paused', terminal_summary = 'delivery cancelled before execution because worker was paused'
+WHERE delivery_id = ? AND state = 'pending' AND revision = ?`, now, now, item.id, item.revision)
+		if err != nil {
+			return 0, fmt.Errorf("cancel paused delivery: %w", err)
+		}
+		if err := requireOneRow(updated); err != nil {
+			return 0, err
+		}
+		revision := item.revision + 1
+		if err := r.appendEvent(ctx, tx, Actor{Role: session.RoleService, ServiceID: actor.ServiceID}, "delivery.cancelled", "delivery", item.id, &revision, nil); err != nil {
+			return 0, err
+		}
+	}
+	return len(pendingRows), nil
 }
 
 // ManagedRelease requires the exact fence token and revision. Manager calls it
@@ -251,6 +277,63 @@ WHERE member_id = ? AND state = 'fenced' AND revision = ? AND operation_token = 
 			return fmt.Errorf("release managed delivery fence: %w", err)
 		}
 		if err := requireOneRow(updated); err != nil {
+			return err
+		}
+		result.Fence, err = loadManagedFenceTx(ctx, tx, memberID)
+		if err != nil {
+			return err
+		}
+		return r.appendEvent(ctx, tx, Actor{Role: session.RoleService, ServiceID: actor.ServiceID}, "member.delivery_fence.updated", "member", memberID,
+			&result.Fence.Revision, map[string]any{"state": result.Fence.State})
+	})
+	return result, err
+}
+
+// ManagedRecoverFence retires an uncertain release request under the same
+// writer lock as release and delivery admission. If release committed first,
+// pending work is cancelled while the fence is restored. If recovery commits
+// first, rotating the token makes a delayed release stale.
+func (r *Repository) ManagedRecoverFence(ctx context.Context, actor ManagedServiceActor, memberID string, request ManagedFenceRecoveryRequest) (ManagedFenceResult, error) {
+	if err := validateManagedFenceRecoveryRequest(memberID, request); err != nil {
+		return ManagedFenceResult{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var result ManagedFenceResult
+	err := r.withWrite(ctx, func(tx *sql.Tx) error {
+		if err := r.authorizeManagedServiceTx(ctx, tx, actor); err != nil {
+			return err
+		}
+		if err := requireActiveAgentMemberTx(ctx, tx, memberID); err != nil {
+			return err
+		}
+		current, err := loadManagedFenceTx(ctx, tx, memberID)
+		if err != nil {
+			return err
+		}
+		if current.State == "fenced" && current.OperationToken == request.RecoveryToken &&
+			(current.Revision == request.ExpectedRevision+1 || current.Revision == request.ExpectedRevision+2) {
+			result.Fence, result.Replayed = current, true
+			return nil
+		}
+		if current.OperationToken != request.OperationToken ||
+			!(current.State == "fenced" && current.Revision == request.ExpectedRevision ||
+				current.State == "released" && current.Revision == request.ExpectedRevision+1) {
+			return ErrStaleRevision
+		}
+		now := r.now().UnixMicro()
+		updated, err := tx.ExecContext(ctx, `UPDATE managed_delivery_fences SET
+state = 'fenced', revision = revision + 1, operation_token = ?, updated_at_us = max(?, updated_at_us)
+WHERE member_id = ? AND state = ? AND revision = ? AND operation_token = ?`,
+			request.RecoveryToken, now, memberID, current.State, current.Revision, request.OperationToken)
+		if err != nil {
+			return fmt.Errorf("recover managed delivery fence: %w", err)
+		}
+		if err := requireOneRow(updated); err != nil {
+			return err
+		}
+		result.CancelledDeliveries, err = r.cancelPendingManagedDeliveriesTx(ctx, tx, actor, memberID, now)
+		if err != nil {
 			return err
 		}
 		result.Fence, err = loadManagedFenceTx(ctx, tx, memberID)

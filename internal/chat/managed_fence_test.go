@@ -140,6 +140,115 @@ func TestManagedFenceGuardsAdmissionRedeliveryAndStaleCycles(t *testing.T) {
 	}
 }
 
+func TestManagedRecoverFenceInvalidatesDelayedRelease(t *testing.T) {
+	room := newRoomFixture(t)
+	actor := installManagedServiceFixture(t, room)
+	agent := mustAttachAgent(t, room, "managed-recovery-before-release")
+	memberID := agent.Member.ID
+	if _, err := room.repo.ManagedFence(room.ctx, actor, memberID, ManagedFenceRequest{ExpectedRevision: 0, OperationToken: "pause-original"}); err != nil {
+		t.Fatal(err)
+	}
+	recovery := ManagedFenceRecoveryRequest{ExpectedRevision: 1, OperationToken: "pause-original", RecoveryToken: "pause-recovery"}
+	got, err := room.repo.ManagedRecoverFence(room.ctx, actor, memberID, recovery)
+	if err != nil || got.Fence.State != "fenced" || got.Fence.Revision != 2 || got.Fence.OperationToken != recovery.RecoveryToken || got.Replayed {
+		t.Fatalf("rotate old fence = %#v, %v", got, err)
+	}
+	if _, err := room.repo.ManagedRelease(room.ctx, actor, memberID, ManagedFenceRequest{ExpectedRevision: 1, OperationToken: recovery.OperationToken}); !errors.Is(err, ErrStaleRevision) {
+		t.Fatalf("delayed release after recovery = %v", err)
+	}
+	if replay, err := room.repo.ManagedRecoverFence(room.ctx, actor, memberID, recovery); err != nil || !replay.Replayed || replay.Fence.Revision != 2 {
+		t.Fatalf("lost recovery response replay = %#v, %v", replay, err)
+	}
+	if _, err := room.repo.ManagedRecoverFence(room.ctx, actor, memberID, ManagedFenceRecoveryRequest{
+		ExpectedRevision: 1, OperationToken: "wrong-old-token", RecoveryToken: "another-recovery",
+	}); !errors.Is(err, ErrStaleRevision) {
+		t.Fatalf("wrong old token = %v", err)
+	}
+	if _, err := room.repo.ManagedRecoverFence(room.ctx, actor, memberID, ManagedFenceRecoveryRequest{
+		ExpectedRevision: 1, OperationToken: "same-token", RecoveryToken: "same-token",
+	}); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("same recovery token = %v", err)
+	}
+	if _, err := room.repo.ManagedRelease(room.ctx, actor, memberID, ManagedFenceRequest{ExpectedRevision: 2, OperationToken: recovery.RecoveryToken}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.ManagedFence(room.ctx, actor, memberID, ManagedFenceRequest{ExpectedRevision: 3, OperationToken: "later-pause"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.ManagedRecoverFence(room.ctx, actor, memberID, recovery); !errors.Is(err, ErrStaleRevision) {
+		t.Fatalf("old recovery after later cycle = %v", err)
+	}
+}
+
+func TestManagedRecoverFenceAfterReleaseCancelsPending(t *testing.T) {
+	room := newRoomFixture(t)
+	actor := installManagedServiceFixture(t, room)
+	agent := mustAttachAgent(t, room, "managed-recovery-after-release")
+	mustAdvertiseMethod(t, room, agent, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
+	memberID := agent.Member.ID
+	if _, err := room.repo.ManagedFence(room.ctx, actor, memberID, ManagedFenceRequest{ExpectedRevision: 0, OperationToken: "pause-original"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.ManagedRelease(room.ctx, actor, memberID, ManagedFenceRequest{ExpectedRevision: 1, OperationToken: "pause-original"}); err != nil {
+		t.Fatal(err)
+	}
+	executing := sendPendingToAttachedAgent(t, room, agent, "managed-recovery-executing")
+	if started, err := room.repo.StartDelivery(room.ctx, agent.Issued.Handle, executing.ID, StartDeliveryRequest{ExpectedRevision: 1}); err != nil || started.Disposition != StartDeliveryExecute {
+		t.Fatalf("start before recovery = %#v, %v", started, err)
+	}
+	pending := sendPendingToAttachedAgent(t, room, agent, "managed-recovery-pending")
+	recovery := ManagedFenceRecoveryRequest{ExpectedRevision: 1, OperationToken: "pause-original", RecoveryToken: "pause-recovery"}
+	got, err := room.repo.ManagedRecoverFence(room.ctx, actor, memberID, recovery)
+	if err != nil || got.Fence.State != "fenced" || got.Fence.Revision != 3 || got.Fence.OperationToken != recovery.RecoveryToken || got.CancelledDeliveries != 1 {
+		t.Fatalf("recover released fence = %#v, %v", got, err)
+	}
+	if cancelled, err := room.repo.GetDelivery(room.ctx, pending.ID); err != nil || cancelled.State != DeliveryCancelled || cancelled.TerminalCode != "worker_paused" {
+		t.Fatalf("pending after recovery = %#v, %v", cancelled, err)
+	}
+	if stillExecuting, err := room.repo.GetDelivery(room.ctx, executing.ID); err != nil || stillExecuting.State != DeliveryExecuting {
+		t.Fatalf("executing after recovery = %#v, %v", stillExecuting, err)
+	}
+	if replay, err := room.repo.ManagedRecoverFence(room.ctx, actor, memberID, recovery); err != nil || !replay.Replayed || replay.CancelledDeliveries != 0 {
+		t.Fatalf("recovery replay = %#v, %v", replay, err)
+	}
+}
+
+func TestManagedReleaseAndRecoverCommitOrder(t *testing.T) {
+	for iteration := 0; iteration < 20; iteration++ {
+		room := newRoomFixture(t)
+		actor := installManagedServiceFixture(t, room)
+		agent := mustAttachAgent(t, room, "managed-release-recover-race")
+		memberID := agent.Member.ID
+		if _, err := room.repo.ManagedFence(room.ctx, actor, memberID, ManagedFenceRequest{ExpectedRevision: 0, OperationToken: "pause-original"}); err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		release := make(chan error, 1)
+		recover := make(chan error, 1)
+		go func() {
+			<-start
+			_, err := room.repo.ManagedRelease(room.ctx, actor, memberID, ManagedFenceRequest{ExpectedRevision: 1, OperationToken: "pause-original"})
+			release <- err
+		}()
+		go func() {
+			<-start
+			_, err := room.repo.ManagedRecoverFence(room.ctx, actor, memberID, ManagedFenceRecoveryRequest{
+				ExpectedRevision: 1, OperationToken: "pause-original", RecoveryToken: "pause-recovery",
+			})
+			recover <- err
+		}()
+		close(start)
+		releaseErr, recoverErr := <-release, <-recover
+		if recoverErr != nil || releaseErr != nil && !errors.Is(releaseErr, ErrStaleRevision) {
+			t.Fatalf("iteration %d release=%v recover=%v", iteration, releaseErr, recoverErr)
+		}
+		fence, err := room.repo.ManagedFenceStatus(room.ctx, actor, memberID)
+		if err != nil || fence.State != "fenced" || fence.OperationToken != "pause-recovery" || (fence.Revision != 2 && fence.Revision != 3) {
+			t.Fatalf("iteration %d unsafe fence=%#v err=%v", iteration, fence, err)
+		}
+	}
+}
+
 func TestManagedFenceRechecksCurrentServiceGeneration(t *testing.T) {
 	room := newRoomFixture(t)
 	actor := installManagedServiceFixture(t, room)

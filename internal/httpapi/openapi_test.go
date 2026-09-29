@@ -70,6 +70,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/managed/members/{member_id}/delivery-fence":     {"get"},
 		"/v1/managed/members/{member_id}:fence-deliveries":   {"post"},
 		"/v1/managed/members/{member_id}:release-deliveries": {"post"},
+		"/v1/managed/members/{member_id}:recover-deliveries": {"post"},
 		"/v1/messages/{message_id}/deliveries":               {"post"},
 		"/v1/deliveries":                                     {"get"},
 		"/v1/deliveries/{delivery_id}":                       {"get"},
