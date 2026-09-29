@@ -411,6 +411,41 @@ WHERE channel_id = ? AND member_id = ?`, 1, room.boot.Global.ID, worker.Member.I
 	}
 }
 
+func TestInstructionEmptyTextUsesOrdinaryRevisionedUpdate(t *testing.T) {
+	room := newRoomFixture(t)
+	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "instructions", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial, err := room.repo.UpdateInstruction(room.ctx, room.actor, channel.ID, 0, "")
+	if err != nil || initial.Text != "" || initial.Revision != 1 {
+		t.Fatalf("initial empty instruction = %#v, %v", initial, err)
+	}
+	set, err := room.repo.UpdateInstruction(room.ctx, room.actor, channel.ID, initial.Revision, "Review this")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := room.repo.UpdateInstruction(room.ctx, room.actor, channel.ID, set.Revision, "")
+	if err != nil || cleared.Text != "" || cleared.Revision != set.Revision+1 {
+		t.Fatalf("cleared instruction = %#v, %v", cleared, err)
+	}
+	stored, err := room.repo.GetInstruction(room.ctx, channel.ID)
+	if err != nil || stored != cleared {
+		t.Fatalf("stored instruction = %#v, %v; want %#v", stored, err, cleared)
+	}
+	if _, err := room.repo.UpdateInstruction(room.ctx, room.actor, channel.ID, set.Revision, "stale"); !errors.Is(err, ErrStaleRevision) {
+		t.Fatalf("stale update after clear = %v", err)
+	}
+	if _, err := room.repo.UpdateInstruction(room.ctx, room.actor, channel.ID, cleared.Revision, " \t "); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("whitespace-only update = %v", err)
+	}
+	if _, err := room.repo.UpdateInstruction(room.ctx, room.actor, channel.ID, cleared.Revision, string([]byte{0xff})); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("invalid UTF-8 update = %v", err)
+	}
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM durable_events
+WHERE event_type = 'channel.instructions.updated' AND affected_entity_id = ?`, 3, channel.ID)
+}
+
 func TestDismissalResolvesDeliveriesAndPreservesHistory(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "delivery-dismissal")

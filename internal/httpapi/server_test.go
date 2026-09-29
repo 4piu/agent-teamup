@@ -288,6 +288,53 @@ func TestRoomResourcesMessageReplayAndOwnInbox(t *testing.T) {
 	}
 }
 
+func TestInstructionEmptyTextHTTPUpdate(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	handle, _ := bootstrapOperator(t, fixture, true)
+	created := fixture.request(http.MethodPost, "/v1/channels", `{"name":"instructions"}`, handle, nil)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create channel status=%d body=%s", created.Code, created.Body.String())
+	}
+	var channel channelDocument
+	decodeResponse(t, created, &channel)
+	path := "/v1/channels/" + channel.ID + "/instructions"
+	set := fixture.request(http.MethodPut, path, `{"expected_revision":0,"text":"Review this"}`, handle, nil)
+	if set.Code != http.StatusOK {
+		t.Fatalf("set instruction status=%d body=%s", set.Code, set.Body.String())
+	}
+	var current instructionDocument
+	decodeResponse(t, set, &current)
+	clear := fixture.request(http.MethodPut, path, fmt.Sprintf(`{"expected_revision":%d,"text":""}`, current.Revision), handle, nil)
+	if clear.Code != http.StatusOK {
+		t.Fatalf("clear instruction status=%d body=%s", clear.Code, clear.Body.String())
+	}
+	var cleared instructionDocument
+	decodeResponse(t, clear, &cleared)
+	if cleared.Text != "" || cleared.Revision != current.Revision+1 {
+		t.Fatalf("cleared instruction = %#v", cleared)
+	}
+	got := fixture.request(http.MethodGet, path, "", handle, nil)
+	var stored instructionDocument
+	decodeResponse(t, got, &stored)
+	if got.Code != http.StatusOK || stored != cleared {
+		t.Fatalf("stored instruction status=%d value=%#v; want %#v", got.Code, stored, cleared)
+	}
+	for _, body := range []string{
+		`{"expected_revision":2}`,
+		`{"expected_revision":2,"text":null}`,
+		`{"expected_revision":2,"text":" \t "}`,
+	} {
+		response := fixture.request(http.MethodPut, path, body, handle, nil)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("invalid instruction body=%s status=%d response=%s", body, response.Code, response.Body.String())
+		}
+	}
+	stale := fixture.request(http.MethodPut, path, `{"expected_revision":1,"text":""}`, handle, nil)
+	if stale.Code != http.StatusConflict {
+		t.Fatalf("stale clear status=%d body=%s", stale.Code, stale.Body.String())
+	}
+}
+
 func TestPhaseARouteConformanceMatrix(t *testing.T) {
 	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
 	operator, humanID := bootstrapOperator(t, fixture, true)

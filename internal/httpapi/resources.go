@@ -316,8 +316,8 @@ func (server *Server) putCohort(writer http.ResponseWriter, request *http.Reques
 }
 
 type instructionUpdateRequest struct {
-	ExpectedRevision *int64 `json:"expected_revision"`
-	Text             string `json:"text"`
+	ExpectedRevision *int64  `json:"expected_revision"`
+	Text             *string `json:"text"`
 }
 
 func (server *Server) getInstruction(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
@@ -335,11 +335,12 @@ func (server *Server) putInstruction(writer http.ResponseWriter, request *http.R
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	if body.ExpectedRevision == nil || *body.ExpectedRevision < 0 || strings.TrimSpace(body.Text) == "" || len(body.Text) > maxInstructionBytes || !utf8.ValidString(body.Text) {
+	if body.ExpectedRevision == nil || *body.ExpectedRevision < 0 || body.Text == nil ||
+		(*body.Text != "" && strings.TrimSpace(*body.Text) == "") || len(*body.Text) > maxInstructionBytes || !utf8.ValidString(*body.Text) {
 		writeError(writer, invalidRequest(errors.New("invalid instruction revision or text")))
 		return
 	}
-	value, err := server.repository.UpdateInstruction(request.Context(), actor, request.PathValue("channel_id"), *body.ExpectedRevision, body.Text)
+	value, err := server.repository.UpdateInstruction(request.Context(), actor, request.PathValue("channel_id"), *body.ExpectedRevision, *body.Text)
 	if err != nil {
 		writeError(writer, mapError(err))
 		return

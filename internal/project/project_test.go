@@ -88,6 +88,61 @@ func TestDiscoveryChoosesMostSpecificBinding(t *testing.T) {
 	assertSameProject(t, got, innerProject)
 }
 
+func TestInitUsesExactSelectedNonGitDirectory(t *testing.T) {
+	ctx := context.Background()
+	outer := filepath.Join(t.TempDir(), "outer")
+	selected := filepath.Join(outer, "nested")
+	mustMkdirAll(t, selected)
+
+	initialized, err := Init(ctx, selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if initialized.Root != selected {
+		t.Fatalf("root = %q, want %q", initialized.Root, selected)
+	}
+	if initialized.BindingPath != filepath.Join(selected, ".teamup", "project.json") {
+		t.Fatalf("binding path = %q, want binding under selected directory", initialized.BindingPath)
+	}
+	if _, err := os.Lstat(filepath.Join(outer, ".teamup")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("outer .teamup exists or cannot be inspected: %v", err)
+	}
+	_, err = Discover(ctx, outer)
+	var notFound *NotFoundError
+	if !errors.As(err, &notFound) {
+		t.Fatalf("outer discovery = %v, want not found", err)
+	}
+	got, err := Discover(ctx, selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSameProject(t, got, initialized)
+}
+
+func TestInitResolvesSelectedDirectorySymlink(t *testing.T) {
+	ctx := context.Background()
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	mustMkdirAll(t, real)
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+
+	initialized, err := Init(ctx, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if initialized.Root != real || initialized.BindingPath != filepath.Join(real, ".teamup", "project.json") {
+		t.Fatalf("project = %#v, want canonical selected directory %q", initialized, real)
+	}
+	throughReal, err := Discover(ctx, real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSameProject(t, throughReal, initialized)
+}
+
 func TestInitIsIdempotentAndUsesPrivatePermissions(t *testing.T) {
 	ctx := context.Background()
 	root := filepath.Join(t.TempDir(), "project")
@@ -289,21 +344,6 @@ func TestNotFoundIsTyped(t *testing.T) {
 	}
 }
 
-func TestGitFailureClassificationIsFailClosed(t *testing.T) {
-	if !isNotGitRepository([]byte("fatal: not a git repository (or any of the parent directories): .git\n")) {
-		t.Fatal("explicit not-a-repository diagnostic was not classified as absent")
-	}
-	for _, stderr := range []string{
-		"fatal: detected dubious ownership in repository",
-		"fatal: unsafe repository",
-		"fatal: cannot open .git/FETCH_HEAD: Permission denied",
-	} {
-		if isNotGitRepository([]byte(stderr)) {
-			t.Fatalf("genuine Git failure %q was classified as absent", stderr)
-		}
-	}
-}
-
 func TestGitIndependentCloneDoesNotInheritBinding(t *testing.T) {
 	requireGit(t)
 	ctx := context.Background()
@@ -332,7 +372,7 @@ func TestGitIndependentCloneDoesNotInheritBinding(t *testing.T) {
 	}
 }
 
-func TestGitInitUsesIgnoredProjectDirectory(t *testing.T) {
+func TestGitInitUsesSelectedNestedDirectory(t *testing.T) {
 	requireGit(t)
 	ctx := context.Background()
 	repository := filepath.Join(t.TempDir(), "repository")
@@ -344,9 +384,15 @@ func TestGitInitUsesIgnoredProjectDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPath := filepath.Join(repository, ".teamup", "project.json")
+	wantPath := filepath.Join(nested, ".teamup", "project.json")
 	if project.BindingPath != wantPath {
 		t.Fatalf("binding path = %q, want %q", project.BindingPath, wantPath)
+	}
+	if project.Root != nested {
+		t.Fatalf("root = %q, want %q", project.Root, nested)
+	}
+	if _, err := os.Lstat(filepath.Join(repository, ".teamup")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("repository-root .teamup exists or cannot be inspected: %v", err)
 	}
 	command := exec.Command("git", "-C", repository, "status", "--porcelain", "--untracked-files=all")
 	output, err := command.Output()
@@ -386,11 +432,11 @@ func TestGitLinkedWorktreesUseIndependentBindings(t *testing.T) {
 	if linkedProject.Binding.ProjectID == mainProject.Binding.ProjectID {
 		t.Fatalf("linked ID = %q, unexpectedly matches main ID", linkedProject.Binding.ProjectID)
 	}
-	wantLinkedPath := filepath.Join(linked, ".teamup", "project.json")
+	wantLinkedPath := filepath.Join(nested, ".teamup", "project.json")
 	if linkedProject.BindingPath != wantLinkedPath {
 		t.Fatalf("linked binding = %q, want %q", linkedProject.BindingPath, wantLinkedPath)
 	}
-	wantLinkedRoot, err := canonicalExistingDirectory(linked)
+	wantLinkedRoot, err := canonicalExistingDirectory(nested)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,11 +451,7 @@ func TestGitLegacyBindingIsIgnored(t *testing.T) {
 	repository := filepath.Join(t.TempDir(), "repository")
 	initGitRepository(t, repository)
 
-	git, err := inspectGit(ctx, repository)
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacyPath := filepath.Join(git.commonDir, "teamup", "project.json")
+	legacyPath := filepath.Join(repository, ".git", "teamup", "project.json")
 	legacy := Binding{FormatVersion: 1, ProjectID: deterministicProjectID(t, 0x33)}
 	writeBinding(t, legacyPath, legacy)
 
@@ -434,11 +476,7 @@ func TestLinkedWorktreeDoesNotClaimLegacySharedBinding(t *testing.T) {
 	base := t.TempDir()
 	repository := filepath.Join(base, "repository")
 	initGitRepository(t, repository)
-	git, err := inspectGit(ctx, repository)
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacyPath := filepath.Join(git.commonDir, "teamup", "project.json")
+	legacyPath := filepath.Join(repository, ".git", "teamup", "project.json")
 	legacy := Binding{FormatVersion: 1, ProjectID: deterministicProjectID(t, 0x3a)}
 	writeBinding(t, legacyPath, legacy)
 
@@ -473,12 +511,8 @@ func TestGitProjectBindingWinsOverLegacyLocation(t *testing.T) {
 	repository := filepath.Join(t.TempDir(), "repository")
 	initGitRepository(t, repository)
 
-	git, err := inspectGit(ctx, repository)
-	if err != nil {
-		t.Fatal(err)
-	}
 	canonicalPath := filepath.Join(repository, ".teamup", "project.json")
-	legacyPath := filepath.Join(git.commonDir, "teamup", "project.json")
+	legacyPath := filepath.Join(repository, ".git", "teamup", "project.json")
 	canonical := Binding{FormatVersion: 1, ProjectID: deterministicProjectID(t, 0x44)}
 	legacy := Binding{FormatVersion: 1, ProjectID: deterministicProjectID(t, 0x55)}
 	writeBinding(t, canonicalPath, canonical)

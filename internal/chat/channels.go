@@ -297,8 +297,8 @@ func (r *Repository) UpdateInstruction(
 	expectedRevision int64,
 	text string,
 ) (Instruction, error) {
-	if strings.TrimSpace(text) == "" || !utf8.ValidString(text) || len(text) > maxInstructionBytes {
-		return Instruction{}, fmt.Errorf("%w: instruction text is empty, invalid, or too large", ErrInvalidRequest)
+	if (text != "" && strings.TrimSpace(text) == "") || !utf8.ValidString(text) || len(text) > maxInstructionBytes {
+		return Instruction{}, fmt.Errorf("%w: instruction text is blank, invalid, or too large", ErrInvalidRequest)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

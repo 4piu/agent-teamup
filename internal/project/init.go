@@ -15,18 +15,10 @@ const projectIgnoreContents = "*\n"
 
 // Init creates or reuses the binding for selectedRoot. Publication is atomic
 // and never replaces an existing file.
-func Init(ctx context.Context, selectedRoot string) (Project, error) {
+func Init(_ context.Context, selectedRoot string) (Project, error) {
 	root, err := canonicalExistingDirectory(selectedRoot)
 	if err != nil {
 		return Project{}, &InvalidError{Path: selectedRoot, Err: err}
-	}
-	git, err := inspectGit(ctx, root)
-	if err != nil {
-		return Project{}, &InvalidError{Path: root, Err: err}
-	}
-
-	if git != nil {
-		root = git.worktreeTop
 	}
 	target := filepath.Join(root, ".teamup", "project.json")
 
