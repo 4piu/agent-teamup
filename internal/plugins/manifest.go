@@ -129,7 +129,7 @@ func validateRequiredFields(data []byte) error {
 	}
 	for _, name := range []string{
 		"manifest_version", "plugin_id", "component_kind", "display_name", "plugin_version",
-		"protocol", "entrypoint", "startup_modes", "requested_permissions", "operations",
+		"protocol", "entrypoint", "operations",
 	} {
 		if _, present := root[name]; !present {
 			return fmt.Errorf("required field %q is missing", name)
@@ -192,31 +192,11 @@ func validateManifest(manifest *Manifest) error {
 	if err := validateEntrypoint(manifest.Entrypoint); err != nil {
 		return err
 	}
-	if err := validateStartupModes(manifest.ComponentKind, manifest.StartupModes); err != nil {
-		return err
-	}
-	if err := validatePermissions(manifest.ComponentKind, manifest.RequestedPermissions); err != nil {
-		return err
-	}
 	if err := validateManagedAdapters(manifest.ComponentKind, manifest.ManagedAdapters); err != nil {
 		return err
 	}
 	if err := validateOperations(manifest.ComponentKind, manifest.Operations); err != nil {
 		return err
-	}
-	if manifest.ComponentKind == ComponentService {
-		permissions := make(map[Permission]struct{}, len(manifest.RequestedPermissions))
-		for _, permission := range manifest.RequestedPermissions {
-			permissions[permission] = struct{}{}
-		}
-		if _, present := permissions[PermissionServicePublish]; !present {
-			return errors.New("services must request service.publish")
-		}
-		if len(manifest.Operations) != 0 {
-			if _, present := permissions[PermissionServiceCommands]; !present {
-				return errors.New("services declaring operations must request service.commands")
-			}
-		}
 	}
 	if manifest.ResourceDisclosures != nil {
 		canonical, err := canonicalJSONObject(manifest.ResourceDisclosures, MaxManifestBytes)
@@ -247,54 +227,6 @@ func validateEntrypoint(entrypoint Entrypoint) error {
 		if total > MaxEntrypointArgsBytes {
 			return fmt.Errorf("entrypoint.arguments exceeds %d total bytes", MaxEntrypointArgsBytes)
 		}
-	}
-	return nil
-}
-
-func validateStartupModes(kind ComponentKind, modes []StartupMode) error {
-	if modes == nil || len(modes) == 0 {
-		return errors.New("startup_modes must be a non-empty array")
-	}
-	seen := make(map[StartupMode]struct{}, len(modes))
-	for _, mode := range modes {
-		switch mode {
-		case StartupManual:
-		case StartupWithProject:
-			if kind != ComponentService {
-				return errors.New("with_project startup is supported only for services")
-			}
-		default:
-			return fmt.Errorf("unsupported startup mode %q", mode)
-		}
-		if _, exists := seen[mode]; exists {
-			return fmt.Errorf("duplicate startup mode %q", mode)
-		}
-		seen[mode] = struct{}{}
-	}
-	return nil
-}
-
-func validatePermissions(kind ComponentKind, permissions []Permission) error {
-	if permissions == nil {
-		return errors.New("requested_permissions is required")
-	}
-	if len(permissions) > MaxPermissions {
-		return fmt.Errorf("requested_permissions exceeds %d items", MaxPermissions)
-	}
-	if kind != ComponentService && len(permissions) != 0 {
-		return errors.New("only services may request Teamup API permissions")
-	}
-	seen := make(map[Permission]struct{}, len(permissions))
-	for _, permission := range permissions {
-		switch permission {
-		case PermissionServicePublish, PermissionServiceCommands, PermissionRoomRead, PermissionEventsRead, PermissionBridgeMessages:
-		default:
-			return fmt.Errorf("unsupported requested permission %q", permission)
-		}
-		if _, exists := seen[permission]; exists {
-			return fmt.Errorf("duplicate requested permission %q", permission)
-		}
-		seen[permission] = struct{}{}
 	}
 	return nil
 }

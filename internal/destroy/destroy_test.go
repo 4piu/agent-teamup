@@ -430,9 +430,8 @@ func testManagedBundle(t *testing.T, version string) string {
 	manifest := map[string]any{
 		"manifest_version": plugins.ManifestVersion, "plugin_id": "fixture.service", "component_kind": "service",
 		"display_name": "Fixture Service", "plugin_version": version,
-		"protocol":      map[string]any{"min": plugins.PluginProtocolVersion, "max": plugins.PluginProtocolVersion},
-		"entrypoint":    map[string]any{"executable": "fixture-service", "arguments": []string{}},
-		"startup_modes": []string{"manual"}, "requested_permissions": []string{"service.publish"},
+		"protocol":   map[string]any{"min": plugins.PluginProtocolVersion, "max": plugins.PluginProtocolVersion},
+		"entrypoint": map[string]any{"executable": "fixture-service", "arguments": []string{}},
 		"operations": []any{},
 	}
 	data, err := json.Marshal(manifest)

@@ -52,7 +52,7 @@ type externalSSEEvent struct {
 	Data  json.RawMessage `json:"data"`
 }
 
-func startExternalBridgeFixture(t *testing.T, harness *conformanceHarness, project, suffix string, permissions ...string) *externalBridgeFixture {
+func startExternalBridgeFixture(t *testing.T, harness *conformanceHarness, project, suffix string) *externalBridgeFixture {
 	t.Helper()
 	pluginID := "fixture.bridge-" + suffix
 	directory := filepath.Join(harness.root, pluginID)
@@ -69,11 +69,6 @@ func startExternalBridgeFixture(t *testing.T, harness *conformanceHarness, proje
 		t.Fatal(err)
 	}
 	manifest["plugin_id"] = pluginID
-	requested := []any{"service.publish"}
-	for _, permission := range permissions {
-		requested = append(requested, permission)
-	}
-	manifest["requested_permissions"] = requested
 	manifestData, err = json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -233,61 +228,26 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 	}
 	channelID, _ := channels[0].(map[string]any)["id"].(string)
 
-	all := startExternalBridgeFixture(t, harness, project, "all", "room.read", "events.read", "bridge.messages")
+	all := startExternalBridgeFixture(t, harness, project, "all")
 	waitServiceAvailability(t, api, operator, all.serviceID, "ready")
 
-	t.Run("exact permission separation", func(t *testing.T) {
-		room := startExternalBridgeFixture(t, harness, project, "room", "room.read")
-		events := startExternalBridgeFixture(t, harness, project, "events", "events.read")
-		bridge := startExternalBridgeFixture(t, harness, project, "messages", "bridge.messages")
-		none := startExternalBridgeFixture(t, harness, project, "none")
-		for _, fixture := range []*externalBridgeFixture{room, events, bridge, none} {
-			waitServiceAvailability(t, api, operator, fixture.serviceID, "ready")
+	t.Run("enabled services share room APIs but retain distinct identities", func(t *testing.T) {
+		other := startExternalBridgeFixture(t, harness, project, "other")
+		waitServiceAvailability(t, api, operator, other.serviceID, "ready")
+		if got := other.request(externalWireRequest{Method: http.MethodGet, Path: "/v1/snapshot"}).Status; got != http.StatusOK {
+			t.Fatalf("enabled service snapshot status=%d", got)
 		}
-
-		if got := room.request(externalWireRequest{Method: http.MethodGet, Path: "/v1/snapshot"}).Status; got != http.StatusOK {
-			t.Fatalf("room.read snapshot status=%d", got)
+		input := externalWireRequest{Method: http.MethodPost, Path: "/v1/bridge/messages",
+			Headers: map[string]string{"Idempotency-Key": "shared-key"}, Body: bridgeMessageBody(channelID, []string{humanID}, "shared authority", false)}
+		first := other.request(input)
+		second := all.request(input)
+		if first.Status != http.StatusCreated || second.Status != http.StatusCreated {
+			t.Fatalf("service-scoped admission statuses=%d,%d", first.Status, second.Status)
 		}
-		bridgeInput := externalWireRequest{Method: http.MethodPost, Path: "/v1/bridge/messages",
-			Headers: map[string]string{"Idempotency-Key": "permission-probe"}, Body: bridgeMessageBody(channelID, []string{humanID}, "permission", false)}
-		if got := room.request(bridgeInput).Status; got != http.StatusForbidden {
-			t.Fatalf("room.read implied bridge.messages: %d", got)
-		}
-		if got := bridge.request(externalWireRequest{Method: http.MethodGet, Path: "/v1/snapshot"}).Status; got != http.StatusForbidden {
-			t.Fatalf("bridge.messages implied room.read: %d", got)
-		}
-		bridgeCreated := bridge.request(bridgeInput)
-		if bridgeCreated.Status != http.StatusCreated {
-			t.Fatalf("bridge.messages create status=%d", bridgeCreated.Status)
-		}
-		allCreated := all.request(bridgeInput)
-		if allCreated.Status != http.StatusCreated {
-			t.Fatalf("service-scoped same key status=%d", allCreated.Status)
-		}
-		bridgeMessage := decodeExternalObject(t, bridgeCreated.Body)["message"].(map[string]any)
-		allMessage := decodeExternalObject(t, allCreated.Body)["message"].(map[string]any)
-		if bridgeMessage["id"] == allMessage["id"] {
-			t.Fatalf("distinct services shared an idempotency result: %#v", bridgeMessage)
-		}
-		if got := none.request(externalWireRequest{Method: http.MethodGet, Path: "/v1/snapshot"}).Status; got != http.StatusForbidden {
-			t.Fatalf("service.publish implied room.read: %d", got)
-		}
-		for _, fixture := range []*externalBridgeFixture{room, bridge, none} {
-			response := fixture.request(externalWireRequest{Method: http.MethodGet, Path: "/v1/events?after_sequence=0",
-				Headers: map[string]string{"Accept": "text/event-stream"}})
-			if response.Status != http.StatusForbidden {
-				t.Fatalf("%s reached event stream without events.read: %d", fixture.pluginID, response.Status)
-			}
-		}
-		var stream map[string]any
-		if controlStatus := events.control("/control/sse", map[string]any{"path": "/v1/events?after_sequence=0", "count": 1}, &stream); controlStatus != http.StatusOK {
-			t.Fatalf("events.read SSE control status=%d response=%#v", controlStatus, stream)
-		}
-		if got := events.request(externalWireRequest{Method: http.MethodGet, Path: "/v1/snapshot"}).Status; got != http.StatusForbidden {
-			t.Fatalf("events.read implied room.read: %d", got)
-		}
-		if got := events.request(bridgeInput).Status; got != http.StatusForbidden {
-			t.Fatalf("events.read implied bridge.messages: %d", got)
+		firstMessage := decodeExternalObject(t, first.Body)["message"].(map[string]any)
+		secondMessage := decodeExternalObject(t, second.Body)["message"].(map[string]any)
+		if firstMessage["id"] == secondMessage["id"] {
+			t.Fatal("distinct services shared an idempotency result")
 		}
 	})
 
@@ -518,7 +478,7 @@ func TestR7DExternalBridgeGenerationFencing(t *testing.T) {
 	harness.run(t, project, "server", "up", "-d")
 	api := harness.api(t, project)
 	operator := api.operator()
-	fixture := startExternalBridgeFixture(t, harness, project, "fence", "room.read", "events.read", "bridge.messages")
+	fixture := startExternalBridgeFixture(t, harness, project, "fence")
 	waitServiceAvailability(t, api, operator, fixture.serviceID, "ready")
 
 	// Restart fences the old generation before its signal cleanup probe and
@@ -589,7 +549,7 @@ func TestR7DExternalBridgeSSEDoesNotRenewLeaseOrPresence(t *testing.T) {
 	}
 	channelID := channelValues[0].(map[string]any)["id"].(string)
 
-	fixture := startExternalBridgeFixture(t, harness, project, "expiry", "room.read", "events.read")
+	fixture := startExternalBridgeFixture(t, harness, project, "expiry")
 	waitServiceAvailability(t, api, operator, fixture.serviceID, "ready")
 	snapshotResponse := fixture.request(externalWireRequest{Method: http.MethodGet, Path: "/v1/snapshot"})
 	if snapshotResponse.Status != http.StatusOK {
@@ -668,70 +628,5 @@ func TestR7DExternalBridgeSSEDoesNotRenewLeaseOrPresence(t *testing.T) {
 	status, member := api.request(http.MethodGet, "/v1/members/"+humanID, nil, operator)
 	if status != http.StatusOK || member["online"] != false {
 		t.Fatalf("service/SSE created human presence status=%d member=%#v", status, member)
-	}
-}
-
-func TestR7DBridgePermissionExpansionRequiresReapproval(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping external bridge fixture")
-	}
-	harness := newConformanceHarness(t)
-	project := harness.project(t, "bridge-reapproval")
-	harness.run(t, project, "server", "up", "-d")
-	api := harness.api(t, project)
-	operator := api.operator()
-	status, members := api.request(http.MethodGet, "/v1/members", nil, operator)
-	memberValues, _ := members["members"].([]any)
-	if status != http.StatusOK || len(memberValues) != 1 {
-		t.Fatalf("members status=%d response=%#v", status, members)
-	}
-	humanID := memberValues[0].(map[string]any)["id"].(string)
-	status, channels := api.request(http.MethodGet, "/v1/channels", nil, operator)
-	channelValues, _ := channels["channels"].([]any)
-	if status != http.StatusOK || len(channelValues) != 1 {
-		t.Fatalf("channels status=%d response=%#v", status, channels)
-	}
-	channelID := channelValues[0].(map[string]any)["id"].(string)
-	fixture := startExternalBridgeFixture(t, harness, project, "reapproval", "room.read")
-	waitServiceAvailability(t, api, operator, fixture.serviceID, "ready")
-	input := externalWireRequest{Method: http.MethodPost, Path: "/v1/bridge/messages",
-		Headers: map[string]string{"Idempotency-Key": "after-reapproval"},
-		Body:    bridgeMessageBody(channelID, []string{humanID}, "approved later", false)}
-	if got := fixture.request(input).Status; got != http.StatusForbidden {
-		t.Fatalf("unapproved bridge status=%d", got)
-	}
-	mutateExternalManifest(t, fixture.manifestPath, func(document map[string]any) {
-		document["requested_permissions"] = []any{"service.publish", "room.read", "bridge.messages"}
-	})
-	observed := decodeObject(t, harness.run(t, project, "plugin", "status", fixture.pluginID, "--json"))
-	plugin, _ := observed["plugin"].(map[string]any)
-	if plugin["state"] != "active" || plugin["service_availability"] != "ready" {
-		t.Fatalf("changing the source bundle affected the installed service: %#v", observed)
-	}
-	// Changing source files cannot grant permission to the installed service.
-	if got := fixture.request(input).Status; got != http.StatusForbidden {
-		t.Fatalf("unapproved expansion status=%d", got)
-	}
-	install := exec.Command(harness.manager, "install", filepath.Dir(fixture.manifestPath))
-	install.Dir, install.Env = project, harness.env
-	if output, err := install.CombinedOutput(); err == nil {
-		t.Fatalf("replaced an enabled service: %s", output)
-	}
-	harness.run(t, project, "plugin", "disable", fixture.pluginID, "--json")
-	fixture.stop()
-	harness.installBundle(t, project, fixture.manifestPath)
-	harness.run(t, project, "plugin", "enable", fixture.pluginID, "--json")
-	waitServiceAvailability(t, api, operator, fixture.serviceID, "ready")
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		response, err := fixture.client.Post("http://fixture.local/control/request", "application/json", bytes.NewReader([]byte(`{"method":"GET","path":"/v1/snapshot"}`)))
-		if err == nil {
-			response.Body.Close()
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if got := fixture.request(input).Status; got != http.StatusCreated {
-		t.Fatalf("reapproved bridge status=%d", got)
 	}
 }

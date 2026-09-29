@@ -126,16 +126,11 @@ func TestR6InstalledBundleIsIndependentOfSource(t *testing.T) {
 	}
 	mutateExternalManifest(t, manifestPath, func(document map[string]any) {
 		document["plugin_version"] = "1.1.0"
-		document["requested_permissions"] = []any{"service.commands", "service.publish", "room.read"}
 	})
 	unchanged := decodeObject(t, harness.run(t, project, "plugin", "status", "fixture.service", "--json"))
 	unchangedPlugin, _ := unchanged["plugin"].(map[string]any)
 	if unchangedPlugin["state"] != "registered" || unchangedPlugin["observed_version"] != "1.0.0" {
 		t.Fatalf("source mutation changed immutable installed bundle: %#v", unchanged)
-	}
-	permissions, _ := unchangedPlugin["requested_permissions"].([]any)
-	if !stringArrayEquals(permissions, []string{"service.commands", "service.publish"}) {
-		t.Fatalf("source permission expansion changed installed bundle: %#v", unchanged)
 	}
 
 	mutateExternalManifest(t, manifestPath, func(document map[string]any) {
@@ -782,7 +777,7 @@ func TestR6ProjectPluginEnablementCheckpoint(t *testing.T) {
 		t.Fatalf("enabled services = %#v", snapshot["enabled_services"])
 	}
 	service, _ := services[0].(map[string]any)
-	if service["plugin_id"] != "fixture.service" || service["service_id"] != plugin["service_id"] || service["startup_mode"] != "with_project" {
+	if service["plugin_id"] != "fixture.service" || service["service_id"] != plugin["service_id"] {
 		t.Fatalf("enabled service projection = %#v", service)
 	}
 	serviceID, _ := plugin["service_id"].(string)

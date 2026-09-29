@@ -12,10 +12,6 @@
     "executable": "teamup-webui",
     "arguments": []
   },
-  "startup_modes": [
-    "manual"
-  ],
-  "requested_permissions": [],
   "operations": [],
   "resource_disclosures": {
     "network": "Binds only an ephemeral IPv4 127.0.0.1 listener and talks to the selected project's Unix socket.",

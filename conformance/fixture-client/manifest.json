@@ -15,10 +15,6 @@
       "exit"
     ]
   },
-  "startup_modes": [
-    "manual"
-  ],
-  "requested_permissions": [],
   "operations": [],
   "resource_disclosures": {
     "network": "Fixture performs no network access.",

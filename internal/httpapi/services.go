@@ -19,8 +19,8 @@ type ServiceDirectory interface {
 }
 
 type ServiceAuthentication interface {
-	AuthenticateService(context.Context, session.Credential, plugins.Permission) (plugins.ServiceSession, error)
-	LookupService(context.Context, session.Credential, plugins.Permission) (plugins.ServiceSession, error)
+	AuthenticateService(context.Context, session.Credential) (plugins.ServiceSession, error)
+	LookupService(context.Context, session.Credential) (plugins.ServiceSession, error)
 }
 
 func (server *Server) listServices(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {

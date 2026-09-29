@@ -45,17 +45,3 @@ CREATE TABLE plugin_service_current_sessions (
         REFERENCES plugin_service_sessions(session_id, service_id)
         ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
-
-CREATE TABLE plugin_service_session_permissions (
-    session_id  TEXT NOT NULL
-                     REFERENCES plugin_service_sessions(session_id)
-                     ON DELETE CASCADE,
-    permission  TEXT NOT NULL
-                     CHECK (permission IN (
-                         'service.publish',
-                         'service.commands',
-                         'room.read',
-                         'events.read'
-                     )),
-    PRIMARY KEY (session_id, permission)
-) STRICT, WITHOUT ROWID;

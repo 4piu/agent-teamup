@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/internal/chat"
-	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
@@ -509,9 +508,7 @@ func (server *Server) createBridgeMessage(writer http.ResponseWriter, request *h
 		writeError(writer, mapError(err))
 		return
 	}
-	authenticated, err := server.serviceAuthentication.AuthenticateService(
-		request.Context(), credential, plugins.PermissionBridgeMessages,
-	)
+	authenticated, err := server.serviceAuthentication.AuthenticateService(request.Context(), credential)
 	if err != nil {
 		writeError(writer, mapPluginError(err))
 		return

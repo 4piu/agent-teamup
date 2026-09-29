@@ -14,17 +14,15 @@ func TestRunValidatesCompleteReleaseManifestAndExpectedIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := map[string]any{
-		"manifest_version":      2,
-		"plugin_id":             "fixture.client",
-		"component_kind":        "client",
-		"display_name":          "Fixture Client",
-		"plugin_version":        "1.2.3",
-		"protocol":              map[string]any{"min": 2, "max": 2},
-		"entrypoint":            map[string]any{"executable": "fixture-client", "arguments": []any{}},
-		"startup_modes":         []any{"manual"},
-		"requested_permissions": []any{},
-		"managed_adapters":      []any{},
-		"operations":            []any{},
+		"manifest_version": 2,
+		"plugin_id":        "fixture.client",
+		"component_kind":   "client",
+		"display_name":     "Fixture Client",
+		"plugin_version":   "1.2.3",
+		"protocol":         map[string]any{"min": 2, "max": 2},
+		"entrypoint":       map[string]any{"executable": "fixture-client", "arguments": []any{}},
+		"managed_adapters": []any{},
+		"operations":       []any{},
 	}
 	manifestPath := filepath.Join(directory, "manifest.json")
 	writeReleaseManifestFixture(t, manifestPath, base)

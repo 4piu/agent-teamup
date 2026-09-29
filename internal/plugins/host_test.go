@@ -53,7 +53,7 @@ func TestEnsurePluginConfigActiveCreatesOnlyPrivateOwnedTree(t *testing.T) {
 }
 
 func TestHostPassesSecretOnlyThroughInheritedBootstrapAndStopsOwnedProcess(t *testing.T) {
-	fixture, host, paths := newHostFixture(t, StartupManual, false, false)
+	fixture, host, paths := newHostFixture(t, false, false)
 	status, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestHostPassesSecretOnlyThroughInheritedBootstrapAndStopsOwnedProcess(t *te
 		t.Fatal("credential escaped the inherited bootstrap pipe")
 	}
 	credential := parseServiceCredential(t, document.SessionHandle)
-	if _, err := fixture.repository.AuthenticateService(context.Background(), credential, PermissionServicePublish); err != nil {
+	if _, err := fixture.repository.AuthenticateService(context.Background(), credential); err != nil {
 		t.Fatalf("authenticate running service: %v", err)
 	}
 	stopped, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID)
@@ -86,7 +86,7 @@ func TestHostPassesSecretOnlyThroughInheritedBootstrapAndStopsOwnedProcess(t *te
 	if stopped.State != RuntimeExited || stopped.Generation != status.Generation {
 		t.Fatalf("stopped process = %#v", stopped)
 	}
-	if _, err := fixture.repository.AuthenticateService(context.Background(), credential, ""); !errors.Is(err, session.ErrSessionRevoked) {
+	if _, err := fixture.repository.AuthenticateService(context.Background(), credential); !errors.Is(err, session.ErrSessionRevoked) {
 		t.Fatalf("stopped credential authentication = %v", err)
 	}
 }
@@ -108,7 +108,7 @@ func TestBootstrapEnvironmentPreservesCodexHomeButNotAmbientTeamupValues(t *test
 }
 
 func TestHostKillsUncooperativeOwnedProcessWithinGrace(t *testing.T) {
-	fixture, host, _ := newHostFixture(t, StartupManual, false, true)
+	fixture, host, _ := newHostFixture(t, false, true)
 	started, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +127,7 @@ func TestHostKillsUncooperativeOwnedProcessWithinGrace(t *testing.T) {
 }
 
 func TestHostAutomaticStartAttemptsOnceAndExplicitStartStillWorks(t *testing.T) {
-	fixture, host, paths := newHostFixture(t, StartupWithProject, true, false)
+	fixture, host, paths := newHostFixture(t, true, false)
 	if failures := host.StartAutomatic(context.Background()); len(failures) != 0 {
 		t.Fatalf("automatic start failures = %v", failures)
 	}
@@ -148,7 +148,7 @@ func TestHostAutomaticStartAttemptsOnceAndExplicitStartStillWorks(t *testing.T) 
 }
 
 func TestHostAutomaticStartFailureIsVisibleAndNotRetried(t *testing.T) {
-	fixture, host, _ := newHostFixture(t, StartupWithProject, false, false)
+	fixture, host, _ := newHostFixture(t, false, false)
 	executable := filepath.Join(filepath.Dir(fixture.manifest), "fixture-service")
 	if err := os.WriteFile(executable, []byte("not an executable format"), 0o700); err != nil {
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestHostAutomaticStartFailureIsVisibleAndNotRetried(t *testing.T) {
 }
 
 func TestHostConcurrentStartHasOneOwnedGeneration(t *testing.T) {
-	fixture, host, _ := newHostFixture(t, StartupManual, false, false)
+	fixture, host, _ := newHostFixture(t, false, false)
 	start := make(chan struct{})
 	errorsByCall := make(chan error, 2)
 	for range 2 {
@@ -202,7 +202,7 @@ func TestHostConcurrentStartHasOneOwnedGeneration(t *testing.T) {
 }
 
 func TestHostDisableSerializesWithProcessStart(t *testing.T) {
-	fixture, host, _ := newHostFixture(t, StartupManual, false, false)
+	fixture, host, _ := newHostFixture(t, false, false)
 	reachedStart := make(chan struct{})
 	releaseStart := make(chan struct{})
 	startCommand := host.startCommand
@@ -264,7 +264,7 @@ func TestHostDisableSerializesWithProcessStart(t *testing.T) {
 
 func TestHostLifecycleMutationsSerializeWithProcessStart(t *testing.T) {
 	t.Run("restart", func(t *testing.T) {
-		fixture, host, _ := newHostFixture(t, StartupManual, false, false)
+		fixture, host, _ := newHostFixture(t, false, false)
 		reachedStart, releaseStart := blockFirstHostStart(host)
 		started := make(chan struct {
 			status ProcessStatus
@@ -305,7 +305,7 @@ func TestHostLifecycleMutationsSerializeWithProcessStart(t *testing.T) {
 	})
 
 	t.Run("shutdown", func(t *testing.T) {
-		fixture, host, _ := newHostFixture(t, StartupManual, false, false)
+		fixture, host, _ := newHostFixture(t, false, false)
 		reachedStart, releaseStart := blockFirstHostStart(host)
 		started := make(chan error, 1)
 		go func() {
@@ -329,7 +329,7 @@ func TestHostLifecycleMutationsSerializeWithProcessStart(t *testing.T) {
 	})
 
 	t.Run("reap", func(t *testing.T) {
-		fixture, host, _ := newHostFixture(t, StartupManual, false, false)
+		fixture, host, _ := newHostFixture(t, false, false)
 		reachedStart, releaseStart := blockFirstHostStart(host)
 		started := make(chan struct {
 			status ProcessStatus
@@ -394,7 +394,7 @@ func assertHostMutationBlocked[T any](t *testing.T, result <-chan T, operation s
 }
 
 func TestHostForegroundRunCancellationStopsExactGeneration(t *testing.T) {
-	fixture, host, paths := newHostFixture(t, StartupManual, false, true)
+	fixture, host, paths := newHostFixture(t, false, true)
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
 	go func() {
@@ -415,7 +415,7 @@ func TestHostForegroundRunCancellationStopsExactGeneration(t *testing.T) {
 }
 
 func TestHostDisableAndLeaseExpiryStopOwnedProcesses(t *testing.T) {
-	fixture, host, _ := newHostFixture(t, StartupManual, false, false)
+	fixture, host, _ := newHostFixture(t, false, false)
 	started, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
 	if err != nil {
 		t.Fatal(err)
@@ -428,7 +428,7 @@ func TestHostDisableAndLeaseExpiryStopOwnedProcesses(t *testing.T) {
 		t.Fatal("disable did not fence and stop the owned process")
 	}
 	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ExpectedRevision: disabled.Enablement.Revision, ApprovedPermissions: projectRepositoryPermissions(),
+		ExpectedRevision: disabled.Enablement.Revision,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +449,7 @@ func TestHostDisableAndLeaseExpiryStopOwnedProcesses(t *testing.T) {
 }
 
 func TestHostShutdownHonorsCancelledDeadlineAndStillKills(t *testing.T) {
-	fixture, host, _ := newHostFixture(t, StartupManual, false, true)
+	fixture, host, _ := newHostFixture(t, false, true)
 	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +466,7 @@ func TestHostShutdownHonorsCancelledDeadlineAndStillKills(t *testing.T) {
 }
 
 func TestHostExitFenceFailsClosedAndRetriesDurably(t *testing.T) {
-	fixture, host, paths := newHostFixture(t, StartupManual, true, false)
+	fixture, host, paths := newHostFixture(t, true, false)
 	if _, err := fixture.store.DB().Exec(`CREATE TRIGGER reject_service_fence
 BEFORE DELETE ON plugin_service_current_sessions
 BEGIN SELECT RAISE(ABORT, 'fence unavailable'); END`); err != nil {
@@ -476,7 +476,7 @@ BEGIN SELECT RAISE(ABORT, 'fence unavailable'); END`); err != nil {
 	waitProcessState(t, host, projectRepositoryPluginID, RuntimeExited)
 	document := readHostBootstrap(t, paths.bootstrap)
 	credential := parseServiceCredential(t, document.SessionHandle)
-	if _, err := fixture.repository.AuthenticateService(context.Background(), credential, ""); !errors.Is(err, session.ErrSessionRevoked) {
+	if _, err := fixture.repository.AuthenticateService(context.Background(), credential); !errors.Is(err, session.ErrSessionRevoked) {
 		t.Fatalf("failed durable fence did not fail closed in memory: %v", err)
 	}
 	if _, err := fixture.store.DB().Exec("DROP TRIGGER reject_service_fence"); err != nil {
@@ -496,9 +496,9 @@ WHERE session_id = ?`, documentSessionID(t, fixture, document.ServiceID)).Scan(&
 }
 
 func TestServicePublicationIsAuthenticatedManifestBoundedAndFresh(t *testing.T) {
-	fixture, host, paths := newHostFixture(t, StartupManual, false, false)
+	fixture, host, paths := newHostFixture(t, false, false)
 	mutateStatusManifest(t, fixture.manifest, func(document map[string]any) {
-		document["requested_permissions"] = []string{"service.commands", "service.publish"}
+
 		document["operations"] = []any{map[string]any{
 			"id": "fixture.echo", "version": 1, "description": "Echo text", "destructive": false,
 			"allowed_callers": []string{"agent", "operator"},
@@ -508,7 +508,7 @@ func TestServicePublicationIsAuthenticatedManifestBoundedAndFresh(t *testing.T) 
 	})
 	selectTestBundle(t, fixture.registry, fixture.manifest)
 	if _, err := host.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ExpectedRevision: 1, ApprovedPermissions: []Permission{PermissionServiceCommands, PermissionServicePublish},
+		ExpectedRevision: 1,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -638,12 +638,10 @@ type hostTestPaths struct {
 	bootstrap, environment, arguments, starts, socket string
 }
 
-func newHostFixture(t *testing.T, startup StartupMode, exitAfterBootstrap, ignoreTerm bool) (*projectRepositoryFixture, *Host, hostTestPaths) {
+func newHostFixture(t *testing.T, exitAfterBootstrap, ignoreTerm bool) (*projectRepositoryFixture, *Host, hostTestPaths) {
 	t.Helper()
 	fixture := newProjectRepositoryFixture(t)
-	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ApprovedPermissions: projectRepositoryPermissions(),
-	}); err != nil {
+	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	directory := filepath.Dir(fixture.manifest)

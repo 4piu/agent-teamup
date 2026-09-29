@@ -27,16 +27,15 @@ var (
 
 // Bootstrap is the inherited, non-listable service launch context.
 type Bootstrap struct {
-	ProtocolVersion     int      `json:"protocol_version"`
-	ProjectID           string   `json:"project_id"`
-	SocketPath          string   `json:"socket_path"`
-	PluginID            string   `json:"plugin_id"`
-	ServiceID           string   `json:"service_id"`
-	Permissions         []string `json:"permissions"`
-	ConfigPath          string   `json:"config_path,omitempty"`
-	SessionHandle       string   `json:"session_handle"`
-	ExpiresAt           string   `json:"expires_at"`
-	HeartbeatIntervalMS int64    `json:"heartbeat_interval_ms"`
+	ProtocolVersion     int    `json:"protocol_version"`
+	ProjectID           string `json:"project_id"`
+	SocketPath          string `json:"socket_path"`
+	PluginID            string `json:"plugin_id"`
+	ServiceID           string `json:"service_id"`
+	ConfigPath          string `json:"config_path,omitempty"`
+	SessionHandle       string `json:"session_handle"`
+	ExpiresAt           string `json:"expires_at"`
+	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
 }
 
 // ReadBootstrap reads and closes the inherited bootstrap descriptor selected
@@ -105,21 +104,6 @@ func (document Bootstrap) Validate() error {
 	expires, err := time.Parse(time.RFC3339Nano, document.ExpiresAt)
 	if err != nil || expires.IsZero() {
 		return errors.New("bootstrap expires_at is invalid")
-	}
-	wanted := map[string]bool{"service.publish": false, "service.commands": false}
-	for _, permission := range document.Permissions {
-		if _, known := wanted[permission]; !known {
-			return fmt.Errorf("bootstrap grants unexpected permission %q", permission)
-		}
-		if wanted[permission] {
-			return fmt.Errorf("bootstrap repeats permission %q", permission)
-		}
-		wanted[permission] = true
-	}
-	for permission, present := range wanted {
-		if !present {
-			return fmt.Errorf("bootstrap omits required permission %q", permission)
-		}
 	}
 	return nil
 }

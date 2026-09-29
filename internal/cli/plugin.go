@@ -201,39 +201,15 @@ func runProjectPluginCommand(ctx context.Context, operation, pluginID string, js
 			break
 		}
 		expected := int64(0)
-		approvedPermissions := []plugins.Permission{}
-		approvedManagedAdapters := []any{}
 		if document, ok := current["plugin"].(map[string]any); ok {
 			if value, valid := numberInt64(document["enablement_revision"]); valid {
 				expected = value
-			}
-			approvedPermissions, err = pluginPermissions(document["requested_permissions"])
-			if err != nil {
-				break
-			}
-			if requested, ok := document["requested_managed_adapters"].([]any); ok {
-				approvedManagedAdapters = requested
 			}
 		} else {
 			err = errors.New("local API returned invalid plugin status")
 			break
 		}
-		if !jsonOutput {
-			values := make([]string, len(approvedPermissions))
-			for index, permission := range approvedPermissions {
-				values[index] = string(permission)
-			}
-			preview := "none"
-			if len(values) > 0 {
-				preview = strings.Join(values, ", ")
-			}
-			_, _ = fmt.Fprintf(stdout, "Approving Teamup permissions: %s\n", preview)
-			_, _ = fmt.Fprintf(stdout, "Approving managed adapters: %d exact profiles\n", len(approvedManagedAdapters))
-		}
-		body, _ := json.Marshal(map[string]any{
-			"expected_revision": expected, "approved_permissions": approvedPermissions,
-			"approved_managed_adapters": approvedManagedAdapters,
-		})
+		body, _ := json.Marshal(map[string]any{"expected_revision": expected})
 		data, _, requestErr := client.request(ctx, http.MethodPut, pluginPath+"/enablement", body, operator.Handle, nil)
 		if requestErr != nil {
 			err = requestErr
@@ -267,22 +243,6 @@ func runProjectPluginCommand(ctx context.Context, operation, pluginID string, js
 		return writePluginJSON(stdout, stderr, "plugin."+operation, output)
 	}
 	return writeProjectPluginHuman(stdout, stderr, operation, output)
-}
-
-func pluginPermissions(value any) ([]plugins.Permission, error) {
-	items, ok := value.([]any)
-	if !ok {
-		return nil, errors.New("local API returned invalid plugin permissions")
-	}
-	permissions := make([]plugins.Permission, 0, len(items))
-	for _, item := range items {
-		text, ok := item.(string)
-		if !ok {
-			return nil, errors.New("local API returned invalid plugin permissions")
-		}
-		permissions = append(permissions, plugins.Permission(text))
-	}
-	return permissions, nil
 }
 
 func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output map[string]any) int {
@@ -322,12 +282,7 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 	if failure, ok := plugin["last_failure"].(string); ok && failure != "" {
 		_, _ = fmt.Fprintf(stdout, "Last service failure: %s\n", failure)
 	}
-	writePluginPermissionLine(stdout, "Requested Teamup permissions", plugin["requested_permissions"])
-	writePluginPermissionLine(stdout, "Approved Teamup permissions", plugin["approved_permissions"])
-	writePluginPermissionLine(stdout, "Effective Teamup permissions", plugin["effective_permissions"])
-	writePluginAdapterLine(stdout, "Requested managed adapters", plugin["requested_managed_adapters"])
-	writePluginAdapterLine(stdout, "Approved managed adapters", plugin["approved_managed_adapters"])
-	writePluginAdapterLine(stdout, "Effective managed adapters", plugin["effective_managed_adapters"])
+	writePluginAdapterLine(stdout, "Managed adapters", plugin["managed_adapters"])
 	if disclosures, present := plugin["resource_disclosures"]; present {
 		encoded, err := json.Marshal(disclosures)
 		if err != nil {
@@ -336,21 +291,6 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 		_, _ = fmt.Fprintf(stdout, "Resource disclosures (informational): %s\n", encoded)
 	}
 	return ExitOK
-}
-
-func writePluginPermissionLine(output io.Writer, label string, value any) {
-	items, _ := value.([]any)
-	permissions := make([]string, 0, len(items))
-	for _, item := range items {
-		if permission, ok := item.(string); ok {
-			permissions = append(permissions, permission)
-		}
-	}
-	text := "none"
-	if len(permissions) > 0 {
-		text = strings.Join(permissions, ", ")
-	}
-	_, _ = fmt.Fprintf(output, "%s: %s\n", label, text)
 }
 
 func writePluginAdapterLine(output io.Writer, label string, value any) {

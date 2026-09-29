@@ -13,9 +13,8 @@ func TestManifestDeclaresNarrowOperatorCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	var document struct {
-		ManifestVersion int      `json:"manifest_version"`
-		PluginID        string   `json:"plugin_id"`
-		Permissions     []string `json:"requested_permissions"`
+		ManifestVersion int    `json:"manifest_version"`
+		PluginID        string `json:"plugin_id"`
 		Operations      []struct {
 			ID             string   `json:"id"`
 			Version        int      `json:"version"`
@@ -28,9 +27,6 @@ func TestManifestDeclaresNarrowOperatorCatalog(t *testing.T) {
 	}
 	if document.ManifestVersion != 2 || document.PluginID != "teamup.session-manager" {
 		t.Fatalf("manifest identity = %#v", document)
-	}
-	if len(document.Permissions) != 2 || document.Permissions[0] != "service.commands" || document.Permissions[1] != "service.publish" {
-		t.Fatalf("permissions = %#v", document.Permissions)
 	}
 	want := []string{"controller.acquire", "controller.release", "worker.configure", "worker.configure-options", "worker.enroll", "worker.inspect", "worker.list", "worker.spawn", "worker.spawn-options"}
 	got := make([]string, 0, len(document.Operations))

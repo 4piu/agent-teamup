@@ -17,47 +17,37 @@ import (
 )
 
 type fixtureServiceAuthentication struct {
-	manager     *session.Manager
-	pluginID    string
-	serviceID   string
-	revision    int64
-	permissions map[plugins.Permission]bool
+	manager   *session.Manager
+	pluginID  string
+	serviceID string
+	revision  int64
 }
 
-func (auth *fixtureServiceAuthentication) AuthenticateService(_ context.Context, credential session.Credential, required plugins.Permission) (plugins.ServiceSession, error) {
+func (auth *fixtureServiceAuthentication) AuthenticateService(_ context.Context, credential session.Credential) (plugins.ServiceSession, error) {
 	snapshot, err := auth.manager.Authenticate(credential)
 	if err != nil {
 		return plugins.ServiceSession{}, err
 	}
-	return auth.project(snapshot, required)
+	return auth.project(snapshot)
 }
 
-func (auth *fixtureServiceAuthentication) LookupService(_ context.Context, credential session.Credential, required plugins.Permission) (plugins.ServiceSession, error) {
+func (auth *fixtureServiceAuthentication) LookupService(_ context.Context, credential session.Credential) (plugins.ServiceSession, error) {
 	snapshot, err := auth.manager.Lookup(credential)
 	if err != nil {
 		return plugins.ServiceSession{}, err
 	}
-	return auth.project(snapshot, required)
+	return auth.project(snapshot)
 }
 
-func (auth *fixtureServiceAuthentication) project(snapshot session.Session, required plugins.Permission) (plugins.ServiceSession, error) {
+func (auth *fixtureServiceAuthentication) project(snapshot session.Session) (plugins.ServiceSession, error) {
 	if snapshot.Role != session.RoleService || snapshot.ActingServiceID != auth.serviceID {
 		return plugins.ServiceSession{}, plugins.ErrServiceSessionFence
 	}
-	if required != "" && !auth.permissions[required] {
-		return plugins.ServiceSession{}, plugins.ErrEnablementForbidden
-	}
-	permissions := make([]plugins.Permission, 0, len(auth.permissions))
-	for permission, enabled := range auth.permissions {
-		if enabled {
-			permissions = append(permissions, permission)
-		}
-	}
 	return plugins.ServiceSession{Session: snapshot, PluginID: auth.pluginID, ServiceID: auth.serviceID,
-		EnablementRevision: auth.revision, Permissions: permissions}, nil
+		EnablementRevision: auth.revision}, nil
 }
 
-func installHTTPBridgeFixture(t *testing.T, fixture *apiFixture, permissions ...plugins.Permission) (string, *fixtureServiceAuthentication) {
+func installHTTPBridgeFixture(t *testing.T, fixture *apiFixture) (string, *fixtureServiceAuthentication) {
 	t.Helper()
 	manager, err := session.NewManager("instance-http-test", session.Config{})
 	if err != nil {
@@ -67,11 +57,7 @@ func installHTTPBridgeFixture(t *testing.T, fixture *apiFixture, permissions ...
 	if err != nil {
 		t.Fatal(err)
 	}
-	auth := &fixtureServiceAuthentication{manager: manager, pluginID: "fixture.bridge", serviceID: fixtureServiceID,
-		revision: 1, permissions: map[plugins.Permission]bool{}}
-	for _, permission := range permissions {
-		auth.permissions[permission] = true
-	}
+	auth := &fixtureServiceAuthentication{manager: manager, pluginID: "fixture.bridge", serviceID: fixtureServiceID, revision: 1}
 	fixture.server.serviceAuthentication = auth
 	now := time.Now().UTC().UnixMicro()
 	mustExec := func(query string, args ...any) {
@@ -81,28 +67,22 @@ func installHTTPBridgeFixture(t *testing.T, fixture *apiFixture, permissions ...
 		}
 	}
 	mustExec(`INSERT INTO plugin_enablements(
-plugin_id, component_kind, service_id, enabled, startup_mode,
+plugin_id, component_kind, service_id, enabled,
 approved_registration_path, approved_registration_revision, revision,
 created_at_us, updated_at_us)
-VALUES('fixture.bridge', 'service', ?, 1, 'manual', '/fixture/plugin.json', 1, 1, ?, ?)`, fixtureServiceID, now, now)
-	for _, permission := range permissions {
-		mustExec("INSERT INTO plugin_enablement_permissions(plugin_id, permission) VALUES('fixture.bridge', ?)", permission)
-	}
+VALUES('fixture.bridge', 'service', ?, 1, '/fixture/plugin.json', 1, 1, ?, ?)`, fixtureServiceID, now, now)
 	mustExec(`INSERT INTO plugin_service_sessions(
 session_id, service_id, enablement_revision, server_instance_id, status,
 issued_at_us, last_renewed_at_us, expires_at_us)
 VALUES(?, ?, 1, 'instance-http-test', 'active', ?, ?, ?)`, issued.Session.ID, fixtureServiceID,
 		issued.Session.IssuedAt.UnixMicro(), issued.Session.LastRenewedAt.UnixMicro(), issued.Session.ExpiresAt.UnixMicro())
 	mustExec("INSERT INTO plugin_service_current_sessions(service_id, session_id) VALUES(?, ?)", fixtureServiceID, issued.Session.ID)
-	for _, permission := range permissions {
-		mustExec("INSERT INTO plugin_service_session_permissions(session_id, permission) VALUES(?, ?)", issued.Session.ID, permission)
-	}
 	return issued.Handle.Value(), auth
 }
 
 func TestServiceRoomReadUsesExactRouteMatrix(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
-	handle, _ := installHTTPBridgeFixture(t, fixture, plugins.PermissionRoomRead)
+	handle, _ := installHTTPBridgeFixture(t, fixture)
 	operator, humanID := bootstrapOperator(t, fixture, true)
 	channels := fixture.request(http.MethodGet, "/v1/channels", "", operator, nil)
 	var channelList struct {
@@ -137,7 +117,6 @@ func TestServiceRoomReadUsesExactRouteMatrix(t *testing.T) {
 		{http.MethodGet, "/v1/members/" + humanID + "/inbox-cursor", ""},
 		{http.MethodGet, "/v1/plugins", ""},
 		{http.MethodGet, "/v1/services", ""},
-		{http.MethodPost, "/v1/bridge/messages", `{}`},
 	} {
 		response := fixture.request(request.method, request.path, request.body, handle, nil)
 		if response.Code != http.StatusUnauthorized && response.Code != http.StatusForbidden {
@@ -146,27 +125,24 @@ func TestServiceRoomReadUsesExactRouteMatrix(t *testing.T) {
 	}
 }
 
-func TestServiceBridgePermissionsAreIndependent(t *testing.T) {
+func TestEnabledServiceAccessHasNoRouteGrantCeiling(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
-	handle, _ := installHTTPBridgeFixture(t, fixture, plugins.PermissionBridgeMessages)
-	if response := fixture.request(http.MethodGet, "/v1/members", "", handle, nil); response.Code != http.StatusForbidden {
-		t.Fatalf("bridge.messages implied room.read: status=%d body=%s", response.Code, response.Body.String())
+	handle, _ := installHTTPBridgeFixture(t, fixture)
+	if response := fixture.request(http.MethodGet, "/v1/members", "", handle, nil); response.Code != http.StatusOK {
+		t.Fatalf("enabled service room read: status=%d body=%s", response.Code, response.Body.String())
 	}
-	if response := fixture.request(http.MethodGet, "/v1/events?after_sequence=0", "", handle,
-		map[string]string{"Accept": "text/event-stream"}); response.Code != http.StatusForbidden {
-		t.Fatalf("bridge.messages implied events.read: status=%d body=%s", response.Code, response.Body.String())
+	if response := fixture.request(http.MethodPost, "/v1/bridge/messages", `{}`, handle,
+		map[string]string{"Idempotency-Key": "grantless-bridge"}); response.Code != http.StatusBadRequest {
+		t.Fatalf("enabled service bridge route was not reached: status=%d body=%s", response.Code, response.Body.String())
 	}
-
-	readOnly := newAPIFixture(t, nil)
-	readHandle, _ := installHTTPBridgeFixture(t, readOnly, plugins.PermissionRoomRead)
-	if response := readOnly.request(http.MethodPost, "/v1/bridge/messages", `{}`, readHandle, nil); response.Code != http.StatusForbidden {
-		t.Fatalf("room.read implied bridge.messages: status=%d body=%s", response.Code, response.Body.String())
+	if response := fixture.request(http.MethodGet, "/v1/plugins", "", handle, nil); response.Code != http.StatusUnauthorized {
+		t.Fatalf("service crossed owner boundary: status=%d body=%s", response.Code, response.Body.String())
 	}
 }
 
 func TestBridgeMessageHTTPStrictAttributionAndReplay(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
-	handle, _ := installHTTPBridgeFixture(t, fixture, plugins.PermissionBridgeMessages)
+	handle, _ := installHTTPBridgeFixture(t, fixture)
 	operator, humanID := bootstrapOperator(t, fixture, true)
 	channels := fixture.request(http.MethodGet, "/v1/channels", "", operator, nil)
 	var channelList struct {
@@ -211,7 +187,7 @@ func TestBridgeMessageHTTPStrictAttributionAndReplay(t *testing.T) {
 
 func TestServiceEventStreamDoesNotRenewOrCreateMemberPresence(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
-	handle, auth := installHTTPBridgeFixture(t, fixture, plugins.PermissionEventsRead)
+	handle, auth := installHTTPBridgeFixture(t, fixture)
 	fixture.server.sseKeepalive = 10 * time.Millisecond
 	beforeSessions := queryHTTPCount(t, fixture, "SELECT count(*) FROM logical_sessions")
 
@@ -253,7 +229,7 @@ func TestServiceEventStreamDoesNotRenewOrCreateMemberPresence(t *testing.T) {
 
 func TestRoomEventStreamCapacityErrorIsNotMaskedByServiceFallback(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
-	_, _ = installHTTPBridgeFixture(t, fixture, plugins.PermissionEventsRead)
+	_, _ = installHTTPBridgeFixture(t, fixture)
 	roomHandle, _ := bootstrapOperator(t, fixture, true)
 	snapshotResponse := fixture.request(http.MethodGet, "/v1/snapshot", "", roomHandle, nil)
 	var snapshot snapshotDocument
@@ -297,7 +273,7 @@ func TestRoomEventStreamCapacityErrorIsNotMaskedByServiceFallback(t *testing.T) 
 
 func TestRoomReadFenceErrorIsNotMaskedByServiceFallback(t *testing.T) {
 	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
-	_, _ = installHTTPBridgeFixture(t, fixture, plugins.PermissionRoomRead)
+	_, _ = installHTTPBridgeFixture(t, fixture)
 	agentHandle, agentID := bootstrapTestAgent(t, fixture, "room-read-fence")
 	if _, err := fixture.store.DB().Exec(
 		"UPDATE agent_members SET current_session_id = NULL WHERE member_id = ?", agentID,

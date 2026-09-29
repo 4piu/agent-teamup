@@ -28,25 +28,17 @@ var (
 	serviceIDPattern = regexp.MustCompile(`^svc_[0-9a-hjkmnp-tv-z]{26}$`)
 )
 
-var requiredPermissions = map[string]struct{}{
-	"service.publish": {},
-	"room.read":       {},
-	"events.read":     {},
-	"bridge.messages": {},
-}
-
 // Bootstrap is the inherited, non-listable service launch context.
 type Bootstrap struct {
-	ProtocolVersion     int      `json:"protocol_version"`
-	ProjectID           string   `json:"project_id"`
-	SocketPath          string   `json:"socket_path"`
-	PluginID            string   `json:"plugin_id"`
-	ServiceID           string   `json:"service_id"`
-	Permissions         []string `json:"permissions"`
-	ConfigPath          string   `json:"config_path"`
-	SessionHandle       string   `json:"session_handle"`
-	ExpiresAt           string   `json:"expires_at"`
-	HeartbeatIntervalMS int64    `json:"heartbeat_interval_ms"`
+	ProtocolVersion     int    `json:"protocol_version"`
+	ProjectID           string `json:"project_id"`
+	SocketPath          string `json:"socket_path"`
+	PluginID            string `json:"plugin_id"`
+	ServiceID           string `json:"service_id"`
+	ConfigPath          string `json:"config_path"`
+	SessionHandle       string `json:"session_handle"`
+	ExpiresAt           string `json:"expires_at"`
+	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
 }
 
 // ReadBootstrap reads and closes the inherited bootstrap descriptor. The
@@ -124,21 +116,6 @@ func (document Bootstrap) Validate() error {
 	expires, err := time.Parse(time.RFC3339Nano, document.ExpiresAt)
 	if err != nil || expires.IsZero() {
 		return errors.New("bootstrap expires_at is invalid")
-	}
-	seen := make(map[string]struct{}, len(document.Permissions))
-	for _, permission := range document.Permissions {
-		if _, known := requiredPermissions[permission]; !known {
-			return fmt.Errorf("bootstrap grants unexpected permission %q", permission)
-		}
-		if _, duplicate := seen[permission]; duplicate {
-			return fmt.Errorf("bootstrap repeats permission %q", permission)
-		}
-		seen[permission] = struct{}{}
-	}
-	for permission := range requiredPermissions {
-		if _, present := seen[permission]; !present {
-			return fmt.Errorf("bootstrap omits required permission %q", permission)
-		}
 	}
 	return nil
 }

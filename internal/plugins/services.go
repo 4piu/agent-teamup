@@ -72,7 +72,7 @@ func (host *Host) PublishService(
 	targetServiceID string,
 	request ServicePublicationRequest,
 ) (ServicePublication, error) {
-	authenticated, err := host.repository.AuthenticateService(ctx, credential, PermissionServicePublish)
+	authenticated, err := host.repository.AuthenticateService(ctx, credential)
 	if err != nil {
 		return ServicePublication{}, err
 	}

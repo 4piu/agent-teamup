@@ -24,8 +24,6 @@ func mapPluginError(err error) apiError {
 		return apiError{Status: http.StatusNotFound, Code: "not_found", Message: "plugin was not found"}
 	case errors.Is(err, plugins.ErrEnablementRevisionConflict):
 		return apiError{Status: http.StatusConflict, Code: "revision_conflict", Message: "plugin enablement revision is stale"}
-	case errors.Is(err, plugins.ErrEnablementApprovalConflict):
-		return apiError{Status: http.StatusConflict, Code: "revision_conflict", Message: "plugin permissions changed before approval"}
 	case errors.Is(err, plugins.ErrEnablementForbidden):
 		return apiError{Status: http.StatusForbidden, Code: "forbidden", Message: "operation is not authorized"}
 	case errors.Is(err, plugins.ErrEnablementDraining):

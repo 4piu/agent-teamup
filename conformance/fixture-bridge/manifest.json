@@ -6,8 +6,6 @@
   "plugin_version": "1.0.0",
   "protocol": {"min": 2, "max": 2},
   "entrypoint": {"executable": "teamup-fixture-bridge", "arguments": []},
-  "startup_modes": ["manual", "with_project"],
-  "requested_permissions": ["service.publish", "room.read", "events.read", "bridge.messages"],
   "operations": [],
   "resource_disclosures": {
     "network": "Connects only to the project-local Teamup Unix socket supplied at launch.",

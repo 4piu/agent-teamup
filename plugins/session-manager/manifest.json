@@ -12,14 +12,6 @@
     "executable": "teamup-session-manager",
     "arguments": []
   },
-  "startup_modes": [
-    "manual",
-    "with_project"
-  ],
-  "requested_permissions": [
-    "service.commands",
-    "service.publish"
-  ],
   "managed_adapters": [
     {"adapter_id": "claude-stream-json", "adapter_version": "2.1.278", "subject_namespace": "claude-code-session-v1"},
     {"adapter_id": "codex-app-server", "adapter_version": "0.153.4", "subject_namespace": "codex-root"},

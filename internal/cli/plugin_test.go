@@ -67,22 +67,20 @@ func TestProjectPluginCommandGrammar(t *testing.T) {
 	}
 }
 
-func TestProjectPluginHumanOutputLabelsApprovedPermissionsAndDisclosures(t *testing.T) {
+func TestProjectPluginHumanOutputLabelsManagedAdaptersAndDisclosures(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := writeProjectPluginHuman(&stdout, &stderr, "enable", map[string]any{"plugin": map[string]any{
 		"plugin_id": "fixture.service", "state": "inactive", "enablement_revision": float64(1),
 		"manifest_path": "/plugin/manifest.json", "observed_version": "1.0.0", "enabled": true,
 		"runtime_state": "exited", "service_availability": "unavailable", "last_failure": "setup required",
-		"requested_permissions": []any{"service.publish"}, "approved_permissions": []any{"service.publish"},
-		"effective_permissions": []any{"service.publish"}, "resource_disclosures": map[string]any{"network": "local"},
-		"requested_managed_adapters": []any{map[string]any{"adapter_id": "codex", "adapter_version": "1", "subject_namespace": "thread"}},
+		"resource_disclosures": map[string]any{"network": "local"},
+		"managed_adapters":     []any{map[string]any{"adapter_id": "codex", "adapter_version": "1", "subject_namespace": "thread"}},
 	}})
 	if code != ExitOK || stderr.Len() != 0 ||
-		!strings.Contains(stdout.String(), "Approved Teamup permissions: service.publish") ||
 		!strings.Contains(stdout.String(), "Resource disclosures (informational):") ||
 		!strings.Contains(stdout.String(), "Enabled: true") || !strings.Contains(stdout.String(), "Service availability: unavailable") ||
 		!strings.Contains(stdout.String(), "Last service failure: setup required") ||
-		!strings.Contains(stdout.String(), "Requested managed adapters: codex/1/thread") {
+		!strings.Contains(stdout.String(), "Managed adapters: codex/1/thread") {
 		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 }

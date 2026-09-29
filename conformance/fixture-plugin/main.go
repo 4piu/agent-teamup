@@ -25,16 +25,15 @@ const maxBootstrapBytes = 64 << 10
 var errExitAfterEffect = errors.New("fixture requested exit after effect")
 
 type bootstrapDocument struct {
-	ProtocolVersion     int      `json:"protocol_version"`
-	ProjectID           string   `json:"project_id"`
-	SocketPath          string   `json:"socket_path"`
-	PluginID            string   `json:"plugin_id"`
-	ServiceID           string   `json:"service_id"`
-	Permissions         []string `json:"permissions"`
-	ConfigPath          string   `json:"config_path,omitempty"`
-	SessionHandle       string   `json:"session_handle"`
-	ExpiresAt           string   `json:"expires_at"`
-	HeartbeatIntervalMS int64    `json:"heartbeat_interval_ms"`
+	ProtocolVersion     int    `json:"protocol_version"`
+	ProjectID           string `json:"project_id"`
+	SocketPath          string `json:"socket_path"`
+	PluginID            string `json:"plugin_id"`
+	ServiceID           string `json:"service_id"`
+	ConfigPath          string `json:"config_path,omitempty"`
+	SessionHandle       string `json:"session_handle"`
+	ExpiresAt           string `json:"expires_at"`
+	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
 }
 
 type fixtureConfig struct {

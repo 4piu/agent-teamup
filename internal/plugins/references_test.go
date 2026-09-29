@@ -29,10 +29,10 @@ func TestProjectReferenceCheckerUsesOnlySelectedProject(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	now := time.Now().UTC().UnixMicro()
 	_, err = store.DB().Exec(`INSERT INTO plugin_enablements(
-plugin_id, component_kind, service_id, enabled, startup_mode, config_path,
+plugin_id, component_kind, service_id, enabled, config_path,
 approved_registration_path, approved_registration_revision, revision,
 created_at_us, updated_at_us, disabled_at_us
-) VALUES('fixture.service', 'service', ?, 1, 'manual', NULL, ?, 1, 1, ?, ?, NULL)`,
+) VALUES('fixture.service', 'service', ?, 1, NULL, ?, 1, 1, ?, ?, NULL)`,
 		generatePluginTestID(t, "svc", 0x62), "/external/manifest.json", now, now)
 	if err != nil {
 		t.Fatal(err)

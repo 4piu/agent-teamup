@@ -16,7 +16,6 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/identity"
-	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
@@ -388,9 +387,7 @@ func (server *Server) roomReadAuthenticated(next authenticatedHandler) http.Hand
 			writeError(writer, mapError(roomErr))
 			return
 		}
-		service, serviceErr := server.serviceAuthentication.AuthenticateService(
-			request.Context(), credential, plugins.PermissionRoomRead,
-		)
+		service, serviceErr := server.serviceAuthentication.AuthenticateService(request.Context(), credential)
 		if serviceErr != nil {
 			server.onPresenceChanged()
 			writeError(writer, mapPluginError(serviceErr))

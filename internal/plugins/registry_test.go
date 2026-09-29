@@ -315,9 +315,8 @@ func writeRegistryTestManifest(t *testing.T, directory, pluginID, version, marke
 		"manifest_version": ManifestVersion,
 		"plugin_id":        pluginID, "component_kind": "service", "display_name": "Fixture Service",
 		"plugin_version": version, "protocol": map[string]any{"min": PluginProtocolVersion, "max": PluginProtocolVersion},
-		"entrypoint":            map[string]any{"executable": "fixture-service", "arguments": []string{}},
-		"startup_modes":         []string{"manual", "with_project"},
-		"requested_permissions": []string{"service.publish"}, "operations": []any{},
+		"entrypoint":           map[string]any{"executable": "fixture-service", "arguments": []string{}},
+		"operations":           []any{},
 		"resource_disclosures": map[string]any{"network": "none"},
 	}
 	data, err := json.Marshal(document)

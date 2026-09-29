@@ -42,10 +42,9 @@ type snapshotDocument struct {
 }
 
 type enabledServiceDocument struct {
-	ServiceID   string `json:"service_id"`
-	PluginID    string `json:"plugin_id"`
-	Revision    int64  `json:"revision"`
-	StartupMode string `json:"startup_mode"`
+	ServiceID string `json:"service_id"`
+	PluginID  string `json:"plugin_id"`
+	Revision  int64  `json:"revision"`
 }
 
 func (server *Server) getProject(writer http.ResponseWriter, _ *http.Request, _ session.Session, _ chat.Actor) {
@@ -87,7 +86,7 @@ func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Requ
 	for _, service := range durable.EnabledServices {
 		document.EnabledServices = append(document.EnabledServices, enabledServiceDocument{
 			ServiceID: service.ServiceID, PluginID: service.PluginID,
-			Revision: service.Revision, StartupMode: service.StartupMode,
+			Revision: service.Revision,
 		})
 	}
 	if caller.ActingMemberID != "" {
@@ -175,9 +174,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 			writeError(writer, mapError(roomErr))
 			return
 		}
-		service, serviceErr := server.serviceAuthentication.AuthenticateService(
-			request.Context(), credential, plugins.PermissionEventsRead,
-		)
+		service, serviceErr := server.serviceAuthentication.AuthenticateService(request.Context(), credential)
 		if serviceErr != nil {
 			writeError(writer, mapPluginError(serviceErr))
 			return
@@ -264,9 +261,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 			}
 		case <-keepalive.C:
 			if serviceStream {
-				current, lookupErr := server.serviceAuthentication.LookupService(
-					request.Context(), credential, plugins.PermissionEventsRead,
-				)
+				current, lookupErr := server.serviceAuthentication.LookupService(request.Context(), credential)
 				if lookupErr != nil {
 					return
 				}
@@ -280,9 +275,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 			var lookupErr error
 			if serviceStream {
 				var service plugins.ServiceSession
-				service, lookupErr = server.serviceAuthentication.LookupService(
-					request.Context(), credential, plugins.PermissionEventsRead,
-				)
+				service, lookupErr = server.serviceAuthentication.LookupService(request.Context(), credential)
 				current = service.Session
 			} else {
 				current, lookupErr = server.repository.LookupSession(request.Context(), credential)

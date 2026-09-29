@@ -12,9 +12,7 @@ import (
 func TestServiceSessionIssueAuthenticateFenceAndStableIdentity(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()
-	enabled, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ApprovedPermissions: projectRepositoryPermissions(),
-	})
+	enabled, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,24 +21,20 @@ func TestServiceSessionIssueAuthenticateFenceAndStableIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	if bootstrap.ServiceID != enabled.Enablement.ServiceID || bootstrap.Issued.Session.Role != session.RoleService ||
-		bootstrap.Issued.Session.ActingServiceID != bootstrap.ServiceID ||
-		!slicesEqual(bootstrap.Permissions, projectRepositoryPermissions()) {
+		bootstrap.Issued.Session.ActingServiceID != bootstrap.ServiceID {
 		t.Fatalf("service bootstrap = %#v", bootstrap)
 	}
 	if _, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID); !errors.Is(err, ErrServiceSessionConflict) {
 		t.Fatalf("competing service issue error = %v", err)
 	}
-	authenticated, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle, PermissionServicePublish)
+	authenticated, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle)
 	if err != nil || authenticated.ServiceID != bootstrap.ServiceID || authenticated.PluginID != projectRepositoryPluginID {
 		t.Fatalf("authenticated service = %#v, %v", authenticated, err)
-	}
-	if _, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle, PermissionEventsRead); !errors.Is(err, ErrEnablementForbidden) {
-		t.Fatalf("unauthorized permission error = %v", err)
 	}
 	if err := fixture.repository.RevokeServiceSession(ctx, bootstrap.ServiceID, "test_stop"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle, PermissionServicePublish); !errors.Is(err, session.ErrSessionRevoked) {
+	if _, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle); !errors.Is(err, session.ErrSessionRevoked) {
 		t.Fatalf("revoked service authentication = %v", err)
 	}
 	restarted, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
@@ -52,12 +46,10 @@ func TestServiceSessionIssueAuthenticateFenceAndStableIdentity(t *testing.T) {
 	}
 }
 
-func TestLookupServiceDoesNotRenewAndStillChecksPermissionAndFence(t *testing.T) {
+func TestLookupServiceDoesNotRenewAndStillChecksFence(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()
-	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ApprovedPermissions: projectRepositoryPermissions(),
-	}); err != nil {
+	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
@@ -66,20 +58,17 @@ func TestLookupServiceDoesNotRenewAndStillChecksPermissionAndFence(t *testing.T)
 	}
 	before := bootstrap.Issued.Session
 	fixture.now = fixture.now.Add(10 * time.Second)
-	lookedUp, err := fixture.repository.LookupService(ctx, bootstrap.Issued.Handle, PermissionServicePublish)
+	lookedUp, err := fixture.repository.LookupService(ctx, bootstrap.Issued.Handle)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !lookedUp.Session.LastRenewedAt.Equal(before.LastRenewedAt) || !lookedUp.Session.ExpiresAt.Equal(before.ExpiresAt) {
 		t.Fatalf("lookup renewed service: before=%#v after=%#v", before, lookedUp.Session)
 	}
-	if _, err := fixture.repository.LookupService(ctx, bootstrap.Issued.Handle, PermissionEventsRead); !errors.Is(err, ErrEnablementForbidden) {
-		t.Fatalf("lookup missing permission = %v", err)
-	}
 	if err := fixture.repository.RevokeServiceSession(ctx, bootstrap.ServiceID, "test_stop"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.repository.LookupService(ctx, bootstrap.Issued.Handle, PermissionServicePublish); !errors.Is(err, session.ErrSessionRevoked) {
+	if _, err := fixture.repository.LookupService(ctx, bootstrap.Issued.Handle); !errors.Is(err, session.ErrSessionRevoked) {
 		t.Fatalf("lookup revoked service = %v", err)
 	}
 }
@@ -87,9 +76,7 @@ func TestLookupServiceDoesNotRenewAndStillChecksPermissionAndFence(t *testing.T)
 func TestDisableAtomicallyFencesServiceSession(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()
-	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ApprovedPermissions: projectRepositoryPermissions(),
-	}); err != nil {
+	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
@@ -99,7 +86,7 @@ func TestDisableAtomicallyFencesServiceSession(t *testing.T) {
 	if _, err := fixture.repository.Disable(ctx, fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle, PermissionServicePublish); !errors.Is(err, session.ErrSessionRevoked) {
+	if _, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle); !errors.Is(err, session.ErrSessionRevoked) {
 		t.Fatalf("disabled service authentication = %v", err)
 	}
 	var status, code string
@@ -117,9 +104,7 @@ func TestDisableAtomicallyFencesServiceSession(t *testing.T) {
 func TestEnablementChangeAtomicallyFencesServiceSession(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()
-	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ApprovedPermissions: projectRepositoryPermissions(),
-	}); err != nil {
+	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
@@ -131,11 +116,11 @@ func TestEnablementChangeAtomicallyFencesServiceSession(t *testing.T) {
 	})
 	selectTestBundle(t, fixture.registry, fixture.manifest)
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ExpectedRevision: 1, ApprovedPermissions: projectRepositoryPermissions(),
+		ExpectedRevision: 1,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle, PermissionServicePublish); !errors.Is(err, session.ErrSessionRevoked) {
+	if _, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle); !errors.Is(err, session.ErrSessionRevoked) {
 		t.Fatalf("changed-enablement service authentication = %v", err)
 	}
 	var revision int64
@@ -152,9 +137,7 @@ FROM plugin_service_sessions WHERE session_id = ?`, bootstrap.Issued.Session.ID)
 func TestServiceSessionExpiryAndRestartReconciliation(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()
-	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ApprovedPermissions: projectRepositoryPermissions(),
-	}); err != nil {
+	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
@@ -165,7 +148,7 @@ func TestServiceSessionExpiryAndRestartReconciliation(t *testing.T) {
 	if err := fixture.repository.ReapExpiredServiceSessions(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle, ""); !errors.Is(err, session.ErrSessionExpired) {
+	if _, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle); !errors.Is(err, session.ErrSessionExpired) {
 		t.Fatalf("expired service authentication = %v", err)
 	}
 	second, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
@@ -182,7 +165,7 @@ func TestServiceSessionExpiryAndRestartReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.repository.AuthenticateService(ctx, second.Issued.Handle, ""); !errors.Is(err, ErrServiceSessionFence) {
+	if _, err := fixture.repository.AuthenticateService(ctx, second.Issued.Handle); !errors.Is(err, ErrServiceSessionFence) {
 		t.Fatalf("old service after reconciliation = %v", err)
 	}
 	third, err := restarted.IssueServiceSession(ctx, projectRepositoryPluginID)
@@ -194,9 +177,7 @@ func TestServiceSessionExpiryAndRestartReconciliation(t *testing.T) {
 func TestServiceSessionConditionalRevokeCannotFenceReplacement(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()
-	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ApprovedPermissions: projectRepositoryPermissions(),
-	}); err != nil {
+	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
@@ -209,7 +190,7 @@ func TestServiceSessionConditionalRevokeCannotFenceReplacement(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle, PermissionServicePublish); err != nil {
+	if _, err := fixture.repository.AuthenticateService(ctx, bootstrap.Issued.Handle); err != nil {
 		t.Fatalf("stale conditional revoke fenced current session: %v", err)
 	}
 }

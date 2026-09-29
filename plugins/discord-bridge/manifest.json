@@ -6,8 +6,6 @@
   "plugin_version": "0.1.0-dev",
   "protocol": {"min": 2, "max": 2},
   "entrypoint": {"executable": "teamup-discord-bridge", "arguments": []},
-  "startup_modes": ["manual", "with_project"],
-  "requested_permissions": ["service.publish", "room.read", "events.read", "bridge.messages"],
   "operations": [],
   "resource_disclosures": {
     "network": "Connects to the project-local Teamup Unix socket and to Discord Gateway and API endpoints. It opens no inbound network listener.",

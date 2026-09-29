@@ -13,7 +13,6 @@ var validBootstrap = fmt.Sprintf(`{
   "socket_path":"@teamup-v1-u%d-prj_0123456789abcdefghjkmnpqrs",
   "plugin_id":"teamup.session-manager",
   "service_id":"svc_0123456789abcdefghjkmnpqrs",
-  "permissions":["service.publish","service.commands"],
   "config_path":"/tmp/manager.json",
   "session_handle":"opaque-secret",
   "expires_at":"2030-01-02T03:04:05Z",
@@ -30,10 +29,10 @@ func TestDecodeBootstrap(t *testing.T) {
 	}
 }
 
-func TestDecodeBootstrapRejectsUnknownAndMissingPermission(t *testing.T) {
+func TestDecodeBootstrapRejectsUnknownFields(t *testing.T) {
 	for name, document := range map[string]string{
 		"unknown":    strings.Replace(validBootstrap, `"heartbeat_interval_ms":1000`, `"heartbeat_interval_ms":1000,"extra":true`, 1),
-		"permission": strings.Replace(validBootstrap, `"service.publish","service.commands"`, `"service.publish"`, 1),
+		"permission": strings.Replace(validBootstrap, `"heartbeat_interval_ms":1000`, `"heartbeat_interval_ms":1000,"permissions":[]`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := DecodeBootstrap(strings.NewReader(document)); err == nil {

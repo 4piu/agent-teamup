@@ -78,7 +78,7 @@ func TestOpenFreshReopenAndSettings(t *testing.T) {
 	}
 }
 
-func TestBridgeMigrationPreservesPermissionsAndAddsSidecars(t *testing.T) {
+func TestBridgeMigrationAddsSidecarsWithoutPluginGrantTables(t *testing.T) {
 	store := openTestStore(t, testProjectA, privateDBPath(t))
 	defer store.Close()
 
@@ -97,78 +97,18 @@ WHERE type = 'table' AND name = ?`, table).Scan(&exists); err != nil {
 	}
 
 	for _, table := range []string{"plugin_enablement_permissions", "plugin_service_session_permissions"} {
-		var definition string
+		var count int
 		if err := store.DB().QueryRow(
-			"SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?", table,
-		).Scan(&definition); err != nil {
+			"SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = ?", table,
+		).Scan(&count); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(definition, "'bridge.messages'") {
-			t.Fatalf("%s does not accept bridge.messages: %s", table, definition)
+		if count != 0 {
+			t.Fatalf("obsolete grant table %s is still present", table)
 		}
 	}
 	var violations int
 	if err := store.DB().QueryRow("SELECT count(*) FROM pragma_foreign_key_check").Scan(&violations); err != nil {
-		t.Fatal(err)
-	}
-	if violations != 0 {
-		t.Fatalf("foreign_key_check found %d violations", violations)
-	}
-}
-
-func TestBridgeMigrationUpgradesPopulatedPermissionTablesFrom0005(t *testing.T) {
-	path := privateDBPath(t)
-	legacyFS := fstest.MapFS{}
-	for number := 1; number <= 5; number++ {
-		name := fmt.Sprintf("migrations/%04d_", number)
-		entries, err := fs.ReadDir(embeddedMigrations, "migrations")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, entry := range entries {
-			if strings.HasPrefix("migrations/"+entry.Name(), name) {
-				contents, readErr := fs.ReadFile(embeddedMigrations, "migrations/"+entry.Name())
-				if readErr != nil {
-					t.Fatal(readErr)
-				}
-				legacyFS["migrations/"+entry.Name()] = &fstest.MapFile{Data: contents}
-			}
-		}
-	}
-	legacy, err := OpenWithOptions(testProjectA, path, Options{Migrations: legacyFS})
-	if err != nil {
-		t.Fatal(err)
-	}
-	serviceID := "svc_00000000000000000000000000"
-	sessionID := "ses_00000000000000000000000004"
-	mustExec(t, legacy.DB(), `INSERT INTO plugin_enablements(
-plugin_id, component_kind, service_id, enabled, startup_mode,
-approved_registration_path, approved_registration_revision, revision,
-created_at_us, updated_at_us)
-VALUES('fixture.legacy', 'service', ?, 1, 'manual', '/fixture/plugin.json', 1, 1, 1, 1)`, serviceID)
-	mustExec(t, legacy.DB(), `INSERT INTO plugin_enablement_permissions(plugin_id, permission)
-VALUES('fixture.legacy', 'room.read')`)
-	mustExec(t, legacy.DB(), `INSERT INTO plugin_service_sessions(
-session_id, service_id, enablement_revision, server_instance_id, status,
-issued_at_us, last_renewed_at_us, expires_at_us)
-VALUES(?, ?, 1, 'legacy-instance', 'active', 1, 1, 100)`, sessionID, serviceID)
-	mustExec(t, legacy.DB(), "INSERT INTO plugin_service_current_sessions(service_id, session_id) VALUES(?, ?)", serviceID, sessionID)
-	mustExec(t, legacy.DB(), `INSERT INTO plugin_service_session_permissions(session_id, permission)
-VALUES(?, 'room.read')`, sessionID)
-	if err := legacy.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	upgraded := openMigrationTestStore(t, testProjectA, path)
-	defer upgraded.Close()
-	assertSingleInt(t, upgraded.DB(), `SELECT count(*) FROM plugin_enablement_permissions
-WHERE plugin_id = 'fixture.legacy' AND permission = 'room.read'`, 1)
-	assertSingleInt(t, upgraded.DB(), `SELECT count(*) FROM plugin_service_session_permissions
-WHERE session_id = 'ses_00000000000000000000000004' AND permission = 'room.read'`, 1)
-	mustExec(t, upgraded.DB(), `INSERT INTO plugin_enablement_permissions(plugin_id, permission)
-VALUES('fixture.legacy', 'bridge.messages')`)
-	var violations int
-	if err := upgraded.DB().QueryRow("SELECT count(*) FROM pragma_foreign_key_check").Scan(&violations); err != nil {
 		t.Fatal(err)
 	}
 	if violations != 0 {
@@ -812,15 +752,15 @@ func TestServiceCommandSchemaEnforcesStateShapesAndIdentityBindings(t *testing.T
 	)
 	insertAgentMember(t, db, testMemberA, "command-requester")
 	mustExec(t, db, `INSERT INTO plugin_enablements(
-plugin_id, component_kind, service_id, enabled, startup_mode,
+plugin_id, component_kind, service_id, enabled,
 approved_registration_path, approved_registration_revision, revision,
 created_at_us, updated_at_us
-) VALUES('fixture.service', 'service', ?, 1, 'manual', '/fixture/manifest.json', 1, 1, 1, 1)`, serviceID)
+) VALUES('fixture.service', 'service', ?, 1, '/fixture/manifest.json', 1, 1, 1, 1)`, serviceID)
 	mustExec(t, db, `INSERT INTO plugin_enablements(
-plugin_id, component_kind, service_id, enabled, startup_mode,
+plugin_id, component_kind, service_id, enabled,
 approved_registration_path, approved_registration_revision, revision,
 created_at_us, updated_at_us
-) VALUES('fixture.other', 'service', ?, 1, 'manual', '/fixture/other.json', 1, 1, 1, 1)`, serviceB)
+) VALUES('fixture.other', 'service', ?, 1, '/fixture/other.json', 1, 1, 1, 1)`, serviceB)
 	mustExec(t, db, `INSERT INTO plugin_service_sessions(
 session_id, service_id, enablement_revision, server_instance_id, status,
 issued_at_us, last_renewed_at_us, expires_at_us

@@ -189,11 +189,11 @@ func TestDurableSnapshotAndInclusiveBackwardPagination(t *testing.T) {
 	third := mustSend(t, room, basicMessageRequest(room, "backward-3", []string{room.boot.Human.ID}))
 	nowUS := room.clock.Now().UnixMicro()
 	if _, err := room.store.DB().Exec(`INSERT INTO plugin_enablements(
-plugin_id, component_kind, service_id, enabled, startup_mode, config_path,
+plugin_id, component_kind, service_id, enabled, config_path,
 approved_registration_path, approved_registration_revision, revision,
 created_at_us, updated_at_us, disabled_at_us
 ) VALUES('fixture.service', 'service', 'svc_00000000000000000000000000', 1,
-'manual', NULL, '/fixture/manifest.json', 1, 1, ?, ?, NULL)`, nowUS, nowUS); err != nil {
+NULL, '/fixture/manifest.json', 1, 1, ?, ?, NULL)`, nowUS, nowUS); err != nil {
 		t.Fatal(err)
 	}
 

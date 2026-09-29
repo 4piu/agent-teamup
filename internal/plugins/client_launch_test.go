@@ -191,8 +191,6 @@ func newClientLaunchFixture(t *testing.T, mode string) (*Registry, string, strin
 		"executable": executable,
 		"arguments":  []string{"-test.run=^TestRegisteredClientHelperProcess$", "--", output, mode},
 	}
-	manifest["startup_modes"] = []string{"manual"}
-	manifest["requested_permissions"] = []string{}
 	manifest["operations"] = []any{}
 	manifestPath := filepath.Join(testManagedBundleDirectory(directory, "fixture.client", "1.0.0"), "manifest.json")
 	if err := os.MkdirAll(filepath.Dir(manifestPath), 0o700); err != nil {

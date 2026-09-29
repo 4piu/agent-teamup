@@ -9,7 +9,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/chat"
 )
 
-func TestManagedAdapterGrantIsLiveAndIndependentOfBYOC(t *testing.T) {
+func TestManagedAdapterDeclarationIsLiveAndIndependentOfBYOC(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()
 	adapter := ManagedAdapter{AdapterID: "fixture.managed", AdapterVersion: "1", SubjectNamespace: "fixture/session-v1"}
@@ -25,9 +25,7 @@ func TestManagedAdapterGrantIsLiveAndIndependentOfBYOC(t *testing.T) {
 	if err := fixture.repository.AdmitAgentBootstrap(ctx, adapter, false, issue); !errors.Is(err, chat.ErrForbidden) || called != 0 {
 		t.Fatalf("unapproved managed admission: error=%v called=%d", err, called)
 	}
-	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ApprovedPermissions: projectRepositoryPermissions(), ApprovedManagedAdapters: []ManagedAdapter{adapter},
-	}); err != nil {
+	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.repository.AdmitAgentBootstrap(ctx, adapter, false, issue); err != nil || called != 1 {
@@ -55,9 +53,7 @@ func TestManagedAdmissionAndDisableCommitSerialize(t *testing.T) {
 		}}
 	})
 	selectTestBundle(t, fixture.registry, fixture.manifest)
-	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ApprovedPermissions: projectRepositoryPermissions(), ApprovedManagedAdapters: []ManagedAdapter{adapter},
-	}); err != nil {
+	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	entered := make(chan struct{})

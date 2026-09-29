@@ -871,17 +871,15 @@ func installBridgeServiceFixture(t *testing.T, room *roomFixture) BridgeMessageA
 		}
 	}
 	mustExec(`INSERT INTO plugin_enablements(
-plugin_id, component_kind, service_id, enabled, startup_mode,
+plugin_id, component_kind, service_id, enabled,
 approved_registration_path, approved_registration_revision, revision,
 created_at_us, updated_at_us)
-VALUES('fixture.bridge', 'service', ?, 1, 'manual', '/fixture/plugin.json', 1, 1, ?, ?)`, serviceID, now, now)
-	mustExec("INSERT INTO plugin_enablement_permissions(plugin_id, permission) VALUES('fixture.bridge', 'bridge.messages')")
+VALUES('fixture.bridge', 'service', ?, 1, '/fixture/plugin.json', 1, 1, ?, ?)`, serviceID, now, now)
 	mustExec(`INSERT INTO plugin_service_sessions(
 session_id, service_id, enablement_revision, server_instance_id, status,
 issued_at_us, last_renewed_at_us, expires_at_us)
 VALUES(?, ?, 1, 'instance-a', 'active', ?, ?, ?)`, sessionID, serviceID, now, now, room.clock.Now().Add(time.Minute).UnixMicro())
 	mustExec("INSERT INTO plugin_service_current_sessions(service_id, session_id) VALUES(?, ?)", serviceID, sessionID)
-	mustExec("INSERT INTO plugin_service_session_permissions(session_id, permission) VALUES(?, 'bridge.messages')", sessionID)
 	return BridgeMessageActor{SessionID: sessionID, ServerInstanceID: "instance-a", ServiceID: serviceID,
 		PluginID: "fixture.bridge", EnablementRevision: 1}
 }

@@ -95,7 +95,7 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := map[string]string{
-		"manifest.json":           `{"manifest_version":2,"plugin_id":"fixture.client","component_kind":"client","display_name":"Fixture Client","plugin_version":"1.0.0","protocol":{"min":2,"max":2},"entrypoint":{"executable":"fixture-client","arguments":[]},"startup_modes":["manual"],"requested_permissions":[],"managed_adapters":[],"operations":[]}`,
+		"manifest.json":           `{"manifest_version":2,"plugin_id":"fixture.client","component_kind":"client","display_name":"Fixture Client","plugin_version":"1.0.0","protocol":{"min":2,"max":2},"entrypoint":{"executable":"fixture-client","arguments":[]},"managed_adapters":[],"operations":[]}`,
 		"fixture-client":          "#!/bin/sh\nexit 0\n",
 		"THIRD_PARTY_NOTICES.txt": "none\n",
 	}

@@ -115,7 +115,7 @@ ORDER BY c.is_global DESC, c.name, c.channel_id, cm.member_id`)
 		return DurableSnapshot{}, err
 	}
 
-	serviceRows, err := tx.QueryContext(ctx, `SELECT service_id, plugin_id, revision, startup_mode
+	serviceRows, err := tx.QueryContext(ctx, `SELECT service_id, plugin_id, revision
 FROM plugin_enablements
 WHERE enabled = 1 AND component_kind = 'service'
 ORDER BY service_id`)
@@ -124,7 +124,7 @@ ORDER BY service_id`)
 	}
 	for serviceRows.Next() {
 		var service EnabledService
-		if err := serviceRows.Scan(&service.ServiceID, &service.PluginID, &service.Revision, &service.StartupMode); err != nil {
+		if err := serviceRows.Scan(&service.ServiceID, &service.PluginID, &service.Revision); err != nil {
 			serviceRows.Close()
 			return DurableSnapshot{}, fmt.Errorf("scan snapshot enabled service: %w", err)
 		}

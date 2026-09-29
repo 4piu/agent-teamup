@@ -14,8 +14,6 @@ CREATE TABLE plugin_enablements (
                                                       '*[^0123456789abcdefghjkmnpqrstvwxyz]*')
                                           ),
     enabled                       INTEGER NOT NULL CHECK (enabled IN (0, 1)),
-    startup_mode                  TEXT    NOT NULL
-                                          CHECK (startup_mode IN ('manual', 'with_project')),
     config_path                   TEXT,
     approved_registration_path    TEXT    NOT NULL,
     approved_registration_revision INTEGER NOT NULL
@@ -28,19 +26,6 @@ CREATE TABLE plugin_enablements (
            OR (component_kind != 'service' AND service_id IS NULL)),
     CHECK ((enabled = 1 AND disabled_at_us IS NULL)
            OR (enabled = 0 AND disabled_at_us IS NOT NULL))
-) STRICT;
-
-CREATE TABLE plugin_enablement_permissions (
-    plugin_id  TEXT NOT NULL
-                    REFERENCES plugin_enablements(plugin_id) ON DELETE CASCADE,
-    permission TEXT NOT NULL
-                    CHECK (permission IN (
-                        'service.publish',
-                        'service.commands',
-                        'room.read',
-                        'events.read'
-                    )),
-    PRIMARY KEY (plugin_id, permission)
 ) STRICT;
 
 CREATE INDEX plugin_enablements_enabled

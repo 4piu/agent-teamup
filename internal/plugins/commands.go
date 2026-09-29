@@ -563,7 +563,7 @@ func (repository *ProjectRepository) ClaimServiceCommand(
 	ctx context.Context,
 	credential session.Credential,
 ) (*ServiceCommand, error) {
-	authenticated, err := repository.AuthenticateService(ctx, credential, PermissionServiceCommands)
+	authenticated, err := repository.AuthenticateService(ctx, credential)
 	if err != nil {
 		return nil, err
 	}
@@ -718,7 +718,7 @@ func (repository *ProjectRepository) ReportServiceCommandResult(
 	if err != nil {
 		return ServiceCommand{}, err
 	}
-	authenticated, err := repository.authenticateService(ctx, credential, PermissionServicePublish, true)
+	authenticated, err := repository.authenticateService(ctx, credential, true)
 	if err != nil {
 		return ServiceCommand{}, err
 	}

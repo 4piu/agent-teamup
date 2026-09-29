@@ -12,14 +12,6 @@
     "executable": "teamup-fixture-plugin",
     "arguments": []
   },
-  "startup_modes": [
-    "manual",
-    "with_project"
-  ],
-  "requested_permissions": [
-    "service.commands",
-    "service.publish"
-  ],
   "operations": [
     {
       "id": "fixture.echo",

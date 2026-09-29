@@ -1,45 +1,6 @@
 -- Generic remote-bridge core seam. Bridge provider credentials and cursors
 -- remain plugin-owned; only immutable Teamup attribution is stored here.
 
-CREATE TABLE plugin_enablement_permissions_new (
-    plugin_id  TEXT NOT NULL
-                    REFERENCES plugin_enablements(plugin_id) ON DELETE CASCADE,
-    permission TEXT NOT NULL
-                    CHECK (permission IN (
-                        'service.publish',
-                        'service.commands',
-                        'room.read',
-                        'events.read',
-                        'bridge.messages'
-                    )),
-    PRIMARY KEY (plugin_id, permission)
-) STRICT;
-
-INSERT INTO plugin_enablement_permissions_new(plugin_id, permission)
-SELECT plugin_id, permission FROM plugin_enablement_permissions;
-DROP TABLE plugin_enablement_permissions;
-ALTER TABLE plugin_enablement_permissions_new RENAME TO plugin_enablement_permissions;
-
-CREATE TABLE plugin_service_session_permissions_new (
-    session_id  TEXT NOT NULL
-                     REFERENCES plugin_service_sessions(session_id)
-                     ON DELETE CASCADE,
-    permission  TEXT NOT NULL
-                     CHECK (permission IN (
-                         'service.publish',
-                         'service.commands',
-                         'room.read',
-                         'events.read',
-                         'bridge.messages'
-                     )),
-    PRIMARY KEY (session_id, permission)
-) STRICT, WITHOUT ROWID;
-
-INSERT INTO plugin_service_session_permissions_new(session_id, permission)
-SELECT session_id, permission FROM plugin_service_session_permissions;
-DROP TABLE plugin_service_session_permissions;
-ALTER TABLE plugin_service_session_permissions_new RENAME TO plugin_service_session_permissions;
-
 CREATE TABLE message_bridge_sources (
     message_id          TEXT PRIMARY KEY
                              REFERENCES messages(message_id) ON DELETE RESTRICT,

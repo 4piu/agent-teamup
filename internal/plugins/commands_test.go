@@ -567,7 +567,7 @@ func newServiceCommandFixture(t *testing.T) (*projectRepositoryFixture, *Host, S
 	// deterministic byte stream can supply uniquely.
 	fixture.repository.entropy = rand.Reader
 	mutateStatusManifest(t, fixture.manifest, func(document map[string]any) {
-		document["requested_permissions"] = []any{"service.publish", "service.commands"}
+
 		document["operations"] = []any{map[string]any{
 			"id": "echo", "version": float64(1), "description": "Echo a value.", "destructive": false,
 			"allowed_callers": []any{"operator", "agent"},
@@ -582,9 +582,7 @@ func newServiceCommandFixture(t *testing.T) (*projectRepositoryFixture, *Host, S
 		}}
 	})
 	selectTestBundle(t, fixture.registry, fixture.manifest)
-	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{
-		ApprovedPermissions: []Permission{PermissionServiceCommands, PermissionServicePublish},
-	}); err != nil {
+	if _, err := fixture.repository.Enable(context.Background(), fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	bootstrap, err := fixture.repository.IssueServiceSession(context.Background(), projectRepositoryPluginID)

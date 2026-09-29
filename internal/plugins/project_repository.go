@@ -25,7 +25,6 @@ var (
 	ErrEnablementDraining          = errors.New("plugin enablement repository is draining")
 	ErrEnablementComponentConflict = errors.New("plugin component kind conflicts with its project tombstone")
 	ErrEnablementInvalidRequest    = errors.New("invalid plugin enablement request")
-	ErrEnablementApprovalConflict  = errors.New("plugin permission request changed before approval")
 )
 
 const MaxProjectEnablements = 256
@@ -42,11 +41,8 @@ type ProjectRepositoryConfig struct {
 // EnableRequest is the complete owner-selected project configuration. Revision
 // zero creates a first enablement; later writes must name the current revision.
 type EnableRequest struct {
-	ExpectedRevision        int64
-	StartupMode             StartupMode
-	ConfigPath              string
-	ApprovedPermissions     []Permission
-	ApprovedManagedAdapters []ManagedAdapter
+	ExpectedRevision int64
+	ConfigPath       string
 }
 
 // EnablementResult distinguishes a durable transition from a direct idempotent
@@ -149,9 +145,6 @@ func (repository *ProjectRepository) List(ctx context.Context) ([]Enablement, er
 		return nil, fmt.Errorf("list plugin enablements: %w", err)
 	}
 	for index := range enablements {
-		if err := loadProjectPermissions(ctx, repository.store.DB(), &enablements[index]); err != nil {
-			return nil, err
-		}
 		if err := ValidateEnablement(enablements[index]); err != nil {
 			return nil, fmt.Errorf("invalid stored enablement %q: %w", enablements[index].PluginID, err)
 		}
@@ -247,8 +240,8 @@ func (repository *ProjectRepository) AdmitAgentBootstrap(
 			if !status.Enabled || status.State != PluginStateInactive {
 				continue
 			}
-			for _, approved := range status.EffectiveManagedAdapters {
-				if approved == adapter {
+			for _, declared := range status.ManagedAdapters {
+				if declared.AdapterID == adapter.AdapterID && declared.SubjectNamespace == adapter.SubjectNamespace {
 					allowed = true
 					break
 				}
@@ -277,8 +270,8 @@ func (repository *ProjectRepository) Enable(
 	if request.ExpectedRevision < 0 {
 		return EnablementResult{}, fmt.Errorf("%w: expected revision cannot be negative", ErrEnablementInvalidRequest)
 	}
-	if request.ConfigPath != "" || request.StartupMode != "" {
-		return EnablementResult{}, fmt.Errorf("%w: startup mode and config path are no longer caller selections", ErrEnablementInvalidRequest)
+	if request.ConfigPath != "" {
+		return EnablementResult{}, fmt.Errorf("%w: config path is not a caller selection", ErrEnablementInvalidRequest)
 	}
 	var result EnablementResult
 	err := repository.registry.WithRegistration(ctx, pluginID, func(registration Registration) error {
@@ -291,14 +284,6 @@ func (repository *ProjectRepository) Enable(
 		}
 		if manifest.ComponentKind == ComponentClient {
 			return fmt.Errorf("%w: client components do not use project enablement", ErrEnablementInvalidRequest)
-		}
-		if !validPermissionSet(request.ApprovedPermissions) ||
-			!slicesEqual(CanonicalPermissions(request.ApprovedPermissions), CanonicalPermissions(manifest.RequestedPermissions)) {
-			return ErrEnablementApprovalConflict
-		}
-		if err := validateManagedAdapters(manifest.ComponentKind, request.ApprovedManagedAdapters); err != nil ||
-			!slicesEqual(request.ApprovedManagedAdapters, manifest.ManagedAdapters) {
-			return ErrEnablementApprovalConflict
 		}
 		result, err = repository.enableLocked(ctx, actor, registration, manifest, request)
 		return err
@@ -369,9 +354,7 @@ func (repository *ProjectRepository) enableLocked(
 		}
 		current = Enablement{
 			PluginID: registration.PluginID, ComponentKind: manifest.ComponentKind,
-			StartupMode: selectedStartupMode(manifest.ComponentKind), ApprovedPermissions: []Permission{},
-			ApprovedManagedAdapters: []ManagedAdapter{},
-			RegistrationPath:        registration.ManifestPath, RegistrationRevision: registration.Revision,
+			RegistrationPath: registration.ManifestPath, RegistrationRevision: registration.Revision,
 			Revision: 1, EnabledAt: now, UpdatedAt: now,
 		}
 		if manifest.ComponentKind == ComponentService {
@@ -394,12 +377,9 @@ func (repository *ProjectRepository) enableLocked(
 	candidate := current
 	candidate.Enabled = true
 	candidate.DisabledAt = time.Time{}
-	candidate.StartupMode = selectedStartupMode(manifest.ComponentKind)
 	candidate.ConfigPath = filepath.Join(repository.registry.root, ".teamup", "plugin-config", manifest.PluginID, "active")
 	candidate.RegistrationPath = registration.ManifestPath
 	candidate.RegistrationRevision = registration.Revision
-	candidate.ApprovedPermissions = CanonicalPermissions(manifest.RequestedPermissions)
-	candidate.ApprovedManagedAdapters = append([]ManagedAdapter{}, manifest.ManagedAdapters...)
 	if err := ValidateEnablementAgainst(candidate, registration, manifest); err != nil {
 		return EnablementResult{}, fmt.Errorf("%w: %v", ErrEnablementInvalidRequest, err)
 	}
@@ -432,7 +412,7 @@ func (repository *ProjectRepository) enableLocked(
 }
 
 // Disable is directly idempotent. It preserves the complete row as a
-// tombstone, including the stable service identity and approved ceiling.
+// tombstone, including the stable service identity.
 func (repository *ProjectRepository) Disable(
 	ctx context.Context,
 	actor session.Session,
@@ -532,10 +512,9 @@ func (repository *ProjectRepository) appendEnablementEvent(
 		return fmt.Errorf("generate plugin enablement event ID: %w", err)
 	}
 	payload, err := json.Marshal(struct {
-		PluginID    string      `json:"plugin_id"`
-		Enabled     bool        `json:"enabled"`
-		StartupMode StartupMode `json:"startup_mode"`
-	}{PluginID: enablement.PluginID, Enabled: enablement.Enabled, StartupMode: enablement.StartupMode})
+		PluginID string `json:"plugin_id"`
+		Enabled  bool   `json:"enabled"`
+	}{PluginID: enablement.PluginID, Enabled: enablement.Enabled})
 	if err != nil {
 		return fmt.Errorf("encode plugin enablement event: %w", err)
 	}
@@ -621,17 +600,13 @@ func (repository *ProjectRepository) appendEnablementActivity(
 		return fmt.Errorf("generate plugin activity ID: %w", err)
 	}
 	summary, err := json.Marshal(struct {
-		Revision            int64         `json:"revision"`
-		Enabled             bool          `json:"enabled"`
-		ComponentKind       ComponentKind `json:"component_kind"`
-		ServiceID           string        `json:"service_id,omitempty"`
-		StartupMode         StartupMode   `json:"startup_mode"`
-		ApprovedPermissions []Permission  `json:"approved_permissions"`
+		Revision      int64         `json:"revision"`
+		Enabled       bool          `json:"enabled"`
+		ComponentKind ComponentKind `json:"component_kind"`
+		ServiceID     string        `json:"service_id,omitempty"`
 	}{
 		Revision: enablement.Revision, Enabled: enablement.Enabled,
 		ComponentKind: enablement.ComponentKind, ServiceID: enablement.ServiceID,
-		StartupMode:         enablement.StartupMode,
-		ApprovedPermissions: enablement.ApprovedPermissions,
 	})
 	if err != nil {
 		return fmt.Errorf("encode plugin activity summary: %w", err)
@@ -652,7 +627,7 @@ target_type, target_id, outcome, summary_json
 }
 
 const enablementSelect = `SELECT plugin_id, component_kind, service_id, enabled,
-startup_mode, config_path, approved_registration_path,
+config_path, approved_registration_path,
 approved_registration_revision, revision, created_at_us, updated_at_us,
 disabled_at_us FROM plugin_enablements`
 
@@ -673,9 +648,6 @@ func readProjectEnablement(ctx context.Context, querier projectEnablementQuerier
 	if err != nil {
 		return Enablement{}, fmt.Errorf("read plugin enablement: %w", err)
 	}
-	if err := loadProjectPermissions(ctx, querier, &enablement); err != nil {
-		return Enablement{}, err
-	}
 	if err := ValidateEnablement(enablement); err != nil {
 		return Enablement{}, fmt.Errorf("invalid stored enablement %q: %w", pluginID, err)
 	}
@@ -690,7 +662,7 @@ func scanProjectEnablement(scanner projectEnablementScanner) (Enablement, error)
 	var disabledAtUS sql.NullInt64
 	if err := scanner.Scan(
 		&enablement.PluginID, &enablement.ComponentKind, &serviceID, &enabled,
-		&enablement.StartupMode, &configPath, &enablement.RegistrationPath,
+		&configPath, &enablement.RegistrationPath,
 		&enablement.RegistrationRevision, &enablement.Revision,
 		&createdAtUS, &updatedAtUS, &disabledAtUS,
 	); err != nil {
@@ -708,49 +680,7 @@ func scanProjectEnablement(scanner projectEnablementScanner) (Enablement, error)
 	if disabledAtUS.Valid {
 		enablement.DisabledAt = time.UnixMicro(disabledAtUS.Int64).UTC()
 	}
-	enablement.ApprovedPermissions = []Permission{}
 	return enablement, nil
-}
-
-func loadProjectPermissions(ctx context.Context, querier projectEnablementQuerier, enablement *Enablement) error {
-	rows, err := querier.QueryContext(ctx, `SELECT permission
-FROM plugin_enablement_permissions WHERE plugin_id = ? ORDER BY permission`, enablement.PluginID)
-	if err != nil {
-		return fmt.Errorf("read plugin permissions: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var permission Permission
-		if err := rows.Scan(&permission); err != nil {
-			return fmt.Errorf("scan plugin permission: %w", err)
-		}
-		enablement.ApprovedPermissions = append(enablement.ApprovedPermissions, permission)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read plugin permissions: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return fmt.Errorf("close plugin permission rows: %w", err)
-	}
-	managedRows, err := querier.QueryContext(ctx, `SELECT adapter_id, adapter_version, subject_namespace
-FROM plugin_enablement_managed_adapters WHERE plugin_id = ?
-ORDER BY adapter_id, adapter_version, subject_namespace`, enablement.PluginID)
-	if err != nil {
-		return fmt.Errorf("read plugin managed adapters: %w", err)
-	}
-	defer managedRows.Close()
-	enablement.ApprovedManagedAdapters = []ManagedAdapter{}
-	for managedRows.Next() {
-		var adapter ManagedAdapter
-		if err := managedRows.Scan(&adapter.AdapterID, &adapter.AdapterVersion, &adapter.SubjectNamespace); err != nil {
-			return fmt.Errorf("scan plugin managed adapter: %w", err)
-		}
-		enablement.ApprovedManagedAdapters = append(enablement.ApprovedManagedAdapters, adapter)
-	}
-	if err := managedRows.Err(); err != nil {
-		return fmt.Errorf("read plugin managed adapters: %w", err)
-	}
-	return nil
 }
 
 func writeProjectEnablement(ctx context.Context, tx *sql.Tx, enablement Enablement, update bool) error {
@@ -758,11 +688,11 @@ func writeProjectEnablement(ctx context.Context, tx *sql.Tx, enablement Enableme
 	configPath := nullablePluginString(enablement.ConfigPath)
 	if update {
 		result, err := tx.ExecContext(ctx, `UPDATE plugin_enablements SET
-component_kind = ?, service_id = ?, enabled = 1, startup_mode = ?, config_path = ?,
+component_kind = ?, service_id = ?, enabled = 1, config_path = ?,
 approved_registration_path = ?, approved_registration_revision = ?, revision = ?,
 updated_at_us = ?, disabled_at_us = NULL
 WHERE plugin_id = ? AND revision = ?`,
-			enablement.ComponentKind, serviceID, enablement.StartupMode, configPath,
+			enablement.ComponentKind, serviceID, configPath,
 			enablement.RegistrationPath, enablement.RegistrationRevision, enablement.Revision,
 			enablement.UpdatedAt.UnixMicro(), enablement.PluginID, enablement.Revision-1)
 		if err != nil {
@@ -777,36 +707,15 @@ WHERE plugin_id = ? AND revision = ?`,
 		}
 	} else {
 		_, err := tx.ExecContext(ctx, `INSERT INTO plugin_enablements(
-plugin_id, component_kind, service_id, enabled, startup_mode, config_path,
+plugin_id, component_kind, service_id, enabled, config_path,
 approved_registration_path, approved_registration_revision, revision,
 created_at_us, updated_at_us, disabled_at_us
-) VALUES(?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-			enablement.PluginID, enablement.ComponentKind, serviceID, enablement.StartupMode,
+) VALUES(?, ?, ?, 1, ?, ?, ?, ?, ?, ?, NULL)`,
+			enablement.PluginID, enablement.ComponentKind, serviceID,
 			configPath, enablement.RegistrationPath, enablement.RegistrationRevision,
 			enablement.Revision, enablement.EnabledAt.UnixMicro(), enablement.UpdatedAt.UnixMicro())
 		if err != nil {
 			return fmt.Errorf("insert plugin enablement: %w", err)
-		}
-	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM plugin_enablement_permissions WHERE plugin_id = ?", enablement.PluginID); err != nil {
-		return fmt.Errorf("replace plugin permissions: %w", err)
-	}
-	for _, permission := range enablement.ApprovedPermissions {
-		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO plugin_enablement_permissions(plugin_id, permission) VALUES(?, ?)",
-			enablement.PluginID, permission,
-		); err != nil {
-			return fmt.Errorf("insert plugin permission: %w", err)
-		}
-	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM plugin_enablement_managed_adapters WHERE plugin_id = ?", enablement.PluginID); err != nil {
-		return fmt.Errorf("replace plugin managed adapters: %w", err)
-	}
-	for _, adapter := range enablement.ApprovedManagedAdapters {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO plugin_enablement_managed_adapters(
-plugin_id, adapter_id, adapter_version, subject_namespace) VALUES(?, ?, ?, ?)`,
-			enablement.PluginID, adapter.AdapterID, adapter.AdapterVersion, adapter.SubjectNamespace); err != nil {
-			return fmt.Errorf("insert plugin managed adapter: %w", err)
 		}
 	}
 	return nil
@@ -820,24 +729,13 @@ func nullablePluginString(value string) any {
 }
 
 func cloneEnablement(value Enablement) Enablement {
-	value.ApprovedPermissions = append([]Permission{}, value.ApprovedPermissions...)
-	value.ApprovedManagedAdapters = append([]ManagedAdapter{}, value.ApprovedManagedAdapters...)
 	return value
 }
 
 func equalPersistedEnablement(left, right Enablement) bool {
 	return left.PluginID == right.PluginID && left.ComponentKind == right.ComponentKind &&
-		left.ServiceID == right.ServiceID && left.StartupMode == right.StartupMode &&
+		left.ServiceID == right.ServiceID &&
 		left.ConfigPath == right.ConfigPath && left.RegistrationPath == right.RegistrationPath &&
 		left.RegistrationRevision == right.RegistrationRevision && left.Enabled == right.Enabled &&
-		left.EnabledAt.Equal(right.EnabledAt) && left.DisabledAt.Equal(right.DisabledAt) &&
-		slicesEqual(left.ApprovedPermissions, right.ApprovedPermissions) &&
-		slicesEqual(left.ApprovedManagedAdapters, right.ApprovedManagedAdapters)
-}
-
-func selectedStartupMode(kind ComponentKind) StartupMode {
-	if kind == ComponentService {
-		return StartupWithProject
-	}
-	return StartupManual
+		left.EnabledAt.Equal(right.EnabledAt) && left.DisabledAt.Equal(right.DisabledAt)
 }

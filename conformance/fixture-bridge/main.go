@@ -26,16 +26,15 @@ import (
 const maxDocumentBytes = 2 << 20
 
 type bootstrapDocument struct {
-	ProtocolVersion     int      `json:"protocol_version"`
-	ProjectID           string   `json:"project_id"`
-	SocketPath          string   `json:"socket_path"`
-	PluginID            string   `json:"plugin_id"`
-	ServiceID           string   `json:"service_id"`
-	Permissions         []string `json:"permissions"`
-	ConfigPath          string   `json:"config_path,omitempty"`
-	SessionHandle       string   `json:"session_handle"`
-	ExpiresAt           string   `json:"expires_at"`
-	HeartbeatIntervalMS int64    `json:"heartbeat_interval_ms"`
+	ProtocolVersion     int    `json:"protocol_version"`
+	ProjectID           string `json:"project_id"`
+	SocketPath          string `json:"socket_path"`
+	PluginID            string `json:"plugin_id"`
+	ServiceID           string `json:"service_id"`
+	ConfigPath          string `json:"config_path,omitempty"`
+	SessionHandle       string `json:"session_handle"`
+	ExpiresAt           string `json:"expires_at"`
+	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
 }
 
 type fixtureConfig struct {
@@ -149,7 +148,7 @@ func (fixture *bridgeFixture) routes() http.Handler {
 	mux.HandleFunc("GET /control/bootstrap", func(writer http.ResponseWriter, _ *http.Request) {
 		writeJSON(writer, http.StatusOK, map[string]any{"project_id": fixture.document.ProjectID,
 			"plugin_id": fixture.document.PluginID, "service_id": fixture.document.ServiceID,
-			"permissions": fixture.document.Permissions, "expires_at": fixture.document.ExpiresAt})
+			"expires_at": fixture.document.ExpiresAt})
 	})
 	mux.HandleFunc("POST /control/request", func(writer http.ResponseWriter, request *http.Request) {
 		var input wireRequest

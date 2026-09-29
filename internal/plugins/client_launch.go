@@ -123,9 +123,6 @@ func resolveClientManifest(registration Registration) (Manifest, error) {
 	if manifest.PluginID != registration.PluginID || manifest.ComponentKind != ComponentClient {
 		return Manifest{}, errors.New("current client manifest identity or component kind differs from its registration")
 	}
-	if !startupModePresent(manifest.StartupModes, StartupManual) {
-		return Manifest{}, errors.New("registered client does not support manual startup")
-	}
 	return manifest, nil
 }
 

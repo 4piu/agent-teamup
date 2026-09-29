@@ -705,11 +705,9 @@ FROM plugin_service_sessions s
 JOIN plugin_service_current_sessions c
   ON c.service_id = s.service_id AND c.session_id = s.session_id
 JOIN plugin_enablements e ON e.service_id = s.service_id
-JOIN plugin_service_session_permissions p ON p.session_id = s.session_id
 WHERE s.session_id = ? AND s.service_id = ? AND s.server_instance_id = ?
   AND s.enablement_revision = ? AND s.status = 'active' AND s.expires_at_us > ?
-  AND e.plugin_id = ? AND e.enabled = 1 AND e.revision = s.enablement_revision
-  AND p.permission = 'bridge.messages')`, bridge.SessionID, bridge.ServiceID,
+  AND e.plugin_id = ? AND e.enabled = 1 AND e.revision = s.enablement_revision)`, bridge.SessionID, bridge.ServiceID,
 		bridge.ServerInstanceID, bridge.EnablementRevision, r.now().UnixMicro(), bridge.PluginID).Scan(&allowed)
 	if err != nil {
 		return fmt.Errorf("authorize bridge service: %w", err)

@@ -63,9 +63,8 @@ func fixtureEnablement(pluginID string, enabled bool) plugins.Enablement {
 	now := time.Unix(1_700_000_000, 0).UTC()
 	value := plugins.Enablement{
 		PluginID: pluginID, ComponentKind: plugins.ComponentService,
-		ServiceID: "svc_00000000000000000000000000", StartupMode: plugins.StartupManual,
-		ApprovedPermissions: []plugins.Permission{plugins.PermissionServicePublish},
-		RegistrationPath:    "/plugin/manifest.json", RegistrationRevision: 1,
+		ServiceID:        "svc_00000000000000000000000000",
+		RegistrationPath: "/plugin/manifest.json", RegistrationRevision: 1,
 		Revision: 1, Enabled: enabled, EnabledAt: now, UpdatedAt: now,
 	}
 	if !enabled {
@@ -78,8 +77,7 @@ func TestPluginAdministrationRoutesRequireOperatorAndStrictBodies(t *testing.T) 
 	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
 	administration := &fixturePluginAdministration{status: plugins.PluginStatus{
 		State: plugins.PluginStateRegistered, PluginID: "fixture.service",
-		RequestedPermissions: []plugins.Permission{plugins.PermissionServicePublish},
-		ApprovedPermissions:  []plugins.Permission{}, EffectivePermissions: []plugins.Permission{},
+		ManagedAdapters: []plugins.ManagedAdapter{},
 	}}
 	fixture.server.pluginAdministration = administration
 	foregroundDeltas := []int{}
@@ -93,6 +91,7 @@ func TestPluginAdministrationRoutesRequireOperatorAndStrictBodies(t *testing.T) 
 		t.Fatalf("get status=%d body=%s", response.Code, response.Body.String())
 	}
 	for _, body := range []string{
+		`{}`,
 		`{"expected_revision":0,"approved_permissions":[]}`,
 		`{"expected_revision":0,"approved_managed_adapters":[]}`,
 		`{"expected_revision":0,"approved_permissions":[],"approved_managed_adapters":[],"extra":true}`,
@@ -105,11 +104,10 @@ func TestPluginAdministrationRoutesRequireOperatorAndStrictBodies(t *testing.T) 
 			t.Fatalf("strict enable body=%s status=%d response=%s", body, response.Code, response.Body.String())
 		}
 	}
-	valid := `{"expected_revision":0,"approved_permissions":["service.publish"],"approved_managed_adapters":[]}`
+	valid := `{"expected_revision":0}`
 	response := fixture.request(http.MethodPut, "/v1/plugins/fixture.service/enablement", valid, operator, nil)
 	if response.Code != http.StatusOK || administration.enableActor.Role != session.RoleOperator ||
-		administration.enableRequest.StartupMode != "" || administration.enableRequest.ConfigPath != "" ||
-		len(administration.enableRequest.ApprovedPermissions) != 1 || administration.enableRequest.ApprovedPermissions[0] != plugins.PermissionServicePublish {
+		administration.enableRequest.ExpectedRevision != 0 || administration.enableRequest.ConfigPath != "" {
 		t.Fatalf("enable status=%d request=%#v actor=%#v body=%s", response.Code, administration.enableRequest, administration.enableActor, response.Body.String())
 	}
 	response = fixture.request(http.MethodPost, "/v1/plugins/fixture.service:disable", "", operator, nil)

@@ -18,10 +18,6 @@ func validManifestValue(executable string) map[string]any {
 		"plugin_version":   "1.2.3-test",
 		"protocol":         map[string]any{"min": 1, "max": 2},
 		"entrypoint":       map[string]any{"executable": executable, "arguments": []any{"--fixed", "value with spaces"}},
-		"startup_modes":    []any{"manual", "with_project"},
-		"requested_permissions": []any{
-			"service.publish", "service.commands", "room.read", "events.read",
-		},
 		"operations": []any{map[string]any{
 			"id": "echo", "version": 1, "description": "Echo one value.", "destructive": false,
 			"allowed_callers": []any{"operator", "agent"},
@@ -336,7 +332,8 @@ func TestManifestStrictJSON(t *testing.T) {
 		{"trailing JSON", valid + `{}`, "trailing"},
 		{"missing field", strings.Replace(valid, `"destructive":false,`, "", 1), "required field"},
 		{"null arguments", strings.Replace(valid, `"arguments":["--fixed","value with spaces"]`, `"arguments":null`, 1), "arguments is required"},
-		{"null permissions", strings.Replace(valid, `"requested_permissions":["service.publish","service.commands","room.read","events.read"]`, `"requested_permissions":null`, 1), "requested_permissions is required"},
+		{"old permission field", strings.Replace(valid, `"plugin_id":"fixture.echo"`, `"requested_permissions":[],"plugin_id":"fixture.echo"`, 1), "unknown field"},
+		{"old startup field", strings.Replace(valid, `"plugin_id":"fixture.echo"`, `"startup_modes":[],"plugin_id":"fixture.echo"`, 1), "unknown field"},
 		{"null operations", strings.Replace(valid, `"operations":[`, `"operations_null":[`, 1), "required field"},
 	}
 	for _, test := range tests {
@@ -348,17 +345,10 @@ func TestManifestStrictJSON(t *testing.T) {
 	}
 }
 
-func TestManifestKindsStartupAndPermissionRules(t *testing.T) {
-	bridge := validManifestValue("plugin")
-	bridge["requested_permissions"] = append(bridge["requested_permissions"].([]any), "bridge.messages")
-	if _, err := decodeManifest(marshalManifest(t, bridge)); err != nil {
-		t.Fatalf("bridge.messages manifest was rejected: %v", err)
-	}
+func TestManifestKindsAndProtocolRules(t *testing.T) {
 	for _, kind := range []string{"connector", "client"} {
 		value := validManifestValue("plugin")
 		value["component_kind"] = kind
-		value["startup_modes"] = []any{"manual"}
-		value["requested_permissions"] = []any{}
 		value["operations"] = []any{}
 		manifest, err := decodeManifest(marshalManifest(t, value))
 		if err != nil || manifest.ComponentKind != ComponentKind(kind) {
@@ -373,17 +363,7 @@ func TestManifestKindsStartupAndPermissionRules(t *testing.T) {
 	}{
 		{"unsupported kind", func(v map[string]any) { v["component_kind"] = "asset" }, "component_kind"},
 		{"protocol too new", func(v map[string]any) { v["protocol"] = map[string]any{"min": 3, "max": 4} }, "protocol range"},
-		{"duplicate startup", func(v map[string]any) { v["startup_modes"] = []any{"manual", "manual"} }, "duplicate startup"},
-		{"client with project", func(v map[string]any) { v["component_kind"] = "client" }, "with_project"},
-		{"connector permission", func(v map[string]any) {
-			v["component_kind"] = "connector"
-			v["startup_modes"] = []any{"manual"}
-			v["operations"] = []any{}
-		}, "only services"},
-		{"unknown permission", func(v map[string]any) { v["requested_permissions"] = []any{"filesystem.write"} }, "unsupported requested"},
-		{"duplicate permission", func(v map[string]any) { v["requested_permissions"] = []any{"room.read", "room.read"} }, "duplicate requested"},
-		{"service without publish", func(v map[string]any) { v["requested_permissions"] = []any{"service.commands"} }, "must request service.publish"},
-		{"operation without commands", func(v map[string]any) { v["requested_permissions"] = []any{"service.publish"} }, "must request service.commands"},
+		{"client operations", func(v map[string]any) { v["component_kind"] = "client" }, "only services"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -409,13 +389,6 @@ func TestManifestEntrypointAndOperationBounds(t *testing.T) {
 		{"argument bytes", func(v map[string]any) {
 			v["entrypoint"].(map[string]any)["arguments"] = []any{strings.Repeat("x", MaxEntrypointArgsBytes+1)}
 		}, "total bytes"},
-		{"too many permissions", func(v map[string]any) {
-			values := make([]any, MaxPermissions+1)
-			for i := range values {
-				values[i] = "room.read"
-			}
-			v["requested_permissions"] = values
-		}, "exceeds 16 items"},
 		{"too many operations", func(v map[string]any) {
 			prototype := v["operations"].([]any)[0]
 			values := make([]any, MaxOperations+1)

@@ -99,16 +99,15 @@ type ownedProcess struct {
 }
 
 type bootstrapDocument struct {
-	ProtocolVersion     int          `json:"protocol_version"`
-	ProjectID           string       `json:"project_id"`
-	SocketPath          string       `json:"socket_path"`
-	PluginID            string       `json:"plugin_id"`
-	ServiceID           string       `json:"service_id"`
-	Permissions         []Permission `json:"permissions"`
-	ConfigPath          string       `json:"config_path,omitempty"`
-	SessionHandle       string       `json:"session_handle"`
-	ExpiresAt           string       `json:"expires_at"`
-	HeartbeatIntervalMS int64        `json:"heartbeat_interval_ms"`
+	ProtocolVersion     int    `json:"protocol_version"`
+	ProjectID           string `json:"project_id"`
+	SocketPath          string `json:"socket_path"`
+	PluginID            string `json:"plugin_id"`
+	ServiceID           string `json:"service_id"`
+	ConfigPath          string `json:"config_path,omitempty"`
+	SessionHandle       string `json:"session_handle"`
+	ExpiresAt           string `json:"expires_at"`
+	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
 }
 
 func NewHost(repository *ProjectRepository, config HostConfig) (*Host, error) {
@@ -299,7 +298,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string) (Process
 	document := bootstrapDocument{
 		ProtocolVersion: PluginProtocolVersion, ProjectID: host.projectID, SocketPath: host.socketPath,
 		PluginID: bootstrap.PluginID, ServiceID: bootstrap.ServiceID,
-		Permissions: append([]Permission(nil), bootstrap.Permissions...), ConfigPath: bootstrap.ConfigPath,
+		ConfigPath:          bootstrap.ConfigPath,
 		SessionHandle:       bootstrap.Issued.Handle.Value(),
 		ExpiresAt:           bootstrap.Issued.Session.ExpiresAt.UTC().Format(time.RFC3339Nano),
 		HeartbeatIntervalMS: host.repository.serviceSessions.HeartbeatRecommendation().Milliseconds(),
@@ -631,7 +630,7 @@ func (host *Host) StartAutomatic(ctx context.Context) map[string]error {
 	}
 	result := make(map[string]error)
 	for _, status := range statuses {
-		if !status.Enabled || status.ComponentKind != ComponentService || status.StartupMode != StartupWithProject {
+		if !status.Enabled || status.ComponentKind != ComponentService {
 			continue
 		}
 		host.mu.Lock()

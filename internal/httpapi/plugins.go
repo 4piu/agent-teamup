@@ -60,9 +60,7 @@ func (server *Server) getPlugin(writer http.ResponseWriter, request *http.Reques
 }
 
 type pluginEnablementRequest struct {
-	ExpectedRevision        *int64                    `json:"expected_revision"`
-	ApprovedPermissions     *[]plugins.Permission     `json:"approved_permissions"`
-	ApprovedManagedAdapters *[]plugins.ManagedAdapter `json:"approved_managed_adapters"`
+	ExpectedRevision *int64 `json:"expected_revision"`
 }
 
 func (server *Server) putPluginEnablement(writer http.ResponseWriter, request *http.Request, snapshot session.Session, _ chatActor) {
@@ -79,8 +77,8 @@ func (server *Server) putPluginEnablement(writer http.ResponseWriter, request *h
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	if body.ExpectedRevision == nil || *body.ExpectedRevision < 0 || body.ApprovedPermissions == nil || body.ApprovedManagedAdapters == nil {
-		writeError(writer, invalidRequest(errors.New("expected_revision, approved_permissions, and approved_managed_adapters are required")))
+	if body.ExpectedRevision == nil || *body.ExpectedRevision < 0 {
+		writeError(writer, invalidRequest(errors.New("expected_revision is required and must be non-negative")))
 		return
 	}
 	if server.pluginAdministration == nil {
@@ -88,9 +86,7 @@ func (server *Server) putPluginEnablement(writer http.ResponseWriter, request *h
 		return
 	}
 	result, err := server.pluginAdministration.Enable(request.Context(), snapshot, pluginID, plugins.EnableRequest{
-		ExpectedRevision:        *body.ExpectedRevision,
-		ApprovedPermissions:     *body.ApprovedPermissions,
-		ApprovedManagedAdapters: *body.ApprovedManagedAdapters,
+		ExpectedRevision: *body.ExpectedRevision,
 	})
 	if err != nil {
 		writeError(writer, mapPluginError(err))

@@ -454,10 +454,9 @@ type ChannelCohort struct {
 // snapshot. Manifest compatibility and process health remain plugin-status
 // concerns rather than chat history.
 type EnabledService struct {
-	ServiceID   string
-	PluginID    string
-	Revision    int64
-	StartupMode string
+	ServiceID string
+	PluginID  string
+	Revision  int64
 }
 
 // DurableSnapshot is one SQLite read-transaction view. Transport layers must

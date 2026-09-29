@@ -20,13 +20,12 @@ var (
 // ServiceBootstrap is the one-time secret-bearing result passed to a launched
 // service. The handle must never be persisted, logged, or placed in argv.
 type ServiceBootstrap struct {
-	Issued      session.Issued
-	PluginID    string
-	ServiceID   string
-	Permissions []Permission
-	ConfigPath  string
-	Entrypoint  Entrypoint
-	Operations  []Operation
+	Issued     session.Issued
+	PluginID   string
+	ServiceID  string
+	ConfigPath string
+	Entrypoint Entrypoint
+	Operations []Operation
 }
 
 // ServiceSession is a secret-free authenticated service projection.
@@ -35,12 +34,10 @@ type ServiceSession struct {
 	PluginID           string
 	ServiceID          string
 	EnablementRevision int64
-	Permissions        []Permission
 }
 
 // IssueServiceSession creates one current process-local service session after
-// re-reading the enabled registration and reducing its approval ceiling to the
-// current manifest request. It never starts a process.
+// re-reading the enabled registration. It never starts a process.
 func (repository *ProjectRepository) IssueServiceSession(ctx context.Context, pluginID string) (ServiceBootstrap, error) {
 	if err := validateIdentifier(pluginID, MaxPluginIDBytes); err != nil {
 		return ServiceBootstrap{}, fmt.Errorf("plugin ID: %w", err)
@@ -66,13 +63,13 @@ func (repository *ProjectRepository) IssueServiceSession(ctx context.Context, pl
 		}
 		if status.State != PluginStateInactive {
 			switch status.State {
-			case PluginStateNeedsAccess, PluginStateIncompatible:
+			case PluginStateIncompatible:
 				return ErrEnablementComponentConflict
 			default:
 				return ErrServiceNotEnabled
 			}
 		}
-		if err := repository.issueServiceSessionLocked(ctx, enablement, status.EffectivePermissions, &bootstrap); err != nil {
+		if err := repository.issueServiceSessionLocked(ctx, enablement, &bootstrap); err != nil {
 			return err
 		}
 		bootstrap.Entrypoint = Entrypoint{
@@ -88,7 +85,6 @@ func (repository *ProjectRepository) IssueServiceSession(ctx context.Context, pl
 func (repository *ProjectRepository) issueServiceSessionLocked(
 	ctx context.Context,
 	enablement Enablement,
-	permissions []Permission,
 	bootstrap *ServiceBootstrap,
 ) error {
 	now := repository.now().UTC()
@@ -121,12 +117,6 @@ issued_at_us, last_renewed_at_us, expires_at_us
 	if err != nil {
 		return fmt.Errorf("insert plugin service session: %w", err)
 	}
-	for _, permission := range permissions {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO plugin_service_session_permissions(session_id, permission)
-VALUES(?, ?)`, issued.Session.ID, permission); err != nil {
-			return fmt.Errorf("insert plugin service permission: %w", err)
-		}
-	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO plugin_service_current_sessions(service_id, session_id)
 VALUES(?, ?)`, enablement.ServiceID, issued.Session.ID); err != nil {
 		return fmt.Errorf("set current plugin service session: %w", err)
@@ -138,7 +128,7 @@ VALUES(?, ?)`, enablement.ServiceID, issued.Session.ID); err != nil {
 	repository.notifyCommandEventCommitted()
 	*bootstrap = ServiceBootstrap{
 		Issued: issued, PluginID: enablement.PluginID, ServiceID: enablement.ServiceID,
-		Permissions: append([]Permission{}, permissions...), ConfigPath: enablement.ConfigPath,
+		ConfigPath: enablement.ConfigPath,
 	}
 	return nil
 }
@@ -187,14 +177,12 @@ WHERE session_id = ? AND status = 'active'`, now.UnixMicro(), sessionID); err !=
 	return nil
 }
 
-// AuthenticateService renews and durably fences one service request. An empty
-// required permission performs authentication only.
+// AuthenticateService renews and durably fences one enabled service request.
 func (repository *ProjectRepository) AuthenticateService(
 	ctx context.Context,
 	credential session.Credential,
-	required Permission,
 ) (ServiceSession, error) {
-	return repository.authenticateService(ctx, credential, required, false)
+	return repository.authenticateService(ctx, credential, false)
 }
 
 // LookupService validates the current service generation without renewing its
@@ -203,7 +191,6 @@ func (repository *ProjectRepository) AuthenticateService(
 func (repository *ProjectRepository) LookupService(
 	ctx context.Context,
 	credential session.Credential,
-	required Permission,
 ) (ServiceSession, error) {
 	repository.mu.Lock()
 	defer repository.mu.Unlock()
@@ -235,21 +222,13 @@ WHERE s.session_id = ? AND s.service_id = ? AND s.server_instance_id = ?
 	if err != nil {
 		return ServiceSession{}, fmt.Errorf("lookup plugin service session: %w", err)
 	}
-	permissions, err := loadServiceSessionPermissions(ctx, repository.store.DB(), snapshot.ID)
-	if err != nil {
-		return ServiceSession{}, err
-	}
-	if required != "" && !permissionPresent(permissions, required) {
-		return ServiceSession{}, ErrEnablementForbidden
-	}
 	return ServiceSession{Session: snapshot, PluginID: pluginID, ServiceID: snapshot.ActingServiceID,
-		EnablementRevision: enablementRevision, Permissions: permissions}, nil
+		EnablementRevision: enablementRevision}, nil
 }
 
 func (repository *ProjectRepository) authenticateService(
 	ctx context.Context,
 	credential session.Credential,
-	required Permission,
 	allowDuringDrain bool,
 ) (ServiceSession, error) {
 	repository.mu.Lock()
@@ -291,11 +270,6 @@ AND EXISTS (SELECT 1 FROM plugin_enablements e
 		_, _ = repository.serviceSessions.Revoke(credential)
 		return ServiceSession{}, ErrServiceSessionFence
 	}
-	permissions, err := loadServiceSessionPermissions(ctx, tx, snapshot.ID)
-	if err != nil {
-		_, _ = repository.serviceSessions.Revoke(credential)
-		return ServiceSession{}, err
-	}
 	var pluginID string
 	var enablementRevision int64
 	if err := tx.QueryRowContext(ctx,
@@ -308,34 +282,10 @@ AND EXISTS (SELECT 1 FROM plugin_enablements e
 		_, _ = repository.serviceSessions.Revoke(credential)
 		return ServiceSession{}, fmt.Errorf("commit plugin service renewal: %w", err)
 	}
-	if required != "" && !permissionPresent(permissions, required) {
-		return ServiceSession{}, ErrEnablementForbidden
-	}
 	return ServiceSession{
 		Session: snapshot, PluginID: pluginID, ServiceID: snapshot.ActingServiceID,
-		EnablementRevision: enablementRevision, Permissions: permissions,
+		EnablementRevision: enablementRevision,
 	}, nil
-}
-
-func loadServiceSessionPermissions(ctx context.Context, querier projectEnablementQuerier, sessionID string) ([]Permission, error) {
-	rows, err := querier.QueryContext(ctx, `SELECT permission FROM plugin_service_session_permissions
-WHERE session_id = ? ORDER BY permission`, sessionID)
-	if err != nil {
-		return nil, fmt.Errorf("read plugin service permissions: %w", err)
-	}
-	defer rows.Close()
-	permissions := []Permission{}
-	for rows.Next() {
-		var permission Permission
-		if err := rows.Scan(&permission); err != nil {
-			return nil, fmt.Errorf("scan plugin service permission: %w", err)
-		}
-		permissions = append(permissions, permission)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read plugin service permissions: %w", err)
-	}
-	return permissions, nil
 }
 
 // RevokeServiceSession fences a known service before its owned process is
