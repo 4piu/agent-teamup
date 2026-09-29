@@ -272,6 +272,31 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the pinned OpenCode conversation could not be loaded")
 	}
+	if session.Location.Directory != profile.Workspace {
+		// OpenCode retains the original native session directory across a room
+		// move. Its move request can be queued, so acceptance is not success:
+		// settle it and verify both the exact ID and effective directory before
+		// any model change or Teamup attachment.
+		moveCtx, cancelMove := boundedContext(ctx, controllerStartupTimeout)
+		moveErr := controller.MoveSession(moveCtx, binding.NativeLocator, profile.Workspace)
+		cancelMove()
+		idleCtx, cancelIdle := boundedContext(ctx, controllerStartupTimeout)
+		idleErr := controller.WaitIdle(idleCtx, binding.NativeLocator)
+		cancelIdle()
+		if idleErr != nil {
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "context_mismatch", "the pinned OpenCode conversation's move to the current room did not settle; inspect its native directory before retrying")
+		}
+		verifyCtx, cancelVerify := boundedContext(ctx, controllerStartupTimeout)
+		moved, verifyErr := controller.GetSession(verifyCtx, binding.NativeLocator)
+		cancelVerify()
+		if verifyErr != nil || moved.ID != binding.NativeLocator || moved.Location.Directory != profile.Workspace {
+			if moveErr != nil {
+				return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "context_mismatch", "OpenCode did not confirm the native move request; inspect the pinned conversation's directory before retrying")
+			}
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "context_mismatch", "the pinned OpenCode conversation's directory could not be verified in the current room")
+		}
+		session = moved
+	}
 	targetModel, err := openCodeModel(profile)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored OpenCode model settings are invalid")

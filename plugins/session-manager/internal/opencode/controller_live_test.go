@@ -2,8 +2,6 @@ package opencode
 
 import (
 	"context"
-	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,13 +140,13 @@ func TestLiveExactSessionAfterWorkspaceMove(t *testing.T) {
 				t.Fatalf("exact lookup changed session: created=%q loaded=%q", session.ID, loaded.ID)
 			}
 			t.Logf("created session=%q location=%q; moved lookup location=%q", session.ID, session.Location.Directory, loaded.Location.Directory)
-		if err := second.request(ctx, http.MethodPost, "/api/session/"+url.PathEscape(session.ID)+"/move", nil, map[string]string{"directory": after}, nil); err != nil {
-			t.Fatalf("native session move: %v", err)
-		}
-		if err := second.WaitIdle(ctx, session.ID); err != nil {
-			t.Fatalf("wait for native move: %v", err)
-		}
-		loaded, err = second.GetSession(ctx, session.ID)
+			if err := second.MoveSession(ctx, session.ID, after); err != nil {
+				t.Fatalf("native session move: %v", err)
+			}
+			if err := second.WaitIdle(ctx, session.ID); err != nil {
+				t.Fatalf("wait for native move: %v", err)
+			}
+			loaded, err = second.GetSession(ctx, session.ID)
 			if err != nil {
 				t.Fatalf("exact session %q after native move: %v", session.ID, err)
 			}

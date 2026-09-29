@@ -193,6 +193,11 @@ Updating this file
 does not silently restart the service. Direct attachment to a managed Codex
 TUI remains experimental and is not part of the ordinary commands.
 
+If `.teamup` moves, managed OpenCode reacquire uses OpenCode's native session
+move to place the pinned conversation in the current working directory. Teamup
+waits and checks the exact conversation ID and directory before reattaching;
+if either cannot be confirmed, the worker remains unavailable for inspection.
+
 Disabling session manager stops Teamup-owned controllers and preserves native
 conversations and room history. The active controller count may be unknown
 or change before shutdown, so the CLI asks for confirmation; scripts must

@@ -18,24 +18,30 @@ import (
 const openCodeFixtureSession = "ses_0123456789abcdefghijklmnop"
 
 type fakeOpenCodeController struct {
-	done          chan struct{}
-	closeOnce     sync.Once
-	memberID      string
-	created       int
-	loaded        []string
-	attached      []string
-	waited        []string
-	createErr     error
-	waitErr       error
-	model         *managedopencode.ModelRef
-	observedModel *managedopencode.ModelRef
-	models        []managedopencode.ModelOption
-	active        bool
-	switched      []managedopencode.ModelRef
-	listErr       error
-	activeErr     error
-	switchErr     error
-	workspace     string
+	done              chan struct{}
+	closeOnce         sync.Once
+	memberID          string
+	created           int
+	loaded            []string
+	moved             []string
+	attached          []string
+	waited            []string
+	createErr         error
+	waitErr           error
+	model             *managedopencode.ModelRef
+	observedModel     *managedopencode.ModelRef
+	models            []managedopencode.ModelOption
+	active            bool
+	switched          []managedopencode.ModelRef
+	listErr           error
+	activeErr         error
+	switchErr         error
+	workspace         string
+	sessionDirectory  string
+	pendingMove       string
+	moveErr           error
+	moveEffectOnError bool
+	moveStaysOld      bool
 }
 
 func (controller *fakeOpenCodeController) CreateSession(_ context.Context, options managedopencode.CreateOptions) (managedopencode.Session, error) {
@@ -53,6 +59,16 @@ func (controller *fakeOpenCodeController) GetSession(_ context.Context, sessionI
 	}
 	return controller.session(sessionID), nil
 }
+func (controller *fakeOpenCodeController) MoveSession(_ context.Context, sessionID, directory string) error {
+	if sessionID != openCodeFixtureSession {
+		return managedopencode.ErrSessionNotFound
+	}
+	controller.moved = append(controller.moved, directory)
+	if !controller.moveStaysOld && (controller.moveErr == nil || controller.moveEffectOnError) {
+		controller.pendingMove = directory
+	}
+	return controller.moveErr
+}
 func (controller *fakeOpenCodeController) ListModels(context.Context) ([]managedopencode.ModelOption, error) {
 	if controller.models == nil {
 		return []managedopencode.ModelOption{
@@ -68,6 +84,10 @@ func (controller *fakeOpenCodeController) Attach(_ context.Context, sessionID st
 }
 func (controller *fakeOpenCodeController) WaitIdle(_ context.Context, sessionID string) error {
 	controller.waited = append(controller.waited, sessionID)
+	if controller.waitErr == nil && controller.pendingMove != "" {
+		controller.sessionDirectory = controller.pendingMove
+		controller.pendingMove = ""
+	}
 	return controller.waitErr
 }
 func (controller *fakeOpenCodeController) SessionActive(context.Context, string) (bool, error) {
@@ -95,18 +115,26 @@ func (controller *fakeOpenCodeController) session(sessionID string) managedopenc
 	if model == nil {
 		model = &managedopencode.ModelRef{ProviderID: "provider", ID: "model", Variant: "low"}
 	}
-	return managedopencode.Session{ID: sessionID, ProjectID: "project", Location: managedopencode.Location{Directory: controller.workspace}, Model: model}
+	directory := controller.sessionDirectory
+	if directory == "" {
+		directory = controller.workspace
+	}
+	return managedopencode.Session{ID: sessionID, ProjectID: "project", Location: managedopencode.Location{Directory: directory}, Model: model}
 }
 
 type fakeOpenCodeRuntime struct {
-	controllers       []*fakeOpenCodeController
-	nextMember        string
-	createErr         error
-	waitErr           error
-	nextObservedModel *managedopencode.ModelRef
-	models            []managedopencode.ModelOption
-	active            bool
-	switchErr         error
+	controllers          []*fakeOpenCodeController
+	nextMember           string
+	createErr            error
+	waitErr              error
+	nextObservedModel    *managedopencode.ModelRef
+	models               []managedopencode.ModelOption
+	active               bool
+	switchErr            error
+	nextSessionDirectory string
+	moveErr              error
+	moveEffectOnError    bool
+	moveStaysOld         bool
 }
 
 func (runtime *fakeOpenCodeRuntime) Prepare(profile config.Profile) (config.Profile, error) {
@@ -122,8 +150,11 @@ func (runtime *fakeOpenCodeRuntime) Launch(_ context.Context, profile config.Pro
 		done: make(chan struct{}), memberID: member, createErr: runtime.createErr,
 		waitErr: runtime.waitErr, workspace: profile.Workspace, observedModel: runtime.nextObservedModel,
 		models: append([]managedopencode.ModelOption(nil), runtime.models...), active: runtime.active, switchErr: runtime.switchErr,
+		sessionDirectory: runtime.nextSessionDirectory, moveErr: runtime.moveErr,
+		moveEffectOnError: runtime.moveEffectOnError, moveStaysOld: runtime.moveStaysOld,
 	}
 	runtime.nextObservedModel = nil
+	runtime.nextSessionDirectory = ""
 	runtime.controllers = append(runtime.controllers, controller)
 	return controller, nil
 }
@@ -161,8 +192,65 @@ func TestOpenCodeSpawnReleaseAndExactAcquire(t *testing.T) {
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: released.Revision},
 	}))
 	second := runtime.controllers[1]
-	if acquired.ControllerState != "ready" || len(second.loaded) != 1 || second.loaded[0] != openCodeFixtureSession || len(second.attached) != 1 {
+	if acquired.ControllerState != "ready" || len(second.loaded) != 1 || second.loaded[0] != openCodeFixtureSession || len(second.moved) != 0 || len(second.attached) != 1 {
 		t.Fatalf("acquired=%+v controller=%+v", acquired, second)
+	}
+}
+
+func TestOpenCodeAcquireMovesExactSessionBeforeAttachment(t *testing.T) {
+	for _, test := range []struct {
+		name              string
+		moveErr           error
+		moveEffectOnError bool
+		moveStaysOld      bool
+		waitErr           error
+		wantSuccess       bool
+	}{
+		{name: "verified move", wantSuccess: true},
+		{name: "lost move response but verified", moveErr: context.DeadlineExceeded, moveEffectOnError: true, wantSuccess: true},
+		{name: "accepted but old directory remains", moveStaysOld: true},
+		{name: "move rejected", moveErr: errors.New("native move unavailable")},
+		{name: "move did not settle", waitErr: context.DeadlineExceeded},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			manager, state, runtime := openCodeManagerFixture(t)
+			spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+				CommandID: testCommand, InputDigest: testDigest(test.name + "-spawn"),
+				Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
+			}))
+			released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+				CommandID: "cmd_opencode_move_release", InputDigest: testDigest(test.name + "-release"),
+				Operation: "controller.release", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: spawned.Revision},
+			}))
+			runtime.nextSessionDirectory = "/old/opencode-workspace"
+			runtime.moveErr = test.moveErr
+			runtime.moveEffectOnError = test.moveEffectOnError
+			runtime.moveStaysOld = test.moveStaysOld
+			runtime.waitErr = test.waitErr
+			outcome := manager.Mutate(context.Background(), MutationRequest{
+				CommandID: "cmd_opencode_move_acquire", InputDigest: testDigest(test.name + "-acquire"),
+				Operation: "controller.acquire", Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: released.Revision},
+			})
+			controller := runtime.controllers[1]
+			if len(controller.moved) != 1 || controller.moved[0] != manager.config.Workspace {
+				t.Fatalf("native move targets=%q want=%q", controller.moved, manager.config.Workspace)
+			}
+			if test.wantSuccess {
+				acquired := successfulProjection(t, outcome)
+				if acquired.BindingID != spawned.BindingID || acquired.NativeConversationID == nil || *acquired.NativeConversationID != openCodeFixtureSession ||
+					controller.sessionDirectory != manager.config.Workspace || len(controller.attached) != 1 || len(controller.waited) != 1 {
+					t.Fatalf("acquired=%+v controller=%+v", acquired, controller)
+				}
+				return
+			}
+			if outcome.Terminal != "outcome_unknown" || outcome.Code != "context_mismatch" || len(controller.attached) != 0 {
+				t.Fatalf("unsafe native move was attached: outcome=%+v controller=%+v", outcome, controller)
+			}
+			binding, err := state.Get(context.Background(), spawned.BindingID)
+			if err != nil || binding.NativeLocator != openCodeFixtureSession || binding.ConversationState != "unavailable" {
+				t.Fatalf("failed move lost pinned identity: binding=%+v err=%v", binding, err)
+			}
+		})
 	}
 }
 
@@ -423,11 +511,13 @@ func openCodeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeOp
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = state.Close() })
+	workspace := t.TempDir()
 	document := config.Document{
 		FormatVersion: config.FormatVersion, StatePath: filepath.Join(directory, "state.sqlite3"),
+		Workspace: workspace,
 		Profiles: map[string]config.Profile{"opencode": {
 			Adapter: config.OpenCodeAdapterID, SupportedVersion: config.OpenCodePinnedVersion,
-			Workspace: t.TempDir(), Model: "provider/model", ReasoningEffort: "low",
+			Workspace: workspace, Model: "provider/model", ReasoningEffort: "low",
 			Sandbox: "danger-full-access", ApprovalPolicy: "never",
 		}},
 	}

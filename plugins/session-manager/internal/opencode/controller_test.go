@@ -104,6 +104,12 @@ func TestControllerExactSessionAndAttachmentAPI(t *testing.T) {
 			_, _ = writer.Write([]byte(`{"data":{"id":"` + sessionID + `","projectID":"project","location":{"directory":"` + workspace + `"}}}`))
 		case request.Method == http.MethodGet && request.URL.Path == "/api/session/"+sessionID:
 			_, _ = writer.Write([]byte(`{"data":{"id":"` + sessionID + `","projectID":"project","location":{"directory":"` + workspace + `"}}}`))
+		case request.Method == http.MethodPost && request.URL.Path == "/api/session/"+sessionID+"/move":
+			var body map[string]string
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil || body["directory"] != "/tmp/opencode-moved" {
+				t.Fatalf("move body=%#v err=%v", body, err)
+			}
+			writer.WriteHeader(http.StatusNoContent)
 		case request.Method == http.MethodPost && request.URL.Path == "/api/rpc/teamup/attach":
 			var body struct {
 				Input map[string]string `json:"input"`
@@ -137,6 +143,9 @@ func TestControllerExactSessionAndAttachmentAPI(t *testing.T) {
 	if err != nil || loaded.ID != sessionID {
 		t.Fatalf("get session=%#v err=%v", loaded, err)
 	}
+	if err := controller.MoveSession(context.Background(), sessionID, "/tmp/opencode-moved"); err != nil {
+		t.Fatalf("move session: %v", err)
+	}
 	attachment, err := controller.Attach(context.Background(), sessionID)
 	if err != nil || attachment.MemberID != "mem_open" || attachment.NativeSubject != sessionID {
 		t.Fatalf("attachment=%#v err=%v", attachment, err)
@@ -152,6 +161,12 @@ func TestControllerExactSessionAndAttachmentAPI(t *testing.T) {
 		if request.Method == http.MethodGet && request.URL.Path == "/api/session" {
 			if request.URL.Query().Get("directory") != workspace || request.URL.Query().Get("limit") != "100" {
 				t.Fatalf("catalog query = %q", request.URL.RawQuery)
+			}
+			continue
+		}
+		if request.URL.Path == "/api/session/"+sessionID+"/move" {
+			if request.URL.RawQuery != "" {
+				t.Fatalf("move carries stale location query: %q", request.URL.RawQuery)
 			}
 			continue
 		}
@@ -185,6 +200,12 @@ func TestStartupAndIdentityValidation(t *testing.T) {
 	}
 	if _, err := controller.GetSession(context.Background(), "bad"); err == nil || !strings.Contains(err.Error(), "exact") {
 		t.Fatalf("invalid ID error = %v", err)
+	}
+	if err := controller.MoveSession(context.Background(), "bad", "/work"); err == nil {
+		t.Fatal("invalid move session ID accepted")
+	}
+	if err := controller.MoveSession(context.Background(), "ses_0123456789abcdefghijklmnop", "relative/work"); err == nil {
+		t.Fatal("relative move destination accepted")
 	}
 }
 

@@ -189,6 +189,7 @@ type CandidateACPRuntime interface {
 type OpenCodeController interface {
 	CreateSession(context.Context, managedopencode.CreateOptions) (managedopencode.Session, error)
 	GetSession(context.Context, string) (managedopencode.Session, error)
+	MoveSession(context.Context, string, string) error
 	ListModels(context.Context) ([]managedopencode.ModelOption, error)
 	Attach(context.Context, string) (managedopencode.Attachment, error)
 	SessionActive(context.Context, string) (bool, error)

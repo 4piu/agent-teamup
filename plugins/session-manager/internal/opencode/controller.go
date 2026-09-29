@@ -276,6 +276,19 @@ func (controller *Controller) GetSession(ctx context.Context, sessionID string) 
 	return response.Data, nil
 }
 
+// MoveSession asks OpenCode to change the working directory of an existing
+// exact-ID session. Acceptance may precede execution; callers must wait and
+// read the session again before treating the move as complete.
+func (controller *Controller) MoveSession(ctx context.Context, sessionID, directory string) error {
+	if !sessionIDPattern.MatchString(sessionID) {
+		return errors.New("exact OpenCode session ID is required")
+	}
+	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
+		return errors.New("canonical absolute OpenCode destination is required")
+	}
+	return controller.request(ctx, http.MethodPost, "/api/session/"+url.PathEscape(sessionID)+"/move", nil, map[string]string{"directory": directory}, nil)
+}
+
 // ListModels returns enabled models from the exact workspace catalog. The
 // server response is allowed to contain additive model metadata, but the
 // identity, display name, and native variants exposed to Teamup are bounded.
