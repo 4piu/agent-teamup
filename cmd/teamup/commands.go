@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -72,8 +71,8 @@ Install and pin one artifact in an initialized project. Local paths may name
 a core executable, plugin bundle directory, or package archive. First-party
 release checksums are fetched automatically. --sha256 is optional for an
 explicit HTTPS URL; without it, the downloaded hash is pinned but the
-publisher is not independently verified. Installing a plugin does not enable
-or launch it.
+publisher is not independently verified. Installing a plugin changes its
+selection only; existing enablement and running services are unchanged.
 `
 	case "destroy":
 		page = "Usage: teamup destroy [--dry-run|--yes]\n\nPreview and remove project-owned state after confirmation. Native harness conversations are preserved.\n"
@@ -307,31 +306,13 @@ func installPlugin(selected project.Project, bundle string, source plugininstall
 		}
 	}
 	return withProjectLifecycleLock(selected, func() error {
-		result, err := plugininstall.InstallBundle(context.Background(), selected.Root, bundle,
-			pluginReferenceCheck{path: path, root: selected.Root}, source)
+		result, err := plugininstall.InstallBundle(context.Background(), selected.Root, bundle, source)
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(os.Stdout, "Installed plugin %s %s (%s); it is not enabled.\n", result.PluginID, result.Version, result.Digest)
+		_, _ = fmt.Fprintf(os.Stdout, "Selected plugin %s %s (%s); enablement and running services are unchanged.\n", result.PluginID, result.Version, result.Digest)
 		return nil
 	})
-}
-
-type pluginReferenceCheck struct{ path, root string }
-
-func (check pluginReferenceCheck) CheckPluginUnreferenced(ctx context.Context, id string) error {
-	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	call := exec.CommandContext(bounded, check.path, "__management", "check-plugin-unreferenced", id)
-	call.Dir = check.root
-	output, err := call.CombinedOutput()
-	if len(output) > 4096 {
-		return errors.New("core plugin reference response exceeds size limit")
-	}
-	if err != nil {
-		return fmt.Errorf("selected core refused plugin replacement: %s: %w", strings.TrimSpace(string(output)), err)
-	}
-	return nil
 }
 
 func withProjectLifecycleLock(selected project.Project, action func() error) error {

@@ -253,12 +253,11 @@ func TestDestroyRecognizesSelectedAndDeselectedManagedBundles(t *testing.T) {
 	if err := toolchain.Create(root, doc); err != nil {
 		t.Fatal(err)
 	}
-	allow := plugins.ReferenceCheckerFunc(func(context.Context, string) error { return nil })
-	first, err := plugininstall.InstallLocal(context.Background(), root, testManagedBundle(t, "1.0.0"), allow)
+	first, err := plugininstall.InstallLocal(context.Background(), root, testManagedBundle(t, "1.0.0"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := plugininstall.InstallLocal(context.Background(), root, testManagedBundle(t, "2.0.0"), allow)
+	second, err := plugininstall.InstallLocal(context.Background(), root, testManagedBundle(t, "2.0.0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,8 +314,7 @@ func TestDestroyAcceptsDownloadedPluginArchiveIdentity(t *testing.T) {
 			if err := toolchain.Create(root, doc); err != nil {
 				t.Fatal(err)
 			}
-			allow := plugins.ReferenceCheckerFunc(func(context.Context, string) error { return nil })
-			if _, err := plugininstall.InstallBundle(context.Background(), root, testManagedBundle(t, "1.0.0"), allow, source); err != nil {
+			if _, err := plugininstall.InstallBundle(context.Background(), root, testManagedBundle(t, "1.0.0"), source); err != nil {
 				t.Fatal(err)
 			}
 			plan, err := Preview(context.Background(), root)
@@ -341,8 +339,7 @@ func TestDestroyPreviewsAndRemovesPrivatePluginConfigWithoutShowingContents(t *t
 	bundle := testManagedBundle(t, "1.0.0")
 	defaultDir := filepath.Join(bundle, "config-defaults")
 	writeTestFile(t, filepath.Join(defaultDir, "settings.json"), "packaged")
-	allow := plugins.ReferenceCheckerFunc(func(context.Context, string) error { return nil })
-	if _, err := plugininstall.InstallLocal(context.Background(), root, bundle, allow); err != nil {
+	if _, err := plugininstall.InstallLocal(context.Background(), root, bundle); err != nil {
 		t.Fatal(err)
 	}
 	secret := filepath.Join(root, ".teamup", "plugin-config", "fixture.service", "active", "token")
@@ -376,8 +373,7 @@ func TestDestroyRejectsPluginConfigSymlinkAndUnknownPlugin(t *testing.T) {
 	if err := toolchain.Create(root, doc); err != nil {
 		t.Fatal(err)
 	}
-	allow := plugins.ReferenceCheckerFunc(func(context.Context, string) error { return nil })
-	if _, err := plugininstall.InstallLocal(context.Background(), root, testManagedBundle(t, "1.0.0"), allow); err != nil {
+	if _, err := plugininstall.InstallLocal(context.Background(), root, testManagedBundle(t, "1.0.0")); err != nil {
 		t.Fatal(err)
 	}
 	active := filepath.Join(root, ".teamup", "plugin-config", "fixture.service", "active")

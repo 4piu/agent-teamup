@@ -44,20 +44,15 @@ type Source struct {
 }
 
 // InstallLocal copies an explicit local bundle into an immutable project-owned
-// directory and selects it. It does not execute or enable the plugin. A changed
-// selection must be unreferenced according to references; callers should use
-// the project's plugin reference checker.
-func InstallLocal(ctx context.Context, projectRoot, bundlePath string, references plugins.ReferenceChecker) (Result, error) {
-	return InstallBundle(ctx, projectRoot, bundlePath, references, Source{Kind: "local"})
+// directory and selects it. It does not execute or change enablement.
+func InstallLocal(ctx context.Context, projectRoot, bundlePath string) (Result, error) {
+	return InstallBundle(ctx, projectRoot, bundlePath, Source{Kind: "local"})
 }
 
 // InstallBundle copies and selects a local or downloaded plugin bundle.
-func InstallBundle(ctx context.Context, projectRoot, bundlePath string, references plugins.ReferenceChecker, sourceInfo Source) (Result, error) {
+func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceInfo Source) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
-	}
-	if references == nil {
-		return Result{}, errors.New("plugin reference checker is required")
 	}
 	if bundlePath == "" {
 		return Result{}, errors.New("explicit local plugin bundle path is required")
@@ -175,11 +170,6 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, referenc
 			}
 			result.Revision = current.Revision
 			return nil
-		}
-		if selected {
-			if err := references.CheckPluginUnreferenced(ctx, manifest.PluginID); err != nil {
-				return err
-			}
 		}
 		if len(document.PluginRevisions) >= plugins.MaxRegistrations && document.PluginRevisions[manifest.PluginID] == 0 {
 			return errors.New("project plugin revision history is full")

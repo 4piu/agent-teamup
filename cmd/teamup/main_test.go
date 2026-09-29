@@ -108,7 +108,7 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if output, err := run(projectRoot, manager, "install", bundle); err != nil || !strings.Contains(output, "not enabled") {
+	if output, err := run(projectRoot, manager, "install", bundle); err != nil || !strings.Contains(output, "enablement and running services are unchanged") {
 		t.Fatalf("manager plugin install: %v\n%s", err, output)
 	}
 	if output, err := run(projectRoot, manager, "plugin", "list", "--json"); err != nil || !strings.Contains(output, "fixture.client") {

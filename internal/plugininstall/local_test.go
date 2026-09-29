@@ -22,7 +22,7 @@ func TestInstallLocalExactSelectionAndRevision(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bundle, "fixture-service"), []byte(fmt.Sprintf("#!/bin/sh\nprintf started > %q\n", marker)), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	result, err := InstallLocal(context.Background(), root, bundle, unreferenced())
+	result, err := InstallLocal(context.Background(), root, bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,39 +49,39 @@ func TestInstallLocalExactSelectionAndRevision(t *testing.T) {
 	if info, err := os.Stat(result.ManifestPath); err != nil || info.Mode().Perm() != 0o400 {
 		t.Fatalf("managed manifest mode = %v, %v", info, err)
 	}
-	replayed, err := InstallLocal(context.Background(), root, bundle, unreferenced())
+	replayed, err := InstallLocal(context.Background(), root, bundle)
 	if err != nil || replayed.Changed || replayed.Revision != 1 {
 		t.Fatalf("idempotent install = %#v, %v", replayed, err)
 	}
 	second := testBundle(t, "2.0.0")
-	changed, err := InstallLocal(context.Background(), root, second, unreferenced())
+	changed, err := InstallLocal(context.Background(), root, second)
 	if err != nil || !changed.Changed || changed.Revision != 2 {
 		t.Fatalf("replacement = %#v, %v", changed, err)
 	}
-	back, err := InstallLocal(context.Background(), root, bundle, unreferenced())
+	back, err := InstallLocal(context.Background(), root, bundle)
 	if err != nil || back.Revision != 3 || back.Digest != result.Digest {
 		t.Fatalf("explicit previous selection = %#v, %v", back, err)
 	}
 }
 
-func TestInstallLocalRejectsReferencedSelectionWithoutChangingPin(t *testing.T) {
+func TestInstallLocalReplacesSelectionWithoutDeletingOldBundle(t *testing.T) {
 	root := testProject(t)
 	first := testBundle(t, "1.0.0")
-	if _, err := InstallLocal(context.Background(), root, first, unreferenced()); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(toolchain.Path(root))
+	old, err := InstallLocal(context.Background(), root, first)
 	if err != nil {
 		t.Fatal(err)
 	}
 	second := testBundle(t, "2.0.0")
-	blocked := plugins.ReferenceCheckerFunc(func(context.Context, string) error { return plugins.ErrPluginStillEnabled })
-	if _, err := InstallLocal(context.Background(), root, second, blocked); !errors.Is(err, plugins.ErrPluginStillEnabled) {
-		t.Fatalf("enabled selection replacement error = %v", err)
+	replaced, err := InstallLocal(context.Background(), root, second)
+	if err != nil || !replaced.Changed || replaced.Revision != 2 {
+		t.Fatalf("selection replacement = %#v, %v", replaced, err)
 	}
-	after, err := os.ReadFile(toolchain.Path(root))
-	if err != nil || string(before) != string(after) {
-		t.Fatalf("blocked replacement changed toolchain: %v", err)
+	document, err := toolchain.Read(root)
+	if err != nil || document.Plugins["fixture.service"].Version != "2.0.0" {
+		t.Fatalf("new selection = %#v, %v", document.Plugins["fixture.service"], err)
+	}
+	if _, err := os.Stat(old.ManifestPath); err != nil {
+		t.Fatalf("previous immutable bundle was removed: %v", err)
 	}
 }
 
@@ -91,7 +91,7 @@ func TestInstallLocalWithoutLicense(t *testing.T) {
 	if err := os.Remove(filepath.Join(bundle, "LICENSE")); err != nil {
 		t.Fatal(err)
 	}
-	selected, err := InstallLocal(context.Background(), root, bundle, unreferenced())
+	selected, err := InstallLocal(context.Background(), root, bundle)
 	if err != nil {
 		t.Fatalf("install without license: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestInstallLocalWithoutLicense(t *testing.T) {
 	if _, err := InspectOwnedBundles(root); err != nil {
 		t.Fatalf("inspect license-free bundle: %v", err)
 	}
-	if replayed, err := InstallLocal(context.Background(), root, bundle, unreferenced()); err != nil || replayed.Changed {
+	if replayed, err := InstallLocal(context.Background(), root, bundle); err != nil || replayed.Changed {
 		t.Fatalf("repeat license-free install: %#v, %v", replayed, err)
 	}
 }
@@ -112,7 +112,7 @@ func TestInstallLocalRejectsIncompleteOrUnsafeBundle(t *testing.T) {
 	if err := os.Remove(filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InstallLocal(context.Background(), root, bundle, unreferenced()); err == nil {
+	if _, err := InstallLocal(context.Background(), root, bundle); err == nil {
 		t.Fatal("accepted bundle without third-party notices")
 	}
 	if err := os.WriteFile(filepath.Join(bundle, "THIRD_PARTY_NOTICES.txt"), []byte("no third-party dependencies"), 0o600); err != nil {
@@ -121,7 +121,7 @@ func TestInstallLocalRejectsIncompleteOrUnsafeBundle(t *testing.T) {
 	if err := os.Symlink(filepath.Join(bundle, "LICENSE"), filepath.Join(bundle, "extra-link")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InstallLocal(context.Background(), root, bundle, unreferenced()); err == nil {
+	if _, err := InstallLocal(context.Background(), root, bundle); err == nil {
 		t.Fatal("accepted symlink in bundle")
 	}
 	doc, err := toolchain.Read(root)
@@ -133,7 +133,7 @@ func TestInstallLocalRejectsIncompleteOrUnsafeBundle(t *testing.T) {
 func TestInstallLocalDetectsExistingBundleDrift(t *testing.T) {
 	root := testProject(t)
 	bundle := testBundle(t, "1.0.0")
-	selected, err := InstallLocal(context.Background(), root, bundle, unreferenced())
+	selected, err := InstallLocal(context.Background(), root, bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestInstallLocalDetectsExistingBundleDrift(t *testing.T) {
 	if err := os.WriteFile(managedExecutable, []byte("changed"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InstallLocal(context.Background(), root, bundle, unreferenced()); err == nil {
+	if _, err := InstallLocal(context.Background(), root, bundle); err == nil {
 		t.Fatal("accepted changed managed bundle")
 	}
 }
@@ -153,11 +153,11 @@ func TestOwnershipLedgerSurvivesSelectionUpdateAndRemoval(t *testing.T) {
 	root := testProject(t)
 	first := testBundle(t, "1.0.0")
 	second := testBundle(t, "2.0.0")
-	selectedFirst, err := InstallLocal(context.Background(), root, first, unreferenced())
+	selectedFirst, err := InstallLocal(context.Background(), root, first)
 	if err != nil {
 		t.Fatal(err)
 	}
-	selectedSecond, err := InstallLocal(context.Background(), root, second, unreferenced())
+	selectedSecond, err := InstallLocal(context.Background(), root, second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestPluginConfigDefaultsBootstrapAndPreserveActiveAcrossSelections(t *testi
 	root := testProject(t)
 	first := testBundle(t, "1.0.0")
 	writeTestDefaults(t, first, "first")
-	one, err := InstallLocal(context.Background(), root, first, unreferenced())
+	one, err := InstallLocal(context.Background(), root, first)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestPluginConfigDefaultsBootstrapAndPreserveActiveAcrossSelections(t *testi
 	}
 	second := testBundle(t, "2.0.0")
 	writeTestDefaults(t, second, "second")
-	two, err := InstallLocal(context.Background(), root, second, unreferenced())
+	two, err := InstallLocal(context.Background(), root, second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestPluginConfigDefaultsBootstrapAndPreserveActiveAcrossSelections(t *testi
 		t.Fatalf("upgrade changed active settings = %q, %v", data, err)
 	}
 	for _, bundle := range []string{second, first} {
-		if _, err := InstallLocal(context.Background(), root, bundle, unreferenced()); err != nil {
+		if _, err := InstallLocal(context.Background(), root, bundle); err != nil {
 			t.Fatalf("reselection: %v", err)
 		}
 	}
@@ -264,7 +264,7 @@ func TestPluginConfigExistingEmptyActiveIsNotInitialized(t *testing.T) {
 	}
 	bundle := testBundle(t, "1.0.0")
 	writeTestDefaults(t, bundle, "packaged")
-	if _, err := InstallLocal(context.Background(), root, bundle, unreferenced()); err != nil {
+	if _, err := InstallLocal(context.Background(), root, bundle); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(active)
@@ -277,7 +277,7 @@ func TestPluginConfigCandidateConflictFailsWithoutSelectionChange(t *testing.T) 
 	root := testProject(t)
 	bundle := testBundle(t, "1.0.0")
 	writeTestDefaults(t, bundle, "packaged")
-	selected, err := InstallLocal(context.Background(), root, bundle, unreferenced())
+	selected, err := InstallLocal(context.Background(), root, bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestPluginConfigCandidateConflictFailsWithoutSelectionChange(t *testing.T) 
 	if err := os.WriteFile(candidate, []byte("conflict"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InstallLocal(context.Background(), root, bundle, unreferenced()); err == nil {
+	if _, err := InstallLocal(context.Background(), root, bundle); err == nil {
 		t.Fatal("conflicting candidate accepted")
 	}
 	after, err := os.ReadFile(toolchain.Path(root))
@@ -308,7 +308,7 @@ func TestPluginConfigRejectsExecutableDefaultBeforeSelection(t *testing.T) {
 	if err := os.Chmod(filepath.Join(bundle, "config-defaults", "nested", "settings.json"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := InstallLocal(context.Background(), root, bundle, unreferenced()); err == nil {
+	if _, err := InstallLocal(context.Background(), root, bundle); err == nil {
 		t.Fatal("executable config default accepted")
 	}
 	doc, err := toolchain.Read(root)
@@ -382,8 +382,4 @@ func testBundle(t *testing.T, version string) string {
 		t.Fatal(err)
 	}
 	return bundle
-}
-
-func unreferenced() plugins.ReferenceChecker {
-	return plugins.ReferenceCheckerFunc(func(context.Context, string) error { return nil })
 }
