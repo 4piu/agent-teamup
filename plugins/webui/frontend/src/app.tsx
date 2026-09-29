@@ -22,6 +22,7 @@ export function App({controller}: AppProps) {
   const [argumentsText, setArgumentsText] = useState("{}");
   const [offlineOverride, setOfflineOverride] = useState(false);
   const [replyTo, setReplyTo] = useState<string>();
+  const [draftChannelID, setDraftChannelID] = useState<string>();
   const [composeError, setComposeError] = useState<string>();
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const channelsButtonRef = useRef<HTMLButtonElement>(null);
@@ -73,31 +74,31 @@ export function App({controller}: AppProps) {
   const inboxOnlyAgents = chosenMethod ? offlineAgents : [...offlineAgents, ...onlineAgents.map((agent) => agent.member)];
   const argumentCheck = chosenMethod ? validateMethodArguments(argumentsText, chosenMethod.contracts) : {errors: []};
   const activeRecipientMembers = members.filter((member) => member.id !== snapshot?.caller.member_id);
+  const activeRecipientIDs = new Set(activeRecipientMembers.map((member) => member.id));
+  const unavailableRecipients = recipients.filter((memberID) => !activeRecipientIDs.has(memberID));
+  const draftChannel = snapshot?.channels.find((channel) => channel.id === draftChannelID);
+  const draftTargetChanged = Boolean(draftChannelID && draftChannelID !== selected?.id);
   const composeLocked = room.submission !== undefined;
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
-  const canSubmit = Boolean(selected?.id && recipients.length > 0 && content.trim().length > 0 &&
+  const canSubmit = Boolean(selected?.id && !draftTargetChanged && unavailableRecipients.length === 0 && recipients.length > 0 && content.trim().length > 0 &&
     (onlineAgents.length === 0 || chosenMethod || offlineOverride) && argumentCheck.errors.length === 0 &&
     (offlineAgents.length === 0 || offlineOverride) && room.submission?.state !== "sending" && room.submission?.state !== "uncertain");
 
   useEffect(() => {
     const enabled = options.filter((option) => option.enabled);
+    if (draftChannelID) return;
     if (onlineAgents.length === 0) {
       if (methodKey) setMethodKey("");
     } else if (!enabled.some((option) => option.key === methodKey)) {
       setMethodKey(enabled.length === 1 ? enabled[0].key : "");
     }
-  }, [methodKey, onlineAgents.length, options]);
-  useEffect(() => {
-    if (!snapshot || composeLocked) return;
-    const active = new Set(snapshot.members.filter((member) => member.status === "active" && !member.dismissed_at && member.id !== snapshot.caller.member_id).map((member) => member.id));
-    setRecipients((current) => {
-      const next = current.filter((memberID) => active.has(memberID));
-      return next.length === current.length ? current : next;
-    });
-  }, [composeLocked, snapshot]);
+  }, [draftChannelID, methodKey, onlineAgents.length, options]);
+
+  const markDraft = () => setDraftChannelID((current) => current ?? selected?.id);
 
   const prepareReply = (message: Message, all: boolean) => {
     if (!snapshot) return;
+    markDraft();
     setRecipients(replyRecipients(message, snapshot, all));
     setReplyTo(message.id);
     setComposeError(undefined);
@@ -112,7 +113,7 @@ export function App({controller}: AppProps) {
     setComposeError(undefined);
     try {
       await controller.submitMessage(request);
-      setContent(""); setReplyTo(undefined); setRecipients([]); setOfflineOverride(false); setArgumentsText("{}");
+      setContent(""); setReplyTo(undefined); setRecipients([]); setOfflineOverride(false); setArgumentsText("{}"); setDraftChannelID(undefined);
     } catch (error) {
       setComposeError(error instanceof Error ? error.message : "Message submission failed.");
     }
@@ -198,17 +199,25 @@ export function App({controller}: AppProps) {
         {replyTo && <p className="reply">Replying to {replyTo}</p>}
         <fieldset disabled={composeLocked}><legend>Recipients</legend><div className="recipient-grid">
           {activeRecipientMembers.map((member) => <label key={member.id}>
-            <input type="checkbox" checked={recipients.includes(member.id)} onChange={(event) => setRecipients(event.target.checked
+            <input type="checkbox" checked={recipients.includes(member.id)} onChange={(event) => { markDraft(); setRecipients(event.target.checked
               ? [...recipients, member.id]
-              : recipients.filter((id) => id !== member.id))} />
+              : recipients.filter((id) => id !== member.id)); }} />
             <span>{member.display_name} <small>({member.kind})</small></span>
           </label>)}
         </div></fieldset>
-        <label>Importance<select disabled={composeLocked} value={importance} onChange={(event) => setImportance(event.target.value as MessageCreateRequest["importance"])}>
+        {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>Some draft recipients are no longer active. They remain selected until you remove them.</p>
+          {unavailableRecipients.map((memberID) => <label key={memberID}><input type="checkbox" disabled={composeLocked} checked onChange={() => setRecipients((current) => current.filter((id) => id !== memberID))} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
+        </div>}
+        {draftTargetChanged && <div className="notice warning" role="alert"><p>This draft was started in # {draftChannel?.name ?? draftChannelID}. The selected channel is now # {selected.name}. No message will be sent until you review its target and recipients.</p>
+          <p>Recipients: {recipients.map((id) => memberName(memberByID, id)).join(", ") || "none selected"}.</p>
+          <button type="button" disabled={composeLocked} onClick={() => setDraftChannelID(selected.id)}>Retarget draft to # {selected.name}</button>
+        </div>}
+        <label>Importance<select disabled={composeLocked} value={importance} onChange={(event) => { markDraft(); setImportance(event.target.value as MessageCreateRequest["importance"]); }}>
           <option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="critical">Critical</option>
         </select></label>
-        {onlineAgents.length > 0 && <label>Delivery method<select disabled={composeLocked} value={methodKey} onChange={(event) => setMethodKey(event.target.value)}>
+        {onlineAgents.length > 0 && <label>Delivery method<select disabled={composeLocked} value={methodKey} onChange={(event) => { markDraft(); setMethodKey(event.target.value); }}>
           <option value="">Choose a method</option>
+          {methodKey && !options.some((option) => option.key === methodKey) && <option value={methodKey} disabled>Previously selected method ({methodKey}) is unavailable</option>}
           {options.map((option) => <option key={option.key} value={option.key} disabled={!option.enabled}>{option.display_label} ({option.key}){option.reason ? ` — ${option.reason}` : ""}</option>)}
         </select></label>}
         {onlineAgents.length > 0 && options.length === 0 && <p className="validation-error">No selected online agent currently advertises a delivery method.</p>}
@@ -217,18 +226,18 @@ export function App({controller}: AppProps) {
         </li>)}</ul>}
         {chosenMethod && <details className="advanced"><summary>Advanced method arguments</summary>
           <p>{chosenMethod.success_boundary}</p>
-          <label>Arguments as JSON<textarea disabled={composeLocked} value={argumentsText} onChange={(event) => setArgumentsText(event.target.value)} spellCheck={false} /></label>
+          <label>Arguments as JSON<textarea disabled={composeLocked} value={argumentsText} onChange={(event) => { markDraft(); setArgumentsText(event.target.value); }} spellCheck={false} /></label>
           {argumentCheck.errors.length > 0 && <ul className="validation-errors">{argumentCheck.errors.map((error) => <li key={error}>{error}</li>)}</ul>}
         </details>}
         {inboxOnlyAgents.length > 0 && <div className="notice warning"><strong>Inbox-only agent recipient{inboxOnlyAgents.length > 1 ? "s" : ""}</strong>
           <p>{inboxOnlyAgents.map((member) => member.display_name).join(", ")} may never read this message. No native delivery will be created for these recipients.</p>
-          <label><input type="checkbox" disabled={composeLocked} checked={offlineOverride} onChange={(event) => setOfflineOverride(event.target.checked)} /> Address as inbox history only</label>
+          <label><input type="checkbox" disabled={composeLocked} checked={offlineOverride} onChange={(event) => { markDraft(); setOfflineOverride(event.target.checked); }} /> Address as inbox history only</label>
         </div>}
-        <label>Plain-text message<textarea ref={composerRef} disabled={composeLocked} value={content} onChange={(event) => setContent(event.target.value)} required maxLength={65536} /></label>
+        <label>Plain-text message<textarea ref={composerRef} disabled={composeLocked} value={content} onChange={(event) => { markDraft(); setContent(event.target.value); }} required maxLength={65536} /></label>
         {composeError && <p className="validation-error" role="alert">{composeError}</p>}
         {room.submission && <div className="notice warning" role="status"><p>{room.submission.message}</p>
           {room.submission.state === "uncertain" && <div className="message-actions">
-            <button type="button" onClick={async () => { try { await controller.retryUncertainMessage(); setContent(""); setReplyTo(undefined); setRecipients([]); setOfflineOverride(false); setArgumentsText("{}"); } catch (error) { setComposeError(error instanceof Error ? error.message : "Retry failed."); } }}>Retry exact request</button>
+            <button type="button" onClick={async () => { try { await controller.retryUncertainMessage(); setContent(""); setReplyTo(undefined); setRecipients([]); setOfflineOverride(false); setArgumentsText("{}"); setDraftChannelID(undefined); } catch (error) { setComposeError(error instanceof Error ? error.message : "Retry failed."); } }}>Retry exact request</button>
             <button type="button" onClick={() => controller.discardUncertainMessage()}>Keep draft and discard retry token</button>
           </div>}
         </div>}

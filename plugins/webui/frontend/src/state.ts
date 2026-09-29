@@ -194,7 +194,7 @@ export class RoomController {
     return deliveries;
   }
 
-  async createChannel(body: {name: string; description?: string}): Promise<void> { await this.roomMutation("/api/v1/channels", "POST", body); }
+  async createChannel(body: {name: string; description?: string}): Promise<void> { await this.roomMutation("/api/v1/channels", "POST", body, crypto.randomUUID()); }
   async updateChannel(channelID: string, body: {expected_revision: number; name: string; description: string}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}`, "PATCH", body); }
   async archiveChannel(channelID: string, body: {expected_revision: number}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}:archive`, "POST", body); }
   async updateCohort(channelID: string, body: {expected_revision: number; member_ids: string[]}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}/cohort`, "PUT", body); }
@@ -204,9 +204,9 @@ export class RoomController {
   async restoreMember(memberID: string): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}:restore`, "POST"); }
   async updateMemberProfile(memberID: string, body: {expected_revision: number; profile: "worker" | "coordinator"}): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}/profile`, "PUT", body); }
 
-  private async roomMutation(path: string, method: string, body?: unknown): Promise<void> {
+  private async roomMutation(path: string, method: string, body?: unknown, idempotencyKey?: string): Promise<void> {
     let failure: unknown;
-    try { await this.transport.fetchJSON(path, {method, ...(body === undefined ? {} : {headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})}); }
+    try { await this.transport.fetchJSON(path, {method, headers: {...(body === undefined ? {} : {"Content-Type": "application/json"}), ...(idempotencyKey ? {"Idempotency-Key": idempotencyKey} : {})}, ...(body === undefined ? {} : {body: JSON.stringify(body)})}); }
     catch (error) { failure = error; }
     await this.resynchronize("reconnecting");
     if (failure) throw failure;

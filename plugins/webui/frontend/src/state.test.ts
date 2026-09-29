@@ -332,6 +332,8 @@ describe("room administration synchronization", () => {
       {path: "/api/v1/members/mem_agent:restore", method: "POST", body: undefined},
       {path: "/api/v1/members/mem_agent/profile", method: "PUT", body: {expected_revision: 8, profile: "coordinator"}}
     ]);
+    const create = transport.calls.find((call) => call.path === "/api/v1/channels" && call.init?.method === "POST");
+    expect(new Headers(create?.init?.headers).get("Idempotency-Key")).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it("refreshes authoritative revisions after a definitive conflict while preserving the original error", async () => {

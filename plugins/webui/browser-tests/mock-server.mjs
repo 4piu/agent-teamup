@@ -11,13 +11,17 @@ const members = [
   {id: "human_peer", kind: "human", display_name: "Remote Boss", status: "active", revision: 1, created_at: now, updated_at: now, online: false, last_online_at: now}
 ];
 const live = {members: [{member_id: "human_self", online: true}, {member_id: "human_peer", online: false}], runtime: {state: "ready", idle_grace_active: false}};
-const snapshot = {
+const baselineSnapshot = {
   project: {project_id: "prj_browser_test"}, through_sequence: 0, members,
   channels: [{id: "chn_global", name: "global", description: "Room-wide coordination", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
   cohorts: [], instructions: [{channel_id: "chn_global", text: "Coordinate clearly.", revision: 1, author_role: "operator", author_member_id: "human_self", updated_at: now}],
   caller: {role: "operator", member_id: "human_self"}, live
 };
+let snapshot = structuredClone(baselineSnapshot);
 let lastMessage;
+let lastChannelCreate;
+let rejectNextChannelCreate = false;
+const roomStreams = new Set();
 
 const securityHeaders = {
   "Cache-Control": "no-store",
@@ -47,11 +51,23 @@ function events(request, response, event, value) {
   const heartbeat = setInterval(() => response.write(": heartbeat\n\n"), 1000);
   request.on("close", () => clearInterval(heartbeat));
 }
+function publishSnapshot(value) {
+  snapshot = value;
+  for (const response of roomStreams) response.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence})}\n\n`);
+}
 
 createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1:4179");
   if (url.pathname === "/health") return json(response, {ok: true});
   if (url.pathname === "/test/last-message") return json(response, lastMessage ?? null);
+  if (url.pathname === "/test/last-channel-create") return json(response, lastChannelCreate ?? null);
+  if (url.pathname === "/test/snapshot" && request.method === "GET") return json(response, snapshot);
+  if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request)); return json(response, {ok: true}); }
+  if (url.pathname === "/test/reset" && request.method === "POST") {
+    publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastChannelCreate = undefined; rejectNextChannelCreate = false;
+    return json(response, {ok: true});
+  }
+  if (url.pathname === "/test/reject-next-channel-create" && request.method === "POST") { rejectNextChannelCreate = true; return json(response, {ok: true}); }
   if (!url.pathname.startsWith(`${prefix}/`)) { response.writeHead(404, securityHeaders); return response.end(); }
   const path = `/${url.pathname.slice(prefix.length + 1)}`;
   if (request.method === "GET" && path === "/") return asset(response, "index.html", "text/html; charset=utf-8");
@@ -63,7 +79,12 @@ createServer(async (request, response) => {
   if (request.method === "GET" && path === "/api/v1/snapshot") return json(response, snapshot);
   if (request.method === "GET" && path === "/api/v1/messages") return json(response, {messages: [], has_more: false});
   if (request.method === "GET" && path === "/api/v1/deliveries") return json(response, {deliveries: [], through_creation_sequence: 0, next_after_creation_sequence: null});
-  if (request.method === "GET" && path === "/api/v1/events") return events(request, response, "live.snapshot", live);
+  if (request.method === "GET" && path === "/api/v1/events") {
+    events(request, response, "live.snapshot", live);
+    roomStreams.add(response);
+    request.on("close", () => roomStreams.delete(response));
+    return;
+  }
   if (request.method === "GET" && path === "/api/v1/plugins") return json(response, {plugins: []});
   if (request.method === "GET" && path === "/api/v1/services") return json(response, {services: []});
   if (request.method === "GET" && path === "/api/v1/service-commands") return json(response, {commands: [], through_creation_sequence: 0, has_more: false});
@@ -71,6 +92,15 @@ createServer(async (request, response) => {
     lastMessage = await body(request);
     const message = {id: "msg_browser", accepted_sequence: 1, sender_member_id: "human_self", ...lastMessage, created_at: now};
     return json(response, {message, initial_deliveries: [], idempotency_replayed: false}, 201);
+  }
+  if (request.method === "POST" && path === "/api/v1/channels") {
+    const input = await body(request);
+    lastChannelCreate = {body: input, idempotency_key: request.headers["idempotency-key"] ?? null};
+    if (rejectNextChannelCreate) { rejectNextChannelCreate = false; return json(response, {error: {code: "invalid_request", message: "test rejection"}}, 400); }
+    publishSnapshot({...snapshot, through_sequence: snapshot.through_sequence + 1,
+      channels: [...snapshot.channels, {id: `chn_created_${snapshot.through_sequence + 1}`, name: input.name, description: input.description,
+        global: false, status: "active", revision: 1, created_at: now, updated_at: now}]});
+    return json(response, {channel: snapshot.channels.at(-1), idempotency_replayed: false}, 201);
   }
   response.writeHead(404, securityHeaders); response.end();
 }).listen(4179, "127.0.0.1");

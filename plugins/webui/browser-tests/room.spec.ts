@@ -12,6 +12,70 @@ async function expectAccessible(page: Page) {
   expect(results.violations).toEqual([]);
 }
 
+test.beforeEach(async ({request}) => { await request.post("http://127.0.0.1:4179/test/reset"); });
+
+test("an archived channel cannot silently retarget an unsent draft", async ({page, request}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
+  const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const build = {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z"};
+  await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, through_sequence: 1, channels: [...original.channels, build]}});
+  await loadRoom(page);
+  await page.getByRole("button", {name: "# build"}).click();
+  await page.getByRole("checkbox", {name: /Remote Boss/}).check();
+  await page.getByRole("textbox", {name: "Plain-text message"}).fill("Keep this exact draft");
+  const refreshed = page.waitForResponse((response) => response.url().endsWith("/api/v1/snapshot") && response.status() === 200);
+  await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, through_sequence: 2,
+    channels: [...original.channels, {...build, status: "archived", archived_at: "2026-09-21T12:00:01Z", revision: 2}]}});
+  await refreshed;
+  await expect(page.getByText(/This draft was started in # build/)).toBeVisible();
+  await expect(page.getByRole("textbox", {name: "Plain-text message"})).toHaveValue("Keep this exact draft");
+  await expect(page.getByRole("checkbox", {name: /Remote Boss/})).toBeChecked();
+  await expect(page.getByRole("button", {name: "Send message"})).toBeDisabled();
+  expect(await (await request.get("http://127.0.0.1:4179/test/last-message")).json()).toBeNull();
+  await page.getByRole("button", {name: "Retarget draft to # global"}).click();
+  await page.getByRole("button", {name: "Send message"}).click();
+  await expect.poll(async () => await (await request.get("http://127.0.0.1:4179/test/last-message")).json()).toMatchObject({channel_id: "chn_global", recipient_member_ids: ["human_peer"], content: {text: "Keep this exact draft"}});
+});
+
+test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fields", async ({page, request}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
+  const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const build = {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z"};
+  const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", status: "active", revision: 1, created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z", online: false};
+  const prepared = {...original, through_sequence: 1, channels: [...original.channels, build], members: [...original.members, worker]};
+  await request.post("http://127.0.0.1:4179/test/snapshot", {data: prepared});
+  await loadRoom(page);
+  await page.getByRole("button", {name: "Room admin"}).click();
+  const admin = page.getByRole("dialog", {name: "Room administration"});
+  const card = admin.locator("details.admin-card").filter({has: page.locator("summary", {hasText: "# build"})});
+  await card.locator("summary").click();
+  await card.getByRole("checkbox", {name: "Worker"}).check();
+  const refreshed = page.waitForResponse((response) => response.url().endsWith("/api/v1/snapshot") && response.status() === 200);
+  await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...prepared, through_sequence: 2}});
+  await refreshed;
+  await expect(card.getByRole("checkbox", {name: "Worker"})).toBeChecked();
+  const changed = page.waitForResponse((response) => response.url().endsWith("/api/v1/snapshot") && response.status() === 200);
+  await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...prepared, through_sequence: 3,
+    channels: [...original.channels, {...build, revision: 2}]}});
+  await changed;
+  await expect(card.getByRole("checkbox", {name: "Worker"})).toBeChecked();
+  await expect(card.getByRole("button", {name: "Replace agent cohort"})).toBeDisabled();
+  await card.getByRole("button", {name: "Review current cohort and keep draft"}).click();
+  await expect(card.getByRole("button", {name: "Replace agent cohort"})).toBeEnabled();
+  await request.post("http://127.0.0.1:4179/test/reject-next-channel-create");
+  await admin.getByRole("textbox", {name: "Name"}).first().fill("draft-name");
+  await admin.getByRole("textbox", {name: "Description"}).first().fill("draft-description");
+  await admin.getByRole("button", {name: "Create channel"}).click();
+  await expect(admin.getByRole("alert")).toContainText("400");
+  await expect(admin.getByRole("textbox", {name: "Name"}).first()).toHaveValue("draft-name");
+  await expect(admin.getByRole("textbox", {name: "Description"}).first()).toHaveValue("draft-description");
+  await admin.getByRole("button", {name: "Create channel"}).click();
+  await expect(admin.getByRole("textbox", {name: "Name"}).first()).toHaveValue("");
+  const created = await (await request.get("http://127.0.0.1:4179/test/last-channel-create")).json();
+  expect(created.body).toEqual({name: "draft-name", description: "draft-description"});
+  expect(created.idempotency_key).toMatch(/^[0-9a-f-]{36}$/);
+});
+
 test("desktop supports secure bootstrap, keyboard composition, and modal focus", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   await loadRoom(page);
