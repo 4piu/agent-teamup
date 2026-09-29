@@ -276,7 +276,9 @@ func validateAttachExecutable(path string) error {
 }
 
 func unixIdentity(path string) (uint64, uint64, error) {
-	info, err := os.Lstat(path)
+	// Codex may expose a private Unix socket through a private symlink. Pin
+	// the socket itself, not the symlink inode, so retargeting is detected.
+	info, err := os.Stat(path)
 	if err != nil {
 		return 0, 0, err
 	}

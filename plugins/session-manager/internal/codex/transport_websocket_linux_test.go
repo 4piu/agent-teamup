@@ -101,6 +101,71 @@ func TestUnixWebSocketTransportRejectsUnsafeEndpoints(t *testing.T) {
 	}
 }
 
+func TestPrivateUnixSocketLinkValidation(t *testing.T) {
+	linkDirectory := privateDir(t)
+	targetDirectory := privateDir(t)
+	listener, target := listenTestUnixSocket(t, targetDirectory)
+	defer listener.Close()
+	if err := os.Chmod(target, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(linkDirectory, "app.sock")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := validatePrivateUnixSocket(link); err != nil {
+		t.Fatalf("private same-user socket link rejected: %v", err)
+	}
+	if err := os.Chmod(target, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := validatePrivateUnixSocket(link); err == nil {
+		t.Fatal("socket link to world-accessible target was accepted")
+	}
+	if err := os.Chmod(target, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	firstDevice, firstInode, err := unixIdentity(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+
+	insecureDirectory := t.TempDir()
+	if err := os.Chmod(insecureDirectory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	insecureListener, insecureTarget := listenTestUnixSocket(t, insecureDirectory)
+	defer insecureListener.Close()
+	if err := os.Symlink(insecureTarget, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := validatePrivateUnixSocket(link); err == nil {
+		t.Fatal("socket link into non-private directory was accepted")
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+
+	secondListener, secondTarget := listenTestUnixSocket(t, privateDir(t))
+	defer secondListener.Close()
+	if err := os.Chmod(secondTarget, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secondTarget, link); err != nil {
+		t.Fatal(err)
+	}
+	secondDevice, secondInode, err := unixIdentity(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstDevice == secondDevice && firstInode == secondInode {
+		t.Fatal("socket identity did not change when the link target changed")
+	}
+}
+
 func TestUnixWebSocketTransportRejectsInvalidFrames(t *testing.T) {
 	for _, test := range []struct {
 		name        string

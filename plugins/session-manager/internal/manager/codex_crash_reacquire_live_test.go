@@ -3,6 +3,7 @@
 package manager
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -131,6 +132,7 @@ func TestLiveCodexManagerCrashReacquire(t *testing.T) {
 		t.Fatal(err)
 	}
 	var diagnostics crashDiagnosticBuffer
+	var stdoutDiagnostics crashDiagnosticBuffer
 	go func() { _, _ = io.Copy(&diagnostics, stderr) }()
 	waitResult := make(chan error, 1)
 	go func() { waitResult <- command.Wait() }()
@@ -139,12 +141,28 @@ func TestLiveCodexManagerCrashReacquire(t *testing.T) {
 		err      error
 	}, 1)
 	go func() {
-		var identity codexFullCrashIdentity
-		decodeErr := json.NewDecoder(stdout).Decode(&identity)
+		scanner := bufio.NewScanner(stdout)
+		scanner.Buffer(make([]byte, 64<<10), 1<<20)
+		for scanner.Scan() {
+			line := scanner.Bytes()
+			var identity codexFullCrashIdentity
+			if json.Unmarshal(line, &identity) == nil && identity.BindingID != "" {
+				identityResult <- struct {
+					identity codexFullCrashIdentity
+					err      error
+				}{identity: identity}
+				return
+			}
+			_, _ = stdoutDiagnostics.Write(append(append([]byte(nil), line...), '\n'))
+		}
+		decodeErr := scanner.Err()
+		if decodeErr == nil {
+			decodeErr = errors.New("helper exited without a managed identity")
+		}
 		identityResult <- struct {
 			identity codexFullCrashIdentity
 			err      error
-		}{identity: identity, err: decodeErr}
+		}{err: decodeErr}
 	}()
 	var identity codexFullCrashIdentity
 	select {
@@ -152,11 +170,11 @@ func TestLiveCodexManagerCrashReacquire(t *testing.T) {
 		if result.err != nil {
 			_ = command.Process.Kill()
 			<-waitResult
-			t.Fatalf("read full crash helper identity: %v; stderr=%q", result.err, diagnostics.String())
+			t.Fatalf("read full crash helper identity: %v; stdout=%q stderr=%q", result.err, stdoutDiagnostics.String(), diagnostics.String())
 		}
 		identity = result.identity
 	case waitErr := <-waitResult:
-		t.Fatalf("full crash helper exited before readiness: %v; stderr=%q", waitErr, diagnostics.String())
+		t.Fatalf("full crash helper exited before readiness: %v; stdout=%q stderr=%q", waitErr, stdoutDiagnostics.String(), diagnostics.String())
 	case <-time.After(2 * time.Minute):
 		_ = command.Process.Kill()
 		<-waitResult
@@ -270,10 +288,22 @@ func TestCodexFullCrashOwnerHelper(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	managed := successfulProjection(t, manager.Spawn(ctx, SpawnRequest{
+	spawnOutcome := manager.Spawn(ctx, SpawnRequest{
 		CommandID: "cmd_codex_full_crash_spawn", InputDigest: testDigest("codex-full-crash-spawn"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "codex-crash-live"},
-	}))
+	})
+	if spawnOutcome.Terminal != "succeeded" {
+		profile, prepareErr := runtime.Prepare(document.Profiles["codex-crash-live"])
+		if prepareErr != nil {
+			t.Fatalf("managed spawn=%+v; direct prepare error=%v", spawnOutcome, prepareErr)
+		}
+		probe, launchErr := runtime.Launch(ctx, profile)
+		if launchErr == nil {
+			_ = probe.Close(context.Background())
+		}
+		t.Fatalf("managed spawn=%+v; direct launch error=%v", spawnOutcome, launchErr)
+	}
+	managed := successfulProjection(t, spawnOutcome)
 	if managed.AdapterVersion != "1" || managed.MemberID == nil || managed.NativeConversationID == nil {
 		t.Fatalf("full crash spawn omitted identity: %+v", managed)
 	}

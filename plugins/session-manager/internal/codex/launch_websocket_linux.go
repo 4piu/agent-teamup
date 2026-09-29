@@ -138,8 +138,16 @@ func waitForPrivateUnixSocket(ctx context.Context, socketPath string, processDon
 		info, err := os.Lstat(socketPath)
 		switch {
 		case err == nil:
-			if info.Mode()&os.ModeSocket == 0 || !ownedByCurrentUser(info) {
-				return errors.New("App Server endpoint is not an owned Unix socket")
+			if !ownedByCurrentUser(info) {
+				return errors.New("App Server endpoint is not owned by the current user")
+			}
+			if info.Mode()&os.ModeSocket == 0 && info.Mode()&os.ModeSymlink == 0 {
+				return errors.New("App Server endpoint is not a Unix socket or private socket link")
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				// Do not chmod a link target before validating it. Codex's
+				// private daemon socket is already created with private mode.
+				return validatePrivateUnixSocket(socketPath)
 			}
 			if err = os.Chmod(socketPath, 0o600); err != nil {
 				return errors.New("protect App Server Unix socket")
