@@ -2,7 +2,10 @@ package plugins
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -80,6 +83,27 @@ func TestBuiltInManagedIdentitiesReservedWithoutSelectedManager(t *testing.T) {
 	}
 	if called != len(builtInManagedAdapters)+1 {
 		t.Fatalf("issued %d BYOC sessions; want %d", called, len(builtInManagedAdapters)+1)
+	}
+}
+
+func TestBuiltInManagedReservationMatchesShippedManager(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "plugins", "session-manager", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		ManagedAdapters []ManagedAdapter `json:"managed_adapters"`
+	}
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	if len(document.ManagedAdapters) != len(builtInManagedAdapters) {
+		t.Fatalf("built-in reservation has %d identities; shipped manager declares %d", len(builtInManagedAdapters), len(document.ManagedAdapters))
+	}
+	for _, declared := range document.ManagedAdapters {
+		if !isBuiltInManagedAdapter(declared) {
+			t.Fatalf("shipped managed identity %s/%s was not reserved", declared.AdapterID, declared.SubjectNamespace)
+		}
 	}
 }
 
