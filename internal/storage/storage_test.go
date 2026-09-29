@@ -225,6 +225,75 @@ func TestOpenRejectsWrongProjectWithoutChangingBinding(t *testing.T) {
 	}
 }
 
+func TestOpenRejectsPopulatedDatabaseWithMissingBindingBeforeMigration(t *testing.T) {
+	path := privateDBPath(t)
+	base := migrationMapFS(t)
+	store, err := OpenWithOptions(testProjectA, path, Options{Migrations: base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertAgentMember(t, store.DB(), testMemberA, "foreign worker")
+	var migrationCount int
+	if err := store.DB().QueryRow("SELECT count(*) FROM schema_migrations").Scan(&migrationCount); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, store.DB(), "DELETE FROM project_metadata WHERE singleton = 1")
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	withNext := cloneMapFS(base)
+	withNext["migrations/0002_wrong_room_probe.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE wrong_room_probe(value TEXT) STRICT;\n")}
+	if _, err := OpenWithOptions(testProjectB, path, Options{Migrations: withNext}); !errors.Is(err, ErrUnboundPopulated) {
+		t.Fatalf("Open populated unbound database error = %v, want ErrUnboundPopulated", err)
+	}
+	if _, err := os.Lstat(PreMigrationBackupPath(path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused database unexpectedly created backup: %v", err)
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	assertSingleInt(t, db, "SELECT count(*) FROM project_metadata", 0)
+	assertSingleInt(t, db, "SELECT count(*) FROM schema_migrations", migrationCount)
+	assertSingleInt(t, db, "SELECT count(*) FROM sqlite_schema WHERE name = 'wrong_room_probe'", 0)
+	assertSingleText(t, db, "SELECT display_name FROM members WHERE member_id = '"+testMemberA+"'", "foreign worker")
+}
+
+func TestOpenRejectsUnknownPopulatedApplicationTableWithMissingBinding(t *testing.T) {
+	path := privateDBPath(t)
+	store := openTestStore(t, testProjectA, path)
+	mustExec(t, store.DB(), `CREATE TABLE "future""table" (value TEXT NOT NULL) STRICT`)
+	mustExec(t, store.DB(), `INSERT INTO "future""table"(value) VALUES('preserve')`)
+	mustExec(t, store.DB(), "DELETE FROM project_metadata WHERE singleton = 1")
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(testProjectB, path); !errors.Is(err, ErrUnboundPopulated) {
+		t.Fatalf("Open unknown populated table error = %v, want ErrUnboundPopulated", err)
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	assertSingleInt(t, db, "SELECT count(*) FROM project_metadata", 0)
+	assertSingleText(t, db, `SELECT value FROM "future""table"`, "preserve")
+}
+
+func TestOpenRecoversEmptyMigratedDatabaseWithMissingBinding(t *testing.T) {
+	path := privateDBPath(t)
+	store := openTestStore(t, testProjectA, path)
+	mustExec(t, store.DB(), "DELETE FROM project_metadata WHERE singleton = 1")
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	recovered := openTestStore(t, testProjectB, path)
+	defer recovered.Close()
+	assertSingleText(t, recovered.DB(), "SELECT project_id FROM project_metadata WHERE singleton = 1", testProjectB)
+}
+
 func TestOpenValidatesProjectBeforeCreatingDatabase(t *testing.T) {
 	path := privateDBPath(t)
 	if _, err := Open("not-a-project-id", path); err == nil {

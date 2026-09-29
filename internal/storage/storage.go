@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -27,6 +28,7 @@ var (
 	ErrMigrationChecksum = errors.New("migration checksum mismatch")
 	ErrDatabaseNewer     = errors.New("database schema is newer than this executable")
 	ErrLegacyFormat      = errors.New("existing project database uses an unsupported older format; no migration was performed")
+	ErrUnboundPopulated  = errors.New("database has application data but no project binding")
 )
 
 // Options exists primarily so migration behavior can be tested without
@@ -187,8 +189,15 @@ func verifyProjectBinding(ctx context.Context, db *sql.DB, projectID string) (bo
 	).Scan(&existing)
 	if errors.Is(err, sql.ErrNoRows) {
 		// A crash or failed later migration can leave the initial schema committed
-		// before the first project bind. It has no project-owned rows yet and may
-		// safely resume the original initialization path.
+		// before the first project bind. Only an empty application schema may
+		// safely resume that initialization path under a room ID.
+		populated, inspectErr := hasUnboundApplicationRows(ctx, db)
+		if inspectErr != nil {
+			return false, inspectErr
+		}
+		if populated {
+			return false, ErrUnboundPopulated
+		}
 		return false, nil
 	}
 	if err != nil {
@@ -198,6 +207,46 @@ func verifyProjectBinding(ctx context.Context, db *sql.DB, projectID string) (bo
 		return false, fmt.Errorf("%w: have %q, requested %q", ErrWrongProject, existing, projectID)
 	}
 	return true, nil
+}
+
+// hasUnboundApplicationRows inspects every application table, including
+// tables added by later migrations. Migration records alone do not bind a
+// room; application rows without the metadata singleton make it unsafe to
+// adopt the database under any room ID.
+func hasUnboundApplicationRows(ctx context.Context, db *sql.DB) (bool, error) {
+	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_schema
+WHERE type = 'table' AND name NOT GLOB 'sqlite_*'
+  AND name NOT IN ('project_metadata', 'schema_migrations')`)
+	if err != nil {
+		return false, fmt.Errorf("inspect unbound application tables: %w", err)
+	}
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return false, fmt.Errorf("inspect unbound application table: %w", err)
+		}
+		names = append(names, name)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return false, fmt.Errorf("inspect unbound application tables: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return false, fmt.Errorf("close unbound table inspection: %w", err)
+	}
+	for _, name := range names {
+		identifier := `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+		var populated int
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main."+identifier+" LIMIT 1)").Scan(&populated); err != nil {
+			return false, fmt.Errorf("inspect unbound application table %q: %w", name, err)
+		}
+		if populated != 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (s *Store) bindProject(ctx context.Context, createdAtUS int64) error {
