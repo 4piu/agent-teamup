@@ -203,9 +203,66 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 	if acquired.AdapterVersion != "1" || acquired.NativeConversationID == nil || *acquired.NativeConversationID != nativeID || acquired.MemberID == nil || *acquired.MemberID != *managed.MemberID || acquired.EffectiveSettings.ReasoningEffort == nil || *acquired.EffectiveSettings.ReasoningEffort != medium {
 		t.Fatalf("exact acquire changed adapter version, identity, or settings: before=%+v after=%+v", managed, acquired)
 	}
+	// Exercise the manager's native Pause/Stop sequence with a deterministic
+	// fence client. The separate core tests prove fence persistence and queued
+	// delivery cancellation; this gate proves the real Codex controller stays
+	// alive during Pause and interrupts only on the explicit Stop request.
+	manager.mu.Lock()
+	activeControl := manager.controls[managed.BindingID]
+	manager.mu.Unlock()
+	if activeControl == nil {
+		t.Fatal("reacquired managed Codex controller is unavailable")
+	}
+	stopTurn, err := activeControl.controller.StartOnboarding(gateCtx, nativeID, "codex-live-stop-task", "Run the shell command `sleep 45`, then reply with exactly READY. Do not skip the command.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForLiveEvidence(t, gateCtx, "Codex Stop task active turn", func() bool {
+		thread, readErr := activeControl.controller.Read(gateCtx, nativeID, true)
+		if readErr != nil || thread.Status.Type != "active" {
+			return false
+		}
+		for _, turn := range thread.Turns {
+			if turn.ID == stopTurn.ID && turn.Status == "inProgress" {
+				return true
+			}
+		}
+		return false
+	})
+	manager.SetPauseFenceClient(&fakePauseFence{})
+	pausing := successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
+		CommandID: "cmd_codex_live_pause", InputDigest: testDigest("codex-live-pause"), Operation: "controller.pause",
+		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: acquired.Revision},
+	}))
+	if pausing.PauseState != "pausing" || pausing.ControllerState != "ready" {
+		t.Fatalf("Pause did not retain the active controller: %+v", pausing)
+	}
+	stopped := successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
+		CommandID: "cmd_codex_live_stop_task", InputDigest: testDigest("codex-live-stop-task"), Operation: "controller.stop-task",
+		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: pausing.Revision},
+	}))
+	if stopped.PauseState != "pausing" {
+		t.Fatalf("Stop task changed Pause intent: %+v", stopped)
+	}
+	waitForLiveEvidence(t, gateCtx, "Codex paused controller release", func() bool {
+		manager.reconcilePauses(gateCtx)
+		binding, readErr := state.Get(gateCtx, managed.BindingID)
+		return readErr == nil && binding.PauseState == "paused" && binding.ControllerState == "none"
+	})
+	paused, err := state.Get(gateCtx, managed.BindingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed := successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
+		CommandID: "cmd_codex_live_resume_paused", InputDigest: testDigest("codex-live-resume-paused"), Operation: "controller.acquire",
+		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: paused.Revision},
+	}))
+	if resumed.PauseState != "none" || resumed.NativeConversationID == nil || *resumed.NativeConversationID != nativeID || resumed.MemberID == nil || *resumed.MemberID != *managed.MemberID {
+		t.Fatalf("Pause resume changed exact worker identity: %+v", resumed)
+	}
 	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
 		CommandID: "cmd_codex_live_final_release", InputDigest: testDigest("codex-live-final-release"), Operation: "controller.release",
-		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: acquired.Revision},
+		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: resumed.Revision},
 	}))
 
 	rawController, err := codex.Launch(gateCtx, codex.LaunchOptions{
