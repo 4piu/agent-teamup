@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 func TestManagerDispatchesToProjectCore(t *testing.T) {
@@ -64,6 +69,53 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	}
 	if output, err := run(projectRoot, manager, "init", "."); err != nil {
 		t.Fatalf("manager init: %v\n%s", err, output)
+	}
+	binding, err := project.ReadBinding(filepath.Join(projectRoot, ".teamup", "project.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, err := localruntime.ResolvePaths(projectRoot, binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acquisition, err := localruntime.AcquireLifecycleLock(context.Background(), paths.AcquisitionLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	abandoned := filepath.Join(projectRoot, ".teamup", ".download-Abc123")
+	if err := os.WriteFile(abandoned, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	type commandResult struct {
+		output string
+		err    error
+	}
+	waitingInstall := make(chan commandResult, 1)
+	go func() {
+		output, err := run(projectRoot, manager, "install", filepath.Join(root, "missing-source"))
+		waitingInstall <- commandResult{output, err}
+	}()
+	select {
+	case result := <-waitingInstall:
+		t.Fatalf("install skipped active acquisition lock: %v\n%s", result.err, result.output)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if _, err := os.Lstat(abandoned); err != nil {
+		t.Fatalf("active stage changed before lock release: %v", err)
+	}
+	if err := acquisition.Release(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-waitingInstall:
+		if result.err == nil || !strings.Contains(result.output, "abandoned package acquisition stage") {
+			t.Fatalf("install did not reclaim crashed stage: %v\n%s", result.err, result.output)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("install did not finish after acquisition release")
+	}
+	if _, err := os.Lstat(abandoned); !os.IsNotExist(err) {
+		t.Fatalf("abandoned stage remains: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(projectRoot, ".teamup", "toolchain.json")); !os.IsNotExist(err) {
 		t.Fatalf("init unexpectedly selected a core: %v", err)
@@ -214,7 +266,21 @@ func TestManagerDestroysInitOnlyProjectWithoutCore(t *testing.T) {
 	if output, err := run("init"); err != nil {
 		t.Fatalf("init-only project: %v\n%s", err, output)
 	}
-	if output, err := run("destroy", "--dry-run"); err != nil || !strings.Contains(output, "Remove init-only") {
+	if output, err := run("install", filepath.Join(root, "missing-source")); err == nil {
+		t.Fatalf("missing install source accepted: %s", output)
+	}
+	crashedStage := filepath.Join(root, ".teamup", ".package-Abc123")
+	if err := os.Mkdir(crashedStage, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(crashedStage, "teamup-core"), []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nativeChat := filepath.Join(root, ".native-harness-chat")
+	if err := os.WriteFile(nativeChat, []byte("preserve"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := run("destroy", "--dry-run"); err != nil || !strings.Contains(output, "Remove Teamup state") || !strings.Contains(output, ".package-Abc123") {
 		t.Fatalf("init-only preview: %v\n%s", err, output)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".teamup", "project.json")); err != nil {
@@ -225,5 +291,8 @@ func TestManagerDestroysInitOnlyProjectWithoutCore(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(root, ".teamup")); !os.IsNotExist(err) {
 		t.Fatalf("init-only state remains: %v", err)
+	}
+	if contents, err := os.ReadFile(nativeChat); err != nil || string(contents) != "preserve" {
+		t.Fatalf("native chat changed: %q, %v", contents, err)
 	}
 }

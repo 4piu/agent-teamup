@@ -26,12 +26,13 @@ func TestResolvePathsUsesProjectLocalState(t *testing.T) {
 	}
 	teamup := filepath.Join(root, ".teamup")
 	for got, want := range map[string]string{
-		paths.ConfigDir:      teamup,
-		paths.DataDir:        filepath.Join(teamup, "data"),
-		paths.StateDir:       filepath.Join(teamup, "logs"),
-		paths.RuntimeDir:     filepath.Join(teamup, "run"),
-		paths.LifecycleLock:  filepath.Join(teamup, "run", "lifecycle.lock"),
-		paths.DescriptorPath: filepath.Join(teamup, "run", "runtime.json"),
+		paths.ConfigDir:       teamup,
+		paths.DataDir:         filepath.Join(teamup, "data"),
+		paths.StateDir:        filepath.Join(teamup, "logs"),
+		paths.RuntimeDir:      filepath.Join(teamup, "run"),
+		paths.AcquisitionLock: filepath.Join(teamup, "run", "acquisition.lock"),
+		paths.LifecycleLock:   filepath.Join(teamup, "run", "lifecycle.lock"),
+		paths.DescriptorPath:  filepath.Join(teamup, "run", "runtime.json"),
 	} {
 		if got != want {
 			t.Fatalf("path = %q, want %q", got, want)

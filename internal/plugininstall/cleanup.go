@@ -30,6 +30,8 @@ type CleanupResult struct {
 // CleanupSuperseded removes only verified, unselected installer-owned bundles
 // when no server process can still have a bundle pinned. It takes the runtime
 // lifecycle lock before the toolchain lock, matching the manager install path.
+// The manager may already hold the outer acquisition lock; this cleanup does
+// not reacquire it or touch .download-/.package- stages.
 func CleanupSuperseded(ctx context.Context, projectRoot string) (CleanupResult, error) {
 	binding, err := project.ReadBinding(filepath.Join(projectRoot, ".teamup", "project.json"))
 	if err != nil {
@@ -99,8 +101,8 @@ func cleanupSupersededLocked(ctx context.Context, projectRoot, descriptorPath, s
 
 // InstallBundle holds the lifecycle lock from before it creates an .install-
 // stage until that stage is either published or removed. Therefore any stage
-// found under this lock is abandoned. Download and package stages are not
-// touched: their acquisition paths do not yet hold this lock.
+// found under this lock is abandoned. Download and package stages are guarded
+// by the separate acquisition lock and are not touched here.
 func cleanupInstallStages(root string) ([]string, []string) {
 	store := filepath.Join(root, ".teamup", "plugins")
 	entries, err := os.ReadDir(store)

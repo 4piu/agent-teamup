@@ -14,6 +14,8 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/coreinstall"
+	"github.com/4piu/agent-teamup/internal/destroy"
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/management"
 	"github.com/4piu/agent-teamup/internal/notices"
 	"github.com/4piu/agent-teamup/internal/packageacquire"
@@ -166,6 +168,24 @@ func runInstall(args []string) error {
 	selected, err := currentProject()
 	if err != nil {
 		return fmt.Errorf("install requires an initialized project: %w", err)
+	}
+	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
+	if err != nil {
+		return err
+	}
+	// Acquisition precedes lifecycle and toolchain locking. The lock remains
+	// held until Download/Unpack's deferred stage cleanup has run.
+	acquisition, err := localruntime.AcquireLifecycleLock(context.Background(), paths.AcquisitionLock)
+	if err != nil {
+		return fmt.Errorf("acquire project acquisition lock: %w", err)
+	}
+	defer acquisition.Release()
+	removed, err := packageacquire.CleanupStages(filepath.Join(selected.Root, ".teamup"))
+	if err != nil {
+		return fmt.Errorf("inspect abandoned package stages: %w", err)
+	}
+	if len(removed) != 0 {
+		_, _ = fmt.Fprintf(os.Stderr, "Removed %d abandoned package acquisition stage(s).\n", len(removed))
 	}
 	source := args[0]
 	if source == "" {
@@ -355,26 +375,17 @@ func runDestroy(args []string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	state := filepath.Join(selected.Root, ".teamup")
-	entries, err := os.ReadDir(state)
+	plan, err := destroy.Preview(context.Background(), selected.Root)
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
-		if entry.Name() != "project.json" && entry.Name() != ".gitignore" {
-			return fmt.Errorf("init-only destruction refused: unexpected project state %s", entry.Name())
-		}
-		if !entry.Type().IsRegular() {
-			return fmt.Errorf("init-only destruction refused: unsafe file %s", entry.Name())
-		}
+	if plan.RequiresStop {
+		return errors.New("project runtime must stop before destruction; selected core is unavailable")
 	}
-	ignore := filepath.Join(state, ".gitignore")
-	data, err := os.ReadFile(ignore)
-	if err != nil || string(data) != "*\n" {
-		return errors.New("init-only destruction refused: project ignore differs from Teamup default")
+	_, _ = fmt.Fprintf(os.Stdout, "Remove Teamup state at %s (native conversations unaffected):\n", filepath.Join(selected.Root, ".teamup"))
+	for _, target := range plan.Targets {
+		_, _ = fmt.Fprintf(os.Stdout, "  %s %s\n", target.Action, target.Path)
 	}
-	_, _ = fmt.Fprintf(os.Stdout, "Remove init-only Teamup state at %s (native conversations unaffected):\n", state)
-	_, _ = fmt.Fprintf(os.Stdout, "  remove %s\n  remove %s\n  remove %s\n", filepath.Join(state, "project.json"), ignore, state)
 	if dryRun {
 		return nil
 	}
@@ -391,10 +402,8 @@ func runDestroy(args []string) error {
 			return errors.New("destruction cancelled")
 		}
 	}
-	for _, path := range []string{filepath.Join(state, "project.json"), ignore, state} {
-		if err := os.Remove(path); err != nil {
-			return err
-		}
+	if err := destroy.Execute(context.Background(), plan); err != nil {
+		return err
 	}
 	_, _ = fmt.Fprintln(os.Stdout, "Teamup project destroyed.")
 	return nil

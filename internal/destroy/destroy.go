@@ -23,6 +23,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
 	"github.com/4piu/agent-teamup/internal/connectors/opencode"
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/packageacquire"
 	"github.com/4piu/agent-teamup/internal/plugininstall"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -47,8 +48,9 @@ type Plan struct {
 	RequiresStop bool     `json:"requires_stop"`
 	Targets      []Target `json:"targets"`
 
-	snapshots []snapshot
-	connector connectorPlans
+	snapshots         []snapshot
+	connector         connectorPlans
+	acquisitionStages packageacquire.StageInventory
 }
 
 type snapshot struct {
@@ -160,6 +162,15 @@ func Execute(ctx context.Context, planned Plan) error {
 	if err := ensureRuntimeDirectory(filepath.Dir(lockPath)); err != nil {
 		return fmt.Errorf("destroy: runtime directory: %w", err)
 	}
+	// Acquisition precedes lifecycle and toolchain locking throughout the
+	// installer. Wait for an active download/unpack/install before rebuilding
+	// the inventory or deleting its stage.
+	acquisitionPath := filepath.Join(planned.Root, ".teamup", "run", "acquisition.lock")
+	acquisition, err := localruntime.AcquireLifecycleLock(ctx, acquisitionPath)
+	if err != nil {
+		return fmt.Errorf("destroy: acquisition lock: %w", err)
+	}
+	defer acquisition.Release()
 	lock, err := localruntime.AcquireLifecycleLock(ctx, lockPath)
 	if err != nil {
 		return fmt.Errorf("destroy: lifecycle lock: %w", err)
@@ -268,7 +279,7 @@ func sameStateInventory(before, after Plan) bool {
 		out := make([]snapshot, 0, len(items))
 		for _, item := range items {
 			rel, _ := filepath.Rel(filepath.Join(before.Root, ".teamup"), item.path)
-			if rel != filepath.Join("run", "runtime.json") && rel != filepath.Join("run", "lifecycle.lock") && rel != "toolchain.lock" && !isSQLiteRuntimeFile(rel) {
+			if rel != filepath.Join("run", "runtime.json") && rel != filepath.Join("run", "lifecycle.lock") && rel != filepath.Join("run", "acquisition.lock") && rel != "toolchain.lock" && !isSQLiteRuntimeFile(rel) {
 				out = append(out, item)
 			}
 		}
@@ -278,14 +289,15 @@ func sameStateInventory(before, after Plan) bool {
 		out := make([]Target, 0, len(items))
 		for _, item := range items {
 			rel, _ := filepath.Rel(filepath.Join(before.Root, ".teamup"), item.Path)
-			if item.Kind != "project_state" || rel == "run" || rel == filepath.Join("run", "lifecycle.lock") || rel == "toolchain.lock" || isSQLiteSidecar(rel) {
+			if item.Kind != "project_state" || rel == "run" || rel == filepath.Join("run", "lifecycle.lock") || rel == filepath.Join("run", "acquisition.lock") || rel == "toolchain.lock" || isSQLiteSidecar(rel) {
 				continue
 			}
 			out = append(out, item)
 		}
 		return out
 	}
-	return reflect.DeepEqual(filter(before.snapshots), filter(after.snapshots)) &&
+	return reflect.DeepEqual(before.acquisitionStages, after.acquisitionStages) &&
+		reflect.DeepEqual(filter(before.snapshots), filter(after.snapshots)) &&
 		reflect.DeepEqual(filterTargets(before.Targets), filterTargets(after.Targets))
 }
 
@@ -415,8 +427,9 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		"toolchain.json": true, "toolchain.lock": true, "plugin-bundles.json": true, "bin/teamup-core": true,
 		"data/room.sqlite3": true, "data/room.sqlite3-wal": true,
 		"data/room.sqlite3-shm": true, "data/room.sqlite3-journal": true,
-		"run/lifecycle.lock": true,
-		"run/runtime.json":   true,
+		"run/lifecycle.lock":   true,
+		"run/acquisition.lock": true,
+		"run/runtime.json":     true,
 	}
 	var pin *toolchain.Document
 	if doc, err := toolchain.Read(plan.Root); err == nil {
@@ -440,6 +453,19 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("destroy: managed plugin directory escapes state: %s", path)
 		}
+		allowedDirs[rel] = true
+	}
+	acquisitionStages, err := packageacquire.InspectStages(state)
+	if err != nil {
+		return fmt.Errorf("destroy: acquisition stage ownership: %w", err)
+	}
+	plan.acquisitionStages = acquisitionStages
+	for _, path := range acquisitionStages.Files {
+		rel, _ := filepath.Rel(state, path)
+		allowedFiles[rel] = true
+	}
+	for _, path := range acquisitionStages.Directories {
+		rel, _ := filepath.Rel(state, path)
 		allowedDirs[rel] = true
 	}
 	ownedConfig, err := plugininstall.InspectOwnedConfig(plan.Root)
@@ -543,8 +569,8 @@ func (plan *Plan) inventory(ctx context.Context) error {
 	} else if fileHash(plan.snapshots, filepath.Join(state, "bin", "teamup-core")) != "" {
 		return errors.New("destroy: installed core has no toolchain ownership record")
 	}
-	// These recovery artifacts must be resolved by the installer first.
-	// Any such path is unknown to this inventory and therefore rejected.
+	// Core replacement artifacts still require installer recovery. The only
+	// acquisition stages included above are those with verified safe shape.
 	sort.Strings(files)
 	sort.Slice(dirs, func(i, j int) bool {
 		if dirs[i] == state {
@@ -564,8 +590,9 @@ func (plan *Plan) inventory(ctx context.Context) error {
 	toolchainLockPath := filepath.Join(state, "toolchain.lock")
 	ledgerPath := filepath.Join(state, "plugin-bundles.json")
 	lockPath := filepath.Join(state, "run", "lifecycle.lock")
+	acquisitionLockPath := filepath.Join(state, "run", "acquisition.lock")
 	for _, path := range files {
-		if path != bindingPath && path != toolchainPath && path != toolchainLockPath && path != ledgerPath && path != lockPath {
+		if path != bindingPath && path != toolchainPath && path != toolchainLockPath && path != ledgerPath && path != lockPath && path != acquisitionLockPath {
 			plan.Targets = append(plan.Targets, Target{Path: path, Action: "remove", Kind: "project_state"})
 		}
 	}
@@ -587,6 +614,9 @@ func (plan *Plan) inventory(ctx context.Context) error {
 	}
 	if fileHash(plan.snapshots, lockPath) != "" {
 		plan.Targets = append(plan.Targets, Target{Path: lockPath, Action: "remove", Kind: "project_state"})
+	}
+	if fileHash(plan.snapshots, acquisitionLockPath) != "" {
+		plan.Targets = append(plan.Targets, Target{Path: acquisitionLockPath, Action: "remove", Kind: "project_state"})
 	}
 	for _, path := range dirs {
 		if path == runPath {
@@ -673,6 +703,11 @@ func removeState(ctx context.Context, plan Plan) (returnErr error) {
 		if info.IsDir() {
 			if err := ownedDirectory(path); err != nil {
 				return fmt.Errorf("destroy: target changed %s: %w", target.Path, err)
+			}
+			if plan.acquisitionStages.HasDirectory(target.Path) {
+				if err := plan.acquisitionStages.VerifyDirectory(path); err != nil {
+					return fmt.Errorf("destroy: target changed %s: %w", target.Path, err)
+				}
 			}
 		} else {
 			got, err := snapshotPath(path, info)

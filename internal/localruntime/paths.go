@@ -19,15 +19,16 @@ import (
 
 // Paths contains all per-project local paths used by runtime primitives.
 type Paths struct {
-	ProjectID      string
-	ProjectRoot    string
-	ConfigDir      string
-	DataDir        string
-	StateDir       string
-	RuntimeDir     string
-	LifecycleLock  string
-	DescriptorPath string
-	SocketPath     string
+	ProjectID       string
+	ProjectRoot     string
+	ConfigDir       string
+	DataDir         string
+	StateDir        string
+	RuntimeDir      string
+	AcquisitionLock string
+	LifecycleLock   string
+	DescriptorPath  string
+	SocketPath      string
 }
 
 // ProjectConfigPath returns a validated project's config path without creating state.
@@ -60,8 +61,9 @@ func ResolvePaths(projectRoot, projectID string) (Paths, error) {
 		ProjectID: projectID, ProjectRoot: root,
 		ConfigDir: teamup, DataDir: filepath.Join(teamup, "data"),
 		StateDir: filepath.Join(teamup, "logs"), RuntimeDir: filepath.Join(teamup, "run"),
-		LifecycleLock:  filepath.Join(teamup, "run", "lifecycle.lock"),
-		DescriptorPath: filepath.Join(teamup, "run", "runtime.json"), SocketPath: endpoint,
+		AcquisitionLock: filepath.Join(teamup, "run", "acquisition.lock"),
+		LifecycleLock:   filepath.Join(teamup, "run", "lifecycle.lock"),
+		DescriptorPath:  filepath.Join(teamup, "run", "runtime.json"), SocketPath: endpoint,
 	}, nil
 }
 

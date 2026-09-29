@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/amp"
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
@@ -95,6 +96,23 @@ func TestPreviewAndExecutePreserveForeignHarnessConfiguration(t *testing.T) {
 	}
 }
 
+func TestPreviewAndExecuteInitOnlyProject(t *testing.T) {
+	root := t.TempDir()
+	if _, err := project.Init(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Execute(context.Background(), plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".teamup")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("init-only state remains: %v", err)
+	}
+}
+
 func TestUnknownStateStopsBeforeAnyCleanup(t *testing.T) {
 	root := testRoot(t)
 	unknown := filepath.Join(root, ".teamup", "personal.txt")
@@ -104,6 +122,100 @@ func TestUnknownStateStopsBeforeAnyCleanup(t *testing.T) {
 	}
 	if _, err := os.Stat(unknown); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDestroyWaitsForAcquisitionBeforeRemovingCrashStage(t *testing.T) {
+	root := testRoot(t)
+	binding, err := project.ReadBinding(filepath.Join(root, ".teamup", "project.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, err := localruntime.ResolvePaths(root, binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := localruntime.AcquireLifecycleLock(context.Background(), paths.AcquisitionLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(root, ".teamup", ".download-Abc123")
+	writeTestFile(t, stage, "partial")
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- Execute(context.Background(), plan) }()
+	select {
+	case err := <-done:
+		t.Fatalf("destroy did not wait for active acquisition: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if _, err := os.Lstat(stage); err != nil {
+		t.Fatalf("stage removed before acquisition released: %v", err)
+	}
+	if err := lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("destroy did not finish after acquisition release")
+	}
+	if _, err := os.Lstat(filepath.Join(root, ".teamup")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state remains: %v", err)
+	}
+}
+
+func TestDestroyRejectsAlteredAcquisitionStage(t *testing.T) {
+	root := testRoot(t)
+	outside := filepath.Join(t.TempDir(), "outside")
+	writeTestFile(t, outside, "keep")
+	stage := filepath.Join(root, ".teamup", ".package-Abc123")
+	if err := os.Mkdir(stage, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(stage, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Preview(context.Background(), root); err == nil || !strings.Contains(err.Error(), "acquisition stage ownership") {
+		t.Fatalf("altered stage accepted: %v", err)
+	}
+	if contents, err := os.ReadFile(outside); err != nil || string(contents) != "keep" {
+		t.Fatalf("foreign file changed: %q, %v", contents, err)
+	}
+}
+
+func TestDestroyLeavesUnknownManualStagePathUntouched(t *testing.T) {
+	root := testRoot(t)
+	manual := filepath.Join(root, ".teamup", ".download-manual_note")
+	writeTestFile(t, manual, "keep")
+	if _, err := Preview(context.Background(), root); err == nil || !strings.Contains(err.Error(), "unrecognized acquisition stage name") {
+		t.Fatalf("manual stage path accepted without clear error: %v", err)
+	}
+	if contents, err := os.ReadFile(manual); err != nil || string(contents) != "keep" {
+		t.Fatalf("manual stage path changed: %q, %v", contents, err)
+	}
+}
+
+func TestDestroyRejectsAcquisitionStageDriftAfterPreview(t *testing.T) {
+	root := testRoot(t)
+	stage := filepath.Join(root, ".teamup", ".download-Abc123")
+	writeTestFile(t, stage, "first")
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, stage, "other") // same length, different contents
+	if err := Execute(context.Background(), plan); err == nil || !strings.Contains(err.Error(), "changed after preview") {
+		t.Fatalf("stage content drift accepted: %v", err)
+	}
+	if contents, err := os.ReadFile(stage); err != nil || string(contents) != "other" {
+		t.Fatalf("edited stage removed: %q, %v", contents, err)
 	}
 }
 
