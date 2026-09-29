@@ -15,13 +15,18 @@ import (
 )
 
 type runtimeDiscovery struct {
-	ProjectID      string `json:"project_id"`
-	State          string `json:"state"`
-	PID            int    `json:"pid"`
-	SocketPath     string `json:"socket_path"`
-	OnDemand       bool   `json:"on_demand"`
-	ManualHold     bool   `json:"manual_hold"`
-	PresenceDemand bool   `json:"presence_demand"`
+	ProjectID         string `json:"project_id"`
+	State             string `json:"state"`
+	PID               int    `json:"pid"`
+	SocketPath        string `json:"socket_path"`
+	ProcessStartTicks uint64 `json:"process_start_ticks"`
+	ProtocolVersion   int    `json:"protocol_version"`
+	Compatibility     string `json:"compatibility"`
+	Reachable         bool   `json:"reachable"`
+	LiveDataAvailable bool   `json:"live_data_available"`
+	OnDemand          bool   `json:"on_demand"`
+	ManualHold        bool   `json:"manual_hold"`
+	PresenceDemand    bool   `json:"presence_demand"`
 }
 
 type publicClient struct {
@@ -44,6 +49,7 @@ func discoverRuntime(teamup, project string) (runtimeDiscovery, error) {
 		return runtimeDiscovery{}, errors.New("invalid teamup server discovery")
 	}
 	if value.ProjectID == "" || value.State != "running" && value.State != "idle_grace" ||
+		value.Compatibility != "compatible" || !value.Reachable || !value.LiveDataAvailable ||
 		value.SocketPath != fmt.Sprintf("@teamup-v1-u%d-%s", os.Geteuid(), value.ProjectID) {
 		return runtimeDiscovery{}, fmt.Errorf("incomplete teamup server discovery (project=%t state=%q socket=%t)",
 			value.ProjectID != "", value.State, value.SocketPath != "")

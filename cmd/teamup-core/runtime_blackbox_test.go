@@ -325,6 +325,101 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	}
 }
 
+func TestRuntimeStatusAndLatestStartupDiagnostic(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping process lifecycle fixture in short mode")
+	}
+	harness := newRuntimeHarness(t)
+	root := harness.newProject(t, "observable")
+	selected, err := project.Discover(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before struct {
+		State         string `json:"state"`
+		Reachable     bool   `json:"reachable"`
+		Compatibility string `json:"compatibility"`
+	}
+	if err := json.Unmarshal([]byte(harness.mustRun(t, root, "server", "status", "--json")), &before); err != nil {
+		t.Fatal(err)
+	}
+	if before.State != "not_running" || before.Reachable || before.Compatibility != "unknown" {
+		t.Fatalf("offline status = %#v", before)
+	}
+	harness.mustRun(t, root, "server", "up", "-d")
+	harness.deferDown(t, root)
+	var running struct {
+		ProjectID         string `json:"project_id"`
+		State             string `json:"state"`
+		PID               int    `json:"pid"`
+		ProcessStartTicks uint64 `json:"process_start_ticks"`
+		ProtocolVersion   int    `json:"protocol_version"`
+		Compatibility     string `json:"compatibility"`
+		Reachable         bool   `json:"reachable"`
+		LiveDataAvailable bool   `json:"live_data_available"`
+		ManualHold        bool   `json:"manual_hold"`
+	}
+	if err := json.Unmarshal([]byte(harness.mustRun(t, root, "server", "status", "--json")), &running); err != nil {
+		t.Fatal(err)
+	}
+	if running.ProjectID != selected.Binding.ProjectID || running.State != "running" || running.PID <= 0 ||
+		running.ProcessStartTicks == 0 || running.ProtocolVersion != localruntime.ProtocolVersion ||
+		running.Compatibility != "compatible" || !running.Reachable || !running.LiveDataAvailable || !running.ManualHold {
+		t.Fatalf("running status = %#v", running)
+	}
+	logPath := filepath.Join(root, ".teamup", "logs", "latest-startup.json")
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) > 1024 {
+		t.Fatalf("startup diagnostic size = %d", len(data))
+	}
+	var record struct {
+		Time              time.Time `json:"time"`
+		RoomID            string    `json:"room_id"`
+		ExecutableVersion string    `json:"executable_version"`
+		ProtocolVersion   int       `json:"protocol_version"`
+		OnDemand          bool      `json:"on_demand"`
+		ManualHold        bool      `json:"manual_hold"`
+		IdleGrace         string    `json:"idle_grace"`
+	}
+	if err := json.Unmarshal(data, &record); err != nil {
+		t.Fatal(err)
+	}
+	idleGrace, parseErr := time.ParseDuration(record.IdleGrace)
+	if record.Time.IsZero() || record.RoomID != selected.Binding.ProjectID || record.ExecutableVersion == "" ||
+		record.ProtocolVersion != localruntime.ProtocolVersion || !record.OnDemand || !record.ManualHold || parseErr != nil || idleGrace <= 0 {
+		t.Fatalf("startup diagnostic = %#v", record)
+	}
+	if info, err := os.Stat(logPath); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("startup diagnostic mode = %v, err = %v", info, err)
+	}
+}
+
+func TestDiagnosticFailureDoesNotBlockStartup(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping process lifecycle fixture in short mode")
+	}
+	harness := newRuntimeHarness(t)
+	root := harness.newProject(t, "diagnostic-failure")
+	logPath := filepath.Join(root, ".teamup", "logs", "latest-startup.json")
+	if err := os.Mkdir(logPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	output, err := harness.run(root, nil, "server", "up", "-d")
+	if err != nil {
+		t.Fatalf("startup failed because diagnostic could not be written: %v\n%s", err, output)
+	}
+	harness.deferDown(t, root)
+	if !strings.Contains(output, "teamup: startup diagnostic unavailable") {
+		t.Fatalf("missing bounded diagnostic warning: %q", output)
+	}
+	if !strings.Contains(harness.mustRun(t, root, "server", "status"), "Reachable: true") {
+		t.Fatal("server was not reachable after diagnostic failure")
+	}
+}
+
 type runtimeHarness struct {
 	root string
 	bin  string

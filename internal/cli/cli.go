@@ -830,9 +830,17 @@ func writeServerStatus(writer, stderr io.Writer, status runtimecore.Status, json
 		}
 		return true
 	}
-	_, _ = fmt.Fprintf(writer, "Project: %s\nState: %s\nOn-demand: %t\n", status.ProjectID, status.State, status.OnDemand)
+	_, _ = fmt.Fprintf(writer, "Room: %s\nState: %s\nReachable: %t\nProtocol: %s\nOn-demand: %t\n", status.ProjectID, status.State, status.Reachable, status.Compatibility, status.OnDemand)
 	if status.PID != 0 {
-		_, _ = fmt.Fprintf(writer, "PID: %d\nSocket: %s\nManual hold: %t\n", status.PID, status.SocketPath, status.ManualHold)
+		_, _ = fmt.Fprintf(writer, "PID: %d\nProcess start ticks: %d\nSocket: %s\n", status.PID, status.ProcessStartTicks, status.SocketPath)
+		if status.ProtocolVersion != 0 {
+			_, _ = fmt.Fprintf(writer, "Protocol version: %d\n", status.ProtocolVersion)
+		}
+		if status.LiveDataAvailable {
+			_, _ = fmt.Fprintf(writer, "Manual hold: %t\n", status.ManualHold)
+		} else {
+			_, _ = io.WriteString(writer, "Manual hold: unknown\n")
+		}
 	}
 	return true
 }

@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -27,13 +28,18 @@ const stopTimeout = 5 * time.Second
 
 // Status is a non-secret snapshot of one project runtime.
 type Status struct {
-	ProjectID      string `json:"project_id"`
-	State          string `json:"state"`
-	PID            int    `json:"pid"`
-	SocketPath     string `json:"socket_path"`
-	OnDemand       bool   `json:"on_demand"`
-	ManualHold     bool   `json:"manual_hold"`
-	PresenceDemand bool   `json:"presence_demand"`
+	ProjectID         string `json:"project_id"`
+	State             string `json:"state"`
+	PID               int    `json:"pid"`
+	SocketPath        string `json:"socket_path"`
+	ProcessStartTicks uint64 `json:"process_start_ticks,omitempty"`
+	ProtocolVersion   int    `json:"protocol_version,omitempty"`
+	Compatibility     string `json:"compatibility"`
+	Reachable         bool   `json:"reachable"`
+	LiveDataAvailable bool   `json:"live_data_available"`
+	OnDemand          bool   `json:"on_demand"`
+	ManualHold        bool   `json:"manual_hold"`
+	PresenceDemand    bool   `json:"presence_demand"`
 }
 
 type resolvedProject struct {
@@ -131,9 +137,7 @@ func Up(ctx context.Context, start string, foreground bool) (Status, error) {
 	}
 	err = child.Wait()
 	if err == nil {
-		status.State = "not_running"
-		status.PID = 0
-		status.ManualHold = false
+		status = statusUnlocked(resolved)
 	}
 	return status, err
 }
@@ -149,10 +153,11 @@ func GetStatus(ctx context.Context, start string) (Status, error) {
 		return Status{}, err
 	}
 	defer lock.Release()
-	status, err := inspectLocked(ctx, resolved, false)
+	status, err := inspectStatusLocked(ctx, resolved)
 	if errors.Is(err, localruntime.ErrIncompatibleVersion) {
 		status = statusUnlocked(resolved)
 		status.State = "incompatible"
+		status.Compatibility = "incompatible"
 		return status, nil
 	}
 	return status, err
@@ -219,10 +224,7 @@ func Down(ctx context.Context, start string, force bool) (Status, error) {
 	if err := cleanupPublishedFiles(resolved.paths.SocketPath, resolved.paths.DescriptorPath); err != nil {
 		return Status{}, err
 	}
-	status.State = "not_running"
-	status.PID = 0
-	status.ManualHold = false
-	return status, nil
+	return statusUnlocked(resolved), nil
 }
 
 func resolve(ctx context.Context, start string) (resolvedProject, error) {
@@ -422,6 +424,18 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		abortStarted(command, resolved.paths)
 		return Status{}, nil, err
 	}
+	if err := writeStartupDiagnostic(resolved.paths.StateDir, startupDiagnostic{
+		Time: time.Now().UTC(), RoomID: resolved.project.Binding.ProjectID,
+		ExecutableVersion: buildinfo.Current().Version,
+		ProtocolVersion:   localruntime.ProtocolVersion,
+		OnDemand:          resolved.config.OnDemand, ManualHold: options.manual,
+		IdleGrace: options.idleGrace.String(),
+	}); err != nil {
+		// A missing diagnostic must not turn a healthy room into an unavailable
+		// one. Keep the warning fixed so paths or sensitive filesystem details
+		// cannot escape through a connector's stderr.
+		_, _ = fmt.Fprintln(os.Stderr, "teamup: startup diagnostic unavailable")
+	}
 	status = statusFrom(resolved, descriptorValue, health)
 	if !options.foreground {
 		if err := command.Process.Release(); err != nil {
@@ -435,6 +449,58 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 func inspectLocked(ctx context.Context, resolved resolvedProject, cleanStale bool) (Status, error) {
 	status, _, err := inspectDescriptorLocked(ctx, resolved, cleanStale)
 	return status, err
+}
+
+// inspectStatusLocked reports descriptor facts even when a live process has
+// stopped answering health probes. Effectful callers use the stricter
+// inspectDescriptorLocked path and never act on this partial snapshot.
+func inspectStatusLocked(ctx context.Context, resolved resolvedProject) (Status, error) {
+	base := statusUnlocked(resolved)
+	descriptor, err := localruntime.ReadDescriptor(resolved.paths.DescriptorPath)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) {
+		return base, nil
+	}
+	if err != nil {
+		return Status{}, err
+	}
+	if descriptor.ProjectID != resolved.project.Binding.ProjectID || descriptor.SocketPath != resolved.paths.SocketPath {
+		return Status{}, errors.New("runtime descriptor does not match selected project paths")
+	}
+	base.PID = descriptor.PID
+	base.ProcessStartTicks = descriptor.ProcessStartTicks
+	base.ProtocolVersion = descriptor.ProtocolVersion
+	base.SocketPath = descriptor.SocketPath
+	base.Compatibility = "compatible"
+	if err := localruntime.ValidateLiveProcess(descriptor); err != nil {
+		base.State = "stale"
+		return base, nil
+	}
+	if err := validateSocket(descriptor.SocketPath); err != nil {
+		return Status{}, fmt.Errorf("live server has unsafe socket: %w", err)
+	}
+	health, err := getHealth(ctx, descriptor.SocketPath)
+	if err != nil {
+		if ctx.Err() != nil {
+			return Status{}, ctx.Err()
+		}
+		switch descriptor.State {
+		case localruntime.StateStarting:
+			base.State = "starting"
+		case localruntime.StateStopping:
+			base.State = "stopping"
+		default:
+			base.State = "stale"
+		}
+		return base, nil
+	}
+	if err := localruntime.ValidateHealthIdentity(descriptor, localruntime.HealthIdentity{
+		ProtocolVersion: health.ProtocolVersion,
+		ProjectID:       health.ProjectID,
+		InstanceNonce:   health.InstanceNonce,
+	}); err != nil {
+		return Status{}, err
+	}
+	return statusFrom(resolved, descriptor, health), nil
 }
 
 func inspectDescriptorLocked(ctx context.Context, resolved resolvedProject, cleanStale bool) (Status, *localruntime.Descriptor, error) {
@@ -500,7 +566,7 @@ func inspectDescriptorLocked(ctx context.Context, resolved resolvedProject, clea
 }
 
 func statusUnlocked(resolved resolvedProject) Status {
-	return Status{ProjectID: resolved.project.Binding.ProjectID, State: "not_running", OnDemand: resolved.config.OnDemand}
+	return Status{ProjectID: resolved.project.Binding.ProjectID, State: "not_running", OnDemand: resolved.config.OnDemand, Compatibility: "unknown"}
 }
 
 func statusFrom(resolved resolvedProject, descriptor localruntime.Descriptor, health healthDocument) Status {
@@ -513,13 +579,18 @@ func statusFrom(resolved resolvedProject, descriptor localruntime.Descriptor, he
 		state = "idle_grace"
 	}
 	return Status{
-		ProjectID:      resolved.project.Binding.ProjectID,
-		State:          state,
-		PID:            descriptor.PID,
-		SocketPath:     descriptor.SocketPath,
-		OnDemand:       resolved.config.OnDemand,
-		ManualHold:     health.ManualHold,
-		PresenceDemand: health.PresenceDemand,
+		ProjectID:         resolved.project.Binding.ProjectID,
+		State:             state,
+		PID:               descriptor.PID,
+		SocketPath:        descriptor.SocketPath,
+		ProcessStartTicks: descriptor.ProcessStartTicks,
+		ProtocolVersion:   descriptor.ProtocolVersion,
+		Compatibility:     "compatible",
+		Reachable:         true,
+		LiveDataAvailable: true,
+		OnDemand:          resolved.config.OnDemand,
+		ManualHold:        health.ManualHold,
+		PresenceDemand:    health.PresenceDemand,
 	}
 }
 
