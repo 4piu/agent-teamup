@@ -23,6 +23,7 @@ import (
 )
 
 var ErrOnDemandDisabled = errors.New("on-demand activation is disabled")
+var errServerStopping = errors.New("server is stopping")
 
 const stopTimeout = 5 * time.Second
 
@@ -120,8 +121,22 @@ func Ensure(ctx context.Context, start string) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	status, _, err := startOrReuse(ctx, resolved, startOptions{requireOnDemand: true, idleGrace: selectedIdleGrace()})
-	return status, err
+	// An idle server may enter drain after discovery, while still holding its
+	// descriptor. Wait outside the lifecycle lock so that child can finish
+	// shutdown and a subsequent attempt can start a fresh instance.
+	waitCtx, cancel := context.WithTimeout(ctx, stopTimeout+localruntime.DefaultReadinessTimeout)
+	defer cancel()
+	for {
+		status, _, err := startOrReuse(waitCtx, resolved, startOptions{requireOnDemand: true, idleGrace: selectedIdleGrace()})
+		if !errors.Is(err, errServerStopping) {
+			return status, err
+		}
+		select {
+		case <-waitCtx.Done():
+			return Status{}, fmt.Errorf("server did not finish stopping: %w", waitCtx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 // Up starts or reuses a server with an in-memory manual hold. When foreground
@@ -277,8 +292,8 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 			status = completed
 			descriptor.State = localruntime.StateReady
 		}
-		if descriptor.State == localruntime.StateStopping {
-			return Status{}, nil, errors.New("server is stopping")
+		if descriptor.State == localruntime.StateStopping || status.State == "stopping" {
+			return Status{}, nil, errServerStopping
 		}
 		if options.manual && !status.ManualHold {
 			if err := postControl(ctx, descriptor.SocketPath, "/control/manual-hold", false); err != nil {

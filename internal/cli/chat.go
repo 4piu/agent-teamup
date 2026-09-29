@@ -28,6 +28,8 @@ import (
 const (
 	chatAuthorizationScheme = "TeamupSession"
 	chatRequestTimeout      = 10 * time.Second
+	chatBootstrapTimeout    = 20 * time.Second
+	chatBootstrapRetryDelay = 20 * time.Millisecond
 	watchReconnectDelay     = 100 * time.Millisecond
 	minimumHeartbeatDelay   = 10 * time.Millisecond
 	maxCLITextBytes         = 64 << 10
@@ -418,18 +420,47 @@ func (client *chatAPIClient) bootstrap(ctx context.Context, attached bool) (chat
 	return session, nil
 }
 
+// bootstrapChatClient only retries a bootstrap explicitly refused before
+// issuing a session. A transport failure may have happened after issuance and
+// cannot safely be replayed.
+func bootstrapChatClient(ctx context.Context, attached bool, acquire func(context.Context) (*chatAPIClient, error)) (*chatAPIClient, chatSession, error) {
+	bootstrapCtx, cancel := context.WithTimeout(ctx, chatBootstrapTimeout)
+	defer cancel()
+	for {
+		client, err := acquire(bootstrapCtx)
+		if err != nil {
+			return nil, chatSession{}, err
+		}
+		session, err := client.bootstrap(bootstrapCtx, attached)
+		if err == nil {
+			return client, session, nil
+		}
+		client.close()
+		var apiErr *cliAPIError
+		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusServiceUnavailable || apiErr.Code != "server_stopping" {
+			return nil, chatSession{}, err
+		}
+		select {
+		case <-bootstrapCtx.Done():
+			return nil, chatSession{}, bootstrapCtx.Err()
+		case <-time.After(chatBootstrapRetryDelay):
+		}
+	}
+}
+
 func (client *chatAPIClient) closeSession(ctx context.Context, session chatSession) error {
 	_, _, err := client.request(ctx, http.MethodDelete, "/v1/session", nil, session.Handle, nil)
 	return err
 }
 
 func runFiniteChat(ctx context.Context, options chatOptions, stdin io.Reader, stdout io.Writer) error {
-	client, err := ensureChatClient(ctx)
+	attached := options.command == "inbox" || options.command == "acknowledge" || options.command == "send"
+	client, session, err := bootstrapChatClient(ctx, attached, ensureChatClient)
 	if err != nil {
 		return err
 	}
 	defer client.close()
-	return runFiniteChatWithClient(ctx, client, options, stdin, stdout)
+	return runFiniteChatWithSession(ctx, client, options, stdin, stdout, session)
 }
 
 func runFiniteChatWithClient(ctx context.Context, client *chatAPIClient, options chatOptions, stdin io.Reader, stdout io.Writer) error {
@@ -438,6 +469,10 @@ func runFiniteChatWithClient(ctx context.Context, client *chatAPIClient, options
 	if err != nil {
 		return err
 	}
+	return runFiniteChatWithSession(ctx, client, options, stdin, stdout, session)
+}
+
+func runFiniteChatWithSession(ctx context.Context, client *chatAPIClient, options chatOptions, stdin io.Reader, stdout io.Writer, session chatSession) error {
 	closed := false
 	defer func() {
 		if closed {
@@ -449,6 +484,7 @@ func runFiniteChatWithClient(ctx context.Context, client *chatAPIClient, options
 	}()
 
 	var output any
+	var err error
 	switch options.command {
 	case "members":
 		output, err = client.getObject(ctx, "/v1/members", session.Handle)
@@ -1006,16 +1042,14 @@ type sseEvent struct {
 
 func runChatWatch(ctx context.Context, options chatOptions, stdout io.Writer) error {
 	cursor := one(options, "after")
-	client, err := ensureChatClient(ctx)
+	client, session, err := bootstrapChatClient(ctx, true, ensureChatClient)
 	if err != nil {
-		return err
-	}
-	session, err := client.bootstrap(ctx, true)
-	if err != nil {
-		client.close()
 		return err
 	}
 	defer func() {
+		if client == nil {
+			return
+		}
 		closeCtx, cancel := context.WithTimeout(context.Background(), chatRequestTimeout)
 		defer cancel()
 		_ = client.closeSession(closeCtx, session)
@@ -1063,6 +1097,15 @@ func runChatWatch(ctx context.Context, options chatOptions, stdout io.Writer) er
 		if !waitWatchRetry(ctx) {
 			return ctx.Err()
 		}
+		if unauthenticated {
+			var replacement chatSession
+			client, replacement, err = bootstrapChatClient(ctx, true, ensureChatClient)
+			if err != nil {
+				return err
+			}
+			session = replacement
+			continue
+		}
 		for {
 			client, err = ensureChatClient(ctx)
 			if err == nil {
@@ -1071,13 +1114,6 @@ func runChatWatch(ctx context.Context, options chatOptions, stdout io.Writer) er
 			if !waitWatchRetry(ctx) {
 				return ctx.Err()
 			}
-		}
-		if unauthenticated {
-			replacement, bootstrapErr := client.bootstrap(ctx, true)
-			if bootstrapErr != nil {
-				return bootstrapErr
-			}
-			session = replacement
 		}
 	}
 }
