@@ -28,7 +28,7 @@ func TestProbeAcceptsPinnedGrokACPShape(t *testing.T) {
 }
 
 func TestProbeRejectsVersionAndCapabilityDrift(t *testing.T) {
-	for _, scenario := range []string{"wrong-version", "missing-resume", "wrong-auth", "image"} {
+	for _, scenario := range []string{"missing-resume", "wrong-auth", "image"} {
 		t.Run(scenario, func(t *testing.T) {
 			_, err := Probe(context.Background(), ProbeOptions{
 				Executable: os.Args[0], ArgumentPrefix: []string{"-test.run=^TestGrokACPHelper$", "--"}, Directory: filepath.Clean(t.TempDir()), Timeout: 3 * time.Second,
@@ -75,17 +75,6 @@ func TestControllerUsesTypedSettingsAndExactLifecycle(t *testing.T) {
 	loaded, err := controller.LoadSession(testContext(t), workspace, session.ID, servers)
 	if err != nil || loaded.ID != session.ID {
 		t.Fatalf("loaded=%+v err=%v", loaded, err)
-	}
-	reference, err := NativeConversationReference(session.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if copilotReference, _ := copilotacp.NativeConversationReference(session.ID); reference == copilotReference {
-		t.Fatal("Grok and Copilot conversation reference domains merged")
-	}
-	resolved, err := controller.ResolveSessionReference(testContext(t), workspace, reference)
-	if err != nil || resolved.ID != session.ID || resolved.CWD != workspace {
-		t.Fatalf("resolved=%+v err=%v", resolved, err)
 	}
 	if err = controller.CloseSession(testContext(t), session.ID); err != nil {
 		t.Fatal(err)

@@ -84,9 +84,6 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	if options.ExpectedSessionID != "" && !canonicalID.MatchString(options.ExpectedSessionID) {
 		return nil, errors.New("expected session ID must be an exact lowercase UUID")
 	}
-	if options.ExpectedVersion == "" {
-		options.ExpectedVersion = PinnedVersion
-	}
 	closeGrace := time.Duration(options.CloseGrace)
 	if closeGrace <= 0 {
 		closeGrace = 2 * time.Second
@@ -488,8 +485,8 @@ func (c *Controller) accept(event streamEnvelope) error {
 		if version == "" {
 			version = event.Version
 		}
-		if version != c.version || !c.acceptSessionLocked(event.SessionID) {
-			return protocolError("Claude identity or version changed", true)
+		if version == "" || !c.acceptSessionLocked(event.SessionID) {
+			return protocolError("Claude identity is invalid", true)
 		}
 		c.initialized = true
 		for _, capability := range event.Capabilities {

@@ -14,10 +14,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/manager"
-	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -73,29 +70,6 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		return 0
 	}
-	if args[0] == "reference" {
-		if len(args) != 3 || (args[1] != "codex" && args[1] != "copilot" && args[1] != "cursor" && args[1] != "opencode") {
-			_, _ = io.WriteString(stderr, "teamup-session-manager: usage: reference <codex|copilot|cursor|opencode> <native-conversation-id>\n")
-			return 2
-		}
-		var reference string
-		var err error
-		if args[1] == "codex" {
-			reference, err = codex.NativeConversationReference(args[2])
-		} else if args[1] == "copilot" {
-			reference, err = copilotacp.NativeConversationReference(args[2])
-		} else if args[1] == "cursor" {
-			reference, err = cursoracp.NativeConversationReference(args[2])
-		} else {
-			reference, err = managedopencode.NativeConversationReference(args[2])
-		}
-		if err != nil {
-			_, _ = io.WriteString(stderr, "teamup-session-manager: invalid native conversation identity\n")
-			return 2
-		}
-		_, _ = fmt.Fprintln(stdout, reference)
-		return 0
-	}
 	if args[0] == "codex" {
 		return runCodexAttach(args[1:], stderr, loadCodexAttachDescriptor, os.Chdir, syscall.Exec)
 	}
@@ -106,7 +80,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		_, _ = io.WriteString(stderr, "teamup-session-manager: unsupported mode\n")
 		return 2
 	}
-	if len(args) != 9 || args[1] != "--teamup-bin" || args[3] != "--codex-bin" || args[5] != "--driver-socket" || args[7] != "--adapter-version" || !config.CodexVersionSupported(args[8]) {
+	if len(args) != 7 || args[1] != "--teamup-bin" || args[3] != "--codex-bin" || args[5] != "--driver-socket" {
 		_, _ = io.WriteString(stderr, "teamup-session-manager: invalid proxy launch\n")
 		return 2
 	}
@@ -130,7 +104,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		ConnectorExecutable: args[2],
 		ConnectorArgs: []string{
 			"connector", "codex", "mcp", "--codex-bin", args[4],
-			"--binding-id", bindingID, "--driver-socket", args[6], "--adapter-version", args[8],
+			"--binding-id", bindingID, "--driver-socket", args[6],
 		},
 		Directory:      directory,
 		Environment:    os.Environ(),

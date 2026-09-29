@@ -13,6 +13,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -24,10 +25,9 @@ const (
 )
 
 var (
-	profileIDPattern             = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
-	bindingIDPattern             = regexp.MustCompile(`^bnd_[A-Za-z0-9_-]{22,124}$`)
-	commandIDPattern             = regexp.MustCompile(`^cmd_[0-9a-hjkmnp-tv-z]{26}$`)
-	nativeConversationRefPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	profileIDPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
+	bindingIDPattern = regexp.MustCompile(`^bnd_[A-Za-z0-9_-]{22,124}$`)
+	commandIDPattern = regexp.MustCompile(`^cmd_[0-9a-hjkmnp-tv-z]{26}$`)
 )
 
 type SpawnInput struct {
@@ -38,11 +38,11 @@ type SpawnInput struct {
 }
 
 type EnrollInput struct {
-	HarnessID             string  `json:"harness_id"`
-	Model                 *string `json:"model,omitempty"`
-	ReasoningEffort       *string `json:"reasoning_effort,omitempty"`
-	ProfileID             string  `json:"profile_id,omitempty"`
-	NativeConversationRef string  `json:"native_conversation_ref"`
+	HarnessID            string  `json:"harness_id"`
+	Model                *string `json:"model,omitempty"`
+	ReasoningEffort      *string `json:"reasoning_effort,omitempty"`
+	ProfileID            string  `json:"profile_id,omitempty"`
+	NativeConversationID string  `json:"native_conversation_id"`
 }
 
 type SpawnOptionsInput struct {
@@ -104,10 +104,22 @@ func DecodeEnroll(raw json.RawMessage) (EnrollInput, string, error) {
 	if err := validateLaunch(input.HarnessID, input.Model, input.ReasoningEffort, input.ProfileID); err != nil {
 		return input, "", err
 	}
-	if !nativeConversationRefPattern.MatchString(input.NativeConversationRef) {
-		return input, "", errors.New("native_conversation_ref is invalid")
+	if !validNativeConversationID(input.NativeConversationID) {
+		return input, "", errors.New("native_conversation_id is invalid")
 	}
 	return input, digest, nil
+}
+
+func validNativeConversationID(value string) bool {
+	if value == "" || len(value) > 256 || strings.TrimSpace(value) != value {
+		return false
+	}
+	for _, character := range value {
+		if character < 0x21 || character == 0x7f || unicode.IsSpace(character) {
+			return false
+		}
+	}
+	return true
 }
 
 func DecodeSpawnOptions(raw json.RawMessage) (SpawnOptionsInput, string, error) {

@@ -28,7 +28,7 @@ func (manager *NativeManager) spawnClaude(ctx context.Context, request SpawnRequ
 	}
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
-		AdapterID: claude.AdapterID, AdapterVersion: config.ClaudePinnedVersion,
+		AdapterID: claude.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: claude.SubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
 	})
 	if err != nil {
@@ -220,9 +220,10 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
 	}
 	profile, err := decodeClaudeProfileSnapshot(binding.ProfileSnapshot)
-	if err != nil || profile.Workspace != binding.Workspace || binding.AdapterID != claude.AdapterID || binding.SubjectNamespace != claude.SubjectNamespace {
+	if err != nil || binding.AdapterID != claude.AdapterID || binding.SubjectNamespace != claude.SubjectNamespace {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored Claude worker profile is invalid")
 	}
+	profile.Workspace = manager.config.Workspace
 	profile.Model, profile.ReasoningEffort = "", ""
 	if binding.RequestedSettings.Model != nil {
 		profile.Model = *binding.RequestedSettings.Model
@@ -363,7 +364,7 @@ func (manager *NativeManager) releaseClaude(ctx context.Context, request Mutatio
 
 func decodeClaudeProfileSnapshot(raw []byte) (config.Profile, error) {
 	var snapshot profileSnapshot
-	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.Profile.Adapter != config.ClaudeAdapterID || snapshot.Profile.SupportedVersion != config.ClaudePinnedVersion {
+	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.Profile.Adapter != config.ClaudeAdapterID {
 		return config.Profile{}, errors.New("invalid stored Claude profile snapshot")
 	}
 	return snapshot.Profile, nil

@@ -97,7 +97,7 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 		Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude-live"},
 	}
 	managed := successfulProjection(t, manager.Spawn(gateCtx, spawn))
-	if managed.MemberID == nil || managed.NativeConversationRef == nil {
+	if managed.MemberID == nil || managed.NativeConversationID == nil {
 		t.Fatalf("managed projection omitted identity: %+v", managed)
 	}
 
@@ -135,7 +135,7 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 		CommandID: "cmd_6123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-live-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision},
 	}))
-	if acquired.NativeConversationRef == nil || *acquired.NativeConversationRef != *managed.NativeConversationRef || acquired.MemberID == nil || *acquired.MemberID != *managed.MemberID {
+	if acquired.NativeConversationID == nil || *acquired.NativeConversationID != *managed.NativeConversationID || acquired.MemberID == nil || *acquired.MemberID != *managed.MemberID {
 		t.Fatalf("exact acquire changed identity: before=%+v after=%+v", managed, acquired)
 	}
 	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{

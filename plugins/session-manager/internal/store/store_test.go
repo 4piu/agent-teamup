@@ -37,17 +37,16 @@ func TestCreateEnrollAtomicallyReservesPrivateIdentityAndAdoptedSettings(t *test
 	}
 
 	projection := binding.Projection()
-	wantHash := sha256.Sum256([]byte(request.AdapterID + "\x00" + request.SubjectNamespace + "\x00" + request.NativeLocator))
-	wantRef := "sha256:" + hex.EncodeToString(wantHash[:])
-	if projection.NativeConversationRef == nil || *projection.NativeConversationRef != wantRef {
-		t.Fatalf("native ref=%v want %s", projection.NativeConversationRef, wantRef)
+	wantRef := request.NativeLocator
+	if projection.NativeConversationID == nil || *projection.NativeConversationID != wantRef {
+		t.Fatalf("native ref=%v want %s", projection.NativeConversationID, wantRef)
 	}
 	public, err := json.Marshal(projection)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(public), request.NativeLocator) {
-		t.Fatalf("public projection leaked private locator: %s", public)
+	if !strings.Contains(string(public), request.NativeLocator) {
+		t.Fatalf("public projection omitted exact native ID: %s", public)
 	}
 }
 
@@ -61,6 +60,12 @@ func TestCreateEnrollReplayAndConflictAreBoundToExactReservation(t *testing.T) {
 	second, secondJournal, replay, err := s.CreateEnroll(context.Background(), request)
 	if err != nil || !replay || second.ID != first.ID || secondJournal.Operation != "worker.enroll" {
 		t.Fatalf("replay: binding=%+v journal=%+v replay=%v err=%v", second, secondJournal, replay, err)
+	}
+	relocated := request
+	relocated.Workspace = "/tmp/relocated-project"
+	relocated.ProfileSnapshot = json.RawMessage(`{"model":"terra","reasoning_effort":"medium","sandbox":"danger-full-access","workspace":"/tmp/relocated-project"}`)
+	if replayed, _, wasReplay, replayErr := s.CreateEnroll(context.Background(), relocated); replayErr != nil || !wasReplay || replayed.ID != first.ID {
+		t.Fatalf("relocated replay: binding=%+v replay=%v err=%v", replayed, wasReplay, replayErr)
 	}
 
 	differentDigest := request
@@ -192,8 +197,8 @@ func TestEnrollCompletionUsesExistingEvidencePathWithoutLeakingLocator(t *testin
 	if err != nil || !found || journal.Terminal != "succeeded" || !journal.ReportPending {
 		t.Fatalf("terminal journal=%+v found=%v err=%v", journal, found, err)
 	}
-	if strings.Contains(string(journal.Result), request.NativeLocator) {
-		t.Fatalf("terminal result leaked private locator: %s", journal.Result)
+	if !strings.Contains(string(journal.Result), request.NativeLocator) {
+		t.Fatalf("terminal result omitted exact native ID: %s", journal.Result)
 	}
 }
 
@@ -243,7 +248,7 @@ func TestDefinitePreEffectEnrollFailureReleasesNativeIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed, err := s.Complete(context.Background(), request.CommandID, "failed", Patch{ClearNativeLocator: true, FailureCode: "busy", FailureSummary: "native controller is active"})
-	if err != nil || failed.NativeLocator != "" || failed.Projection().NativeConversationRef != nil {
+	if err != nil || failed.NativeLocator != "" || failed.Projection().NativeConversationID != nil {
 		t.Fatalf("failed enrollment retained identity: binding=%+v err=%v", failed, err)
 	}
 	replayed, _, replay, err := s.CreateEnroll(context.Background(), request)
@@ -1102,10 +1107,9 @@ func TestListProjectionAndProjectBindingOnReopen(t *testing.T) {
 		t.Fatalf("list=%d %q %v", len(page), next, err)
 	}
 	projection := page[0].Projection()
-	expectedHash := sha256.Sum256([]byte(page[0].AdapterID + "\x00" + page[0].SubjectNamespace + "\x00" + page[0].NativeLocator))
-	expectedRef := "sha256:" + hex.EncodeToString(expectedHash[:])
-	if projection.NativeConversationRef == nil || *projection.NativeConversationRef != expectedRef {
-		t.Fatalf("native ref=%v want %s", projection.NativeConversationRef, expectedRef)
+	expectedRef := page[0].NativeLocator
+	if projection.NativeConversationID == nil || *projection.NativeConversationID != expectedRef {
+		t.Fatalf("native ref=%v want %s", projection.NativeConversationID, expectedRef)
 	}
 	encoded, _ := json.Marshal(projection)
 	if json.Valid(encoded) == false || projection.BindingID == "" {
@@ -1115,7 +1119,7 @@ func TestListProjectionAndProjectBindingOnReopen(t *testing.T) {
 	if err := json.Unmarshal(encoded, &document); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"binding_id", "origin_command_id", "revision", "binding_state", "profile_id", "workspace", "member_id", "adapter_id", "adapter_version", "subject_namespace", "native_conversation_ref", "requested_settings", "effective_settings", "conversation_state", "controller_state", "turn_state", "attachment_state", "availability", "timestamps", "last_failure"} {
+	for _, key := range []string{"binding_id", "origin_command_id", "revision", "binding_state", "profile_id", "member_id", "adapter_id", "adapter_version", "subject_namespace", "native_conversation_id", "requested_settings", "effective_settings", "conversation_state", "controller_state", "turn_state", "attachment_state", "availability", "timestamps", "last_failure"} {
 		if _, ok := document[key]; !ok {
 			t.Fatalf("projection omits %s: %s", key, encoded)
 		}

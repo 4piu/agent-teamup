@@ -21,8 +21,8 @@ func TestProbeAcceptsPinnedAntigravitySurface(t *testing.T) {
 	}
 }
 
-func TestProbeRejectsAntigravityVersionAndSurfaceDrift(t *testing.T) {
-	for _, mode := range []string{"wrong-version", "missing-input"} {
+func TestProbeRejectsMissingAntigravitySurface(t *testing.T) {
+	for _, mode := range []string{"missing-input"} {
 		t.Run(mode, func(t *testing.T) {
 			_, err := Probe(context.Background(), ProbeOptions{
 				Executable: os.Args[0], ArgumentPrefix: []string{"-test.run=^TestAntigravityProbeHelper$", "--"}, Directory: filepath.Clean(t.TempDir()),
@@ -32,6 +32,16 @@ func TestProbeRejectsAntigravityVersionAndSurfaceDrift(t *testing.T) {
 				t.Fatal("drifted Antigravity fixture was accepted")
 			}
 		})
+	}
+}
+
+func TestProbeAllowsNewAntigravityVersion(t *testing.T) {
+	observation, err := Probe(context.Background(), ProbeOptions{
+		Executable: os.Args[0], ArgumentPrefix: []string{"-test.run=^TestAntigravityProbeHelper$", "--"}, Directory: filepath.Clean(t.TempDir()),
+		Environment: append(os.Environ(), "TEAMUP_ANTIGRAVITY_PROBE_HELPER=1", "TEAMUP_ANTIGRAVITY_PROBE_MODE=wrong-version"), Timeout: 3 * time.Second,
+	})
+	if err != nil || observation.Version != "1.2.8" {
+		t.Fatalf("observation=%+v err=%v", observation, err)
 	}
 }
 

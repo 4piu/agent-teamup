@@ -43,10 +43,13 @@ func (controller *fakeCopilotController) NewSession(_ context.Context, _ string,
 }
 func (controller *fakeCopilotController) LoadSession(_ context.Context, _ string, sessionID string, servers []copilotacp.MCPServer) (copilotacp.Session, error) {
 	controller.loads = append(controller.loads, sessionID)
-	controller.sessionID = sessionID
 	if controller.loadErr != nil {
 		return copilotacp.Session{}, controller.loadErr
 	}
+	if sessionID != copilotFixtureSession && sessionID != copilotFixtureSessionTwo {
+		return copilotacp.Session{}, &copilotacp.ControllerError{Kind: copilotacp.ErrorRemote, Operation: "session/load", Message: "session not found", Code: -32001, DefiniteNoEffect: true}
+	}
+	controller.sessionID = sessionID
 	if len(servers) != 1 {
 		return copilotacp.Session{}, context.Canceled
 	}
@@ -133,19 +136,16 @@ func (runtime *fakeCopilotRuntime) Launch(context.Context, config.Profile) (Copi
 
 func TestCopilotEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.T) {
 	manager, state, runtime := copilotManagerFixture(t)
-	reference, err := copilotacp.NativeConversationReference(copilotFixtureSession)
-	if err != nil {
-		t.Fatal(err)
-	}
+	reference := copilotFixtureSession
 	managed := successfulProjection(t, manager.Enroll(context.Background(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("copilot-enroll"),
-		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot", NativeConversationRef: reference},
+		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot", NativeConversationID: reference},
 	}))
-	if managed.AdapterID != copilotacp.AdapterID || managed.NativeConversationRef == nil || *managed.NativeConversationRef != reference || managed.MemberID == nil || *managed.MemberID != nativeMember {
+	if managed.AdapterID != copilotacp.AdapterID || managed.NativeConversationID == nil || *managed.NativeConversationID != reference || managed.MemberID == nil || *managed.MemberID != nativeMember {
 		t.Fatalf("managed=%+v", managed)
 	}
 	controller := runtime.controllers[0]
-	if controller.resolveRef != reference || controller.newCalls != 0 || len(controller.loads) != 1 || controller.loads[0] != copilotFixtureSession || controller.prompts != 1 {
+	if controller.resolveRef != "" || controller.newCalls != 0 || len(controller.loads) != 1 || controller.loads[0] != copilotFixtureSession || controller.prompts != 1 {
 		t.Fatalf("controller=%+v", controller)
 	}
 	binding, err := state.Get(context.Background(), managed.BindingID)
@@ -156,13 +156,12 @@ func TestCopilotEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.T
 
 func TestCopilotEnrollMissingReferenceHasNoBindingOrResumeEffect(t *testing.T) {
 	manager, _, runtime := copilotManagerFixture(t)
-	runtime.resolveErr = &copilotacp.SessionResolutionError{Code: "not_found"}
-	reference, _ := copilotacp.NativeConversationReference(copilotFixtureSession)
+	reference := "00000000-0000-4000-8000-000000000099"
 	outcome := manager.Enroll(context.Background(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("copilot-enroll-missing"),
-		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot", NativeConversationRef: reference},
+		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot", NativeConversationID: reference},
 	})
-	if outcome.Terminal != "failed" || outcome.Code != "context_mismatch" || len(runtime.controllers) != 1 || len(runtime.controllers[0].loads) != 0 || len(runtime.bridges) != 0 {
+	if outcome.Terminal != "failed" || outcome.Code != "provider_unavailable" || len(runtime.controllers) != 1 || len(runtime.controllers[0].loads) != 1 || len(runtime.bridges) != 1 {
 		t.Fatalf("outcome=%+v controllers=%+v bridges=%d", outcome, runtime.controllers, len(runtime.bridges))
 	}
 }
@@ -170,10 +169,10 @@ func TestCopilotEnrollMissingReferenceHasNoBindingOrResumeEffect(t *testing.T) {
 func TestCopilotEnrollDefiniteLoadRejectionReleasesIdentityReservation(t *testing.T) {
 	manager, state, runtime := copilotManagerFixture(t)
 	runtime.loadErr = &copilotacp.ControllerError{Operation: "session/load", Message: "busy", DefiniteNoEffect: true}
-	reference, _ := copilotacp.NativeConversationReference(copilotFixtureSession)
+	reference := copilotFixtureSession
 	outcome := manager.Enroll(context.Background(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("copilot-enroll-load-rejected"),
-		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot", NativeConversationRef: reference},
+		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot", NativeConversationID: reference},
 	})
 	if outcome.Terminal != "failed" || outcome.Code != "provider_unavailable" {
 		t.Fatalf("outcome=%+v", outcome)
@@ -183,7 +182,7 @@ func TestCopilotEnrollDefiniteLoadRejectionReleasesIdentityReservation(t *testin
 		t.Fatalf("journal=%+v found=%t err=%v", journal, found, err)
 	}
 	binding, err := state.Get(context.Background(), journal.BindingID)
-	if err != nil || binding.NativeLocator != "" || binding.Projection().NativeConversationRef != nil {
+	if err != nil || binding.NativeLocator != "" || binding.Projection().NativeConversationID != nil {
 		t.Fatalf("binding=%+v err=%v", binding, err)
 	}
 }
@@ -197,7 +196,7 @@ func TestCopilotManagerKeepsTwoLiveBindingsIsolated(t *testing.T) {
 	second := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
 		CommandID: "cmd_copilot_isolation_second", InputDigest: testDigest("copilot-isolation-second"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"},
 	}))
-	if first.BindingID == second.BindingID || first.NativeConversationRef == nil || second.NativeConversationRef == nil || *first.NativeConversationRef == *second.NativeConversationRef || first.MemberID == nil || second.MemberID == nil || *first.MemberID == *second.MemberID {
+	if first.BindingID == second.BindingID || first.NativeConversationID == nil || second.NativeConversationID == nil || *first.NativeConversationID == *second.NativeConversationID || first.MemberID == nil || second.MemberID == nil || *first.MemberID == *second.MemberID {
 		t.Fatalf("bindings not isolated: first=%+v second=%+v", first, second)
 	}
 	manager.mu.Lock()

@@ -114,7 +114,10 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager := newCodexVersionConformanceManager(t, state, document, runtime, expectedVersion)
+	manager, err := NewNativeManager(state, document, runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -127,7 +130,7 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 		CommandID: "cmd_codex_live_spawn", InputDigest: testDigest("codex-live-spawn"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "codex-live"},
 	}))
-	if managed.AdapterVersion != expectedVersion || managed.MemberID == nil || managed.NativeConversationRef == nil {
+	if managed.AdapterVersion != expectedVersion || managed.MemberID == nil || managed.NativeConversationID == nil {
 		t.Fatalf("managed projection omitted exact version or identity: %+v", managed)
 	}
 	stored, err := state.Get(gateCtx, managed.BindingID)
@@ -154,7 +157,7 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 		CommandID: "cmd_codex_live_configure", InputDigest: testDigest("codex-live-configure"),
 		Input: operations.ConfigureInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision, ReasoningEffort: &medium},
 	}))
-	if configured.MemberID == nil || *configured.MemberID != *managed.MemberID || configured.NativeConversationRef == nil || *configured.NativeConversationRef != *managed.NativeConversationRef || configured.EffectiveSettings.ReasoningEffort == nil || *configured.EffectiveSettings.ReasoningEffort != medium {
+	if configured.MemberID == nil || *configured.MemberID != *managed.MemberID || configured.NativeConversationID == nil || *configured.NativeConversationID != *managed.NativeConversationID || configured.EffectiveSettings.ReasoningEffort == nil || *configured.EffectiveSettings.ReasoningEffort != medium {
 		t.Fatalf("configuration changed identity or omitted effective effort: %+v", configured)
 	}
 
@@ -199,7 +202,7 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 		CommandID: "cmd_codex_live_acquire", InputDigest: testDigest("codex-live-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision},
 	}))
-	if acquired.AdapterVersion != expectedVersion || acquired.NativeConversationRef == nil || *acquired.NativeConversationRef != *managed.NativeConversationRef || acquired.MemberID == nil || *acquired.MemberID != *managed.MemberID || acquired.EffectiveSettings.ReasoningEffort == nil || *acquired.EffectiveSettings.ReasoningEffort != medium {
+	if acquired.AdapterVersion != expectedVersion || acquired.NativeConversationID == nil || *acquired.NativeConversationID != *managed.NativeConversationID || acquired.MemberID == nil || *acquired.MemberID != *managed.MemberID || acquired.EffectiveSettings.ReasoningEffort == nil || *acquired.EffectiveSettings.ReasoningEffort != medium {
 		t.Fatalf("exact acquire changed version, identity, or settings: before=%+v after=%+v", managed, acquired)
 	}
 	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
@@ -326,15 +329,12 @@ func TestLiveCodexManagedExactVersionRoundTrip(t *testing.T) {
 		return ok && len(online) == 0
 	})
 
-	reference, err := codex.NativeConversationReference(rawThread.Thread.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	reference := rawThread.Thread.ID
 	enrolled := successfulProjection(t, manager.Enroll(gateCtx, EnrollRequest{
 		CommandID: "cmd_codex_live_enroll", InputDigest: testDigest("codex-live-enroll"),
-		Input: operations.EnrollInput{HarnessID: "codex", ProfileID: "codex-live", NativeConversationRef: reference},
+		Input: operations.EnrollInput{HarnessID: "codex", ProfileID: "codex-live", NativeConversationID: reference},
 	}))
-	if enrolled.AdapterVersion != expectedVersion || enrolled.MemberID == nil || *enrolled.MemberID != rawMemberID || enrolled.NativeConversationRef == nil || *enrolled.NativeConversationRef != reference || *enrolled.NativeConversationRef == *managed.NativeConversationRef {
+	if enrolled.AdapterVersion != expectedVersion || enrolled.MemberID == nil || *enrolled.MemberID != rawMemberID || enrolled.NativeConversationID == nil || *enrolled.NativeConversationID != reference || *enrolled.NativeConversationID == *managed.NativeConversationID {
 		t.Fatalf("enrollment did not adopt the exact distinct conversation: %+v", enrolled)
 	}
 	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
@@ -365,25 +365,6 @@ func liveOnlineAgentIDs(workspace, teamupBinary string) ([]string, bool) {
 		}
 	}
 	return result, true
-}
-
-func newCodexVersionConformanceManager(t *testing.T, state *store.Store, document config.Document, runtime CodexRuntime, expectedVersion string) *NativeManager {
-	t.Helper()
-	if config.CodexVersionSupported(expectedVersion) {
-		manager, err := NewNativeManager(state, document, runtime)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return manager
-	}
-	if document.Validate() == nil {
-		t.Fatal("adjacent conformance version unexpectedly passed the shipping configuration pin")
-	}
-	return &NativeManager{
-		store: state, config: document, runtime: runtime,
-		controls: make(map[string]*managedControl), claudeControls: make(map[string]*managedClaudeControl),
-		copilotControls: make(map[string]*managedCopilotControl), openCodeControls: make(map[string]*managedOpenCodeControl),
-	}
 }
 
 func copyPrivateLiveFile(t *testing.T, source, destination string) {

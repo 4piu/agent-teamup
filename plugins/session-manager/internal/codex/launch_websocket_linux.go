@@ -35,12 +35,6 @@ func LaunchUnix(ctx context.Context, options LaunchOptions) (*Controller, error)
 		return nil, errors.New("connect timeout exceeds 30 seconds")
 	}
 	expectedVersion := options.ExpectedVersion
-	if expectedVersion == "" {
-		expectedVersion = PinnedVersion
-	}
-	if !validExactVersion(expectedVersion) {
-		return nil, errors.New("exact expected Codex version is invalid")
-	}
 
 	runtimeDirectory, socketPath, err := createUnixRuntimeDirectory()
 	if err != nil {

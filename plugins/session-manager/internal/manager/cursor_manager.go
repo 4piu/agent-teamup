@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
@@ -25,7 +26,7 @@ func (manager *NativeManager) spawnCursor(ctx context.Context, request SpawnRequ
 	}
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
-		AdapterID: cursoracp.AdapterID, AdapterVersion: config.CursorPinnedVersion,
+		AdapterID: cursoracp.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: cursoracp.SubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
 	})
 	if err != nil {
@@ -118,21 +119,13 @@ func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRe
 			_ = controller.Close(context.Background())
 		}
 	}()
-	if !capabilities.ListSessions || !capabilities.LoadSession || !capabilities.HTTPMCP {
-		return failure("unsupported_configuration", "Cursor ACP did not advertise list, exact load, and HTTP MCP support")
+	if !capabilities.LoadSession || !capabilities.HTTPMCP {
+		return failure("unsupported_configuration", "Cursor ACP did not advertise exact load and HTTP MCP support")
 	}
-	resolveCtx, cancelResolve := boundedContext(ctx, controllerStartupTimeout)
-	session, err := controller.ResolveSessionReference(resolveCtx, profile.Workspace, request.Input.NativeConversationRef)
-	cancelResolve()
-	if err != nil {
-		if resolution, ok := cursoracp.AsSessionResolutionError(err); ok && (resolution.Code == "not_found" || resolution.Code == "ambiguous") {
-			return failure("context_mismatch", resolution.Error())
-		}
-		return failure("provider_unavailable", "the Cursor session catalog could not be validated")
+	if !copilotacp.ValidSessionID(request.Input.NativeConversationID) {
+		return failure("context_mismatch", "the exact Cursor conversation ID is invalid")
 	}
-	if session.ID == "" || session.CWD != profile.Workspace {
-		return failure("context_mismatch", "the selected Cursor conversation belongs to a different workspace")
-	}
+	session := cursoracp.SessionInfo{ID: request.Input.NativeConversationID}
 	snapshot, err := encodeProfileSnapshot(profile, "")
 	if err != nil {
 		return failure("internal_error", "the adopted Cursor worker profile could not be recorded")
@@ -140,7 +133,7 @@ func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRe
 	requested := requestedCursorSettings(profile)
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
-		AdapterID: cursoracp.AdapterID, AdapterVersion: config.CursorPinnedVersion,
+		AdapterID: cursoracp.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: cursoracp.SubjectNamespace, Workspace: profile.Workspace,
 		ProfileSnapshot: snapshot, NativeLocator: session.ID, RequestedSettings: requested,
 	})
@@ -217,9 +210,10 @@ func (manager *NativeManager) acquireCursor(ctx context.Context, request Mutatio
 		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
 	}
 	profile, err := decodeCursorProfileSnapshot(binding.ProfileSnapshot)
-	if err != nil || profile.Workspace != binding.Workspace || binding.AdapterID != cursoracp.AdapterID || binding.SubjectNamespace != cursoracp.SubjectNamespace {
+	if err != nil || binding.AdapterID != cursoracp.AdapterID || binding.SubjectNamespace != cursoracp.SubjectNamespace {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored Cursor worker profile is invalid")
 	}
+	profile.Workspace = manager.config.Workspace
 	if binding.RequestedSettings.Model == nil || binding.RequestedSettings.ReasoningEffort == nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored Cursor settings are incomplete")
 	}
@@ -532,7 +526,7 @@ func requestedCursorSettings(profile config.Profile) store.Settings {
 
 func decodeCursorProfileSnapshot(raw json.RawMessage) (config.Profile, error) {
 	var snapshot profileSnapshot
-	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.Profile.Adapter != config.CursorAdapterID || snapshot.Profile.SupportedVersion != config.CursorPinnedVersion {
+	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.Profile.Adapter != config.CursorAdapterID {
 		return config.Profile{}, errors.New("invalid stored Cursor profile snapshot")
 	}
 	return snapshot.Profile, nil

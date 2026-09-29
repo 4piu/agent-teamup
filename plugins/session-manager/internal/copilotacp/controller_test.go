@@ -38,13 +38,9 @@ func TestControllerCreateLoadPromptPermissionAndClose(t *testing.T) {
 		t.Fatalf("load = %#v, %v", loaded, err)
 	}
 	workspace := filepath.Clean(t.TempDir())
-	reference, err := NativeConversationReference(fixtureSessionID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	listed, err := controller.ResolveSessionReference(testContext(t), workspace, reference)
-	if err != nil || listed.ID != fixtureSessionID || listed.CWD != workspace {
-		t.Fatalf("list resolution = %#v, %v", listed, err)
+	listed, err := controller.ListSessions(testContext(t), workspace)
+	if err != nil || len(listed) != 1 || listed[0].ID != fixtureSessionID || listed[0].CWD != workspace {
+		t.Fatalf("list = %#v, %v", listed, err)
 	}
 	result, err := controller.Prompt(testContext(t), fixtureSessionID, "call the Teamup attach tool")
 	if err != nil || result.SessionID != fixtureSessionID || result.StopReason != "end_turn" {

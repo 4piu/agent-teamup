@@ -48,7 +48,7 @@ func TestInspectProjectsWithoutNativeLocator(t *testing.T) {
 	fixture := queryFixture{bindings: []store.Binding{binding}}
 	id := testBinding
 	result, err := Inspect(context.Background(), fixture, InspectInput{BindingID: &id})
-	if err != nil || result.BindingID != testBinding || result.NativeConversationRef == nil || *result.NativeConversationRef == "secret-thread" {
+	if err != nil || result.BindingID != testBinding || result.NativeConversationID == nil || *result.NativeConversationID != "secret-thread" {
 		t.Fatalf("inspect=%+v err=%v", result, err)
 	}
 	origin := testCommand

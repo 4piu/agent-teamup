@@ -29,7 +29,7 @@ export function managerService(plugins: PluginStatus[], services: ServiceView[])
 }
 
 export function managerOperation(service: ServiceView | undefined, id: ManagerOperationID): ServiceOperation | undefined {
-  const version = id === "worker.spawn" || id === "worker.enroll" ? 2 : 1;
+  const version = id === "worker.enroll" ? 3 : id === "worker.spawn" ? 2 : 1;
   return service?.operations.find((operation) => operation.id === id && operation.version === version && operation.allowed_callers.includes("operator"));
 }
 
@@ -42,7 +42,7 @@ export function managerArguments(id: ManagerOperationID, fields: Record<string, 
       if (fields.model) result.model = String(fields.model);
       if (fields.reasoning_effort) result.reasoning_effort = String(fields.reasoning_effort);
       if (fields.profile_id) result.profile_id = String(fields.profile_id);
-      if (id === "worker.enroll") result.native_conversation_ref = requiredString(fields.native_conversation_ref, "conversation reference");
+      if (id === "worker.enroll") result.native_conversation_id = requiredString(fields.native_conversation_id, "conversation ID");
       return result;
     }
     case "worker.list": return {...(fields.limit ? {limit: Number(fields.limit)} : {}), ...(fields.cursor ? {cursor: String(fields.cursor)} : {})};

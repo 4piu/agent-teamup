@@ -82,7 +82,7 @@ func TestHandlerDispatchesStrictTypedOperations(t *testing.T) {
 		{"worker.inspect", false, `{"binding_id":"` + testBinding + `"}`},
 		{"worker.spawn-options", false, `{}`},
 		{"worker.spawn", true, `{"harness_id":"codex","profile_id":"default"}`},
-		{"worker.enroll", true, `{"harness_id":"codex","profile_id":"default","native_conversation_ref":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`},
+		{"worker.enroll", true, `{"harness_id":"codex","profile_id":"default","native_conversation_id":"00000000-0000-7000-8000-000000000002"}`},
 		{"worker.configure-options", false, `{"binding_id":"` + testBinding + `"}`},
 		{"worker.configure", true, `{"binding_id":"` + testBinding + `","expected_revision":7,"model":"terra"}`},
 		{"controller.acquire", true, `{"binding_id":"` + testBinding + `","expected_revision":7}`},
@@ -191,8 +191,11 @@ func TestHandlerMapsQueryAndMutatorFailures(t *testing.T) {
 
 func command(operation string, destructive bool, arguments string) teamup.Command {
 	version := 1
-	if operation == "worker.spawn" || operation == "worker.enroll" {
+	if operation == "worker.spawn" {
 		version = 2
+	}
+	if operation == "worker.enroll" {
+		version = 3
 	}
 	return teamup.Command{
 		ID: testCommand, OperationID: operation, OperationVersion: version,

@@ -40,7 +40,7 @@ func TestConfigureChangesExactBindingAndAcquireReappliesCurrentRequest(t *testin
 		Input: operations.ConfigureInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision, Model: &model, ReasoningEffort: &effort},
 	}
 	configured := successfulProjection(t, manager.Configure(context.Background(), request))
-	if configured.BindingID != managed.BindingID || configured.MemberID == nil || managed.MemberID == nil || *configured.MemberID != *managed.MemberID || configured.NativeConversationRef == nil || managed.NativeConversationRef == nil || *configured.NativeConversationRef != *managed.NativeConversationRef || configured.RequestedSettings.Model == nil || *configured.RequestedSettings.Model != model || configured.EffectiveSettings.ReasoningEffort == nil || *configured.EffectiveSettings.ReasoningEffort != effort || runtime.controllers[0].updateCalls != 1 {
+	if configured.BindingID != managed.BindingID || configured.MemberID == nil || managed.MemberID == nil || *configured.MemberID != *managed.MemberID || configured.NativeConversationID == nil || managed.NativeConversationID == nil || *configured.NativeConversationID != *managed.NativeConversationID || configured.RequestedSettings.Model == nil || *configured.RequestedSettings.Model != model || configured.EffectiveSettings.ReasoningEffort == nil || *configured.EffectiveSettings.ReasoningEffort != effort || runtime.controllers[0].updateCalls != 1 {
 		t.Fatalf("configured=%+v updates=%d", configured, runtime.controllers[0].updateCalls)
 	}
 

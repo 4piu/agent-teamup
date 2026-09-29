@@ -21,9 +21,8 @@ func TestProxyModeRejectsIncompletePrivateLaunch(t *testing.T) {
 		{nil, nil, 1},
 		{[]string{"unknown"}, nil, 2},
 		{[]string{"proxy"}, nil, 2},
-		{[]string{"proxy", "--teamup-bin", "relative", "--codex-bin", "/bin/codex", "--driver-socket", "/tmp/driver.sock", "--adapter-version", "0.154.0"}, nil, 1},
-		{[]string{"proxy", "--teamup-bin", "/bin/teamup", "--codex-bin", "/bin/codex", "--driver-socket", "/tmp/driver.sock", "--adapter-version", "0.154.0"}, nil, 1},
-		{[]string{"proxy", "--teamup-bin", "/bin/teamup", "--codex-bin", "/bin/codex", "--driver-socket", "/tmp/driver.sock", "--adapter-version", "0.999.0"}, nil, 2},
+		{[]string{"proxy", "--teamup-bin", "relative", "--codex-bin", "/bin/codex", "--driver-socket", "/tmp/driver.sock"}, nil, 1},
+		{[]string{"proxy", "--teamup-bin", "/bin/teamup", "--codex-bin", "/bin/codex", "--driver-socket", "/tmp/driver.sock"}, nil, 1},
 	} {
 		var stderr bytes.Buffer
 		getenv := func(key string) string { return test.env[key] }
@@ -55,39 +54,11 @@ func TestServiceModeReportsStartupFailure(t *testing.T) {
 	}
 }
 
-func TestReferenceModeEmitsOnlyRedactedNativeReference(t *testing.T) {
-	const nativeID = "00000000-0000-7000-8000-000000000042"
+func TestReferenceModeWasRemoved(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"reference", "codex", nativeID}, strings.NewReader(""), &stdout, &stderr, nil, nil, nil)
-	if code != 0 || stderr.Len() != 0 || !strings.HasPrefix(strings.TrimSpace(stdout.String()), "sha256:") || strings.Contains(stdout.String(), nativeID) {
+	code := run(context.Background(), []string{"reference", "codex", "00000000-0000-7000-8000-000000000042"}, strings.NewReader(""), &stdout, &stderr, nil, nil, nil)
+	if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "unsupported mode") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
-	}
-	stdout.Reset()
-	stderr.Reset()
-	code = run(context.Background(), []string{"reference", "codex", "private-invalid-id"}, strings.NewReader(""), &stdout, &stderr, nil, nil, nil)
-	if code != 2 || stdout.Len() != 0 || strings.Contains(stderr.String(), "private-invalid-id") {
-		t.Fatalf("invalid code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
-	}
-	stdout.Reset()
-	stderr.Reset()
-	const copilotID = "11111111-1111-4111-8111-111111111111"
-	code = run(context.Background(), []string{"reference", "copilot", copilotID}, strings.NewReader(""), &stdout, &stderr, nil, nil, nil)
-	if code != 0 || stderr.Len() != 0 || !strings.HasPrefix(strings.TrimSpace(stdout.String()), "sha256:") || strings.Contains(stdout.String(), copilotID) {
-		t.Fatalf("Copilot code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
-	}
-	stdout.Reset()
-	stderr.Reset()
-	const cursorID = "22222222-2222-4222-8222-222222222222"
-	code = run(context.Background(), []string{"reference", "cursor", cursorID}, strings.NewReader(""), &stdout, &stderr, nil, nil, nil)
-	if code != 0 || stderr.Len() != 0 || !strings.HasPrefix(strings.TrimSpace(stdout.String()), "sha256:") || strings.Contains(stdout.String(), cursorID) {
-		t.Fatalf("Cursor code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
-	}
-	stdout.Reset()
-	stderr.Reset()
-	const openCodeID = "ses_0123456789abcdefghijklmnop"
-	code = run(context.Background(), []string{"reference", "opencode", openCodeID}, strings.NewReader(""), &stdout, &stderr, nil, nil, nil)
-	if code != 0 || stderr.Len() != 0 || !strings.HasPrefix(strings.TrimSpace(stdout.String()), "sha256:") || strings.Contains(stdout.String(), openCodeID) {
-		t.Fatalf("OpenCode code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 }
 

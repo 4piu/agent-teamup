@@ -77,13 +77,9 @@ func TestLiveOwnedServiceLifecycleAndExactSession(t *testing.T) {
 	if err != nil || switched.ID != session.ID || switched.Model == nil || *switched.Model != target {
 		t.Fatalf("switched session=%#v err=%v", switched, err)
 	}
-	reference, err := NativeConversationReference(session.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resolved, err := controller.ResolveSessionReference(ctx, reference)
+	resolved, err := controller.GetSession(ctx, session.ID)
 	if err != nil || resolved.ID != session.ID {
-		t.Fatalf("resolved session=%#v err=%v", resolved, err)
+		t.Fatalf("exact read=%#v err=%v", resolved, err)
 	}
 	if err := controller.WaitIdle(ctx, session.ID); err != nil {
 		t.Fatal(err)

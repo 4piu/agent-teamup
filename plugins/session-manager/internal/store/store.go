@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -88,26 +87,25 @@ type Failure struct {
 	ObservedAt string `json:"observed_at"`
 }
 type PublicBinding struct {
-	BindingID             string       `json:"binding_id"`
-	OriginCommandID       string       `json:"origin_command_id"`
-	Revision              int64        `json:"revision"`
-	BindingState          string       `json:"binding_state"`
-	ProfileID             string       `json:"profile_id"`
-	Workspace             string       `json:"workspace"`
-	MemberID              *string      `json:"member_id"`
-	AdapterID             string       `json:"adapter_id"`
-	AdapterVersion        string       `json:"adapter_version"`
-	SubjectNamespace      string       `json:"subject_namespace"`
-	NativeConversationRef *string      `json:"native_conversation_ref"`
-	RequestedSettings     Settings     `json:"requested_settings"`
-	EffectiveSettings     Settings     `json:"effective_settings"`
-	ConversationState     string       `json:"conversation_state"`
-	ControllerState       string       `json:"controller_state"`
-	TurnState             string       `json:"turn_state"`
-	AttachmentState       string       `json:"attachment_state"`
-	Availability          Availability `json:"availability"`
-	Timestamps            Timestamps   `json:"timestamps"`
-	LastFailure           *Failure     `json:"last_failure"`
+	BindingID            string       `json:"binding_id"`
+	OriginCommandID      string       `json:"origin_command_id"`
+	Revision             int64        `json:"revision"`
+	BindingState         string       `json:"binding_state"`
+	ProfileID            string       `json:"profile_id"`
+	MemberID             *string      `json:"member_id"`
+	AdapterID            string       `json:"adapter_id"`
+	AdapterVersion       string       `json:"adapter_version"`
+	SubjectNamespace     string       `json:"subject_namespace"`
+	NativeConversationID *string      `json:"native_conversation_id"`
+	RequestedSettings    Settings     `json:"requested_settings"`
+	EffectiveSettings    Settings     `json:"effective_settings"`
+	ConversationState    string       `json:"conversation_state"`
+	ControllerState      string       `json:"controller_state"`
+	TurnState            string       `json:"turn_state"`
+	AttachmentState      string       `json:"attachment_state"`
+	Availability         Availability `json:"availability"`
+	Timestamps           Timestamps   `json:"timestamps"`
+	LastFailure          *Failure     `json:"last_failure"`
 }
 
 func (b Binding) Projection() PublicBinding {
@@ -116,12 +114,11 @@ func (b Binding) Projection() PublicBinding {
 		member = &b.MemberID
 	}
 	if b.NativeLocator != "" {
-		sum := sha256.Sum256([]byte(b.AdapterID + "\x00" + b.SubjectNamespace + "\x00" + b.NativeLocator))
-		v := "sha256:" + hex.EncodeToString(sum[:])
+		v := b.NativeLocator
 		ref = &v
 	}
 	created := b.CreatedAt.Format(time.RFC3339Nano)
-	return PublicBinding{BindingID: b.ID, OriginCommandID: b.OriginCommandID, Revision: b.Revision, BindingState: b.BindingState, ProfileID: b.ProfileID, Workspace: b.Workspace, MemberID: member, AdapterID: b.AdapterID, AdapterVersion: b.AdapterVersion, SubjectNamespace: b.SubjectNamespace, NativeConversationRef: ref, RequestedSettings: b.RequestedSettings, EffectiveSettings: b.EffectiveSettings, ConversationState: b.ConversationState, ControllerState: b.ControllerState, TurnState: b.TurnState, AttachmentState: b.AttachmentState, Availability: Availability{Code: b.AvailabilityCode, ObservedAt: formatOptionalTime(b.AvailabilityObservedAt), RetryAt: formatOptionalTime(b.AvailabilityRetryAt), Summary: stringPointer(b.AvailabilitySummary)}, Timestamps: Timestamps{CreatedAt: created, LastAcquiredAt: formatOptionalTime(b.LastAcquiredAt), LastReleasedAt: formatOptionalTime(b.LastReleasedAt), LastOnlineAt: formatOptionalTime(b.LastOnlineAt), LastFailureAt: formatOptionalTime(b.LastFailureAt)}, LastFailure: b.LastFailure}
+	return PublicBinding{BindingID: b.ID, OriginCommandID: b.OriginCommandID, Revision: b.Revision, BindingState: b.BindingState, ProfileID: b.ProfileID, MemberID: member, AdapterID: b.AdapterID, AdapterVersion: b.AdapterVersion, SubjectNamespace: b.SubjectNamespace, NativeConversationID: ref, RequestedSettings: b.RequestedSettings, EffectiveSettings: b.EffectiveSettings, ConversationState: b.ConversationState, ControllerState: b.ControllerState, TurnState: b.TurnState, AttachmentState: b.AttachmentState, Availability: Availability{Code: b.AvailabilityCode, ObservedAt: formatOptionalTime(b.AvailabilityObservedAt), RetryAt: formatOptionalTime(b.AvailabilityRetryAt), Summary: stringPointer(b.AvailabilitySummary)}, Timestamps: Timestamps{CreatedAt: created, LastAcquiredAt: formatOptionalTime(b.LastAcquiredAt), LastReleasedAt: formatOptionalTime(b.LastReleasedAt), LastOnlineAt: formatOptionalTime(b.LastOnlineAt), LastFailureAt: formatOptionalTime(b.LastFailureAt)}, LastFailure: b.LastFailure}
 }
 func stringPointer(v string) *string {
 	if v == "" {
@@ -144,8 +141,8 @@ type SpawnRequest struct {
 
 // EnrollRequest contains the fully resolved, plugin-private native identity
 // and the profile snapshot after its native model, effort, and current account
-// context have been adopted. NativeLocator must never be copied into a public
-// result; Binding.Projection derives the opaque reference used by the core.
+// context have been adopted. The exact locator is projected only through
+// authorized manager operations; it is an identity, not an authentication secret.
 type EnrollRequest struct {
 	CommandID, InputDigest, ProfileID, AdapterID, AdapterVersion, SubjectNamespace, Workspace string
 	ProfileSnapshot                                                                           json.RawMessage
@@ -1508,8 +1505,6 @@ func enrollMatchesBindingWithoutLocator(request EnrollRequest, binding Binding) 
 	return binding.OriginCommandID == request.CommandID &&
 		binding.ProfileID == request.ProfileID && binding.AdapterID == request.AdapterID &&
 		binding.AdapterVersion == request.AdapterVersion && binding.SubjectNamespace == request.SubjectNamespace &&
-		binding.Workspace == request.Workspace &&
-		bytes.Equal(binding.ProfileSnapshot, request.ProfileSnapshot) &&
 		settingsEqual(binding.RequestedSettings, request.RequestedSettings)
 }
 

@@ -33,9 +33,6 @@ func Probe(ctx context.Context, options ProbeOptions) (Observation, error) {
 	if err != nil {
 		return Observation{}, err
 	}
-	if version != PinnedVersion {
-		return Observation{}, fmt.Errorf("Pi version must be exactly %s (got %s)", PinnedVersion, version)
-	}
 	controller, err := launchProbe(probeCtx, options)
 	if err != nil {
 		return Observation{}, err

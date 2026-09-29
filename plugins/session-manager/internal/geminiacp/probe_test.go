@@ -24,8 +24,8 @@ func TestProbeAcceptsPinnedGeminiShape(t *testing.T) {
 	}
 }
 
-func TestProbeRejectsGeminiVersionCapabilityAndAuthDrift(t *testing.T) {
-	for _, mode := range []string{"wrong-version", "missing-audio", "wrong-auth", "wrong-agent"} {
+func TestProbeRejectsWrongGeminiIdentity(t *testing.T) {
+	for _, mode := range []string{"wrong-agent"} {
 		t.Run(mode, func(t *testing.T) {
 			_, err := Probe(context.Background(), ProbeOptions{
 				Executable: os.Args[0], ArgumentPrefix: []string{"-test.run=^TestGeminiProbeHelper$", "--"}, Directory: filepath.Clean(t.TempDir()),
@@ -35,6 +35,29 @@ func TestProbeRejectsGeminiVersionCapabilityAndAuthDrift(t *testing.T) {
 				t.Fatal("drifted Gemini fixture was accepted")
 			}
 		})
+	}
+}
+
+func TestProbeAllowsUnrelatedGeminiCapabilityChanges(t *testing.T) {
+	for _, mode := range []string{"missing-audio", "wrong-auth"} {
+		t.Run(mode, func(t *testing.T) {
+			if _, err := Probe(context.Background(), ProbeOptions{
+				Executable: os.Args[0], ArgumentPrefix: []string{"-test.run=^TestGeminiProbeHelper$", "--"}, Directory: filepath.Clean(t.TempDir()),
+				Environment: append(os.Environ(), "TEAMUP_GEMINI_PROBE_HELPER=1", "TEAMUP_GEMINI_PROBE_MODE="+mode), Timeout: 3 * time.Second,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestProbeAllowsNewGeminiVersion(t *testing.T) {
+	observation, err := Probe(context.Background(), ProbeOptions{
+		Executable: os.Args[0], ArgumentPrefix: []string{"-test.run=^TestGeminiProbeHelper$", "--"}, Directory: filepath.Clean(t.TempDir()),
+		Environment: append(os.Environ(), "TEAMUP_GEMINI_PROBE_HELPER=1", "TEAMUP_GEMINI_PROBE_MODE=wrong-version"), Timeout: 3 * time.Second,
+	})
+	if err != nil || observation.Version == PinnedVersion {
+		t.Fatalf("observation=%+v err=%v", observation, err)
 	}
 }
 

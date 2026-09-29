@@ -29,21 +29,13 @@ func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollR
 			_ = controller.Close(context.Background())
 		}
 	}()
-	if !capabilities.ListSessions || !capabilities.LoadSession || !capabilities.HTTPMCP {
-		return failure("unsupported_configuration", "Copilot ACP did not advertise list, exact load, and HTTP MCP support")
+	if !capabilities.LoadSession || !capabilities.HTTPMCP {
+		return failure("unsupported_configuration", "Copilot ACP did not advertise exact load and HTTP MCP support")
 	}
-	resolveCtx, cancelResolve := boundedContext(ctx, controllerStartupTimeout)
-	session, err := controller.ResolveSessionReference(resolveCtx, profile.Workspace, request.Input.NativeConversationRef)
-	cancelResolve()
-	if err != nil {
-		if resolution, ok := copilotacp.AsSessionResolutionError(err); ok && (resolution.Code == "not_found" || resolution.Code == "ambiguous") {
-			return failure("context_mismatch", resolution.Error())
-		}
-		return failure("provider_unavailable", "the Copilot session catalog could not be validated")
+	if !copilotacp.ValidSessionID(request.Input.NativeConversationID) {
+		return failure("context_mismatch", "the exact Copilot conversation ID is invalid")
 	}
-	if session.ID == "" || session.CWD != profile.Workspace {
-		return failure("context_mismatch", "the selected Copilot conversation belongs to a different workspace")
-	}
+	session := copilotacp.SessionInfo{ID: request.Input.NativeConversationID}
 	snapshot, err := encodeProfileSnapshot(profile, "")
 	if err != nil {
 		return failure("internal_error", "the adopted Copilot worker profile could not be recorded")
@@ -51,7 +43,7 @@ func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollR
 	requested := requestedCopilotSettings(profile)
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
-		AdapterID: copilotacp.AdapterID, AdapterVersion: config.CopilotPinnedVersion,
+		AdapterID: copilotacp.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: copilotacp.SubjectNamespace, Workspace: profile.Workspace,
 		ProfileSnapshot: snapshot, NativeLocator: session.ID, RequestedSettings: requested,
 	})
@@ -127,7 +119,7 @@ func (manager *NativeManager) spawnCopilot(ctx context.Context, request SpawnReq
 	}
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
-		AdapterID: copilotacp.AdapterID, AdapterVersion: config.CopilotPinnedVersion,
+		AdapterID: copilotacp.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: copilotacp.SubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
 	})
 	if err != nil {
@@ -213,9 +205,10 @@ func (manager *NativeManager) acquireCopilot(ctx context.Context, request Mutati
 		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
 	}
 	profile, err := decodeCopilotProfileSnapshot(binding.ProfileSnapshot)
-	if err != nil || profile.Workspace != binding.Workspace || binding.AdapterID != copilotacp.AdapterID || binding.SubjectNamespace != copilotacp.SubjectNamespace {
+	if err != nil || binding.AdapterID != copilotacp.AdapterID || binding.SubjectNamespace != copilotacp.SubjectNamespace {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored Copilot worker profile is invalid")
 	}
+	profile.Workspace = manager.config.Workspace
 	profile.Model, profile.ReasoningEffort = "", ""
 	if binding.RequestedSettings.Model != nil {
 		profile.Model = *binding.RequestedSettings.Model
@@ -367,10 +360,6 @@ func (manager *NativeManager) launchCopilot(ctx context.Context, profile config.
 		_ = controller.Close(context.Background())
 		return nil, copilotacp.Capabilities{}, errors.New("Copilot ACP initialization failed")
 	}
-	if capabilities.AgentVersion != config.CopilotPinnedVersion {
-		_ = controller.Close(context.Background())
-		return nil, copilotacp.Capabilities{}, fmt.Errorf("Copilot ACP version is not the pinned %s", config.CopilotPinnedVersion)
-	}
 	return controller, capabilities, nil
 }
 
@@ -477,7 +466,7 @@ func requestedCopilotSettings(profile config.Profile) store.Settings {
 
 func decodeCopilotProfileSnapshot(raw json.RawMessage) (config.Profile, error) {
 	var snapshot profileSnapshot
-	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.Profile.Adapter != config.CopilotAdapterID || snapshot.Profile.SupportedVersion != config.CopilotPinnedVersion {
+	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.Profile.Adapter != config.CopilotAdapterID {
 		return config.Profile{}, errors.New("invalid stored Copilot profile snapshot")
 	}
 	return snapshot.Profile, nil

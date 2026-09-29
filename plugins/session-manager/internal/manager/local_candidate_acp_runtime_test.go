@@ -36,7 +36,7 @@ func TestLocalCandidateRuntimeDescriptorsAndPrepare(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if runtime.Descriptor().AdapterID != test.adapter || runtime.Descriptor().Version != test.version {
+			if runtime.Descriptor().AdapterID != test.adapter || runtime.Descriptor().Version != "" {
 				t.Fatalf("descriptor = %+v", runtime.Descriptor())
 			}
 			profile := test.profile

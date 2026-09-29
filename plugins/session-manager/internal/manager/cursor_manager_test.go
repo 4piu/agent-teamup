@@ -151,16 +151,13 @@ func TestCursorManagerSpawnReleaseAcquireExactSession(t *testing.T) {
 
 func TestCursorEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.T) {
 	manager, _, runtime := cursorManagerFixture(t)
-	reference, err := cursoracp.NativeConversationReference(cursorFixtureSession)
-	if err != nil {
-		t.Fatal(err)
-	}
+	reference := cursorFixtureSession
 	managed := successfulProjection(t, manager.Enroll(context.Background(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("cursor-enroll"),
-		Input: operations.EnrollInput{HarnessID: "cursor", ProfileID: "cursor", NativeConversationRef: reference},
+		Input: operations.EnrollInput{HarnessID: "cursor", ProfileID: "cursor", NativeConversationID: reference},
 	}))
 	controller := runtime.controllers[0]
-	if managed.AdapterID != cursoracp.AdapterID || controller.resolveRef != reference || controller.newCalls != 0 || len(controller.loads) != 2 || controller.loads[0] != cursorFixtureSession || controller.prompts != 1 {
+	if managed.AdapterID != cursoracp.AdapterID || controller.resolveRef != "" || controller.newCalls != 0 || len(controller.loads) != 2 || controller.loads[0] != cursorFixtureSession || controller.prompts != 1 {
 		t.Fatalf("managed=%+v controller=%+v", managed, controller)
 	}
 }

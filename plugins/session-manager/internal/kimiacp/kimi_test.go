@@ -25,7 +25,7 @@ func TestProbeAcceptsPinnedKimiACPShape(t *testing.T) {
 }
 
 func TestProbeRejectsKimiDrift(t *testing.T) {
-	for _, scenario := range []string{"wrong-version", "wrong-agent", "missing-fork", "audio", "wrong-auth"} {
+	for _, scenario := range []string{"wrong-agent", "missing-fork", "audio", "wrong-auth"} {
 		t.Run(scenario, func(t *testing.T) {
 			if _, err := Probe(context.Background(), fixtureProbeOptions(t, scenario)); err == nil {
 				t.Fatal("drifted Kimi fixture was accepted")
@@ -74,17 +74,6 @@ func TestControllerLifecycleAndScalarSettings(t *testing.T) {
 	}
 	if loaded, loadErr := controller.LoadSession(testContext(t), workspace, session.ID, servers); loadErr != nil || loaded.ID != session.ID {
 		t.Fatalf("loaded=%+v err=%v", loaded, loadErr)
-	}
-	reference, err := NativeConversationReference(session.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if copilotReference, _ := copilotacp.NativeConversationReference(session.ID); reference == copilotReference {
-		t.Fatal("Kimi and Copilot conversation reference domains merged")
-	}
-	resolved, err := controller.ResolveSessionReference(testContext(t), workspace, reference)
-	if err != nil || resolved.ID != session.ID || resolved.CWD != workspace {
-		t.Fatalf("resolved=%+v err=%v", resolved, err)
 	}
 }
 

@@ -200,7 +200,7 @@ func TestClaudeManagerSpawnsExactSessionAndRetainsControl(t *testing.T) {
 		Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"},
 	}
 	projection := successfulProjection(t, manager.Spawn(context.Background(), request))
-	if projection.AdapterID != claude.AdapterID || projection.AdapterVersion != config.ClaudePinnedVersion || projection.SubjectNamespace != claude.SubjectNamespace || projection.MemberID == nil || *projection.MemberID != nativeMember || projection.ControllerState != "ready" || projection.AttachmentState != "online" {
+	if projection.AdapterID != claude.AdapterID || projection.AdapterVersion != managedAdapterVersion || projection.SubjectNamespace != claude.SubjectNamespace || projection.MemberID == nil || *projection.MemberID != nativeMember || projection.ControllerState != "ready" || projection.AttachmentState != "online" {
 		t.Fatalf("projection=%+v", projection)
 	}
 	if claudeRuntime.prepared != 1 || claudeRuntime.opened != 1 || claudeRuntime.launchedNew != 1 || len(claudeRuntime.launches) != 1 || claudeRuntime.launches[0].submits != 1 || claudeRuntime.launches[0].text != claudeOnboardingText(claudeRuntime.sessionID) || claudeRuntime.planes[0].bound != claudeRuntime.launches[0] {

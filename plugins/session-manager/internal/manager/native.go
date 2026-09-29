@@ -31,7 +31,6 @@ type CodexController interface {
 	Preflight(context.Context, codex.PreflightOptions) (codex.PreflightObservation, error)
 	AccountContext(context.Context) (string, error)
 	ListModels(context.Context) ([]codex.ModelOption, error)
-	ResolveThreadReference(context.Context, string, string) (codex.Thread, error)
 	UpdateSettings(context.Context, string, string, string) (codex.SettingsObservation, error)
 	Start(context.Context, codex.StartOptions) (codex.ControllerObservation, error)
 	Resume(context.Context, codex.ResumeOptions) (codex.ControllerObservation, error)
@@ -119,7 +118,6 @@ type CopilotController interface {
 	Initialize(context.Context) (copilotacp.Capabilities, error)
 	NewSession(context.Context, string, []copilotacp.MCPServer) (copilotacp.Session, error)
 	LoadSession(context.Context, string, string, []copilotacp.MCPServer) (copilotacp.Session, error)
-	ResolveSessionReference(context.Context, string, string) (copilotacp.SessionInfo, error)
 	Prompt(context.Context, string, string) (copilotacp.PromptResult, error)
 	Idle() bool
 	WaitIdle(context.Context) error
@@ -150,7 +148,6 @@ type CursorController interface {
 	Authenticate(context.Context) error
 	NewSession(context.Context, string, []cursoracp.MCPServer) (cursoracp.Session, error)
 	LoadSession(context.Context, string, string, []cursoracp.MCPServer) (cursoracp.Session, error)
-	ResolveSessionReference(context.Context, string, string) (cursoracp.SessionInfo, error)
 	SetMode(context.Context, string, string) error
 	SetModel(context.Context, string, string) error
 	SetConfigOption(context.Context, string, string, string) error
@@ -192,7 +189,6 @@ type OpenCodeController interface {
 	CreateSession(context.Context, managedopencode.CreateOptions) (managedopencode.Session, error)
 	GetSession(context.Context, string) (managedopencode.Session, error)
 	ListModels(context.Context) ([]managedopencode.ModelOption, error)
-	ResolveSessionReference(context.Context, string) (managedopencode.Session, error)
 	Attach(context.Context, string) (managedopencode.Attachment, error)
 	SessionActive(context.Context, string) (bool, error)
 	SwitchModel(context.Context, string, managedopencode.ModelRef) (managedopencode.Session, error)
@@ -412,7 +408,7 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	}
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
-		AdapterID: codex.AdapterID, AdapterVersion: profile.SupportedVersion,
+		AdapterID: codex.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: codexSubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
 	})
 	if err != nil {

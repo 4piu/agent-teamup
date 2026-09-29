@@ -26,7 +26,7 @@ func (manager *NativeManager) spawnCandidateACP(ctx context.Context, request Spa
 	}
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
-		AdapterID: descriptor.AdapterID, AdapterVersion: descriptor.Version, SubjectNamespace: descriptor.SubjectNamespace,
+		AdapterID: descriptor.AdapterID, AdapterVersion: managedAdapterVersion, SubjectNamespace: descriptor.SubjectNamespace,
 		Workspace: profile.Workspace, ProfileSnapshot: snapshot,
 	})
 	if err != nil {
@@ -121,21 +121,13 @@ func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request En
 			_ = controller.Close(context.Background())
 		}
 	}()
-	if !capabilities.ListSessions || !capabilities.LoadSession || !capabilities.HTTPMCP {
-		return failure("unsupported_configuration", fmt.Sprintf("%s ACP did not advertise list, exact load, and HTTP MCP support", descriptor.Label))
+	if !capabilities.LoadSession || !capabilities.HTTPMCP {
+		return failure("unsupported_configuration", fmt.Sprintf("%s ACP did not advertise exact load and HTTP MCP support", descriptor.Label))
 	}
-	resolveCtx, cancelResolve := boundedContext(ctx, controllerStartupTimeout)
-	session, err := controller.ResolveSessionReference(resolveCtx, profile.Workspace, request.Input.NativeConversationRef)
-	cancelResolve()
-	if err != nil {
-		if resolution, ok := copilotacp.AsSessionResolutionError(err); ok && (resolution.Code == "not_found" || resolution.Code == "ambiguous") {
-			return failure("context_mismatch", resolution.Error())
-		}
-		return failure("provider_unavailable", fmt.Sprintf("the %s session catalog could not be validated", descriptor.Label))
+	if !copilotacp.ValidSessionID(request.Input.NativeConversationID) {
+		return failure("context_mismatch", fmt.Sprintf("the exact %s conversation ID is invalid", descriptor.Label))
 	}
-	if session.ID == "" || session.CWD != profile.Workspace {
-		return failure("context_mismatch", fmt.Sprintf("the selected %s conversation belongs to a different workspace", descriptor.Label))
-	}
+	session := copilotacp.SessionInfo{ID: request.Input.NativeConversationID}
 	snapshot, err := encodeProfileSnapshot(profile, "")
 	if err != nil {
 		return failure("internal_error", fmt.Sprintf("the adopted %s worker profile could not be recorded", descriptor.Label))
@@ -143,7 +135,7 @@ func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request En
 	requested := requestedCandidateACPSettings(profile)
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
-		AdapterID: descriptor.AdapterID, AdapterVersion: descriptor.Version, SubjectNamespace: descriptor.SubjectNamespace,
+		AdapterID: descriptor.AdapterID, AdapterVersion: managedAdapterVersion, SubjectNamespace: descriptor.SubjectNamespace,
 		Workspace: profile.Workspace, ProfileSnapshot: snapshot, NativeLocator: session.ID, RequestedSettings: requested,
 	})
 	if err != nil {
@@ -225,9 +217,10 @@ func (manager *NativeManager) acquireCandidateACP(ctx context.Context, request M
 		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
 	}
 	profile, err := decodeCandidateACPProfileSnapshot(binding.ProfileSnapshot, descriptor)
-	if err != nil || profile.Workspace != binding.Workspace || binding.AdapterID != descriptor.AdapterID || binding.SubjectNamespace != descriptor.SubjectNamespace {
+	if err != nil || binding.AdapterID != descriptor.AdapterID || binding.SubjectNamespace != descriptor.SubjectNamespace {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", fmt.Sprintf("the stored %s worker profile is invalid", descriptor.Label))
 	}
+	profile.Workspace = manager.config.Workspace
 	if binding.RequestedSettings.Model == nil || binding.RequestedSettings.ReasoningEffort == nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", fmt.Sprintf("the stored %s settings are incomplete", descriptor.Label))
 	}
@@ -499,7 +492,7 @@ func requestedCandidateACPSettings(profile config.Profile) store.Settings {
 
 func decodeCandidateACPProfileSnapshot(raw json.RawMessage, descriptor CandidateACPDescriptor) (config.Profile, error) {
 	var snapshot profileSnapshot
-	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.Profile.Adapter != descriptor.AdapterID || snapshot.Profile.SupportedVersion != descriptor.Version {
+	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.Profile.Adapter != descriptor.AdapterID {
 		return config.Profile{}, fmt.Errorf("invalid stored %s profile snapshot", descriptor.Label)
 	}
 	return snapshot.Profile, nil

@@ -13,20 +13,24 @@ import (
 
 const directProfileID = "direct"
 
+// The managed adapter version is Teamup's connector protocol version, not a
+// native harness release. Native release observations never gate admission.
+const managedAdapterVersion = "1"
+
 var errUnobservedDefaultModel = errors.New("the native default model cannot be verified; select an explicit model from worker.spawn-options")
 
 func adapterForHarness(harness string) (string, string, bool) {
 	switch harness {
 	case "codex":
-		return config.CodexAdapterID, config.CodexPinnedVersion, true
+		return config.CodexAdapterID, "", true
 	case "claude":
-		return config.ClaudeAdapterID, config.ClaudePinnedVersion, true
+		return config.ClaudeAdapterID, "", true
 	case "copilot":
-		return config.CopilotAdapterID, config.CopilotPinnedVersion, true
+		return config.CopilotAdapterID, "", true
 	case "opencode":
-		return config.OpenCodeAdapterID, config.OpenCodePinnedVersion, true
+		return config.OpenCodeAdapterID, "", true
 	case "cursor": // Candidate adapter exercised only through package fixtures.
-		return config.CursorAdapterID, config.CursorPinnedVersion, true
+		return config.CursorAdapterID, "", true
 	default:
 		return "", "", false
 	}
@@ -38,7 +42,7 @@ func (manager *NativeManager) selectedProfile(harnessID, profileID string, model
 		if candidate, found := manager.config.Profiles[profileID]; found {
 			switch candidate.Adapter {
 			case config.GrokAdapterID, config.KimiAdapterID, config.QwenAdapterID:
-				adapter, version, supported = candidate.Adapter, candidate.SupportedVersion, true
+				adapter, version, supported = candidate.Adapter, "", true
 			}
 		}
 	}
@@ -61,6 +65,12 @@ func (manager *NativeManager) selectedProfile(harnessID, profileID string, model
 		if profile.Adapter != adapter {
 			return config.Profile{}, "", errors.New("worker profile harness differs from the request")
 		}
+		if manager.config.Workspace != "" {
+			profile.Workspace = manager.config.Workspace
+		}
+		// A preset's recorded release is not proof of the executable selected
+		// for this run. Preserve an empty diagnostic until observed.
+		profile.SupportedVersion = ""
 	} else {
 		if manager.config.Workspace == "" {
 			return config.Profile{}, "", errors.New("project workspace is unavailable for a direct worker")
@@ -76,10 +86,7 @@ func (manager *NativeManager) selectedProfile(harnessID, profileID string, model
 				return config.Profile{}, "", errors.New("Codex executable is unavailable")
 			}
 			profile.CodexBinary = binary
-			profile.SupportedVersion, err = exactCodexVersion(binary)
-			if err != nil {
-				return config.Profile{}, "", err
-			}
+			profile.SupportedVersion, _ = exactCodexVersion(binary)
 		}
 	}
 	if model != nil {
@@ -124,14 +131,14 @@ func exactCodexVersion(binary string) (string, error) {
 	defer cancel()
 	output, err := exec.CommandContext(ctx, binary, "--version").Output()
 	if err != nil || len(output) > 4096 {
-		return "", errors.New("Codex version could not be verified")
+		return "", errors.New("Codex version diagnostic is unavailable")
 	}
 	for _, field := range strings.Fields(string(output)) {
-		if config.CodexVersionSupported(field) {
+		if len(field) <= 128 && field != "" && field[0] >= '0' && field[0] <= '9' {
 			return field, nil
 		}
 	}
-	return "", errors.New("the installed Codex version is not one of the exact managed versions")
+	return "", errors.New("Codex version diagnostic is unavailable")
 }
 
 func (manager *NativeManager) selectedSpawn(input operations.SpawnInput) (config.Profile, operations.SpawnInput, error) {

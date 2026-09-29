@@ -146,8 +146,9 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	if spawnCommand["state"] != "succeeded" || bindingID == "" || memberID == "" || !revisionOK || spawnResult["controller_state"] != "ready" || spawnResult["attachment_state"] != "online" {
 		t.Fatalf("spawn result=%#v", spawnEnvelope)
 	}
-	if strings.Contains(string(mustJSON(t, spawnResult)), "00000000-0000-") {
-		t.Fatalf("spawn result leaked native locator: %#v", spawnResult)
+	nativeID, _ := spawnResult["native_conversation_id"].(string)
+	if nativeID == "" || !strings.HasPrefix(nativeID, "00000000-0000-") {
+		t.Fatalf("spawn result omitted exact native conversation ID: %#v", spawnResult)
 	}
 
 	replayEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "worker.spawn",

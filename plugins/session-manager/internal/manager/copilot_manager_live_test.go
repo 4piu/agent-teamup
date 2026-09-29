@@ -105,7 +105,7 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 		t.Fatalf("outcome=%+v diagnostics=%s", spawnOutcome, managerCopilotDiagnostics(logDirectory))
 	}
 	managed := successfulProjection(t, spawnOutcome)
-	if managed.MemberID == nil || managed.NativeConversationRef == nil {
+	if managed.MemberID == nil || managed.NativeConversationID == nil {
 		t.Fatalf("managed projection omitted identity: %+v", managed)
 	}
 	waitForLiveEvidence(t, gateCtx, "Copilot persistent presence", func() bool {
@@ -141,7 +141,7 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 		t.Fatalf("second outcome=%+v diagnostics=%s", secondOutcome, managerCopilotDiagnostics(logDirectory))
 	}
 	second := successfulProjection(t, secondOutcome)
-	if second.MemberID == nil || second.NativeConversationRef == nil || *second.MemberID == *managed.MemberID || *second.NativeConversationRef == *managed.NativeConversationRef {
+	if second.MemberID == nil || second.NativeConversationID == nil || *second.MemberID == *managed.MemberID || *second.NativeConversationID == *managed.NativeConversationID {
 		t.Fatalf("simultaneous bindings were not isolated: first=%+v second=%+v", managed, second)
 	}
 	waitForLiveEvidence(t, gateCtx, "two isolated Copilot presences", func() bool {
@@ -164,7 +164,7 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 		CommandID: "cmd_copilot_live_acquire", InputDigest: testDigest("copilot-live-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision},
 	}))
-	if acquired.NativeConversationRef == nil || *acquired.NativeConversationRef != *managed.NativeConversationRef || acquired.MemberID == nil || *acquired.MemberID != *managed.MemberID {
+	if acquired.NativeConversationID == nil || *acquired.NativeConversationID != *managed.NativeConversationID || acquired.MemberID == nil || *acquired.MemberID != *managed.MemberID {
 		t.Fatalf("exact acquire changed identity: before=%+v after=%+v", managed, acquired)
 	}
 	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
@@ -200,15 +200,12 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 	if err = rawBridge.Close(gateCtx); err != nil {
 		t.Fatal(err)
 	}
-	rawReference, err := copilotacp.NativeConversationReference(rawSession.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	rawReference := rawSession.ID
 	enrolled := successfulProjection(t, manager.Enroll(gateCtx, EnrollRequest{
 		CommandID: "cmd_copilot_live_enroll", InputDigest: testDigest("copilot-live-enroll"),
-		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot-live", NativeConversationRef: rawReference},
+		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot-live", NativeConversationID: rawReference},
 	}))
-	if enrolled.NativeConversationRef == nil || *enrolled.NativeConversationRef != rawReference || enrolled.MemberID == nil || enrolled.ControllerState != "ready" || enrolled.AttachmentState != "online" {
+	if enrolled.NativeConversationID == nil || *enrolled.NativeConversationID != rawReference || enrolled.MemberID == nil || enrolled.ControllerState != "ready" || enrolled.AttachmentState != "online" {
 		t.Fatalf("enrolled pre-existing Copilot session = %+v", enrolled)
 	}
 	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{

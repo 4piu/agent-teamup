@@ -18,7 +18,6 @@ const (
 	FormatVersion          = 1
 	CodexAdapterID         = "codex-app-server"
 	CodexPinnedVersion     = "0.153.4"
-	codexVersion01540      = "0.154.0"
 	ClaudeAdapterID        = "claude-stream-json"
 	ClaudePinnedVersion    = "2.1.278"
 	CopilotAdapterID       = "copilot-acp"
@@ -161,10 +160,9 @@ func loadActiveDirectory(path string) (Document, error) {
 		if err != nil {
 			return Document{}, err
 		}
-		for _, profile := range document.Profiles {
-			if profile.Workspace != workspace {
-				return Document{}, errors.New("named worker profile belongs to another project")
-			}
+		for id, profile := range document.Profiles {
+			profile.Workspace = workspace
+			document.Profiles[id] = profile
 		}
 		relativeState, err := filepath.Rel(active, document.StatePath)
 		if err != nil || relativeState == "." || relativeState == ".." || strings.HasPrefix(relativeState, ".."+string(filepath.Separator)) {
@@ -206,43 +204,17 @@ func (document Document) Validate() error {
 
 func (profile Profile) validate() error {
 	switch profile.Adapter {
-	case CodexAdapterID:
-		if !CodexVersionSupported(profile.SupportedVersion) {
-			return fmt.Errorf("supported_version must be %q or %q", CodexPinnedVersion, codexVersion01540)
-		}
-	case ClaudeAdapterID:
-		if profile.SupportedVersion != ClaudePinnedVersion {
-			return fmt.Errorf("supported_version must be %q", ClaudePinnedVersion)
-		}
-	case CopilotAdapterID:
-		if profile.SupportedVersion != CopilotPinnedVersion {
-			return fmt.Errorf("supported_version must be %q", CopilotPinnedVersion)
-		}
-	case CursorAdapterID:
-		if profile.SupportedVersion != CursorPinnedVersion {
-			return fmt.Errorf("supported_version must be %q", CursorPinnedVersion)
-		}
-	case GrokAdapterID:
-		if profile.SupportedVersion != GrokPinnedVersion {
-			return fmt.Errorf("supported_version must be %q", GrokPinnedVersion)
-		}
-	case KimiAdapterID:
-		if profile.SupportedVersion != KimiPinnedVersion {
-			return fmt.Errorf("supported_version must be %q", KimiPinnedVersion)
-		}
+	case CodexAdapterID, ClaudeAdapterID, CopilotAdapterID, CursorAdapterID, GrokAdapterID, KimiAdapterID:
 	case QwenAdapterID:
-		if profile.SupportedVersion != QwenPinnedVersion {
-			return fmt.Errorf("supported_version must be %q", QwenPinnedVersion)
-		}
 		if err := validateRequiredText(profile.AuthenticationMethod, MaximumAuthMethodBytes); err != nil {
 			return fmt.Errorf("authentication_method: %w", err)
 		}
 	case OpenCodeAdapterID:
-		if profile.SupportedVersion != OpenCodePinnedVersion {
-			return fmt.Errorf("supported_version must be %q", OpenCodePinnedVersion)
-		}
 	default:
-		return fmt.Errorf("adapter must be one of the pinned built-in adapters")
+		return fmt.Errorf("adapter must be one of the built-in adapters")
+	}
+	if err := validateOptionalText(profile.SupportedVersion, 128); err != nil {
+		return fmt.Errorf("supported_version diagnostic: %w", err)
 	}
 	if err := profile.validateAdapterBinary(); err != nil {
 		return err
@@ -312,13 +284,6 @@ func (profile Profile) validateAdapterBinary() error {
 		}
 	}
 	return nil
-}
-
-// CodexVersionSupported reports the exact App Server releases whose complete
-// managed profile has passed Teamup's conformance gate. CodexPinnedVersion
-// remains the default and fixture baseline; this is not a semver-range claim.
-func CodexVersionSupported(version string) bool {
-	return version == CodexPinnedVersion || version == codexVersion01540
 }
 
 func validateRequiredText(value string, maximum int) error {

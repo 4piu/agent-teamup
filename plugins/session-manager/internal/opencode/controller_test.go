@@ -137,14 +137,6 @@ func TestControllerExactSessionAndAttachmentAPI(t *testing.T) {
 	if err != nil || loaded.ID != sessionID {
 		t.Fatalf("get session=%#v err=%v", loaded, err)
 	}
-	reference, err := NativeConversationReference(sessionID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resolved, err := controller.ResolveSessionReference(context.Background(), reference)
-	if err != nil || resolved.ID != sessionID {
-		t.Fatalf("resolved=%#v err=%v", resolved, err)
-	}
 	attachment, err := controller.Attach(context.Background(), sessionID)
 	if err != nil || attachment.MemberID != "mem_open" || attachment.NativeSubject != sessionID {
 		t.Fatalf("attachment=%#v err=%v", attachment, err)
@@ -287,64 +279,5 @@ func TestSwitchModelTreatsServerFailureAsUncertain(t *testing.T) {
 	var failure *ModelSwitchError
 	if !errors.As(err, &failure) || failure.DefiniteNoEffect {
 		t.Fatalf("error=%T %v", err, err)
-	}
-}
-
-func TestResolveSessionReferenceScansCompleteCatalogAndRequiresUniqueMatch(t *testing.T) {
-	const workspace = "/tmp/opencode-work"
-	const targetID = "ses_0123456789abcdefghijklmnop"
-	const otherID = "ses_abcdefghijklmnopqrstuvwxyz012345"
-	targetReference, err := NativeConversationReference(targetID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, test := range []struct {
-		name       string
-		first      []Session
-		second     []Session
-		failure    string
-		resolvedID string
-	}{
-		{name: "match on second page", first: []Session{{ID: otherID, ProjectID: "project", Location: Location{Directory: workspace}}}, second: []Session{{ID: targetID, ProjectID: "project", Location: Location{Directory: workspace}}}, resolvedID: targetID},
-		{name: "duplicate match", first: []Session{{ID: targetID, ProjectID: "project", Location: Location{Directory: workspace}}}, second: []Session{{ID: targetID, ProjectID: "project", Location: Location{Directory: workspace}}}, failure: "ambiguous"},
-		{name: "absent match", first: []Session{{ID: otherID, ProjectID: "project", Location: Location{Directory: workspace}}}, failure: "not_found"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			requests := 0
-			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				requests++
-				if request.URL.Path != "/api/session" || request.URL.Query().Get("directory") != workspace {
-					http.Error(writer, "bad request", http.StatusBadRequest)
-					return
-				}
-				writer.Header().Set("Content-Type", "application/json")
-				if request.URL.Query().Get("cursor") == "page-2" {
-					_ = json.NewEncoder(writer).Encode(map[string]any{"data": test.second, "cursor": map[string]any{"previous": "page-1", "next": nil}})
-					return
-				}
-				var next any
-				if test.second != nil {
-					next = "page-2"
-				}
-				_ = json.NewEncoder(writer).Encode(map[string]any{"data": test.first, "cursor": map[string]any{"previous": nil, "next": next}})
-			}))
-			defer server.Close()
-			parsed, parseErr := parseStartup([]byte(`{"url":"` + server.URL + `"}`))
-			if parseErr != nil {
-				t.Fatal(parseErr)
-			}
-			controller := &Controller{workspace: workspace, baseURL: parsed, password: "secret", client: server.Client()}
-			resolved, resolveErr := controller.ResolveSessionReference(context.Background(), targetReference)
-			if test.failure == "" {
-				if resolveErr != nil || resolved.ID != test.resolvedID || requests != 2 {
-					t.Fatalf("resolved=%#v err=%v requests=%d", resolved, resolveErr, requests)
-				}
-				return
-			}
-			var resolution *SessionResolutionError
-			if !errors.As(resolveErr, &resolution) || resolution.Code != test.failure {
-				t.Fatalf("error=%T %v", resolveErr, resolveErr)
-			}
-		})
 	}
 }

@@ -80,6 +80,13 @@ function ManagerForms({service, controller, disabled}: {service: ServiceView; co
 
 interface SpawnHarnessOption { harness_id: string; availability_code: string; reason: string | null; model_selection: "catalog" | "explicit" | "unavailable"; default_model: string | null; default_reasoning_effort: string | null; models: Array<{model: string; reasoning_efforts: string[]}> }
 interface SpawnOptions { observed_at: string; harnesses: SpawnHarnessOption[] }
+export function supportedWorkerHarnesses(operation: ServiceOperation, options: SpawnOptions | undefined): SpawnHarnessOption[] {
+  if (!options) return [];
+  if (operation.id !== "worker.enroll") return options.harnesses;
+  const harnessField = record(record(operation.input_schema.properties)?.harness_id);
+  const advertised = Array.isArray(harnessField?.enum) ? new Set(harnessField.enum.filter((value): value is string => typeof value === "string")) : new Set<string>();
+  return options.harnesses.filter((entry) => advertised.has(entry.harness_id));
+}
 function readSpawnOptions(value: unknown): SpawnOptions | undefined {
   const result = record(value);
   if (!result || typeof result.observed_at !== "string" || !Array.isArray(result.harnesses)) return undefined;
@@ -100,7 +107,8 @@ function ManagerOperationForm({id, operation, service, controller, binding, disa
   const set = (key: string, value: string) => setFields((current) => ({...current, [key]: value}));
   const labels: Record<ManagerOperationID, string> = {"worker.spawn-options": "Load worker launch choices", "worker.spawn": "Spawn worker", "worker.enroll": "Enroll exact conversation", "worker.list": "List workers", "worker.inspect": "Inspect binding", "worker.configure-options": "Load configuration choices", "worker.configure": "Configure worker", "controller.acquire": "Acquire controller", "controller.release": "Release controller"};
   const launch = id === "worker.spawn" || id === "worker.enroll";
-  const selectedHarness = spawnOptions?.harnesses.find((entry) => entry.harness_id === fields.harness_id);
+  const harnessChoices = supportedWorkerHarnesses(operation, spawnOptions);
+  const selectedHarness = harnessChoices.find((entry) => entry.harness_id === fields.harness_id);
   const selectedModel = selectedHarness?.models.find((entry) => entry.model === (fields.model || selectedHarness.default_model));
   const presetOnly = selectedHarness?.availability_code === "unverified" && selectedHarness.model_selection === "unavailable";
   const modelRequired = id === "worker.spawn" && selectedHarness && (selectedHarness.model_selection === "catalog" || selectedHarness.model_selection === "explicit") && !selectedHarness.default_model && !fields.model && !fields.profile_id;
@@ -113,7 +121,7 @@ function ManagerOperationForm({id, operation, service, controller, binding, disa
   };
   return <form className="compact-form operation-form" onSubmit={submit}><fieldset disabled={disabled}><legend>{labels[id]}</legend><p>{operation.description}</p>
     {launch && <><p>Observed launch choices: {spawnOptions?.observed_at ?? "not loaded"}. Refresh before creating a worker; discovery is not a reservation.</p>
-      <label>Harness<select required value={fields.harness_id ?? ""} onChange={(event) => setFields((current) => ({...current, harness_id: event.target.value, model: "", reasoning_effort: ""}))}><option value="">Choose a harness</option>{spawnOptions?.harnesses.map((entry) => <option key={entry.harness_id} value={entry.harness_id} disabled={entry.availability_code !== "ready" && entry.availability_code !== "unverified"}>{entry.harness_id}{entry.reason ? ` — ${entry.reason}` : ""}</option>)}</select></label>
+      <label>Harness<select required value={selectedHarness?.harness_id ?? ""} onChange={(event) => setFields((current) => ({...current, harness_id: event.target.value, model: "", reasoning_effort: ""}))}><option value="">Choose a harness</option>{harnessChoices.map((entry) => <option key={entry.harness_id} value={entry.harness_id} disabled={entry.availability_code !== "ready" && entry.availability_code !== "unverified"}>{entry.harness_id}{entry.reason ? ` — ${entry.reason}` : ""}</option>)}</select></label>
       {selectedHarness?.model_selection === "catalog" && <label>Model<select value={fields.model ?? ""} onChange={(event) => setFields((current) => ({...current, model: event.target.value, reasoning_effort: ""}))}><option value="" disabled={id === "worker.spawn" && !selectedHarness.default_model}>{id === "worker.enroll" ? "Keep existing conversation settings" : `Use observed default${selectedHarness.default_model ? ` (${selectedHarness.default_model})` : " (unknown)"}`}</option>{selectedHarness.models.map((entry) => <option key={entry.model} value={entry.model}>{entry.model}</option>)}</select></label>}
       {selectedHarness?.model_selection === "explicit" && <label>Model (validated before creation)<input required={id === "worker.spawn" && !selectedHarness.default_model} value={fields.model ?? ""} onChange={(event) => set("model", event.target.value)} placeholder={id === "worker.enroll" ? "Keep existing conversation settings" : selectedHarness.default_model ?? "Exact native model ID"} /></label>}
       {selectedModel && selectedModel.reasoning_efforts.length > 0 && <label>Reasoning effort<select value={fields.reasoning_effort ?? ""} onChange={(event) => set("reasoning_effort", event.target.value)}><option value="">Use observed default{selectedHarness?.default_reasoning_effort ? ` (${selectedHarness.default_reasoning_effort})` : ""}</option>{selectedModel.reasoning_efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}</select></label>}
@@ -121,7 +129,7 @@ function ManagerOperationForm({id, operation, service, controller, binding, disa
       {presetOnly && <p>This harness cannot enumerate model and effort choices. Leave the optional preset blank to use its provider default, or name a preset; Teamup will validate the launch before creating a conversation.</p>}
       {selectedHarness?.reason && <p>{selectedHarness.reason}</p>}
     </>}
-    {id === "worker.enroll" && <label>Redacted native conversation reference<input required placeholder="sha256:…" value={fields.native_conversation_ref ?? ""} onChange={(event) => set("native_conversation_ref", event.target.value)} /></label>}
+    {id === "worker.enroll" && <label>Exact native conversation ID<input required value={fields.native_conversation_id ?? ""} onChange={(event) => set("native_conversation_id", event.target.value)} /></label>}
     {["worker.inspect", "worker.configure-options", "worker.configure", "controller.acquire", "controller.release"].includes(id) && <label>Binding ID<input required={id !== "worker.inspect"} value={fields.binding_id ?? ""} onChange={(event) => set("binding_id", event.target.value)} /></label>}
     {id === "worker.inspect" && <label>Originating command ID (use instead of binding ID)<input value={fields.origin_command_id ?? ""} onChange={(event) => set("origin_command_id", event.target.value)} /></label>}
     {["worker.configure", "controller.acquire", "controller.release"].includes(id) && <label>Expected binding revision<input required type="number" min="1" value={fields.expected_revision ?? ""} onChange={(event) => set("expected_revision", event.target.value)} /></label>}
@@ -155,7 +163,7 @@ function InspectionResult({result}: {result: Record<string, unknown>}) {
   const availability = record(result.availability); const timestamps = record(result.timestamps);
   return <section className="configuration-choices"><h4>Inspected managed binding</h4><dl className="detail-grid">
     <dt>Room member</dt><dd>{display(result.member_id)}</dd><dt>Binding / revision</dt><dd>{display(result.binding_id)} / {display(result.revision)}</dd>
-    <dt>Origin command</dt><dd>{display(result.origin_command_id)}</dd><dt>Native conversation reference</dt><dd>{display(result.native_conversation_ref)}</dd>
+    <dt>Origin command</dt><dd>{display(result.origin_command_id)}</dd><dt>Native conversation ID</dt><dd>{display(result.native_conversation_id)}</dd>
     <dt>Binding state</dt><dd>{display(result.binding_state)}</dd><dt>Conversation state</dt><dd>{display(result.conversation_state)}</dd>
     <dt>Controller state</dt><dd>{display(result.controller_state)}</dd><dt>Turn state</dt><dd>{display(result.turn_state)}</dd>
     <dt>Attachment state</dt><dd>{display(result.attachment_state)}</dd><dt>Provider availability</dt><dd>{display(availability?.code)} · evidence {display(availability?.observed_at)} · {display(availability?.summary)}</dd>

@@ -281,11 +281,9 @@ func runCodexConnector(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		codexBinary := "codex"
 		managed := false
 		bindingID, driverSocket := "", ""
-		adapterVersion := ""
-		if len(args) == 9 && args[1] == "--codex-bin" && args[3] == "--binding-id" && args[5] == "--driver-socket" && args[7] == "--adapter-version" {
+		if len(args) == 7 && args[1] == "--codex-bin" && args[3] == "--binding-id" && args[5] == "--driver-socket" {
 			codexBinary = args[2]
 			bindingID, driverSocket, managed = args[4], args[6], true
-			adapterVersion = args[8]
 		} else if len(args) == 3 && args[1] == "--codex-bin" {
 			codexBinary = args[2]
 		} else if len(args) != 1 {
@@ -295,7 +293,7 @@ func runCodexConnector(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		defer stop()
 		var err error
 		if managed {
-			err = codex.RunManagedMCP(ctx, stdin, stdout, codexBinary, bindingID, driverSocket, adapterVersion)
+			err = codex.RunManagedMCP(ctx, stdin, stdout, codexBinary, bindingID, driverSocket)
 		} else {
 			err = codex.RunMCP(ctx, stdin, stdout, codexBinary)
 		}

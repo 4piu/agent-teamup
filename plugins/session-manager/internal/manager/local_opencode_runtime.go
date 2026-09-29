@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -30,8 +29,8 @@ func NewLocalOpenCodeRuntime(environment []string) *LocalOpenCodeRuntime {
 }
 
 func (runtime *LocalOpenCodeRuntime) Prepare(profile config.Profile) (config.Profile, error) {
-	if profile.Adapter != config.OpenCodeAdapterID || profile.SupportedVersion != config.OpenCodePinnedVersion {
-		return config.Profile{}, errors.New("pinned OpenCode profile is required")
+	if profile.Adapter != config.OpenCodeAdapterID {
+		return config.Profile{}, errors.New("OpenCode profile is required")
 	}
 	var err error
 	profile.OpenCodeBinary, err = resolveExecutable(profile.OpenCodeBinary, "opencode")
@@ -41,14 +40,6 @@ func (runtime *LocalOpenCodeRuntime) Prepare(profile config.Profile) (config.Pro
 	profile.TeamupBinary, err = resolveExecutable(profile.TeamupBinary, "teamup")
 	if err != nil {
 		return config.Profile{}, errors.New("resolve Teamup executable")
-	}
-	versionCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	command := exec.CommandContext(versionCtx, profile.OpenCodeBinary, "--version")
-	command.Env = append([]string(nil), runtime.environment...)
-	output, err := command.Output()
-	if err != nil || len(output) > 4096 || !strings.Contains(string(output), config.OpenCodePinnedVersion) {
-		return config.Profile{}, errors.New("the pinned OpenCode version is unavailable")
 	}
 	plan, err := teamupopencode.PlanBootstrap(profile.Workspace, profile.TeamupBinary)
 	if err != nil {

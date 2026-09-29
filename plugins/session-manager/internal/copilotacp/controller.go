@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	maximumLine   = 24 << 20
-	maximumStderr = 64 << 10
+	maximumLine           = 24 << 20
+	maximumStderr         = 64 << 10
+	maximumListedSessions = 10000
 )
 
 var canonicalSessionID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -266,6 +267,13 @@ func (controller *Controller) LoadSession(ctx context.Context, cwd, sessionID st
 		Models        map[string]any   `json:"models"`
 	}
 	if err := controller.call(ctx, "session/load", map[string]any{"cwd": cwd, "sessionId": sessionID, "mcpServers": servers}, &result, true); err != nil {
+		// A remote error proves that the peer replied, not that loading the
+		// conversation had no effect. Preserve uncertainty for the reserved
+		// binding until an adapter has evidence for a specific native error.
+		if native, ok := AsControllerError(err); ok && native.Kind == ErrorRemote {
+			native.DefiniteNoEffect = false
+			native.OutcomeUnknown = true
+		}
 		return Session{}, err
 	}
 	return Session{ID: sessionID, ConfigOptions: result.ConfigOptions, Modes: result.Modes, Models: result.Models}, nil

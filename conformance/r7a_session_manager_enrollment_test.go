@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -53,7 +52,7 @@ func TestR7ASessionManagerEnrollsExactExistingConversation(t *testing.T) {
 	harness.installBundle(t, project, manifestPath)
 
 	// Keep a newer decoy in the same workspace. Enrollment must consume the
-	// complete catalog and resume the exact hashed selection, not the newest
+	// complete catalog and resume the exact selected native ID, not the newest
 	// conversation or a replacement.
 	targetThread := createExternalCodexConversation(t, fakeCodex, project, harness.env, "fixture-model", "medium", "target")
 	decoyThread := createExternalCodexConversation(t, fakeCodex, project, harness.env, "fixture-model", "low", "decoy")
@@ -92,17 +91,7 @@ func TestR7ASessionManagerEnrollsExactExistingConversation(t *testing.T) {
 	api := harness.api(t, project)
 	waitServiceAvailability(t, api, api.operator(), serviceID, "ready")
 
-	referenceCommand := exec.Command(managerBinary, "reference", "codex", targetThread)
-	referenceCommand.Dir, referenceCommand.Env = project, harness.env
-	referenceOutput, err := referenceCommand.CombinedOutput()
-	if err != nil {
-		t.Fatalf("derive public native reference: %v\n%s", err, referenceOutput)
-	}
-	reference := strings.TrimSpace(string(referenceOutput))
-	if len(reference) != len("sha256:")+64 || !strings.HasPrefix(reference, "sha256:") || strings.Contains(reference, targetThread) {
-		t.Fatalf("invalid public native reference %q", reference)
-	}
-	enrollInput, err := json.Marshal(map[string]any{"harness_id": "codex", "profile_id": "default", "native_conversation_ref": reference})
+	enrollInput, err := json.Marshal(map[string]any{"harness_id": "codex", "profile_id": "default", "native_conversation_id": targetThread})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,9 +100,6 @@ func TestR7ASessionManagerEnrollsExactExistingConversation(t *testing.T) {
 	if enrollErr != nil {
 		ledger, _ := os.ReadFile(filepath.Join(codexHome, "ledger.ndjson"))
 		t.Fatalf("enroll existing conversation: %v\n%s\nfixture ledger:\n%s", enrollErr, enrollOutput, ledger)
-	}
-	if bytes.Contains(enrollOutput, []byte(targetThread)) || bytes.Contains(enrollOutput, []byte(decoyThread)) {
-		t.Fatalf("worker.enroll public command leaked a raw native locator: %s", enrollOutput)
 	}
 	enrollEnvelope := decodeObject(t, enrollOutput)
 	enrollCommand := serviceCommandDocument(t, enrollEnvelope)
@@ -125,6 +111,7 @@ func TestR7ASessionManagerEnrollsExactExistingConversation(t *testing.T) {
 	effective, _ := enrollResult["effective_settings"].(map[string]any)
 	if enrollCommand["state"] != "succeeded" || bindingID == "" || memberID == "" || !revisionOK ||
 		enrollResult["controller_state"] != "ready" || enrollResult["attachment_state"] != "online" ||
+		enrollResult["native_conversation_id"] != targetThread ||
 		requested["model"] != "fixture-model" || requested["reasoning_effort"] != "medium" ||
 		effective["model"] != "fixture-model" || effective["reasoning_effort"] != "medium" {
 		t.Fatalf("enrollment did not adopt exact native settings and evidence: %#v", enrollEnvelope)
@@ -143,22 +130,19 @@ func TestR7ASessionManagerEnrollsExactExistingConversation(t *testing.T) {
 	inspectedEffective, _ := inspected["effective_settings"].(map[string]any)
 	if inspected["binding_id"] != bindingID || inspected["member_id"] != memberID || inspected["revision"] != enrollResult["revision"] ||
 		inspected["controller_state"] != "ready" || inspected["attachment_state"] != "online" ||
+		inspected["native_conversation_id"] != targetThread ||
 		inspectedRequested["reasoning_effort"] != "medium" || inspectedEffective["reasoning_effort"] != "medium" {
 		t.Fatalf("enrolled identity/evidence was not stable: result=%#v inspect=%#v", enrollResult, inspected)
 	}
 
 	// A live external writer is a definite no-effect refusal. The public
-	// failure still carries only the hash, and releasing that writer permits a
+	// failure identifies the exact native ID, and releasing that writer permits a
 	// later explicit enrollment instead of silently taking it over.
 	closeDecoyWriter := startExternalCodexWriter(t, fakeCodex, project, harness.env, decoyThread)
-	decoyReference := deriveNativeReference(t, managerBinary, project, harness.env, decoyThread)
-	busyInput, _ := json.Marshal(map[string]any{"harness_id": "codex", "profile_id": "default", "native_conversation_ref": decoyReference})
+	busyInput, _ := json.Marshal(map[string]any{"harness_id": "codex", "profile_id": "default", "native_conversation_id": decoyThread})
 	resumesBeforeBusy := countFixtureThreadEvents(t, codexHome, "thread_resumed", decoyThread)
 	busyOutput, _ := harness.runResult(project, "service", "invoke", serviceID, "worker.enroll",
 		"--input", string(busyInput), "--idempotency-key", "r7a-enroll-busy", "--yes", "--json")
-	if bytes.Contains(busyOutput, []byte(decoyThread)) {
-		t.Fatalf("busy enrollment leaked a raw native locator: %s", busyOutput)
-	}
 	busyCommand := serviceCommandDocument(t, decodeObject(t, busyOutput))
 	if busyCommand["state"] != "failed" || busyCommand["terminal_code"] != "busy" ||
 		countFixtureThreadEvents(t, codexHome, "thread_resumed", decoyThread) != resumesBeforeBusy {
@@ -170,6 +154,7 @@ func TestR7ASessionManagerEnrollsExactExistingConversation(t *testing.T) {
 	retryCommand := serviceCommandDocument(t, decodeObject(t, retryOutput))
 	retryResult := serviceResultDocument(t, retryCommand)
 	if retryCommand["state"] != "succeeded" || retryResult["binding_id"] == bindingID || retryResult["member_id"] == memberID ||
+		retryResult["native_conversation_id"] != decoyThread ||
 		countFixtureEvents(t, codexHome, "thread_started") != 2 ||
 		countFixtureThreadEvents(t, codexHome, "thread_resumed", decoyThread) != resumesBeforeBusy+1 {
 		t.Fatalf("explicit enrollment retry did not adopt the released exact conversation: %#v", retryCommand)
@@ -266,17 +251,6 @@ func createExternalCodexConversation(t *testing.T, binary, directory string, env
 		t.Fatal("seed App Server did not release its writer")
 	}
 	return threadID
-}
-
-func deriveNativeReference(t *testing.T, binary, directory string, environment []string, threadID string) string {
-	t.Helper()
-	command := exec.Command(binary, "reference", "codex", threadID)
-	command.Dir, command.Env = directory, environment
-	output, err := command.CombinedOutput()
-	if err != nil {
-		t.Fatalf("derive public native reference: %v\n%s", err, output)
-	}
-	return strings.TrimSpace(string(output))
 }
 
 func countFixtureThreadEvents(t *testing.T, codexHome, kind, threadID string) int {

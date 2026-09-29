@@ -13,6 +13,9 @@ import (
 )
 
 func (manager *NativeManager) enrollOpenCode(ctx context.Context, request EnrollRequest, profile config.Profile) service.Outcome {
+	if !managedopencode.ValidSessionID(request.Input.NativeConversationID) {
+		return failure("context_mismatch", "the exact OpenCode conversation ID is invalid")
+	}
 	profile, err := manager.openCodeRuntime.Prepare(profile)
 	if err != nil {
 		return failure("setup_required", "the pinned OpenCode executable and Teamup project plugin are required")
@@ -32,14 +35,13 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 		}
 	}()
 	resolveCtx, cancelResolve := boundedContext(ctx, controllerStartupTimeout)
-	session, err := controller.ResolveSessionReference(resolveCtx, request.Input.NativeConversationRef)
+	session, err := controller.GetSession(resolveCtx, request.Input.NativeConversationID)
 	cancelResolve()
 	if err != nil {
-		var resolution *managedopencode.SessionResolutionError
-		if errors.As(err, &resolution) {
-			return failure("context_mismatch", "the OpenCode conversation reference was not found uniquely in this workspace")
+		if errors.Is(err, managedopencode.ErrSessionNotFound) {
+			return failure("context_mismatch", "the exact OpenCode conversation was not found")
 		}
-		return failure("provider_unavailable", "the OpenCode conversation catalog could not be read")
+		return failure("provider_unavailable", "the exact OpenCode conversation could not be read")
 	}
 	if session.Model == nil {
 		return failure("context_mismatch", "the selected OpenCode conversation has no native model setting")
@@ -58,7 +60,7 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 	requested := requestedOpenCodeSettings(profile)
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
-		AdapterID: managedopencode.AdapterID, AdapterVersion: config.OpenCodePinnedVersion,
+		AdapterID: managedopencode.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: managedopencode.SubjectNamespace, Workspace: profile.Workspace,
 		ProfileSnapshot: snapshot, NativeLocator: session.ID, RequestedSettings: requested,
 	})
@@ -147,7 +149,7 @@ func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRe
 	}
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
-		AdapterID: managedopencode.AdapterID, AdapterVersion: config.OpenCodePinnedVersion,
+		AdapterID: managedopencode.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: managedopencode.SubjectNamespace, Workspace: profile.Workspace, ProfileSnapshot: snapshot,
 	})
 	if err != nil {
@@ -231,9 +233,10 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
 	}
 	profile, err := decodeOpenCodeProfileSnapshot(binding.ProfileSnapshot)
-	if err != nil || profile.Workspace != binding.Workspace {
+	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored OpenCode worker profile is invalid")
 	}
+	profile.Workspace = manager.config.Workspace
 	if binding.RequestedSettings.Model == nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored OpenCode settings are incomplete")
 	}
@@ -388,7 +391,7 @@ func sameOpenCodeModel(observed, requested *managedopencode.ModelRef) bool {
 
 func decodeOpenCodeProfileSnapshot(raw json.RawMessage) (config.Profile, error) {
 	var snapshot profileSnapshot
-	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.Profile.Adapter != config.OpenCodeAdapterID || snapshot.Profile.SupportedVersion != config.OpenCodePinnedVersion {
+	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.Profile.Adapter != config.OpenCodeAdapterID {
 		return config.Profile{}, errors.New("invalid stored OpenCode profile snapshot")
 	}
 	return snapshot.Profile, nil

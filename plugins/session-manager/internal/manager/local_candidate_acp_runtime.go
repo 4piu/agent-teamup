@@ -17,23 +17,23 @@ import (
 
 var candidateACPDescriptors = map[string]CandidateACPDescriptor{
 	config.GrokAdapterID: {
-		AdapterID: config.GrokAdapterID, Version: config.GrokPinnedVersion,
+		AdapterID:        config.GrokAdapterID,
 		SubjectNamespace: grokacp.SubjectNamespace, Label: "Grok Build",
 		ConnectorName: "grok", DisplayName: "Grok Build",
 	},
 	config.KimiAdapterID: {
-		AdapterID: config.KimiAdapterID, Version: config.KimiPinnedVersion,
+		AdapterID:        config.KimiAdapterID,
 		SubjectNamespace: kimiacp.SubjectNamespace, Label: "Kimi Code",
 		ConnectorName: "kimi", DisplayName: "Kimi Code",
 	},
 	config.QwenAdapterID: {
-		AdapterID: config.QwenAdapterID, Version: config.QwenPinnedVersion,
+		AdapterID:        config.QwenAdapterID,
 		SubjectNamespace: qwenacp.SubjectNamespace, Label: "Qwen Code",
 		ConnectorName: "qwen", DisplayName: "Qwen Code",
 	},
 }
 
-// LocalCandidateACPRuntime owns one exact-version candidate ACP child and one
+// LocalCandidateACPRuntime owns one candidate ACP child and one
 // private Teamup MCP bridge per binding. It remains behind the explicit
 // candidate constructor until the corresponding authenticated gate passes.
 type LocalCandidateACPRuntime struct {
@@ -60,8 +60,8 @@ func (runtime *LocalCandidateACPRuntime) Descriptor() CandidateACPDescriptor {
 }
 
 func (runtime *LocalCandidateACPRuntime) Prepare(profile config.Profile) (config.Profile, error) {
-	if profile.Adapter != runtime.descriptor.AdapterID || profile.SupportedVersion != runtime.descriptor.Version {
-		return config.Profile{}, errors.New("matching pinned candidate ACP profile is required")
+	if profile.Adapter != runtime.descriptor.AdapterID {
+		return config.Profile{}, errors.New("matching candidate ACP profile is required")
 	}
 	var binary *string
 	var fallback string
@@ -96,9 +96,9 @@ func (runtime *LocalCandidateACPRuntime) OpenBridge(ctx context.Context, profile
 }
 
 func (runtime *LocalCandidateACPRuntime) Launch(ctx context.Context, profile config.Profile) (CopilotController, error) {
-	if profile.Adapter != runtime.descriptor.AdapterID || profile.SupportedVersion != runtime.descriptor.Version ||
+	if profile.Adapter != runtime.descriptor.AdapterID ||
 		profile.Model == "" || profile.ReasoningEffort == "" || profile.Sandbox != "danger-full-access" || profile.ApprovalPolicy != "never" {
-		return nil, errors.New("complete pinned full-access candidate ACP profile is required")
+		return nil, errors.New("complete full-access candidate ACP profile is required")
 	}
 	switch profile.Adapter {
 	case config.GrokAdapterID:

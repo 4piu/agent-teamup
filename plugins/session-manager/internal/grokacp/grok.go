@@ -57,7 +57,6 @@ type MCPServer = copilotacp.MCPServer
 type Session = copilotacp.Session
 type SessionInfo = copilotacp.SessionInfo
 type PromptResult = copilotacp.PromptResult
-type SessionResolutionError = copilotacp.SessionResolutionError
 
 // Probe performs only version and ACP initialize. It does not authenticate or
 // create, load, prompt, or modify a native session.
@@ -74,14 +73,7 @@ func Probe(ctx context.Context, options ProbeOptions) (Observation, error) {
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	version, err := executableVersion(probeCtx, options)
-	if err != nil {
-		return Observation{}, err
-	}
-	want := "grok " + PinnedVersion + " (" + PinnedBuild + ")"
-	if version != want {
-		return Observation{}, fmt.Errorf("Grok CLI version must be exactly %s (got %s)", want, version)
-	}
+	version, _ := executableVersion(probeCtx, options)
 	inner, err := copilotacp.Launch(probeCtx, copilotacp.LaunchOptions{
 		Executable: options.Executable, Args: append(append([]string(nil), options.ArgumentPrefix...), "agent", "--no-leader", "stdio"),
 		Directory: options.Directory, Environment: append([]string(nil), options.Environment...),
@@ -141,7 +133,7 @@ func (controller *Controller) Initialize(ctx context.Context) (copilotacp.Capabi
 }
 
 func validateCapabilities(value copilotacp.Capabilities) error {
-	if value.ProtocolVersion != 1 || value.MetadataVersion != PinnedVersion || value.AgentName != "" || value.AgentVersion != "" ||
+	if value.ProtocolVersion != 1 || value.AgentName != "" || value.AgentVersion != "" ||
 		!value.LoadSession || !value.HTTPMCP || !value.SSEMCP || value.ImagePrompt || value.AudioPrompt || !value.EmbeddedContext ||
 		!value.CloseSession || !value.ListSessions || !value.ResumeSession || len(value.AuthMethods) != 1 || value.AuthMethods[0] != "grok.com" ||
 		!value.Extensions["grokShell"] || !value.Extensions["x.ai/mcp/sdk"] || !value.Extensions["x.ai/pluginDirs"] {
@@ -161,16 +153,6 @@ func (controller *Controller) NewSession(ctx context.Context, cwd string, server
 func (controller *Controller) LoadSession(ctx context.Context, cwd, sessionID string, servers []MCPServer) (Session, error) {
 	return controller.inner.LoadSession(ctx, cwd, sessionID, servers)
 }
-func (controller *Controller) ResolveSessionReference(ctx context.Context, cwd, reference string) (SessionInfo, error) {
-	return controller.inner.ResolveSessionReferenceFor(ctx, cwd, reference, AdapterID, SubjectNamespace)
-}
-func NativeConversationReference(sessionID string) (string, error) {
-	return copilotacp.NativeConversationReferenceFor(AdapterID, SubjectNamespace, sessionID)
-}
-func AsSessionResolutionError(err error) (*SessionResolutionError, bool) {
-	return copilotacp.AsSessionResolutionError(err)
-}
-
 func (controller *Controller) Prompt(ctx context.Context, sessionID, text string) (PromptResult, error) {
 	return controller.inner.Prompt(ctx, sessionID, text)
 }

@@ -110,7 +110,7 @@ func (runtime *LocalCodexRuntime) PublishAttach(profile config.Profile, bindingI
 }
 
 func (runtime *LocalCodexRuntime) ProxyConfig(profile config.Profile, bindingID, lifecycleSocket, driverSocket string) (map[string]any, error) {
-	return CodexProxyConfig(runtime.managerExecutable, profile.TeamupBinary, profile.CodexBinary, profile.Workspace, bindingID, lifecycleSocket, driverSocket, profile.SupportedVersion)
+	return CodexProxyConfig(runtime.managerExecutable, profile.TeamupBinary, profile.CodexBinary, profile.Workspace, bindingID, lifecycleSocket, driverSocket)
 }
 
 func (runtime *LocalCodexRuntime) OpenControl(bindingID string) (CodexControlPlane, error) {

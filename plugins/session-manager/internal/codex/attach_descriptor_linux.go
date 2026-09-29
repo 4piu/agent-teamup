@@ -70,8 +70,8 @@ func (registry *AttachRegistry) Publish(bindingID, socketPath, codexBinary, code
 	if err := validateAttachExecutable(codexBinary); err != nil {
 		return nil, err
 	}
-	if !validExactVersion(codexVersion) || validateCanonicalDirectory(workspace) != nil {
-		return nil, errors.New("exact Codex version and canonical workspace are required")
+	if validateCanonicalDirectory(workspace) != nil {
+		return nil, errors.New("canonical workspace is required")
 	}
 	if err := registry.ensureRoot(); err != nil {
 		return nil, err
@@ -209,7 +209,7 @@ func loadAttachDescriptorFile(path string, validateLive bool) (AttachDescriptor,
 	if err != nil {
 		return AttachDescriptor{}, err
 	}
-	if descriptor.ManagerPID <= 1 || !validExactVersion(descriptor.CodexVersion) || validateAttachExecutable(descriptor.CodexBinary) != nil ||
+	if descriptor.ManagerPID <= 1 || validateAttachExecutable(descriptor.CodexBinary) != nil ||
 		validateCanonicalDirectory(descriptor.Workspace) != nil {
 		return AttachDescriptor{}, errors.New("attach descriptor is invalid")
 	}

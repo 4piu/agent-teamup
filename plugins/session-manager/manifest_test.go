@@ -20,6 +20,11 @@ func TestManifestDeclaresNarrowOperatorCatalog(t *testing.T) {
 			Version        int      `json:"version"`
 			Destructive    bool     `json:"destructive"`
 			AllowedCallers []string `json:"allowed_callers"`
+			InputSchema    struct {
+				Properties map[string]struct {
+					Enum []string `json:"enum"`
+				} `json:"properties"`
+			} `json:"input_schema"`
 		} `json:"operations"`
 	}
 	if err := json.Unmarshal(data, &document); err != nil {
@@ -33,8 +38,11 @@ func TestManifestDeclaresNarrowOperatorCatalog(t *testing.T) {
 	for _, operation := range document.Operations {
 		got = append(got, operation.ID)
 		wantVersion := 1
-		if operation.ID == "worker.spawn" || operation.ID == "worker.enroll" {
+		if operation.ID == "worker.spawn" {
 			wantVersion = 2
+		}
+		if operation.ID == "worker.enroll" {
+			wantVersion = 3
 		}
 		if operation.Version != wantVersion || len(operation.AllowedCallers) != 1 || operation.AllowedCallers[0] != "operator" {
 			t.Fatalf("operation authority = %#v", operation)
@@ -42,6 +50,21 @@ func TestManifestDeclaresNarrowOperatorCatalog(t *testing.T) {
 		wantDestructive := operation.ID == "worker.spawn" || operation.ID == "worker.enroll" || operation.ID == "worker.configure" || operation.ID == "controller.acquire" || operation.ID == "controller.release"
 		if operation.Destructive != wantDestructive {
 			t.Fatalf("operation destructive flag = %#v", operation)
+		}
+		if operation.ID == "worker.spawn" || operation.ID == "worker.enroll" {
+			harnesses := operation.InputSchema.Properties["harness_id"].Enum
+			wantHarnesses := []string{"codex", "claude", "copilot", "opencode"}
+			if operation.ID == "worker.enroll" {
+				wantHarnesses = []string{"codex", "copilot", "opencode"}
+			}
+			if len(harnesses) != len(wantHarnesses) {
+				t.Fatalf("%s harnesses = %v", operation.ID, harnesses)
+			}
+			for index := range wantHarnesses {
+				if harnesses[index] != wantHarnesses[index] {
+					t.Fatalf("%s harnesses = %v", operation.ID, harnesses)
+				}
+			}
 		}
 	}
 	sort.Strings(got)

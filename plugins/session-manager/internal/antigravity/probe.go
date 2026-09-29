@@ -61,9 +61,6 @@ func Probe(ctx context.Context, options ProbeOptions) (Observation, error) {
 		return Observation{}, fmt.Errorf("read Antigravity version: %w", err)
 	}
 	version := strings.TrimSpace(versionOutput)
-	if version != PinnedVersion {
-		return Observation{}, fmt.Errorf("Antigravity CLI version must be exactly %s (got %s)", PinnedVersion, version)
-	}
 	help, err := runBounded(probeCtx, options, 128<<10, "--help")
 	if err != nil {
 		return Observation{}, fmt.Errorf("read Antigravity help: %w", err)

@@ -43,7 +43,6 @@ func TestCopilotArgumentsRejectIncompleteOrNarrowProfile(t *testing.T) {
 	}
 	for name, mutate := range map[string]func(*config.Profile){
 		"adapter":  func(value *config.Profile) { value.Adapter = config.CodexAdapterID },
-		"version":  func(value *config.Profile) { value.SupportedVersion = "latest" },
 		"model":    func(value *config.Profile) { value.Model = "" },
 		"effort":   func(value *config.Profile) { value.ReasoningEffort = "" },
 		"sandbox":  func(value *config.Profile) { value.Sandbox = "read-only" },

@@ -22,7 +22,7 @@ func RunManagedHold(ctx context.Context, input io.Reader, output io.Writer, sess
 
 func managedBootstrapProfile() connectorchat.Profile {
 	return connectorchat.Profile{
-		AdapterID: "copilot-acp", AdapterVersion: "1.0.86", SubjectNamespace: SubjectNamespace,
+		AdapterID: "copilot-acp", AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 		DisplayPrefix: "Copilot", Description: "GitHub Copilot CLI managed ACP conversation",
 	}
 }

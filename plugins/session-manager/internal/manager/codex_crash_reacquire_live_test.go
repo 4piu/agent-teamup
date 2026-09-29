@@ -32,7 +32,6 @@ const codexFullCrashHelperEnvironment = "TEAMUP_TEST_CODEX_FULL_CRASH_HELPER"
 type codexFullCrashIdentity struct {
 	BindingID       string `json:"binding_id"`
 	NativeID        string `json:"native_id"`
-	NativeRef       string `json:"native_ref"`
 	MemberID        string `json:"member_id"`
 	Revision        int64  `json:"revision"`
 	AppServerPID    int    `json:"app_server_pid"`
@@ -208,7 +207,10 @@ func TestLiveCodexManagerCrashReacquire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager := newCodexVersionConformanceManager(t, state, document, runtime, expectedVersion)
+	manager, err := NewNativeManager(state, document, runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer manager.CloseOwned(context.Background())
 	gateCtx, cancelGate := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancelGate()
@@ -226,7 +228,7 @@ func TestLiveCodexManagerCrashReacquire(t *testing.T) {
 		CommandID: "cmd_codex_full_crash_acquire", InputDigest: testDigest("codex-full-crash-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: identity.BindingID, ExpectedRevision: reconciled.Revision},
 	}))
-	if acquired.NativeConversationRef == nil || *acquired.NativeConversationRef != identity.NativeRef || acquired.MemberID == nil || *acquired.MemberID != identity.MemberID {
+	if acquired.NativeConversationID == nil || *acquired.NativeConversationID != identity.NativeID || acquired.MemberID == nil || *acquired.MemberID != identity.MemberID {
 		t.Fatalf("crash reacquire changed identity: before=%+v after=%+v", identity, acquired)
 	}
 	afterCrashDescriptor, err := registry.Load(identity.BindingID)
@@ -268,14 +270,17 @@ func TestCodexFullCrashOwnerHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager := newCodexVersionConformanceManager(t, state, document, runtime, expectedVersion)
+	manager, err := NewNativeManager(state, document, runtime)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	managed := successfulProjection(t, manager.Spawn(ctx, SpawnRequest{
 		CommandID: "cmd_codex_full_crash_spawn", InputDigest: testDigest("codex-full-crash-spawn"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "codex-crash-live"},
 	}))
-	if managed.MemberID == nil || managed.NativeConversationRef == nil {
+	if managed.MemberID == nil || managed.NativeConversationID == nil {
 		t.Fatalf("full crash spawn omitted identity: %+v", managed)
 	}
 	binding, err := state.Get(ctx, managed.BindingID)
@@ -300,8 +305,11 @@ func TestCodexFullCrashOwnerHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if managed.NativeConversationID == nil || *managed.NativeConversationID != binding.NativeLocator {
+		t.Fatal("managed projection did not retain the exact native conversation ID")
+	}
 	identity := codexFullCrashIdentity{
-		BindingID: managed.BindingID, NativeID: binding.NativeLocator, NativeRef: *managed.NativeConversationRef, MemberID: *managed.MemberID,
+		BindingID: managed.BindingID, NativeID: binding.NativeLocator, MemberID: *managed.MemberID,
 		Revision: managed.Revision, AppServerPID: controller.ProcessID(), ProxyPID: proxyPID,
 		SocketPath: controller.UnixSocketPath(), ControlDir: plane.directory,
 		LifecycleSocket: plane.lifecycle.Path(), DriverSocket: plane.driver.Path(),
@@ -373,7 +381,7 @@ func bindingProxyPID(executable, bindingID string) (int, error) {
 
 func validateFullCrashIdentity(t *testing.T, identity codexFullCrashIdentity) {
 	t.Helper()
-	if !strings.HasPrefix(identity.BindingID, "bnd_") || !codex.ValidThreadID(identity.NativeID) || !strings.HasPrefix(identity.NativeRef, "sha256:") || identity.MemberID == "" ||
+	if !strings.HasPrefix(identity.BindingID, "bnd_") || !codex.ValidThreadID(identity.NativeID) || identity.MemberID == "" ||
 		identity.Revision <= 0 || identity.AppServerPID <= 1 || identity.ProxyPID <= 1 || identity.AppServerPID == identity.ProxyPID ||
 		identity.SocketPath == "" || identity.ControlDir == "" || identity.LifecycleSocket == "" || identity.DriverSocket == "" {
 		t.Fatalf("invalid full crash helper identity: %+v", identity)

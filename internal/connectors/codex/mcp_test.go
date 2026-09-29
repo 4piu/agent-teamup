@@ -12,20 +12,10 @@ import (
 const testThreadID = "123e4567-e89b-12d3-a456-426614174000"
 
 func TestManagedBootstrapProfileIsSeparateFromBYOC(t *testing.T) {
-	for _, version := range []string{"0.153.4", "0.154.0"} {
-		profile, err := managedBootstrapProfile(version)
-		if err != nil {
-			t.Fatalf("managed profile %s: %v", version, err)
-		}
-		if profile.AdapterID != ManagedAdapterID || profile.AdapterVersion != version ||
-			profile.SubjectNamespace != ManagedSubjectNamespace || profile.AdapterID == AdapterID {
-			t.Fatalf("managed profile = %+v", profile)
-		}
-	}
-	for _, unsupported := range []string{"", "0.153.5", "1", "0.154.0-dev"} {
-		if _, err := managedBootstrapProfile(unsupported); err == nil {
-			t.Fatalf("accepted unsupported managed version %q", unsupported)
-		}
+	profile := managedBootstrapProfile()
+	if profile.AdapterID != ManagedAdapterID || profile.AdapterVersion != AdapterVersion ||
+		profile.SubjectNamespace != ManagedSubjectNamespace || profile.AdapterID == AdapterID {
+		t.Fatalf("managed profile = %+v", profile)
 	}
 }
 

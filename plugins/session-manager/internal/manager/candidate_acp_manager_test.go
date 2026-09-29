@@ -93,16 +93,13 @@ func TestCandidateACPManagerEnrollsExactDomainReference(t *testing.T) {
 	for _, adapter := range []string{config.GrokAdapterID, config.KimiAdapterID, config.QwenAdapterID} {
 		t.Run(adapter, func(t *testing.T) {
 			manager, _, runtime := candidateACPManagerFixture(t, adapter, true)
-			reference, err := copilotacp.NativeConversationReferenceFor(runtime.descriptor.AdapterID, runtime.descriptor.SubjectNamespace, copilotFixtureSession)
-			if err != nil {
-				t.Fatal(err)
-			}
+			reference := copilotFixtureSession
 			managed := successfulProjection(t, manager.Enroll(context.Background(), EnrollRequest{
 				CommandID: testCommand, InputDigest: testDigest(adapter + "-enroll"),
-				Input: operations.EnrollInput{HarnessID: "candidate", ProfileID: "candidate", NativeConversationRef: reference},
+				Input: operations.EnrollInput{HarnessID: "candidate", ProfileID: "candidate", NativeConversationID: reference},
 			}))
 			controller := runtime.controllers[0]
-			if managed.NativeConversationRef == nil || *managed.NativeConversationRef != reference || controller.resolveRef != reference || controller.newCalls != 0 || len(controller.loads) != 2 || runtime.configured != 1 {
+			if managed.NativeConversationID == nil || *managed.NativeConversationID != reference || controller.resolveRef != "" || controller.newCalls != 0 || len(controller.loads) != 2 || runtime.configured != 1 {
 				t.Fatalf("managed=%+v controller=%+v runtime=%+v", managed, controller, runtime)
 			}
 		})

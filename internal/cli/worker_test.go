@@ -25,6 +25,9 @@ func TestWorkerCommandGrammarAndNonInteractiveGate(t *testing.T) {
 }
 
 func TestWorkerChoicesUseAdvertisedCatalogAndAllowProviderDefaultForUnverifiedHarness(t *testing.T) {
+	if supportsWorkerEnrollment("claude") || !supportsWorkerEnrollment("codex") || !supportsWorkerEnrollment("copilot") || !supportsWorkerEnrollment("opencode") {
+		t.Fatal("enrollment menu diverges from the supported exact-resume adapters")
+	}
 	reason := "model and effort cannot be enumerated"
 	options := workerOptions{ObservedAt: "2026-09-25T00:00:00Z", Harnesses: []workerHarnessOption{
 		{HarnessID: "codex", AvailabilityCode: "ready", ModelSelection: "catalog", Models: []workerModelOption{{Model: "luna", ReasoningEfforts: []string{"low", "high"}}, {Model: "sol", ReasoningEfforts: []string{"medium"}}}},
@@ -44,11 +47,11 @@ func TestWorkerChoicesUseAdvertisedCatalogAndAllowProviderDefaultForUnverifiedHa
 	}
 	command = workerCommand{verb: "enroll"}
 	output.Reset()
-	if err := promptWorkerChoices(&command, options, bufio.NewReader(strings.NewReader("2\nteam\n")), &output); err != nil {
+	if err := promptWorkerChoices(&command, options, bufio.NewReader(strings.NewReader("1\n0\n")), &output); err != nil {
 		t.Fatal(err)
 	}
-	if command.harness != "claude" || command.profile != "team" || command.model != "" {
-		t.Fatalf("preset choices = %#v", command)
+	if command.harness != "codex" || command.profile != "" || command.model != "" || strings.Contains(output.String(), "claude") {
+		t.Fatalf("enrollment choices = %#v output=%q", command, output.String())
 	}
 	command = workerCommand{verb: "spawn"}
 	output.Reset()

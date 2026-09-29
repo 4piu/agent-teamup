@@ -27,8 +27,8 @@ func NewLocalCursorRuntime(environment []string) *LocalCursorRuntime {
 }
 
 func (runtime *LocalCursorRuntime) Prepare(profile config.Profile) (config.Profile, error) {
-	if profile.Adapter != config.CursorAdapterID || profile.SupportedVersion != config.CursorPinnedVersion {
-		return config.Profile{}, errors.New("pinned Cursor profile is required")
+	if profile.Adapter != config.CursorAdapterID {
+		return config.Profile{}, errors.New("Cursor profile is required")
 	}
 	var err error
 	if profile.CursorBinary == "" {
@@ -71,8 +71,8 @@ func (runtime *LocalCursorRuntime) Launch(ctx context.Context, profile config.Pr
 }
 
 func cursorArguments(profile config.Profile) ([]string, error) {
-	if profile.Adapter != config.CursorAdapterID || profile.SupportedVersion != config.CursorPinnedVersion || profile.Model == "" || profile.ReasoningEffort == "" {
-		return nil, errors.New("complete pinned Cursor profile is required")
+	if profile.Adapter != config.CursorAdapterID || profile.Model == "" || profile.ReasoningEffort == "" {
+		return nil, errors.New("complete Cursor profile is required")
 	}
 	if profile.Sandbox != "danger-full-access" || profile.ApprovalPolicy != "never" {
 		return nil, errors.New("Cursor managed v1 requires the disclosed full-access profile")

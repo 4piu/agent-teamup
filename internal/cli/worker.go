@@ -30,8 +30,8 @@ type workerModelOption struct {
 }
 
 type workerCommand struct {
-	verb, harness, model, effort, profile, reference string
-	json, yes                                        bool
+	verb, harness, model, effort, profile, nativeID string
+	json, yes                                       bool
 }
 
 func runWorker(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -64,18 +64,21 @@ func runWorker(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return pluginUsageError(stderr, false, err.Error())
 		}
 	}
-	if command.verb == "enroll" && command.reference == "" {
+	if command.verb == "enroll" && !supportsWorkerEnrollment(command.harness) {
+		return pluginUsageError(stderr, command.json, "exact enrollment is not supported by this harness")
+	}
+	if command.verb == "enroll" && command.nativeID == "" {
 		if command.json || !interactive {
-			return pluginUsageError(stderr, command.json, "--reference is required for non-interactive enrollment")
+			return pluginUsageError(stderr, command.json, "--native-id is required for non-interactive enrollment")
 		}
-		_, _ = fmt.Fprint(stdout, "Exact existing native conversation reference: ")
+		_, _ = fmt.Fprint(stdout, "Exact existing native conversation ID: ")
 		line, err := reader.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
-			return pluginUsageError(stderr, false, "could not read native conversation reference")
+			return pluginUsageError(stderr, false, "could not read native conversation ID")
 		}
-		command.reference = strings.TrimSpace(line)
-		if command.reference == "" {
-			return pluginUsageError(stderr, false, "native conversation reference is required")
+		command.nativeID = strings.TrimSpace(line)
+		if command.nativeID == "" {
+			return pluginUsageError(stderr, false, "native conversation ID is required")
 		}
 	}
 	if !command.yes && !interactive {
@@ -92,7 +95,7 @@ func runWorker(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		input["profile_id"] = command.profile
 	}
 	if command.verb == "enroll" {
-		input["native_conversation_ref"] = command.reference
+		input["native_conversation_id"] = command.nativeID
 	}
 	encoded, err := json.Marshal(input)
 	if err != nil {
@@ -109,7 +112,7 @@ func runWorker(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func parseWorkerCommand(args []string) (workerCommand, error) {
-	usage := "usage: teamup worker options [--harness ID] [--json] | spawn [--harness ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json] | enroll [--harness ID] [--reference REF] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]"
+	usage := "usage: teamup worker options [--harness ID] [--json] | spawn [--harness ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json] | enroll [--harness ID] [--native-id ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]"
 	if len(args) == 0 {
 		return workerCommand{}, errors.New(usage)
 	}
@@ -129,7 +132,7 @@ func parseWorkerCommand(args []string) (workerCommand, error) {
 			command.json = true
 		case "--yes":
 			command.yes = true
-		case "--harness", "--model", "--effort", "--profile", "--reference":
+		case "--harness", "--model", "--effort", "--profile", "--native-id":
 			if index+1 == len(args) || strings.HasPrefix(args[index+1], "--") {
 				return workerCommand{}, fmt.Errorf("%s requires one value", flag)
 			}
@@ -147,20 +150,20 @@ func parseWorkerCommand(args []string) (workerCommand, error) {
 				command.effort = value
 			case "--profile":
 				command.profile = value
-			case "--reference":
-				command.reference = value
+			case "--native-id":
+				command.nativeID = value
 			}
 		default:
 			return workerCommand{}, errors.New(usage)
 		}
 	}
-	if command.verb == "options" && (command.model != "" || command.effort != "" || command.profile != "" || command.reference != "" || command.yes) {
+	if command.verb == "options" && (command.model != "" || command.effort != "" || command.profile != "" || command.nativeID != "" || command.yes) {
 		return workerCommand{}, errors.New(usage)
 	}
-	if command.verb == "spawn" && command.reference != "" {
+	if command.verb == "spawn" && command.nativeID != "" {
 		return workerCommand{}, errors.New(usage)
 	}
-	for _, value := range []string{command.harness, command.model, command.effort, command.profile, command.reference} {
+	for _, value := range []string{command.harness, command.model, command.effort, command.profile, command.nativeID} {
 		if strings.TrimSpace(value) != value || strings.IndexByte(value, 0) >= 0 {
 			return workerCommand{}, errors.New("worker choices must be non-empty canonical values")
 		}
@@ -208,6 +211,9 @@ func promptWorkerChoices(command *workerCommand, options workerOptions, reader *
 	selectable := make([]workerHarnessOption, 0, len(options.Harnesses))
 	_, _ = fmt.Fprintf(stdout, "Choose a harness (choices observed at %s):\n", options.ObservedAt)
 	for _, harness := range options.Harnesses {
+		if command.verb == "enroll" && !supportsWorkerEnrollment(harness.HarnessID) {
+			continue
+		}
 		usable := harness.AvailabilityCode == "ready" && harness.ModelSelection != "unavailable" || harness.AvailabilityCode == "unverified" && harness.ModelSelection == "unavailable"
 		label := "unavailable"
 		if usable {
@@ -292,6 +298,15 @@ func promptWorkerChoices(command *workerCommand, options workerOptions, reader *
 		}
 	}
 	return nil
+}
+
+func supportsWorkerEnrollment(harnessID string) bool {
+	switch harnessID {
+	case "codex", "copilot", "opencode":
+		return true
+	default:
+		return false
+	}
 }
 
 func promptWorkerIndex(reader *bufio.Reader, output io.Writer, maximum int, label string) (int, error) {

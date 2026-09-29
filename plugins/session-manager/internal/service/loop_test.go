@@ -26,7 +26,7 @@ func TestPublishedCatalogMatchesCurrentManagerOperations(t *testing.T) {
 	want := map[string]int{
 		"worker.spawn-options":     1,
 		"worker.spawn":             2,
-		"worker.enroll":            2,
+		"worker.enroll":            3,
 		"worker.list":              1,
 		"worker.inspect":           1,
 		"worker.configure-options": 1,

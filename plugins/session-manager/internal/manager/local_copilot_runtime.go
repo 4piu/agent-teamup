@@ -29,8 +29,8 @@ func NewLocalCopilotRuntime(environment []string) *LocalCopilotRuntime {
 }
 
 func (runtime *LocalCopilotRuntime) Prepare(profile config.Profile) (config.Profile, error) {
-	if profile.Adapter != config.CopilotAdapterID || profile.SupportedVersion != config.CopilotPinnedVersion {
-		return config.Profile{}, errors.New("pinned Copilot profile is required")
+	if profile.Adapter != config.CopilotAdapterID {
+		return config.Profile{}, errors.New("Copilot profile is required")
 	}
 	var err error
 	profile.CopilotBinary, err = resolveExecutable(profile.CopilotBinary, "copilot")
@@ -70,8 +70,8 @@ func (runtime *LocalCopilotRuntime) Launch(ctx context.Context, profile config.P
 }
 
 func copilotArguments(profile config.Profile) ([]string, error) {
-	if profile.Adapter != config.CopilotAdapterID || profile.SupportedVersion != config.CopilotPinnedVersion || (profile.Model == "") != (profile.ReasoningEffort == "") {
-		return nil, errors.New("complete pinned Copilot profile is required")
+	if profile.Adapter != config.CopilotAdapterID || (profile.Model == "") != (profile.ReasoningEffort == "") {
+		return nil, errors.New("complete Copilot profile is required")
 	}
 	if profile.Sandbox != "danger-full-access" || profile.ApprovalPolicy != "never" {
 		return nil, errors.New("Copilot managed v1 requires the disclosed full-access profile")

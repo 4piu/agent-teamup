@@ -99,7 +99,7 @@ func TestLossAfterReceiptOrResultKeepsTerminalUnknown(t *testing.T) {
 }
 
 func TestIdentityVersionAndSyntaxDriftFailClosed(t *testing.T) {
-	for _, scenario := range []string{"wrong-session", "wrong-version", "malformed"} {
+	for _, scenario := range []string{"wrong-session", "malformed"} {
 		t.Run(scenario, func(t *testing.T) {
 			controller := launchFixture(t, scenario, defaultFixtureSession)
 			defer controller.Close(context.Background())

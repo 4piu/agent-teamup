@@ -47,17 +47,18 @@ func TestStrictInputsAndCanonicalDigest(t *testing.T) {
 }
 
 func TestDecodeEnrollStrict(t *testing.T) {
-	reference := "sha256:" + strings.Repeat("a", 64)
-	input, digest, err := DecodeEnroll(json.RawMessage(`{"harness_id":"codex","profile_id":"default","native_conversation_ref":"` + reference + `"}`))
-	if err != nil || input.HarnessID != "codex" || input.ProfileID != "default" || input.NativeConversationRef != reference || len(digest) != 64 {
+	reference := "00000000-0000-7000-8000-000000000002"
+	input, digest, err := DecodeEnroll(json.RawMessage(`{"harness_id":"codex","profile_id":"default","native_conversation_id":"` + reference + `"}`))
+	if err != nil || input.HarnessID != "codex" || input.ProfileID != "default" || input.NativeConversationID != reference || len(digest) != 64 {
 		t.Fatalf("input=%+v digest=%q err=%v", input, digest, err)
 	}
 	for _, raw := range []string{
 		`{}`,
-		`{"harness_id":"codex","profile_id":"Default","native_conversation_ref":"` + reference + `"}`,
-		`{"harness_id":"codex","native_conversation_ref":"sha256:abc"}`,
-		`{"harness_id":"codex","native_conversation_ref":"sha256:` + strings.Repeat("A", 64) + `"}`,
-		`{"harness_id":"codex","native_conversation_ref":"` + reference + `","native_conversation_id":"secret"}`,
+		`{"harness_id":"codex","profile_id":"Default","native_conversation_id":"` + reference + `"}`,
+		`{"harness_id":"codex","native_conversation_id":""}`,
+		`{"harness_id":"codex","native_conversation_id":" bad"}`,
+		`{"harness_id":"codex","native_conversation_id":"` + strings.Repeat("a", 257) + `"}`,
+		`{"harness_id":"codex","native_conversation_id":"` + reference + `","native_conversation_id":"secret"}`,
 	} {
 		if _, _, err := DecodeEnroll(json.RawMessage(raw)); err == nil {
 			t.Fatalf("invalid enrollment accepted: %s", raw)

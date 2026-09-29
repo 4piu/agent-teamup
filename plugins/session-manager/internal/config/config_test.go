@@ -129,7 +129,6 @@ func TestValidateRejectsUnsupportedOrInteractiveProfile(t *testing.T) {
 		Sandbox: "danger-full-access", ApprovalPolicy: "never",
 	}
 	tests := map[string]Profile{
-		"version":  func() Profile { value := valid; value.SupportedVersion = "latest"; return value }(),
 		"sandbox":  func() Profile { value := valid; value.Sandbox = "host-root"; return value }(),
 		"approval": func() Profile { value := valid; value.ApprovalPolicy = "on-request"; return value }(),
 		"model":    func() Profile { value := valid; value.Model = ""; return value }(),
@@ -146,7 +145,7 @@ func TestValidateRejectsUnsupportedOrInteractiveProfile(t *testing.T) {
 }
 
 func TestValidateAcceptsEveryExactConformedCodexVersion(t *testing.T) {
-	for _, version := range []string{CodexPinnedVersion, codexVersion01540} {
+	for _, version := range []string{CodexPinnedVersion, "0.154.0"} {
 		profile := Profile{
 			Adapter: CodexAdapterID, SupportedVersion: version,
 			Workspace: "/tmp/work", Model: "gpt-5.6-luna", ReasoningEffort: "low",
@@ -197,7 +196,6 @@ func TestValidatePinnedClaudeProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(*Profile){
-		"version":      func(value *Profile) { value.SupportedVersion = "latest" },
 		"codex binary": func(value *Profile) { value.CodexBinary = "/opt/codex" },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -234,7 +232,6 @@ func TestValidatePinnedCopilotProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(*Profile){
-		"version":       func(value *Profile) { value.SupportedVersion = "latest" },
 		"codex binary":  func(value *Profile) { value.CodexBinary = "/opt/codex" },
 		"claude binary": func(value *Profile) { value.ClaudeBinary = "/opt/claude" },
 	} {
@@ -260,7 +257,6 @@ func TestValidatePinnedCursorProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(*Profile){
-		"version":        func(value *Profile) { value.SupportedVersion = "latest" },
 		"codex binary":   func(value *Profile) { value.CodexBinary = "/opt/codex" },
 		"copilot binary": func(value *Profile) { value.CopilotBinary = "/opt/copilot" },
 	} {
@@ -303,8 +299,8 @@ func TestValidatePinnedCandidateACPProfiles(t *testing.T) {
 			invalid := profile
 			invalid.SupportedVersion = "latest"
 			document.Profiles[name] = invalid
-			if err := document.Validate(); err == nil {
-				t.Fatal("Validate accepted an unpinned candidate version")
+			if err := document.Validate(); err != nil {
+				t.Fatalf("version diagnostic rejected: %v", err)
 			}
 			invalid = profile
 			invalid.CodexBinary = "/opt/codex"
@@ -360,7 +356,6 @@ func TestValidatePinnedOpenCodeProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, mutate := range map[string]func(*Profile){
-		"version":        func(value *Profile) { value.SupportedVersion = "latest" },
 		"codex binary":   func(value *Profile) { value.CodexBinary = "/opt/codex" },
 		"claude binary":  func(value *Profile) { value.ClaudeBinary = "/opt/claude" },
 		"copilot binary": func(value *Profile) { value.CopilotBinary = "/opt/copilot" },

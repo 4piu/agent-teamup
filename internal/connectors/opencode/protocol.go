@@ -253,7 +253,7 @@ func newManagedPersistentRoom(parent context.Context, subject string) (persisten
 
 func managedBootstrapProfile() connectorchat.Profile {
 	return connectorchat.Profile{
-		AdapterID: "opencode-service", AdapterVersion: "2.0.10", SubjectNamespace: SubjectNamespace,
+		AdapterID: "opencode-service", AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 		DisplayPrefix: "OpenCode", Description: "Managed OpenCode conversation",
 	}
 }

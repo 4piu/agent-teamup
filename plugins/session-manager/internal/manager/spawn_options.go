@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os/exec"
-	"strings"
 	"time"
 
 	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
@@ -73,19 +72,14 @@ func (manager *NativeManager) observeCodexSpawnOptions(ctx context.Context, entr
 		entry.Reason = textPointer("Codex is not installed")
 		return
 	}
-	version, err := exactCodexVersion(resolved)
-	if err != nil {
-		entry.AvailabilityCode = "setup_required"
-		entry.Reason = textPointer("the installed Codex version is not one of the exact managed versions")
-		return
-	}
+	version, _ := exactCodexVersion(resolved)
 	prepared := config.Profile{Adapter: config.CodexAdapterID, SupportedVersion: version, Workspace: manager.config.Workspace, CodexBinary: resolved}
 	probeCtx, cancel := boundedContext(ctx, controllerStartupTimeout)
 	defer cancel()
 	controller, err := manager.runtime.Launch(probeCtx, prepared)
 	if err != nil {
 		entry.AvailabilityCode = "provider_unavailable"
-		entry.Reason = textPointer("the pinned Codex App Server could not be started")
+		entry.Reason = textPointer("the Codex App Server could not be started")
 		return
 	}
 	defer controller.Close(context.Background())
@@ -141,14 +135,6 @@ func (manager *NativeManager) observeOpenCodeSpawnOptions(ctx context.Context, e
 		entry.Reason = textPointer("OpenCode is not installed")
 		return
 	}
-	versionCtx, cancelVersion := context.WithTimeout(ctx, 5*time.Second)
-	versionOutput, versionErr := exec.CommandContext(versionCtx, executable, "--version").Output()
-	cancelVersion()
-	if versionErr != nil || len(versionOutput) > 4096 || !hasExactVersionToken(string(versionOutput), config.OpenCodePinnedVersion) {
-		entry.AvailabilityCode = "setup_required"
-		entry.Reason = textPointer("the installed OpenCode version is not the exact managed version")
-		return
-	}
 	teamupExecutable, err := resolveExecutable("", "teamup")
 	if err != nil {
 		entry.AvailabilityCode = "setup_required"
@@ -160,7 +146,7 @@ func (manager *NativeManager) observeOpenCodeSpawnOptions(ctx context.Context, e
 		entry.Reason = textPointer("the owned OpenCode project connector cannot be prepared safely")
 		return
 	}
-	profile := config.Profile{Adapter: config.OpenCodeAdapterID, SupportedVersion: config.OpenCodePinnedVersion, Workspace: manager.config.Workspace, OpenCodeBinary: executable}
+	profile := config.Profile{Adapter: config.OpenCodeAdapterID, Workspace: manager.config.Workspace, OpenCodeBinary: executable}
 	probeCtx, cancel := boundedContext(ctx, controllerStartupTimeout)
 	defer cancel()
 	controller, err := manager.openCodeRuntime.Launch(probeCtx, profile)
@@ -187,15 +173,6 @@ func (manager *NativeManager) observeOpenCodeSpawnOptions(ctx context.Context, e
 	}
 	entry.AvailabilityCode = "ready"
 	entry.Reason = textPointer("the native default model is not observable; select a model from the catalog")
-}
-
-func hasExactVersionToken(output, version string) bool {
-	for _, field := range strings.Fields(output) {
-		if field == version || field == "v"+version {
-			return true
-		}
-	}
-	return false
 }
 
 func textPointer(value string) *string {

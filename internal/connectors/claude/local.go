@@ -15,7 +15,7 @@ const SessionMessageSuccessBoundary = "Claude's bound per-session inbox accepted
 
 const (
 	ManagedAdapterID      = "claude-stream-json"
-	ManagedAdapterVersion = "2.1.278"
+	ManagedAdapterVersion = AdapterVersion
 )
 
 func managedBootstrapProfile() connectorchat.Profile {

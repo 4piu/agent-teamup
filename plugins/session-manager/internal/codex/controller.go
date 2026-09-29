@@ -117,12 +117,6 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 		return nil, errors.New("close grace exceeds 30 seconds")
 	}
 	expectedVersion := options.ExpectedVersion
-	if expectedVersion == "" {
-		expectedVersion = PinnedVersion
-	}
-	if !validExactVersion(expectedVersion) {
-		return nil, errors.New("exact expected Codex version is invalid")
-	}
 	cmd := exec.Command(options.Executable, options.Args...)
 	cmd.Dir = options.Directory
 	if len(options.Environment) > 0 {
@@ -180,8 +174,8 @@ func newController(transport messageTransport, expectedVersion string, closeGrac
 }
 
 func connectTransportController(ctx context.Context, transport messageTransport, expectedVersion string, closeGrace time.Duration) (*Controller, error) {
-	if transport == nil || !validExactVersion(expectedVersion) {
-		return nil, errors.New("transport and exact expected Codex version are required")
+	if transport == nil {
+		return nil, errors.New("transport is required")
 	}
 	if closeGrace <= 0 {
 		closeGrace = 2 * time.Second
@@ -203,31 +197,13 @@ func (c *Controller) initialize(ctx context.Context) error {
 	if err := c.call(ctx, "initialize", map[string]any{"clientInfo": map[string]string{"name": "teamup-session-manager", "version": "1"}, "capabilities": map[string]any{"experimentalApi": true}}, &initialized, false); err != nil {
 		return err
 	}
-	if !hasExactVersion(initialized.UserAgent, c.expectedVersion) || initialized.PlatformOs != "linux" || !filepath.IsAbs(initialized.CodexHome) {
+	if initialized.UserAgent == "" || initialized.PlatformOs != "linux" || !filepath.IsAbs(initialized.CodexHome) {
 		return &ControllerError{Kind: ErrorProtocol, Method: "initialize", Message: "incompatible App Server identity"}
 	}
 	if err := c.write(map[string]any{"method": "initialized", "params": map[string]any{}}); err != nil {
 		return err
 	}
 	return nil
-}
-
-func validExactVersion(value string) bool {
-	parts := strings.Split(value, ".")
-	if len(parts) != 3 {
-		return false
-	}
-	for _, part := range parts {
-		if part == "" || len(part) > 6 {
-			return false
-		}
-		for _, character := range part {
-			if character < '0' || character > '9' {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 type controllerEnvelope struct {
@@ -258,7 +234,7 @@ func (c *Controller) Start(ctx context.Context, options StartOptions) (Controlle
 	if err := c.call(ctx, "thread/start", params, &envelope, true); err != nil {
 		return ControllerObservation{}, err
 	}
-	observation, err := decodeObservation(envelope, "", options.CWD, options.Model, options.ReasoningEffort, options.Sandbox, c.version())
+	observation, err := decodeObservation(envelope, "", options.CWD, options.Model, options.ReasoningEffort, options.Sandbox, c.version(), true)
 	if err != nil {
 		return ControllerObservation{}, effectProtocolError(err)
 	}
@@ -287,7 +263,7 @@ func (c *Controller) Resume(ctx context.Context, options ResumeOptions) (Control
 	if err := c.call(ctx, "thread/resume", params, &envelope, true); err != nil {
 		return ControllerObservation{}, err
 	}
-	observation, err := decodeObservation(envelope, options.ThreadID, options.CWD, options.Model, options.ReasoningEffort, options.Sandbox, c.version())
+	observation, err := decodeObservation(envelope, options.ThreadID, options.CWD, options.Model, options.ReasoningEffort, options.Sandbox, c.version(), false)
 	if err != nil {
 		return ControllerObservation{}, effectProtocolError(err)
 	}
@@ -311,10 +287,7 @@ func (c *Controller) Read(ctx context.Context, threadID string, includeTurns boo
 }
 
 func (c *Controller) version() string {
-	if c.expectedVersion != "" {
-		return c.expectedVersion
-	}
-	return PinnedVersion
+	return c.expectedVersion
 }
 
 // HasDurableUserItem checks the persisted thread projection for the exact
@@ -776,12 +749,12 @@ func (c *Controller) fail(err error) {
 }
 
 func decodeThread(raw json.RawMessage, wantedID, wantedCWD string) (Thread, error) {
-	return decodeThreadVersion(raw, wantedID, wantedCWD, PinnedVersion)
+	return decodeThreadVersion(raw, wantedID, wantedCWD, "")
 }
 
 func decodeThreadVersion(raw json.RawMessage, wantedID, wantedCWD, expectedVersion string) (Thread, error) {
 	var thread Thread
-	if len(raw) == 0 || json.Unmarshal(raw, &thread) != nil || !canonicalID.MatchString(thread.ID) || thread.SessionID != thread.ID || thread.CLIVersion != expectedVersion || !validRootSource(thread.Source) || thread.ParentThreadID != nil || validateCanonicalDirectory(thread.CWD) != nil {
+	if len(raw) == 0 || json.Unmarshal(raw, &thread) != nil || !canonicalID.MatchString(thread.ID) || thread.SessionID != thread.ID || !validRootSource(thread.Source) || thread.ParentThreadID != nil || validateCanonicalDirectory(thread.CWD) != nil {
 		return Thread{}, &ControllerError{Kind: ErrorProtocol, Message: "invalid thread response"}
 	}
 	if wantedID != "" && thread.ID != wantedID {
@@ -819,13 +792,17 @@ func validRootSource(source string) bool {
 	}
 }
 
-func decodeObservation(envelope controllerEnvelope, wantedID, wantedCWD, wantedModel, wantedEffort, wantedSandbox, expectedVersion string) (ControllerObservation, error) {
-	thread, err := decodeThreadVersion(envelope.Thread, wantedID, wantedCWD, expectedVersion)
+func decodeObservation(envelope controllerEnvelope, wantedID, wantedCWD, wantedModel, wantedEffort, wantedSandbox, expectedVersion string, requireThreadCWD bool) (ControllerObservation, error) {
+	threadCWD := ""
+	if requireThreadCWD {
+		threadCWD = wantedCWD
+	}
+	thread, err := decodeThreadVersion(envelope.Thread, wantedID, threadCWD, expectedVersion)
 	if err != nil {
 		return ControllerObservation{}, err
 	}
 	effectiveSandbox := sandboxModeFromResponse(envelope.Sandbox.Type)
-	if envelope.CWD != thread.CWD || envelope.CWD != wantedCWD || envelope.Model != wantedModel || envelope.ApprovalPolicy != "never" || effectiveSandbox != wantedSandbox {
+	if (requireThreadCWD && envelope.CWD != thread.CWD) || envelope.CWD != wantedCWD || envelope.Model != wantedModel || envelope.ApprovalPolicy != "never" || effectiveSandbox != wantedSandbox {
 		return ControllerObservation{}, &ControllerError{Kind: ErrorProtocol, Message: "effective controller settings differ from requested profile", OutcomeUnknown: true}
 	}
 	if wantedEffort != "" && (envelope.ReasoningEffort == nil || *envelope.ReasoningEffort != wantedEffort) {
@@ -885,10 +862,6 @@ func copyConfig(source map[string]any) map[string]any {
 		result[key] = value
 	}
 	return result
-}
-func hasExactVersion(agent, version string) bool {
-	pattern := regexp.MustCompile(`(?:^|/|\s)` + regexp.QuoteMeta(version) + `(?:$|\s|\))`)
-	return pattern.MatchString(agent)
 }
 func validResponseID(raw json.RawMessage) bool {
 	var id int64

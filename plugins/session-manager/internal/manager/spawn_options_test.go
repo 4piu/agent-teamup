@@ -97,7 +97,7 @@ func TestSpawnOptionsOpenCodeDoesNotInventDefaultModel(t *testing.T) {
 	}
 }
 
-func TestSpawnOptionsRejectsUnsupportedCodexVersionBeforeLaunch(t *testing.T) {
+func TestSpawnOptionsDoesNotGateOnNativeVersion(t *testing.T) {
 	manager, _, runtime := nativeManagerFixture(t)
 	manager.config.Workspace = t.TempDir()
 	bin := t.TempDir()
@@ -107,8 +107,8 @@ func TestSpawnOptionsRejectsUnsupportedCodexVersionBeforeLaunch(t *testing.T) {
 	t.Setenv("PATH", bin)
 	outcome := manager.SpawnOptions(context.Background(), SpawnOptionsRequest{Input: operations.SpawnOptionsInput{HarnessID: "codex"}})
 	result, ok := outcome.Result.(spawnOptionsResult)
-	if !ok || len(result.Harnesses) != 1 || result.Harnesses[0].AvailabilityCode != "setup_required" || runtime.launched != 0 {
-		t.Fatalf("unsupported version options=%+v launches=%d", outcome, runtime.launched)
+	if !ok || len(result.Harnesses) != 1 || result.Harnesses[0].AvailabilityCode != "ready" || runtime.launched != 1 {
+		t.Fatalf("native version gated options=%+v launches=%d", outcome, runtime.launched)
 	}
 }
 

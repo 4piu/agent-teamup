@@ -88,9 +88,10 @@ func (manager *NativeManager) restartDisposition(ctx context.Context, journal st
 
 func (manager *NativeManager) reconcileAttachedCreation(ctx context.Context, journal store.Journal, binding store.Binding) (store.Evidence, store.Patch) {
 	profile, expectedAccount, err := decodeProfileSnapshot(binding.ProfileSnapshot)
-	if err != nil || profile.Workspace != binding.Workspace {
+	if err != nil {
 		return store.EvidenceUnknown, restartFailurePatch("context_mismatch", "the stored worker profile cannot reconcile the partial worker creation")
 	}
+	profile.Workspace = manager.config.Workspace
 	profile, err = manager.runtime.Prepare(profile)
 	if err != nil {
 		return store.EvidenceUnknown, restartFailurePatch("setup_required", "the pinned worker executables are unavailable for reconciliation")

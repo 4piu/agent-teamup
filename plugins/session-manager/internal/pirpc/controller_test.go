@@ -27,13 +27,20 @@ func TestProbeIsModelFreeAndExactVersion(t *testing.T) {
 	}
 }
 
-func TestProbeRejectsVersionAndStateDrift(t *testing.T) {
-	for _, scenario := range []string{"wrong-version", "invalid-session", "bad-level"} {
+func TestProbeRejectsStateDrift(t *testing.T) {
+	for _, scenario := range []string{"invalid-session", "bad-level"} {
 		t.Run(scenario, func(t *testing.T) {
 			if _, err := Probe(context.Background(), fixtureProbeOptions(t, scenario)); err == nil {
 				t.Fatal("drifted Pi fixture was accepted")
 			}
 		})
+	}
+}
+
+func TestProbeAllowsNewPiVersion(t *testing.T) {
+	observation, err := Probe(context.Background(), fixtureProbeOptions(t, "wrong-version"))
+	if err != nil || observation.Version == PinnedVersion {
+		t.Fatalf("observation=%+v err=%v", observation, err)
 	}
 }
 

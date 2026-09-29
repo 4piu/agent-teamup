@@ -161,6 +161,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	createResponse := webUIRequest(t, client, http.MethodPost, baseURL+"/api/v1/channels", "", []byte(`{"name":"webui-proof"}`), map[string]string{
 		"Authorization": "TeamupSession browser-must-not-control-this",
 		"Content-Type":  "application/json", "Origin": origin, "X-Teamup-CSRF": bootstrapDocument.CSRFToken,
+		"Idempotency-Key": "r7b-webui-create-proof",
 	})
 	createBody := readWebUIBody(t, createResponse)
 	if createResponse.StatusCode != http.StatusCreated {

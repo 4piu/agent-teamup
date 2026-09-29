@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -22,7 +23,6 @@ type fakeOpenCodeController struct {
 	memberID      string
 	created       int
 	loaded        []string
-	resolved      []string
 	attached      []string
 	waited        []string
 	createErr     error
@@ -48,6 +48,9 @@ func (controller *fakeOpenCodeController) CreateSession(_ context.Context, optio
 }
 func (controller *fakeOpenCodeController) GetSession(_ context.Context, sessionID string) (managedopencode.Session, error) {
 	controller.loaded = append(controller.loaded, sessionID)
+	if sessionID != openCodeFixtureSession {
+		return managedopencode.Session{}, managedopencode.ErrSessionNotFound
+	}
 	return controller.session(sessionID), nil
 }
 func (controller *fakeOpenCodeController) ListModels(context.Context) ([]managedopencode.ModelOption, error) {
@@ -58,14 +61,6 @@ func (controller *fakeOpenCodeController) ListModels(context.Context) ([]managed
 		}, controller.listErr
 	}
 	return append([]managedopencode.ModelOption(nil), controller.models...), controller.listErr
-}
-func (controller *fakeOpenCodeController) ResolveSessionReference(_ context.Context, reference string) (managedopencode.Session, error) {
-	controller.resolved = append(controller.resolved, reference)
-	wanted, _ := managedopencode.NativeConversationReference(openCodeFixtureSession)
-	if reference != wanted {
-		return managedopencode.Session{}, &managedopencode.SessionResolutionError{Code: "not_found"}
-	}
-	return controller.session(openCodeFixtureSession), nil
 }
 func (controller *fakeOpenCodeController) Attach(_ context.Context, sessionID string) (managedopencode.Attachment, error) {
 	controller.attached = append(controller.attached, sessionID)
@@ -138,7 +133,7 @@ func TestOpenCodeSpawnReleaseAndExactAcquire(t *testing.T) {
 	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-spawn"), Input: operations.SpawnInput{HarnessID: "opencode", ProfileID: "opencode"},
 	}))
-	if spawned.AdapterID != managedopencode.AdapterID || spawned.MemberID == nil || *spawned.MemberID != nativeMember || spawned.NativeConversationRef == nil {
+	if spawned.AdapterID != managedopencode.AdapterID || spawned.MemberID == nil || *spawned.MemberID != nativeMember || spawned.NativeConversationID == nil {
 		t.Fatalf("spawned=%+v", spawned)
 	}
 	first := runtime.controllers[0]
@@ -173,22 +168,47 @@ func TestOpenCodeSpawnReleaseAndExactAcquire(t *testing.T) {
 
 func TestOpenCodeEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.T) {
 	manager, state, runtime := openCodeManagerFixture(t)
-	reference, err := managedopencode.NativeConversationReference(openCodeFixtureSession)
-	if err != nil {
-		t.Fatal(err)
-	}
+	reference := openCodeFixtureSession
 	managed := successfulProjection(t, manager.Enroll(context.Background(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("opencode-enroll"),
-		Input: operations.EnrollInput{HarnessID: "opencode", ProfileID: "opencode", NativeConversationRef: reference},
+		Input: operations.EnrollInput{HarnessID: "opencode", ProfileID: "opencode", NativeConversationID: reference},
 	}))
 	controller := runtime.controllers[0]
 	if managed.AdapterID != managedopencode.AdapterID || managed.MemberID == nil || *managed.MemberID != nativeMember ||
-		len(controller.resolved) != 1 || controller.resolved[0] != reference || len(controller.loaded) != 1 || controller.loaded[0] != openCodeFixtureSession {
+		len(controller.loaded) != 2 || controller.loaded[0] != openCodeFixtureSession || controller.loaded[1] != openCodeFixtureSession {
 		t.Fatalf("managed=%+v controller=%+v", managed, controller)
 	}
 	binding, err := state.Get(context.Background(), managed.BindingID)
 	if err != nil || binding.NativeLocator != openCodeFixtureSession || binding.ControllerState != "ready" {
 		t.Fatalf("binding=%+v err=%v", binding, err)
+	}
+}
+
+func TestOpenCodeEnrollMissingExactIDDoesNotCreate(t *testing.T) {
+	manager, state, runtime := openCodeManagerFixture(t)
+	outcome := manager.Enroll(context.Background(), EnrollRequest{
+		CommandID: testCommand, InputDigest: testDigest("opencode-missing-exact"),
+		Input: operations.EnrollInput{HarnessID: "opencode", ProfileID: "opencode", NativeConversationID: "ses_aaaaaaaaaaaaaaaa"},
+	})
+	if outcome.Terminal != "failed" || outcome.Code != "context_mismatch" || len(runtime.controllers) != 1 || runtime.controllers[0].created != 0 || len(runtime.controllers[0].attached) != 0 {
+		t.Fatalf("missing exact ID caused native effect: outcome=%+v controllers=%+v", outcome, runtime.controllers)
+	}
+	if _, err := state.GetByOrigin(context.Background(), testCommand); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("missing ID created a binding: %v", err)
+	}
+}
+
+func TestOpenCodeEnrollMalformedIDFailsBeforeNativeLaunch(t *testing.T) {
+	manager, state, runtime := openCodeManagerFixture(t)
+	outcome := manager.Enroll(context.Background(), EnrollRequest{
+		CommandID: testCommand, InputDigest: testDigest("opencode-malformed-exact"),
+		Input: operations.EnrollInput{HarnessID: "opencode", ProfileID: "opencode", NativeConversationID: "not-an-opencode-session"},
+	})
+	if outcome.Terminal != "failed" || outcome.Code != "context_mismatch" || len(runtime.controllers) != 0 {
+		t.Fatalf("malformed enrollment=%+v controllers=%+v", outcome, runtime.controllers)
+	}
+	if _, err := state.GetByOrigin(context.Background(), testCommand); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("malformed ID created a binding: %v", err)
 	}
 }
 
@@ -278,7 +298,7 @@ func TestOpenCodeConfigureOptionsAndSwitchPreserveIdentity(t *testing.T) {
 	}))
 	controller := runtime.controllers[0]
 	if configured.MemberID == nil || spawned.MemberID == nil || *configured.MemberID != *spawned.MemberID ||
-		configured.NativeConversationRef == nil || spawned.NativeConversationRef == nil || *configured.NativeConversationRef != *spawned.NativeConversationRef ||
+		configured.NativeConversationID == nil || spawned.NativeConversationID == nil || *configured.NativeConversationID != *spawned.NativeConversationID ||
 		len(controller.switched) != 1 || controller.switched[0].ProviderID != "provider" || controller.switched[0].ID != "nested/model" || controller.switched[0].Variant != "medium" {
 		t.Fatalf("spawned=%+v configured=%+v switches=%+v", spawned, configured, controller.switched)
 	}

@@ -49,7 +49,6 @@ type MCPServer = copilotacp.MCPServer
 type Session = copilotacp.Session
 type SessionInfo = copilotacp.SessionInfo
 type PromptResult = copilotacp.PromptResult
-type SessionResolutionError = copilotacp.SessionResolutionError
 
 // Probe performs version and initialize only. In particular it never invokes
 // terminal authentication, creates a session, or spends a model turn.
@@ -66,13 +65,7 @@ func Probe(ctx context.Context, options ProbeOptions) (Observation, error) {
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	version, err := executableVersion(probeCtx, options)
-	if err != nil {
-		return Observation{}, err
-	}
-	if version != PinnedVersion {
-		return Observation{}, fmt.Errorf("Kimi Code version must be exactly %s (got %s)", PinnedVersion, version)
-	}
+	version, _ := executableVersion(probeCtx, options)
 	controller, err := launchInner(probeCtx, LaunchOptions{
 		Executable: options.Executable, ArgumentPrefix: options.ArgumentPrefix,
 		Directory: options.Directory, Environment: options.Environment, CloseGrace: time.Second,
@@ -123,7 +116,7 @@ func (controller *Controller) Initialize(ctx context.Context) (copilotacp.Capabi
 }
 
 func validateCapabilities(value copilotacp.Capabilities) error {
-	if value.ProtocolVersion != 1 || value.AgentName != "Kimi Code CLI" || value.AgentVersion != PinnedVersion ||
+	if value.ProtocolVersion != 1 || value.AgentName != "Kimi Code CLI" ||
 		len(value.AuthMethods) != 1 || value.AuthMethods[0] != "login" || !value.LoadSession ||
 		!value.HTTPMCP || !value.SSEMCP || !value.ImagePrompt || value.AudioPrompt || !value.EmbeddedContext ||
 		!value.ListSessions || !value.ResumeSession || !value.CloseSession || !value.DeleteSession ||
@@ -141,15 +134,6 @@ func (controller *Controller) NewSession(ctx context.Context, cwd string, server
 }
 func (controller *Controller) LoadSession(ctx context.Context, cwd, sessionID string, servers []MCPServer) (Session, error) {
 	return controller.inner.LoadSession(ctx, cwd, sessionID, servers)
-}
-func (controller *Controller) ResolveSessionReference(ctx context.Context, cwd, reference string) (SessionInfo, error) {
-	return controller.inner.ResolveSessionReferenceFor(ctx, cwd, reference, AdapterID, SubjectNamespace)
-}
-func NativeConversationReference(sessionID string) (string, error) {
-	return copilotacp.NativeConversationReferenceFor(AdapterID, SubjectNamespace, sessionID)
-}
-func AsSessionResolutionError(err error) (*SessionResolutionError, bool) {
-	return copilotacp.AsSessionResolutionError(err)
 }
 func (controller *Controller) Prompt(ctx context.Context, sessionID, text string) (PromptResult, error) {
 	return controller.inner.Prompt(ctx, sessionID, text)

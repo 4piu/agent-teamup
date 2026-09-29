@@ -8,9 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,7 +39,11 @@ const (
 )
 
 var sessionIDPattern = regexp.MustCompile(`^ses_[A-Za-z0-9]{16,128}$`)
-var referencePattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// ValidSessionID checks OpenCode's exact native session identifier format.
+func ValidSessionID(value string) bool { return sessionIDPattern.MatchString(value) }
+
+var ErrSessionNotFound = errors.New("exact OpenCode session not found")
 
 type LaunchOptions struct {
 	Executable  string
@@ -107,12 +109,6 @@ type CreateOptions struct {
 type Attachment struct {
 	MemberID      string `json:"member_id"`
 	NativeSubject string `json:"native_subject"`
-}
-
-type SessionResolutionError struct{ Code string }
-
-func (failure *SessionResolutionError) Error() string {
-	return "OpenCode session reference is " + failure.Code
 }
 
 type Controller struct {
@@ -268,6 +264,10 @@ func (controller *Controller) GetSession(ctx context.Context, sessionID string) 
 	}
 	path := "/api/session/" + url.PathEscape(sessionID)
 	if err := controller.request(ctx, http.MethodGet, path, controller.locationQuery(), nil, &response); err != nil {
+		var status *httpStatusError
+		if errors.As(err, &status) && status.status == http.StatusNotFound {
+			return Session{}, ErrSessionNotFound
+		}
 		return Session{}, err
 	}
 	if err := controller.validateSession(response.Data, sessionID); err != nil {
@@ -377,55 +377,6 @@ func (controller *Controller) SwitchModel(ctx context.Context, sessionID string,
 	return observed, nil
 }
 
-func (controller *Controller) ResolveSessionReference(ctx context.Context, reference string) (Session, error) {
-	if !referencePattern.MatchString(reference) {
-		return Session{}, errors.New("valid OpenCode conversation reference is required")
-	}
-	var matched *Session
-	cursor := ""
-	for page := 0; page < 100; page++ {
-		query := make(url.Values)
-		query.Set("directory", controller.workspace)
-		query.Set("limit", "100")
-		query.Set("order", "asc")
-		if cursor != "" {
-			query.Set("cursor", cursor)
-		}
-		var response struct {
-			Data   []Session `json:"data"`
-			Cursor struct {
-				Previous *string `json:"previous,omitempty"`
-				Next     *string `json:"next,omitempty"`
-			} `json:"cursor"`
-		}
-		if err := controller.request(ctx, http.MethodGet, "/api/session", query, nil, &response); err != nil {
-			return Session{}, err
-		}
-		for _, session := range response.Data {
-			candidate, candidateErr := NativeConversationReference(session.ID)
-			if session.ParentID != "" || controller.validateSession(session, "") != nil || candidateErr != nil || candidate != reference {
-				continue
-			}
-			if matched != nil {
-				return Session{}, &SessionResolutionError{Code: "ambiguous"}
-			}
-			copy := session
-			matched = &copy
-		}
-		if response.Cursor.Next == nil || *response.Cursor.Next == "" {
-			if matched == nil {
-				return Session{}, &SessionResolutionError{Code: "not_found"}
-			}
-			return *matched, nil
-		}
-		if *response.Cursor.Next == cursor {
-			return Session{}, errors.New("OpenCode session catalog cursor did not advance")
-		}
-		cursor = *response.Cursor.Next
-	}
-	return Session{}, errors.New("OpenCode session catalog exceeded its page bound")
-}
-
 func (controller *Controller) Attach(ctx context.Context, sessionID string) (Attachment, error) {
 	if !sessionIDPattern.MatchString(sessionID) {
 		return Attachment{}, errors.New("exact OpenCode session ID is required")
@@ -505,7 +456,7 @@ func (controller *Controller) stopFailedLaunch() {
 
 func (controller *Controller) validateSession(session Session, expected string) error {
 	if !sessionIDPattern.MatchString(session.ID) || (expected != "" && session.ID != expected) || session.ParentID != "" ||
-		session.ProjectID == "" || session.Location.Directory != controller.workspace {
+		session.ProjectID == "" || (expected == "" && session.Location.Directory != controller.workspace) {
 		return errors.New("OpenCode returned a mismatched root session")
 	}
 	return nil
@@ -638,14 +589,6 @@ func randomSecret() (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(value), nil
-}
-
-func NativeConversationReference(sessionID string) (string, error) {
-	if !sessionIDPattern.MatchString(sessionID) {
-		return "", errors.New("exact OpenCode session ID is required")
-	}
-	digest := sha256.Sum256([]byte(AdapterID + "\x00" + SubjectNamespace + "\x00" + sessionID))
-	return "sha256:" + hex.EncodeToString(digest[:]), nil
 }
 
 func replaceEnvironment(environment []string, pairs ...string) []string {

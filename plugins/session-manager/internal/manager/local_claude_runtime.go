@@ -41,8 +41,8 @@ func NewLocalClaudeManagerRuntime(managerExecutable string, environment []string
 }
 
 func (runtime *LocalClaudeRuntime) Prepare(profile config.Profile) (config.Profile, error) {
-	if profile.Adapter != config.ClaudeAdapterID || profile.SupportedVersion != config.ClaudePinnedVersion {
-		return config.Profile{}, errors.New("pinned Claude profile is required")
+	if profile.Adapter != config.ClaudeAdapterID {
+		return config.Profile{}, errors.New("Claude profile is required")
 	}
 	var err error
 	profile.ClaudeBinary, err = resolveExecutable(profile.ClaudeBinary, "claude")
@@ -75,7 +75,7 @@ func (runtime *LocalClaudeRuntime) launch(ctx context.Context, profile config.Pr
 	return claude.Launch(ctx, claude.LaunchOptions{
 		Executable: profile.ClaudeBinary, Args: arguments, Directory: profile.Workspace,
 		Environment: append([]string(nil), runtime.environment...), ExpectedSessionID: sessionID,
-		ExpectedVersion: config.ClaudePinnedVersion, CloseGrace: runtime.closeGrace,
+		CloseGrace: runtime.closeGrace,
 	})
 }
 
@@ -209,8 +209,8 @@ var _ ClaudeControlPlane = (*localClaudeControl)(nil)
 var _ claudedriver.Controller = (*deferredClaudeController)(nil)
 
 func claudeArguments(profile config.Profile, sessionID string, resume bool, mcpConfig string) ([]string, error) {
-	if profile.Adapter != config.ClaudeAdapterID || profile.SupportedVersion != config.ClaudePinnedVersion || (profile.Model == "") != (profile.ReasoningEffort == "") {
-		return nil, errors.New("complete pinned Claude profile is required")
+	if profile.Adapter != config.ClaudeAdapterID || (profile.Model == "") != (profile.ReasoningEffort == "") {
+		return nil, errors.New("complete Claude profile is required")
 	}
 	if profile.Sandbox != "danger-full-access" || profile.ApprovalPolicy != "never" {
 		return nil, errors.New("Claude managed v1 requires the disclosed full-access profile")

@@ -159,7 +159,7 @@ effectful operations require confirmation unless --yes is supplied.
 		commands := map[string]helpCommand{
 			"options": {"teamup worker options [--harness ID] [--json]", "Ask the active session manager for observed harness, model, and effort choices without creating a conversation."},
 			"spawn":   {"teamup worker spawn [--harness ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]", "Create a pinned managed worker. Without --harness, a terminal presents selectable known choices."},
-			"enroll":  {"teamup worker enroll [--harness ID] [--reference REF] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]", "Adopt one exact existing native conversation. Missing choices are prompted in a terminal."},
+			"enroll":  {"teamup worker enroll [--harness ID] [--native-id ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]", "Adopt one exact existing native conversation. Missing choices are prompted in a terminal."},
 		}
 		return resolveCommandGroupHelp("worker", "The session manager owns worker creation; Teamup never silently replaces a pinned native conversation. Effectful actions require confirmation.", commands, args[1:])
 	case "webui":

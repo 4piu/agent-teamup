@@ -10,9 +10,9 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
-// Enroll adopts one exact existing native conversation. Catalog resolution and
-// every validation before CreateEnroll are read-only; after the reservation,
-// the normal exact-resume/onboarding evidence boundary applies.
+// Enroll adopts one exact existing native conversation. Native read and every
+// validation before CreateEnroll are read-only; after the reservation, the
+// normal exact-resume/onboarding evidence boundary applies.
 func (manager *NativeManager) Enroll(ctx context.Context, request EnrollRequest) service.Outcome {
 	if journal, found, err := manager.store.Journal(ctx, request.CommandID); err != nil {
 		return failure("internal_error", "the operation journal could not be read")
@@ -52,6 +52,9 @@ func (manager *NativeManager) Enroll(ctx context.Context, request EnrollRequest)
 }
 
 func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollRequest, profile config.Profile) service.Outcome {
+	if !codex.ValidThreadID(request.Input.NativeConversationID) {
+		return failure("context_mismatch", "the exact Codex conversation ID is invalid")
+	}
 	profile, err := manager.runtime.Prepare(profile)
 	if err != nil {
 		return failure("setup_required", "the worker executables could not be resolved")
@@ -70,7 +73,7 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 	}()
 
 	resolveCtx, cancelResolve := boundedContext(ctx, controllerStartupTimeout)
-	thread, err := controller.ResolveThreadReference(resolveCtx, profile.Workspace, request.Input.NativeConversationRef)
+	thread, err := controller.Read(resolveCtx, request.Input.NativeConversationID, true)
 	cancelResolve()
 	if err != nil {
 		return classifyEnrollmentResolution(err)
@@ -98,7 +101,7 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 	requested := requestedSettings(profile, preflight.AccountContext)
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
-		AdapterID: codex.AdapterID, AdapterVersion: profile.SupportedVersion,
+		AdapterID: codex.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: codex.SubjectNamespace, Workspace: profile.Workspace,
 		ProfileSnapshot: snapshot, NativeLocator: thread.ID, RequestedSettings: requested,
 	})
@@ -181,19 +184,14 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 }
 
 func classifyEnrollmentResolution(err error) service.Outcome {
-	if resolution, ok := codex.AsThreadResolutionError(err); ok {
-		switch resolution.Code {
-		case codex.ThreadReferenceNotFound:
-			return failure("context_mismatch", "the native conversation reference was not found in the selected profile context")
-		case codex.ThreadReferenceAmbiguous:
-			return failure("context_mismatch", "the native conversation reference was not unique in the selected profile context")
-		}
-	}
 	var native *codex.ControllerError
-	if errors.As(err, &native) && native.DefiniteNoEffect {
-		return failure("provider_unavailable", "the native conversation catalog could not be validated")
+	if errors.As(err, &native) && native.Method == "thread/read" && native.Code == -32600 && native.Message == "thread not found" {
+		return failure("context_mismatch", "the exact native conversation could not be found")
 	}
-	return failure("provider_unavailable", "the native conversation catalog could not be read")
+	if errors.As(err, &native) && native.DefiniteNoEffect {
+		return failure("provider_unavailable", "the exact native conversation could not be read")
+	}
+	return failure("provider_unavailable", "the exact native conversation could not be read")
 }
 
 func (manager *NativeManager) finishEnrollmentPreEffectFailure(ctx context.Context, commandID, code, summary string) service.Outcome {

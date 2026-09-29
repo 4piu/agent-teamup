@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -22,8 +21,6 @@ const (
 	PinnedVersion    = "0.60.0"
 	SubjectNamespace = "gemini/acp-session-v1"
 )
-
-var pinnedAuthMethods = []string{"gateway", "gemini-api-key", "oauth-personal", "vertex-ai"}
 
 type Capabilities struct {
 	ProtocolVersion int
@@ -74,9 +71,6 @@ func Probe(ctx context.Context, options ProbeOptions) (Observation, error) {
 	if err != nil {
 		return Observation{}, err
 	}
-	if version != PinnedVersion {
-		return Observation{}, fmt.Errorf("Gemini CLI version must be exactly %s (got %s)", PinnedVersion, version)
-	}
 	controller, err := copilotacp.Launch(probeCtx, copilotacp.LaunchOptions{
 		Executable: options.Executable,
 		Args:       append(append([]string(nil), options.ArgumentPrefix...), "--acp"),
@@ -112,20 +106,9 @@ func mapCapabilities(value copilotacp.Capabilities) Capabilities {
 }
 
 func validateCapabilities(capabilities Capabilities) error {
-	if capabilities.ProtocolVersion != 1 || capabilities.AgentName != "gemini-cli" || capabilities.AgentVersion != PinnedVersion ||
-		!capabilities.LoadSession || !capabilities.HTTPMCP || !capabilities.SSEMCP || !capabilities.ImagePrompt ||
-		!capabilities.AudioPrompt || !capabilities.EmbeddedContext {
+	if capabilities.ProtocolVersion != 1 || capabilities.AgentName != "gemini-cli" ||
+		!capabilities.LoadSession || !capabilities.HTTPMCP {
 		return errors.New("Gemini ACP capability mismatch")
-	}
-	authMethods := append([]string(nil), capabilities.AuthMethods...)
-	sort.Strings(authMethods)
-	if len(authMethods) != len(pinnedAuthMethods) {
-		return errors.New("Gemini ACP authentication methods changed")
-	}
-	for index := range authMethods {
-		if authMethods[index] != pinnedAuthMethods[index] {
-			return errors.New("Gemini ACP authentication methods changed")
-		}
 	}
 	return nil
 }

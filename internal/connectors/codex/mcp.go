@@ -397,11 +397,8 @@ func RunMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary 
 // RunManagedMCP serves a manager-owned Codex connector with an additional
 // binding-scoped native steer driver. The ordinary BYOC entry point never
 // receives these values and continues to advertise queue only.
-func RunManagedMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary, bindingID, driverSocket, adapterVersion string) error {
-	profile, err := managedBootstrapProfile(adapterVersion)
-	if err != nil {
-		return err
-	}
+func RunManagedMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary, bindingID, driverSocket string) error {
+	profile := managedBootstrapProfile()
 	connector := newValidatedConnector(ctx, validateCodexRootThread, func(ctx context.Context, subject string) (Room, error) {
 		driver, err := NewSteerDriverClient(driverSocket, bindingID, subject)
 		if err != nil {
@@ -418,12 +415,9 @@ func RunManagedMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codex
 	return connector.NewServer().Run(ctx, transport)
 }
 
-func managedBootstrapProfile(version string) (connectorchat.Profile, error) {
-	if version != "0.153.4" && version != "0.154.0" {
-		return connectorchat.Profile{}, errors.New("unsupported managed Codex adapter version")
-	}
+func managedBootstrapProfile() connectorchat.Profile {
 	return connectorchat.Profile{
-		AdapterID: ManagedAdapterID, AdapterVersion: version, SubjectNamespace: ManagedSubjectNamespace,
+		AdapterID: ManagedAdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: ManagedSubjectNamespace,
 		DisplayPrefix: "Codex", Description: "Managed Codex conversation",
-	}, nil
+	}
 }

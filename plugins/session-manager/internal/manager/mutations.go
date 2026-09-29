@@ -23,9 +23,10 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
 	}
 	profile, expectedAccount, err := decodeProfileSnapshot(binding.ProfileSnapshot)
-	if err != nil || profile.Workspace != binding.Workspace {
+	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored worker profile is invalid")
 	}
+	profile.Workspace = manager.config.Workspace
 	if binding.RequestedSettings.Model == nil || binding.RequestedSettings.ReasoningEffort == nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored requested settings are incomplete")
 	}

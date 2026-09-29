@@ -751,7 +751,6 @@ func TestThreadIdentityRequiresPinnedRootEvidence(t *testing.T) {
 	}
 	for name, mutate := range map[string]func(map[string]any){
 		"session": func(value map[string]any) { value["sessionId"] = "00000000-0000-7000-8000-000000000003" },
-		"version": func(value map[string]any) { value["cliVersion"] = "0.153.40" },
 		"cwd":     func(value map[string]any) { value["cwd"] = workspace + "/.." },
 		"source":  func(value map[string]any) { value["source"] = "subAgent" },
 		"parent":  func(value map[string]any) { value["parentThreadId"] = "00000000-0000-7000-8000-000000000003" },
@@ -764,6 +763,12 @@ func TestThreadIdentityRequiresPinnedRootEvidence(t *testing.T) {
 				t.Fatalf("%s drift accepted: %s", name, raw)
 			}
 		})
+	}
+	newer := base()
+	newer["cliVersion"] = "0.153.40"
+	newerRaw, _ := json.Marshal(newer)
+	if _, err := decodeThread(newerRaw, id, workspace); err != nil {
+		t.Fatalf("native version diagnostic gated valid thread: %v", err)
 	}
 }
 
@@ -809,20 +814,7 @@ func TestEffectRPCClassificationUsesOnlyPinnedRejections(t *testing.T) {
 	}
 }
 
-func TestWireEnvelopeAndVersionValidation(t *testing.T) {
-	if !hasExactVersion("codex-app-server/0.153.4", PinnedVersion) || hasExactVersion("codex-app-server/0.153.40", PinnedVersion) {
-		t.Fatal("version token matching is not exact")
-	}
-	for _, version := range []string{"0.153.3", "0.153.4", "0.154.0"} {
-		if !validExactVersion(version) {
-			t.Fatalf("valid exact version rejected: %q", version)
-		}
-	}
-	for _, version := range []string{"", "0.153", "v0.153.4", "0.153.4-alpha.1", "0.153.4.1", "0.153.-1"} {
-		if validExactVersion(version) {
-			t.Fatalf("invalid exact version accepted: %q", version)
-		}
-	}
+func TestWireEnvelopeValidation(t *testing.T) {
 	for _, line := range []string{`{"id":1,"method":"server/request","result":{}}`, `{"id":"one","result":{}}`, `{"id":null,"result":{}}`, `{"id":0,"result":{}}`, `{"id":1.5,"result":{}}`, `{"id":1,"result":{},"error":{"code":-1,"message":"both"}}`, `{"id":1}`} {
 		controller := &Controller{pending: make(map[string]chan pendingResponse), notify: make(chan struct{}, 1), transport: newLineTransport(strings.NewReader(line+"\n"), nopWriteCloser{Writer: io.Discard})}
 		controller.readLoop()
