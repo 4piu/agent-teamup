@@ -207,6 +207,11 @@ func (server *Server) listChannels(writer http.ResponseWriter, request *http.Req
 }
 
 func (server *Server) createChannel(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+	key, err := idempotencyKey(request.Header)
+	if err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
 	var body channelCreateRequest
 	if err := decodeStrict(request, &body); err != nil {
 		writeError(writer, invalidRequest(err))
@@ -216,12 +221,16 @@ func (server *Server) createChannel(writer http.ResponseWriter, request *http.Re
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	value, err := server.repository.CreateChannel(request.Context(), actor, body.Name, body.Description)
+	value, err := server.repository.CreateChannel(request.Context(), actor, key, body.Name, body.Description)
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
 	}
-	writeJSON(writer, http.StatusCreated, channelToDocument(value))
+	status := http.StatusCreated
+	if value.Replayed {
+		status = http.StatusOK
+	}
+	writeJSON(writer, status, channelToDocument(value.Channel))
 }
 
 func (server *Server) getChannel(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {

@@ -29,11 +29,11 @@ func r8StressRateLimits() RateLimits {
 func TestR8LongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 	config := Config{RateLimits: r8StressRateLimits()}
 	room := newRoomFixtureWithConfig(t, config)
-	firstChannel, err := room.repo.CreateChannel(room.ctx, room.actor, "history-a", "")
+	firstChannel, err := room.repo.CreateChannel(room.ctx, room.actor, "history-a-key", "history-a", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondChannel, err := room.repo.CreateChannel(room.ctx, room.actor, "history-b", "")
+	secondChannel, err := room.repo.CreateChannel(room.ctx, room.actor, "history-b-key", "history-b", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,9 +151,9 @@ func TestR8LongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 	}
 
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM messages", r8HistoryMessages)
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM idempotency_records", r8HistoryMessages)
-	// Message retention has one idempotency row per message; ordinary message
-	// creation deliberately does not create a second activity-ledger copy.
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM idempotency_records", r8HistoryMessages+2)
+	// Retained messages each have one idempotency row, alongside the two
+	// channel-create rows; message creation adds no activity-ledger copy.
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM activity_records", 2)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM logical_sessions", 2)
 	assertR8SQLiteIntegrity(t, room.store)
@@ -208,12 +208,12 @@ func TestR8DefaultResourceBoundsAreAtomic(t *testing.T) {
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM members", DefaultMaxProjectMembers)
 
 	for index := 1; index < DefaultMaxProjectChannels; index++ {
-		if _, err := room.repo.CreateChannel(room.ctx, room.actor, fmt.Sprintf("stress-%03d", index), ""); err != nil {
+		if _, err := room.repo.CreateChannel(room.ctx, room.actor, fmt.Sprintf("stress-key-%03d", index), fmt.Sprintf("stress-%03d", index), ""); err != nil {
 			t.Fatalf("create channel %d: %v", index, err)
 		}
 	}
 	assertR8RejectedWithoutDurableMutation(t, room, ErrResourceLimit, func() error {
-		_, err := room.repo.CreateChannel(room.ctx, room.actor, "channel-overflow", "")
+		_, err := room.repo.CreateChannel(room.ctx, room.actor, "channel-overflow-key", "channel-overflow", "")
 		return err
 	})
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM channels", DefaultMaxProjectChannels)

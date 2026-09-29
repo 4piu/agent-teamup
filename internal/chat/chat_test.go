@@ -337,9 +337,13 @@ func TestCoordinatorRoomAdministrationAndOwnerOnlyProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	coordinatorActor := ActorFromSession(coordinator.Issued.Session)
-	channel, err := room.repo.CreateChannel(room.ctx, coordinatorActor, "engineers", "implementation")
+	channel, err := room.repo.CreateChannel(room.ctx, coordinatorActor, "engineers-key", "engineers", "implementation")
 	if err != nil {
 		t.Fatal(err)
+	}
+	ownerChannel, err := room.repo.CreateChannel(room.ctx, room.actor, "engineers-key", "engineers", "implementation")
+	if err != nil || ownerChannel.ID == channel.ID {
+		t.Fatalf("actor-scoped channel create = %#v, %v", ownerChannel, err)
 	}
 	cohort, err := room.repo.SetChannelCohort(room.ctx, coordinatorActor, channel.ID,
 		channel.Revision, []string{worker.Member.ID, coordinator.Member.ID, worker.Member.ID})
@@ -379,7 +383,7 @@ func TestCoordinatorRoomAdministrationAndOwnerOnlyProfile(t *testing.T) {
 		t.Fatalf("coordinator assigned coordinator: %v", err)
 	}
 	workerActor := ActorFromSession(worker.Issued.Session)
-	if _, err := room.repo.CreateChannel(room.ctx, workerActor, "forbidden", ""); !errors.Is(err, ErrForbidden) {
+	if _, err := room.repo.CreateChannel(room.ctx, workerActor, "forbidden-key", "forbidden", ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("worker administered room: %v", err)
 	}
 
@@ -413,7 +417,7 @@ WHERE channel_id = ? AND member_id = ?`, 1, room.boot.Global.ID, worker.Member.I
 
 func TestInstructionEmptyTextUsesOrdinaryRevisionedUpdate(t *testing.T) {
 	room := newRoomFixture(t)
-	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "instructions", "")
+	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "instructions-key", "instructions", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -475,14 +479,14 @@ func TestDismissalResolvesDeliveriesAndPreservesHistory(t *testing.T) {
 func TestDurableAuthorizationRejectsExpiredOrWrongInstanceActor(t *testing.T) {
 	room := newRoomFixture(t)
 	room.clock.Advance(90 * time.Second)
-	if _, err := room.repo.CreateChannel(room.ctx, room.actor, "expired", ""); !errors.Is(err, ErrForbidden) {
+	if _, err := room.repo.CreateChannel(room.ctx, room.actor, "expired-key", "expired", ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("expired operator authorized: %v", err)
 	}
 	room.clock.Advance(-90 * time.Second)
 	if _, err := room.store.DB().Exec("UPDATE logical_sessions SET server_instance_id = 'other' WHERE session_id = ?", room.actor.SessionID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := room.repo.CreateChannel(room.ctx, room.actor, "wrong-instance", ""); !errors.Is(err, ErrForbidden) {
+	if _, err := room.repo.CreateChannel(room.ctx, room.actor, "wrong-instance-key", "wrong-instance", ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("wrong-instance operator authorized: %v", err)
 	}
 }
@@ -530,13 +534,103 @@ BEFORE INSERT ON activity_records WHEN NEW.action = 'channel.create'
 BEGIN SELECT RAISE(ABORT, 'injected activity failure'); END;`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := room.repo.CreateChannel(room.ctx, room.actor, "must-rollback", ""); err == nil {
+	if _, err := room.repo.CreateChannel(room.ctx, room.actor, "must-rollback-key", "must-rollback", ""); err == nil {
 		t.Fatal("CreateChannel succeeded through injected activity failure")
 	}
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channels WHERE name = ?", 0, "must-rollback")
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM idempotency_records WHERE operation = 'channel.create' AND idempotency_key = ?", 0, "must-rollback-key")
 	if after := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events"); after != before {
 		t.Fatalf("event committed without mutation: before=%d after=%d", before, after)
 	}
+}
+
+func TestChannelCreateIdentityReplayAndReusableNames(t *testing.T) {
+	room := newRoomFixture(t)
+	first, err := room.repo.CreateChannel(room.ctx, room.actor, "create-1", " design ", "exact")
+	if err != nil || first.Replayed || first.Name != "design" {
+		t.Fatalf("first create = %#v, %v", first, err)
+	}
+	second, err := room.repo.CreateChannel(room.ctx, room.actor, "create-2", "design", "exact")
+	if err != nil || second.Replayed || second.ID == first.ID {
+		t.Fatalf("same-name distinct create = %#v, %v", second, err)
+	}
+	updated, err := room.repo.UpdateChannelMetadata(room.ctx, room.actor, first.ID, first.Revision, "renamed", "changed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, err := room.repo.CreateChannel(room.ctx, room.actor, "create-1", "design", "exact")
+	if err != nil || !replay.Replayed || replay.ID != first.ID || replay.Name != updated.Name || replay.Description != updated.Description {
+		t.Fatalf("replay current channel = %#v, %v", replay, err)
+	}
+	if _, err := room.repo.CreateChannel(room.ctx, room.actor, "create-1", "design", "changed"); !errors.Is(err, ErrIdempotencyConflict) {
+		t.Fatalf("changed exact description replay = %v", err)
+	}
+	if _, err := room.repo.CreateChannel(room.ctx, room.actor, "create-1", "other", "exact"); !errors.Is(err, ErrIdempotencyConflict) {
+		t.Fatalf("changed name replay = %v", err)
+	}
+	reused, err := room.repo.CreateChannel(room.ctx, room.actor, "create-3", "design", "another")
+	if err != nil || reused.ID == first.ID || reused.ID == second.ID {
+		t.Fatalf("reused name create = %#v, %v", reused, err)
+	}
+	if _, err := room.repo.UpdateChannelMetadata(room.ctx, room.actor, reused.ID, reused.Revision, "renamed", "another"); err != nil {
+		t.Fatalf("rename to duplicate display name: %v", err)
+	}
+	if _, err := room.repo.UpdateChannelMetadata(room.ctx, room.actor, reused.ID, reused.Revision, "still-stale", "another"); !errors.Is(err, ErrStaleRevision) {
+		t.Fatalf("stale rename = %v", err)
+	}
+	if _, err := room.repo.ArchiveChannel(room.ctx, room.actor, second.ID, second.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.CreateChannel(room.ctx, room.actor, "create-4", "design", "exact"); err != nil {
+		t.Fatalf("archived name reuse: %v", err)
+	}
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channels WHERE name = ?", 2, "design")
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'channel.created'", 5)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM idempotency_records WHERE operation = 'channel.create'", 4)
+}
+
+func TestConcurrentChannelCreateSameOperationCommitsOnce(t *testing.T) {
+	room := newRoomFixture(t)
+	const callers = 16
+	results := make(chan ChannelCreateResult, callers)
+	errorsCh := make(chan error, callers)
+	var group sync.WaitGroup
+	for range callers {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			value, err := room.repo.CreateChannel(room.ctx, room.actor, "concurrent-key", "same", "body")
+			results <- value
+			errorsCh <- err
+		}()
+	}
+	group.Wait()
+	close(results)
+	close(errorsCh)
+	for err := range errorsCh {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var id string
+	var created int
+	for value := range results {
+		if id == "" {
+			id = value.ID
+		}
+		if value.ID != id {
+			t.Fatalf("different ID on replay: %s != %s", value.ID, id)
+		}
+		if !value.Replayed {
+			created++
+		}
+	}
+	if created != 1 {
+		t.Fatalf("first creations = %d", created)
+	}
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channels WHERE name = ?", 1, "same")
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'channel.created'", 2)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM idempotency_records WHERE operation = 'channel.create' AND idempotency_key = ?", 1, "concurrent-key")
 }
 
 func TestRestartReconciliationClearsDurablePresenceAndFences(t *testing.T) {

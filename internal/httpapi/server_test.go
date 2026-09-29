@@ -191,17 +191,17 @@ func TestRoomResourcesMessageReplayAndOwnInbox(t *testing.T) {
 		t.Fatalf("channels status=%d body=%s", channels.Code, channels.Body.String())
 	}
 	globalID := channelList.Channels[0].ID
-	created := fixture.request(http.MethodPost, "/v1/channels", `{"name":"design","description":"work"}`, handle, nil)
+	created := fixture.request(http.MethodPost, "/v1/channels", `{"name":"design","description":"work"}`, handle, map[string]string{"Idempotency-Key": "design-key"})
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create channel status=%d body=%s", created.Code, created.Body.String())
 	}
 	var design channelDocument
 	decodeResponse(t, created, &design)
-	retry := fixture.request(http.MethodPost, "/v1/channels", `{"name":"design","description":"work"}`, handle, nil)
-	if retry.Code != http.StatusCreated {
+	retry := fixture.request(http.MethodPost, "/v1/channels", `{"name":"design","description":"work"}`, handle, map[string]string{"Idempotency-Key": "design-key"})
+	if retry.Code != http.StatusOK {
 		t.Fatalf("channel retry status=%d body=%s", retry.Code, retry.Body.String())
 	}
-	conflict := fixture.request(http.MethodPost, "/v1/channels", `{"name":"design","description":"different"}`, handle, nil)
+	conflict := fixture.request(http.MethodPost, "/v1/channels", `{"name":"design","description":"different"}`, handle, map[string]string{"Idempotency-Key": "design-key"})
 	if conflict.Code != http.StatusConflict {
 		t.Fatalf("channel conflict status=%d body=%s", conflict.Code, conflict.Body.String())
 	}
@@ -291,7 +291,7 @@ func TestRoomResourcesMessageReplayAndOwnInbox(t *testing.T) {
 func TestInstructionEmptyTextHTTPUpdate(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
 	handle, _ := bootstrapOperator(t, fixture, true)
-	created := fixture.request(http.MethodPost, "/v1/channels", `{"name":"instructions"}`, handle, nil)
+	created := fixture.request(http.MethodPost, "/v1/channels", `{"name":"instructions"}`, handle, map[string]string{"Idempotency-Key": "instructions-key"})
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create channel status=%d body=%s", created.Code, created.Body.String())
 	}
@@ -335,6 +335,75 @@ func TestInstructionEmptyTextHTTPUpdate(t *testing.T) {
 	}
 }
 
+func TestChannelCreateRequiresOneValidOperationKey(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	handle, _ := bootstrapOperator(t, fixture, true)
+	path := "/v1/channels"
+	body := `{"name":"design","description":"exact"}`
+	for _, headers := range []map[string]string{
+		nil,
+		{"Idempotency-Key": ""},
+		{"Idempotency-Key": "bad key"},
+		{"Idempotency-Key": "bad/key"},
+	} {
+		response := fixture.request(http.MethodPost, path, body, handle, headers)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("invalid key %#v status=%d body=%s", headers, response.Code, response.Body.String())
+		}
+	}
+	duplicate := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	duplicate.Header.Set("Content-Type", "application/json")
+	duplicate.Header.Set("Authorization", session.AuthorizationScheme+" "+handle)
+	duplicate.Header.Add("Idempotency-Key", "a")
+	duplicate.Header.Add("Idempotency-Key", "b")
+	duplicateResponse := httptest.NewRecorder()
+	fixture.handler.ServeHTTP(duplicateResponse, duplicate)
+	if duplicateResponse.Code != http.StatusBadRequest {
+		t.Fatalf("duplicate key status=%d body=%s", duplicateResponse.Code, duplicateResponse.Body.String())
+	}
+	assertAPIChannelCount(t, fixture, "design", 0)
+	first := fixture.request(http.MethodPost, path, body, handle, map[string]string{"Idempotency-Key": "first-key"})
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first channel status=%d body=%s", first.Code, first.Body.String())
+	}
+	var original channelDocument
+	decodeResponse(t, first, &original)
+	replay := fixture.request(http.MethodPost, path, `{"name":" design ","description":"exact"}`, handle, map[string]string{"Idempotency-Key": "first-key"})
+	if replay.Code != http.StatusOK {
+		t.Fatalf("canonical replay status=%d body=%s", replay.Code, replay.Body.String())
+	}
+	var same channelDocument
+	decodeResponse(t, replay, &same)
+	if same.ID != original.ID {
+		t.Fatalf("replay ID %q != %q", same.ID, original.ID)
+	}
+	changed := fixture.request(http.MethodPost, path, `{"name":"design","description":"other"}`, handle, map[string]string{"Idempotency-Key": "first-key"})
+	if changed.Code != http.StatusConflict || !strings.Contains(changed.Body.String(), "idempotency_conflict") {
+		t.Fatalf("changed payload status=%d body=%s", changed.Code, changed.Body.String())
+	}
+	distinct := fixture.request(http.MethodPost, path, body, handle, map[string]string{"Idempotency-Key": "second-key"})
+	if distinct.Code != http.StatusCreated {
+		t.Fatalf("same-name different-key status=%d body=%s", distinct.Code, distinct.Body.String())
+	}
+	var other channelDocument
+	decodeResponse(t, distinct, &other)
+	if other.ID == original.ID {
+		t.Fatal("different keys reused channel ID")
+	}
+	assertAPIChannelCount(t, fixture, "design", 2)
+}
+
+func assertAPIChannelCount(t *testing.T, fixture *apiFixture, name string, want int) {
+	t.Helper()
+	var got int
+	if err := fixture.store.DB().QueryRow("SELECT count(*) FROM channels WHERE name = ?", name).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("channels named %q = %d, want %d", name, got, want)
+	}
+}
+
 func TestPhaseARouteConformanceMatrix(t *testing.T) {
 	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
 	operator, humanID := bootstrapOperator(t, fixture, true)
@@ -372,7 +441,7 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 		t.Fatalf("profile status=%d body=%s", profile.Code, profile.Body.String())
 	}
 
-	createChannel := fixture.request(http.MethodPost, "/v1/channels", `{"name":"matrix"}`, operator, nil)
+	createChannel := fixture.request(http.MethodPost, "/v1/channels", `{"name":"matrix"}`, operator, map[string]string{"Idempotency-Key": "matrix-key"})
 	var channel channelDocument
 	decodeResponse(t, createChannel, &channel)
 	if createChannel.Code != http.StatusCreated {

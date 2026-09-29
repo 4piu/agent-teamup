@@ -600,16 +600,16 @@ func TestSenderFenceRecipientAndChannelValidation(t *testing.T) {
 		t.Fatalf("dismissed recipient = %v", err)
 	}
 
-	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "archive-before-send", "")
+	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "archive-before-send-key", "archive-before-send", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	channel, err = room.repo.ArchiveChannel(room.ctx, room.actor, channel.ID, channel.Revision)
+	archived, err := room.repo.ArchiveChannel(room.ctx, room.actor, channel.ID, channel.Revision)
 	if err != nil {
 		t.Fatal(err)
 	}
 	request = basicMessageRequest(room, "archived-channel", []string{room.boot.Human.ID})
-	request.ChannelID = channel.ID
+	request.ChannelID = archived.ID
 	if _, err := room.repo.SendMessage(room.ctx, room.actor, request); !errors.Is(err, ErrChannelArchived) {
 		t.Fatalf("archived channel = %v", err)
 	}
@@ -636,7 +636,7 @@ func TestOfflineHumanAndSelfRecipientAreAccepted(t *testing.T) {
 
 func TestHistoryPaginationFiltersAndCrossChannelReply(t *testing.T) {
 	room := newRoomFixture(t)
-	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "history", "")
+	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "history-key", "history", "")
 	if err != nil {
 		t.Fatal(err)
 	}

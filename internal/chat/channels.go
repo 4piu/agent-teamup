@@ -1,23 +1,35 @@
 package chat
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/4piu/agent-teamup/internal/session"
 )
 
 const maxInstructionBytes = 64 << 10
+
+// ChannelCreateResult includes replay status without changing the channel
+// representation returned by reads and updates.
+type ChannelCreateResult struct {
+	Channel
+	Replayed bool
+}
 
 func (r *Repository) GetChannel(ctx context.Context, channelID string) (Channel, error) {
 	return getChannelRow(r.store.DB().QueryRowContext(ctx, channelSelect+" WHERE channel_id = ?", channelID))
 }
 
 func (r *Repository) ListChannels(ctx context.Context) ([]Channel, error) {
-	rows, err := r.store.DB().QueryContext(ctx, channelSelect+" ORDER BY is_global DESC, name")
+	rows, err := r.store.DB().QueryContext(ctx, channelSelect+" ORDER BY is_global DESC, name, channel_id")
 	if err != nil {
 		return nil, fmt.Errorf("list channels: %w", err)
 	}
@@ -36,28 +48,51 @@ func (r *Repository) ListChannels(ctx context.Context) ([]Channel, error) {
 	return channels, nil
 }
 
-func (r *Repository) CreateChannel(ctx context.Context, actor Actor, name, description string) (Channel, error) {
+func (r *Repository) CreateChannel(ctx context.Context, actor Actor, key, name, description string) (ChannelCreateResult, error) {
+	if err := validateIdempotencyKey(key); err != nil {
+		return ChannelCreateResult{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+	}
 	name = strings.TrimSpace(name)
 	if name == "" || name == "global" {
-		return Channel{}, fmt.Errorf("%w: non-global channel name is required", ErrInvalidRequest)
+		return ChannelCreateResult{}, fmt.Errorf("%w: non-global channel name is required", ErrInvalidRequest)
 	}
+	canonical, err := json.Marshal(struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}{Name: name, Description: description})
+	if err != nil {
+		return ChannelCreateResult{}, fmt.Errorf("encode channel create request: %w", err)
+	}
+	digest := sha256.Sum256(canonical)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var result Channel
-	err := r.withWrite(ctx, func(tx *sql.Tx) error {
+	var result ChannelCreateResult
+	err = r.withWrite(ctx, func(tx *sql.Tx) error {
 		if err := r.authorizeRoomAdmin(ctx, tx, actor, false); err != nil {
 			return err
 		}
-		existing, err := getChannelRow(tx.QueryRowContext(ctx, channelSelect+" WHERE name = ?", name))
-		if err == nil {
-			if existing.Description != description {
-				return ErrConflict
-			}
-			result = existing
-			return nil
+		actorKind, actorScope := "operator", "operator"
+		var actorMemberID any
+		if actor.MemberID != "" && actor.Role == session.RoleAgent {
+			actorKind, actorScope = "member", "member:"+actor.MemberID
+			actorMemberID = actor.MemberID
 		}
-		if !errors.Is(err, ErrNotFound) {
+		var storedDigest []byte
+		var existingID string
+		err := tx.QueryRowContext(ctx, `SELECT request_digest_sha256, result_channel_id
+FROM idempotency_records WHERE project_id = ? AND actor_scope = ?
+AND operation = 'channel.create' AND idempotency_key = ?`,
+			r.store.ProjectID(), actorScope, key).Scan(&storedDigest, &existingID)
+		if err == nil {
+			if !bytes.Equal(storedDigest, digest[:]) {
+				return ErrIdempotencyConflict
+			}
+			result.Channel, err = getChannelTx(ctx, tx, existingID)
+			result.Replayed = true
 			return err
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("read channel idempotency: %w", err)
 		}
 		if err := enforceCountLimit(ctx, tx, "SELECT count(*) FROM channels", r.limits.MaxChannels, "project channels"); err != nil {
 			return err
@@ -72,9 +107,17 @@ channel_id, name, description, is_global, status, created_at_us, updated_at_us
 ) VALUES(?, ?, ?, 0, 'active', ?, ?)`, channelID, name, nullableText(description), now, now); err != nil {
 			return fmt.Errorf("create channel: %w", err)
 		}
-		result, err = getChannelTx(ctx, tx, channelID)
+		result.Channel, err = getChannelTx(ctx, tx, channelID)
 		if err != nil {
 			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_records(
+project_id, actor_kind, actor_member_id, actor_scope, operation,
+idempotency_key, request_digest_sha256, result_channel_id, created_at_us
+) VALUES(?, ?, ?, ?, 'channel.create', ?, ?, ?, ?)`,
+			r.store.ProjectID(), actorKind, actorMemberID, actorScope,
+			key, digest[:], channelID, now); err != nil {
+			return fmt.Errorf("record channel idempotency: %w", err)
 		}
 		if err := r.appendEvent(ctx, tx, actor, "channel.created", "channel", channelID, &result.Revision, nil); err != nil {
 			return err

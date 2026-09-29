@@ -891,6 +891,7 @@ func TestSchemaEnforcesCoreUniquenessConstraints(t *testing.T) {
 		humanA    = "mem_0000000000000000000000000c"
 		humanB    = "mem_0000000000000000000000000g"
 		channelB  = "chn_00000000000000000000000004"
+		channelC  = "chn_00000000000000000000000008"
 		eventA    = "evt_00000000000000000000000000"
 		deliveryB = "del_00000000000000000000000004"
 		deliveryC = "del_00000000000000000000000008"
@@ -909,6 +910,12 @@ channel_id, name, is_global, status, created_at_us, updated_at_us
 	expectConstraint(t, db, `INSERT INTO channels(
 channel_id, name, is_global, status, created_at_us, updated_at_us
 ) VALUES(?, 'global', 1, 'active', 1, 1)`, channelB)
+	mustExec(t, db, `INSERT INTO channels(
+channel_id, name, is_global, status, created_at_us, updated_at_us
+) VALUES(?, 'same-name', 0, 'active', 1, 1)`, channelB)
+	mustExec(t, db, `INSERT INTO channels(
+channel_id, name, is_global, status, created_at_us, updated_at_us
+) VALUES(?, 'same-name', 0, 'active', 1, 1)`, channelC)
 
 	mustExec(t, db, `INSERT INTO channel_cohort_members(
 channel_id, member_id, added_at_us
@@ -969,6 +976,21 @@ project_id, actor_kind, actor_member_id, actor_scope, operation,
 idempotency_key, request_digest_sha256, result_message_id, created_at_us
 ) VALUES(?, 'member', ?, 'member:wrong', 'message.create', 'other-key', ?, ?, 1)`,
 		testProjectA, testMemberA, digest, testMessageA)
+	mustExec(t, db, `INSERT INTO idempotency_records(
+project_id, actor_kind, actor_scope, operation, idempotency_key,
+request_digest_sha256, result_channel_id, created_at_us
+) VALUES(?, 'operator', 'operator', 'channel.create', 'channel-key', ?, ?, 1)`,
+		testProjectA, digest, channelB)
+	expectConstraint(t, db, `INSERT INTO idempotency_records(
+project_id, actor_kind, actor_scope, operation, idempotency_key,
+request_digest_sha256, result_channel_id, created_at_us
+) VALUES(?, 'operator', 'operator', 'channel.create', 'channel-key', ?, ?, 1)`,
+		testProjectA, digest, channelC)
+	expectConstraint(t, db, `INSERT INTO idempotency_records(
+project_id, actor_kind, actor_scope, operation, idempotency_key,
+request_digest_sha256, result_channel_id, result_message_id, created_at_us
+) VALUES(?, 'operator', 'operator', 'channel.create', 'invalid-result', ?, ?, ?, 1)`,
+		testProjectA, digest, channelB, testMessageA)
 }
 
 func TestImmediateWriteTransactionsSerializeConcurrentWriters(t *testing.T) {

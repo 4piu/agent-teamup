@@ -168,11 +168,11 @@ func TestTransactionalResourceCaps(t *testing.T) {
 		t.Fatalf("member cap partially wrote: %d", got)
 	}
 
-	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "only-channel", "")
+	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "only-channel-key", "only-channel", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := room.repo.CreateChannel(room.ctx, room.actor, "extra-channel", ""); !errors.Is(err, ErrResourceLimit) {
+	if _, err := room.repo.CreateChannel(room.ctx, room.actor, "extra-channel-key", "extra-channel", ""); !errors.Is(err, ErrResourceLimit) {
 		t.Fatalf("channel cap = %v", err)
 	}
 	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM channels"); got != 2 {
@@ -195,7 +195,7 @@ func TestTransactionalResourceCaps(t *testing.T) {
 
 func TestDurableSnapshotAndInclusiveBackwardPagination(t *testing.T) {
 	room := newRoomFixture(t)
-	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "snapshot", "")
+	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "snapshot-key", "snapshot", "")
 	if err != nil {
 		t.Fatal(err)
 	}

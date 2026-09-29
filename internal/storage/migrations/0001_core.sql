@@ -148,7 +148,7 @@ CREATE TABLE channels (
                                  AND substr(channel_id, 5) NOT GLOB
                                      '*[^0123456789abcdefghjkmnpqrstvwxyz]*'
                              ),
-    name             TEXT    NOT NULL UNIQUE CHECK (length(name) > 0),
+    name             TEXT    NOT NULL CHECK (length(name) > 0),
     description      TEXT,
     is_global        INTEGER NOT NULL DEFAULT 0 CHECK (is_global IN (0, 1)),
     status           TEXT    NOT NULL DEFAULT 'active'
@@ -436,7 +436,7 @@ CREATE INDEX deliveries_latest_chain_lookup
 --   * dismissal changes pending deliveries to cancelled and removes cohorts in
 --     the same transaction while preserving messages and recipient snapshots.
 
--- Core-alpha effectful creates are message admission and explicit redelivery.
+-- Effectful creates include channel creation, message admission, and explicit redelivery.
 -- The result columns avoid an unconstrained polymorphic foreign key.
 CREATE TABLE idempotency_records (
     idempotency_record_id INTEGER PRIMARY KEY,
@@ -447,7 +447,7 @@ CREATE TABLE idempotency_records (
     actor_member_id       TEXT    REFERENCES members(member_id) ON DELETE RESTRICT,
     actor_scope           TEXT    NOT NULL CHECK (length(actor_scope) > 0),
     operation             TEXT    NOT NULL
-                                  CHECK (operation IN ('message.create', 'delivery.redeliver')),
+                                  CHECK (operation IN ('channel.create', 'message.create', 'delivery.redeliver')),
     idempotency_key       TEXT    NOT NULL
                                   CHECK (
                                       length(idempotency_key) BETWEEN 1 AND 128
@@ -456,6 +456,7 @@ CREATE TABLE idempotency_records (
     request_digest_sha256 BLOB    NOT NULL CHECK (length(request_digest_sha256) = 32),
     result_message_id     TEXT    REFERENCES messages(message_id) ON DELETE RESTRICT,
     result_delivery_id    TEXT    REFERENCES deliveries(delivery_id) ON DELETE RESTRICT,
+    result_channel_id     TEXT    REFERENCES channels(channel_id) ON DELETE RESTRICT,
     created_at_us         INTEGER NOT NULL CHECK (created_at_us >= 0),
     CHECK (
         (actor_kind = 'operator' AND actor_member_id IS NULL
@@ -468,11 +469,18 @@ CREATE TABLE idempotency_records (
         (operation = 'message.create'
             AND actor_kind = 'member'
             AND result_message_id IS NOT NULL
-            AND result_delivery_id IS NULL)
+            AND result_delivery_id IS NULL
+            AND result_channel_id IS NULL)
         OR
         (operation = 'delivery.redeliver'
             AND result_message_id IS NULL
-            AND result_delivery_id IS NOT NULL)
+            AND result_delivery_id IS NOT NULL
+            AND result_channel_id IS NULL)
+        OR
+        (operation = 'channel.create'
+            AND result_message_id IS NULL
+            AND result_delivery_id IS NULL
+            AND result_channel_id IS NOT NULL)
     )
 ) STRICT;
 
@@ -491,6 +499,10 @@ CREATE INDEX idempotency_records_by_message
 CREATE INDEX idempotency_records_by_delivery
     ON idempotency_records (result_delivery_id)
     WHERE result_delivery_id IS NOT NULL;
+
+CREATE INDEX idempotency_records_by_channel
+    ON idempotency_records (result_channel_id)
+    WHERE result_channel_id IS NOT NULL;
 
 CREATE TABLE activity_records (
     activity_id          TEXT    PRIMARY KEY

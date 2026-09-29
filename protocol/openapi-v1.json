@@ -38,7 +38,7 @@
     "/v1/members/{member_id}/profile": {"parameters": [{"$ref": "#/components/parameters/MemberID"}], "put": {"operationId": "updateMemberProfile", "requestBody": {"$ref": "#/components/requestBodies/ProfileUpdate"}, "responses": {"200": {"description": "Profile updated"}, "400": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}}}},
     "/v1/channels": {
       "get": {"operationId": "listChannels", "responses": {"200": {"description": "Channels"}, "401": {"$ref": "#/components/responses/Error"}}},
-      "post": {"operationId": "createChannel", "requestBody": {"$ref": "#/components/requestBodies/ChannelCreate"}, "responses": {"201": {"description": "Channel created or identically retried"}, "400": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}}}
+      "post": {"operationId": "createChannel", "parameters": [{"$ref": "#/components/parameters/IdempotencyKey"}], "requestBody": {"$ref": "#/components/requestBodies/ChannelCreate"}, "responses": {"201": {"description": "Channel created"}, "200": {"description": "Identical idempotent replay; current channel representation"}, "400": {"$ref": "#/components/responses/Error"}, "403": {"$ref": "#/components/responses/Error"}, "409": {"$ref": "#/components/responses/Error"}}}
     },
     "/v1/channels/{channel_id}": {
       "parameters": [{"$ref": "#/components/parameters/ChannelID"}],
