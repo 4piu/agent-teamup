@@ -5,9 +5,10 @@ one or more existing coding-agent conversations. Teamup does not own those
 conversations. A Web UI, session manager, and remote bridge are optional
 separate components.
 
-The current implemented connector profiles are Codex CLI `0.153.4` and
-`0.154.0` root conversations, Claude Code `2.1.277`, `2.1.278`, and `2.1.280`
-project conversations, GitHub Copilot CLI `1.0.86` foreground root sessions,
+The current implemented connector profiles are Codex CLI `0.153.4`,
+`0.154.0`, and `0.155.0-alpha.16.3` root conversations; Claude Code
+`2.1.277`, `2.1.278`, and `2.1.280` project conversations; GitHub Copilot CLI
+`1.0.86` foreground root sessions,
 and OpenCode `2.0.10` project conversations on Linux x86-64. These are tested
 versions, not an allowlist: Teamup reports a compatibility problem when it
 encounters one, rather than refusing a harness solely because its version

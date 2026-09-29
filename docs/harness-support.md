@@ -23,9 +23,9 @@ Symbols always include text so the matrix does not depend on color alone.
 
 | Harness | Existing chat (BYOC) | Native delivery | Managed spawn/release | Pause / Stop task | Adopt existing chat | Exact managed reacquire | Model/effort changes |
 |---|---|---|---|---|---|---|---|
-| **Codex CLI `0.153.4` / `0.154.0`** | ✅ Room tools and stable root identity | ✅ Queue; managed active-turn steer | ✅ Live spawn, release, and reacquire | ◐ Pause and Stop task implemented; live managed test pending | ✅ Same conversation and room member | ✅ Same managed conversation and member | ✅ Model and effort |
-| **Claude Code `2.1.278` managed**; **`2.1.277` / `2.1.278` / `2.1.280` existing chats** | ✅ Room tools and root-session identity | ◐ Native session message on tested Linux versions; optional idle-only tmux submit; managed queue | ◐ Automatic first launch still needs a live test | ◐ Pause implemented; live managed test pending; Stop task not offered | ⬜ Not offered | ✅ Same conversation and member | ⬜ No live changes |
-| **GitHub Copilot CLI `1.0.86`** | ✅ Project-extension room tools | ✅ Existing-chat enqueue; managed terminal prompt | ◐ Automatic first launch still needs a live test | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ⬜ No live changes advertised by ACP |
+| **Codex CLI `0.153.4` / `0.154.0` / `0.155.0-alpha.16.3`** | ✅ Room tools and stable root identity | ✅ Queue; managed active-turn steer | ✅ Live spawn, release, and reacquire | ◐ Native managed Pause/Stop/Resume tested; complete service/UI flow pending | ✅ Same conversation and room member | ✅ Same managed conversation and member, including after manager crash on `0.155.0-alpha.16.3` | ✅ Model and effort |
+| **Claude Code `2.1.281` managed**; **`2.1.277` / `2.1.278` / `2.1.280` existing chats** | ✅ Room tools and root-session identity | ◐ Native session message on tested Linux versions; optional idle-only tmux submit; managed queue | ✅ Live spawn, release, and reacquire on `2.1.281` | ◐ Pause implemented; live Pause test pending; Stop task not offered | ⬜ Not offered | ✅ Same conversation and member | ⬜ No live changes |
+| **GitHub Copilot CLI `1.0.86`** | ✅ Project-extension room tools | ✅ Existing-chat enqueue; managed terminal prompt | ✅ Live spawn, release, and reacquire | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ⬜ No live changes advertised by ACP |
 | **OpenCode `2.0.10`** | ✅ Persistent project-plugin room tools | ✅ Queue, steer, and interrupt-then-steer | ◐ Automatic first launch still needs a live test | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ✅ Model and optional variant while idle |
 
 BYOC means Teamup joins a conversation that the user starts and controls.
@@ -46,11 +46,12 @@ know which defaults the harness selected. Explicit Claude/Copilot choices
 require a matching named preset. Codex first-use project-hook trust still
 requires a human decision.
 
-The automatic managed setup has local tests but has **not** yet been verified
-end to end with every harness installation. Codex Pause and Stop task and
-Claude Pause also await full live managed verification. A harness may still
-ask you to trust its project configuration. Claude cannot yet adopt an
-existing conversation; Teamup rejects that request before starting native
+The automatic managed setup has local tests and disposable live gates for
+Codex, Claude, and Copilot, but not yet for every harness installation. The
+Codex native managed Pause/Stop/Resume sequence passes with a test delivery
+fence; its complete service/UI flow and Claude Pause still need live checks.
+A harness may still ask you to trust its project configuration. Claude cannot
+yet adopt an existing conversation; Teamup rejects that request before starting native
 work. After its BYOC connector disconnects, enrolling the exact same Codex
 conversation for managed control retains its room member.
 

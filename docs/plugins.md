@@ -171,9 +171,10 @@ For a Codex worker in `pausing`, you can separately request interruption:
 Stop task is available only for Codex in this state. It reports success only
 when Codex confirms that the exact active task ended as interrupted. If the
 result is uncertain, inspect the native conversation and worker before taking
-another action. This control does not dismiss the worker. Stop task and the
-automatic Pause/Resume path have local tests, but their complete live managed
-workflow has not yet been verified with the current harness installations.
+another action. This control does not dismiss the worker. A disposable Codex
+managed test verified Pause, exact-turn Stop task, and Resume against the
+native controller. It used a test delivery fence; the complete service and
+UI workflow still needs a live end-to-end check.
 
 Managed spawn/enroll prepares Teamup-owned connector material automatically
 before launch. Do **not** run `teamup connector <harness> install` for a
