@@ -93,7 +93,12 @@ export interface PluginStatus {
   plugin_id: string;
   component_kind?: "service" | "connector" | "client";
   service_id?: string;
+  manifest_path?: string;
   observed_version?: string;
+  pinned_version?: string;
+  pinned_manifest_path?: string;
+  running_version?: string;
+  restart_needed: boolean;
   enabled: boolean;
   config_path?: string;
   managed_adapters: ManagedAdapter[];

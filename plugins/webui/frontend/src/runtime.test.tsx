@@ -34,7 +34,7 @@ class RuntimeTransport implements RoomTransport {
 
 const now = "2026-01-01T00:00:00Z";
 const operation = (id: string, destructive = false): ServiceOperation => ({id, version: 1, description: id, destructive, allowed_callers: ["operator"], input_schema: {type: "object"}, result_schema: {type: "object"}});
-const plugin = (enabled = true): PluginStatus => ({state: enabled ? "active" : "registered", plugin_id: "teamup.session-manager", component_kind: "service", service_id: "svc_manager", enabled, enablement_revision: enabled ? 1 : undefined, managed_adapters: []});
+const plugin = (enabled = true): PluginStatus => ({state: enabled ? "active" : "registered", plugin_id: "teamup.session-manager", component_kind: "service", service_id: "svc_manager", enabled, enablement_revision: enabled ? 1 : undefined, restart_needed: false, managed_adapters: []});
 const service = (overrides: Partial<ServiceView> = {}): ServiceView => ({service_id: "svc_manager", plugin_id: "teamup.session-manager", enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: managerOperationIDs.map((id) => ({...operation(id, ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release"].includes(id)), version: id === "worker.spawn" || id === "worker.enroll" ? 2 : 1})), ...overrides});
 const command = (id: string, state: ServiceCommand["state"], result?: Record<string, unknown>): ServiceCommand => ({creation_sequence: Number(id.replace(/\D/g, "")) || 1, command_id: id, service_id: "svc_manager", operation_id: "worker.list", operation_version: 1, destructive: false, arguments: {}, requester_role: "operator", state, revision: state === "accepted" ? 1 : 2, created_at: now, updated_at: now, ...(result ? {result} : {})});
 const binding = (id: string, memberID: string): WorkerBindingSummary => ({binding_id: id, origin_command_id: "cmd_origin", revision: 1, binding_state: "managed", profile_id: "default", member_id: memberID, conversation_state: "available", controller_state: "ready", turn_state: "idle", attachment_state: "online", availability_code: "ready", availability_observed_at: now, created_at: now, updated_at: now, last_acquired_at: null, last_released_at: null, last_online_at: now, last_failure_at: null});
@@ -215,13 +215,39 @@ describe("plugin administration", () => {
     expect(markup).toContain(">Enable</button>");
     expect(markup).not.toContain("Approved Teamup API permissions");
     expect(markup).not.toContain("Run foreground");
-    const enabledRuntime = {current: () => ({...runtime.current(), plugins: [{...installed, enabled: true, registration_changed: true}] }), subscribe: () => () => undefined};
+    const enabledRuntime = {current: () => ({...runtime.current(), plugins: [{...installed, enabled: true, observed_version: "2.0.0", manifest_path: "/selected/manifest.json", pinned_version: "1.0.0", pinned_manifest_path: "/pinned/manifest.json", running_version: "1.0.0", runtime_state: "running", service_availability: "ready", restart_needed: true, registration_changed: true}] }), subscribe: () => () => undefined};
     const enabledRoom = {current: room.current, runtime: enabledRuntime} as unknown as RoomController;
     const enabledMarkup = renderToStaticMarkup(<RuntimePanel controller={enabledRoom} close={() => undefined} />);
     expect(enabledMarkup).toContain("Stop owned process");
     expect(enabledMarkup).toContain("Restart explicitly");
-    expect(enabledMarkup).toContain("running version may differ");
+    expect(enabledMarkup).toContain("Selected version</dt><dd>2.0.0");
+    expect(enabledMarkup).toContain("Pinned version</dt><dd>1.0.0");
+    expect(enabledMarkup).toContain("Running version</dt><dd>1.0.0");
+    expect(enabledMarkup).toContain("Restart the Teamup server to use the selected bundle");
+    expect(enabledMarkup).toContain("restarting this plugin process will still use the pinned bundle");
     expect(enabledMarkup).not.toContain("Run foreground");
+  });
+
+  it("keeps a disabled pin visible without claiming a process is running", () => {
+    const disabled = {...plugin(false), observed_version: "2.0.0", pinned_version: "1.0.0", pinned_manifest_path: "/pinned/manifest.json", runtime_state: "exited", running_version: undefined, restart_needed: true};
+    const runtime = {current: () => ({open: true, loading: false, plugins: [disabled], services: [], commands: [], bindings: [], provenanceKnown: false, admissionBusy: false, listRefreshing: false, pluginPending: {}}), subscribe: () => () => undefined};
+    const room = {current: () => ({snapshot: {caller: {role: "operator"}, members: []}}), runtime} as unknown as RoomController;
+    const markup = renderToStaticMarkup(<RuntimePanel controller={room} close={() => undefined} />);
+    expect(markup).toContain("Pinned version</dt><dd>1.0.0");
+    expect(markup).toContain("Running version</dt><dd>not running");
+    expect(markup).toContain("Service availability</dt><dd>not applicable");
+    expect(markup).toContain("Runtime</dt><dd>exited");
+    expect(markup).not.toContain("Running version</dt><dd>2.0.0");
+  });
+
+  it("shows an unhealthy enabled service as offline, not as running a selected version", () => {
+    const unhealthy = {...plugin(), observed_version: "2.0.0", pinned_version: "1.0.0", runtime_state: "exited", service_availability: "offline", last_failure: "exit_nonzero", restart_needed: true};
+    const runtime = {current: () => ({open: true, loading: false, plugins: [unhealthy], services: [], commands: [], bindings: [], provenanceKnown: false, admissionBusy: false, listRefreshing: false, pluginPending: {}}), subscribe: () => () => undefined};
+    const room = {current: () => ({snapshot: {caller: {role: "operator"}, members: []}}), runtime} as unknown as RoomController;
+    const markup = renderToStaticMarkup(<RuntimePanel controller={room} close={() => undefined} />);
+    expect(markup).toContain("Running version</dt><dd>not running");
+    expect(markup).toContain("Service availability</dt><dd>offline");
+    expect(markup).toContain("Last service failure: exit_nonzero");
   });
 });
 
