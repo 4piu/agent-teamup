@@ -1,17 +1,10 @@
 import {validateMethodArguments} from "./composition";
 import {TransportResponseLostError, type RoomTransport} from "./transport";
-import type {ManagedAdapter, PluginPermission, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
+import type {PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
 export const managerPluginID = "teamup.session-manager";
 export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "controller.acquire", "controller.release"] as const;
 export type ManagerOperationID = typeof managerOperationIDs[number];
-export const foregroundRunPending = "run request owns this foreground generation";
-
-export function pluginActionDisabled(action: "disable" | "run" | "stop" | "restart", pending?: string): boolean {
-  if (!pending) return false;
-  return action === "run" || action === "disable" || pending !== foregroundRunPending;
-}
-
 export interface RuntimeView {
   open: boolean;
   loading: boolean;
@@ -123,7 +116,6 @@ export class RuntimeController {
   private pollTimer?: number;
   private commandTimers = new Map<string, number>();
   private pendingCommand?: PendingCommand;
-  private runControllers = new Map<string, AbortController>();
   private stopped = false;
   private listServiceKey?: string;
   private listAccumulator?: WorkerBindingSummary[];
@@ -167,8 +159,6 @@ export class RuntimeController {
   stop(): void {
     this.stopped = true;
     this.close();
-    for (const controller of this.runControllers.values()) controller.abort();
-    this.runControllers.clear();
   }
 
   async refresh(generation = this.generation): Promise<void> {
@@ -208,32 +198,18 @@ export class RuntimeController {
     }
   }
 
-  async pluginEnable(plugin: PluginStatus, permissions: PluginPermission[], adapters: ManagedAdapter[]): Promise<void> {
+  async pluginEnable(plugin: PluginStatus): Promise<void> {
     if (plugin.component_kind === "client") throw new Error("Client plugins are registered and launched manually; project enablement does not apply.");
-    if (permissions.length !== plugin.requested_permissions.length || !plugin.requested_permissions.every((permission) => permissions.includes(permission))) {
-      throw new Error("Approved permissions must exactly equal the plugin's requested permissions.");
-    }
-    const requested = plugin.requested_managed_adapters ?? [];
-    if (adapters.length !== requested.length || !requested.every((adapter) => adapters.some((approved) => adapter.adapter_id === approved.adapter_id && adapter.adapter_version === approved.adapter_version && adapter.subject_namespace === approved.subject_namespace))) {
-      throw new Error("Approved managed adapters must exactly equal the plugin's requested adapters.");
-    }
-    await this.transport.fetchJSON(`/api/v1/plugins/${encodeURIComponent(plugin.plugin_id)}/enablement`, {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({
-      expected_revision: plugin.enablement_revision ?? 0, approved_permissions: permissions, approved_managed_adapters: adapters
-    })});
-    await this.refresh();
+    if (this.state.pluginPending[plugin.plugin_id]) throw new Error("Another plugin action is in progress.");
+    this.patch({pluginPending: {...this.state.pluginPending, [plugin.plugin_id]: "enable"}});
+    try {
+      await this.transport.fetchJSON(`/api/v1/plugins/${encodeURIComponent(plugin.plugin_id)}/enablement`, {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({expected_revision: plugin.enablement_revision ?? 0})});
+      await this.refresh();
+    } finally { this.clearPluginPending(plugin.plugin_id, "enable"); }
   }
-  async pluginAction(pluginID: string, action: "disable" | "run" | "stop" | "restart"): Promise<void> {
+  async pluginAction(pluginID: string, action: "disable" | "stop" | "restart"): Promise<void> {
     if (this.state.plugins.find((plugin) => plugin.plugin_id === pluginID)?.component_kind === "client") throw new Error("Client plugins have no managed runtime actions.");
-    if (action === "run") {
-      if (this.runControllers.has(pluginID)) return;
-      const controller = new AbortController();
-      this.runControllers.set(pluginID, controller);
-      this.patch({pluginPending: {...this.state.pluginPending, [pluginID]: foregroundRunPending}});
-      void this.transport.fetchJSON(`/api/v1/plugins/${encodeURIComponent(pluginID)}:run`, {method: "POST", signal: controller.signal})
-        .catch((error) => { if (!controller.signal.aborted) this.patch({error: describe(error)}); })
-        .finally(() => { this.runControllers.delete(pluginID); this.clearPluginPending(pluginID, foregroundRunPending); if (this.state.open) void this.refresh(); });
-      return;
-    }
+    if (this.state.pluginPending[pluginID]) throw new Error("Another plugin action is in progress.");
     this.patch({pluginPending: {...this.state.pluginPending, [pluginID]: action}});
     try { await this.transport.fetchJSON(`/api/v1/plugins/${encodeURIComponent(pluginID)}:${action}`, {method: "POST"}); await this.refresh(); }
     finally { this.clearPluginPending(pluginID, action); }

@@ -1,7 +1,8 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {correlateBindings, foregroundRunPending, managerArguments, managerConfirmation, managerOperation, managerOperationIDs, managerService, pluginActionDisabled, RuntimeController, synchronizeBindingFields} from "./runtime";
-import {CommandHistory} from "./runtime-ui";
+import {correlateBindings, managerArguments, managerConfirmation, managerOperation, managerOperationIDs, managerService, RuntimeController, synchronizeBindingFields} from "./runtime";
+import {CommandHistory, RuntimePanel} from "./runtime-ui";
+import type {RoomController} from "./state";
 import {TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./transport";
 import type {PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
@@ -33,7 +34,7 @@ class RuntimeTransport implements RoomTransport {
 
 const now = "2026-01-01T00:00:00Z";
 const operation = (id: string, destructive = false): ServiceOperation => ({id, version: 1, description: id, destructive, allowed_callers: ["operator"], input_schema: {type: "object"}, result_schema: {type: "object"}});
-const plugin = (enabled = true): PluginStatus => ({state: enabled ? "active" : "registered", plugin_id: "teamup.session-manager", component_kind: "service", service_id: "svc_manager", enabled, enablement_revision: enabled ? 1 : undefined, requested_permissions: ["service.commands", "service.publish"], approved_permissions: ["service.commands", "service.publish"], effective_permissions: ["service.commands", "service.publish"], requested_managed_adapters: [], approved_managed_adapters: [], effective_managed_adapters: []});
+const plugin = (enabled = true): PluginStatus => ({state: enabled ? "active" : "registered", plugin_id: "teamup.session-manager", component_kind: "service", service_id: "svc_manager", enabled, enablement_revision: enabled ? 1 : undefined, managed_adapters: []});
 const service = (overrides: Partial<ServiceView> = {}): ServiceView => ({service_id: "svc_manager", plugin_id: "teamup.session-manager", enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: managerOperationIDs.map((id) => ({...operation(id, ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release"].includes(id)), version: id === "worker.spawn" || id === "worker.enroll" ? 2 : 1})), ...overrides});
 const command = (id: string, state: ServiceCommand["state"], result?: Record<string, unknown>): ServiceCommand => ({creation_sequence: Number(id.replace(/\D/g, "")) || 1, command_id: id, service_id: "svc_manager", operation_id: "worker.list", operation_version: 1, destructive: false, arguments: {}, requester_role: "operator", state, revision: state === "accepted" ? 1 : 2, created_at: now, updated_at: now, ...(result ? {result} : {})});
 const binding = (id: string, memberID: string): WorkerBindingSummary => ({binding_id: id, origin_command_id: "cmd_origin", revision: 1, binding_state: "managed", profile_id: "default", member_id: memberID, conversation_state: "available", controller_state: "ready", turn_state: "idle", attachment_state: "online", availability_code: "ready", availability_observed_at: now, created_at: now, updated_at: now, last_acquired_at: null, last_released_at: null, last_online_at: now, last_failure_at: null});
@@ -172,35 +173,55 @@ describe("runtime command observation", () => {
 });
 
 describe("plugin administration", () => {
-  it("keeps stop and explicit restart available for a UI-owned foreground run", () => {
-    expect(pluginActionDisabled("run", foregroundRunPending)).toBe(true);
-    expect(pluginActionDisabled("disable", foregroundRunPending)).toBe(true);
-    expect(pluginActionDisabled("stop", foregroundRunPending)).toBe(false);
-    expect(pluginActionDisabled("restart", foregroundRunPending)).toBe(false);
-  });
-
-  it("uses frozen enablement/process routes and requires the exact permission set", async () => {
+  it("enables by plugin ID and revision without a second permission or adapter grant", async () => {
     const adapter = {adapter_id: "codex", adapter_version: "1", subject_namespace: "thread"};
-    const ordinary = {...plugin(false), plugin_id: "example.service", component_kind: "service" as const, requested_managed_adapters: [adapter]};
+    const ordinary = {...plugin(false), plugin_id: "example.service", component_kind: "service" as const, managed_adapters: [adapter]};
     const transport = new RuntimeTransport([ordinary], []); const controller = new RuntimeController(transport);
     await controller.open();
-    await expect(controller.pluginEnable(ordinary, ["service.commands"], [adapter])).rejects.toThrow("exactly equal");
-    await expect(controller.pluginEnable(ordinary, ordinary.requested_permissions, [])).rejects.toThrow("managed adapters");
-    await controller.pluginEnable(ordinary, ordinary.requested_permissions, [adapter]);
+    await controller.pluginEnable(ordinary);
     await controller.pluginAction(ordinary.plugin_id, "stop"); await controller.pluginAction(ordinary.plugin_id, "restart"); await controller.pluginAction(ordinary.plugin_id, "disable");
     const enable = transport.calls.find((call) => call.path.endsWith("/enablement"))!;
-    expect(JSON.parse(String(enable.init?.body))).toEqual({expected_revision: 0, approved_permissions: ordinary.requested_permissions, approved_managed_adapters: [adapter]});
+    expect(JSON.parse(String(enable.init?.body))).toEqual({expected_revision: 0});
     expect(transport.calls.map((call) => call.path)).toEqual(expect.arrayContaining(["/api/v1/plugins/example.service:stop", "/api/v1/plugins/example.service:restart", "/api/v1/plugins/example.service:disable"]));
+    expect(transport.calls.some((call) => call.path.endsWith(":run"))).toBe(false);
+    controller.close();
+  });
+
+  it("uses the current enablement revision even when selected registration changed", async () => {
+    const changed = {...plugin(false), enablement_revision: 7, registration_changed: true, registration_revision: 12};
+    const transport = new RuntimeTransport([changed], []); const controller = new RuntimeController(transport);
+    await controller.open();
+    await controller.pluginEnable(changed);
+    const enable = transport.calls.find((call) => call.path.endsWith("/enablement"))!;
+    expect(JSON.parse(String(enable.init?.body))).toEqual({expected_revision: 7});
     controller.close();
   });
 
   it("never exposes project enablement or process control for client components", async () => {
     const client = {...plugin(false), plugin_id: "example.client", component_kind: "client" as const};
     const transport = new RuntimeTransport([client], []); const controller = new RuntimeController(transport); await controller.open();
-    await expect(controller.pluginEnable(client, client.requested_permissions, [])).rejects.toThrow("launched manually");
-    await expect(controller.pluginAction(client.plugin_id, "run")).rejects.toThrow("no managed runtime");
+    await expect(controller.pluginEnable(client)).rejects.toThrow("launched manually");
+    await expect(controller.pluginAction(client.plugin_id, "restart")).rejects.toThrow("no managed runtime");
     expect(transport.calls.some((call) => call.path.includes("example.client"))).toBe(false);
     controller.close();
+  });
+
+  it("renders declared adapters but no grant review or foreground run control", () => {
+    const installed = {...plugin(false), plugin_id: "example.service", managed_adapters: [{adapter_id: "codex", adapter_version: "1", subject_namespace: "thread"}]};
+    const runtime = {current: () => ({open: true, loading: false, plugins: [installed], services: [], commands: [], bindings: [], provenanceKnown: false, admissionBusy: false, listRefreshing: false, pluginPending: {}}), subscribe: () => () => undefined};
+    const room = {current: () => ({snapshot: {caller: {role: "operator"}, members: []}}), runtime} as unknown as RoomController;
+    const markup = renderToStaticMarkup(<RuntimePanel controller={room} close={() => undefined} />);
+    expect(markup).toContain("Managed adapters: codex/1/thread");
+    expect(markup).toContain(">Enable</button>");
+    expect(markup).not.toContain("Approved Teamup API permissions");
+    expect(markup).not.toContain("Run foreground");
+    const enabledRuntime = {current: () => ({...runtime.current(), plugins: [{...installed, enabled: true, registration_changed: true}] }), subscribe: () => () => undefined};
+    const enabledRoom = {current: room.current, runtime: enabledRuntime} as unknown as RoomController;
+    const enabledMarkup = renderToStaticMarkup(<RuntimePanel controller={enabledRoom} close={() => undefined} />);
+    expect(enabledMarkup).toContain("Stop owned process");
+    expect(enabledMarkup).toContain("Restart explicitly");
+    expect(enabledMarkup).toContain("running version may differ");
+    expect(enabledMarkup).not.toContain("Run foreground");
   });
 });
 

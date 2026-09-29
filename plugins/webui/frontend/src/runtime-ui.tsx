@@ -1,8 +1,8 @@
 import {useEffect, useMemo, useState, type RefObject} from "react";
 import {roomPermissions} from "./admin";
-import {correlateBindings, managerConfirmation, managerOperation, managerOperationIDs, managerService, pluginActionDisabled, synchronizeBindingFields, type ManagerOperationID, type RuntimeView} from "./runtime";
+import {correlateBindings, managerConfirmation, managerOperation, managerOperationIDs, managerService, synchronizeBindingFields, type ManagerOperationID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
-import type {ManagedAdapter, PluginPermission, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
+import type {ManagedAdapter, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
 export function RuntimePanel({controller, close, panelRef}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>}) {
   const [runtime, setRuntime] = useState<RuntimeView>(() => controller.runtime.current());
@@ -36,44 +36,26 @@ export function RuntimePanel({controller, close, panelRef}: {controller: RoomCon
 }
 
 function PluginCard({plugin, runtime, controller}: {plugin: PluginStatus; runtime: RuntimeView; controller: RoomController}) {
-  const [permissions, setPermissions] = useState<PluginPermission[]>(plugin.approved_permissions.filter((permission) => plugin.requested_permissions.includes(permission)));
-  const [adapters, setAdapters] = useState<ManagedAdapter[]>(plugin.approved_managed_adapters?.filter((adapter) => plugin.requested_managed_adapters?.some((requested) => sameAdapter(adapter, requested))) ?? []);
-  const [reviewed, setReviewed] = useState(false); const [error, setError] = useState<string>();
-	useEffect(() => {
-		setPermissions(plugin.approved_permissions.filter((permission) => plugin.requested_permissions.includes(permission)));
-		setAdapters(plugin.approved_managed_adapters?.filter((adapter) => plugin.requested_managed_adapters?.some((requested) => sameAdapter(adapter, requested))) ?? []);
-		setReviewed(false);
-	}, [plugin.registration_revision, plugin.enablement_revision]);
+  const [error, setError] = useState<string>();
   const pending = runtime.pluginPending[plugin.plugin_id];
-  const exactPermissions = permissions.length === plugin.requested_permissions.length && plugin.requested_permissions.every((permission) => permissions.includes(permission));
-  const requestedAdapters = plugin.requested_managed_adapters ?? [];
-  const exactAdapters = adapters.length === requestedAdapters.length && requestedAdapters.every((adapter) => adapters.some((approved) => sameAdapter(adapter, approved)));
-  const act = async (action: "disable" | "run" | "stop" | "restart") => {
+  const act = async (action: "disable" | "stop" | "restart") => {
     if (action === "disable" && plugin.plugin_id === "teamup.session-manager" && !window.confirm("Disable session manager and stop its owned controllers? The active controller count is unknown and may change. Native conversations and room history remain.")) return;
     setError(undefined); try { await controller.runtime.pluginAction(plugin.plugin_id, action); } catch (cause) { setError(describe(cause)); }
   };
   return <details className="runtime-card"><summary>{plugin.plugin_id} · {plugin.state}{plugin.enabled ? " · enabled" : ""}</summary>
     <dl className="detail-grid"><dt>Kind</dt><dd>{plugin.component_kind ?? "unknown"}</dd><dt>Version</dt><dd>{plugin.observed_version ?? "unknown"}</dd><dt>Enabled</dt><dd>{plugin.enabled ? "yes" : "no"}</dd><dt>Runtime</dt><dd>{plugin.runtime_state ?? "not started"}</dd><dt>Service availability</dt><dd>{plugin.service_availability ?? "not applicable"}</dd></dl>
     {plugin.last_failure && <p className="validation-error">Last service failure: {plugin.last_failure}</p>}
-    <p>Requested: {plugin.requested_permissions.join(", ") || "none"}</p><p>Approved: {plugin.approved_permissions.join(", ") || "none"}</p><p>Effective: {plugin.effective_permissions.join(", ") || "none"}</p>
-    <p>Managed adapters requested: {requestedAdapters.map(adapterLabel).join(", ") || "none"}</p><p>Managed adapters approved: {(plugin.approved_managed_adapters ?? []).map(adapterLabel).join(", ") || "none"}</p>
-    {plugin.registration_changed && <p className="validation-error">Registration changed; permissions require explicit review.</p>}
+    <p>Managed adapters: {plugin.managed_adapters.map(adapterLabel).join(", ") || "none"}</p>
+    {plugin.registration_changed && <p className="notice warning">The selected bundle changed since this plugin was enabled. The running version may differ until the server restarts.</p>}
     {plugin.resource_disclosures && <details><summary>Informational resource disclosure</summary><pre>{JSON.stringify(plugin.resource_disclosures, null, 2)}</pre></details>}
-    {plugin.component_kind !== "client" ? <><form className="compact-form" onSubmit={async (event) => { event.preventDefault(); if (!reviewed) return; setError(undefined); try { await controller.runtime.pluginEnable(plugin, permissions, adapters); setReviewed(false); } catch (cause) { setError(describe(cause)); } }}>
-      <fieldset><legend>Approved Teamup API permissions</legend>{plugin.requested_permissions.map((permission) => <label className="check-label" key={permission}><input type="checkbox" checked={permissions.includes(permission)} onChange={(event) => setPermissions(event.target.checked ? [...permissions, permission] : permissions.filter((value) => value !== permission))} /> {permission}</label>)}</fieldset>
-      {requestedAdapters.length > 0 && <fieldset><legend>Managed adapter authority</legend>{requestedAdapters.map((adapter) => <label className="check-label" key={adapterLabel(adapter)}><input type="checkbox" checked={adapters.some((approved) => sameAdapter(adapter, approved))} onChange={(event) => setAdapters(event.target.checked ? [...adapters, adapter] : adapters.filter((value) => !sameAdapter(value, adapter)))} /> {adapterLabel(adapter)}</label>)}</fieldset>}
-      <label className="check-label"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} /> I reviewed the disclosures and every requested grant. Enabling starts an available service now.</label>
-      {(!exactPermissions || !exactAdapters) && <p>All requested permissions and managed adapters must be approved exactly; partial grants are not valid enablement.</p>}
-      <button type="submit" disabled={!reviewed || !exactPermissions || !exactAdapters}>Enable or update approval</button>
-    </form>
+    {plugin.component_kind !== "client" ? <>
     {plugin.plugin_id === "teamup.discord-bridge" && <p>Configure Discord settings in a terminal with <code>teamup configure teamup.discord-bridge</code> before enabling. Settings are project-local.</p>}
     {error && <p className="validation-error" role="alert">{error}</p>}{pending && <p role="status">Pending: {pending}</p>}
-    <div className="message-actions">{plugin.enabled && <button type="button" disabled={pluginActionDisabled("disable", pending)} onClick={() => void act("disable")}>Disable</button>}
-      {plugin.enabled && <><button type="button" disabled={pluginActionDisabled("run", pending)} onClick={() => void act("run")}>Run foreground</button><button type="button" disabled={pluginActionDisabled("stop", pending)} onClick={() => void act("stop")}>Stop owned process</button><button type="button" disabled={pluginActionDisabled("restart", pending)} onClick={() => void act("restart")}>Restart explicitly</button></>}</div></> : <p>This client is registration-only and manually launched. Project enablement and managed runtime actions do not apply.</p>}
+    <div className="message-actions">{!plugin.enabled && <button type="button" disabled={Boolean(pending)} onClick={() => { setError(undefined); void controller.runtime.pluginEnable(plugin).catch((cause) => setError(describe(cause))); }}>Enable</button>}
+      {plugin.enabled && <><button type="button" disabled={Boolean(pending)} onClick={() => void act("disable")}>Disable</button><button type="button" disabled={Boolean(pending)} onClick={() => void act("stop")}>Stop owned process</button><button type="button" disabled={Boolean(pending)} onClick={() => void act("restart")}>Restart explicitly</button></>}</div></> : <p>This client is registration-only and manually launched. Project enablement and managed runtime actions do not apply.</p>}
   </details>;
 }
 
-function sameAdapter(a: ManagedAdapter, b: ManagedAdapter): boolean { return a.adapter_id === b.adapter_id && a.adapter_version === b.adapter_version && a.subject_namespace === b.subject_namespace; }
 function adapterLabel(adapter: ManagedAdapter): string { return `${adapter.adapter_id}/${adapter.adapter_version}/${adapter.subject_namespace}`; }
 
 function ManagerForms({service, controller, disabled}: {service: ServiceView; controller: RoomController; disabled: boolean}) {

@@ -81,12 +81,10 @@ export interface RoomSnapshot {
   channels: Channel[];
   cohorts: Array<{channel_id: string; member_ids: string[]}>;
   instructions: Instruction[];
-  enabled_services?: Array<{service_id: string; plugin_id: string; revision: number; startup_mode: string}>;
+  enabled_services?: Array<{service_id: string; plugin_id: string; revision: number}>;
   caller: {role: string; member_id?: string; inbox_cursor?: number};
   live: LiveSnapshot;
 }
-
-export type PluginPermission = "service.publish" | "service.commands" | "room.read" | "events.read" | "bridge.messages";
 
 export interface ManagedAdapter { adapter_id: string; adapter_version: string; subject_namespace: string }
 
@@ -97,14 +95,8 @@ export interface PluginStatus {
   service_id?: string;
   observed_version?: string;
   enabled: boolean;
-  startup_mode?: "manual" | "with_project";
   config_path?: string;
-  requested_permissions: PluginPermission[];
-  approved_permissions: PluginPermission[];
-  effective_permissions: PluginPermission[];
-  requested_managed_adapters: ManagedAdapter[];
-  approved_managed_adapters: ManagedAdapter[];
-  effective_managed_adapters: ManagedAdapter[];
+  managed_adapters: ManagedAdapter[];
   registration_revision?: number;
   enablement_revision?: number;
   registration_changed?: boolean;
