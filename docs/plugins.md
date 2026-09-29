@@ -25,10 +25,12 @@ when supplied. From a bootstrapped source project:
 The manager copies the bundle to an immutable digest-named location under
 `.teamup/plugins` and records its exact selection in `.teamup/toolchain.json`.
 The generated build directory can then be cleaned without deleting the
-installed copy. You can install another plugin while the room server is
-running; installation alone does not start it. An enabled service must be
-disabled before replacing its selected bundle. The public manifest and plugin
-protocol are version 2; older bundles are rejected rather than migrated.
+installed copy. You can install or update a plugin while the room server is
+running; installation alone does not start it or change its enablement. A
+running server keeps using its pinned service bundle until that server
+restarts; `teamup plugin status <plugin-id>` shows when a restart is needed.
+The public manifest and plugin protocol are version 2; older bundles are
+rejected rather than migrated.
 
 Plugins may bundle non-secret `config-defaults/`. Teamup stores each exact
 candidate beside the mutable project settings:
@@ -46,16 +48,17 @@ reports setup required. Third-party plugins own their private format; run
 `teamup configure <plugin-id>` to see the conventional directory and follow
 that plugin's setup instructions. Teamup does not offer a generic form editor.
 
-`teamup enable <plugin-id>` displays the selected bundle's Teamup API
-permissions and any worker-management authority for approval. On a running server,
-the grant takes effect immediately and Teamup attempts to start the service
-once. If startup fails, the plugin remains enabled but unavailable, with the
+`teamup enable <plugin-id>` enables the selected bundle for this project. On a
+running server, the change takes effect immediately and Teamup attempts to
+start the service once. Plugin status shows its declared resource access. If
+startup fails, the plugin remains enabled but unavailable, with the
 failure shown by `teamup plugin status <plugin-id>`. Repeating `enable` may
 retry a stopped service; it does not restart an unchanged running service.
 `disable` revokes new access before stopping the owned process. Neither action
-requires a chat-server restart. Changing active settings or the selected
-artifact never silently restarts a service; disable and re-enable it
-explicitly to apply such a change. Unexpected exits have no automatic restart.
+requires a chat-server restart. Changing active settings never silently
+restarts a service; disable and re-enable it explicitly to apply such a
+change. The server attempts to restart an enabled service after an unexpected
+exit and reports a persistent startup failure in plugin status.
 
 For a first-party plugin that needs setup, `enable` guides missing settings in
 a terminal before granting access. `teamup configure <plugin-id>` makes later
@@ -76,9 +79,11 @@ period; `Ctrl-C` also stops it.
 Its listener is an unguessable per-launch IPv4 loopback URL. Do not expose it
 through a LAN bind or reverse proxy. Worker controls appear only when the
 session-manager service is installed, enabled, and ready. The Web UI displays
-observed harness/model choices and marks unavailable choices; operation-
-specific limits not included in that catalog are still checked by the
-manager. It does not edit arbitrary third-party plugin settings.
+observed harness/model choices and marks unavailable choices. It can show
+bindings and offer Pause for supported managed Codex and Claude workers;
+Stop task appears only for a Codex worker while Pause is pending. The manager
+still checks each action against current worker state. The Web UI does not
+edit arbitrary third-party plugin settings.
 
 ## Session manager
 
@@ -91,7 +96,6 @@ Then install and enable the session-manager bundle:
 ./scripts/dev.sh install-plugin session-manager
 ./scripts/dev.sh teamup server up -d
 ./scripts/dev.sh teamup enable teamup.session-manager
-./scripts/dev.sh teamup service operations teamup.session-manager
 ./scripts/dev.sh teamup worker options
 ./scripts/dev.sh teamup worker spawn
 ```
@@ -116,20 +120,60 @@ For scripts, supply the selections and confirmation explicitly:
 Scripted spawn and enrollment require an explicit harness ID; they never
 silently replace a conversation that cannot be resumed. The same operations
 remain available through `teamup service invoke` for advanced clients.
-Existing-conversation enrollment requires a redacted reference to the exact
-native conversation. The development helper derives one from a Codex thread,
-Copilot session, or OpenCode root-session ID:
+Use `teamup service operations teamup.session-manager` to inspect that
+service's public operation names and input contracts.
+Existing-conversation enrollment requires the exact native conversation ID
+from Codex, Copilot, or OpenCode:
 
 ```sh
-worker_ref=$(./scripts/dev.sh reference copilot REPLACE_WITH_NATIVE_SESSION_UUID)
-./scripts/dev.sh teamup worker enroll --harness copilot --reference "$worker_ref" --yes
+./scripts/dev.sh teamup worker enroll --harness copilot --native-id REPLACE_WITH_NATIVE_SESSION_UUID --yes
 ```
 
-Use `reference codex` for a Codex thread or `reference opencode` for an
-OpenCode root-session ID. `worker enroll` can prompt for the reference in a
-terminal. Claude existing-conversation enrollment is not implemented; Teamup
+For Codex, use its thread ID; for OpenCode, use its root-session ID.
+`worker enroll` can prompt for the ID in a terminal. Claude
+existing-conversation enrollment is not implemented; Teamup
 rejects it before starting native work. A native conversation remains owned
 by its harness and survives Teamup process loss.
+
+Codex enrollment is available, but enrolling a conversation already connected
+through its project connector currently creates a different room member. Do
+not rely on room-member continuity for that transfer yet.
+
+To inspect and control a managed worker:
+
+```sh
+./scripts/dev.sh teamup worker list
+./scripts/dev.sh teamup worker show
+./scripts/dev.sh teamup worker pause
+./scripts/dev.sh teamup worker resume
+```
+
+In a terminal, `show`, `pause`, and `resume` offer a numbered binding list and
+the changing actions ask for confirmation. In a script, supply the binding ID
+and `--yes` for a changing action; `--json` is available for structured output.
+These commands inspect the latest binding state before acting, so an outdated
+choice fails instead of controlling a different worker.
+
+Pause is available for managed Codex and Claude workers. It immediately blocks
+new deliveries and cancels deliveries that were queued but had not started.
+It returns `pausing` while any current task finishes, then releases the
+controller and reports `paused`. Pause does not interrupt that task or remove
+the worker or native conversation. Resume reacquires the same pinned
+conversation and restores delivery only after its controller and room
+attachment are ready; it does not restart an interrupted task.
+
+For a Codex worker in `pausing`, you can separately request interruption:
+
+```sh
+./scripts/dev.sh teamup worker stop-task
+```
+
+Stop task is available only for Codex in this state. It reports success only
+when Codex confirms that the exact active task ended as interrupted. If the
+result is uncertain, inspect the native conversation and worker before taking
+another action. This control does not dismiss the worker. Stop task and the
+automatic Pause/Resume path have local tests, but their complete live managed
+workflow has not yet been verified with the current harness installations.
 
 Managed spawn/enroll prepares Teamup-owned connector material automatically
 before launch. Do **not** run `teamup connector <harness> install` for a
@@ -153,11 +197,10 @@ conversations and room history. The active controller count may be unknown
 or change before shutdown, so the CLI asks for confirmation; scripts must
 pass `teamup disable teamup.session-manager --yes`.
 
-The new automatic managed setup has been tested without provider accounts,
-but it has not yet been verified end to end with every supported harness
-version. Locally installed Codex, Claude, and OpenCode versions differ from
-the tested versions, and the corresponding Copilot first-launch test has not
-yet run. Do not assume this setup works with an untested newer version.
+The automatic managed setup has local tests, but its full native workflow has
+not yet been verified with every harness installation. Teamup does not reject
+a harness solely because its version differs from a tested profile; check the
+[support matrix](harness-support.md) for tested behavior and current limits.
 
 ## Discord bridge preview
 

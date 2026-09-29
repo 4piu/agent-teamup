@@ -1,11 +1,11 @@
 # Harness support
 
 This page shows which coding harness features are available in the current
-Teamup source and which integrations are still experimental. Support is pinned
-to the exact versions below; a similarly named product or a newer executable
-is not automatically compatible.
+Teamup source and which integrations are still experimental. The versions
+below are tested examples, not an allowlist. Teamup checks the behavior it
+needs and reports compatibility problems when it encounters them.
 
-Current tested platform: **Linux x86-64**. Last updated: **2026-09-26**.
+Current tested platform: **Linux x86-64**. Last updated: **2026-09-29**.
 
 ## Legend
 
@@ -21,12 +21,12 @@ Symbols always include text so the matrix does not depend on color alone.
 
 ## Available harnesses
 
-| Harness | Existing chat (BYOC) | Native delivery | Managed spawn/release | Adopt existing chat | Exact managed reacquire | Model/effort changes |
-|---|---|---|---|---|---|---|
-| **Codex CLI `0.153.4` / `0.154.0`** | ✅ Room tools and stable root identity | ✅ Queue; managed active-turn steer | ◐ Automatic first launch still needs a live test | ✅ Available | ✅ Same conversation and member | ✅ Model and effort |
-| **Claude Code `2.1.278` managed**; **`2.1.277` / `2.1.278` / `2.1.280` existing chats** | ✅ Room tools and root-session identity | ◐ Native session message on tested Linux versions; optional idle-only tmux submit; managed queue | ◐ Automatic first launch still needs a live test | ⬜ Not offered | ✅ Same conversation and member | ⬜ No live changes |
-| **GitHub Copilot CLI `1.0.86`** | ✅ Project-extension room tools | ✅ Existing-chat enqueue; managed terminal prompt | ◐ Automatic first launch still needs a live test | ✅ Available | ✅ Same conversation and member | ⬜ No live changes advertised by ACP |
-| **OpenCode `2.0.10`** | ✅ Persistent project-plugin room tools | ✅ Queue, steer, and interrupt-then-steer | ◐ Automatic first launch still needs a live test | ✅ Available | ✅ Same conversation and member | ✅ Model and optional variant while idle |
+| Harness | Existing chat (BYOC) | Native delivery | Managed spawn/release | Pause / Stop task | Adopt existing chat | Exact managed reacquire | Model/effort changes |
+|---|---|---|---|---|---|---|---|
+| **Codex CLI `0.153.4` / `0.154.0`** | ✅ Room tools and stable root identity | ✅ Queue; managed active-turn steer | ◐ Live spawn, release, and reacquire observed; transfer continuity unresolved | ◐ Pause and Stop task implemented; live managed test pending | ◐ BYOC-to-managed member continuity needs correction | ✅ Same managed conversation and member | ✅ Model and effort |
+| **Claude Code `2.1.278` managed**; **`2.1.277` / `2.1.278` / `2.1.280` existing chats** | ✅ Room tools and root-session identity | ◐ Native session message on tested Linux versions; optional idle-only tmux submit; managed queue | ◐ Automatic first launch still needs a live test | ◐ Pause implemented; live managed test pending; Stop task not offered | ⬜ Not offered | ✅ Same conversation and member | ⬜ No live changes |
+| **GitHub Copilot CLI `1.0.86`** | ✅ Project-extension room tools | ✅ Existing-chat enqueue; managed terminal prompt | ◐ Automatic first launch still needs a live test | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ⬜ No live changes advertised by ACP |
+| **OpenCode `2.0.10`** | ✅ Persistent project-plugin room tools | ✅ Queue, steer, and interrupt-then-steer | ◐ Automatic first launch still needs a live test | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ✅ Model and optional variant while idle |
 
 BYOC means Teamup joins a conversation that the user starts and controls.
 Managed support requires the separately installed session-manager plugin;
@@ -46,13 +46,14 @@ know which defaults the harness selected. Explicit Claude/Copilot choices
 require a matching named preset. Codex first-use project-hook trust still
 requires a human decision.
 
-The new automatic setup has been tested without a provider account but has
-**not** yet been verified end to end with every supported harness version.
-Locally installed Codex, Claude, and OpenCode versions differ from the tested
-versions; the corresponding Copilot first-launch test has not yet run. Do not
-assume unattended setup works with another version or without any trust
-prompt from the harness. Claude cannot yet adopt an existing conversation;
-Teamup rejects that request before starting native work.
+The automatic managed setup has local tests but has **not** yet been verified
+end to end with every harness installation. Codex Pause and Stop task and
+Claude Pause also await full live managed verification. A harness may still
+ask you to trust its project configuration. Claude cannot yet adopt an
+existing conversation; Teamup rejects that request before starting native
+work. Codex enrollment of a conversation already connected through its
+project connector currently creates a different room member. Do not rely on
+room-member continuity for that transfer yet.
 
 The delivery methods have deliberately different success boundaries:
 
@@ -99,6 +100,6 @@ Teamup currently does not switch provider accounts. Authentication remains in
 the harness's user-owned profile, and a detected account-context drift fails
 closed where the harness exposes enough evidence.
 
-Run `teamup diagnostics` to inspect the tested versions included in your
+Run `teamup diagnostics` to inspect the tested profiles included in your
 installed build. It is read-only and does not start a harness or contact a
 provider.

@@ -36,8 +36,8 @@ development manager against the chosen project, so you do not need to adjust
 
 If you change the manager or core source, stop the project server and close
 active connector sessions before running `bootstrap` again; Teamup refuses to
-replace a core while they are active. The stable core path stays the same, but
-check connector compatibility before resuming a harness. Room data remains
+replace a core while they are active. The selected core path stays the same,
+but test connector behavior after a source change. Room data remains
 under `.teamup`, and rebuilding does not intentionally create a new room.
 Breaking source changes may reject an older development room database; back
 up `.teamup` before upgrading and see the [recovery guide](recovery.md) if
@@ -72,15 +72,8 @@ before compiling the Go executable. You need no separate asset step. The
 Discord bridge also needs your own Discord bot and private settings; follow
 the [plugins guide](plugins.md) before enabling it.
 
-For supported managed harnesses, the helper can also generate the redacted
-reference needed to enroll an existing conversation:
-
-```sh
-./scripts/dev.sh reference copilot REPLACE_WITH_NATIVE_SESSION_UUID
-```
-
-The command builds the session-manager development bundle and runs its
-reference utility; it does not create or enroll a worker. See the
+For supported managed harnesses, install the session-manager bundle and use
+`teamup worker enroll` with the exact native conversation ID. See the
 [plugins guide](plugins.md) for enrollment.
 
 To install a plugin into another project, pass `--project` before the helper
@@ -92,9 +85,9 @@ command:
 ./scripts/dev.sh --project /path/to/project teamup webui
 ```
 
-An already enabled service must be disabled before replacing its installed
-bundle. After installing the updated bundle, enable it explicitly again;
-Teamup does not silently restart a running service.
+Installing an updated service bundle preserves enablement. A running server
+continues using its pinned bundle until the server restarts; run
+`teamup plugin status <plugin-id>` to check whether a restart is needed.
 
 ## Check and clean development builds
 

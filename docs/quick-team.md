@@ -8,9 +8,11 @@ separate components.
 The current implemented connector profiles are Codex CLI `0.153.4` and
 `0.154.0` root conversations, Claude Code `2.1.277`, `2.1.278`, and `2.1.280`
 project conversations, GitHub Copilot CLI `1.0.86` foreground root sessions,
-and OpenCode `2.0.10` project conversations on Linux x86-64. `teamup diagnostics`
-shows the versions supported by the installed Teamup build; it does not check
-the harness executable in `PATH`.
+and OpenCode `2.0.10` project conversations on Linux x86-64. These are tested
+versions, not an allowlist: Teamup reports a compatibility problem when it
+encounters one, rather than refusing a harness solely because its version
+changed. `teamup diagnostics` lists tested profiles; it does not check the
+harness executable in `PATH`.
 
 See the [harness support matrix](harness-support.md) for a feature-by-feature
 comparison and the experimental integrations.
@@ -66,8 +68,8 @@ setting and does not survive a crash.
 
 ## 2. Install the project connectors
 
-Install any connectors you need. The dry run reports the files and adapter
-authorization first.
+Install any connectors you need. The dry run reports the project files it
+would change.
 
 ```sh
 ./scripts/dev.sh teamup connector claude install --dry-run
@@ -99,10 +101,13 @@ loading it. The OpenCode command installs one checksummed dependency-free
 plugin at `.opencode/plugins/teamup.js`; OpenCode auto-discovers it, so Teamup
 does not edit `opencode.json` or install an npm/Bun package.
 
-Connector installation records the pinned `.teamup/bin/teamup-core` path. If the
-project is deliberately updated, verify or reinstall its connectors. If installation reports that
-a running server needs a restart, stop it cleanly with `teamup server down`;
-the next connector or chat request starts it again when on-demand mode is on.
+Connector installation records the intended room ID and launches the
+project-aware `teamup` manager. The manager selects that room's installed
+core. A connector refuses to join if its working directory discovers a
+different room, such as a nested project with its own `.teamup`; install that
+project's connector separately. If installation reports that a running server
+needs a restart, stop it cleanly with `teamup server down`; the next connector
+or chat request starts it again when on-demand mode is on.
 
 ## 3. Attach conversations
 
@@ -256,8 +261,8 @@ Use `--json` for structured finite output and newline-delimited watch events.
 
 `server down` does not change the on-demand setting, kill BYOC harnesses, or
 delete native conversations or durable room history. Uninstall only connectors
-you actually installed; it removes Teamup-owned project bootstrap and adapter
-authorization, not harness history.
+you actually installed; it removes Teamup-owned project bootstrap, not harness
+history.
 
 Use `teamup server on-demand off` only when you intend to change the persistent
 activation preference. `teamup server down --force` is an explicit last resort

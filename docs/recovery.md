@@ -19,8 +19,8 @@ teamup server status --json
 ```
 
 `diagnostics` is bounded, redacted, and read-only. It reports the project,
-build, exact tested connector profiles, project bootstrap state, and adapter
-authorization without starting or contacting the server.
+build, tested connector profiles, and project connector install state without
+starting or contacting the server.
 
 The project identity binding is `.teamup/project.json`; the directory is
 ignored by Git through `.teamup/.gitignore`. If the binding is missing, do not
@@ -53,6 +53,17 @@ harness if it has not reconnected.
 The server does not own BYOC harness liveness. If a pinned native conversation
 cannot be resumed, that must be reported as a failure; do not silently attach a
 new conversation under the old member identity.
+
+With session manager enabled, an unexpected manager or server loss triggers an
+attempt to reacquire each managed worker that was meant to be running. Teamup
+uses that worker's recorded native conversation; it does not start a replacement
+conversation under the old identity. If the exact conversation cannot be
+reacquired, find its binding with `teamup worker list`, then inspect
+`teamup worker show BINDING --json` for availability and the last failure. A
+worker deliberately paused or stopped is not
+automatically resumed. If a Resume result is uncertain, deliveries stay
+blocked while the manager checks the exact binding; inspect it again before
+sending new work.
 
 ## Stop deliberately
 
@@ -88,18 +99,19 @@ teamup connector opencode install --dry-run
 
 An `invalid` install state means the project files are incomplete, malformed,
 or conflict with non-Teamup configuration. Inspect them before changing
-anything. A moved Teamup executable is repaired by rerunning the applicable
-install command, which refreshes its recorded absolute path. If authorization
-changes while the server is running, follow the command's restart notice.
+anything. A missing connector launcher is repaired by rerunning the applicable
+install command. The installed project connector records its intended room ID.
+If its working directory now discovers a different room, reinstall the
+connector for the intended room. Follow any server restart notice printed by
+the command.
 
-Teamup does not check arbitrary installed harness versions. Compare the
-harness version you run with the exact supported profile printed by
-`diagnostics`.
+Teamup does not reject a harness solely because its version differs from a
+tested profile. Compare the version you run with the tested profiles printed
+by `diagnostics` when investigating a compatibility problem.
 
 The Claude command checks the ownership-marked Teamup entry in `.mcp.json`,
 the Teamup-owned SessionStart identity-check hook in
-`.claude/settings.json`, and the shared adapter authorization used by both
-BYOC and managed profiles. Partial, conflicting, malformed, or unsafe entries
+`.claude/settings.json`. Partial, conflicting, malformed, or unsafe entries
 produce `invalid`. A running Claude session may need an MCP reload or restart
 after repair.
 

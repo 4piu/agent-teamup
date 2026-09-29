@@ -7,8 +7,9 @@ start in a coding harness.
 
 The source checkout currently supports project connectors for Codex CLI,
 Claude Code, GitHub Copilot CLI, and OpenCode on Linux x86-64. Check the
-[support matrix](docs/harness-support.md) for tested versions and feature
-limits. Public release packages are not available yet.
+[support matrix](docs/harness-support.md) for tested versions,
+managed-worker controls, and feature limits. Public release packages are not
+available yet.
 
 ## Try it from source
 
