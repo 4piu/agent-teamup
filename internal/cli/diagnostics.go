@@ -13,9 +13,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
 	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
-	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/project"
-	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
 const diagnosticsSchemaVersion = 1
@@ -35,18 +33,17 @@ type diagnosticsProject struct {
 }
 
 type diagnosticsConnector struct {
-	AdapterID          string              `json:"adapter_id"`
-	AdapterVersion     string              `json:"adapter_version"`
-	SubjectNamespace   string              `json:"subject_namespace"`
-	Harness            string              `json:"harness"`
-	HarnessVersion     string              `json:"harness_version"`
-	Platform           string              `json:"platform"`
-	Surface            string              `json:"surface"`
-	EvidenceStatus     string              `json:"evidence_status"`
-	EvidenceDate       string              `json:"evidence_date"`
-	InstallState       string              `json:"install_state"`
-	AuthorizationState string              `json:"authorization_state"`
-	Methods            []diagnosticsMethod `json:"methods"`
+	AdapterID        string              `json:"adapter_id"`
+	AdapterVersion   string              `json:"adapter_version"`
+	SubjectNamespace string              `json:"subject_namespace"`
+	Harness          string              `json:"harness"`
+	HarnessVersion   string              `json:"harness_version"`
+	Platform         string              `json:"platform"`
+	Surface          string              `json:"surface"`
+	EvidenceStatus   string              `json:"evidence_status"`
+	EvidenceDate     string              `json:"evidence_date"`
+	InstallState     string              `json:"install_state"`
+	Methods          []diagnosticsMethod `json:"methods"`
 }
 
 type diagnosticsMethod struct {
@@ -95,11 +92,6 @@ func collectDiagnostics(ctx context.Context, start string) (diagnosticsReport, b
 	report.Project = diagnosticsProject{Detected: true, ProjectID: selected.Binding.ProjectID}
 	for index := range report.Connectors {
 		connector := &report.Connectors[index]
-		permission := httpapi.AgentAdapterPermission{
-			AdapterID: connector.AdapterID, AdapterVersion: connector.AdapterVersion,
-			SubjectNamespace: connector.SubjectNamespace,
-		}
-		connector.AuthorizationState = string(runtimecore.InspectAgentAdapterAuthorization(selected.Root, selected.Binding.ProjectID, permission))
 		switch connector.AdapterID {
 		case codex.AdapterID:
 			connector.InstallState = string(codex.InspectBootstrap(selected.Root))
@@ -169,7 +161,7 @@ func newDiagnosticsConnector(adapterID, adapterVersion, subjectNamespace, harnes
 		AdapterID: adapterID, AdapterVersion: adapterVersion, SubjectNamespace: subjectNamespace,
 		Harness: harness, HarnessVersion: harnessVersion, Platform: platform, Surface: surface,
 		EvidenceStatus: evidenceStatus, EvidenceDate: evidenceDate,
-		InstallState: "unknown", AuthorizationState: "unknown", Methods: methods,
+		InstallState: "unknown", Methods: methods,
 	}
 }
 
@@ -193,8 +185,8 @@ func writeDiagnostics(output io.Writer, report diagnosticsReport, jsonOutput boo
 		}
 		_, _ = fmt.Fprintln(&text, "Connector evidence:")
 		for _, connector := range report.Connectors {
-			_, _ = fmt.Fprintf(&text, "- %s/%s: install %s; authorization %s\n",
-				connector.AdapterID, connector.AdapterVersion, connector.InstallState, connector.AuthorizationState)
+			_, _ = fmt.Fprintf(&text, "- %s/%s: install %s\n",
+				connector.AdapterID, connector.AdapterVersion, connector.InstallState)
 			_, _ = fmt.Fprintf(&text, "  Profile: %s %s on %s; %s evidence dated %s; %s\n",
 				connector.Harness, connector.HarnessVersion, connector.Platform, connector.EvidenceStatus,
 				connector.EvidenceDate, connector.Surface)

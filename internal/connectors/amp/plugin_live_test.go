@@ -27,7 +27,7 @@ func TestLivePinnedAmpLoadsProjectPluginModelFree(t *testing.T) {
 		t.Fatal(err)
 	}
 	root, profile := filepath.Clean(t.TempDir()), filepath.Clean(t.TempDir())
-	plan, err := PlanBootstrap(root, "/bin/true")
+	plan, err := PlanBootstrap(root, "/bin/true", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}

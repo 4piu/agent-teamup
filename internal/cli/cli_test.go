@@ -642,7 +642,7 @@ func TestClaudeInstallQuestion(t *testing.T) {
 func boolPointer(value bool) *bool { return &value }
 
 func TestConnectorUsageHidesRuntimeEntrypoints(t *testing.T) {
-	for _, harness := range []string{"amp", "claude", "codex", "copilot", "cursor", "opencode"} {
+	for _, harness := range []string{"amp", "claude", "codex", "copilot", "opencode"} {
 		code, stdout, stderr := invoke(t, []string{"connector", harness}, nil)
 		if code != ExitUsage || stdout != "" || !strings.Contains(stderr, "install|uninstall [--dry-run]") {
 			t.Fatalf("%s: exit=%d stdout=%q stderr=%q", harness, code, stdout, stderr)
@@ -652,6 +652,10 @@ func TestConnectorUsageHidesRuntimeEntrypoints(t *testing.T) {
 				t.Fatalf("%s usage exposed runtime entrypoint %q: %s", harness, internal, stderr)
 			}
 		}
+	}
+	code, stdout, stderr := invoke(t, []string{"connector", "cursor"}, nil)
+	if code != ExitUsage || stdout != "" || strings.Contains(stderr, " hold") {
+		t.Fatalf("cursor: exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
 

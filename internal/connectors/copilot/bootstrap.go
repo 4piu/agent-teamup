@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/4piu/agent-teamup/internal/identity"
 )
 
 const (
@@ -22,6 +24,8 @@ const (
 var (
 	extensionExecutablePrefix = []byte("const teamupExecutable = ")
 	extensionExecutableSuffix = []byte(";\n")
+	extensionRoomIDPrefix     = []byte("const expectedTeamupRoomID = ")
+	extensionRoomIDSuffix     = []byte(";\n")
 )
 
 // BootstrapChange is the one project-local Copilot extension mutation.
@@ -41,9 +45,12 @@ type BootstrapPlan struct {
 
 // PlanBootstrap prepares an idempotent project extension install. A file is
 // replaceable only when its checksum matches a Teamup-generated envelope.
-func PlanBootstrap(projectRoot, executable string) (BootstrapPlan, error) {
-	if !filepath.IsAbs(projectRoot) || !filepath.IsAbs(executable) {
-		return BootstrapPlan{}, errors.New("project root and Teamup executable must be absolute paths")
+func PlanBootstrap(projectRoot, executable, roomID string) (BootstrapPlan, error) {
+	if !filepath.IsAbs(projectRoot) || !validTeamupExecutable(executable) {
+		return BootstrapPlan{}, errors.New("project root must be absolute and Teamup manager must be an absolute path or teamup on PATH")
+	}
+	if err := identity.Validate(roomID, "prj"); err != nil {
+		return BootstrapPlan{}, fmt.Errorf("invalid expected Teamup room ID: %w", err)
 	}
 	path := filepath.Join(projectRoot, filepath.FromSlash(extensionRelativePath))
 	before, mode, existed, err := readExtension(projectRoot, path)
@@ -55,7 +62,7 @@ func PlanBootstrap(projectRoot, executable string) (BootstrapPlan, error) {
 			return BootstrapPlan{}, errors.New("refusing to replace a non-Teamup Copilot extension")
 		}
 	}
-	after, err := renderExtension(executable)
+	after, err := renderExtension(executable, roomID)
 	if err != nil {
 		return BootstrapPlan{}, err
 	}
@@ -134,8 +141,8 @@ func validateExtensionTree(projectRoot string) error {
 	return nil
 }
 
-func renderExtension(executable string) ([]byte, error) {
-	body, err := renderExtensionBody(executable)
+func renderExtension(executable, roomID string) ([]byte, error) {
+	body, err := renderExtensionBody(executable, roomID)
 	if err != nil {
 		return nil, err
 	}
@@ -152,9 +159,12 @@ func envelopeExtension(body []byte) []byte {
 	return result
 }
 
-func renderExtensionBody(executable string) ([]byte, error) {
-	if !filepath.IsAbs(executable) {
-		return nil, errors.New("Teamup executable must be an absolute path")
+func renderExtensionBody(executable, roomID string) ([]byte, error) {
+	if !validTeamupExecutable(executable) {
+		return nil, errors.New("Teamup manager must be an absolute path or teamup on PATH")
+	}
+	if err := identity.Validate(roomID, "prj"); err != nil {
+		return nil, fmt.Errorf("invalid expected Teamup room ID: %w", err)
 	}
 	encodedExecutable, err := json.Marshal(executable)
 	if err != nil {
@@ -166,6 +176,10 @@ func renderExtensionBody(executable string) ([]byte, error) {
 	output.Write(extensionExecutablePrefix)
 	output.Write(encodedExecutable)
 	output.Write(extensionExecutableSuffix)
+	encodedRoomID, _ := json.Marshal(roomID)
+	output.Write(extensionRoomIDPrefix)
+	output.Write(encodedRoomID)
+	output.Write(extensionRoomIDSuffix)
 	output.WriteString("const maxFrameBytes = 256 * 1024;\n")
 	output.WriteString("const maxPayloadBytes = 240 * 1024;\n")
 	output.WriteString("const maxLogBytes = 512;\n\n")
@@ -213,6 +227,8 @@ func renderExtensionBody(executable string) ([]byte, error) {
 	output.WriteString("let deliveryRunning = false;\n")
 	output.WriteString("const pendingRequests = new Map();\n")
 	output.WriteString("let requestTail = Promise.resolve();\n")
+	output.WriteString("let bridgeDiagnostic = \"\";\n")
+	output.WriteString("let roomIntentLogged = false;\n")
 	output.WriteString("let resolveBridgeReady;\n")
 	output.WriteString("let rejectBridgeReady;\n")
 	output.WriteString("const bridgeReady = new Promise((resolve, reject) => { resolveBridgeReady = resolve; rejectBridgeReady = reject; });\n")
@@ -445,6 +461,7 @@ func renderExtensionBody(executable string) ([]byte, error) {
 	output.WriteString("  payload: {\n")
 	output.WriteString("    session_id: session.sessionId,\n")
 	output.WriteString("    project_root: process.cwd(),\n")
+	output.WriteString("    expected_room_id: expectedTeamupRoomID,\n")
 	output.WriteString("    extension_pid: process.pid,\n")
 	output.WriteString("  },\n")
 	output.WriteString("});\n\n")
@@ -516,7 +533,13 @@ func renderExtensionBody(executable string) ([]byte, error) {
 	output.WriteString("    }\n")
 	output.WriteString("  }\n")
 	output.WriteString("});\n\n")
-	output.WriteString("bridge.stderr.on(\"data\", () => {}); // Drain without exposing child diagnostics.\n")
+	output.WriteString("bridge.stderr.on(\"data\", (chunk) => {\n")
+	output.WriteString("  bridgeDiagnostic = boundedText(bridgeDiagnostic + chunk.toString(\"utf8\"));\n")
+	output.WriteString("  if (!roomIntentLogged && (bridgeDiagnostic.includes(\"connector belongs to Teamup room\") || bridgeDiagnostic.includes(\"expected_room_id is invalid\"))) {\n")
+	output.WriteString("    roomIntentLogged = true;\n")
+	output.WriteString("    void logError(bridgeDiagnostic);\n")
+	output.WriteString("  }\n")
+	output.WriteString("});\n")
 	output.WriteString("bridge.stdin.on(\"error\", () => {}); // Child exit is reported below.\n")
 	output.WriteString("function handleBridgeOutputClosed() {\n")
 	output.WriteString("  if (closing) return;\n")
@@ -569,10 +592,27 @@ func ownedExtensionExecutable(data []byte) (string, bool) {
 	}
 	valueEnd := valueStart + relativeEnd
 	var executable string
-	if err := json.Unmarshal(body[valueStart:valueEnd], &executable); err != nil || !filepath.IsAbs(executable) {
+	if err := json.Unmarshal(body[valueStart:valueEnd], &executable); err != nil || !validTeamupExecutable(executable) {
+		return "", false
+	}
+	roomStart := bytes.Index(body, extensionRoomIDPrefix)
+	if roomStart < 0 || bytes.LastIndex(body, extensionRoomIDPrefix) != roomStart {
+		return "", false
+	}
+	roomStart += len(extensionRoomIDPrefix)
+	roomEnd := bytes.Index(body[roomStart:], extensionRoomIDSuffix)
+	if roomEnd < 0 {
+		return "", false
+	}
+	var roomID string
+	if err := json.Unmarshal(body[roomStart:roomStart+roomEnd], &roomID); err != nil || identity.Validate(roomID, "prj") != nil {
 		return "", false
 	}
 	return executable, true
+}
+
+func validTeamupExecutable(executable string) bool {
+	return executable == "teamup" || filepath.IsAbs(executable)
 }
 
 func ownedExtensionBody(data []byte) ([]byte, bool) {

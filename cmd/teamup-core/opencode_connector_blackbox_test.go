@@ -28,7 +28,7 @@ func TestOpenCodeBootstrapAndPullOnCallRoundTrip(t *testing.T) {
 	}
 
 	dryRun := harness.mustRun(t, projectPath, "connector", "opencode", "install", "--dry-run")
-	if !strings.Contains(dryRun, "teamup.opencode/1") || !strings.Contains(dryRun, "Dry run only") {
+	if !strings.Contains(dryRun, "Dry run only") {
 		t.Fatalf("dry run = %s", dryRun)
 	}
 	if _, err := os.Stat(pluginPath); !os.IsNotExist(err) {
@@ -39,7 +39,7 @@ func TestOpenCodeBootstrapAndPullOnCallRoundTrip(t *testing.T) {
 		t.Fatalf("install = %s", installed)
 	}
 	plugin, err := os.ReadFile(pluginPath)
-	if err != nil || !bytes.Contains(plugin, []byte(filepath.Join(projectPath, ".teamup", "bin", "teamup-core"))) || !bytes.Contains(plugin, []byte("ctx.tool.transform")) || bytes.Contains(plugin, []byte("@opencode/plugin")) {
+	if err != nil || !bytes.Contains(plugin, []byte(`const teamupExecutable = "teamup";`)) || !bytes.Contains(plugin, []byte(`const expectedTeamupRoomID = "prj_`)) || !bytes.Contains(plugin, []byte("ctx.tool.transform")) || bytes.Contains(plugin, []byte("@opencode/plugin")) {
 		t.Fatalf("plugin = %s, %v", plugin, err)
 	}
 	if repeated := harness.mustRun(t, projectPath, "connector", "opencode", "install"); !strings.Contains(repeated, "0 project file changes") {

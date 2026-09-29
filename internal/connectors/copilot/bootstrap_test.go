@@ -26,7 +26,7 @@ func TestCopilotBootstrapInstallUpdateIdempotentAndUninstall(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestCopilotBootstrapInstallUpdateIdempotentAndUninstall(t *testing.T) {
 		t.Fatalf("installed extension is incomplete:\n%s", installed)
 	}
 
-	second, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	second, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestCopilotBootstrapInstallUpdateIdempotentAndUninstall(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	updated, err := PlanBootstrap(root, "/new/teamup")
+	updated, err := PlanBootstrap(root, "/new/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestCopilotBootstrapRefusesForeignModifiedAndStaleArtifacts(t *testing.T) {
 			}
 			var err error
 			if action == "install" {
-				_, err = PlanBootstrap(root, "/teamup")
+				_, err = PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000")
 			} else {
 				_, err = PlanUnbootstrap(root)
 			}
@@ -128,7 +128,7 @@ func TestCopilotBootstrapRefusesForeignModifiedAndStaleArtifacts(t *testing.T) {
 	}
 
 	root := t.TempDir()
-	plan, err := PlanBootstrap(root, "/teamup")
+	plan, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestCopilotBootstrapRefusesForeignModifiedAndStaleArtifacts(t *testing.T) {
 }
 
 func TestCopilotBootstrapRecognizesOnlyExactGeneratedArtifact(t *testing.T) {
-	generated, err := renderExtension(`/path/with "quote"/teamup`)
+	generated, err := renderExtension(`/path/with "quote"/teamup`, "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestCopilotBootstrapRecognizesOnlyExactGeneratedArtifact(t *testing.T) {
 	if _, owned := ownedExtensionExecutable(modified); owned {
 		t.Fatal("modified generated artifact retained ownership")
 	}
-	previousBody, err := renderExtensionBody(`/path/with "quote"/teamup`)
+	previousBody, err := renderExtensionBody(`/path/with "quote"/teamup`, "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestCopilotBootstrapRecognizesOnlyExactGeneratedArtifact(t *testing.T) {
 	if executable, owned := ownedExtensionExecutable(previousGenerated); !owned || executable != `/path/with "quote"/teamup` {
 		t.Fatalf("checksummed prior template was not upgradeable: owned=%t executable=%q", owned, executable)
 	}
-	if _, err := renderExtension("relative/teamup"); err == nil {
+	if _, err := renderExtension("relative/teamup", "prj_00000000000000000000000000"); err == nil {
 		t.Fatal("relative executable accepted")
 	}
 }
@@ -182,7 +182,7 @@ func TestCopilotBootstrapRejectsUnsafeTreeEntries(t *testing.T) {
 		if err := os.Symlink(outside, filepath.Join(root, ".github")); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := PlanBootstrap(root, "/teamup"); err == nil || !strings.Contains(err.Error(), "unsafe") {
+		if _, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000"); err == nil || !strings.Contains(err.Error(), "unsafe") {
 			t.Fatalf("symlinked parent accepted: %v", err)
 		}
 	})
@@ -192,7 +192,7 @@ func TestCopilotBootstrapRejectsUnsafeTreeEntries(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, ".github"), []byte("collision"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := PlanBootstrap(root, "/teamup"); err == nil || !strings.Contains(err.Error(), "unsafe") {
+		if _, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000"); err == nil || !strings.Contains(err.Error(), "unsafe") {
 			t.Fatalf("file parent accepted: %v", err)
 		}
 	})
@@ -210,7 +210,7 @@ func TestCopilotBootstrapRejectsUnsafeTreeEntries(t *testing.T) {
 		if err := os.Symlink(target, path); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := PlanBootstrap(root, "/teamup"); err == nil || !strings.Contains(err.Error(), "non-regular or symlinked") {
+		if _, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000"); err == nil || !strings.Contains(err.Error(), "non-regular or symlinked") {
 			t.Fatalf("symlinked target accepted: %v", err)
 		}
 	})
@@ -221,7 +221,7 @@ func TestCopilotBootstrapRejectsUnsafeTreeEntries(t *testing.T) {
 		if err := os.MkdirAll(path, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := PlanBootstrap(root, "/teamup"); err == nil || !strings.Contains(err.Error(), "non-regular") {
+		if _, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000"); err == nil || !strings.Contains(err.Error(), "non-regular") {
 			t.Fatalf("directory target accepted: %v", err)
 		}
 	})
@@ -280,7 +280,7 @@ func TestGeneratedCopilotExtensionHelloReadyAndGoodbye(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plan, err := PlanBootstrap(root, fakeTeamup)
+	plan, err := PlanBootstrap(root, fakeTeamup, "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -451,7 +451,7 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 	if err := os.WriteFile(filepath.Join(moduleDirectory, "extension.mjs"), []byte(fakeSDK), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := PlanBootstrap(root, fakeTeamup)
+	plan, err := PlanBootstrap(root, fakeTeamup, "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -633,7 +633,7 @@ func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(moduleDirectory, "extension.mjs"), []byte(fakeSDK), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := PlanBootstrap(root, fakeTeamup)
+	plan, err := PlanBootstrap(root, fakeTeamup, "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -731,7 +731,7 @@ func TestGeneratedCopilotExtensionKillsBridgeThatClosesOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plan, err := PlanBootstrap(root, fakeTeamup)
+	plan, err := PlanBootstrap(root, fakeTeamup, "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -820,7 +820,7 @@ func TestGeneratedCopilotExtensionTimesOutAndKillsUnresponsiveBridge(t *testing.
 		t.Fatal(err)
 	}
 
-	plan, err := PlanBootstrap(root, fakeTeamup)
+	plan, err := PlanBootstrap(root, fakeTeamup, "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}

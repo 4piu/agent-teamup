@@ -19,7 +19,7 @@ func TestBootstrapInstallUpdateIdempotentAndUninstall(t *testing.T) {
 	if err := os.WriteFile(sibling, []byte("// keep\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,11 +48,11 @@ func TestBootstrapInstallUpdateIdempotentAndUninstall(t *testing.T) {
 	if InspectBootstrap(root) != InstallInstalled {
 		t.Fatalf("state = %s", InspectBootstrap(root))
 	}
-	repeat, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	repeat, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil || !bytes.Equal(repeat.Changes[0].Before, repeat.Changes[0].After) {
 		t.Fatalf("repeat plan = %#v, %v", repeat, err)
 	}
-	updated, err := PlanBootstrap(root, "/new/teamup")
+	updated, err := PlanBootstrap(root, "/new/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +78,61 @@ func TestBootstrapInstallUpdateIdempotentAndUninstall(t *testing.T) {
 	}
 }
 
+func TestManagedAndBYOCOpenCodeInstallOrdersPreserveRoomPin(t *testing.T) {
+	roomID := "prj_00000000000000000000000000"
+	for _, order := range []string{"byoc-first", "managed-first"} {
+		t.Run(order, func(t *testing.T) {
+			root := t.TempDir()
+			var plan BootstrapPlan
+			var err error
+			if order == "byoc-first" {
+				plan, err = PlanBootstrap(root, "teamup", roomID)
+			} else {
+				plan, err = PlanManagedBootstrap(root, "/opt/teamup-core")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ApplyBootstrap(root, plan); err != nil {
+				t.Fatal(err)
+			}
+			if order == "byoc-first" {
+				plan, err = PlanManagedBootstrap(root, "/opt/teamup-core")
+			} else {
+				plan, err = PlanBootstrap(root, "teamup", roomID)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ApplyBootstrap(root, plan); err != nil {
+				t.Fatal(err)
+			}
+			installed, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(pluginRelativePath)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(installed, []byte(`const expectedTeamupRoomID = "`+roomID+`";`)) ||
+				!bytes.Contains(installed, []byte("TEAMUP_OPENCODE_MANAGER_TOKEN")) {
+				t.Fatal("shared plugin lost BYOC pin or manager-token branch")
+			}
+			uninstall, err := PlanUnbootstrap(root)
+			if err != nil || ApplyBootstrap(root, uninstall) != nil {
+				t.Fatalf("BYOC uninstall: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(pluginRelativePath))); !os.IsNotExist(err) {
+				t.Fatalf("uninstall did not remove owned shared plugin: %v", err)
+			}
+			reinstalled, err := PlanManagedBootstrap(root, "/opt/teamup-core")
+			if err != nil || ApplyBootstrap(root, reinstalled) != nil {
+				t.Fatalf("managed re-Prepare: %v", err)
+			}
+			if InspectBootstrap(root) != InstallInstalled {
+				t.Fatal("managed re-Prepare did not restore shared plugin")
+			}
+		})
+	}
+}
+
 func TestBootstrapRejectsForeignUnsafeAndStaleFiles(t *testing.T) {
 	t.Run("foreign", func(t *testing.T) {
 		root := t.TempDir()
@@ -88,7 +143,7 @@ func TestBootstrapRejectsForeignUnsafeAndStaleFiles(t *testing.T) {
 		if err := os.WriteFile(path, []byte("export default {}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := PlanBootstrap(root, "/teamup"); err == nil || !strings.Contains(err.Error(), "non-Teamup") {
+		if _, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000"); err == nil || !strings.Contains(err.Error(), "non-Teamup") {
 			t.Fatalf("foreign plugin accepted: %v", err)
 		}
 		if InspectBootstrap(root) != InstallInvalid {
@@ -100,13 +155,13 @@ func TestBootstrapRejectsForeignUnsafeAndStaleFiles(t *testing.T) {
 		if err := os.Symlink(t.TempDir(), filepath.Join(root, ".opencode")); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := PlanBootstrap(root, "/teamup"); err == nil {
+		if _, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000"); err == nil {
 			t.Fatal("unsafe parent accepted")
 		}
 	})
 	t.Run("stale", func(t *testing.T) {
 		root := t.TempDir()
-		plan, err := PlanBootstrap(root, "/teamup")
+		plan, err := PlanBootstrap(root, "/teamup", "prj_00000000000000000000000000")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +179,7 @@ func TestBootstrapRejectsForeignUnsafeAndStaleFiles(t *testing.T) {
 }
 
 func TestOwnedPluginRejectsModification(t *testing.T) {
-	generated, err := renderPlugin(`/path/with "quote"/teamup`)
+	generated, err := renderPlugin(`/path/with "quote"/teamup`, "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +198,7 @@ func TestGeneratedPluginHasValidJavaScriptSyntax(t *testing.T) {
 	if err != nil {
 		t.Skip("node is unavailable")
 	}
-	body, err := renderPluginBody("/opt/teamup/bin/teamup")
+	body, err := renderPluginBody("/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +262,7 @@ process.stdin.on("data", (chunk) => {
 	if err := os.WriteFile(fakeTeamup, []byte(bridgeScript), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	body, err := renderPluginBody(fakeTeamup)
+	body, err := renderPluginBody(fakeTeamup, "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +393,7 @@ process.stdin.on("data", (chunk) => {
 	if err := os.WriteFile(fakeTeamup, []byte(bridgeScript), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	body, err := renderPluginBody(fakeTeamup)
+	body, err := renderPluginBody(fakeTeamup, "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}

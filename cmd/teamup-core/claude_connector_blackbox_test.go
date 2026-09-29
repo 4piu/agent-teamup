@@ -17,14 +17,12 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
-	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
-	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func TestClaudeBootstrapAndAuthorizationBlackBox(t *testing.T) {
+func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping managed Claude authorization black box in short mode")
 	}
@@ -44,8 +42,7 @@ func TestClaudeBootstrapAndAuthorizationBlackBox(t *testing.T) {
 	}
 
 	dryRun := harness.mustRun(t, projectPath, "connector", "claude", "install", "--dry-run")
-	if !strings.Contains(dryRun, "adapter authorization: install teamup.claude/1 (claude-code-session-v1)") ||
-		!strings.Contains(dryRun, "Dry run only; no files were changed.") {
+	if !strings.Contains(dryRun, "Dry run only; no files were changed.") {
 		t.Fatalf("dry-run output = %s", dryRun)
 	}
 	configAfter, err := os.ReadFile(configPath)
@@ -68,9 +65,9 @@ func TestClaudeBootstrapAndAuthorizationBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertClaudeDiagnosticState(t, harness.mustRun(t, projectPath, "diagnostics", "--json"), "installed", "authorized")
+	assertClaudeDiagnosticState(t, harness.mustRun(t, projectPath, "diagnostics", "--json"), "installed")
 	firstMCP, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
-	if err != nil || !bytes.Contains(firstMCP, []byte(`"TEAMUP_CLAUDE_CONNECTOR": "byoc-v1"`)) {
+	if err != nil || !bytes.Contains(firstMCP, []byte(`"TEAMUP_CLAUDE_CONNECTOR": "byoc-v1"`)) || !bytes.Contains(firstMCP, []byte(`"TEAMUP_EXPECTED_ROOM_ID": "`+selected.Binding.ProjectID+`"`)) || !bytes.Contains(firstMCP, []byte(`"command": "teamup"`)) {
 		t.Fatalf("Claude MCP bootstrap = %s, %v", firstMCP, err)
 	}
 	settingsPath := filepath.Join(projectPath, ".claude", "settings.json")
@@ -124,7 +121,7 @@ func TestClaudeBootstrapAndAuthorizationBlackBox(t *testing.T) {
 	if !strings.Contains(uninstalled, "Claude connector uninstalled for project "+selected.Binding.ProjectID) {
 		t.Fatalf("uninstall output = %s", uninstalled)
 	}
-	assertClaudeDiagnosticState(t, harness.mustRun(t, projectPath, "diagnostics", "--json"), "not_installed", "not_authorized")
+	assertClaudeDiagnosticState(t, harness.mustRun(t, projectPath, "diagnostics", "--json"), "not_installed")
 	removedMCP, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
 	if err != nil || bytes.Contains(removedMCP, []byte(`"teamup"`)) {
 		t.Fatalf("Claude MCP uninstall = %s, %v", removedMCP, err)
@@ -135,15 +132,14 @@ func TestClaudeBootstrapAndAuthorizationBlackBox(t *testing.T) {
 	}
 }
 
-func assertClaudeDiagnosticState(t *testing.T, output, installState, authorizationState string) {
+func assertClaudeDiagnosticState(t *testing.T, output, installState string) {
 	t.Helper()
 	var report struct {
 		Connectors []struct {
-			AdapterID          string `json:"adapter_id"`
-			InstallState       string `json:"install_state"`
-			AuthorizationState string `json:"authorization_state"`
-			EvidenceStatus     string `json:"evidence_status"`
-			Methods            []struct {
+			AdapterID      string `json:"adapter_id"`
+			InstallState   string `json:"install_state"`
+			EvidenceStatus string `json:"evidence_status"`
+			Methods        []struct {
 				MethodID string `json:"method_id"`
 			} `json:"methods"`
 		} `json:"connectors"`
@@ -155,7 +151,7 @@ func assertClaudeDiagnosticState(t *testing.T, output, installState, authorizati
 		if connector.AdapterID != claude.AdapterID {
 			continue
 		}
-		if connector.InstallState != installState || connector.AuthorizationState != authorizationState ||
+		if connector.InstallState != installState ||
 			connector.EvidenceStatus != "passing" || len(connector.Methods) != 3 ||
 			connector.Methods[0].MethodID != claude.CompatibilityMethodID || connector.Methods[1].MethodID != claude.QueueMethodID ||
 			connector.Methods[2].MethodID != claude.SessionMessageMethodID {
@@ -174,11 +170,16 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	projectPath := harness.newProject(t, "claude-byoc-connector")
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "claude", "install")
+	selected, err := project.Discover(context.Background(), projectPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	const sessionID = "123e4567-e89b-12d3-a456-426614174000"
 	command := harness.command(projectPath, []string{
 		"CLAUDE_CODE_SESSION_ID=" + sessionID,
 		"CLAUDE_PROJECT_DIR=" + projectPath,
+		"TEAMUP_EXPECTED_ROOM_ID=" + selected.Binding.ProjectID,
 	}, "connector", "claude", "mcp")
 	client := mcp.NewClient(&mcp.Implementation{Name: "claude-byoc-blackbox", Version: "1"}, nil)
 	connectCtx, cancelConnect := context.WithTimeout(context.Background(), 10*time.Second)
@@ -250,6 +251,7 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	wrongCommand := harness.command(projectPath, []string{
 		"CLAUDE_CODE_SESSION_ID=not-a-uuid",
 		"CLAUDE_PROJECT_DIR=" + projectPath,
+		"TEAMUP_EXPECTED_ROOM_ID=" + selected.Binding.ProjectID,
 	}, "connector", "claude", "mcp")
 	wrongOutput, wrongErr := wrongCommand.CombinedOutput()
 	if wrongErr == nil || !strings.Contains(string(wrongOutput), "CLAUDE_CODE_SESSION_ID must be a canonical Claude session UUID") {
@@ -265,6 +267,10 @@ func TestClaudeBYOCConnectorUsesNativeSessionSocketAndExactHookReceipt(t *testin
 	projectPath := harness.newProject(t, "claude-native-session-connector")
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "claude", "install")
+	selected, err := project.Discover(context.Background(), projectPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	socketPath := filepath.Join(harness.root, "claude-native.sock")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketPath, Net: "unix"})
@@ -314,6 +320,7 @@ func TestClaudeBYOCConnectorUsesNativeSessionSocketAndExactHookReceipt(t *testin
 	command := harness.command(projectPath, []string{
 		"CLAUDE_CODE_SESSION_ID=" + sessionID,
 		"CLAUDE_PROJECT_DIR=" + projectPath,
+		"TEAMUP_EXPECTED_ROOM_ID=" + selected.Binding.ProjectID,
 		"CLAUDE_CODE_MESSAGING_SOCKET=" + socketPath,
 		"CLAUDE_CODE_MESSAGING_TOKEN=fixture-token",
 	}, "connector", "claude", "mcp")
@@ -368,15 +375,8 @@ func TestManagedClaudeConnectorDeliveryBlackBox(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "claude-managed-connector")
 	harness.deferDown(t, projectPath)
-	// This connector-only fixture has no session-manager service. Authorize
-	// its exact managed triple explicitly; production derives the same grant
-	// from the enabled manager manifest instead of BYOC configuration.
-	permission := httpapi.AgentAdapterPermission{
-		AdapterID: claude.ManagedAdapterID, AdapterVersion: claude.ManagedAdapterVersion, SubjectNamespace: claude.SubjectNamespace,
-	}
-	if _, err := runtimecore.ConfigureAgentAdapter(context.Background(), projectPath, permission, true); err != nil {
-		t.Fatal(err)
-	}
+	// The test-command fixture admits this managed tuple without a manager.
+	// Production admission still requires an enabled, pinned manager service.
 
 	const (
 		sessionID = "123e4567-e89b-12d3-a456-426614174000"
@@ -512,12 +512,6 @@ func TestManagedClaudeConnectorDriverFailureBlackBox(t *testing.T) {
 			harness := newRuntimeHarness(t)
 			projectPath := harness.newProject(t, "claude-driver-failure")
 			harness.deferDown(t, projectPath)
-			permission := httpapi.AgentAdapterPermission{
-				AdapterID: claude.ManagedAdapterID, AdapterVersion: claude.ManagedAdapterVersion, SubjectNamespace: claude.SubjectNamespace,
-			}
-			if _, err := runtimecore.ConfigureAgentAdapter(context.Background(), projectPath, permission, true); err != nil {
-				t.Fatal(err)
-			}
 			const (
 				sessionID = "123e4567-e89b-12d3-a456-426614174000"
 				bindingID = "bnd_0123456789abcdef0123456789abcdef"
@@ -571,12 +565,6 @@ func TestManagedClaudeServerShutdownDuringNativeExecutionBecomesUnknown(t *testi
 	harness.env = append(harness.env, "TEAMUP_TEST_EFFECT_DRAIN=100ms", "TEAMUP_TEST_SHUTDOWN_BUDGET=1s")
 	projectPath := harness.newProject(t, "claude-connector-exit")
 	harness.deferDown(t, projectPath)
-	permission := httpapi.AgentAdapterPermission{
-		AdapterID: claude.ManagedAdapterID, AdapterVersion: claude.ManagedAdapterVersion, SubjectNamespace: claude.SubjectNamespace,
-	}
-	if _, err := runtimecore.ConfigureAgentAdapter(context.Background(), projectPath, permission, true); err != nil {
-		t.Fatal(err)
-	}
 	const (
 		sessionID = "123e4567-e89b-12d3-a456-426614174000"
 		bindingID = "bnd_0123456789abcdef0123456789abcdef"

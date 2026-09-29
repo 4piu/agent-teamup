@@ -413,13 +413,8 @@ func (server *childServer) initializeDomain() error {
 	if paths.SocketPath != server.socketPath || paths.LifecycleLock != server.lockPath || paths.DescriptorPath != server.descriptorPath {
 		return errors.New("internal server paths do not match resolved project paths")
 	}
-	config, err := readConfig(filepath.Join(paths.ConfigDir, "config.json"))
-	if err != nil {
+	if _, err := readConfig(filepath.Join(paths.ConfigDir, "config.json")); err != nil {
 		return fmt.Errorf("read project config: %w", err)
-	}
-	policy, err := httpapi.NewAgentBootstrapAllowlist(config.AgentAdapters)
-	if err != nil {
-		return fmt.Errorf("configure agent bootstrap policy: %w", err)
 	}
 	store, err := storage.Open(server.projectID, filepath.Join(paths.DataDir, "room.sqlite3"))
 	if err != nil {
@@ -471,7 +466,7 @@ func (server *childServer) initializeDomain() error {
 	server.repository = repository
 	server.plugins = pluginRepository
 	server.pluginHost = pluginHost
-	server.agentBootstrap = projectAgentBootstrapPolicy{byoc: policy, plugins: pluginRepository}
+	server.agentBootstrap = projectAgentBootstrapPolicy{plugins: pluginRepository}
 	server.reapInterval = manager.ReapInterval()
 	server.refreshDemand()
 	return nil

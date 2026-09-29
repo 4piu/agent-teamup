@@ -2,35 +2,32 @@ package runtime
 
 import (
 	"context"
-	"errors"
 
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/plugins"
 )
 
-// projectAgentBootstrapPolicy combines the independently configured BYOC
-// allowlist and live, service-approved managed grants. Admission is serialized
-// with enablement through ProjectRepository, including the session creation.
+// projectAgentBootstrapPolicy accepts local BYOC connector identities while
+// reserving declared managed adapters for enabled server-owned services.
+// Admission is serialized with enablement through ProjectRepository.
 type projectAgentBootstrapPolicy struct {
-	byoc    *httpapi.AgentBootstrapAllowlist
 	plugins *plugins.ProjectRepository
 }
 
 func (policy projectAgentBootstrapPolicy) AuthorizeAgentBootstrap(ctx context.Context, request httpapi.AgentBootstrapRequest) error {
-	if policy.byoc.AuthorizeAgentBootstrap(ctx, request) == nil {
-		return nil
+	if err := httpapi.ValidateAgentBootstrapIdentity(request); err != nil {
+		return err
 	}
-	return policy.plugins.AdmitAgentBootstrap(ctx, managedAdapterFromRequest(request), false, func() error { return nil })
+	return policy.plugins.AdmitAgentBootstrap(ctx, managedAdapterFromRequest(request), func() error { return nil })
 }
 
 func (policy projectAgentBootstrapPolicy) AdmitAgentBootstrap(ctx context.Context, request httpapi.AgentBootstrapRequest, issue func() (chat.AgentAttachment, error)) (chat.AgentAttachment, error) {
-	byocErr := policy.byoc.AuthorizeAgentBootstrap(ctx, request)
-	if byocErr != nil && !errors.Is(byocErr, chat.ErrForbidden) {
-		return chat.AgentAttachment{}, byocErr
+	if err := httpapi.ValidateAgentBootstrapIdentity(request); err != nil {
+		return chat.AgentAttachment{}, err
 	}
 	var attachment chat.AgentAttachment
-	err := policy.plugins.AdmitAgentBootstrap(ctx, managedAdapterFromRequest(request), byocErr == nil, func() error {
+	err := policy.plugins.AdmitAgentBootstrap(ctx, managedAdapterFromRequest(request), func() error {
 		var issueErr error
 		attachment, issueErr = issue()
 		return issueErr
@@ -64,5 +61,9 @@ func (policy fixtureBootstrapPolicy) AdmitAgentBootstrap(ctx context.Context, re
 }
 
 func isFixtureAdapter(request httpapi.AgentBootstrapRequest) bool {
-	return request.AdapterID == "fixture.local" && request.AdapterVersion == "1" && request.SubjectNamespace == "fixture"
+	// The Claude tuple is for connector-only black-box tests launched with
+	// TEAMUP_ENABLE_TEST_COMMANDS. It bypasses production managed-service
+	// admission only in that explicit test server mode.
+	return request.AdapterVersion == "1" && (request.AdapterID == "fixture.local" && request.SubjectNamespace == "fixture" ||
+		request.AdapterID == "claude-stream-json" && request.SubjectNamespace == "claude-code-session-v1")
 }

@@ -530,9 +530,7 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
 		return
 	}
-	if strings.TrimSpace(body.AdapterID) == "" || len(body.AdapterID) > 128 ||
-		strings.TrimSpace(body.AdapterVersion) == "" || len(body.AdapterVersion) > 128 ||
-		strings.TrimSpace(body.SubjectNamespace) == "" || len(body.SubjectNamespace) > 128 ||
+	if ValidateAgentBootstrapIdentity(body) != nil ||
 		strings.TrimSpace(body.SubjectValue) == "" || len(body.SubjectValue) > 1024 ||
 		validateDisplayMetadata(body.DisplayName, body.Description) != nil {
 		writeError(writer, invalidRequest(errors.New("invalid agent bootstrap metadata")))

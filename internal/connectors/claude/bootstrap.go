@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+
+	"github.com/4piu/agent-teamup/internal/identity"
 )
 
 const (
@@ -17,6 +19,7 @@ const (
 	bootstrapMarkerKey       = "TEAMUP_CLAUDE_CONNECTOR"
 	bootstrapMarker          = "byoc-v1"
 	compatibilityEnvironment = "TEAMUP_CLAUDE_COMPATIBILITY_SUBMIT"
+	expectedRoomEnvironment  = "TEAMUP_EXPECTED_ROOM_ID"
 	maximumConfigBytes       = 1 << 20
 )
 
@@ -46,31 +49,37 @@ type BootstrapOptions struct {
 	CompatibilitySubmit *bool
 }
 
-func PlanBootstrap(projectRoot, executable string) (BootstrapPlan, error) {
-	return PlanBootstrapWithOptions(projectRoot, executable, BootstrapOptions{})
+func PlanBootstrap(projectRoot, executable, expectedRoomID string) (BootstrapPlan, error) {
+	return PlanBootstrapWithOptions(projectRoot, executable, expectedRoomID, BootstrapOptions{})
 }
 
-func PlanBootstrapWithOptions(projectRoot, executable string, options BootstrapOptions) (BootstrapPlan, error) {
-	if !filepath.IsAbs(projectRoot) || !filepath.IsAbs(executable) {
-		return BootstrapPlan{}, errors.New("project root and Teamup executable must be absolute paths")
+func PlanBootstrapWithOptions(projectRoot, executable, expectedRoomID string, options BootstrapOptions) (BootstrapPlan, error) {
+	if !filepath.IsAbs(projectRoot) || (executable != "teamup" && !filepath.IsAbs(executable)) {
+		return BootstrapPlan{}, errors.New("project root must be absolute; Teamup command must be teamup or an absolute manager path")
 	}
-	return planBootstrap(projectRoot, executable, true, options.CompatibilitySubmit)
+	if executable == filepath.Join(projectRoot, ".teamup", "bin", "teamup-core") {
+		return BootstrapPlan{}, errors.New("project-local teamup-core cannot be installed as the connector launcher")
+	}
+	if err := identity.Validate(expectedRoomID, "prj"); err != nil {
+		return BootstrapPlan{}, fmt.Errorf("invalid expected Teamup room ID: %w", err)
+	}
+	return planBootstrap(projectRoot, executable, expectedRoomID, true, options.CompatibilitySubmit)
 }
 
 func PlanUnbootstrap(projectRoot string) (BootstrapPlan, error) {
 	if !filepath.IsAbs(projectRoot) {
 		return BootstrapPlan{}, errors.New("project root must be an absolute path")
 	}
-	return planBootstrap(projectRoot, "", false, nil)
+	return planBootstrap(projectRoot, "", "", false, nil)
 }
 
-func planBootstrap(projectRoot, executable string, install bool, compatibilitySubmit *bool) (BootstrapPlan, error) {
+func planBootstrap(projectRoot, executable, expectedRoomID string, install bool, compatibilitySubmit *bool) (BootstrapPlan, error) {
 	mcpPath := filepath.Join(projectRoot, ".mcp.json")
 	mcpBefore, mcpMode, mcpExisted, err := readBootstrapFile(projectRoot, mcpPath)
 	if err != nil {
 		return BootstrapPlan{}, err
 	}
-	mcpAfter, err := renderMCPConfig(mcpBefore, executable, install, compatibilitySubmit)
+	mcpAfter, err := renderMCPConfig(mcpBefore, executable, expectedRoomID, install, compatibilitySubmit)
 	if err != nil {
 		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", mcpPath, err)
 	}
@@ -142,7 +151,7 @@ func validateBootstrapParents(projectRoot, path string) error {
 	return nil
 }
 
-func renderMCPConfig(before []byte, executable string, install bool, compatibilitySubmit *bool) ([]byte, error) {
+func renderMCPConfig(before []byte, executable, expectedRoomID string, install bool, compatibilitySubmit *bool) ([]byte, error) {
 	document := map[string]any{}
 	if len(bytes.TrimSpace(before)) != 0 {
 		decoder := json.NewDecoder(bytes.NewReader(before))
@@ -174,7 +183,7 @@ func renderMCPConfig(before []byte, executable string, install bool, compatibili
 		if compatibilitySubmit != nil {
 			enabled = *compatibilitySubmit
 		}
-		servers[mcpServerName] = managedMCPEntry(executable, enabled)
+		servers[mcpServerName] = managedMCPEntry(executable, expectedRoomID, enabled)
 	} else {
 		delete(servers, mcpServerName)
 		if len(servers) == 0 {
@@ -191,8 +200,8 @@ func renderMCPConfig(before []byte, executable string, install bool, compatibili
 	return append(encoded, '\n'), nil
 }
 
-func managedMCPEntry(executable string, compatibilitySubmit bool) map[string]any {
-	environment := map[string]any{bootstrapMarkerKey: bootstrapMarker}
+func managedMCPEntry(executable, expectedRoomID string, compatibilitySubmit bool) map[string]any {
+	environment := map[string]any{bootstrapMarkerKey: bootstrapMarker, expectedRoomEnvironment: expectedRoomID}
 	if compatibilitySubmit {
 		environment[compatibilityEnvironment] = "1"
 	}
@@ -209,16 +218,25 @@ func ownedMCPEntry(value any) bool {
 		return false
 	}
 	command, ok := entry["command"].(string)
-	if !ok || !filepath.IsAbs(command) {
+	if !ok || (command != "teamup" && !filepath.IsAbs(command)) {
 		return false
 	}
 	environment, ok := entry["env"].(map[string]any)
-	if !ok || environment[bootstrapMarkerKey] != bootstrapMarker || len(environment) < 1 || len(environment) > 2 {
+	if !ok || environment[bootstrapMarkerKey] != bootstrapMarker || len(environment) < 1 || len(environment) > 3 {
 		return false
 	}
-	if len(environment) == 2 {
-		value, exists := environment[compatibilityEnvironment]
-		if !exists || value != "1" {
+	for key, value := range environment {
+		switch key {
+		case bootstrapMarkerKey:
+		case expectedRoomEnvironment:
+			if roomID, ok := value.(string); !ok || identity.Validate(roomID, "prj") != nil {
+				return false
+			}
+		case compatibilityEnvironment:
+			if value != "1" {
+				return false
+			}
+		default:
 			return false
 		}
 	}
@@ -474,6 +492,10 @@ func inspectMCPBootstrap(projectRoot string) InstallState {
 		return InstallNotInstalled
 	}
 	if !ownedMCPEntry(entry) {
+		return InstallInvalid
+	}
+	environment := entry.(map[string]any)["env"].(map[string]any)
+	if _, pinned := environment[expectedRoomEnvironment]; !pinned {
 		return InstallInvalid
 	}
 	return InstallInstalled

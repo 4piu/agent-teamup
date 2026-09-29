@@ -9,12 +9,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"sync"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
@@ -41,6 +43,7 @@ type localRoom struct {
 	cursorSet           bool
 	pendingInstructions []Instruction
 	steer               SteerDriver
+	expectedRoomID      string
 }
 
 type roomSession struct {
@@ -58,24 +61,24 @@ func (failure *localAPIError) Error() string {
 	return fmt.Sprintf("Teamup API returned HTTP %d (%s)", failure.status, failure.code)
 }
 
-func newLocalRoom(parent context.Context, subject, codexBinary string) (Room, error) {
-	return newLocalRoomWithSteer(parent, subject, codexBinary, nil)
-}
-
-func newLocalRoomWithSteer(parent context.Context, subject, codexBinary string, driver SteerDriver) (Room, error) {
-	return newLocalRoomWithSteerAndProfile(parent, subject, codexBinary, driver, connectorchat.Profile{
+func newLocalRoom(parent context.Context, subject, codexBinary, expectedRoomID string) (Room, error) {
+	return newLocalRoomWithSteerAndProfileAndRoom(parent, subject, codexBinary, nil, connectorchat.Profile{
 		AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 		DisplayPrefix: "Codex", Description: "Codex BYOC conversation",
-	})
+	}, expectedRoomID)
 }
 
 func newLocalRoomWithSteerAndProfile(parent context.Context, subject, codexBinary string, driver SteerDriver, profile connectorchat.Profile) (Room, error) {
+	return newLocalRoomWithSteerAndProfileAndRoom(parent, subject, codexBinary, driver, profile, "")
+}
+
+func newLocalRoomWithSteerAndProfileAndRoom(parent context.Context, subject, codexBinary string, driver SteerDriver, profile connectorchat.Profile, expectedRoomID string) (Room, error) {
 	resolvedCodex, err := exec.LookPath(codexBinary)
 	if err != nil {
 		return nil, fmt.Errorf("locate Codex queue executable: %w", err)
 	}
 	roomCtx, cancel := context.WithCancel(parent)
-	room := &localRoom{subject: subject, bootstrapProfile: profile, codexBinary: resolvedCodex, cancel: cancel, steer: driver}
+	room := &localRoom{subject: subject, bootstrapProfile: profile, codexBinary: resolvedCodex, cancel: cancel, steer: driver, expectedRoomID: expectedRoomID}
 	if err := room.establish(parent, 0, false); err != nil {
 		cancel()
 		return nil, err
@@ -96,12 +99,18 @@ func newLocalRoomWithSteerAndProfile(parent context.Context, subject, codexBinar
 	return room, nil
 }
 
-func bootstrapLocalSession(parent context.Context, subject string, profile connectorchat.Profile) (*http.Client, bootstrapResponse, error) {
+func bootstrapLocalSession(parent context.Context, subject string, profile connectorchat.Profile, expectedRoomID string) (*http.Client, bootstrapResponse, error) {
+	if err := verifyCodexRoomIntent(parent, expectedRoomID); err != nil {
+		return nil, bootstrapResponse{}, err
+	}
 	ensureCtx, cancelEnsure := context.WithTimeout(parent, localRequestTimeout)
 	status, err := runtimecore.Ensure(ensureCtx, "")
 	cancelEnsure()
 	if err != nil {
 		return nil, bootstrapResponse{}, err
+	}
+	if expectedRoomID != "" && status.ProjectID != expectedRoomID {
+		return nil, bootstrapResponse{}, fmt.Errorf("Codex connector is installed for Teamup room %s, but the discovered server is room %s; reinstall the connector for this room", expectedRoomID, status.ProjectID)
 	}
 	transport := &http.Transport{
 		DisableKeepAlives: true,
@@ -130,6 +139,24 @@ func bootstrapLocalSession(parent context.Context, subject string, profile conne
 	return client, response, nil
 }
 
+func verifyCodexRoomIntent(ctx context.Context, expectedRoomID string) error {
+	if expectedRoomID == "" {
+		return nil // Manager-owned connectors are bound by their manager.
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	selected, err := project.Discover(ctx, cwd)
+	if err != nil {
+		return err
+	}
+	if selected.Binding.ProjectID != expectedRoomID {
+		return fmt.Errorf("Codex connector is installed for Teamup room %s, but this directory belongs to room %s; reinstall the connector for this room", expectedRoomID, selected.Binding.ProjectID)
+	}
+	return nil
+}
+
 func (room *localRoom) establish(ctx context.Context, observedGeneration uint64, throttle bool) error {
 	room.reconnectMu.Lock()
 	defer room.reconnectMu.Unlock()
@@ -141,7 +168,7 @@ func (room *localRoom) establish(ctx context.Context, observedGeneration uint64,
 		return errors.New("Teamup reattachment is waiting for its bounded retry delay")
 	}
 
-	client, response, err := bootstrapLocalSession(ctx, room.subject, room.bootstrapProfile)
+	client, response, err := bootstrapLocalSession(ctx, room.subject, room.bootstrapProfile, room.expectedRoomID)
 	if err == nil {
 		statusCtx, cancelStatus := context.WithTimeout(ctx, localRequestTimeout)
 		err = localRequest(statusCtx, client, http.MethodPut, "/v1/session/agent-status", room.agentStatusBody(), response.SessionHandle, nil)

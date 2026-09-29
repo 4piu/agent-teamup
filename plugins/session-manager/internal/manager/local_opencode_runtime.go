@@ -41,7 +41,7 @@ func (runtime *LocalOpenCodeRuntime) Prepare(profile config.Profile) (config.Pro
 	if err != nil {
 		return config.Profile{}, errors.New("resolve Teamup executable")
 	}
-	plan, err := teamupopencode.PlanBootstrap(profile.Workspace, profile.TeamupBinary)
+	plan, err := teamupopencode.PlanManagedBootstrap(profile.Workspace, profile.TeamupBinary)
 	if err != nil {
 		return config.Profile{}, errors.New("the owned OpenCode connector could not be prepared without modifying unrelated files")
 	}

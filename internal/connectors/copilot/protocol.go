@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/google/uuid"
 )
 
@@ -57,9 +58,10 @@ type FrameError struct {
 // from joinSession(), never from a model tool argument or tool-handler
 // invocation identity.
 type Hello struct {
-	SessionID    string `json:"session_id"`
-	ProjectRoot  string `json:"project_root"`
-	ExtensionPID int    `json:"extension_pid"`
+	SessionID      string `json:"session_id"`
+	ProjectRoot    string `json:"project_root"`
+	ExtensionPID   int    `json:"extension_pid"`
+	ExpectedRoomID string `json:"expected_room_id"`
 }
 
 func NewFrame(kind string) Frame {
@@ -129,6 +131,9 @@ func (hello Hello) Validate() error {
 	}
 	if hello.ExtensionPID <= 0 {
 		return errors.New("Copilot extension_pid must be positive")
+	}
+	if err := identity.Validate(hello.ExpectedRoomID, "prj"); err != nil {
+		return fmt.Errorf("Copilot expected_room_id is invalid: %w", err)
 	}
 	return nil
 }
@@ -520,7 +525,7 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 	}
 	bridgeCtx, cancelBridge := context.WithCancel(ctx)
 	defer cancelBridge()
-	room, err := newCopilotRoom(bridgeCtx, helloRoot, hello.SessionID)
+	room, err := newCopilotRoom(bridgeCtx, helloRoot, hello.SessionID, hello.ExpectedRoomID)
 	if err != nil {
 		return fmt.Errorf("attach Copilot Teamup room: %w", err)
 	}

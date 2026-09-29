@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
@@ -136,11 +138,27 @@ func (room *Room) establish(ctx context.Context, observedGeneration uint64, thro
 }
 
 func (room *Room) bootstrap(parent context.Context) (*http.Client, connectorchat.BootstrapResponse, error) {
+	if room.options.ExpectedRoomID != "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return nil, connectorchat.BootstrapResponse{}, err
+		}
+		selected, err := project.Discover(parent, cwd)
+		if err != nil {
+			return nil, connectorchat.BootstrapResponse{}, err
+		}
+		if selected.Binding.ProjectID != room.options.ExpectedRoomID {
+			return nil, connectorchat.BootstrapResponse{}, fmt.Errorf("connector is installed for Teamup room %s, but this directory belongs to room %s; reinstall the connector for this room", room.options.ExpectedRoomID, selected.Binding.ProjectID)
+		}
+	}
 	ensureCtx, cancelEnsure := context.WithTimeout(parent, room.options.RequestTimeout)
 	status, err := runtimecore.Ensure(ensureCtx, "")
 	cancelEnsure()
 	if err != nil {
 		return nil, connectorchat.BootstrapResponse{}, err
+	}
+	if room.options.ExpectedRoomID != "" && status.ProjectID != room.options.ExpectedRoomID {
+		return nil, connectorchat.BootstrapResponse{}, fmt.Errorf("connector is installed for Teamup room %s, but the discovered server is room %s; reinstall the connector for this room", room.options.ExpectedRoomID, status.ProjectID)
 	}
 	transport := &http.Transport{
 		DisableKeepAlives: true,

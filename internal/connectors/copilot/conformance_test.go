@@ -14,7 +14,7 @@ func TestCopilotSharedConnectorConformance(t *testing.T) {
 	t.Run("bootstrap lifecycle", func(t *testing.T) {
 		connectortest.RunBootstrapLifecycle(t, connectortest.BootstrapAdapter{
 			Install: func(root, executable string) error {
-				plan, err := PlanBootstrap(root, executable)
+				plan, err := PlanBootstrap(root, executable, "prj_00000000000000000000000000")
 				if err != nil {
 					return err
 				}

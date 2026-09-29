@@ -142,6 +142,15 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	if output, err := run(projectRoot, manager, "connector", "claude", "install", "--dry-run"); err != nil || !strings.Contains(output, "Dry run only") {
 		t.Fatalf("manager did not dispatch connector command: %v\n%s", err, output)
 	}
+	if output, err := run(projectRoot, manager, "connector", "claude", "install"); err != nil || !strings.Contains(output, "Claude connector installed") {
+		t.Fatalf("manager did not install Claude connector: %v\n%s", err, output)
+	}
+	mcpConfig, err := os.ReadFile(filepath.Join(projectRoot, ".mcp.json"))
+	if err != nil || !bytes.Contains(mcpConfig, []byte(`"command": "`+manager+`"`)) ||
+		!bytes.Contains(mcpConfig, []byte(`"TEAMUP_EXPECTED_ROOM_ID": "`+binding.ProjectID+`"`)) ||
+		bytes.Contains(mcpConfig, []byte(filepath.Join(projectRoot, ".teamup", "bin", "teamup-core"))) {
+		t.Fatalf("Claude connector did not pin the external manager and room: %s, %v", mcpConfig, err)
+	}
 	bundle := filepath.Join(root, "plugin-bundle")
 	if err := os.Mkdir(bundle, 0o700); err != nil {
 		t.Fatal(err)

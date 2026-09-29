@@ -14,7 +14,7 @@ import (
 func TestBootstrapInstallIdempotentAndUninstall(t *testing.T) {
 	root := filepath.Clean(t.TempDir())
 	executable := filepath.Join(root, "teamup")
-	plan, err := PlanBootstrap(root, executable)
+	plan, err := PlanBootstrap(root, executable, "prj_00000000000000000000000000")
 	if err != nil || len(plan.Changes) != 1 {
 		t.Fatalf("plan=%+v err=%v", plan, err)
 	}
@@ -28,7 +28,7 @@ func TestBootstrapInstallIdempotentAndUninstall(t *testing.T) {
 	if err != nil || !bytes.Contains(installed, []byte(executable)) || !bytes.Contains(installed, []byte("appendUserMessage")) {
 		t.Fatalf("installed plugin incomplete: %v", err)
 	}
-	again, err := PlanBootstrap(root, executable)
+	again, err := PlanBootstrap(root, executable, "prj_00000000000000000000000000")
 	if err != nil || !bytes.Equal(again.Changes[0].Before, again.Changes[0].After) {
 		t.Fatalf("idempotent plan=%+v err=%v", again, err)
 	}
@@ -53,7 +53,7 @@ func TestBootstrapRejectsForeignAndStaleFiles(t *testing.T) {
 	if err := os.WriteFile(target, []byte("foreign"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PlanBootstrap(root, filepath.Join(root, "teamup")); err == nil {
+	if _, err := PlanBootstrap(root, filepath.Join(root, "teamup"), "prj_00000000000000000000000000"); err == nil {
 		t.Fatal("foreign plugin was replaceable")
 	}
 	if _, err := PlanUnbootstrap(root); err == nil {
@@ -62,7 +62,7 @@ func TestBootstrapRejectsForeignAndStaleFiles(t *testing.T) {
 }
 
 func TestRunHoldRejectsInvalidThreadBeforeAttachment(t *testing.T) {
-	if err := RunHold(context.Background(), bytes.NewReader(nil), &bytes.Buffer{}, "not-a-thread"); err == nil {
+	if err := RunHold(context.Background(), bytes.NewReader(nil), &bytes.Buffer{}, "not-a-thread", "prj_00000000000000000000000000"); err == nil {
 		t.Fatal("invalid Amp thread was accepted")
 	}
 }
@@ -87,6 +87,8 @@ test "$2" = amp
 test "$3" = hold
 test "$4" = --thread-id
 thread_id="$5"
+test "$6" = --expected-room-id
+test "$7" = prj_00000000000000000000000000
 printf '{"kind":"ready","member_id":"mem_amp_fixture","native_subject":"%s"}\n' "$thread_id"
 while IFS= read -r frame; do
   case "$frame" in
@@ -105,7 +107,7 @@ done
 	if err = os.WriteFile(fake, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := PlanBootstrap(root, fake)
+	plan, err := PlanBootstrap(root, fake, "prj_00000000000000000000000000")
 	if err != nil || ApplyBootstrap(root, plan) != nil {
 		t.Fatalf("plan=%+v err=%v", plan, err)
 	}

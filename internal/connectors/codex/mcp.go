@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -379,9 +380,15 @@ type nopWriteCloser struct{ io.Writer }
 func (nopWriteCloser) Close() error { return nil }
 
 // RunMCP serves the Codex connector over the supplied stdio streams.
-func RunMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary string) error {
+func RunMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary, expectedRoomID string) error {
+	if err := identity.Validate(expectedRoomID, "prj"); err != nil {
+		return fmt.Errorf("Codex connector requires a valid installed Teamup room ID: %w", err)
+	}
+	if err := verifyCodexRoomIntent(ctx, expectedRoomID); err != nil {
+		return err
+	}
 	connector := newValidatedConnector(ctx, validateCodexRootThread, func(ctx context.Context, subject string) (Room, error) {
-		return newLocalRoom(ctx, subject, codexBinary)
+		return newLocalRoom(ctx, subject, codexBinary, expectedRoomID)
 	})
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), localRequestTimeout)

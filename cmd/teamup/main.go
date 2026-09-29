@@ -64,6 +64,13 @@ func dispatch(args []string) error {
 	if err := toolchain.VerifyCore(selected.Root, path); err != nil {
 		return fmt.Errorf("selected core is unavailable or invalid at %s: %w; run 'teamup install' to select one", path, err)
 	}
+	managerPath, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("resolve Teamup manager executable: %w", err)
+	}
+	if err := os.Setenv("TEAMUP_MANAGER_EXECUTABLE", managerPath); err != nil {
+		return fmt.Errorf("pass Teamup manager executable to core: %w", err)
+	}
 	return syscall.Exec(path, append([]string{path}, args...), os.Environ())
 }
 

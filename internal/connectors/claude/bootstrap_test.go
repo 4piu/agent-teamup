@@ -22,7 +22,7 @@ func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
 	if err := os.WriteFile(settingsPath, []byte(`{"other":"keep","hooks":{"Stop":[{"hooks":[{"type":"command","command":"true"}]}]}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range [][]byte{[]byte(`"other": "keep"`), []byte(`"foreign"`), []byte(`"TEAMUP_CLAUDE_CONNECTOR": "byoc-v1"`), []byte(`"connector"`)} {
+	for _, expected := range [][]byte{[]byte(`"other": "keep"`), []byte(`"foreign"`), []byte(`"TEAMUP_CLAUDE_CONNECTOR": "byoc-v1"`), []byte(`"TEAMUP_EXPECTED_ROOM_ID": "prj_00000000000000000000000000"`), []byte(`"connector"`)} {
 		if !bytes.Contains(installed, expected) {
 			t.Fatalf("installed config missing %s:\n%s", expected, installed)
 		}
@@ -47,7 +47,7 @@ func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
 	if InspectBootstrap(root) != InstallInstalled {
 		t.Fatalf("install state = %s", InspectBootstrap(root))
 	}
-	repeat, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	repeat, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(removed, []byte(`"teamup"`)) || !bytes.Contains(removed, []byte(`"foreign"`)) || !bytes.Contains(removed, []byte(`"other": "keep"`)) {
+	if bytes.Contains(removed, []byte(`"teamup"`)) || bytes.Contains(removed, []byte(expectedRoomEnvironment)) || !bytes.Contains(removed, []byte(`"foreign"`)) || !bytes.Contains(removed, []byte(`"other": "keep"`)) {
 		t.Fatalf("uninstalled config = %s", removed)
 	}
 	removedSettings, err := os.ReadFile(settingsPath)
@@ -86,7 +86,7 @@ func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
 func TestBootstrapCompatibilityChoiceIsExplicitAndPreserved(t *testing.T) {
 	root := t.TempDir()
 	enabled := true
-	plan, err := PlanBootstrapWithOptions(root, "/opt/teamup/bin/teamup", BootstrapOptions{CompatibilitySubmit: &enabled})
+	plan, err := PlanBootstrapWithOptions(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000", BootstrapOptions{CompatibilitySubmit: &enabled})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestBootstrapCompatibilityChoiceIsExplicitAndPreserved(t *testing.T) {
 	if err != nil || !bytes.Contains(first, []byte(`"TEAMUP_CLAUDE_COMPATIBILITY_SUBMIT": "1"`)) {
 		t.Fatalf("enabled config = %s, %v", first, err)
 	}
-	repeat, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	repeat, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestBootstrapCompatibilityChoiceIsExplicitAndPreserved(t *testing.T) {
 		t.Fatal("ordinary reinstall did not preserve the explicit compatibility choice")
 	}
 	disabled := false
-	plan, err = PlanBootstrapWithOptions(root, "/opt/teamup/bin/teamup", BootstrapOptions{CompatibilitySubmit: &disabled})
+	plan, err = PlanBootstrapWithOptions(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000", BootstrapOptions{CompatibilitySubmit: &disabled})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestBootstrapCompatibilityChoiceIsExplicitAndPreserved(t *testing.T) {
 
 func TestBootstrapMigratesOwnedPromptHookForCompatibilityReceipt(t *testing.T) {
 	root := t.TempDir()
-	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestBootstrapMigratesOwnedPromptHookForCompatibilityReceipt(t *testing.T) {
 	if state := InspectBootstrap(root); state != InstallInvalid {
 		t.Fatalf("legacy receipt hook state = %s", state)
 	}
-	repair, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	repair, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestBootstrapRejectsForeignOrUnsafeTeamupEntry(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(root, ".mcp.json"), []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := PlanBootstrap(root, "/opt/teamup/bin/teamup"); err == nil {
+			if _, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000"); err == nil {
 				t.Fatal("unsafe bootstrap unexpectedly accepted")
 			}
 			if InspectBootstrap(root) != InstallInvalid {
@@ -187,14 +187,14 @@ func TestBootstrapRejectsForeignOrUnsafeTeamupEntry(t *testing.T) {
 	if err := os.Symlink(filepath.Join(t.TempDir(), "target"), path); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PlanBootstrap(root, "/opt/teamup/bin/teamup"); err == nil {
+	if _, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000"); err == nil {
 		t.Fatal("symlinked bootstrap unexpectedly accepted")
 	}
 	unsafeRoot := t.TempDir()
 	if err := os.Symlink(t.TempDir(), filepath.Join(unsafeRoot, ".claude")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PlanBootstrap(unsafeRoot, "/opt/teamup/bin/teamup"); err == nil {
+	if _, err := PlanBootstrap(unsafeRoot, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000"); err == nil {
 		t.Fatal("symlinked Claude settings directory unexpectedly accepted")
 	}
 }
@@ -208,7 +208,7 @@ func TestBootstrapRejectsConflictingSessionCheckHook(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".claude", "settings.json"), []byte(settings), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PlanBootstrap(root, "/opt/teamup/bin/teamup"); err == nil {
+	if _, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000"); err == nil {
 		t.Fatal("conflicting session-check hook unexpectedly accepted")
 	}
 	if InspectBootstrap(root) != InstallInvalid {
@@ -225,7 +225,7 @@ func TestBootstrapRejectsConflictingSessionEventHook(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".claude", "settings.json"), []byte(settings), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PlanBootstrap(root, "/opt/teamup/bin/teamup"); err == nil {
+	if _, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000"); err == nil {
 		t.Fatal("conflicting session-event hook unexpectedly accepted")
 	}
 	if InspectBootstrap(root) != InstallInvalid {
@@ -235,14 +235,14 @@ func TestBootstrapRejectsConflictingSessionEventHook(t *testing.T) {
 
 func TestBootstrapCanReplaceOwnedExecutablePath(t *testing.T) {
 	root := t.TempDir()
-	first, err := PlanBootstrap(root, "/old/teamup")
+	first, err := PlanBootstrap(root, "/old/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := ApplyBootstrap(first); err != nil {
 		t.Fatal(err)
 	}
-	second, err := PlanBootstrap(root, "/new/teamup")
+	second, err := PlanBootstrap(root, "/new/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,12 +258,20 @@ func TestBootstrapCanReplaceOwnedExecutablePath(t *testing.T) {
 	}
 }
 
+func TestBootstrapRejectsProjectLocalCoreLauncher(t *testing.T) {
+	root := t.TempDir()
+	core := filepath.Join(root, ".teamup", "bin", "teamup-core")
+	if _, err := PlanBootstrap(root, core, "prj_00000000000000000000000000"); err == nil {
+		t.Fatal("project-local core accepted as connector launcher")
+	}
+}
+
 func TestBootstrapTreatsLegacyPartialHookSetAsRepairableInvalid(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, ".claude"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	mcp, err := renderMCPConfig(nil, "/opt/teamup/bin/teamup", true, nil)
+	mcp, err := renderMCPConfig(nil, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000", true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +290,7 @@ func TestBootstrapTreatsLegacyPartialHookSetAsRepairableInvalid(t *testing.T) {
 	if state := InspectBootstrap(root); state != InstallInvalid {
 		t.Fatalf("legacy partial state = %s", state)
 	}
-	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}

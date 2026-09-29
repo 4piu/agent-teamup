@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
@@ -54,6 +55,7 @@ type copilotRoom struct {
 	session             roomSession
 	subject             string
 	projectRoot         string
+	expectedRoomID      string
 	cancel              context.CancelFunc
 	group               sync.WaitGroup
 	reconnectMu         sync.Mutex
@@ -111,7 +113,7 @@ func (failure *roomAPIError) Error() string {
 	return fmt.Sprintf("Teamup API returned HTTP %d (%s)", failure.status, failure.code)
 }
 
-func newCopilotRoom(parent context.Context, projectRoot, subject string) (*copilotRoom, error) {
+func newCopilotRoom(parent context.Context, projectRoot, subject, expectedRoomID string) (*copilotRoom, error) {
 	roomCtx, cancel := context.WithCancel(parent)
 	room := &copilotRoom{
 		subject: subject, cancel: cancel,
@@ -120,6 +122,7 @@ func newCopilotRoom(parent context.Context, projectRoot, subject string) (*copil
 	// The extension-owned hello selects both values. Neither is accepted from a
 	// model tool argument. Project discovery is anchored to that bound root.
 	room.projectRoot = projectRoot
+	room.expectedRoomID = expectedRoomID
 	if err := room.establish(parent, 0, false); err != nil {
 		cancel()
 		return nil, err
@@ -136,12 +139,18 @@ func newCopilotRoom(parent context.Context, projectRoot, subject string) (*copil
 	return room, nil
 }
 
-func bootstrapCopilotSession(parent context.Context, projectRoot, subject string) (*http.Client, bootstrapResponse, error) {
+func bootstrapCopilotSession(parent context.Context, projectRoot, subject, expectedRoomID string) (*http.Client, bootstrapResponse, error) {
+	if err := verifyCopilotRoomIntent(parent, projectRoot, expectedRoomID); err != nil {
+		return nil, bootstrapResponse{}, err
+	}
 	ensureCtx, cancelEnsure := context.WithTimeout(parent, roomRequestTimeout)
 	status, err := runtimecore.Ensure(ensureCtx, projectRoot)
 	cancelEnsure()
 	if err != nil {
 		return nil, bootstrapResponse{}, err
+	}
+	if status.ProjectID != expectedRoomID {
+		return nil, bootstrapResponse{}, fmt.Errorf("Copilot connector belongs to Teamup room %s, but this directory resolves to %s; reinstall the connector here", expectedRoomID, status.ProjectID)
 	}
 	transport := &http.Transport{
 		DisableKeepAlives: true,
@@ -171,6 +180,17 @@ func bootstrapCopilotSession(parent context.Context, projectRoot, subject string
 	return client, response, nil
 }
 
+func verifyCopilotRoomIntent(ctx context.Context, projectRoot, expectedRoomID string) error {
+	selected, err := project.Discover(ctx, projectRoot)
+	if err != nil {
+		return fmt.Errorf("discover Copilot Teamup room: %w", err)
+	}
+	if selected.Binding.ProjectID != expectedRoomID {
+		return fmt.Errorf("Copilot connector belongs to Teamup room %s, but this directory resolves to %s; reinstall the connector here", expectedRoomID, selected.Binding.ProjectID)
+	}
+	return nil
+}
+
 func (room *copilotRoom) establish(ctx context.Context, observedGeneration uint64, throttle bool) error {
 	room.reconnectMu.Lock()
 	defer room.reconnectMu.Unlock()
@@ -181,7 +201,7 @@ func (room *copilotRoom) establish(ctx context.Context, observedGeneration uint6
 	if throttle && time.Now().Before(room.nextRetry) {
 		return errors.New("Teamup reattachment is waiting for its bounded retry delay")
 	}
-	client, response, err := bootstrapCopilotSession(ctx, room.projectRoot, room.subject)
+	client, response, err := bootstrapCopilotSession(ctx, room.projectRoot, room.subject, room.expectedRoomID)
 	if err == nil {
 		statusBody := room.agentStatusBody(time.Now().UTC())
 		statusCtx, cancel := context.WithTimeout(ctx, roomRequestTimeout)

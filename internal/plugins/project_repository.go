@@ -226,7 +226,7 @@ func (repository *ProjectRepository) Statuses(ctx context.Context) ([]PluginStat
 // create exactly one agent session and must not acquire a plugin registry
 // update lock.
 func (repository *ProjectRepository) AdmitAgentBootstrap(
-	ctx context.Context, adapter ManagedAdapter, byocAllowed bool,
+	ctx context.Context, adapter ManagedAdapter,
 	issue func() error,
 ) error {
 	if issue == nil {
@@ -234,7 +234,33 @@ func (repository *ProjectRepository) AdmitAgentBootstrap(
 	}
 	repository.admissionMu.Lock()
 	defer repository.admissionMu.Unlock()
-	if !byocAllowed {
+	registrations, err := repository.registry.List(ctx)
+	if err != nil {
+		return err
+	}
+	managed := isBuiltInManagedAdapter(adapter)
+	for _, registration := range registrations {
+		if registration.ComponentKind != ComponentService {
+			continue
+		}
+		for _, declared := range registration.ManagedAdapters {
+			if declared.AdapterID == adapter.AdapterID && declared.SubjectNamespace == adapter.SubjectNamespace {
+				managed = true
+				break
+			}
+		}
+	}
+	repository.mu.Lock()
+	for _, pin := range repository.servicePins {
+		for _, declared := range pin.manifest.ManagedAdapters {
+			if declared.AdapterID == adapter.AdapterID && declared.SubjectNamespace == adapter.SubjectNamespace {
+				managed = true
+				break
+			}
+		}
+	}
+	repository.mu.Unlock()
+	if managed {
 		enablements, err := repository.List(ctx)
 		if err != nil {
 			return err
@@ -250,7 +276,7 @@ func (repository *ProjectRepository) AdmitAgentBootstrap(
 				continue
 			}
 			for _, declared := range pin.manifest.ManagedAdapters {
-				if declared.AdapterID == adapter.AdapterID && declared.SubjectNamespace == adapter.SubjectNamespace {
+				if declared.AdapterID == adapter.AdapterID && declared.SubjectNamespace == adapter.SubjectNamespace && declared.AdapterVersion == adapter.AdapterVersion {
 					allowed = true
 					break
 				}

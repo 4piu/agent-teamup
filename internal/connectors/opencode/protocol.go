@@ -18,6 +18,8 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/google/uuid"
 )
 
@@ -56,9 +58,10 @@ type bridgeError struct {
 }
 
 type bridgeHello struct {
-	SessionID   string `json:"session_id"`
-	ProjectRoot string `json:"project_root"`
-	PluginPID   int    `json:"plugin_pid"`
+	SessionID      string `json:"session_id"`
+	ProjectRoot    string `json:"project_root"`
+	PluginPID      int    `json:"plugin_pid"`
+	ExpectedRoomID string `json:"expected_room_id"`
 }
 
 func (frame bridgeFrame) validate() error {
@@ -117,6 +120,11 @@ func (hello bridgeHello) validate() error {
 	}
 	if hello.PluginPID <= 0 {
 		return errors.New("OpenCode plugin_pid must be positive")
+	}
+	if hello.ExpectedRoomID != "" {
+		if err := identity.Validate(hello.ExpectedRoomID, "prj"); err != nil {
+			return fmt.Errorf("OpenCode expected_room_id is invalid: %w", err)
+		}
 	}
 	return nil
 }
@@ -238,17 +246,17 @@ type persistentRoom interface {
 	UpdateStatus(context.Context, localroom.AgentStatus) error
 }
 
-type persistentRoomFactory func(context.Context, string) (persistentRoom, error)
+type persistentRoomFactory func(context.Context, string, string) (persistentRoom, error)
 
-func newPersistentRoom(parent context.Context, subject string) (persistentRoom, error) {
-	return persistentRoomWithProfile(parent, subject, connectorchat.Profile{
+func newPersistentRoom(parent context.Context, subject, expectedRoomID string) (persistentRoom, error) {
+	return persistentRoomWithProfile(parent, subject, expectedRoomID, connectorchat.Profile{
 		AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 		DisplayPrefix: "OpenCode", Description: "OpenCode persistent project-plugin conversation",
 	})
 }
 
-func newManagedPersistentRoom(parent context.Context, subject string) (persistentRoom, error) {
-	return persistentRoomWithProfile(parent, subject, managedBootstrapProfile())
+func newManagedPersistentRoom(parent context.Context, subject, _ string) (persistentRoom, error) {
+	return persistentRoomWithProfile(parent, subject, "", managedBootstrapProfile())
 }
 
 func managedBootstrapProfile() connectorchat.Profile {
@@ -258,10 +266,11 @@ func managedBootstrapProfile() connectorchat.Profile {
 	}
 }
 
-func persistentRoomWithProfile(parent context.Context, subject string, profile connectorchat.Profile) (persistentRoom, error) {
+func persistentRoomWithProfile(parent context.Context, subject, expectedRoomID string, profile connectorchat.Profile) (persistentRoom, error) {
 	return localroom.New(parent, localroom.Options{
-		Profile: profile,
-		Subject: subject, Methods: openCodeMethods(),
+		Profile:        profile,
+		ExpectedRoomID: expectedRoomID,
+		Subject:        subject, Methods: openCodeMethods(),
 		AvailabilityState: "available", WorkState: "unknown",
 	})
 }
@@ -534,12 +543,12 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 		// from a manager-owned OpenCode controller. BYOC remains on its own
 		// adapter policy; the token itself is verified by the plugin's private
 		// manager attachment RPC, never sent to Teamup core.
-		return runBridge(ctx, input, output, newManagedPersistentRoom)
+		return runBridge(ctx, input, output, newManagedPersistentRoom, false)
 	}
-	return runBridge(ctx, input, output, newPersistentRoom)
+	return runBridge(ctx, input, output, newPersistentRoom, true)
 }
 
-func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory persistentRoomFactory) error {
+func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory persistentRoomFactory, requireRoomPin bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -584,9 +593,17 @@ func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory p
 	if hello.PluginPID != os.Getppid() {
 		return errors.New("OpenCode bridge launcher does not match the plugin process")
 	}
+	if requireRoomPin {
+		if err := identity.Validate(hello.ExpectedRoomID, "prj"); err != nil {
+			return fmt.Errorf("OpenCode plugin has no valid expected Teamup room ID; reinstall the connector: %w", err)
+		}
+		if err := verifyOpenCodeRoomIntent(ctx, workingRoot, hello.ExpectedRoomID); err != nil {
+			return err
+		}
+	}
 	bridgeCtx, cancelBridge := context.WithCancel(ctx)
 	defer cancelBridge()
-	room, err := factory(bridgeCtx, hello.SessionID)
+	room, err := factory(bridgeCtx, hello.SessionID, hello.ExpectedRoomID)
 	if err != nil {
 		return fmt.Errorf("attach OpenCode Teamup room: %w", err)
 	}
@@ -631,6 +648,17 @@ func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory p
 			return fmt.Errorf("unexpected OpenCode bridge %s frame", frame.Kind)
 		}
 	}
+}
+
+func verifyOpenCodeRoomIntent(ctx context.Context, workingRoot, expectedRoomID string) error {
+	selected, err := project.Discover(ctx, workingRoot)
+	if err != nil {
+		return fmt.Errorf("discover OpenCode Teamup room: %w", err)
+	}
+	if selected.Binding.ProjectID != expectedRoomID {
+		return fmt.Errorf("OpenCode connector belongs to Teamup room %s, but this directory resolves to %s; reinstall the connector here", expectedRoomID, selected.Binding.ProjectID)
+	}
+	return nil
 }
 
 func canonicalDirectory(path string) (string, error) {

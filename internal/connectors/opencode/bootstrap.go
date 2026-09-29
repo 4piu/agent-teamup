@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/4piu/agent-teamup/internal/identity"
 )
 
 const (
@@ -20,6 +22,8 @@ const (
 var (
 	executablePrefix = []byte("const teamupExecutable = ")
 	executableSuffix = []byte(";\n")
+	roomIDPrefix     = []byte("const expectedTeamupRoomID = ")
+	roomIDSuffix     = []byte(";\n")
 )
 
 type InstallState string
@@ -41,9 +45,31 @@ type BootstrapChange struct {
 
 type BootstrapPlan struct{ Changes []BootstrapChange }
 
-func PlanBootstrap(projectRoot, executable string) (BootstrapPlan, error) {
-	if !filepath.IsAbs(projectRoot) || !filepath.IsAbs(executable) {
-		return BootstrapPlan{}, errors.New("project root and Teamup executable must be absolute paths")
+func PlanBootstrap(projectRoot, executable, roomID string) (BootstrapPlan, error) {
+	if err := identity.Validate(roomID, "prj"); err != nil {
+		return BootstrapPlan{}, fmt.Errorf("invalid expected Teamup room ID: %w", err)
+	}
+	return planBootstrap(projectRoot, executable, roomID)
+}
+
+// PlanManagedBootstrap installs the manager-owned plugin without a BYOC room
+// pin; manager admission independently binds its native conversation.
+func PlanManagedBootstrap(projectRoot, executable string) (BootstrapPlan, error) {
+	plan, err := planBootstrap(projectRoot, executable, "")
+	if err != nil {
+		return BootstrapPlan{}, err
+	}
+	// BYOC and managed OpenCode use the same project plugin. Its manager-token
+	// branch does not need to remove a valid BYOC room pin.
+	if plan.Changes[0].Existed {
+		plan.Changes[0].After = append([]byte(nil), plan.Changes[0].Before...)
+	}
+	return plan, nil
+}
+
+func planBootstrap(projectRoot, executable, roomID string) (BootstrapPlan, error) {
+	if !filepath.IsAbs(projectRoot) || !validTeamupExecutable(executable) {
+		return BootstrapPlan{}, errors.New("project root must be absolute and Teamup manager must be an absolute path or teamup on PATH")
 	}
 	path := filepath.Join(projectRoot, filepath.FromSlash(pluginRelativePath))
 	before, mode, existed, err := readPlugin(projectRoot, path)
@@ -55,7 +81,7 @@ func PlanBootstrap(projectRoot, executable string) (BootstrapPlan, error) {
 			return BootstrapPlan{}, errors.New("refusing to replace a non-Teamup OpenCode plugin")
 		}
 	}
-	after, err := renderPlugin(executable)
+	after, err := renderPlugin(executable, roomID)
 	if err != nil {
 		return BootstrapPlan{}, err
 	}
@@ -125,8 +151,8 @@ func validatePluginTree(projectRoot string) error {
 	return nil
 }
 
-func renderPlugin(executable string) ([]byte, error) {
-	body, err := renderPluginBody(executable)
+func renderPlugin(executable, roomID string) ([]byte, error) {
+	body, err := renderPluginBody(executable, roomID)
 	if err != nil {
 		return nil, err
 	}
@@ -137,9 +163,14 @@ func renderPlugin(executable string) ([]byte, error) {
 	return append(result, body...), nil
 }
 
-func renderPluginBody(executable string) ([]byte, error) {
-	if !filepath.IsAbs(executable) {
-		return nil, errors.New("Teamup executable must be an absolute path")
+func renderPluginBody(executable, roomID string) ([]byte, error) {
+	if !validTeamupExecutable(executable) {
+		return nil, errors.New("Teamup manager must be an absolute path or teamup on PATH")
+	}
+	if roomID != "" {
+		if err := identity.Validate(roomID, "prj"); err != nil {
+			return nil, fmt.Errorf("invalid expected Teamup room ID: %w", err)
+		}
 	}
 	encoded, err := json.Marshal(executable)
 	if err != nil {
@@ -150,6 +181,10 @@ func renderPluginBody(executable string) ([]byte, error) {
 	output.Write(executablePrefix)
 	output.Write(encoded)
 	output.Write(executableSuffix)
+	encodedRoomID, _ := json.Marshal(roomID)
+	output.Write(roomIDPrefix)
+	output.Write(encodedRoomID)
+	output.Write(roomIDSuffix)
 	output.WriteString(pluginSource)
 	return output.Bytes(), nil
 }
@@ -177,10 +212,27 @@ func ownedPluginExecutable(data []byte) (string, bool) {
 		return "", false
 	}
 	var executable string
-	if err := json.Unmarshal(body[start:start+end], &executable); err != nil || !filepath.IsAbs(executable) {
+	if err := json.Unmarshal(body[start:start+end], &executable); err != nil || !validTeamupExecutable(executable) {
+		return "", false
+	}
+	roomStart := bytes.Index(body, roomIDPrefix)
+	if roomStart < 0 || bytes.LastIndex(body, roomIDPrefix) != roomStart {
+		return "", false
+	}
+	roomStart += len(roomIDPrefix)
+	roomEnd := bytes.Index(body[roomStart:], roomIDSuffix)
+	if roomEnd < 0 {
+		return "", false
+	}
+	var roomID string
+	if err := json.Unmarshal(body[roomStart:roomStart+roomEnd], &roomID); err != nil || (roomID != "" && identity.Validate(roomID, "prj") != nil) {
 		return "", false
 	}
 	return executable, true
+}
+
+func validTeamupExecutable(executable string) bool {
+	return executable == "teamup" || filepath.IsAbs(executable)
 }
 
 func ApplyBootstrap(projectRoot string, plan BootstrapPlan) error {

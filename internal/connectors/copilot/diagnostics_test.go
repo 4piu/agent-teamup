@@ -100,7 +100,7 @@ func TestInspectBootstrapClassifiesCopilotOwnership(t *testing.T) {
 
 func installCopilotDiagnosticBootstrap(t *testing.T, root string) {
 	t.Helper()
-	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}

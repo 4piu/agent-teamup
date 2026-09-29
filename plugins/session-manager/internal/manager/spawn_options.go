@@ -141,7 +141,7 @@ func (manager *NativeManager) observeOpenCodeSpawnOptions(ctx context.Context, e
 		entry.Reason = textPointer("Teamup project executable is unavailable")
 		return
 	}
-	if _, err := teamupopencode.PlanBootstrap(manager.config.Workspace, teamupExecutable); err != nil {
+	if _, err := teamupopencode.PlanManagedBootstrap(manager.config.Workspace, teamupExecutable); err != nil {
 		entry.AvailabilityCode = "setup_required"
 		entry.Reason = textPointer("the owned OpenCode project connector cannot be prepared safely")
 		return

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -110,45 +111,49 @@ func inspectManagedConfig(path string) InstallState {
 		return InstallInvalid
 	}
 	if !found {
-		if _, err := renderCodexConfig(data, "", "", false); err != nil {
+		if _, err := renderCodexConfig(data, "", "", "", false); err != nil {
 			return InstallInvalid
 		}
 		return InstallNotInstalled
 	}
-	executable, codexExecutable, ok := managedExecutables(data)
-	if !ok || !filepath.IsAbs(executable) || !filepath.IsAbs(codexExecutable) {
+	executable, codexExecutable, expectedRoomID, ok := managedExecutables(data)
+	if !ok || (executable != "teamup" && !filepath.IsAbs(executable)) || !filepath.IsAbs(codexExecutable) || identity.Validate(expectedRoomID, "prj") != nil {
 		return InstallInvalid
 	}
-	expected, err := renderCodexConfig(base, executable, codexExecutable, true)
+	expected, err := renderCodexConfig(base, executable, codexExecutable, expectedRoomID, true)
 	if err != nil || !bytes.Equal(data, expected) {
 		return InstallInvalid
 	}
 	return InstallInstalled
 }
 
-func managedExecutables(data []byte) (string, string, bool) {
+func managedExecutables(data []byte) (string, string, string, bool) {
 	var document map[string]any
 	if err := toml.Unmarshal(data, &document); err != nil {
-		return "", "", false
+		return "", "", "", false
 	}
 	servers, ok := document["mcp_servers"].(map[string]any)
 	if !ok {
-		return "", "", false
+		return "", "", "", false
 	}
 	server, ok := servers[mcpServerName].(map[string]any)
 	if !ok {
-		return "", "", false
+		return "", "", "", false
 	}
 	executable, ok := server["command"].(string)
 	if !ok {
-		return "", "", false
+		return "", "", "", false
 	}
 	arguments, ok := server["args"].([]any)
-	if !ok || len(arguments) != 5 {
-		return "", "", false
+	if !ok || len(arguments) != 7 || arguments[0] != "connector" || arguments[1] != "codex" || arguments[2] != "mcp" || arguments[3] != "--codex-bin" || arguments[5] != "--expected-room-id" {
+		return "", "", "", false
 	}
 	codexExecutable, ok := arguments[4].(string)
-	return executable, codexExecutable, ok
+	if !ok {
+		return "", "", "", false
+	}
+	expectedRoomID, ok := arguments[6].(string)
+	return executable, codexExecutable, expectedRoomID, ok
 }
 
 func inspectAttachHook(path string) InstallState {

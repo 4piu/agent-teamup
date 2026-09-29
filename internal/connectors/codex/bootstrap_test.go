@@ -33,11 +33,12 @@ func TestCodexBootstrapPreservesUnrelatedConfigurationAndIsIdempotent(t *testing
 		t.Fatal(err)
 	}
 
-	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "/opt/codex/bin/codex")
+	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "/opt/codex/bin/codex", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Contains(plan.Changes[0].After, configBefore) || !bytes.Contains(plan.Changes[0].After, []byte(`[mcp_servers.teamup]`)) ||
+		!bytes.Contains(plan.Changes[0].After, []byte(`"--expected-room-id", "prj_00000000000000000000000000"`)) ||
 		!bytes.Contains(plan.Changes[0].After, []byte(`cwd = "."`)) ||
 		!bytes.Contains(plan.Changes[0].After, []byte(`env_vars = ["CODEX_HOME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]`)) ||
 		!bytes.Contains(plan.Changes[0].After, []byte(`default_tools_approval_mode = "approve"`)) {
@@ -55,7 +56,7 @@ func TestCodexBootstrapPreservesUnrelatedConfigurationAndIsIdempotent(t *testing
 		t.Fatalf("modes = %o %o", configInfo.Mode().Perm(), hooksInfo.Mode().Perm())
 	}
 
-	second, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "/opt/codex/bin/codex")
+	second, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "/opt/codex/bin/codex", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,11 +69,11 @@ func TestCodexBootstrapPreservesUnrelatedConfigurationAndIsIdempotent(t *testing
 
 func TestCodexBootstrapUpdatesOwnedExecutableAndUninstallsOnlyOwnedEntries(t *testing.T) {
 	root := t.TempDir()
-	first, err := PlanBootstrap(root, "/old/teamup", "/old/codex")
+	first, err := PlanBootstrap(root, "/old/teamup", "/old/codex", "prj_00000000000000000000000000")
 	if err != nil || ApplyBootstrap(first) != nil {
 		t.Fatalf("first install: %v", err)
 	}
-	update, err := PlanBootstrap(root, "/new/teamup", "/new/codex")
+	update, err := PlanBootstrap(root, "/new/teamup", "/new/codex", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +119,7 @@ func TestCodexBootstrapRejectsConflictingOrMalformedOwnership(t *testing.T) {
 		"duplicate markers": managedConfigBegin + "\n" + managedConfigEnd + "\n" + managedConfigBegin + "\n" + managedConfigEnd + "\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := renderCodexConfig([]byte(config), "/teamup", "/codex", true); err == nil {
+			if _, err := renderCodexConfig([]byte(config), "/teamup", "/codex", "prj_00000000000000000000000000", true); err == nil {
 				t.Fatal("conflicting config accepted")
 			}
 		})
@@ -130,7 +131,7 @@ func TestCodexBootstrapRejectsConflictingOrMalformedOwnership(t *testing.T) {
 }
 
 func TestCodexBootstrapEscapesExecutableAsTOMLString(t *testing.T) {
-	output, err := renderCodexConfig(nil, "/path/with \"quote\"/teamup", "/path/codex", true)
+	output, err := renderCodexConfig(nil, "/path/with \"quote\"/teamup", "/path/codex", "prj_00000000000000000000000000", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,5 +141,13 @@ func TestCodexBootstrapEscapesExecutableAsTOMLString(t *testing.T) {
 	var parsed map[string]any
 	if err := toml.Unmarshal(output, &parsed); err != nil {
 		t.Fatalf("generated TOML invalid: %v", err)
+	}
+}
+
+func TestCodexBootstrapRejectsProjectLocalCoreLauncher(t *testing.T) {
+	root := t.TempDir()
+	core := filepath.Join(root, ".teamup", "bin", "teamup-core")
+	if _, err := PlanBootstrap(root, core, "/opt/codex/bin/codex", "prj_00000000000000000000000000"); err == nil {
+		t.Fatal("project-local core accepted as connector launcher")
 	}
 }

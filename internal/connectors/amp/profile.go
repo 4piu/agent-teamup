@@ -3,11 +3,15 @@ package amp
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"os"
 	"regexp"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
+	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 const (
@@ -26,9 +30,33 @@ var deliveryMethods = []copilot.ManagedMethod{
 
 func ValidThreadID(value string) bool { return threadIDPattern.MatchString(value) }
 
-func RunHold(ctx context.Context, input io.Reader, output io.Writer, threadID string) error {
-	return copilot.RunManagedHoldSubject(ctx, input, output, threadID, connectorchat.Profile{
+func RunHold(ctx context.Context, input io.Reader, output io.Writer, threadID, expectedRoomID string) error {
+	if !ValidThreadID(threadID) {
+		return fmt.Errorf("Amp thread ID is invalid")
+	}
+	if err := identity.Validate(expectedRoomID, "prj"); err != nil {
+		return fmt.Errorf("Amp expected room ID is invalid: %w", err)
+	}
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("resolve Amp working directory: %w", err)
+	}
+	if err := verifyAmpRoomIntent(ctx, workingDirectory, expectedRoomID); err != nil {
+		return err
+	}
+	return copilot.RunPinnedHoldSubject(ctx, input, output, threadID, connectorchat.Profile{
 		AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 		DisplayPrefix: "Amp", Description: "Amp project-plugin thread",
-	}, deliveryMethods, ValidThreadID)
+	}, deliveryMethods, ValidThreadID, expectedRoomID)
+}
+
+func verifyAmpRoomIntent(ctx context.Context, workingDirectory, expectedRoomID string) error {
+	selected, err := project.Discover(ctx, workingDirectory)
+	if err != nil {
+		return fmt.Errorf("discover Amp Teamup room: %w", err)
+	}
+	if selected.Binding.ProjectID != expectedRoomID {
+		return fmt.Errorf("Amp connector belongs to Teamup room %s, but this directory resolves to %s; reinstall the connector here", expectedRoomID, selected.Binding.ProjectID)
+	}
+	return nil
 }

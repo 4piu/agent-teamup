@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -45,7 +46,11 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(config, []byte(filepath.Join(projectPath, ".teamup", "bin", "teamup-core"))) || !bytes.Contains(config, []byte(`cwd = "."`)) ||
+	selected, err := project.Discover(context.Background(), projectPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(config, []byte(`command = "teamup"`)) || !bytes.Contains(config, []byte(`"--expected-room-id", "`+selected.Binding.ProjectID+`"`)) || !bytes.Contains(config, []byte(`cwd = "."`)) ||
 		!bytes.Contains(config, []byte(`env_vars = ["CODEX_HOME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]`)) ||
 		!bytes.Contains(config, []byte(`default_tools_approval_mode = "approve"`)) ||
 		!bytes.Contains(hooks, []byte(`"native_subject": "${session_id}"`)) {
@@ -298,24 +303,18 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	}
 
 	uninstalled := harness.mustRun(t, projectPath, "connector", "codex", "uninstall")
-	if !strings.Contains(uninstalled, "restart it before attaching Codex") {
-		t.Fatalf("running-policy warning missing: %s", uninstalled)
+	if !strings.Contains(uninstalled, "Codex connector uninstalled") {
+		t.Fatalf("uninstall output missing: %s", uninstalled)
 	}
-	harness.mustRun(t, projectPath, "server", "down", "--force")
-	deniedSession := connectCodexMCPProcess(t, harness, projectPath, fakeCodex)
-	denied, err := deniedSession.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "attach", Meta: mcp.Meta{"threadId": threadID},
-		Arguments: map[string]any{"native_subject": threadID, "source": "resume"},
-	})
-	if err != nil || !denied.IsError {
-		t.Fatalf("unconfigured adapter attach = err %v result %+v", err, denied)
-	}
-	_ = deniedSession.Close()
 }
 
 func connectCodexMCPProcess(t *testing.T, harness *runtimeHarness, projectPath, codexBinary string) *mcp.ClientSession {
 	t.Helper()
-	command := harness.command(projectPath, []string{"CODEX_HOME=" + filepath.Join(harness.root, "home", ".codex")}, "connector", "codex", "mcp", "--codex-bin", codexBinary)
+	selected, err := project.Discover(context.Background(), projectPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := harness.command(projectPath, []string{"CODEX_HOME=" + filepath.Join(harness.root, "home", ".codex")}, "connector", "codex", "mcp", "--codex-bin", codexBinary, "--expected-room-id", selected.Binding.ProjectID)
 	client := mcp.NewClient(&mcp.Implementation{Name: "teamup-blackbox", Version: "1"}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: command}, nil)

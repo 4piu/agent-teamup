@@ -59,10 +59,10 @@ func TestRunBridgeBindsExactPluginIdentityAndServesPersistentTools(t *testing.T)
 	}}}
 	var subject string
 	var output bytes.Buffer
-	err = runBridge(context.Background(), input, &output, func(_ context.Context, value string) (persistentRoom, error) {
+	err = runBridge(context.Background(), input, &output, func(_ context.Context, value, _ string) (persistentRoom, error) {
 		subject = value
 		return room, nil
-	})
+	}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,10 +107,10 @@ func TestRunBridgeRejectsWrongLauncher(t *testing.T) {
 		t.Fatal(err)
 	}
 	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"plugin_pid":%d}}`, testSessionID, root, os.Getppid()+1)
-	err = runBridge(context.Background(), strings.NewReader(hello+"\n"), io.Discard, func(context.Context, string) (persistentRoom, error) {
+	err = runBridge(context.Background(), strings.NewReader(hello+"\n"), io.Discard, func(context.Context, string, string) (persistentRoom, error) {
 		t.Fatal("room factory called for invalid launcher")
 		return nil, nil
-	})
+	}, false)
 	if err == nil || !strings.Contains(err.Error(), "launcher") {
 		t.Fatalf("wrong launcher error = %v", err)
 	}

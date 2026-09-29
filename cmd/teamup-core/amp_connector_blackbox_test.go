@@ -5,15 +5,18 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
-func TestAmpAuthorizationBootstrapAndPresenceBlackBox(t *testing.T) {
+func TestAmpBootstrapAndPresenceBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping Amp connector process fixture in short mode")
 	}
@@ -30,7 +33,7 @@ func TestAmpAuthorizationBootstrapAndPresenceBlackBox(t *testing.T) {
 	}
 
 	dryRun := harness.mustRun(t, projectPath, "connector", "amp", "install", "--dry-run")
-	if !strings.Contains(dryRun, "teamup.amp/1") || !strings.Contains(dryRun, "amp/thread-v1") || !strings.Contains(dryRun, "Dry run only") {
+	if !strings.Contains(dryRun, "Dry run only") {
 		t.Fatalf("dry run=%q", dryRun)
 	}
 	if _, err := os.Stat(pluginPath); !os.IsNotExist(err) {
@@ -41,7 +44,7 @@ func TestAmpAuthorizationBootstrapAndPresenceBlackBox(t *testing.T) {
 		t.Fatalf("install=%q", installed)
 	}
 	plugin, err := os.ReadFile(pluginPath)
-	if err != nil || !bytes.Contains(plugin, []byte(filepath.Join(projectPath, ".teamup", "bin", "teamup-core"))) || !bytes.Contains(plugin, []byte("appendUserMessage")) {
+	if err != nil || !bytes.Contains(plugin, []byte(`const teamupExecutable = "teamup"`)) || !bytes.Contains(plugin, []byte(`const expectedTeamupRoomID = "prj_`)) || !bytes.Contains(plugin, []byte("appendUserMessage")) {
 		t.Fatalf("plugin=%s err=%v", plugin, err)
 	}
 	if repeated := harness.mustRun(t, projectPath, "connector", "amp", "install"); !strings.Contains(repeated, "0 project file changes") {
@@ -50,7 +53,11 @@ func TestAmpAuthorizationBootstrapAndPresenceBlackBox(t *testing.T) {
 
 	harness.mustRun(t, projectPath, "server", "up", "-d")
 	const threadID = "T-f9941a55-3765-421e-972f-05dc1138c3a3"
-	command := harness.command(projectPath, nil, "connector", "amp", "hold", "--thread-id", threadID)
+	selected, err := project.Discover(context.Background(), projectPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := harness.command(projectPath, nil, "connector", "amp", "hold", "--thread-id", threadID, "--expected-room-id", selected.Binding.ProjectID)
 	stdin, err := command.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -92,10 +99,5 @@ func TestAmpAuthorizationBootstrapAndPresenceBlackBox(t *testing.T) {
 	}
 	if kept, readErr := os.ReadFile(sibling); readErr != nil || string(kept) != "// keep\n" {
 		t.Fatalf("sibling=%q err=%v", kept, readErr)
-	}
-	harness.mustRun(t, projectPath, "server", "up", "-d")
-	output, runErr := harness.run(projectPath, nil, "connector", "amp", "hold", "--thread-id", threadID)
-	if runErr == nil || !strings.Contains(output, "forbidden") {
-		t.Fatalf("unauthorized hold err=%v output=%q", runErr, output)
 	}
 }

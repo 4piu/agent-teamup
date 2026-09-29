@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -34,36 +33,32 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	config := fmt.Sprintf(`{"format_version":1,"on_demand":true,"agent_adapters":[{"adapter_id":"%s","adapter_version":"%s","subject_namespace":"%s"},{"adapter_id":"%s","adapter_version":"%s","subject_namespace":"%s"},{"adapter_id":"%s","adapter_version":"%s","subject_namespace":"%s"},{"adapter_id":"%s","adapter_version":"%s","subject_namespace":"%s"}]}`,
-		claude.AdapterID, claude.AdapterVersion, claude.SubjectNamespace,
-		codex.AdapterID, codex.AdapterVersion, codex.SubjectNamespace,
-		copilot.AdapterID, copilot.AdapterVersion, copilot.SubjectNamespace,
-		teamupopencode.AdapterID, teamupopencode.AdapterVersion, teamupopencode.SubjectNamespace)
+	config := `{"format_version":1,"on_demand":true}`
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	codexPlan, err := codex.PlanBootstrap(root, "/opt/teamup/bin/teamup", "/opt/codex/bin/codex")
+	codexPlan, err := codex.PlanBootstrap(root, "/opt/teamup/bin/teamup", "/opt/codex/bin/codex", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := codex.ApplyBootstrap(codexPlan); err != nil {
 		t.Fatal(err)
 	}
-	claudePlan, err := claude.PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	claudePlan, err := claude.PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := claude.ApplyBootstrap(claudePlan); err != nil {
 		t.Fatal(err)
 	}
-	copilotPlan, err := copilot.PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	copilotPlan, err := copilot.PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := copilot.ApplyBootstrap(root, copilotPlan); err != nil {
 		t.Fatal(err)
 	}
-	opencodePlan, err := teamupopencode.PlanBootstrap(root, "/opt/teamup/bin/teamup")
+	opencodePlan, err := teamupopencode.PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +106,7 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		if connector.AdapterID == teamupopencode.AdapterID {
 			expectedMethods = 3
 		}
-		if connector.InstallState != "installed" || connector.AuthorizationState != "authorized" ||
+		if connector.InstallState != "installed" ||
 			connector.EvidenceStatus != "passing" || len(connector.Methods) != expectedMethods {
 			t.Fatalf("connector evidence = %#v", connector)
 		}
@@ -129,13 +124,13 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	}
 	for _, expected := range []string{
 		"Teamup diagnostics (schema 1)", "Project: " + initialized.Binding.ProjectID,
-		"teamup.claude/1: install installed; authorization authorized",
+		"teamup.claude/1: install installed",
 		"Claude Code 2.1.278 on linux/amd64", "claude/queue-message v1", "claude/session-message v1", "claude/compatibility-submit v1",
-		"teamup.codex/1: install installed; authorization authorized",
+		"teamup.codex/1: install installed",
 		"Codex CLI 0.153.4 on linux/amd64", "codex/queue-message v1",
-		"teamup.copilot/1: install installed; authorization authorized",
+		"teamup.copilot/1: install installed",
 		"GitHub Copilot CLI 1.0.86 on linux/amd64", "copilot/enqueue-message v1",
-		"teamup.opencode/1: install installed; authorization authorized",
+		"teamup.opencode/1: install installed",
 		"OpenCode 2.0.10 on linux/amd64", "persistent root-session project plugin",
 		"opencode/queue-message v1", "opencode/steer-message v1", "opencode/interrupt-and-steer v1",
 	} {
@@ -171,7 +166,7 @@ func TestDiagnosticsOutsideProjectIsRedactedAndCreatesNothing(t *testing.T) {
 		t.Fatalf("outside-project report = %#v", report)
 	}
 	for _, connector := range report.Connectors {
-		if connector.InstallState != "unknown" || connector.AuthorizationState != "unknown" {
+		if connector.InstallState != "unknown" {
 			t.Fatalf("outside-project connector = %#v", connector)
 		}
 	}
@@ -183,7 +178,7 @@ func TestDiagnosticsOutsideProjectIsRedactedAndCreatesNothing(t *testing.T) {
 	}
 }
 
-func TestDiagnosticsCollapsesMalformedAuthorizationWithoutLeakingIt(t *testing.T) {
+func TestDiagnosticsDoesNotReadMalformedRuntimeConfig(t *testing.T) {
 	root := t.TempDir()
 	initialized, err := project.Init(context.Background(), root)
 	if err != nil {
@@ -212,10 +207,8 @@ func TestDiagnosticsCollapsesMalformedAuthorizationWithoutLeakingIt(t *testing.T
 	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
 		t.Fatal(err)
 	}
-	for _, connector := range report.Connectors {
-		if connector.AuthorizationState != "unknown" {
-			t.Fatalf("malformed authorization = %#v", connector)
-		}
+	if !report.Project.Detected {
+		t.Fatalf("project omitted: %#v", report.Project)
 	}
 	if strings.Contains(stdout, secret) || strings.Contains(stderr, secret) || strings.Contains(stdout, configRoot) {
 		t.Fatalf("diagnostics leaked malformed input: stdout=%q stderr=%q", stdout, stderr)

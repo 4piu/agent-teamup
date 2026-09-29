@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 func TestCopilotConnectorBootstrapBlackBox(t *testing.T) {
@@ -34,7 +36,7 @@ func TestCopilotConnectorBootstrapBlackBox(t *testing.T) {
 	}
 
 	dryRun := harness.mustRun(t, projectPath, "connector", "copilot", "install", "--dry-run")
-	if !strings.Contains(dryRun, "Dry run only") || !strings.Contains(dryRun, "teamup.copilot/1") {
+	if !strings.Contains(dryRun, "Dry run only") {
 		t.Fatalf("dry-run output = %s", dryRun)
 	}
 	if _, err := os.Stat(extensionPath); !os.IsNotExist(err) {
@@ -51,7 +53,8 @@ func TestCopilotConnectorBootstrapBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(installed, []byte(filepath.Join(projectPath, ".teamup", "bin", "teamup-core"))) ||
+	if !bytes.Contains(installed, []byte(`const teamupExecutable = "teamup";`)) ||
+		!bytes.Contains(installed, []byte(`const expectedTeamupRoomID = "prj_`)) ||
 		!bytes.Contains(installed, []byte(`["connector", "copilot", "bridge"]`)) ||
 		!bytes.Contains(installed, []byte(`@github/copilot-sdk/extension`)) {
 		t.Fatalf("installed extension is incomplete:\n%s", installed)
@@ -577,7 +580,7 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 		"  const listeners = new Map();",
 		"  return {",
 		"    sessionId: '" + subject + "',",
-		"    log: async () => {},",
+		"    log: async (message) => { console.error(message); },",
 		"    on: (name, callback) => { listeners.set(name, callback); return () => listeners.delete(name); },",
 		"    send: async (input) => {",
 		"      writeFileSync(process.env.TEAMUP_COMPOSED_SEND, JSON.stringify(input));",
@@ -594,12 +597,21 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 
 	resultPath := filepath.Join(projectPath, "composed-send.json")
 	gatePath := filepath.Join(projectPath, "composed-send.release")
+	managerDirectory := filepath.Join(harness.root, "manager")
+	if err := os.Mkdir(managerDirectory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	buildManager := exec.Command("go", "build", "-o", filepath.Join(managerDirectory, "teamup"), "../teamup")
+	buildManager.Dir = "."
+	if output, err := buildManager.CombinedOutput(); err != nil {
+		t.Fatalf("build test Teamup manager: %v\n%s", err, output)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	extensionPath := filepath.Join(projectPath, ".github", "extensions", "teamup", "extension.mjs")
 	command := exec.CommandContext(ctx, node, extensionPath)
 	command.Dir = projectPath
-	command.Env = append(append([]string{}, harness.env...), "TEAMUP_COMPOSED_SEND="+resultPath, "TEAMUP_COMPOSED_GATE="+gatePath)
+	command.Env = append(append([]string{}, harness.env...), "PATH="+managerDirectory+string(os.PathListSeparator)+os.Getenv("PATH"), "TEAMUP_COMPOSED_SEND="+resultPath, "TEAMUP_COMPOSED_GATE="+gatePath)
 	stdin, err := command.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -805,6 +817,10 @@ type copilotBridgeFrame struct {
 
 func assertCopilotBridgeRejected(t *testing.T, binary, projectPath, subject, want string) {
 	t.Helper()
+	selected, err := project.Discover(context.Background(), projectPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	command := exec.Command(binary, "connector", "copilot", "bridge")
 	command.Dir = projectPath
 	stdin, err := command.StdinPipe()
@@ -816,7 +832,7 @@ func assertCopilotBridgeRejected(t *testing.T, binary, projectPath, subject, wan
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"extension_pid":%d}}`+"\n", subject, projectPath, os.Getpid())
+	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"extension_pid":%d,"expected_room_id":%q}}`+"\n", subject, projectPath, os.Getpid(), selected.Binding.ProjectID)
 	if _, err := io.WriteString(stdin, hello); err != nil {
 		t.Fatal(err)
 	}
@@ -828,6 +844,10 @@ func assertCopilotBridgeRejected(t *testing.T, binary, projectPath, subject, wan
 
 func startCopilotBridgePeer(t *testing.T, binary, projectPath, subject string) *copilotBridgePeer {
 	t.Helper()
+	selected, err := project.Discover(context.Background(), projectPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	command := exec.Command(binary, "connector", "copilot", "bridge")
 	command.Dir = projectPath
 	stdin, err := command.StdinPipe()
@@ -843,7 +863,7 @@ func startCopilotBridgePeer(t *testing.T, binary, projectPath, subject string) *
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"extension_pid":%d}}`+"\n", subject, projectPath, os.Getpid())
+	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"extension_pid":%d,"expected_room_id":%q}}`+"\n", subject, projectPath, os.Getpid(), selected.Binding.ProjectID)
 	if _, err := io.WriteString(stdin, hello); err != nil {
 		t.Fatal(err)
 	}

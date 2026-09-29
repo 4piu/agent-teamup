@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/identity"
 )
 
 const (
@@ -30,6 +31,7 @@ type MethodAdvertisement struct {
 type Options struct {
 	Profile           connectorchat.Profile
 	Subject           string
+	ExpectedRoomID    string
 	Methods           []MethodAdvertisement
 	AvailabilityState string
 	WorkState         string
@@ -61,6 +63,11 @@ func (status AgentStatus) validate() error {
 }
 
 func (options *Options) normalize() error {
+	if options.ExpectedRoomID != "" {
+		if err := identity.Validate(options.ExpectedRoomID, "prj"); err != nil {
+			return errors.New("invalid expected Teamup room ID")
+		}
+	}
 	if _, err := connectorchat.BootstrapBody(options.Profile, options.Subject); err != nil {
 		return err
 	}

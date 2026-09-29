@@ -54,15 +54,15 @@ func NewManagedLocalRoom(parent context.Context, subject string) (Room, error) {
 // user-controlled Claude conversation. No inbound delivery method is
 // advertised because Claude Code exposes no definite external prompt receipt
 // for an arbitrary attached conversation.
-func NewBYOCLocalRoom(parent context.Context, subject string) (Room, error) {
-	return newBYOCLocalRoom(parent, subject, nil)
+func NewBYOCLocalRoom(parent context.Context, subject, expectedRoomID string) (Room, error) {
+	return newBYOCLocalRoom(parent, subject, expectedRoomID, nil)
 }
 
 // NewBYOCCompatibilityLocalRoom creates the opt-in tmux-backed BYOC profile.
 // The separate method name prevents callers from mistaking terminal submission
 // plus hook correlation for Claude's stronger managed native queue receipt.
-func NewBYOCCompatibilityLocalRoom(parent context.Context, subject string) (Room, error) {
-	return newBYOCLocalRoom(parent, subject, []localroom.MethodAdvertisement{{
+func NewBYOCCompatibilityLocalRoom(parent context.Context, subject, expectedRoomID string) (Room, error) {
+	return newBYOCLocalRoom(parent, subject, expectedRoomID, []localroom.MethodAdvertisement{{
 		MethodID: CompatibilityMethodID, ContractVersion: 1, DisplayLabel: "Compatibility submit when idle",
 		MaximumArgumentsBytes: 2,
 		ArgumentsSchema:       map[string]any{"type": "object", "additionalProperties": false},
@@ -81,8 +81,8 @@ func NewBYOCCompatibilityLocalRoom(parent context.Context, subject string) (Room
 // NewBYOCSessionMessageLocalRoom creates the native per-session inbox profile.
 // Claude decides whether an accepted message begins an idle turn or enters at
 // the next active-turn tool boundary; Teamup reports only the exact hook receipt.
-func NewBYOCSessionMessageLocalRoom(parent context.Context, subject string) (Room, error) {
-	return newBYOCLocalRoom(parent, subject, []localroom.MethodAdvertisement{{
+func NewBYOCSessionMessageLocalRoom(parent context.Context, subject, expectedRoomID string) (Room, error) {
+	return newBYOCLocalRoom(parent, subject, expectedRoomID, []localroom.MethodAdvertisement{{
 		MethodID: SessionMessageMethodID, ContractVersion: 1, DisplayLabel: "Native session message",
 		MaximumArgumentsBytes: 2,
 		ArgumentsSchema:       map[string]any{"type": "object", "additionalProperties": false},
@@ -98,7 +98,7 @@ func NewBYOCSessionMessageLocalRoom(parent context.Context, subject string) (Roo
 	}})
 }
 
-func newBYOCLocalRoom(parent context.Context, subject string, methods []localroom.MethodAdvertisement) (Room, error) {
+func newBYOCLocalRoom(parent context.Context, subject, expectedRoomID string, methods []localroom.MethodAdvertisement) (Room, error) {
 	if methods == nil {
 		methods = []localroom.MethodAdvertisement{}
 	}
@@ -107,7 +107,7 @@ func newBYOCLocalRoom(parent context.Context, subject string, methods []localroo
 			AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 			DisplayPrefix: "Claude", Description: "Claude BYOC conversation",
 		},
-		Subject: subject, Methods: methods,
+		Subject: subject, ExpectedRoomID: expectedRoomID, Methods: methods,
 		AvailabilityState: "available", WorkState: "unknown",
 	})
 }

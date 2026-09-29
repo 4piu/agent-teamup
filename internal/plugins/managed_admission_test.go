@@ -22,7 +22,7 @@ func TestManagedAdapterDeclarationIsLiveAndIndependentOfBYOC(t *testing.T) {
 	selectTestBundle(t, fixture.registry, fixture.manifest)
 	called := 0
 	issue := func() error { called++; return nil }
-	if err := fixture.repository.AdmitAgentBootstrap(ctx, adapter, false, issue); !errors.Is(err, chat.ErrForbidden) || called != 0 {
+	if err := fixture.repository.AdmitAgentBootstrap(ctx, adapter, issue); !errors.Is(err, chat.ErrForbidden) || called != 0 {
 		t.Fatalf("unapproved managed admission: error=%v called=%d", err, called)
 	}
 	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
@@ -35,17 +35,51 @@ func TestManagedAdapterDeclarationIsLiveAndIndependentOfBYOC(t *testing.T) {
 		testManagedBundleDirectory(fixture.registry.root, projectRepositoryPluginID, "2.0.0"),
 		projectRepositoryPluginID, "2.0.0", "")
 	selectTestBundle(t, fixture.registry, newManifest)
-	if err := fixture.repository.AdmitAgentBootstrap(ctx, adapter, false, issue); err != nil || called != 1 {
+	wrongVersion := adapter
+	wrongVersion.AdapterVersion = "2"
+	if err := fixture.repository.AdmitAgentBootstrap(ctx, wrongVersion, issue); !errors.Is(err, chat.ErrForbidden) || called != 0 {
+		t.Fatalf("managed adapter protocol version mismatch admitted: error=%v called=%d", err, called)
+	}
+	if err := fixture.repository.AdmitAgentBootstrap(ctx, adapter, issue); err != nil || called != 1 {
 		t.Fatalf("pinned managed admission after selection: error=%v called=%d", err, called)
 	}
 	if _, err := fixture.repository.Disable(ctx, fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.repository.AdmitAgentBootstrap(ctx, adapter, false, issue); !errors.Is(err, chat.ErrForbidden) || called != 1 {
+	if err := fixture.repository.AdmitAgentBootstrap(ctx, adapter, issue); !errors.Is(err, chat.ErrForbidden) || called != 1 {
 		t.Fatalf("disabled managed admission: error=%v called=%d", err, called)
 	}
-	if err := fixture.repository.AdmitAgentBootstrap(ctx, adapter, true, issue); err != nil || called != 2 {
+	byoc := ManagedAdapter{AdapterID: "teamup.fixture", AdapterVersion: "1", SubjectNamespace: "fixture/session-v1"}
+	if err := fixture.repository.AdmitAgentBootstrap(ctx, byoc, issue); err != nil || called != 2 {
 		t.Fatalf("BYOC admission after managed disable: error=%v called=%d", err, called)
+	}
+}
+
+func TestBuiltInManagedIdentitiesReservedWithoutSelectedManager(t *testing.T) {
+	fixture := newProjectRepositoryFixture(t)
+	ctx := context.Background()
+	called := 0
+	issue := func() error { called++; return nil }
+	for _, known := range builtInManagedAdapters {
+		for _, version := range []string{"1", "next"} {
+			adapter := ManagedAdapter{AdapterID: known.adapterID, AdapterVersion: version, SubjectNamespace: known.subjectNamespace}
+			if err := fixture.repository.AdmitAgentBootstrap(ctx, adapter, issue); !errors.Is(err, chat.ErrForbidden) {
+				t.Fatalf("unselected built-in %s/%s version %s admitted: %v", known.adapterID, known.subjectNamespace, version, err)
+			}
+		}
+		// The reservation is the exact identity pair, not a prefix or an
+		// adapter-ID-only restriction on independent BYOC namespaces.
+		byoc := ManagedAdapter{AdapterID: known.adapterID, AdapterVersion: "1", SubjectNamespace: "independent/session-v1"}
+		if err := fixture.repository.AdmitAgentBootstrap(ctx, byoc, issue); err != nil {
+			t.Fatalf("independent BYOC namespace for %s rejected: %v", known.adapterID, err)
+		}
+	}
+	byoc := ManagedAdapter{AdapterID: "teamup.third-party", AdapterVersion: "1", SubjectNamespace: "codex-root"}
+	if err := fixture.repository.AdmitAgentBootstrap(ctx, byoc, issue); err != nil {
+		t.Fatalf("unrelated BYOC adapter rejected: %v", err)
+	}
+	if called != len(builtInManagedAdapters)+1 {
+		t.Fatalf("issued %d BYOC sessions; want %d", called, len(builtInManagedAdapters)+1)
 	}
 }
 
@@ -70,7 +104,7 @@ func TestManagedAdmissionAndDisableCommitSerialize(t *testing.T) {
 	release := make(chan struct{})
 	admissionDone := make(chan error, 1)
 	go func() {
-		admissionDone <- fixture.repository.AdmitAgentBootstrap(ctx, adapter, false, func() error {
+		admissionDone <- fixture.repository.AdmitAgentBootstrap(ctx, adapter, func() error {
 			close(entered)
 			<-release
 			return nil
@@ -98,7 +132,7 @@ func TestManagedAdmissionAndDisableCommitSerialize(t *testing.T) {
 	if err := <-disableDone; err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.repository.AdmitAgentBootstrap(ctx, adapter, false, func() error {
+	if err := fixture.repository.AdmitAgentBootstrap(ctx, adapter, func() error {
 		t.Fatal("post-disable admission executed")
 		return nil
 	}); !errors.Is(err, chat.ErrForbidden) {

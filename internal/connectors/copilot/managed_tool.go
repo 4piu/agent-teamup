@@ -59,6 +59,16 @@ func RunManagedHoldMethods(ctx context.Context, input io.Reader, output io.Write
 // harnesses whose stable root identity is not a UUID. The validator is trusted
 // connector code and runs before Teamup attachment or output.
 func RunManagedHoldSubject(ctx context.Context, input io.Reader, output io.Writer, subject string, profile connectorchat.Profile, methods []ManagedMethod, validSubject func(string) bool) error {
+	return runManagedHoldSubject(ctx, input, output, subject, profile, methods, validSubject, "")
+}
+
+// RunPinnedHoldSubject gives a BYOC plugin the same persistent hold protocol
+// while checking its installed room intent on initial attach and reconnect.
+func RunPinnedHoldSubject(ctx context.Context, input io.Reader, output io.Writer, subject string, profile connectorchat.Profile, methods []ManagedMethod, validSubject func(string) bool, expectedRoomID string) error {
+	return runManagedHoldSubject(ctx, input, output, subject, profile, methods, validSubject, expectedRoomID)
+}
+
+func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Writer, subject string, profile connectorchat.Profile, methods []ManagedMethod, validSubject func(string) bool, expectedRoomID string) error {
 	if validSubject == nil || !validSubject(subject) {
 		return errors.New("managed native subject or session ID is invalid")
 	}
@@ -72,8 +82,9 @@ func RunManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 	room, err := localroom.New(runCtx, localroom.Options{
-		Profile: profile,
-		Subject: subject, Methods: advertisements,
+		Profile:        profile,
+		ExpectedRoomID: expectedRoomID,
+		Subject:        subject, Methods: advertisements,
 		AvailabilityState: "available", WorkState: "unknown",
 	})
 	if err != nil {

@@ -21,7 +21,6 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
 	"github.com/4piu/agent-teamup/internal/connectors/managedacp"
 	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
-	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -138,44 +137,8 @@ func runManagedACPConnector(name string, args []string, stdin io.Reader, stdout,
 	if !ok {
 		return connectorUsage(stderr)
 	}
-	usage := "usage: teamup connector " + name + " install|uninstall [--dry-run]"
-	if len(args) >= 1 && (args[0] == "install" || args[0] == "uninstall") {
-		install := args[0] == "install"
-		dryRun := len(args) == 2 && args[1] == "--dry-run"
-		if len(args) > 2 || len(args) == 2 && !dryRun {
-			return usageError(stderr, usage)
-		}
-		cwd, err := os.Getwd()
-		if err != nil {
-			return commandError(stderr, "resolve current directory", err)
-		}
-		selected, err := project.Discover(context.Background(), cwd)
-		if err != nil {
-			return commandError(stderr, "discover project", err)
-		}
-		verb := "install"
-		if !install {
-			verb = "uninstall"
-		}
-		_, _ = fmt.Fprintf(stdout, "adapter authorization: %s %s/%s (%s)\n", verb, profile.AdapterID, profile.AdapterVersion, profile.SubjectNamespace)
-		if dryRun {
-			_, _ = fmt.Fprintln(stdout, "Dry run only; no files were changed.")
-			return ExitOK
-		}
-		authorization, err := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, httpapi.AgentAdapterPermission{
-			AdapterID: profile.AdapterID, AdapterVersion: profile.AdapterVersion, SubjectNamespace: profile.SubjectNamespace,
-		}, install)
-		if err != nil {
-			return commandError(stderr, verb+" "+profile.DisplayName+" adapter authorization", err)
-		}
-		_, _ = fmt.Fprintf(stdout, "%s managed connector %sed for project %s (0 harness project file changes).\n", profile.DisplayName, verb, authorization.ProjectID)
-		if authorization.RestartRequired {
-			_, _ = fmt.Fprintf(stdout, "The running Teamup server keeps its current adapter policy; restart it before spawning or acquiring %s workers.\n", profile.DisplayName)
-		}
-		return ExitOK
-	}
 	if len(args) != 3 || args[0] != "hold" || args[1] != "--session-id" {
-		return usageError(stderr, usage)
+		return connectorUsage(stderr)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -194,12 +157,12 @@ func runAmpConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		}
 		return runAmpBootstrap(args[0] == "install", dryRun, stdout, stderr)
 	}
-	if len(args) != 3 || args[0] != "hold" || args[1] != "--thread-id" {
+	if len(args) != 5 || args[0] != "hold" || args[1] != "--thread-id" || args[3] != "--expected-room-id" {
 		return usageError(stderr, usage)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := teamupamp.RunHold(ctx, stdin, stdout, args[2]); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
+	if err := teamupamp.RunHold(ctx, stdin, stdout, args[2], args[4]); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
 		return commandError(stderr, "hold Amp connector", err)
 	}
 	return ExitOK
@@ -279,15 +242,17 @@ func runCodexConnector(args []string, stdin io.Reader, stdout, stderr io.Writer)
 	}
 	if args[0] == "mcp" {
 		codexBinary := "codex"
+		expectedRoomID := ""
 		managed := false
 		bindingID, driverSocket := "", ""
 		if len(args) == 7 && args[1] == "--codex-bin" && args[3] == "--binding-id" && args[5] == "--driver-socket" {
 			codexBinary = args[2]
 			bindingID, driverSocket, managed = args[4], args[6], true
-		} else if len(args) == 3 && args[1] == "--codex-bin" {
+		} else if len(args) == 5 && args[1] == "--codex-bin" && args[3] == "--expected-room-id" {
 			codexBinary = args[2]
-		} else if len(args) != 1 {
-			return usageError(stderr, "usage: teamup connector codex mcp [--codex-bin PATH]")
+			expectedRoomID = args[4]
+		} else {
+			return usageError(stderr, "usage: teamup connector codex mcp --codex-bin PATH --expected-room-id ID")
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -295,7 +260,7 @@ func runCodexConnector(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		if managed {
 			err = codex.RunManagedMCP(ctx, stdin, stdout, codexBinary, bindingID, driverSocket)
 		} else {
-			err = codex.RunMCP(ctx, stdin, stdout, codexBinary)
+			err = codex.RunMCP(ctx, stdin, stdout, codexBinary, expectedRoomID)
 		}
 		if err != nil && !errors.Is(err, context.Canceled) {
 			return commandError(stderr, "run Codex connector", err)
@@ -369,7 +334,7 @@ func runOpenCodeConnector(args []string, stdin io.Reader, stdout, stderr io.Writ
 }
 
 func connectorUsage(stderr io.Writer) int {
-	return usageError(stderr, "usage: teamup connector amp|claude|codex|copilot|cursor|grok|kimi|opencode|qwen|pi ...")
+	return usageError(stderr, "usage: teamup connector amp|claude|codex|copilot|opencode ...")
 }
 
 func connectorHarnessUsage(stderr io.Writer, name string) int {
@@ -414,11 +379,11 @@ func runClaudeAuthorization(install, dryRun bool, compatibility *bool, stdout, s
 	var plan claude.BootstrapPlan
 	if install {
 		var executable string
-		executable, err = verifiedProjectExecutable(selected.Root)
+		executable, err = connectorManagerExecutable(selected.Root)
 		if err != nil {
-			return commandError(stderr, "resolve project Teamup executable", err)
+			return commandError(stderr, "resolve Teamup manager executable", err)
 		}
-		plan, err = claude.PlanBootstrapWithOptions(selected.Root, executable, claude.BootstrapOptions{CompatibilitySubmit: compatibility})
+		plan, err = claude.PlanBootstrapWithOptions(selected.Root, executable, selected.Binding.ProjectID, claude.BootstrapOptions{CompatibilitySubmit: compatibility})
 	} else {
 		plan, err = claude.PlanUnbootstrap(selected.Root)
 	}
@@ -437,29 +402,14 @@ func runClaudeAuthorization(install, dryRun bool, compatibility *bool, stdout, s
 		}
 		_, _ = fmt.Fprintf(stdout, "%s: %s\n", map[bool]string{true: "change", false: "unchanged"}[changed], change.Path)
 	}
-	_, _ = fmt.Fprintf(stdout, "adapter authorization: %s %s/%s (%s)\n", verb, claude.AdapterID, claude.AdapterVersion, claude.SubjectNamespace)
 	if dryRun {
 		_, _ = fmt.Fprintln(stdout, "Dry run only; no files were changed.")
 		return ExitOK
 	}
-	permission := httpapi.AgentAdapterPermission{
-		AdapterID: claude.AdapterID, AdapterVersion: claude.AdapterVersion, SubjectNamespace: claude.SubjectNamespace,
-	}
-	authorization, err := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, install)
-	if err != nil {
-		return commandError(stderr, verb+" Claude adapter authorization", err)
-	}
 	if err := claude.ApplyBootstrap(plan); err != nil {
-		if authorization.Changed {
-			_, rollbackErr := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, !install)
-			err = errors.Join(err, rollbackErr)
-		}
 		return commandError(stderr, verb+" Claude project integration", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "Claude connector %sed for project %s (%d project file changes).\n", verb, authorization.ProjectID, changedFiles)
-	if authorization.RestartRequired {
-		_, _ = fmt.Fprintln(stdout, "The running Teamup server keeps its current adapter policy; restart it before attaching, spawning, or acquiring Claude workers.")
-	}
+	_, _ = fmt.Fprintf(stdout, "Claude connector %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
 	if install {
 		_, _ = fmt.Fprintln(stdout, "Claude must trust this project, the Teamup server, and its identity-check hook; review them with /mcp and /hooks in Claude.")
 		if compatibility != nil && *compatibility {
@@ -481,9 +431,9 @@ func runCodexBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	var plan codex.BootstrapPlan
 	if install {
 		var executable string
-		executable, err = verifiedProjectExecutable(selected.Root)
+		executable, err = connectorManagerExecutable(selected.Root)
 		if err != nil {
-			return commandError(stderr, "resolve project Teamup executable", err)
+			return commandError(stderr, "resolve Teamup manager executable", err)
 		}
 		codexExecutable, lookupErr := exec.LookPath("codex")
 		if lookupErr != nil {
@@ -493,7 +443,7 @@ func runCodexBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 		if err != nil {
 			return commandError(stderr, "resolve Codex executable", err)
 		}
-		plan, err = codex.PlanBootstrap(selected.Root, executable, codexExecutable)
+		plan, err = codex.PlanBootstrap(selected.Root, executable, codexExecutable, selected.Binding.ProjectID)
 	} else {
 		plan, err = codex.PlanUnbootstrap(selected.Root)
 	}
@@ -512,29 +462,14 @@ func runCodexBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 		}
 		_, _ = fmt.Fprintf(stdout, "%s: %s\n", map[bool]string{true: "change", false: "unchanged"}[changed], change.Path)
 	}
-	_, _ = fmt.Fprintf(stdout, "adapter authorization: %s %s/%s (%s)\n", verb, codex.AdapterID, codex.AdapterVersion, codex.SubjectNamespace)
 	if dryRun {
 		_, _ = fmt.Fprintln(stdout, "Dry run only; no files were changed.")
 		return ExitOK
 	}
-	permission := httpapi.AgentAdapterPermission{
-		AdapterID: codex.AdapterID, AdapterVersion: codex.AdapterVersion, SubjectNamespace: codex.SubjectNamespace,
-	}
-	authorization, err := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, install)
-	if err != nil {
-		return commandError(stderr, verb+" Codex adapter authorization", err)
-	}
 	if err := codex.ApplyBootstrap(plan); err != nil {
-		if authorization.Changed {
-			_, rollbackErr := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, !install)
-			err = errors.Join(err, rollbackErr)
-		}
 		return commandError(stderr, verb+" Codex project integration", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "Codex connector %sed for project %s (%d project file changes).\n", verb, authorization.ProjectID, changedFiles)
-	if authorization.RestartRequired {
-		_, _ = fmt.Fprintln(stdout, "The running Teamup server keeps its current adapter policy; restart it before attaching Codex.")
-	}
+	_, _ = fmt.Fprintf(stdout, "Codex connector %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
 	if install {
 		_, _ = fmt.Fprintln(stdout, "Codex must trust this project and the new SessionStart hook; review it with /hooks in Codex.")
 	}
@@ -553,11 +488,11 @@ func runCopilotBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	var plan copilot.BootstrapPlan
 	if install {
 		var executable string
-		executable, err = verifiedProjectExecutable(selected.Root)
+		executable, err = connectorManagerExecutable(selected.Root)
 		if err != nil {
-			return commandError(stderr, "resolve project Teamup executable", err)
+			return commandError(stderr, "resolve Teamup manager executable", err)
 		}
-		plan, err = copilot.PlanBootstrap(selected.Root, executable)
+		plan, err = copilot.PlanBootstrap(selected.Root, executable, selected.Binding.ProjectID)
 	} else {
 		plan, err = copilot.PlanUnbootstrap(selected.Root)
 	}
@@ -576,29 +511,14 @@ func runCopilotBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 		}
 		_, _ = fmt.Fprintf(stdout, "%s: %s\n", map[bool]string{true: "change", false: "unchanged"}[changed], change.Path)
 	}
-	_, _ = fmt.Fprintf(stdout, "adapter authorization: %s %s/%s (%s)\n", verb, copilot.AdapterID, copilot.AdapterVersion, copilot.SubjectNamespace)
 	if dryRun {
 		_, _ = fmt.Fprintln(stdout, "Dry run only; no files were changed.")
 		return ExitOK
 	}
-	permission := httpapi.AgentAdapterPermission{
-		AdapterID: copilot.AdapterID, AdapterVersion: copilot.AdapterVersion, SubjectNamespace: copilot.SubjectNamespace,
-	}
-	authorization, err := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, install)
-	if err != nil {
-		return commandError(stderr, verb+" Copilot adapter authorization", err)
-	}
 	if err := copilot.ApplyBootstrap(selected.Root, plan); err != nil {
-		if authorization.Changed {
-			_, rollbackErr := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, !install)
-			err = errors.Join(err, rollbackErr)
-		}
 		return commandError(stderr, verb+" Copilot project integration", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "Copilot connector %sed for project %s (%d project file changes).\n", verb, authorization.ProjectID, changedFiles)
-	if authorization.RestartRequired {
-		_, _ = fmt.Fprintln(stdout, "The running Teamup server keeps its current adapter policy; restart it before attaching Copilot.")
-	}
+	_, _ = fmt.Fprintf(stdout, "Copilot connector %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
 	if install {
 		_, _ = fmt.Fprintln(stdout, "Copilot CLI project extensions must be enabled and trusted by the harness; launch with --experimental or use Copilot's /experimental on setting, then review the project extension before loading it.")
 	}
@@ -617,11 +537,11 @@ func runAmpBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	var plan teamupamp.BootstrapPlan
 	if install {
 		var executable string
-		executable, err = verifiedProjectExecutable(selected.Root)
+		executable, err = connectorManagerExecutable(selected.Root)
 		if err != nil {
-			return commandError(stderr, "resolve project Teamup executable", err)
+			return commandError(stderr, "resolve Teamup manager executable", err)
 		}
-		plan, err = teamupamp.PlanBootstrap(selected.Root, executable)
+		plan, err = teamupamp.PlanBootstrap(selected.Root, executable, selected.Binding.ProjectID)
 	} else {
 		plan, err = teamupamp.PlanUnbootstrap(selected.Root)
 	}
@@ -640,27 +560,14 @@ func runAmpBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 		}
 		_, _ = fmt.Fprintf(stdout, "%s: %s\n", map[bool]string{true: "change", false: "unchanged"}[changed], change.Path)
 	}
-	_, _ = fmt.Fprintf(stdout, "adapter authorization: %s %s/%s (%s)\n", verb, teamupamp.AdapterID, teamupamp.AdapterVersion, teamupamp.SubjectNamespace)
 	if dryRun {
 		_, _ = fmt.Fprintln(stdout, "Dry run only; no files were changed.")
 		return ExitOK
 	}
-	permission := httpapi.AgentAdapterPermission{AdapterID: teamupamp.AdapterID, AdapterVersion: teamupamp.AdapterVersion, SubjectNamespace: teamupamp.SubjectNamespace}
-	authorization, err := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, install)
-	if err != nil {
-		return commandError(stderr, verb+" Amp adapter authorization", err)
-	}
 	if err = teamupamp.ApplyBootstrap(selected.Root, plan); err != nil {
-		if authorization.Changed {
-			_, rollbackErr := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, !install)
-			err = errors.Join(err, rollbackErr)
-		}
 		return commandError(stderr, verb+" Amp project integration", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "Amp connector %sed for project %s (%d project file changes).\n", verb, authorization.ProjectID, changedFiles)
-	if authorization.RestartRequired {
-		_, _ = fmt.Fprintln(stdout, "The running Teamup server keeps its current adapter policy; restart it before attaching Amp.")
-	}
+	_, _ = fmt.Fprintf(stdout, "Amp connector %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
 	if install {
 		_, _ = fmt.Fprintln(stdout, "Amp auto-discovers the Teamup project plugin; restart or reload the project plugin and review its exact root-thread tools before use.")
 	}
@@ -679,11 +586,11 @@ func runOpenCodeBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	var plan teamupopencode.BootstrapPlan
 	if install {
 		var executable string
-		executable, err = verifiedProjectExecutable(selected.Root)
+		executable, err = connectorManagerExecutable(selected.Root)
 		if err != nil {
-			return commandError(stderr, "resolve project Teamup executable", err)
+			return commandError(stderr, "resolve Teamup manager executable", err)
 		}
-		plan, err = teamupopencode.PlanBootstrap(selected.Root, executable)
+		plan, err = teamupopencode.PlanBootstrap(selected.Root, executable, selected.Binding.ProjectID)
 	} else {
 		plan, err = teamupopencode.PlanUnbootstrap(selected.Root)
 	}
@@ -702,30 +609,14 @@ func runOpenCodeBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 		}
 		_, _ = fmt.Fprintf(stdout, "%s: %s\n", map[bool]string{true: "change", false: "unchanged"}[changed], change.Path)
 	}
-	_, _ = fmt.Fprintf(stdout, "adapter authorization: %s %s/%s (%s)\n", verb, teamupopencode.AdapterID, teamupopencode.AdapterVersion, teamupopencode.SubjectNamespace)
 	if dryRun {
 		_, _ = fmt.Fprintln(stdout, "Dry run only; no files were changed.")
 		return ExitOK
 	}
-	permission := httpapi.AgentAdapterPermission{
-		AdapterID: teamupopencode.AdapterID, AdapterVersion: teamupopencode.AdapterVersion,
-		SubjectNamespace: teamupopencode.SubjectNamespace,
-	}
-	authorization, err := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, install)
-	if err != nil {
-		return commandError(stderr, verb+" OpenCode adapter authorization", err)
-	}
 	if err := teamupopencode.ApplyBootstrap(selected.Root, plan); err != nil {
-		if authorization.Changed {
-			_, rollbackErr := runtimecore.ConfigureAgentAdapter(context.Background(), selected.Root, permission, !install)
-			err = errors.Join(err, rollbackErr)
-		}
 		return commandError(stderr, verb+" OpenCode project integration", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "OpenCode connector %sed for project %s (%d project file changes).\n", verb, authorization.ProjectID, changedFiles)
-	if authorization.RestartRequired {
-		_, _ = fmt.Fprintln(stdout, "The running Teamup server keeps its current adapter policy; restart it before attaching OpenCode.")
-	}
+	_, _ = fmt.Fprintf(stdout, "OpenCode connector %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
 	if install {
 		_, _ = fmt.Fprintln(stdout, "OpenCode auto-discovers the Teamup project plugin; restart or reload an already-running project location, then review the namespaced teamup tools.")
 	}

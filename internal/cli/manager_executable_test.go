@@ -1,0 +1,42 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestConnectorManagerExecutableSelectsExternalDevManagerOrPATH(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("TEAMUP_MANAGER_EXECUTABLE", "")
+	if got, err := connectorManagerExecutable(root); err != nil || got != "teamup" {
+		t.Fatalf("PATH fallback = %q, %v", got, err)
+	}
+	manager := filepath.Join(t.TempDir(), "teamup-dev")
+	if err := os.WriteFile(manager, []byte("fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEAMUP_MANAGER_EXECUTABLE", manager)
+	if got, err := connectorManagerExecutable(root); err != nil || got != manager {
+		t.Fatalf("development manager = %q, %v", got, err)
+	}
+	core := filepath.Join(root, ".teamup", "bin", "teamup-core")
+	if err := os.MkdirAll(filepath.Dir(core), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(core, []byte("fixture"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEAMUP_MANAGER_EXECUTABLE", core)
+	if _, err := connectorManagerExecutable(root); err == nil {
+		t.Fatal("project-local core accepted as manager")
+	}
+	alias := filepath.Join(t.TempDir(), "teamup")
+	if err := os.Symlink(core, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEAMUP_MANAGER_EXECUTABLE", alias)
+	if _, err := connectorManagerExecutable(root); err == nil {
+		t.Fatal("symlink to project-local core accepted as manager")
+	}
+}

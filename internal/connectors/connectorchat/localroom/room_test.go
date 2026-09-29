@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -40,6 +43,35 @@ func TestOptionsRequireCompleteBoundedProfile(t *testing.T) {
 		if err := invalid[index].normalize(); err == nil {
 			t.Errorf("invalid options %d accepted", index)
 		}
+	}
+}
+
+func TestPinnedLocalRoomRejectsDifferentDiscoveredRoomBeforeEnsure(t *testing.T) {
+	ctx := context.Background()
+	parent := filepath.Join(t.TempDir(), "parent")
+	if err := os.Mkdir(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	installed, err := project.Init(ctx, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(parent, "nested")
+	if err := os.Mkdir(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := project.Init(ctx, nested); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(nested)
+	options := testOptions()
+	options.ExpectedRoomID = installed.Binding.ProjectID
+	if err := options.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	room := &Room{options: options}
+	if _, _, err := room.bootstrap(ctx); err == nil || !strings.Contains(err.Error(), "reinstall the connector") {
+		t.Fatalf("inherited room config did not fail before Ensure: %v", err)
 	}
 }
 

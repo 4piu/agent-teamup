@@ -4,6 +4,7 @@ package claude
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -664,6 +667,10 @@ func RunManagedMCP(ctx context.Context, input io.Reader, output io.Writer, sessi
 func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
 	sessionID := os.Getenv("CLAUDE_CODE_SESSION_ID")
 	projectRoot := os.Getenv("CLAUDE_PROJECT_DIR")
+	expectedRoomID := os.Getenv(expectedRoomEnvironment)
+	if err := identity.Validate(expectedRoomID, "prj"); err != nil {
+		return fmt.Errorf("Claude connector requires a valid installed Teamup room ID: %w", err)
+	}
 	canonical, err := canonicalSubject(sessionID)
 	if err != nil || canonical != sessionID {
 		return errors.New("CLAUDE_CODE_SESSION_ID must be a canonical Claude session UUID")
@@ -686,6 +693,9 @@ func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
 	if workingDirectory != projectRoot {
 		return errors.New("Claude MCP working directory does not match CLAUDE_PROJECT_DIR")
 	}
+	if err := verifyClaudeRoomIntent(ctx, workingDirectory, expectedRoomID); err != nil {
+		return err
+	}
 	var connector *Connector
 	if os.Getenv(compatibilityEnvironment) == "1" {
 		if submitter, submitErr := NewTmuxSubmitterFromEnvironment(os.Getenv); submitErr == nil {
@@ -694,7 +704,7 @@ func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
 				return driverErr
 			}
 			connector, err = NewBYOCConnectorWithCompatibility(ctx, sessionID, func(factoryCtx context.Context, subject string) (Room, error) {
-				return NewBYOCCompatibilityLocalRoom(factoryCtx, subject)
+				return NewBYOCCompatibilityLocalRoom(factoryCtx, subject, expectedRoomID)
 			}, driver)
 		}
 	}
@@ -705,17 +715,28 @@ func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
 				return driverErr
 			}
 			connector, err = NewBYOCConnectorWithSessionMessage(ctx, sessionID, func(factoryCtx context.Context, subject string) (Room, error) {
-				return NewBYOCSessionMessageLocalRoom(factoryCtx, subject)
+				return NewBYOCSessionMessageLocalRoom(factoryCtx, subject, expectedRoomID)
 			}, driver)
 		}
 	}
 	if connector == nil && err == nil {
 		connector, err = NewBYOCConnector(ctx, sessionID, func(factoryCtx context.Context, subject string) (Room, error) {
-			return NewBYOCLocalRoom(factoryCtx, subject)
+			return NewBYOCLocalRoom(factoryCtx, subject, expectedRoomID)
 		})
 	}
 	if err != nil {
 		return err
 	}
 	return connector.Run(ctx, input, output)
+}
+
+func verifyClaudeRoomIntent(ctx context.Context, workingDirectory, expectedRoomID string) error {
+	selected, err := project.Discover(ctx, workingDirectory)
+	if err != nil {
+		return err
+	}
+	if selected.Binding.ProjectID != expectedRoomID {
+		return fmt.Errorf("Claude connector is installed for Teamup room %s, but this directory belongs to room %s; reinstall the connector for this room", expectedRoomID, selected.Binding.ProjectID)
+	}
+	return nil
 }

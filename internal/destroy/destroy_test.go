@@ -52,19 +52,19 @@ func TestPreviewAndExecutePreserveForeignHarnessConfiguration(t *testing.T) {
 	foreignMCP := filepath.Join(root, ".mcp.json")
 	writeTestFile(t, foreignMCP, `{"mcpServers":{"foreign":{"command":"/bin/true"}}}`)
 	writeTestFile(t, filepath.Join(root, ".teamup", "data", "room.sqlite3"), "room data")
-	if p, err := amp.PlanBootstrap(root, "/opt/teamup"); err != nil || amp.ApplyBootstrap(root, p) != nil {
+	if p, err := amp.PlanBootstrap(root, "/opt/teamup", "prj_00000000000000000000000000"); err != nil || amp.ApplyBootstrap(root, p) != nil {
 		t.Fatalf("amp install: %v", err)
 	}
-	if p, err := claude.PlanBootstrap(root, "/opt/teamup"); err != nil || claude.ApplyBootstrap(p) != nil {
+	if p, err := claude.PlanBootstrap(root, "/opt/teamup", "prj_00000000000000000000000000"); err != nil || claude.ApplyBootstrap(p) != nil {
 		t.Fatalf("claude install: %v", err)
 	}
-	if p, err := codex.PlanBootstrap(root, "/opt/teamup", "/opt/codex"); err != nil || codex.ApplyBootstrap(p) != nil {
+	if p, err := codex.PlanBootstrap(root, "/opt/teamup", "/opt/codex", "prj_00000000000000000000000000"); err != nil || codex.ApplyBootstrap(p) != nil {
 		t.Fatalf("codex install: %v", err)
 	}
-	if p, err := copilot.PlanBootstrap(root, "/opt/teamup"); err != nil || copilot.ApplyBootstrap(root, p) != nil {
+	if p, err := copilot.PlanBootstrap(root, "/opt/teamup", "prj_00000000000000000000000000"); err != nil || copilot.ApplyBootstrap(root, p) != nil {
 		t.Fatalf("copilot install: %v", err)
 	}
-	if p, err := opencode.PlanBootstrap(root, "/opt/teamup"); err != nil || opencode.ApplyBootstrap(root, p) != nil {
+	if p, err := opencode.PlanBootstrap(root, "/opt/teamup", "prj_00000000000000000000000000"); err != nil || opencode.ApplyBootstrap(root, p) != nil {
 		t.Fatalf("opencode install: %v", err)
 	}
 	plan, err := Preview(context.Background(), root)

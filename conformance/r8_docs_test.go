@@ -18,9 +18,8 @@ type docsDiagnostics struct {
 		ProjectID string `json:"project_id"`
 	} `json:"project"`
 	Connectors []struct {
-		AdapterID          string `json:"adapter_id"`
-		InstallState       string `json:"install_state"`
-		AuthorizationState string `json:"authorization_state"`
+		AdapterID    string `json:"adapter_id"`
+		InstallState string `json:"install_state"`
 	} `json:"connectors"`
 }
 
@@ -136,7 +135,7 @@ func TestR8QuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 	foundCodex := false
 	for _, connector := range diagnostics.Connectors {
 		if connector.AdapterID == "teamup.codex" {
-			foundCodex = connector.InstallState == "installed" && connector.AuthorizationState == "authorized"
+			foundCodex = connector.InstallState == "installed"
 		}
 	}
 	if !foundCodex {

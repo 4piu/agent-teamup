@@ -15,7 +15,7 @@ func TestCodexSharedConnectorConformance(t *testing.T) {
 	t.Run("bootstrap lifecycle", func(t *testing.T) {
 		connectortest.RunBootstrapLifecycle(t, connectortest.BootstrapAdapter{
 			Install: func(root, executable string) error {
-				plan, err := PlanBootstrap(root, executable, "/opt/codex/bin/codex")
+				plan, err := PlanBootstrap(root, executable, "/opt/codex/bin/codex", "prj_00000000000000000000000000")
 				if err != nil {
 					return err
 				}

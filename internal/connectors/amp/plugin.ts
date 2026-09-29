@@ -5,6 +5,7 @@ import type { PluginAPI, PluginThread } from "@ampcode/plugin"
 export const description = "Connects exact root Amp threads to the project-local Teamup room."
 
 const teamupExecutable = "__TEAMUP_EXECUTABLE__"
+const expectedTeamupRoomID = "__TEAMUP_ROOM_ID__"
 const maximumInput = 1 << 20
 const maximumFrame = 25 << 20
 const threadIDPattern = /^T-[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -33,6 +34,7 @@ class TeamupConnection {
 	private readonly pending = new Map<number, Pending>()
 	private nextID = 0
 	private buffer = Buffer.alloc(0)
+	private stderr = ""
 	private readySeen = false
 	private readyResolve!: (frame: Frame) => void
 	private readyReject!: (error: Error) => void
@@ -45,13 +47,13 @@ class TeamupConnection {
 			this.readyResolve = resolve
 			this.readyReject = reject
 		})
-		this.child = spawn(teamupExecutable, ["connector", "amp", "hold", "--thread-id", thread.id], {
+		this.child = spawn(teamupExecutable, ["connector", "amp", "hold", "--thread-id", thread.id, "--expected-room-id", expectedTeamupRoomID], {
 			cwd: process.cwd(), env: process.env, stdio: ["pipe", "pipe", "pipe"], shell: false,
 		})
 		this.child.stdout.on("data", (chunk: Buffer) => this.consume(chunk))
-		this.child.stderr.resume()
+		this.child.stderr.on("data", (chunk: Buffer) => { this.stderr = (this.stderr + chunk.toString("utf8")).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 512) })
 		this.child.once("error", (error) => this.fail(error))
-		this.child.once("exit", (code, signal) => this.fail(new Error(`Teamup connector stopped (${code ?? signal ?? "unknown"})`)))
+		this.child.once("exit", (code, signal) => this.fail(new Error(this.stderr.includes("connector belongs to Teamup room") ? this.stderr : `Teamup connector stopped (${code ?? signal ?? "unknown"})`)))
 	}
 
 	async start(): Promise<void> {

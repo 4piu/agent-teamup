@@ -243,11 +243,6 @@ Harnesses:
   codex     Codex root-thread integration
   copilot   GitHub Copilot CLI foreground-session integration
   opencode  OpenCode root-session integration
-  cursor    Cursor managed ACP workers
-  grok      Grok managed ACP workers
-  kimi      Kimi managed ACP workers
-  qwen      Qwen managed ACP workers
-  pi        Pi managed ACP workers
 
 Run 'teamup help connector <harness>' for behavior and support boundaries.
 `, true
@@ -257,16 +252,11 @@ Run 'teamup help connector <harness>' for behavior and support boundaries.
 	}
 	name := args[0]
 	description := map[string]string{
-		"amp":      "Installs Amp's project plugin and authorizes its stable root-thread connector.",
+		"amp":      "Installs Amp's project plugin for its stable root-thread connector.",
 		"claude":   "Installs Claude's project MCP entry and identity-check hooks. During interactive installation, Teamup asks whether to keep, enable, or disable the optional idle-only tmux compatibility delivery method.",
 		"codex":    "Installs Codex project MCP and SessionStart-hook configuration for stable root-thread attachment.",
 		"copilot":  "Installs the Teamup project extension for GitHub Copilot CLI foreground sessions.",
 		"opencode": "Installs OpenCode's dependency-free project plugin for persistent root-session attachment.",
-		"cursor":   "Authorizes the managed Cursor ACP connector. It does not modify harness project files.",
-		"grok":     "Authorizes the managed Grok ACP connector. It does not modify harness project files.",
-		"kimi":     "Authorizes the managed Kimi ACP connector. It does not modify harness project files.",
-		"qwen":     "Authorizes the managed Qwen ACP connector. It does not modify harness project files.",
-		"pi":       "Authorizes the managed Pi ACP connector. It does not modify harness project files.",
 	}[name]
 	if description == "" {
 		return "", false
@@ -283,8 +273,8 @@ Run 'teamup help connector <harness>' for behavior and support boundaries.
 
 %s
 
---dry-run previews project-file and adapter-authorization changes without
-writing them. Connector runtime entrypoints are installed plumbing and are not
+--dry-run previews project-file changes without writing them. Connector
+runtime entrypoints are installed plumbing and are not
 ordinary user commands.%s
 `, installUsage, name, description, additionalOptions), true
 }

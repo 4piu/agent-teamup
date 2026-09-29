@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/4piu/agent-teamup/internal/identity"
 )
 
 const (
@@ -19,6 +21,7 @@ const (
 )
 
 var executableMarker = []byte(`"__TEAMUP_EXECUTABLE__"`)
+var roomIDMarker = []byte(`"__TEAMUP_ROOM_ID__"`)
 
 //go:embed plugin.ts
 var pluginSource []byte
@@ -42,9 +45,12 @@ type BootstrapChange struct {
 
 type BootstrapPlan struct{ Changes []BootstrapChange }
 
-func PlanBootstrap(projectRoot, executable string) (BootstrapPlan, error) {
-	if !filepath.IsAbs(projectRoot) || filepath.Clean(projectRoot) != projectRoot || !filepath.IsAbs(executable) {
-		return BootstrapPlan{}, errors.New("canonical project root and absolute Teamup executable are required")
+func PlanBootstrap(projectRoot, executable, roomID string) (BootstrapPlan, error) {
+	if !filepath.IsAbs(projectRoot) || filepath.Clean(projectRoot) != projectRoot || !validTeamupExecutable(executable) {
+		return BootstrapPlan{}, errors.New("canonical project root and Teamup manager path are required")
+	}
+	if err := identity.Validate(roomID, "prj"); err != nil {
+		return BootstrapPlan{}, fmt.Errorf("invalid expected Teamup room ID: %w", err)
 	}
 	target := filepath.Join(projectRoot, filepath.FromSlash(pluginRelativePath))
 	before, mode, existed, err := readPlugin(projectRoot, target)
@@ -56,7 +62,7 @@ func PlanBootstrap(projectRoot, executable string) (BootstrapPlan, error) {
 			return BootstrapPlan{}, errors.New("refusing to replace a non-Teamup Amp plugin")
 		}
 	}
-	after, err := renderPlugin(executable)
+	after, err := renderPlugin(executable, roomID)
 	if err != nil {
 		return BootstrapPlan{}, err
 	}
@@ -128,9 +134,12 @@ func InspectBootstrap(projectRoot string) InstallState {
 	return InstallInstalled
 }
 
-func renderPlugin(executable string) ([]byte, error) {
-	if !filepath.IsAbs(executable) {
-		return nil, errors.New("Teamup executable must be absolute")
+func renderPlugin(executable, roomID string) ([]byte, error) {
+	if !validTeamupExecutable(executable) {
+		return nil, errors.New("Teamup manager must be absolute or teamup on PATH")
+	}
+	if err := identity.Validate(roomID, "prj"); err != nil {
+		return nil, fmt.Errorf("invalid expected Teamup room ID: %w", err)
 	}
 	encoded, err := json.Marshal(executable)
 	if err != nil {
@@ -139,7 +148,12 @@ func renderPlugin(executable string) ([]byte, error) {
 	if bytes.Count(pluginSource, executableMarker) != 1 {
 		return nil, errors.New("embedded Amp plugin executable marker is invalid")
 	}
+	if bytes.Count(pluginSource, roomIDMarker) != 1 {
+		return nil, errors.New("embedded Amp plugin room ID marker is invalid")
+	}
 	body := bytes.Replace(pluginSource, executableMarker, encoded, 1)
+	encodedRoomID, _ := json.Marshal(roomID)
+	body = bytes.Replace(body, roomIDMarker, encodedRoomID, 1)
 	digest := sha256.Sum256(body)
 	result := []byte(envelopePrefix)
 	result = fmt.Appendf(result, "%x", digest)
@@ -172,10 +186,28 @@ func ownedPluginExecutable(data []byte) (string, bool) {
 		return "", false
 	}
 	var executable string
-	if json.Unmarshal(bytes.TrimSpace(line[:end]), &executable) != nil || !filepath.IsAbs(executable) {
+	if json.Unmarshal(bytes.TrimSpace(line[:end]), &executable) != nil || !validTeamupExecutable(executable) {
+		return "", false
+	}
+	roomPrefix := []byte("const expectedTeamupRoomID = ")
+	roomStart := bytes.Index(body, roomPrefix)
+	if roomStart < 0 || bytes.LastIndex(body, roomPrefix) != roomStart {
+		return "", false
+	}
+	roomLine := body[roomStart+len(roomPrefix):]
+	roomEnd := bytes.IndexByte(roomLine, '\n')
+	if roomEnd < 0 {
+		return "", false
+	}
+	var roomID string
+	if json.Unmarshal(bytes.TrimSpace(roomLine[:roomEnd]), &roomID) != nil || identity.Validate(roomID, "prj") != nil {
 		return "", false
 	}
 	return executable, true
+}
+
+func validTeamupExecutable(executable string) bool {
+	return executable == "teamup" || filepath.IsAbs(executable)
 }
 
 func readPlugin(projectRoot, target string) ([]byte, os.FileMode, bool, error) {

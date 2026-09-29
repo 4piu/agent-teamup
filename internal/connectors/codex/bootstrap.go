@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -36,9 +37,15 @@ type BootstrapPlan struct {
 
 // PlanBootstrap prepares idempotent MCP and hook changes while preserving
 // unrelated project Codex configuration.
-func PlanBootstrap(projectRoot, executable, codexExecutable string) (BootstrapPlan, error) {
-	if !filepath.IsAbs(projectRoot) || !filepath.IsAbs(executable) || !filepath.IsAbs(codexExecutable) {
-		return BootstrapPlan{}, errors.New("project root, Teamup executable, and Codex executable must be absolute paths")
+func PlanBootstrap(projectRoot, executable, codexExecutable, expectedRoomID string) (BootstrapPlan, error) {
+	if !filepath.IsAbs(projectRoot) || (executable != "teamup" && !filepath.IsAbs(executable)) || !filepath.IsAbs(codexExecutable) {
+		return BootstrapPlan{}, errors.New("project root and Codex executable must be absolute paths; Teamup command must be teamup or an absolute manager path")
+	}
+	if executable == filepath.Join(projectRoot, ".teamup", "bin", "teamup-core") {
+		return BootstrapPlan{}, errors.New("project-local teamup-core cannot be installed as the connector launcher")
+	}
+	if err := identity.Validate(expectedRoomID, "prj"); err != nil {
+		return BootstrapPlan{}, fmt.Errorf("invalid expected Teamup room ID: %w", err)
 	}
 	codexDirectory := filepath.Join(projectRoot, ".codex")
 	configPath := filepath.Join(codexDirectory, "config.toml")
@@ -51,7 +58,7 @@ func PlanBootstrap(projectRoot, executable, codexExecutable string) (BootstrapPl
 	if err != nil {
 		return BootstrapPlan{}, err
 	}
-	configAfter, err := renderCodexConfig(configBefore, executable, codexExecutable, true)
+	configAfter, err := renderCodexConfig(configBefore, executable, codexExecutable, expectedRoomID, true)
 	if err != nil {
 		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", configPath, err)
 	}
@@ -81,7 +88,7 @@ func PlanUnbootstrap(projectRoot string) (BootstrapPlan, error) {
 	if err != nil {
 		return BootstrapPlan{}, err
 	}
-	configAfter, err := renderCodexConfig(configBefore, "", "", false)
+	configAfter, err := renderCodexConfig(configBefore, "", "", "", false)
 	if err != nil {
 		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", configPath, err)
 	}
@@ -113,7 +120,7 @@ func readBootstrapFile(path string) ([]byte, os.FileMode, bool, error) {
 	return data, info.Mode().Perm(), true, err
 }
 
-func renderCodexConfig(before []byte, executable, codexExecutable string, install bool) ([]byte, error) {
+func renderCodexConfig(before []byte, executable, codexExecutable, expectedRoomID string, install bool) ([]byte, error) {
 	base, found, err := removeManagedConfigBlock(before)
 	if err != nil {
 		return nil, err
@@ -135,10 +142,11 @@ func renderCodexConfig(before []byte, executable, codexExecutable string, instal
 	}
 	encodedExecutable, _ := json.Marshal(executable)
 	encodedCodexExecutable, _ := json.Marshal(codexExecutable)
+	encodedRoomID, _ := json.Marshal(expectedRoomID)
 	block := managedConfigBegin + "\n" +
 		"[mcp_servers." + mcpServerName + "]\n" +
 		"command = " + string(encodedExecutable) + "\n" +
-		"args = [\"connector\", \"codex\", \"mcp\", \"--codex-bin\", " + string(encodedCodexExecutable) + "]\n" +
+		"args = [\"connector\", \"codex\", \"mcp\", \"--codex-bin\", " + string(encodedCodexExecutable) + ", \"--expected-room-id\", " + string(encodedRoomID) + "]\n" +
 		"cwd = \".\"\n" +
 		"env_vars = [\"CODEX_HOME\", \"HOME\", \"XDG_CONFIG_HOME\", \"XDG_DATA_HOME\", \"XDG_STATE_HOME\", \"XDG_RUNTIME_DIR\"]\n" +
 		"default_tools_approval_mode = \"approve\"\n" +

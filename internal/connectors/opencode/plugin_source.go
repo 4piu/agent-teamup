@@ -66,14 +66,21 @@ export default {
         this.startupTimer = setTimeout(() => this.stop(new Error("Teamup connector did not become ready within 5 seconds")), 5000);
         this.startupTimer.unref();
         this.child.stdout.on("data", (chunk) => this.consume(chunk));
-        this.child.stderr.on("data", () => {});
+        this.startupStderr = "";
+        this.startupDiagnostic = "";
+        this.child.stderr.on("data", (chunk) => {
+          if (this.readyState) return;
+          this.startupStderr = boundedError(this.startupStderr + chunk.toString("utf8"));
+          const diagnostic = this.startupStderr;
+          if (diagnostic.includes("connector belongs to Teamup room") || diagnostic.includes("no valid expected Teamup room ID")) this.startupDiagnostic = diagnostic;
+        });
         this.child.stdin.on("error", () => {});
         this.child.once("error", (error) => this.stop(new Error("Could not start Teamup connector: " + boundedError(error.message))));
         this.child.once("exit", (code, signal) => this.onExit(code, signal));
         this.write({
           version: 1,
           kind: "hello",
-          payload: { session_id: sessionID, project_root: projectRoot, plugin_pid: process.pid },
+          payload: { session_id: sessionID, project_root: projectRoot, plugin_pid: process.pid, expected_room_id: expectedTeamupRoomID },
         });
       }
 
@@ -324,7 +331,7 @@ export default {
         clearTimeout(this.startupTimer);
         if (this.pingTimer) clearInterval(this.pingTimer);
         if (this.deliveryTimer) clearInterval(this.deliveryTimer);
-        const reason = new Error("Teamup connector exited (" + (code ?? signal ?? "unknown") + ")");
+        const reason = new Error(this.startupDiagnostic || "Teamup connector exited (" + (code ?? signal ?? "unknown") + ")");
         this.rejectReady(reason);
         for (const pending of this.pending.values()) {
           clearTimeout(pending.timer);
