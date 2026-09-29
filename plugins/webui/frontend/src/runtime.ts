@@ -3,7 +3,7 @@ import {TransportResponseLostError, type RoomTransport} from "./transport";
 import type {PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
 export const managerPluginID = "teamup.session-manager";
-export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "controller.acquire", "controller.release"] as const;
+export const managerOperationIDs = ["worker.spawn-options", "worker.spawn", "worker.enroll", "worker.list", "worker.inspect", "worker.configure-options", "worker.configure", "controller.acquire", "controller.release", "controller.pause"] as const;
 export type ManagerOperationID = typeof managerOperationIDs[number];
 export interface RuntimeView {
   open: boolean;
@@ -61,7 +61,8 @@ export function managerArguments(id: ManagerOperationID, fields: Record<string, 
       return result;
     }
     case "controller.acquire":
-    case "controller.release": return {binding_id: requiredString(fields.binding_id, "binding"), expected_revision: requiredRevision(fields.expected_revision)};
+    case "controller.release":
+    case "controller.pause": return {binding_id: requiredString(fields.binding_id, "binding"), expected_revision: requiredRevision(fields.expected_revision)};
   }
 }
 
@@ -72,7 +73,8 @@ export function managerConfirmation(operation: ServiceOperation, service: Servic
     "worker.enroll": "adopt the exact existing native conversation into managed control",
     "worker.configure": "change provider configuration while keeping the same worker identity and conversation",
     "controller.acquire": "acquire native writer control for the exact pinned conversation",
-    "controller.release": "stop Teamup control and release the native conversation for external use"
+    "controller.release": "stop Teamup control while idle and release the native conversation for external use",
+    "controller.pause": "block new deliveries now, then release the managed controller after its current task finishes; the current task is not interrupted"
   };
   return `${effect[operation.id] ?? operation.description}. Owner service: ${service.plugin_id} (${service.service_id}).`;
 }
@@ -86,6 +88,13 @@ export function correlateBindings(bindings: WorkerBindingSummary[], memberIDs: s
 
 export function synchronizeBindingFields(fields: Record<string, string>, binding: WorkerBindingSummary): Record<string, string> {
 	return {...fields, binding_id: binding.binding_id, expected_revision: String(binding.revision)};
+}
+
+export function inspectedPauseAdapter(binding: WorkerBindingSummary, commands: ServiceCommand[], serviceID: string): string | undefined {
+  const inspection = commands.find((command) => command.service_id === serviceID && command.operation_id === "worker.inspect" &&
+    command.state === "succeeded" && command.result?.binding_id === binding.binding_id && command.result?.revision === binding.revision);
+  const adapterID = inspection?.result?.adapter_id;
+  return typeof adapterID === "string" ? adapterID : undefined;
 }
 
 function requiredString(value: string | number | undefined, name: string): string {
@@ -191,6 +200,9 @@ export class RuntimeController {
       for (const command of mergedCommands) if (!terminalStates.has(command.state)) this.observe(command.command_id, generation);
       if (service && this.listServiceKey !== serviceKey) {
         this.listServiceKey = serviceKey;
+        void this.refreshWorkers(undefined, generation);
+      } else if (service && this.state.bindings.some((binding) => binding.pause_state === "fencing" || binding.pause_state === "pausing" || binding.pause_state === "resuming") &&
+        !this.state.listRefreshing && !this.state.admissionBusy && !this.pendingCommand) {
         void this.refreshWorkers(undefined, generation);
       }
     } catch (error) {
@@ -350,7 +362,7 @@ export class RuntimeController {
     this.patch({bindings: [...unique.values()], provenanceKnown: true, listRefreshing: false});
   }
   private refreshAfterTerminal(command: ServiceCommand): void {
-    if (command.state === "succeeded" && ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release"].includes(command.operation_id)) {
+    if (command.state === "succeeded" && ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause"].includes(command.operation_id)) {
       void this.refreshWorkers();
     }
   }
@@ -395,7 +407,8 @@ function isBindingSummary(value: unknown): value is WorkerBindingSummary {
   if (typeof value !== "object" || value === null) return false;
   const binding = value as Partial<WorkerBindingSummary>;
   return typeof binding.binding_id === "string" && typeof binding.origin_command_id === "string" && Number.isSafeInteger(binding.revision) &&
-    typeof binding.binding_state === "string" && typeof binding.profile_id === "string" && (typeof binding.member_id === "string" || binding.member_id === null) &&
+    typeof binding.binding_state === "string" && typeof binding.pause_state === "string" && ["none", "fencing", "pausing", "paused", "resuming", "error"].includes(binding.pause_state) &&
+    typeof binding.profile_id === "string" && (typeof binding.member_id === "string" || binding.member_id === null) &&
     typeof binding.conversation_state === "string" && typeof binding.controller_state === "string" && typeof binding.turn_state === "string" &&
     typeof binding.attachment_state === "string" && typeof binding.availability_code === "string" &&
     (typeof binding.availability_observed_at === "string" || binding.availability_observed_at === null) && typeof binding.created_at === "string" && typeof binding.updated_at === "string";

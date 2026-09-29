@@ -166,6 +166,7 @@ export interface WorkerBindingSummary {
   origin_command_id: string;
   revision: number;
   binding_state: string;
+  pause_state: "none" | "fencing" | "pausing" | "paused" | "resuming" | "error";
   profile_id: string;
   member_id: string | null;
   conversation_state: string;

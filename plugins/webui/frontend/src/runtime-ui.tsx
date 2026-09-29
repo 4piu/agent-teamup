@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useState, type RefObject} from "react";
 import {roomPermissions} from "./admin";
-import {correlateBindings, managerConfirmation, managerOperation, managerOperationIDs, managerService, synchronizeBindingFields, type ManagerOperationID, type RuntimeView} from "./runtime";
+import {correlateBindings, inspectedPauseAdapter, managerConfirmation, managerOperation, managerOperationIDs, managerService, synchronizeBindingFields, type ManagerOperationID, type RuntimeView} from "./runtime";
 import type {RoomController} from "./state";
 import type {ManagedAdapter, PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
@@ -71,6 +71,7 @@ function ManagerForms({service, controller, disabled}: {service: ServiceView; co
     {managerOperationIDs.map((id) => {
       const operation = managerOperation(service, id);
       if (!operation) return null;
+      if (id === "controller.pause" || id === "controller.release") return null;
       if (id === "worker.list") return <button disabled={disabled} key={id} type="button" onClick={() => void controller.runtime.refreshWorkers()}>Refresh worker bindings</button>;
       if (id === "worker.spawn-options") return <button disabled={disabled} key={id} type="button" onClick={() => { setOptionsError(undefined); void controller.runtime.submitManager(id, {}).catch((cause) => setOptionsError(describe(cause))); }}>Load worker launch choices</button>;
       return <ManagerOperationForm disabled={disabled} key={id} id={id} operation={operation} service={service} controller={controller} spawnOptions={spawnOptions} />;
@@ -105,7 +106,7 @@ function ManagerOperationForm({id, operation, service, controller, binding, disa
 		if (binding) setFields((current) => synchronizeBindingFields(current, binding));
 	}, [binding?.binding_id, binding?.revision]);
   const set = (key: string, value: string) => setFields((current) => ({...current, [key]: value}));
-  const labels: Record<ManagerOperationID, string> = {"worker.spawn-options": "Load worker launch choices", "worker.spawn": "Spawn worker", "worker.enroll": "Enroll exact conversation", "worker.list": "List workers", "worker.inspect": "Inspect binding", "worker.configure-options": "Load configuration choices", "worker.configure": "Configure worker", "controller.acquire": "Acquire controller", "controller.release": "Release controller"};
+  const labels: Record<ManagerOperationID, string> = {"worker.spawn-options": "Load worker launch choices", "worker.spawn": "Spawn worker", "worker.enroll": "Enroll exact conversation", "worker.list": "List workers", "worker.inspect": "Inspect binding", "worker.configure-options": "Load configuration choices", "worker.configure": "Configure worker", "controller.acquire": "Acquire controller", "controller.release": "Release controller", "controller.pause": "Pause worker"};
   const launch = id === "worker.spawn" || id === "worker.enroll";
   const harnessChoices = supportedWorkerHarnesses(operation, spawnOptions);
   const selectedHarness = harnessChoices.find((entry) => entry.harness_id === fields.harness_id);
@@ -130,9 +131,9 @@ function ManagerOperationForm({id, operation, service, controller, binding, disa
       {selectedHarness?.reason && <p>{selectedHarness.reason}</p>}
     </>}
     {id === "worker.enroll" && <label>Exact native conversation ID<input required value={fields.native_conversation_id ?? ""} onChange={(event) => set("native_conversation_id", event.target.value)} /></label>}
-    {["worker.inspect", "worker.configure-options", "worker.configure", "controller.acquire", "controller.release"].includes(id) && <label>Binding ID<input required={id !== "worker.inspect"} value={fields.binding_id ?? ""} onChange={(event) => set("binding_id", event.target.value)} /></label>}
+    {["worker.inspect", "worker.configure-options", "worker.configure", "controller.acquire", "controller.release", "controller.pause"].includes(id) && <label>Binding ID<input required={id !== "worker.inspect"} value={fields.binding_id ?? ""} onChange={(event) => set("binding_id", event.target.value)} /></label>}
     {id === "worker.inspect" && <label>Originating command ID (use instead of binding ID)<input value={fields.origin_command_id ?? ""} onChange={(event) => set("origin_command_id", event.target.value)} /></label>}
-    {["worker.configure", "controller.acquire", "controller.release"].includes(id) && <label>Expected binding revision<input required type="number" min="1" value={fields.expected_revision ?? ""} onChange={(event) => set("expected_revision", event.target.value)} /></label>}
+    {["worker.configure", "controller.acquire", "controller.release", "controller.pause"].includes(id) && <label>Expected binding revision<input required type="number" min="1" value={fields.expected_revision ?? ""} onChange={(event) => set("expected_revision", event.target.value)} /></label>}
     {id === "worker.configure" && <><label>Model (optional)<input value={fields.model ?? ""} onChange={(event) => set("model", event.target.value)} /></label><label>Reasoning effort (optional)<input value={fields.reasoning_effort ?? ""} onChange={(event) => set("reasoning_effort", event.target.value)} /></label></>}
     {error && <p className="validation-error" role="alert">{error}</p>}<button type="submit" disabled={Boolean(launchUnavailable)}>{labels[id]}</button></fieldset>
   </form>;
@@ -140,12 +141,27 @@ function ManagerOperationForm({id, operation, service, controller, binding, disa
 
 function BindingView({binding, service, controller, disabled}: {binding: WorkerBindingSummary; service: ServiceView; controller: RoomController; disabled: boolean}) {
   const busy = binding.availability_code === "busy";
-  return <div className="binding"><dl className="detail-grid"><dt>Binding</dt><dd>{binding.binding_id} · revision {binding.revision}</dd><dt>Binding state</dt><dd>{binding.binding_state}</dd><dt>Conversation</dt><dd>{binding.conversation_state}</dd><dt>Controller</dt><dd>{binding.controller_state}</dd><dt>Turn</dt><dd>{binding.turn_state}</dd><dt>Attachment</dt><dd>{binding.attachment_state}</dd><dt>Provider availability</dt><dd>{binding.availability_code} · evidence {binding.availability_observed_at ?? "unavailable"}</dd></dl>
+  const pauseAdapter = inspectedPauseAdapter(binding, controller.runtime.current().commands, service.service_id);
+  const pauseSupported = pauseAdapter === "codex-app-server" || pauseAdapter === "claude-stream-json";
+  const canPause = pauseSupported && binding.pause_state === "none" && binding.binding_state === "managed" && binding.controller_state === "ready" &&
+    (binding.turn_state === "idle" || binding.turn_state === "working");
+  const canRelease = binding.pause_state === "none" && binding.controller_state === "ready" && binding.turn_state === "idle";
+  const canAcquire = !busy && (binding.pause_state === "none" || binding.pause_state === "paused") && binding.binding_state === "managed" &&
+    binding.controller_state === "none" && binding.turn_state === "idle";
+  const pauseOperation = managerOperation(service, "controller.pause");
+  return <div className="binding"><dl className="detail-grid"><dt>Binding</dt><dd>{binding.binding_id} · revision {binding.revision}</dd><dt>Binding state</dt><dd>{binding.binding_state}</dd><dt>Pause</dt><dd>{binding.pause_state}</dd><dt>Conversation</dt><dd>{binding.conversation_state}</dd><dt>Controller</dt><dd>{binding.controller_state}</dd><dt>Turn</dt><dd>{binding.turn_state}</dd><dt>Attachment</dt><dd>{binding.attachment_state}</dd><dt>Provider availability</dt><dd>{binding.availability_code} · evidence {binding.availability_observed_at ?? "unavailable"}</dd></dl>
+    {binding.pause_state === "fencing" && <p>Pause is confirming the delivery block. Inspect this binding for current status.</p>}
+    {binding.pause_state === "pausing" && <p>Pausing — new deliveries are blocked. The current task may still be running; controller release is pending.</p>}
+    {binding.pause_state === "paused" && <p>Paused — new deliveries are blocked and the managed controller is released. Acquire controller to resume.</p>}
+    {binding.pause_state === "resuming" && <p>Resuming — deliveries remain blocked until the exact controller is attached.</p>}
+    {binding.pause_state === "error" && <p>Pause or resume needs attention. Inspect this binding before another control action.</p>}
     {busy && <p>Provider reports busy/external control. Teamup offers no takeover.</p>}
     {(["worker.inspect", "worker.configure-options", "worker.configure", "controller.release"] as ManagerOperationID[]).map((id) => {
-      const operation = managerOperation(service, id); return operation ? <ManagerOperationForm disabled={disabled} key={id} id={id} operation={operation} service={service} controller={controller} binding={binding} /> : null;
+      const operation = managerOperation(service, id); return operation && (id !== "controller.release" || canRelease) ? <ManagerOperationForm disabled={disabled} key={id} id={id} operation={operation} service={service} controller={controller} binding={binding} /> : null;
     })}
-    {!busy && managerOperation(service, "controller.acquire") && <ManagerOperationForm disabled={disabled} id="controller.acquire" operation={managerOperation(service, "controller.acquire")!} service={service} controller={controller} binding={binding} />}
+    {pauseOperation && canPause && <ManagerOperationForm disabled={disabled} id="controller.pause" operation={pauseOperation} service={service} controller={controller} binding={binding} />}
+    {pauseOperation && binding.pause_state === "none" && !pauseAdapter && <p>Inspect this binding to check whether Pause is supported.</p>}
+    {canAcquire && managerOperation(service, "controller.acquire") && <ManagerOperationForm disabled={disabled} id="controller.acquire" operation={managerOperation(service, "controller.acquire")!} service={service} controller={controller} binding={binding} />}
   </div>;
 }
 
@@ -164,7 +180,7 @@ function InspectionResult({result}: {result: Record<string, unknown>}) {
   return <section className="configuration-choices"><h4>Inspected managed binding</h4><dl className="detail-grid">
     <dt>Room member</dt><dd>{display(result.member_id)}</dd><dt>Binding / revision</dt><dd>{display(result.binding_id)} / {display(result.revision)}</dd>
     <dt>Origin command</dt><dd>{display(result.origin_command_id)}</dd><dt>Native conversation ID</dt><dd>{display(result.native_conversation_id)}</dd>
-    <dt>Binding state</dt><dd>{display(result.binding_state)}</dd><dt>Conversation state</dt><dd>{display(result.conversation_state)}</dd>
+    <dt>Binding state</dt><dd>{display(result.binding_state)}</dd><dt>Pause state</dt><dd>{display(result.pause_state)}</dd><dt>Adapter</dt><dd>{display(result.adapter_id)}</dd><dt>Conversation state</dt><dd>{display(result.conversation_state)}</dd>
     <dt>Controller state</dt><dd>{display(result.controller_state)}</dd><dt>Turn state</dt><dd>{display(result.turn_state)}</dd>
     <dt>Attachment state</dt><dd>{display(result.attachment_state)}</dd><dt>Provider availability</dt><dd>{display(availability?.code)} · evidence {display(availability?.observed_at)} · {display(availability?.summary)}</dd>
     <dt>Requested configuration</dt><dd>{display(requested?.model)} / {display(requested?.reasoning_effort)}</dd><dt>Effective configuration</dt><dd>{display(effective?.model)} / {display(effective?.reasoning_effort)}</dd>

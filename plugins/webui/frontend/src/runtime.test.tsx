@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {correlateBindings, managerArguments, managerConfirmation, managerOperation, managerOperationIDs, managerService, RuntimeController, synchronizeBindingFields} from "./runtime";
+import {correlateBindings, inspectedPauseAdapter, managerArguments, managerConfirmation, managerOperation, managerOperationIDs, managerService, RuntimeController, synchronizeBindingFields} from "./runtime";
 import {CommandHistory, RuntimePanel, supportedWorkerHarnesses} from "./runtime-ui";
 import type {RoomController} from "./state";
 import {TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./transport";
@@ -35,9 +35,9 @@ class RuntimeTransport implements RoomTransport {
 const now = "2026-01-01T00:00:00Z";
 const operation = (id: string, destructive = false): ServiceOperation => ({id, version: 1, description: id, destructive, allowed_callers: ["operator"], input_schema: {type: "object"}, result_schema: {type: "object"}});
 const plugin = (enabled = true): PluginStatus => ({state: enabled ? "active" : "registered", plugin_id: "teamup.session-manager", component_kind: "service", service_id: "svc_manager", enabled, enablement_revision: enabled ? 1 : undefined, restart_needed: false, managed_adapters: []});
-const service = (overrides: Partial<ServiceView> = {}): ServiceView => ({service_id: "svc_manager", plugin_id: "teamup.session-manager", enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: managerOperationIDs.map((id) => ({...operation(id, ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release"].includes(id)), version: id === "worker.enroll" ? 3 : id === "worker.spawn" ? 2 : 1})), ...overrides});
+const service = (overrides: Partial<ServiceView> = {}): ServiceView => ({service_id: "svc_manager", plugin_id: "teamup.session-manager", enablement_revision: 1, runtime_state: "running", availability: "ready", fresh: true, operations: managerOperationIDs.map((id) => ({...operation(id, ["worker.spawn", "worker.enroll", "worker.configure", "controller.acquire", "controller.release", "controller.pause"].includes(id)), version: id === "worker.enroll" ? 3 : id === "worker.spawn" ? 2 : 1})), ...overrides});
 const command = (id: string, state: ServiceCommand["state"], result?: Record<string, unknown>): ServiceCommand => ({creation_sequence: Number(id.replace(/\D/g, "")) || 1, command_id: id, service_id: "svc_manager", operation_id: "worker.list", operation_version: 1, destructive: false, arguments: {}, requester_role: "operator", state, revision: state === "accepted" ? 1 : 2, created_at: now, updated_at: now, ...(result ? {result} : {})});
-const binding = (id: string, memberID: string): WorkerBindingSummary => ({binding_id: id, origin_command_id: "cmd_origin", revision: 1, binding_state: "managed", profile_id: "default", member_id: memberID, conversation_state: "available", controller_state: "ready", turn_state: "idle", attachment_state: "online", availability_code: "ready", availability_observed_at: now, created_at: now, updated_at: now, last_acquired_at: null, last_released_at: null, last_online_at: now, last_failure_at: null});
+const binding = (id: string, memberID: string): WorkerBindingSummary => ({binding_id: id, origin_command_id: "cmd_origin", revision: 1, binding_state: "managed", pause_state: "none", profile_id: "default", member_id: memberID, conversation_state: "available", controller_state: "ready", turn_state: "idle", attachment_state: "online", availability_code: "ready", availability_observed_at: now, created_at: now, updated_at: now, last_acquired_at: null, last_released_at: null, last_online_at: now, last_failure_at: null});
 const settle = async () => { for (let index = 0; index < 16; index++) await Promise.resolve(); };
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((accept) => { resolve = accept; }); return {promise, resolve}; }
 
@@ -64,6 +64,7 @@ describe("manager catalog and exact operation shapes", () => {
     expect(managerArguments("worker.configure", {binding_id: "bnd_x", expected_revision: 4, model: "luna", reasoning_effort: "low"})).toEqual({binding_id: "bnd_x", expected_revision: 4, model: "luna", reasoning_effort: "low"});
     expect(managerArguments("controller.acquire", {binding_id: "bnd_x", expected_revision: 4})).toEqual({binding_id: "bnd_x", expected_revision: 4});
     expect(managerArguments("controller.release", {binding_id: "bnd_x", expected_revision: 4})).toEqual({binding_id: "bnd_x", expected_revision: 4});
+    expect(managerArguments("controller.pause", {binding_id: "bnd_x", expected_revision: 4})).toEqual({binding_id: "bnd_x", expected_revision: 4});
   });
 
   it("shows Claude for spawning but excludes it from exact enrollment", () => {
@@ -76,6 +77,7 @@ describe("manager catalog and exact operation shapes", () => {
 
   it("names destructive effect and owner while preserving unknown provenance", () => {
     expect(managerConfirmation(operation("controller.release", true), service())).toContain("release the native conversation");
+    expect(managerConfirmation(operation("controller.pause", true), service())).toContain("current task is not interrupted");
     expect(managerConfirmation(operation("controller.release", true), service())).toContain("teamup.session-manager (svc_manager)");
     const correlated = correlateBindings([binding("bnd_1", "mem_a")], ["mem_a", "mem_b"]);
     expect(correlated.byMember.get("mem_a")?.binding_id).toBe("bnd_1");
@@ -86,9 +88,67 @@ describe("manager catalog and exact operation shapes", () => {
 		expect(synchronizeBindingFields({binding_id: "bnd_old", expected_revision: "3", model: "luna"}, {...binding("bnd_1", "mem_a"), revision: 4}))
 			.toEqual({binding_id: "bnd_1", expected_revision: "4", model: "luna"});
 	});
+
+  it("requires an exact current inspection before identifying a Pause adapter", () => {
+    const current = binding("bnd_1", "mem_a");
+    const inspected = {...command("cmd_8", "succeeded", {binding_id: current.binding_id, revision: current.revision, adapter_id: "codex-app-server"}), operation_id: "worker.inspect"};
+    expect(inspectedPauseAdapter(current, [inspected], "svc_manager")).toBe("codex-app-server");
+    expect(inspectedPauseAdapter({...current, revision: 2}, [inspected], "svc_manager")).toBeUndefined();
+    expect(inspectedPauseAdapter(current, [{...inspected, service_id: "svc_old"}], "svc_manager")).toBeUndefined();
+  });
+});
+
+describe("managed Pause controls", () => {
+  const renderBinding = (worker: WorkerBindingSummary, inspections: ServiceCommand[] = [], manager = service()): string => {
+    const runtime = {current: () => ({open: true, loading: false, plugins: [plugin()], services: [manager], commands: inspections, bindings: [worker], provenanceKnown: true, admissionBusy: false, listRefreshing: false, pluginPending: {}}), subscribe: () => () => undefined};
+    const room = {current: () => ({snapshot: {caller: {role: "operator"}, members: [{id: worker.member_id, kind: "agent", display_name: "Worker"}]}}), runtime} as unknown as RoomController;
+    return renderToStaticMarkup(<RuntimePanel controller={room} close={() => undefined} />);
+  };
+  const inspected = (adapterID: string, worker: WorkerBindingSummary): ServiceCommand => ({...command("cmd_10", "succeeded", {binding_id: worker.binding_id, revision: worker.revision, adapter_id: adapterID}), operation_id: "worker.inspect"});
+
+  it("shows Pause only after current Codex or Claude inspection and keeps idle Release separate", () => {
+    const idle = binding("bnd_1", "mem_a");
+    expect(renderBinding(idle)).not.toContain("Pause worker");
+    expect(renderBinding(idle)).toContain("Inspect this binding to check whether Pause is supported.");
+    expect(renderBinding(idle, [inspected("codex-app-server", idle)])).toContain("Pause worker");
+    expect(renderBinding(idle, [inspected("claude-stream-json", idle)])).toContain("Pause worker");
+    expect(renderBinding(idle, [inspected("copilot-acp", idle)])).not.toContain("Pause worker");
+    expect(renderBinding(idle, [inspected("opencode-service", idle)])).not.toContain("Pause worker");
+    const working = {...idle, turn_state: "working"};
+    const markup = renderBinding(working, [inspected("codex-app-server", working)]);
+    expect(markup).toContain("Pause worker");
+    expect(markup).not.toContain("<legend>Release controller</legend>");
+    expect(markup).not.toContain("Stop task");
+  });
+
+  it("shows the prompt and eventual Pause states without claiming task interruption", () => {
+    const active = binding("bnd_1", "mem_a");
+    const pausing = {...active, pause_state: "pausing" as const, revision: 2};
+    const paused = {...active, pause_state: "paused" as const, revision: 3, controller_state: "none"};
+    const errored = {...active, pause_state: "error" as const, revision: 3};
+    expect(renderBinding(pausing)).toContain("Pausing — new deliveries are blocked. The current task may still be running");
+    expect(renderBinding(pausing)).not.toContain("Pause worker");
+    expect(renderBinding(paused)).toContain("Paused — new deliveries are blocked and the managed controller is released");
+    expect(renderBinding(errored)).toContain("Pause or resume needs attention");
+  });
 });
 
 describe("runtime command observation", () => {
+  it("refreshes a pausing binding until the background controller release completes", async () => {
+    const transport = new RuntimeTransport([plugin()], [service()]);
+    transport.postResults = [{command: command("cmd_1", "accepted")}, {command: command("cmd_2", "accepted")}];
+    transport.commandResults.set("cmd_1", [command("cmd_1", "succeeded", {bindings: [{...binding("bnd_1", "mem_a"), pause_state: "pausing"}], next_cursor: null})]);
+    transport.commandResults.set("cmd_2", [command("cmd_2", "succeeded", {bindings: [{...binding("bnd_1", "mem_a"), revision: 3, pause_state: "paused", controller_state: "none"}], next_cursor: null})]);
+    const controller = new RuntimeController(transport); await controller.open(); await settle();
+    transport.run(1000); await settle();
+    expect(controller.current().bindings[0].pause_state).toBe("pausing");
+    transport.run(2000); await settle();
+    transport.run(1000); await settle();
+    expect(controller.current().bindings[0].pause_state).toBe("paused");
+    expect(transport.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2);
+    controller.close();
+  });
+
   it("accumulates every worker.list page atomically and never resubmits observation", async () => {
     const transport = new RuntimeTransport([plugin()], [service()]);
     transport.postResults = [{command: command("cmd_1", "accepted")}, {command: command("cmd_2", "accepted")}];
