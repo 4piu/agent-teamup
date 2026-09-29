@@ -142,7 +142,7 @@ func writeLedger(root string, ledger bundleLedger) error {
 }
 
 func validateLedger(ledger bundleLedger) error {
-	if ledger.FormatVersion != ledgerFormatVersion || ledger.Bundles == nil || len(ledger.Bundles) > plugins.MaxRegistrations {
+	if ledger.FormatVersion != ledgerFormatVersion || ledger.Bundles == nil {
 		return errors.New("invalid plugin bundle ledger format or size")
 	}
 	for key, receipt := range ledger.Bundles {

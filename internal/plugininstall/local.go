@@ -11,8 +11,11 @@ import (
 	"reflect"
 	"strings"
 	"syscall"
+	"time"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/plugins"
+	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
@@ -54,6 +57,21 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	if bundlePath == "" {
 		return Result{}, errors.New("explicit local plugin bundle path is required")
 	}
+	binding, err := project.ReadBinding(filepath.Join(projectRoot, ".teamup", "project.json"))
+	if err != nil {
+		return Result{}, err
+	}
+	paths, err := localruntime.ResolvePaths(projectRoot, binding.ProjectID)
+	if err != nil {
+		return Result{}, err
+	}
+	lockContext, cancelLock := context.WithTimeout(ctx, 15*time.Second)
+	lock, err := localruntime.AcquireLifecycleLock(lockContext, paths.LifecycleLock)
+	cancelLock()
+	if err != nil {
+		return Result{}, err
+	}
+	defer lock.Release()
 	selection, err := toolchain.Read(projectRoot)
 	if err != nil {
 		return Result{}, fmt.Errorf("read project toolchain: %w", err)

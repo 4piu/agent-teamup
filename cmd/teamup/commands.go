@@ -14,7 +14,6 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/coreinstall"
-	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/management"
 	"github.com/4piu/agent-teamup/internal/notices"
 	"github.com/4piu/agent-teamup/internal/packageacquire"
@@ -305,29 +304,23 @@ func installPlugin(selected project.Project, bundle string, source plugininstall
 			return errors.New("plugin bundle identity does not match selected release package")
 		}
 	}
-	return withProjectLifecycleLock(selected, func() error {
-		result, err := plugininstall.InstallBundle(context.Background(), selected.Root, bundle, source)
-		if err != nil {
-			return err
-		}
-		_, _ = fmt.Fprintf(os.Stdout, "Selected plugin %s %s (%s). Enablement and running service bytes were not changed by this install. Runtime state was not checked; run 'teamup plugin status %s' to inspect the current pin, process, and restart need.\n", result.PluginID, result.Version, result.Digest, result.PluginID)
-		return nil
-	})
-}
-
-func withProjectLifecycleLock(selected project.Project, action func() error) error {
-	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
+	result, err := plugininstall.InstallBundle(context.Background(), selected.Root, bundle, source)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	lock, err := localruntime.AcquireLifecycleLock(ctx, paths.LifecycleLock)
-	if err != nil {
-		return err
+	_, _ = fmt.Fprintf(os.Stdout, "Selected plugin %s %s (%s); enablement and running services are unchanged. Runtime state was not checked; run 'teamup plugin status %s' to inspect the current pin, process, and restart need.\n", result.PluginID, result.Version, result.Digest, result.PluginID)
+	cleanupContext, cancelCleanup := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelCleanup()
+	cleanup, cleanupErr := plugininstall.CleanupSuperseded(cleanupContext, selected.Root)
+	if cleanupErr != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "Plugin cleanup deferred after successful selection: %v\n", cleanupErr)
+	} else if cleanup.Deferred != "" {
+		_, _ = fmt.Fprintf(os.Stderr, "Plugin cleanup deferred after successful selection: %s\n", cleanup.Deferred)
 	}
-	defer lock.Release()
-	return action()
+	for _, problem := range cleanup.Problems {
+		_, _ = fmt.Fprintf(os.Stderr, "Plugin cleanup retained an artifact after successful selection: %s\n", problem)
+	}
+	return nil
 }
 
 // Before a core is installed, only the two structural bootstrap files may
