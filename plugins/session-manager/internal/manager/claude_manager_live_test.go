@@ -232,6 +232,12 @@ func liveGlobalChannel(t *testing.T, workspace, teamupBinary string) string {
 }
 
 func runLiveCommand(directory, executable string, arguments ...string) (string, error) {
+	// The live fixtures build the core binary for managed connector subprocesses,
+	// but project commands must go through the companion project manager.
+	companion := filepath.Join(filepath.Dir(executable), "manager-bin", "teamup")
+	if info, err := os.Stat(companion); err == nil && info.Mode().IsRegular() {
+		executable = companion
+	}
 	command := exec.Command(executable, arguments...)
 	command.Dir = directory
 	output, err := command.CombinedOutput()
