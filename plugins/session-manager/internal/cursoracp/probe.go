@@ -1,7 +1,7 @@
-// Package cursoracp maps the pinned Cursor CLI ACP surface onto Teamup's
+// Package cursoracp maps Cursor CLI's ACP surface onto Teamup's
 // harness-specific capability contract. The first slice is deliberately
-// model-free: it proves the executable and initialize response before any
-// authenticated session operation is allowed.
+// model-free: it probes the executable and required initialize capabilities
+// before any authenticated session operation is allowed.
 package cursoracp
 
 import (
@@ -23,9 +23,9 @@ const (
 	SubjectNamespace = "cursor/acp-session-v1"
 )
 
-// Capabilities is the exact initialize surface accepted for the pinned Cursor
-// candidate. Cursor does not return agentInfo in this build, so executable
-// version verification remains a separate mandatory observation.
+// Capabilities records the initialize surface observed for the Cursor
+// candidate. Optional capabilities and agent metadata are diagnostic; only
+// those required for a managed session affect admission.
 type Capabilities struct {
 	ProtocolVersion int
 	LoadSession     bool
@@ -49,7 +49,7 @@ type Observation struct {
 	Capabilities Capabilities
 }
 
-// Probe verifies one exact Cursor executable and performs only ACP initialize.
+// Probe observes one selected Cursor executable and performs only ACP initialize.
 // It never authenticates, creates, loads, lists, prompts, or mutates a session.
 func Probe(ctx context.Context, options ProbeOptions) (Observation, error) {
 	if options.Executable == "" {
@@ -68,13 +68,7 @@ func Probe(ctx context.Context, options ProbeOptions) (Observation, error) {
 
 	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	version, err := executableVersion(probeCtx, options)
-	if err != nil {
-		return Observation{}, err
-	}
-	if version != PinnedVersion {
-		return Observation{}, fmt.Errorf("Cursor CLI version must be exactly %s (got %s)", PinnedVersion, version)
-	}
+	version, _ := executableVersion(probeCtx, options)
 
 	controller, err := copilotacp.Launch(probeCtx, copilotacp.LaunchOptions{
 		Executable:  options.Executable,
@@ -97,7 +91,7 @@ func Probe(ctx context.Context, options ProbeOptions) (Observation, error) {
 		return Observation{}, fmt.Errorf("initialize Cursor ACP: %w", err)
 	}
 	capabilities := mapCapabilities(negotiated)
-	if err = validateCapabilities(negotiated, capabilities); err != nil {
+	if err = validateCapabilities(capabilities); err != nil {
 		return Observation{}, err
 	}
 	return Observation{Version: version, Capabilities: capabilities}, nil

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 )
 
 const cursorFixtureSession = "22222222-2222-4222-8222-222222222222"
@@ -41,13 +43,9 @@ func TestControllerLifecycleSettingsAndBlockingRequests(t *testing.T) {
 	if err != nil || loaded.ID != cursorFixtureSession {
 		t.Fatalf("load = %#v, %v", loaded, err)
 	}
-	reference, err := NativeConversationReference(cursorFixtureSession)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resolved, err := controller.ResolveSessionReference(testCursorContext(t), workspace, reference)
-	if err != nil || resolved.ID != cursorFixtureSession || resolved.CWD != workspace {
-		t.Fatalf("resolve = %#v, %v", resolved, err)
+	listed, err := controller.ListSessions(testCursorContext(t), workspace)
+	if err != nil || len(listed) != 1 || listed[0].ID != cursorFixtureSession || listed[0].CWD != workspace {
+		t.Fatalf("list = %#v, %v", listed, err)
 	}
 	if err = controller.SetMode(testCursorContext(t), cursorFixtureSession, "plan"); err != nil {
 		t.Fatal(err)
@@ -70,17 +68,24 @@ func TestControllerLifecycleSettingsAndBlockingRequests(t *testing.T) {
 	}
 }
 
-func TestControllerRejectsCursorSpecificDrift(t *testing.T) {
+func TestControllerAcceptsOptionalAgentInfo(t *testing.T) {
 	controller := launchCursorFixture(t, "agent-info")
-	if _, err := controller.Initialize(testCursorContext(t)); err == nil {
-		t.Fatal("unexpected Cursor agentInfo was accepted")
+	if _, err := controller.Initialize(testCursorContext(t)); err != nil {
+		t.Fatalf("optional agentInfo rejected: %v", err)
+	}
+}
+
+func TestControllerRejectsInvalidRequests(t *testing.T) {
+	controller := launchCursorFixture(t, "normal")
+	if _, err := controller.Initialize(testCursorContext(t)); err != nil {
+		t.Fatal(err)
 	}
 	for _, mode := range []string{"", "edit", " agent"} {
 		if err := controller.SetMode(testCursorContext(t), cursorFixtureSession, mode); err == nil {
 			t.Fatalf("invalid mode %q was accepted", mode)
 		}
 	}
-	if _, err := NativeConversationReference("not-a-session"); err == nil {
+	if copilotacp.ValidSessionID("not-a-session") {
 		t.Fatal("invalid native identity was accepted")
 	}
 }

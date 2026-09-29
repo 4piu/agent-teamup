@@ -2,13 +2,8 @@ package cursoracp
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"path/filepath"
-	"regexp"
-	"sort"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
@@ -21,8 +16,6 @@ var cursorNotifications = []string{
 	"cursor/task",
 	"cursor/update_todos",
 }
-
-var nativeConversationReferencePattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 type LaunchOptions struct {
 	Executable     string
@@ -51,19 +44,6 @@ type SessionInfo struct {
 	UpdatedAt string
 }
 
-type SessionResolutionError struct{ Code string }
-
-func (failure *SessionResolutionError) Error() string {
-	switch failure.Code {
-	case "not_found":
-		return "Cursor native conversation reference was not found"
-	case "ambiguous":
-		return "Cursor native conversation reference was not unique"
-	default:
-		return "Cursor native conversation reference could not be resolved"
-	}
-}
-
 type Controller struct {
 	inner        *copilotacp.Controller
 	version      string
@@ -73,17 +53,10 @@ type Controller struct {
 // Launch verifies the exact Cursor executable before opening its ACP process.
 // Authentication and session effects remain explicit subsequent operations.
 func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
-	probeOptions := ProbeOptions{
+	version, _ := executableVersion(ctx, ProbeOptions{
 		Executable: options.Executable, ArgumentPrefix: options.ArgumentPrefix,
 		Directory: options.Directory, Environment: options.Environment, Timeout: 10 * time.Second,
-	}
-	version, err := executableVersion(ctx, probeOptions)
-	if err != nil {
-		return nil, err
-	}
-	if version != PinnedVersion {
-		return nil, errors.New("Cursor CLI version is not pinned")
-	}
+	})
 	inner, err := copilotacp.Launch(ctx, copilotacp.LaunchOptions{
 		Executable: options.Executable,
 		Args:       append(append([]string(nil), options.ArgumentPrefix...), "acp"),
@@ -102,7 +75,7 @@ func (controller *Controller) Initialize(ctx context.Context) (Capabilities, err
 		return Capabilities{}, err
 	}
 	capabilities := mapCapabilities(negotiated)
-	if err = validateCapabilities(negotiated, capabilities); err != nil {
+	if err = validateCapabilities(capabilities); err != nil {
 		return Capabilities{}, err
 	}
 	controller.capabilities = capabilities
@@ -117,13 +90,9 @@ func mapCapabilities(value copilotacp.Capabilities) Capabilities {
 	}
 }
 
-func validateCapabilities(raw copilotacp.Capabilities, capabilities Capabilities) error {
-	if capabilities.ProtocolVersion != 1 || !capabilities.LoadSession || !capabilities.HTTPMCP ||
-		!capabilities.SSEMCP || !capabilities.ImagePrompt || !capabilities.ListSessions || capabilities.CloseSession {
-		return errors.New("Cursor ACP capability mismatch")
-	}
-	if raw.AgentName != "" || raw.AgentVersion != "" {
-		return errors.New("Cursor ACP unexpectedly returned agentInfo; re-conformance is required")
+func validateCapabilities(capabilities Capabilities) error {
+	if capabilities.ProtocolVersion != 1 || !capabilities.LoadSession || !capabilities.HTTPMCP {
+		return errors.New("Cursor ACP lacks a required managed-session capability")
 	}
 	return nil
 }
@@ -183,44 +152,6 @@ func (controller *Controller) ListSessions(ctx context.Context, cwd string) ([]S
 	return result, nil
 }
 
-func NativeConversationReference(sessionID string) (string, error) {
-	if !copilotacp.ValidSessionID(sessionID) {
-		return "", errors.New("invalid exact Cursor conversation identity")
-	}
-	sum := sha256.Sum256([]byte(AdapterID + "\x00" + SubjectNamespace + "\x00" + sessionID))
-	return "sha256:" + hex.EncodeToString(sum[:]), nil
-}
-
-func (controller *Controller) ResolveSessionReference(ctx context.Context, cwd, reference string) (SessionInfo, error) {
-	if !filepath.IsAbs(cwd) || filepath.Clean(cwd) != cwd || !nativeConversationReferencePattern.MatchString(reference) {
-		return SessionInfo{}, errors.New("invalid Cursor session reference query")
-	}
-	sessions, err := controller.ListSessions(ctx, cwd)
-	if err != nil {
-		return SessionInfo{}, err
-	}
-	sort.Slice(sessions, func(left, right int) bool { return sessions[left].ID < sessions[right].ID })
-	var match SessionInfo
-	matches := 0
-	for _, session := range sessions {
-		candidate, referenceErr := NativeConversationReference(session.ID)
-		if referenceErr != nil {
-			return SessionInfo{}, &SessionResolutionError{Code: "invalid_catalog"}
-		}
-		if candidate == reference {
-			match, matches = session, matches+1
-		}
-	}
-	switch matches {
-	case 0:
-		return SessionInfo{}, &SessionResolutionError{Code: "not_found"}
-	case 1:
-		return match, nil
-	default:
-		return SessionInfo{}, &SessionResolutionError{Code: "ambiguous"}
-	}
-}
-
 func (controller *Controller) Version() string { return controller.version }
 func (controller *Controller) Idle() bool      { return controller.inner.Idle() }
 func (controller *Controller) WaitIdle(ctx context.Context) error {
@@ -233,9 +164,4 @@ func (controller *Controller) Stderr() string                  { return controll
 
 func AsControllerError(err error) (*ControllerError, bool) {
 	return copilotacp.AsControllerError(err)
-}
-
-func AsSessionResolutionError(err error) (*SessionResolutionError, bool) {
-	var target *SessionResolutionError
-	return target, errors.As(err, &target)
 }

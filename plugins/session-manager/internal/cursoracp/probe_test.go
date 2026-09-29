@@ -27,13 +27,12 @@ func TestProbeAcceptsPinnedCursorShape(t *testing.T) {
 	}
 }
 
-func TestProbeRejectsVersionAndCapabilityDrift(t *testing.T) {
+func TestProbeAcceptsOptionalCapabilityAndAgentInfoChanges(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		mode string
 	}{
-		{name: "version", mode: "wrong-version"},
-		{name: "capability", mode: "missing-image"},
+		{name: "optional image", mode: "missing-image"},
 		{name: "agent info", mode: "agent-info"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -42,10 +41,21 @@ func TestProbeRejectsVersionAndCapabilityDrift(t *testing.T) {
 				Environment: append(os.Environ(), "TEAMUP_CURSOR_PROBE_HELPER=1", "TEAMUP_CURSOR_PROBE_MODE="+test.mode),
 				Timeout:     3 * time.Second,
 			})
-			if err == nil {
-				t.Fatal("drifted Cursor fixture was accepted")
+			if err != nil {
+				t.Fatalf("optional Cursor field rejected: %v", err)
 			}
 		})
+	}
+}
+
+func TestProbeRejectsMissingManagedCapability(t *testing.T) {
+	_, err := Probe(context.Background(), ProbeOptions{
+		Executable: os.Args[0], ArgumentPrefix: []string{"-test.run=^TestCursorProbeHelper$", "--"}, Directory: filepath.Clean(t.TempDir()),
+		Environment: append(os.Environ(), "TEAMUP_CURSOR_PROBE_HELPER=1", "TEAMUP_CURSOR_PROBE_MODE=missing-http"),
+		Timeout:     3 * time.Second,
+	})
+	if err == nil {
+		t.Fatal("missing HTTP MCP capability was accepted")
 	}
 }
 
@@ -78,7 +88,7 @@ func TestCursorProbeHelper(t *testing.T) {
 	}
 	capabilities := map[string]any{
 		"loadSession":         true,
-		"mcpCapabilities":     map[string]bool{"http": true, "sse": true},
+		"mcpCapabilities":     map[string]bool{"http": mode != "missing-http", "sse": true},
 		"promptCapabilities":  map[string]bool{"audio": false, "embeddedContext": false, "image": mode != "missing-image"},
 		"sessionCapabilities": map[string]any{"list": map[string]any{}},
 	}
