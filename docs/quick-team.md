@@ -176,6 +176,29 @@ Send to an online Codex member using its advertised method:
   --delivery-arguments '{}'
 ```
 
+`codex/queue-message` is available to BYOC and managed Codex; it queues work
+for later and does not start a task in an idle conversation. Managed Codex
+also offers `codex/start-turn` when idle and `codex/steer` while a turn is
+active. Select the intended method explicitly, with contract version `1` and
+empty arguments:
+
+```sh
+./scripts/dev.sh teamup chat send \
+  --channel chn_REPLACE_WITH_GLOBAL_ID \
+  --to mem_REPLACE_WITH_CODEX_ID \
+  --text "Please inspect the failing test." \
+  --delivery-method codex/start-turn \
+  --contract-version 1 \
+  --delivery-arguments '{}'
+```
+
+Start-turn succeeds when Codex accepts a new turn and returns its turn ID; it
+does not mean the task completed. If Codex rejects the request because a turn
+is active, the delivery fails without starting another turn. If the result is
+uncertain after the call may have taken effect, Teamup reports
+`outcome_unknown`; it never retries automatically. Queue, start-turn, and
+steer do not fall back to one another.
+
 For Copilot, use `copilot/enqueue-message` with contract version `1`. One send
 has one selected delivery method, so recipients must all support that method.
 Send separate messages when addressing agents with different connector

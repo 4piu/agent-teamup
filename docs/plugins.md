@@ -111,8 +111,14 @@ or Copilot require a matching preset that Teamup can validate before creating
 a conversation. A Codex `setup_required` catalog result can still allow a
 managed launch to prepare its project hook; explicit hook trust remains your
 decision, and the launch must be retried after trust is granted.
-For an idle managed Codex worker, `codex/queue-message` stores a deferred
-message but does not start a task; `codex/steer` applies only to an active turn.
+Managed Codex offers three explicit delivery choices: `codex/queue-message`
+stores a deferred message, `codex/start-turn` starts a new turn when the
+conversation is idle, and `codex/steer` sends to an active turn. Queue
+acceptance does not start a task. Start-turn succeeds when Codex accepts the
+new turn and returns its turn ID; it does not mean the task has finished. A
+busy rejection is a definite failure. An ambiguous result after a possible
+effect is `outcome_unknown` and is never retried automatically. BYOC Codex
+remains queue-only, and none of these choices falls back to another method.
 
 For scripts, supply the selections and confirmation explicitly:
 
@@ -177,8 +183,10 @@ when Codex confirms that the exact active task ended as interrupted. If the
 result is uncertain, inspect the native conversation and worker before taking
 another action. This control does not dismiss the worker. A disposable Codex
 managed test verified Pause, exact-turn Stop task, and Resume against the
-native controller. It used a test delivery fence; the complete service and
-UI workflow still needs a live end-to-end check.
+native controller with a test delivery fence. A separate disposable live Web
+UI check with Codex CLI `0.155.0-alpha.16.3` and `gpt-5.6-luna`/low verified
+idle start-turn and Pause/release; its room, native home, and processes were
+removed. Busy Stop through the Web UI remains untested.
 
 Managed spawn/enroll prepares Teamup-owned connector material automatically
 before launch. Do **not** run `teamup connector <harness> install` for a
