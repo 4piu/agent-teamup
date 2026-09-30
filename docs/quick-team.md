@@ -250,7 +250,25 @@ Read current state or follow new events:
 open a short-lived human session and close it after printing their result.
 Use `--json` for structured finite output and newline-delimited watch events.
 
-## 5. Stop or remove integration
+## 5. Delete a channel, if needed
+
+Only the room owner can permanently delete a non-global channel. Find its ID
+with `chat channels`, then run:
+
+```sh
+./scripts/dev.sh teamup chat delete-channel chn_REPLACE_WITH_CHANNEL_ID
+```
+
+Teamup asks you to type `yes`; scripts may use `--yes --json`. The Web UI also
+offers an owner-only Delete action with a warning. Deletion removes the channel
+and its local messages, deliveries, instruction, and cohort, but does not
+dismiss workers or erase messages already delivered to a coding agent or
+remote service. If an external send is still running, deletion may return
+`channel_busy` without removing the channel; try again after it settles.
+If it reports `channel_cleanup_pending`, the room deletion already committed;
+the first-party bridge still needs to finish clearing its local copy.
+
+## 6. Stop or remove integration
 
 ```sh
 ./scripts/dev.sh teamup server down

@@ -66,6 +66,7 @@ type Config struct {
 	ServiceDirectory      ServiceDirectory
 	ServiceAuthentication ServiceAuthentication
 	ServiceCommands       ServiceCommands
+	ChannelDeleteBarrier  chat.ChannelDeleteBarrier
 	Ready                 func() bool
 	OnPresenceChanged     func()
 	SSEKeepalive          time.Duration
@@ -80,6 +81,7 @@ type Server struct {
 	serviceDirectory      ServiceDirectory
 	serviceAuthentication ServiceAuthentication
 	serviceCommands       ServiceCommands
+	channelDeleteBarrier  chat.ChannelDeleteBarrier
 	ready                 func() bool
 	onPresenceChanged     func()
 	streamContext         context.Context
@@ -125,6 +127,7 @@ func New(config Config) (*Server, error) {
 		serviceDirectory:      config.ServiceDirectory,
 		serviceAuthentication: config.ServiceAuthentication,
 		serviceCommands:       config.ServiceCommands,
+		channelDeleteBarrier:  config.ChannelDeleteBarrier,
 		ready:                 config.Ready, onPresenceChanged: config.OnPresenceChanged,
 		streamContext: streamContext, streamCancel: streamCancel,
 		streamsIdle:  streamsIdle,
@@ -283,12 +286,19 @@ func (server *Server) memberAction(writer http.ResponseWriter, request *http.Req
 func (server *Server) channelAction(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
 	value := request.PathValue("channel_action")
 	index := strings.LastIndexByte(value, ':')
-	if index <= 0 || value[index+1:] != "archive" {
+	if index <= 0 {
 		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
 		return
 	}
 	request.SetPathValue("channel_id", value[:index])
-	server.archiveChannel(writer, request, snapshot, actor)
+	switch value[index+1:] {
+	case "archive":
+		server.archiveChannel(writer, request, snapshot, actor)
+	case "delete":
+		server.deleteChannel(writer, request, snapshot, actor)
+	default:
+		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
+	}
 }
 
 func (server *Server) deliveryAction(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {

@@ -94,6 +94,19 @@ AND operation = 'channel.create' AND idempotency_key = ?`,
 		if !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("read channel idempotency: %w", err)
 		}
+		var consumedDigest []byte
+		err = tx.QueryRowContext(ctx, `SELECT request_digest_sha256 FROM consumed_channel_create_keys
+WHERE project_id = ? AND actor_scope = ? AND idempotency_key = ?`,
+			r.store.ProjectID(), actorScope, key).Scan(&consumedDigest)
+		if err == nil {
+			if !bytes.Equal(consumedDigest, digest[:]) {
+				return ErrIdempotencyConflict
+			}
+			return ErrChannelDeleted
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("read consumed channel create key: %w", err)
+		}
 		channelID, err := r.generateID("chn")
 		if err != nil {
 			return err

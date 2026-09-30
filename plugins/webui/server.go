@@ -557,7 +557,7 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 			case "members":
 				return false, action == "dismiss" || action == "restore" || action == "detach-current-session"
 			case "channels":
-				return false, action == "archive"
+				return false, action == "archive" || action == "delete"
 			case "plugins":
 				return false, action == "disable" || action == "run" || action == "stop" || action == "restart"
 			case "service-commands":

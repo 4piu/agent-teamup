@@ -40,6 +40,7 @@ type Repository struct {
 	drainRequested             atomic.Bool
 	draining                   bool
 	executionChanged           chan struct{}
+	deletingChannels           map[string]struct{}
 }
 
 func (r *Repository) ProjectID() string { return r.store.ProjectID() }
@@ -88,6 +89,7 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 		executionContracts:         make(map[string]executionContract),
 		rates:                      newCommandRateLimiter(config.RateLimits),
 		executionChanged:           make(chan struct{}, 1),
+		deletingChannels:           make(map[string]struct{}),
 	}
 	if err := repository.reconcileStartup(ctx); err != nil {
 		return nil, err

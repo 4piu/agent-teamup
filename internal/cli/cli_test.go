@@ -54,6 +54,9 @@ func TestChatOptionGrammar(t *testing.T) {
 		{"send", "--channel", "x", "--to", "y", "--text-file", "-", "--delivery-method", "fixture/queue", "--contract-version", "1", "--delivery-arguments-file", "-"},
 		{"redeliver", "msg_x", "--recipient", "mem_x", "--predecessor", "del_x", "--delivery-method", "fixture/queue", "--contract-version", "0", "--delivery-arguments", "{}"},
 		{"redeliver", "msg_x", "--recipient", "mem_x", "--predecessor", "del_x", "--delivery-method", "fixture/queue", "--contract-version", "1", "--delivery-arguments", "{}", "--delivery-arguments-file", "args.json"},
+		{"delete-channel"},
+		{"delete-channel", "chn_x", "--json"},
+		{"delete-channel", "chn_x", "--unknown"},
 	} {
 		if _, err := parseChat(arguments); err == nil {
 			t.Fatalf("invalid arguments accepted: %v", arguments)
@@ -64,6 +67,8 @@ func TestChatOptionGrammar(t *testing.T) {
 		{"delivery", "del_x", "--json"},
 		{"send", "--channel", "chn_x", "--to", "mem_x", "--text", "hello", "--delivery-method", "fixture/queue", "--contract-version", "1", "--delivery-arguments", "{}"},
 		{"redeliver", "msg_x", "--recipient", "mem_x", "--predecessor", "del_x", "--delivery-method", "fixture/queue", "--contract-version", "1", "--delivery-arguments", "{}"},
+		{"delete-channel", "chn_x"},
+		{"delete-channel", "chn_x", "--yes", "--json"},
 	} {
 		if _, err := parseChat(arguments); err != nil {
 			t.Fatalf("valid arguments rejected %v: %v", arguments, err)
@@ -390,6 +395,37 @@ func TestFiniteChatAlwaysClosesAndCleanupFailureDoesNotHideSuccess(t *testing.T)
 			t.Fatalf("cleanup calls=%d methods=%v paths=%v", transport.calls, transport.methods, transport.paths)
 		}
 	})
+}
+
+func TestDeleteChannelRequiresExplicitConfirmationBeforeMutation(t *testing.T) {
+	channel := `{"id":"chn_example","name":"temporary","global":false,"revision":3}`
+	for _, test := range []struct {
+		name      string
+		input     string
+		wantCalls int
+	}{
+		{name: "declined", input: "no\n", wantCalls: 1},
+		{name: "confirmed", input: "yes\n", wantCalls: 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			transport := &sequenceTransport{steps: []transportStep{{status: http.StatusOK, body: channel}, {status: http.StatusOK, body: `{"deleted":true}`}}}
+			client := &chatAPIClient{http: &http.Client{Transport: transport}}
+			var prompt bytes.Buffer
+			_, err := client.deleteChannel(context.Background(), "chn_example", false, chatSession{Handle: "secret"}, strings.NewReader(test.input), &prompt)
+			if test.name == "declined" && err == nil || test.name == "confirmed" && err != nil {
+				t.Fatalf("delete error=%v", err)
+			}
+			if transport.calls != test.wantCalls || transport.paths[0] != "/v1/channels/chn_example" {
+				t.Fatalf("calls=%d paths=%v", transport.calls, transport.paths)
+			}
+			if test.name == "confirmed" && (transport.methods[1] != http.MethodPost || transport.paths[1] != "/v1/channels/chn_example:delete") {
+				t.Fatalf("mutation method/path=%v %v", transport.methods, transport.paths)
+			}
+			if !strings.Contains(prompt.String(), "cannot be recalled") {
+				t.Fatalf("warning=%q", prompt.String())
+			}
+		})
+	}
 }
 
 type transportStep struct {

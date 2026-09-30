@@ -89,6 +89,9 @@ func (r *Repository) SendMessage(ctx context.Context, actor Actor, request SendM
 		if err != nil {
 			return err
 		}
+		if _, deleting := r.deletingChannels[request.ChannelID]; deleting {
+			return ErrChannelBusy
+		}
 		replayed, found, err := r.findMessageReplay(ctx, tx, sender.ID, request.IdempotencyKey, prepared.digest)
 		if err != nil {
 			return err
@@ -127,6 +130,9 @@ func (r *Repository) SendBridgeMessage(ctx context.Context, bridge BridgeMessage
 	err = r.withWrite(ctx, func(tx *sql.Tx) error {
 		if err := r.authorizeBridgeMessage(ctx, tx, bridge); err != nil {
 			return err
+		}
+		if _, deleting := r.deletingChannels[request.ChannelID]; deleting {
+			return ErrChannelBusy
 		}
 		var humanID string
 		if err := tx.QueryRowContext(ctx, "SELECT member_id FROM members WHERE kind = 'human' AND status = 'active'").Scan(&humanID); errors.Is(err, sql.ErrNoRows) {

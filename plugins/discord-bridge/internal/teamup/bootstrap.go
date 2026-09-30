@@ -39,6 +39,7 @@ type Bootstrap struct {
 	SessionHandle       string `json:"session_handle"`
 	ExpiresAt           string `json:"expires_at"`
 	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
+	ControlSocketPath   string `json:"control_socket_path,omitempty"`
 }
 
 // ReadBootstrap reads and closes the inherited bootstrap descriptor. The
@@ -112,6 +113,10 @@ func (document Bootstrap) Validate() error {
 	}
 	if document.HeartbeatIntervalMS < 100 || document.HeartbeatIntervalMS > int64((5*time.Minute)/time.Millisecond) {
 		return errors.New("bootstrap heartbeat interval is outside the supported bound")
+	}
+	if document.ControlSocketPath != "" && (!strings.HasPrefix(document.ControlSocketPath,
+		fmt.Sprintf("@teamup-discord-delete-v1-u%d-", os.Geteuid())) || len(document.ControlSocketPath) > 100) {
+		return errors.New("bootstrap contains invalid private bridge control address")
 	}
 	expires, err := time.Parse(time.RFC3339Nano, document.ExpiresAt)
 	if err != nil || expires.IsZero() {

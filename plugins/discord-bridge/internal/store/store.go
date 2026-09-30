@@ -128,6 +128,20 @@ CREATE TABLE sync_state (
 		}
 		current = 2
 	}
+	// This unreleased journal shape changed without a compatibility migration.
+	// Fail explicitly if a leftover development database still has the earlier
+	// version-2 layout, rather than claiming readiness and failing on deletion.
+	for _, query := range []string{
+		`SELECT channel_id FROM outbound_journal LIMIT 0`,
+		`SELECT channel_id FROM channel_delete_intents LIMIT 0`,
+		`SELECT channel_id FROM channel_delete_tombstones LIMIT 0`,
+	} {
+		rows, err := store.db.QueryContext(ctx, query)
+		if err != nil {
+			return errors.New("Discord bridge journal uses an obsolete development schema; recreate its private state")
+		}
+		_ = rows.Close()
+	}
 	var recorded string
 	if err := store.db.QueryRowContext(ctx, `SELECT project_id FROM bridge_identity WHERE singleton = 1`).Scan(&recorded); err != nil {
 		return fmt.Errorf("read bridge state identity: %w", err)

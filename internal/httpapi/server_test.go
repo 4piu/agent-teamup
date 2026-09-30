@@ -460,6 +460,47 @@ func assertAPIChannelCount(t *testing.T, fixture *apiFixture, name string, want 
 	}
 }
 
+func TestChannelDeleteRouteRejectsNonOwnerAndConsumesCreateKey(t *testing.T) {
+	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
+	operator, _ := bootstrapOperator(t, fixture, true)
+	created := fixture.request(http.MethodPost, "/v1/channels", `{"name":"temporary"}`, operator,
+		map[string]string{"Idempotency-Key": "temporary-create"})
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create status=%d body=%s", created.Code, created.Body.String())
+	}
+	var channel channelDocument
+	decodeResponse(t, created, &channel)
+	agent := fixture.request(http.MethodPost, "/v1/sessions/agent", `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"channel-delete","display_name":"Coordinator"}`, "", nil)
+	var attachment struct {
+		SessionHandle string         `json:"session_handle"`
+		Member        memberDocument `json:"member"`
+	}
+	decodeResponse(t, agent, &attachment)
+	profile := fixture.request(http.MethodPut, "/v1/members/"+attachment.Member.ID+"/profile",
+		fmt.Sprintf(`{"expected_revision":%d,"profile":"coordinator"}`, attachment.Member.Revision), operator, nil)
+	if profile.Code != http.StatusOK {
+		t.Fatalf("profile status=%d body=%s", profile.Code, profile.Body.String())
+	}
+	path := "/v1/channels/" + channel.ID + ":delete"
+	requestBody := fmt.Sprintf(`{"expected_revision":%d}`, channel.Revision)
+	if denied := fixture.request(http.MethodPost, path, requestBody, attachment.SessionHandle, nil); denied.Code != http.StatusForbidden {
+		t.Fatalf("coordinator delete status=%d body=%s", denied.Code, denied.Body.String())
+	}
+	if stale := fixture.request(http.MethodPost, path, `{"expected_revision":999}`, operator, nil); stale.Code != http.StatusConflict {
+		t.Fatalf("stale delete status=%d body=%s", stale.Code, stale.Body.String())
+	}
+	if deleted := fixture.request(http.MethodPost, path, requestBody, operator, nil); deleted.Code != http.StatusOK {
+		t.Fatalf("delete status=%d body=%s", deleted.Code, deleted.Body.String())
+	}
+	if missing := fixture.request(http.MethodGet, "/v1/channels/"+channel.ID, "", operator, nil); missing.Code != http.StatusNotFound {
+		t.Fatalf("deleted channel get status=%d body=%s", missing.Code, missing.Body.String())
+	}
+	if replay := fixture.request(http.MethodPost, "/v1/channels", `{"name":"temporary"}`, operator,
+		map[string]string{"Idempotency-Key": "temporary-create"}); replay.Code != http.StatusConflict || !strings.Contains(replay.Body.String(), "channel_deleted") {
+		t.Fatalf("deleted create replay status=%d body=%s", replay.Code, replay.Body.String())
+	}
+}
+
 func TestPhaseARouteConformanceMatrix(t *testing.T) {
 	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
 	operator, humanID := bootstrapOperator(t, fixture, true)

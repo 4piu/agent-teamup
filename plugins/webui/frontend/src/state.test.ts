@@ -311,6 +311,7 @@ describe("room administration synchronization", () => {
     await invoke(() => controller.createChannel({name: "design", description: "Design work"}));
     await invoke(() => controller.updateChannel("chn_build", {expected_revision: 3, name: "engineering", description: "Build work"}));
     await invoke(() => controller.archiveChannel("chn_build", {expected_revision: 4}));
+    await invoke(() => controller.deleteChannel("chn_build", {expected_revision: 4}));
     await invoke(() => controller.updateCohort("chn_build", {expected_revision: 5, member_ids: ["mem_agent"]}));
     await invoke(() => controller.updateInstruction("chn_build", {expected_revision: 6, text: "Review first"}));
     await invoke(() => controller.updateMember("mem_agent", {expected_revision: 7, display_name: "Builder", description: "Implementation"}));
@@ -327,6 +328,7 @@ describe("room administration synchronization", () => {
       {path: "/api/v1/channels", method: "POST", body: {name: "design", description: "Design work"}},
       {path: "/api/v1/channels/chn_build", method: "PATCH", body: {expected_revision: 3, name: "engineering", description: "Build work"}},
       {path: "/api/v1/channels/chn_build:archive", method: "POST", body: {expected_revision: 4}},
+      {path: "/api/v1/channels/chn_build:delete", method: "POST", body: {expected_revision: 4}},
       {path: "/api/v1/channels/chn_build/cohort", method: "PUT", body: {expected_revision: 5, member_ids: ["mem_agent"]}},
       {path: "/api/v1/channels/chn_build/instructions", method: "PUT", body: {expected_revision: 6, text: "Review first"}},
       {path: "/api/v1/members/mem_agent", method: "PATCH", body: {expected_revision: 7, display_name: "Builder", description: "Implementation"}},

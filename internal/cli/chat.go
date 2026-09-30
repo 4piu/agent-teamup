@@ -93,7 +93,7 @@ func runChat(args []string, _ Environment, stdin io.Reader, stdout, stderr io.Wr
 
 func parseChat(args []string) (chatOptions, error) {
 	if len(args) == 0 {
-		return chatOptions{}, errors.New("usage: teamup chat members|channels|snapshot|history|inbox|show|acknowledge|send|deliveries|delivery|redeliver|watch")
+		return chatOptions{}, errors.New("usage: teamup chat members|channels|delete-channel|snapshot|history|inbox|show|acknowledge|send|deliveries|delivery|redeliver|watch")
 	}
 	result := chatOptions{command: args[0], values: make(map[string][]string)}
 	positional := make([]string, 0, 1)
@@ -111,7 +111,7 @@ func parseChat(args []string) (chatOptions, error) {
 			continue
 		}
 		name := strings.TrimPrefix(argument, "--")
-		if name == "allow-offline-agent" {
+		if name == "allow-offline-agent" || name == "yes" {
 			result.values[name] = append(result.values[name], "true")
 			continue
 		}
@@ -150,6 +150,14 @@ func validateChatOptions(options chatOptions) error {
 			return fmt.Errorf("teamup chat %s accepts no arguments", options.command)
 		}
 		return allowed()
+	case "delete-channel":
+		if len(options.args) != 1 {
+			return errors.New("usage: teamup chat delete-channel CHANNEL [--yes] [--json]")
+		}
+		if options.json && one(options, "yes") == "" {
+			return errors.New("--json deletion requires --yes")
+		}
+		return allowed("yes")
 	case "history":
 		if len(options.args) != 0 {
 			return errors.New("teamup chat history accepts no positional arguments")
@@ -490,6 +498,8 @@ func runFiniteChatWithSession(ctx context.Context, client *chatAPIClient, option
 		output, err = client.getObject(ctx, "/v1/members", session.Handle)
 	case "channels":
 		output, err = client.getObject(ctx, "/v1/channels", session.Handle)
+	case "delete-channel":
+		output, err = client.deleteChannel(ctx, options.args[0], one(options, "yes") != "", session, stdin, stdout)
 	case "snapshot":
 		output, err = client.getObject(ctx, "/v1/snapshot", session.Handle)
 	case "history":
@@ -529,6 +539,46 @@ func (client *chatAPIClient) getObject(ctx context.Context, path, handle string)
 		return nil, errors.New("local API returned invalid JSON")
 	}
 	return value, nil
+}
+
+func (client *chatAPIClient) deleteChannel(ctx context.Context, channelID string, confirmed bool, session chatSession, input io.Reader, output io.Writer) (map[string]any, error) {
+	channel, err := client.getObject(ctx, "/v1/channels/"+url.PathEscape(channelID), session.Handle)
+	if err != nil {
+		return nil, err
+	}
+	if channel["global"] == true {
+		return nil, errors.New("the global channel cannot be deleted")
+	}
+	revision, ok := numberInt64(channel["revision"])
+	if !ok || revision < 1 {
+		return nil, errors.New("local API returned an invalid channel revision")
+	}
+	if !confirmed {
+		if _, err := fmt.Fprintf(output, "Delete #%v (%s) and all its Teamup-local history? This cannot be undone. Already delivered external messages cannot be recalled. Type yes: ", channel["name"], channelID); err != nil {
+			return nil, err
+		}
+		answer, err := bufio.NewReader(input).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("read channel deletion confirmation: %w", err)
+		}
+		if strings.TrimSpace(answer) != "yes" {
+			return nil, errors.New("channel deletion was not confirmed")
+		}
+	}
+	body, err := json.Marshal(map[string]any{"expected_revision": revision})
+	if err != nil {
+		return nil, err
+	}
+	data, _, err := client.request(ctx, http.MethodPost, "/v1/channels/"+url.PathEscape(channelID)+":delete", body, session.Handle, nil)
+	if err != nil {
+		return nil, err
+	}
+	var result map[string]any
+	if err := decodeJSONObject(data, &result); err != nil {
+		return nil, errors.New("local API returned invalid JSON")
+	}
+	result["channel_id"] = channelID
+	return result, nil
 }
 
 func (client *chatAPIClient) history(ctx context.Context, options chatOptions, session chatSession, inbox bool) (map[string]any, error) {
@@ -906,6 +956,9 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 		return writeHumanCollection(writer, object["members"], []string{"id", "kind", "status", "online", "display_name"})
 	case "channels":
 		return writeHumanCollection(writer, object["channels"], []string{"id", "status", "global", "name"})
+	case "delete-channel":
+		_, err := fmt.Fprintf(writer, "Deleted channel %v and its Teamup-local history.\n", object["channel_id"])
+		return err
 	case "snapshot":
 		project, _ := object["project"].(map[string]any)
 		_, err := fmt.Fprintf(writer, "Project %v at durable sequence %v: %d members, %d channels\n", project["project_id"], object["through_sequence"], arrayLength(object["members"]), arrayLength(object["channels"]))

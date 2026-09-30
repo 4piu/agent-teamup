@@ -51,5 +51,6 @@ func run(ctx context.Context, adapter discord.Adapter) error {
 	return service.Run(ctx, client, state, adapter, service.Options{
 		HeartbeatInterval: time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond,
 		Configuration:     document, BotToken: token,
+		ControlSocketPath: bootstrap.ControlSocketPath,
 	})
 }

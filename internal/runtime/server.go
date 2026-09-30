@@ -194,6 +194,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		ServiceDirectory:      server.pluginHost,
 		ServiceAuthentication: server.plugins,
 		ServiceCommands:       server.pluginHost,
+		ChannelDeleteBarrier:  server.pluginHost.PrepareChannelDelete,
 		Ready:                 server.isReady, OnPresenceChanged: server.refreshDemand,
 	})
 	if err != nil {

@@ -112,6 +112,12 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusConflict, Code: "stale_session", Message: "agent session is no longer current"}
 	case errors.Is(err, chat.ErrChannelArchived):
 		return apiError{Status: http.StatusConflict, Code: "channel_archived", Message: "channel is archived"}
+	case errors.Is(err, chat.ErrChannelBusy):
+		return apiError{Status: http.StatusConflict, Code: "channel_busy", Message: err.Error()}
+	case errors.Is(err, chat.ErrChannelDeleted):
+		return apiError{Status: http.StatusConflict, Code: "channel_deleted", Message: "channel was deleted; the original create request cannot be replayed"}
+	case errors.Is(err, chat.ErrChannelCleanupPending):
+		return apiError{Status: http.StatusServiceUnavailable, Code: "channel_cleanup_pending", Message: "channel data was deleted from the room, but bridge-private cleanup is pending"}
 	case errors.Is(err, chat.ErrAgentOffline):
 		return apiError{Status: http.StatusConflict, Code: "recipient_offline", Message: "an agent recipient is offline"}
 	case errors.Is(err, chat.ErrManagedDeliveryFenced):

@@ -23,8 +23,11 @@ const (
 )
 
 var (
+	ErrChannelDeleted       = errors.New("Teamup channel has been deleted")
+	ErrChannelDeleting      = errors.New("Teamup channel is being deleted")
 	discordIDPattern        = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 	messageIDPattern        = regexp.MustCompile(`^msg_[0-9a-hjkmnp-tv-z]{26}$`)
+	channelIDPattern        = regexp.MustCompile(`^chn_[0-9a-hjkmnp-tv-z]{26}$`)
 	idempotencyKeyPattern   = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,128}$`)
 	digestPattern           = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	noncePattern            = regexp.MustCompile(`^tu_[0-9a-f]{22}$`)
@@ -72,6 +75,7 @@ const (
 
 type OutboundInput struct {
 	TeamupMessageID  string
+	ChannelID        string
 	AcceptedSequence int64
 	Payload          string
 	Nonce            string
@@ -79,6 +83,7 @@ type OutboundInput struct {
 
 type OutboundRecord struct {
 	TeamupMessageID  string
+	ChannelID        string
 	AcceptedSequence int64
 	Payload          string
 	Nonce            string
@@ -120,6 +125,8 @@ CREATE TABLE interaction_journal (
 CREATE TABLE outbound_journal (
   teamup_message_id TEXT PRIMARY KEY
     CHECK (length(teamup_message_id) = 30 AND substr(teamup_message_id, 1, 4) = 'msg_' AND substr(teamup_message_id, 5) NOT GLOB '*[^0-9a-hjkmnp-tv-z]*'),
+  channel_id TEXT NOT NULL
+    CHECK (length(channel_id) = 30 AND substr(channel_id, 1, 4) = 'chn_' AND substr(channel_id, 5) NOT GLOB '*[^0-9a-hjkmnp-tv-z]*'),
   accepted_sequence INTEGER NOT NULL CHECK (accepted_sequence > 0),
   payload TEXT NOT NULL CHECK (length(CAST(payload AS BLOB)) BETWEEN 1 AND 2000),
   nonce TEXT NOT NULL UNIQUE
@@ -137,6 +144,19 @@ CREATE TABLE outbound_journal (
 ) STRICT;
 CREATE INDEX outbound_journal_pending_idx
   ON outbound_journal(state, accepted_sequence, teamup_message_id);
+CREATE INDEX outbound_journal_channel_idx
+  ON outbound_journal(channel_id, state);
+CREATE TABLE channel_delete_intents (
+  channel_id TEXT PRIMARY KEY
+    CHECK (length(channel_id) = 30 AND substr(channel_id, 1, 4) = 'chn_' AND substr(channel_id, 5) NOT GLOB '*[^0-9a-hjkmnp-tv-z]*'),
+  last_accepted_sequence INTEGER NOT NULL CHECK (last_accepted_sequence >= 0),
+  created_at TEXT NOT NULL
+) STRICT;
+CREATE TABLE channel_delete_tombstones (
+  channel_id TEXT PRIMARY KEY
+    CHECK (length(channel_id) = 30 AND substr(channel_id, 1, 4) = 'chn_' AND substr(channel_id, 5) NOT GLOB '*[^0-9a-hjkmnp-tv-z]*'),
+  deleted_at TEXT NOT NULL
+) STRICT;
 PRAGMA user_version=2;
 `); err != nil {
 		return fmt.Errorf("apply state migration 2: %w", err)
@@ -175,11 +195,22 @@ func (store *Store) ClaimInteraction(ctx context.Context, input InteractionInput
 	if err := validateInteractionInput(input); err != nil {
 		return InteractionRecord{}, false, err
 	}
+	var request struct {
+		ChannelID string `json:"channel_id"`
+	}
+	if err := json.Unmarshal(input.RequestJSON, &request); err != nil {
+		return InteractionRecord{}, false, err
+	}
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return InteractionRecord{}, false, err
 	}
 	defer tx.Rollback()
+	if request.ChannelID != "" {
+		if err := checkChannelAdmission(ctx, tx, request.ChannelID, true); err != nil {
+			return InteractionRecord{}, false, err
+		}
+	}
 	now := formatTime(time.Now().UTC())
 	result, err := tx.ExecContext(ctx, `INSERT INTO interaction_journal(
 interaction_id, request_json, request_digest, idempotency_key, state, created_at, updated_at)
@@ -274,6 +305,10 @@ func (store *Store) ListPendingInteractions(ctx context.Context, limit int) ([]I
 	rows, err := store.db.QueryContext(ctx, `SELECT interaction_id, request_json, request_digest, idempotency_key, state,
 COALESCE(teamup_message_id, ''), result, failure, created_at, updated_at
 FROM interaction_journal WHERE state = 'pending'
+  AND NOT EXISTS (SELECT 1 FROM channel_delete_intents i
+    WHERE i.channel_id = json_extract(interaction_journal.request_json, '$.channel_id'))
+  AND NOT EXISTS (SELECT 1 FROM channel_delete_tombstones t
+    WHERE t.channel_id = json_extract(interaction_journal.request_json, '$.channel_id'))
 ORDER BY created_at, interaction_id LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -302,11 +337,14 @@ func (store *Store) EnsureOutbound(ctx context.Context, input OutboundInput) (Ou
 		return OutboundRecord{}, false, err
 	}
 	defer tx.Rollback()
+	if err := checkChannelAdmission(ctx, tx, input.ChannelID, false); err != nil {
+		return OutboundRecord{}, false, err
+	}
 	now := formatTime(time.Now().UTC())
 	result, err := tx.ExecContext(ctx, `INSERT INTO outbound_journal(
-teamup_message_id, accepted_sequence, payload, nonce, state, created_at, updated_at)
-VALUES(?, ?, ?, ?, 'pending', ?, ?) ON CONFLICT(teamup_message_id) DO NOTHING`,
-		input.TeamupMessageID, input.AcceptedSequence, input.Payload, input.Nonce, now, now)
+teamup_message_id, channel_id, accepted_sequence, payload, nonce, state, created_at, updated_at)
+VALUES(?, ?, ?, ?, ?, 'pending', ?, ?) ON CONFLICT(teamup_message_id) DO NOTHING`,
+		input.TeamupMessageID, input.ChannelID, input.AcceptedSequence, input.Payload, input.Nonce, now, now)
 	if err != nil {
 		return OutboundRecord{}, false, err
 	}
@@ -318,7 +356,7 @@ VALUES(?, ?, ?, ?, 'pending', ?, ?) ON CONFLICT(teamup_message_id) DO NOTHING`,
 	if err != nil {
 		return OutboundRecord{}, false, err
 	}
-	if record.AcceptedSequence != input.AcceptedSequence || record.Payload != input.Payload || record.Nonce != input.Nonce {
+	if record.ChannelID != input.ChannelID || record.AcceptedSequence != input.AcceptedSequence || record.Payload != input.Payload || record.Nonce != input.Nonce {
 		return OutboundRecord{}, false, errors.New("Teamup message was reused with different Discord output")
 	}
 	if err := tx.Commit(); err != nil {
@@ -336,6 +374,13 @@ func (store *Store) ClaimOutbound(ctx context.Context, messageID string) (Outbou
 		return OutboundRecord{}, false, err
 	}
 	defer tx.Rollback()
+	var channelID string
+	if err := tx.QueryRowContext(ctx, `SELECT channel_id FROM outbound_journal WHERE teamup_message_id = ?`, messageID).Scan(&channelID); err != nil {
+		return OutboundRecord{}, false, err
+	}
+	if err := checkChannelAdmission(ctx, tx, channelID, true); err != nil {
+		return OutboundRecord{}, false, err
+	}
 	now := formatTime(time.Now().UTC())
 	result, err := tx.ExecContext(ctx, `UPDATE outbound_journal SET state = 'executing', updated_at = ?
 WHERE teamup_message_id = ? AND state = 'pending'`, now, messageID)
@@ -394,9 +439,11 @@ func (store *Store) ListPendingOutbounds(ctx context.Context, limit int) ([]Outb
 	if store == nil || store.db == nil || limit < 1 || limit > maximumPendingPage {
 		return nil, fmt.Errorf("pending outbound limit must be between 1 and %d", maximumPendingPage)
 	}
-	rows, err := store.db.QueryContext(ctx, `SELECT teamup_message_id, accepted_sequence, payload, nonce, state,
+	rows, err := store.db.QueryContext(ctx, `SELECT teamup_message_id, channel_id, accepted_sequence, payload, nonce, state,
 COALESCE(discord_message_id, ''), failure, created_at, updated_at
 FROM outbound_journal WHERE state = 'pending'
+  AND NOT EXISTS (SELECT 1 FROM channel_delete_intents i WHERE i.channel_id = outbound_journal.channel_id)
+  AND NOT EXISTS (SELECT 1 FROM channel_delete_tombstones t WHERE t.channel_id = outbound_journal.channel_id)
 ORDER BY accepted_sequence, teamup_message_id LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -444,7 +491,7 @@ func scanInteraction(row rowScanner) (InteractionRecord, error) {
 func loadOutbound(ctx context.Context, query interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, messageID string) (OutboundRecord, error) {
-	return scanOutbound(query.QueryRowContext(ctx, `SELECT teamup_message_id, accepted_sequence, payload, nonce, state,
+	return scanOutbound(query.QueryRowContext(ctx, `SELECT teamup_message_id, channel_id, accepted_sequence, payload, nonce, state,
 COALESCE(discord_message_id, ''), failure, created_at, updated_at
 FROM outbound_journal WHERE teamup_message_id = ?`, messageID))
 }
@@ -452,7 +499,7 @@ FROM outbound_journal WHERE teamup_message_id = ?`, messageID))
 func scanOutbound(row rowScanner) (OutboundRecord, error) {
 	var record OutboundRecord
 	var created, updated string
-	if err := row.Scan(&record.TeamupMessageID, &record.AcceptedSequence, &record.Payload, &record.Nonce,
+	if err := row.Scan(&record.TeamupMessageID, &record.ChannelID, &record.AcceptedSequence, &record.Payload, &record.Nonce,
 		&record.State, &record.DiscordMessageID, &record.Failure, &created, &updated); err != nil {
 		return OutboundRecord{}, err
 	}
@@ -489,9 +536,29 @@ func jsonObject(value []byte) bool {
 }
 
 func validateOutboundInput(input OutboundInput) error {
-	if !messageIDPattern.MatchString(input.TeamupMessageID) || input.AcceptedSequence < 1 ||
+	if !messageIDPattern.MatchString(input.TeamupMessageID) || !channelIDPattern.MatchString(input.ChannelID) || input.AcceptedSequence < 1 ||
 		!noncePattern.MatchString(input.Nonce) || !validBoundedText(input.Payload, 1, maximumOutboundPayloadBytes) {
 		return errors.New("outbound journal input is invalid")
+	}
+	return nil
+}
+
+func checkChannelAdmission(ctx context.Context, tx *sql.Tx, channelID string, includeIntent bool) error {
+	var deleted int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM channel_delete_tombstones WHERE channel_id = ?`, channelID).Scan(&deleted); err != nil {
+		return err
+	}
+	if deleted != 0 {
+		return ErrChannelDeleted
+	}
+	if includeIntent {
+		var deleting int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM channel_delete_intents WHERE channel_id = ?`, channelID).Scan(&deleting); err != nil {
+			return err
+		}
+		if deleting != 0 {
+			return ErrChannelDeleting
+		}
 	}
 	return nil
 }

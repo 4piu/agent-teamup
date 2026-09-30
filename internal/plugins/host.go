@@ -2,6 +2,8 @@ package plugins
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -93,20 +96,21 @@ type Host struct {
 }
 
 type ownedProcess struct {
-	pluginID     string
-	serviceID    string
-	sessionID    string
-	generation   uint64
-	cmd          *exec.Cmd
-	done         chan struct{}
-	waitErr      error
-	state        RuntimeState
-	startedAt    time.Time
-	stopReason   string
-	operations   []Operation
-	publication  *ServicePublication
-	version      string
-	manifestPath string
+	pluginID          string
+	serviceID         string
+	sessionID         string
+	generation        uint64
+	cmd               *exec.Cmd
+	done              chan struct{}
+	waitErr           error
+	state             RuntimeState
+	startedAt         time.Time
+	stopReason        string
+	operations        []Operation
+	publication       *ServicePublication
+	version           string
+	manifestPath      string
+	controlSocketPath string
 }
 
 type bootstrapDocument struct {
@@ -119,6 +123,7 @@ type bootstrapDocument struct {
 	SessionHandle       string `json:"session_handle"`
 	ExpiresAt           string `json:"expires_at"`
 	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
+	ControlSocketPath   string `json:"control_socket_path,omitempty"`
 }
 
 func NewHost(repository *ProjectRepository, config HostConfig) (*Host, error) {
@@ -278,6 +283,14 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string) (Process
 		ExpiresAt:           bootstrap.Issued.Session.ExpiresAt.UTC().Format(time.RFC3339Nano),
 		HeartbeatIntervalMS: host.repository.serviceSessions.HeartbeatRecommendation().Milliseconds(),
 	}
+	if bootstrap.PluginID == "teamup.discord-bridge" && runtime.GOOS == "linux" {
+		var nonce [16]byte
+		if _, err := rand.Read(nonce[:]); err != nil {
+			_ = host.repository.RevokeServiceSessionIfCurrent(ctx, bootstrap.ServiceID, bootstrap.Issued.Session.ID, "bootstrap_invalid")
+			return ProcessStatus{}, fmt.Errorf("generate private bridge control address: %w", err)
+		}
+		document.ControlSocketPath = fmt.Sprintf("@teamup-discord-delete-v1-u%d-%s", os.Geteuid(), hex.EncodeToString(nonce[:]))
+	}
 	payload, err := json.Marshal(document)
 	if err != nil || len(payload) == 0 || len(payload) > MaxBootstrapBytes {
 		_ = host.repository.RevokeServiceSessionIfCurrent(ctx, bootstrap.ServiceID, bootstrap.Issued.Session.ID, "bootstrap_invalid")
@@ -322,6 +335,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string) (Process
 		startedAt:  host.now().UTC(),
 		operations: cloneOperations(bootstrap.Operations),
 		version:    bootstrap.Version, manifestPath: bootstrap.ManifestPath,
+		controlSocketPath: document.ControlSocketPath,
 	}
 	host.processes[pluginID] = process
 	host.mu.Unlock()

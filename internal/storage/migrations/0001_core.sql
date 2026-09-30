@@ -521,6 +521,20 @@ CREATE INDEX idempotency_records_by_channel
     ON idempotency_records (result_channel_id)
     WHERE result_channel_id IS NOT NULL;
 
+-- A deleted channel consumes its original create key. The channel FK in
+-- idempotency_records cannot be retained after a destructive delete.
+CREATE TABLE consumed_channel_create_keys (
+    project_id            TEXT NOT NULL REFERENCES project_metadata(project_id) ON DELETE RESTRICT,
+    actor_scope           TEXT NOT NULL CHECK (length(actor_scope) > 0),
+    idempotency_key       TEXT NOT NULL CHECK (
+        length(idempotency_key) BETWEEN 1 AND 128
+        AND idempotency_key NOT GLOB '*[^A-Za-z0-9._~-]*'
+    ),
+    request_digest_sha256 BLOB NOT NULL CHECK (length(request_digest_sha256) = 32),
+    deleted_at_us         INTEGER NOT NULL CHECK (deleted_at_us >= 0),
+    PRIMARY KEY (project_id, actor_scope, idempotency_key)
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE activity_records (
     activity_id          TEXT    PRIMARY KEY
                                  CHECK (

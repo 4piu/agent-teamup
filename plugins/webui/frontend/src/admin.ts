@@ -30,6 +30,10 @@ export const adminBodies = {
     if (channel.global) throw new Error("The global channel cannot be archived.");
     return {expected_revision: channel.revision};
   },
+  deleteChannel(channel: Channel) {
+    if (channel.global) throw new Error("The global channel cannot be deleted.");
+    return {expected_revision: channel.revision};
+  },
   cohort(channel: Channel, memberIDs: string[]) {
     return {expected_revision: channel.revision, member_ids: [...new Set(memberIDs)]};
   },

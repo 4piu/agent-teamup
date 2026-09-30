@@ -731,6 +731,7 @@ func TestBrowserRouteAllowlist(t *testing.T) {
 		{http.MethodGet, "/v1/services", true},
 		{http.MethodGet, "/v1/service-commands/cmd_1", true},
 		{http.MethodPost, "/v1/channels/chn_1:archive", true},
+		{http.MethodPost, "/v1/channels/chn_1:delete", true},
 		{http.MethodPost, "/v1/members/mem_1:restore", true},
 		{http.MethodPost, "/v1/service-commands/cmd_1:cancel", true},
 		{http.MethodPost, "/v1/service-commands/cmd_1:report-result", false},

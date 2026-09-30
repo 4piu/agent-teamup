@@ -20,7 +20,7 @@ export function RoomAdministration({room, controller}: {room: RoomView; controll
     {error && <p className="validation-error" role="alert">{error}</p>}
     <CreateChannel disabled={busy} submit={(name, description) => perform(() => controller.createChannel(adminBodies.createChannel(name, description)))} />
     <h3>Channels</h3>
-    {(snapshot.channels ?? []).map((channel) => <ChannelAdministration key={channel.id} channel={channel} room={room} disabled={busy} perform={perform} controller={controller} />)}
+    {(snapshot.channels ?? []).map((channel) => <ChannelAdministration key={channel.id} channel={channel} room={room} owner={permissions.coordinatorAssignment} disabled={busy} perform={perform} controller={controller} />)}
     <h3>Members</h3>
     {snapshot.members.map((member) => <MemberAdministration key={member.id} member={member} owner={permissions.coordinatorAssignment} disabled={busy} perform={perform} controller={controller} />)}
   </section>;
@@ -35,7 +35,7 @@ function CreateChannel({disabled, submit}: {disabled: boolean; submit: (name: st
   </form>;
 }
 
-function ChannelAdministration({channel, room, disabled, perform, controller}: {channel: Channel; room: RoomView; disabled: boolean; perform: (action: () => Promise<void>) => Promise<boolean>; controller: RoomController}) {
+function ChannelAdministration({channel, room, owner, disabled, perform, controller}: {channel: Channel; room: RoomView; owner: boolean; disabled: boolean; perform: (action: () => Promise<void>) => Promise<boolean>; controller: RoomController}) {
   const snapshot = room.snapshot!;
   const [name, setName] = useState(channel.name); const [description, setDescription] = useState(channel.description ?? "");
   const instruction = snapshot.instructions.find((value) => value.channel_id === channel.id);
@@ -84,6 +84,7 @@ function ChannelAdministration({channel, room, disabled, perform, controller}: {
         <button disabled={disabled || cohortStale} type="button" onClick={() => void perform(() => controller.updateCohort(channel.id, adminBodies.cohort({...channel, revision: cohortBase.current.revision}, cohortIDs)))}>Replace agent cohort</button></fieldset>}
       {channel.global ? <p>The global channel cannot be archived.</p> : <button className="danger" disabled={disabled} type="button" onClick={() => { if (window.confirm(`Archive #${channel.name}? It becomes read-only and has no v1 restore action.`)) void perform(() => controller.archiveChannel(channel.id, adminBodies.archiveChannel(channel))); }}>Archive channel</button>}
     </>}
+    {owner && !channel.global && <button className="danger" disabled={disabled} type="button" onClick={() => { if (window.confirm(`Delete #${channel.name} and its Teamup-local messages, deliveries, instructions, and cohort? This cannot be undone. Messages already delivered outside Teamup cannot be recalled. If an external send is still running, deletion may report busy.`)) void perform(() => controller.deleteChannel(channel.id, adminBodies.deleteChannel(channel))); }}>Delete channel and local history</button>}
   </details>;
 }
 

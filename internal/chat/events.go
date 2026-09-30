@@ -29,6 +29,7 @@ var publicEventResources = map[string]struct {
 	"channel.created":                 {"channel", "chn"},
 	"channel.updated":                 {"channel", "chn"},
 	"channel.archived":                {"channel", "chn"},
+	"channel.deleted":                 {"channel", "chn"},
 	"channel.cohort.updated":          {"channel", "chn"},
 	"channel.instructions.updated":    {"channel", "chn"},
 	"message.accepted":                {"message", "msg"},

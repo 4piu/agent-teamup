@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -181,6 +182,17 @@ func (control *controller) advanceDurable(ctx context.Context, sequence int64, e
 			watermark = message.AcceptedSequence
 		}
 	}
+	if eventType == "channel.deleted" {
+		if resourceType != "channel" || resourceID == "" {
+			return fatal(errors.New("channel deletion event has an invalid resource"))
+		}
+		if err := control.state.PurgeDeletedChannel(ctx, resourceID); err != nil {
+			return fatal(fmt.Errorf("purge deleted channel bridge journal: %w", err))
+		}
+		if err := control.refreshDeleteRecovery(ctx); err != nil {
+			return fatal(err)
+		}
+	}
 	if err := control.state.SaveSyncState(ctx, sequence, watermark); err != nil {
 		return fatal(fmt.Errorf("persist bridge synchronization state: %w", err))
 	}
@@ -249,6 +261,9 @@ func (control *controller) recoverExpiredCursor(ctx context.Context) error {
 	if err := control.replaceSnapshot(snapshot); err != nil {
 		return fatal(err)
 	}
+	if err := control.reconcileDeletedChannels(ctx, snapshot); err != nil {
+		return fatal(err)
+	}
 	if err := control.recoverHistory(ctx, snapshot); err != nil {
 		return err
 	}
@@ -277,9 +292,13 @@ func (control *controller) processMessage(ctx context.Context, message teamup.Me
 	control.outboundMu.Lock()
 	defer control.outboundMu.Unlock()
 	record, _, err := control.state.EnsureOutbound(ctx, store.OutboundInput{
-		TeamupMessageID: message.ID, AcceptedSequence: message.AcceptedSequence, Payload: payload, Nonce: nonce,
+		TeamupMessageID: message.ID, ChannelID: message.ChannelID,
+		AcceptedSequence: message.AcceptedSequence, Payload: payload, Nonce: nonce,
 	})
 	if err != nil {
+		if errors.Is(err, store.ErrChannelDeleted) {
+			return nil // stale buffered event after the channel was removed
+		}
 		return fatal(err)
 	}
 	switch record.State {
@@ -301,6 +320,12 @@ func (control *controller) sendPendingOutbound(ctx context.Context, messageID st
 func (control *controller) sendPendingOutboundLocked(ctx context.Context, messageID string) error {
 	record, claimed, err := control.state.ClaimOutbound(ctx, messageID)
 	if err != nil {
+		if errors.Is(err, store.ErrChannelDeleting) || errors.Is(err, store.ErrChannelDeleted) {
+			return nil // unresolved delete intent or completed local wipe
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // channel cleanup removed a fetched pending journal row
+		}
 		return fatal(err)
 	}
 	if !claimed {

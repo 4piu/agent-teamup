@@ -23,5 +23,7 @@ describe("room administration", () => {
     expect(adminBodies.member(worker, "Renamed", "Description")).toEqual({expected_revision: 3, display_name: "Renamed", description: "Description"});
     expect(adminBodies.profile(coordinator, "worker")).toEqual({expected_revision: 3, profile: "worker"});
     expect(() => adminBodies.archiveChannel({...channel, global: true})).toThrow("global");
+    expect(adminBodies.deleteChannel(channel)).toEqual({expected_revision: 7});
+    expect(() => adminBodies.deleteChannel({...channel, global: true})).toThrow("global");
   });
 });

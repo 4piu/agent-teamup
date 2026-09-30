@@ -292,6 +292,22 @@ func (server *Server) archiveChannel(writer http.ResponseWriter, request *http.R
 	writeJSON(writer, http.StatusOK, channelToDocument(value))
 }
 
+func (server *Server) deleteChannel(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+	var body expectedRevisionRequest
+	if err := decodeStrict(request, &body); err != nil || body.ExpectedRevision < 1 {
+		if err == nil {
+			err = errors.New("expected_revision must be positive")
+		}
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	if err := server.repository.DeleteChannel(request.Context(), actor, request.PathValue("channel_id"), body.ExpectedRevision, server.channelDeleteBarrier); err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	writeJSON(writer, http.StatusOK, map[string]any{"deleted": true})
+}
+
 type cohortUpdateRequest struct {
 	ExpectedRevision int64    `json:"expected_revision"`
 	MemberIDs        []string `json:"member_ids"`

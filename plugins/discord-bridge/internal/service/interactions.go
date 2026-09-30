@@ -230,6 +230,9 @@ func (control *controller) executeSend(ctx context.Context, event discord.Event,
 	input := store.InteractionInput{InteractionID: event.ID, RequestJSON: body, RequestDigest: digest, IdempotencyKey: key}
 	record, claimed, err := control.state.ClaimInteraction(ctx, input)
 	if err != nil {
+		if errors.Is(err, store.ErrChannelDeleted) || errors.Is(err, store.ErrChannelDeleting) {
+			return commands.RenderError("The selected Teamup channel is unavailable.")
+		}
 		return commands.RenderError("The interaction journal rejected the request.")
 	}
 	if !claimed {

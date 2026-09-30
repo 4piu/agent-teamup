@@ -20,6 +20,7 @@ const (
 	testMessageB = "msg_00000000000000000000000001"
 	testNonceA   = "tu_0000000000000000000000"
 	testNonceB   = "tu_0000000000000000000001"
+	testChannelA = "chn_00000000000000000000000000"
 )
 
 func openJournalStore(t *testing.T) (*Store, string) {
@@ -125,8 +126,8 @@ func TestOutboundJournalTransitionsAndOrdering(t *testing.T) {
 	ctx := context.Background()
 	state, _ := openJournalStore(t)
 	inputs := []OutboundInput{
-		{TeamupMessageID: testMessageB, AcceptedSequence: 8, Payload: "second", Nonce: testNonceB},
-		{TeamupMessageID: testMessageA, AcceptedSequence: 7, Payload: "first", Nonce: testNonceA},
+		{TeamupMessageID: testMessageB, ChannelID: testChannelA, AcceptedSequence: 8, Payload: "second", Nonce: testNonceB},
+		{TeamupMessageID: testMessageA, ChannelID: testChannelA, AcceptedSequence: 7, Payload: "first", Nonce: testNonceA},
 	}
 	for _, input := range inputs {
 		record, created, err := state.EnsureOutbound(ctx, input)
@@ -169,7 +170,7 @@ func TestOpenConservativelyRecoversInterruptedEffects(t *testing.T) {
 	if _, claimed, err := state.ClaimInteraction(ctx, input); err != nil || !claimed {
 		t.Fatalf("interaction claim = %v, %v", claimed, err)
 	}
-	outbound := OutboundInput{TeamupMessageID: testMessageA, AcceptedSequence: 3, Payload: "may have sent", Nonce: testNonceA}
+	outbound := OutboundInput{TeamupMessageID: testMessageA, ChannelID: testChannelA, AcceptedSequence: 3, Payload: "may have sent", Nonce: testNonceA}
 	if _, _, err := state.EnsureOutbound(ctx, outbound); err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +215,7 @@ func TestMigrationFromVersionOnePreservesIdentityAndSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`DROP TABLE outbound_journal; DROP TABLE interaction_journal; PRAGMA user_version=1`); err != nil {
+	if _, err := db.Exec(`DROP TABLE channel_delete_tombstones; DROP TABLE channel_delete_intents; DROP TABLE outbound_journal; DROP TABLE interaction_journal; PRAGMA user_version=1`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -260,12 +261,99 @@ func TestJournalSchemaAndInputBoundsExcludeSecrets(t *testing.T) {
 		t.Fatal("mismatched digest was accepted")
 	}
 	if _, _, err := state.EnsureOutbound(ctx, OutboundInput{
-		TeamupMessageID: testMessageA, AcceptedSequence: 1,
+		TeamupMessageID: testMessageA, ChannelID: testChannelA, AcceptedSequence: 1,
 		Payload: strings.Repeat("x", maximumOutboundPayloadBytes+1), Nonce: testNonceA,
 	}); err == nil {
 		t.Fatal("oversized payload was accepted")
 	}
 	if _, err := state.GetInteraction(ctx, "999"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("missing interaction error = %v", err)
+	}
+}
+
+func TestChannelDeleteCancelsUnstartedWorkAndPurgesPrivateCopies(t *testing.T) {
+	ctx := context.Background()
+	state, _ := openJournalStore(t)
+	otherChannel := "chn_00000000000000000000000001"
+	for _, input := range []OutboundInput{
+		{TeamupMessageID: testMessageA, ChannelID: testChannelA, AcceptedSequence: 4, Payload: "secret target body", Nonce: testNonceA},
+		{TeamupMessageID: testMessageB, ChannelID: otherChannel, AcceptedSequence: 5, Payload: "keep other", Nonce: testNonceB},
+	} {
+		if _, _, err := state.EnsureOutbound(ctx, input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	interaction := interactionInput("127", `{"channel_id":"`+testChannelA+`","content":"secret request"}`)
+	if _, _, err := state.ClaimInteraction(ctx, interaction); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.RequeueInteraction(ctx, interaction.InteractionID, interaction.RequestDigest); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.PrepareChannelDelete(ctx, testChannelA, 4); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := state.ListPendingOutbounds(ctx, 10); err != nil || len(pending) != 1 || pending[0].ChannelID != otherChannel {
+		t.Fatalf("pending outbounds during intent: %#v, %v", pending, err)
+	}
+	if pending, err := state.ListPendingInteractions(ctx, 10); err != nil || len(pending) != 0 {
+		t.Fatalf("pending interactions during intent: %#v, %v", pending, err)
+	}
+	if _, claimed, err := state.ClaimOutbound(ctx, testMessageA); !errors.Is(err, ErrChannelDeleting) || claimed {
+		t.Fatalf("target outbound claimed during intent: %v, %v", claimed, err)
+	}
+	outbound, err := state.GetOutbound(ctx, testMessageA)
+	if err != nil || outbound.State != OutboundPending {
+		t.Fatalf("prepare mutated target outbound: %#v, %v", outbound, err)
+	}
+	if got, err := state.GetInteraction(ctx, interaction.InteractionID); err != nil || got.State != InteractionPending {
+		t.Fatalf("prepare mutated target interaction: %#v, %v", got, err)
+	}
+	if err := state.PurgeDeletedChannel(ctx, testChannelA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.GetOutbound(ctx, testMessageA); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("target outbound persisted: %v", err)
+	}
+	if _, err := state.GetInteraction(ctx, interaction.InteractionID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("target interaction persisted: %v", err)
+	}
+	if keep, err := state.GetOutbound(ctx, testMessageB); err != nil || keep.Payload != "keep other" {
+		t.Fatalf("other channel changed: %#v, %v", keep, err)
+	}
+	if intents, err := state.ChannelDeleteIntents(ctx); err != nil || len(intents) != 0 {
+		t.Fatalf("intents after purge: %#v, %v", intents, err)
+	}
+}
+
+func TestChannelDeleteBusyDoesNotCancelStartedOutbound(t *testing.T) {
+	ctx := context.Background()
+	state, _ := openJournalStore(t)
+	if _, _, err := state.EnsureOutbound(ctx, OutboundInput{
+		TeamupMessageID: testMessageA, ChannelID: testChannelA, AcceptedSequence: 1,
+		Payload: "in flight", Nonce: testNonceA,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, claimed, err := state.ClaimOutbound(ctx, testMessageA); err != nil || !claimed {
+		t.Fatalf("claim = %v, %v", claimed, err)
+	}
+	if err := state.PrepareChannelDelete(ctx, testChannelA, 1); !errors.Is(err, ErrChannelDeleteBusy) {
+		t.Fatalf("prepare while executing = %v", err)
+	}
+	if intents, err := state.ChannelDeleteIntents(ctx); err != nil || len(intents) != 0 {
+		t.Fatalf("busy prepare persisted intent: %#v, %v", intents, err)
+	}
+	if err := state.CompleteOutbound(ctx, testMessageA, OutboundSucceeded, "123", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.PrepareChannelDelete(ctx, testChannelA, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.ReleaseChannelDelete(ctx, testChannelA); err != nil {
+		t.Fatal(err)
+	}
+	if keep, err := state.GetOutbound(ctx, testMessageA); err != nil || keep.State != OutboundSucceeded {
+		t.Fatalf("released prepare changed delivered message: %#v, %v", keep, err)
 	}
 }

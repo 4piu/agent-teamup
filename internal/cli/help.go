@@ -12,13 +12,14 @@ type helpCommand struct {
 }
 
 var chatHelp = map[string]helpCommand{
-	"members":     {"teamup chat members [--json]", "List room members, current presence, and agent availability."},
-	"channels":    {"teamup chat channels [--json]", "List channels and their current instructions."},
-	"snapshot":    {"teamup chat snapshot [--json]", "Read a consistent room snapshot."},
-	"history":     {"teamup chat history [filters] [--json]", "Search durable room messages. Filters include --after, --at-or-before, --limit, --channel, --sender, --recipient, --reply-to, --importance, --created-at-or-after, and --created-before."},
-	"inbox":       {"teamup chat inbox [--after N] [--at-or-before N] [--limit N] [--json]", "Read messages addressed to the current human member."},
-	"show":        {"teamup chat show MESSAGE [--json]", "Show one message and its durable metadata."},
-	"acknowledge": {"teamup chat acknowledge MESSAGE [--json]", "Advance the current human member's acknowledgement through a message."},
+	"members":        {"teamup chat members [--json]", "List room members, current presence, and agent availability."},
+	"channels":       {"teamup chat channels [--json]", "List channels and their current instructions."},
+	"delete-channel": {"teamup chat delete-channel CHANNEL [--yes] [--json]", "Permanently remove a non-global channel and its Teamup-local history. Without --yes, confirm by typing yes. Already delivered external messages cannot be recalled."},
+	"snapshot":       {"teamup chat snapshot [--json]", "Read a consistent room snapshot."},
+	"history":        {"teamup chat history [filters] [--json]", "Search durable room messages. Filters include --after, --at-or-before, --limit, --channel, --sender, --recipient, --reply-to, --importance, --created-at-or-after, and --created-before."},
+	"inbox":          {"teamup chat inbox [--after N] [--at-or-before N] [--limit N] [--json]", "Read messages addressed to the current human member."},
+	"show":           {"teamup chat show MESSAGE [--json]", "Show one message and its durable metadata."},
+	"acknowledge":    {"teamup chat acknowledge MESSAGE [--json]", "Advance the current human member's acknowledgement through a message."},
 	"send": {"teamup chat send --channel ID --to ID [--to ID ...] (--text TEXT | --text-file PATH) [message options] [delivery options] [--json]", `Create one message with explicit recipients. Use --text-file - to read text from stdin.
 
 Message options:
@@ -214,7 +215,7 @@ func commandOrder(group string) []string {
 	case "server":
 		return []string{"status", "ensure", "up", "down", "on-demand"}
 	case "chat":
-		return []string{"members", "channels", "snapshot", "history", "inbox", "show", "acknowledge", "send", "deliveries", "delivery", "redeliver", "watch"}
+		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "acknowledge", "send", "deliveries", "delivery", "redeliver", "watch"}
 	case "plugin":
 		return []string{"remove", "list", "enable", "configure", "disable", "status", "stop", "restart"}
 	case "service":

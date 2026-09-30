@@ -70,13 +70,16 @@ func (r *Repository) RedeliverDelivery(
 			return nil
 		}
 
-		var senderMemberID string
+		var senderMemberID, channelID string
 		if err := tx.QueryRowContext(ctx,
-			"SELECT sender_member_id FROM messages WHERE message_id = ?", messageID,
-		).Scan(&senderMemberID); errors.Is(err, sql.ErrNoRows) {
+			"SELECT sender_member_id, channel_id FROM messages WHERE message_id = ?", messageID,
+		).Scan(&senderMemberID, &channelID); errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		} else if err != nil {
 			return fmt.Errorf("load redelivery message: %w", err)
+		}
+		if _, deleting := r.deletingChannels[channelID]; deleting {
+			return ErrChannelBusy
 		}
 		if authorized.kind != "operator" && authorized.memberID != senderMemberID {
 			return ErrForbidden

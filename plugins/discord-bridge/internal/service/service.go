@@ -50,6 +50,10 @@ type State interface {
 	ClaimOutbound(context.Context, string) (store.OutboundRecord, bool, error)
 	CompleteOutbound(context.Context, string, store.OutboundState, string, string) error
 	ListPendingOutbounds(context.Context, int) ([]store.OutboundRecord, error)
+	PrepareChannelDelete(context.Context, string, int64) error
+	ReleaseChannelDelete(context.Context, string) error
+	PurgeDeletedChannel(context.Context, string) error
+	ChannelDeleteIntents(context.Context) ([]string, error)
 }
 
 type Options struct {
@@ -60,6 +64,7 @@ type Options struct {
 	InteractionTimeout    time.Duration
 	ReconnectInitial      time.Duration
 	ReconnectMaximum      time.Duration
+	ControlSocketPath     string
 }
 
 type controller struct {
@@ -68,6 +73,7 @@ type controller struct {
 	session discord.Session
 	options Options
 	scope   commands.Scope
+	runCtx  context.Context
 
 	cacheMu  sync.RWMutex
 	snapshot teamup.Snapshot
@@ -78,6 +84,9 @@ type controller struct {
 	durableCursor    int64
 	messageWatermark int64
 	outboundMu       sync.Mutex
+	deleteMu         sync.Mutex
+	deleteGuardID    string
+	deleteChannelID  string
 
 	activeMu           sync.Mutex
 	activeInteractions map[string]struct{}
@@ -89,14 +98,15 @@ type controller struct {
 	closing            bool
 	loops              sync.WaitGroup
 
-	healthMu     sync.Mutex
-	ready        atomic.Bool
-	recoveryDone atomic.Bool
-	discordReady atomic.Bool
-	streamReady  atomic.Bool
-	readyOnce    sync.Once
-	readySignal  chan struct{}
-	failures     chan error
+	healthMu              sync.Mutex
+	ready                 atomic.Bool
+	recoveryDone          atomic.Bool
+	discordReady          atomic.Bool
+	streamReady           atomic.Bool
+	deleteRecoveryPending atomic.Bool
+	readyOnce             sync.Once
+	readySignal           chan struct{}
+	failures              chan error
 }
 
 func Run(ctx context.Context, client TeamupClient, state State, adapter discord.Adapter, options Options) (returnErr error) {
@@ -126,6 +136,7 @@ func Run(ctx context.Context, client TeamupClient, state State, adapter discord.
 	defer cancel()
 	control := &controller{
 		client: client, state: state, options: options,
+		runCtx:             runCtx,
 		activeInteractions: make(map[string]struct{}),
 		acknowledgedIDs:    make(map[string]time.Time),
 		interactionSlots:   make(chan struct{}, options.MaxInteractionWorkers),
@@ -178,6 +189,9 @@ func Run(ctx context.Context, client TeamupClient, state State, adapter discord.
 	if err := control.replaceSnapshot(snapshot); err != nil {
 		return err
 	}
+	if err := control.reconcileDeletedChannels(runCtx, snapshot); err != nil {
+		return fmt.Errorf("reconcile deleted channel journal: %w", err)
+	}
 	recovery, err := state.LoadSyncState(runCtx)
 	if err != nil {
 		return fmt.Errorf("read bridge recovery state: %w", err)
@@ -196,6 +210,11 @@ func Run(ctx context.Context, client TeamupClient, state State, adapter discord.
 		return fmt.Errorf("recover Teamup message history: %w", err)
 	}
 	control.recoveryDone.Store(true)
+	if options.ControlSocketPath != "" {
+		if err := control.startDeleteControl(runCtx, options.ControlSocketPath); err != nil {
+			return fmt.Errorf("start bridge delete control: %w", err)
+		}
+	}
 
 	go heartbeat(runCtx, control)
 	control.loops.Add(2)
@@ -274,7 +293,7 @@ func heartbeat(ctx context.Context, control *controller) {
 func (control *controller) refreshReady(ctx context.Context) {
 	control.healthMu.Lock()
 	defer control.healthMu.Unlock()
-	wanted := control.recoveryDone.Load() && control.discordReady.Load() && control.streamReady.Load()
+	wanted := control.recoveryDone.Load() && control.discordReady.Load() && control.streamReady.Load() && !control.deleteRecoveryPending.Load()
 	prior := control.ready.Load()
 	if prior == wanted {
 		return

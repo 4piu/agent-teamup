@@ -53,6 +53,13 @@ func (r *Repository) StartDelivery(
 		if err != nil {
 			return err
 		}
+		var channelID string
+		if err := tx.QueryRowContext(ctx, "SELECT channel_id FROM messages WHERE message_id = ?", delivery.MessageID).Scan(&channelID); err != nil {
+			return fmt.Errorf("load delivery channel: %w", err)
+		}
+		if _, deleting := r.deletingChannels[channelID]; deleting {
+			return ErrChannelBusy
+		}
 		if delivery.RecipientMemberID != snapshot.ActingMemberID {
 			return ErrForbidden
 		}
