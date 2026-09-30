@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 )
 
 const (
@@ -743,13 +746,124 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 		t.Fatalf("server restart replayed terminal outbound: %d", provider.actionCount("/messages"))
 	}
 
+	// Destructive deletion needs the live bridge generation to fence its own
+	// journal. A process death leaves the channel intact; a restarted generation
+	// can then prove progress and purge both core and plugin-private copies.
+	status, createdChannel := api.requestHeaders(http.MethodPost, "/v1/channels", map[string]any{
+		"name": "disposable discord channel",
+	}, operator, map[string]string{"Idempotency-Key": "r7d-disposable-channel"})
+	if status != http.StatusCreated {
+		t.Fatalf("disposable channel create status=%d response=%#v", status, createdChannel)
+	}
+	deleteChannelID, _ := createdChannel["id"].(string)
+	deleteRevision, revisionOK := numberAsInt64(createdChannel["revision"])
+	if deleteChannelID == "" || !revisionOK {
+		t.Fatalf("disposable channel identity=%#v", createdChannel)
+	}
+	deleteText := "private journal content to delete"
+	provider.emit(discordInteraction("105", "send", []map[string]any{
+		discordStringOption("channel", deleteChannelID), discordStringOption("recipient", humanID),
+		discordStringOption("content", deleteText), discordStringOption("importance", "normal"),
+	}))
+	provider.waitActions("/interaction/complete", 5)
+	deleteOutbound := provider.waitActions("/messages", 5)[4]
+	if deleteOutbound.PID <= 1 {
+		t.Fatalf("disposable channel outbound peer PID=%d", deleteOutbound.PID)
+	}
+	deleteMessage := findComposedMessage(t, api, operator, deleteText)
+	if deleteMessage["channel_id"] != deleteChannelID {
+		t.Fatalf("disposable message channel=%#v", deleteMessage)
+	}
+	deletePath := "/v1/channels/" + deleteChannelID + ":delete"
+	deleteBody := map[string]any{"expected_revision": deleteRevision}
+	deleteProcess, err := os.FindProcess(deleteOutbound.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteProcess.Kill(); err != nil {
+		t.Fatalf("kill bridge before channel deletion: %v", err)
+	}
+	waitServiceAvailability(t, api, operator, serviceID, "offline")
+	status, blockedDelete := api.request(http.MethodPost, deletePath, deleteBody, operator)
+	if status != http.StatusConflict || composedErrorCode(blockedDelete) != "channel_busy" {
+		t.Fatalf("delete without bridge evidence status=%d response=%#v", status, blockedDelete)
+	}
+	status, stillPresent := api.request(http.MethodGet, "/v1/channels/"+deleteChannelID, nil, operator)
+	if status != http.StatusOK || stillPresent["id"] != deleteChannelID {
+		t.Fatalf("busy deletion altered channel status=%d response=%#v", status, stillPresent)
+	}
+	harness.run(t, project, "plugin", "restart", "teamup.discord-bridge", "--json")
+	provider.waitGateway(6)
+	waitServiceAvailability(t, api, operator, serviceID, "ready")
+	status, deletedChannel := api.request(http.MethodPost, deletePath, deleteBody, operator)
+	if status != http.StatusOK {
+		t.Fatalf("delete after bridge recovery status=%d response=%#v", status, deletedChannel)
+	}
+	status, _ = api.request(http.MethodGet, "/v1/channels/"+deleteChannelID, nil, operator)
+	if status != http.StatusNotFound {
+		t.Fatalf("deleted channel still exists: status=%d", status)
+	}
+	if matches := countComposedMessages(t, api, operator, deleteText); matches != 0 {
+		t.Fatalf("deleted channel retained %d core messages", matches)
+	}
+	status, lateCreate := api.requestHeaders(http.MethodPost, "/v1/channels", map[string]any{
+		"name": "disposable discord channel",
+	}, operator, map[string]string{"Idempotency-Key": "r7d-disposable-channel"})
+	if status != http.StatusConflict || composedErrorCode(lateCreate) != "channel_deleted" {
+		t.Fatalf("late channel-create replay status=%d response=%#v", status, lateCreate)
+	}
+	assertDiscordChannelJournalWiped(t, filepath.Join(stateDirectory, "discord-bridge.sqlite3"), deleteChannelID)
+	harness.run(t, project, "plugin", "restart", "teamup.discord-bridge", "--json")
+	provider.waitGateway(7)
+	waitServiceAvailability(t, api, operator, serviceID, "ready")
+	time.Sleep(100 * time.Millisecond)
+	if provider.actionCount("/messages") != 5 {
+		t.Fatalf("deleted channel replayed remote outbound: %d", provider.actionCount("/messages"))
+	}
+	assertDiscordChannelJournalWiped(t, filepath.Join(stateDirectory, "discord-bridge.sqlite3"), deleteChannelID)
+
 	harness.run(t, project, "plugin", "disable", "teamup.discord-bridge", "--json")
-	provider.waitGatewayClosed(5)
+	provider.waitGatewayClosed(7)
 	waitComposedServiceGone(t, api, operator, serviceID)
 	status, member = api.request(http.MethodGet, "/v1/members/"+humanID, nil, operator)
 	if status != http.StatusOK || member["online"] != false {
 		t.Fatalf("disable changed human presence status=%d member=%#v", status, member)
 	}
+}
+
+func assertDiscordChannelJournalWiped(t *testing.T, path, channelID string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, query := range []string{
+		`SELECT count(*) FROM outbound_journal WHERE channel_id = ?`,
+		`SELECT count(*) FROM interaction_journal WHERE json_extract(request_json, '$.channel_id') = ?`,
+		`SELECT count(*) FROM channel_delete_intents WHERE channel_id = ?`,
+	} {
+		var count int
+		if err := db.QueryRow(query, channelID).Scan(&count); err != nil {
+			t.Fatalf("query Discord deletion journal: %v", err)
+		}
+		if count != 0 {
+			t.Fatalf("Discord deletion journal retained %d rows for %s: %s", count, channelID, query)
+		}
+	}
+	var tombstones int
+	if err := db.QueryRow(`SELECT count(*) FROM channel_delete_tombstones WHERE channel_id = ?`, channelID).Scan(&tombstones); err != nil {
+		t.Fatal(err)
+	}
+	if tombstones != 1 {
+		t.Fatalf("Discord deletion journal tombstones=%d, want 1", tombstones)
+	}
+}
+
+func composedErrorCode(response map[string]any) string {
+	problem, _ := response["error"].(map[string]any)
+	code, _ := problem["code"].(string)
+	return code
 }
 
 func waitComposedServiceGone(t *testing.T, api *externalAPI, operator, serviceID string) {
