@@ -352,8 +352,14 @@ func FindDurableUserItem(thread Thread, correlation string) (Turn, bool, error) 
 }
 
 func (c *Controller) StartOnboarding(ctx context.Context, threadID, correlation, text string) (Turn, error) {
+	return c.StartTurn(ctx, threadID, correlation, text)
+}
+
+// StartTurn submits one user message to the exact loaded thread and returns
+// once Codex acknowledges a new turn. It does not wait for task completion.
+func (c *Controller) StartTurn(ctx context.Context, threadID, correlation, text string) (Turn, error) {
 	if !canonicalID.MatchString(threadID) || !validBounded(correlation, 256) || !validBounded(text, 16<<10) {
-		return Turn{}, errors.New("invalid onboarding input")
+		return Turn{}, errors.New("invalid turn-start input")
 	}
 	var envelope struct {
 		Turn Turn `json:"turn"`

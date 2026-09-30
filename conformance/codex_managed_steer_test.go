@@ -10,11 +10,11 @@ import (
 	"time"
 )
 
-// This black-box test proves the complete managed-only route:
+// This black-box test proves the managed-only native delivery route:
 // room delivery -> Codex MCP connector -> private binding driver -> owning App
-// Server -> exact active turn. The fixture completes the onboarding turn only
-// after accepting the steer, allowing the otherwise-blocked spawn to finish.
-func TestManagedCodexSteerDeliveryUsesExactActiveTurn(t *testing.T) {
+// Server. It steers the exact onboarding turn, then starts a new turn on the
+// same idle conversation and rejects a concurrent new turn without effect.
+func TestManagedCodexNativeDeliveryMethods(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping managed Codex steer process conformance in short mode")
 	}
@@ -43,7 +43,7 @@ func TestManagedCodexSteerDeliveryUsesExactActiveTurn(t *testing.T) {
 	if err = os.Mkdir(codexHome, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	scenario := `{"version":1,"methods":{"turn/start":["durable_working"],"turn/steer":["complete"]}}`
+	scenario := `{"version":1,"methods":{"turn/start":["durable_working","durable_working"],"turn/steer":["complete"]}}`
 	if err = os.WriteFile(filepath.Join(codexHome, "scenario.json"), []byte(scenario), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +121,22 @@ func TestManagedCodexSteerDeliveryUsesExactActiveTurn(t *testing.T) {
 	idleDelivery := waitDeliveryState(t, harness, project, idleDeliveryID, "failed")
 	if idleDelivery["terminal_code"] != "native_not_active" || countFixtureEvents(t, codexHome, "turn_steered") != 1 {
 		t.Fatalf("idle steer delivery=%#v", idleDelivery)
+	}
+
+	// The same now-idle managed conversation accepts a new task from the room.
+	// Success is turn/start acceptance, not completion of that long-running turn.
+	_, startDeliveryID := sendDelivery(t, harness, project, memberID, "codex/start-turn", `{}`)
+	started := waitDeliveryState(t, harness, project, startDeliveryID, "succeeded")
+	startResult, _ := started["result"].(map[string]any)
+	if started["terminal_code"] != "native_turn_started" || startResult["native_thread_id"] != result["native_thread_id"] || startResult["native_turn_id"] == "" || countFixtureEvents(t, codexHome, "turn_accepted") != 2 {
+		t.Fatalf("managed start-turn delivery=%#v", started)
+	}
+	// The native turn is still active. A second start-turn fails before effect,
+	// rather than becoming a hidden queue or a duplicate turn.
+	_, busyDeliveryID := sendDelivery(t, harness, project, memberID, "codex/start-turn", `{}`)
+	busy := waitDeliveryState(t, harness, project, busyDeliveryID, "failed")
+	if busy["terminal_code"] != "native_busy" || countFixtureEvents(t, codexHome, "turn_accepted") != 2 {
+		t.Fatalf("busy start-turn delivery=%#v", busy)
 	}
 }
 

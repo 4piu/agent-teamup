@@ -16,13 +16,14 @@ import (
 )
 
 const (
-	AdapterID        = "teamup.codex"
-	AdapterVersion   = "1"
-	SubjectNamespace = "codex"
-	ManagedAdapterID = "codex-app-server"
-	QueueMethodID    = "codex/queue-message"
-	SteerMethodID    = "codex/steer"
-	threadIDMetaKey  = "threadId"
+	AdapterID         = "teamup.codex"
+	AdapterVersion    = "1"
+	SubjectNamespace  = "codex"
+	ManagedAdapterID  = "codex-app-server"
+	QueueMethodID     = "codex/queue-message"
+	SteerMethodID     = "codex/steer"
+	StartTurnMethodID = "codex/start-turn"
+	threadIDMetaKey   = "threadId"
 )
 
 // Room is the project chat session owned by this MCP process.
@@ -401,16 +402,16 @@ func RunMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary,
 }
 
 // RunManagedMCP serves a manager-owned Codex connector with an additional
-// binding-scoped native steer driver. The ordinary BYOC entry point never
+// binding-scoped native delivery driver. The ordinary BYOC entry point never
 // receives these values and continues to advertise queue only.
 func RunManagedMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary, bindingID, driverSocket string) error {
 	profile := managedBootstrapProfile()
 	connector := newValidatedConnector(ctx, validateCodexRootThread, func(ctx context.Context, subject string) (Room, error) {
-		driver, err := NewSteerDriverClient(driverSocket, bindingID, subject)
+		driver, err := NewManagedDriverClient(driverSocket, bindingID, subject)
 		if err != nil {
 			return nil, err
 		}
-		return newLocalRoomWithSteerAndProfile(ctx, subject, codexBinary, driver, profile)
+		return newLocalRoomWithManagedDriverAndProfile(ctx, subject, codexBinary, driver, profile)
 	})
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), localRequestTimeout)

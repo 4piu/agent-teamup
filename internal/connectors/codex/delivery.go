@@ -20,6 +20,7 @@ const (
 )
 
 const SteerSuccessBoundary = "Codex atomically accepted the exact Teamup message for the manager-owned active turn identified by expectedTurnId; turn completion is not implied."
+const StartTurnSuccessBoundary = "Codex accepted a new turn with the exact Teamup message on the manager-owned thread; task completion is not implied."
 
 type deliveryDocument = connectorchat.DeliveryDocument
 type messageDocument = connectorchat.DeliveryMessage
@@ -70,7 +71,7 @@ func (room *localRoom) executeDelivery(ctx context.Context, delivery deliveryDoc
 	}
 
 	outcome := nativeQueueOutcome{state: "failed", code: "invalid_delivery", summary: "The connector rejected an invalid Codex delivery before native execution."}
-	if (delivery.MethodID != QueueMethodID && delivery.MethodID != SteerMethodID) || delivery.ContractVersion != 1 || !emptyJSONObject(delivery.Arguments) {
+	if (delivery.MethodID != QueueMethodID && delivery.MethodID != SteerMethodID && delivery.MethodID != StartTurnMethodID) || delivery.ContractVersion != 1 || !emptyJSONObject(delivery.Arguments) {
 		return room.finishDelivery(ctx, started.Delivery, outcome)
 	}
 	message, renderErr := renderQueueMessage(started.Message)
@@ -79,12 +80,12 @@ func (room *localRoom) executeDelivery(ctx context.Context, delivery deliveryDoc
 		outcome.summary = "The connector could not render the Teamup message; no Codex queue process was started."
 		return room.finishDelivery(ctx, started.Delivery, outcome)
 	}
-	if delivery.MethodID == SteerMethodID {
-		if room.steer == nil {
+	if delivery.MethodID == SteerMethodID || delivery.MethodID == StartTurnMethodID {
+		if room.managedDriver == nil {
 			outcome.code = "native_not_available"
-			outcome.summary = "This Codex connector has no manager-owned steer controller; no native effect occurred."
+			outcome.summary = "This Codex connector has no manager-owned native delivery controller; no native effect occurred."
 		} else {
-			outcome = runNativeSteer(ctx, room.steer, started.Delivery.ID, message)
+			outcome = runNativeManaged(ctx, room.managedDriver, delivery.MethodID, started.Delivery.ID, message)
 		}
 	} else {
 		outcome = runNativeQueue(ctx, room.codexBinary, room.Attachment().NativeSubject, message)
@@ -97,29 +98,34 @@ func renderQueueMessage(message messageDocument) (string, error) {
 }
 
 type nativeQueueOutcome struct {
-	state, code, summary, submissionID, activeTurnID, nativeThreadID string
+	state, code, summary, submissionID, activeTurnID, nativeTurnID, nativeThreadID string
 }
 
-func runNativeSteer(ctx context.Context, driver SteerDriver, deliveryID, message string) nativeQueueOutcome {
-	response, err := driver.Execute(ctx, deliveryID, message)
+func runNativeManaged(ctx context.Context, driver ManagedDriver, methodID, deliveryID, message string) nativeQueueOutcome {
+	response, err := driver.Execute(ctx, methodID, deliveryID, message)
 	if err != nil {
-		var failure *SteerDriverError
+		var failure *ManagedDriverError
 		if errors.As(err, &failure) && failure.DefiniteNoEffect {
-			return nativeQueueOutcome{state: "failed", code: "native_not_executed", summary: "The managed Codex steer driver was unavailable before native execution."}
+			return nativeQueueOutcome{state: "failed", code: "native_not_executed", summary: "The managed Codex delivery driver was unavailable before native execution."}
 		}
-		return nativeQueueOutcome{state: "outcome_unknown", code: "native_result_unknown", summary: "Codex may have accepted the steer message, but its exact active-turn receipt was unavailable."}
+		return nativeQueueOutcome{state: "outcome_unknown", code: "native_result_unknown", summary: "Codex may have accepted the managed message, but its exact native receipt was unavailable."}
 	}
 	switch response.Outcome {
 	case "succeeded":
-		if response.ReceiptState == "steered" && response.ActiveTurnID != "" && response.NativeThreadID != "" && response.Code == "" && response.Summary == "" {
-			return nativeQueueOutcome{state: "succeeded", code: "native_turn_steered", summary: "Codex accepted the exact Teamup message for the bound active turn.", activeTurnID: response.ActiveTurnID, nativeThreadID: response.NativeThreadID}
+		if response.ActiveTurnID != "" && response.NativeThreadID != "" && response.Code == "" && response.Summary == "" {
+			switch {
+			case methodID == SteerMethodID && response.ReceiptState == "steered":
+				return nativeQueueOutcome{state: "succeeded", code: "native_turn_steered", summary: "Codex accepted the exact Teamup message for the bound active turn.", activeTurnID: response.ActiveTurnID, nativeThreadID: response.NativeThreadID}
+			case methodID == StartTurnMethodID && response.ReceiptState == "turn_started":
+				return nativeQueueOutcome{state: "succeeded", code: "native_turn_started", summary: "Codex started a new turn with the exact Teamup message on the bound thread.", nativeTurnID: response.ActiveTurnID, nativeThreadID: response.NativeThreadID}
+			}
 		}
 	case "failed", "outcome_unknown":
 		if response.Code != "" && response.Summary != "" && response.ReceiptState == "" && response.ActiveTurnID == "" {
 			return nativeQueueOutcome{state: response.Outcome, code: response.Code, summary: response.Summary}
 		}
 	}
-	return nativeQueueOutcome{state: "outcome_unknown", code: "native_result_unknown", summary: "The Codex steer driver returned an invalid receipt after native execution may have begun."}
+	return nativeQueueOutcome{state: "outcome_unknown", code: "native_result_unknown", summary: "The Codex managed driver returned an invalid receipt after native execution may have begun."}
 }
 
 func runNativeQueue(parent context.Context, binary, subject, message string) nativeQueueOutcome {
@@ -180,6 +186,8 @@ func (room *localRoom) finishDelivery(parent context.Context, delivery deliveryD
 		finish["result"] = map[string]any{"queued_submission_id": outcome.submissionID}
 	} else if outcome.activeTurnID != "" && outcome.nativeThreadID != "" {
 		finish["result"] = map[string]any{"native_thread_id": outcome.nativeThreadID, "active_turn_id": outcome.activeTurnID}
+	} else if outcome.nativeTurnID != "" && outcome.nativeThreadID != "" {
+		finish["result"] = map[string]any{"native_thread_id": outcome.nativeThreadID, "native_turn_id": outcome.nativeTurnID}
 	}
 	body, _ := json.Marshal(finish)
 	ctx := parent

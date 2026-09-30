@@ -49,7 +49,7 @@ func TestLocalCodexControlBindsExactThreadAndServesSteerDriver(t *testing.T) {
 	}
 
 	response := executeCodexDriverRequest(t, control.DriverPath(), codexdriver.Request{
-		Version: codexdriver.ProtocolVersion, BindingID: testBinding,
+		Version: codexdriver.ProtocolVersion, MethodID: codexdriver.SteerMethodID, BindingID: testBinding,
 		NativeThreadID: nativeThread, DeliveryID: "del_00000000000000000000000000", Text: "bounded correction",
 	})
 	if response.Outcome != "succeeded" || response.ReceiptState != "steered" || response.ActiveTurnID != nativeTurn || controller.steerCalls != 1 || controller.steerThread != nativeThread || controller.steerTurn != nativeTurn || controller.steerCorrelation != response.DeliveryID || controller.steerText != "bounded correction" {
@@ -57,7 +57,7 @@ func TestLocalCodexControlBindsExactThreadAndServesSteerDriver(t *testing.T) {
 	}
 
 	wrong := executeCodexDriverRequest(t, control.DriverPath(), codexdriver.Request{
-		Version: codexdriver.ProtocolVersion, BindingID: testBinding,
+		Version: codexdriver.ProtocolVersion, MethodID: codexdriver.SteerMethodID, BindingID: testBinding,
 		NativeThreadID: nativeThread2, DeliveryID: "del_00000000000000000000000004", Text: "wrong thread",
 	})
 	if wrong.Outcome != "failed" || wrong.Code != "native_not_executed" || controller.steerCalls != 1 {
@@ -69,6 +69,40 @@ func TestLocalCodexControlBindsExactThreadAndServesSteerDriver(t *testing.T) {
 	}
 	if _, err = os.Stat(privateDirectory); !os.IsNotExist(err) {
 		t.Fatalf("private control directory remains after close: %v", err)
+	}
+}
+
+func TestLocalCodexControlServesStartTurnOnExactBoundThread(t *testing.T) {
+	directory := t.TempDir()
+	runtime, err := NewLocalCodexRuntime(executableFixture(t, directory, "manager"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plane, err := runtime.OpenControl(testBinding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control := plane.(*localCodexControl)
+	t.Cleanup(func() { _ = control.Close() })
+	native := &fakeNativeController{threadID: nativeThread, readStatus: "idle"}
+	if err := control.Bind(native, nativeThread); err != nil {
+		t.Fatal(err)
+	}
+	request := codexdriver.Request{
+		Version: codexdriver.ProtocolVersion, MethodID: codexdriver.StartTurnMethodID,
+		BindingID: testBinding, NativeThreadID: nativeThread,
+		DeliveryID: "del_00000000000000000000000000", Text: "start managed work",
+	}
+	response := executeCodexDriverRequest(t, control.DriverPath(), request)
+	if response.Outcome != "succeeded" || response.ReceiptState != "turn_started" || response.ActiveTurnID != nativeTurn ||
+		native.onboardingCalls != 1 || native.correlation != request.DeliveryID {
+		t.Fatalf("response=%+v native=%+v", response, native)
+	}
+	request.NativeThreadID = nativeThread2
+	request.DeliveryID = "del_00000000000000000000000004"
+	wrong := executeCodexDriverRequest(t, control.DriverPath(), request)
+	if wrong.Outcome != "failed" || wrong.Code != "native_not_executed" || native.onboardingCalls != 1 {
+		t.Fatalf("wrong response=%+v native=%+v", wrong, native)
 	}
 }
 

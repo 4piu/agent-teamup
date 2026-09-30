@@ -1,5 +1,5 @@
 // Package codexdriver adapts one manager-owned Codex controller to
-// binding-scoped active-turn steer requests. Transport is deliberately
+// binding-scoped native delivery requests. Transport is deliberately
 // separate so the delivery state machine is testable without Teamup core or a
 // live App Server.
 package codexdriver
@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	ProtocolVersion = 1
-	MethodID        = "codex/steer"
-	maximumText     = 16 << 10
+	ProtocolVersion   = 2
+	SteerMethodID     = "codex/steer"
+	StartTurnMethodID = "codex/start-turn"
+	maximumText       = 16 << 10
 )
 
 var (
@@ -30,15 +31,17 @@ var (
 )
 
 // Controller is the narrow manager-owned Codex control surface needed for a
-// steer delivery. Read provides a point-in-time active-turn precondition;
-// Steer enforces that precondition atomically at the provider boundary.
+// native delivery. Reads are point-in-time observations; Codex enforces the
+// start-turn busy and steer expected-turn preconditions at the effect boundary.
 type Controller interface {
 	Read(context.Context, string, bool) (codex.Thread, error)
 	Steer(context.Context, string, string, string, string) (codex.SteerReceipt, error)
+	StartTurn(context.Context, string, string, string) (codex.Turn, error)
 }
 
 type Request struct {
 	Version        int    `json:"version"`
+	MethodID       string `json:"method_id"`
 	BindingID      string `json:"binding_id"`
 	NativeThreadID string `json:"native_thread_id"`
 	DeliveryID     string `json:"delivery_id"`
@@ -89,7 +92,7 @@ func New(bindingID string, control Controller) (*Driver, error) {
 
 func (driver *Driver) Execute(ctx context.Context, request Request) Response {
 	if err := driver.validate(request); err != nil {
-		return failure(request, "invalid_request", "the private Codex steer request was rejected before native execution")
+		return failure(request, "invalid_request", "the private Codex delivery request was rejected before native execution")
 	}
 	fingerprint := requestFingerprint(request)
 
@@ -124,6 +127,17 @@ func (driver *Driver) Execute(ctx context.Context, request Request) Response {
 }
 
 func (driver *Driver) execute(ctx context.Context, request Request) Response {
+	switch request.MethodID {
+	case SteerMethodID:
+		return driver.executeSteer(ctx, request)
+	case StartTurnMethodID:
+		return driver.executeStartTurn(ctx, request)
+	default:
+		return failure(request, "invalid_request", "unsupported Codex delivery method")
+	}
+}
+
+func (driver *Driver) executeSteer(ctx context.Context, request Request) Response {
 	thread, err := driver.control.Read(ctx, request.NativeThreadID, true)
 	if err != nil {
 		// Read is only the precondition observation. Regardless of why it
@@ -151,8 +165,55 @@ func (driver *Driver) execute(ctx context.Context, request Request) Response {
 	}
 }
 
+func (driver *Driver) executeStartTurn(ctx context.Context, request Request) Response {
+	// This observation provides a useful pre-effect failure, not a reservation:
+	// Codex's turn/start enforces the active-turn race at the native boundary.
+	thread, err := driver.control.Read(ctx, request.NativeThreadID, true)
+	if err != nil {
+		return failure(request, "native_not_executed", "Codex state could not be read, so no turn was attempted")
+	}
+	if thread.ID != request.NativeThreadID {
+		return failure(request, "native_not_executed", "Codex returned a different thread, so no turn was attempted")
+	}
+	if thread.Status.Type != "idle" {
+		return failure(request, "native_busy", "the bound Codex thread is not idle")
+	}
+	for _, turn := range thread.Turns {
+		if turn.Status == "inProgress" {
+			return failure(request, "native_busy", "the bound Codex thread has an active turn")
+		}
+	}
+	turn, err := driver.control.StartTurn(ctx, request.NativeThreadID, request.DeliveryID, request.Text)
+	if err != nil {
+		if native, ok := codex.AsControllerError(err); ok && native.DefiniteNoEffect {
+			if native.Method == "turn/start" && native.Message == "thread already has an active turn" {
+				return failure(request, "native_busy", "Codex rejected turn/start because a turn is active")
+			}
+			return failure(request, "native_not_executed", "Codex rejected turn/start before native execution")
+		}
+		return unknown(request, "native_outcome_unknown", "Codex may have accepted turn/start but its exact receipt was not observed")
+	}
+	if !canonicalUUID(turn.ID) || !validTurnStatus(turn.Status) {
+		return unknown(request, "invalid_native_receipt", "Codex returned an invalid turn-start receipt")
+	}
+	return Response{
+		Version: ProtocolVersion, DeliveryID: request.DeliveryID, NativeThreadID: request.NativeThreadID,
+		ActiveTurnID: turn.ID, Outcome: "succeeded", ReceiptState: "turn_started",
+	}
+}
+
+func validTurnStatus(status string) bool {
+	switch status {
+	case "inProgress", "completed", "failed", "interrupted":
+		return true
+	default:
+		return false
+	}
+}
+
 func (driver *Driver) validate(request Request) error {
 	if request.Version != ProtocolVersion || request.BindingID != driver.bindingID ||
+		(request.MethodID != SteerMethodID && request.MethodID != StartTurnMethodID) ||
 		!canonicalUUID(request.NativeThreadID) || !validDeliveryID(request.DeliveryID) ||
 		len(request.Text) == 0 || len(request.Text) > maximumText ||
 		!utf8.ValidString(request.Text) || strings.IndexByte(request.Text, 0) >= 0 {

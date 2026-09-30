@@ -250,6 +250,14 @@ func (deferred *deferredCodexController) Steer(ctx context.Context, threadID, tu
 	return controller.Steer(ctx, threadID, turnID, correlation, text)
 }
 
+func (deferred *deferredCodexController) StartTurn(ctx context.Context, threadID, correlation, text string) (codex.Turn, error) {
+	controller, err := deferred.controller(ctx, threadID, "turn/start")
+	if err != nil {
+		return codex.Turn{}, err
+	}
+	return controller.StartOnboarding(ctx, threadID, correlation, text)
+}
+
 func canonicalNativeID(value string) bool {
 	parsed, err := uuid.Parse(value)
 	return err == nil && parsed.String() == value

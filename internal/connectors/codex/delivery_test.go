@@ -107,22 +107,41 @@ func TestNativeQueueCancellationAfterStartIsUnknown(t *testing.T) {
 }
 
 func TestNativeSteerOutcomeBoundaries(t *testing.T) {
-	success := fakeSteerDriver{response: SteerDriverResponse{
-		Version: steerDriverProtocolVersion, DeliveryID: testDeliveryID, NativeThreadID: testThreadID,
+	success := fakeManagedDriver{response: ManagedDriverResponse{
+		Version: managedDriverProtocolVersion, DeliveryID: testDeliveryID, NativeThreadID: testThreadID,
 		ActiveTurnID: testTurnID, Outcome: "succeeded", ReceiptState: "steered",
 	}}
-	outcome := runNativeSteer(context.Background(), success, testDeliveryID, "message")
+	outcome := runNativeManaged(context.Background(), success, SteerMethodID, testDeliveryID, "message")
 	if outcome.state != "succeeded" || outcome.code != "native_turn_steered" || outcome.activeTurnID != testTurnID || outcome.nativeThreadID != testThreadID {
 		t.Fatalf("success=%+v", outcome)
 	}
-	definite := fakeSteerDriver{err: &SteerDriverError{Operation: "connect", DefiniteNoEffect: true}}
-	outcome = runNativeSteer(context.Background(), definite, testDeliveryID, "message")
+	definite := fakeManagedDriver{err: &ManagedDriverError{Operation: "connect", DefiniteNoEffect: true}}
+	outcome = runNativeManaged(context.Background(), definite, SteerMethodID, testDeliveryID, "message")
 	if outcome.state != "failed" || outcome.code != "native_not_executed" {
 		t.Fatalf("definite=%+v", outcome)
 	}
-	unknown := fakeSteerDriver{err: &SteerDriverError{Operation: "read", OutcomeUnknown: true}}
-	outcome = runNativeSteer(context.Background(), unknown, testDeliveryID, "message")
+	unknown := fakeManagedDriver{err: &ManagedDriverError{Operation: "read", OutcomeUnknown: true}}
+	outcome = runNativeManaged(context.Background(), unknown, SteerMethodID, testDeliveryID, "message")
 	if outcome.state != "outcome_unknown" || outcome.code != "native_result_unknown" {
 		t.Fatalf("unknown=%+v", outcome)
+	}
+}
+
+func TestNativeStartTurnOutcomeBoundary(t *testing.T) {
+	success := fakeManagedDriver{response: ManagedDriverResponse{
+		Version: managedDriverProtocolVersion, DeliveryID: testDeliveryID, NativeThreadID: testThreadID,
+		ActiveTurnID: testTurnID, Outcome: "succeeded", ReceiptState: "turn_started",
+	}}
+	outcome := runNativeManaged(context.Background(), success, StartTurnMethodID, testDeliveryID, "message")
+	if outcome.state != "succeeded" || outcome.code != "native_turn_started" || outcome.nativeTurnID != testTurnID || outcome.nativeThreadID != testThreadID {
+		t.Fatalf("start turn=%+v", outcome)
+	}
+	wrong := fakeManagedDriver{response: ManagedDriverResponse{
+		Version: managedDriverProtocolVersion, DeliveryID: testDeliveryID, NativeThreadID: testThreadID,
+		ActiveTurnID: testTurnID, Outcome: "succeeded", ReceiptState: "steered",
+	}}
+	outcome = runNativeManaged(context.Background(), wrong, StartTurnMethodID, testDeliveryID, "message")
+	if outcome.state != "outcome_unknown" {
+		t.Fatalf("wrong method receipt=%+v", outcome)
 	}
 }

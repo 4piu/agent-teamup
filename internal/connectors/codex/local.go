@@ -42,7 +42,7 @@ type localRoom struct {
 	eventCursor         int64
 	cursorSet           bool
 	pendingInstructions []Instruction
-	steer               SteerDriver
+	managedDriver       ManagedDriver
 	expectedRoomID      string
 }
 
@@ -62,23 +62,23 @@ func (failure *localAPIError) Error() string {
 }
 
 func newLocalRoom(parent context.Context, subject, codexBinary, expectedRoomID string) (Room, error) {
-	return newLocalRoomWithSteerAndProfileAndRoom(parent, subject, codexBinary, nil, connectorchat.Profile{
+	return newLocalRoomWithManagedDriverAndProfileAndRoom(parent, subject, codexBinary, nil, connectorchat.Profile{
 		AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 		DisplayPrefix: "Codex", Description: "Codex BYOC conversation",
 	}, expectedRoomID)
 }
 
-func newLocalRoomWithSteerAndProfile(parent context.Context, subject, codexBinary string, driver SteerDriver, profile connectorchat.Profile) (Room, error) {
-	return newLocalRoomWithSteerAndProfileAndRoom(parent, subject, codexBinary, driver, profile, "")
+func newLocalRoomWithManagedDriverAndProfile(parent context.Context, subject, codexBinary string, driver ManagedDriver, profile connectorchat.Profile) (Room, error) {
+	return newLocalRoomWithManagedDriverAndProfileAndRoom(parent, subject, codexBinary, driver, profile, "")
 }
 
-func newLocalRoomWithSteerAndProfileAndRoom(parent context.Context, subject, codexBinary string, driver SteerDriver, profile connectorchat.Profile, expectedRoomID string) (Room, error) {
+func newLocalRoomWithManagedDriverAndProfileAndRoom(parent context.Context, subject, codexBinary string, driver ManagedDriver, profile connectorchat.Profile, expectedRoomID string) (Room, error) {
 	resolvedCodex, err := exec.LookPath(codexBinary)
 	if err != nil {
 		return nil, fmt.Errorf("locate Codex queue executable: %w", err)
 	}
 	roomCtx, cancel := context.WithCancel(parent)
-	room := &localRoom{subject: subject, bootstrapProfile: profile, codexBinary: resolvedCodex, cancel: cancel, steer: driver, expectedRoomID: expectedRoomID}
+	room := &localRoom{subject: subject, bootstrapProfile: profile, codexBinary: resolvedCodex, cancel: cancel, managedDriver: driver, expectedRoomID: expectedRoomID}
 	if err := room.establish(parent, 0, false); err != nil {
 		cancel()
 		return nil, err
@@ -335,8 +335,8 @@ func (room *localRoom) heartbeat(ctx context.Context) {
 
 func (room *localRoom) agentStatusBody() []byte {
 	methods := []map[string]any{queueMethodAdvertisement()}
-	if room.steer != nil {
-		methods = append(methods, steerMethodAdvertisement())
+	if room.managedDriver != nil {
+		methods = append(methods, steerMethodAdvertisement(), startTurnMethodAdvertisement())
 	}
 	body, _ := json.Marshal(map[string]any{
 		"methods":      methods,
@@ -377,10 +377,27 @@ func steerMethodAdvertisement() map[string]any {
 	}
 }
 
+func startTurnMethodAdvertisement() map[string]any {
+	return map[string]any{
+		"method_id": StartTurnMethodID, "contract_version": 1,
+		"display_label": "Start new turn", "maximum_arguments_bytes": 2,
+		"arguments_schema": map[string]any{"type": "object", "additionalProperties": false},
+		"result_schema": map[string]any{
+			"type": "object", "required": []string{"native_thread_id", "native_turn_id"},
+			"properties": map[string]any{
+				"native_thread_id": map[string]any{"type": "string", "format": "uuid"},
+				"native_turn_id":   map[string]any{"type": "string", "format": "uuid"},
+			},
+			"additionalProperties": false,
+		},
+		"success_boundary": StartTurnSuccessBoundary,
+	}
+}
+
 func (room *localRoom) deliveryMethodIDs() []string {
 	methods := []string{QueueMethodID}
-	if room.steer != nil {
-		methods = append(methods, SteerMethodID)
+	if room.managedDriver != nil {
+		methods = append(methods, SteerMethodID, StartTurnMethodID)
 	}
 	return methods
 }

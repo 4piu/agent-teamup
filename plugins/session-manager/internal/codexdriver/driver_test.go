@@ -20,13 +20,15 @@ const (
 type fakeController struct {
 	mu sync.Mutex
 
-	readCalls, steerCalls              int
+	readCalls, steerCalls, startCalls  int
 	readThread, steerThread, steerTurn string
 	correlation, text                  string
 	includeTurns                       bool
 	thread                             codex.Thread
 	readErr, steerErr                  error
 	receipt                            codex.SteerReceipt
+	startTurn                          codex.Turn
+	startErr                           error
 	entered                            chan struct{}
 	release                            chan struct{}
 }
@@ -63,6 +65,29 @@ func (control *fakeController) Steer(ctx context.Context, threadID, turnID, corr
 	return receipt, err
 }
 
+func (control *fakeController) StartTurn(ctx context.Context, threadID, correlation, text string) (codex.Turn, error) {
+	control.mu.Lock()
+	control.startCalls++
+	control.steerThread = threadID
+	control.correlation, control.text = correlation, text
+	turn, err, entered, release := control.startTurn, control.startErr, control.entered, control.release
+	control.mu.Unlock()
+	if entered != nil {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+	}
+	if release != nil {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return codex.Turn{}, &codex.ControllerError{Kind: codex.ErrorTimeout, OutcomeUnknown: true}
+		}
+	}
+	return turn, err
+}
+
 func TestExecuteReadsExactActiveTurnAndSteers(t *testing.T) {
 	control := successfulController()
 	driver := newTestDriver(t, control)
@@ -85,6 +110,7 @@ func TestExecuteValidatesImmutableRequestBeforeRead(t *testing.T) {
 	valid := testRequest()
 	for name, mutate := range map[string]func(*Request){
 		"version":    func(request *Request) { request.Version++ },
+		"method":     func(request *Request) { request.MethodID = "codex/unknown" },
 		"binding":    func(request *Request) { request.BindingID = "bnd_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
 		"thread":     func(request *Request) { request.NativeThreadID = "not-a-thread" },
 		"delivery":   func(request *Request) { request.DeliveryID = "del_bad" },
@@ -217,6 +243,122 @@ func TestConcurrentReplayCoalescesAndWaitMayCancel(t *testing.T) {
 	}
 }
 
+func TestStartTurnUsesExactIdleBindingAndDeliveryCorrelation(t *testing.T) {
+	control := &fakeController{
+		thread:    codex.Thread{ID: testThread, Status: codex.ThreadStatus{Type: "idle"}},
+		startTurn: codex.Turn{ID: testTurn, Status: "inProgress"},
+	}
+	request := testRequest()
+	request.MethodID, request.Text = StartTurnMethodID, "Start new work."
+	driver := newTestDriver(t, control)
+	response := driver.Execute(context.Background(), request)
+	if response.Outcome != "succeeded" || response.ReceiptState != "turn_started" || response.ActiveTurnID != testTurn || response.NativeThreadID != testThread {
+		t.Fatalf("response = %+v", response)
+	}
+	conflicting := request
+	conflicting.MethodID = SteerMethodID
+	conflict := driver.Execute(context.Background(), conflicting)
+	control.mu.Lock()
+	defer control.mu.Unlock()
+	if control.readCalls != 1 || control.startCalls != 1 || control.steerCalls != 0 || control.readThread != testThread ||
+		control.steerThread != testThread || control.correlation != testDelivery || control.text != request.Text ||
+		conflict.Outcome != "failed" || conflict.Code != "delivery_conflict" {
+		t.Fatalf("controller=%+v conflict=%+v", control, conflict)
+	}
+}
+
+func TestStartTurnRejectsBusyBeforeEffectAndNativeBusyRace(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		thread    codex.Thread
+		startErr  error
+		startCall int
+		code      string
+	}{
+		{name: "observed active", thread: activeThread(testThread, testTurn), code: "native_busy"},
+		{name: "wrong thread", thread: codex.Thread{ID: "323e4567-e89b-12d3-a456-426614174000", Status: codex.ThreadStatus{Type: "idle"}}, code: "native_not_executed"},
+		{name: "busy race", thread: codex.Thread{ID: testThread, Status: codex.ThreadStatus{Type: "idle"}}, startErr: &codex.ControllerError{Kind: codex.ErrorRPC, Method: "turn/start", Message: "thread already has an active turn", DefiniteNoEffect: true}, startCall: 1, code: "native_busy"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			control := &fakeController{thread: test.thread, startErr: test.startErr}
+			request := testRequest()
+			request.MethodID = StartTurnMethodID
+			response := newTestDriver(t, control).Execute(context.Background(), request)
+			if response.Outcome != "failed" || response.Code != test.code || control.startCalls != test.startCall {
+				t.Fatalf("response=%+v start calls=%d", response, control.startCalls)
+			}
+		})
+	}
+}
+
+func TestStartTurnUnknownReceiptIsNeverReissued(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		turn     codex.Turn
+		startErr error
+		code     string
+	}{
+		{name: "lost response", startErr: &codex.ControllerError{Kind: codex.ErrorTransport, Method: "turn/start", OutcomeUnknown: true}, code: "native_outcome_unknown"},
+		{name: "invalid turn", turn: codex.Turn{ID: "bad", Status: "inProgress"}, code: "invalid_native_receipt"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			control := &fakeController{thread: codex.Thread{ID: testThread, Status: codex.ThreadStatus{Type: "idle"}}, startTurn: test.turn, startErr: test.startErr}
+			request := testRequest()
+			request.MethodID = StartTurnMethodID
+			driver := newTestDriver(t, control)
+			first := driver.Execute(context.Background(), request)
+			second := driver.Execute(context.Background(), request)
+			if first.Outcome != "outcome_unknown" || first.Code != test.code || second != first || control.startCalls != 1 {
+				t.Fatalf("first=%+v second=%+v start calls=%d", first, second, control.startCalls)
+			}
+		})
+	}
+}
+
+func TestStartTurnConcurrentReplayCoalesces(t *testing.T) {
+	control := &fakeController{
+		thread:    codex.Thread{ID: testThread, Status: codex.ThreadStatus{Type: "idle"}},
+		startTurn: codex.Turn{ID: testTurn, Status: "inProgress"},
+		entered:   make(chan struct{}, 1), release: make(chan struct{}),
+	}
+	request := testRequest()
+	request.MethodID = StartTurnMethodID
+	driver := newTestDriver(t, control)
+	first := make(chan Response, 1)
+	go func() { first <- driver.Execute(context.Background(), request) }()
+	<-control.entered
+	second := make(chan Response, 1)
+	go func() { second <- driver.Execute(context.Background(), request) }()
+	close(control.release)
+	a, b := <-first, <-second
+	if a.Outcome != "succeeded" || b != a || control.startCalls != 1 {
+		t.Fatalf("first=%+v second=%+v start calls=%d", a, b, control.startCalls)
+	}
+}
+
+func TestStartTurnCancelledWhileNativeCallInFlightIsUnknown(t *testing.T) {
+	control := &fakeController{
+		thread:    codex.Thread{ID: testThread, Status: codex.ThreadStatus{Type: "idle"}},
+		startTurn: codex.Turn{ID: testTurn, Status: "inProgress"},
+		entered:   make(chan struct{}, 1), release: make(chan struct{}),
+	}
+	request := testRequest()
+	request.MethodID = StartTurnMethodID
+	driver := newTestDriver(t, control)
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan Response, 1)
+	go func() { finished <- driver.Execute(ctx, request) }()
+	<-control.entered
+	cancel()
+	response := <-finished
+	if response.Outcome != "outcome_unknown" || response.Code != "native_outcome_unknown" {
+		t.Fatalf("cancelled in-flight response=%+v", response)
+	}
+	if replay := driver.Execute(context.Background(), request); replay != response || control.startCalls != 1 {
+		t.Fatalf("replay=%+v start calls=%d", replay, control.startCalls)
+	}
+}
+
 func newTestDriver(t *testing.T, control Controller) *Driver {
 	t.Helper()
 	driver, err := New(testBinding, control)
@@ -242,6 +384,6 @@ func activeThread(threadID, turnID string) codex.Thread {
 }
 
 func testRequest() Request {
-	return Request{Version: ProtocolVersion, BindingID: testBinding, NativeThreadID: testThread,
+	return Request{Version: ProtocolVersion, MethodID: SteerMethodID, BindingID: testBinding, NativeThreadID: testThread,
 		DeliveryID: testDelivery, Text: "Steer this active turn."}
 }
