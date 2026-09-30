@@ -1,4 +1,4 @@
-import {expect, test} from "@playwright/test";
+import {expect, test, type Page} from "@playwright/test";
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
 import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
@@ -10,7 +10,7 @@ const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repositoryRoot = resolve(pluginRoot, "../..");
 const managerRoot = resolve(pluginRoot, "../session-manager");
 const enabled = process.env.TEAMUP_RUN_MANAGED_WEBUI_LIVE === "1";
-test.skip(!enabled || process.platform !== "linux", "opt in with TEAMUP_RUN_MANAGED_WEBUI_LIVE=1 on Linux; this creates one disposable zero-turn Codex conversation");
+test.skip(!enabled || process.platform !== "linux", "opt in with TEAMUP_RUN_MANAGED_WEBUI_LIVE=1 on Linux; this creates one disposable Codex conversation and one low-cost turn");
 
 let artifacts = "";
 let project = "";
@@ -32,6 +32,14 @@ async function until<T>(probe: () => T | undefined, milliseconds = 20_000): Prom
     await new Promise((done) => setTimeout(done, 100));
   }
   throw new Error(`timed out waiting for disposable WebUI; output=${browserOutput.slice(-2000)}`);
+}
+
+async function browserGetJSON<T>(page: Page, path: string): Promise<{status: number; body: T}> {
+  return await page.evaluate(async (relativePath) => {
+    const url = new URL(relativePath.replace(/^\//, ""), new URL("./", document.baseURI));
+    const response = await fetch(url, {credentials: "same-origin"});
+    return {status: response.status, body: await response.json() as T};
+  }, path);
 }
 
 async function trustDisposableCodexHook(codexHome: string, workspace: string): Promise<void> {
@@ -158,7 +166,7 @@ test.afterAll(async () => {
   if (artifacts && artifacts.startsWith(join(tmpdir(), "teamup-managed-webui-live-"))) rmSync(artifacts, {recursive: true, force: true});
 });
 
-test("WebUI spawns and pauses a real managed Codex worker", async ({page}) => {
+test("WebUI starts a task on the exact managed Codex conversation, then pauses", async ({page}) => {
   test.setTimeout(300_000);
   await page.goto(launchURL);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
@@ -178,14 +186,47 @@ test("WebUI spawns and pauses a real managed Codex worker", async ({page}) => {
   const bindingText = await binding.innerText();
   const bindingID = bindingText.match(/bnd_[0-9a-z]+/)?.[0];
   expect(bindingID).toBeTruthy();
-  // An idle Codex room queue is deferred: it does not start a native turn.
-  // Stop task is therefore covered by the separate existing native Go gate,
-  // which starts a turn directly before exercising Pause and Stop.
+  await binding.getByRole("button", {name: "Inspect binding"}).click();
+  await expect(binding.getByRole("button", {name: "Pause worker"})).toBeVisible();
+  await panel.locator(".command-list li").filter({hasText: "worker.inspect@1"}).last().getByText("Result", {exact: true}).click();
+  const inspection = panel.getByRole("heading", {name: "Inspected managed binding"}).locator("xpath=..");
+  await expect(inspection).toBeVisible();
+  const nativeThreadID = (await inspection.locator("dt:has-text('Native conversation ID') + dd").textContent())?.trim();
+  const memberID = (await inspection.locator("dt:has-text('Room member') + dd").textContent())?.trim();
+  expect(nativeThreadID).toMatch(/^[0-9a-f-]{36}$/);
+  expect(memberID).toMatch(/^mem_/);
+  await panel.getByRole("button", {name: "Close"}).click();
+
+  const snapshotResponse = await browserGetJSON<{members: Array<{id: string; display_name: string}>}>(page, "api/v1/snapshot");
+  expect(snapshotResponse.status).toBe(200);
+  const recipient = snapshotResponse.body.members.find((member) => member.id === memberID);
+  expect(recipient).toBeTruthy();
+  await page.getByRole("checkbox", {name: new RegExp(recipient!.display_name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))}).check();
+  await page.getByLabel("Delivery method").selectOption("codex/start-turn@1");
+  const taskText = `Reply with READY only. Teamup live gate ${bindingID}.`;
+  await page.getByRole("textbox", {name: "Plain-text message"}).fill(taskText);
+  const admitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/messages") && response.request().method() === "POST");
+  await page.getByRole("button", {name: "Send message"}).click();
+  const admittedResponse = await admitted;
+  expect(admittedResponse.ok()).toBe(true);
+  const admission = await admittedResponse.json() as {message: {id: string}};
+  expect(admission.message.id).toMatch(/^msg_/);
+  let delivery: {state: string; method_id: string; result?: {native_thread_id?: string; native_turn_id?: string}} | undefined;
+  await expect.poll(async () => {
+    const response = await browserGetJSON<{deliveries: typeof delivery[]}>(page, `api/v1/deliveries?message_id=${encodeURIComponent(admission.message.id)}`);
+    if (response.status !== 200) return `HTTP ${response.status}`;
+    delivery = response.body.deliveries?.[0];
+    return delivery?.state ?? "missing";
+  }, {timeout: 60_000}).toBe("succeeded");
+  expect(delivery?.method_id).toBe("codex/start-turn");
+  expect(delivery?.result?.native_thread_id).toBe(nativeThreadID);
+  expect(delivery?.result?.native_turn_id).toMatch(/^[0-9a-f-]{36}$/);
+
+  await page.getByRole("button", {name: "Runtime / Workers"}).click();
   await binding.getByRole("button", {name: "Inspect binding"}).click();
   await expect(binding.getByRole("button", {name: "Pause worker"})).toBeVisible();
   page.once("dialog", (dialog) => void dialog.accept());
   await binding.getByRole("button", {name: "Pause worker"}).click();
   await expect(binding.getByText("Paused — new deliveries are blocked and the managed controller is released", {exact: false})).toBeVisible({timeout: 45_000});
-  await expect(binding.getByRole("button", {name: "Stop task"})).toHaveCount(0);
   expect(bindingID).toMatch(/^bnd_/);
 });
