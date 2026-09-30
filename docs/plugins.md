@@ -108,7 +108,11 @@ Copilot cannot enumerate a reliable pre-creation model/effort catalog in
 this profile, so leaving those values out asks the harness to use its native
 defaults. A named preset is optional. Explicit model/effort values for Claude
 or Copilot require a matching preset that Teamup can validate before creating
-a conversation.
+a conversation. A Codex `setup_required` catalog result can still allow a
+managed launch to prepare its project hook; explicit hook trust remains your
+decision, and the launch must be retried after trust is granted.
+For an idle managed Codex worker, `codex/queue-message` stores a deferred
+message but does not start a task; `codex/steer` applies only to an active turn.
 
 For scripts, supply the selections and confirmation explicitly:
 

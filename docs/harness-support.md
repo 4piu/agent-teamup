@@ -44,12 +44,16 @@ select a listed model for profileless spawn. Claude and Copilot may use their
 native defaults when model/effort are omitted, but Teamup does not claim to
 know which defaults the harness selected. Explicit Claude/Copilot choices
 require a matching named preset. Codex first-use project-hook trust still
-requires a human decision.
+requires a human decision. A managed launch can prepare the hook, then report
+that trust is required before it creates a conversation; review and trust the
+hook in Codex, then retry the launch.
 
 The automatic managed setup has local tests and disposable live gates for
 Codex, Claude, and Copilot, but not yet for every harness installation. The
 Codex native managed Pause/Stop/Resume sequence passes with a test delivery
-fence; its complete service/UI flow and Claude Pause still need live checks.
+fence. A disposable real-core WebUI gate passes Codex spawn, inspection, and
+idle Pause/release; busy Stop through the complete service/UI flow and Claude
+Pause still need live checks.
 A harness may still ask you to trust its project configuration. Claude cannot
 yet adopt an existing conversation; Teamup rejects that request before starting native
 work. After its BYOC connector disconnects, enrolling the exact same Codex
@@ -58,7 +62,8 @@ conversation for managed control retains its room member.
 The delivery methods have deliberately different success boundaries:
 
 - Codex: `codex/queue-message`; managed bindings may also advertise
-  `codex/steer`.
+  `codex/steer`. Queue success means deferred admission: it does not start a
+  task in an idle Codex conversation. Steer requires an active turn.
 - Claude: `claude/session-message`, optional
   `claude/compatibility-submit`, or managed `claude/queue-message`.
 - Copilot: `copilot/enqueue-message` for BYOC and
