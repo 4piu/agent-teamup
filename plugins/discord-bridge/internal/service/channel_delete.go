@@ -171,17 +171,17 @@ func (control *controller) performDeleteControl(ctx context.Context, request del
 			control.outboundMu.Unlock()
 			return deleteControlResponse{ErrorCode: "busy"}
 		}
+		var random [16]byte
+		if _, err := rand.Read(random[:]); err != nil {
+			control.outboundMu.Unlock()
+			return deleteControlResponse{ErrorCode: "internal"}
+		}
 		if err := control.state.PrepareChannelDelete(ctx, request.ChannelID, request.LastAcceptedSequence); err != nil {
 			control.outboundMu.Unlock()
 			if errors.Is(err, store.ErrChannelDeleteBusy) {
 				return deleteControlResponse{ErrorCode: "busy"}
 			}
 			return deleteControlResponse{ErrorCode: "journal_error"}
-		}
-		var random [16]byte
-		if _, err := rand.Read(random[:]); err != nil {
-			control.outboundMu.Unlock()
-			return deleteControlResponse{ErrorCode: "internal"}
 		}
 		control.deleteGuardID, control.deleteChannelID = hex.EncodeToString(random[:]), request.ChannelID
 		return deleteControlResponse{GuardID: control.deleteGuardID, DurableCursor: cursor, MessageWatermark: watermark}
