@@ -102,5 +102,17 @@ does not remove a project's `.teamup` state or its installed plugin copies.
 To preview a project's complete Teamup cleanup, use
 `./scripts/dev.sh teamup destroy --dry-run` before `destroy`.
 
+For Web UI changes, run its unit, mock-browser, and real-room browser checks
+from `plugins/webui`:
+
+```sh
+npm test
+npm run test:browser
+npm run test:browser:real
+```
+
+The real-room check builds temporary local executables, starts an isolated
+room, and removes it afterward. It needs Playwright's Chromium browser.
+
 For packaging and command details beyond the helper, run
 `./scripts/dev.sh teamup help install` or the relevant contextual help page.
