@@ -81,6 +81,12 @@ function ManagerForms({service, controller, disabled}: {service: ServiceView; co
 
 interface SpawnHarnessOption { harness_id: string; availability_code: string; reason: string | null; model_selection: "catalog" | "explicit" | "unavailable"; default_model: string | null; default_reasoning_effort: string | null; models: Array<{model: string; reasoning_efforts: string[]}> }
 interface SpawnOptions { observed_at: string; harnesses: SpawnHarnessOption[] }
+// Discovery is read-only. A managed launch may prepare project connector
+// settings before it can report a remaining prerequisite such as hook trust.
+// Do not turn that pre-launch observation into a permanent UI admission gate.
+export function canAttemptWorkerLaunch(entry: SpawnHarnessOption): boolean {
+  return entry.model_selection !== "unavailable" || entry.availability_code === "unverified";
+}
 export function supportedWorkerHarnesses(operation: ServiceOperation, options: SpawnOptions | undefined): SpawnHarnessOption[] {
   if (!options) return [];
   if (operation.id !== "worker.enroll") return options.harnesses;
@@ -113,7 +119,7 @@ function ManagerOperationForm({id, operation, service, controller, binding, disa
   const selectedModel = selectedHarness?.models.find((entry) => entry.model === (fields.model || selectedHarness.default_model));
   const presetOnly = selectedHarness?.availability_code === "unverified" && selectedHarness.model_selection === "unavailable";
   const modelRequired = id === "worker.spawn" && selectedHarness && (selectedHarness.model_selection === "catalog" || selectedHarness.model_selection === "explicit") && !selectedHarness.default_model && !fields.model && !fields.profile_id;
-  const launchUnavailable = launch && (!selectedHarness || (!presetOnly && (selectedHarness.model_selection === "unavailable" || selectedHarness.availability_code !== "ready")) || Boolean(modelRequired));
+  const launchUnavailable = launch && (!selectedHarness || !canAttemptWorkerLaunch(selectedHarness) || Boolean(modelRequired));
   const submit = async (event: React.FormEvent) => {
     event.preventDefault(); setError(undefined);
     const confirmation = managerConfirmation(operation, service);
@@ -121,8 +127,8 @@ function ManagerOperationForm({id, operation, service, controller, binding, disa
     try { await controller.runtime.submitManager(id, fields); } catch (cause) { setError(describe(cause)); }
   };
   return <form className="compact-form operation-form" onSubmit={submit}><fieldset disabled={disabled}><legend>{labels[id]}</legend><p>{operation.description}</p>
-    {launch && <><p>Observed launch choices: {spawnOptions?.observed_at ?? "not loaded"}. Refresh before creating a worker; discovery is not a reservation.</p>
-      <label>Harness<select required value={selectedHarness?.harness_id ?? ""} onChange={(event) => setFields((current) => ({...current, harness_id: event.target.value, model: "", reasoning_effort: ""}))}><option value="">Choose a harness</option>{harnessChoices.map((entry) => <option key={entry.harness_id} value={entry.harness_id} disabled={entry.availability_code !== "ready" && entry.availability_code !== "unverified"}>{entry.harness_id}{entry.reason ? ` — ${entry.reason}` : ""}</option>)}</select></label>
+    {launch && <><p>Observed launch choices: {spawnOptions?.observed_at ?? "not loaded"}. Refresh before creating a worker; discovery is not a reservation. Launch may prepare connector settings, then report a remaining prerequisite before creating a conversation.</p>
+      <label>Harness<select required value={selectedHarness?.harness_id ?? ""} onChange={(event) => setFields((current) => ({...current, harness_id: event.target.value, model: "", reasoning_effort: ""}))}><option value="">Choose a harness</option>{harnessChoices.map((entry) => <option key={entry.harness_id} value={entry.harness_id} disabled={!canAttemptWorkerLaunch(entry)}>{entry.harness_id}{entry.reason ? ` — ${entry.reason}` : ""}</option>)}</select></label>
       {selectedHarness?.model_selection === "catalog" && <label>Model<select value={fields.model ?? ""} onChange={(event) => setFields((current) => ({...current, model: event.target.value, reasoning_effort: ""}))}><option value="" disabled={id === "worker.spawn" && !selectedHarness.default_model}>{id === "worker.enroll" ? "Keep existing conversation settings" : `Use observed default${selectedHarness.default_model ? ` (${selectedHarness.default_model})` : " (unknown)"}`}</option>{selectedHarness.models.map((entry) => <option key={entry.model} value={entry.model}>{entry.model}</option>)}</select></label>}
       {selectedHarness?.model_selection === "explicit" && <label>Model (validated before creation)<input required={id === "worker.spawn" && !selectedHarness.default_model} value={fields.model ?? ""} onChange={(event) => set("model", event.target.value)} placeholder={id === "worker.enroll" ? "Keep existing conversation settings" : selectedHarness.default_model ?? "Exact native model ID"} /></label>}
       {selectedModel && selectedModel.reasoning_efforts.length > 0 && <label>Reasoning effort<select value={fields.reasoning_effort ?? ""} onChange={(event) => set("reasoning_effort", event.target.value)}><option value="">Use observed default{selectedHarness?.default_reasoning_effort ? ` (${selectedHarness.default_reasoning_effort})` : ""}</option>{selectedModel.reasoning_efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}</select></label>}

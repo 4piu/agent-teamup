@@ -1,7 +1,7 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import {correlateBindings, inspectedPauseAdapter, managerArguments, managerConfirmation, managerOperation, managerOperationIDs, managerService, RuntimeController, synchronizeBindingFields} from "./runtime";
-import {CommandHistory, RuntimePanel, supportedWorkerHarnesses} from "./runtime-ui";
+import {canAttemptWorkerLaunch, CommandHistory, RuntimePanel, supportedWorkerHarnesses} from "./runtime-ui";
 import type {RoomController} from "./state";
 import {TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./transport";
 import type {PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
@@ -74,6 +74,14 @@ describe("manager catalog and exact operation shapes", () => {
     const enroll = {...operation("worker.enroll"), input_schema: {properties: {harness_id: {enum: ["codex", "copilot", "opencode"]}}}};
     expect(supportedWorkerHarnesses(spawn, options).map((entry) => entry.harness_id)).toContain("claude");
     expect(supportedWorkerHarnesses(enroll, options).map((entry) => entry.harness_id)).toEqual(["codex", "copilot", "opencode"]);
+  });
+
+  it("does not deadlock managed setup on a read-only catalog prerequisite", () => {
+    const choice = {harness_id: "codex", availability_code: "setup_required", reason: "Teamup hook is not installed", model_selection: "catalog" as const,
+      default_model: null, default_reasoning_effort: null, models: [{model: "gpt-5.6-luna", reasoning_efforts: ["low"]}]};
+    expect(canAttemptWorkerLaunch(choice)).toBe(true);
+    expect(canAttemptWorkerLaunch({...choice, model_selection: "unavailable", models: []})).toBe(false);
+    expect(canAttemptWorkerLaunch({...choice, model_selection: "unavailable", availability_code: "unverified", models: []})).toBe(true);
   });
 
   it("names destructive effect and owner while preserving unknown provenance", () => {
