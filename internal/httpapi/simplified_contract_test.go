@@ -95,7 +95,7 @@ func compileContractSchema(t *testing.T, pointer string) *jsonschema.Schema {
 }
 
 func TestSimplifiedTargetExamplesMatchOpenAPI(t *testing.T) {
-	data, err := os.ReadFile("../../dev-notes/implementation/51-simplified-messaging-examples.json")
+	data, err := os.ReadFile("testdata/simplified-messaging-examples.json")
 	if err != nil {
 		t.Fatal(err)
 	}
