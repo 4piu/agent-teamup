@@ -110,19 +110,6 @@ func (server *Server) dismissMember(writer http.ResponseWriter, request *http.Re
 	})
 }
 
-func (server *Server) restoreMember(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
-	if err := requireEmptyBody(request); err != nil {
-		writeError(writer, invalidRequest(err))
-		return
-	}
-	value, err := server.repository.RestoreMember(request.Context(), actor, request.PathValue("member_id"))
-	if err != nil {
-		writeError(writer, mapError(err))
-		return
-	}
-	writeJSON(writer, http.StatusOK, memberToDocument(value))
-}
-
 func (server *Server) detachMember(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
 	var body expectedRevisionRequest
 	if err := decodeStrict(request, &body); err != nil || body.ExpectedRevision < 1 {
@@ -382,22 +369,30 @@ type contentRequest struct {
 	Text   string `json:"text"`
 }
 
-type deliveryRequest struct {
-	MethodID        *string          `json:"method_id"`
-	ContractVersion *int64           `json:"contract_version"`
-	Arguments       *json.RawMessage `json:"arguments"`
+type messagePriority string
+
+func (value *messagePriority) UnmarshalJSON(data []byte) error {
+	var text string
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return errors.New("priority must be normal or priority")
+	}
+	if err := json.Unmarshal(data, &text); err != nil {
+		return err
+	}
+	if text != "normal" && text != "priority" {
+		return errors.New("priority must be normal or priority")
+	}
+	*value = messagePriority(text)
+	return nil
 }
 
 type messageCreateRequest struct {
-	ChannelID            string           `json:"channel_id"`
-	RecipientMemberIDs   []string         `json:"recipient_member_ids"`
-	SelectorProvenance   json.RawMessage  `json:"selector_provenance,omitempty"`
-	Importance           string           `json:"importance"`
-	Content              contentRequest   `json:"content"`
-	ReplyToMessageID     string           `json:"reply_to_message_id,omitempty"`
-	CorrelationID        string           `json:"correlation_id,omitempty"`
-	AgentDelivery        *deliveryRequest `json:"agent_delivery,omitempty"`
-	OfflineAgentBehavior string           `json:"offline_agent_behavior,omitempty"`
+	ChannelID          string          `json:"channel_id"`
+	RecipientMemberIDs []string        `json:"recipient_member_ids"`
+	SelectorProvenance json.RawMessage `json:"selector_provenance,omitempty"`
+	Priority           messagePriority `json:"priority"`
+	Content            contentRequest  `json:"content"`
+	ReplyToMessageID   string          `json:"reply_to_message_id,omitempty"`
 }
 
 type externalActorRequest struct {
@@ -406,16 +401,13 @@ type externalActorRequest struct {
 }
 
 type bridgeMessageCreateRequest struct {
-	ChannelID            string               `json:"channel_id"`
-	RecipientMemberIDs   []string             `json:"recipient_member_ids"`
-	SelectorProvenance   json.RawMessage      `json:"selector_provenance,omitempty"`
-	Importance           string               `json:"importance"`
-	Content              contentRequest       `json:"content"`
-	ReplyToMessageID     string               `json:"reply_to_message_id,omitempty"`
-	CorrelationID        string               `json:"correlation_id,omitempty"`
-	AgentDelivery        *deliveryRequest     `json:"agent_delivery,omitempty"`
-	OfflineAgentBehavior string               `json:"offline_agent_behavior,omitempty"`
-	ExternalActor        externalActorRequest `json:"external_actor"`
+	ChannelID          string               `json:"channel_id"`
+	RecipientMemberIDs []string             `json:"recipient_member_ids"`
+	SelectorProvenance json.RawMessage      `json:"selector_provenance,omitempty"`
+	Priority           messagePriority      `json:"priority"`
+	Content            contentRequest       `json:"content"`
+	ReplyToMessageID   string               `json:"reply_to_message_id,omitempty"`
+	ExternalActor      externalActorRequest `json:"external_actor"`
 }
 
 type bridgeSourceDocument struct {
@@ -433,10 +425,9 @@ type messageDocument struct {
 	ChannelID          string                `json:"channel_id"`
 	RecipientMemberIDs []string              `json:"recipient_member_ids"`
 	Content            contentRequest        `json:"content"`
-	Importance         string                `json:"importance"`
-	ReplyToMessageID   string                `json:"reply_to_message_id,omitempty"`
-	SelectorProvenance json.RawMessage       `json:"selector_provenance,omitempty"`
-	CorrelationID      string                `json:"correlation_id,omitempty"`
+	Priority           string                `json:"priority"`
+	ReplyToMessageID   *string               `json:"reply_to_message_id"`
+	SelectorProvenance json.RawMessage       `json:"selector_provenance"`
 	CreatedAt          string                `json:"created_at"`
 	Source             *bridgeSourceDocument `json:"source"`
 }
@@ -446,9 +437,9 @@ func messageToDocument(value chat.Message) messageDocument {
 		SenderMemberID: value.SenderMemberID, ChannelID: value.ChannelID,
 		RecipientMemberIDs: nonNilStrings(value.RecipientIDs),
 		Content:            contentRequest{Format: value.ContentFormat, Text: value.ContentText},
-		Importance:         value.Importance, ReplyToMessageID: value.ReplyToMessageID,
-		SelectorProvenance: value.SelectorProvenance, CorrelationID: value.CorrelationID,
-		CreatedAt: formatTime(value.CreatedAt), Source: bridgeSourceToDocument(value.Source)}
+		Priority:           value.Priority, ReplyToMessageID: optionalString(value.ReplyToMessageID),
+		SelectorProvenance: value.SelectorProvenance,
+		CreatedAt:          formatTime(value.CreatedAt), Source: bridgeSourceToDocument(value.Source)}
 }
 
 func bridgeSourceToDocument(value *chat.BridgeSource) *bridgeSourceDocument {
@@ -473,22 +464,11 @@ func (server *Server) createMessage(writer http.ResponseWriter, request *http.Re
 	if bytes.Equal(bytes.TrimSpace(body.SelectorProvenance), []byte("null")) {
 		body.SelectorProvenance = nil
 	}
-	var method chat.DeliveryMethod
-	if body.AgentDelivery != nil {
-		if body.AgentDelivery.MethodID == nil || body.AgentDelivery.ContractVersion == nil || body.AgentDelivery.Arguments == nil {
-			writeError(writer, invalidRequest(errors.New("agent_delivery requires method_id, contract_version, and arguments")))
-			return
-		}
-		method = chat.DeliveryMethod{ID: *body.AgentDelivery.MethodID,
-			ContractVersion: *body.AgentDelivery.ContractVersion, Arguments: *body.AgentDelivery.Arguments}
-	}
 	result, err := server.repository.SendMessage(request.Context(), actor, chat.SendMessageRequest{
 		IdempotencyKey: key, ChannelID: body.ChannelID, RecipientIDs: body.RecipientMemberIDs,
 		ContentFormat: body.Content.Format, ContentText: body.Content.Text,
-		Importance: body.Importance, ReplyToMessageID: body.ReplyToMessageID,
-		SelectorProvenance: body.SelectorProvenance, CorrelationID: body.CorrelationID,
-		OfflineAgents: chat.OfflineAgentPolicy(body.OfflineAgentBehavior),
-		Method:        method,
+		Priority: string(body.Priority), ReplyToMessageID: body.ReplyToMessageID,
+		SelectorProvenance: body.SelectorProvenance,
 	})
 	if err != nil {
 		writeError(writer, mapError(err))
@@ -498,12 +478,12 @@ func (server *Server) createMessage(writer http.ResponseWriter, request *http.Re
 	if result.Replayed {
 		status = http.StatusOK
 	}
-	initial := make([]initialDeliveryDocument, 0, len(result.Deliveries))
-	for _, delivery := range result.Deliveries {
-		initial = append(initial, initialDeliveryToDocument(delivery))
+	result, err = server.repository.WaitSendMessage(request.Context(), actor, result, server.repository.SendWaitTimeout())
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
 	}
-	writeJSON(writer, status, map[string]any{"message": messageToDocument(result.Message),
-		"initial_deliveries": initial, "idempotency_replayed": result.Replayed})
+	writeJSON(writer, status, map[string]any{"message": messageToDocument(result.Message), "recipient_results": recipientResultsToDocuments(result.RecipientResults), "idempotency_replayed": result.Replayed})
 }
 
 func (server *Server) createBridgeMessage(writer http.ResponseWriter, request *http.Request) {
@@ -542,11 +522,6 @@ func (server *Server) createBridgeMessage(writer http.ResponseWriter, request *h
 	if bytes.Equal(bytes.TrimSpace(body.SelectorProvenance), []byte("null")) {
 		body.SelectorProvenance = nil
 	}
-	method, err := parseDeliveryRequest(body.AgentDelivery)
-	if err != nil {
-		writeError(writer, invalidRequest(err))
-		return
-	}
 	result, err := server.repository.SendBridgeMessage(request.Context(), chat.BridgeMessageActor{
 		SessionID: authenticated.Session.ID, ServerInstanceID: authenticated.Session.ServerInstanceID,
 		ServiceID: authenticated.ServiceID, PluginID: authenticated.PluginID,
@@ -554,10 +529,8 @@ func (server *Server) createBridgeMessage(writer http.ResponseWriter, request *h
 	}, chat.BridgeSource{ExternalSystem: body.ExternalActor.ExternalSystem,
 		ExternalActorRef: body.ExternalActor.ExternalActorRef}, chat.SendMessageRequest{
 		IdempotencyKey: key, ChannelID: body.ChannelID, RecipientIDs: body.RecipientMemberIDs,
-		ContentFormat: body.Content.Format, ContentText: body.Content.Text, Importance: body.Importance,
+		ContentFormat: body.Content.Format, ContentText: body.Content.Text, Priority: string(body.Priority),
 		ReplyToMessageID: body.ReplyToMessageID, SelectorProvenance: body.SelectorProvenance,
-		CorrelationID: body.CorrelationID, OfflineAgents: chat.OfflineAgentPolicy(body.OfflineAgentBehavior),
-		Method: method,
 	})
 	if err != nil {
 		writeError(writer, mapError(err))
@@ -568,22 +541,12 @@ func (server *Server) createBridgeMessage(writer http.ResponseWriter, request *h
 	if result.Replayed {
 		status = http.StatusOK
 	}
-	initial := make([]initialDeliveryDocument, 0, len(result.Deliveries))
-	for _, delivery := range result.Deliveries {
-		initial = append(initial, initialDeliveryToDocument(delivery))
+	result, err = server.repository.WaitSendMessage(request.Context(), chat.Actor{}, result, server.repository.SendWaitTimeout())
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
 	}
-	writeJSON(writer, status, map[string]any{"message": messageToDocument(result.Message),
-		"initial_deliveries": initial, "idempotency_replayed": result.Replayed})
-}
-
-func parseDeliveryRequest(body *deliveryRequest) (chat.DeliveryMethod, error) {
-	if body == nil {
-		return chat.DeliveryMethod{}, nil
-	}
-	if body.MethodID == nil || body.ContractVersion == nil || body.Arguments == nil {
-		return chat.DeliveryMethod{}, errors.New("agent_delivery requires method_id, contract_version, and arguments")
-	}
-	return chat.DeliveryMethod{ID: *body.MethodID, ContractVersion: *body.ContractVersion, Arguments: *body.Arguments}, nil
+	writeJSON(writer, status, map[string]any{"message": messageToDocument(result.Message), "recipient_results": recipientResultsToDocuments(result.RecipientResults), "idempotency_replayed": result.Replayed})
 }
 
 func (server *Server) getMessage(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
@@ -688,7 +651,7 @@ func writeMessagePage(writer http.ResponseWriter, page chat.MessagePage, backwar
 }
 
 func messageFilterFromRequest(request *http.Request) (chat.MessageFilter, error) {
-	if err := validateQuery(request, "after_sequence", "at_or_before_sequence", "limit", "channel_id", "sender_member_id", "recipient_member_id", "reply_to_message_id", "importance", "created_at_or_after", "created_before"); err != nil {
+	if err := validateQuery(request, "after_sequence", "at_or_before_sequence", "limit", "channel_id", "sender_member_id", "recipient_member_id", "reply_to_message_id", "priority", "created_at_or_after", "created_before"); err != nil {
 		return chat.MessageFilter{}, err
 	}
 	filter, err := paginationFilter(request)
@@ -700,7 +663,7 @@ func messageFilterFromRequest(request *http.Request) (chat.MessageFilter, error)
 	filter.SenderMemberID = query.Get("sender_member_id")
 	filter.RecipientMemberID = query.Get("recipient_member_id")
 	filter.ReplyToMessageID = query.Get("reply_to_message_id")
-	filter.Importance = query.Get("importance")
+	filter.Priority = query.Get("priority")
 	if value := query.Get("created_at_or_after"); value != "" {
 		filter.CreatedAtOrAfter, err = time.Parse(time.RFC3339Nano, value)
 		if err != nil {

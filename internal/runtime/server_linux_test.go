@@ -4,7 +4,6 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -221,7 +220,7 @@ func TestBeginDrainIsIdempotentStartsBudgetAtRequestAndFreezesControls(t *testin
 	}
 }
 
-func startRuntimeTestDelivery(t *testing.T, server *childServer, boot chat.BootstrapResult, operator session.Issued) (chat.AgentAttachment, chat.InitialDelivery) {
+func startRuntimeTestDelivery(t *testing.T, server *childServer, boot chat.BootstrapResult, operator session.Issued) (chat.AgentAttachment, chat.DeliveryInput, string) {
 	t.Helper()
 	agent, err := server.repository.IssueAgentSession(context.Background(), chat.AgentSessionRequest{
 		Subject:     chat.AgentSubject{Namespace: "fixture", Value: "runtime-drain"},
@@ -230,57 +229,51 @@ func startRuntimeTestDelivery(t *testing.T, server *childServer, boot chat.Boots
 	if err != nil {
 		t.Fatal(err)
 	}
+	observedAt := time.Now().UTC()
 	_, err = server.repository.PublishAgentStatus(context.Background(), agent.Issued.Handle, chat.AgentStatusRequest{
-		Methods: []chat.AgentMethod{{MethodID: "fixture/queue", ContractVersion: 1, DisplayLabel: "Queue",
-			ArgumentsSchema:       json.RawMessage(`{"type":"object","additionalProperties":false}`),
-			MaximumArgumentsBytes: 1024, SuccessBoundary: "The effect boundary is recorded."}},
-		Availability: chat.AgentAvailability{State: "available", EvidenceAt: time.Now().UTC()}, WorkState: "idle",
+		Status: "idle", ObservedAt: &observedAt, NativeSupport: chat.NativeSupport{Start: true, Queue: true},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	accepted, err := server.repository.SendMessage(context.Background(), chat.ActorFromSession(operator.Session), chat.SendMessageRequest{
 		ChannelID: boot.Global.ID, RecipientIDs: []string{agent.Member.ID}, ContentFormat: "text/plain",
-		ContentText: "runtime drain delivery", Importance: "normal", IdempotencyKey: "runtime-drain-delivery",
-		Method: chat.DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)},
+		ContentText: "runtime drain delivery", Priority: "normal", IdempotencyKey: "runtime-drain-delivery",
 	})
 	if err != nil || len(accepted.Deliveries) != 1 {
 		t.Fatalf("admit runtime delivery = %#v, %v", accepted, err)
 	}
-	started, err := server.repository.StartDelivery(context.Background(), agent.Issued.Handle,
-		accepted.Deliveries[0].ID, chat.StartDeliveryRequest{ExpectedRevision: 1})
-	if err != nil || started.Delivery.State != chat.DeliveryExecuting {
+	started, err := server.repository.StartDeliveryInput(context.Background(), chat.ActorFromSession(agent.Issued.Session),
+		chat.StartDeliveryInputRequest{Kind: "live", DeliveryID: accepted.Deliveries[0].ID, ExpectedRevision: 1, IdempotencyKey: "runtime-drain-input"})
+	if err != nil || started.Input == nil || started.Input.State != "executing" {
 		t.Fatalf("start runtime delivery = %#v, %v", started, err)
 	}
-	return agent, accepted.Deliveries[0]
+	return agent, *started.Input, accepted.Deliveries[0].ID
 }
 
 func TestCompleteDomainDrainWakesForFinishBeforeDeadline(t *testing.T) {
 	server, _, boot, operator := newDrainTestServer(t)
 	server.effectDrain = time.Second
 	server.shutdownBudget = 2 * time.Second
-	agent, delivery := startRuntimeTestDelivery(t, server, boot, operator)
+	agent, input, deliveryID := startRuntimeTestDelivery(t, server, boot, operator)
 	server.beginDrain()
-	finishDone := make(chan error, 1)
-	go func() {
-		time.Sleep(20 * time.Millisecond)
-		_, err := server.repository.FinishDelivery(context.Background(), agent.Issued.Handle, delivery.ID,
-			chat.FinishDeliveryRequest{ExpectedRevision: 2, Outcome: chat.DeliverySucceeded,
-				Code: "done", Summary: "The effect completed before shutdown."})
-		finishDone <- err
-	}()
+	drainDone := make(chan error, 1)
 	startedAt := time.Now()
-	if err := server.completeDomainDrain(); err != nil {
+	go func() {
+		drainDone <- server.completeDomainDrain()
+	}()
+	if _, err := server.repository.FinishDeliveryInput(context.Background(), chat.ActorFromSession(agent.Issued.Session), input.ID,
+		chat.FinishDeliveryInputRequest{ExpectedRevision: input.Revision, Outcome: "succeeded", Boundary: "accepted"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-finishDone; err != nil {
+	if err := <-drainDone; err != nil {
 		t.Fatal(err)
 	}
 	if elapsed := time.Since(startedAt); elapsed >= server.effectDrain/2 {
 		t.Fatalf("finish did not wake drain promptly: %s", elapsed)
 	}
-	got, err := server.repository.GetDelivery(context.Background(), delivery.ID)
-	if err != nil || got.State != chat.DeliverySucceeded || got.TerminalCode != "done" {
+	got, err := server.repository.GetDelivery(context.Background(), deliveryID)
+	if err != nil || got.State != chat.DeliverySucceeded {
 		t.Fatalf("finished delivery = %#v, %v", got, err)
 	}
 }
@@ -289,12 +282,12 @@ func TestCompleteDomainDrainDeadlineMakesExecutionUnknown(t *testing.T) {
 	server, _, boot, operator := newDrainTestServer(t)
 	server.effectDrain = 20 * time.Millisecond
 	server.shutdownBudget = 200 * time.Millisecond
-	_, delivery := startRuntimeTestDelivery(t, server, boot, operator)
+	_, _, deliveryID := startRuntimeTestDelivery(t, server, boot, operator)
 	server.beginDrain()
 	if err := server.completeDomainDrain(); err != nil {
 		t.Fatal(err)
 	}
-	got, err := server.repository.GetDelivery(context.Background(), delivery.ID)
+	got, err := server.repository.GetDelivery(context.Background(), deliveryID)
 	if err != nil || got.State != chat.DeliveryOutcomeUnknown || got.TerminalCode != "server_shutdown" {
 		t.Fatalf("deadline delivery = %#v, %v", got, err)
 	}

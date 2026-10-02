@@ -92,6 +92,9 @@ func (r *Repository) GetMember(ctx context.Context, memberID string) (Member, er
 		return Member{}, err
 	}
 	member.Online = online[member.ID]
+	if err := r.projectMemberLocked(ctx, r.store.DB(), &member); err != nil {
+		return Member{}, err
+	}
 	return member, nil
 }
 
@@ -102,7 +105,7 @@ func (r *Repository) ListMembers(ctx context.Context) ([]Member, error) {
 }
 
 func (r *Repository) listMembersLocked(ctx context.Context, database queryer) ([]Member, error) {
-	rows, err := database.QueryContext(ctx, memberSelect+" ORDER BY m.created_at_us, m.member_id")
+	rows, err := database.QueryContext(ctx, memberSelect+" WHERE m.status = 'active' ORDER BY m.created_at_us, m.member_id")
 	if err != nil {
 		return nil, fmt.Errorf("list members: %w", err)
 	}
@@ -124,6 +127,9 @@ func (r *Repository) listMembersLocked(ctx context.Context, database queryer) ([
 	}
 	for index := range members {
 		members[index].Online = online[members[index].ID]
+		if err := r.projectMemberLocked(ctx, database, &members[index]); err != nil {
+			return nil, err
+		}
 	}
 	return members, nil
 }
@@ -159,8 +165,21 @@ func (r *Repository) findOrCreateAgentTx(
 ) (Member, bool, error) {
 	member, err := findAgentBySubjectTx(ctx, tx, subject)
 	if err == nil {
-		if member.Status == MemberDismissed {
-			return Member{}, false, ErrMemberDismissed
+		if member.Membership == MemberDismissed {
+			now := r.now().UnixMicro()
+			if _, err := tx.ExecContext(ctx, "UPDATE members SET status='active',dismissed_at_us=NULL,revision=revision+1,updated_at_us=max(?,updated_at_us) WHERE member_id=? AND status='dismissed'", now, member.ID); err != nil {
+				return Member{}, false, err
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO channel_cohort_members(channel_id,member_id,added_at_us) SELECT channel_id,?,? FROM channels WHERE is_global=1", member.ID, now); err != nil {
+				return Member{}, false, err
+			}
+			member, err = getMemberTx(ctx, tx, member.ID, "")
+			if err != nil {
+				return Member{}, false, err
+			}
+			if err := r.appendEvent(ctx, tx, Actor{}, "member.restored", "member", member.ID, &member.Revision, nil); err != nil {
+				return Member{}, false, err
+			}
 		}
 		return member, false, nil
 	}
@@ -338,7 +357,7 @@ func scanMember(row rowScanner) (Member, error) {
 	var createdAt, updatedAt int64
 	var online int
 	if err := row.Scan(
-		&member.ID, &member.Kind, &member.DisplayName, &description, &member.Status,
+		&member.ID, &member.Kind, &member.DisplayName, &description, &member.Membership,
 		&member.Revision, &createdAt, &updatedAt, &dismissedAt, &lastOnline,
 		&profile, &namespace, &subject, &currentSession, &online,
 	); err != nil {

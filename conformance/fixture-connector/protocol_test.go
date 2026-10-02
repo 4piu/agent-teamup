@@ -10,7 +10,7 @@ import (
 func TestControlProtocolStrictCommandShapes(t *testing.T) {
 	valid := []string{
 		`{"request_id":"r1","subject":"alpha","command":"attach","display_name":"Alpha"}`,
-		`{"request_id":"r2","subject":"alpha","command":"publish_status","methods":[]}`,
+		`{"request_id":"r2","subject":"alpha","command":"publish_status","status":"idle","native_support":{"start":true,"queue":false,"steer":false,"interrupt":false}}`,
 		`{"request_id":"r3","subject":"alpha","command":"pause","gate":"before_start"}`,
 		`{"request_id":"r4","subject":"alpha","command":"release","gate":"before_start","delivery_id":"del_00000000000000000000000000"}`,
 		`{"request_id":"r5","subject":"alpha","command":"set_native","available":false}`,
@@ -26,7 +26,9 @@ func TestControlProtocolStrictCommandShapes(t *testing.T) {
 	invalid := []string{
 		`{"request_id":"r1","subject":"alpha","command":"attach","display_name":"Alpha","methods":[]}`,
 		`{"request_id":"r1","subject":"alpha","command":"attach","display_name":null}`,
-		`{"request_id":"r1","subject":"alpha","command":"publish_status","methods":null}`,
+		`{"request_id":"r1","subject":"alpha","command":"publish_status","native_support":null}`,
+		`{"request_id":"r1","subject":"alpha","command":"publish_status","status":"idle","native_support":{"start":true}}`,
+		`{"request_id":"r1","subject":"alpha","command":"publish_status","methods":[]}`,
 		`{"request_id":"r1","request_id":"r2","subject":"alpha","command":"ledger"}`,
 		`{"request_id":"r1","subject":"alpha","command":"unknown"}`,
 		`{"request_id":"r1","subject":"alpha","command":"set_native"}`,

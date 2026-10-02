@@ -1,9 +1,7 @@
 package chat
 
 import (
-	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -56,13 +54,8 @@ func (scheduler *fakeLiveScheduler) Count() int {
 
 func validAgentStatus(at time.Time) AgentStatusRequest {
 	return AgentStatusRequest{
-		Methods: []AgentMethod{{
-			MethodID: "fixture.connector/queue", ContractVersion: 1,
-			DisplayLabel: "Queue", ArgumentsSchema: json.RawMessage(`{"type":"object","properties":{"a":{"type":"string"}}}`),
-			MaximumArgumentsBytes: 1024, SuccessBoundary: "Accepted by the fixture.",
-		}},
-		Availability: AgentAvailability{State: "available", EvidenceAt: at},
-		WorkState:    "idle",
+		Status: "idle", ObservedAt: &at,
+		NativeSupport: NativeSupport{Start: true, Queue: true},
 	}
 }
 
@@ -111,21 +104,21 @@ func TestLeaseAwarePresenceAndMultipleHumanSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	human, err := room.repo.GetMember(room.ctx, room.boot.Human.ID)
-	if err != nil || !human.Online {
+	if err != nil || !human.Online || human.Status != "online" || human.DeliveryPaused || human.ControlMode != "" {
 		t.Fatalf("human with second attached session = %#v, %v", human, err)
 	}
 	if _, err := room.repo.CloseSession(room.ctx, second.Handle); err != nil {
 		t.Fatal(err)
 	}
 	human, err = room.repo.GetMember(room.ctx, room.boot.Human.ID)
-	if err != nil || human.Online {
+	if err != nil || human.Online || human.Status != "offline" {
 		t.Fatalf("human after final close = %#v, %v", human, err)
 	}
 
 	agent := mustAttachAgent(t, room, "lease-projection")
 	room.clock.Advance(session.DefaultLeaseDuration)
 	member, err := room.repo.GetMember(room.ctx, agent.Member.ID)
-	if err != nil || member.Online {
+	if err != nil || member.Online || member.Status != "offline" {
 		t.Fatalf("expired-but-unreaped member projected online: %#v, %v", member, err)
 	}
 	snapshot, err := room.repo.ReadDurableSnapshot(room.ctx)
@@ -139,197 +132,160 @@ func TestLeaseAwarePresenceAndMultipleHumanSessions(t *testing.T) {
 	}
 }
 
-func TestAgentStatusValidationCanonicalOverlapAndRemoval(t *testing.T) {
+func TestAgentStatusCanonicalValidationAndReplacement(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "status-validation")
 	request := validAgentStatus(room.clock.Now())
-	request.Methods[0].ArgumentsSchema = json.RawMessage(`{
-  "$schema":"https://json-schema.org/draft/2020-12/schema",
-  "properties":{"a":{"$ref":"#/$defs/a"}},
-  "$defs":{"a":{"type":"string","$dynamicAnchor":"meta"}},"type":"object"}`)
 	first, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.MemberID != agent.Member.ID || !first.PublishedAt.Equal(room.clock.Now()) ||
-		!first.FreshUntil.Equal(room.clock.Now().Add(DefaultAgentStatusFreshness)) {
+	if first.MemberID != agent.Member.ID || first.Status != "idle" ||
+		!first.PublishedAt.Equal(room.clock.Now()) || !first.FreshUntil.Equal(room.clock.Now().Add(DefaultAgentStatusFreshness)) {
 		t.Fatalf("derived status fields = %#v", first)
 	}
-	if first.Methods[0].ResultSchema != nil {
-		t.Fatal("omitted result schema did not remain omitted")
-	}
-
-	reordered := request
-	reordered.Methods = append([]AgentMethod(nil), request.Methods...)
-	reordered.Methods[0].ArgumentsSchema = json.RawMessage(`{"type":"object","$defs":{"a":{"$dynamicAnchor":"meta","type":"string"}},"properties":{"a":{"$ref":"#/$defs/a"}},"$schema":"https://json-schema.org/draft/2020-12/schema"}`)
-	if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, reordered); err != nil {
-		t.Fatalf("canonical-equivalent schema conflicted: %v", err)
-	}
-
-	changed := reordered
-	changed.Methods = append([]AgentMethod(nil), reordered.Methods...)
-	changed.Methods[0].ArgumentsSchema = json.RawMessage(`{"type":"object","properties":{"a":{"type":"number"}}}`)
-	if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, changed); !errors.Is(err, ErrConflict) {
-		t.Fatalf("changed overlapping contract = %v", err)
-	}
-	presentResult := reordered
-	presentResult.Methods = append([]AgentMethod(nil), reordered.Methods...)
-	presentResult.Methods[0].ResultSchema = json.RawMessage(`{}`)
-	if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, presentResult); !errors.Is(err, ErrConflict) {
-		t.Fatalf("omitted/present result schema = %v", err)
-	}
-	removed := reordered
-	removed.Methods = []AgentMethod{}
-	if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, removed); err != nil {
-		t.Fatal(err)
-	}
-	if status := currentAgentStatus(t, room, agent.Member.ID); status == nil || status.Methods == nil || len(status.Methods) != 0 {
-		t.Fatalf("empty method removal was not retained as []: %#v", status)
-	}
-	if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, reordered); err != nil {
-		t.Fatalf("remove/re-add of the identical contract failed: %v", err)
-	}
-	if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, presentResult); !errors.Is(err, ErrConflict) {
-		t.Fatalf("remove/re-add redefined the session contract: %v", err)
-	}
-	if _, err := room.repo.CloseSession(room.ctx, agent.Issued.Handle); err != nil {
-		t.Fatal(err)
-	}
-	reattached, err := room.repo.IssueAgentSession(room.ctx, testAgentRequest("status-validation"))
+	retry := room.clock.Now().Add(-time.Second).In(time.FixedZone("fixture", -4*60*60))
+	request.Status = "unavailable"
+	request.Reason = &Reason{Code: "quota", Summary: "Native input is temporarily unavailable.", RetryAt: &retry}
+	request.NativeSupport = NativeSupport{Steer: true}
+	published, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := room.repo.PublishAgentStatus(room.ctx, reattached.Issued.Handle, presentResult); err != nil {
-		t.Fatalf("fresh logical session retained the old contract cache: %v", err)
+	if published.Status != "unavailable" || published.Reason.RetryAt.Location() != time.UTC || !published.Reason.RetryAt.Equal(retry) || published.NativeSupport != request.NativeSupport {
+		t.Fatalf("canonical unavailable/support publication = %#v", published)
 	}
-
-	invalidCases := []AgentStatusRequest{}
-	externalRef := validAgentStatus(room.clock.Now())
-	externalRef.Methods[0].ArgumentsSchema = json.RawMessage(`{"$ref":"https://example.invalid/schema"}`)
-	invalidCases = append(invalidCases, externalRef)
-	dynamicExternal := validAgentStatus(room.clock.Now())
-	dynamicExternal.Methods[0].ArgumentsSchema = json.RawMessage(`{"items":{"$dynamicRef":"other.json#thing"}}`)
-	invalidCases = append(invalidCases, dynamicExternal)
-	future := validAgentStatus(room.clock.Now().Add(DefaultAgentEvidenceSkew + time.Nanosecond))
-	invalidCases = append(invalidCases, future)
-	retryBefore := validAgentStatus(room.clock.Now())
-	retryAt := room.clock.Now().Add(-time.Second)
-	retryBefore.Availability.RetryAt = &retryAt
-	invalidCases = append(invalidCases, retryBefore)
-	badSummary := validAgentStatus(room.clock.Now())
-	badSummary.Availability.Summary = string([]byte{0xff})
-	invalidCases = append(invalidCases, badSummary)
-	duplicate := validAgentStatus(room.clock.Now())
-	duplicate.Methods = append(duplicate.Methods, duplicate.Methods[0])
-	invalidCases = append(invalidCases, duplicate)
-	for index, invalid := range invalidCases {
-		if _, err := room.repo.PublishAgentStatus(room.ctx, reattached.Issued.Handle, invalid); !errors.Is(err, ErrInvalidRequest) {
-			t.Errorf("invalid status case %d = %v", index, err)
-		}
+	// Request and response pointers cannot mutate the retained explanation.
+	request.Reason.Summary = "mutated request"
+	published.Reason.Code = "mutated_response"
+	if current := currentAgentStatus(t, room, agent.Member.ID); current.Reason.Code != "quota" || current.Reason.Summary != "Native input is temporarily unavailable." {
+		t.Fatalf("mutable caller data changed retained status: %#v", current)
+	}
+	request = validAgentStatus(room.clock.Now())
+	request.Status = "busy"
+	request.NativeSupport = NativeSupport{}
+	if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, request); err != nil {
+		t.Fatal(err)
+	}
+	if current := currentAgentStatus(t, room, agent.Member.ID); current.Status != "busy" || current.Reason != nil || current.NativeSupport != (NativeSupport{}) {
+		t.Fatalf("canonical replacement retained old reason/support: %#v", current)
+	}
+	if stale, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, AgentStatusRequest{Status: "unavailable", Reason: &Reason{Code: "quota", Summary: "Native quota unavailable."}, NativeSupport: NativeSupport{Queue: true}}); err != nil || stale.Status != "unknown" || stale.Reason != nil {
+		t.Fatalf("unavailability without evidence must project unknown: %#v, %v", stale, err)
+	}
+	if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, AgentStatusRequest{Status: "unknown", NativeSupport: NativeSupport{Queue: true}}); err != nil {
+		t.Fatalf("unknown without work evidence = %v", err)
+	}
+	if current := currentAgentStatus(t, room, agent.Member.ID); current.Status != "unknown" || current.ObservedAt != nil || !current.NativeSupport.Queue {
+		t.Fatalf("unknown evidence/support = %#v", current)
 	}
 }
 
-func TestAgentMethodContractsAreCanonicalComparableAndAvailabilityIndependent(t *testing.T) {
+func TestCanonicalMemberLiveDurableStatusAndPauseProjection(t *testing.T) {
 	room := newRoomFixture(t)
-	first := mustAttachAgent(t, room, "contract-first")
-	second := mustAttachAgent(t, room, "contract-second")
-
-	firstStatus := validAgentStatus(room.clock.Now())
-	firstStatus.Availability.State = "unavailable"
-	firstStatus.WorkState = "waiting"
-	firstStatus.Methods[0].ArgumentsSchema = json.RawMessage(`{
-  "type":"object",
-  "required":["value"],
-  "properties":{"value":{"type":"integer"}},
-  "additionalProperties":false
-}`)
-	firstStatus.Methods[0].ResultSchema = json.RawMessage(`{"type":"object","properties":{"ok":{"type":"boolean"}}}`)
-	secondStatus := validAgentStatus(room.clock.Now())
-	secondStatus.Availability.State = "unknown"
-	secondStatus.WorkState = "unknown"
-	secondStatus.Methods[0].ArgumentsSchema = json.RawMessage(`{"additionalProperties":false,"properties":{"value":{"type":"integer"}},"required":["value"],"type":"object"}`)
-	secondStatus.Methods[0].ResultSchema = json.RawMessage(`{"properties":{"ok":{"type":"boolean"}},"type":"object"}`)
-
-	if _, err := room.repo.PublishAgentStatus(room.ctx, first.Issued.Handle, firstStatus); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := room.repo.PublishAgentStatus(room.ctx, second.Issued.Handle, secondStatus); err != nil {
-		t.Fatal(err)
-	}
-	firstContract, ok := room.repo.live.currentMethodContract(
-		first.Member.ID, first.Issued.Session.ID, "fixture.connector/queue", 1, room.clock.Now(),
-	)
-	if !ok {
-		t.Fatal("unavailable agent's current advertised contract was gated")
-	}
-	secondContract, ok := room.repo.live.currentMethodContract(
-		second.Member.ID, second.Issued.Session.ID, "fixture.connector/queue", 1, room.clock.Now(),
-	)
-	if !ok {
-		t.Fatal("unknown agent's current advertised contract was gated")
-	}
-	if !equalAgentMethodContract(firstContract.method, secondContract.method) {
-		t.Fatalf("canonical-equivalent recipient contracts differ:\n%#v\n%#v", firstContract.method, secondContract.method)
-	}
-	if _, err := validateContractObject(json.RawMessage(`{"value":1}`), firstContract.method.MaximumArgumentsBytes, firstContract.arguments); err != nil {
-		t.Fatalf("valid arguments rejected: %v", err)
-	}
-	if _, err := validateContractObject(json.RawMessage(`{"value":"one"}`), firstContract.method.MaximumArgumentsBytes, firstContract.arguments); err == nil {
-		t.Fatal("invalid arguments accepted")
-	}
-}
-
-func TestAgentMethodSessionCacheIsBoundedByCountAndProjectBytes(t *testing.T) {
-	room := newRoomFixture(t)
-	agent := mustAttachAgent(t, room, "contract-rotation")
-	for index := 0; index < maxAgentMethods; index++ {
-		request := validAgentStatus(room.clock.Now())
-		request.Methods[0].MethodID = fmt.Sprintf("fixture.connector/method-%02d", index)
-		if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, request); err != nil {
-			t.Fatalf("publish unique contract %d: %v", index, err)
+	agent := mustAttachAgent(t, room, "canonical-live")
+	check := func(status string, paused bool) {
+		t.Helper()
+		member, err := room.repo.GetMember(room.ctx, agent.Member.ID)
+		if err != nil || member.Status != status || member.DeliveryPaused != paused || member.Membership != MemberActive || member.ControlMode != "byoc" {
+			t.Fatalf("ordinary member status = %#v, %v", member, err)
+		}
+		live, err := room.repo.ReadLiveSnapshot(room.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, candidate := range live.Members {
+			if candidate.MemberID == agent.Member.ID {
+				found = true
+				if candidate.Member.Status != status || candidate.Member.DeliveryPaused != paused {
+					t.Fatalf("live status disagrees: %#v", candidate)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("live roster lost active agent")
+		}
+		durable, err := room.repo.ReadDurableSnapshot(room.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found = false
+		for _, candidate := range durable.Members {
+			if candidate.ID == agent.Member.ID {
+				found = true
+				if candidate.Status != status || candidate.DeliveryPaused != paused {
+					t.Fatalf("snapshot status disagrees: %#v", candidate)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("snapshot roster lost active agent")
 		}
 	}
-	overflow := validAgentStatus(room.clock.Now())
-	overflow.Methods[0].MethodID = "fixture.connector/method-overflow"
-	if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, overflow); !errors.Is(err, ErrResourceLimit) {
-		t.Fatalf("33rd lifetime contract = %v", err)
+	check("unknown", false)
+	for _, status := range []string{"idle", "busy", "unavailable", "unknown"} {
+		simplifiedStatus(t, room, agent, status, NativeSupport{Start: true})
+		check(status, false)
 	}
-
-	if _, err := room.repo.CloseSession(room.ctx, agent.Issued.Handle); err != nil {
-		t.Fatal(err)
-	}
-	room.repo.live.mu.Lock()
-	if room.repo.live.statusBytes != 0 {
-		room.repo.live.mu.Unlock()
-		t.Fatalf("closed session retained %d status/contract bytes", room.repo.live.statusBytes)
-	}
-	room.repo.live.mu.Unlock()
-
-	byteAgent := mustAttachAgent(t, room, "contract-byte-budget")
-	first := validAgentStatus(room.clock.Now())
-	first.Methods[0].ArgumentsSchema = json.RawMessage(`{"type":"object","description":"retained contract bytes"}`)
-	if _, err := room.repo.PublishAgentStatus(room.ctx, byteAgent.Issued.Handle, first); err != nil {
-		t.Fatal(err)
-	}
-	empty := validAgentStatus(room.clock.Now())
-	empty.Methods = []AgentMethod{}
-	if _, err := room.repo.PublishAgentStatus(room.ctx, byteAgent.Issued.Handle, empty); err != nil {
-		t.Fatal(err)
-	}
-	second := validAgentStatus(room.clock.Now())
-	second.Methods[0].MethodID = "fixture.connector/second"
-	prepared, err := prepareAgentStatus(byteAgent.Member.ID, second, room.clock.Now(), room.repo.live.config)
+	simplifiedStatus(t, room, agent, "busy", NativeSupport{Start: true})
+	fence, err := room.repo.ManagedFence(room.ctx, ManagedServiceActor{Actor: room.actor}, agent.Member.ID, ManagedFenceRequest{ExpectedRevision: 0, OperationToken: "canonical-pause"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	room.repo.live.mu.Lock()
-	record := room.repo.live.statuses[byteAgent.Member.ID]
-	prospective := room.repo.live.statusBytes - len(record.canonical) - record.contractBytes +
-		len(prepared.canonical) + record.contractBytes + compiledContractBytes(prepared.compiledMethods)
-	room.repo.live.config.MaxStatusBytes = prospective - 1
-	room.repo.live.mu.Unlock()
-	if _, err := room.repo.PublishAgentStatus(room.ctx, byteAgent.Issued.Handle, second); !errors.Is(err, ErrResourceLimit) {
-		t.Fatalf("rotated contract exceeding project byte cap = %v", err)
+	check("busy", true)
+	if _, err := room.repo.CloseSession(room.ctx, agent.Issued.Handle); err != nil {
+		t.Fatal(err)
+	}
+	check("offline", true)
+	if _, err := room.repo.ManagedRelease(room.ctx, ManagedServiceActor{Actor: room.actor}, agent.Member.ID, ManagedFenceRequest{ExpectedRevision: fence.Fence.Revision, OperationToken: "canonical-pause"}); err != nil {
+		t.Fatal(err)
+	}
+	check("offline", false)
+}
+
+func TestAgentStatusAuthenticationAndReplacedSessionCallbacks(t *testing.T) {
+	scheduler := &fakeLiveScheduler{}
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
+	request := validAgentStatus(room.clock.Now())
+	if _, err := room.repo.PublishAgentStatus(room.ctx, room.operator.Handle, request); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("operator published agent evidence: %v", err)
+	}
+	old := mustAttachAgent(t, room, "status-replacement")
+	if _, err := room.repo.PublishAgentStatus(room.ctx, old.Issued.Handle, request); err != nil {
+		t.Fatal(err)
+	}
+	stream, _, err := room.repo.RegisterLive(room.ctx, old.Issued.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.CloseSession(room.ctx, old.Issued.Handle); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stream.Done():
+	default:
+		t.Fatal("old attachment retained live authority")
+	}
+	if _, err := room.repo.PublishAgentStatus(room.ctx, old.Issued.Handle, request); !errors.Is(err, session.ErrSessionClosed) {
+		t.Fatalf("closed attachment published status: %v", err)
+	}
+	if _, _, err := room.repo.RegisterLive(room.ctx, old.Issued.Handle); !errors.Is(err, session.ErrSessionClosed) {
+		t.Fatalf("closed attachment registered stream: %v", err)
+	}
+	reattached := mustAttachAgent(t, room, "status-replacement")
+	if reattached.Member.ID != old.Member.ID {
+		t.Fatal("logical session replacement changed identity")
+	}
+	request.Status = "busy"
+	request.NativeSupport = NativeSupport{Steer: true}
+	if _, err := room.repo.PublishAgentStatus(room.ctx, reattached.Issued.Handle, request); err != nil {
+		t.Fatal(err)
+	}
+	scheduler.Fire(0)
+	current := currentAgentStatus(t, room, old.Member.ID)
+	if current == nil || current.Status != "busy" || current.NativeSupport != request.NativeSupport {
+		t.Fatalf("old attachment callback changed current evidence: %#v", current)
 	}
 }
 
@@ -337,34 +293,51 @@ func TestAgentStatusFreshnessStaleTimerAndProjectByteCap(t *testing.T) {
 	scheduler := &fakeLiveScheduler{}
 	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
 	firstAgent := mustAttachAgent(t, room, "status-freshness")
+	observer, _, err := room.repo.RegisterLive(room.ctx, room.operator.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer room.repo.UnregisterLive(observer)
 	request := validAgentStatus(room.clock.Now())
 	if _, err := room.repo.PublishAgentStatus(room.ctx, firstAgent.Issued.Handle, request); err != nil {
 		t.Fatal(err)
 	}
 	room.clock.Advance(30 * time.Second)
 	replacement := validAgentStatus(room.clock.Now())
-	replacement.Availability.State = "degraded"
+	replacement.Status = "busy"
 	if _, err := room.repo.PublishAgentStatus(room.ctx, firstAgent.Issued.Handle, replacement); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.DrainLive(observer); err != nil {
 		t.Fatal(err)
 	}
 	room.clock.Advance(31 * time.Second)
 	scheduler.Fire(0)
-	if status := currentAgentStatus(t, room, firstAgent.Member.ID); status == nil || status.Availability.State != "degraded" {
+	if status := currentAgentStatus(t, room, firstAgent.Member.ID); status == nil || status.Status != "busy" {
 		t.Fatalf("stale timer overwrote replacement: %#v", status)
+	}
+	if events, err := room.repo.DrainLive(observer); err != nil || len(events) != 0 {
+		t.Fatalf("stale timer published a replacement: %#v, %v", events, err)
 	}
 	if _, err := room.repo.Heartbeat(room.ctx, firstAgent.Issued.Handle); err != nil {
 		t.Fatal(err)
 	}
 	room.clock.Advance(30 * time.Second)
 	scheduler.Fire(1)
-	if status := currentAgentStatus(t, room, firstAgent.Member.ID); status == nil || status.Availability.State != "unknown" || status.WorkState != "unknown" {
+	if status := currentAgentStatus(t, room, firstAgent.Member.ID); status == nil || status.Status != "unknown" || status.Reason != nil {
 		t.Fatalf("freshness did not decay: %#v", status)
+	}
+	if events, err := room.repo.DrainLive(observer); err != nil || len(events) != 1 || events[0].Member.Member.Status != "unknown" || !events[0].Member.Online {
+		t.Fatalf("freshness live projection: %#v, %v", events, err)
+	}
+	if member, err := room.repo.GetMember(room.ctx, firstAgent.Member.ID); err != nil || member.Status != "unknown" || !member.Online {
+		t.Fatalf("stale native evidence changed connectivity: %#v, %v", member, err)
 	}
 
 	beforeTimers := scheduler.Count()
 	oldEvidence := validAgentStatus(room.clock.Now().Add(-DefaultAgentStatusFreshness - time.Second))
 	if status, err := room.repo.PublishAgentStatus(room.ctx, firstAgent.Issued.Handle, oldEvidence); err != nil ||
-		status.Availability.State != "unknown" || status.WorkState != "unknown" {
+		status.Status != "unknown" {
 		t.Fatalf("already stale publication = %#v, %v", status, err)
 	}
 	if scheduler.Count() != beforeTimers {
@@ -642,45 +615,48 @@ func TestLiveTerminalCancellationDismissalAndStatusCleanup(t *testing.T) {
 func TestStatusValidationBounds(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "status-bounds")
-	tooMany := validAgentStatus(room.clock.Now())
-	tooMany.Methods = make([]AgentMethod, 33)
-	for index := range tooMany.Methods {
-		method := validAgentStatus(room.clock.Now()).Methods[0]
-		method.MethodID = fmt.Sprintf("fixture.connector/m%d", index)
-		tooMany.Methods[index] = method
+	cases := []struct {
+		name   string
+		change func(*AgentStatusRequest)
+	}{
+		{"unknown status", func(request *AgentStatusRequest) { request.Status = "blocked" }},
+		{"membership status", func(request *AgentStatusRequest) { request.Status = "active" }},
+		{"human online status", func(request *AgentStatusRequest) { request.Status = "online" }},
+		{"connector offline status", func(request *AgentStatusRequest) { request.Status = "offline" }},
+		{"idle without observation", func(request *AgentStatusRequest) { request.ObservedAt = nil }},
+		{"busy without observation", func(request *AgentStatusRequest) { request.Status = "busy"; request.ObservedAt = nil }},
+		{"zero observation", func(request *AgentStatusRequest) { observed := time.Time{}; request.ObservedAt = &observed }},
+		{"future observation", func(request *AgentStatusRequest) {
+			observed := room.clock.Now().Add(DefaultAgentEvidenceSkew + time.Nanosecond)
+			request.ObservedAt = &observed
+		}},
+		{"unavailable without reason", func(request *AgentStatusRequest) { request.Status = "unavailable" }},
+		{"reason code", func(request *AgentStatusRequest) {
+			request.Reason = &Reason{Code: "Not Safe", Summary: "Native input unavailable."}
+		}},
+		{"empty summary", func(request *AgentStatusRequest) { request.Reason = &Reason{Code: "native_unavailable"} }},
+		{"reason code too long", func(request *AgentStatusRequest) {
+			request.Reason = &Reason{Code: strings.Repeat("x", 65), Summary: "Native input unavailable."}
+		}},
+		{"summary too long", func(request *AgentStatusRequest) {
+			request.Reason = &Reason{Code: "native_unavailable", Summary: strings.Repeat("x", maxAgentDiagnosticBytes+1)}
+		}},
+		{"invalid UTF-8", func(request *AgentStatusRequest) {
+			request.Reason = &Reason{Code: "native_unavailable", Summary: string([]byte{0xff})}
+		}},
 	}
-	tooLargeSchema := validAgentStatus(room.clock.Now())
-	tooLargeSchema.Methods[0].ArgumentsSchema = json.RawMessage(`{"description":"` + strings.Repeat("x", maxAgentSchemaBytes) + `"}`)
-	tooLargeDocument := validAgentStatus(room.clock.Now())
-	tooLargeDocument.Methods = make([]AgentMethod, maxAgentMethods)
-	for index := range tooLargeDocument.Methods {
-		method := validAgentStatus(room.clock.Now()).Methods[0]
-		method.MethodID = fmt.Sprintf("fixture.connector/large%d", index)
-		method.ArgumentsSchema = json.RawMessage(`{"description":"` + strings.Repeat("x", 2500) + `"}`)
-		tooLargeDocument.Methods[index] = method
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			request := validAgentStatus(room.clock.Now())
+			test.change(&request)
+			if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, request); !errors.Is(err, ErrInvalidRequest) {
+				t.Fatalf("invalid canonical publication = %v", err)
+			}
+		})
 	}
-	badReason := validAgentStatus(room.clock.Now())
-	badReason.Availability.ReasonCode = "Not Safe"
-	badAvailability := validAgentStatus(room.clock.Now())
-	badAvailability.Availability.State = "busy"
-	badWork := validAgentStatus(room.clock.Now())
-	badWork.WorkState = "blocked"
-	missingEvidence := validAgentStatus(room.clock.Now())
-	missingEvidence.Availability.EvidenceAt = time.Time{}
-	missingMethods := validAgentStatus(room.clock.Now())
-	missingMethods.Methods = nil
-	badLabel := validAgentStatus(room.clock.Now())
-	badLabel.Methods[0].DisplayLabel = ""
-	badBoundary := validAgentStatus(room.clock.Now())
-	badBoundary.Methods[0].SuccessBoundary = strings.Repeat("x", maxAgentDiagnosticBytes+1)
-	badArgumentsMaximum := validAgentStatus(room.clock.Now())
-	badArgumentsMaximum.Methods[0].MaximumArgumentsBytes = maxAgentArgumentsBytes + 1
-	for index, request := range []AgentStatusRequest{
-		tooMany, tooLargeSchema, tooLargeDocument, badReason, badAvailability, badWork,
-		missingEvidence, missingMethods, badLabel, badBoundary, badArgumentsMaximum,
-	} {
-		if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, request); !errors.Is(err, ErrInvalidRequest) {
-			t.Errorf("bound case %d = %v", index, err)
-		}
+	request := validAgentStatus(room.clock.Now())
+	request.Reason = &Reason{Code: strings.Repeat("x", 64), Summary: strings.Repeat("x", maxAgentDiagnosticBytes)}
+	if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, request); err != nil {
+		t.Fatalf("bounded reason rejected at exact limit: %v", err)
 	}
 }

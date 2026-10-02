@@ -336,6 +336,8 @@ func TestMigrationChecksumAndNewerVersionRejectionWithInjectedFS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mustExec(t, store.DB(), "CREATE TABLE preserved_data(value TEXT NOT NULL) STRICT")
+	mustExec(t, store.DB(), "INSERT INTO preserved_data(value) VALUES('keep this room')")
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -346,6 +348,20 @@ func TestMigrationChecksumAndNewerVersionRejectionWithInjectedFS(t *testing.T) {
 	_, err = OpenWithOptions(testProjectA, path, Options{Migrations: changed})
 	if !errors.Is(err, ErrMigrationChecksum) {
 		t.Fatalf("changed migration error = %v, want ErrMigrationChecksum", err)
+	}
+	// A breaking schema mismatch must leave the old room intact, not reset it,
+	// backfill it, or publish a migration backup as if an upgrade succeeded.
+	if _, err := os.Stat(PreMigrationBackupPath(path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("checksum rejection published a migration backup: %v", err)
+	}
+	preserved, err := OpenWithOptions(testProjectA, path, Options{Migrations: base})
+	if err != nil {
+		t.Fatalf("checksum rejection made the original room unusable: %v", err)
+	}
+	assertSingleText(t, preserved.DB(), "SELECT value FROM preserved_data", "keep this room")
+	assertSingleInt(t, preserved.DB(), "SELECT count(*) FROM schema_migrations", 1)
+	if err := preserved.Close(); err != nil {
+		t.Fatal(err)
 	}
 
 	path = privateDBPath(t)
@@ -700,9 +716,9 @@ VALUES(?, ?)`, messageB, testMemberA)
 		{deliveryB, messageB}, {testDeliveryA, testMessageA},
 	} {
 		mustExec(t, db, `INSERT INTO deliveries(
-delivery_id, message_id, recipient_member_id, method_id, contract_version,
-arguments_json, state, created_at_us, updated_at_us
-) VALUES(?, ?, ?, 'fixture/queue', 1, '{}', 'pending', 2, 2)`,
+delivery_id, message_id, recipient_member_id, priority,
+state, created_at_us, updated_at_us
+) VALUES(?, ?, ?, 'normal', 'pending', 2, 2)`,
 			value.deliveryID, value.messageID, testMemberA)
 	}
 	if err := oldStore.Close(); err != nil {
@@ -947,26 +963,26 @@ VALUES(?, ?)`, testMessageA, testMemberA)
 VALUES(?, ?)`, testMessageA, testMemberA)
 
 	mustExec(t, db, `INSERT INTO deliveries(
-delivery_id, message_id, recipient_member_id, method_id, contract_version,
-arguments_json, state, created_at_us, updated_at_us
-) VALUES(?, ?, ?, 'fixture/queue', 1, '{}', 'pending', 1, 1)`, testDeliveryA, testMessageA, testMemberA)
+delivery_id, message_id, recipient_member_id, priority,
+state, created_at_us, updated_at_us
+) VALUES(?, ?, ?, 'normal', 'pending', 1, 1)`, testDeliveryA, testMessageA, testMemberA)
 	expectConstraint(t, db, `INSERT INTO deliveries(
-delivery_id, message_id, recipient_member_id, method_id, contract_version,
-arguments_json, state, created_at_us, updated_at_us
-) VALUES(?, ?, ?, 'fixture/queue', 1, '{}', 'pending', 1, 1)`, deliveryB, testMessageA, testMemberA)
+delivery_id, message_id, recipient_member_id, priority,
+state, created_at_us, updated_at_us
+) VALUES(?, ?, ?, 'normal', 'pending', 1, 1)`, deliveryB, testMessageA, testMemberA)
 	mustExec(t, db, `UPDATE deliveries SET
 state = 'failed', revision = 2, updated_at_us = 2, terminal_at_us = 2,
 terminal_code = 'unavailable', terminal_summary = 'no effect'
 WHERE delivery_id = ?`, testDeliveryA)
 	mustExec(t, db, `INSERT INTO deliveries(
 delivery_id, message_id, recipient_member_id, predecessor_delivery_id,
-method_id, contract_version, arguments_json, state, created_at_us, updated_at_us
-) VALUES(?, ?, ?, ?, 'fixture/queue', 1, '{}', 'pending', 3, 3)`,
+priority, state, created_at_us, updated_at_us
+) VALUES(?, ?, ?, ?, 'normal', 'pending', 3, 3)`,
 		deliveryC, testMessageA, testMemberA, testDeliveryA)
 	expectConstraint(t, db, `INSERT INTO deliveries(
 delivery_id, message_id, recipient_member_id, predecessor_delivery_id,
-method_id, contract_version, arguments_json, state, created_at_us, updated_at_us
-) VALUES(?, ?, ?, ?, 'fixture/queue', 1, '{}', 'pending', 3, 3)`,
+priority, state, created_at_us, updated_at_us
+) VALUES(?, ?, ?, ?, 'normal', 'pending', 3, 3)`,
 		deliveryD, testMessageA, testMemberA, testDeliveryA)
 
 	digest := make([]byte, 32)

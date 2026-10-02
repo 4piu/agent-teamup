@@ -14,17 +14,14 @@ import (
 )
 
 type preparedRedeliveryRequest struct {
-	arguments json.RawMessage
-	digest    [sha256.Size]byte
+	digest [sha256.Size]byte
 }
 
 type canonicalRedeliveryRequest struct {
-	MessageID             string          `json:"message_id"`
-	RecipientMemberID     string          `json:"recipient_member_id"`
-	PredecessorDeliveryID string          `json:"predecessor_delivery_id"`
-	MethodID              string          `json:"method_id"`
-	ContractVersion       int64           `json:"contract_version"`
-	Arguments             json.RawMessage `json:"arguments"`
+	MessageID             string `json:"message_id"`
+	RecipientMemberID     string `json:"recipient_member_id"`
+	PredecessorDeliveryID string `json:"predecessor_delivery_id"`
+	Priority              string `json:"priority"`
 }
 
 type redeliveryActor struct {
@@ -42,6 +39,9 @@ func (r *Repository) RedeliverDelivery(
 	messageID string,
 	request RedeliveryRequest,
 ) (RedeliveryResult, error) {
+	if request.Priority == "" {
+		request.Priority = "normal"
+	}
 	prepared, err := prepareRedeliveryRequest(messageID, request)
 	if err != nil {
 		return RedeliveryResult{}, err
@@ -81,6 +81,13 @@ func (r *Repository) RedeliverDelivery(
 		if _, deleting := r.deletingChannels[channelID]; deleting {
 			return ErrChannelBusy
 		}
+		var channelStatus string
+		if err := tx.QueryRowContext(ctx, "SELECT status FROM channels WHERE channel_id=?", channelID).Scan(&channelStatus); err != nil {
+			return err
+		}
+		if channelStatus != "active" {
+			return ErrChannelArchived
+		}
 		if authorized.kind != "operator" && authorized.memberID != senderMemberID {
 			return ErrForbidden
 		}
@@ -106,28 +113,10 @@ func (r *Repository) RedeliverDelivery(
 			return err
 		}
 
-		if err := rejectManagedFenceTx(ctx, tx, request.RecipientMemberID); err != nil {
+		if err := requireActiveAgentMemberTx(ctx, tx, request.RecipientMemberID); err != nil {
 			return err
 		}
-		recipient, err := r.onlineRedeliveryRecipientTx(ctx, tx, request.RecipientMemberID)
-		if err != nil {
-			return err
-		}
-		contract, supported := r.live.currentMethodContract(
-			recipient.memberID, recipient.sessionID, request.Method.ID,
-			request.Method.ContractVersion, r.now(),
-		)
-		if !supported {
-			return fmt.Errorf("%w: method is not currently supported by member: %s",
-				ErrInvalidRequest, recipient.memberID)
-		}
-		if _, err := validateContractObject(
-			prepared.arguments, contract.method.MaximumArgumentsBytes, contract.arguments,
-		); err != nil {
-			return fmt.Errorf("%w: arguments do not satisfy the method contract for member %s: %v",
-				ErrInvalidRequest, recipient.memberID, err)
-		}
-		recipient.contract = contract
+		recipient := onlineAgentRecipient{memberID: request.RecipientMemberID}
 		if err := r.enforcePendingDeliveryLimits(ctx, tx, []onlineAgentRecipient{recipient}); err != nil {
 			return err
 		}
@@ -136,16 +125,28 @@ func (r *Repository) RedeliverDelivery(
 		}
 
 		now := r.now().UnixMicro()
+		dispatch, why, err := r.admissionConditionTx(ctx, tx, recipient.memberID, request.Priority)
+		if err != nil {
+			return err
+		}
+		var reasonJSON any
+		if why != nil {
+			data, err := json.Marshal(why)
+			if err != nil {
+				return err
+			}
+			reasonJSON = string(data)
+		}
 		deliveryID, err := r.generateID("del")
 		if err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO deliveries(
 delivery_id, message_id, recipient_member_id, predecessor_delivery_id,
-method_id, contract_version, arguments_json, state, created_at_us, updated_at_us
-) VALUES(?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+priority, state, dispatch_mode, pending_reason_json, created_at_us, updated_at_us
+) VALUES(?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
 			deliveryID, messageID, request.RecipientMemberID, request.PredecessorDeliveryID,
-			request.Method.ID, request.Method.ContractVersion, string(prepared.arguments), now, now)
+			request.Priority, dispatch, reasonJSON, now, now)
 		if err != nil {
 			if latest, found, lookupErr := r.loadSuccessorTailTx(ctx, tx, predecessor.ID); lookupErr == nil && found {
 				return &DeliveryNotLatestError{
@@ -196,28 +197,22 @@ func prepareRedeliveryRequest(messageID string, request RedeliveryRequest) (prep
 	if err := validateIdempotencyKey(request.IdempotencyKey); err != nil {
 		return preparedRedeliveryRequest{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
-	if len(request.Method.ID) < 3 || len(request.Method.ID) > 200 ||
-		!methodIDPattern.MatchString(request.Method.ID) {
-		return preparedRedeliveryRequest{}, fmt.Errorf("%w: invalid delivery method ID", ErrInvalidRequest)
+	if request.Method.ID != "" || request.Method.ContractVersion != 0 || len(request.Method.Arguments) != 0 {
+		return preparedRedeliveryRequest{}, fmt.Errorf("%w: sender-selected methods are unsupported", ErrInvalidRequest)
 	}
-	if request.Method.ContractVersion <= 0 {
-		return preparedRedeliveryRequest{}, fmt.Errorf("%w: delivery contract version must be positive", ErrInvalidRequest)
-	}
-	arguments, err := canonicalJSONObject(request.Method.Arguments, maxMethodArguments, true)
-	if err != nil {
-		return preparedRedeliveryRequest{}, fmt.Errorf("%w: invalid delivery arguments: %v", ErrInvalidRequest, err)
+	if request.Priority != "normal" && request.Priority != "priority" {
+		return preparedRedeliveryRequest{}, ErrInvalidRequest
 	}
 	encoded, err := json.Marshal(canonicalRedeliveryRequest{
 		MessageID: messageID, RecipientMemberID: request.RecipientMemberID,
 		PredecessorDeliveryID: request.PredecessorDeliveryID,
-		MethodID:              request.Method.ID, ContractVersion: request.Method.ContractVersion,
-		Arguments: arguments,
+		Priority:              request.Priority,
 	})
 	if err != nil {
 		return preparedRedeliveryRequest{}, fmt.Errorf("canonicalize redelivery request: %w", err)
 	}
 	return preparedRedeliveryRequest{
-		arguments: arguments, digest: sha256.Sum256(encoded),
+		digest: sha256.Sum256(encoded),
 	}, nil
 }
 
@@ -295,43 +290,6 @@ WHERE project_id = ? AND actor_scope = ? AND operation = 'delivery.redeliver'
 	}
 	delivery, _, err := loadDeliveryExecutionTx(ctx, tx, deliveryID)
 	return RedeliveryResult{Delivery: delivery}, true, err
-}
-
-func (r *Repository) onlineRedeliveryRecipientTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	memberID string,
-) (onlineAgentRecipient, error) {
-	var kind, status string
-	var currentSession sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT m.kind, m.status, a.current_session_id
-FROM members m LEFT JOIN agent_members a ON a.member_id = m.member_id
-WHERE m.member_id = ?`, memberID).Scan(&kind, &status, &currentSession)
-	if errors.Is(err, sql.ErrNoRows) {
-		return onlineAgentRecipient{}, ErrNotFound
-	}
-	if err != nil {
-		return onlineAgentRecipient{}, fmt.Errorf("load redelivery recipient: %w", err)
-	}
-	if status != string(MemberActive) {
-		return onlineAgentRecipient{}, ErrMemberDismissed
-	}
-	if kind != string(MemberAgent) || !currentSession.Valid {
-		return onlineAgentRecipient{}, ErrAgentOffline
-	}
-	var online bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
-SELECT 1 FROM logical_sessions
-WHERE session_id = ? AND server_instance_id = ? AND role = 'agent'
-  AND acting_member_id = ? AND status = 'active' AND expires_at_us > ?
-)`, currentSession.String, r.sessions.ServerInstanceID(), memberID,
-		r.now().UnixMicro()).Scan(&online); err != nil {
-		return onlineAgentRecipient{}, fmt.Errorf("classify redelivery recipient presence: %w", err)
-	}
-	if !online {
-		return onlineAgentRecipient{}, ErrAgentOffline
-	}
-	return onlineAgentRecipient{memberID: memberID, sessionID: currentSession.String}, nil
 }
 
 func (r *Repository) loadSuccessorTailTx(

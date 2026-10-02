@@ -35,15 +35,17 @@ type Repository struct {
 	wroteEvent                 bool
 	pendingTerminals           map[string]session.Session
 	deliveryListAfterWatermark func()
-	executionContracts         map[string]executionContract
 	rates                      *commandRateLimiter
 	drainRequested             atomic.Bool
 	draining                   bool
 	executionChanged           chan struct{}
 	deletingChannels           map[string]struct{}
+	sendWaitTimeout            time.Duration
+	messageReadAfterEnvelope   func()
 }
 
-func (r *Repository) ProjectID() string { return r.store.ProjectID() }
+func (r *Repository) ProjectID() string              { return r.store.ProjectID() }
+func (r *Repository) SendWaitTimeout() time.Duration { return r.sendWaitTimeout }
 
 // NotifyDurableEventCommitted wakes event-stream readers after another
 // repository has atomically committed a row to the shared durable event log.
@@ -63,6 +65,12 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 	}
 	if config.Entropy == nil {
 		config.Entropy = rand.Reader
+	}
+	if config.SendWaitTimeout == 0 {
+		config.SendWaitTimeout = 20 * time.Second
+	}
+	if config.SendWaitTimeout < 0 {
+		return nil, errors.New("send wait timeout must be positive")
 	}
 	config.Limits = normalizeLimits(config.Limits)
 	config.RateLimits = normalizeRateLimits(config.RateLimits)
@@ -86,10 +94,11 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 		entropy: config.Entropy, limits: config.Limits,
 		live: live, pendingTerminals: make(map[string]session.Session),
 		deliveryListAfterWatermark: config.DeliveryListAfterWatermark,
-		executionContracts:         make(map[string]executionContract),
 		rates:                      newCommandRateLimiter(config.RateLimits),
 		executionChanged:           make(chan struct{}, 1),
 		deletingChannels:           make(map[string]struct{}),
+		sendWaitTimeout:            config.SendWaitTimeout,
+		messageReadAfterEnvelope:   config.MessageReadAfterEnvelope,
 	}
 	if err := repository.reconcileStartup(ctx); err != nil {
 		return nil, err
@@ -397,7 +406,6 @@ WHERE a.member_id = ?`, actor.MemberID).Scan(&profile, &currentSession, &memberS
 func (r *Repository) reconcileStartup(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var resolved []string
 	err := r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
 		now := r.now().UnixMicro()
 		rows, err := tx.QueryContext(ctx, `SELECT session_id, role, acting_member_id
@@ -421,7 +429,7 @@ FROM logical_sessions WHERE status = 'active' ORDER BY session_id`)
 		if err := rows.Close(); err != nil {
 			return fmt.Errorf("close stale session rows: %w", err)
 		}
-		resolved, err = r.resolveExecutingDeliveriesQuery(ctx, tx, now, "server_restart", Actor{},
+		_, err = r.resolveExecutingDeliveriesQuery(ctx, tx, now, "server_restart", Actor{},
 			`SELECT d.delivery_id, d.revision FROM deliveries d
 JOIN logical_sessions s ON s.session_id = d.executing_session_id
 WHERE d.state = 'executing' AND s.status = 'active' ORDER BY d.delivery_id`)
@@ -453,6 +461,5 @@ WHERE session_id = ? AND status = 'active'`, now, item.id); err != nil {
 	if err != nil {
 		return err
 	}
-	r.deleteExecutionContracts(resolved)
 	return nil
 }

@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -65,7 +66,7 @@ func (r *Repository) ListDeliveries(ctx context.Context, filter DeliveryFilter) 
 	defer tx.Rollback() //nolint:errcheck
 	var watermark int64
 	if err := tx.QueryRowContext(ctx,
-		"SELECT coalesce(max(sequence), 0) FROM delivery_creation_sequences",
+		"SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'delivery_creation_sequences'), 0)",
 	).Scan(&watermark); err != nil {
 		return DeliveryPage{}, fmt.Errorf("read delivery creation watermark: %w", err)
 	}
@@ -137,31 +138,36 @@ func validDeliveryState(state DeliveryState) bool {
 }
 
 const deliverySelect = `SELECT d.delivery_id, cs.sequence, d.message_id,
-d.recipient_member_id, d.predecessor_delivery_id, d.method_id,
-d.contract_version, d.arguments_json, d.state, d.revision,
+d.recipient_member_id, d.predecessor_delivery_id, d.priority,
+d.pending_reason_json, d.state, d.revision,
 d.created_at_us, d.updated_at_us, d.started_at_us, d.terminal_at_us,
 d.terminal_code, d.terminal_summary, d.result_json
 FROM deliveries d
-JOIN delivery_creation_sequences cs ON cs.delivery_id = d.delivery_id`
+JOIN delivery_creation_sequences cs ON cs.delivery_id = d.delivery_id
+JOIN messages m ON m.message_id = d.message_id`
 
 func scanDelivery(row rowScanner) (Delivery, error) {
 	var value Delivery
 	var predecessor, terminalCode, terminalSummary, result sql.NullString
-	var arguments string
+	var pendingReason sql.NullString
 	var state string
 	var createdAt, updatedAt int64
 	var startedAt, terminalAt sql.NullInt64
 	if err := row.Scan(
 		&value.ID, &value.CreationSequence, &value.MessageID,
-		&value.RecipientMemberID, &predecessor, &value.MethodID,
-		&value.ContractVersion, &arguments, &state, &value.Revision,
+		&value.RecipientMemberID, &predecessor, &value.Priority,
+		&pendingReason, &state, &value.Revision,
 		&createdAt, &updatedAt, &startedAt, &terminalAt,
 		&terminalCode, &terminalSummary, &result,
 	); err != nil {
 		return Delivery{}, err
 	}
 	value.PredecessorDeliveryID = predecessor.String
-	value.Arguments = []byte(arguments)
+	if pendingReason.Valid {
+		if err := json.Unmarshal([]byte(pendingReason.String), &value.Reason); err != nil {
+			return Delivery{}, err
+		}
+	}
 	value.State = DeliveryState(state)
 	if !validDeliveryState(value.State) {
 		return Delivery{}, fmt.Errorf("%w: invalid stored delivery state %q", ErrInvariant, state)
@@ -176,6 +182,9 @@ func scanDelivery(row rowScanner) (Delivery, error) {
 	}
 	value.TerminalCode = terminalCode.String
 	value.TerminalSummary = terminalSummary.String
+	if value.TerminalCode != "" && value.State != DeliverySucceeded {
+		value.Reason = reason(value.TerminalCode, value.TerminalSummary)
+	}
 	if result.Valid {
 		value.Result = []byte(result.String)
 	}

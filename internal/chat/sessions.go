@@ -58,11 +58,14 @@ func (r *Repository) IssueAgentSession(ctx context.Context, request AgentSession
 		if err != nil {
 			return err
 		}
-		if member.Status == MemberDismissed {
+		if member.Membership == MemberDismissed {
 			return ErrMemberDismissed
 		}
 		if member.CurrentSessionID != "" {
 			return ErrMemberAlreadyOnline
+		}
+		if err := r.authorizeControlAttachmentTx(ctx, tx, member.ID, request.ManagedOwner); err != nil {
+			return err
 		}
 		issued, err = r.sessions.Issue(session.IssueRequest{Role: session.RoleAgent, ActingMemberID: member.ID})
 		if err != nil {
@@ -267,7 +270,6 @@ WHERE s.server_instance_id = ? AND s.status = 'active' AND s.expires_at_us > ?
 func (r *Repository) ShutdownSessions(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var resolvedDeliveryIDs []string
 	err := r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
 		now := r.now().UnixMicro()
 		rows, err := tx.QueryContext(ctx, `SELECT session_id, role, acting_member_id
@@ -293,7 +295,7 @@ ORDER BY session_id`,
 		if err := rows.Close(); err != nil {
 			return fmt.Errorf("close shutdown session rows: %w", err)
 		}
-		resolvedDeliveryIDs, err = r.resolveExecutingDeliveriesQuery(ctx, tx, now, "server_shutdown", Actor{},
+		_, err = r.resolveExecutingDeliveriesQuery(ctx, tx, now, "server_shutdown", Actor{},
 			`SELECT d.delivery_id, d.revision FROM deliveries d
 JOIN logical_sessions s ON s.session_id = d.executing_session_id
 WHERE d.state = 'executing' AND s.status = 'active' AND s.server_instance_id = ?
@@ -326,7 +328,6 @@ WHERE session_id = ? AND status = 'active'`, now, item.id); err != nil {
 	if err != nil {
 		return err
 	}
-	r.deleteExecutionContracts(resolvedDeliveryIDs)
 	r.live.allOffline()
 	r.live.cancelAll()
 	return nil
@@ -349,7 +350,6 @@ func (r *Repository) flushPendingTerminals(ctx context.Context) error {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	var resolvedDeliveryIDs []string
 	err := r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
 		resolutions := make(map[string]sessionDeliveryResolution, len(ids))
 		for _, id := range ids {
@@ -363,13 +363,12 @@ func (r *Repository) flushPendingTerminals(ctx context.Context) error {
 			}
 		}
 		var err error
-		resolvedDeliveryIDs, err = r.resolveExecutingDeliveriesForSessions(ctx, tx, resolutions, Actor{})
+		_, err = r.resolveExecutingDeliveriesForSessions(ctx, tx, resolutions, Actor{})
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	r.deleteExecutionContracts(resolvedDeliveryIDs)
 	for _, id := range ids {
 		delete(r.pendingTerminals, id)
 	}

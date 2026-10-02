@@ -15,11 +15,7 @@ func TestDrainGatesOrdinaryMutationsWithoutRenewalOrRateChargeAndAllowsFinish(t 
 	}})
 	fixture := newPendingDeliveryFixture(t, room, "drain-gate", nil)
 	queued := sendPendingToAttachedAgent(t, room, fixture.agent, "drain-gate-queued")
-	started, err := room.repo.StartDelivery(room.ctx, fixture.agent.Issued.Handle,
-		fixture.delivery.ID, StartDeliveryRequest{ExpectedRevision: 1})
-	if err != nil || started.Delivery.State != DeliveryExecuting {
-		t.Fatalf("start = %#v, %v", started, err)
-	}
+	input := simplifiedStart(t, room, fixture.agent, "drain-start", "live", fixture.delivery.ID)
 	before, err := room.repo.LookupSession(room.ctx, fixture.agent.Issued.Handle)
 	if err != nil {
 		t.Fatal(err)
@@ -55,8 +51,7 @@ func TestDrainGatesOrdinaryMutationsWithoutRenewalOrRateChargeAndAllowsFinish(t 
 		t.Fatalf("rejected message changed create-rate bucket: before=%#v after=%#v", rateBefore, got)
 	}
 	commandBefore := room.repo.rates.commandAgents[fixture.agent.Member.ID]
-	if _, err := room.repo.StartDelivery(room.ctx, fixture.agent.Issued.Handle,
-		queued.ID, StartDeliveryRequest{ExpectedRevision: 1}); !errors.Is(err, ErrServerStopping) {
+	if _, err := room.repo.StartDeliveryInput(room.ctx, ActorFromSession(fixture.agent.Issued.Session), StartDeliveryInputRequest{IdempotencyKey: "drain-queued", Kind: "live", DeliveryID: queued.ID, ExpectedRevision: 1}); !errors.Is(err, ErrServerStopping) {
 		t.Fatalf("start during drain = %v", err)
 	}
 	if got := room.repo.rates.commandAgents[fixture.agent.Member.ID]; got != commandBefore {
@@ -77,10 +72,9 @@ func TestDrainGatesOrdinaryMutationsWithoutRenewalOrRateChargeAndAllowsFinish(t 
 	waitContext, cancelWait := context.WithTimeout(room.ctx, time.Second)
 	defer cancelWait()
 	go func() { waitResult <- room.repo.WaitForNoExecuting(waitContext) }()
-	finish := FinishDeliveryRequest{ExpectedRevision: 2, Outcome: DeliverySucceeded,
-		Code: "done", Summary: "The effect completed during server drain."}
-	finished, err := room.repo.FinishDelivery(room.ctx, fixture.agent.Issued.Handle, fixture.delivery.ID, finish)
-	if err != nil || finished.Delivery.State != DeliverySucceeded {
+	finish := FinishDeliveryInputRequest{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted"}
+	finished, err := room.repo.FinishDeliveryInput(room.ctx, ActorFromSession(fixture.agent.Issued.Session), input.ID, finish)
+	if err != nil || finished.Input.Receipt.Outcome != "succeeded" {
 		t.Fatalf("finish during drain = %#v, %v", finished, err)
 	}
 	if err := <-waitResult; err != nil {
@@ -90,7 +84,7 @@ func TestDrainGatesOrdinaryMutationsWithoutRenewalOrRateChargeAndAllowsFinish(t 
 		t.Fatal(err)
 	}
 	stable, err := room.repo.GetDelivery(room.ctx, fixture.delivery.ID)
-	if err != nil || stable.State != DeliverySucceeded || stable.TerminalCode != "done" {
+	if err != nil || stable.State != DeliverySucceeded || stable.TerminalCode != "accepted" {
 		t.Fatalf("shutdown changed winning finish = %#v, %v", stable, err)
 	}
 }
@@ -168,10 +162,7 @@ func TestFinishAndDrainDeadlineHaveOneDurableWinner(t *testing.T) {
 	for attempt := 0; attempt < 20; attempt++ {
 		room := newRoomFixture(t)
 		fixture := newPendingDeliveryFixture(t, room, "drain-race", nil)
-		if _, err := room.repo.StartDelivery(room.ctx, fixture.agent.Issued.Handle,
-			fixture.delivery.ID, StartDeliveryRequest{ExpectedRevision: 1}); err != nil {
-			t.Fatal(err)
-		}
+		input := simplifiedStart(t, room, fixture.agent, "drain-race-input", "live", fixture.delivery.ID)
 		room.repo.BeginDrain()
 		start := make(chan struct{})
 		var wait sync.WaitGroup
@@ -179,9 +170,7 @@ func TestFinishAndDrainDeadlineHaveOneDurableWinner(t *testing.T) {
 		go func() {
 			defer wait.Done()
 			<-start
-			_, _ = room.repo.FinishDelivery(room.ctx, fixture.agent.Issued.Handle, fixture.delivery.ID,
-				FinishDeliveryRequest{ExpectedRevision: 2, Outcome: DeliverySucceeded,
-					Code: "done", Summary: "The effect boundary completed."})
+			_, _ = room.repo.FinishDeliveryInput(room.ctx, ActorFromSession(fixture.agent.Issued.Session), input.ID, FinishDeliveryInputRequest{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted"})
 		}()
 		go func() {
 			defer wait.Done()

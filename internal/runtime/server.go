@@ -414,7 +414,8 @@ func (server *childServer) initializeDomain() error {
 	if paths.SocketPath != server.socketPath || paths.LifecycleLock != server.lockPath || paths.DescriptorPath != server.descriptorPath {
 		return errors.New("internal server paths do not match resolved project paths")
 	}
-	if _, err := readConfig(filepath.Join(paths.ConfigDir, "config.json")); err != nil {
+	config, err := readConfig(filepath.Join(paths.ConfigDir, "config.json"))
+	if err != nil {
 		return fmt.Errorf("read project config: %w", err)
 	}
 	store, err := storage.Open(server.projectID, filepath.Join(paths.DataDir, "room.sqlite3"))
@@ -426,7 +427,9 @@ func (server *childServer) initializeDomain() error {
 		_ = store.Close()
 		return fmt.Errorf("create logical-session manager: %w", err)
 	}
-	repository, err := chat.New(context.Background(), store, manager, chat.Config{})
+	repository, err := chat.New(context.Background(), store, manager, chat.Config{
+		SendWaitTimeout: time.Duration(config.SendWaitTimeoutMS) * time.Millisecond,
+	})
 	if err != nil {
 		_ = store.Close()
 		return fmt.Errorf("create chat repository: %w", err)

@@ -40,20 +40,18 @@ type liveHub struct {
 }
 
 type liveMemberState struct {
+	member    Member
 	online    bool
 	sessionID string
 	active    bool
 }
 
 type agentStatusRecord struct {
-	sessionID      string
-	publication    uint64
-	current        CurrentAgentStatus
-	canonical      []byte
-	contracts      map[string]compiledAgentMethod
-	contractBytes  int
-	currentMethods map[string]compiledAgentMethod
-	timer          LiveTimer
+	sessionID   string
+	publication uint64
+	current     CurrentAgentStatus
+	canonical   []byte
+	timer       LiveTimer
 }
 
 type bufferedLiveEvent struct {
@@ -112,17 +110,21 @@ func newLiveHub(clock Clock, config LiveConfig) (*liveHub, error) {
 	}, nil
 }
 
-func (hub *liveHub) replaceMember(memberID string, online bool, sessionID string, active bool) {
+func (hub *liveHub) replaceMember(memberID string, online bool, sessionID string, active bool, metadata ...Member) {
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
 	prior, existed := hub.members[memberID]
-	hub.members[memberID] = liveMemberState{online: online, sessionID: sessionID, active: active}
+	member := prior.member
+	if len(metadata) > 0 {
+		member = metadata[0]
+	}
+	hub.members[memberID] = liveMemberState{online: online, sessionID: sessionID, active: active, member: member}
 	removedStatus := false
 	if status := hub.statuses[memberID]; status != nil && (!online || status.sessionID != sessionID) {
 		hub.removeStatusLocked(memberID)
 		removedStatus = true
 	}
-	if !existed || prior.online != online || prior.sessionID != sessionID || prior.active != active || removedStatus {
+	if !existed || prior.online != online || prior.sessionID != sessionID || prior.active != active || prior.member.DeliveryPaused != member.DeliveryPaused || prior.member.Revision != member.Revision || prior.member.ControlMode != member.ControlMode || removedStatus {
 		member := hub.memberProjectionLocked(memberID)
 		hub.emitLocked(LiveEvent{Kind: "live.member", Member: &member})
 	}
@@ -141,33 +143,11 @@ func (hub *liveHub) publishStatus(memberID, sessionID string, prepared preparedA
 			return CurrentAgentStatus{}, ErrSessionFence
 		}
 	}
-	contracts := make(map[string]compiledAgentMethod, maxAgentMethods)
-	if current != nil {
-		for key, method := range current.contracts {
-			contracts[key] = method
-		}
-	}
-	for key, method := range prepared.compiledMethods {
-		if prior, exists := contracts[key]; exists {
-			if !equalAgentMethodContract(prior.method, method.method) {
-				return CurrentAgentStatus{}, fmt.Errorf("%w: current agent method contract changed", ErrConflict)
-			}
-			// Reuse the first compiled contract. Canonically equal publications do
-			// not need to retain another compiled schema graph.
-			prepared.compiledMethods[key] = prior
-			continue
-		}
-		if len(contracts) >= maxAgentMethods {
-			return CurrentAgentStatus{}, fmt.Errorf("%w: current session method contract cache exceeds %d", ErrResourceLimit, maxAgentMethods)
-		}
-		contracts[key] = method
-	}
 	oldBytes := 0
 	if current != nil {
-		oldBytes = len(current.canonical) + current.contractBytes
+		oldBytes = len(current.canonical)
 	}
-	contractBytes := compiledContractBytes(contracts)
-	newBytes := len(prepared.canonical) + contractBytes
+	newBytes := len(prepared.canonical)
 	if hub.statusBytes-oldBytes+newBytes > hub.config.MaxStatusBytes {
 		return CurrentAgentStatus{}, fmt.Errorf("%w: project agent-status bytes exceed %d", ErrResourceLimit, hub.config.MaxStatusBytes)
 	}
@@ -179,8 +159,6 @@ func (hub *liveHub) publishStatus(memberID, sessionID string, prepared preparedA
 	record := &agentStatusRecord{
 		sessionID: sessionID, publication: publication,
 		current: cloneCurrentAgentStatus(prepared.status), canonical: append([]byte(nil), prepared.canonical...),
-		contracts: contracts, contractBytes: contractBytes,
-		currentMethods: cloneCompiledMethodMap(prepared.compiledMethods),
 	}
 	hub.statuses[memberID] = record
 	hub.statusBytes = hub.statusBytes - oldBytes + newBytes
@@ -193,54 +171,6 @@ func (hub *liveHub) publishStatus(memberID, sessionID string, prepared preparedA
 	projection := hub.memberProjectionLocked(memberID)
 	hub.emitLocked(LiveEvent{Kind: "live.member", Member: &projection})
 	return cloneCurrentAgentStatus(record.current), nil
-}
-
-// currentMethodContract returns a private compiled contract only when the
-// method is in the same current, fresh, fenced session advertisement. Agent
-// availability and work state deliberately do not participate in support.
-func (hub *liveHub) currentMethodContract(
-	memberID, sessionID, methodID string,
-	contractVersion int64,
-	at time.Time,
-) (compiledAgentMethod, bool) {
-	hub.mu.Lock()
-	defer hub.mu.Unlock()
-	member, ok := hub.members[memberID]
-	if !ok || !member.active || !member.online || member.sessionID != sessionID {
-		return compiledAgentMethod{}, false
-	}
-	record := hub.statuses[memberID]
-	if record == nil || record.sessionID != sessionID || !at.UTC().Before(record.current.FreshUntil) {
-		return compiledAgentMethod{}, false
-	}
-	method, ok := record.currentMethods[agentMethodKey(methodID, contractVersion)]
-	if !ok {
-		return compiledAgentMethod{}, false
-	}
-	return cloneCompiledAgentMethod(method), true
-}
-
-func cloneCompiledMethodMap(input map[string]compiledAgentMethod) map[string]compiledAgentMethod {
-	result := make(map[string]compiledAgentMethod, len(input))
-	for key, method := range input {
-		result[key] = cloneCompiledAgentMethod(method)
-	}
-	return result
-}
-
-func cloneCompiledAgentMethod(input compiledAgentMethod) compiledAgentMethod {
-	result := input
-	result.method.ArgumentsSchema = append([]byte(nil), input.method.ArgumentsSchema...)
-	result.method.ResultSchema = append([]byte(nil), input.method.ResultSchema...)
-	return result
-}
-
-func compiledContractBytes(input map[string]compiledAgentMethod) int {
-	total := 0
-	for _, method := range input {
-		total += method.bytes
-	}
-	return total
 }
 
 func (hub *liveHub) expireStatus(memberID, sessionID string, publication uint64) {
@@ -257,7 +187,7 @@ func (hub *liveHub) expireStatus(memberID, sessionID string, publication uint64)
 			func() { hub.expireStatus(memberID, sessionID, publication) })
 		return
 	}
-	if record.current.Availability.State == "unknown" && record.current.WorkState == "unknown" {
+	if record.current.Status == "unknown" {
 		return
 	}
 	decayAgentStatus(&record.current)
@@ -266,8 +196,8 @@ func (hub *liveHub) expireStatus(memberID, sessionID string, publication uint64)
 }
 
 func decayAgentStatus(status *CurrentAgentStatus) {
-	status.Availability.State = "unknown"
-	status.WorkState = "unknown"
+	status.Status = "unknown"
+	status.Reason = nil
 }
 
 func (hub *liveHub) removeStatusLocked(memberID string) {
@@ -275,7 +205,7 @@ func (hub *liveHub) removeStatusLocked(memberID string) {
 		if record.timer != nil {
 			record.timer.Stop()
 		}
-		hub.statusBytes -= len(record.canonical) + record.contractBytes
+		hub.statusBytes -= len(record.canonical)
 		delete(hub.statuses, memberID)
 	}
 }
@@ -304,10 +234,29 @@ func (hub *liveHub) allOffline() {
 
 func (hub *liveHub) memberProjectionLocked(memberID string) LiveMember {
 	state := hub.members[memberID]
-	member := LiveMember{MemberID: memberID, Online: state.online && state.active}
+	canonical := state.member
+	canonical.ID = memberID
+	canonical.Online = state.online && state.active
+	canonical.Status = "offline"
+	canonical.Reason = nil
+	canonical.ObservedAt = nil
+	if canonical.Online {
+		if canonical.Kind == MemberHuman {
+			canonical.Status = "online"
+		} else {
+			canonical.Status = "unknown"
+		}
+	}
+	member := LiveMember{MemberID: memberID, Online: canonical.Online, Member: canonical}
 	if record := hub.statuses[memberID]; record != nil && member.Online && record.sessionID == state.sessionID {
 		status := cloneCurrentAgentStatus(record.current)
+		if !hub.clock.Now().UTC().Before(status.FreshUntil) {
+			decayAgentStatus(&status)
+		}
 		member.AgentStatus = &status
+		member.Member.Status = status.Status
+		member.Member.Reason = cloneReason(status.Reason)
+		member.Member.ObservedAt = status.ObservedAt
 	}
 	return member
 }
@@ -519,15 +468,10 @@ func cloneLiveEvent(event LiveEvent) LiveEvent {
 
 func cloneCurrentAgentStatus(status CurrentAgentStatus) CurrentAgentStatus {
 	result := status
-	if status.Availability.RetryAt != nil {
-		retryAt := *status.Availability.RetryAt
-		result.Availability.RetryAt = &retryAt
-	}
-	result.Methods = make([]AgentMethod, len(status.Methods))
-	for index, method := range status.Methods {
-		result.Methods[index] = method
-		result.Methods[index].ArgumentsSchema = append([]byte(nil), method.ArgumentsSchema...)
-		result.Methods[index].ResultSchema = append([]byte(nil), method.ResultSchema...)
+	result.Reason = cloneReason(status.Reason)
+	if status.ObservedAt != nil {
+		t := *status.ObservedAt
+		result.ObservedAt = &t
 	}
 	return result
 }

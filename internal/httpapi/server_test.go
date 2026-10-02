@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/session"
@@ -42,7 +43,7 @@ func newAPIFixtureWithSessionConfig(t *testing.T, policy AgentBootstrapPolicy, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	repository, err := chat.New(context.Background(), store, manager, chat.Config{})
+	repository, err := chat.New(context.Background(), store, manager, chat.Config{SendWaitTimeout: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +272,7 @@ func TestRoomResourcesMessageReplayAndOwnInbox(t *testing.T) {
 		t.Fatalf("missing instruction revision status=%d body=%s", missingInstructionRevision.Code, missingInstructionRevision.Body.String())
 	}
 
-	body := `{"channel_id":"` + globalID + `","recipient_member_ids":["` + humanID + `"],"importance":"normal","content":{"format":"text/plain","text":"hello"}}`
+	body := `{"channel_id":"` + globalID + `","recipient_member_ids":["` + humanID + `"],"priority":"normal","content":{"format":"text/plain","text":"hello"}}`
 	headers := map[string]string{"Idempotency-Key": "message-1"}
 	message := fixture.request(http.MethodPost, "/v1/messages", body, handle, headers)
 	if message.Code != http.StatusCreated {
@@ -324,12 +325,12 @@ func TestRoomResourcesMessageReplayAndOwnInbox(t *testing.T) {
 	if cannotSend.Code != http.StatusForbidden {
 		t.Fatalf("unattached send status=%d body=%s", cannotSend.Code, cannotSend.Body.String())
 	}
-	nullSelector := strings.Replace(body, `"importance":"normal"`, `"selector_provenance":null,"importance":"normal"`, 1)
+	nullSelector := strings.Replace(body, `"priority":"normal"`, `"selector_provenance":null,"priority":"normal"`, 1)
 	acceptedNull := fixture.request(http.MethodPost, "/v1/messages", nullSelector, handle, map[string]string{"Idempotency-Key": "message-null-selector"})
 	if acceptedNull.Code != http.StatusCreated {
 		t.Fatalf("null selector status=%d body=%s", acceptedNull.Code, acceptedNull.Body.String())
 	}
-	invalidMessage := strings.Replace(body, `"importance":"normal"`, `"importance":"urgent"`, 1)
+	invalidMessage := strings.Replace(body, `"priority":"normal"`, `"importance":"urgent"`, 1)
 	invalid := fixture.request(http.MethodPost, "/v1/messages", invalidMessage, handle, map[string]string{"Idempotency-Key": "message-invalid"})
 	if invalid.Code != http.StatusBadRequest {
 		t.Fatalf("invalid message status=%d body=%s", invalid.Code, invalid.Body.String())
@@ -584,7 +585,7 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 	}
 	decodeResponse(t, channels, &listed)
 	globalID := listed.Channels[0].ID
-	messageBody := fmt.Sprintf(`{"channel_id":"%s","recipient_member_ids":["%s"],"importance":"normal","content":{"format":"text/plain","text":"matrix"}}`, globalID, humanID)
+	messageBody := fmt.Sprintf(`{"channel_id":"%s","recipient_member_ids":["%s"],"priority":"normal","content":{"format":"text/plain","text":"matrix"}}`, globalID, humanID)
 	created := fixture.request(http.MethodPost, "/v1/messages", messageBody, operator, map[string]string{"Idempotency-Key": "matrix-message"})
 	var message struct {
 		Message messageDocument `json:"message"`
@@ -614,13 +615,20 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 		Member memberDocument `json:"member"`
 	}
 	decodeResponse(t, dismiss, &dismissed)
-	if dismiss.Code != http.StatusOK || dismissed.Member.Status != "dismissed" {
+	if dismiss.Code != http.StatusOK || dismissed.Member.Membership != "dismissed" {
 		t.Fatalf("dismiss status=%d body=%s", dismiss.Code, dismiss.Body.String())
 	}
 	restore := fixture.request(http.MethodPost, "/v1/members/"+agent.Member.ID+":restore", "", operator, nil)
-	var restored memberDocument
-	decodeResponse(t, restore, &restored)
-	if restore.Code != http.StatusOK || restored.Status != "active" {
-		t.Fatalf("restore status=%d body=%s", restore.Code, restore.Body.String())
+	if restore.Code != http.StatusNotFound {
+		t.Fatalf("removed restore route=%d %s", restore.Code, restore.Body.String())
+	}
+	enrollment := fixture.request(http.MethodPost, "/v1/sessions/agent", `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"matrix","display_name":"Worker"}`, "", nil)
+	if enrollment.Code != http.StatusCreated {
+		t.Fatalf("automatic restore=%d %s", enrollment.Code, enrollment.Body.String())
+	}
+	var restored agentBootstrapResponse
+	decodeResponse(t, enrollment, &restored)
+	if restored.Member.ID != agent.Member.ID || restored.Member.Membership != "active" {
+		t.Fatalf("restore projection=%#v", restored.Member)
 	}
 }

@@ -50,6 +50,8 @@ type Config struct {
 	RateLimits                 RateLimits
 	Live                       LiveConfig
 	DeliveryListAfterWatermark func()
+	SendWaitTimeout            time.Duration
+	MessageReadAfterEnvelope   func()
 }
 
 const (
@@ -161,7 +163,12 @@ type Member struct {
 	Kind                  MemberKind
 	DisplayName           string
 	Description           string
-	Status                MemberStatus
+	Membership            MemberStatus
+	Status                string
+	DeliveryPaused        bool
+	Reason                *Reason
+	ObservedAt            *time.Time
+	ControlMode           string
 	Revision              int64
 	CreatedAt             time.Time
 	UpdatedAt             time.Time
@@ -219,6 +226,7 @@ type AgentSubject struct {
 }
 
 type AgentSessionRequest struct {
+	ManagedOwner   *ManagedServiceActor
 	Subject        AgentSubject
 	DisplayName    string
 	Description    string
@@ -265,6 +273,7 @@ type SendMessageRequest struct {
 	ContentFormat      string
 	ContentText        string
 	Importance         string
+	Priority           string
 	ReplyToMessageID   string
 	SelectorProvenance json.RawMessage
 	CorrelationID      string
@@ -300,6 +309,7 @@ type Message struct {
 	ContentFormat      string
 	ContentText        string
 	Importance         string
+	Priority           string
 	ReplyToMessageID   string
 	SelectorProvenance json.RawMessage
 	CorrelationID      string
@@ -320,9 +330,10 @@ type InitialDelivery struct {
 }
 
 type SendMessageResult struct {
-	Message    Message
-	Deliveries []InitialDelivery
-	Replayed   bool
+	Message          Message
+	Deliveries       []InitialDelivery
+	Replayed         bool
+	RecipientResults []RecipientResult
 }
 
 type DeliveryState string
@@ -340,6 +351,8 @@ const (
 // deliberately absent because logical sessions are private implementation
 // state rather than a public resource identifier.
 type Delivery struct {
+	Priority              string
+	Reason                *Reason
 	ID                    string
 	CreationSequence      int64
 	MessageID             string
@@ -407,6 +420,7 @@ type FinishDeliveryResult struct {
 // successor. MessageID is an argument to RedeliverDelivery and is included in
 // the durable idempotency digest.
 type RedeliveryRequest struct {
+	Priority              string
 	IdempotencyKey        string
 	RecipientMemberID     string
 	PredecessorDeliveryID string
@@ -430,6 +444,7 @@ func (e *DeliveryNotLatestError) Error() string { return ErrDeliveryNotLatest.Er
 func (e *DeliveryNotLatestError) Unwrap() error { return ErrDeliveryNotLatest }
 
 type MessageFilter struct {
+	Priority           string
 	AfterSequence      int64
 	AfterSequenceSet   bool
 	AtOrBeforeSequence *int64
@@ -518,24 +533,33 @@ type AgentAvailability struct {
 }
 
 type AgentStatusRequest struct {
-	Methods      []AgentMethod     `json:"methods"`
-	Availability AgentAvailability `json:"availability"`
-	WorkState    string            `json:"work_state"`
+	Status        string            `json:"status"`
+	Reason        *Reason           `json:"reason"`
+	ObservedAt    *time.Time        `json:"observed_at"`
+	NativeSupport NativeSupport     `json:"native_support"`
+	Methods       []AgentMethod     `json:"-"`
+	Availability  AgentAvailability `json:"-"`
+	WorkState     string            `json:"-"`
 }
 
 type CurrentAgentStatus struct {
-	MemberID     string            `json:"member_id"`
-	Methods      []AgentMethod     `json:"methods"`
-	Availability AgentAvailability `json:"availability"`
-	WorkState    string            `json:"work_state"`
-	PublishedAt  time.Time         `json:"published_at"`
-	FreshUntil   time.Time         `json:"fresh_until"`
+	Status        string            `json:"status"`
+	Reason        *Reason           `json:"reason"`
+	ObservedAt    *time.Time        `json:"observed_at"`
+	NativeSupport NativeSupport     `json:"native_support"`
+	MemberID      string            `json:"member_id"`
+	Methods       []AgentMethod     `json:"-"`
+	Availability  AgentAvailability `json:"-"`
+	WorkState     string            `json:"-"`
+	PublishedAt   time.Time         `json:"published_at"`
+	FreshUntil    time.Time         `json:"fresh_until"`
 }
 
 type LiveMember struct {
-	MemberID    string              `json:"member_id"`
-	Online      bool                `json:"online"`
-	AgentStatus *CurrentAgentStatus `json:"agent_status,omitempty"`
+	Member      Member              `json:"-"`
+	MemberID    string              `json:"-"`
+	Online      bool                `json:"-"`
+	AgentStatus *CurrentAgentStatus `json:"-"`
 }
 
 type LiveRuntime struct {

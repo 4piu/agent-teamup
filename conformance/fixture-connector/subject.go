@@ -18,6 +18,7 @@ import (
 var validGates = map[string]bool{
 	"before_start": true, "after_start_commit": true, "before_native_effect": true,
 	"after_native_effect": true, "before_finish": true,
+	"after_page": true, "after_all_pages": true, "after_finish_commit": true,
 }
 
 type pausedGate struct {
@@ -38,10 +39,17 @@ type fixtureSubject struct {
 	mu                                  sync.Mutex
 	cursor                              int64
 	gates                               map[string]*pausedGate
-	methods                             []string
+	support                             nativeSupport
+	status                              string
+	execMu                              sync.Mutex
+	owners                              map[string]*inputOwner
+	startSequence                       int64
+	startMode, nativeOutcome            string
+	retryDeferred                       bool
+	observedPaused                      bool
+	observedStatus                      string
 	available, activeTurn               bool
 	finishMode                          string
-	observedStart                       map[string]struct{}
 	channelIDs                          []string
 	instructions                        []instructionDocument
 }
@@ -73,7 +81,7 @@ func attachSubject(parent context.Context, client *publicClient, ledger *effectL
 	subject := &fixtureSubject{name: name, displayName: displayName, handle: response.SessionHandle,
 		memberID: response.Member.ID, client: client, ledger: ledger, output: output, ctx: ctx, cancel: cancel,
 		wake: make(chan struct{}, 1), done: make(chan struct{}), gates: make(map[string]*pausedGate),
-		available: true, activeTurn: true, observedStart: make(map[string]struct{}), finishMode: "normal",
+		available: true, activeTurn: true, owners: make(map[string]*inputOwner), finishMode: "normal", startMode: "normal", nativeOutcome: "succeeded", retryDeferred: true,
 		channelIDs: append([]string(nil), response.ChannelIDs...), instructions: append([]instructionDocument(nil), response.Instructions...)}
 	go subject.run()
 	go subject.heartbeat()
@@ -81,55 +89,31 @@ func attachSubject(parent context.Context, client *publicClient, ledger *effectL
 	return subject, nil
 }
 
-func (subject *fixtureSubject) publish(methodNames []string) (any, error) {
-	methods, err := canonicalMethods(methodNames)
-	if err != nil {
-		return nil, err
-	}
-	documents := make([]map[string]any, 0, len(methods))
-	for _, method := range methods {
-		documents = append(documents, methodDocument(method))
-	}
-	body, _ := json.Marshal(map[string]any{"methods": documents,
-		"availability": map[string]any{"state": "available", "evidence_at": time.Now().UTC().Format(time.RFC3339Nano)},
-		"work_state":   "idle"})
+type nativeSupport struct {
+	Start     bool `json:"start"`
+	Queue     bool `json:"queue"`
+	Steer     bool `json:"steer"`
+	Interrupt bool `json:"interrupt"`
+}
+
+type fixtureReason struct {
+	Code    string     `json:"code"`
+	Summary string     `json:"summary"`
+	RetryAt *time.Time `json:"retry_at"`
+}
+
+func (subject *fixtureSubject) publish(status string, support nativeSupport, reason *fixtureReason) (any, error) {
+	body, _ := json.Marshal(map[string]any{"status": status, "native_support": support, "reason": reason,
+		"observed_at": time.Now().UTC().Format(time.RFC3339Nano)})
 	var response map[string]any
 	if err := subject.client.request(subject.ctx, http.MethodPut, "/v1/session/agent-status", body, subject.handle, &response); err != nil {
 		return nil, err
 	}
 	subject.mu.Lock()
-	subject.methods = methods
+	subject.support, subject.status, subject.retryDeferred = support, status, true
 	subject.mu.Unlock()
 	subject.signal()
-	return map[string]any{"member_id": subject.memberID, "methods": methods}, nil
-}
-
-func methodDocument(name string) map[string]any {
-	base := map[string]any{"contract_version": 1, "maximum_arguments_bytes": 4096}
-	switch name {
-	case "queue":
-		base["method_id"], base["display_label"] = "fixture/queue", "Fixture queue"
-		base["arguments_schema"] = map[string]any{"type": "object", "required": []string{"value"},
-			"properties": map[string]any{"value": map[string]any{"type": "string", "maxLength": 1024}}, "additionalProperties": false}
-		base["result_schema"] = ledgerResultSchema()
-		base["success_boundary"] = "The fixture effect ledger is synced with one unique queue record."
-	case "steer":
-		base["method_id"], base["display_label"] = "fixture/steer", "Fixture steer"
-		base["arguments_schema"] = map[string]any{"type": "object", "required": []string{"instruction"},
-			"properties": map[string]any{"instruction": map[string]any{"type": "string", "maxLength": 1024}}, "additionalProperties": false}
-		base["result_schema"] = ledgerResultSchema()
-		base["success_boundary"] = "The fixture effect ledger is synced with acceptance into the active turn."
-	case "definite-unavailable":
-		base["method_id"], base["display_label"] = "fixture/definite-unavailable", "Fixture definite unavailable"
-		base["arguments_schema"] = map[string]any{"type": "object", "additionalProperties": false}
-		base["success_boundary"] = "This fixture method never succeeds and proves no effect."
-	}
-	return base
-}
-
-func ledgerResultSchema() map[string]any {
-	return map[string]any{"type": "object", "required": []string{"ledger_sequence"},
-		"properties": map[string]any{"ledger_sequence": map[string]any{"type": "integer", "minimum": 1}}, "additionalProperties": false}
+	return map[string]any{"member_id": subject.memberID, "status": status, "native_support": support}, nil
 }
 
 func (subject *fixtureSubject) pause(requestID, gate, deliveryID string) error {
@@ -194,7 +178,7 @@ func (subject *fixtureSubject) waitGate(gate, deliveryID string) error {
 }
 
 func (subject *fixtureSubject) setNative(available, activeTurn *bool, finishMode string) (any, error) {
-	if finishMode != "" && finishMode != "normal" && finishMode != "drop_response_exit" {
+	if finishMode != "" && finishMode != "normal" && finishMode != "drop_response_exit" && finishMode != "drop_response_retry" {
 		return nil, errors.New("invalid finish mode")
 	}
 	subject.mu.Lock()
@@ -210,6 +194,24 @@ func (subject *fixtureSubject) setNative(available, activeTurn *bool, finishMode
 	}
 	return map[string]any{"available": subject.available, "active_turn": subject.activeTurn,
 		"finish_mode": subject.finishMode}, nil
+}
+
+func (subject *fixtureSubject) setModes(startMode, outcome string) error {
+	if startMode != "" && startMode != "normal" && startMode != "drop_response_retry" {
+		return errors.New("invalid start mode")
+	}
+	if outcome != "" && outcome != "succeeded" && outcome != "failed" && outcome != "deferred" && outcome != "outcome_unknown" {
+		return errors.New("invalid native outcome")
+	}
+	subject.mu.Lock()
+	defer subject.mu.Unlock()
+	if startMode != "" {
+		subject.startMode = startMode
+	}
+	if outcome != "" {
+		subject.nativeOutcome = outcome
+	}
+	return nil
 }
 
 func (subject *fixtureSubject) stop(clean bool) error {
@@ -295,13 +297,35 @@ func (subject *fixtureSubject) readEvents() error {
 		return fmt.Errorf("event stream status %d", response.StatusCode)
 	}
 	scanner := bufio.NewScanner(response.Body)
-	var eventID string
+	var eventID, eventName, eventData string
 	for scanner.Scan() {
 		line := scanner.Text()
 		switch {
 		case strings.HasPrefix(line, "id: "):
 			eventID = strings.TrimPrefix(line, "id: ")
+		case strings.HasPrefix(line, "event: "):
+			eventName = strings.TrimPrefix(line, "event: ")
+		case strings.HasPrefix(line, "data: "):
+			eventData = strings.TrimPrefix(line, "data: ")
 		case line == "":
+			if eventName == "live.member" {
+				var member struct {
+					ID     string `json:"id"`
+					Status string `json:"status"`
+					Paused bool   `json:"delivery_paused"`
+				}
+				if err := json.Unmarshal([]byte(eventData), &member); err != nil {
+					return err
+				}
+				if member.ID == subject.memberID {
+					subject.mu.Lock()
+					if subject.observedPaused && !member.Paused || member.Status == "idle" && subject.observedStatus != "idle" {
+						subject.retryDeferred = true
+					}
+					subject.observedPaused, subject.observedStatus = member.Paused, member.Status
+					subject.mu.Unlock()
+				}
+			}
 			if eventID != "" {
 				value, parseErr := strconv.ParseInt(eventID, 10, 64)
 				if parseErr != nil || value < cursor {
@@ -312,7 +336,7 @@ func (subject *fixtureSubject) readEvents() error {
 				subject.cursor = value
 				subject.mu.Unlock()
 			}
-			eventID = ""
+			eventID, eventName, eventData = "", "", ""
 			subject.signal()
 		}
 	}
@@ -320,15 +344,43 @@ func (subject *fixtureSubject) readEvents() error {
 }
 
 type deliveryDocument struct {
-	ID              string          `json:"id"`
-	MethodID        string          `json:"method_id"`
-	ContractVersion int64           `json:"contract_version"`
-	Arguments       json.RawMessage `json:"arguments"`
-	State           string          `json:"state"`
-	Revision        int64           `json:"revision"`
+	ID       string `json:"id"`
+	State    string `json:"state"`
+	Revision int64  `json:"revision"`
+}
+type inputDocument struct {
+	ID            string `json:"id"`
+	Kind          string `json:"kind"`
+	Priority      string `json:"priority"`
+	State         string `json:"state"`
+	Revision      int64  `json:"revision"`
+	DeliveryCount int    `json:"delivery_count"`
+}
+type startResponse struct {
+	Input    *inputDocument `json:"input"`
+	Replayed bool           `json:"idempotency_replayed"`
+}
+type inputMessage struct {
+	Index      int64           `json:"index"`
+	DeliveryID string          `json:"delivery_id"`
+	Message    json.RawMessage `json:"message"`
+}
+type inputOwner struct {
+	input    inputDocument
+	invoked  bool
+	messages []inputMessage
+	finish   []byte
 }
 
 func (subject *fixtureSubject) executePending() error {
+	subject.execMu.Lock()
+	defer subject.execMu.Unlock()
+	subject.mu.Lock()
+	retry := subject.retryDeferred
+	subject.mu.Unlock()
+	if !retry {
+		return nil
+	}
 	path := "/v1/deliveries?recipient_member_id=" + url.QueryEscape(subject.memberID) + "&state=pending&limit=100"
 	var page struct {
 		Deliveries []deliveryDocument `json:"deliveries"`
@@ -336,182 +388,321 @@ func (subject *fixtureSubject) executePending() error {
 	if err := subject.client.request(subject.ctx, http.MethodGet, path, nil, subject.handle, &page); err != nil {
 		return err
 	}
-	for _, delivery := range page.Deliveries {
-		if err := subject.execute(delivery); err != nil && !errors.Is(err, context.Canceled) {
-			return err
-		}
+	if len(page.Deliveries) == 0 {
+		return nil
 	}
-	return nil
-}
-
-func (subject *fixtureSubject) execute(delivery deliveryDocument) error {
+	delivery := page.Deliveries[0]
 	if err := subject.waitGate("before_start", delivery.ID); err != nil {
 		return err
 	}
-	started, err := subject.start(delivery)
-	if err != nil {
-		return err
-	}
-	if started == nil {
-		return nil
-	}
-	return subject.completeStarted(delivery, *started)
-}
-
-type startResponse struct {
-	Disposition string           `json:"disposition"`
-	Delivery    deliveryDocument `json:"delivery"`
-}
-
-func (subject *fixtureSubject) start(delivery deliveryDocument) (*startResponse, error) {
-	body, _ := json.Marshal(map[string]any{"expected_revision": delivery.Revision})
-	var started struct {
-		Disposition string           `json:"disposition"`
-		Delivery    deliveryDocument `json:"delivery"`
-	}
-	err := subject.client.request(subject.ctx, http.MethodPost, "/v1/deliveries/"+delivery.ID+":start", body, subject.handle, &started)
+	key := subject.newStartKey()
+	started, err := subject.start(delivery, "live", key)
 	if err != nil {
 		var failure *apiFailure
-		if errors.As(err, &failure) && (failure.Status == http.StatusConflict || failure.Status == http.StatusUnauthorized) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	if started.Disposition != "execute" {
-		return nil, nil
-	}
-	return &startResponse{Disposition: started.Disposition, Delivery: started.Delivery}, nil
-}
-
-func (subject *fixtureSubject) completeStarted(delivery deliveryDocument, started startResponse) error {
-	subject.mu.Lock()
-	subject.observedStart[delivery.ID] = struct{}{}
-	subject.mu.Unlock()
-	if err := subject.waitGate("after_start_commit", delivery.ID); err != nil {
-		return err
-	}
-	if err := subject.waitGate("before_native_effect", delivery.ID); err != nil {
-		return err
-	}
-	outcome, code, summary := "succeeded", "effect_recorded", "The fixture synced its native effect ledger."
-	var result map[string]any
-	subject.mu.Lock()
-	_, observed := subject.observedStart[delivery.ID]
-	available, activeTurn := subject.available, subject.activeTurn
-	subject.mu.Unlock()
-	if !observed {
-		return errors.New("refusing effect before executing commit observation")
-	}
-	switch delivery.MethodID {
-	case "fixture/definite-unavailable":
-		outcome, code, summary = "failed", "native_unavailable", "The fixture proved that no native effect occurred."
-	case "fixture/steer":
-		if !available || !activeTurn {
-			outcome, code, summary = "failed", "native_unavailable", "No active fixture turn accepted the instruction."
-		} else {
-			record, err := subject.ledger.append(subject.name, delivery.ID, delivery.MethodID)
-			if err != nil {
-				return err
-			}
-			result = map[string]any{"ledger_sequence": record.Sequence}
-		}
-	case "fixture/queue":
-		if !available {
-			outcome, code, summary = "failed", "native_unavailable", "The fixture proved that no native effect occurred."
-		} else {
-			record, err := subject.ledger.append(subject.name, delivery.ID, delivery.MethodID)
-			if err != nil {
-				return err
-			}
-			result = map[string]any{"ledger_sequence": record.Sequence}
-		}
-	default:
-		return errors.New("unexpected delivery method")
-	}
-	if err := subject.waitGate("after_native_effect", delivery.ID); err != nil {
-		return err
-	}
-	if err := subject.waitGate("before_finish", delivery.ID); err != nil {
-		return err
-	}
-	finish := map[string]any{"expected_revision": started.Delivery.Revision, "outcome": outcome, "code": code, "summary": summary}
-	if result != nil {
-		finish["result"] = result
-	}
-	body, _ := json.Marshal(finish)
-	subject.mu.Lock()
-	mode := subject.finishMode
-	subject.finishMode = "normal"
-	subject.mu.Unlock()
-	if mode == "drop_response_exit" {
-		if err := subject.client.writeRequestWithoutResponse(subject.ctx, http.MethodPost,
-			"/v1/deliveries/"+delivery.ID+":finish", body, subject.handle); err != nil {
+		if !errors.As(err, &failure) || failure.Status != http.StatusConflict {
 			return err
 		}
-		exitProcess(0)
+		started, err = subject.start(delivery, "backlog", subject.newStartKey())
+	}
+	if err != nil {
+		return err
+	}
+	if started == nil || started.Input == nil {
 		return nil
 	}
-	return subject.client.request(subject.ctx, http.MethodPost, "/v1/deliveries/"+delivery.ID+":finish", body, subject.handle, nil)
+	return subject.completeStarted(delivery.ID, *started)
+}
+func (subject *fixtureSubject) newStartKey() string {
+	subject.mu.Lock()
+	defer subject.mu.Unlock()
+	subject.startSequence++
+	return fmt.Sprintf("fixture-%s-%d-%d", subject.name, time.Now().UnixNano(), subject.startSequence)
+}
+func (subject *fixtureSubject) start(delivery deliveryDocument, kind, key string) (*startResponse, error) {
+	request := map[string]any{"kind": kind}
+	if kind == "live" {
+		request["delivery_id"], request["expected_revision"] = delivery.ID, delivery.Revision
+	}
+	body, _ := json.Marshal(request)
+	subject.mu.Lock()
+	mode := subject.startMode
+	subject.startMode = "normal"
+	subject.mu.Unlock()
+	if mode == "drop_response_retry" {
+		if err := subject.client.writeRequestWithoutResponse(subject.ctx, http.MethodPost, "/v1/session/delivery-inputs:start", body, subject.handle, map[string]string{"Idempotency-Key": key}); err != nil {
+			return nil, err
+		}
+	}
+	var result startResponse
+	err := subject.client.requestHeaders(subject.ctx, http.MethodPost, "/v1/session/delivery-inputs:start", body, subject.handle, map[string]string{"Idempotency-Key": key}, &result)
+	if err != nil {
+		return nil, err
+	}
+	if result.Input == nil {
+		return nil, nil
+	}
+	return &result, nil
 }
 
+// Called only under execMu. Recovering a start response never grants a second
+// invocation: every input converges on its existing local owner.
+func (subject *fixtureSubject) completeStarted(deliveryID string, started startResponse) error {
+	input := *started.Input
+	if input.State != "executing" {
+		return nil
+	}
+	subject.mu.Lock()
+	owner := subject.owners[input.ID]
+	if owner == nil {
+		if len(subject.owners) >= 4096 {
+			subject.mu.Unlock()
+			return errors.New("fixture ownership record limit reached")
+		}
+		owner = &inputOwner{input: input}
+		subject.owners[input.ID] = owner
+	}
+	subject.mu.Unlock()
+	if owner.finish != nil {
+		_, err := subject.finish(owner)
+		return err
+	}
+	if owner.invoked {
+		return errors.New("input invocation is unresolved; refusing a second native effect")
+	}
+	if err := subject.waitGate("after_start_commit", deliveryID); err != nil {
+		return err
+	}
+	owner.messages = nil
+	var after int64
+	for {
+		var page struct {
+			InputID        string         `json:"input_id"`
+			Messages       []inputMessage `json:"messages"`
+			NextAfterIndex *int64         `json:"next_after_index"`
+		}
+		path := fmt.Sprintf("/v1/delivery-inputs/%s/messages?after_index=%d&limit=2", url.PathEscape(input.ID), after)
+		if err := subject.client.request(subject.ctx, http.MethodGet, path, nil, subject.handle, &page); err != nil {
+			return err
+		}
+		if page.InputID != input.ID {
+			return errors.New("input page ownership mismatch")
+		}
+		for _, message := range page.Messages {
+			if message.Index != int64(len(owner.messages)+1) || !json.Valid(message.Message) {
+				return errors.New("invalid input page order or original envelope")
+			}
+			owner.messages = append(owner.messages, message)
+		}
+		if err := subject.waitGate("after_page", deliveryID); err != nil {
+			return err
+		}
+		if page.NextAfterIndex == nil {
+			break
+		}
+		if *page.NextAfterIndex <= after {
+			return errors.New("non-progressing input page")
+		}
+		after = *page.NextAfterIndex
+	}
+	if len(owner.messages) != input.DeliveryCount {
+		return errors.New("incomplete input snapshot; refusing native submission")
+	}
+	if err := subject.waitGate("after_all_pages", deliveryID); err != nil {
+		return err
+	}
+	if err := subject.waitGate("before_native_effect", deliveryID); err != nil {
+		return err
+	}
+	subject.mu.Lock()
+	available, active := subject.available, subject.activeTurn
+	support, status, outcome := subject.support, subject.status, subject.nativeOutcome
+	subject.mu.Unlock()
+	boundary := "accepted"
+	var reason *fixtureReason
+	var priorityResult any
+	var correlation any
+	if !available {
+		outcome = "failed"
+	}
+	if outcome == "succeeded" {
+		if input.Kind == "live" && input.Priority == "priority" && status == "busy" {
+			if support.Steer && active {
+				boundary, priorityResult = "steered", map[string]any{"action": "steer", "outcome": "applied", "reason": nil}
+			} else if support.Interrupt {
+				boundary, priorityResult = "interrupted_and_accepted", map[string]any{"action": "interrupt", "outcome": "applied", "reason": nil}
+			} else if support.Queue {
+				boundary = "native_queue"
+			} else {
+				outcome = "deferred"
+			}
+		} else if status == "busy" && support.Queue {
+			boundary = "native_queue"
+		} else if !support.Start {
+			if support.Queue {
+				boundary = "native_queue"
+			} else {
+				outcome = "deferred"
+			}
+		}
+	}
+	switch outcome {
+	case "succeeded", "outcome_unknown":
+		// Persisting the observation is the model-free native acceptance seam.
+		// Set begun first so a local write error cannot authorize a second effect.
+		owner.invoked = true
+		record, err := subject.ledger.append(subject.name, input.ID, boundary, owner.messages)
+		if err != nil {
+			return err
+		}
+		correlation = fmt.Sprintf("fixture-input-%d", record.Sequence)
+		if outcome == "outcome_unknown" {
+			boundary, priorityResult = "unknown", nil
+			reason = &fixtureReason{Code: "native_outcome_unknown", Summary: "The fixture lost proof after native submission."}
+		}
+	case "failed", "deferred":
+		boundary = "no_input_effect"
+		reason = &fixtureReason{Code: "native_unavailable", Summary: "The fixture proved no native input effect."}
+	default:
+		return errors.New("unexpected fixture outcome")
+	}
+	if err := subject.waitGate("after_native_effect", deliveryID); err != nil {
+		return err
+	}
+	if err := subject.waitGate("before_finish", deliveryID); err != nil {
+		return err
+	}
+	proof, _ := json.Marshal(map[string]any{"expected_revision": input.Revision, "outcome": outcome, "boundary": boundary,
+		"reason": reason, "priority_result": priorityResult, "native_correlation": correlation})
+	subject.mu.Lock()
+	owner.finish = proof
+	mode := subject.finishMode
+	subject.finishMode = "normal"
+	if outcome == "deferred" {
+		subject.retryDeferred = false
+	}
+	subject.mu.Unlock()
+	path := "/v1/delivery-inputs/" + input.ID + ":finish"
+	if mode == "drop_response_exit" || mode == "drop_response_retry" {
+		if err := subject.client.writeRequestWithoutResponse(subject.ctx, http.MethodPost, path, owner.finish, subject.handle, nil); err != nil {
+			return err
+		}
+		if mode == "drop_response_exit" {
+			exitProcess(0)
+			return nil
+		}
+	}
+	response, err := subject.finish(owner)
+	if err != nil {
+		return err
+	}
+	if mode == "drop_response_retry" {
+		// The discarded request and its retry may be processed in either order.
+		// An additional equivalent readback orders the replay observation.
+		response, err = subject.finish(owner)
+		if err != nil {
+			return err
+		}
+	}
+	if outcome == "deferred" {
+		// A fence may turn the original no-input handback into failure. Its
+		// resolved receipt then retains no backlog that needs suppression.
+		if input, ok := response["input"].(map[string]any); ok {
+			if receipt, ok := input["receipt"].(map[string]any); ok && receipt["outcome"] == "failed" {
+				subject.mu.Lock()
+				subject.retryDeferred = true
+				subject.mu.Unlock()
+			}
+		}
+	}
+	encoded, _ := json.Marshal(response)
+	_ = subject.output.write(controlEnvelope{Type: "event", Subject: subject.name, Event: "input_finished", Delivery: deliveryID, InputID: input.ID, Result: encoded})
+	return subject.waitGate("after_finish_commit", deliveryID)
+}
+func (subject *fixtureSubject) finish(owner *inputOwner) (map[string]any, error) {
+	var response map[string]any
+	err := subject.client.request(subject.ctx, http.MethodPost, "/v1/delivery-inputs/"+owner.input.ID+":finish", owner.finish, subject.handle, &response)
+	return response, err
+}
+func (subject *fixtureSubject) replayFinish(inputID string) (any, error) {
+	// Equivalent reporting is safe while a newer input owns native execution.
+	subject.mu.Lock()
+	owner := subject.owners[inputID]
+	if owner == nil || owner.finish == nil {
+		subject.mu.Unlock()
+		return nil, errors.New("no original finish assertion for this input")
+	}
+	copy := *owner
+	subject.mu.Unlock()
+	return subject.finish(&copy)
+}
 func (subject *fixtureSubject) raceStart(deliveryID string) (any, error) {
+	// Run start requests concurrently, then converge native submission under
+	// the same owner used by the automatic loop.
 	var delivery deliveryDocument
 	if err := subject.client.request(subject.ctx, http.MethodGet, "/v1/deliveries/"+url.PathEscape(deliveryID), nil, subject.handle, &delivery); err != nil {
 		return nil, err
 	}
 	type result struct {
-		started *startResponse
-		err     error
+		response *startResponse
+		err      error
 	}
 	results := make(chan result, 2)
 	for range 2 {
 		go func() {
-			started, err := subject.start(delivery)
-			results <- result{started: started, err: err}
+			response, err := subject.start(delivery, "live", subject.newStartKey())
+			results <- result{response, err}
 		}()
 	}
-	executeCount, conflictCount := 0, 0
+	count, conflicts := 0, 0
 	var winner *startResponse
 	for range 2 {
 		result := <-results
 		if result.err != nil {
 			var failure *apiFailure
 			if errors.As(result.err, &failure) && failure.Status == http.StatusConflict {
-				conflictCount++
+				conflicts++
 				continue
 			}
 			return nil, result.err
 		}
-		if result.started != nil {
-			executeCount++
-			winner = result.started
+		if result.response != nil && result.response.Input != nil {
+			count++
+			winner = result.response
 		}
 	}
-	if executeCount != 1 || winner == nil {
-		return nil, fmt.Errorf("race produced %d execute responses and %d conflicts", executeCount, conflictCount)
+	if count != 1 || winner == nil {
+		return nil, fmt.Errorf("race produced %d input responses and %d conflicts", count, conflicts)
 	}
-	if err := subject.completeStarted(delivery, *winner); err != nil {
+	go func() {
+		subject.execMu.Lock()
+		defer subject.execMu.Unlock()
+		_ = subject.completeStarted(deliveryID, *winner)
+	}()
+	return map[string]any{"execute_responses": count, "conflicts": conflicts}, nil
+}
+func (subject *fixtureSubject) sendMessage(idempotencyKey, channelID, recipientID, text string) (any, error) {
+	var snapshot struct {
+		SendWaitTimeoutMS int64 `json:"send_wait_timeout_ms"`
+	}
+	if err := subject.client.request(subject.ctx, http.MethodGet, "/v1/snapshot", nil, subject.handle, &snapshot); err != nil {
 		return nil, err
 	}
-	return map[string]any{"execute_responses": executeCount, "conflicts": conflictCount}, nil
-}
-
-func (subject *fixtureSubject) sendMessage(idempotencyKey, channelID, recipientID, text string) (any, error) {
-	body, _ := json.Marshal(map[string]any{
-		"channel_id":           channelID,
-		"recipient_member_ids": []string{recipientID},
-		"importance":           "normal",
-		"content":              map[string]any{"format": "text/plain", "text": text},
-	})
+	if snapshot.SendWaitTimeoutMS <= 0 || snapshot.SendWaitTimeoutMS > int64((time.Duration(1<<63-1)-5*time.Second)/time.Millisecond) {
+		return nil, errors.New("invalid public send wait budget")
+	}
+	clientCopy, httpCopy := *subject.client, *subject.client.http
+	httpCopy.Timeout = time.Duration(snapshot.SendWaitTimeoutMS)*time.Millisecond + 5*time.Second
+	clientCopy.http = &httpCopy
+	body, _ := json.Marshal(map[string]any{"channel_id": channelID, "recipient_member_ids": []string{recipientID},
+		"priority": "normal", "content": map[string]any{"format": "text/plain", "text": text}})
 	var response map[string]any
-	if err := subject.client.requestHeaders(subject.ctx, http.MethodPost, "/v1/messages", body, subject.handle,
+	if err := clientCopy.requestHeaders(subject.ctx, http.MethodPost, "/v1/messages", body, subject.handle,
 		map[string]string{"Idempotency-Key": idempotencyKey}, &response); err != nil {
 		return nil, err
 	}
 	return response, nil
 }
-
-func (client *publicClient) writeRequestWithoutResponse(ctx context.Context, method, path string, body []byte, handle string) error {
+func (client *publicClient) writeRequestWithoutResponse(ctx context.Context, method, path string, body []byte, handle string, headers map[string]string) error {
 	request, err := http.NewRequestWithContext(ctx, method, "http://teamup.local"+path, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -519,6 +710,9 @@ func (client *publicClient) writeRequestWithoutResponse(ctx context.Context, met
 	request.Host = "teamup.local"
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "TeamupSession "+handle)
+	for name, value := range headers {
+		request.Header.Set(name, value)
+	}
 	connection, err := client.http.Transport.(*http.Transport).DialContext(ctx, "unix", "")
 	if err != nil {
 		return err

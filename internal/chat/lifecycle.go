@@ -17,7 +17,6 @@ func (r *Repository) DetachCurrentSession(
 	defer r.mu.Unlock()
 	var result Member
 	var detachedSessionID string
-	var resolvedDeliveryIDs []string
 	err := r.withWrite(ctx, func(tx *sql.Tx) error {
 		if err := r.authorizeRoomAdmin(ctx, tx, actor, true); err != nil {
 			return err
@@ -56,7 +55,7 @@ WHERE member_id = ? AND revision = ?`, now, now, memberID, expectedRevision); er
 		if err := terminalizeDurableSessionByID(ctx, tx, detachedSessionID, now, "session_detached"); err != nil {
 			return err
 		}
-		resolvedDeliveryIDs, err = r.resolveExecutingDeliveriesBySession(
+		_, err = r.resolveExecutingDeliveriesBySession(
 			ctx, tx, detachedSessionID, now, "session_detached", actor,
 		)
 		if err != nil {
@@ -75,7 +74,6 @@ WHERE member_id = ? AND revision = ?`, now, now, memberID, expectedRevision); er
 	if err != nil {
 		return Member{}, err
 	}
-	r.deleteExecutionContracts(resolvedDeliveryIDs)
 	if detachedSessionID != "" {
 		_, _ = r.sessions.RevokeID(detachedSessionID)
 		r.live.cancelSession(detachedSessionID)
@@ -88,7 +86,6 @@ func (r *Repository) DismissMember(ctx context.Context, actor Actor, memberID st
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var result DismissResult
-	var resolvedExecutionIDs []string
 	err := r.withWrite(ctx, func(tx *sql.Tx) error {
 		if err := r.authorizeRoomAdmin(ctx, tx, actor, false); err != nil {
 			return err
@@ -100,7 +97,7 @@ func (r *Repository) DismissMember(ctx context.Context, actor Actor, memberID st
 		if member.Kind != MemberAgent {
 			return ErrForbidden
 		}
-		if member.Status == MemberDismissed {
+		if member.Membership == MemberDismissed {
 			result.Member = member
 			return nil
 		}
@@ -122,7 +119,7 @@ WHERE member_id = ? AND status = 'active'`, now, now, member.CurrentSessionID, n
 WHERE member_id = ? AND channel_id IN (SELECT channel_id FROM channels WHERE status = 'active')`, memberID); err != nil {
 			return fmt.Errorf("remove dismissed member cohorts: %w", err)
 		}
-		result.CancelledDeliveries, result.UnknownDeliveries, resolvedExecutionIDs, err =
+		result.CancelledDeliveries, result.UnknownDeliveries, _, err =
 			r.resolveDismissedDeliveries(ctx, tx, memberID, now, actor)
 		if err != nil {
 			return err
@@ -144,7 +141,6 @@ WHERE member_id = ? AND channel_id IN (SELECT channel_id FROM channels WHERE sta
 	if err != nil {
 		return DismissResult{}, err
 	}
-	r.deleteExecutionContracts(resolvedExecutionIDs)
 	if result.RevokedSessionID != "" {
 		_, _ = r.sessions.RevokeID(result.RevokedSessionID)
 		r.live.cancelSession(result.RevokedSessionID)
@@ -168,7 +164,7 @@ func (r *Repository) RestoreMember(ctx context.Context, actor Actor, memberID st
 		if member.Kind != MemberAgent {
 			return ErrForbidden
 		}
-		if member.Status == MemberActive {
+		if member.Membership == MemberActive {
 			result = member
 			return nil
 		}

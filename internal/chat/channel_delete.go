@@ -43,7 +43,6 @@ func (r *Repository) DeleteChannel(
 		return fmt.Errorf("%w: expected revision must be positive", ErrInvalidRequest)
 	}
 
-	var removedDeliveryIDs []string
 	r.mu.Lock()
 	if _, present := r.deletingChannels[channelID]; present {
 		r.mu.Unlock()
@@ -131,26 +130,6 @@ WHERE m.channel_id = ? AND d.state = 'executing'`, channelID).Scan(&executing); 
 		if executing != 0 {
 			return ErrChannelBusy
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT d.delivery_id FROM deliveries d
-JOIN messages m ON m.message_id = d.message_id WHERE m.channel_id = ?`, channelID)
-		if err != nil {
-			return fmt.Errorf("list channel delivery contracts: %w", err)
-		}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			removedDeliveryIDs = append(removedDeliveryIDs, id)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
 		if err := r.deleteChannelRowsTx(ctx, tx, channelID); err != nil {
 			return err
 		}
@@ -159,12 +138,6 @@ JOIN messages m ON m.message_id = d.message_id WHERE m.channel_id = ?`, channelI
 		}
 		return r.appendEvent(ctx, tx, actor, "channel.deleted", "channel", channelID, nil, nil)
 	})
-	if err == nil {
-		// Contracts are obsolete only after the durable removal commits.
-		for _, deliveryID := range removedDeliveryIDs {
-			delete(r.executionContracts, deliveryID)
-		}
-	}
 	r.mu.Unlock()
 	if err != nil {
 		return err
@@ -234,6 +207,9 @@ func (r *Repository) channelDeleteMessageSet(ctx context.Context, channelID stri
 }
 
 func (r *Repository) deleteChannelRowsTx(ctx context.Context, tx *sql.Tx, channelID string) error {
+	if err := r.purgeChannelInputsTx(ctx, tx, channelID); err != nil {
+		return err
+	}
 	// Temporary target tables are transactional and removed before commit. They
 	// keep the deletion set stable while FK-safe child-first statements run.
 	statements := []string{

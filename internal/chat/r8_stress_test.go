@@ -28,7 +28,7 @@ func r8StressRateLimits() RateLimits {
 }
 
 func TestR8LongHistoryPaginationRestartAndIntegrity(t *testing.T) {
-	config := Config{RateLimits: r8StressRateLimits()}
+	config := Config{RateLimits: r8StressRateLimits(), Limits: Limits{MaxPendingDeliveriesPerRecipient: r8HistoryMessages, MaxPendingDeliveriesPerProject: r8HistoryMessages}}
 	room := newRoomFixtureWithConfig(t, config)
 	firstChannel, err := room.repo.CreateChannel(room.ctx, room.actor, "history-a-key", "history-a", "")
 	if err != nil {
@@ -49,7 +49,7 @@ func TestR8LongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 		t.Fatal(err)
 	}
 	channels := []string{room.boot.Global.ID, firstChannel.ID, secondChannel.ID}
-	importance := []string{"low", "normal", "high", "critical"}
+	priorities := []string{"normal", "priority"}
 	expected := make([]Message, 0, r8HistoryMessages)
 	requests := make([]SendMessageRequest, 0, r8HistoryMessages)
 
@@ -65,7 +65,7 @@ func TestR8LongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 			IdempotencyKey: fmt.Sprintf("r8-history-%04d", index), ChannelID: channels[index%len(channels)],
 			RecipientIDs: recipients, ContentFormat: "text/plain",
 			ContentText: fmt.Sprintf("%04d:%s", index, strings.Repeat(string(rune('a'+index%26)), 1019)),
-			Importance:  importance[index%len(importance)], OfflineAgents: OfflineAgentsInboxOnly,
+			Priority:    priorities[index%len(priorities)],
 		}
 		requests = append(requests, request)
 		if index == 600 {
@@ -95,8 +95,8 @@ func TestR8LongHistoryPaginationRestartAndIntegrity(t *testing.T) {
 	assertR8FilterCount(t, humanMessages, func(message Message) bool {
 		return containsString(message.RecipientIDs, room.boot.Human.ID)
 	}, expected)
-	criticalMessages := collectR8History(t, room.repo, MessageFilter{Importance: "critical", Limit: 100})
-	assertR8FilterCount(t, criticalMessages, func(message Message) bool { return message.Importance == "critical" }, expected)
+	priorityMessages := collectR8History(t, room.repo, MessageFilter{Priority: "priority", Limit: 100})
+	assertR8FilterCount(t, priorityMessages, func(message Message) bool { return message.Priority == "priority" }, expected)
 	firstInbox := collectR8Inbox(t, room.repo, firstAgent.ID)
 	assertR8FilterCount(t, firstInbox, func(message Message) bool {
 		return containsString(message.RecipientIDs, firstAgent.ID)
@@ -189,13 +189,13 @@ func TestR8RoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := room.repo.FindOrCreateAgent(room.ctx,
-		AgentSubject{Namespace: "fixture/r8-limit", Value: "first-000"}, "First 000", ""); !errors.Is(err, ErrMemberDismissed) {
-		t.Fatalf("dismissed agent reattachment = %v", err)
+	restored, created, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/r8-limit", Value: "first-000"}, "First 000", "")
+	if err != nil || created || restored.ID != firstWave[0].ID || restored.Membership != MemberActive {
+		t.Fatalf("same-ID restore=%#v created=%t err=%v", restored, created, err)
 	}
 	retained, err := room.repo.GetMember(room.ctx, firstWave[0].ID)
-	if err != nil || retained.Status != MemberDismissed {
-		t.Fatalf("retained dismissed identity = %#v, %v", retained, err)
+	if err != nil || retained.Membership != MemberActive {
+		t.Fatalf("restored identity = %#v, %v", retained, err)
 	}
 	secondWave := make([]Member, 0, agentWaveSize)
 	for index := 0; index < agentWaveSize; index++ {
@@ -208,7 +208,7 @@ func TestR8RoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 		secondWave = append(secondWave, member)
 	}
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM members", 1+2*agentWaveSize)
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channel_cohort_members WHERE channel_id = ?", agentWaveSize, room.boot.Global.ID)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channel_cohort_members WHERE channel_id = ?", agentWaveSize+1, room.boot.Global.ID)
 
 	var cohortChannel Channel
 	var archivedChannel Channel
@@ -274,8 +274,8 @@ func TestR8RoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("room fixture snapshot: %d bytes, %s read and encode", len(encoded), time.Since(started))
-	if len(snapshot.Members) != 1+2*agentWaveSize || len(snapshot.Channels) != 130 {
-		t.Fatalf("snapshot lost retained entities: %d members, %d channels", len(snapshot.Members), len(snapshot.Channels))
+	if len(snapshot.Members) != 2+agentWaveSize || len(snapshot.Channels) != 130 {
+		t.Fatalf("snapshot lost active roster entities: %d members, %d channels", len(snapshot.Members), len(snapshot.Channels))
 	}
 	// Dismissal, channel administration, and instruction administration each
 	// retain compact activity rows; this records current no-pruning growth.

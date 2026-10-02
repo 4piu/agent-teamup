@@ -21,19 +21,26 @@ var (
 )
 
 type controlCommand struct {
-	RequestID         string   `json:"request_id"`
-	Subject           string   `json:"subject"`
-	Command           string   `json:"command"`
-	DisplayName       string   `json:"display_name,omitempty"`
-	Methods           []string `json:"methods,omitempty"`
-	Gate              string   `json:"gate,omitempty"`
-	DeliveryID        string   `json:"delivery_id,omitempty"`
-	Available         *bool    `json:"available,omitempty"`
-	ActiveTurn        *bool    `json:"active_turn,omitempty"`
-	FinishMode        string   `json:"finish_mode,omitempty"`
-	ChannelID         string   `json:"channel_id,omitempty"`
-	RecipientMemberID string   `json:"recipient_member_id,omitempty"`
-	Text              string   `json:"text,omitempty"`
+	RequestID         string         `json:"request_id"`
+	Subject           string         `json:"subject"`
+	Command           string         `json:"command"`
+	DisplayName       string         `json:"display_name,omitempty"`
+	Status            string         `json:"status,omitempty"`
+	NativeSupport     *nativeSupport `json:"native_support,omitempty"`
+	Reason            *fixtureReason `json:"reason,omitempty"`
+	InputID           string         `json:"input_id,omitempty"`
+	StartMode         string         `json:"start_mode,omitempty"`
+	NativeOutcome     string         `json:"native_outcome,omitempty"`
+	AfterIndex        int            `json:"after_index,omitempty"`
+	Limit             int            `json:"limit,omitempty"`
+	Gate              string         `json:"gate,omitempty"`
+	DeliveryID        string         `json:"delivery_id,omitempty"`
+	Available         *bool          `json:"available,omitempty"`
+	ActiveTurn        *bool          `json:"active_turn,omitempty"`
+	FinishMode        string         `json:"finish_mode,omitempty"`
+	ChannelID         string         `json:"channel_id,omitempty"`
+	RecipientMemberID string         `json:"recipient_member_id,omitempty"`
+	Text              string         `json:"text,omitempty"`
 }
 
 type controlEnvelope struct {
@@ -44,6 +51,7 @@ type controlEnvelope struct {
 	Event     string          `json:"event,omitempty"`
 	Gate      string          `json:"gate,omitempty"`
 	Delivery  string          `json:"delivery_id,omitempty"`
+	InputID   string          `json:"input_id,omitempty"`
 	Result    json.RawMessage `json:"result,omitempty"`
 	Error     *controlError   `json:"error,omitempty"`
 }
@@ -114,26 +122,38 @@ func validateCommandFields(line []byte, command controlCommand) error {
 	case "attach", "reconnect":
 		allowed["display_name"], required["display_name"] = true, true
 	case "publish_status":
-		allowed["methods"], required["methods"] = true, true
+		allowed["status"], required["status"] = true, true
+		allowed["native_support"], required["native_support"] = true, true
+		allowed["reason"] = true
 	case "pause", "release":
 		allowed["gate"], required["gate"] = true, true
 		allowed["delivery_id"] = true
 	case "set_native":
 		allowed["available"], allowed["active_turn"], allowed["finish_mode"] = true, true, true
+		allowed["start_mode"], allowed["native_outcome"] = true, true
 		if _, haveAvailable := fields["available"]; !haveAvailable {
 			if _, haveTurn := fields["active_turn"]; !haveTurn {
 				if _, haveMode := fields["finish_mode"]; !haveMode {
-					return errors.New("set_native requires available, active_turn, or finish_mode")
+					if _, ok := fields["start_mode"]; !ok {
+						if _, ok := fields["native_outcome"]; !ok {
+							return errors.New("set_native requires native state or response mode")
+						}
+					}
 				}
 			}
 		}
-		for _, name := range []string{"available", "active_turn", "finish_mode"} {
+		for _, name := range []string{"available", "active_turn", "finish_mode", "start_mode", "native_outcome"} {
 			if value, supplied := fields[name]; supplied && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 				return fmt.Errorf("field %q cannot be null", name)
 			}
 		}
 	case "race_start":
 		allowed["delivery_id"], required["delivery_id"] = true, true
+	case "replay_finish":
+		allowed["input_id"], required["input_id"] = true, true
+	case "ledger_messages":
+		allowed["input_id"], required["input_id"] = true, true
+		allowed["after_index"], allowed["limit"] = true, true
 	case "send_message":
 		for _, name := range []string{"channel_id", "recipient_member_id", "text"} {
 			allowed[name], required[name] = true, true
@@ -153,8 +173,23 @@ func validateCommandFields(line []byte, command controlCommand) error {
 			return fmt.Errorf("field %q is required by command %q", name, command.Command)
 		}
 	}
-	if command.Command == "publish_status" && command.Methods == nil {
-		return errors.New("methods must be a non-null array")
+	if command.Command == "publish_status" {
+		if command.NativeSupport == nil {
+			return errors.New("native_support is required")
+		}
+		var support map[string]json.RawMessage
+		if err := json.Unmarshal(fields["native_support"], &support); err != nil {
+			return err
+		}
+		for _, name := range []string{"start", "queue", "steer", "interrupt"} {
+			value, ok := support[name]
+			if !ok || string(value) != "true" && string(value) != "false" {
+				return fmt.Errorf("native_support.%s must be boolean", name)
+			}
+		}
+		if len(support) != 4 {
+			return errors.New("invalid native_support fields")
+		}
 	}
 	if command.Command == "send_message" {
 		if !publicFixtureID("chn", command.ChannelID) || !publicFixtureID("mem", command.RecipientMemberID) ||

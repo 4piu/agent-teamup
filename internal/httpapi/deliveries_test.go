@@ -1,8 +1,8 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -42,81 +42,6 @@ func installReadyHandler(t *testing.T, fixture *apiFixture, ready *bool) {
 	fixture.handler = mux
 }
 
-func TestDeliveryHTTPFinishRenewsWhileReadyAndUsesNonrenewingAuthDuringDrain(t *testing.T) {
-	t.Run("ready finish renews", func(t *testing.T) {
-		fixture := newDeliveryAPIFixture(t)
-		accepted := admitDeliveryMessage(t, fixture, "http-ready-finish-renew")
-		deliveryID := accepted.InitialDeliveries[0].ID
-		started := fixture.api.request(http.MethodPost, "/v1/deliveries/"+deliveryID+":start",
-			`{"expected_revision":1}`, fixture.agentHandle, nil)
-		if started.Code != http.StatusOK {
-			t.Fatalf("start status=%d body=%s", started.Code, started.Body.String())
-		}
-		credential := credentialFromHandle(t, fixture.agentHandle)
-		before, err := fixture.api.repo.LookupSession(context.Background(), credential)
-		if err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(2 * time.Millisecond)
-		finished := fixture.api.request(http.MethodPost, "/v1/deliveries/"+deliveryID+":finish",
-			`{"expected_revision":2,"outcome":"succeeded","code":"done","summary":"The effect completed."}`,
-			fixture.agentHandle, nil)
-		if finished.Code != http.StatusOK {
-			t.Fatalf("finish status=%d body=%s", finished.Code, finished.Body.String())
-		}
-		after, err := fixture.api.repo.LookupSession(context.Background(), credential)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !after.ExpiresAt.After(before.ExpiresAt) || !after.LastRenewedAt.After(before.LastRenewedAt) {
-			t.Fatalf("ready finish did not renew: before=%#v after=%#v", before, after)
-		}
-	})
-
-	t.Run("draining finish does not renew", func(t *testing.T) {
-		fixture := newDeliveryAPIFixture(t)
-		ready := true
-		installReadyHandler(t, fixture.api, &ready)
-		accepted := admitDeliveryMessage(t, fixture, "http-drain-finish")
-		deliveryID := accepted.InitialDeliveries[0].ID
-		started := fixture.api.request(http.MethodPost, "/v1/deliveries/"+deliveryID+":start",
-			`{"expected_revision":1}`, fixture.agentHandle, nil)
-		if started.Code != http.StatusOK {
-			t.Fatalf("start status=%d body=%s", started.Code, started.Body.String())
-		}
-		credential := credentialFromHandle(t, fixture.agentHandle)
-		before, err := fixture.api.repo.LookupSession(context.Background(), credential)
-		if err != nil {
-			t.Fatal(err)
-		}
-		fixture.api.repo.BeginDrain()
-		ready = false
-		ordinary := fixture.api.request(http.MethodPost, "/v1/session:heartbeat", "", fixture.agentHandle, nil)
-		if ordinary.Code != http.StatusServiceUnavailable || !bytes.Contains(ordinary.Body.Bytes(), []byte(`"server_stopping"`)) {
-			t.Fatalf("ordinary drain request status=%d body=%s", ordinary.Code, ordinary.Body.String())
-		}
-		invalidAction := fixture.api.request(http.MethodPost, "/v1/deliveries/not-a-delivery:finish",
-			`{"expected_revision":2,"outcome":"succeeded","code":"done","summary":"No effect."}`,
-			fixture.agentHandle, nil)
-		if invalidAction.Code != http.StatusServiceUnavailable {
-			t.Fatalf("invalid finish used drain privilege: status=%d body=%s", invalidAction.Code, invalidAction.Body.String())
-		}
-		finished := fixture.api.request(http.MethodPost, "/v1/deliveries/"+deliveryID+":finish",
-			`{"expected_revision":2,"outcome":"succeeded","code":"done","summary":"The effect completed during drain."}`,
-			fixture.agentHandle, nil)
-		if finished.Code != http.StatusOK || !bytes.Contains(finished.Body.Bytes(), []byte(`"state":"succeeded"`)) {
-			t.Fatalf("drain finish status=%d body=%s", finished.Code, finished.Body.String())
-		}
-		after, err := fixture.api.repo.LookupSession(context.Background(), credential)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !after.ExpiresAt.Equal(before.ExpiresAt) || !after.LastRenewedAt.Equal(before.LastRenewedAt) {
-			t.Fatalf("drain finish renewed session: before=%#v after=%#v", before, after)
-		}
-	})
-}
-
 func newDeliveryAPIFixture(t *testing.T) deliveryAPIFixture {
 	t.Helper()
 	api := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
@@ -143,7 +68,7 @@ func newDeliveryAPIFixture(t *testing.T) deliveryAPIFixture {
 	}
 	decodeResponse(t, agent, &bootstrap)
 	evidence := time.Now().UTC().Format(time.RFC3339Nano)
-	status := `{"methods":[{"method_id":"fixture/queue","contract_version":1,"display_label":"Fixture queue","arguments_schema":{"type":"object","required":["value"],"properties":{"value":{"type":"integer"}},"additionalProperties":false},"maximum_arguments_bytes":1024,"success_boundary":"The fixture durably records the request."}],"availability":{"state":"available","evidence_at":"` + evidence + `"},"work_state":"idle"}`
+	status := `{"status":"idle","reason":null,"observed_at":"` + evidence + `","native_support":{"start":true,"queue":true,"steer":true,"interrupt":true}}`
 	published := api.request(http.MethodPut, "/v1/session/agent-status", status, bootstrap.SessionHandle, nil)
 	if published.Code != http.StatusOK {
 		t.Fatalf("publish status=%d body=%s", published.Code, published.Body.String())
@@ -154,172 +79,199 @@ func newDeliveryAPIFixture(t *testing.T) deliveryAPIFixture {
 }
 
 type messageAdmissionDocument struct {
-	Message struct {
-		ID string `json:"id"`
-	} `json:"message"`
-	InitialDeliveries []initialDeliveryDocument `json:"initial_deliveries"`
-	Replayed          bool                      `json:"idempotency_replayed"`
+	Message          messageDocument           `json:"message"`
+	RecipientResults []recipientResultDocument `json:"recipient_results"`
+	Replayed         bool                      `json:"idempotency_replayed"`
 }
 
-func admitDeliveryMessage(t *testing.T, fixture deliveryAPIFixture, key string) messageAdmissionDocument {
-	t.Helper()
-	body := `{"channel_id":"` + fixture.channelID + `","recipient_member_ids":["` + fixture.agentMember + `"],"importance":"normal","content":{"format":"text/plain","text":"perform ` + key + `"},"agent_delivery":{"method_id":"fixture/queue","contract_version":1,"arguments":{"value":1}}}`
-	response := fixture.api.request(http.MethodPost, "/v1/messages", body, fixture.operator,
-		map[string]string{"Idempotency-Key": key})
-	if response.Code != http.StatusCreated {
-		t.Fatalf("admit delivery status=%d body=%s", response.Code, response.Body.String())
-	}
-	var document messageAdmissionDocument
-	decodeResponse(t, response, &document)
-	if len(document.InitialDeliveries) != 1 || document.InitialDeliveries[0].InitialState != "pending" {
-		t.Fatalf("admission document = %#v", document)
-	}
-	return document
+func messageBody(f deliveryAPIFixture, key string) string {
+	return `{"channel_id":"` + f.channelID + `","recipient_member_ids":["` + f.agentMember + `"],"priority":"normal","content":{"format":"text/plain","text":"perform ` + key + `"}}`
 }
+func admitDeliveryMessage(t *testing.T, f deliveryAPIFixture, key string) messageAdmissionDocument {
+	t.Helper()
+	r := f.api.request(http.MethodPost, "/v1/messages", messageBody(f, key), f.operator, map[string]string{"Idempotency-Key": key})
+	if r.Code != http.StatusCreated {
+		t.Fatalf("admission=%d %s", r.Code, r.Body.String())
+	}
+	assertContractSchema(t, "/components/schemas/MessageAdmissionResponse", r.Body.Bytes())
+	var d messageAdmissionDocument
+	decodeResponse(t, r, &d)
+	if len(d.RecipientResults) != 1 || d.RecipientResults[0].DeliveryID == nil || d.RecipientResults[0].Disposition != "queued" {
+		t.Fatalf("admission=%#v", d)
+	}
+	return d
+}
+func startBacklog(t *testing.T, f deliveryAPIFixture, key string) chat.DeliveryInput {
+	t.Helper()
+	r := f.api.request(http.MethodPost, "/v1/session/delivery-inputs:start", `{"kind":"backlog"}`, f.agentHandle, map[string]string{"Idempotency-Key": key})
+	if r.Code != http.StatusOK {
+		t.Fatalf("start=%d %s", r.Code, r.Body.String())
+	}
+	assertContractSchema(t, "/components/schemas/DeliveryInputResponse", r.Body.Bytes())
+	var d struct {
+		Input chat.DeliveryInput `json:"input"`
+	}
+	decodeResponse(t, r, &d)
+	return d.Input
+}
+
+const acceptedInputProof = `{"expected_revision":1,"outcome":"succeeded","boundary":"accepted","reason":null,"priority_result":null,"native_correlation":"fixture-input"}`
 
 func TestDeliveryHTTPAdmissionReadStartFinishAndRedaction(t *testing.T) {
-	fixture := newDeliveryAPIFixture(t)
-	accepted := admitDeliveryMessage(t, fixture, "http-delivery")
-	deliveryID := accepted.InitialDeliveries[0].ID
-
-	replayBody := `{"channel_id":"` + fixture.channelID + `","recipient_member_ids":["` + fixture.agentMember + `"],"importance":"normal","content":{"format":"text/plain","text":"perform http-delivery"},"agent_delivery":{"method_id":"fixture/queue","contract_version":1,"arguments":{"value":1}}}`
-	replay := fixture.api.request(http.MethodPost, "/v1/messages", replayBody, fixture.operator,
-		map[string]string{"Idempotency-Key": "http-delivery"})
-	if replay.Code != http.StatusOK || !bytes.Contains(replay.Body.Bytes(), []byte(`"idempotency_replayed":true`)) ||
-		!bytes.Contains(replay.Body.Bytes(), []byte(deliveryID)) {
-		t.Fatalf("message replay status=%d body=%s", replay.Code, replay.Body.String())
-	}
-
-	for _, path := range []string{
-		"/v1/deliveries/" + deliveryID,
-		"/v1/deliveries?message_id=" + accepted.Message.ID + "&recipient_member_id=" + fixture.agentMember + "&state=pending&after_creation_sequence=0&limit=1",
-	} {
-		response := fixture.api.request(http.MethodGet, path, "", fixture.operator, nil)
-		if response.Code != http.StatusOK {
-			t.Fatalf("GET %s status=%d body=%s", path, response.Code, response.Body.String())
+	f := newDeliveryAPIFixture(t)
+	a := admitDeliveryMessage(t, f, "http-delivery")
+	id := *a.RecipientResults[0].DeliveryID
+	for _, path := range []string{"/v1/deliveries/" + id, "/v1/deliveries?message_id=" + a.Message.ID + "&recipient_member_id=" + f.agentMember + "&state=pending&after_creation_sequence=0&limit=1"} {
+		r := f.api.request(http.MethodGet, path, "", f.operator, nil)
+		if r.Code != http.StatusOK {
+			t.Fatalf("read=%d %s", r.Code, r.Body.String())
 		}
-		for _, forbidden := range []string{fixture.agentHandle, "executing_session", "adapter_id", "arguments_schema", "idempotency_key"} {
-			if strings.Contains(response.Body.String(), forbidden) {
-				t.Fatalf("GET %s leaked %q: %s", path, forbidden, response.Body.String())
+		for _, secret := range []string{f.agentHandle, "executing_session", "adapter_id", "arguments_schema", "idempotency_key", "method_id", "contract_version", "arguments"} {
+			if strings.Contains(r.Body.String(), secret) {
+				t.Fatalf("leak %s: %s", secret, r.Body.String())
 			}
 		}
 	}
-
-	operatorStart := fixture.api.request(http.MethodPost, "/v1/deliveries/"+deliveryID+":start",
-		`{"expected_revision":1}`, fixture.operator, nil)
-	if operatorStart.Code != http.StatusForbidden {
-		t.Fatalf("operator start status=%d body=%s", operatorStart.Code, operatorStart.Body.String())
+	denied := f.api.request(http.MethodPost, "/v1/session/delivery-inputs:start", `{"kind":"backlog"}`, f.operator, map[string]string{"Idempotency-Key": "operator-start"})
+	if denied.Code != http.StatusForbidden {
+		t.Fatalf("operator start=%d %s", denied.Code, denied.Body.String())
 	}
-	started := fixture.api.request(http.MethodPost, "/v1/deliveries/"+deliveryID+":start",
-		`{"expected_revision":1}`, fixture.agentHandle, nil)
-	if started.Code != http.StatusOK || !bytes.Contains(started.Body.Bytes(), []byte(`"disposition":"execute"`)) ||
-		!bytes.Contains(started.Body.Bytes(), []byte(`"state":"executing"`)) ||
-		bytes.Contains(started.Body.Bytes(), []byte(`"state":"succeeded"`)) {
-		t.Fatalf("start status=%d body=%s", started.Code, started.Body.String())
+	input := startBacklog(t, f, "input-1")
+	repeated := f.api.request(http.MethodPost, "/v1/session/delivery-inputs:start", `{"kind":"backlog"}`, f.agentHandle, map[string]string{"Idempotency-Key": "input-1"})
+	if repeated.Code != http.StatusOK || !strings.Contains(repeated.Body.String(), input.ID) || !strings.Contains(repeated.Body.String(), `"idempotency_replayed":true`) {
+		t.Fatalf("start replay=%d %s", repeated.Code, repeated.Body.String())
 	}
-	finishedBody := `{"expected_revision":2,"outcome":"succeeded","code":"queued","summary":"The fixture reached its success boundary."}`
-	finished := fixture.api.request(http.MethodPost, "/v1/deliveries/"+deliveryID+":finish",
-		finishedBody, fixture.agentHandle, nil)
-	if finished.Code != http.StatusOK || !bytes.Contains(finished.Body.Bytes(), []byte(`"state":"succeeded"`)) ||
-		!bytes.Contains(finished.Body.Bytes(), []byte(`"replayed":false`)) {
-		t.Fatalf("finish status=%d body=%s", finished.Code, finished.Body.String())
+	page := f.api.request(http.MethodGet, "/v1/delivery-inputs/"+input.ID+"/messages?limit=1", "", f.agentHandle, nil)
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), a.Message.CreatedAt) || !strings.Contains(page.Body.String(), `"index":1`) || !strings.Contains(page.Body.String(), `"next_after_index":null`) {
+		t.Fatalf("page=%d %s", page.Code, page.Body.String())
 	}
-	replayedFinish := fixture.api.request(http.MethodPost, "/v1/deliveries/"+deliveryID+":finish",
-		finishedBody, fixture.agentHandle, nil)
-	if replayedFinish.Code != http.StatusOK || !bytes.Contains(replayedFinish.Body.Bytes(), []byte(`"replayed":true`)) {
-		t.Fatalf("finish replay status=%d body=%s", replayedFinish.Code, replayedFinish.Body.String())
+	if denied := f.api.request(http.MethodGet, "/v1/delivery-inputs/"+input.ID+"/messages", "", f.operator, nil); denied.Code != http.StatusForbidden {
+		t.Fatalf("operator page=%d %s", denied.Code, denied.Body.String())
 	}
-}
-
-func TestDeliveryHTTPUnsupportedStartIsTerminalAndFinalPageHasNullCursor(t *testing.T) {
-	fixture := newDeliveryAPIFixture(t)
-	accepted := admitDeliveryMessage(t, fixture, "http-unsupported-start")
-	page := fixture.api.request(http.MethodGet, "/v1/deliveries?limit=100", "", fixture.operator, nil)
-	if page.Code != http.StatusOK || !bytes.Contains(page.Body.Bytes(), []byte(`"next_after_creation_sequence":null`)) {
-		t.Fatalf("exhausted delivery page status=%d body=%s", page.Code, page.Body.String())
+	for i := 0; i < 2; i++ {
+		r := f.api.request(http.MethodPost, "/v1/delivery-inputs/"+input.ID+":finish", acceptedInputProof, f.agentHandle, nil)
+		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"state":"succeeded"`) || !strings.Contains(r.Body.String(), fmt.Sprintf(`"idempotency_replayed":%t`, i == 1)) {
+			t.Fatalf("finish=%d %s", r.Code, r.Body.String())
+		}
 	}
-	evidence := time.Now().UTC().Format(time.RFC3339Nano)
-	emptyStatus := `{"methods":[],"availability":{"state":"available","evidence_at":"` + evidence + `"},"work_state":"idle"}`
-	published := fixture.api.request(http.MethodPut, "/v1/session/agent-status", emptyStatus, fixture.agentHandle, nil)
-	if published.Code != http.StatusOK {
-		t.Fatalf("remove method status=%d body=%s", published.Code, published.Body.String())
-	}
-	started := fixture.api.request(http.MethodPost,
-		"/v1/deliveries/"+accepted.InitialDeliveries[0].ID+":start",
-		`{"expected_revision":1}`, fixture.agentHandle, nil)
-	if started.Code != http.StatusOK || !bytes.Contains(started.Body.Bytes(), []byte(`"disposition":"terminal"`)) ||
-		!bytes.Contains(started.Body.Bytes(), []byte(`"state":"failed"`)) ||
-		!bytes.Contains(started.Body.Bytes(), []byte(`"terminal_code":"method_unavailable"`)) ||
-		bytes.Contains(started.Body.Bytes(), []byte(`"message"`)) {
-		t.Fatalf("unsupported start status=%d body=%s", started.Code, started.Body.String())
+	replay := f.api.request(http.MethodPost, "/v1/messages", messageBody(f, "http-delivery"), f.operator, map[string]string{"Idempotency-Key": "http-delivery"})
+	if replay.Code != http.StatusOK || !strings.Contains(replay.Body.String(), `"disposition":"accepted"`) || !strings.Contains(replay.Body.String(), `"idempotency_replayed":true`) {
+		t.Fatalf("send replay=%d %s", replay.Code, replay.Body.String())
 	}
 }
-
+func TestDeliveryHTTPUnsupportedStartRetainsQueueAndFinalPageHasNullCursor(t *testing.T) {
+	f := newDeliveryAPIFixture(t)
+	admitDeliveryMessage(t, f, "unsupported")
+	r := f.api.request(http.MethodPut, "/v1/session/agent-status", `{"status":"idle","reason":null,"observed_at":"`+time.Now().UTC().Format(time.RFC3339Nano)+`","native_support":{"start":false,"queue":false,"steer":false,"interrupt":false}}`, f.agentHandle, nil)
+	if r.Code != http.StatusOK {
+		t.Fatal(r.Body.String())
+	}
+	r = f.api.request(http.MethodPost, "/v1/session/delivery-inputs:start", `{"kind":"backlog"}`, f.agentHandle, map[string]string{"Idempotency-Key": "unsupported-input"})
+	if r.Code == http.StatusOK {
+		t.Fatalf("unsupported input granted execution: %s", r.Body.String())
+	}
+	r = f.api.request(http.MethodGet, "/v1/deliveries?limit=100", "", f.operator, nil)
+	if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"state":"pending"`) || !strings.Contains(r.Body.String(), `"next_after_creation_sequence":null`) {
+		t.Fatalf("pending=%d %s", r.Code, r.Body.String())
+	}
+}
 func TestDeliveryHTTPRedeliveryReplayErrorsAndStrictness(t *testing.T) {
-	fixture := newDeliveryAPIFixture(t)
-	accepted := admitDeliveryMessage(t, fixture, "http-redelivery-source")
-	predecessor := accepted.InitialDeliveries[0].ID
-	start := fixture.api.request(http.MethodPost, "/v1/deliveries/"+predecessor+":start",
-		`{"expected_revision":1}`, fixture.agentHandle, nil)
-	if start.Code != http.StatusOK {
-		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	f := newDeliveryAPIFixture(t)
+	a := admitDeliveryMessage(t, f, "source")
+	input := startBacklog(t, f, "failed-input")
+	id := *a.RecipientResults[0].DeliveryID
+	proof := `{"expected_revision":1,"outcome":"failed","boundary":"no_input_effect","reason":{"code":"no_effect","summary":"Fixture proved no input.","retry_at":null},"priority_result":null,"native_correlation":null}`
+	r := f.api.request(http.MethodPost, "/v1/delivery-inputs/"+input.ID+":finish", proof, f.agentHandle, nil)
+	if r.Code != http.StatusOK {
+		t.Fatal(r.Body.String())
 	}
-	finish := fixture.api.request(http.MethodPost, "/v1/deliveries/"+predecessor+":finish",
-		`{"expected_revision":2,"outcome":"failed","code":"no_effect","summary":"The fixture proved no effect."}`,
-		fixture.agentHandle, nil)
-	if finish.Code != http.StatusOK {
-		t.Fatalf("finish status=%d body=%s", finish.Code, finish.Body.String())
-	}
-	body := `{"recipient_member_id":"` + fixture.agentMember + `","predecessor_delivery_id":"` + predecessor + `","method":{"method_id":"fixture/queue","contract_version":1,"arguments":{"value":2}}}`
-	created := fixture.api.request(http.MethodPost, "/v1/messages/"+accepted.Message.ID+"/deliveries",
-		body, fixture.operator, map[string]string{"Idempotency-Key": "http-redelivery"})
-	if created.Code != http.StatusCreated || !bytes.Contains(created.Body.Bytes(), []byte(`"state":"pending"`)) ||
-		!bytes.Contains(created.Body.Bytes(), []byte(`"idempotency_replayed":false`)) {
-		t.Fatalf("redelivery status=%d body=%s", created.Code, created.Body.String())
-	}
-	var createdDocument struct {
+	body := `{"recipient_member_id":"` + f.agentMember + `","predecessor_delivery_id":"` + id + `","priority":"normal"}`
+	var successor struct {
 		Delivery deliveryDocument `json:"delivery"`
 	}
-	decodeResponse(t, created, &createdDocument)
-	replay := fixture.api.request(http.MethodPost, "/v1/messages/"+accepted.Message.ID+"/deliveries",
-		body, fixture.operator, map[string]string{"Idempotency-Key": "http-redelivery"})
-	if replay.Code != http.StatusOK || !bytes.Contains(replay.Body.Bytes(), []byte(`"idempotency_replayed":true`)) {
-		t.Fatalf("redelivery replay status=%d body=%s", replay.Code, replay.Body.String())
-	}
-	lost := fixture.api.request(http.MethodPost, "/v1/messages/"+accepted.Message.ID+"/deliveries",
-		body, fixture.operator, map[string]string{"Idempotency-Key": "http-redelivery-lost"})
-	if lost.Code != http.StatusConflict || !bytes.Contains(lost.Body.Bytes(), []byte(`"code":"delivery_not_latest"`)) ||
-		!bytes.Contains(lost.Body.Bytes(), []byte(`"latest_delivery_id":"`+createdDocument.Delivery.ID+`"`)) ||
-		!bytes.Contains(lost.Body.Bytes(), []byte(`"latest_state":"pending"`)) ||
-		!bytes.Contains(lost.Body.Bytes(), []byte(`"latest_revision":1`)) {
-		t.Fatalf("redelivery latest status=%d body=%s", lost.Code, lost.Body.String())
-	}
-
-	for _, test := range []struct {
-		method, path, body string
-		want               int
-	}{
-		{http.MethodGet, "/v1/deliveries?unknown=1", "", http.StatusBadRequest},
-		{http.MethodGet, "/v1/deliveries?limit=1&limit=2", "", http.StatusBadRequest},
-		{http.MethodGet, "/v1/deliveries?after_creation_sequence=-1", "", http.StatusBadRequest},
-		{http.MethodGet, "/v1/deliveries?state=unknown", "", http.StatusBadRequest},
-		{http.MethodGet, "/v1/deliveries/" + predecessor + ":start", "", http.StatusMethodNotAllowed},
-		{http.MethodPost, "/v1/deliveries/" + predecessor + ":start", `{}`, http.StatusBadRequest},
-		{http.MethodPost, "/v1/deliveries/" + predecessor + ":start", `{"expected_revision":0}`, http.StatusBadRequest},
-		{http.MethodPost, "/v1/deliveries/" + predecessor + ":finish", `{"expected_revision":2,"outcome":"failed","code":"x","summary":"x","result":null}`, http.StatusBadRequest},
-		{http.MethodPost, "/v1/messages/" + accepted.Message.ID + "/deliveries", `{"recipient_member_id":"` + fixture.agentMember + `","predecessor_delivery_id":"` + predecessor + `","method":{"method_id":"fixture/queue","method_id":"fixture/queue","contract_version":1,"arguments":{}}}`, http.StatusBadRequest},
-	} {
-		headers := map[string]string(nil)
-		if strings.Contains(test.path, "/messages/") {
-			headers = map[string]string{"Idempotency-Key": "strict-redelivery"}
+	for i := 0; i < 2; i++ {
+		r = f.api.request(http.MethodPost, "/v1/messages/"+a.Message.ID+"/deliveries", body, f.operator, map[string]string{"Idempotency-Key": "redelivery"})
+		if r.Code != []int{http.StatusCreated, http.StatusOK}[i] {
+			t.Fatalf("redelivery=%d %s", r.Code, r.Body.String())
 		}
-		response := fixture.api.request(test.method, test.path, test.body, fixture.agentHandle, headers)
-		if response.Code != test.want || response.Header().Get("Content-Type") != "application/json" || !bytes.Contains(response.Body.Bytes(), []byte(`"error"`)) {
-			t.Errorf("%s %s status=%d want=%d body=%s", test.method, test.path, response.Code, test.want, response.Body.String())
+		decodeResponse(t, r, &successor)
+	}
+	r = f.api.request(http.MethodPost, "/v1/messages/"+a.Message.ID+"/deliveries", body, f.operator, map[string]string{"Idempotency-Key": "another-redelivery"})
+	if r.Code != http.StatusConflict || !strings.Contains(r.Body.String(), successor.Delivery.ID) {
+		t.Fatalf("latest=%d %s", r.Code, r.Body.String())
+	}
+	for _, path := range []string{"/v1/deliveries?unknown=1", "/v1/deliveries?limit=1&limit=2", "/v1/deliveries?after_creation_sequence=-1", "/v1/deliveries?state=unknown"} {
+		r = f.api.request(http.MethodGet, path, "", f.agentHandle, nil)
+		if r.Code != http.StatusBadRequest {
+			t.Fatalf("strict query=%d %s", r.Code, r.Body.String())
 		}
 	}
 }
-
+func TestDeliveryHTTPFinishRenewsWhileReadyAndUsesNonrenewingAuthDuringDrain(t *testing.T) {
+	for _, drain := range []bool{false, true} {
+		t.Run(fmt.Sprintf("drain=%t", drain), func(t *testing.T) {
+			f := newDeliveryAPIFixture(t)
+			ready := true
+			installReadyHandler(t, f.api, &ready)
+			admitDeliveryMessage(t, f, "renew")
+			input := startBacklog(t, f, "renew-input")
+			credential := credentialFromHandle(t, f.agentHandle)
+			before, err := f.api.repo.LookupSession(context.Background(), credential)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if drain {
+				f.api.repo.BeginDrain()
+				ready = false
+				ordinary := f.api.request(http.MethodPost, "/v1/session:heartbeat", "", f.agentHandle, nil)
+				if ordinary.Code != http.StatusServiceUnavailable {
+					t.Fatalf("heartbeat=%d", ordinary.Code)
+				}
+				invalid := f.api.request(http.MethodPost, "/v1/delivery-inputs/invalid:finish", acceptedInputProof, f.agentHandle, nil)
+				if invalid.Code != http.StatusServiceUnavailable {
+					t.Fatalf("invalid drain finish=%d", invalid.Code)
+				}
+			}
+			r := f.api.request(http.MethodPost, "/v1/delivery-inputs/"+input.ID+":finish", acceptedInputProof, f.agentHandle, nil)
+			if r.Code != http.StatusOK {
+				t.Fatalf("finish=%d %s", r.Code, r.Body.String())
+			}
+			after, err := f.api.repo.LookupSession(context.Background(), credential)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if drain {
+				if !after.ExpiresAt.Equal(before.ExpiresAt) || !after.LastRenewedAt.Equal(before.LastRenewedAt) {
+					t.Fatal("drain finish renewed")
+				}
+			} else if !after.ExpiresAt.After(before.ExpiresAt) {
+				t.Fatal("ready finish did not renew")
+			}
+		})
+	}
+}
+func TestMessageRejectsRemovedDeliveryFieldsAndRoutes(t *testing.T) {
+	f := newDeliveryAPIFixture(t)
+	for i, field := range []string{`"importance":"normal"`, `"agent_delivery":{}`, `"method_id":"fixture/queue"`, `"contract_version":1`, `"arguments":{}`, `"offline_agent_behavior":"inbox_only"`, `"correlation_id":"old"`} {
+		body := strings.TrimSuffix(messageBody(f, "strict"), "}") + "," + field + "}"
+		r := f.api.request(http.MethodPost, "/v1/messages", body, f.operator, map[string]string{"Idempotency-Key": fmt.Sprintf("strict-%d", i)})
+		if r.Code != http.StatusBadRequest {
+			t.Fatalf("old field %s=%d %s", field, r.Code, r.Body.String())
+		}
+	}
+	for _, path := range []string{"/v1/deliveries/del_00000000000000000000000000:start", "/v1/deliveries/del_00000000000000000000000000:finish", "/v1/managed/members/" + f.agentMember + ":fence-deliveries"} {
+		r := f.api.request(http.MethodPost, path, `{}`, f.agentHandle, nil)
+		if r.Code != http.StatusNotFound && r.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("old route %s=%d %s", path, r.Code, r.Body.String())
+		}
+	}
+	for _, body := range []string{`{"kind":"backlog","delivery_id":"x"}`, `{"kind":"live"}`, `{"kind":"live","delivery_id":"x","expected_revision":0}`, `{"kind":"backlog","method_id":"x"}`} {
+		r := f.api.request(http.MethodPost, "/v1/session/delivery-inputs:start", body, f.agentHandle, map[string]string{"Idempotency-Key": "strict-input"})
+		if r.Code != http.StatusBadRequest {
+			t.Fatalf("start strict=%d %s", r.Code, r.Body.String())
+		}
+	}
+}
 func TestDeliveryHTTPErrorMappingsAreStableAndBounded(t *testing.T) {
 	latest := mapError(&chat.DeliveryNotLatestError{LatestID: "del_00000000000000000000000000", LatestState: chat.DeliveryFailed, LatestRevision: 3})
 	if latest.Status != http.StatusConflict || latest.Code != "delivery_not_latest" || len(latest.Details) != 3 {
@@ -337,24 +289,6 @@ func TestDeliveryHTTPErrorMappingsAreStableAndBounded(t *testing.T) {
 		mapped := mapError(err)
 		if mapped.Status != http.StatusConflict || mapped.Code != code {
 			t.Errorf("mapping %v = %#v", err, mapped)
-		}
-	}
-}
-
-func TestMessageAgentDeliveryRequiresCompleteStrictObject(t *testing.T) {
-	fixture := newDeliveryAPIFixture(t)
-	base := `{"channel_id":"` + fixture.channelID + `","recipient_member_ids":["` + fixture.agentMember + `"],"importance":"normal","content":{"format":"text/plain","text":"strict"},"agent_delivery":%s}`
-	for index, method := range []string{
-		`{"contract_version":1,"arguments":{}}`,
-		`{"method_id":"fixture/queue","arguments":{}}`,
-		`{"method_id":"fixture/queue","contract_version":1}`,
-		`{"method_id":"fixture/queue","contract_version":1,"arguments":null}`,
-		`{"method_id":"fixture/queue","contract_version":1,"arguments":{},"unknown":true}`,
-	} {
-		response := fixture.api.request(http.MethodPost, "/v1/messages", strings.Replace(base, "%s", method, 1),
-			fixture.operator, map[string]string{"Idempotency-Key": "strict-agent-delivery-" + string(rune('a'+index))})
-		if response.Code != http.StatusBadRequest {
-			t.Errorf("agent_delivery %s status=%d body=%s", method, response.Code, response.Body.String())
 		}
 	}
 }

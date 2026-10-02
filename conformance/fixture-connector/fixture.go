@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
 	"sync"
 )
 
@@ -67,7 +66,7 @@ func (fixture *fixture) handle(command controlCommand) error {
 		if subject == nil {
 			err = errors.New("subject is not attached")
 		} else {
-			result, err = subject.publish(command.Methods)
+			result, err = subject.publish(command.Status, *command.NativeSupport, command.Reason)
 		}
 	case "pause":
 		if subject == nil {
@@ -88,12 +87,21 @@ func (fixture *fixture) handle(command controlCommand) error {
 			err = errors.New("subject is not attached")
 		} else {
 			result, err = subject.setNative(command.Available, command.ActiveTurn, command.FinishMode)
+			if err == nil {
+				err = subject.setModes(command.StartMode, command.NativeOutcome)
+			}
 		}
 	case "race_start":
 		if subject == nil {
 			err = errors.New("subject is not attached")
 		} else {
 			result, err = subject.raceStart(command.DeliveryID)
+		}
+	case "replay_finish":
+		if subject == nil {
+			err = errors.New("subject is not attached")
+		} else {
+			result, err = subject.replayFinish(command.InputID)
 		}
 	case "send_message":
 		if subject == nil {
@@ -118,7 +126,13 @@ func (fixture *fixture) handle(command controlCommand) error {
 			result = map[string]any{"crashed": true}
 		}
 	case "ledger":
-		result = map[string]any{"records": fixture.ledger.snapshot(command.Subject)}
+		records := fixture.ledger.snapshot(command.Subject)
+		for index := range records {
+			records[index].Messages = nil
+		}
+		result = map[string]any{"records": records}
+	case "ledger_messages":
+		result, err = fixture.ledger.messages(command.Subject, command.InputID, command.AfterIndex, command.Limit)
 	default:
 		return fmt.Errorf("unknown control command %q", command.Command)
 	}
@@ -175,24 +189,6 @@ func (fixture *fixture) respondError(command controlCommand, code, message strin
 	ok := false
 	return fixture.output.write(controlEnvelope{Type: "response", RequestID: command.RequestID,
 		Subject: command.Subject, OK: &ok, Error: &controlError{Code: code, Message: message}})
-}
-
-func canonicalMethods(values []string) ([]string, error) {
-	seen := make(map[string]struct{}, len(values))
-	for _, value := range values {
-		switch value {
-		case "queue", "steer", "definite-unavailable":
-		default:
-			return nil, fmt.Errorf("unknown fixture method %q", value)
-		}
-		if _, duplicate := seen[value]; duplicate {
-			return nil, fmt.Errorf("duplicate fixture method %q", value)
-		}
-		seen[value] = struct{}{}
-	}
-	result := append([]string(nil), values...)
-	sort.Strings(result)
-	return result, nil
 }
 
 var exitProcess = os.Exit

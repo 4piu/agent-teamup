@@ -192,7 +192,7 @@ func (server *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /v1/members/{member_id}", server.authenticatedNoQuery(server.updateMember))
 	// net/http wildcards must occupy a full path segment. The action routers
 	// preserve the public colon-action spelling while parsing that segment.
-	mux.HandleFunc("POST /v1/members/{member_action}", server.authenticatedNoQuery(server.memberAction))
+	mux.HandleFunc("POST /v1/members/{member_action}", server.memberActionRoute)
 	mux.HandleFunc("PUT /v1/members/{member_id}/profile", server.authenticatedNoQuery(server.updateProfile))
 	mux.HandleFunc("GET /v1/channels", server.roomReadAuthenticatedNoQuery(server.listChannels))
 	mux.HandleFunc("POST /v1/channels", server.authenticatedNoQuery(server.createChannel))
@@ -205,14 +205,16 @@ func (server *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/channels/{channel_id}/instructions", server.authenticatedNoQuery(server.putInstruction))
 	mux.HandleFunc("POST /v1/messages", server.authenticatedNoQuery(server.createMessage))
 	mux.HandleFunc("POST /v1/bridge/messages", server.createBridgeMessage)
-	mux.HandleFunc("GET /v1/managed/members/{member_id}/delivery-fence", server.getManagedDeliveryFence)
-	mux.HandleFunc("POST /v1/managed/members/{member_action}", server.managedMemberAction)
+	mux.HandleFunc("GET /v1/members/{member_id}/delivery-fence", server.getManagedDeliveryFence)
+	mux.HandleFunc("POST /v1/members/{member_id}/queue:clear", server.authenticatedNoQuery(server.clearQueue))
 	mux.HandleFunc("GET /v1/messages", server.roomReadAuthenticated(server.listMessages))
 	mux.HandleFunc("GET /v1/messages/{message_id}", server.roomReadAuthenticatedNoQuery(server.getMessage))
 	mux.HandleFunc("POST /v1/messages/{message_id}/deliveries", server.authenticatedNoQuery(server.redeliverMessage))
 	mux.HandleFunc("GET /v1/deliveries", server.roomReadAuthenticated(server.listDeliveries))
 	mux.HandleFunc("GET /v1/deliveries/{delivery_id}", server.roomReadAuthenticatedNoQuery(server.getDelivery))
-	mux.HandleFunc("POST /v1/deliveries/{delivery_action}", server.deliveryActionRoute)
+	mux.HandleFunc("POST /v1/session/delivery-inputs:start", server.authenticatedNoQuery(server.startDeliveryInput))
+	mux.HandleFunc("GET /v1/delivery-inputs/{input_id}/messages", server.authenticated(server.listDeliveryInputMessages))
+	mux.HandleFunc("POST /v1/delivery-inputs/{input_action}", server.deliveryInputActionRoute)
 	mux.HandleFunc("GET /v1/members/{member_id}/inbox", server.authenticated(server.listInbox))
 	mux.HandleFunc("GET /v1/members/{member_id}/inbox-cursor", server.authenticatedNoQuery(server.getInboxCursor))
 	mux.HandleFunc("PUT /v1/members/{member_id}/inbox-cursor", server.authenticatedNoQuery(server.putInboxCursor))
@@ -241,8 +243,8 @@ func (server *Server) Register(mux *http.ServeMux) {
 		"/v1/channels", "/v1/channels/{channel_id}", "/v1/channels/{channel_id}/cohort",
 		"/v1/channels/{channel_id}/instructions", "/v1/messages", "/v1/bridge/messages", "/v1/messages/{message_id}",
 		"/v1/messages/{message_id}/deliveries", "/v1/deliveries", "/v1/deliveries/{delivery_id}",
-		"/v1/managed/members/{member_id}/delivery-fence",
-		"/v1/managed/members/{member_action}",
+		"/v1/members/{member_id}/delivery-fence", "/v1/members/{member_id}/queue:clear",
+		"/v1/session/delivery-inputs:start", "/v1/delivery-inputs/{input_id}/messages", "/v1/delivery-inputs/{input_action}",
 		"/v1/members/{member_id}/inbox", "/v1/members/{member_id}/inbox-cursor",
 		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/events",
 		"/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
@@ -274,8 +276,6 @@ func (server *Server) memberAction(writer http.ResponseWriter, request *http.Req
 	switch value[index+1:] {
 	case "dismiss":
 		server.dismissMember(writer, request, snapshot, actor)
-	case "restore":
-		server.restoreMember(writer, request, snapshot, actor)
 	case "detach-current-session":
 		server.detachMember(writer, request, snapshot, actor)
 	default:
@@ -301,19 +301,17 @@ func (server *Server) channelAction(writer http.ResponseWriter, request *http.Re
 	}
 }
 
-func (server *Server) deliveryAction(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
-	value := request.PathValue("delivery_action")
+func (server *Server) deliveryInputAction(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
+	value := request.PathValue("input_action")
 	index := strings.LastIndexByte(value, ':')
 	if index <= 0 {
 		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
 		return
 	}
-	request.SetPathValue("delivery_id", value[:index])
+	request.SetPathValue("input_id", value[:index])
 	switch value[index+1:] {
-	case "start":
-		server.startDelivery(writer, request, snapshot, actor)
 	case "finish":
-		server.finishDelivery(writer, request, snapshot, actor)
+		server.finishDeliveryInput(writer, request, snapshot, actor)
 	default:
 		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
 	}
@@ -321,14 +319,23 @@ func (server *Server) deliveryAction(writer http.ResponseWriter, request *http.R
 
 type authenticatedHandler func(http.ResponseWriter, *http.Request, session.Session, chat.Actor)
 
-func (server *Server) deliveryActionRoute(writer http.ResponseWriter, request *http.Request) {
-	value := request.PathValue("delivery_action")
+func (server *Server) deliveryInputActionRoute(writer http.ResponseWriter, request *http.Request) {
+	value := request.PathValue("input_action")
 	index := strings.LastIndexByte(value, ':')
-	if index > 0 && value[index+1:] == "finish" && identity.Validate(value[:index], "del") == nil {
-		server.authenticatedFinishNoQuery(server.deliveryAction)(writer, request)
+	if index > 0 && value[index+1:] == "finish" && identity.Validate(value[:index], "inp") == nil {
+		server.authenticatedFinishNoQuery(server.deliveryInputAction)(writer, request)
 		return
 	}
-	server.authenticatedNoQuery(server.deliveryAction)(writer, request)
+	server.authenticatedNoQuery(server.deliveryInputAction)(writer, request)
+}
+
+func (server *Server) memberActionRoute(writer http.ResponseWriter, request *http.Request) {
+	_, action, _ := strings.Cut(request.PathValue("member_action"), ":")
+	if action == "fence-deliveries" || action == "release-deliveries" || action == "recover-deliveries" {
+		server.managedMemberAction(writer, request)
+		return
+	}
+	server.authenticatedNoQuery(server.memberAction)(writer, request)
 }
 
 func (server *Server) authenticatedNoQuery(next authenticatedHandler) http.HandlerFunc {
@@ -651,6 +658,30 @@ func decodeStrict(request *http.Request, target any) error {
 	return decodeStrictLimit(request, target, maxRequestBodyBytes)
 }
 
+func decodeStrictRequired(request *http.Request, target any, maximum int64, required ...string) error {
+	data, err := io.ReadAll(io.LimitReader(request.Body, maximum+1))
+	if err != nil {
+		return errors.New("could not read request body")
+	}
+	if int64(len(data)) > maximum {
+		return errBodyTooLarge
+	}
+	request.Body = io.NopCloser(bytes.NewReader(data))
+	if err := decodeStrictLimit(request, target, maximum); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for _, name := range required {
+		if _, ok := fields[name]; !ok {
+			return fmt.Errorf("%s is required", name)
+		}
+	}
+	return nil
+}
+
 func decodeStrictLimit(request *http.Request, target any, maximum int64) error {
 	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
@@ -691,6 +722,28 @@ func requireEmptyBody(request *http.Request) error {
 	}
 	if strings.TrimSpace(string(data)) != "" {
 		return errors.New("request body must be empty")
+	}
+	return nil
+}
+
+func requireEmptyObjectOrBody(request *http.Request) error {
+	data, err := io.ReadAll(io.LimitReader(request.Body, maxRequestBodyBytes+1))
+	if err != nil {
+		return errors.New("could not read request body")
+	}
+	if len(data) > maxRequestBodyBytes {
+		return errBodyTooLarge
+	}
+	if strings.TrimSpace(string(data)) == "" {
+		return nil
+	}
+	request.Body = io.NopCloser(bytes.NewReader(data))
+	var body struct{}
+	if err := decodeStrict(request, &body); err != nil {
+		return err
+	}
+	if !bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
+		return errors.New("body must be empty or an empty object")
 	}
 	return nil
 }

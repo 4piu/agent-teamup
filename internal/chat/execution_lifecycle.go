@@ -98,7 +98,7 @@ WHERE delivery_id = ? AND state = 'executing' AND revision = ?
 		}
 		ids = append(ids, value.id)
 	}
-	return ids, nil
+	return ids, r.closeResolvedInputsTx(ctx, tx)
 }
 
 func (r *Repository) resolveExecutingDeliveriesQuery(
@@ -156,7 +156,7 @@ WHERE delivery_id = ? AND state = 'executing' AND revision = ?`,
 		}
 		ids = append(ids, value.id)
 	}
-	return ids, nil
+	return ids, r.closeResolvedInputsTx(ctx, tx)
 }
 
 func (r *Repository) resolveDismissedDeliveries(
@@ -225,7 +225,7 @@ WHERE delivery_id = ? AND state = ? AND revision = ?`,
 			return 0, 0, nil, err
 		}
 	}
-	return cancelled, unknown, executionIDs, nil
+	return cancelled, unknown, executionIDs, r.closeResolvedInputsTx(ctx, tx)
 }
 
 func lifecycleDeliverySummary(code string) (string, bool) {
@@ -246,11 +246,5 @@ func lifecycleDeliverySummary(code string) (string, bool) {
 		return "server restarted after execution began", true
 	default:
 		return "", false
-	}
-}
-
-func (r *Repository) deleteExecutionContracts(deliveryIDs []string) {
-	for _, deliveryID := range deliveryIDs {
-		delete(r.executionContracts, deliveryID)
 	}
 }

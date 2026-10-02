@@ -1,122 +1,118 @@
 package chat
 
 import (
+	"bytes"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"strings"
-	"sync/atomic"
 	"testing"
+	"time"
 )
 
-type countingSchemaLoader struct{ calls atomic.Int64 }
-
-func (loader *countingSchemaLoader) Load(string) (any, error) {
-	loader.calls.Add(1)
-	return map[string]any{}, nil
-}
-
-func TestDraft2020SchemaCompilationAndValidation(t *testing.T) {
-	schema := json.RawMessage(`{
-  "$schema":"https://json-schema.org/draft/2020-12/schema",
-  "$defs":{
-    "node":{
-      "$dynamicAnchor":"node",
-      "type":"object",
-      "required":["amount"],
-      "properties":{
-        "amount":{"type":"number","multipleOf":0.1},
-        "child":{"$dynamicRef":"#node"}
-      },
-      "additionalProperties":false
-    }
-  },
-  "allOf":[{"$ref":"#/$defs/node"}]
-}`)
-	canonical, validator, err := compileJSONSchema(schema)
+func TestCanonicalJSONObjectPreservesExactNumbersAndEquivalentReplay(t *testing.T) {
+	first := json.RawMessage(`{"z":[1.00,{"amount":9007199254740993,"tiny":0.00000000000000000001}],"a":-0}`)
+	second := json.RawMessage(`{"a":0.0,"z":[1e0,{"tiny":1e-20,"amount":9007199254740993.0}]}`)
+	a, err := canonicalJSONObject(first, 1024, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(canonical) == 0 || validator == nil {
-		t.Fatal("schema compiler returned no canonical schema/validator")
-	}
-	valid := json.RawMessage(`{"child":{"amount":0.2},"amount":0.3}`)
-	if got, err := validateContractObject(valid, maxAgentArgumentsBytes, validator); err != nil ||
-		string(got) != `{"amount":3e-1,"child":{"amount":2e-1}}` {
-		t.Fatalf("valid Draft 2020-12 instance = %s, %v", got, err)
-	}
-	if _, err := validateContractObject(json.RawMessage(`{"amount":0.31}`), maxAgentArgumentsBytes, validator); err == nil {
-		t.Fatal("numeric multipleOf violation was accepted")
-	}
-	if _, err := validateContractObject(json.RawMessage(`{"amount":0.3,"extra":true}`), maxAgentArgumentsBytes, validator); err == nil {
-		t.Fatal("composition/additionalProperties violation was accepted")
-	}
-}
-
-func TestSchemaCompilationNeverLoadsHTTPFileOrAlternateDialect(t *testing.T) {
-	cases := []string{
-		`{"$ref":"https://example.invalid/schema"}`,
-		`{"$dynamicRef":"file:///tmp/schema.json#node"}`,
-		`{"$schema":"file:///tmp/dialect.json","type":"object"}`,
-		`{"$schema":"https://json-schema.org/draft/2019-09/schema","type":"object"}`,
-		`{"$schema":"https://example.invalid/dialect","type":"object"}`,
-	}
-	for index, source := range cases {
-		loader := &countingSchemaLoader{}
-		if _, _, err := compileJSONSchemaWithLoader(json.RawMessage(source), loader); err == nil {
-			t.Errorf("unsafe schema case %d compiled", index)
-		}
-		if got := loader.calls.Load(); got != 0 {
-			t.Errorf("unsafe schema case %d invoked loader %d times", index, got)
-		}
-	}
-
-	loader := &countingSchemaLoader{}
-	if _, _, err := compileJSONSchemaWithLoader(json.RawMessage(`{"$ref":"#/$defs/missing"}`), loader); err == nil {
-		t.Fatal("unresolved local reference compiled")
-	}
-	if got := loader.calls.Load(); got != 0 {
-		t.Fatalf("unresolved local reference invoked loader %d times", got)
-	}
-}
-
-func TestSchemaAndInstanceBoundsFailClosedWithoutPanic(t *testing.T) {
-	corpus := []json.RawMessage{
-		json.RawMessage(`{"$ref":"#"}`),
-		json.RawMessage(`{"not":{"not":{"not":{"type":"object"}}}}`),
-		json.RawMessage(`{"allOf":[{"$ref":"#/$defs/a"}],"$defs":{"a":{"$ref":"#/$defs/a"}}}`),
-		json.RawMessage(`{"patternProperties":{"(a+)+$":{"type":"string"}}}`),
-	}
-	for index, source := range corpus {
-		func() {
-			defer func() {
-				if recovered := recover(); recovered != nil {
-					t.Errorf("adversarial schema %d panicked: %v", index, recovered)
-				}
-			}()
-			_, _, _ = compileJSONSchema(source)
-		}()
-	}
-
-	_, validator, err := compileJSONSchema(json.RawMessage(`{}`))
+	b, err := canonicalJSONObject(second, 1024, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	deep := `{"value":0}`
-	for index := 0; index < maxContractDepth; index++ {
-		deep = `{"child":` + deep + `}`
+	if !bytes.Equal(a, b) {
+		t.Fatalf("equivalent provenance differs: %s != %s", a, b)
 	}
-	if _, err := validateContractObject(json.RawMessage(deep), maxAgentArgumentsBytes, validator); err == nil ||
-		!strings.Contains(err.Error(), "nesting") {
-		t.Fatalf("deep instance error = %v", err)
+	different, err := canonicalJSONObject(json.RawMessage(`{"a":0,"z":[1,{"amount":9007199254740992,"tiny":1e-20}]}`), 1024, false)
+	if err != nil || bytes.Equal(a, different) {
+		t.Fatalf("distinct large integer lost precision: %s, %v", different, err)
 	}
+}
 
-	items := make([]string, maxContractNodes)
-	for index := range items {
-		items[index] = "0"
+func TestCanonicalJSONObjectRejectsMalformedNonObjectAndOversizedEvidence(t *testing.T) {
+	for _, source := range []string{"null", "[]", "true", "1", `"text"`, "{", `{"a":NaN}`, `{} {}`, `{} trailing`} {
+		t.Run(source, func(t *testing.T) {
+			if _, err := canonicalJSONObject(json.RawMessage(source), 1024, false); err == nil {
+				t.Fatalf("invalid object accepted: %q", source)
+			}
+		})
 	}
-	wide := fmt.Sprintf(`{"items":[%s]}`, strings.Join(items, ","))
-	if _, err := validateContractObject(json.RawMessage(wide), maxAgentArgumentsBytes, validator); err == nil ||
-		!strings.Contains(err.Error(), "node count") {
-		t.Fatalf("wide instance error = %v", err)
+	if _, err := canonicalJSONObject(json.RawMessage(`{"value":"`+strings.Repeat("x", 64)+`"}`), 64, false); err == nil {
+		t.Fatal("oversized evidence accepted")
+	}
+	for _, defaultEmpty := range []bool{false, true} {
+		got, err := canonicalJSONObject(nil, 64, defaultEmpty)
+		if err != nil || (defaultEmpty && string(got) != "{}") || (!defaultEmpty && got != nil) {
+			t.Fatalf("omitted object with default=%t: %s, %v", defaultEmpty, got, err)
+		}
+	}
+	if got, err := canonicalJSONObject(json.RawMessage(" {} \n"), 64, false); err != nil || string(got) != "{}" {
+		t.Fatalf("empty object canonicalization = %s, %v", got, err)
+	}
+}
+
+func TestInputFinishAssertionValidatesOutcomeBoundaryAndPriorityProof(t *testing.T) {
+	reason := &Reason{Code: "native_busy", Summary: "Native input was not applied"}
+	valid := []FinishDeliveryInputRequest{
+		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted"},
+		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "native_queue"},
+		{ExpectedRevision: 1, Outcome: "failed", Boundary: "no_input_effect", Reason: reason},
+		{ExpectedRevision: 1, Outcome: "deferred", Boundary: "no_input_effect", Reason: reason},
+		{ExpectedRevision: 1, Outcome: "outcome_unknown", Boundary: "unknown", Reason: reason},
+		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "steered", PriorityResult: &PriorityResult{Action: "steer", Outcome: "applied"}},
+		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "interrupted_and_accepted", PriorityResult: &PriorityResult{Action: "interrupt", Outcome: "applied"}},
+		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "native_queue", PriorityResult: &PriorityResult{Action: "interrupt", Outcome: "applied"}},
+		{ExpectedRevision: 1, Outcome: "deferred", Boundary: "no_input_effect", Reason: reason, PriorityResult: &PriorityResult{Action: "interrupt", Outcome: "applied"}},
+		{ExpectedRevision: 1, Outcome: "outcome_unknown", Boundary: "unknown", Reason: reason, PriorityResult: &PriorityResult{Action: "steer", Outcome: "unknown"}},
+		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted", PriorityResult: &PriorityResult{Action: "none", Outcome: "not_attempted"}},
+	}
+	for _, request := range valid {
+		if _, err := prepareInputFinish(request); err != nil {
+			t.Errorf("valid receipt %#v: %v", request, err)
+		}
+	}
+	invalid := []FinishDeliveryInputRequest{
+		{Outcome: "succeeded", Boundary: "accepted"},
+		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "no_input_effect"},
+		{ExpectedRevision: 1, Outcome: "failed", Boundary: "accepted", Reason: reason},
+		{ExpectedRevision: 1, Outcome: "deferred", Boundary: "no_input_effect"},
+		{ExpectedRevision: 1, Outcome: "outcome_unknown", Boundary: "no_input_effect", Reason: reason},
+		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "steered"},
+		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "interrupted_and_accepted", PriorityResult: &PriorityResult{Action: "steer", Outcome: "applied"}},
+		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted", PriorityResult: &PriorityResult{Action: "steer", Outcome: "applied"}},
+		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted", PriorityResult: &PriorityResult{Action: "interrupt", Outcome: "applied"}},
+		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted", PriorityResult: &PriorityResult{Action: "interrupt", Outcome: "unknown"}},
+		{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted", PriorityResult: &PriorityResult{Action: "none", Outcome: "applied"}},
+		{ExpectedRevision: 1, Outcome: "failed", Boundary: "no_input_effect", Reason: &Reason{Code: "invalid code", Summary: "Bad code"}},
+		{ExpectedRevision: 1, Outcome: "failed", Boundary: "no_input_effect", Reason: &Reason{Code: "native_failed", Summary: strings.Repeat("x", 513)}},
+	}
+	empty, oversized := "", strings.Repeat("x", 513)
+	invalid = append(invalid,
+		FinishDeliveryInputRequest{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted", NativeCorrelation: &empty},
+		FinishDeliveryInputRequest{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted", NativeCorrelation: &oversized})
+	for _, request := range invalid {
+		if _, err := prepareInputFinish(request); !errors.Is(err, ErrInvalidRequest) {
+			t.Errorf("invalid receipt %#v: %v", request, err)
+		}
+	}
+}
+
+func TestInputFinishAssertionCanonicalizesRetryTimeWithoutMutatingCaller(t *testing.T) {
+	local := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("offset", 3600))
+	utc := local.UTC()
+	reason := &Reason{Code: "native_busy", Summary: "Try again", RetryAt: &local}
+	first := FinishDeliveryInputRequest{ExpectedRevision: 1, Outcome: "deferred", Boundary: "no_input_effect", Reason: reason}
+	second := first
+	second.Reason = &Reason{Code: reason.Code, Summary: reason.Summary, RetryAt: &utc}
+	a, err := prepareInputFinish(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := prepareInputFinish(second)
+	if err != nil || !bytes.Equal(a, b) {
+		t.Fatalf("equivalent retry assertion differs: %s, %s, %v", a, b, err)
+	}
+	if first.Reason != reason || reason.RetryAt != &local || reason.RetryAt.Location() != local.Location() {
+		t.Fatal("canonicalization mutated caller receipt")
 	}
 }

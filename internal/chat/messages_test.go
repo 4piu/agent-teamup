@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"runtime"
 	"sort"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -18,276 +17,144 @@ import (
 	"github.com/4piu/agent-teamup/internal/storage"
 )
 
-func TestMixedRecipientAdmissionAndOfflinePolicy(t *testing.T) {
+func TestMixedRecipientAdmissionIncludesOfflineAgentDelivery(t *testing.T) {
 	room := newRoomFixture(t)
 	online := mustAttachAgent(t, room, "online-recipient")
-	mustAdvertiseMethod(t, room, online, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
-	offline, _, err := room.repo.FindOrCreateAgent(room.ctx,
-		AgentSubject{Namespace: "fixture/local", Value: "offline-recipient"},
-		"Offline worker", "")
+	mustPublishReadyAgent(t, room, online)
+	offline, _, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/local", Value: "offline-recipient"}, "Offline worker", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	beforeEvents := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
-	request := SendMessageRequest{
-		IdempotencyKey: "mixed-1", ChannelID: room.boot.Global.ID,
-		RecipientIDs:  []string{offline.ID, room.boot.Human.ID, online.Member.ID},
-		ContentFormat: "text/markdown", ContentText: "Please review **this**.",
-		Importance: "high", OfflineAgents: OfflineAgentsInboxOnly,
-		SelectorProvenance: json.RawMessage(`{"selection":"explicit"}`),
-		CorrelationID:      "work-item-17",
-		Method: DeliveryMethod{ID: "fixture/queue", ContractVersion: 1,
-			Arguments: json.RawMessage(`{"b":2,"a":1}`)},
-	}
+	request := basicMessageRequest(room, "mixed-1", []string{offline.ID, room.boot.Human.ID, online.Member.ID})
+	request.Priority = "priority"
+	request.ContentFormat = "text/markdown"
+	request.ContentText = "Please review **this**."
+	request.SelectorProvenance = json.RawMessage(`{"selection":"explicit"}`)
 	result, err := room.repo.SendMessage(room.ctx, room.actor, request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantRecipients := []string{offline.ID, room.boot.Human.ID, online.Member.ID}
-	sort.Strings(wantRecipients)
-	if !equalStrings(result.Message.RecipientIDs, wantRecipients) {
-		t.Fatalf("recipients = %v, want %v", result.Message.RecipientIDs, wantRecipients)
+	want := []string{offline.ID, room.boot.Human.ID, online.Member.ID}
+	sort.Strings(want)
+	if !equalStrings(result.Message.RecipientIDs, want) || result.Message.Priority != "priority" || len(result.RecipientResults) != 3 {
+		t.Fatalf("admission=%#v", result)
 	}
-	if len(result.Deliveries) != 1 || result.Deliveries[0].RecipientMemberID != online.Member.ID {
-		t.Fatalf("initial deliveries = %#v", result.Deliveries)
+	for _, recipient := range result.RecipientResults {
+		if recipient.RecipientMemberID == room.boot.Human.ID {
+			if recipient.Disposition != "inbox" || recipient.DeliveryID != nil {
+				t.Fatalf("human=%#v", recipient)
+			}
+		} else {
+			if recipient.DeliveryID == nil || recipient.Disposition != "queued" {
+				t.Fatalf("agent=%#v", recipient)
+			}
+			if recipient.RecipientMemberID == offline.ID && (recipient.Recipient.Status != "offline" || recipient.QueueLocation == nil || *recipient.QueueLocation != "teamup" || recipient.Reason == nil || recipient.Reason.Code != "recipient_offline") {
+				t.Fatalf("offline=%#v", recipient)
+			}
+		}
 	}
-	if string(result.Deliveries[0].Arguments) != `{"a":1,"b":2}` || result.Deliveries[0].InitialState != "pending" {
-		t.Fatalf("delivery admission result = %#v", result.Deliveries[0])
-	}
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM message_recipients WHERE message_id = ?", 3, result.Message.ID)
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM deliveries WHERE message_id = ?", 1, result.Message.ID)
-	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events"); got != beforeEvents+2 {
-		t.Fatalf("durable events = %d, want %d", got, beforeEvents+2)
-	}
-	var eventCorrelation string
-	if err := room.store.DB().QueryRow(
-		"SELECT correlation_id FROM durable_events WHERE sequence = ?", result.Message.AcceptedSequence,
-	).Scan(&eventCorrelation); err != nil || eventCorrelation != request.CorrelationID {
-		t.Fatalf("accepted-event correlation = %q, %v", eventCorrelation, err)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM message_recipients WHERE message_id=?", 3, result.Message.ID)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM deliveries WHERE message_id=?", 2, result.Message.ID)
+	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events"); got != beforeEvents+3 {
+		t.Fatalf("events=%d want=%d", got, beforeEvents+3)
 	}
 	loaded, err := room.repo.GetMessage(room.ctx, result.Message.ID)
 	if err != nil || !reflect.DeepEqual(loaded, result.Message) {
-		t.Fatalf("GetMessage = %#v, %v; want %#v", loaded, err, result.Message)
-	}
-
-	defaultReject := request
-	defaultReject.IdempotencyKey = "mixed-reject"
-	defaultReject.OfflineAgents = ""
-	beforeMessages := queryCount(t, room.store.DB(), "SELECT count(*) FROM messages")
-	if _, err := room.repo.SendMessage(room.ctx, room.actor, defaultReject); !errors.Is(err, ErrAgentOffline) {
-		t.Fatalf("offline default policy = %v", err)
-	}
-	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM messages"); got != beforeMessages {
-		t.Fatal("offline rejection partially admitted a message")
+		t.Fatalf("get=%#v err=%v want=%#v", loaded, err, result.Message)
 	}
 }
-
-func TestDeliveryConfigurationMatchesOnlineAgentSet(t *testing.T) {
+func TestAgentAdmissionAlwaysCreatesDeliveryAndInboxWithoutNativeSupport(t *testing.T) {
 	room := newRoomFixture(t)
-	online := mustAttachAgent(t, room, "method-required")
-	request := basicMessageRequest(room, "method-required", []string{online.Member.ID})
-	if _, err := room.repo.SendMessage(room.ctx, room.actor, request); err == nil {
-		t.Fatal("online agent admitted without delivery method")
-	}
-	pullOnly := request
-	pullOnly.IdempotencyKey = "online-pull-only"
-	pullOnly.OfflineAgents = OfflineAgentsInboxOnly
-	pullResult, err := room.repo.SendMessage(room.ctx, room.actor, pullOnly)
-	if err != nil {
-		t.Fatalf("explicit online inbox-only admission: %v", err)
-	}
-	if len(pullResult.Deliveries) != 0 || len(pullResult.Message.RecipientIDs) != 1 || pullResult.Message.RecipientIDs[0] != online.Member.ID {
-		t.Fatalf("online inbox-only admission = %#v", pullResult)
-	}
-	pullInbox, err := room.repo.ListInbox(room.ctx, online.Member.ID, 0, 10)
-	if err != nil || len(pullInbox.Messages) != 1 || pullInbox.Messages[0].ID != pullResult.Message.ID {
-		t.Fatalf("online inbox-only inbox = %#v, %v", pullInbox, err)
-	}
-	request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)}
-	mustAdvertiseMethod(t, room, online, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
-	if _, err := room.repo.SendMessage(room.ctx, room.actor, request); err != nil {
-		t.Fatalf("online agent with method: %v", err)
-	}
-
-	humanOnly := basicMessageRequest(room, "human-no-method", []string{room.boot.Human.ID})
-	humanOnly.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)}
-	if _, err := room.repo.SendMessage(room.ctx, room.actor, humanOnly); err == nil {
-		t.Fatal("human-only admission accepted delivery method")
-	}
-	humanOnly.Method = DeliveryMethod{}
-	if _, err := room.repo.SendMessage(room.ctx, room.actor, humanOnly); err != nil {
-		t.Fatalf("human-only admission without method: %v", err)
-	}
-
-	offline, _, err := room.repo.FindOrCreateAgent(room.ctx,
-		AgentSubject{Namespace: "fixture/local", Value: "all-offline"}, "Offline worker", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	offlineOnly := basicMessageRequest(room, "all-offline-inbox", []string{offline.ID})
-	offlineOnly.OfflineAgents = OfflineAgentsInboxOnly
-	result, err := room.repo.SendMessage(room.ctx, room.actor, offlineOnly)
-	if err != nil {
-		t.Fatalf("all-offline inbox admission: %v", err)
-	}
-	if len(result.Message.RecipientIDs) != 1 || result.Message.RecipientIDs[0] != offline.ID || len(result.Deliveries) != 0 {
-		t.Fatalf("all-offline admission = %#v", result)
-	}
-	inbox, err := room.repo.ListInbox(room.ctx, offline.ID, 0, 10)
-	if err != nil || len(inbox.Messages) != 1 || inbox.Messages[0].ID != result.Message.ID {
-		t.Fatalf("all-offline inbox = %#v, %v", inbox, err)
-	}
-}
-
-func TestCapabilityAdmissionIsAtomicAndDiagnosticsAreSorted(t *testing.T) {
-	room := newRoomFixture(t)
-	first := mustAttachAgent(t, room, "unsupported-first")
-	second := mustAttachAgent(t, room, "unsupported-second")
-	recipients := []string{second.Member.ID, first.Member.ID}
-	request := basicMessageRequest(room, "unsupported-batch", recipients)
-	request.Method = DeliveryMethod{
-		ID: "fixture/queue", ContractVersion: 1,
-		Arguments: json.RawMessage(`{"value":1}`),
-	}
-	beforeMessages := queryCount(t, room.store.DB(), "SELECT count(*) FROM messages")
-	beforeEvents := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
-	_, err := room.repo.SendMessage(room.ctx, room.actor, request)
-	if !errors.Is(err, ErrInvalidRequest) {
-		t.Fatalf("missing advertisements = %v", err)
-	}
-	sorted := append([]string(nil), recipients...)
-	sort.Strings(sorted)
-	if !strings.Contains(err.Error(), strings.Join(sorted, ",")) {
-		t.Fatalf("unsupported diagnostics are not sorted: %v; want %v", err, sorted)
-	}
-	assertMessageEventCounts(t, room, beforeMessages, beforeEvents)
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM deliveries", 0)
-
-	for index, agent := range []AgentAttachment{first, second} {
-		status := validAgentStatus(room.clock.Now())
-		status.Availability.State = "unavailable"
-		status.WorkState = "working"
-		schema := json.RawMessage(`{"type":"object","required":["value"],"properties":{"value":{"type":"integer"}},"additionalProperties":false}`)
-		if index == 1 {
-			schema = json.RawMessage(`{"additionalProperties":false,"properties":{"value":{"type":"integer"}},"required":["value"],"type":"object"}`)
-		}
-		status.Methods = []AgentMethod{{
-			MethodID: "fixture/queue", ContractVersion: 1, DisplayLabel: "Fixture method",
-			ArgumentsSchema:       schema,
-			MaximumArgumentsBytes: 128, SuccessBoundary: "Fixture accepted the operation.",
-		}}
-		if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, status); err != nil {
+	agent := mustAttachAgent(t, room, "unsupported-recipient")
+	for _, priority := range []string{"normal", "priority"} {
+		request := basicMessageRequest(room, "unsupported-"+priority, []string{agent.Member.ID})
+		request.Priority = priority
+		result, err := room.repo.SendMessage(room.ctx, room.actor, request)
+		if err != nil {
 			t.Fatal(err)
 		}
+		if len(result.RecipientResults) != 1 || result.RecipientResults[0].DeliveryID == nil || result.RecipientResults[0].Disposition != "queued" {
+			t.Fatalf("without support=%#v", result)
+		}
 	}
-	result, err := room.repo.SendMessage(room.ctx, room.actor, request)
-	if err != nil || len(result.Deliveries) != 2 {
-		t.Fatalf("non-available status gated valid admission: %#v, %v", result, err)
+	inbox, err := room.repo.ListInbox(room.ctx, agent.Member.ID, 0, 10)
+	if err != nil || len(inbox.Messages) != 2 {
+		t.Fatalf("agent inbox=%#v err=%v", inbox, err)
+	}
+	human := mustSend(t, room, basicMessageRequest(room, "human-inbox", []string{room.boot.Human.ID}))
+	if len(human.RecipientResults) != 1 || human.RecipientResults[0].Disposition != "inbox" || human.RecipientResults[0].DeliveryID != nil {
+		t.Fatalf("human=%#v", human)
 	}
 }
-
-func TestCapabilityAdmissionRejectsArgumentsAndContractMismatchAtomically(t *testing.T) {
-	t.Run("arguments", func(t *testing.T) {
-		room := newRoomFixture(t)
-		first := mustAttachAgent(t, room, "arguments-first")
-		second := mustAttachAgent(t, room, "arguments-second")
-		schema := json.RawMessage(`{"type":"object","required":["value"],"properties":{"value":{"type":"integer"}}}`)
-		mustAdvertiseMethod(t, room, first, "fixture/queue", schema, 128)
-		mustAdvertiseMethod(t, room, second, "fixture/queue", schema, 128)
-		request := basicMessageRequest(room, "arguments-invalid", []string{first.Member.ID, second.Member.ID})
-		request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{"value":"wrong"}`)}
-		beforeEvents := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
-		_, err := room.repo.SendMessage(room.ctx, room.actor, request)
-		if !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), first.Member.ID) ||
-			!strings.Contains(err.Error(), second.Member.ID) {
-			t.Fatalf("invalid arguments = %v", err)
+func TestUnavailableAndBusyRecipientsRemainAdmissible(t *testing.T) {
+	room := newRoomFixture(t)
+	first := mustAttachAgent(t, room, "unavailable")
+	second := mustAttachAgent(t, room, "busy")
+	observed := room.clock.Now()
+	if _, err := room.repo.PublishAgentStatus(room.ctx, first.Issued.Handle, AgentStatusRequest{Status: "unavailable", ObservedAt: &observed, Reason: &Reason{Code: "native_unavailable", Summary: "Native surface unavailable."}, NativeSupport: NativeSupport{Start: true}}); err != nil {
+		t.Fatal(err)
+	}
+	simplifiedStatus(t, room, second, "busy", NativeSupport{Start: true, Steer: true})
+	result := mustSend(t, room, basicMessageRequest(room, "unavailable-batch", []string{second.Member.ID, first.Member.ID, room.boot.Human.ID}))
+	for _, recipient := range result.RecipientResults {
+		if recipient.RecipientMemberID != room.boot.Human.ID && (recipient.Disposition != "queued" || recipient.Reason == nil) {
+			t.Fatalf("condition=%#v", recipient)
 		}
-		assertMessageEventCounts(t, room, 0, beforeEvents)
-		assertCount(t, room.store.DB(), "SELECT count(*) FROM deliveries", 0)
-	})
-
-	t.Run("per-contract argument bound", func(t *testing.T) {
-		room := newRoomFixture(t)
-		agent := mustAttachAgent(t, room, "arguments-bound")
-		mustAdvertiseMethod(t, room, agent, "fixture/queue", json.RawMessage(`{}`), 2)
-		request := basicMessageRequest(room, "arguments-bound", []string{agent.Member.ID})
-		request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{"value":1}`)}
-		beforeEvents := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
-		if _, err := room.repo.SendMessage(room.ctx, room.actor, request); !errors.Is(err, ErrInvalidRequest) ||
-			!strings.Contains(err.Error(), agent.Member.ID) {
-			t.Fatalf("per-contract argument bound = %v", err)
-		}
-		assertMessageEventCounts(t, room, 0, beforeEvents)
-	})
-
-	t.Run("exact ID and version", func(t *testing.T) {
-		room := newRoomFixture(t)
-		agent := mustAttachAgent(t, room, "exact-contract")
-		mustAdvertiseMethod(t, room, agent, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
-		request := basicMessageRequest(room, "exact-contract", []string{agent.Member.ID})
-		request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 2, Arguments: json.RawMessage(`{}`)}
-		if _, err := room.repo.SendMessage(room.ctx, room.actor, request); !errors.Is(err, ErrInvalidRequest) ||
-			!strings.Contains(err.Error(), agent.Member.ID) {
-			t.Fatalf("unadvertised contract version = %v", err)
-		}
-	})
-
-	t.Run("contract mismatch", func(t *testing.T) {
-		room := newRoomFixture(t)
-		first := mustAttachAgent(t, room, "mismatch-first")
-		second := mustAttachAgent(t, room, "mismatch-second")
-		mustAdvertiseMethod(t, room, first, "fixture/queue", json.RawMessage(`{"type":"object"}`), 128)
-		mustAdvertiseMethod(t, room, second, "fixture/queue", json.RawMessage(`{"type":"object","additionalProperties":false}`), 128)
-		request := basicMessageRequest(room, "contract-mismatch", []string{second.Member.ID, first.Member.ID})
-		request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)}
-		beforeEvents := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
-		_, err := room.repo.SendMessage(room.ctx, room.actor, request)
-		if !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "contracts differ") {
-			t.Fatalf("contract mismatch = %v", err)
-		}
-		assertMessageEventCounts(t, room, 0, beforeEvents)
-		assertCount(t, room.store.DB(), "SELECT count(*) FROM deliveries", 0)
-	})
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM deliveries", 2)
 }
-
-func TestCapabilityRemovalRejectsNewAdmissionButReplayWins(t *testing.T) {
-	room := newRoomFixtureWithLimits(t, Limits{
-		MaxPendingDeliveriesPerRecipient: 1,
-		MaxPendingDeliveriesPerProject:   1,
-	})
+func TestInvalidMixedRecipientRejectsWholeAdmission(t *testing.T) {
+	room := newRoomFixture(t)
+	active := mustAttachAgent(t, room, "valid-mixed")
+	inactive := mustAttachAgent(t, room, "dismissed-mixed")
+	if _, err := room.repo.DismissMember(room.ctx, room.actor, inactive.Member.ID); err != nil {
+		t.Fatal(err)
+	}
+	before := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
+	request := basicMessageRequest(room, "invalid-mixed", []string{active.Member.ID, room.boot.Human.ID, inactive.Member.ID})
+	if _, err := room.repo.SendMessage(room.ctx, room.actor, request); !errors.Is(err, ErrMemberDismissed) {
+		t.Fatalf("inactive=%v", err)
+	}
+	assertMessageEventCounts(t, room, 0, before)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM deliveries", 0)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM message_recipients", 0)
+	for _, priority := range []string{"critical", "low", "invalid"} {
+		request.RecipientIDs = []string{active.Member.ID, room.boot.Human.ID}
+		request.Priority = priority
+		if _, err := room.repo.SendMessage(room.ctx, room.actor, request); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("priority %s=%v", priority, err)
+		}
+		assertMessageEventCounts(t, room, 0, before)
+	}
+}
+func TestStatusRemovalDoesNotInvalidateAdmissionReplayAtResourceLimit(t *testing.T) {
+	room := newRoomFixtureWithLimits(t, Limits{MaxPendingDeliveriesPerRecipient: 1, MaxPendingDeliveriesPerProject: 1})
 	agent := mustAttachAgent(t, room, "status-removal-replay")
-	mustAdvertiseMethod(t, room, agent, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
+	mustPublishReadyAgent(t, room, agent)
 	request := basicMessageRequest(room, "status-removal-first", []string{agent.Member.ID})
-	request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)}
-	first, err := room.repo.SendMessage(room.ctx, room.actor, request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	empty := validAgentStatus(room.clock.Now())
-	empty.Methods = []AgentMethod{}
-	if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, empty); err != nil {
-		t.Fatal(err)
-	}
+	first := mustSend(t, room, request)
+	simplifiedStatus(t, room, agent, "unknown", NativeSupport{})
 	replay, err := room.repo.SendMessage(room.ctx, room.actor, request)
 	if err != nil || !replay.Replayed || replay.Message.ID != first.Message.ID {
-		t.Fatalf("replay after status removal/at limit = %#v, %v", replay, err)
+		t.Fatalf("replay=%#v err=%v", replay, err)
 	}
 	second := request
 	second.IdempotencyKey = "status-removal-second"
-	beforeEvents := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
-	if _, err := room.repo.SendMessage(room.ctx, room.actor, second); !errors.Is(err, ErrInvalidRequest) {
-		t.Fatalf("new admission after status removal = %v", err)
+	before := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
+	if _, err := room.repo.SendMessage(room.ctx, room.actor, second); !errors.Is(err, ErrResourceLimit) {
+		t.Fatalf("pending resource limit=%v", err)
 	}
-	assertMessageEventCounts(t, room, 1, beforeEvents)
+	assertMessageEventCounts(t, room, 1, before)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM deliveries", 1)
 }
 
-func TestCapabilityAdmissionWriteFailureRollsBackWholeBatch(t *testing.T) {
+func TestAdmissionWriteFailureRollsBackWholeBatch(t *testing.T) {
 	room := newRoomFixture(t)
 	first := mustAttachAgent(t, room, "rollback-first")
 	second := mustAttachAgent(t, room, "rollback-second")
 	for _, agent := range []AgentAttachment{first, second} {
-		mustAdvertiseMethod(t, room, agent, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
+		mustPublishReadyAgent(t, room, agent)
 	}
 	ordered := []string{first.Member.ID, second.Member.ID}
 	sort.Strings(ordered)
@@ -297,7 +164,6 @@ BEGIN SELECT RAISE(ABORT, 'injected second-delivery failure'); END;`); err != ni
 		t.Fatal(err)
 	}
 	request := basicMessageRequest(room, "rollback-delivery-batch", ordered)
-	request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)}
 	beforeEvents := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
 	if _, err := room.repo.SendMessage(room.ctx, room.actor, request); err == nil {
 		t.Fatal("delivery batch survived injected second-row failure")
@@ -315,9 +181,8 @@ func TestPendingDeliveryLimitsIncludeWholeBatch(t *testing.T) {
 			MaxPendingDeliveriesPerProject:   10,
 		})
 		agent := mustAttachAgent(t, room, "recipient-limit")
-		mustAdvertiseMethod(t, room, agent, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
+		mustPublishReadyAgent(t, room, agent)
 		first := basicMessageRequest(room, "recipient-limit-first", []string{agent.Member.ID})
-		first.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)}
 		if _, err := room.repo.SendMessage(room.ctx, room.actor, first); err != nil {
 			t.Fatal(err)
 		}
@@ -337,10 +202,9 @@ func TestPendingDeliveryLimitsIncludeWholeBatch(t *testing.T) {
 		})
 		first := mustAttachAgent(t, room, "project-limit-first")
 		second := mustAttachAgent(t, room, "project-limit-second")
-		mustAdvertiseMethod(t, room, first, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
-		mustAdvertiseMethod(t, room, second, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
+		mustPublishReadyAgent(t, room, first)
+		mustPublishReadyAgent(t, room, second)
 		request := basicMessageRequest(room, "project-limit-batch", []string{first.Member.ID, second.Member.ID})
-		request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)}
 		beforeEvents := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
 		if _, err := room.repo.SendMessage(room.ctx, room.actor, request); !errors.Is(err, ErrResourceLimit) {
 			t.Fatalf("whole-batch project limit = %v", err)
@@ -350,12 +214,11 @@ func TestPendingDeliveryLimitsIncludeWholeBatch(t *testing.T) {
 	})
 }
 
-func TestCapabilityFreshnessUsesPostContentionFrozenTime(t *testing.T) {
+func TestEvidenceFreshnessUsesPostContentionFrozenTime(t *testing.T) {
 	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{StatusFreshness: 10 * time.Second}})
 	agent := mustAttachAgent(t, room, "freshness-contention")
-	mustAdvertiseMethod(t, room, agent, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
+	mustPublishReadyAgent(t, room, agent)
 	request := basicMessageRequest(room, "freshness-contention", []string{agent.Member.ID})
-	request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)}
 	blocker, err := room.store.BeginWrite(room.ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -371,7 +234,7 @@ func TestCapabilityFreshnessUsesPostContentionFrozenTime(t *testing.T) {
 	for room.repo.mu.TryLock() {
 		room.repo.mu.Unlock()
 		if time.Now().After(deadline) {
-			t.Fatal("capability admission did not reach writer contention")
+			t.Fatal("message admission did not reach writer contention")
 		}
 		runtime.Gosched()
 	}
@@ -379,16 +242,20 @@ func TestCapabilityFreshnessUsesPostContentionFrozenTime(t *testing.T) {
 	if err := blocker.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-result; !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), agent.Member.ID) {
-		t.Fatalf("post-contention stale capability = %v", err)
+	if err := <-result; err != nil {
+		t.Fatalf("stale evidence must retain admitted input: %v", err)
 	}
-	assertCount(t, room.store.DB(), "SELECT count(*) FROM messages", 0)
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM messages", 1)
+	member, err := room.repo.GetMember(room.ctx, agent.Member.ID)
+	if err != nil || member.Status != "unknown" {
+		t.Fatalf("stale condition=%#v err=%v", member, err)
+	}
 }
 
 func TestExpiredUnreapedAgentIsOfflineForAdmission(t *testing.T) {
 	room := newRoomFixture(t)
 	recipient := mustAttachAgent(t, room, "expired-unreaped-recipient")
-	mustAdvertiseMethod(t, room, recipient, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
+	mustPublishReadyAgent(t, room, recipient)
 	room.clock.Advance(session.DefaultLeaseDuration)
 
 	// Issue a fresh human session so sender authentication is current while the
@@ -398,11 +265,9 @@ func TestExpiredUnreapedAgentIsOfflineForAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := basicMessageRequest(room, "expired-unreaped", []string{recipient.Member.ID})
-	request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)}
-	if _, err := room.repo.SendMessage(
-		room.ctx, ActorFromSession(operator.Session), request,
-	); !errors.Is(err, ErrAgentOffline) {
-		t.Fatalf("expired unreaped recipient = %v", err)
+	result, err := room.repo.SendMessage(room.ctx, ActorFromSession(operator.Session), request)
+	if err != nil || len(result.RecipientResults) != 1 || result.RecipientResults[0].Disposition != "queued" || result.RecipientResults[0].Recipient.Status != "offline" {
+		t.Fatalf("expired unreaped recipient=%#v err=%v", result, err)
 	}
 }
 
@@ -448,24 +313,21 @@ func TestWriterContentionRechecksLeaseAtAcquiredTransactionTime(t *testing.T) {
 func TestIdempotencyCanonicalReplayConflictAndMutableState(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "canonical-replay")
-	mustAdvertiseMethod(t, room, agent, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
+	mustPublishReadyAgent(t, room, agent)
 	request := basicMessageRequest(room, "canonical-key", []string{agent.Member.ID})
-	request.Method = DeliveryMethod{
-		ID: "fixture/queue", ContractVersion: 1,
-		Arguments: json.RawMessage(" { \"z\" : 2, \"a\": 1 } "),
-	}
+	request.SelectorProvenance = json.RawMessage(`{"z":2,"a":1}`)
 	first, err := room.repo.SendMessage(room.ctx, room.actor, request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	reordered := request
-	reordered.Method.Arguments = json.RawMessage(`{"a":1.0,"z":2e0}`)
+	reordered.SelectorProvenance = json.RawMessage(`{"a":1.0,"z":2e0}`)
 	replay, err := room.repo.SendMessage(room.ctx, room.actor, reordered)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !replay.Replayed || replay.Message.ID != first.Message.ID ||
-		!reflect.DeepEqual(replay.Message, first.Message) || !reflect.DeepEqual(replay.Deliveries, first.Deliveries) {
+		!reflect.DeepEqual(replay.Message, first.Message) || !reflect.DeepEqual(replay.RecipientResults, first.RecipientResults) {
 		t.Fatalf("replay = %#v, first = %#v", replay, first)
 	}
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM messages WHERE message_id = ?", 1, first.Message.ID)
@@ -477,7 +339,7 @@ func TestIdempotencyCanonicalReplayConflictAndMutableState(t *testing.T) {
 	}
 
 	dismissed, err := room.repo.DismissMember(room.ctx, room.actor, agent.Member.ID)
-	if err != nil || dismissed.Member.Status != MemberDismissed {
+	if err != nil || dismissed.Member.Membership != MemberDismissed {
 		t.Fatalf("dismiss recipient: %#v, %v", dismissed, err)
 	}
 	replay, err = room.repo.SendMessage(room.ctx, room.actor, reordered)
@@ -590,12 +452,11 @@ func TestSenderFenceRecipientAndChannelValidation(t *testing.T) {
 	}
 
 	recipient := mustAttachAgent(t, room, "dismissed-recipient")
-	mustAdvertiseMethod(t, room, recipient, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
+	mustPublishReadyAgent(t, room, recipient)
 	if _, err := room.repo.DismissMember(room.ctx, room.actor, recipient.Member.ID); err != nil {
 		t.Fatal(err)
 	}
 	request = basicMessageRequest(room, "dismissed-recipient", []string{recipient.Member.ID})
-	request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)}
 	if _, err := room.repo.SendMessage(room.ctx, room.actor, request); !errors.Is(err, ErrMemberDismissed) {
 		t.Fatalf("dismissed recipient = %v", err)
 	}
@@ -618,18 +479,16 @@ func TestSenderFenceRecipientAndChannelValidation(t *testing.T) {
 func TestOfflineHumanAndSelfRecipientAreAccepted(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "human-sender-peer")
-	mustAdvertiseMethod(t, room, agent, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
+	mustPublishReadyAgent(t, room, agent)
 	if _, err := room.repo.CloseSession(room.ctx, room.operator.Handle); err != nil {
 		t.Fatal(err)
 	}
 	request := basicMessageRequest(room, "offline-human", []string{room.boot.Human.ID, agent.Member.ID})
-	request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)}
 	result, err := room.repo.SendMessage(room.ctx, ActorFromSession(agent.Issued.Session), request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Message.RecipientIDs) != 2 || len(result.Deliveries) != 1 ||
-		result.Deliveries[0].RecipientMemberID != agent.Member.ID {
+	if len(result.Message.RecipientIDs) != 2 || len(result.RecipientResults) != 2 {
 		t.Fatalf("offline human/self admission = %#v", result)
 	}
 }
@@ -643,7 +502,7 @@ func TestHistoryPaginationFiltersAndCrossChannelReply(t *testing.T) {
 	first := mustSend(t, room, basicMessageRequest(room, "history-1", []string{room.boot.Human.ID}))
 	secondRequest := basicMessageRequest(room, "history-2", []string{room.boot.Human.ID})
 	secondRequest.ChannelID = channel.ID
-	secondRequest.Importance = "critical"
+	secondRequest.Priority = "priority"
 	secondRequest.ReplyToMessageID = first.Message.ID // Cross-channel replies are allowed.
 	second := mustSend(t, room, secondRequest)
 	thirdRequest := basicMessageRequest(room, "history-3", []string{room.boot.Human.ID})
@@ -663,7 +522,7 @@ func TestHistoryPaginationFiltersAndCrossChannelReply(t *testing.T) {
 	}
 	filtered, err := room.repo.ListMessages(room.ctx, MessageFilter{
 		ChannelID: channel.ID, SenderMemberID: room.boot.Human.ID,
-		RecipientMemberID: room.boot.Human.ID, Importance: "critical",
+		RecipientMemberID: room.boot.Human.ID, Priority: "priority",
 	})
 	if err != nil || len(filtered.Messages) != 1 || filtered.Messages[0].ID != second.Message.ID {
 		t.Fatalf("filtered history = %#v, %v", filtered, err)
@@ -830,10 +689,9 @@ func TestBridgeMessageRejectsInvalidExternalAttribution(t *testing.T) {
 func TestBridgeAdmissionAttributesInitialDeliveryEventToService(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "bridge-delivery")
-	mustAdvertiseMethod(t, room, agent, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
+	mustPublishReadyAgent(t, room, agent)
 	bridge := installBridgeServiceFixture(t, room)
 	request := basicMessageRequest(room, "bridge-delivery", []string{agent.Member.ID})
-	request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)}
 	result, err := room.repo.SendBridgeMessage(room.ctx, bridge,
 		BridgeSource{ExternalSystem: "discord", ExternalActorRef: "owner"}, request)
 	if err != nil {
@@ -888,7 +746,7 @@ func basicMessageRequest(room *roomFixture, key string, recipients []string) Sen
 	return SendMessageRequest{
 		IdempotencyKey: key, ChannelID: room.boot.Global.ID, RecipientIDs: recipients,
 		ContentFormat: "text/plain", ContentText: "message " + key,
-		Importance: "normal",
+		Priority: "normal",
 	}
 }
 
@@ -910,24 +768,9 @@ func mustGenerateID(t *testing.T, prefix string) string {
 	return id
 }
 
-func mustAdvertiseMethod(
-	t *testing.T,
-	room *roomFixture,
-	agent AgentAttachment,
-	methodID string,
-	argumentsSchema json.RawMessage,
-	maximumArgumentsBytes int,
-) {
+func mustPublishReadyAgent(t *testing.T, room *roomFixture, agent AgentAttachment) {
 	t.Helper()
-	request := validAgentStatus(room.clock.Now())
-	request.Methods = []AgentMethod{{
-		MethodID: methodID, ContractVersion: 1, DisplayLabel: "Fixture method",
-		ArgumentsSchema: argumentsSchema, MaximumArgumentsBytes: maximumArgumentsBytes,
-		SuccessBoundary: "Fixture accepted the operation.",
-	}}
-	if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, request); err != nil {
-		t.Fatal(err)
-	}
+	simplifiedStatus(t, room, agent, "idle", NativeSupport{Start: true, Queue: true, Steer: true, Interrupt: true})
 }
 
 func assertMessageEventCounts(t *testing.T, room *roomFixture, messages, events int) {

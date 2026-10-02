@@ -18,13 +18,17 @@ func (server *Server) managedFenceActor(writer http.ResponseWriter, request *htt
 		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
 		return chat.ManagedServiceActor{}, session.Session{}, false
 	}
-	if server.serviceAuthentication == nil {
-		writeError(writer, apiError{Status: http.StatusServiceUnavailable, Code: "plugin_unavailable", Message: "service authentication is unavailable"})
-		return chat.ManagedServiceActor{}, session.Session{}, false
-	}
 	credential, err := session.ParseAuthorizationHeader(request.Header)
 	if err != nil {
 		writeError(writer, mapError(err))
+		return chat.ManagedServiceActor{}, session.Session{}, false
+	}
+	room, roomErr := server.repository.Heartbeat(request.Context(), credential)
+	if roomErr == nil {
+		return chat.ManagedServiceActor{Actor: chat.ActorFromSession(room)}, room, true
+	}
+	if !isRoomAuthenticationError(roomErr) || server.serviceAuthentication == nil {
+		writeError(writer, mapError(roomErr))
 		return chat.ManagedServiceActor{}, session.Session{}, false
 	}
 	authenticated, err := server.serviceAuthentication.AuthenticateService(request.Context(), credential)

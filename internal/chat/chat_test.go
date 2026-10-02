@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/storage"
 )
@@ -437,14 +436,14 @@ func TestCoordinatorRoomAdministrationAndOwnerOnlyProfile(t *testing.T) {
 	}
 
 	dismissed, err := room.repo.DismissMember(room.ctx, coordinatorActor, worker.Member.ID)
-	if err != nil || dismissed.Member.Status != MemberDismissed {
+	if err != nil || dismissed.Member.Membership != MemberDismissed {
 		t.Fatalf("coordinator dismissal = %#v, %v", dismissed, err)
 	}
-	if _, err := room.repo.IssueAgentSession(room.ctx, testAgentRequest("worker")); !errors.Is(err, ErrMemberDismissed) {
-		t.Fatalf("dismissed subject reconnected/replaced: %v", err)
+	if attached, err := room.repo.IssueAgentSession(room.ctx, testAgentRequest("worker")); err != nil || attached.Member.ID != worker.Member.ID || attached.Member.Membership != MemberActive {
+		t.Fatalf("same-ID enrollment did not restore membership: %#v, %v", attached, err)
 	}
 	restored, err := room.repo.RestoreMember(room.ctx, coordinatorActor, worker.Member.ID)
-	if err != nil || restored.Status != MemberActive || restored.ID != worker.Member.ID {
+	if err != nil || restored.Membership != MemberActive || restored.ID != worker.Member.ID {
 		t.Fatalf("restore = %#v, %v", restored, err)
 	}
 	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM channel_cohort_members
@@ -809,61 +808,11 @@ func equalStrings(left, right []string) bool {
 
 func insertDeliveryFixture(t *testing.T, room *roomFixture, agent AgentAttachment, state string) string {
 	t.Helper()
-	eventID, err := identity.Generate("evt")
-	if err != nil {
-		t.Fatal(err)
+	simplifiedStatus(t, room, agent, "idle", NativeSupport{Start: true})
+	result := simplifiedSend(t, room, agent.Member.ID, "fixture-"+state, "normal", "")
+	id := result.Deliveries[0].ID
+	if state == "executing" {
+		simplifiedStart(t, room, agent, "fixture-start-"+state, "live", id)
 	}
-	messageID, err := identity.Generate("msg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	deliveryID, err := identity.Generate("del")
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := room.clock.Now().UnixMicro()
-	result, err := room.store.DB().Exec(`INSERT INTO durable_events(
-event_id, event_type, schema_version, committed_at_us, actor_role,
-affected_entity_type, affected_entity_id, payload_json
-) VALUES(?, 'message.accepted', 1, ?, 'system', 'message', ?, '{}')`, eventID, now, messageID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sequence, err := result.LastInsertId()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := room.store.DB().Exec(`INSERT INTO messages(
-message_id, accepted_sequence, sender_member_id, channel_id, content_format,
-content_text, importance, created_at_us
-) VALUES(?, ?, ?, ?, 'text/plain', 'work', 'normal', ?)`,
-		messageID, sequence, room.boot.Human.ID, room.boot.Global.ID, now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := room.store.DB().Exec(`INSERT INTO message_recipients(message_id, recipient_member_id)
-VALUES(?, ?)`, messageID, agent.Member.ID); err != nil {
-		t.Fatal(err)
-	}
-	if state == "pending" {
-		if _, err := room.store.DB().Exec(`INSERT INTO deliveries(
-delivery_id, message_id, recipient_member_id, method_id, contract_version,
-arguments_json, state, created_at_us, updated_at_us
-) VALUES(?, ?, ?, 'fixture/queue', 1, '{}', 'pending', ?, ?)`,
-			deliveryID, messageID, agent.Member.ID, now, now); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		if _, err := room.store.DB().Exec(`INSERT INTO deliveries(
-delivery_id, message_id, recipient_member_id, method_id, contract_version,
-arguments_json, state, executing_session_id, created_at_us, updated_at_us, started_at_us
-) VALUES(?, ?, ?, 'fixture/queue', 1, '{}', 'executing', ?, ?, ?, ?)`,
-			deliveryID, messageID, agent.Member.ID, agent.Issued.Session.ID, now, now, now); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := room.store.DB().Exec(`INSERT INTO delivery_creation_sequences(delivery_id)
-VALUES(?)`, deliveryID); err != nil {
-		t.Fatal(err)
-	}
-	return deliveryID
+	return id
 }

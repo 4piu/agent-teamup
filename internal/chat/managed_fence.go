@@ -20,6 +20,7 @@ var managedFenceTokenPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,128}$`)
 // permission grant. Every mutation rechecks its current enabled generation in
 // the same core write transaction as the fence and delivery changes.
 type ManagedServiceActor struct {
+	Actor              Actor
 	SessionID          string
 	ServerInstanceID   string
 	ServiceID          string
@@ -55,6 +56,13 @@ type ManagedFenceResult struct {
 	Replayed            bool                 `json:"replayed"`
 }
 
+func managedFenceEventActor(actor ManagedServiceActor) Actor {
+	if actor.Actor.Role == session.RoleOperator {
+		return actor.Actor
+	}
+	return Actor{Role: session.RoleService, ServiceID: actor.ServiceID}
+}
+
 func validateManagedFenceRequest(memberID string, request ManagedFenceRequest) error {
 	if identity.Validate(memberID, "mem") != nil || request.ExpectedRevision < 0 ||
 		!managedFenceTokenPattern.MatchString(request.OperationToken) {
@@ -74,6 +82,9 @@ func validateManagedFenceRecoveryRequest(memberID string, request ManagedFenceRe
 }
 
 func (r *Repository) authorizeManagedServiceTx(ctx context.Context, tx *sql.Tx, actor ManagedServiceActor) error {
+	if actor.Actor.Role == session.RoleOperator {
+		return r.authorizeRoomAdmin(ctx, tx, actor.Actor, true)
+	}
 	if actor.PluginID != managedServicePluginID || identity.Validate(actor.SessionID, "ses") != nil ||
 		identity.Validate(actor.ServiceID, "svc") != nil ||
 		actor.ServerInstanceID != r.sessions.ServerInstanceID() || actor.EnablementRevision < 1 {
@@ -164,11 +175,11 @@ func (r *Repository) ManagedFence(ctx context.Context, actor ManagedServiceActor
 		now := r.now().UnixMicro()
 		if current.Revision == 0 {
 			_, err = tx.ExecContext(ctx, `INSERT INTO managed_delivery_fences(
-member_id, state, revision, operation_token, updated_at_us) VALUES(?, 'fenced', 1, ?, ?)`,
+member_id, state, revision, pause_generation, operation_token, updated_at_us) VALUES(?, 'fenced', 1, 1, ?, ?)`,
 				memberID, request.OperationToken, now)
 		} else {
 			_, err = tx.ExecContext(ctx, `UPDATE managed_delivery_fences SET
-state = 'fenced', revision = revision + 1, operation_token = ?, updated_at_us = max(?, updated_at_us)
+state = 'fenced', revision = revision + 1, pause_generation = pause_generation + 1, operation_token = ?, updated_at_us = max(?, updated_at_us)
 WHERE member_id = ? AND state = 'released' AND revision = ?`, request.OperationToken, now, memberID, current.Revision)
 		}
 		if err != nil {
@@ -182,9 +193,12 @@ WHERE member_id = ? AND state = 'released' AND revision = ?`, request.OperationT
 		if err != nil {
 			return err
 		}
-		return r.appendEvent(ctx, tx, Actor{Role: session.RoleService, ServiceID: actor.ServiceID}, "member.delivery_fence.updated", "member", memberID,
+		return r.appendEvent(ctx, tx, managedFenceEventActor(actor), "member.delivery_fence.updated", "member", memberID,
 			&result.Fence.Revision, map[string]any{"state": result.Fence.State})
 	})
+	if err == nil {
+		r.syncLiveMemberAfterCommitLocked(ctx, memberID, true)
+	}
 	return result, err
 }
 
@@ -228,7 +242,7 @@ WHERE delivery_id = ? AND state = 'pending' AND revision = ?`, now, now, item.id
 			return 0, err
 		}
 		revision := item.revision + 1
-		if err := r.appendEvent(ctx, tx, Actor{Role: session.RoleService, ServiceID: actor.ServiceID}, "delivery.cancelled", "delivery", item.id, &revision, nil); err != nil {
+		if err := r.appendEvent(ctx, tx, managedFenceEventActor(actor), "delivery.cancelled", "delivery", item.id, &revision, nil); err != nil {
 			return 0, err
 		}
 	}
@@ -283,9 +297,12 @@ WHERE member_id = ? AND state = 'fenced' AND revision = ? AND operation_token = 
 		if err != nil {
 			return err
 		}
-		return r.appendEvent(ctx, tx, Actor{Role: session.RoleService, ServiceID: actor.ServiceID}, "member.delivery_fence.updated", "member", memberID,
+		return r.appendEvent(ctx, tx, managedFenceEventActor(actor), "member.delivery_fence.updated", "member", memberID,
 			&result.Fence.Revision, map[string]any{"state": result.Fence.State})
 	})
+	if err == nil {
+		r.syncLiveMemberAfterCommitLocked(ctx, memberID, true)
+	}
 	return result, err
 }
 
@@ -332,17 +349,16 @@ WHERE member_id = ? AND state = ? AND revision = ? AND operation_token = ?`,
 		if err := requireOneRow(updated); err != nil {
 			return err
 		}
-		result.CancelledDeliveries, err = r.cancelPendingManagedDeliveriesTx(ctx, tx, actor, memberID, now)
-		if err != nil {
-			return err
-		}
 		result.Fence, err = loadManagedFenceTx(ctx, tx, memberID)
 		if err != nil {
 			return err
 		}
-		return r.appendEvent(ctx, tx, Actor{Role: session.RoleService, ServiceID: actor.ServiceID}, "member.delivery_fence.updated", "member", memberID,
+		return r.appendEvent(ctx, tx, managedFenceEventActor(actor), "member.delivery_fence.updated", "member", memberID,
 			&result.Fence.Revision, map[string]any{"state": result.Fence.State})
 	})
+	if err == nil {
+		r.syncLiveMemberAfterCommitLocked(ctx, memberID, true)
+	}
 	return result, err
 }
 

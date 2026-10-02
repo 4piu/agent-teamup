@@ -27,14 +27,36 @@ func (r *Repository) GetMessage(ctx context.Context, messageID string) (Message,
 	if err := identity.Validate(messageID, "msg"); err != nil {
 		return Message{}, ErrNotFound
 	}
-	return loadMessage(ctx, r.store.DB(), messageID)
+	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return Message{}, err
+	}
+	defer tx.Rollback()
+	message, err := loadMessage(ctx, tx, messageID, r.messageReadAfterEnvelope)
+	if err != nil {
+		return Message{}, err
+	}
+	return message, tx.Commit()
 }
 
 func (r *Repository) ListMessages(ctx context.Context, filter MessageFilter) (MessagePage, error) {
-	return listMessages(ctx, r.store.DB(), filter)
+	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return MessagePage{}, err
+	}
+	defer tx.Rollback()
+	page, err := listMessages(ctx, tx, filter, r.messageReadAfterEnvelope)
+	if err != nil {
+		return MessagePage{}, err
+	}
+	return page, tx.Commit()
 }
 
-func listMessages(ctx context.Context, database queryer, filter MessageFilter) (MessagePage, error) {
+func listMessages(ctx context.Context, database queryer, filter MessageFilter, afterEnvelope ...func()) (MessagePage, error) {
+	if filter.Importance != "" {
+		return MessagePage{}, fmt.Errorf("%w: importance filter is unsupported", ErrInvalidRequest)
+	}
+	filter.Importance = filter.Priority
 	if filter.AfterSequence < 0 {
 		return MessagePage{}, fmt.Errorf("%w: history cursor cannot be negative", ErrInvalidRequest)
 	}
@@ -68,7 +90,7 @@ func listMessages(ctx context.Context, database queryer, filter MessageFilter) (
 	}
 	if filter.Importance != "" {
 		switch filter.Importance {
-		case "low", "normal", "high", "critical":
+		case "normal", "priority":
 		default:
 			return MessagePage{}, fmt.Errorf("%w: invalid importance filter", ErrInvalidRequest)
 		}
@@ -144,6 +166,11 @@ WHERE mr.message_id = m.message_id AND mr.recipient_member_id = ?)`
 	}
 	if filter.AtOrBeforeSequence != nil {
 		slices.Reverse(messages)
+	}
+	for _, hook := range afterEnvelope {
+		if hook != nil {
+			hook()
+		}
 	}
 	for index := range messages {
 		recipients, err := loadMessageRecipients(ctx, database, messages[index].ID)
@@ -262,6 +289,7 @@ func scanMessage(row rowScanner) (Message, error) {
 		return Message{}, fmt.Errorf("scan message: %w", err)
 	}
 	message.ReplyToMessageID = reply.String
+	message.Priority = message.Importance
 	if selector.Valid {
 		message.SelectorProvenance = []byte(selector.String)
 	}
@@ -278,13 +306,18 @@ func scanMessage(row rowScanner) (Message, error) {
 	return message, nil
 }
 
-func loadMessage(ctx context.Context, database queryer, messageID string) (Message, error) {
+func loadMessage(ctx context.Context, database queryer, messageID string, afterEnvelope ...func()) (Message, error) {
 	message, err := scanMessage(database.QueryRowContext(ctx, messageSelect+" WHERE m.message_id = ?", messageID))
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(errors.Unwrap(err), sql.ErrNoRows) {
 		return Message{}, ErrNotFound
 	}
 	if err != nil {
 		return Message{}, err
+	}
+	for _, hook := range afterEnvelope {
+		if hook != nil {
+			hook()
+		}
 	}
 	message.RecipientIDs, err = loadMessageRecipients(ctx, database, messageID)
 	return message, err
@@ -317,7 +350,7 @@ func loadSendMessageResultTx(ctx context.Context, tx *sql.Tx, messageID string) 
 		return SendMessageResult{}, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT d.delivery_id, cs.sequence,
-d.recipient_member_id, d.method_id, d.contract_version, d.arguments_json
+d.recipient_member_id
 FROM deliveries d
 JOIN delivery_creation_sequences cs ON cs.delivery_id = d.delivery_id
 WHERE d.message_id = ? AND d.predecessor_delivery_id IS NULL
@@ -329,12 +362,9 @@ ORDER BY d.recipient_member_id, d.delivery_id`, messageID)
 	var deliveries []InitialDelivery
 	for rows.Next() {
 		var delivery InitialDelivery
-		var arguments string
-		if err := rows.Scan(&delivery.ID, &delivery.CreationSequence, &delivery.RecipientMemberID, &delivery.MethodID,
-			&delivery.ContractVersion, &arguments); err != nil {
+		if err := rows.Scan(&delivery.ID, &delivery.CreationSequence, &delivery.RecipientMemberID); err != nil {
 			return SendMessageResult{}, fmt.Errorf("scan initial delivery: %w", err)
 		}
-		delivery.Arguments = []byte(arguments)
 		delivery.InitialState = "pending"
 		deliveries = append(deliveries, delivery)
 	}

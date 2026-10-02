@@ -60,7 +60,8 @@ func (r *Repository) seedLiveMembers(ctx context.Context) error {
 	defer r.live.mu.Unlock()
 	for _, member := range members {
 		r.live.members[member.ID] = liveMemberState{
-			online: member.Online, sessionID: validAgentSession(member), active: member.Status == MemberActive,
+			online: member.Online, sessionID: validAgentSession(member), active: member.Membership == MemberActive,
+			member: member,
 		}
 	}
 	return nil
@@ -83,7 +84,10 @@ func (r *Repository) syncLiveMemberLocked(ctx context.Context, memberID string) 
 		return err
 	}
 	member.Online = online[member.ID]
-	r.live.replaceMember(member.ID, member.Online, validAgentSession(member), member.Status == MemberActive)
+	if err := r.projectMemberLocked(ctx, r.store.DB(), &member); err != nil {
+		return err
+	}
+	r.live.replaceMember(member.ID, member.Online, validAgentSession(member), member.Membership == MemberActive, member)
 	return nil
 }
 
@@ -104,7 +108,8 @@ func (r *Repository) applyOnlineAfterCommitLocked(ctx context.Context, member *M
 	} else {
 		member.Online = online[member.ID]
 	}
-	r.live.replaceMember(member.ID, member.Online, validAgentSession(*member), member.Status == MemberActive)
+	_ = r.projectMemberLocked(ctx, r.store.DB(), member)
+	r.live.replaceMember(member.ID, member.Online, validAgentSession(*member), member.Membership == MemberActive, *member)
 }
 
 func (r *Repository) syncAllLiveMembersLocked(ctx context.Context) error {
@@ -113,7 +118,7 @@ func (r *Repository) syncAllLiveMembersLocked(ctx context.Context) error {
 		return err
 	}
 	for _, member := range members {
-		r.live.replaceMember(member.ID, member.Online, validAgentSession(member), member.Status == MemberActive)
+		r.live.replaceMember(member.ID, member.Online, validAgentSession(member), member.Membership == MemberActive, member)
 	}
 	return nil
 }

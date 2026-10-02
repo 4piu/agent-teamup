@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,7 +11,7 @@ func TestDiscoverRuntimeAcceptsOnlyHealthyStableDocuments(t *testing.T) {
 	project := t.TempDir()
 	for _, state := range []string{"running", "idle_grace"} {
 		t.Run(state, func(t *testing.T) {
-			tool := discoveryScript(t, `{"project_id":"prj_00000000000000000000000000","state":"`+state+`","pid":42,"socket_path":"/tmp/server.sock","on_demand":true,"manual_hold":false,"presence_demand":false}`)
+			tool := discoveryScript(t, fmt.Sprintf(`{"project_id":"prj_00000000000000000000000000","state":"%s","pid":42,"socket_path":"@teamup-v1-u%d-prj_00000000000000000000000000","compatibility":"compatible","reachable":true,"live_data_available":true,"on_demand":true,"manual_hold":false,"presence_demand":false}`, state, os.Geteuid()))
 			value, err := discoverRuntime(tool, project)
 			if err != nil || value.State != state {
 				t.Fatalf("discoverRuntime() = %#v, %v", value, err)

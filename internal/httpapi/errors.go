@@ -75,6 +75,14 @@ func invalidRequest(err error) apiError {
 
 func mapError(err error) apiError {
 	switch {
+	case errors.Is(err, chat.ErrInputConsumed):
+		return apiError{Status: http.StatusConflict, Code: "input_consumed", Message: "input was consumed by channel deletion and cannot execute again", Details: map[string]any{"reason": "channel_deleted"}}
+	case errors.Is(err, chat.ErrInputBusy):
+		return apiError{Status: http.StatusConflict, Code: "input_busy", Message: "recipient already has an unfinished input"}
+	case errors.Is(err, chat.ErrInputNotReady):
+		return apiError{Status: http.StatusConflict, Code: "input_not_ready", Message: "recipient is not ready for this input"}
+	case errors.Is(err, chat.ErrInputClosed):
+		return apiError{Status: http.StatusConflict, Code: "input_not_executable", Message: "input is finished and cannot execute again"}
 	case errors.Is(err, chat.ErrServerStopping):
 		return apiError{Status: http.StatusServiceUnavailable, Code: "server_stopping", Message: "server is stopping"}
 	case errors.Is(err, chat.ErrInvalidRequest):

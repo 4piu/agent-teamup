@@ -28,7 +28,7 @@ func (r *Repository) ReadDurableSnapshot(ctx context.Context) (DurableSnapshot, 
 		return DurableSnapshot{}, fmt.Errorf("read snapshot watermark: %w", err)
 	}
 
-	memberRows, err := tx.QueryContext(ctx, memberSelect+" ORDER BY m.created_at_us, m.member_id")
+	memberRows, err := tx.QueryContext(ctx, memberSelect+" WHERE m.status='active' ORDER BY m.created_at_us, m.member_id")
 	if err != nil {
 		return DurableSnapshot{}, fmt.Errorf("read snapshot members: %w", err)
 	}
@@ -49,6 +49,9 @@ func (r *Repository) ReadDurableSnapshot(ctx context.Context) (DurableSnapshot, 
 	}
 	for index := range snapshot.Members {
 		snapshot.Members[index].Online = online[snapshot.Members[index].ID]
+		if err := r.projectMemberLocked(ctx, tx, &snapshot.Members[index]); err != nil {
+			return DurableSnapshot{}, err
+		}
 	}
 
 	channelRows, err := tx.QueryContext(ctx, channelSelect+" ORDER BY is_global DESC, name, channel_id")

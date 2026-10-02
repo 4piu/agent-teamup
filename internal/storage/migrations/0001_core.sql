@@ -141,6 +141,7 @@ CREATE TABLE managed_delivery_fences (
     member_id       TEXT PRIMARY KEY REFERENCES agent_members(member_id) ON DELETE RESTRICT,
     state           TEXT NOT NULL CHECK (state IN ('fenced', 'released')),
     revision        INTEGER NOT NULL CHECK (revision >= 1),
+    pause_generation INTEGER NOT NULL DEFAULT 0 CHECK (pause_generation >= 0),
     operation_token TEXT NOT NULL CHECK (length(operation_token) BETWEEN 1 AND 128
                         AND operation_token NOT GLOB '*[^A-Za-z0-9._~-]*'),
     updated_at_us   INTEGER NOT NULL CHECK (updated_at_us >= 0)
@@ -281,7 +282,7 @@ CREATE TABLE messages (
                                      CHECK (content_format IN ('text/plain', 'text/markdown')),
     content_text             TEXT    NOT NULL,
     importance               TEXT    NOT NULL
-                                     CHECK (importance IN ('low', 'normal', 'high', 'critical')),
+                                     CHECK (importance IN ('normal', 'priority')),
     reply_to_message_id      TEXT    REFERENCES messages(message_id) ON DELETE RESTRICT,
     selector_provenance_json TEXT    CHECK (
                                          selector_provenance_json IS NULL
@@ -339,22 +340,16 @@ CREATE TABLE deliveries (
     recipient_member_id     TEXT    NOT NULL
                                     REFERENCES agent_members(member_id) ON DELETE RESTRICT,
     predecessor_delivery_id TEXT,
-    method_id               TEXT    NOT NULL
-                                    CHECK (
-                                        length(method_id) BETWEEN 3 AND 200
-                                        AND instr(method_id, '/') > 1
-                                        AND method_id = lower(method_id)
-                                        AND method_id NOT GLOB '*[^a-z0-9._/-]*'
-                                    ),
-    contract_version        INTEGER NOT NULL CHECK (contract_version > 0),
-    arguments_json          TEXT    NOT NULL DEFAULT '{}'
-                                    CHECK (json_valid(arguments_json)
-                                           AND json_type(arguments_json) = 'object'),
+    priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('normal','priority')),
     state                   TEXT    NOT NULL
                                     CHECK (state IN (
                                         'pending', 'executing', 'succeeded',
                                         'failed', 'outcome_unknown', 'cancelled'
                                     )),
+    dispatch_mode           TEXT NOT NULL DEFAULT 'deferred' CHECK (dispatch_mode IN ('live','deferred')),
+    pending_reason_json     TEXT CHECK (pending_reason_json IS NULL OR json_valid(pending_reason_json)),
+    pending_priority_result_json TEXT CHECK (pending_priority_result_json IS NULL OR json_valid(pending_priority_result_json)),
+    current_input_id        TEXT,
     revision                INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
     executing_session_id    TEXT    REFERENCES logical_sessions(session_id)
                                     ON DELETE RESTRICT,
@@ -435,18 +430,66 @@ CREATE INDEX deliveries_pending_by_recipient
 CREATE INDEX deliveries_latest_chain_lookup
     ON deliveries (message_id, recipient_member_id, created_at_us, delivery_id);
 
+CREATE TABLE delivery_inputs (
+    input_id TEXT PRIMARY KEY,
+    recipient_member_id TEXT NOT NULL REFERENCES agent_members(member_id) ON DELETE RESTRICT,
+    owner_session_id TEXT NOT NULL REFERENCES logical_sessions(session_id) ON DELETE RESTRICT,
+    kind TEXT CHECK (kind IN ('live','backlog')),
+    priority TEXT CHECK (priority IN ('normal','priority')),
+    state TEXT NOT NULL CHECK (state IN ('executing','finished','consumed')),
+    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+    delivery_count INTEGER CHECK (delivery_count > 0),
+    pause_generation INTEGER CHECK (pause_generation >= 0),
+    native_support_json TEXT CHECK (native_support_json IS NULL OR json_valid(native_support_json)),
+    created_at_us INTEGER,
+    original_assertion_json TEXT CHECK (original_assertion_json IS NULL OR json_valid(original_assertion_json)),
+    receipt_json TEXT CHECK (receipt_json IS NULL OR json_valid(receipt_json)),
+    CHECK ((state='consumed' AND kind IS NULL AND priority IS NULL AND delivery_count IS NULL AND pause_generation IS NULL AND created_at_us IS NULL AND original_assertion_json IS NULL AND receipt_json IS NULL)
+      OR (state<>'consumed' AND kind IS NOT NULL AND priority IS NOT NULL AND delivery_count IS NOT NULL AND pause_generation IS NOT NULL AND created_at_us IS NOT NULL))
+) STRICT;
+CREATE UNIQUE INDEX delivery_inputs_one_unfinished ON delivery_inputs(recipient_member_id) WHERE state = 'executing';
+CREATE TABLE delivery_input_deliveries (
+    input_id TEXT NOT NULL REFERENCES delivery_inputs(input_id) ON DELETE RESTRICT,
+    input_index INTEGER NOT NULL CHECK (input_index > 0),
+    delivery_id TEXT NOT NULL REFERENCES deliveries(delivery_id) ON DELETE RESTRICT,
+    PRIMARY KEY(input_id,input_index), UNIQUE(input_id,delivery_id)
+) STRICT;
+CREATE INDEX delivery_input_deliveries_by_delivery ON delivery_input_deliveries(delivery_id,input_id);
+CREATE TABLE delivery_input_start_keys (
+    owner_session_id TEXT NOT NULL REFERENCES logical_sessions(session_id) ON DELETE RESTRICT,
+    idempotency_key TEXT NOT NULL,
+    request_json TEXT,
+    input_id TEXT REFERENCES delivery_inputs(input_id) ON DELETE RESTRICT,
+    consumed INTEGER NOT NULL DEFAULT 0 CHECK (consumed IN (0,1)),
+    PRIMARY KEY(owner_session_id,idempotency_key)
+) STRICT;
+CREATE TABLE queue_clear_results (
+    actor_scope TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    member_id TEXT NOT NULL REFERENCES agent_members(member_id) ON DELETE RESTRICT,
+    result_json TEXT NOT NULL CHECK (json_valid(result_json)),
+    PRIMARY KEY(actor_scope,idempotency_key)
+) STRICT;
+CREATE TABLE agent_control_owners (
+    member_id TEXT PRIMARY KEY REFERENCES agent_members(member_id) ON DELETE RESTRICT,
+    control_mode TEXT NOT NULL DEFAULT 'byoc' CHECK (control_mode IN ('byoc','managed')),
+    owner_service_id TEXT,
+    owner_enablement_revision INTEGER
+) STRICT;
+
 -- Transactional-code invariants not expressible as row-local CHECK/FK rules:
 --   * message admission inserts the message, complete recipient snapshot,
 --     required initial deliveries, idempotency row, and durable events in one
---     transaction after validating every recipient/capability;
---   * delivery start compares state='pending', expected revision, the recipient
---     agent's current session, and current method advertisement, then commits
---     state='executing' before returning the message envelope;
---   * unsupported-before-start may commit failed with no start/session;
+--     transaction after validating every recipient;
+--   * input start compares pending state, revision, the recipient's current
+--     session, Pause generation and native support, then freezes every selected
+--     delivery and commits executing ownership before returning the input;
+--   * input finish commits one immutable assertion and complete resolved
+--     receipt, all delivery transitions, and all events in one transaction;
 --   * a redelivery predecessor must be the latest delivery and must be failed
---     with definite no effect; its method may differ, but message/recipient may
---     not;
---   * state transitions increment revision by one; method/message/recipient,
+--     with definite no effect; its priority may differ, but message/recipient
+--     may not;
+--   * state transitions increment revision by one; priority/message/recipient,
 --     predecessor, terminal outcome, and other immutable fields never change;
 --   * session loss, dismissal, or forced shutdown changes unresolved executing
 --     deliveries to outcome_unknown and never back to pending;

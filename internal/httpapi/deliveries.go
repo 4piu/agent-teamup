@@ -3,235 +3,221 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/session"
 	"net/http"
 	"strconv"
 	"strings"
-
-	"github.com/4piu/agent-teamup/internal/chat"
-	"github.com/4piu/agent-teamup/internal/session"
 )
 
 type deliveryDocument struct {
-	ID                    string          `json:"id"`
-	CreationSequence      int64           `json:"creation_sequence"`
-	MessageID             string          `json:"message_id"`
-	RecipientMemberID     string          `json:"recipient_member_id"`
-	PredecessorDeliveryID string          `json:"predecessor_delivery_id,omitempty"`
-	MethodID              string          `json:"method_id"`
-	ContractVersion       int64           `json:"contract_version"`
-	Arguments             json.RawMessage `json:"arguments"`
-	State                 string          `json:"state"`
-	Revision              int64           `json:"revision"`
-	CreatedAt             string          `json:"created_at"`
-	UpdatedAt             string          `json:"updated_at"`
-	StartedAt             string          `json:"started_at,omitempty"`
-	TerminalAt            string          `json:"terminal_at,omitempty"`
-	TerminalCode          string          `json:"terminal_code,omitempty"`
-	TerminalSummary       string          `json:"terminal_summary,omitempty"`
-	Result                json.RawMessage `json:"result,omitempty"`
+	ID                    string       `json:"id"`
+	CreationSequence      int64        `json:"creation_sequence"`
+	MessageID             string       `json:"message_id"`
+	RecipientMemberID     string       `json:"recipient_member_id"`
+	PredecessorDeliveryID string       `json:"predecessor_delivery_id,omitempty"`
+	Priority              string       `json:"priority"`
+	State                 string       `json:"state"`
+	Revision              int64        `json:"revision"`
+	CreatedAt             string       `json:"created_at"`
+	UpdatedAt             string       `json:"updated_at"`
+	StartedAt             string       `json:"started_at,omitempty"`
+	TerminalAt            string       `json:"terminal_at,omitempty"`
+	Reason                *chat.Reason `json:"reason"`
 }
 
-type initialDeliveryDocument struct {
-	ID                string          `json:"id"`
-	CreationSequence  int64           `json:"creation_sequence"`
-	RecipientMemberID string          `json:"recipient_member_id"`
-	MethodID          string          `json:"method_id"`
-	ContractVersion   int64           `json:"contract_version"`
-	Arguments         json.RawMessage `json:"arguments"`
-	InitialState      string          `json:"initial_state"`
+func deliveryToDocument(v chat.Delivery) deliveryDocument {
+	return deliveryDocument{ID: v.ID, CreationSequence: v.CreationSequence, MessageID: v.MessageID, RecipientMemberID: v.RecipientMemberID, PredecessorDeliveryID: v.PredecessorDeliveryID, Priority: v.Priority, State: string(v.State), Revision: v.Revision, CreatedAt: formatTime(v.CreatedAt), UpdatedAt: formatTime(v.UpdatedAt), StartedAt: formatOptionalTime(v.StartedAt), TerminalAt: formatOptionalTime(v.TerminalAt), Reason: v.Reason}
 }
-
-func deliveryToDocument(value chat.Delivery) deliveryDocument {
-	return deliveryDocument{
-		ID: value.ID, CreationSequence: value.CreationSequence, MessageID: value.MessageID,
-		RecipientMemberID: value.RecipientMemberID, PredecessorDeliveryID: value.PredecessorDeliveryID,
-		MethodID: value.MethodID, ContractVersion: value.ContractVersion, Arguments: value.Arguments,
-		State: string(value.State), Revision: value.Revision, CreatedAt: formatTime(value.CreatedAt),
-		UpdatedAt: formatTime(value.UpdatedAt), StartedAt: formatOptionalTime(value.StartedAt),
-		TerminalAt: formatOptionalTime(value.TerminalAt), TerminalCode: value.TerminalCode,
-		TerminalSummary: value.TerminalSummary, Result: value.Result,
-	}
-}
-
-func initialDeliveryToDocument(value chat.InitialDelivery) initialDeliveryDocument {
-	return initialDeliveryDocument{
-		ID: value.ID, CreationSequence: value.CreationSequence,
-		RecipientMemberID: value.RecipientMemberID, MethodID: value.MethodID,
-		ContractVersion: value.ContractVersion, Arguments: value.Arguments,
-		InitialState: value.InitialState,
-	}
-}
-
-func (server *Server) listDeliveries(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
-	filter, err := deliveryFilterFromRequest(request)
+func (s *Server) listDeliveries(w http.ResponseWriter, r *http.Request, _ session.Session, _ chat.Actor) {
+	f, err := deliveryFilterFromRequest(r)
 	if err != nil {
-		writeError(writer, invalidRequest(err))
+		writeError(w, invalidRequest(err))
 		return
 	}
-	page, err := server.repository.ListDeliveries(request.Context(), filter)
+	p, err := s.repository.ListDeliveries(r.Context(), f)
 	if err != nil {
-		writeError(writer, mapError(err))
+		writeError(w, mapError(err))
 		return
 	}
-	documents := make([]deliveryDocument, 0, len(page.Deliveries))
-	for _, delivery := range page.Deliveries {
-		documents = append(documents, deliveryToDocument(delivery))
+	ds := make([]deliveryDocument, 0, len(p.Deliveries))
+	for _, v := range p.Deliveries {
+		ds = append(ds, deliveryToDocument(v))
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{
-		"deliveries": documents, "through_creation_sequence": page.ThroughCreationSequence,
-		"next_after_creation_sequence": page.NextAfterCreationSequence,
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"deliveries": ds, "through_creation_sequence": p.ThroughCreationSequence, "next_after_creation_sequence": p.NextAfterCreationSequence})
 }
-
-func deliveryFilterFromRequest(request *http.Request) (chat.DeliveryFilter, error) {
-	if err := validateQuery(request, "after_creation_sequence", "limit", "message_id", "recipient_member_id", "state"); err != nil {
+func deliveryFilterFromRequest(r *http.Request) (chat.DeliveryFilter, error) {
+	if err := validateQuery(r, "after_creation_sequence", "limit", "message_id", "recipient_member_id", "state"); err != nil {
 		return chat.DeliveryFilter{}, err
 	}
-	query := request.URL.Query()
-	filter := chat.DeliveryFilter{MessageID: query.Get("message_id"),
-		RecipientMemberID: query.Get("recipient_member_id"), State: chat.DeliveryState(query.Get("state"))}
+	q := r.URL.Query()
+	f := chat.DeliveryFilter{MessageID: q.Get("message_id"), RecipientMemberID: q.Get("recipient_member_id"), State: chat.DeliveryState(q.Get("state"))}
 	var err error
-	if values, ok := query["after_creation_sequence"]; ok {
-		if len(values) != 1 || values[0] == "" {
-			return chat.DeliveryFilter{}, errors.New("invalid after_creation_sequence")
-		}
-		filter.AfterCreationSequence, err = strconv.ParseInt(values[0], 10, 64)
-		if err != nil || filter.AfterCreationSequence < 0 {
+	if v, ok := q["after_creation_sequence"]; ok {
+		f.AfterCreationSequence, err = strconv.ParseInt(v[0], 10, 64)
+		if err != nil || f.AfterCreationSequence < 0 {
 			return chat.DeliveryFilter{}, errors.New("invalid after_creation_sequence")
 		}
 	}
-	if values, ok := query["limit"]; ok {
-		if len(values) != 1 || values[0] == "" {
-			return chat.DeliveryFilter{}, errors.New("invalid limit")
-		}
-		filter.Limit, err = strconv.Atoi(values[0])
-		if err != nil || filter.Limit < 1 || filter.Limit > 100 {
+	if v, ok := q["limit"]; ok {
+		f.Limit, err = strconv.Atoi(v[0])
+		if err != nil || f.Limit < 1 || f.Limit > 100 {
 			return chat.DeliveryFilter{}, errors.New("invalid limit")
 		}
 	}
-	return filter, nil
+	return f, nil
+}
+func (s *Server) getDelivery(w http.ResponseWriter, r *http.Request, _ session.Session, _ chat.Actor) {
+	if strings.ContainsRune(r.PathValue("delivery_id"), ':') {
+		apiNotFound(w, r)
+		return
+	}
+	v, err := s.repository.GetDelivery(r.Context(), r.PathValue("delivery_id"))
+	if err != nil {
+		writeError(w, mapError(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, deliveryToDocument(v))
 }
 
-func (server *Server) getDelivery(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
-	if strings.ContainsRune(request.PathValue("delivery_id"), ':') {
-		methodNotAllowed(writer, request)
-		return
-	}
-	value, err := server.repository.GetDelivery(request.Context(), request.PathValue("delivery_id"))
-	if err != nil {
-		writeError(writer, mapError(err))
-		return
-	}
-	writeJSON(writer, http.StatusOK, deliveryToDocument(value))
+type startDeliveryInputRequest struct {
+	Kind             string          `json:"kind"`
+	DeliveryID       json.RawMessage `json:"delivery_id,omitempty"`
+	ExpectedRevision json.RawMessage `json:"expected_revision,omitempty"`
 }
 
-type startDeliveryRequest struct {
-	ExpectedRevision *int64 `json:"expected_revision"`
+func (s *Server) startDeliveryInput(w http.ResponseWriter, r *http.Request, _ session.Session, a chat.Actor) {
+	key, err := idempotencyKey(r.Header)
+	if err != nil {
+		writeError(w, invalidRequest(err))
+		return
+	}
+	var b startDeliveryInputRequest
+	if err := decodeStrict(r, &b); err != nil {
+		writeError(w, invalidRequest(err))
+		return
+	}
+	req := chat.StartDeliveryInputRequest{IdempotencyKey: key, Kind: b.Kind}
+	switch b.Kind {
+	case "live":
+		if json.Unmarshal(b.DeliveryID, &req.DeliveryID) != nil || json.Unmarshal(b.ExpectedRevision, &req.ExpectedRevision) != nil || req.DeliveryID == "" || req.ExpectedRevision < 1 {
+			writeError(w, invalidRequest(errors.New("live input requires delivery_id and positive expected_revision")))
+			return
+		}
+	case "backlog":
+		if b.DeliveryID != nil || b.ExpectedRevision != nil {
+			writeError(w, invalidRequest(errors.New("backlog input accepts only kind")))
+			return
+		}
+	default:
+		writeError(w, invalidRequest(errors.New("kind must be live or backlog")))
+		return
+	}
+	result, err := s.repository.StartDeliveryInput(r.Context(), a, req)
+	if err != nil {
+		writeError(w, mapError(err))
+		return
+	}
+	if result.Input == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"input": result.Input, "idempotency_replayed": result.Replayed})
 }
-
-func (server *Server) startDelivery(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
-	var body startDeliveryRequest
-	if err := decodeStrict(request, &body); err != nil {
-		writeError(writer, invalidRequest(err))
+func (s *Server) listDeliveryInputMessages(w http.ResponseWriter, r *http.Request, _ session.Session, a chat.Actor) {
+	if err := validateQuery(r, "after_index", "limit"); err != nil {
+		writeError(w, invalidRequest(err))
 		return
 	}
-	if body.ExpectedRevision == nil || *body.ExpectedRevision < 1 {
-		writeError(writer, invalidRequest(errors.New("expected_revision is required and must be positive")))
-		return
+	var after int64
+	limit := 100
+	var err error
+	if v, ok := r.URL.Query()["after_index"]; ok {
+		after, err = strconv.ParseInt(v[0], 10, 64)
+		if err != nil || after < 0 {
+			writeError(w, invalidRequest(errors.New("invalid after_index")))
+			return
+		}
 	}
-	credential, err := session.ParseAuthorizationHeader(request.Header)
+	if v, ok := r.URL.Query()["limit"]; ok {
+		limit, err = strconv.Atoi(v[0])
+		if err != nil || limit < 1 || limit > 100 {
+			writeError(w, invalidRequest(errors.New("invalid limit")))
+			return
+		}
+	}
+	p, err := s.repository.ListDeliveryInputMessages(r.Context(), a, r.PathValue("input_id"), after, limit)
 	if err != nil {
-		writeError(writer, mapError(err))
+		writeError(w, mapError(err))
 		return
 	}
-	result, err := server.repository.StartDelivery(request.Context(), credential,
-		request.PathValue("delivery_id"), chat.StartDeliveryRequest{ExpectedRevision: *body.ExpectedRevision})
-	if err != nil {
-		writeError(writer, mapError(err))
-		return
+	type inputMessageDocument struct {
+		Index      int64           `json:"index"`
+		DeliveryID string          `json:"delivery_id"`
+		Message    messageDocument `json:"message"`
 	}
-	response := map[string]any{"disposition": result.Disposition, "delivery": deliveryToDocument(result.Delivery)}
-	if result.Message != nil {
-		response["message"] = messageToDocument(*result.Message)
+	messages := make([]inputMessageDocument, 0, len(p.Messages))
+	for _, value := range p.Messages {
+		messages = append(messages, inputMessageDocument{Index: value.Index, DeliveryID: value.DeliveryID, Message: messageToDocument(value.Message)})
 	}
-	writeJSON(writer, http.StatusOK, response)
+	writeJSON(w, http.StatusOK, map[string]any{"input_id": p.InputID, "messages": messages, "next_after_index": p.NextAfterIndex})
 }
-
-type finishDeliveryRequest struct {
-	ExpectedRevision *int64          `json:"expected_revision"`
-	Outcome          *string         `json:"outcome"`
-	Code             *string         `json:"code"`
-	Summary          *string         `json:"summary"`
-	Result           json.RawMessage `json:"result,omitempty"`
+func (s *Server) finishDeliveryInput(w http.ResponseWriter, r *http.Request, _ session.Session, a chat.Actor) {
+	var b chat.FinishDeliveryInputRequest
+	if err := decodeStrictRequired(r, &b, maxRequestBodyBytes, "expected_revision", "outcome", "boundary", "reason", "priority_result", "native_correlation"); err != nil {
+		writeError(w, invalidRequest(err))
+		return
+	}
+	result, err := s.repository.FinishDeliveryInput(r.Context(), a, r.PathValue("input_id"), b)
+	if err != nil {
+		writeError(w, mapError(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"input": result.Input, "idempotency_replayed": result.Replayed})
 }
-
-func (server *Server) finishDelivery(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
-	var body finishDeliveryRequest
-	if err := decodeStrict(request, &body); err != nil {
-		writeError(writer, invalidRequest(err))
-		return
-	}
-	if body.ExpectedRevision == nil || body.Outcome == nil || body.Code == nil || body.Summary == nil {
-		writeError(writer, invalidRequest(errors.New("expected_revision, outcome, code, and summary are required")))
-		return
-	}
-	credential, err := session.ParseAuthorizationHeader(request.Header)
+func (s *Server) clearQueue(w http.ResponseWriter, r *http.Request, _ session.Session, a chat.Actor) {
+	key, err := idempotencyKey(r.Header)
 	if err != nil {
-		writeError(writer, mapError(err))
+		writeError(w, invalidRequest(err))
 		return
 	}
-	result, err := server.repository.FinishDelivery(request.Context(), credential,
-		request.PathValue("delivery_id"), chat.FinishDeliveryRequest{
-			ExpectedRevision: *body.ExpectedRevision, Outcome: chat.DeliveryState(*body.Outcome),
-			Code: *body.Code, Summary: *body.Summary, Result: body.Result,
-		})
+	if err := requireEmptyObjectOrBody(r); err != nil {
+		writeError(w, invalidRequest(err))
+		return
+	}
+	result, err := s.repository.ClearQueue(r.Context(), a, r.PathValue("member_id"), key)
 	if err != nil {
-		writeError(writer, mapError(err))
+		writeError(w, mapError(err))
 		return
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{
-		"delivery": deliveryToDocument(result.Delivery), "replayed": result.Replayed,
-	})
+	writeJSON(w, http.StatusOK, result)
 }
 
 type redeliveryRequest struct {
-	RecipientMemberID     *string          `json:"recipient_member_id"`
-	PredecessorDeliveryID *string          `json:"predecessor_delivery_id"`
-	Method                *deliveryRequest `json:"method"`
+	RecipientMemberID     string          `json:"recipient_member_id"`
+	PredecessorDeliveryID string          `json:"predecessor_delivery_id"`
+	Priority              messagePriority `json:"priority"`
 }
 
-func (server *Server) redeliverMessage(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
-	key, err := idempotencyKey(request.Header)
+func (s *Server) redeliverMessage(w http.ResponseWriter, r *http.Request, _ session.Session, a chat.Actor) {
+	key, err := idempotencyKey(r.Header)
 	if err != nil {
-		writeError(writer, invalidRequest(err))
+		writeError(w, invalidRequest(err))
 		return
 	}
-	var body redeliveryRequest
-	if err := decodeStrict(request, &body); err != nil {
-		writeError(writer, invalidRequest(err))
+	var b redeliveryRequest
+	if err := decodeStrict(r, &b); err != nil {
+		writeError(w, invalidRequest(err))
 		return
 	}
-	if body.RecipientMemberID == nil || body.PredecessorDeliveryID == nil || body.Method == nil ||
-		body.Method.MethodID == nil || body.Method.ContractVersion == nil || body.Method.Arguments == nil {
-		writeError(writer, invalidRequest(errors.New("recipient_member_id, predecessor_delivery_id, and complete method are required")))
-		return
-	}
-	result, err := server.repository.RedeliverDelivery(request.Context(), actor,
-		request.PathValue("message_id"), chat.RedeliveryRequest{
-			IdempotencyKey: key, RecipientMemberID: *body.RecipientMemberID,
-			PredecessorDeliveryID: *body.PredecessorDeliveryID,
-			Method: chat.DeliveryMethod{ID: *body.Method.MethodID,
-				ContractVersion: *body.Method.ContractVersion, Arguments: *body.Method.Arguments},
-		})
+	result, err := s.repository.RedeliverDelivery(r.Context(), a, r.PathValue("message_id"), chat.RedeliveryRequest{IdempotencyKey: key, RecipientMemberID: b.RecipientMemberID, PredecessorDeliveryID: b.PredecessorDeliveryID, Priority: string(b.Priority)})
 	if err != nil {
-		writeError(writer, mapError(err))
+		writeError(w, mapError(err))
 		return
 	}
 	status := http.StatusCreated
 	if result.Replayed {
 		status = http.StatusOK
 	}
-	writeJSON(writer, status, map[string]any{
-		"delivery": deliveryToDocument(result.Delivery), "idempotency_replayed": result.Replayed,
-	})
+	writeJSON(w, status, map[string]any{"delivery": deliveryToDocument(result.Delivery), "idempotency_replayed": result.Replayed})
 }

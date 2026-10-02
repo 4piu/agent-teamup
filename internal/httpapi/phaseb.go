@@ -30,15 +30,16 @@ type callerDocument struct {
 }
 
 type snapshotDocument struct {
-	Project         map[string]string        `json:"project"`
-	ThroughSequence int64                    `json:"through_sequence"`
-	Members         []memberDocument         `json:"members"`
-	Channels        []channelDocument        `json:"channels"`
-	Cohorts         []cohortDocument         `json:"cohorts"`
-	Instructions    []instructionDocument    `json:"instructions"`
-	EnabledServices []enabledServiceDocument `json:"enabled_services"`
-	Caller          callerDocument           `json:"caller"`
-	Live            chat.LiveSnapshot        `json:"live"`
+	Project           map[string]string        `json:"project"`
+	ThroughSequence   int64                    `json:"through_sequence"`
+	SendWaitTimeoutMS int64                    `json:"send_wait_timeout_ms"`
+	Members           []memberDocument         `json:"members"`
+	Channels          []channelDocument        `json:"channels"`
+	Cohorts           []cohortDocument         `json:"cohorts"`
+	Instructions      []instructionDocument    `json:"instructions"`
+	EnabledServices   []enabledServiceDocument `json:"enabled_services"`
+	Caller            callerDocument           `json:"caller"`
+	Live              chat.LiveSnapshot        `json:"live"`
 }
 
 type enabledServiceDocument struct {
@@ -62,19 +63,15 @@ func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Requ
 		writeError(writer, mapError(err))
 		return
 	}
-	liveByMember := make(map[string]chat.LiveMember, len(live.Members))
-	for _, member := range live.Members {
-		liveByMember[member.MemberID] = member
-	}
 	document := snapshotDocument{
 		Project: map[string]string{"project_id": durable.ProjectID}, ThroughSequence: durable.ThroughSequence,
-		Members: make([]memberDocument, 0, len(durable.Members)), Channels: make([]channelDocument, 0, len(durable.Channels)),
+		SendWaitTimeoutMS: server.repository.SendWaitTimeout().Milliseconds(),
+		Members:           make([]memberDocument, 0, len(durable.Members)), Channels: make([]channelDocument, 0, len(durable.Channels)),
 		Cohorts: make([]cohortDocument, 0, len(durable.Cohorts)), Instructions: instructionsToDocuments(durable.Instructions),
 		EnabledServices: make([]enabledServiceDocument, 0, len(durable.EnabledServices)),
 		Caller:          callerDocument{Role: string(caller.Role), MemberID: caller.ActingMemberID, ServiceID: caller.ActingServiceID}, Live: live,
 	}
 	for _, member := range durable.Members {
-		member.Online = liveByMember[member.ID].Online
 		document.Members = append(document.Members, memberToDocument(member))
 	}
 	for _, channel := range durable.Channels {
@@ -108,9 +105,23 @@ func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Requ
 }
 
 func (server *Server) putAgentStatus(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
-	var body chat.AgentStatusRequest
-	if err := decodeStrictLimit(request, &body, maxAgentStatusBodyBytes); err != nil {
+	var body struct {
+		Status        string       `json:"status"`
+		Reason        *chat.Reason `json:"reason"`
+		ObservedAt    *time.Time   `json:"observed_at"`
+		NativeSupport *struct {
+			Start     *bool `json:"start"`
+			Queue     *bool `json:"queue"`
+			Steer     *bool `json:"steer"`
+			Interrupt *bool `json:"interrupt"`
+		} `json:"native_support"`
+	}
+	if err := decodeStrictRequired(request, &body, maxAgentStatusBodyBytes, "status", "reason", "observed_at", "native_support"); err != nil {
 		writeError(writer, invalidRequest(err))
+		return
+	}
+	if body.NativeSupport == nil || body.NativeSupport.Start == nil || body.NativeSupport.Queue == nil || body.NativeSupport.Steer == nil || body.NativeSupport.Interrupt == nil {
+		writeError(writer, invalidRequest(errors.New("native_support requires start, queue, steer and interrupt booleans")))
 		return
 	}
 	credential, err := session.ParseAuthorizationHeader(request.Header)
@@ -118,7 +129,10 @@ func (server *Server) putAgentStatus(writer http.ResponseWriter, request *http.R
 		writeError(writer, mapError(err))
 		return
 	}
-	status, err := server.repository.PublishAgentStatus(request.Context(), credential, body)
+	status, err := server.repository.PublishAgentStatus(request.Context(), credential, chat.AgentStatusRequest{
+		Status: body.Status, Reason: body.Reason, ObservedAt: body.ObservedAt,
+		NativeSupport: chat.NativeSupport{Start: *body.NativeSupport.Start, Queue: *body.NativeSupport.Queue, Steer: *body.NativeSupport.Steer, Interrupt: *body.NativeSupport.Interrupt},
+	})
 	if err != nil {
 		writeError(writer, mapError(err))
 		return

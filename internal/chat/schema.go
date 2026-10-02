@@ -24,13 +24,6 @@ type schemaValidator interface {
 	Validate(any) error
 }
 
-type compiledAgentMethod struct {
-	method    AgentMethod
-	arguments schemaValidator
-	result    schemaValidator
-	bytes     int
-}
-
 type rejectingSchemaLoader struct{}
 
 func (rejectingSchemaLoader) Load(target string) (any, error) {

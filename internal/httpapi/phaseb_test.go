@@ -43,21 +43,25 @@ func TestPhaseBProjectSnapshotAndAgentStatus(t *testing.T) {
 		t.Fatalf("project status=%d body=%s", project.Code, project.Body.String())
 	}
 	evidence := time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano)
-	statusBody := fmt.Sprintf(`{"methods":[],"availability":{"state":"available","evidence_at":%q},"work_state":"idle"}`, evidence)
+	statusBody := fmt.Sprintf(`{"status":"idle","reason":null,"observed_at":%q,"native_support":{"start":true,"queue":true,"steer":false,"interrupt":false}}`, evidence)
 	status := fixture.request(http.MethodPut, "/v1/session/agent-status", statusBody, agent, nil)
 	if status.Code != http.StatusOK || !bytes.Contains(status.Body.Bytes(), []byte(agentID)) {
 		t.Fatalf("status=%d body=%s", status.Code, status.Body.String())
 	}
+	assertContractSchema(t, "/components/schemas/CurrentAgentStatus", status.Body.Bytes())
 	operatorStatus := fixture.request(http.MethodPut, "/v1/session/agent-status", statusBody, operator, nil)
 	if operatorStatus.Code != http.StatusForbidden {
 		t.Fatalf("operator status=%d body=%s", operatorStatus.Code, operatorStatus.Body.String())
 	}
-	missingMethods := fixture.request(http.MethodPut, "/v1/session/agent-status",
-		fmt.Sprintf(`{"availability":{"state":"available","evidence_at":%q},"work_state":"idle"}`, evidence), agent, nil)
-	if missingMethods.Code != http.StatusBadRequest {
-		t.Fatalf("missing methods status=%d body=%s", missingMethods.Code, missingMethods.Body.String())
+	missingSupport := fixture.request(http.MethodPut, "/v1/session/agent-status",
+		fmt.Sprintf(`{"status":"idle","reason":null,"observed_at":%q}`, evidence), agent, nil)
+	if missingSupport.Code != http.StatusBadRequest {
+		t.Fatalf("missing support status=%d body=%s", missingSupport.Code, missingSupport.Body.String())
 	}
 	for _, malformed := range []string{
+		fmt.Sprintf(`{"status":"idle","reason":null,"observed_at":%q,"native_support":{"start":true,"queue":true,"steer":false}}`, evidence),
+		fmt.Sprintf(`{"status":"idle","reason":null,"observed_at":%q,"native_support":{"start":null,"queue":true,"steer":false,"interrupt":false}}`, evidence),
+		fmt.Sprintf(`{"status":"idle","status":"busy","reason":null,"observed_at":%q,"native_support":{"start":true,"queue":true,"steer":false,"interrupt":false}}`, evidence),
 		fmt.Sprintf(`{"methods":null,"availability":{"state":"available","evidence_at":%q},"work_state":"idle"}`, evidence),
 		fmt.Sprintf(`{"methods":[],"methods":[],"availability":{"state":"available","evidence_at":%q},"work_state":"idle"}`, evidence),
 		fmt.Sprintf(`{"methods":[],"availability":{"state":"available","evidence_at":%q},"work_state":"idle","unknown":true}`, evidence),
@@ -81,7 +85,7 @@ func TestPhaseBProjectSnapshotAndAgentStatus(t *testing.T) {
 	}
 	var document snapshotDocument
 	decodeResponse(t, snapshot, &document)
-	if document.Project["project_id"] != apiTestProjectID || document.Caller.MemberID != humanID ||
+	if document.SendWaitTimeoutMS != 1 || document.Project["project_id"] != apiTestProjectID || document.Caller.MemberID != humanID ||
 		document.Caller.InboxCursor == nil || len(document.Live.Members) < 2 {
 		t.Fatalf("snapshot document=%#v", document)
 	}
@@ -97,7 +101,7 @@ func TestPhaseBBackwardPaginationAndCursorErrors(t *testing.T) {
 	decodeResponse(t, channels, &channelList)
 	var last int64
 	for index := 0; index < 3; index++ {
-		body := fmt.Sprintf(`{"channel_id":"%s","recipient_member_ids":["%s"],"importance":"normal","content":{"format":"text/plain","text":"%d"}}`, channelList.Channels[0].ID, humanID, index)
+		body := fmt.Sprintf(`{"channel_id":"%s","recipient_member_ids":["%s"],"priority":"normal","content":{"format":"text/plain","text":"%d"}}`, channelList.Channels[0].ID, humanID, index)
 		response := fixture.request(http.MethodPost, "/v1/messages", body, handle, map[string]string{"Idempotency-Key": fmt.Sprintf("backward-%d", index)})
 		var value struct {
 			Message messageDocument `json:"message"`
@@ -158,15 +162,20 @@ func TestSSEInitialReplayWakePrivacyAndShutdown(t *testing.T) {
 		t.Fatalf("unsafe first SSE event: %q", first)
 	}
 	evidence := time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano)
-	statusBody := fmt.Sprintf(`{"methods":[],"availability":{"state":"available","evidence_at":%q},"work_state":"working"}`, evidence)
+	statusBody := fmt.Sprintf(`{"status":"busy","reason":null,"observed_at":%q,"native_support":{"start":true,"queue":true,"steer":false,"interrupt":false}}`, evidence)
 	status := fixture.request(http.MethodPut, "/v1/session/agent-status", statusBody, agentHandle, nil)
 	if status.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", status.Code, status.Body.String())
 	}
 	memberEvent := readSSEEvent(t, reader)
-	if !strings.Contains(memberEvent, "event: live.member") || !strings.Contains(memberEvent, `"member_id":"`+agentID+`"`) ||
+	if !strings.Contains(memberEvent, "event: live.member") || !strings.Contains(memberEvent, `"id":"`+agentID+`"`) ||
 		strings.Contains(memberEvent, `"member":`) || strings.Contains(memberEvent, "generation") || strings.Contains(memberEvent, "session_id") {
 		t.Fatalf("invalid live.member wire event: %q", memberEvent)
+	}
+	for _, line := range strings.Split(memberEvent, "\n") {
+		if strings.HasPrefix(line, "data: ") {
+			assertCanonicalMemberSurfaces(t, fixture, handle, agentID, []byte(strings.TrimPrefix(line, "data: ")))
+		}
 	}
 	if err := fixture.repo.SetLiveRuntime("ready", true); err != nil {
 		t.Fatal(err)
@@ -181,7 +190,7 @@ func TestSSEInitialReplayWakePrivacyAndShutdown(t *testing.T) {
 		Channels []channelDocument `json:"channels"`
 	}
 	decodeResponse(t, channels, &channelList)
-	body := fmt.Sprintf(`{"channel_id":"%s","recipient_member_ids":["%s"],"importance":"normal","content":{"format":"text/plain","text":"wake"}}`, channelList.Channels[0].ID, humanID)
+	body := fmt.Sprintf(`{"channel_id":"%s","recipient_member_ids":["%s"],"priority":"normal","content":{"format":"text/plain","text":"wake"}}`, channelList.Channels[0].ID, humanID)
 	message := fixture.request(http.MethodPost, "/v1/messages", body, handle, map[string]string{"Idempotency-Key": "sse-wake"})
 	if message.Code != http.StatusCreated {
 		t.Fatalf("message status=%d body=%s", message.Code, message.Body.String())

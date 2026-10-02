@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -10,7 +9,7 @@ import (
 func TestDeliveryGetListPaginationAndPublicProjection(t *testing.T) {
 	room := newRoomFixture(t)
 	recipient := mustAttachAgent(t, room, "delivery-list")
-	mustAdvertiseMethod(t, room, recipient, "fixture.connector/queue", json.RawMessage(`{}`), maxMethodArguments)
+	mustPublishReadyAgent(t, room, recipient)
 	startSequence := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
 
 	first := sendDeliveryMessage(t, room, recipient.Member.ID, "delivery-list-one")
@@ -24,7 +23,7 @@ func TestDeliveryGetListPaginationAndPublicProjection(t *testing.T) {
 	}
 	if loaded.ID != first.Deliveries[0].ID || loaded.CreationSequence < 1 ||
 		loaded.MessageID != first.Message.ID || loaded.RecipientMemberID != recipient.Member.ID ||
-		loaded.State != DeliveryPending || string(loaded.Arguments) != `{"request":"one"}` {
+		loaded.State != DeliveryPending || loaded.Priority != "normal" {
 		t.Fatalf("loaded delivery = %#v", loaded)
 	}
 
@@ -98,7 +97,7 @@ func TestDeliveryListUsesCapturedWatermarkSnapshot(t *testing.T) {
 		})
 	}})
 	recipient := mustAttachAgent(t, room, "delivery-watermark")
-	mustAdvertiseMethod(t, room, recipient, "fixture.connector/queue", json.RawMessage(`{}`), maxMethodArguments)
+	mustPublishReadyAgent(t, room, recipient)
 	first := sendDeliveryMessage(t, room, recipient.Member.ID, "watermark-one")
 
 	type listResult struct {
@@ -137,10 +136,6 @@ func TestDeliveryListUsesCapturedWatermarkSnapshot(t *testing.T) {
 func sendDeliveryMessage(t *testing.T, room *roomFixture, recipientID, key string) SendMessageResult {
 	t.Helper()
 	request := basicMessageRequest(room, key, []string{recipientID})
-	request.Method = DeliveryMethod{
-		ID: "fixture.connector/queue", ContractVersion: 1,
-		Arguments: json.RawMessage(`{"request":"` + key[len(key)-3:] + `"}`),
-	}
 	result, err := room.repo.SendMessage(room.ctx, room.actor, request)
 	if err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@ package chat
 import (
 	"database/sql"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -229,4 +230,45 @@ NULL, '/fixture/manifest.json', 1, 1, ?, ?, NULL)`, nowUS, nowUS); err != nil {
 	if _, err := room.repo.ListMessages(room.ctx, MessageFilter{AfterSequenceSet: true, AtOrBeforeSequence: &anchor}); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("mutually exclusive cursors = %v", err)
 	}
+}
+
+func TestDurableSnapshotUsesCanonicalActiveRosterAfterSameIDRestoration(t *testing.T) {
+	room := newRoomFixture(t)
+	agent := mustAttachAgent(t, room, "snapshot-roster")
+	mustPublishReadyAgent(t, room, agent)
+	check := func(wantAgent bool) {
+		t.Helper()
+		snapshot, err := room.repo.ReadDurableSnapshot(room.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		roster, err := room.repo.ListMembers(room.ctx)
+		if err != nil || !reflect.DeepEqual(snapshot.Members, roster) {
+			t.Fatalf("snapshot/roster drift: snapshot=%#v roster=%#v err=%v", snapshot.Members, roster, err)
+		}
+		found := false
+		for _, member := range snapshot.Members {
+			if member.Membership != MemberActive {
+				t.Fatalf("inactive member leaked into snapshot: %#v", member)
+			}
+			current, err := room.repo.GetMember(room.ctx, member.ID)
+			if err != nil || !reflect.DeepEqual(member, current) {
+				t.Fatalf("snapshot/get drift: snapshot=%#v current=%#v err=%v", member, current, err)
+			}
+			found = found || member.ID == agent.Member.ID
+		}
+		if found != wantAgent {
+			t.Fatalf("agent visible=%t want=%t", found, wantAgent)
+		}
+	}
+	check(true)
+	if _, err := room.repo.DismissMember(room.ctx, room.actor, agent.Member.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	restored := mustAttachAgent(t, room, "snapshot-roster")
+	if restored.Member.ID != agent.Member.ID {
+		t.Fatal("fresh enrollment changed durable member identity")
+	}
+	check(true)
 }

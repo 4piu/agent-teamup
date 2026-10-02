@@ -8,8 +8,8 @@ import (
 	"github.com/4piu/agent-teamup/internal/chat"
 )
 
-func TestManagedDeliveryFenceHTTPServiceOnlyStrictAndReplay(t *testing.T) {
-	fixture := newAPIFixture(t, nil)
+func TestDeliveryFenceHTTPManagerStrictAndReplay(t *testing.T) {
+	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
 	handle, auth := installHTTPBridgeFixture(t, fixture)
 	if _, err := fixture.store.DB().Exec(`UPDATE plugin_enablements SET plugin_id = 'teamup.session-manager'
 WHERE service_id = ?`, fixtureServiceID); err != nil {
@@ -21,9 +21,9 @@ WHERE service_id = ?`, fixtureServiceID); err != nil {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := "/v1/managed/members/" + member.ID
-	operator, _ := bootstrapOperator(t, fixture, false)
-	if response := fixture.request(http.MethodPost, path+":fence-deliveries", `{"expected_revision":0,"operation_token":"pause-1"}`, operator, nil); response.Code != http.StatusUnauthorized && response.Code != http.StatusForbidden {
+	path := "/v1/members/" + member.ID
+	agent, _ := bootstrapTestAgent(t, fixture, "fence-denied-agent")
+	if response := fixture.request(http.MethodPost, path+":fence-deliveries", `{"expected_revision":0,"operation_token":"pause-1"}`, agent, nil); response.Code != http.StatusForbidden {
 		t.Fatalf("operator fence = %d %s", response.Code, response.Body.String())
 	}
 	if response := fixture.request(http.MethodPost, path+":fence-deliveries", `{"expected_revision":0,"operation_token":"pause-1","unknown":true}`, handle, nil); response.Code != http.StatusBadRequest {
@@ -59,7 +59,7 @@ WHERE service_id = ?`, fixtureServiceID); err != nil {
 		t.Fatalf("old pause = %d %s", response.Code, response.Body.String())
 	}
 	recoveryBody := `{"expected_revision":1,"operation_token":"pause-1","recovery_token":"recover-1"}`
-	if response = fixture.request(http.MethodPost, path+":recover-deliveries", recoveryBody, operator, nil); response.Code != http.StatusUnauthorized && response.Code != http.StatusForbidden {
+	if response = fixture.request(http.MethodPost, path+":recover-deliveries", recoveryBody, agent, nil); response.Code != http.StatusForbidden {
 		t.Fatalf("operator recovery = %d %s", response.Code, response.Body.String())
 	}
 	if response = fixture.request(http.MethodPost, path+":recover-deliveries", `{"expected_revision":1,"operation_token":"pause-1","recovery_token":"recover-1","extra":true}`, handle, nil); response.Code != http.StatusBadRequest {

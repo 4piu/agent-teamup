@@ -22,42 +22,32 @@ import (
 const (
 	maxMessageContentBytes = 64 << 10
 	maxMessageRecipients   = 128
-	maxMethodArguments     = 32 << 10
 	maxSelectorProvenance  = 16 << 10
 	maxCorrelationIDBytes  = 256
 )
 
-var methodIDPattern = regexp.MustCompile(`^[a-z0-9._-]+/[a-z0-9._/-]+$`)
 var externalSystemPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
 type preparedMessageRequest struct {
-	request            SendMessageRequest
-	recipients         []string
-	canonicalArguments json.RawMessage
-	canonicalSelector  json.RawMessage
-	digest             [sha256.Size]byte
-	hasMethod          bool
+	request           SendMessageRequest
+	recipients        []string
+	canonicalSelector json.RawMessage
+	digest            [sha256.Size]byte
 }
 
 type canonicalMessageRequest struct {
-	ChannelID        string             `json:"channel_id"`
-	RecipientIDs     []string           `json:"recipient_ids"`
-	ContentFormat    string             `json:"content_format"`
-	ContentText      string             `json:"content_text"`
-	Importance       string             `json:"importance"`
-	ReplyToMessageID string             `json:"reply_to_message_id"`
-	Selector         json.RawMessage    `json:"selector_provenance,omitempty"`
-	CorrelationID    string             `json:"correlation_id"`
-	OfflineAgents    OfflineAgentPolicy `json:"offline_agents"`
-	MethodID         string             `json:"method_id"`
-	ContractVersion  int64              `json:"contract_version"`
-	Arguments        json.RawMessage    `json:"arguments,omitempty"`
+	ChannelID        string          `json:"channel_id"`
+	RecipientIDs     []string        `json:"recipient_ids"`
+	ContentFormat    string          `json:"content_format"`
+	ContentText      string          `json:"content_text"`
+	Priority         string          `json:"priority"`
+	ReplyToMessageID string          `json:"reply_to_message_id"`
+	Selector         json.RawMessage `json:"selector_provenance,omitempty"`
+	CorrelationID    string          `json:"correlation_id"`
 }
 
 type onlineAgentRecipient struct {
-	memberID  string
-	sessionID string
-	contract  compiledAgentMethod
+	memberID string
 }
 
 type messageAdmission struct {
@@ -184,10 +174,7 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 	onlineAgents := make([]onlineAgentRecipient, 0, len(prepared.recipients))
 	for _, recipientID := range prepared.recipients {
 		var kind, status string
-		var currentSession sql.NullString
-		err := tx.QueryRowContext(ctx, `SELECT m.kind, m.status, a.current_session_id
-FROM members m LEFT JOIN agent_members a ON a.member_id = m.member_id
-WHERE m.member_id = ?`, recipientID).Scan(&kind, &status, &currentSession)
+		err := tx.QueryRowContext(ctx, `SELECT kind, status FROM members WHERE member_id = ?`, recipientID).Scan(&kind, &status)
 		if errors.Is(err, sql.ErrNoRows) {
 			return SendMessageResult{}, ErrNotFound
 		}
@@ -200,37 +187,10 @@ WHERE m.member_id = ?`, recipientID).Scan(&kind, &status, &currentSession)
 		if kind != string(MemberAgent) {
 			continue
 		}
-		online := false
-		if currentSession.Valid {
-			err = tx.QueryRowContext(ctx, `SELECT EXISTS(
-SELECT 1 FROM logical_sessions
-WHERE session_id = ? AND server_instance_id = ? AND role = 'agent' AND status = 'active'
-  AND expires_at_us > ?)`, currentSession.String, r.sessions.ServerInstanceID(), r.now().UnixMicro()).Scan(&online)
-			if err != nil {
-				return SendMessageResult{}, fmt.Errorf("classify agent recipient presence: %w", err)
-			}
-		}
-		if online {
-			onlineAgents = append(onlineAgents, onlineAgentRecipient{memberID: recipientID, sessionID: currentSession.String})
-		} else if request.OfflineAgents != OfflineAgentsInboxOnly {
-			return SendMessageResult{}, fmt.Errorf("%w: %s", ErrAgentOffline, recipientID)
-		}
+		onlineAgents = append(onlineAgents, onlineAgentRecipient{memberID: recipientID})
 	}
-	if len(onlineAgents) > 0 && !prepared.hasMethod && request.OfflineAgents != OfflineAgentsInboxOnly {
-		return SendMessageResult{}, fmt.Errorf("%w: delivery method is required for online agent recipients", ErrInvalidRequest)
-	}
-	if len(onlineAgents) == 0 && prepared.hasMethod {
-		return SendMessageResult{}, fmt.Errorf("%w: delivery method is not allowed without an online agent recipient", ErrInvalidRequest)
-	}
-	if prepared.hasMethod {
-		for _, recipient := range onlineAgents {
-			if err := rejectManagedFenceTx(ctx, tx, recipient.memberID); err != nil {
-				return SendMessageResult{}, err
-			}
-		}
-		if err := r.validateDeliveryAdmission(ctx, tx, prepared, onlineAgents); err != nil {
-			return SendMessageResult{}, err
-		}
+	if err := r.enforcePendingDeliveryLimits(ctx, tx, onlineAgents); err != nil {
+		return SendMessageResult{}, err
 	}
 	if err := r.rates.chargeCreate(r.rateClock.Now(), admission.rateScope); err != nil {
 		return SendMessageResult{}, err
@@ -260,7 +220,7 @@ message_id, accepted_sequence, sender_member_id, channel_id, content_format,
 content_text, importance, reply_to_message_id, selector_provenance_json,
 correlation_id, created_at_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		messageID, sequence, admission.sender.ID, request.ChannelID, request.ContentFormat,
-		request.ContentText, request.Importance, replyID, selector, correlation, now.UnixMicro()); err != nil {
+		request.ContentText, request.Priority, replyID, selector, correlation, now.UnixMicro()); err != nil {
 		return SendMessageResult{}, fmt.Errorf("insert message: %w", err)
 	}
 	for _, recipientID := range prepared.recipients {
@@ -269,18 +229,27 @@ correlation_id, created_at_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		}
 	}
 	for _, recipient := range onlineAgents {
-		if !prepared.hasMethod {
-			break
+		dispatch, why, err := r.admissionConditionTx(ctx, tx, recipient.memberID, request.Priority)
+		if err != nil {
+			return SendMessageResult{}, err
+		}
+		var reasonJSON any
+		if why != nil {
+			data, err := json.Marshal(why)
+			if err != nil {
+				return SendMessageResult{}, err
+			}
+			reasonJSON = string(data)
 		}
 		deliveryID, err := r.generateID("del")
 		if err != nil {
 			return SendMessageResult{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO deliveries(
-delivery_id, message_id, recipient_member_id, method_id, contract_version,
-arguments_json, state, created_at_us, updated_at_us) VALUES(?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-			deliveryID, messageID, recipient.memberID, request.Method.ID, request.Method.ContractVersion,
-			string(prepared.canonicalArguments), now.UnixMicro(), now.UnixMicro()); err != nil {
+delivery_id, message_id, recipient_member_id, priority, state, dispatch_mode, pending_reason_json, created_at_us, updated_at_us)
+VALUES(?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
+			deliveryID, messageID, recipient.memberID, request.Priority, dispatch,
+			reasonJSON, now.UnixMicro(), now.UnixMicro()); err != nil {
 			return SendMessageResult{}, fmt.Errorf("insert initial delivery: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO delivery_creation_sequences(delivery_id) VALUES(?)", deliveryID); err != nil {
@@ -309,7 +278,11 @@ request_digest_sha256, result_message_id, created_at_us) VALUES(?, 'member', ?, 
 		admission.sender.ID, sequence, messageID, request, admission.digest, now.UnixMicro()); err != nil {
 		return SendMessageResult{}, err
 	}
-	return loadSendMessageResultTx(ctx, tx, messageID)
+	result, err := loadSendMessageResultTx(ctx, tx, messageID)
+	if err == nil {
+		err = r.projectSendResultTx(ctx, tx, &result)
+	}
+	return result, err
 }
 
 func recordBridgeEventAttributionForEntity(
@@ -327,62 +300,6 @@ event_sequence, service_id, represented_member_id) VALUES(?, ?, ?)`,
 		return fmt.Errorf("record bridge event attribution: %w", err)
 	}
 	return nil
-}
-
-func (r *Repository) validateDeliveryAdmission(
-	ctx context.Context,
-	tx *sql.Tx,
-	prepared preparedMessageRequest,
-	recipients []onlineAgentRecipient,
-) error {
-	if len(recipients) == 0 {
-		return nil
-	}
-	now := r.now()
-	unsupported := make([]string, 0)
-	invalidArguments := make([]string, 0)
-	var baseline *compiledAgentMethod
-	contractMismatch := false
-	for index := range recipients {
-		recipient := &recipients[index]
-		contract, ok := r.live.currentMethodContract(
-			recipient.memberID, recipient.sessionID,
-			prepared.request.Method.ID, prepared.request.Method.ContractVersion, now,
-		)
-		if !ok {
-			unsupported = append(unsupported, recipient.memberID)
-			continue
-		}
-		if _, err := validateContractObject(
-			prepared.canonicalArguments, contract.method.MaximumArgumentsBytes, contract.arguments,
-		); err != nil {
-			invalidArguments = append(invalidArguments, recipient.memberID)
-			continue
-		}
-		recipient.contract = contract
-		if baseline == nil {
-			baseline = &recipient.contract
-		} else if !equalAgentMethodContract(baseline.method, contract.method) {
-			contractMismatch = true
-		}
-	}
-	if len(unsupported) != 0 {
-		return fmt.Errorf("%w: method is not currently supported by members: %s",
-			ErrInvalidRequest, strings.Join(unsupported, ","))
-	}
-	if len(invalidArguments) != 0 {
-		return fmt.Errorf("%w: arguments do not satisfy the method contract for members: %s",
-			ErrInvalidRequest, strings.Join(invalidArguments, ","))
-	}
-	if contractMismatch {
-		memberIDs := make([]string, len(recipients))
-		for index, recipient := range recipients {
-			memberIDs[index] = recipient.memberID
-		}
-		return fmt.Errorf("%w: method contracts differ across members: %s",
-			ErrInvalidRequest, strings.Join(memberIDs, ","))
-	}
-	return r.enforcePendingDeliveryLimits(ctx, tx, recipients)
 }
 
 func (r *Repository) enforcePendingDeliveryLimits(
@@ -413,6 +330,9 @@ WHERE recipient_member_id = ? AND state = 'pending'`, recipient.memberID).Scan(&
 }
 
 func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, error) {
+	if request.Importance != "" || request.OfflineAgents != "" || request.Method.ID != "" || request.Method.ContractVersion != 0 || len(request.Method.Arguments) != 0 {
+		return preparedMessageRequest{}, errors.New("sender method, importance and offline policy are unsupported")
+	}
 	if err := identity.Validate(request.ChannelID, "chn"); err != nil {
 		return preparedMessageRequest{}, errors.New("invalid channel ID")
 	}
@@ -437,8 +357,11 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 	if request.ContentFormat != "text/plain" && request.ContentFormat != "text/markdown" {
 		return preparedMessageRequest{}, errors.New("invalid message content format")
 	}
-	switch request.Importance {
-	case "low", "normal", "high", "critical":
+	if request.Priority == "" {
+		request.Priority = "normal"
+	}
+	switch request.Priority {
+	case "normal", "priority":
 	default:
 		return preparedMessageRequest{}, errors.New("invalid message importance")
 	}
@@ -453,48 +376,23 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 	if err := validateIdempotencyKey(request.IdempotencyKey); err != nil {
 		return preparedMessageRequest{}, err
 	}
-	if request.OfflineAgents == "" {
-		request.OfflineAgents = OfflineAgentsReject
-	}
-	if request.OfflineAgents != OfflineAgentsReject && request.OfflineAgents != OfflineAgentsInboxOnly {
-		return preparedMessageRequest{}, errors.New("invalid offline-agent policy")
-	}
 	selector, err := canonicalJSONObject(request.SelectorProvenance, maxSelectorProvenance, false)
 	if err != nil {
 		return preparedMessageRequest{}, fmt.Errorf("invalid selector provenance: %w", err)
 	}
-	hasMethod := request.Method.ID != "" || request.Method.ContractVersion != 0 || len(request.Method.Arguments) != 0
-	var arguments json.RawMessage
-	if hasMethod {
-		if len(request.Method.ID) < 3 || len(request.Method.ID) > 200 ||
-			request.Method.ID != strings.ToLower(request.Method.ID) || !methodIDPattern.MatchString(request.Method.ID) {
-			return preparedMessageRequest{}, errors.New("invalid delivery method ID")
-		}
-		if request.Method.ContractVersion <= 0 {
-			return preparedMessageRequest{}, errors.New("delivery contract version must be positive")
-		}
-		arguments, err = canonicalJSONObject(request.Method.Arguments, maxMethodArguments, true)
-		if err != nil {
-			return preparedMessageRequest{}, fmt.Errorf("invalid delivery arguments: %w", err)
-		}
-	} else {
-		arguments = nil
-	}
 	canonical := canonicalMessageRequest{
 		ChannelID: request.ChannelID, RecipientIDs: recipients,
 		ContentFormat: request.ContentFormat, ContentText: request.ContentText,
-		Importance: request.Importance, ReplyToMessageID: request.ReplyToMessageID,
+		Priority: request.Priority, ReplyToMessageID: request.ReplyToMessageID,
 		Selector: selector, CorrelationID: request.CorrelationID,
-		OfflineAgents: request.OfflineAgents, MethodID: request.Method.ID,
-		ContractVersion: request.Method.ContractVersion, Arguments: arguments,
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {
 		return preparedMessageRequest{}, fmt.Errorf("canonicalize message request: %w", err)
 	}
 	return preparedMessageRequest{
-		request: request, recipients: recipients, canonicalArguments: arguments,
-		canonicalSelector: selector, digest: sha256.Sum256(encoded), hasMethod: hasMethod,
+		request: request, recipients: recipients,
+		canonicalSelector: selector, digest: sha256.Sum256(encoded),
 	}, nil
 }
 
@@ -643,7 +541,7 @@ WHERE session_id = ? AND server_instance_id = ? AND expires_at_us > ?`,
 		return Member{}, ErrForbidden
 	}
 	member, err := getMemberTx(ctx, tx, actor.MemberID, "")
-	if err != nil || member.Status != MemberActive {
+	if err != nil || member.Membership != MemberActive {
 		return Member{}, ErrForbidden
 	}
 	if actor.Role == session.RoleOperator {
@@ -680,6 +578,9 @@ WHERE project_id = ? AND actor_scope = ? AND operation = 'message.create' AND id
 		return SendMessageResult{}, false, ErrIdempotencyConflict
 	}
 	result, err := loadSendMessageResultTx(ctx, tx, messageID)
+	if err == nil {
+		err = r.projectSendResultTx(ctx, tx, &result)
+	}
 	return result, true, err
 }
 
@@ -746,6 +647,9 @@ WHERE project_id = ? AND service_id = ? AND idempotency_key = ?`,
 		return SendMessageResult{}, false, ErrIdempotencyConflict
 	}
 	result, err := loadSendMessageResultTx(ctx, tx, messageID)
+	if err == nil {
+		err = r.projectSendResultTx(ctx, tx, &result)
+	}
 	return result, true, err
 }
 

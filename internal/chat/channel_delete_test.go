@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -179,22 +178,15 @@ func TestDeleteChannelWaitsForExecutingAndCancelsPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := mustAttachAgent(t, room, "delete-wait-agent")
-	mustAdvertiseMethod(t, room, agent, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
+	mustPublishReadyAgent(t, room, agent)
 	send := func(key string) SendMessageResult {
 		request := basicMessageRequest(room, key, []string{agent.Member.ID})
 		request.ChannelID = channel.ID
-		request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)}
 		return mustSend(t, room, request)
 	}
 	first := send("delete-executing")
 	second := send("delete-pending")
-	room.repo.mu.Lock()
-	room.repo.executionContracts[second.Deliveries[0].ID] = executionContract{}
-	room.repo.mu.Unlock()
-	if _, err := room.repo.StartDelivery(room.ctx, agent.Issued.Handle, first.Deliveries[0].ID,
-		StartDeliveryRequest{ExpectedRevision: 1}); err != nil {
-		t.Fatal(err)
-	}
+	input := simplifiedStart(t, room, agent, "delete-start", "live", first.Deliveries[0].ID)
 	result := make(chan error, 1)
 	go func() {
 		result <- room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, channel.Revision, nil)
@@ -213,24 +205,18 @@ func TestDeleteChannelWaitsForExecutingAndCancelsPending(t *testing.T) {
 		case <-time.After(time.Millisecond):
 		}
 	}
-	if _, err := room.repo.StartDelivery(room.ctx, agent.Issued.Handle, second.Deliveries[0].ID,
-		StartDeliveryRequest{ExpectedRevision: 1}); !errors.Is(err, ErrChannelBusy) {
+	if _, err := room.repo.StartDeliveryInput(room.ctx, ActorFromSession(agent.Issued.Session), StartDeliveryInputRequest{IdempotencyKey: "delete-pending", Kind: "live", DeliveryID: second.Deliveries[0].ID, ExpectedRevision: 1}); !errors.Is(err, ErrInputBusy) {
 		t.Fatalf("pending delivery start during delete: %v", err)
 	}
-	if _, err := room.repo.FinishDelivery(room.ctx, agent.Issued.Handle, first.Deliveries[0].ID,
-		FinishDeliveryRequest{ExpectedRevision: 2, Outcome: DeliverySucceeded, Code: "queued", Summary: "queued"}); err != nil {
+	if _, err := room.repo.FinishDeliveryInput(room.ctx, ActorFromSession(agent.Issued.Session), input.ID,
+		FinishDeliveryInputRequest{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "native_queue"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-result; err != nil {
 		t.Fatal(err)
 	}
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM deliveries WHERE message_id IN (?, ?)", 0, first.Message.ID, second.Message.ID)
-	room.repo.mu.Lock()
-	_, staleContract := room.repo.executionContracts[second.Deliveries[0].ID]
-	room.repo.mu.Unlock()
-	if staleContract {
-		t.Fatal("deleted delivery retained in-memory execution contract")
-	}
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM delivery_inputs WHERE input_id=? AND state='consumed' AND receipt_json IS NULL", 1, input.ID)
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
 }
 
@@ -276,15 +262,11 @@ func TestDeleteChannelCancelledWaitLeavesChannelAndReleasesFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := mustAttachAgent(t, room, "delete-cancel-agent")
-	mustAdvertiseMethod(t, room, agent, "fixture/queue", json.RawMessage(`{}`), maxMethodArguments)
+	mustPublishReadyAgent(t, room, agent)
 	request := basicMessageRequest(room, "cancel-executing", []string{agent.Member.ID})
 	request.ChannelID = channel.ID
-	request.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1, Arguments: json.RawMessage(`{}`)}
 	accepted := mustSend(t, room, request)
-	if _, err := room.repo.StartDelivery(room.ctx, agent.Issued.Handle,
-		accepted.Deliveries[0].ID, StartDeliveryRequest{ExpectedRevision: 1}); err != nil {
-		t.Fatal(err)
-	}
+	input := simplifiedStart(t, room, agent, "cancelled-delete-input", "live", accepted.Deliveries[0].ID)
 	ctx, cancel := context.WithTimeout(room.ctx, 5*time.Millisecond)
 	defer cancel()
 	if err := room.repo.DeleteChannel(ctx, room.actor, channel.ID, channel.Revision, nil); !errors.Is(err, context.DeadlineExceeded) {
@@ -299,8 +281,8 @@ func TestDeleteChannelCancelledWaitLeavesChannelAndReleasesFence(t *testing.T) {
 	if fenced {
 		t.Fatal("cancelled wait left channel fenced")
 	}
-	if _, err := room.repo.FinishDelivery(room.ctx, agent.Issued.Handle, accepted.Deliveries[0].ID,
-		FinishDeliveryRequest{ExpectedRevision: 2, Outcome: DeliverySucceeded, Code: "queued", Summary: "queued"}); err != nil {
+	if _, err := room.repo.FinishDeliveryInput(room.ctx, ActorFromSession(agent.Issued.Session), input.ID,
+		FinishDeliveryInputRequest{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "native_queue"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, channel.Revision, nil); err != nil {

@@ -60,24 +60,26 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/sessions/operator": {"post"}, "/v1/sessions/agent": {"post"},
 		"/v1/session:heartbeat": {"post"}, "/v1/session": {"delete"},
 		"/v1/members": {"get"}, "/v1/members/{member_id}": {"get", "patch"},
-		"/v1/members/{member_id}:dismiss": {"post"}, "/v1/members/{member_id}:restore": {"post"},
+		"/v1/members/{member_id}:dismiss":                {"post"},
 		"/v1/members/{member_id}:detach-current-session": {"post"}, "/v1/members/{member_id}/profile": {"put"},
 		"/v1/channels": {"get", "post"}, "/v1/channels/{channel_id}": {"get", "patch"},
 		"/v1/channels/{channel_id}:archive": {"post"}, "/v1/channels/{channel_id}:delete": {"post"},
-		"/v1/channels/{channel_id}/cohort": {"get", "put"},
+		"/v1/channels/{channel_id}/cohort":       {"get", "put"},
 		"/v1/channels/{channel_id}/instructions": {"get", "put"},
 		"/v1/messages":                           {"get", "post"}, "/v1/messages/{message_id}": {"get"},
-		"/v1/bridge/messages":                                {"post"},
-		"/v1/managed/members/{member_id}/delivery-fence":     {"get"},
-		"/v1/managed/members/{member_id}:fence-deliveries":   {"post"},
-		"/v1/managed/members/{member_id}:release-deliveries": {"post"},
-		"/v1/managed/members/{member_id}:recover-deliveries": {"post"},
-		"/v1/messages/{message_id}/deliveries":               {"post"},
-		"/v1/deliveries":                                     {"get"},
-		"/v1/deliveries/{delivery_id}":                       {"get"},
-		"/v1/deliveries/{delivery_id}:start":                 {"post"},
-		"/v1/deliveries/{delivery_id}:finish":                {"post"},
-		"/v1/members/{member_id}/inbox":                      {"get"}, "/v1/members/{member_id}/inbox-cursor": {"get", "put"},
+		"/v1/bridge/messages":                        {"post"},
+		"/v1/members/{member_id}/delivery-fence":     {"get"},
+		"/v1/members/{member_id}:fence-deliveries":   {"post"},
+		"/v1/members/{member_id}:release-deliveries": {"post"},
+		"/v1/members/{member_id}:recover-deliveries": {"post"},
+		"/v1/messages/{message_id}/deliveries":       {"post"},
+		"/v1/deliveries":                             {"get"},
+		"/v1/deliveries/{delivery_id}":               {"get"},
+		"/v1/session/delivery-inputs:start":          {"post"},
+		"/v1/delivery-inputs/{input_id}/messages":    {"get"},
+		"/v1/members/{member_id}/queue:clear":        {"post"},
+		"/v1/delivery-inputs/{input_id}:finish":      {"post"},
+		"/v1/members/{member_id}/inbox":              {"get"}, "/v1/members/{member_id}/inbox-cursor": {"get", "put"},
 		"/v1/project": {"get"}, "/v1/snapshot": {"get"},
 		"/v1/plugins": {"get"}, "/v1/plugins/{plugin_id}": {"get"},
 		"/v1/plugins/{plugin_id}/enablement":              {"put"},
@@ -133,8 +135,8 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	components := rootObject["components"].(map[string]any)
 	schemas := components["schemas"].(map[string]any)
 	for _, name := range []string{
-		"ErrorDetails", "DeliveryMethodRequest", "InitialDelivery", "Delivery", "DeliveryPage",
-		"Message", "BridgeSource", "BridgeMessageCreateRequest", "MessageAdmissionResponse", "StartDeliveryResponse", "FinishDeliveryResponse",
+		"ErrorDetails", "Reason", "PriorityResult", "RecipientResult", "DeliveryInput", "DeliveryInputReceipt", "DeliveryInputPage", "ClearQueueResponse", "Delivery", "DeliveryPage",
+		"Message", "BridgeSource", "BridgeMessageCreateRequest", "MessageAdmissionResponse", "DeliveryInputResponse", "FinishDeliveryInputRequest",
 		"RedeliveryResponse", "PublicDurableEvent", "PluginStatus", "PluginMutationResponse", "EnabledService",
 		"PublishedOperation", "ServiceOperation", "ServicePublicationRequest", "ServicePublication", "ServiceView",
 		"ServiceCommand", "ServiceCommandSubmitRequest", "ServiceCommandResponse",
@@ -156,11 +158,6 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		if !ok || branch["additionalProperties"] != false {
 			t.Errorf("service report branch %d is not closed: %#v", index, value)
 		}
-	}
-	method := schemas["DeliveryMethodRequest"].(map[string]any)["properties"].(map[string]any)["method_id"].(map[string]any)
-	if _, fixed := method["enum"]; fixed || method["pattern"] != "^[a-z0-9._-]+/[a-z0-9._/-]+$" ||
-		method["minLength"] != float64(3) || method["maxLength"] != float64(200) {
-		t.Errorf("connector-defined method_id schema drifted: %#v", method)
 	}
 	messageSchema := schemas["Message"].(map[string]any)
 	messageRequired, _ := messageSchema["required"].([]any)
@@ -184,7 +181,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	for _, code := range []string{
 		"invalid_request", "unauthenticated", "forbidden", "not_found", "method_not_allowed",
 		"idempotency_conflict", "revision_conflict", "member_already_online", "member_dismissed",
-		"stale_session", "channel_archived", "recipient_offline", "recipient_paused", "resource_conflict",
+		"input_consumed", "input_busy", "input_not_ready", "input_not_executable", "stale_session", "channel_archived", "recipient_offline", "recipient_paused", "resource_conflict",
 		"delivery_not_latest", "delivery_not_redeliverable", "delivery_already_started",
 		"plugin_unavailable", "plugin_incompatible", "service_unavailable",
 		"rate_limited", "content_too_large", "server_stopping", "internal_error", "storage_unavailable",
@@ -199,7 +196,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		}
 	}
 	paths := rootObject["paths"].(map[string]any)
-	for _, endpoint := range []string{"/v1/messages", "/v1/bridge/messages", "/v1/messages/{message_id}/deliveries", "/v1/deliveries/{delivery_id}:start", "/v1/deliveries/{delivery_id}:finish"} {
+	for _, endpoint := range []string{"/v1/messages", "/v1/bridge/messages", "/v1/messages/{message_id}/deliveries", "/v1/session/delivery-inputs:start", "/v1/delivery-inputs/{input_id}:finish"} {
 		operation := paths[endpoint].(map[string]any)["post"].(map[string]any)
 		responses := operation["responses"].(map[string]any)
 		if _, ok := responses["429"]; !ok {

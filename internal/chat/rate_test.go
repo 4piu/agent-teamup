@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -28,7 +27,7 @@ func TestCreateRateActorProjectSharingRefillReplayAndInvalidExemption(t *testing
 		assertCount(t, room.store.DB(), "SELECT count(*) FROM messages", beforeMessages)
 		assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events", beforeEvents)
 
-		// Durable replay precedes rate charging and capability/latest drift.
+		// Durable replay precedes rate charging and availability/latest drift.
 		replay, err := room.repo.RedeliverDelivery(room.ctx, room.actor, fixture.message.ID,
 			redeliveryRequest(fixture, "rate-redelivery"))
 		if err != nil || !replay.Replayed || replay.Delivery.ID != redelivery.Delivery.ID {
@@ -48,7 +47,7 @@ func TestCreateRateActorProjectSharingRefillReplayAndInvalidExemption(t *testing
 			CreateProjectBurst: 10, CreateProjectPerMinute: 10,
 		}})
 		invalid := basicMessageRequest(room, "invalid-rate", []string{room.boot.Human.ID})
-		invalid.Importance = "impossible"
+		invalid.Priority = "impossible"
 		if _, err := room.repo.SendMessage(room.ctx, room.actor, invalid); !errors.Is(err, ErrInvalidRequest) {
 			t.Fatalf("invalid request = %v", err)
 		}
@@ -111,150 +110,111 @@ func TestCreateRateActorProjectSharingRefillReplayAndInvalidExemption(t *testing
 	})
 }
 
-func TestDeliveryCommandRateAgentProjectReplayAndValidation(t *testing.T) {
+func TestDeliveryInputCommandRateAgentProjectReplayAndValidation(t *testing.T) {
 	t.Run("agent scope start finish and replay", func(t *testing.T) {
-		room := newRoomFixtureWithConfig(t, Config{RateLimits: RateLimits{
-			CommandAgentBurst: 2, CommandAgentPerMinute: 1,
-			CommandProjectBurst: 20, CommandProjectPerMinute: 20,
-		}})
-		fixture := newPendingDeliveryFixture(t, room, "command-agent-rate",
-			json.RawMessage(`{"type":"object"}`))
-		started, err := room.repo.StartDelivery(room.ctx, fixture.agent.Issued.Handle,
-			fixture.delivery.ID, StartDeliveryRequest{ExpectedRevision: 1})
+		room := newRoomFixtureWithConfig(t, Config{RateLimits: RateLimits{CommandAgentBurst: 2, CommandAgentPerMinute: 1, CommandProjectBurst: 20, CommandProjectPerMinute: 20}})
+		fixture := newPendingDeliveryFixture(t, room, "command-rate", nil)
+		input := simplifiedStart(t, room, fixture.agent, "command-input", "live", fixture.delivery.ID)
+		proof := FinishDeliveryInputRequest{ExpectedRevision: input.Revision, Outcome: "succeeded", Boundary: "accepted"}
+		finished, err := room.repo.FinishDeliveryInput(room.ctx, ActorFromSession(fixture.agent.Issued.Session), input.ID, proof)
 		if err != nil {
 			t.Fatal(err)
 		}
-		finish := FinishDeliveryRequest{ExpectedRevision: 2, Outcome: DeliverySucceeded,
-			Code: "done", Summary: "The operation completed.", Result: json.RawMessage(`{}`)}
-		finished, err := room.repo.FinishDelivery(room.ctx, fixture.agent.Issued.Handle,
-			started.Delivery.ID, finish)
-		if err != nil {
-			t.Fatal(err)
+		replay, err := room.repo.FinishDeliveryInput(room.ctx, ActorFromSession(fixture.agent.Issued.Session), input.ID, proof)
+		if err != nil || !replay.Replayed || replay.Input.ID != finished.Input.ID {
+			t.Fatalf("finish replay=%#v err=%v", replay, err)
 		}
-		replay, err := room.repo.FinishDelivery(room.ctx, fixture.agent.Issued.Handle,
-			started.Delivery.ID, finish)
-		if err != nil || !replay.Replayed || replay.Delivery.ID != finished.Delivery.ID {
-			t.Fatalf("finish replay after exhausted bucket = %#v, %v", replay, err)
+		request := StartDeliveryInputRequest{IdempotencyKey: "command-input", Kind: "live", DeliveryID: fixture.delivery.ID, ExpectedRevision: 1}
+		startedReplay, err := room.repo.StartDeliveryInput(room.ctx, ActorFromSession(fixture.agent.Issued.Session), request)
+		if err != nil || !startedReplay.Replayed || startedReplay.Input == nil || startedReplay.Input.ID != input.ID {
+			t.Fatalf("start replay=%#v err=%v", startedReplay, err)
 		}
+		next := mustSend(t, room, basicMessageRequest(room, "command-rate-next", []string{fixture.agent.Member.ID}))
+		before := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
+		request.IdempotencyKey, request.DeliveryID = "next-input", *next.RecipientResults[0].DeliveryID
+		if _, err := room.repo.StartDeliveryInput(room.ctx, ActorFromSession(fixture.agent.Issued.Session), request); !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("start and finish did not exhaust command burst: %v", err)
+		}
+		assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events", before)
 	})
-
-	t.Run("invalid precondition does not charge", func(t *testing.T) {
-		room := newRoomFixtureWithConfig(t, Config{RateLimits: RateLimits{
-			CommandAgentBurst: 1, CommandAgentPerMinute: 1,
-			CommandProjectBurst: 10, CommandProjectPerMinute: 10,
-		}})
-		fixture := newPendingDeliveryFixture(t, room, "command-invalid-rate", nil)
-		if _, err := room.repo.StartDelivery(room.ctx, fixture.agent.Issued.Handle,
-			fixture.delivery.ID, StartDeliveryRequest{ExpectedRevision: 2}); !errors.Is(err, ErrStaleRevision) {
-			t.Fatalf("invalid start precondition = %v", err)
+	t.Run("invalid revision does not charge", func(t *testing.T) {
+		room := newRoomFixtureWithConfig(t, Config{RateLimits: RateLimits{CommandAgentBurst: 1, CommandAgentPerMinute: 1, CommandProjectBurst: 10, CommandProjectPerMinute: 10}})
+		fixture := newPendingDeliveryFixture(t, room, "invalid-rate", nil)
+		actor := ActorFromSession(fixture.agent.Issued.Session)
+		bad := StartDeliveryInputRequest{IdempotencyKey: "bad-revision", Kind: "live", DeliveryID: fixture.delivery.ID, ExpectedRevision: 2}
+		if _, err := room.repo.StartDeliveryInput(room.ctx, actor, bad); !errors.Is(err, ErrStaleRevision) {
+			t.Fatalf("invalid revision=%v", err)
 		}
-		if _, err := room.repo.StartDelivery(room.ctx, fixture.agent.Issued.Handle,
-			fixture.delivery.ID, StartDeliveryRequest{ExpectedRevision: 1}); err != nil {
-			t.Fatalf("invalid precondition consumed rate = %v", err)
-		}
+		simplifiedStart(t, room, fixture.agent, "valid-revision", "live", fixture.delivery.ID)
 	})
-
-	t.Run("unsupported valid start is charged", func(t *testing.T) {
-		room := newRoomFixtureWithConfig(t, Config{RateLimits: RateLimits{
-			CommandAgentBurst: 1, CommandAgentPerMinute: 1,
-			CommandProjectBurst: 10, CommandProjectPerMinute: 10,
-		}})
-		fixture := newPendingDeliveryFixture(t, room, "command-unsupported-rate", nil)
-		secondRequest := basicMessageRequest(room, "unsupported-second", []string{fixture.agent.Member.ID})
-		secondRequest.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1,
-			Arguments: json.RawMessage(`{"value":1}`)}
-		second, err := room.repo.SendMessage(room.ctx, room.actor, secondRequest)
-		if err != nil {
-			t.Fatal(err)
+	t.Run("not ready does not charge or terminalize", func(t *testing.T) {
+		room := newRoomFixtureWithConfig(t, Config{RateLimits: RateLimits{CommandAgentBurst: 1, CommandAgentPerMinute: 1, CommandProjectBurst: 10, CommandProjectPerMinute: 10}})
+		fixture := newPendingDeliveryFixture(t, room, "not-ready-rate", nil)
+		simplifiedStatus(t, room, fixture.agent, "unknown", NativeSupport{})
+		before := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
+		request := StartDeliveryInputRequest{IdempotencyKey: "not-ready-input", Kind: "live", DeliveryID: fixture.delivery.ID, ExpectedRevision: 1}
+		if _, err := room.repo.StartDeliveryInput(room.ctx, ActorFromSession(fixture.agent.Issued.Session), request); !errors.Is(err, ErrInputNotReady) {
+			t.Fatalf("not ready=%v", err)
 		}
-		empty := validAgentStatus(room.clock.Now())
-		empty.Methods = []AgentMethod{}
-		if _, err := room.repo.PublishAgentStatus(room.ctx, fixture.agent.Issued.Handle, empty); err != nil {
-			t.Fatal(err)
-		}
-		first, err := room.repo.StartDelivery(room.ctx, fixture.agent.Issued.Handle,
-			fixture.delivery.ID, StartDeliveryRequest{ExpectedRevision: 1})
-		if err != nil || first.Disposition != StartDeliveryTerminal || first.Delivery.State != DeliveryFailed {
-			t.Fatalf("unsupported first start = %#v, %v", first, err)
-		}
-		beforeEvents := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
-		if _, err := room.repo.StartDelivery(room.ctx, fixture.agent.Issued.Handle,
-			second.Deliveries[0].ID, StartDeliveryRequest{ExpectedRevision: 1}); !errors.Is(err, ErrRateLimited) {
-			t.Fatalf("unsupported second start rate = %v", err)
-		}
-		unchanged, err := room.repo.GetDelivery(room.ctx, second.Deliveries[0].ID)
+		assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events", before)
+		unchanged, err := room.repo.GetDelivery(room.ctx, fixture.delivery.ID)
 		if err != nil || unchanged.State != DeliveryPending || unchanged.Revision != 1 {
-			t.Fatalf("rate rejection mutated delivery = %#v, %v", unchanged, err)
+			t.Fatalf("not ready mutated=%#v err=%v", unchanged, err)
 		}
-		assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events", beforeEvents)
+		mustPublishReadyAgent(t, room, fixture.agent)
+		simplifiedStart(t, room, fixture.agent, "ready-input", "live", fixture.delivery.ID)
 	})
-
 	t.Run("stable member across reconnect", func(t *testing.T) {
-		room := newRoomFixtureWithConfig(t, Config{RateLimits: RateLimits{
-			CommandAgentBurst: 1, CommandAgentPerMinute: 1,
-			CommandProjectBurst: 10, CommandProjectPerMinute: 10,
-		}})
-		fixture := newPendingDeliveryFixture(t, room, "command-reconnect-rate", nil)
-		secondRequest := basicMessageRequest(room, "reconnect-second", []string{fixture.agent.Member.ID})
-		secondRequest.Method = DeliveryMethod{ID: "fixture/queue", ContractVersion: 1,
-			Arguments: json.RawMessage(`{"value":1}`)}
-		second, err := room.repo.SendMessage(room.ctx, room.actor, secondRequest)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := room.repo.StartDelivery(room.ctx, fixture.agent.Issued.Handle,
-			fixture.delivery.ID, StartDeliveryRequest{ExpectedRevision: 1}); err != nil {
-			t.Fatal(err)
-		}
+		room := newRoomFixtureWithConfig(t, Config{RateLimits: RateLimits{CommandAgentBurst: 1, CommandAgentPerMinute: 1, CommandProjectBurst: 10, CommandProjectPerMinute: 10}})
+		fixture := newPendingDeliveryFixture(t, room, "reconnect-rate", nil)
+		second := mustSend(t, room, basicMessageRequest(room, "reconnect-second", []string{fixture.agent.Member.ID}))
+		simplifiedStart(t, room, fixture.agent, "first-input", "live", fixture.delivery.ID)
 		if _, err := room.repo.CloseSession(room.ctx, fixture.agent.Issued.Handle); err != nil {
 			t.Fatal(err)
 		}
-		reconnected, err := room.repo.IssueAgentSession(room.ctx, testAgentRequest("command-reconnect-rate"))
-		if err != nil {
-			t.Fatal(err)
+		reconnected := mustAttachAgent(t, room, "reconnect-rate")
+		mustPublishReadyAgent(t, room, reconnected)
+		if reconnected.Member.ID != fixture.agent.Member.ID {
+			t.Fatal("reconnect changed identity")
 		}
-		status := validAgentStatus(room.clock.Now())
-		status.Methods = []AgentMethod{{
-			MethodID: "fixture/queue", ContractVersion: 1, DisplayLabel: "Fixture queue",
-			ArgumentsSchema:       json.RawMessage(`{"type":"object","required":["value"],"properties":{"value":{"type":"integer"}},"additionalProperties":false}`),
-			MaximumArgumentsBytes: maxMethodArguments, SuccessBoundary: "The fixture durably records the queue entry.",
-		}}
-		if _, err := room.repo.PublishAgentStatus(room.ctx, reconnected.Issued.Handle, status); err != nil {
-			t.Fatal(err)
+		request := StartDeliveryInputRequest{IdempotencyKey: "reconnected-input", Kind: "backlog"}
+		if _, err := room.repo.StartDeliveryInput(room.ctx, ActorFromSession(reconnected.Issued.Session), request); !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("reconnect bypassed rate=%v", err)
 		}
-		if _, err := room.repo.StartDelivery(room.ctx, reconnected.Issued.Handle,
-			second.Deliveries[0].ID, StartDeliveryRequest{ExpectedRevision: 1}); !errors.Is(err, ErrRateLimited) {
-			t.Fatalf("reconnect bypassed stable member rate = %v", err)
+		row, err := room.repo.GetDelivery(room.ctx, *second.RecipientResults[0].DeliveryID)
+		if err != nil || row.State != DeliveryPending {
+			t.Fatalf("rate mutated pending=%#v err=%v", row, err)
 		}
 		room.clock.Advance(time.Minute)
-		if _, err := room.repo.StartDelivery(room.ctx, reconnected.Issued.Handle,
-			second.Deliveries[0].ID, StartDeliveryRequest{ExpectedRevision: 1}); err != nil {
-			t.Fatalf("refilled command bucket = %v", err)
+		mustPublishReadyAgent(t, room, reconnected)
+		input := simplifiedStart(t, room, reconnected, "refilled-input", "backlog", "")
+		if input.DeliveryCount != 1 {
+			t.Fatalf("refill input=%#v", input)
 		}
 	})
-
 	t.Run("project scope across agents", func(t *testing.T) {
-		room := newRoomFixtureWithConfig(t, Config{RateLimits: RateLimits{
-			CommandAgentBurst: 10, CommandAgentPerMinute: 10,
-			CommandProjectBurst: 2, CommandProjectPerMinute: 1,
-		}})
-		fixtures := []pendingDeliveryFixture{
-			newPendingDeliveryFixture(t, room, "command-project-a", nil),
-			newPendingDeliveryFixture(t, room, "command-project-b", nil),
-			newPendingDeliveryFixture(t, room, "command-project-c", nil),
-		}
+		room := newRoomFixtureWithConfig(t, Config{RateLimits: RateLimits{CommandAgentBurst: 10, CommandAgentPerMinute: 10, CommandProjectBurst: 2, CommandProjectPerMinute: 1}})
+		fixtures := []pendingDeliveryFixture{newPendingDeliveryFixture(t, room, "project-a", nil), newPendingDeliveryFixture(t, room, "project-b", nil), newPendingDeliveryFixture(t, room, "project-c", nil)}
 		for _, fixture := range fixtures[:2] {
-			if _, err := room.repo.StartDelivery(room.ctx, fixture.agent.Issued.Handle,
-				fixture.delivery.ID, StartDeliveryRequest{ExpectedRevision: 1}); err != nil {
-				t.Fatal(err)
-			}
+			simplifiedStart(t, room, fixture.agent, "project-start", "live", fixture.delivery.ID)
 		}
-		beforeEvents := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
-		_, err := room.repo.StartDelivery(room.ctx, fixtures[2].agent.Issued.Handle,
-			fixtures[2].delivery.ID, StartDeliveryRequest{ExpectedRevision: 1})
-		if !errors.Is(err, ErrRateLimited) {
-			t.Fatalf("project command limit = %v", err)
+		before := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
+		request := StartDeliveryInputRequest{IdempotencyKey: "project-third", Kind: "live", DeliveryID: fixtures[2].delivery.ID, ExpectedRevision: 1}
+		if _, err := room.repo.StartDeliveryInput(room.ctx, ActorFromSession(fixtures[2].agent.Issued.Session), request); !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("project rate=%v", err)
 		}
-		assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events", beforeEvents)
+		assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events", before)
+	})
+	t.Run("whole backlog charges once", func(t *testing.T) {
+		room := newRoomFixtureWithConfig(t, Config{RateLimits: RateLimits{CommandAgentBurst: 1, CommandAgentPerMinute: 1, CommandProjectBurst: 1, CommandProjectPerMinute: 1}})
+		fixture := newPendingDeliveryFixture(t, room, "group-rate", nil)
+		for _, key := range []string{"group-second", "group-third"} {
+			mustSend(t, room, basicMessageRequest(room, key, []string{fixture.agent.Member.ID}))
+		}
+		input := simplifiedStart(t, room, fixture.agent, "whole-backlog", "backlog", "")
+		if input.DeliveryCount != 3 {
+			t.Fatalf("group=%#v", input)
+		}
+		assertCount(t, room.store.DB(), "SELECT count(*) FROM deliveries WHERE state='executing'", 3)
 	})
 }

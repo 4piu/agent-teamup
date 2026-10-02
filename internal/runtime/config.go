@@ -12,20 +12,23 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 const (
-	configFormatVersion   = 1
-	maxProjectConfigBytes = 16 << 10
+	configFormatVersion            = 1
+	maxProjectConfigBytes          = 16 << 10
+	defaultSendWaitTimeoutMS int64 = 20000
 )
 
 type projectConfig struct {
-	FormatVersion int  `json:"format_version"`
-	OnDemand      bool `json:"on_demand"`
+	FormatVersion     int   `json:"format_version"`
+	OnDemand          bool  `json:"on_demand"`
+	SendWaitTimeoutMS int64 `json:"send_wait_timeout_ms"`
 }
 
 func readConfig(path string) (projectConfig, error) {
-	config := projectConfig{FormatVersion: configFormatVersion, OnDemand: true}
+	config := projectConfig{FormatVersion: configFormatVersion, OnDemand: true, SendWaitTimeoutMS: defaultSendWaitTimeoutMS}
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, syscall.ENOENT) {
 		return config, nil
@@ -55,7 +58,7 @@ func readConfig(path string) (projectConfig, error) {
 		return projectConfig{}, errors.New("project config must be an object")
 	}
 	seen := map[string]bool{}
-	config = projectConfig{}
+	config = projectConfig{SendWaitTimeoutMS: defaultSendWaitTimeoutMS}
 	for decoder.More() {
 		token, err := decoder.Token()
 		if err != nil {
@@ -71,6 +74,15 @@ func readConfig(path string) (projectConfig, error) {
 			err = decoder.Decode(&config.FormatVersion)
 		case "on_demand":
 			err = decoder.Decode(&config.OnDemand)
+		case "send_wait_timeout_ms":
+			var milliseconds *int64
+			err = decoder.Decode(&milliseconds)
+			if err == nil {
+				if milliseconds == nil {
+					return projectConfig{}, errors.New("send_wait_timeout_ms must be a positive integer")
+				}
+				config.SendWaitTimeoutMS = *milliseconds
+			}
 		default:
 			return projectConfig{}, fmt.Errorf("unknown project config field %q", name)
 		}
@@ -88,12 +100,25 @@ func readConfig(path string) (projectConfig, error) {
 	if !seen["format_version"] || !seen["on_demand"] || config.FormatVersion != configFormatVersion {
 		return projectConfig{}, errors.New("invalid project config version or fields")
 	}
+	if err := validateSendWaitTimeout(config.SendWaitTimeoutMS); err != nil {
+		return projectConfig{}, err
+	}
 	return config, nil
+}
+
+func validateSendWaitTimeout(milliseconds int64) error {
+	if milliseconds <= 0 || milliseconds > int64((1<<63-1)/time.Millisecond) {
+		return errors.New("send_wait_timeout_ms must be positive and representable as a Go duration")
+	}
+	return nil
 }
 
 func writeConfig(path string, config projectConfig) error {
 	if config.FormatVersion != configFormatVersion {
 		return errors.New("invalid project config format version")
+	}
+	if err := validateSendWaitTimeout(config.SendWaitTimeoutMS); err != nil {
+		return err
 	}
 	if err := ensurePrivateTree(filepath.Dir(path)); err != nil {
 		return err
