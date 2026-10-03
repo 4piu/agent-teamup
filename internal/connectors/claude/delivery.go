@@ -200,6 +200,11 @@ func (pump *DeliveryPump) executeNative(ctx context.Context, input connectorchat
 			proof.NativeCorrelation = &correlation
 		} else {
 			proof.Boundary = "accepted"
+			if pump.route == SessionMessageMethodID {
+				// This surface accepts into Claude's per-session inbox. The exact
+				// root prompt hook proves acceptance, not a Start-capable route.
+				proof.Boundary = "native_queue"
+			}
 			correlation := input.ID
 			proof.NativeCorrelation = &correlation
 		}

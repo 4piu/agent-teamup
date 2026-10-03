@@ -124,6 +124,38 @@ func TestDeliveryPumpRejectsIncompleteOriginalSnapshotBeforeDriver(t *testing.T)
 		t.Fatalf("driver=%+v finish=%+v", driver, store.finish)
 	}
 }
+
+func TestPromptHookReceiptPreservesNativeRouteBoundary(t *testing.T) {
+	for _, test := range []struct {
+		name, route, boundary string
+	}{
+		{"session inbox", SessionMessageMethodID, "native_queue"},
+		{"idle terminal", CompatibilityMethodID, "accepted"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := deliveryFixture()
+			driver := &fakeNativeDriver{response: DriverResponse{Version: driverProtocolVersion, InputID: testInputID, NativeSessionID: testSessionID, Outcome: "succeeded", ReceiptState: "user_prompt_submit"}}
+			room := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}}
+			var pump *DeliveryPump
+			var err error
+			if test.route == SessionMessageMethodID {
+				pump, err = NewSessionMessageDeliveryPump(room, store, driver)
+			} else {
+				pump, err = NewCompatibilityDeliveryPump(room, store, driver)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = pump.ExecutePending(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if driver.calls != 1 || len(store.finish) != 1 || store.finish[0].Outcome != "succeeded" || store.finish[0].Boundary != test.boundary ||
+				store.finish[0].NativeCorrelation == nil || *store.finish[0].NativeCorrelation != testInputID {
+				t.Fatalf("route=%s calls=%d receipts=%+v", test.route, driver.calls, store.finish)
+			}
+		})
+	}
+}
 func TestDeliveryPumpPreservesDriverFailureBoundary(t *testing.T) {
 	for _, test := range []struct {
 		name    string

@@ -544,7 +544,7 @@ func TestBYOCSessionMessageDeliveryRunsDuringActiveTurn(t *testing.T) {
 	store.mu.Lock()
 	outcome := store.finish[0]
 	store.mu.Unlock()
-	if outcome.Outcome != "succeeded" || outcome.Boundary != "accepted" {
+	if outcome.Outcome != "succeeded" || outcome.Boundary != "native_queue" {
 		t.Fatalf("outcome = %+v", outcome)
 	}
 	status := callTool(t, client, "status", map[string]any{})
