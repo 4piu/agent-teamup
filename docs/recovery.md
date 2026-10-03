@@ -68,6 +68,22 @@ that the same enabled service still has authority to run it. It then reacquires
 the exact recorded native conversation and restores the same room member. This
 does not create a replacement conversation or repeat an uncertain task.
 
+A disposable live check with Codex CLI `0.160.0` verified automatic recovery
+after killing the exact session-manager process: the old native process group
+was absent, and the same binding, room member, and native conversation were
+reacquired without explicit Resume. It also verified that three messages
+queued while paused were delivered as one native backlog input, with the
+original texts, IDs, and timestamps. Separate real-core process-fixture checks
+cover automatic recovery races. These checks do not establish recovery after a
+core crash or behavior at large backlog sizes.
+
+A separate live Web UI check with Codex CLI `0.160.0` paused a busy managed
+worker, kept a later message queued behind the Pause fence, then stopped the
+native task. Codex confirmed the matching task was interrupted; its process
+exited and the controller released into paused state while preserving the same
+binding, room member, and native conversation. The exact disposable native
+session was deleted after the check.
+
 Automatic recovery is suppressed by deliberate actions: `worker pause`,
 `server down` (including `--force`), and disabling the session-manager service.
 After the deliberate stop or pause is resolved, explicitly resume the paused
