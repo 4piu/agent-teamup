@@ -83,6 +83,7 @@ export class RoomController {
   private readonly pendingRedeliveries = new Map<string, {messageID: string; body: string; key: string}>();
   private readonly pendingMemberActions = new Map<string, {path: string; body: string; key?: string; kind: "clear" | "fence"}>();
   private readonly preparingMembers = new Set<string>();
+  private pendingChannelCreation?: {body: string; key: string; request: {name: string; description?: string}};
 
   readonly runtime: RuntimeController;
 
@@ -279,7 +280,36 @@ export class RoomController {
     return deliveries;
   }
 
-  async createChannel(body: {name: string; description?: string}): Promise<void> { await this.roomMutation("/api/v1/channels", "POST", body, crypto.randomUUID()); }
+  async createChannel(body: {name: string; description?: string}): Promise<void> {
+    if (this.pendingChannelCreation) throw new Error("Resolve the previous exact channel creation before creating another channel.");
+    const pending = {body: JSON.stringify(body), key: crypto.randomUUID(), request: structuredClone(body)};
+    this.pendingChannelCreation = pending;
+    await this.performChannelCreation(pending);
+  }
+  async retryChannelCreation(): Promise<void> {
+    const pending = this.pendingChannelCreation;
+    if (!pending || this.state.channelCreation?.state !== "uncertain") throw new Error("There is no uncertain channel creation to retry.");
+    await this.performChannelCreation(pending);
+  }
+  private async performChannelCreation(pending: {body: string; key: string; request: {name: string; description?: string}}): Promise<void> {
+    this.patch({channelCreation: {...pending.request, state: "sending", message: "Creating the original channel…"}});
+    try {
+      await this.transport.fetchJSON("/api/v1/channels", {method: "POST",
+        headers: {"Content-Type": "application/json", "Idempotency-Key": pending.key}, body: pending.body});
+    } catch (error) {
+      if (error instanceof TransportResponseLostError) {
+        this.patch({channelCreation: {...pending.request, state: "uncertain", message: "This channel may have been created. Retry only the original request."}});
+      } else {
+        this.pendingChannelCreation = undefined;
+        this.patch({channelCreation: undefined});
+      }
+      void this.resynchronize("reconnecting");
+      throw error;
+    }
+    this.pendingChannelCreation = undefined;
+    this.patch({channelCreation: undefined});
+    await this.resynchronize("reconnecting");
+  }
   async updateChannel(channelID: string, body: {expected_revision: number; name: string; description: string}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}`, "PATCH", body); }
   async archiveChannel(channelID: string, body: {expected_revision: number}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}:archive`, "POST", body); }
   async deleteChannel(channelID: string, body: {expected_revision: number}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}:delete`, "POST", body); }

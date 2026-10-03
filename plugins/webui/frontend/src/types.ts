@@ -254,6 +254,7 @@ export interface RoomView {
   recipientResults?: Record<string, RecipientResult[]>;
   redeliverySubmissions?: Record<string, {state: "sending" | "uncertain"; message: string}>;
   memberActions?: Record<string, {state: "sending" | "uncertain"; message: string}>;
+  channelCreation?: {state: "sending" | "uncertain"; name: string; description?: string; message: string};
   clearResults?: Record<string, ClearQueueResult>;
   olderCursor?: number;
   hasMore: boolean;

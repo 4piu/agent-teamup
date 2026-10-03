@@ -56,6 +56,90 @@ test("an archived channel cannot silently retarget an unsent draft", async ({pag
   await expect.poll(async () => await (await request.get("http://127.0.0.1:4179/test/last-message")).json()).toMatchObject({channel_id: "chn_global", recipient_member_ids: ["human_peer"], content: {text: "Keep this exact draft"}});
 });
 
+test("lost channel creation retries its exact request after refresh and navigation without clearing a newer draft", async ({page, request}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "desktop administration flow");
+  const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const attempts: Array<{key: string; body: string | null}> = [];
+  let admissions = 0;
+  await page.route("**/api/v1/channels", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    attempts.push({key: route.request().headers()["idempotency-key"], body: route.request().postData()});
+    const body = route.request().postDataJSON();
+    const channel = {id: "chn_original", ...body, global: false, status: "active", revision: 1,
+      created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z"};
+    if (attempts.length === 1) {
+      admissions++;
+      await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, through_sequence: 1, channels: [...original.channels, channel]}});
+      return route.fulfill({status: 502, headers: {"Content-Type": "application/json", "X-Teamup-Proxy-Admission": "unknown"}, body: JSON.stringify({error: {code: "upstream_unavailable"}})});
+    }
+    expect(attempts[1]).toEqual(attempts[0]);
+    return route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify({channel, idempotency_replayed: true})});
+  });
+  await loadRoom(page);
+  await page.getByRole("button", {name: "Room admin"}).click();
+  const admin = page.getByRole("dialog", {name: "Room administration"});
+  await admin.getByRole("textbox", {name: "Name", exact: true}).first().fill("original-name");
+  await admin.getByRole("textbox", {name: "Description", exact: true}).first().fill("Original description");
+  await admin.getByRole("button", {name: "Create channel", exact: true}).click();
+  await expect(admin.getByRole("button", {name: "Retry exact channel creation"})).toBeVisible();
+  expect(attempts).toHaveLength(1);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", {name: "# original-name"}).click();
+  await page.getByRole("button", {name: "Room admin"}).click();
+  await expect(admin.getByRole("status")).toContainText("Original channel: original-name.");
+  await admin.getByRole("textbox", {name: "Name", exact: true}).first().fill("newer-draft");
+  await admin.getByRole("textbox", {name: "Description", exact: true}).first().fill("Newer description");
+  await expect(admin.getByRole("button", {name: "Create channel", exact: true})).toBeDisabled();
+  await admin.getByRole("button", {name: "Retry exact channel creation"}).click();
+  await expect(admin.getByRole("button", {name: "Retry exact channel creation"})).toHaveCount(0);
+  await expect(admin.getByRole("textbox", {name: "Name", exact: true}).first()).toHaveValue("newer-draft");
+  await expect(admin.getByRole("textbox", {name: "Description", exact: true}).first()).toHaveValue("Newer description");
+  await expect(admin.getByRole("button", {name: "Create channel", exact: true})).toBeEnabled();
+  const stored = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  expect(stored.channels.filter((channel: {name: string}) => channel.name === "original-name")).toHaveLength(1);
+  expect(stored.channels.some((channel: {name: string}) => channel.name === "newer-draft")).toBe(false);
+  expect(admissions).toBe(1);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[0].key).toMatch(/^[0-9a-f-]{36}$/);
+  expect(JSON.parse(attempts[0].body!)).toEqual({name: "original-name", description: "Original description"});
+});
+
+test("empty instruction submits one ordinary update and refreshes its announcement without a message wake", async ({page, request}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "desktop administration flow");
+  const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const updates: unknown[] = [];
+  let messagePosts = 0;
+  await page.route("**/api/v1/messages", async (route) => {
+    if (route.request().method() === "POST") messagePosts++;
+    return route.continue();
+  });
+  await page.route("**/api/v1/channels/chn_global/instructions", async (route) => {
+    expect(route.request().method()).toBe("PUT");
+    const body = route.request().postDataJSON();
+    updates.push(body);
+    const instruction = {...original.instructions[0], text: body.text, revision: body.expected_revision + 1, updated_at: "2026-09-21T12:00:01Z"};
+    // The existing instruction-update announcement invalidates the snapshot;
+    // it does not submit an ordinary message or start a native task.
+    await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, through_sequence: 1, instructions: [instruction]}});
+    return route.fulfill({status: 200, contentType: "application/json", body: JSON.stringify(instruction)});
+  });
+  await loadRoom(page);
+  await page.getByRole("button", {name: "Room admin"}).click();
+  const admin = page.getByRole("dialog", {name: "Room administration"});
+  const card = admin.locator("details.admin-card").filter({has: page.locator("summary", {hasText: "# global"})});
+  await card.locator("summary").click();
+  await card.getByRole("textbox", {name: "Current pinned instruction"}).fill("");
+  await expect(card.getByRole("button", {name: "Clear current instruction"})).toBeEnabled();
+  await card.getByRole("button", {name: "Clear current instruction"}).click();
+  await expect.poll(async () => (await (await request.get("http://127.0.0.1:4179/test/snapshot")).json()).instructions[0]).toMatchObject({text: "", revision: 2});
+  await expect(card.getByRole("textbox", {name: "Current pinned instruction"})).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".instruction > p")).toHaveText("");
+  expect(updates).toEqual([{expected_revision: 1, text: ""}]);
+  expect(messagePosts).toBe(0);
+  expect(await (await request.get("http://127.0.0.1:4179/test/last-message")).json()).toBeNull();
+});
+
 test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fields", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();

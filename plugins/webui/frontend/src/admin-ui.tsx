@@ -18,7 +18,12 @@ export function RoomAdministration({room, controller}: {room: RoomView; controll
     <p className="eyebrow">Room administration</p><h2 id="room-admin-heading">Channels and members</h2>
     <p>These actions change Teamup room organization and access only. They never create, acquire, release, or stop a provider-native worker.</p>
     {error && <p className="validation-error" role="alert">{error}</p>}
-    <CreateChannel disabled={busy} submit={(name, description) => perform(() => controller.createChannel(adminBodies.createChannel(name, description)))} />
+    {room.channelCreation && <div className="notice warning" role="status">
+      <p>{room.channelCreation.message} Original channel: {room.channelCreation.name}.</p>
+      {room.channelCreation.description && <p>Original description: {room.channelCreation.description}</p>}
+      {room.channelCreation.state === "uncertain" && <button disabled={busy} type="button" onClick={() => void perform(() => controller.retryChannelCreation())}>Retry exact channel creation</button>}
+    </div>}
+    <CreateChannel disabled={busy} pending={Boolean(room.channelCreation)} submit={(name, description) => perform(() => controller.createChannel(adminBodies.createChannel(name, description)))} />
     <h3>Channels</h3>
     {(snapshot.channels ?? []).map((channel) => <ChannelAdministration key={channel.id} channel={channel} room={room} owner={permissions.coordinatorAssignment} disabled={busy} perform={perform} controller={controller} />)}
     <h3>Members</h3>
@@ -26,12 +31,12 @@ export function RoomAdministration({room, controller}: {room: RoomView; controll
   </section>;
 }
 
-function CreateChannel({disabled, submit}: {disabled: boolean; submit: (name: string, description: string) => Promise<boolean>}) {
+function CreateChannel({disabled, pending, submit}: {disabled: boolean; pending: boolean; submit: (name: string, description: string) => Promise<boolean>}) {
   const [name, setName] = useState(""); const [description, setDescription] = useState("");
   return <form className="compact-form" onSubmit={async (event) => { event.preventDefault(); if (await submit(name, description)) { setName(""); setDescription(""); } }}>
     <h3>Create channel</h3><label>Name<input required maxLength={128} disabled={disabled} value={name} onChange={(event) => setName(event.target.value)} /></label>
     <label>Description<input maxLength={4096} disabled={disabled} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
-    <button disabled={disabled || !name.trim()} type="submit">Create channel</button>
+    <button disabled={disabled || pending || !name.trim()} type="submit">Create channel</button>
   </form>;
 }
 
@@ -77,7 +82,7 @@ function ChannelAdministration({channel, room, owner, disabled, perform, control
         <label>Description<input disabled={disabled} value={description} maxLength={4096} onChange={(event) => setDescription(event.target.value)} /></label>{metadataStale && <div className="notice warning"><p>Channel metadata changed while you were editing. Current name: {channel.name}; current description: {channel.description ?? "none"}. Your draft remains.</p><button type="button" onClick={() => reviewLatest(() => { metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; })}>Review current metadata and keep draft</button></div>}<button disabled={disabled || metadataStale} type="submit">Update channel metadata</button>
       </form>
       <form className="compact-form" onSubmit={(event) => { event.preventDefault(); void perform(() => controller.updateInstruction(channel.id, adminBodies.instruction(instructionBase.current.revision, instructionText))); }}>
-        <label>Current pinned instruction<textarea disabled={disabled} required value={instructionText} onChange={(event) => setInstructionText(event.target.value)} /></label>{instructionStale && <div className="notice warning"><p>The pinned instruction changed while you were editing. Current instruction: {instruction?.text ?? "none"}. Your draft remains.</p><button type="button" onClick={() => reviewLatest(() => { instructionBase.current = {revision: instruction?.revision ?? 0, text: instruction?.text ?? ""}; })}>Review current instruction and keep draft</button></div>}<button disabled={disabled || instructionStale || !instructionText.trim()} type="submit">Replace current instruction</button>
+        <label>Current pinned instruction<textarea disabled={disabled} value={instructionText} onChange={(event) => setInstructionText(event.target.value)} /></label>{instructionStale && <div className="notice warning"><p>The pinned instruction changed while you were editing. Current instruction: {instruction?.text ?? "none"}. Your draft remains.</p><button type="button" onClick={() => reviewLatest(() => { instructionBase.current = {revision: instruction?.revision ?? 0, text: instruction?.text ?? ""}; })}>Review current instruction and keep draft</button></div>}<button disabled={disabled || instructionStale} type="submit">{instructionText === "" ? "Clear current instruction" : "Replace current instruction"}</button>
       </form>
       {!channel.global && <fieldset disabled={disabled}><legend>Agent cohort</legend>{snapshot.members.filter((member) => member.kind === "agent" && member.membership === "active").map((member) => <label key={member.id} className="check-label"><input type="checkbox" checked={cohortIDs.includes(member.id)} onChange={(event) => setCohortIDs(event.target.checked ? [...cohortIDs, member.id] : cohortIDs.filter((id) => id !== member.id))} /> {member.display_name}</label>)}
         {cohortStale && <div className="notice warning"><p>This channel changed while you were editing its cohort. Current members: {cohort.map((id) => snapshot.members.find((member) => member.id === id)?.display_name ?? id).join(", ") || "none"}. Your selection remains.</p><button type="button" onClick={() => reviewLatest(() => { cohortBase.current = {revision: channel.revision, ids: cohort}; })}>Review current cohort and keep draft</button></div>}

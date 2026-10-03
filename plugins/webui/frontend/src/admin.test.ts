@@ -20,6 +20,7 @@ describe("room administration", () => {
     expect(adminBodies.updateChannel(channel, "engineering", "new")).toEqual({expected_revision: 7, name: "engineering", description: "new"});
     expect(adminBodies.cohort(channel, [worker.id, worker.id, coordinator.id])).toEqual({expected_revision: 7, member_ids: [worker.id, coordinator.id]});
     expect(adminBodies.instruction(4, "Pinned")).toEqual({expected_revision: 4, text: "Pinned"});
+    expect(adminBodies.instruction(4, "")).toEqual({expected_revision: 4, text: ""});
     expect(adminBodies.member(worker, "Renamed", "Description")).toEqual({expected_revision: 3, display_name: "Renamed", description: "Description"});
     expect(adminBodies.profile(coordinator, "worker")).toEqual({expected_revision: 3, profile: "worker"});
     expect(() => adminBodies.archiveChannel({...channel, global: true})).toThrow("global");

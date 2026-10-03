@@ -1,10 +1,27 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import {App} from "./app";
+import {RoomAdministration} from "./admin-ui";
 import type {RoomController} from "./state";
 import type {RoomView} from "./types";
 
 describe("room shell", () => {
+  it("offers an ordinary empty instruction update and names the original uncertain channel", () => {
+    const now = "2026-01-01T00:00:00Z";
+    const state: RoomView = {connection: "connected", messages: [], deliveries: {}, hasMore: false, loadingOlder: false,
+      channelCreation: {state: "uncertain", name: "Original channel", description: "Original description", message: "Retry the original request."},
+      snapshot: {project: {project_id: "prj_test"}, send_wait_timeout_ms: 20000, through_sequence: 1, members: [],
+        channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
+        instructions: [], cohorts: [], caller: {role: "operator"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}}};
+    const markup = renderToStaticMarkup(<RoomAdministration room={state} controller={{} as RoomController} />);
+    expect(markup).toContain('type="submit">Clear current instruction</button>');
+    expect(markup.match(/<textarea[^>]*>/)?.[0]).not.toContain("required");
+    expect(markup).toContain("Original channel: Original channel.");
+    expect(markup).toContain("Original description: Original description");
+    expect(markup).toContain("Retry exact channel creation");
+    expect(markup).toMatch(/<button disabled="" type="submit">Create channel<\/button>/);
+  });
+
   it("renders hostile content and metadata only as text", () => {
     const hostile = `<img src=x onerror=alert(1)><script>alert("x")</script>`;
     const state: RoomView = {

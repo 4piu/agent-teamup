@@ -26,11 +26,17 @@ class FakeTransport implements RoomTransport {
   responses: unknown[] = [];
   messageResponses: unknown[] = [];
   redeliveryResponses: unknown[] = [];
+  channelResponses: unknown[] = [];
   deliveryPageResponses: unknown[] = [];
   deliveriesByID = new Map<string, Delivery>();
   async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
     this.requests.push(path);
     this.calls.push({path, init});
+    if (path === "/api/v1/channels" && init?.method === "POST" && this.channelResponses.length > 0) {
+      const value = this.channelResponses.shift();
+      if (value instanceof Error) throw value;
+      return value as T;
+    }
     if (path.startsWith("/api/v1/deliveries?") && (init?.method ?? "GET") === "GET") {
       if (this.deliveryPageResponses.length > 0) {
         const value = this.deliveryPageResponses.shift();
@@ -301,6 +307,54 @@ describe("message admission", () => {
 });
 
 describe("room administration synchronization", () => {
+  it("retains exact channel creation through refresh/navigation and refuses a changed draft", async () => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(1), page(1), snapshot(2), page(1), {messages: [], has_more: false}, snapshot(3), {messages: [], has_more: false}];
+    transport.channelResponses = [new TransportResponseLostError(), {id: "chn_created"}];
+    const controller = new RoomController(transport);
+    await controller.start();
+    const draft = {name: "original", description: "Original description"};
+    await expect(controller.createChannel(draft)).rejects.toBeInstanceOf(TransportResponseLostError);
+    await settle();
+    expect(controller.current().snapshot?.through_sequence).toBe(2);
+    await controller.selectChannel("chn_build");
+    draft.name = "edited";
+    expect(controller.current().channelCreation).toMatchObject({state: "uncertain", name: "original", description: "Original description"});
+    await expect(controller.createChannel(draft)).rejects.toThrow("previous exact channel creation");
+    const posts = () => transport.calls.filter((call) => call.path === "/api/v1/channels" && call.init?.method === "POST");
+    expect(posts()).toHaveLength(1);
+    await controller.retryChannelCreation();
+    expect(posts()).toHaveLength(2);
+    expect(posts()[1].init).toEqual(posts()[0].init);
+    expect(JSON.parse(posts()[1].init!.body as string)).toEqual({name: "original", description: "Original description"});
+    expect(new Headers(posts()[0].init?.headers).get("Idempotency-Key")).toMatch(/^[0-9a-f-]{36}$/);
+    expect(controller.current().channelCreation).toBeUndefined();
+    expect(controller.current().selectedChannelID).toBe("chn_build");
+    await expect(controller.retryChannelCreation()).rejects.toThrow("no uncertain channel creation");
+  });
+
+  it("retains a lost retry and clears a definite rejection so a fresh draft gets a new key", async () => {
+    const transport = new FakeTransport();
+    transport.responses = [snapshot(1), page(1), snapshot(2), page(1), snapshot(3), page(1), snapshot(4), page(1), snapshot(5), page(1)];
+    transport.channelResponses = [new TransportResponseLostError(), new TransportResponseLostError(), new HTTPError(400, {error: {code: "invalid_request"}}), {id: "chn_new"}];
+    const controller = new RoomController(transport);
+    await controller.start();
+    await expect(controller.createChannel({name: "old"})).rejects.toBeInstanceOf(TransportResponseLostError);
+    await settle();
+    await expect(controller.retryChannelCreation()).rejects.toBeInstanceOf(TransportResponseLostError);
+    await settle();
+    expect(controller.current().channelCreation?.state).toBe("uncertain");
+    await expect(controller.retryChannelCreation()).rejects.toBeInstanceOf(HTTPError);
+    await settle();
+    expect(controller.current().channelCreation).toBeUndefined();
+    await controller.createChannel({name: "new"});
+    const posts = transport.calls.filter((call) => call.path === "/api/v1/channels" && call.init?.method === "POST");
+    expect(posts).toHaveLength(4);
+    expect(posts[1].init).toEqual(posts[0].init);
+    expect(posts[2].init).toEqual(posts[0].init);
+    expect(new Headers(posts[3].init?.headers).get("Idempotency-Key")).not.toBe(new Headers(posts[0].init?.headers).get("Idempotency-Key"));
+  });
+
   it("uses only the frozen public routes with exact revision-bearing bodies", async () => {
     const transport = new FakeTransport();
     transport.responses = [snapshot(2), page(1)];
@@ -316,6 +370,7 @@ describe("room administration synchronization", () => {
     await invoke(() => controller.deleteChannel("chn_build", {expected_revision: 4}));
     await invoke(() => controller.updateCohort("chn_build", {expected_revision: 5, member_ids: ["mem_agent"]}));
     await invoke(() => controller.updateInstruction("chn_build", {expected_revision: 6, text: "Review first"}));
+    await invoke(() => controller.updateInstruction("chn_build", {expected_revision: 7, text: ""}));
     await invoke(() => controller.updateMember("mem_agent", {expected_revision: 7, display_name: "Builder", description: "Implementation"}));
     await invoke(() => controller.dismissMember("mem_agent"));
     await invoke(() => controller.updateMemberProfile("mem_agent", {expected_revision: 8, profile: "coordinator"}));
@@ -332,6 +387,7 @@ describe("room administration synchronization", () => {
       {path: "/api/v1/channels/chn_build:delete", method: "POST", body: {expected_revision: 4}},
       {path: "/api/v1/channels/chn_build/cohort", method: "PUT", body: {expected_revision: 5, member_ids: ["mem_agent"]}},
       {path: "/api/v1/channels/chn_build/instructions", method: "PUT", body: {expected_revision: 6, text: "Review first"}},
+      {path: "/api/v1/channels/chn_build/instructions", method: "PUT", body: {expected_revision: 7, text: ""}},
       {path: "/api/v1/members/mem_agent", method: "PATCH", body: {expected_revision: 7, display_name: "Builder", description: "Implementation"}},
       {path: "/api/v1/members/mem_agent:dismiss", method: "POST", body: undefined},
       {path: "/api/v1/members/mem_agent/profile", method: "PUT", body: {expected_revision: 8, profile: "coordinator"}}
