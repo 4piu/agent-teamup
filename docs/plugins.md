@@ -32,6 +32,12 @@ restarts; `teamup plugin status <plugin-id>` shows when a restart is needed.
 The public manifest and plugin protocol are version 2; older bundles are
 rejected rather than migrated.
 
+Teamup records the exact files it owns before publishing install bytes. After
+an interrupted install it removes only files and stages that still match that
+record. A truncated or changed partial file is retained and reported for
+diagnosis rather than deleted by path-name guesswork; inspect the reported path
+before retrying or removing it manually.
+
 Plugins may bundle non-secret `config-defaults/`. Teamup stores each exact
 candidate beside the mutable project settings:
 
@@ -83,7 +89,11 @@ observed harness/model choices and marks unavailable choices. It can show
 bindings and offer Pause for supported managed Codex and Claude workers;
 Stop task appears only for a Codex worker while Pause is pending. The manager
 still checks each action against current worker state. The Web UI does not
-edit arbitrary third-party plugin settings.
+edit arbitrary third-party plugin settings. Clearing a channel's pinned
+instruction is an ordinary empty-text update. If a channel-create response is
+lost, the UI keeps that exact submitted draft for an explicit retry; it does
+not resubmit automatically or reuse its request identity for a different
+draft.
 
 ## Session manager
 
@@ -189,9 +199,10 @@ result is uncertain, inspect the native conversation and worker before taking
 another action. This control does not dismiss the worker. A disposable Codex
 managed test verified Pause, exact-turn Stop task, and Resume against the
 native controller with a test delivery fence. A separate disposable live Web
-UI check with Codex CLI `0.155.0-alpha.16.3` and `gpt-5.6-luna`/low verified
-idle start-turn and Pause/release; its room, native home, and processes were
-removed. Busy Stop through the Web UI remains untested.
+UI check with Codex CLI `0.160.0` and `gpt-5.6-luna`/low verified a busy task,
+Pause fencing, a later queued message, exact-task Stop, and release into paused
+state without changing the binding, member, or native conversation. Its room,
+native home, and processes were removed.
 
 Managed spawn/enroll prepares Teamup-owned connector material automatically
 before launch. Do **not** run `teamup connector <harness> install` for a

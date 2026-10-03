@@ -44,6 +44,10 @@ on-demand activation is disabled, start an intentional manual hold instead:
 teamup server up -d
 ```
 
+On-demand and detached starts run the room server independently of the
+activating terminal's process group, from the resolved project root. Closing
+or signalling that launcher does not stop the shared background server.
+
 A restart preserves members, channels, instructions, messages, inbox cursors,
 and terminal delivery records. Live presence begins offline and old logical
 session handles are invalid. Connectors open fresh logical sessions for the
@@ -126,6 +130,12 @@ Use this only after reviewing the consequence of unfinished effectful work:
 teamup server down --force
 ```
 
+If the server process is verified as belonging to this project but no longer
+answers its health check, ordinary `down` refuses to act. Explicit `--force`
+can terminate that exact recorded PID/start identity. Teamup still refuses to
+signal a stale or mismatched process or a responding server whose identity
+conflicts with the project descriptor.
+
 Once native execution may have begun, a lost connector or forced shutdown
 cannot prove that no effect occurred. Such a delivery becomes
 `outcome_unknown`, not `failed`. Teamup v1 intentionally forbids redelivery of
@@ -190,6 +200,12 @@ snapshot restore path. If the selected executable rejects a schema, pin, or
 project identity, stop and preserve the entire `.teamup` directory for
 diagnosis. Do not reinitialize the project or substitute another room database
 to bypass the failure.
+
+Plugin publication ownership is stored in `.teamup/plugin-bundles.json` format
+version 2. Older ownership ledgers are rejected without migration or reset.
+Preserve the ledger and any reported partial path: interrupted-install cleanup
+removes only exact verified bytes and deliberately retains changed or truncated
+files for diagnosis.
 
 The current source build may reject a room database created by an earlier
 development build because the recorded migration checksum changed, even
