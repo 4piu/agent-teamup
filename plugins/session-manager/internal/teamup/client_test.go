@@ -130,24 +130,24 @@ func TestManagedDeliveryFenceWireUsesServiceSession(t *testing.T) {
 		}
 		switch steps {
 		case 1:
-			if request.Method != http.MethodGet || request.URL.Path != "/v1/managed/members/mem_example/delivery-fence" {
+			if request.Method != http.MethodGet || request.URL.Path != "/v1/members/mem_example/delivery-fence" {
 				t.Fatalf("GET %s %s", request.Method, request.URL.Path)
 			}
 			return response(http.StatusOK, `{"fence":{"member_id":"mem_example","state":"released","revision":0}}`), nil
 		case 2:
-			if request.Method != http.MethodPost || request.URL.Path != "/v1/managed/members/mem_example:fence-deliveries" ||
+			if request.Method != http.MethodPost || request.URL.Path != "/v1/members/mem_example:fence-deliveries" ||
 				!bytes.Contains(body, []byte(`"expected_revision":0`)) || !bytes.Contains(body, []byte(`"operation_token":"cmd_pause"`)) {
 				t.Fatalf("fence request: %s %s %s", request.Method, request.URL.Path, body)
 			}
 			return response(http.StatusOK, `{"fence":{"member_id":"mem_example","state":"fenced","revision":1,"operation_token":"cmd_pause"},"cancelled_deliveries":2}`), nil
 		case 3:
-			if request.Method != http.MethodPost || request.URL.Path != "/v1/managed/members/mem_example:release-deliveries" ||
+			if request.Method != http.MethodPost || request.URL.Path != "/v1/members/mem_example:release-deliveries" ||
 				!bytes.Contains(body, []byte(`"expected_revision":1`)) {
 				t.Fatalf("release request: %s %s %s", request.Method, request.URL.Path, body)
 			}
 			return response(http.StatusOK, `{"fence":{"member_id":"mem_example","state":"released","revision":2,"operation_token":"cmd_pause"}}`), nil
 		case 4:
-			if request.Method != http.MethodPost || request.URL.Path != "/v1/managed/members/mem_example:recover-deliveries" ||
+			if request.Method != http.MethodPost || request.URL.Path != "/v1/members/mem_example:recover-deliveries" ||
 				!bytes.Contains(body, []byte(`"expected_revision":1`)) || !bytes.Contains(body, []byte(`"operation_token":"cmd_pause"`)) ||
 				!bytes.Contains(body, []byte(`"recovery_token":"resume-recover-example"`)) {
 				t.Fatalf("recovery request: %s %s %s", request.Method, request.URL.Path, body)

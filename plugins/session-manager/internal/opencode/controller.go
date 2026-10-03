@@ -128,6 +128,14 @@ type Controller struct {
 	closeErr     error
 }
 
+// ProcessID returns the launched native controller's PID, or zero before launch.
+func (controller *Controller) ProcessID() int {
+	if controller == nil || controller.cmd == nil || controller.cmd.Process == nil {
+		return 0
+	}
+	return controller.cmd.Process.Pid
+}
+
 type startupLine struct {
 	URL string `json:"url"`
 }

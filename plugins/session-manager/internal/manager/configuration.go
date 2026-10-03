@@ -40,9 +40,6 @@ func (manager *NativeManager) ConfigureOptions(ctx context.Context, request Conf
 	if err != nil {
 		return configurationReadFailure(err)
 	}
-	if binding.RequestedSettings.AccountContext == nil || account != *binding.RequestedSettings.AccountContext {
-		return failure("context_mismatch", "the provider account no longer matches the pinned worker context")
-	}
 	stepCtx, cancelStep = boundedContext(ctx, configurationStepTimeout)
 	models, err := control.controller.ListModels(stepCtx)
 	cancelStep()
@@ -52,10 +49,7 @@ func (manager *NativeManager) ConfigureOptions(ctx context.Context, request Conf
 	stepCtx, cancelStep = boundedContext(ctx, configurationStepTimeout)
 	thread, err := control.controller.Read(stepCtx, binding.NativeLocator, false)
 	cancelStep()
-	if err != nil || thread.Model == nil || thread.ReasoningEffort == nil {
-		if err == nil {
-			err = errors.New("native thread omitted effective settings")
-		}
+	if err != nil {
 		return configurationReadFailure(err)
 	}
 	stepCtx, cancelStep = boundedContext(ctx, configurationStepTimeout)
@@ -114,9 +108,26 @@ func (manager *NativeManager) Configure(ctx context.Context, request ConfigureRe
 	if current.AdapterID != codex.AdapterID {
 		return failure("unsupported_operation", "live model and effort changes are not supported by this adapter")
 	}
-	target, err := configureTarget(current.RequestedSettings, request.Input)
+	control := manager.currentControl(current.ID)
+	if control == nil {
+		return failure("controller_not_acquired", "the binding has no live manager-owned controller")
+	}
+	readCtx, cancelRead := boundedContext(ctx, configurationStepTimeout)
+	observed, err := control.controller.Read(readCtx, current.NativeLocator, false)
+	cancelRead()
 	if err != nil {
-		return failure("context_mismatch", "the binding's requested settings are incomplete")
+		return configurationReadFailure(err)
+	}
+	if observed.ID != current.NativeLocator {
+		return failure("context_mismatch", "the current native read did not match the exact conversation")
+	}
+	// An omitted half of a Configure pair inherits a current native read,
+	// never the old request or creation profile.
+	base := cloneSettings(current.RequestedSettings)
+	base.Model, base.ReasoningEffort = stringCopy(observed.Model), stringCopy(observed.ReasoningEffort)
+	target, err := configureTarget(base, request.Input)
+	if err != nil {
+		return failure("context_mismatch", "the current native settings cannot supply the omitted Configure values")
 	}
 	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
@@ -139,7 +150,7 @@ func (manager *NativeManager) Configure(ctx context.Context, request ConfigureRe
 	if replay || journal.Terminal != "" {
 		return manager.replayBinding(binding, journal, request.InputDigest, "worker.configure", request.Input.BindingID)
 	}
-	control := manager.currentControl(binding.ID)
+	control = manager.currentControl(binding.ID)
 	if control == nil {
 		none, idle, unknown := "none", "idle", "unknown"
 		return manager.finishFailurePatch(ctx, request.CommandID, "failed", "controller_not_acquired", "the manager-owned controller handle is absent", store.Patch{ControllerState: &none, TurnState: &idle, AttachmentState: &unknown})
@@ -151,9 +162,6 @@ func (manager *NativeManager) Configure(ctx context.Context, request ConfigureRe
 	if err != nil {
 		outcome := configurationReadFailure(err)
 		return manager.finishFailure(ctx, request.CommandID, "failed", outcome.Code, outcome.Summary)
-	}
-	if target.AccountContext == nil || account != *target.AccountContext {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the provider account no longer matches the pinned worker context")
 	}
 	stepCtx, cancelStep = boundedContext(ctx, configurationStepTimeout)
 	models, err := control.controller.ListModels(stepCtx)
@@ -171,8 +179,8 @@ func (manager *NativeManager) Configure(ctx context.Context, request ConfigureRe
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the exact native thread could not be read before configuration")
 	}
-	if (thread.Status.Type != "idle" && thread.Status.Type != "active") || thread.Model == nil || thread.ReasoningEffort == nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "state_unknown", "native turn state and effective settings could not be established")
+	if thread.ID != binding.NativeLocator || (thread.Status.Type != "idle" && thread.Status.Type != "active") {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "state_unknown", "the exact native turn state could not be established")
 	}
 	if !manager.controlIsCurrent(binding.ID, control) {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "controller_not_acquired", "the manager-owned controller exited before configuration")
@@ -188,7 +196,7 @@ func (manager *NativeManager) Configure(ctx context.Context, request ConfigureRe
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the provider account changed during configuration")
 	}
 
-	if *thread.Model != *target.Model || *thread.ReasoningEffort != *target.ReasoningEffort {
+	if thread.Model == nil || thread.ReasoningEffort == nil || *thread.Model != *target.Model || *thread.ReasoningEffort != *target.ReasoningEffort {
 		if err = manager.store.Advance(ctx, request.CommandID, "reserved", "settings_update_requested"); err != nil {
 			return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the native settings boundary could not be recorded")
 		}
@@ -271,7 +279,7 @@ func configurationReadFailure(err error) service.Outcome {
 }
 
 func configureTarget(current store.Settings, input operations.ConfigureInput) (store.Settings, error) {
-	if current.Model == nil || current.ReasoningEffort == nil || current.Sandbox == nil {
+	if current.Sandbox == nil {
 		return store.Settings{}, errors.New("incomplete requested settings")
 	}
 	result := cloneSettings(current)
@@ -280,6 +288,9 @@ func configureTarget(current store.Settings, input operations.ConfigureInput) (s
 	}
 	if input.ReasoningEffort != nil {
 		result.ReasoningEffort = stringCopy(input.ReasoningEffort)
+	}
+	if result.Model == nil || result.ReasoningEffort == nil {
+		return store.Settings{}, errors.New("incomplete native settings")
 	}
 	result.ObservedAt = nil
 	return result, nil

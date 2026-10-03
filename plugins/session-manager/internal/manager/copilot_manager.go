@@ -15,6 +15,8 @@ import (
 )
 
 func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollRequest, profile config.Profile) service.Outcome {
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
+	profile.Model, profile.ReasoningEffort = "", ""
 	profile, err := manager.copilotRuntime.Prepare(profile)
 	if err != nil {
 		return failure("setup_required", "the Copilot and Teamup executables could not be resolved")
@@ -26,7 +28,7 @@ func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollR
 	controllerRetained := false
 	defer func() {
 		if !controllerRetained {
-			_ = controller.Close(context.Background())
+			acquisition.close(controller)
 		}
 	}()
 	if !capabilities.LoadSession || !capabilities.HTTPMCP {
@@ -66,6 +68,15 @@ func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollR
 			cancel()
 		}
 	}()
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
+	if err = bridge.SetManagedContext(acquisition.context); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
 		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "internal_error", "the Copilot resume boundary could not be recorded")
 	}
@@ -103,12 +114,13 @@ func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollR
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainCopilotControl(done.ID, &managedCopilotControl{controller: controller, bridge: bridge})
+	manager.retainCopilotControl(done.ID, &managedCopilotControl{controller: controller, bridge: bridge, owner: acquisition.owner, exit: &acquisition.exit})
 	controllerRetained, bridgeRetained = true, true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
 func (manager *NativeManager) spawnCopilot(ctx context.Context, request SpawnRequest, profile config.Profile) service.Outcome {
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	profile, err := manager.copilotRuntime.Prepare(profile)
 	if err != nil {
 		return failure("setup_required", "the Copilot and Teamup executables could not be resolved")
@@ -148,11 +160,14 @@ func (manager *NativeManager) spawnCopilot(ctx context.Context, request SpawnReq
 	controllerRetained := false
 	defer func() {
 		if !controllerRetained {
-			_ = controller.Close(context.Background())
+			acquisition.close(controller)
 		}
 	}()
 	if !capabilities.LoadSession || !capabilities.HTTPMCP {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", "Copilot ACP did not advertise exact load and HTTP MCP support")
+	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "thread_start_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Copilot creation boundary could not be recorded")
@@ -168,6 +183,15 @@ func (manager *NativeManager) spawnCopilot(ctx context.Context, request SpawnReq
 	cancelPersist()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the created Copilot conversation could not be durably recorded")
+	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
+	if err = bridge.SetManagedContext(acquisition.context); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
 	}
 	if err = bridge.Bind(session.ID, controller); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Copilot bridge could not bind the created conversation")
@@ -188,12 +212,13 @@ func (manager *NativeManager) spawnCopilot(ctx context.Context, request SpawnReq
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainCopilotControl(done.ID, &managedCopilotControl{controller: controller, bridge: bridge})
+	manager.retainCopilotControl(done.ID, &managedCopilotControl{controller: controller, bridge: bridge, owner: acquisition.owner, exit: &acquisition.exit})
 	controllerRetained, bridgeRetained = true, true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
 func (manager *NativeManager) acquireCopilot(ctx context.Context, request MutationRequest) service.Outcome {
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
 		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
@@ -210,12 +235,6 @@ func (manager *NativeManager) acquireCopilot(ctx context.Context, request Mutati
 	}
 	profile.Workspace = manager.config.Workspace
 	profile.Model, profile.ReasoningEffort = "", ""
-	if binding.RequestedSettings.Model != nil {
-		profile.Model = *binding.RequestedSettings.Model
-	}
-	if binding.RequestedSettings.ReasoningEffort != nil {
-		profile.ReasoningEffort = *binding.RequestedSettings.ReasoningEffort
-	}
 	profile, err = manager.copilotRuntime.Prepare(profile)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the Copilot and Teamup executables are unavailable")
@@ -239,11 +258,20 @@ func (manager *NativeManager) acquireCopilot(ctx context.Context, request Mutati
 	controllerRetained := false
 	defer func() {
 		if !controllerRetained {
-			_ = controller.Close(context.Background())
+			acquisition.close(controller)
 		}
 	}()
 	if !capabilities.LoadSession || !capabilities.HTTPMCP {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", "Copilot ACP did not advertise exact load and HTTP MCP support")
+	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
+	if err = bridge.SetManagedContext(acquisition.context); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Copilot resume boundary could not be recorded")
@@ -282,7 +310,7 @@ func (manager *NativeManager) acquireCopilot(ctx context.Context, request Mutati
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainCopilotControl(done.ID, &managedCopilotControl{controller: controller, bridge: bridge})
+	manager.retainCopilotControl(done.ID, &managedCopilotControl{controller: controller, bridge: bridge, owner: acquisition.owner, exit: &acquisition.exit})
 	controllerRetained, bridgeRetained = true, true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
@@ -329,7 +357,7 @@ func (manager *NativeManager) releaseCopilot(ctx context.Context, request Mutati
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Copilot controller stop boundary could not be recorded")
 	}
 	closeCtx, cancelClose = boundedContext(ctx, releaseStepTimeout)
-	err = control.controller.Close(closeCtx)
+	err = manager.closeCapturedNative(closeCtx, control.controller, control.owner, control.exit)
 	cancelClose()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the owned Copilot controller shutdown could not be established")

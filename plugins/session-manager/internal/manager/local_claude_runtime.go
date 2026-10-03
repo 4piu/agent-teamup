@@ -12,6 +12,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudedriver"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 // LocalClaudeRuntime owns only local executable resolution and construction of
@@ -134,6 +135,9 @@ type localClaudeControl struct {
 
 func (control *localClaudeControl) Lifecycle() ProxyLifecycle { return control.lifecycle }
 func (control *localClaudeControl) DriverPath() string        { return control.driver.Path() }
+func (control *localClaudeControl) SetManagedContext(managed teamup.ManagedContext) error {
+	return control.driver.SetManagedContext(managed)
+}
 func (control *localClaudeControl) Bind(controller ClaudeController) error {
 	return control.deferred.Bind(controller)
 }

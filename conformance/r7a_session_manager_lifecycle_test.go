@@ -83,7 +83,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 		t.Fatal(err)
 	}
 	scenarioPath := filepath.Join(codexHome, "scenario.json")
-	scenario := `{"version":1,"methods":{"turn/start":["complete","complete","complete","complete","complete","durable_working","durable_working","durable_working","durable_working","durable_working"]}}`
+	scenario := `{"version":1,"methods":{"turn/start":["complete","complete","complete","complete","durable_working","complete","complete","complete","complete","complete"],"turn/steer":["complete"]}}`
 	if err = os.WriteFile(scenarioPath, []byte(scenario), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +93,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 		"PATH="+fixtureBin+":"+os.Getenv("PATH"),
 	)
 	project := harness.project(t, "managed-codex")
+	setSendWait(t, project, 2000)
 	harness.run(t, project, "server", "up", "-d")
 	harness.installBundle(t, project, manifestPath)
 	configPath := filepath.Join(pluginDirectory, "config.json")
@@ -249,52 +250,44 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	assertMemberOnline(t, harness, project, secondMemberID, true)
 	assertMemberOnline(t, harness, project, byocMemberID, true)
 
-	_, acceptedDeliveryID := sendDelivery(t, harness, project, memberID, "codex/queue-message", `{}`)
+	acceptedBefore := countFixtureEvents(t, codexHome, "turn_accepted")
+	_, acceptedDeliveryID := sendDelivery(t, harness, project, memberID, "normal")
 	acceptedDelivery := waitDeliveryState(t, harness, project, acceptedDeliveryID, "succeeded")
-	if acceptedDelivery["terminal_code"] != "native_queue_accepted" || countFixtureEvents(t, codexHome, "queue_started") != 1 ||
-		countFixtureEvents(t, codexHome, "queue_accepted") != 1 {
-		t.Fatalf("managed connector did not prove native queue acceptance: delivery=%#v", acceptedDelivery)
+	if acceptedDelivery["state"] != "succeeded" || countFixtureEvents(t, codexHome, "turn_accepted") != acceptedBefore+1 || countFixtureEvents(t, codexHome, "queue_started") != 0 {
+		t.Fatalf("managed connector did not prove exact idle native start: delivery=%#v", acceptedDelivery)
 	}
 
-	// Hold a real codex/queue-message child after it starts, then release the
-	// binding. The proxy drain must cancel and reap that child, let the
-	// connector report an honest terminal unknown outcome, and only then stop
-	// the owned controller. No accepted queue effect may be manufactured.
-	queueBlock := filepath.Join(codexHome, "block-queue")
-	if err = os.WriteFile(queueBlock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, racedDeliveryID := sendDelivery(t, harness, project, memberID, "codex/queue-message", `{}`)
-	waitFixtureEventCount(t, codexHome, "queue_started", 2)
+	// A normal accepted turn remains busy. Idle-only release must refuse to
+	// interrupt it or relinquish its controller/owner; priority steering can
+	// finish the task before a later explicit clean release.
+	_, racedDeliveryID := sendDelivery(t, harness, project, memberID, "normal")
+	racedDelivery := waitDeliveryState(t, harness, project, racedDeliveryID, "succeeded")
 	raceReleaseInput := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, acquiredRevision)
-	releaseResultChannel := make(chan commandResult, 1)
-	go func() {
-		data, runErr := harness.runResult(project, "service", "invoke", serviceID, "controller.release",
-			"--input", raceReleaseInput, "--idempotency-key", "r7a-release-delivery-race", "--yes", "--json")
-		releaseResultChannel <- commandResult{data: data, err: runErr}
-	}()
-	racedDelivery := waitDeliveryState(t, harness, project, racedDeliveryID, "outcome_unknown")
-	if racedDelivery["terminal_code"] != "native_result_unknown" || countFixtureEvents(t, codexHome, "queue_started") != 2 ||
-		countFixtureEvents(t, codexHome, "queue_accepted") != 1 {
-		t.Fatalf("release race did not preserve the truthful queue boundary: delivery=%#v", racedDelivery)
+	busyReleaseRaw, busyReleaseErr := harness.runResult(project, "service", "invoke", serviceID, "controller.release",
+		"--input", raceReleaseInput, "--idempotency-key", "r7a-release-delivery-race", "--yes", "--json")
+	busyRelease := serviceCommandDocument(t, decodeObject(t, busyReleaseRaw))
+	if busyReleaseErr == nil || busyRelease["state"] != "failed" || busyRelease["terminal_code"] != "turn_active" {
+		t.Fatalf("idle-only release did not preserve working task: error=%v result=%s", busyReleaseErr, busyReleaseRaw)
 	}
-	var racedRelease commandResult
-	select {
-	case racedRelease = <-releaseResultChannel:
-	case <-time.After(5 * time.Second):
-		t.Fatal("release did not finish after the raced delivery became terminal")
+	retained := inspectManagedBinding(t, harness, project, serviceID, bindingID, "r7a-inspect-retained-busy-owner")
+	if retained["controller_state"] != "ready" || retained["member_id"] != memberID {
+		t.Fatalf("busy release relinquished managed controller: %#v", retained)
 	}
-	if racedRelease.err != nil {
-		t.Fatalf("release after delivery race: %v\n%s", racedRelease.err, racedRelease.data)
+	assertMemberOnline(t, harness, project, memberID, true)
+	if countFixtureEvents(t, codexHome, "turn_accepted") != acceptedBefore+2 || countFixtureEvents(t, codexHome, "queue_started") != 0 {
+		t.Fatalf("release race duplicated or fabricated a native input effect: delivery=%#v", racedDelivery)
 	}
-	racedReleaseEnvelope := decodeObject(t, racedRelease.data)
+	_, finishDeliveryID := sendDelivery(t, harness, project, memberID, "priority")
+	waitDeliveryState(t, harness, project, finishDeliveryID, "succeeded")
+	retained = inspectManagedBinding(t, harness, project, serviceID, bindingID, "r7a-inspect-after-finish-steer")
+	retainedRevision, _ := numberAsInt64(retained["revision"])
+	raceReleaseInput = fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, retainedRevision)
+	racedReleaseEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "controller.release",
+		"--input", raceReleaseInput, "--idempotency-key", "r7a-release-after-task-finished", "--yes", "--json"))
 	racedReleaseResult := serviceResultDocument(t, serviceCommandDocument(t, racedReleaseEnvelope))
 	racedReleaseRevision, racedReleaseRevisionOK := numberAsInt64(racedReleaseResult["revision"])
 	if !racedReleaseRevisionOK || racedReleaseResult["controller_state"] != "none" || racedReleaseResult["attachment_state"] != "unknown" {
 		t.Fatalf("release after delivery race=%#v", racedReleaseEnvelope)
-	}
-	if err = os.Remove(queueBlock); err != nil {
-		t.Fatal(err)
 	}
 	racedAcquireInput := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, racedReleaseRevision)
 	racedAcquireEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "controller.acquire",
@@ -411,6 +404,24 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	// it must not replay onboarding or manufacture a replacement worker.
 	durableBeforePartial := countFixtureEvents(t, codexHome, "turn_durable")
 	resumesBeforePartial := countFixtureEvents(t, codexHome, "thread_resumed")
+	workingBeforePartial := countFixtureEvents(t, codexHome, "turn_working")
+	// Each new native controller reads the scenario at launch. Select its next
+	// exact global turn/start request instead of reusing an ordinal consumed by
+	// the earlier busy-release case.
+	partialActions := make([]string, countFixtureMethodRequests(t, codexHome, "turn/start")+1)
+	for index := range partialActions {
+		partialActions[index] = "complete"
+	}
+	partialActions[len(partialActions)-1] = "durable_working"
+	partialScenario, err := json.Marshal(map[string]any{"version": 1, "methods": map[string]any{
+		"turn/start": partialActions, "turn/steer": []string{"complete"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(scenarioPath, partialScenario, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	partialResultChannel := make(chan commandResult, 1)
 	go func() {
 		data, runErr := harness.runResult(project, "service", "invoke", serviceID, "worker.spawn",
@@ -419,7 +430,11 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	}()
 	waitFixtureEventCount(t, codexHome, "thread_started", 3)
 	waitFixtureEventCount(t, codexHome, "turn_durable", durableBeforePartial+1)
-	waitFixtureEventCount(t, codexHome, "turn_working", 1)
+	waitFixtureEventCount(t, codexHome, "turn_working", workingBeforePartial+1)
+	partialThreadIDs := fixtureThreadIDs(t, codexHome)
+	if len(partialThreadIDs) != 3 || countFixtureThreadEvents(t, codexHome, "turn_working", partialThreadIDs[2]) != 1 {
+		t.Fatalf("partial onboarding did not leave exactly the new worker's turn active: threads=%v", partialThreadIDs)
+	}
 	partialRuntimeStatus := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
 	partialPIDNumber, partialPIDOK := partialRuntimeStatus["pid"].(json.Number)
 	partialPID, partialPIDErr := partialPIDNumber.Int64()
@@ -458,9 +473,11 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 			}
 		}
 	}
+	// Reconciliation may Read the exact pinned conversation for evidence; it
+	// must not acquire/resume it or submit another onboarding turn.
 	if partialBindings != 1 || len(bindings) != 3 || countFixtureEvents(t, codexHome, "thread_started") != 3 ||
-		countFixtureEvents(t, codexHome, "turn_durable") != durableBeforePartial+1 || countFixtureEvents(t, codexHome, "thread_resumed") != resumesBeforePartial+1 {
-		t.Fatalf("partial restart replayed or replaced native state: bindings=%#v", bindings)
+		countFixtureEvents(t, codexHome, "turn_durable") != durableBeforePartial+1 || countFixtureEvents(t, codexHome, "thread_resumed") != resumesBeforePartial {
+		t.Fatalf("partial restart replayed or replaced native state: partial=%d total=%d started=%d durable=%d (want %d) resumed=%d (want %d), bindings=%#v", partialBindings, len(bindings), countFixtureEvents(t, codexHome, "thread_started"), countFixtureEvents(t, codexHome, "turn_durable"), durableBeforePartial+1, countFixtureEvents(t, codexHome, "thread_resumed"), resumesBeforePartial, bindings)
 	}
 	replayPartialRaw, _ := harness.runResult(project, "service", "invoke", serviceID, "worker.spawn",
 		"--input", `{"harness_id":"codex","profile_id":"default"}`, "--idempotency-key", "r7a-partial-spawn", "--yes", "--json")
@@ -593,8 +610,8 @@ func assertMemberOnline(t *testing.T, harness *conformanceHarness, project, memb
 	for _, value := range members["members"].([]any) {
 		member, _ := value.(map[string]any)
 		if member["id"] == memberID {
-			if member["online"] != want {
-				t.Fatalf("member %s online=%v, want %v: %#v", memberID, member["online"], want, members)
+			if (member["status"] != "offline") != want {
+				t.Fatalf("member %s status=%v, online wanted %v: %#v", memberID, member["status"], want, members)
 			}
 			return
 		}
@@ -609,7 +626,7 @@ func waitMemberOnline(t *testing.T, harness *conformanceHarness, project, member
 		members := decodeObject(t, harness.run(t, project, "chat", "members", "--json"))
 		for _, value := range members["members"].([]any) {
 			member, _ := value.(map[string]any)
-			if member["id"] == memberID && member["online"] == want {
+			if member["id"] == memberID && (member["status"] != "offline") == want {
 				return
 			}
 		}
@@ -633,6 +650,28 @@ func countFixtureEvents(t *testing.T, codexHome, kind string) int {
 		t.Fatal(err)
 	}
 	return strings.Count(string(ledger), `"kind":"`+kind+`"`)
+}
+
+func countFixtureMethodRequests(t *testing.T, codexHome, method string) int {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(codexHome, "ledger.ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte{'\n'}) {
+		var event struct {
+			Kind   string `json:"kind"`
+			Method string `json:"method"`
+		}
+		if len(line) == 0 || json.Unmarshal(line, &event) != nil {
+			t.Fatalf("invalid fixture ledger line: %s", line)
+		}
+		if event.Kind == "request" && event.Method == method {
+			count++
+		}
+	}
+	return count
 }
 
 func fixtureThreadIDs(t *testing.T, codexHome string) []string {

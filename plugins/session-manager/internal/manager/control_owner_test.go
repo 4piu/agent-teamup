@@ -1,0 +1,297 @@
+package manager
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+)
+
+type fakeControlOwnerClient struct {
+	mu            sync.Mutex
+	owners        map[string]teamup.ControlOwnerResult
+	claimErr      error
+	releaseErr    error
+	claimCalls    int
+	releaseCalls  int
+	claimRequests []teamup.ClaimControlOwnerRequest
+	beforeClaim   func(teamup.ClaimControlOwnerRequest)
+	claimNoCommit bool
+}
+
+func newFakeControlOwnerClient() *fakeControlOwnerClient {
+	return &fakeControlOwnerClient{owners: make(map[string]teamup.ControlOwnerResult)}
+}
+func ownerSubject(namespace, subject string) string { return namespace + "\x00" + subject }
+func (client *fakeControlOwnerClient) InspectControlOwner(_ context.Context, namespace, subject string) (teamup.ControlOwnerResult, error) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	result := client.owners[ownerSubject(namespace, subject)]
+	if result.Owner != nil {
+		copied := *result.Owner
+		result.Owner = &copied
+	}
+	return result, nil
+}
+func (client *fakeControlOwnerClient) ClaimControlOwner(_ context.Context, request teamup.ClaimControlOwnerRequest) (teamup.ControlOwnerResult, error) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	client.claimCalls++
+	client.claimRequests = append(client.claimRequests, request)
+	if client.beforeClaim != nil {
+		client.beforeClaim(request)
+	}
+	if client.claimNoCommit {
+		return teamup.ControlOwnerResult{}, client.claimErr
+	}
+	key := ownerSubject(request.SubjectNamespace, request.SubjectValue)
+	current := client.owners[key]
+	var revision int64
+	if current.Owner != nil {
+		revision = current.Owner.Revision
+		if current.Owner.ControlMode == "managed" {
+			if current.Owner.BindingID == request.BindingID && current.Owner.AcquisitionID == request.AcquisitionID {
+				return current, client.claimErr
+			}
+			return teamup.ControlOwnerResult{}, &teamup.ResponseError{Status: 409, Code: "native_control_busy"}
+		}
+	}
+	if revision != request.ExpectedRevision {
+		return teamup.ControlOwnerResult{}, &teamup.ResponseError{Status: 409, Code: "revision_conflict"}
+	}
+	member := nativeMember
+	if request.SubjectValue == nativeThread2 || request.SubjectValue == copilotFixtureSessionTwo || request.SubjectValue == cursorFixtureSessionTwo {
+		member = nativeMember2
+	}
+	owner := teamup.ControlOwner{ControlMode: "managed", ServiceID: "svc_00000000000000000000000000", EnablementRevision: 1, BindingID: request.BindingID, AcquisitionID: request.AcquisitionID, Revision: revision + 1}
+	current = teamup.ControlOwnerResult{MemberID: member, Owner: &owner}
+	client.owners[key] = current
+	return current, client.claimErr
+}
+func (client *fakeControlOwnerClient) ReleaseControlOwner(_ context.Context, member string, captured teamup.ControlOwner) (teamup.ControlOwnerResult, error) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	client.releaseCalls++
+	if client.releaseErr != nil {
+		return teamup.ControlOwnerResult{}, client.releaseErr
+	}
+	for key, current := range client.owners {
+		if current.MemberID != member || current.Owner == nil {
+			continue
+		}
+		owner := *current.Owner
+		owner.ControlMode = captured.ControlMode
+		if owner != captured {
+			continue
+		}
+		owner.ControlMode = "byoc"
+		current.Owner = &owner
+		client.owners[key] = current
+		return current, nil
+	}
+	return teamup.ControlOwnerResult{}, &teamup.ResponseError{Status: 409, Code: "revision_conflict"}
+}
+func (client *fakeControlOwnerClient) ManagedContext(namespace, subject string, owner teamup.ControlOwner) teamup.ManagedContext {
+	return teamup.ManagedContext{SessionHandle: "fixture-service-session", SubjectNamespace: namespace, SubjectValue: subject, Owner: owner}
+}
+
+func (plane *fakeControlPlane) SetManagedContext(managed teamup.ManagedContext) error {
+	if managed.Owner.BindingID == "" {
+		return errors.New("managed claim required")
+	}
+	plane.managed = &managed
+	return nil
+}
+func (plane *fakeClaudePlane) SetManagedContext(managed teamup.ManagedContext) error {
+	if managed.Owner.BindingID == "" {
+		return errors.New("managed claim required")
+	}
+	plane.managed = &managed
+	return nil
+}
+func (bridge *fakeCopilotBridge) SetManagedContext(managed teamup.ManagedContext) error {
+	if managed.Owner.BindingID == "" {
+		return errors.New("managed claim required")
+	}
+	bridge.managed = &managed
+	return nil
+}
+func (controller *fakeOpenCodeController) AttachManaged(ctx context.Context, session string, managed teamup.ManagedContext) (managedopencode.Attachment, error) {
+	if managed.SubjectValue != session || managed.Owner.BindingID == "" {
+		return managedopencode.Attachment{}, errors.New("managed claim required")
+	}
+	return controller.Attach(ctx, session)
+}
+
+func TestControlOwnerClaimIsDurableBeforeNativeAttachment(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	owners := manager.owners.(*fakeControlOwnerClient)
+	runtime.lifecycles = []*fakeEvidence{{waitErr: errors.New("MCP never connected")}}
+	owners.beforeClaim = func(request teamup.ClaimControlOwnerRequest) {
+		binding, err := state.Get(context.Background(), request.BindingID)
+		if err != nil || binding.NativeLocator != nativeThread || binding.PendingControlClaim == nil || binding.PendingControlClaim.AcquisitionID != request.AcquisitionID || binding.PendingControlClaim.ExpectedRevision != request.ExpectedRevision || request.AcquisitionID != testCommand+"/1" {
+			t.Fatalf("claim was not reserved before POST: %+v request=%+v err=%v", binding, request, err)
+		}
+		if len(runtime.planes) != 1 || runtime.planes[0].bound != nil || runtime.controllers[0].onboardingCalls != 0 {
+			t.Fatal("native attachment or onboarding preceded claim")
+		}
+	}
+	outcome := manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("owner-before-mcp"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}})
+	if outcome.Terminal != "failed" {
+		t.Fatalf("outcome=%+v", outcome)
+	}
+	binding, err := state.GetByOrigin(context.Background(), testCommand)
+	if err != nil || binding.ControlOwner == nil || binding.ControlOwner.ControlMode != "byoc" || binding.MemberID != nativeMember || binding.AttachmentState == "online" || binding.PendingOwnerRelease != nil || owners.claimCalls != 1 || owners.releaseCalls != 1 {
+		t.Fatalf("claim/verified exit without MCP: %+v claims=%d releases=%d err=%v", binding, owners.claimCalls, owners.releaseCalls, err)
+	}
+}
+
+func TestUncertainClaimSurvivesAbsentInspectAndReplaysExactBodyAfterExit(t *testing.T) {
+	for _, commit := range []bool{false, true} {
+		t.Run(map[bool]string{false: "request_lost", true: "reply_lost"}[commit], func(t *testing.T) {
+			manager, state, runtime := nativeManagerFixture(t)
+			owners := manager.owners.(*fakeControlOwnerClient)
+			owners.claimErr, owners.claimNoCommit = errors.New("claim receipt lost"), !commit
+			outcome := manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("lost-owner-claim"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}})
+			binding, err := state.GetByOrigin(context.Background(), testCommand)
+			if outcome.Terminal != "outcome_unknown" || err != nil || binding.PendingControlClaim == nil || !binding.PendingControlClaim.NativeExited || runtime.controllers[0].onboardingCalls != 0 || runtime.planes[0].bound != nil || owners.releaseCalls != 0 {
+				t.Fatalf("uncertainty erased or native invoked: outcome=%+v binding=%+v err=%v", outcome, binding, err)
+			}
+			original := owners.claimRequests[0]
+			owners.claimErr, owners.claimNoCommit = nil, false
+			manager.reconcileControlCleanup(context.Background())
+			binding, err = state.Get(context.Background(), binding.ID)
+			if err != nil || binding.PendingControlClaim != nil || binding.PendingOwnerRelease != nil || binding.ControlOwner == nil || binding.ControlOwner.ControlMode != "byoc" || binding.ControlOwner.Revision != 1 || owners.releaseCalls != 1 {
+				t.Fatalf("claim replay/handback did not settle: %+v err=%v", binding, err)
+			}
+			for _, replay := range owners.claimRequests {
+				if replay != original {
+					t.Fatalf("claim body changed: %+v != %+v", replay, original)
+				}
+			}
+		})
+	}
+}
+
+func TestVerifiedReleasePersistsPendingHandbackAndOldCallbackCannotReleaseNewOwner(t *testing.T) {
+	manager, state, _ := nativeManagerFixture(t)
+	owners := manager.owners.(*fakeControlOwnerClient)
+	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("pending-handback"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}))
+	manager.mu.Lock()
+	old := *manager.controls[created.BindingID].owner
+	manager.mu.Unlock()
+	owners.releaseErr = errors.New("core offline")
+	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{CommandID: "cmd_owner_release", InputDigest: testDigest("owner-release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: created.Revision}}))
+	binding, err := state.Get(context.Background(), created.BindingID)
+	if err != nil || binding.ControllerState != "none" || binding.PendingOwnerRelease == nil || *binding.PendingOwnerRelease != old || binding.ControlOwner == nil || binding.ControlOwner.ControlMode != "managed" {
+		t.Fatalf("native exit fabricated core handback: %+v err=%v", binding, err)
+	}
+	owners.releaseErr = nil
+	manager.reconcileControlCleanup(context.Background())
+	acquired := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{CommandID: "cmd_owner_reacquire", InputDigest: testDigest("owner-reacquire"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: released.Revision}}))
+	before := owners.releaseCalls
+	manager.ownershipAfterVerifiedExit(created.BindingID, "", &old)
+	current, err := owners.InspectControlOwner(context.Background(), "codex", nativeThread)
+	if err != nil || current.Owner == nil || current.Owner.ControlMode != "managed" || current.Owner.AcquisitionID == old.Owner.AcquisitionID || current.Owner.Revision != old.Owner.Revision+1 || owners.releaseCalls != before || acquired.MemberID == nil || *acquired.MemberID != old.MemberID {
+		t.Fatalf("old callback crossed new acquisition: %+v releases=%d err=%v", current, owners.releaseCalls, err)
+	}
+}
+
+type uncertainExitController struct {
+	done     chan struct{}
+	closeErr error
+}
+
+func (controller *uncertainExitController) Close(context.Context) error { return controller.closeErr }
+func (controller *uncertainExitController) Done() <-chan struct{}       { return controller.done }
+
+func TestDoneOrCloseErrorCannotProveNativeOwnerHandback(t *testing.T) {
+	manager, state, _ := nativeManagerFixture(t)
+	owners := manager.owners.(*fakeControlOwnerClient)
+	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("uncertain-exit"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}))
+	binding, err := state.Get(context.Background(), created.BindingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	captured := store.ControlRelease{MemberID: binding.MemberID, Owner: *binding.ControlOwner}
+	for _, closed := range []bool{false, true} {
+		controller := &uncertainExitController{done: make(chan struct{})}
+		if closed {
+			close(controller.done)
+			controller.closeErr = errors.New("process wait unconfirmed")
+		}
+		if err := manager.closeCapturedNative(context.Background(), controller, &captured, &nativeExitProof{}); err == nil {
+			t.Fatal("unconfirmed exit accepted")
+		}
+	}
+	binding, err = state.Get(context.Background(), created.BindingID)
+	if err != nil || binding.ControlOwner.ControlMode != "managed" || binding.PendingOwnerRelease != nil || owners.releaseCalls != 0 {
+		t.Fatalf("handback without native proof: %+v err=%v", binding, err)
+	}
+}
+
+func TestFailedClaudeOnboardingWithUncertainTeardownKeepsClaim(t *testing.T) {
+	manager, state, runtime := claudeManagerFixture(t)
+	owners := manager.owners.(*fakeControlOwnerClient)
+	runtime.nextSubmitErr = &claude.ControllerError{Kind: claude.ErrorTransport, Operation: "submit", OutcomeUnknown: true}
+	owners.beforeClaim = func(teamup.ClaimControlOwnerRequest) {
+		runtime.launches[0].closeErr = errors.New("native exit unconfirmed")
+	}
+	outcome := manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("claude-unknown-teardown"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"}})
+	binding, err := state.GetByOrigin(context.Background(), testCommand)
+	if err != nil || outcome.Terminal != "outcome_unknown" || binding.ControlOwner == nil || binding.ControlOwner.ControlMode != "managed" || binding.PendingOwnerRelease != nil || owners.releaseCalls != 0 || binding.AttachmentState == "online" {
+		t.Fatalf("uncertain onboarding/exit released native owner: outcome=%+v binding=%+v err=%v", outcome, binding, err)
+	}
+}
+
+type uncertainClaudeResumeRuntime struct{ *fakeClaudeRuntime }
+
+func (runtime *uncertainClaudeResumeRuntime) LaunchResume(context.Context, config.Profile, string, string) (ClaudeController, error) {
+	runtime.launchedResume++
+	return nil, errors.New("launch receipt lost; process outcome unavailable")
+}
+
+func TestClaudeResumeWithoutExitHandleKeepsExactNewClaim(t *testing.T) {
+	manager, state, runtime := claudeManagerFixture(t)
+	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("claude-no-handle-spawn"), Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"}}))
+	released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{CommandID: "cmd_claude_old_release", InputDigest: testDigest("claude-no-handle-release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: created.Revision}}))
+	manager.claudeRuntime = &uncertainClaudeResumeRuntime{runtime}
+	outcome := manager.Mutate(context.Background(), MutationRequest{CommandID: "cmd_claude_uncertain_resume", InputDigest: testDigest("claude-no-handle-resume"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: released.Revision}})
+	binding, err := state.Get(context.Background(), created.BindingID)
+	owners := manager.owners.(*fakeControlOwnerClient)
+	if err != nil || outcome.Terminal != "outcome_unknown" || runtime.launchedResume != 1 || binding.ControlOwner == nil || binding.ControlOwner.ControlMode != "managed" || binding.ControlOwner.Revision != 2 || binding.ControlOwner.AcquisitionID == testCommand+"/1" || binding.PendingOwnerRelease != nil || owners.releaseCalls != 1 {
+		t.Fatalf("missing exit handle fabricated handback: outcome=%+v binding=%+v err=%v", outcome, binding, err)
+	}
+}
+
+func TestRestartCannotReleaseClaimOrInventExitFromReservedJournal(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	profile := manager.config.Profiles["default"]
+	snapshot, err := encodeProfileSnapshot(profile, nativeAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, _, _, err := state.CreateEnroll(context.Background(), store.EnrollRequest{CommandID: testCommand, InputDigest: testDigest("restart-claimed-reservation"), ProfileID: "default", AdapterID: config.CodexAdapterID, AdapterVersion: "1", SubjectNamespace: "codex", ProfileSnapshot: snapshot, NativeLocator: nativeThread, RequestedSettings: requestedSettings(profile, nativeAccount)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := manager.claimControl(context.Background(), testCommand, binding.ID, "Exact reserved worker"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.ReconcileRestart(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	binding, err = state.Get(context.Background(), binding.ID)
+	journal, found, journalErr := state.Journal(context.Background(), testCommand)
+	owners := manager.owners.(*fakeControlOwnerClient)
+	if err != nil || journalErr != nil || !found || journal.Terminal != "outcome_unknown" || binding.ControlOwner == nil || binding.ControlOwner.ControlMode != "managed" || runtime.launched != 0 || owners.releaseCalls != 0 || binding.ControllerState != "unknown" {
+		t.Fatalf("restart inferred native exit: %+v %+v err=%v %v", binding, journal, err, journalErr)
+	}
+}

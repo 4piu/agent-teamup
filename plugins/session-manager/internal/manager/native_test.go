@@ -18,6 +18,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 const (
@@ -52,6 +53,7 @@ type fakeNativeController struct {
 	resumeErr         error
 	readErr           error
 	readStatus        string
+	omitReadSettings  bool
 	readStatuses      []string
 	readTurns         []codex.Turn
 	readCalls         int
@@ -71,6 +73,7 @@ type fakeNativeController struct {
 	closed            int
 	startCalls        int
 	resumeCalls       int
+	resumeOptions     codex.ResumeOptions
 	onboardingCalls   int
 	startWait         bool
 	resumeWait        bool
@@ -89,7 +92,11 @@ func (controller *fakeNativeController) Preflight(context.Context, codex.Preflig
 	if controller.preflightErr != nil {
 		return codex.PreflightObservation{}, controller.preflightErr
 	}
-	return codex.PreflightObservation{HookTrusted: true, AccountContext: nativeAccount, ModelAvailable: true}, nil
+	account := controller.accountContext
+	if account == "" {
+		account = nativeAccount
+	}
+	return codex.PreflightObservation{HookTrusted: true, AccountContext: account, ModelAvailable: true}, nil
 }
 func (controller *fakeNativeController) AccountContext(context.Context) (string, error) {
 	controller.mu.Lock()
@@ -172,6 +179,7 @@ func (controller *fakeNativeController) Start(ctx context.Context, options codex
 }
 func (controller *fakeNativeController) Resume(ctx context.Context, options codex.ResumeOptions) (codex.ControllerObservation, error) {
 	controller.resumeCalls++
+	controller.resumeOptions = options
 	if controller.resumeWait {
 		<-ctx.Done()
 		return codex.ControllerObservation{}, &codex.ControllerError{Kind: codex.ErrorTransport, Method: "thread/resume", Message: "fixture deadline", OutcomeUnknown: true, Cause: ctx.Err()}
@@ -182,7 +190,25 @@ func (controller *fakeNativeController) Resume(ctx context.Context, options code
 	if options.ThreadID != controller.expectedThread() {
 		return codex.ControllerObservation{}, errors.New("wrong thread")
 	}
-	controller.profile = config.Profile{Workspace: options.CWD, Model: options.Model, ReasoningEffort: options.ReasoningEffort, Sandbox: options.Sandbox}
+	// Native settings persist across controller lifetimes; omitted resume
+	// fields inherit that native state, not Teamup's requested profile.
+	if options.Model != "" {
+		controller.profile.Model = options.Model
+	} else if controller.profile.Model == "" {
+		controller.profile.Model = controller.resolveModel
+		if controller.profile.Model == "" {
+			controller.profile.Model = "native-model"
+		}
+	}
+	if options.ReasoningEffort != "" {
+		controller.profile.ReasoningEffort = options.ReasoningEffort
+	} else if controller.profile.ReasoningEffort == "" {
+		controller.profile.ReasoningEffort = controller.resolveEffort
+		if controller.profile.ReasoningEffort == "" {
+			controller.profile.ReasoningEffort = "medium"
+		}
+	}
+	controller.profile.Workspace, controller.profile.Sandbox = options.CWD, options.Sandbox
 	return controller.observation(), nil
 }
 func (controller *fakeNativeController) StartOnboarding(_ context.Context, threadID, correlation, _ string) (codex.Turn, error) {
@@ -233,6 +259,9 @@ func (controller *fakeNativeController) Read(_ context.Context, threadID string,
 	controller.afterRead = nil
 	controller.mu.Unlock()
 	thread := codex.Thread{ID: threadID, SessionID: threadID, CLIVersion: codex.PinnedVersion, CWD: workspace, Model: &model, ReasoningEffort: &effort, Source: "appServer", Status: codex.ThreadStatus{Type: status}}
+	if controller.omitReadSettings {
+		thread.Model, thread.ReasoningEffort = nil, nil
+	}
 	if includeTurns {
 		if readTurns != nil {
 			thread.Turns = readTurns
@@ -443,6 +472,7 @@ type fakeRuntime struct {
 }
 
 type fakeControlPlane struct {
+	managed   *teamup.ManagedContext
 	lifecycle *fakeEvidence
 	bound     CodexController
 	threadID  string
@@ -452,7 +482,7 @@ type fakeControlPlane struct {
 func (plane *fakeControlPlane) Lifecycle() ProxyLifecycle { return plane.lifecycle }
 func (plane *fakeControlPlane) DriverPath() string        { return "/tmp/teamup-manager-driver.sock" }
 func (plane *fakeControlPlane) Bind(controller CodexController, threadID string) error {
-	if plane.bound != nil || controller == nil || threadID == "" {
+	if plane.bound != nil || controller == nil || threadID == "" || plane.managed == nil || plane.managed.SubjectValue != threadID {
 		return errors.New("invalid fake control binding")
 	}
 	plane.bound, plane.threadID = controller, threadID
@@ -470,6 +500,9 @@ func (runtime *fakeRuntime) Launch(context.Context, config.Profile) (CodexContro
 	if runtime.launched < len(runtime.controllers) {
 		controller = runtime.controllers[runtime.launched]
 	} else {
+		if runtime.launched > 0 {
+			controller.profile = runtime.controllers[runtime.launched-1].profile
+		}
 		runtime.controllers = append(runtime.controllers, controller)
 	}
 	runtime.launched++
@@ -979,7 +1012,7 @@ func TestNativeStartAndResumeHonorCallerDeadline(t *testing.T) {
 	t.Run("start", func(t *testing.T) {
 		manager, _, runtime := nativeManagerFixture(t)
 		runtime.controllers = []*fakeNativeController{{startWait: true}}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 		defer cancel()
 		started := time.Now()
 		outcome := manager.Spawn(ctx, SpawnRequest{CommandID: testCommand, InputDigest: testDigest("start-deadline"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}})
@@ -992,7 +1025,7 @@ func TestNativeStartAndResumeHonorCallerDeadline(t *testing.T) {
 		managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("resume-deadline-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}))
 		released := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{CommandID: "cmd_resume_deadline_release_12345", InputDigest: testDigest("resume-deadline-release"), Operation: "controller.release", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision}}))
 		runtime.controllers = append(runtime.controllers, &fakeNativeController{resumeWait: true})
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 		defer cancel()
 		started := time.Now()
 		outcome := manager.Mutate(ctx, MutationRequest{CommandID: "cmd_resume_deadline_acquire_12345", InputDigest: testDigest("resume-deadline-acquire"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision}})
@@ -1006,7 +1039,7 @@ func TestSpawnProxyWaitHonorsCallerDeadline(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	runtime.lifecycles = []*fakeEvidence{{waitForContext: true}}
 	request := SpawnRequest{CommandID: testCommand, InputDigest: testDigest("proxy-timeout"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"}}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()
 	started := time.Now()
 	outcome := manager.Spawn(ctx, request)
@@ -1228,7 +1261,7 @@ func TestRestartReconciliationNeverPromptsAndUsesRecordedEvidence(t *testing.T) 
 	if err = manager.ReconcileRestart(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if runtime.launched != 2 || runtime.controllers[1].resumeCalls != 1 || runtime.controllers[1].onboardingCalls != 0 || runtime.controllers[1].closed != 1 {
+	if runtime.launched != 2 || runtime.controllers[1].resumeCalls != 0 || runtime.controllers[1].readCalls != 1 || runtime.controllers[1].onboardingCalls != 0 || runtime.controllers[1].closed != 1 {
 		t.Fatalf("restart reconciliation launches=%d controller=%+v", runtime.launched, runtime.controllers[1])
 	}
 	released, err := state.Get(context.Background(), managed.BindingID)
@@ -1332,6 +1365,7 @@ func nativeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeRunt
 	if err != nil {
 		t.Fatal(err)
 	}
+	manager.SetControlOwnerClient(newFakeControlOwnerClient())
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()

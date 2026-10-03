@@ -38,7 +38,7 @@ func (controller *fakeClaudeStreamController) Close(context.Context) error    { 
 func TestLocalClaudeControlBindsExactControllerAndServesDriver(t *testing.T) {
 	runtime := NewLocalClaudeRuntime(nil)
 	bindingID := "bnd_0123456789abcdef0123456789abcdef"
-	sessionID := "11111111-1111-4111-8111-111111111111"
+	sessionID := "123e4567-e89b-12d3-a456-426614174000"
 	controlInterface, err := runtime.OpenControl(bindingID, sessionID)
 	if err != nil {
 		t.Fatal(err)
@@ -71,10 +71,13 @@ func TestLocalClaudeControlBindsExactControllerAndServesDriver(t *testing.T) {
 		t.Fatal("control accepted a second bind")
 	}
 
-	deliveryID := "del_00000000000000000000000000"
-	commandID, err := claudedriver.CommandUUID(sessionID, deliveryID)
+	inputID := "inp_00000000000000000000000000"
+	commandID, err := claudedriver.CommandUUID(sessionID, inputID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if commandID != "e643265a-95d9-53e8-8454-5f03168e2125" {
+		t.Fatalf("input correlation changed: %s", commandID)
 	}
 	connection, err := net.Dial("unix", control.DriverPath())
 	if err != nil {
@@ -82,7 +85,7 @@ func TestLocalClaudeControlBindsExactControllerAndServesDriver(t *testing.T) {
 	}
 	request := claudedriver.Request{
 		Version: claudedriver.ProtocolVersion, BindingID: bindingID,
-		NativeSessionID: sessionID, DeliveryID: deliveryID,
+		NativeSessionID: sessionID, InputID: inputID,
 		CommandUUID: commandID, Text: "bounded instruction",
 	}
 	if err = json.NewEncoder(connection).Encode(request); err != nil {

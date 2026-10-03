@@ -12,6 +12,7 @@ import (
 )
 
 func (manager *NativeManager) acquire(ctx context.Context, request MutationRequest) service.Outcome {
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
 		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
@@ -22,16 +23,14 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	if replay || journal.Terminal != "" {
 		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
 	}
-	profile, expectedAccount, err := decodeProfileSnapshot(binding.ProfileSnapshot)
+	profile, _, err := decodeProfileSnapshot(binding.ProfileSnapshot)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored worker profile is invalid")
 	}
 	profile.Workspace = manager.config.Workspace
-	if binding.RequestedSettings.Model == nil || binding.RequestedSettings.ReasoningEffort == nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored requested settings are incomplete")
-	}
-	profile.Model = *binding.RequestedSettings.Model
-	profile.ReasoningEffort = *binding.RequestedSettings.ReasoningEffort
+	// Exact resume inherits the native conversation's current defaults. The
+	// initial profile and requested settings remain intent, not restore policy.
+	profile.Model, profile.ReasoningEffort = "", ""
 	profile, err = manager.runtime.Prepare(profile)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the pinned worker executables are unavailable")
@@ -45,7 +44,7 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	retained := false
 	defer func() {
 		if !retained {
-			_ = controller.Close(context.Background())
+			acquisition.close(controller)
 		}
 	}()
 	preflightCtx, cancelPreflight := boundedContext(ctx, controllerStartupTimeout)
@@ -54,9 +53,6 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	if err != nil {
 		outcome := preEffectOutcome(err)
 		return manager.finishFailure(ctx, request.CommandID, outcome.Terminal, outcome.Code, outcome.Summary)
-	}
-	if preflight.AccountContext != expectedAccount {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the provider account cannot access the pinned worker context")
 	}
 	plane, err := manager.runtime.OpenControl(binding.ID)
 	if err != nil {
@@ -72,6 +68,15 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	proxyConfig, err := manager.runtime.ProxyConfig(profile, binding.ID, lifecycle.Path(), plane.DriverPath())
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the managed connector could not be configured")
+	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
+	if err = plane.SetManagedContext(acquisition.context); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the native resume boundary could not be recorded")
@@ -122,7 +127,7 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainControl(done.ID, newManagedControl(profile, binding.NativeLocator, preflight.AccountContext, controller, plane))
+	manager.retainControl(done.ID, newManagedControl(profile, binding.NativeLocator, preflight.AccountContext, controller, plane, acquisition.owner, &acquisition.exit))
 	retained = true
 	planeRetained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
@@ -200,7 +205,7 @@ func (manager *NativeManager) release(ctx context.Context, request MutationReque
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the controller stop boundary could not be recorded")
 	}
 	closeCtx, cancelClose := boundedContext(ctx, releaseStepTimeout)
-	err = control.controller.Close(closeCtx)
+	err = manager.closeCapturedNative(closeCtx, control.controller, control.owner, control.exit)
 	cancelClose()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the owned controller shutdown could not be established")
@@ -256,28 +261,28 @@ func (manager *NativeManager) CloseOwned(ctx context.Context) error {
 	var joined error
 	for _, control := range controls {
 		_, _ = control.plane.Lifecycle().Drain(ctx)
-		joined = errors.Join(joined, control.controller.Close(ctx))
+		joined = errors.Join(joined, manager.closeCapturedNative(ctx, control.controller, control.owner, control.exit))
 		joined = errors.Join(joined, control.plane.Close())
 	}
 	for _, control := range claudeControls {
 		_, _ = control.plane.Lifecycle().Drain(ctx)
-		joined = errors.Join(joined, control.controller.Close(ctx))
+		joined = errors.Join(joined, manager.closeCapturedNative(ctx, control.controller, control.owner, control.exit))
 		joined = errors.Join(joined, control.plane.Close())
 	}
 	for _, control := range copilotControls {
 		joined = errors.Join(joined, control.bridge.Close(ctx))
-		joined = errors.Join(joined, control.controller.Close(ctx))
+		joined = errors.Join(joined, manager.closeCapturedNative(ctx, control.controller, control.owner, control.exit))
 	}
 	for _, control := range cursorControls {
 		joined = errors.Join(joined, control.bridge.Close(ctx))
-		joined = errors.Join(joined, control.controller.Close(ctx))
+		joined = errors.Join(joined, manager.closeCapturedNative(ctx, control.controller, control.owner, control.exit))
 	}
 	for _, control := range candidateControls {
 		joined = errors.Join(joined, control.bridge.Close(ctx))
-		joined = errors.Join(joined, control.controller.Close(ctx))
+		joined = errors.Join(joined, manager.closeCapturedNative(ctx, control.controller, control.owner, control.exit))
 	}
 	for _, control := range openCodeControls {
-		joined = errors.Join(joined, control.controller.Close(ctx))
+		joined = errors.Join(joined, manager.closeCapturedNative(ctx, control.controller, control.owner, control.exit))
 	}
 	return joined
 }

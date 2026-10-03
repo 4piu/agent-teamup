@@ -253,6 +253,7 @@ func TestUnknownResumeRefenceKeepsLiveControllerOwnedAndInspectable(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	restarted.SetControlOwnerClient(manager.owners)
 	restarted.SetPauseFenceClient(fences)
 	if err = restarted.ReconcileRestart(context.Background()); err != nil {
 		t.Fatal(err)
@@ -447,6 +448,7 @@ func TestPauseCrashBeforeAndAfterFenceNeverClaimsTaskCompleted(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			restarted.SetControlOwnerClient(manager.owners)
 			restarted.SetPauseFenceClient(fences)
 			if err = restarted.ReconcileRestart(context.Background()); err != nil {
 				t.Fatal(err)
@@ -502,6 +504,7 @@ func TestPreparedResumeReplayAndRestartCannotPublishUnfencedSuccess(t *testing.T
 				if newErr != nil {
 					t.Fatal(newErr)
 				}
+				restarted.SetControlOwnerClient(manager.owners)
 				restarted.SetPauseFenceClient(fences)
 				if err = restarted.ReconcileRestart(context.Background()); err != nil {
 					t.Fatal(err)
@@ -561,6 +564,7 @@ func TestPreparedResumeCrashAfterCoreReleaseRefencesBeforeUncertainty(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
+	restarted.SetControlOwnerClient(manager.owners)
 	restarted.SetPauseFenceClient(fences)
 	if err = restarted.ReconcileRestart(context.Background()); err != nil {
 		t.Fatal(err)
@@ -616,6 +620,7 @@ func TestPreparedResumeCrashAfterRecoveryBarrierBeforeLocalWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	restarted.SetControlOwnerClient(manager.owners)
 	restarted.SetPauseFenceClient(fences)
 	if err = restarted.ReconcileRestart(context.Background()); err != nil {
 		t.Fatal(err)
@@ -660,6 +665,7 @@ func TestRestartKeepsManagerRunningWhileResumeBarrierIsTemporarilyUnavailable(t 
 	if err != nil {
 		t.Fatal(err)
 	}
+	restarted.SetControlOwnerClient(manager.owners)
 	restarted.SetPauseFenceClient(fences)
 	if err := restarted.ReconcileRestart(context.Background()); err != nil {
 		t.Fatalf("transient core failure stopped the whole manager: %v", err)

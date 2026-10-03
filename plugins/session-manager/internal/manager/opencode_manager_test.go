@@ -526,6 +526,7 @@ func openCodeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeOp
 	if err != nil {
 		t.Fatal(err)
 	}
+	manager.SetControlOwnerClient(newFakeControlOwnerClient())
 	return manager, state, runtime
 }
 

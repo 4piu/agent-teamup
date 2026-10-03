@@ -16,9 +16,11 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 const (
@@ -57,6 +59,7 @@ type ProxyLifecycle interface {
 // in the request-local MCP configuration, then bound exactly once to the
 // observed native thread.
 type CodexControlPlane interface {
+	SetManagedContext(teamup.ManagedContext) error
 	Lifecycle() ProxyLifecycle
 	DriverPath() string
 	Bind(CodexController, string) error
@@ -101,6 +104,7 @@ type ClaudeController interface {
 // opened before Claude so its paths can be embedded in the request-local MCP
 // configuration, then bound exactly once to the launched controller.
 type ClaudeControlPlane interface {
+	SetManagedContext(teamup.ManagedContext) error
 	Lifecycle() ProxyLifecycle
 	DriverPath() string
 	Bind(ClaudeController) error
@@ -127,6 +131,7 @@ type CopilotController interface {
 }
 
 type CopilotBridge interface {
+	SetManagedContext(teamup.ManagedContext) error
 	MCPServer() copilotacp.MCPServer
 	Bind(string, copilotbridge.PromptController) error
 	AwaitAttach(context.Context) (copilotbridge.AttachEvidence, error)
@@ -187,11 +192,11 @@ type CandidateACPRuntime interface {
 }
 
 type OpenCodeController interface {
+	AttachManaged(context.Context, string, teamup.ManagedContext) (managedopencode.Attachment, error)
 	CreateSession(context.Context, managedopencode.CreateOptions) (managedopencode.Session, error)
 	GetSession(context.Context, string) (managedopencode.Session, error)
 	MoveSession(context.Context, string, string) error
 	ListModels(context.Context) ([]managedopencode.ModelOption, error)
-	Attach(context.Context, string) (managedopencode.Attachment, error)
 	SessionActive(context.Context, string) (bool, error)
 	SwitchModel(context.Context, string, managedopencode.ModelRef) (managedopencode.Session, error)
 	WaitIdle(context.Context, string) error
@@ -206,6 +211,8 @@ type OpenCodeRuntime interface {
 
 type NativeManager struct {
 	store             *store.Store
+	owners            ControlOwnerClient
+	processObserver   nativeprocess.Observer
 	fences            PauseFenceClient
 	config            config.Document
 	runtime           CodexRuntime
@@ -226,6 +233,8 @@ type NativeManager struct {
 }
 
 type managedControl struct {
+	owner           *store.ControlRelease
+	exit            *nativeExitProof
 	controller      CodexController
 	plane           CodexControlPlane
 	observeExternal bool
@@ -236,27 +245,39 @@ type managedControl struct {
 }
 
 type managedClaudeControl struct {
+	owner      *store.ControlRelease
+	exit       *nativeExitProof
 	controller ClaudeController
 	plane      ClaudeControlPlane
 }
 
 type managedCopilotControl struct {
+	owner      *store.ControlRelease
+	exit       *nativeExitProof
 	controller CopilotController
 	bridge     CopilotBridge
 }
 
 type managedCursorControl struct {
+	owner      *store.ControlRelease
+	exit       *nativeExitProof
 	controller CursorController
 	bridge     CopilotBridge
 }
 
 type managedCandidateACPControl struct {
+	owner      *store.ControlRelease
+	exit       *nativeExitProof
 	controller CopilotController
 	bridge     CopilotBridge
 	descriptor CandidateACPDescriptor
 }
 
-type managedOpenCodeControl struct{ controller OpenCodeController }
+type managedOpenCodeControl struct {
+	controller OpenCodeController
+	owner      *store.ControlRelease
+	exit       *nativeExitProof
+}
 
 func NewNativeManager(state *store.Store, document config.Document, runtime CodexRuntime) (*NativeManager, error) {
 	return NewMultiHarnessManager(state, document, runtime, nil)
@@ -309,7 +330,8 @@ func NewAllHarnessManagerWithCandidates(state *store.Store, document config.Docu
 		candidateRuntimes[descriptor.AdapterID] = candidate
 	}
 	return &NativeManager{
-		store: state, config: document, runtime: runtime, claudeRuntime: claudeRuntime, copilotRuntime: copilotRuntime, cursorRuntime: cursorRuntime, openCodeRuntime: openCodeRuntime,
+		processObserver: nativeprocess.LocalObserver(),
+		store:           state, config: document, runtime: runtime, claudeRuntime: claudeRuntime, copilotRuntime: copilotRuntime, cursorRuntime: cursorRuntime, openCodeRuntime: openCodeRuntime,
 		candidateRuntimes: candidateRuntimes,
 		controls:          make(map[string]*managedControl), claudeControls: make(map[string]*managedClaudeControl), copilotControls: make(map[string]*managedCopilotControl),
 		cursorControls: make(map[string]*managedCursorControl), candidateControls: make(map[string]*managedCandidateACPControl), openCodeControls: make(map[string]*managedOpenCodeControl),
@@ -323,6 +345,10 @@ func validCandidateACPDescriptor(value CandidateACPDescriptor) bool {
 }
 
 func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) service.Outcome {
+	if manager.owners == nil {
+		return failure("setup_required", "the native ownership service client is unavailable")
+	}
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	if journal, found, err := manager.store.Journal(ctx, request.CommandID); err != nil {
 		return failure("internal_error", "the operation journal could not be read")
 	} else if found {
@@ -379,7 +405,7 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	retained := false
 	defer func() {
 		if !retained {
-			_ = controller.Close(context.Background())
+			acquisition.close(controller)
 		}
 	}()
 	if profile.ReasoningEffort == "" {
@@ -439,6 +465,9 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the managed connector could not be configured")
 	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "thread_start_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the native creation boundary could not be recorded")
 	}
@@ -454,6 +483,15 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	cancelPersist()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the created conversation could not be durably recorded")
+	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
+	if err = plane.SetManagedContext(acquisition.context); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
 	}
 	if err = plane.Bind(controller, threadID); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the native delivery controller could not be bound to the created conversation")
@@ -489,13 +527,16 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainControl(done.ID, newManagedControl(profile, threadID, preflight.AccountContext, controller, plane))
+	manager.retainControl(done.ID, newManagedControl(profile, threadID, preflight.AccountContext, controller, plane, acquisition.owner, &acquisition.exit))
 	retained = true
 	planeRetained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
 func (manager *NativeManager) Mutate(ctx context.Context, request MutationRequest) service.Outcome {
+	if request.Operation == "controller.acquire" && manager.owners == nil {
+		return failure("setup_required", "the native ownership service client is unavailable")
+	}
 	if request.Operation == "controller.pause" {
 		return manager.pause(ctx, request)
 	}
@@ -775,13 +816,14 @@ func startOptions(profile config.Profile, proxyConfig map[string]any) codex.Star
 }
 
 func resumeOptions(profile config.Profile, threadID string, proxyConfig map[string]any) codex.ResumeOptions {
-	return codex.ResumeOptions{ThreadID: threadID, CWD: profile.Workspace, Model: profile.Model, ReasoningEffort: profile.ReasoningEffort, Sandbox: profile.Sandbox, Config: proxyConfig}
+	// Exact resume never reapplies creation or requested model/effort intent.
+	return codex.ResumeOptions{ThreadID: threadID, CWD: profile.Workspace, Sandbox: profile.Sandbox, Config: proxyConfig}
 }
 
 func effectiveSettings(observation codex.ControllerObservation, account string) store.Settings {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	model, sandbox, accountContext := observation.Model, observation.Sandbox, account
-	settings := store.Settings{Model: &model, Sandbox: &sandbox, AccountContext: &accountContext, ObservedAt: &now}
+	settings := store.Settings{Model: textPointer(model), Sandbox: textPointer(sandbox), AccountContext: textPointer(accountContext), ObservedAt: &now}
 	if observation.ReasoningEffort != nil {
 		value := *observation.ReasoningEffort
 		settings.ReasoningEffort = &value
@@ -789,9 +831,9 @@ func effectiveSettings(observation codex.ControllerObservation, account string) 
 	return settings
 }
 
-func newManagedControl(profile config.Profile, threadID, account string, controller CodexController, plane CodexControlPlane) *managedControl {
+func newManagedControl(profile config.Profile, threadID, account string, controller CodexController, plane CodexControlPlane, owner *store.ControlRelease, exit *nativeExitProof) *managedControl {
 	return &managedControl{
-		controller: controller, plane: plane, observeExternal: profile.AllowExternalClients,
+		owner: owner, exit: exit, controller: controller, plane: plane, observeExternal: profile.AllowExternalClients,
 		threadID: threadID, workspace: profile.Workspace, sandbox: profile.Sandbox, accountContext: account,
 	}
 }
@@ -824,7 +866,7 @@ func encodeProfileSnapshot(profile config.Profile, account string) (json.RawMess
 
 func decodeProfileSnapshot(raw json.RawMessage) (config.Profile, string, error) {
 	var snapshot profileSnapshot
-	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.AccountContext == "" {
+	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.Profile.Adapter != config.CodexAdapterID {
 		return config.Profile{}, "", errors.New("invalid stored profile snapshot")
 	}
 	return snapshot.Profile, snapshot.AccountContext, nil

@@ -249,6 +249,8 @@ func (manager *NativeManager) RunPauseReconciler(ctx context.Context) {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		manager.reconcileNativeProcesses(ctx)
+		manager.reconcileControlCleanup(ctx)
 		manager.reconcilePauses(ctx)
 		select {
 		case <-ctx.Done():
@@ -465,7 +467,7 @@ func (manager *NativeManager) closePausedControl(ctx context.Context, binding st
 		delete(manager.controls, binding.ID)
 		manager.mu.Unlock()
 		closeCtx, cancel := boundedContext(ctx, releaseStepTimeout)
-		err = codexControl.controller.Close(closeCtx)
+		err = manager.closeCapturedNative(closeCtx, codexControl.controller, codexControl.owner, codexControl.exit)
 		cancel()
 		if err != nil {
 			manager.mu.Lock()
@@ -509,7 +511,7 @@ func (manager *NativeManager) closePausedControl(ctx context.Context, binding st
 		delete(manager.claudeControls, binding.ID)
 		manager.mu.Unlock()
 		closeCtx, cancel := boundedContext(ctx, releaseStepTimeout)
-		err := claudeControl.controller.Close(closeCtx)
+		err := manager.closeCapturedNative(closeCtx, claudeControl.controller, claudeControl.owner, claudeControl.exit)
 		cancel()
 		if err != nil {
 			manager.mu.Lock()
@@ -542,7 +544,7 @@ func (manager *NativeManager) closePausedControl(ctx context.Context, binding st
 		delete(manager.copilotControls, binding.ID)
 		manager.mu.Unlock()
 		closeCtx, cancel = boundedContext(ctx, releaseStepTimeout)
-		err = copilotControl.controller.Close(closeCtx)
+		err = manager.closeCapturedNative(closeCtx, copilotControl.controller, copilotControl.owner, copilotControl.exit)
 		cancel()
 		if err != nil {
 			manager.mu.Lock()
@@ -568,7 +570,7 @@ func (manager *NativeManager) closePausedControl(ctx context.Context, binding st
 		delete(manager.cursorControls, binding.ID)
 		manager.mu.Unlock()
 		closeCtx, cancel = boundedContext(ctx, releaseStepTimeout)
-		err = cursorControl.controller.Close(closeCtx)
+		err = manager.closeCapturedNative(closeCtx, cursorControl.controller, cursorControl.owner, cursorControl.exit)
 		cancel()
 		if err != nil {
 			manager.mu.Lock()
@@ -592,7 +594,7 @@ func (manager *NativeManager) closePausedControl(ctx context.Context, binding st
 		delete(manager.openCodeControls, binding.ID)
 		manager.mu.Unlock()
 		closeCtx, cancel := boundedContext(ctx, releaseStepTimeout)
-		err = openCodeControl.controller.Close(closeCtx)
+		err = manager.closeCapturedNative(closeCtx, openCodeControl.controller, openCodeControl.owner, openCodeControl.exit)
 		cancel()
 		if err != nil {
 			manager.mu.Lock()
@@ -618,7 +620,7 @@ func (manager *NativeManager) closePausedControl(ctx context.Context, binding st
 		delete(manager.candidateControls, binding.ID)
 		manager.mu.Unlock()
 		closeCtx, cancel = boundedContext(ctx, releaseStepTimeout)
-		err = candidateControl.controller.Close(closeCtx)
+		err = manager.closeCapturedNative(closeCtx, candidateControl.controller, candidateControl.owner, candidateControl.exit)
 		cancel()
 		if err != nil {
 			manager.mu.Lock()

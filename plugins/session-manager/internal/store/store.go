@@ -50,6 +50,9 @@ type Binding struct {
 	AvailabilityObservedAt                                                       *time.Time
 	LastAcquiredAt, LastReleasedAt, LastOnlineAt, LastFailureAt                  *time.Time
 	LastFailure                                                                  *Failure
+	ControlOwner                                                                 *ControlOwner
+	PendingControlClaim                                                          *ControlClaim
+	PendingOwnerRelease                                                          *ControlRelease
 }
 
 type Journal struct {
@@ -225,7 +228,7 @@ func Open(ctx context.Context, path, projectID string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if existingVersion != 0 && existingVersion != 6 {
+	if existingVersion != 0 && existingVersion != 8 {
 		db.Close()
 		return nil, errors.New("state database schema is incompatible with this manager")
 	}
@@ -285,6 +288,7 @@ CREATE TABLE IF NOT EXISTS bindings (
  id TEXT PRIMARY KEY, origin_command_id TEXT NOT NULL UNIQUE, profile_id TEXT NOT NULL, adapter_id TEXT NOT NULL,
  adapter_version TEXT NOT NULL, subject_namespace TEXT NOT NULL, native_locator TEXT, member_id TEXT,
  profile_snapshot BLOB NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
+ control_owner BLOB, pending_control_claim BLOB, pending_owner_release BLOB,
  pause_state TEXT NOT NULL DEFAULT 'none', pause_command_id TEXT, pause_token TEXT,
  pause_fence_expected_revision INTEGER NOT NULL DEFAULT -1, pause_fence_revision INTEGER NOT NULL DEFAULT 0,
  binding_state TEXT NOT NULL, conversation_state TEXT NOT NULL, controller_state TEXT NOT NULL,
@@ -304,12 +308,15 @@ CREATE TABLE IF NOT EXISTS journals (
  failure_code TEXT NOT NULL DEFAULT '', failure_summary TEXT NOT NULL DEFAULT '', resulting_revision INTEGER NOT NULL DEFAULT 0,
 	 report_pending INTEGER NOT NULL DEFAULT 0 CHECK(report_pending IN (0,1)),
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS native_processes (
+ binding_id TEXT PRIMARY KEY REFERENCES bindings(id), command_id TEXT NOT NULL REFERENCES journals(command_id),
+ acquisition_id TEXT NOT NULL, identity BLOB NOT NULL, exited INTEGER NOT NULL DEFAULT 0 CHECK(exited IN (0,1)));
 CREATE INDEX IF NOT EXISTS bindings_created ON bindings(created_at,id);`
 	var version int
 	if err := s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version != 0 && version != 6 {
+	if version != 0 && version != 8 {
 		return errors.New("state database schema is incompatible with this manager")
 	}
 	if version == 0 {
@@ -330,7 +337,7 @@ CREATE INDEX IF NOT EXISTS bindings_created ON bindings(created_at,id);`
 		return err
 	}
 	if version == 0 {
-		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=6`); err != nil {
+		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=8`); err != nil {
 			return err
 		}
 	}
@@ -791,13 +798,15 @@ func (s *Store) RecordMemberEvidence(ctx context.Context, commandID, memberID st
 		if binding.MemberID == memberID && j.Phase == "attachment_observed" {
 			return nil
 		}
-		return ErrIdentity
+		if binding.MemberID != memberID || binding.ControlOwner == nil || binding.ControlOwner.ControlMode != "managed" {
+			return ErrIdentity
+		}
 	}
 	if j.Phase != "onboarding_requested" {
 		return ErrPhase
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	result, err := tx.ExecContext(ctx, `UPDATE bindings SET member_id=?,revision=revision+1,attachment_state='online',updated_at=? WHERE id=? AND revision=? AND active_command_id=? AND member_id IS NULL`, memberID, now, binding.ID, binding.Revision, commandID)
+	result, err := tx.ExecContext(ctx, `UPDATE bindings SET member_id=?,revision=revision+1,attachment_state='online',updated_at=? WHERE id=? AND revision=? AND active_command_id=? AND (member_id IS NULL OR member_id=?)`, memberID, now, binding.ID, binding.Revision, commandID, memberID)
 	if err != nil {
 		return err
 	}
@@ -1114,6 +1123,19 @@ func (s *Store) BeginRestartReconciliation(ctx context.Context) ([]Binding, erro
 // caller has proved that the exact manager-owned process is absent. Active
 // commands must finish first so their native-effect boundary remains explicit.
 func (s *Store) ReconcileControllerAbsent(ctx context.Context, bindingID string, expectedRevision int64, evidence ControllerAbsenceEvidence) (Binding, error) {
+	return s.reconcileControllerAbsent(ctx, bindingID, expectedRevision, evidence, "")
+}
+
+// ReconcileRecordedControllerAbsent consumes only verified exit evidence from
+// the latest physical acquisition, atomically with the controller-state change.
+func (s *Store) ReconcileRecordedControllerAbsent(ctx context.Context, bindingID string, expectedRevision int64, acquisitionID string) (Binding, error) {
+	if acquisitionID == "" {
+		return Binding{}, errors.New("captured acquisition identity is required")
+	}
+	return s.reconcileControllerAbsent(ctx, bindingID, expectedRevision, EvidenceOwnedProcessAbsent, acquisitionID)
+}
+
+func (s *Store) reconcileControllerAbsent(ctx context.Context, bindingID string, expectedRevision int64, evidence ControllerAbsenceEvidence, acquisitionID string) (Binding, error) {
 	if bindingID == "" || expectedRevision < 1 || evidence != EvidenceOwnedProcessAbsent {
 		return Binding{}, errors.New("explicit controller absence evidence is required")
 	}
@@ -1126,6 +1148,15 @@ func (s *Store) ReconcileControllerAbsent(ctx context.Context, bindingID string,
 	if err != nil {
 		return Binding{}, err
 	}
+	if acquisitionID != "" {
+		record, found, recordErr := nativeProcessTx(ctx, tx, bindingID)
+		if recordErr != nil {
+			return Binding{}, recordErr
+		}
+		if !found || record.AcquisitionID != acquisitionID || !record.Exited {
+			return Binding{}, ErrCommandConflict
+		}
+	}
 	if binding.Revision != expectedRevision {
 		return Binding{}, ErrRevision
 	}
@@ -1136,7 +1167,7 @@ func (s *Store) ReconcileControllerAbsent(ctx context.Context, bindingID string,
 		return Binding{}, ErrUnsafeState
 	}
 	stamp := time.Now().UTC().Format(time.RFC3339Nano)
-	result, err := tx.ExecContext(ctx, `UPDATE bindings SET revision=revision+1,controller_state='none',turn_state='idle',updated_at=? WHERE id=? AND revision=? AND active_command_id IS NULL AND controller_state='unknown' AND turn_state='unknown' AND attachment_state='unknown'`, stamp, binding.ID, binding.Revision)
+	result, err := tx.ExecContext(ctx, `UPDATE bindings SET revision=revision+1,controller_state='none',turn_state='idle',availability_summary=NULL,updated_at=? WHERE id=? AND revision=? AND active_command_id IS NULL AND controller_state='unknown' AND turn_state='unknown' AND attachment_state='unknown'`, stamp, binding.ID, binding.Revision)
 	if err != nil {
 		return Binding{}, err
 	}
@@ -1209,9 +1240,9 @@ func (s *Store) ReconcileUnexpectedControllerExit(ctx context.Context, bindingID
 // deliberately immutable here. Callers must fence the durable revision and
 // their process-local controller generation independently.
 //
-// A nil effective observation is valid only with an unknown turn state. It
-// clears stale settings evidence so a later mutation cannot rely on a partial,
-// malformed, or gap-affected native observation.
+// Optional native settings remain null when unreadable. Task-state evidence
+// is independent of model/effort metadata; a known native task can retain an
+// observation timestamp without manufacturing a complete settings pair.
 func (s *Store) ReconcileLiveObservation(ctx context.Context, bindingID string, expectedRevision int64, turnState string, effective *Settings) (Binding, error) {
 	if bindingID == "" || len(bindingID) > 128 || expectedRevision < 1 {
 		return Binding{}, errors.New("valid binding and revision are required")
@@ -1223,8 +1254,8 @@ func (s *Store) ReconcileLiveObservation(ctx context.Context, bindingID string, 
 		if effective != nil {
 			return Binding{}, errors.New("unknown live observation cannot retain effective settings")
 		}
-	} else if effective == nil || validateCompleteEffectiveObservation(*effective) != nil {
-		return Binding{}, errors.New("complete effective settings observation is required")
+	} else if effective == nil || validateEffectiveObservation(*effective) != nil {
+		return Binding{}, errors.New("a valid effective settings observation is required")
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -1377,7 +1408,7 @@ func (s *Store) List(ctx context.Context, after string, limit int) ([]Binding, s
 	return out, next, rows.Err()
 }
 
-const bindingSelect = `SELECT id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,COALESCE(native_locator,''),COALESCE(member_id,''),profile_snapshot,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,COALESCE(requested_model,''),COALESCE(requested_reasoning_effort,''),COALESCE(requested_sandbox,''),COALESCE(requested_account_context,''),COALESCE(effective_model,''),COALESCE(effective_reasoning_effort,''),COALESCE(effective_sandbox,''),COALESCE(effective_account_context,''),COALESCE(effective_settings_observed_at,''),COALESCE(availability_retry_at,''),COALESCE(availability_summary,''),COALESCE(active_command_id,''),created_at,updated_at,COALESCE(availability_observed_at,''),COALESCE(last_acquired_at,''),COALESCE(last_released_at,''),COALESCE(last_online_at,''),COALESCE(last_failure_at,''),COALESCE(last_failure_code,''),COALESCE(last_failure_summary,''),pause_state,COALESCE(pause_command_id,''),COALESCE(pause_token,''),pause_fence_expected_revision,pause_fence_revision FROM bindings`
+const bindingSelect = `SELECT id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,COALESCE(native_locator,''),COALESCE(member_id,''),profile_snapshot,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,COALESCE(requested_model,''),COALESCE(requested_reasoning_effort,''),COALESCE(requested_sandbox,''),COALESCE(requested_account_context,''),COALESCE(effective_model,''),COALESCE(effective_reasoning_effort,''),COALESCE(effective_sandbox,''),COALESCE(effective_account_context,''),COALESCE(effective_settings_observed_at,''),COALESCE(availability_retry_at,''),COALESCE(availability_summary,''),COALESCE(active_command_id,''),created_at,updated_at,COALESCE(availability_observed_at,''),COALESCE(last_acquired_at,''),COALESCE(last_released_at,''),COALESCE(last_online_at,''),COALESCE(last_failure_at,''),COALESCE(last_failure_code,''),COALESCE(last_failure_summary,''),pause_state,COALESCE(pause_command_id,''),COALESCE(pause_token,''),pause_fence_expected_revision,pause_fence_revision,COALESCE(control_owner,''),COALESCE(pending_control_claim,''),COALESCE(pending_owner_release,'') FROM bindings`
 const journalSelect = `SELECT command_id,input_digest,operation,binding_id,target_revision,phase,COALESCE(correlation_key,''),terminal,COALESCE(result,''),failure_code,failure_summary,resulting_revision,report_pending,created_at,updated_at FROM journals`
 
 type scanner interface{ Scan(...any) error }
@@ -1387,11 +1418,27 @@ func scanBinding(r scanner) (Binding, error) {
 	var c, u, availability, retryAt, availabilitySummary, acquired, released, online, failureAt, failureCode, failureSummary string
 	var requestedModel, requestedEffort, requestedSandbox, requestedAccount string
 	var effectiveModel, effectiveEffort, effectiveSandbox, effectiveAccount, effectiveObservedAt string
-	e := r.Scan(&b.ID, &b.OriginCommandID, &b.ProfileID, &b.AdapterID, &b.AdapterVersion, &b.SubjectNamespace, &b.NativeLocator, &b.MemberID, &b.ProfileSnapshot, &b.Revision, &b.BindingState, &b.ConversationState, &b.ControllerState, &b.TurnState, &b.AttachmentState, &b.AvailabilityCode, &requestedModel, &requestedEffort, &requestedSandbox, &requestedAccount, &effectiveModel, &effectiveEffort, &effectiveSandbox, &effectiveAccount, &effectiveObservedAt, &retryAt, &availabilitySummary, &b.ActiveCommandID, &c, &u, &availability, &acquired, &released, &online, &failureAt, &failureCode, &failureSummary, &b.PauseState, &b.PauseCommandID, &b.PauseToken, &b.PauseFenceExpectedRevision, &b.PauseFenceRevision)
+	var ownerRaw, claimRaw, releaseRaw []byte
+	e := r.Scan(&b.ID, &b.OriginCommandID, &b.ProfileID, &b.AdapterID, &b.AdapterVersion, &b.SubjectNamespace, &b.NativeLocator, &b.MemberID, &b.ProfileSnapshot, &b.Revision, &b.BindingState, &b.ConversationState, &b.ControllerState, &b.TurnState, &b.AttachmentState, &b.AvailabilityCode, &requestedModel, &requestedEffort, &requestedSandbox, &requestedAccount, &effectiveModel, &effectiveEffort, &effectiveSandbox, &effectiveAccount, &effectiveObservedAt, &retryAt, &availabilitySummary, &b.ActiveCommandID, &c, &u, &availability, &acquired, &released, &online, &failureAt, &failureCode, &failureSummary, &b.PauseState, &b.PauseCommandID, &b.PauseToken, &b.PauseFenceExpectedRevision, &b.PauseFenceRevision, &ownerRaw, &claimRaw, &releaseRaw)
 	if errors.Is(e, sql.ErrNoRows) {
 		return b, ErrNotFound
 	}
 	if e == nil {
+		if len(ownerRaw) != 0 {
+			if err := json.Unmarshal(ownerRaw, &b.ControlOwner); err != nil {
+				return b, err
+			}
+		}
+		if len(claimRaw) != 0 {
+			if err := json.Unmarshal(claimRaw, &b.PendingControlClaim); err != nil {
+				return b, err
+			}
+		}
+		if len(releaseRaw) != 0 {
+			if err := json.Unmarshal(releaseRaw, &b.PendingOwnerRelease); err != nil {
+				return b, err
+			}
+		}
 		b.CreatedAt, _ = time.Parse(time.RFC3339Nano, c)
 		b.UpdatedAt, _ = time.Parse(time.RFC3339Nano, u)
 		b.AvailabilityObservedAt = parseOptionalTime(availability)
@@ -1496,9 +1543,7 @@ func requestedFromProfile(raw json.RawMessage) (Settings, error) {
 	if err := json.Unmarshal(raw, &profile); err != nil {
 		return Settings{}, errors.New("profile snapshot contains invalid requested settings")
 	}
-	defaultsUnobserved := profile.Adapter == "claude-stream-json" || profile.Adapter == "copilot-acp"
-	if (profile.Model == "" && (!defaultsUnobserved || profile.ReasoningEffort != "")) ||
-		(profile.Model != "" && !validText(profile.Model, 128)) ||
+	if (profile.Model != "" && !validText(profile.Model, 128)) ||
 		(profile.ReasoningEffort != "" && !validText(profile.ReasoningEffort, 64)) || !validText(profile.Sandbox, 128) {
 		return Settings{}, errors.New("profile snapshot contains invalid requested settings")
 	}
@@ -1512,8 +1557,7 @@ func requestedFromProfile(raw json.RawMessage) (Settings, error) {
 }
 
 func validateRequestedSettings(settings Settings) error {
-	if (settings.Model == nil && settings.ReasoningEffort != nil) ||
-		(settings.Model != nil && !validText(*settings.Model, 128)) ||
+	if (settings.Model != nil && !validText(*settings.Model, 128)) ||
 		(settings.ReasoningEffort != nil && !validText(*settings.ReasoningEffort, 64)) ||
 		settings.Sandbox == nil || !validText(*settings.Sandbox, 128) ||
 		(settings.AccountContext != nil && !accountPattern.MatchString(*settings.AccountContext)) ||
@@ -1523,11 +1567,11 @@ func validateRequestedSettings(settings Settings) error {
 	return nil
 }
 
-func validateCompleteEffectiveObservation(settings Settings) error {
-	if settings.Model == nil || settings.ReasoningEffort == nil || settings.Sandbox == nil || settings.AccountContext == nil || settings.ObservedAt == nil ||
-		!validText(*settings.Model, 256) || !validText(*settings.ReasoningEffort, 128) || !validText(*settings.Sandbox, 128) ||
-		!accountPattern.MatchString(*settings.AccountContext) || !validRFC3339(*settings.ObservedAt) {
-		return errors.New("invalid complete effective settings observation")
+func validateEffectiveObservation(settings Settings) error {
+	if settings.ObservedAt == nil || !validRFC3339(*settings.ObservedAt) ||
+		!validOptionalSetting(settings.Model, 256) || !validOptionalSetting(settings.ReasoningEffort, 128) || !validOptionalSetting(settings.Sandbox, 128) ||
+		(settings.AccountContext != nil && !accountPattern.MatchString(*settings.AccountContext)) {
+		return errors.New("invalid effective settings observation")
 	}
 	return nil
 }
@@ -1601,7 +1645,7 @@ func validateSuccess(operation string, b Binding, recoveredControllerAbsent bool
 		}
 		settingsValid := true
 		if operation == "worker.enroll" {
-			settingsValid = validateRequestedSettings(b.RequestedSettings) == nil && effectiveMatchesRequested(b.RequestedSettings, b.EffectiveSettings)
+			settingsValid = validateRequestedSettings(b.RequestedSettings) == nil && validateEffectiveObservation(b.EffectiveSettings) == nil
 		}
 		if b.NativeLocator == "" || b.MemberID == "" || b.BindingState != "managed" || b.ConversationState != "available" || !validController || b.TurnState != "idle" || !settingsValid {
 			return ErrUnsafeState

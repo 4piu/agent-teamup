@@ -244,14 +244,17 @@ func (profile Profile) validate() error {
 	if profile.ApprovalPolicy != "never" {
 		return errors.New("approval_policy must be \"never\" in the first Codex slice")
 	}
-	if err := validateRequiredText(profile.Model, MaximumTextBytes); err != nil {
+	// Model/effort are optional creation intent. A profile can supply only
+	// non-model policy for enrollment; each native operation validates any
+	// explicit choices against its own supported surface before an effect.
+	if err := validateOptionalText(profile.Model, MaximumTextBytes); err != nil {
 		return fmt.Errorf("model: %w", err)
 	}
 	if profile.Adapter == GrokAdapterID || profile.Adapter == KimiAdapterID || profile.Adapter == QwenAdapterID {
-		if err := validateRequiredText(profile.Model, MaximumACPChoiceBytes); err != nil {
+		if err := validateOptionalText(profile.Model, MaximumACPChoiceBytes); err != nil {
 			return fmt.Errorf("model: %w", err)
 		}
-		if err := validateRequiredText(profile.ReasoningEffort, MaximumACPChoiceBytes); err != nil {
+		if err := validateOptionalText(profile.ReasoningEffort, MaximumACPChoiceBytes); err != nil {
 			return fmt.Errorf("reasoning_effort: %w", err)
 		}
 	}
@@ -259,7 +262,7 @@ func (profile Profile) validate() error {
 		if err := validateOptionalText(profile.ReasoningEffort, MaximumTextBytes); err != nil {
 			return fmt.Errorf("reasoning_effort: %w", err)
 		}
-	} else if err := validateRequiredText(profile.ReasoningEffort, MaximumTextBytes); err != nil {
+	} else if err := validateOptionalText(profile.ReasoningEffort, MaximumTextBytes); err != nil {
 		return fmt.Errorf("reasoning_effort: %w", err)
 	}
 	for name, value := range map[string]string{"base_instructions": profile.BaseInstructions} {

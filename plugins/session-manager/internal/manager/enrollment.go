@@ -14,6 +14,9 @@ import (
 // validation before CreateEnroll are read-only; after the reservation, the
 // normal exact-resume/onboarding evidence boundary applies.
 func (manager *NativeManager) Enroll(ctx context.Context, request EnrollRequest) service.Outcome {
+	if manager.owners == nil {
+		return failure("setup_required", "the native ownership service client is unavailable")
+	}
 	if journal, found, err := manager.store.Journal(ctx, request.CommandID); err != nil {
 		return failure("internal_error", "the operation journal could not be read")
 	} else if found {
@@ -52,6 +55,7 @@ func (manager *NativeManager) Enroll(ctx context.Context, request EnrollRequest)
 }
 
 func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollRequest, profile config.Profile) service.Outcome {
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	if !codex.ValidThreadID(request.Input.NativeConversationID) {
 		return failure("context_mismatch", "the exact Codex conversation ID is invalid")
 	}
@@ -68,7 +72,7 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 	retained := false
 	defer func() {
 		if !retained {
-			_ = controller.Close(context.Background())
+			acquisition.close(controller)
 		}
 	}()
 
@@ -78,18 +82,20 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 	if err != nil {
 		return classifyEnrollmentResolution(err)
 	}
-	if thread.Model == nil || thread.ReasoningEffort == nil {
-		return failure("context_mismatch", "the selected native conversation has incomplete settings")
-	}
-	if request.Input.Model != nil && *request.Input.Model != *thread.Model ||
-		request.Input.ReasoningEffort != nil && *request.Input.ReasoningEffort != *thread.ReasoningEffort {
+	if request.Input.Model != nil && (thread.Model == nil || *request.Input.Model != *thread.Model) ||
+		request.Input.ReasoningEffort != nil && (thread.ReasoningEffort == nil || *request.Input.ReasoningEffort != *thread.ReasoningEffort) {
 		return failure("unsupported_configuration", "the requested settings differ from the exact native conversation")
 	}
-	profile.Model = *thread.Model
-	profile.ReasoningEffort = *thread.ReasoningEffort
+	profile.Model, profile.ReasoningEffort = "", ""
+	if thread.Model != nil {
+		profile.Model = *thread.Model
+	}
+	if thread.ReasoningEffort != nil {
+		profile.ReasoningEffort = *thread.ReasoningEffort
+	}
 
 	preflightCtx, cancelPreflight := boundedContext(ctx, controllerStartupTimeout)
-	preflight, err := controller.Preflight(preflightCtx, preflightOptions(profile))
+	preflight, err := controller.Preflight(preflightCtx, codex.PreflightOptions{CWD: profile.Workspace})
 	cancelPreflight()
 	if err != nil {
 		return preEffectOutcome(err)
@@ -126,6 +132,15 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 	proxyConfig, err := manager.runtime.ProxyConfig(profile, binding.ID, lifecycle.Path(), plane.DriverPath())
 	if err != nil {
 		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "setup_required", "the managed connector could not be configured")
+	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
+	if err = plane.SetManagedContext(acquisition.context); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
 		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "internal_error", "the native resume boundary could not be recorded")
@@ -177,7 +192,7 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainControl(done.ID, newManagedControl(profile, thread.ID, preflight.AccountContext, controller, plane))
+	manager.retainControl(done.ID, newManagedControl(profile, thread.ID, preflight.AccountContext, controller, plane, acquisition.owner, &acquisition.exit))
 	retained = true
 	planeRetained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
@@ -195,10 +210,16 @@ func classifyEnrollmentResolution(err error) service.Outcome {
 }
 
 func (manager *NativeManager) finishEnrollmentPreEffectFailure(ctx context.Context, commandID, code, summary string) service.Outcome {
-	return manager.finishFailurePatch(ctx, commandID, "failed", code, summary, store.Patch{ClearNativeLocator: true})
+	clear := true
+	if journal, found, err := manager.store.Journal(ctx, commandID); err == nil && found {
+		if binding, err := manager.store.Get(ctx, journal.BindingID); err == nil {
+			clear = binding.MemberID == "" && binding.PendingControlClaim == nil
+		}
+	}
+	return manager.finishFailurePatch(ctx, commandID, "failed", code, summary, store.Patch{ClearNativeLocator: clear})
 }
 
 func requestedSettings(profile config.Profile, account string) store.Settings {
-	model, effort, sandbox, accountContext := profile.Model, profile.ReasoningEffort, profile.Sandbox, account
-	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, AccountContext: &accountContext}
+	sandbox, accountContext := profile.Sandbox, account
+	return store.Settings{Model: textPointer(profile.Model), ReasoningEffort: textPointer(profile.ReasoningEffort), Sandbox: &sandbox, AccountContext: &accountContext}
 }

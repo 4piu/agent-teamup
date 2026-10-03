@@ -51,6 +51,14 @@ type Controller struct {
 	closeErr     error
 }
 
+// ProcessID returns the launched native controller's PID, or zero before launch.
+func (c *Controller) ProcessID() int {
+	if c == nil || c.cmd == nil || c.cmd.Process == nil {
+		return 0
+	}
+	return c.cmd.Process.Pid
+}
+
 type streamEnvelope struct {
 	Type            string          `json:"type"`
 	Subtype         string          `json:"subtype"`

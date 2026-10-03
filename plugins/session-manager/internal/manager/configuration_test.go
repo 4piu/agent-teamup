@@ -29,7 +29,7 @@ func TestConfigureOptionsReturnsLiveBoundedProjectionWithoutMutation(t *testing.
 	}
 }
 
-func TestConfigureChangesExactBindingAndAcquireReappliesCurrentRequest(t *testing.T) {
+func TestConfigureChangesExactBindingAndAcquireInheritsNativeDefaults(t *testing.T) {
 	manager, state, runtime := nativeManagerFixture(t)
 	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("configure-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
@@ -48,7 +48,7 @@ func TestConfigureChangesExactBindingAndAcquireReappliesCurrentRequest(t *testin
 	released := successfulProjection(t, manager.Mutate(context.Background(), release))
 	acquire := MutationRequest{CommandID: "cmd_configure_acquire", InputDigest: testDigest("configure-acquire"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: released.Revision}}
 	reacquired := successfulProjection(t, manager.Mutate(context.Background(), acquire))
-	if reacquired.BindingID != managed.BindingID || runtime.controllers[1].profile.Model != model || runtime.controllers[1].profile.ReasoningEffort != effort || runtime.controllers[1].resumeCalls != 1 {
+	if reacquired.BindingID != managed.BindingID || runtime.controllers[1].profile.Model != model || runtime.controllers[1].profile.ReasoningEffort != effort || runtime.controllers[1].resumeCalls != 1 || runtime.controllers[1].resumeOptions.Model != "" || runtime.controllers[1].resumeOptions.ReasoningEffort != "" {
 		t.Fatalf("reacquired=%+v native profile=%+v", reacquired, runtime.controllers[1].profile)
 	}
 	stored, err := state.Get(context.Background(), managed.BindingID)
@@ -151,14 +151,14 @@ func TestConfigureUnknownClearsEffectiveEvidenceAndRetainsOwnedCleanup(t *testin
 	}
 }
 
-func TestConfigureOptionsAndMutationRejectAccountDrift(t *testing.T) {
+func TestConfigureOptionsAndMutationUseCurrentAccount(t *testing.T) {
 	manager, _, runtime := nativeManagerFixture(t)
 	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("account-drift-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	runtime.controllers[0].accountContext = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 	options := manager.ConfigureOptions(context.Background(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: managed.BindingID}})
-	if options.Terminal != "failed" || options.Code != "context_mismatch" {
+	if options.Terminal != "succeeded" {
 		t.Fatalf("options drift=%+v", options)
 	}
 	model := "terra"
@@ -166,7 +166,7 @@ func TestConfigureOptionsAndMutationRejectAccountDrift(t *testing.T) {
 		CommandID: "cmd_configure_account_drift", InputDigest: testDigest("configure-account-drift"),
 		Input: operations.ConfigureInput{BindingID: managed.BindingID, ExpectedRevision: managed.Revision, Model: &model},
 	})
-	if configured.Terminal != "failed" || configured.Code != "context_mismatch" || runtime.controllers[0].updateCalls != 0 {
+	if configured.Terminal != "succeeded" || runtime.controllers[0].updateCalls != 1 {
 		t.Fatalf("configure drift=%+v updates=%d", configured, runtime.controllers[0].updateCalls)
 	}
 }
@@ -249,7 +249,7 @@ func TestConfigureRestartDispositionDoesNotReplayUpdate(t *testing.T) {
 	}
 	reconciled, err := state.Get(context.Background(), managed.BindingID)
 	journal, found, journalErr := state.Journal(context.Background(), "cmd_configure_restart")
-	if err != nil || journalErr != nil || !found || journal.Terminal != "outcome_unknown" || reconciled.ControllerState != "none" || reconciled.TurnState != "idle" || reconciled.EffectiveSettings.Model != nil || reconciled.RequestedSettings.Model == nil || *reconciled.RequestedSettings.Model != "fixture-model" {
+	if err != nil || journalErr != nil || !found || journal.Terminal != "outcome_unknown" || reconciled.ControllerState != "unknown" || reconciled.TurnState != "unknown" || reconciled.ControlOwner == nil || reconciled.ControlOwner.ControlMode != "managed" || reconciled.EffectiveSettings.Model != nil || reconciled.RequestedSettings.Model == nil || *reconciled.RequestedSettings.Model != "fixture-model" {
 		t.Fatalf("reconciled=%+v journal=%+v found=%v err=%v journalErr=%v", reconciled, journal, found, err, journalErr)
 	}
 }

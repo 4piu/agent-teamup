@@ -240,6 +240,7 @@ func runService(ctx context.Context) error {
 	}
 	defer client.Close()
 	native.SetPauseFenceClient(client)
+	native.SetControlOwnerClient(client)
 	if err = native.ReconcileRestart(ctx); err != nil {
 		return err
 	}

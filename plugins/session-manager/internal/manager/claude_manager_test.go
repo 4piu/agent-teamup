@@ -14,6 +14,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 type fakeManagedClaudeController struct {
@@ -67,6 +68,7 @@ func (controller *fakeManagedClaudeController) crash() {
 }
 
 type fakeClaudePlane struct {
+	managed   *teamup.ManagedContext
 	lifecycle *fakeClaudeEvidence
 	sessionID string
 	bound     ClaudeController
@@ -76,7 +78,7 @@ type fakeClaudePlane struct {
 func (plane *fakeClaudePlane) Lifecycle() ProxyLifecycle { return plane.lifecycle }
 func (plane *fakeClaudePlane) DriverPath() string        { return "/tmp/teamup-claude-driver.sock" }
 func (plane *fakeClaudePlane) Bind(controller ClaudeController) error {
-	if controller.SessionID() != plane.sessionID {
+	if controller.SessionID() != plane.sessionID || plane.managed == nil || plane.managed.SubjectValue != plane.sessionID {
 		return context.Canceled
 	}
 	plane.bound = controller
@@ -195,6 +197,7 @@ func TestClaudeManagerSpawnsExactSessionAndRetainsControl(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	manager.SetControlOwnerClient(newFakeControlOwnerClient())
 	request := SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("claude-spawn"),
 		Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"},
@@ -274,7 +277,7 @@ func TestClaudeManagerPreservesNativeEffectBoundaryDuringOnboarding(t *testing.T
 				t.Fatalf("journal=%+v found=%t err=%v", journal, found, err)
 			}
 			binding, err := state.Get(context.Background(), journal.BindingID)
-			if err != nil || binding.ControllerState != test.controllerState || binding.NativeLocator == "" || binding.MemberID != "" {
+			if err != nil || binding.ControllerState != test.controllerState || binding.NativeLocator == "" || binding.MemberID != nativeMember || binding.ControlOwner == nil || binding.ControlOwner.ControlMode != "byoc" || binding.AttachmentState == "online" {
 				t.Fatalf("binding=%+v err=%v", binding, err)
 			}
 		})
@@ -407,6 +410,7 @@ func claudeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeClau
 	if err != nil {
 		t.Fatal(err)
 	}
+	manager.SetControlOwnerClient(newFakeControlOwnerClient())
 	return manager, state, runtime
 }
 

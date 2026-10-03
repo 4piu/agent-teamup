@@ -15,6 +15,7 @@ import (
 )
 
 func (manager *NativeManager) spawnCandidateACP(ctx context.Context, request SpawnRequest, profile config.Profile, runtime CandidateACPRuntime) service.Outcome {
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	descriptor := runtime.Descriptor()
 	profile, err := runtime.Prepare(profile)
 	if err != nil {
@@ -54,11 +55,14 @@ func (manager *NativeManager) spawnCandidateACP(ctx context.Context, request Spa
 	controllerRetained := false
 	defer func() {
 		if !controllerRetained {
-			_ = controller.Close(context.Background())
+			acquisition.close(controller)
 		}
 	}()
 	if !capabilities.LoadSession || !capabilities.HTTPMCP {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", fmt.Sprintf("%s ACP did not advertise exact load and HTTP MCP support", descriptor.Label))
+	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "thread_start_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", fmt.Sprintf("the %s creation boundary could not be recorded", descriptor.Label))
@@ -75,8 +79,17 @@ func (manager *NativeManager) spawnCandidateACP(ctx context.Context, request Spa
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the created %s conversation could not be durably recorded", descriptor.Label))
 	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
+	if err = bridge.SetManagedContext(acquisition.context); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
 	settingsCtx, cancelSettings := boundedContext(ctx, controllerStartupTimeout)
-	_, err = runtime.Configure(settingsCtx, controller, bridge, profile, session)
+	configured, err := runtime.Configure(settingsCtx, controller, bridge, profile, session)
 	cancelSettings()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the %s session settings outcome could not be confirmed", descriptor.Label))
@@ -93,19 +106,21 @@ func (manager *NativeManager) spawnCandidateACP(ctx context.Context, request Spa
 	if err = bridge.EnableDeliveries(); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", fmt.Sprintf("the %s native delivery pump could not be enabled", descriptor.Label))
 	}
-	effective := effectiveCandidateACPSettings(profile)
+	effective := effectiveCandidateACPSettings(profile, configured)
 	persistCtx, cancelPersist = persistenceContext(ctx)
 	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &effective})
 	cancelPersist()
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainCandidateACPControl(done.ID, &managedCandidateACPControl{controller: controller, bridge: bridge, descriptor: descriptor})
+	manager.retainCandidateACPControl(done.ID, &managedCandidateACPControl{controller: controller, bridge: bridge, descriptor: descriptor, owner: acquisition.owner, exit: &acquisition.exit})
 	controllerRetained, bridgeRetained = true, true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
 func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request EnrollRequest, profile config.Profile, runtime CandidateACPRuntime) service.Outcome {
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
+	profile.Model, profile.ReasoningEffort = "", ""
 	descriptor := runtime.Descriptor()
 	profile, err := runtime.Prepare(profile)
 	if err != nil {
@@ -118,7 +133,7 @@ func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request En
 	controllerRetained := false
 	defer func() {
 		if !controllerRetained {
-			_ = controller.Close(context.Background())
+			acquisition.close(controller)
 		}
 	}()
 	if !capabilities.LoadSession || !capabilities.HTTPMCP {
@@ -156,6 +171,15 @@ func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request En
 			cancel()
 		}
 	}()
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
+	if err = bridge.SetManagedContext(acquisition.context); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
 		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "internal_error", fmt.Sprintf("the %s resume boundary could not be recorded", descriptor.Label))
 	}
@@ -170,12 +194,6 @@ func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request En
 	}
 	if loaded.ID != session.ID {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("%s returned a different native conversation after exact resume", descriptor.Label))
-	}
-	settingsCtx, cancelSettings := boundedContext(ctx, controllerStartupTimeout)
-	_, err = runtime.Configure(settingsCtx, controller, bridge, profile, loaded)
-	cancelSettings()
-	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the %s session settings outcome could not be confirmed", descriptor.Label))
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the exact %s resume result could not be recorded", descriptor.Label))
@@ -192,19 +210,20 @@ func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request En
 	if err = bridge.EnableDeliveries(); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", fmt.Sprintf("the %s native delivery pump could not be enabled", descriptor.Label))
 	}
-	effective := effectiveCandidateACPSettings(profile)
+	effective := effectiveCandidateACPSettings(profile, loaded)
 	persistCtx, cancelPersist := persistenceContext(ctx)
 	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &effective})
 	cancelPersist()
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainCandidateACPControl(done.ID, &managedCandidateACPControl{controller: controller, bridge: bridge, descriptor: descriptor})
+	manager.retainCandidateACPControl(done.ID, &managedCandidateACPControl{controller: controller, bridge: bridge, descriptor: descriptor, owner: acquisition.owner, exit: &acquisition.exit})
 	controllerRetained, bridgeRetained = true, true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
 func (manager *NativeManager) acquireCandidateACP(ctx context.Context, request MutationRequest, runtime CandidateACPRuntime) service.Outcome {
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	descriptor := runtime.Descriptor()
 	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
@@ -221,10 +240,7 @@ func (manager *NativeManager) acquireCandidateACP(ctx context.Context, request M
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", fmt.Sprintf("the stored %s worker profile is invalid", descriptor.Label))
 	}
 	profile.Workspace = manager.config.Workspace
-	if binding.RequestedSettings.Model == nil || binding.RequestedSettings.ReasoningEffort == nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", fmt.Sprintf("the stored %s settings are incomplete", descriptor.Label))
-	}
-	profile.Model, profile.ReasoningEffort = *binding.RequestedSettings.Model, *binding.RequestedSettings.ReasoningEffort
+	profile.Model, profile.ReasoningEffort = "", ""
 	profile, err = runtime.Prepare(profile)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", fmt.Sprintf("the %s and Teamup executables are unavailable", descriptor.Label))
@@ -248,11 +264,20 @@ func (manager *NativeManager) acquireCandidateACP(ctx context.Context, request M
 	controllerRetained := false
 	defer func() {
 		if !controllerRetained {
-			_ = controller.Close(context.Background())
+			acquisition.close(controller)
 		}
 	}()
 	if !capabilities.LoadSession || !capabilities.HTTPMCP {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", fmt.Sprintf("%s ACP did not advertise exact load and HTTP MCP support", descriptor.Label))
+	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
+	if err = bridge.SetManagedContext(acquisition.context); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", fmt.Sprintf("the %s resume boundary could not be recorded", descriptor.Label))
@@ -265,12 +290,6 @@ func (manager *NativeManager) acquireCandidateACP(ctx context.Context, request M
 	}
 	if session.ID != binding.NativeLocator {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", fmt.Sprintf("%s resumed a different native conversation", descriptor.Label))
-	}
-	settingsCtx, cancelSettings := boundedContext(ctx, controllerStartupTimeout)
-	_, err = runtime.Configure(settingsCtx, controller, bridge, profile, session)
-	cancelSettings()
-	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the %s session settings outcome could not be confirmed", descriptor.Label))
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the exact %s resume result could not be recorded", descriptor.Label))
@@ -290,14 +309,14 @@ func (manager *NativeManager) acquireCandidateACP(ctx context.Context, request M
 	if err = bridge.EnableDeliveries(); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", fmt.Sprintf("the %s native delivery pump could not be enabled", descriptor.Label))
 	}
-	effective := effectiveCandidateACPSettings(profile)
+	effective := effectiveCandidateACPSettings(profile, session)
 	persistCtx, cancelPersist := persistenceContext(ctx)
 	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &effective})
 	cancelPersist()
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainCandidateACPControl(done.ID, &managedCandidateACPControl{controller: controller, bridge: bridge, descriptor: descriptor})
+	manager.retainCandidateACPControl(done.ID, &managedCandidateACPControl{controller: controller, bridge: bridge, descriptor: descriptor, owner: acquisition.owner, exit: &acquisition.exit})
 	controllerRetained, bridgeRetained = true, true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
@@ -345,7 +364,7 @@ func (manager *NativeManager) releaseCandidateACP(ctx context.Context, request M
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the %s controller stop boundary could not be recorded", descriptor.Label))
 	}
 	closeCtx, cancelClose = boundedContext(ctx, releaseStepTimeout)
-	err = control.controller.Close(closeCtx)
+	err = manager.closeCapturedNative(closeCtx, control.controller, control.owner, control.exit)
 	cancelClose()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the owned %s controller shutdown could not be established", descriptor.Label))
@@ -479,15 +498,30 @@ func (manager *NativeManager) finishCandidateACPNativeError(ctx context.Context,
 	return manager.finishFailure(ctx, commandID, terminal, code, summary)
 }
 
-func effectiveCandidateACPSettings(profile config.Profile) store.Settings {
+func effectiveCandidateACPSettings(profile config.Profile, session copilotacp.Session) store.Settings {
 	observed := time.Now().UTC().Format(time.RFC3339Nano)
-	model, effort, sandbox := profile.Model, profile.ReasoningEffort, profile.Sandbox
-	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, ObservedAt: &observed}
+	var model, effort string
+	effortID := "reasoning_effort"
+	if profile.Adapter == config.KimiAdapterID {
+		effortID = "thinking"
+	}
+	// These are the same harness-specific native fields verified by Configure.
+	// A load response without them remains unknown, never copied from intent.
+	for _, option := range session.ConfigOptions {
+		switch option["id"] {
+		case "model":
+			model = candidateConfigValue(option["currentValue"])
+		case effortID:
+			effort = candidateConfigValue(option["currentValue"])
+		}
+	}
+	sandbox := profile.Sandbox
+	return store.Settings{Model: textPointer(model), ReasoningEffort: textPointer(effort), Sandbox: &sandbox, ObservedAt: &observed}
 }
 
 func requestedCandidateACPSettings(profile config.Profile) store.Settings {
 	model, effort, sandbox := profile.Model, profile.ReasoningEffort, profile.Sandbox
-	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox}
+	return store.Settings{Model: textPointer(model), ReasoningEffort: textPointer(effort), Sandbox: &sandbox}
 }
 
 func decodeCandidateACPProfileSnapshot(raw json.RawMessage, descriptor CandidateACPDescriptor) (config.Profile, error) {

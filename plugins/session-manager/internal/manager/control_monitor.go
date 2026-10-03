@@ -93,7 +93,7 @@ func (manager *NativeManager) reconcileCodexAuthoritativeRead(bindingID string, 
 		cancelRead()
 		turnState := "unknown"
 		var effective *store.Settings
-		if err == nil && thread.ID == control.threadID && thread.CWD == control.workspace && thread.Model != nil && thread.ReasoningEffort != nil {
+		if err == nil && thread.ID == control.threadID && thread.CWD == control.workspace {
 			switch thread.Status.Type {
 			case "idle":
 				turnState = "idle"
@@ -102,9 +102,8 @@ func (manager *NativeManager) reconcileCodexAuthoritativeRead(bindingID string, 
 			}
 			if turnState != "unknown" {
 				now := time.Now().UTC().Format(time.RFC3339Nano)
-				model, effort := *thread.Model, *thread.ReasoningEffort
 				sandbox, account := control.sandbox, control.accountContext
-				effective = &store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, AccountContext: &account, ObservedAt: &now}
+				effective = &store.Settings{Model: stringCopy(thread.Model), ReasoningEffort: stringCopy(thread.ReasoningEffort), Sandbox: textPointer(sandbox), AccountContext: textPointer(account), ObservedAt: &now}
 			}
 		}
 		result := manager.persistCodexObservation(bindingID, control, turnState, effective)
@@ -180,6 +179,13 @@ func channelClosed(channel <-chan struct{}) bool {
 
 func (manager *NativeManager) observeControllerExit(bindingID string, control *managedControl) {
 	<-control.controller.Done()
+	closeCtx, cancelClose := context.WithTimeout(context.Background(), releaseStepTimeout)
+	errClose := manager.closeCapturedNative(closeCtx, control.controller, control.owner, control.exit)
+	cancelClose()
+	if errClose != nil {
+		return
+	}
+
 	for {
 		// Pointer identity is the process-local control generation fence. Keep
 		// it locked across the durable read/CAS so a replacement controller can
@@ -234,6 +240,13 @@ func (manager *NativeManager) retainClaudeControl(bindingID string, control *man
 
 func (manager *NativeManager) observeClaudeControllerExit(bindingID string, control *managedClaudeControl) {
 	<-control.controller.Done()
+	closeCtx, cancelClose := context.WithTimeout(context.Background(), releaseStepTimeout)
+	errClose := manager.closeCapturedNative(closeCtx, control.controller, control.owner, control.exit)
+	cancelClose()
+	if errClose != nil {
+		return
+	}
+
 	for {
 		manager.mu.Lock()
 		if manager.claudeControls[bindingID] != control {
@@ -280,6 +293,13 @@ func (manager *NativeManager) observeCopilotControlExit(bindingID string, contro
 	case <-control.controller.Done():
 	case <-control.bridge.Done():
 	}
+	closeCtx, cancelClose := context.WithTimeout(context.Background(), releaseStepTimeout)
+	errClose := manager.closeCapturedNative(closeCtx, control.controller, control.owner, control.exit)
+	cancelClose()
+	if errClose != nil {
+		return
+	}
+
 	for {
 		manager.mu.Lock()
 		if manager.copilotControls[bindingID] != control {
@@ -318,7 +338,6 @@ func (manager *NativeManager) cleanupCopilotControl(control *managedCopilotContr
 	ctx, cancel := context.WithTimeout(context.Background(), releaseStepTimeout)
 	defer cancel()
 	_ = control.bridge.Close(ctx)
-	_ = control.controller.Close(ctx)
 }
 
 func (manager *NativeManager) retainCursorControl(bindingID string, control *managedCursorControl) {
@@ -333,6 +352,13 @@ func (manager *NativeManager) observeCursorControlExit(bindingID string, control
 	case <-control.controller.Done():
 	case <-control.bridge.Done():
 	}
+	closeCtx, cancelClose := context.WithTimeout(context.Background(), releaseStepTimeout)
+	errClose := manager.closeCapturedNative(closeCtx, control.controller, control.owner, control.exit)
+	cancelClose()
+	if errClose != nil {
+		return
+	}
+
 	for {
 		manager.mu.Lock()
 		if manager.cursorControls[bindingID] != control {
@@ -371,7 +397,6 @@ func (manager *NativeManager) cleanupCursorControl(control *managedCursorControl
 	ctx, cancel := context.WithTimeout(context.Background(), releaseStepTimeout)
 	defer cancel()
 	_ = control.bridge.Close(ctx)
-	_ = control.controller.Close(ctx)
 }
 
 func (manager *NativeManager) retainCandidateACPControl(bindingID string, control *managedCandidateACPControl) {
@@ -386,6 +411,13 @@ func (manager *NativeManager) observeCandidateACPControlExit(bindingID string, c
 	case <-control.controller.Done():
 	case <-control.bridge.Done():
 	}
+	closeCtx, cancelClose := context.WithTimeout(context.Background(), releaseStepTimeout)
+	errClose := manager.closeCapturedNative(closeCtx, control.controller, control.owner, control.exit)
+	cancelClose()
+	if errClose != nil {
+		return
+	}
+
 	for {
 		manager.mu.Lock()
 		if manager.candidateControls[bindingID] != control {
@@ -424,7 +456,6 @@ func (manager *NativeManager) cleanupCandidateACPControl(control *managedCandida
 	ctx, cancel := context.WithTimeout(context.Background(), releaseStepTimeout)
 	defer cancel()
 	_ = control.bridge.Close(ctx)
-	_ = control.controller.Close(ctx)
 }
 
 func (manager *NativeManager) retainOpenCodeControl(bindingID string, control *managedOpenCodeControl) {
@@ -436,6 +467,13 @@ func (manager *NativeManager) retainOpenCodeControl(bindingID string, control *m
 
 func (manager *NativeManager) observeOpenCodeControlExit(bindingID string, control *managedOpenCodeControl) {
 	<-control.controller.Done()
+	closeCtx, cancelClose := context.WithTimeout(context.Background(), releaseStepTimeout)
+	errClose := manager.closeCapturedNative(closeCtx, control.controller, control.owner, control.exit)
+	cancelClose()
+	if errClose != nil {
+		return
+	}
+
 	for {
 		manager.mu.Lock()
 		if manager.openCodeControls[bindingID] != control {

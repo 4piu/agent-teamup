@@ -194,6 +194,21 @@ func TestLoadRejectsUnknownDuplicateAndCredentialFields(t *testing.T) {
 	}
 }
 
+func TestValidateAllowsNonModelEnrollmentPolicy(t *testing.T) {
+	for _, adapter := range []string{CodexAdapterID, ClaudeAdapterID, CopilotAdapterID, OpenCodeAdapterID, CursorAdapterID, GrokAdapterID, KimiAdapterID, QwenAdapterID} {
+		t.Run(adapter, func(t *testing.T) {
+			profile := Profile{Adapter: adapter, Sandbox: "danger-full-access", ApprovalPolicy: "never"}
+			if adapter == QwenAdapterID {
+				profile.AuthenticationMethod = "oauth-personal"
+			}
+			document := Document{FormatVersion: FormatVersion, StatePath: "/tmp/state.sqlite3", Profiles: map[string]Profile{"policy": profile}}
+			if err := document.Validate(); err != nil {
+				t.Fatalf("non-model profile rejected before native observation: %v", err)
+			}
+		})
+	}
+}
+
 func TestValidateRejectsUnsupportedOrInteractiveProfile(t *testing.T) {
 	valid := Profile{
 		Adapter: CodexAdapterID, SupportedVersion: CodexPinnedVersion,
@@ -203,8 +218,12 @@ func TestValidateRejectsUnsupportedOrInteractiveProfile(t *testing.T) {
 	tests := map[string]Profile{
 		"sandbox":  func() Profile { value := valid; value.Sandbox = "host-root"; return value }(),
 		"approval": func() Profile { value := valid; value.ApprovalPolicy = "on-request"; return value }(),
-		"model":    func() Profile { value := valid; value.Model = ""; return value }(),
-		"effort":   func() Profile { value := valid; value.ReasoningEffort = ""; return value }(),
+		"model":    func() Profile { value := valid; value.Model = strings.Repeat("m", MaximumTextBytes+1); return value }(),
+		"effort": func() Profile {
+			value := valid
+			value.ReasoningEffort = strings.Repeat("e", MaximumTextBytes+1)
+			return value
+		}(),
 	}
 	for name, profile := range tests {
 		t.Run(name, func(t *testing.T) {

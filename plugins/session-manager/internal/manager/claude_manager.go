@@ -18,6 +18,7 @@ import (
 var claudeOnboardingNamespace = uuid.NewSHA1(uuid.NameSpaceURL, []byte("https://agent-teamup.local/claude-onboarding/v1"))
 
 func (manager *NativeManager) spawnClaude(ctx context.Context, request SpawnRequest, profile config.Profile) service.Outcome {
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	profile, err := manager.claudeRuntime.Prepare(profile)
 	if err != nil {
 		return failure("setup_required", "the Claude and Teamup executables could not be resolved")
@@ -65,14 +66,14 @@ func (manager *NativeManager) spawnClaude(ctx context.Context, request SpawnRequ
 	controllerRetained := false
 	defer func() {
 		if !controllerRetained {
-			_ = controller.Close(context.Background())
+			acquisition.close(controller)
 		}
 	}()
 	if controller.SessionID() != sessionID {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "Claude started a different native conversation")
 	}
-	if err = plane.Bind(controller); err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Claude driver could not bind the exact native conversation")
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
 	}
 	persistCtx, cancelPersist := persistenceContext(ctx)
 	err = manager.store.SetNativeIdentity(persistCtx, request.CommandID, claude.SubjectNamespace, sessionID)
@@ -81,6 +82,15 @@ func (manager *NativeManager) spawnClaude(ctx context.Context, request SpawnRequ
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the selected Claude conversation could not be durably recorded")
 	}
 
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
+	if err = plane.SetManagedContext(acquisition.context); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
+	if err = plane.Bind(controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Claude driver could not bind the exact native conversation")
+	}
 	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
 	member, onboardErr := manager.onboardClaude(onboardCtx, controller, plane.Lifecycle(), request.CommandID, "native_identity_recorded", sessionID, true)
 	cancelOnboard()
@@ -94,7 +104,7 @@ func (manager *NativeManager) spawnClaude(ctx context.Context, request SpawnRequ
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainClaudeControl(done.ID, &managedClaudeControl{controller: controller, plane: plane})
+	manager.retainClaudeControl(done.ID, &managedClaudeControl{controller: controller, plane: plane, owner: acquisition.owner, exit: &acquisition.exit})
 	controllerRetained, planeRetained = true, true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
@@ -209,6 +219,15 @@ func effectiveClaudeSettings(profile config.Profile) store.Settings {
 }
 
 func (manager *NativeManager) acquireClaude(ctx context.Context, request MutationRequest) service.Outcome {
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
+	launchAttempted := false
+	defer func() {
+		// No native acquisition was invoked on this branch. This is definite
+		// no-writer evidence, not an inference from a failed launch receipt.
+		if !launchAttempted && acquisition.bindingID != "" {
+			manager.ownershipBeforeNativeLaunch(acquisition.bindingID, acquisition.commandID, acquisition.owner)
+		}
+	}()
 	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
 		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
@@ -225,12 +244,6 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 	}
 	profile.Workspace = manager.config.Workspace
 	profile.Model, profile.ReasoningEffort = "", ""
-	if binding.RequestedSettings.Model != nil {
-		profile.Model = *binding.RequestedSettings.Model
-	}
-	if binding.RequestedSettings.ReasoningEffort != nil {
-		profile.ReasoningEffort = *binding.RequestedSettings.ReasoningEffort
-	}
 	profile, err = manager.claudeRuntime.Prepare(profile)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the Claude and Teamup executables are unavailable")
@@ -249,23 +262,33 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the managed Claude connector could not be configured")
 	}
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
+	if err = plane.SetManagedContext(acquisition.context); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Claude resume boundary could not be recorded")
 	}
 	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
+	launchAttempted = true
 	controller, err := manager.claudeRuntime.LaunchResume(launchCtx, profile, binding.NativeLocator, mcpConfig)
 	cancelLaunch()
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the exact Claude conversation could not be resumed")
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact Claude resume and native controller termination could not be confirmed")
 	}
 	controllerRetained := false
 	defer func() {
 		if !controllerRetained {
-			_ = controller.Close(context.Background())
+			acquisition.close(controller)
 		}
 	}()
 	if controller.SessionID() != binding.NativeLocator {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "Claude resumed a different native conversation")
+	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "process_observation_failed", err.Error())
 	}
 	if err = plane.Bind(controller); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Claude driver could not bind the resumed conversation")
@@ -289,7 +312,7 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainClaudeControl(done.ID, &managedClaudeControl{controller: controller, plane: plane})
+	manager.retainClaudeControl(done.ID, &managedClaudeControl{controller: controller, plane: plane, owner: acquisition.owner, exit: &acquisition.exit})
 	controllerRetained, planeRetained = true, true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
@@ -342,7 +365,7 @@ func (manager *NativeManager) releaseClaude(ctx context.Context, request Mutatio
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Claude controller stop boundary could not be recorded")
 	}
 	closeCtx, cancelClose := boundedContext(ctx, releaseStepTimeout)
-	err = control.controller.Close(closeCtx)
+	err = manager.closeCapturedNative(closeCtx, control.controller, control.owner, control.exit)
 	cancelClose()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the owned Claude controller shutdown could not be established")

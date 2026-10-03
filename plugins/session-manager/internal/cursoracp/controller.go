@@ -50,6 +50,14 @@ type Controller struct {
 	capabilities Capabilities
 }
 
+// ProcessID returns the exact native process owned by the ACP controller.
+func (controller *Controller) ProcessID() int {
+	if controller == nil {
+		return 0
+	}
+	return controller.inner.ProcessID()
+}
+
 // Launch verifies the exact Cursor executable before opening its ACP process.
 // Authentication and session effects remain explicit subsequent operations.
 func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {

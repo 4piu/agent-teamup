@@ -18,6 +18,9 @@ const cursorFixtureSession = "22222222-2222-4222-8222-222222222222"
 
 func TestControllerLifecycleSettingsAndBlockingRequests(t *testing.T) {
 	controller := launchCursorFixture(t, "normal")
+	if pid := controller.ProcessID(); pid <= 0 || pid != controller.inner.ProcessID() {
+		t.Fatalf("wrapper native process identity=%d, want %d", pid, controller.inner.ProcessID())
+	}
 	capabilities, err := controller.Initialize(testCursorContext(t))
 	if err != nil {
 		t.Fatal(err)

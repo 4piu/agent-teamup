@@ -13,6 +13,7 @@ import (
 )
 
 func (manager *NativeManager) enrollOpenCode(ctx context.Context, request EnrollRequest, profile config.Profile) service.Outcome {
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	if !managedopencode.ValidSessionID(request.Input.NativeConversationID) {
 		return failure("context_mismatch", "the exact OpenCode conversation ID is invalid")
 	}
@@ -29,9 +30,7 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 	retained := false
 	defer func() {
 		if !retained {
-			closeCtx, cancel := boundedContext(context.Background(), releaseStepTimeout)
-			_ = controller.Close(closeCtx)
-			cancel()
+			acquisition.close(controller)
 		}
 	}()
 	resolveCtx, cancelResolve := boundedContext(ctx, controllerStartupTimeout)
@@ -43,16 +42,15 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 		}
 		return failure("provider_unavailable", "the exact OpenCode conversation could not be read")
 	}
-	if session.Model == nil {
-		return failure("context_mismatch", "the selected OpenCode conversation has no native model setting")
+	profile.Model, profile.ReasoningEffort = "", ""
+	if session.Model != nil {
+		profile.Model = session.Model.ProviderID + "/" + session.Model.ID
+		profile.ReasoningEffort = session.Model.Variant
 	}
-	selectedModel := session.Model.ProviderID + "/" + session.Model.ID
-	if request.Input.Model != nil && *request.Input.Model != selectedModel ||
-		request.Input.ReasoningEffort != nil && *request.Input.ReasoningEffort != session.Model.Variant {
+	if request.Input.Model != nil && (session.Model == nil || *request.Input.Model != profile.Model) ||
+		request.Input.ReasoningEffort != nil && (session.Model == nil || *request.Input.ReasoningEffort != profile.ReasoningEffort) {
 		return failure("unsupported_configuration", "the requested settings differ from the exact OpenCode conversation")
 	}
-	profile.Model = selectedModel
-	profile.ReasoningEffort = session.Model.Variant
 	snapshot, err := encodeProfileSnapshot(profile, "")
 	if err != nil {
 		return failure("internal_error", "the adopted OpenCode worker profile could not be recorded")
@@ -69,6 +67,12 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 	}
 	if replay {
 		return manager.replayBinding(binding, journal, request.InputDigest, "worker.enroll", "")
+	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
 		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "internal_error", "the OpenCode resume boundary could not be recorded")
@@ -87,7 +91,7 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the OpenCode enrollment attachment boundary could not be recorded")
 	}
 	attachCtx, cancelAttach := boundedContext(ctx, proxyHandshakeTimeout)
-	attachment, err := controller.Attach(attachCtx, session.ID)
+	attachment, err := controller.AttachManaged(attachCtx, session.ID, acquisition.context)
 	cancelAttach()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Teamup OpenCode enrollment attachment outcome is unknown")
@@ -105,12 +109,13 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainOpenCodeControl(done.ID, &managedOpenCodeControl{controller: controller})
+	manager.retainOpenCodeControl(done.ID, &managedOpenCodeControl{controller: controller, owner: acquisition.owner, exit: &acquisition.exit})
 	retained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
 func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRequest, profile config.Profile) service.Outcome {
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	profile, err := manager.openCodeRuntime.Prepare(profile)
 	if err != nil {
 		return failure("setup_required", "the pinned OpenCode executable and Teamup project plugin are required")
@@ -128,9 +133,7 @@ func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRe
 	retained := false
 	defer func() {
 		if !retained {
-			closeCtx, cancel := boundedContext(context.Background(), releaseStepTimeout)
-			_ = controller.Close(closeCtx)
-			cancel()
+			acquisition.close(controller)
 		}
 	}()
 	catalogCtx, cancelCatalog := boundedContext(ctx, configurationStepTimeout)
@@ -158,6 +161,9 @@ func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRe
 	if replay {
 		return manager.replayBinding(binding, journal, request.InputDigest, "worker.spawn", "")
 	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "thread_start_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the OpenCode creation boundary could not be recorded")
 	}
@@ -173,6 +179,12 @@ func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRe
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the created OpenCode conversation could not be durably recorded")
 	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
 	if !sameOpenCodeModel(session.Model, model) {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", "OpenCode did not preserve the requested model and native variant")
 	}
@@ -181,7 +193,7 @@ func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRe
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the OpenCode attachment boundary could not be recorded")
 	}
 	attachCtx, cancelAttach := boundedContext(ctx, proxyHandshakeTimeout)
-	attachment, err := controller.Attach(attachCtx, session.ID)
+	attachment, err := controller.AttachManaged(attachCtx, session.ID, acquisition.context)
 	cancelAttach()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Teamup OpenCode attachment outcome is unknown")
@@ -199,7 +211,7 @@ func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRe
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainOpenCodeControl(done.ID, &managedOpenCodeControl{controller: controller})
+	manager.retainOpenCodeControl(done.ID, &managedOpenCodeControl{controller: controller, owner: acquisition.owner, exit: &acquisition.exit})
 	retained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
@@ -222,6 +234,7 @@ func supportsOpenCodeSpawnModel(models []managedopencode.ModelOption, model, eff
 }
 
 func (manager *NativeManager) acquireOpenCode(ctx context.Context, request MutationRequest) service.Outcome {
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
 		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
@@ -237,14 +250,7 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored OpenCode worker profile is invalid")
 	}
 	profile.Workspace = manager.config.Workspace
-	if binding.RequestedSettings.Model == nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored OpenCode settings are incomplete")
-	}
-	profile.Model = *binding.RequestedSettings.Model
-	profile.ReasoningEffort = ""
-	if binding.RequestedSettings.ReasoningEffort != nil {
-		profile.ReasoningEffort = *binding.RequestedSettings.ReasoningEffort
-	}
+	profile.Model, profile.ReasoningEffort = "", ""
 	profile, err = manager.openCodeRuntime.Prepare(profile)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the pinned OpenCode executable and Teamup project plugin are unavailable")
@@ -258,11 +264,15 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 	retained := false
 	defer func() {
 		if !retained {
-			closeCtx, cancel := boundedContext(context.Background(), releaseStepTimeout)
-			_ = controller.Close(closeCtx)
-			cancel()
+			acquisition.close(controller)
 		}
 	}()
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the OpenCode resume boundary could not be recorded")
 	}
@@ -297,27 +307,11 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 		}
 		session = moved
 	}
-	targetModel, err := openCodeModel(profile)
-	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored OpenCode model settings are invalid")
-	}
-	if !sameOpenCodeModel(session.Model, targetModel) {
-		switchCtx, cancelSwitch := boundedContext(ctx, controllerStartupTimeout)
-		session, err = controller.SwitchModel(switchCtx, binding.NativeLocator, *targetModel)
-		cancelSwitch()
-		if err != nil {
-			var switchFailure *managedopencode.ModelSwitchError
-			if errors.As(err, &switchFailure) && switchFailure.DefiniteNoEffect {
-				return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", "OpenCode rejected the binding's requested model settings")
-			}
-			return manager.finishFailurePatch(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the OpenCode requested settings could not be restored exactly", store.Patch{ClearEffectiveSettings: true})
-		}
-	}
 	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact OpenCode resume result could not be recorded")
 	}
 	attachCtx, cancelAttach := boundedContext(ctx, proxyHandshakeTimeout)
-	attachment, err := controller.Attach(attachCtx, binding.NativeLocator)
+	attachment, err := controller.AttachManaged(attachCtx, binding.NativeLocator, acquisition.context)
 	cancelAttach()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Teamup OpenCode reattachment outcome is unknown")
@@ -332,7 +326,7 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainOpenCodeControl(done.ID, &managedOpenCodeControl{controller: controller})
+	manager.retainOpenCodeControl(done.ID, &managedOpenCodeControl{controller: controller, owner: acquisition.owner, exit: &acquisition.exit})
 	retained = true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
@@ -364,7 +358,7 @@ func (manager *NativeManager) releaseOpenCode(ctx context.Context, request Mutat
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the OpenCode controller stop boundary could not be recorded")
 	}
 	closeCtx, cancelClose := boundedContext(ctx, releaseStepTimeout)
-	err = control.controller.Close(closeCtx)
+	err = manager.closeCapturedNative(closeCtx, control.controller, control.owner, control.exit)
 	cancelClose()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the owned OpenCode service shutdown could not be established")
@@ -382,13 +376,11 @@ func (manager *NativeManager) releaseOpenCode(ctx context.Context, request Mutat
 }
 
 func effectiveOpenCodeSettings(session managedopencode.Session, profile config.Profile) store.Settings {
-	model, effort := profile.Model, profile.ReasoningEffort
-	var effortPointer *string
-	if effort != "" {
-		effortPointer = &effort
-	}
+	var modelPointer, effortPointer *string
+	var model, effort string
 	if session.Model != nil {
 		model = session.Model.ProviderID + "/" + session.Model.ID
+		modelPointer = &model
 		if session.Model.Variant != "" {
 			effort = session.Model.Variant
 			effortPointer = &effort
@@ -398,7 +390,7 @@ func effectiveOpenCodeSettings(session managedopencode.Session, profile config.P
 	}
 	sandbox := profile.Sandbox
 	observed := time.Now().UTC().Format(time.RFC3339Nano)
-	return store.Settings{Model: &model, ReasoningEffort: effortPointer, Sandbox: &sandbox, ObservedAt: &observed}
+	return store.Settings{Model: modelPointer, ReasoningEffort: effortPointer, Sandbox: &sandbox, ObservedAt: &observed}
 }
 
 func requestedOpenCodeSettings(profile config.Profile) store.Settings {
@@ -407,7 +399,7 @@ func requestedOpenCodeSettings(profile config.Profile) store.Settings {
 	if effort != "" {
 		effortPointer = &effort
 	}
-	return store.Settings{Model: &model, ReasoningEffort: effortPointer, Sandbox: &sandbox}
+	return store.Settings{Model: textPointer(model), ReasoningEffort: effortPointer, Sandbox: &sandbox}
 }
 
 func sameOpenCodeModel(observed, requested *managedopencode.ModelRef) bool {

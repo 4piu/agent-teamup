@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
@@ -30,18 +31,21 @@ func (manager *NativeManager) configureOpenCodeOptions(ctx context.Context, bind
 	stepCtx, cancelStep = boundedContext(ctx, configurationStepTimeout)
 	session, err := control.controller.GetSession(stepCtx, binding.NativeLocator)
 	cancelStep()
-	if err != nil || session.Model == nil {
-		return failure("state_unknown", "the exact OpenCode session model could not be established")
+	if err != nil {
+		return failure("state_unknown", "the exact OpenCode session could not be read")
 	}
-	effectiveModel := session.Model.ProviderID + "/" + session.Model.ID
-	var effectiveVariant *string
-	if session.Model.Variant != "" {
-		effectiveVariant = stringCopy(&session.Model.Variant)
+	var effectiveModel, effectiveVariant *string
+	if session.Model != nil {
+		model := session.Model.ProviderID + "/" + session.Model.ID
+		effectiveModel = &model
+		if session.Model.Variant != "" {
+			effectiveVariant = stringCopy(&session.Model.Variant)
+		}
 	}
 	result := operations.ConfigurationOptionsResult{
 		BindingID: binding.ID, Revision: binding.Revision, ObservedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		Requested: configurationPair(binding.RequestedSettings.Model, binding.RequestedSettings.ReasoningEffort),
-		Effective: configurationPair(&effectiveModel, effectiveVariant),
+		Effective: configurationPair(effectiveModel, effectiveVariant),
 		Models:    openCodeConfigurationModels(models),
 	}
 
@@ -83,10 +87,14 @@ func (manager *NativeManager) configureOpenCode(ctx context.Context, request Con
 	stepCtx, cancelStep = boundedContext(ctx, configurationStepTimeout)
 	session, err := control.controller.GetSession(stepCtx, current.NativeLocator)
 	cancelStep()
-	if err != nil || session.Model == nil {
-		return failure("state_unknown", "the exact OpenCode session model could not be established")
+	if err != nil || session.ID != current.NativeLocator {
+		return failure("state_unknown", "the exact OpenCode session could not be established")
 	}
-	target, targetRef, targetErr := openCodeConfigureTarget(current.RequestedSettings, request.Input, models)
+	if current.RequestedSettings.Sandbox == nil {
+		return failure("state_unknown", "the worker's non-model policy could not be established")
+	}
+	base := effectiveOpenCodeSettings(session, config.Profile{Sandbox: *current.RequestedSettings.Sandbox})
+	target, targetRef, targetErr := openCodeConfigureTarget(base, request.Input, models)
 	if targetErr != nil {
 		return failure("unsupported_configuration", targetErr.Error())
 	}
@@ -128,8 +136,8 @@ func (manager *NativeManager) configureOpenCode(ctx context.Context, request Con
 	stepCtx, cancelStep = boundedContext(ctx, configurationStepTimeout)
 	observed, err := control.controller.GetSession(stepCtx, binding.NativeLocator)
 	cancelStep()
-	if err != nil || observed.Model == nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "state_unknown", "the exact OpenCode session model could not be confirmed before configuration")
+	if err != nil || observed.ID != binding.NativeLocator {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "state_unknown", "the exact OpenCode session could not be confirmed before configuration")
 	}
 	if !sameOpenCodeModel(observed.Model, &targetRef) {
 		if err = manager.store.Advance(ctx, request.CommandID, "reserved", "settings_update_requested"); err != nil {
@@ -199,11 +207,11 @@ func openCodeConfigurationModels(models []managedopencode.ModelOption) []operati
 }
 
 func openCodeConfigureTarget(current store.Settings, input operations.ConfigureInput, models []managedopencode.ModelOption) (store.Settings, managedopencode.ModelRef, error) {
-	if current.Model == nil || current.Sandbox == nil {
-		return store.Settings{}, managedopencode.ModelRef{}, errors.New("the binding's requested settings are incomplete")
+	if (current.Model == nil && input.Model == nil) || current.Sandbox == nil {
+		return store.Settings{}, managedopencode.ModelRef{}, errors.New("the current native settings cannot supply the omitted Configure values")
 	}
 	target := cloneSettings(current)
-	modelChanged := input.Model != nil && *input.Model != *current.Model
+	modelChanged := input.Model != nil && (current.Model == nil || *input.Model != *current.Model)
 	if input.Model != nil {
 		target.Model = stringCopy(input.Model)
 	}

@@ -101,12 +101,12 @@ func (manager *NativeManager) selectedProfile(harnessID, profileID string, model
 		}
 		profile.ReasoningEffort = *effort
 	}
-	if !fromPreset && (adapter == config.ClaudeAdapterID || adapter == config.CopilotAdapterID) {
+	if (adapter == config.ClaudeAdapterID || adapter == config.CopilotAdapterID) && profile.Model == "" && profile.ReasoningEffort == "" {
 		// No model/effort flags: the harness selects its own defaults. The
 		// requested pair remains unobserved (null) on the binding.
 		return profile, profileID, nil
 	}
-	if enrollment && !fromPreset && (adapter == config.CodexAdapterID || adapter == config.OpenCodeAdapterID) {
+	if enrollment {
 		// Exact native resolution supplies the conversation's settings before
 		// any binding or resume effect. Request selections, if present, are
 		// checked against that observation in the adapter's enrollment path.

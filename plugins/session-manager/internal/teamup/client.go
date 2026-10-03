@@ -71,6 +71,101 @@ type Client struct {
 	http     *http.Client
 }
 
+// ControlOwner is the exact native-writer claim, independent of MCP presence.
+// Release callers retain this tuple rather than reading a newer acquisition.
+type ControlOwner struct {
+	ControlMode        string `json:"control_mode"`
+	ServiceID          string `json:"service_id"`
+	EnablementRevision int64  `json:"enablement_revision"`
+	BindingID          string `json:"binding_id"`
+	AcquisitionID      string `json:"acquisition_id"`
+	Revision           int64  `json:"revision"`
+}
+
+type ControlOwnerResult struct {
+	MemberID string        `json:"member_id"`
+	Owner    *ControlOwner `json:"owner"`
+}
+
+// ManagedContext is transient private connector bootstrap authority. It is
+// never a profile, stored credential, prompt, or ordinary diagnostic payload.
+type ManagedContext struct {
+	SessionHandle    string       `json:"session_handle"`
+	SubjectNamespace string       `json:"subject_namespace"`
+	SubjectValue     string       `json:"subject_value"`
+	Owner            ControlOwner `json:"owner"`
+}
+
+func (client *Client) ManagedContext(namespace, subject string, owner ControlOwner) ManagedContext {
+	return ManagedContext{SessionHandle: client.document.SessionHandle, SubjectNamespace: namespace, SubjectValue: subject, Owner: owner}
+}
+
+type ClaimControlOwnerRequest struct {
+	SubjectNamespace string  `json:"subject_namespace"`
+	SubjectValue     string  `json:"subject_value"`
+	DisplayName      string  `json:"display_name"`
+	Description      *string `json:"description"`
+	BindingID        string  `json:"binding_id"`
+	AcquisitionID    string  `json:"acquisition_id"`
+	ExpectedRevision int64   `json:"expected_revision"`
+}
+
+func (client *Client) InspectControlOwner(ctx context.Context, namespace, subject string) (ControlOwnerResult, error) {
+	body, err := json.Marshal(map[string]string{"subject_namespace": namespace, "subject_value": subject})
+	if err != nil {
+		return ControlOwnerResult{}, err
+	}
+	return client.controlOwnerRequest(ctx, "inspect", body)
+}
+
+func (client *Client) ClaimControlOwner(ctx context.Context, request ClaimControlOwnerRequest) (ControlOwnerResult, error) {
+	if request.ExpectedRevision < 0 || request.BindingID == "" || request.AcquisitionID == "" {
+		return ControlOwnerResult{}, errors.New("invalid native control claim")
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		return ControlOwnerResult{}, err
+	}
+	result, err := client.controlOwnerRequest(ctx, "claim", body)
+	if err == nil && (result.Owner == nil || result.Owner.ControlMode != "managed" || result.Owner.ServiceID != client.document.ServiceID ||
+		result.Owner.BindingID != request.BindingID || result.Owner.AcquisitionID != request.AcquisitionID || result.Owner.Revision != request.ExpectedRevision+1) {
+		return ControlOwnerResult{}, errors.New("Teamup returned a different native control claim")
+	}
+	return result, err
+}
+
+func (client *Client) ReleaseControlOwner(ctx context.Context, memberID string, owner ControlOwner) (ControlOwnerResult, error) {
+	body, err := json.Marshal(struct {
+		MemberID           string `json:"member_id"`
+		ServiceID          string `json:"service_id"`
+		EnablementRevision int64  `json:"enablement_revision"`
+		BindingID          string `json:"binding_id"`
+		AcquisitionID      string `json:"acquisition_id"`
+		Revision           int64  `json:"revision"`
+	}{memberID, owner.ServiceID, owner.EnablementRevision, owner.BindingID, owner.AcquisitionID, owner.Revision})
+	if err != nil {
+		return ControlOwnerResult{}, err
+	}
+	result, err := client.controlOwnerRequest(ctx, "release", body)
+	if err == nil && (result.MemberID != memberID || result.Owner == nil || result.Owner.ControlMode != "byoc" || result.Owner.ServiceID != owner.ServiceID ||
+		result.Owner.EnablementRevision != owner.EnablementRevision || result.Owner.BindingID != owner.BindingID || result.Owner.AcquisitionID != owner.AcquisitionID || result.Owner.Revision != owner.Revision) {
+		return ControlOwnerResult{}, errors.New("Teamup returned a different released native control claim")
+	}
+	return result, err
+}
+
+func (client *Client) controlOwnerRequest(ctx context.Context, action string, body []byte) (ControlOwnerResult, error) {
+	var result ControlOwnerResult
+	if err := client.request(ctx, http.MethodPost, "/v1/managed/control-owners:"+action, body, http.StatusOK, &result); err != nil {
+		return ControlOwnerResult{}, err
+	}
+	if result.Owner != nil && (result.MemberID == "" || (result.Owner.ControlMode != "managed" && result.Owner.ControlMode != "byoc") ||
+		result.Owner.ServiceID == "" || result.Owner.EnablementRevision < 1 || result.Owner.BindingID == "" || result.Owner.AcquisitionID == "" || result.Owner.Revision < 1) {
+		return ControlOwnerResult{}, errors.New("Teamup returned an invalid native control owner")
+	}
+	return result, nil
+}
+
 // DeliveryFence is the core's durable native-delivery admission state for
 // one managed room member.
 type DeliveryFence struct {
@@ -86,7 +181,7 @@ type deliveryFenceEnvelope struct {
 
 func (client *Client) DeliveryFence(ctx context.Context, memberID string) (DeliveryFence, error) {
 	var result deliveryFenceEnvelope
-	err := client.request(ctx, http.MethodGet, managedFencePath(memberID, "/delivery-fence"), nil, http.StatusOK, &result)
+	err := client.request(ctx, http.MethodGet, memberFencePath(memberID, "/delivery-fence"), nil, http.StatusOK, &result)
 	if err != nil {
 		return DeliveryFence{}, err
 	}
@@ -106,14 +201,14 @@ func (client *Client) ReleaseDeliveries(ctx context.Context, memberID string, ex
 // of the new token is a barrier against a delayed old release request.
 func (client *Client) RecoverDeliveries(ctx context.Context, memberID string, originalRevision int64, originalToken, recoveryToken string) (DeliveryFence, error) {
 	if originalRevision < 1 || originalToken == "" || recoveryToken == "" || originalToken == recoveryToken {
-		return DeliveryFence{}, errors.New("invalid managed recovery fence request")
+		return DeliveryFence{}, errors.New("invalid member recovery fence request")
 	}
 	body, err := json.Marshal(map[string]any{"expected_revision": originalRevision, "operation_token": originalToken, "recovery_token": recoveryToken})
 	if err != nil {
 		return DeliveryFence{}, err
 	}
 	var result deliveryFenceEnvelope
-	err = client.request(ctx, http.MethodPost, managedFencePath(memberID, ":recover-deliveries"), body, http.StatusOK, &result)
+	err = client.request(ctx, http.MethodPost, memberFencePath(memberID, ":recover-deliveries"), body, http.StatusOK, &result)
 	if err != nil {
 		return DeliveryFence{}, err
 	}
@@ -122,27 +217,27 @@ func (client *Client) RecoverDeliveries(ctx context.Context, memberID string, or
 
 func (client *Client) changeDeliveryFence(ctx context.Context, memberID, action string, expectedRevision int64, token string) (DeliveryFence, error) {
 	if expectedRevision < 0 || token == "" {
-		return DeliveryFence{}, errors.New("invalid managed delivery fence request")
+		return DeliveryFence{}, errors.New("invalid member delivery fence request")
 	}
 	body, err := json.Marshal(map[string]any{"expected_revision": expectedRevision, "operation_token": token})
 	if err != nil {
 		return DeliveryFence{}, err
 	}
 	var result deliveryFenceEnvelope
-	err = client.request(ctx, http.MethodPost, managedFencePath(memberID, ":"+action), body, http.StatusOK, &result)
+	err = client.request(ctx, http.MethodPost, memberFencePath(memberID, ":"+action), body, http.StatusOK, &result)
 	if err != nil {
 		return DeliveryFence{}, err
 	}
 	return result.Fence, validateDeliveryFence(memberID, result.Fence)
 }
 
-func managedFencePath(memberID, suffix string) string {
-	return "/v1/managed/members/" + url.PathEscape(memberID) + suffix
+func memberFencePath(memberID, suffix string) string {
+	return "/v1/members/" + url.PathEscape(memberID) + suffix
 }
 
 func validateDeliveryFence(memberID string, fence DeliveryFence) error {
 	if fence.MemberID != memberID || fence.Revision < 0 || (fence.State != "released" && fence.State != "fenced") {
-		return errors.New("Teamup API returned an invalid managed delivery fence")
+		return errors.New("Teamup API returned an invalid member delivery fence")
 	}
 	return nil
 }

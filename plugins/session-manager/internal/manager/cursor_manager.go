@@ -16,6 +16,7 @@ import (
 )
 
 func (manager *NativeManager) spawnCursor(ctx context.Context, request SpawnRequest, profile config.Profile) service.Outcome {
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	profile, err := manager.cursorRuntime.Prepare(profile)
 	if err != nil {
 		return failure("setup_required", "the Cursor and Teamup executables could not be resolved")
@@ -55,11 +56,14 @@ func (manager *NativeManager) spawnCursor(ctx context.Context, request SpawnRequ
 	controllerRetained := false
 	defer func() {
 		if !controllerRetained {
-			_ = controller.Close(context.Background())
+			acquisition.close(controller)
 		}
 	}()
 	if !capabilities.LoadSession || !capabilities.HTTPMCP {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", "Cursor ACP did not advertise exact load and HTTP MCP support")
+	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "thread_start_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Cursor creation boundary could not be recorded")
@@ -75,6 +79,15 @@ func (manager *NativeManager) spawnCursor(ctx context.Context, request SpawnRequ
 	cancelPersist()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the created Cursor conversation could not be durably recorded")
+	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
+	if err = bridge.SetManagedContext(acquisition.context); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
 	}
 	configured, err := manager.configureCursor(ctx, controller, bridge, profile, session)
 	if err != nil {
@@ -99,12 +112,14 @@ func (manager *NativeManager) spawnCursor(ctx context.Context, request SpawnRequ
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainCursorControl(done.ID, &managedCursorControl{controller: controller, bridge: bridge})
+	manager.retainCursorControl(done.ID, &managedCursorControl{controller: controller, bridge: bridge, owner: acquisition.owner, exit: &acquisition.exit})
 	controllerRetained, bridgeRetained = true, true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
 func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRequest, profile config.Profile) service.Outcome {
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
+	profile.Model, profile.ReasoningEffort = "", ""
 	profile, err := manager.cursorRuntime.Prepare(profile)
 	if err != nil {
 		return failure("setup_required", "the Cursor and Teamup executables could not be resolved")
@@ -116,7 +131,7 @@ func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRe
 	controllerRetained := false
 	defer func() {
 		if !controllerRetained {
-			_ = controller.Close(context.Background())
+			acquisition.close(controller)
 		}
 	}()
 	if !capabilities.LoadSession || !capabilities.HTTPMCP {
@@ -155,6 +170,15 @@ func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRe
 			cancel()
 		}
 	}()
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
+	if err = bridge.SetManagedContext(acquisition.context); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
 		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "internal_error", "the Cursor resume boundary could not be recorded")
 	}
@@ -167,10 +191,7 @@ func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRe
 	if loaded.ID != session.ID {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "Cursor returned a different native conversation after exact resume")
 	}
-	configured, err := manager.configureCursor(ctx, controller, bridge, profile, loaded)
-	if err != nil {
-		return manager.finishCursorNativeError(ctx, request.CommandID, err)
-	}
+	configured := loaded
 	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact Cursor resume result could not be recorded")
 	}
@@ -193,12 +214,13 @@ func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRe
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainCursorControl(done.ID, &managedCursorControl{controller: controller, bridge: bridge})
+	manager.retainCursorControl(done.ID, &managedCursorControl{controller: controller, bridge: bridge, owner: acquisition.owner, exit: &acquisition.exit})
 	controllerRetained, bridgeRetained = true, true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
 func (manager *NativeManager) acquireCursor(ctx context.Context, request MutationRequest) service.Outcome {
+	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
 		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
@@ -214,10 +236,7 @@ func (manager *NativeManager) acquireCursor(ctx context.Context, request Mutatio
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored Cursor worker profile is invalid")
 	}
 	profile.Workspace = manager.config.Workspace
-	if binding.RequestedSettings.Model == nil || binding.RequestedSettings.ReasoningEffort == nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored Cursor settings are incomplete")
-	}
-	profile.Model, profile.ReasoningEffort = *binding.RequestedSettings.Model, *binding.RequestedSettings.ReasoningEffort
+	profile.Model, profile.ReasoningEffort = "", ""
 	profile, err = manager.cursorRuntime.Prepare(profile)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the Cursor and Teamup executables are unavailable")
@@ -241,11 +260,20 @@ func (manager *NativeManager) acquireCursor(ctx context.Context, request Mutatio
 	controllerRetained := false
 	defer func() {
 		if !controllerRetained {
-			_ = controller.Close(context.Background())
+			acquisition.close(controller)
 		}
 	}()
 	if !capabilities.LoadSession || !capabilities.HTTPMCP {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", "Cursor ACP did not advertise exact load and HTTP MCP support")
+	}
+	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+	}
+	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
+	if err = bridge.SetManagedContext(acquisition.context); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Cursor resume boundary could not be recorded")
@@ -259,10 +287,8 @@ func (manager *NativeManager) acquireCursor(ctx context.Context, request Mutatio
 	if session.ID != binding.NativeLocator {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "Cursor resumed a different native conversation")
 	}
-	configured, err := manager.configureCursor(ctx, controller, bridge, profile, session)
-	if err != nil {
-		return manager.finishCursorNativeError(ctx, request.CommandID, err)
-	}
+	// LoadSession returns current native defaults; exact resume has no settings effect.
+	configured := session
 	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact Cursor resume result could not be recorded")
 	}
@@ -288,7 +314,7 @@ func (manager *NativeManager) acquireCursor(ctx context.Context, request Mutatio
 	if err != nil {
 		return terminalPersistenceFailure(err)
 	}
-	manager.retainCursorControl(done.ID, &managedCursorControl{controller: controller, bridge: bridge})
+	manager.retainCursorControl(done.ID, &managedCursorControl{controller: controller, bridge: bridge, owner: acquisition.owner, exit: &acquisition.exit})
 	controllerRetained, bridgeRetained = true, true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
@@ -335,7 +361,7 @@ func (manager *NativeManager) releaseCursor(ctx context.Context, request Mutatio
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Cursor controller stop boundary could not be recorded")
 	}
 	closeCtx, cancelClose = boundedContext(ctx, releaseStepTimeout)
-	err = control.controller.Close(closeCtx)
+	err = manager.closeCapturedNative(closeCtx, control.controller, control.owner, control.exit)
 	cancelClose()
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the owned Cursor controller shutdown could not be established")
@@ -511,17 +537,21 @@ func (manager *NativeManager) finishCursorNativeError(ctx context.Context, comma
 }
 
 func effectiveCursorSettings(profile config.Profile, observed cursoracp.Session) store.Settings {
-	if !cursorSettingsMatch(observed, profile.Model, profile.ReasoningEffort) {
-		return store.Settings{}
-	}
 	observedAt := time.Now().UTC().Format(time.RFC3339Nano)
-	model, effort, sandbox := profile.Model, profile.ReasoningEffort, profile.Sandbox
-	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, ObservedAt: &observedAt}
+	model, _ := observed.Models["currentModelId"].(string)
+	var effort string
+	for _, option := range observed.ConfigOptions {
+		if option["id"] == "effort" {
+			effort, _ = option["currentValue"].(string)
+		}
+	}
+	sandbox := profile.Sandbox
+	return store.Settings{Model: textPointer(model), ReasoningEffort: textPointer(effort), Sandbox: &sandbox, ObservedAt: &observedAt}
 }
 
 func requestedCursorSettings(profile config.Profile) store.Settings {
 	model, effort, sandbox := profile.Model, profile.ReasoningEffort, profile.Sandbox
-	return store.Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox}
+	return store.Settings{Model: textPointer(model), ReasoningEffort: textPointer(effort), Sandbox: &sandbox}
 }
 
 func decodeCursorProfileSnapshot(raw json.RawMessage) (config.Profile, error) {

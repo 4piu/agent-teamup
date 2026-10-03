@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -11,10 +12,12 @@ import (
 // briefly resume an exact recorded conversation to read durable evidence, but
 // never sends input, restores a worker online, or creates a conversation.
 func (manager *NativeManager) ReconcileRestart(ctx context.Context) error {
+	manager.reconcileControlCleanup(ctx)
 	affected, err := manager.store.BeginRestartReconciliation(ctx)
 	if err != nil {
 		return err
 	}
+	manager.reconcileNativeProcesses(ctx)
 	for {
 		journals, listErr := manager.store.ListIncompleteJournals(ctx, 1000)
 		if listErr != nil {
@@ -90,18 +93,36 @@ func (manager *NativeManager) ReconcileRestart(ctx context.Context) error {
 		if current.PauseState != "none" {
 			continue
 		}
-		if current.ActiveCommandID == "" && current.ControllerState == "unknown" {
+		if current.ActiveCommandID == "" && current.ControllerState == "unknown" && (current.ControlOwner == nil || current.ControlOwner.ControlMode == "byoc") {
+			record, recorded, processErr := manager.store.NativeProcess(ctx, current.ID)
+			if processErr != nil || (recorded && !record.Exited) {
+				continue
+			}
+			if recorded {
+				if _, reconcileErr := manager.store.ReconcileRecordedControllerAbsent(ctx, current.ID, current.Revision, record.AcquisitionID); reconcileErr != nil {
+					return reconcileErr
+				}
+				continue
+			}
 			if _, reconcileErr := manager.store.ReconcileControllerAbsent(ctx, current.ID, current.Revision, store.EvidenceOwnedProcessAbsent); reconcileErr != nil {
 				return reconcileErr
 			}
 		}
 	}
+	manager.reconcileNativeProcesses(ctx)
 	return nil
 }
 
 func (manager *NativeManager) restartDisposition(ctx context.Context, journal store.Journal, binding store.Binding) (store.Evidence, store.Patch) {
 	if journal.Operation == "controller.release" {
-		return store.EvidenceSuccess, store.Patch{}
+		return store.EvidenceUnknown, restartFailurePatch("state_unknown", "the manager restarted without verified native controller termination")
+	}
+	if binding.PendingControlClaim != nil || (binding.ControlOwner != nil && binding.ControlOwner.ControlMode == "managed") {
+		patch := restartFailurePatch("state_unknown", "the prior native writer's termination has not been verified")
+		if journal.Operation == "worker.configure" && journal.Phase != "reserved" {
+			patch.ClearEffectiveSettings = true
+		}
+		return store.EvidenceUnknown, patch
 	}
 	if journal.Phase == "reserved" {
 		patch := restartFailurePatch("manager_restarted", "the manager stopped before submitting the native operation")
@@ -113,7 +134,7 @@ func (manager *NativeManager) restartDisposition(ctx context.Context, journal st
 	if journal.Operation == "worker.configure" {
 		patch := restartFailurePatch("state_unknown", "the manager stopped after the native settings update may have taken effect")
 		patch.ClearEffectiveSettings = true
-		patch.ConfigureControllerAbsent = true
+		patch.ConfigureControllerAbsent = binding.ControlOwner == nil || binding.ControlOwner.ControlMode == "byoc"
 		return store.EvidenceUnknown, patch
 	}
 	if journal.Operation != "worker.spawn" && journal.Operation != "worker.enroll" {
@@ -135,11 +156,12 @@ func (manager *NativeManager) restartDisposition(ctx context.Context, journal st
 }
 
 func (manager *NativeManager) reconcileAttachedCreation(ctx context.Context, journal store.Journal, binding store.Binding) (store.Evidence, store.Patch) {
-	profile, expectedAccount, err := decodeProfileSnapshot(binding.ProfileSnapshot)
+	profile, _, err := decodeProfileSnapshot(binding.ProfileSnapshot)
 	if err != nil {
 		return store.EvidenceUnknown, restartFailurePatch("context_mismatch", "the stored worker profile cannot reconcile the partial worker creation")
 	}
 	profile.Workspace = manager.config.Workspace
+	profile.Model, profile.ReasoningEffort = "", ""
 	profile, err = manager.runtime.Prepare(profile)
 	if err != nil {
 		return store.EvidenceUnknown, restartFailurePatch("setup_required", "the pinned worker executables are unavailable for reconciliation")
@@ -162,16 +184,6 @@ func (manager *NativeManager) reconcileAttachedCreation(ctx context.Context, jou
 		outcome := preEffectOutcome(err)
 		return store.EvidenceUnknown, restartFailurePatch(outcome.Code, outcome.Summary)
 	}
-	if preflight.AccountContext != expectedAccount {
-		return store.EvidenceUnknown, restartFailurePatch("context_mismatch", "the provider account cannot inspect the pinned worker context")
-	}
-	resumeCtx, cancelResume := boundedContext(ctx, controllerStartupTimeout)
-	observation, err := controller.Resume(resumeCtx, resumeOptions(profile, binding.NativeLocator, nil))
-	cancelResume()
-	if err != nil {
-		_, code, summary := classifyNativeEffect(err)
-		return store.EvidenceUnknown, restartFailurePatch(code, summary)
-	}
 	readCtx, cancelRead := boundedContext(ctx, controllerStartupTimeout)
 	thread, err := controller.Read(readCtx, binding.NativeLocator, true)
 	cancelRead()
@@ -182,7 +194,8 @@ func (manager *NativeManager) reconcileAttachedCreation(ctx context.Context, jou
 	if err != nil || !found {
 		return store.EvidenceUnknown, restartFailurePatch("state_unknown", "the durable onboarding correlation could not be proven")
 	}
-	settings := effectiveSettings(observation, preflight.AccountContext)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	settings := store.Settings{Model: stringCopy(thread.Model), ReasoningEffort: stringCopy(thread.ReasoningEffort), Sandbox: textPointer(profile.Sandbox), AccountContext: textPointer(preflight.AccountContext), ObservedAt: &now}
 	member := binding.MemberID
 	if turn.Status == "completed" && thread.Status.Type == "idle" {
 		return store.EvidenceSuccess, store.Patch{MemberID: &member, EffectiveSettings: &settings, RecoveredControllerAbsent: true}

@@ -40,7 +40,7 @@ func TestFreshBindingSchemaHasNoWorkspaceAndOldVersionFailsClosed(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`PRAGMA user_version=5`); err != nil {
+	if _, err := db.Exec(`PRAGMA user_version=6`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -211,12 +211,10 @@ func TestEnrollCompletionUsesExistingEvidencePathWithoutLeakingLocator(t *testin
 	observedAt := "2026-09-21T12:00:00Z"
 	effective := request.RequestedSettings
 	effective.ObservedAt = &observedAt
-	wrongModel := "luna"
-	wrongEffective := effective
-	wrongEffective.Model = &wrongModel
-	if _, err = s.Complete(context.Background(), request.CommandID, "succeeded", Patch{EffectiveSettings: &wrongEffective}); !errors.Is(err, ErrUnsafeState) {
-		t.Fatalf("accepted mismatched native settings observation: %v", err)
-	}
+	// Enrollment observes current native defaults, which may differ from
+	// historical request metadata; it is not a Configure effect.
+	currentModel := "luna"
+	effective.Model = &currentModel
 	done, err := s.Complete(context.Background(), request.CommandID, "succeeded", Patch{EffectiveSettings: &effective})
 	if err != nil {
 		t.Fatal(err)
@@ -696,15 +694,16 @@ func TestLiveObservationReconcilesVolatileAxesWithoutChangingIdentityOrIntent(t 
 	}
 }
 
-func TestLiveObservationRejectsIncompleteReservedAndReleasedBindings(t *testing.T) {
+func TestLiveObservationRejectsMalformedReservedAndReleasedBindings(t *testing.T) {
 	s := testStore(t, testProjectID)
 	binding := managed(t, s, "cmd_live_observation_guards")
 	model, effort, sandbox := "terra", "medium", "danger-full-access"
 	observedAt := "2026-09-22T13:00:00Z"
-	incomplete := Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox, ObservedAt: &observedAt}
+	incomplete := Settings{Model: &model, ReasoningEffort: &effort, Sandbox: &sandbox}
 	if _, err := s.ReconcileLiveObservation(context.Background(), binding.ID, binding.Revision, "idle", &incomplete); err == nil {
-		t.Fatal("incomplete effective settings observation was accepted")
+		t.Fatal("effective settings without an observation timestamp were accepted")
 	}
+	incomplete.ObservedAt = &observedAt
 	if _, err := s.ReconcileLiveObservation(context.Background(), binding.ID, binding.Revision, "unknown", &incomplete); err == nil {
 		t.Fatal("unknown observation retained partial settings")
 	}

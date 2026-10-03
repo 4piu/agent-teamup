@@ -54,16 +54,25 @@ The server does not own BYOC harness liveness. If a pinned native conversation
 cannot be resumed, that must be reported as a failure; do not silently attach a
 new conversation under the old member identity.
 
-With session manager enabled, an unexpected manager or server loss triggers an
-attempt to reacquire each managed worker that was meant to be running. Teamup
-uses that worker's recorded native conversation; it does not start a replacement
-conversation under the old identity. If the exact conversation cannot be
-reacquired, find its binding with `teamup worker list`, then inspect
-`teamup worker show BINDING --json` for availability and the last failure. A
-worker deliberately paused or stopped is not
-automatically resumed. If a Resume result is uncertain, deliveries stay
-blocked while the manager checks the exact binding; inspect it again before
-sending new work.
+With [session manager](plugins.md#session-manager) enabled, a restarted manager
+checks the saved native process ID, start time, boot identity, and owned process
+group. Once it verifies that the previous controller and its group are gone,
+it releases that controller's ownership. Teamup does not yet automatically
+resume previously running workers. Inspect the binding, then explicitly resume
+its same recorded native conversation after old-controller absence is verified:
+
+```sh
+teamup worker list
+teamup worker show BINDING --json
+teamup worker resume BINDING --yes
+```
+
+A still-running process or group, or unreadable process evidence, keeps the
+worker unavailable; `show --json` includes the reason. A crash before the
+process identity was durably saved may also leave recovery unavailable,
+including during Claude resume startup. Resume does not create a replacement
+conversation or replay an uncertain task. If its result is uncertain, inspect
+the worker and native conversation before sending new work.
 
 ## Stop deliberately
 

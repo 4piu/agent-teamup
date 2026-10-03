@@ -37,6 +37,7 @@ func TestReleasedCodexBindingReacquiresFromCurrentRoomAfterMove(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			firstManager.SetControlOwnerClient(newFakeControlOwnerClient())
 			created := successfulProjection(t, firstManager.Spawn(context.Background(), SpawnRequest{
 				CommandID: "cmd_relocation_spawn", InputDigest: testDigest(move + "-spawn"),
 				Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
@@ -76,6 +77,7 @@ func TestReleasedCodexBindingReacquiresFromCurrentRoomAfterMove(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			secondManager.SetControlOwnerClient(firstManager.owners)
 			defer secondManager.CloseOwned(context.Background())
 			if err := secondManager.ReconcileRestart(context.Background()); err != nil {
 				t.Fatal(err)

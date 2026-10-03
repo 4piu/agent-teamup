@@ -13,6 +13,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 const copilotFixtureSession = "33333333-3333-4333-8333-333333333333"
@@ -80,6 +81,7 @@ func (controller *fakeCopilotController) Close(context.Context) error {
 }
 
 type fakeCopilotBridge struct {
+	managed   *teamup.ManagedContext
 	sessionID string
 	memberID  string
 	done      chan struct{}
@@ -90,6 +92,9 @@ func (bridge *fakeCopilotBridge) MCPServer() copilotacp.MCPServer {
 	return copilotacp.MCPServer{Type: "http", Name: "teamup", URL: "http://127.0.0.1:54321/mcp", Headers: []copilotacp.HTTPHeader{{Name: "Authorization", Value: "Bearer fixture"}}}
 }
 func (bridge *fakeCopilotBridge) Bind(sessionID string, _ copilotbridge.PromptController) error {
+	if bridge.managed == nil || bridge.managed.SubjectValue != sessionID {
+		return context.Canceled
+	}
 	bridge.sessionID = sessionID
 	return nil
 }
@@ -192,7 +197,7 @@ func TestCopilotManagerKeepsTwoLiveBindingsIsolated(t *testing.T) {
 	first := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("copilot-isolation-first"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"},
 	}))
-	runtime.nextMember = "mem_copilot_second"
+	runtime.nextMember = nativeMember2
 	second := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
 		CommandID: "cmd_copilot_isolation_second", InputDigest: testDigest("copilot-isolation-second"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"},
 	}))
@@ -324,6 +329,7 @@ func copilotManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeCop
 	if err != nil {
 		t.Fatal(err)
 	}
+	manager.SetControlOwnerClient(newFakeControlOwnerClient())
 	return manager, state, runtime
 }
 

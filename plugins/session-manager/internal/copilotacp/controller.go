@@ -67,6 +67,14 @@ type Controller struct {
 	acceptedNotifications map[string]bool
 }
 
+// ProcessID returns the launched native controller's PID, or zero before launch.
+func (controller *Controller) ProcessID() int {
+	if controller == nil || controller.cmd == nil || controller.cmd.Process == nil {
+		return 0
+	}
+	return controller.cmd.Process.Pid
+}
+
 func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	if options.Executable == "" || !filepath.IsAbs(options.Directory) || filepath.Clean(options.Directory) != options.Directory {
 		return nil, errors.New("executable and canonical absolute launch directory are required")

@@ -13,6 +13,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexdriver"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/google/uuid"
 )
 
@@ -161,6 +162,9 @@ type localCodexControl struct {
 
 func (control *localCodexControl) Lifecycle() ProxyLifecycle { return control.lifecycle }
 func (control *localCodexControl) DriverPath() string        { return control.driver.Path() }
+func (control *localCodexControl) SetManagedContext(managed teamup.ManagedContext) error {
+	return control.driver.SetManagedContext(managed)
+}
 func (control *localCodexControl) Bind(controller CodexController, threadID string) error {
 	return control.deferred.Bind(controller, threadID)
 }

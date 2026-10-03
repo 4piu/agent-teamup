@@ -144,7 +144,7 @@ func TestCursorManagerSpawnReleaseAcquireExactSession(t *testing.T) {
 		CommandID: "cmd_cursor_acquire", InputDigest: testDigest("cursor-acquire"), Operation: "controller.acquire",
 		Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: released.Revision},
 	}))
-	if acquired.MemberID == nil || *acquired.MemberID != nativeMember || len(runtime.controllers) != 2 || len(runtime.controllers[1].loads) != 2 || runtime.controllers[1].loads[0] != cursorFixtureSession {
+	if acquired.MemberID == nil || *acquired.MemberID != nativeMember || len(runtime.controllers) != 2 || len(runtime.controllers[1].loads) != 1 || runtime.controllers[1].loads[0] != cursorFixtureSession {
 		t.Fatalf("acquired=%+v controllers=%+v", acquired, runtime.controllers)
 	}
 }
@@ -157,7 +157,7 @@ func TestCursorEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.T)
 		Input: operations.EnrollInput{HarnessID: "cursor", ProfileID: "cursor", NativeConversationID: reference},
 	}))
 	controller := runtime.controllers[0]
-	if managed.AdapterID != cursoracp.AdapterID || controller.resolveRef != "" || controller.newCalls != 0 || len(controller.loads) != 2 || controller.loads[0] != cursorFixtureSession || controller.prompts != 1 {
+	if managed.AdapterID != cursoracp.AdapterID || controller.resolveRef != "" || controller.newCalls != 0 || len(controller.loads) != 1 || controller.loads[0] != cursorFixtureSession || controller.prompts != 1 || controller.model != "" || controller.effort != "" {
 		t.Fatalf("managed=%+v controller=%+v", managed, controller)
 	}
 }
@@ -200,6 +200,7 @@ func cursorManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeCurs
 	if err != nil {
 		t.Fatal(err)
 	}
+	manager.SetControlOwnerClient(newFakeControlOwnerClient())
 	return manager, state, runtime
 }
 

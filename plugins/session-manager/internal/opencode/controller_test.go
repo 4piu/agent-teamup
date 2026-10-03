@@ -53,6 +53,9 @@ while IFS= read -r line; do :; done
 	if controller.URL() != "http://127.0.0.1:43123" {
 		t.Fatalf("url = %q", controller.URL())
 	}
+	if pid := controller.ProcessID(); pid <= 0 || pid != controller.cmd.Process.Pid {
+		t.Fatalf("native process identity=%d, want %d", pid, controller.cmd.Process.Pid)
+	}
 	select {
 	case <-controller.Done():
 		t.Fatal("owned server exited before controller close")

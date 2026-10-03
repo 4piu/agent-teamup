@@ -50,15 +50,15 @@ func TestLocalCodexControlBindsExactThreadAndServesSteerDriver(t *testing.T) {
 
 	response := executeCodexDriverRequest(t, control.DriverPath(), codexdriver.Request{
 		Version: codexdriver.ProtocolVersion, MethodID: codexdriver.SteerMethodID, BindingID: testBinding,
-		NativeThreadID: nativeThread, DeliveryID: "del_00000000000000000000000000", Text: "bounded correction",
+		NativeThreadID: nativeThread, InputID: "inp_00000000000000000000000000", Text: "bounded correction",
 	})
-	if response.Outcome != "succeeded" || response.ReceiptState != "steered" || response.ActiveTurnID != nativeTurn || controller.steerCalls != 1 || controller.steerThread != nativeThread || controller.steerTurn != nativeTurn || controller.steerCorrelation != response.DeliveryID || controller.steerText != "bounded correction" {
+	if response.Outcome != "succeeded" || response.ReceiptState != "steered" || response.ActiveTurnID != nativeTurn || controller.steerCalls != 1 || controller.steerThread != nativeThread || controller.steerTurn != nativeTurn || controller.steerCorrelation != response.InputID || controller.steerText != "bounded correction" {
 		t.Fatalf("response=%+v controller=%+v", response, controller)
 	}
 
 	wrong := executeCodexDriverRequest(t, control.DriverPath(), codexdriver.Request{
 		Version: codexdriver.ProtocolVersion, MethodID: codexdriver.SteerMethodID, BindingID: testBinding,
-		NativeThreadID: nativeThread2, DeliveryID: "del_00000000000000000000000004", Text: "wrong thread",
+		NativeThreadID: nativeThread2, InputID: "inp_00000000000000000000000004", Text: "wrong thread",
 	})
 	if wrong.Outcome != "failed" || wrong.Code != "native_not_executed" || controller.steerCalls != 1 {
 		t.Fatalf("wrong-thread response=%+v steer calls=%d", wrong, controller.steerCalls)
@@ -91,15 +91,15 @@ func TestLocalCodexControlServesStartTurnOnExactBoundThread(t *testing.T) {
 	request := codexdriver.Request{
 		Version: codexdriver.ProtocolVersion, MethodID: codexdriver.StartTurnMethodID,
 		BindingID: testBinding, NativeThreadID: nativeThread,
-		DeliveryID: "del_00000000000000000000000000", Text: "start managed work",
+		InputID: "inp_00000000000000000000000000", Text: "start managed work",
 	}
 	response := executeCodexDriverRequest(t, control.DriverPath(), request)
 	if response.Outcome != "succeeded" || response.ReceiptState != "turn_started" || response.ActiveTurnID != nativeTurn ||
-		native.onboardingCalls != 1 || native.correlation != request.DeliveryID {
+		native.onboardingCalls != 1 || native.correlation != request.InputID {
 		t.Fatalf("response=%+v native=%+v", response, native)
 	}
 	request.NativeThreadID = nativeThread2
-	request.DeliveryID = "del_00000000000000000000000004"
+	request.InputID = "inp_00000000000000000000000004"
 	wrong := executeCodexDriverRequest(t, control.DriverPath(), request)
 	if wrong.Outcome != "failed" || wrong.Code != "native_not_executed" || native.onboardingCalls != 1 {
 		t.Fatalf("wrong response=%+v native=%+v", wrong, native)

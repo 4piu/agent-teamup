@@ -82,7 +82,7 @@ func TestCandidateACPManagerLifecycleForFrozenRoster(t *testing.T) {
 				CommandID: "cmd_candidate_acquire", InputDigest: testDigest(adapter + "-acquire"), Operation: "controller.acquire",
 				Input: operations.MutationInput{BindingID: spawned.BindingID, ExpectedRevision: released.Revision},
 			}))
-			if acquired.MemberID == nil || *acquired.MemberID != nativeMember || runtime.authenticated != 2 || runtime.configured != 2 || len(runtime.controllers[1].loads) != 2 || runtime.controllers[1].loads[0] != copilotFixtureSession {
+			if acquired.MemberID == nil || *acquired.MemberID != nativeMember || runtime.authenticated != 2 || runtime.configured != 1 || len(runtime.controllers[1].loads) != 1 || runtime.controllers[1].loads[0] != copilotFixtureSession {
 				t.Fatalf("acquired=%+v runtime=%+v controller=%+v", acquired, runtime, runtime.controllers[1])
 			}
 		})
@@ -99,7 +99,7 @@ func TestCandidateACPManagerEnrollsExactDomainReference(t *testing.T) {
 				Input: operations.EnrollInput{HarnessID: "candidate", ProfileID: "candidate", NativeConversationID: reference},
 			}))
 			controller := runtime.controllers[0]
-			if managed.NativeConversationID == nil || *managed.NativeConversationID != reference || controller.resolveRef != "" || controller.newCalls != 0 || len(controller.loads) != 2 || runtime.configured != 1 {
+			if managed.NativeConversationID == nil || *managed.NativeConversationID != reference || controller.resolveRef != "" || controller.newCalls != 0 || len(controller.loads) != 1 || runtime.configured != 0 {
 				t.Fatalf("managed=%+v controller=%+v runtime=%+v", managed, controller, runtime)
 			}
 		})
@@ -204,6 +204,7 @@ func candidateACPManagerFixture(t *testing.T, adapter string, enabled bool) (*Na
 	if err != nil {
 		t.Fatal(err)
 	}
+	manager.SetControlOwnerClient(newFakeControlOwnerClient())
 	return manager, state, runtime
 }
 
