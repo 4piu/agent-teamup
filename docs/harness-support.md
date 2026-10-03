@@ -23,8 +23,8 @@ Symbols always include text so the matrix does not depend on color alone.
 
 | Harness | Existing chat (BYOC) | Native delivery evidence | Managed spawn/release | Pause / Stop task | Adopt existing chat | Exact managed reacquire | Model/effort changes |
 |---|---|---|---|---|---|---|---|
-| **Codex CLI `0.153.4` / `0.154.0` / `0.155.0-alpha.16.3`** | ✅ Room tools and stable root identity | ✅ Historical live queue/start/steer receipts; current routing fixture-tested | ✅ Live spawn, release, and reacquire | ◐ Native managed Pause/Stop/Resume tested; Web UI busy Stop not tested | ✅ Same conversation and room member | ✅ Same managed conversation and member, including after manager crash on `0.155.0-alpha.16.3` | ✅ Model and effort |
-| **Claude Code `2.1.281` managed**; **`2.1.277` / `2.1.278` / `2.1.280` existing chats** | ✅ Room tools and root-session identity | ◐ Historical native session/terminal input evidence; current routing fixture-tested | ✅ Live spawn, release, and reacquire on `2.1.281` | ◐ Pause implemented; live Pause test pending; Stop task not offered | ⬜ Not offered | ✅ Same conversation and member | ⬜ No live changes |
+| **Codex CLI `0.153.4` / `0.154.0` / `0.155.0-alpha.16.3` / `0.160.0`** | ✅ Room tools and stable root identity | ✅ Native queue/start/steer receipts on `0.160.0`; grouped-backlog routing fixture-tested | ✅ Live spawn, release, and reacquire | ◐ Native managed Pause/Stop/Resume tested; Web UI busy Stop not tested | ✅ Same conversation and room member | ✅ Same managed conversation and member; explicit reacquire after manager crash tested on `0.155.0-alpha.16.3`. Automatic crash recovery is fixture-tested, not live-native-tested. | ✅ Model and effort |
+| **Claude Code `2.1.281` managed**; **`2.1.277` / `2.1.278` / `2.1.280` existing chats** | ✅ Room tools and root-session identity | ◐ Historical native session/terminal input evidence; current routing fixture-tested | ✅ Historical live spawn/release on `2.1.281`; current cutover fixture-tested, live auth verification pending | ◐ Pause implemented; live Pause test pending; Stop task not offered | ⬜ Not offered | ✅ Historical live exact reacquire on `2.1.281`; current cutover fixture-tested, live auth verification pending | ⬜ No live changes |
 | **GitHub Copilot CLI `1.0.86`** | ✅ Project-extension room tools | ✅ Historical enqueue/prompt receipts; current routing fixture-tested | ✅ Live spawn, release, and reacquire | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ⬜ No live changes advertised by ACP |
 | **OpenCode `2.0.10`** | ✅ Persistent project-plugin room tools | ✅ Historical queue/steer/interrupt receipts; current routing fixture-tested | ◐ Automatic first launch still needs a live test | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ✅ Model and optional variant while idle |
 
@@ -55,15 +55,24 @@ that trust is required before it creates a conversation; review and trust the
 hook in Codex, then retry the launch.
 
 The managed setup has local tests and disposable live checks for Codex,
-Claude, and Copilot, but not yet for every harness installation. With
-Codex CLI `0.155.0-alpha.16.3` and a managed `gpt-5.6-luna`/low profile, a
-disposable real-core Web UI check confirmed that an idle room send starts a
-turn on the pinned conversation and that Pause/release works. The test room,
-native home, and processes were removed afterward. The native managed
-Pause/Stop/Resume sequence also passes with a test delivery fence. Busy Stop
-through the Web UI still needs a live check; Claude Pause also remains
-untested.
-A harness may still ask you to trust its project configuration. Claude cannot
+Claude, and Copilot, but not yet for every harness installation. A combined
+live check with Codex CLI `0.160.0` and `gpt-5.6-luna`/low passed managed spawn,
+priority steering, Stop task, Pause/Resume/release, Configure, BYOC queued
+input acceptance, and same-member identity through BYOC reconnect and exact
+conversation enrollment. A separate disposable real-core Web UI check with
+the same profile confirmed that a normal room send starts a turn on the pinned
+conversation and that Pause releases the controller while preserving that
+conversation and room member. Both checks cleaned up their native sessions
+and processes. Automatic crash recovery was separately verified in a
+model-free real-core process fixture, including normal and race runs; the live
+Codex checks did not exercise automatic crash recovery. Busy Stop through the
+Web UI still needs a live check; Claude Pause also remains untested.
+
+A Claude Code `2.1.281` Haiku/low BYOC check on 2026-10-03 was blocked by an
+authentication 403 before inference and used no model tokens. The managed
+workflow was not attempted because the same authentication was blocked, so
+current managed live verification remains pending. A harness may still ask
+you to trust its project configuration. Claude cannot
 yet adopt an existing conversation; Teamup rejects that request before starting
 native work. After its BYOC connector disconnects, enrolling the exact same
 Codex conversation for managed control retains its room member.

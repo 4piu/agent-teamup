@@ -157,7 +157,7 @@ effectful operations require confirmation unless --yes is supplied.
 			"list":      {"teamup worker list [--json]", "List current managed worker bindings and their state."},
 			"show":      {"teamup worker show [BINDING] [--json]", "Inspect one current binding. A terminal can select from a numbered list."},
 			"pause":     {"teamup worker pause [BINDING] [--yes] [--json]", "Pause one existing binding using its current manager revision. A terminal can select a binding."},
-			"resume":    {"teamup worker resume [BINDING] [--yes] [--json]", "Reacquire the pinned native conversation of one paused binding. This does not restart its interrupted turn."},
+			"resume":    {"teamup worker resume [BINDING] [--yes] [--json]", "Reacquire the pinned native conversation of a paused or released binding. This does not replay its interrupted turn."},
 			"stop-task": {"teamup worker stop-task [BINDING] [--yes] [--json]", "Stop the current task of a Codex worker while Pause is pausing. This is a separate action and does not dismiss the worker."},
 			"options":   {"teamup worker options [--harness ID] [--json]", "Ask the active session manager for observed harness, model, and effort choices without creating a conversation."},
 			"spawn":     {"teamup worker spawn [--harness ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]", "Create a pinned managed worker. Without --harness, a terminal presents selectable known choices."},

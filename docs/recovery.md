@@ -60,12 +60,24 @@ The server does not own BYOC harness liveness. If a pinned native conversation
 cannot be resumed, that must be reported as a failure; do not silently attach a
 new conversation under the old member identity.
 
-With [session manager](plugins.md#session-manager) enabled, a restarted manager
-checks saved native process identity and owned-process-group evidence. When it
-can verify the prior controller and group are gone, it releases that
-controller's ownership. Teamup does not automatically resume previously
-running workers. Inspect the binding, then explicitly resume its same recorded
-native conversation:
+With [session manager](plugins.md#session-manager) enabled, an unexpected
+server or manager loss can automatically reacquire an established running
+worker. The manager first checks the saved native process identity and
+owned-process-group evidence, confirms the old writer is gone, and verifies
+that the same enabled service still has authority to run it. It then reacquires
+the exact recorded native conversation and restores the same room member. This
+does not create a replacement conversation or repeat an uncertain task.
+
+Automatic recovery is suppressed by deliberate actions: `worker pause`,
+`server down` (including `--force`), and disabling the session-manager service.
+After the deliberate stop or pause is resolved, explicitly resume the paused
+or released binding to reacquire its same native conversation. Resume does not
+replay an interrupted turn. A missing process record, a surviving or
+unobservable process group, or an exact-conversation reacquire failure leaves
+the worker unavailable for inspection. The manager makes at most one
+automatic attempt for a lost acquisition; it does not keep retrying or
+substitute another conversation. Inspect the binding and, if appropriate,
+explicitly resume it:
 
 ```sh
 teamup worker list
@@ -76,10 +88,11 @@ teamup worker resume BINDING --yes
 A still-running process or group, or unreadable process evidence, keeps the
 worker unavailable; `show --json` includes the reason. If process identity
 was not saved before a crash (including some Claude resume-startup failures),
-the manager cannot establish that the old writer is gone and exact reacquire
-may remain unavailable. Recovery does not create a replacement conversation
-or replay an uncertain task. If its result is uncertain, inspect the worker
-and native conversation before sending new work.
+the manager cannot establish that the old writer is gone and will not take
+over. A failed or uncertain automatic attempt also remains visible rather than
+being repeated in the background. Explicit Resume targets the same native ID;
+if its result is uncertain, inspect the worker and native conversation before
+sending new work.
 
 ## Stop deliberately
 
@@ -149,8 +162,13 @@ interrupt-and-steer delivery that had crossed its native effect fence remains
 
 ## Project-local state and unsupported formats
 
-The current room database is `.teamup/data/room.sqlite3`. The selected
-executable and its exact pin are `.teamup/bin/teamup-core` and
+The current room database is `.teamup/data/room.sqlite3`. The session
+manager's project-local database (by default
+`.teamup/plugin-config/teamup.session-manager/active/session-manager.sqlite3`)
+keeps private binding and recovery state in schema version 9. Older manager
+databases are rejected without migration; preserve that file when diagnosing
+a manager startup failure. The selected executable and its exact pin are
+`.teamup/bin/teamup-core` and
 `.teamup/toolchain.json`. There is no automatic migration or pre-migration
 snapshot restore path. If the selected executable rejects a schema, pin, or
 project identity, stop and preserve the entire `.teamup` directory for
