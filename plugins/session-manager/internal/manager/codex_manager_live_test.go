@@ -52,7 +52,8 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 	}
 
 	root, pluginRoot := repositoryRoots(t)
-	artifacts := privateLiveDirectory(t, "teamup-codex-manager-live.")
+	evidence := newRetainableLiveDirectory(t, "teamup-codex-manager-live.")
+	artifacts := evidence.path
 	teamupBinary := buildLiveBinary(t, root, "./cmd/teamup-core", filepath.Join(artifacts, "teamup"))
 	managerBinary := buildLiveBinary(t, pluginRoot, "./cmd/teamup-session-manager", filepath.Join(artifacts, "teamup-session-manager"))
 	workspace := filepath.Join(artifacts, "workspace")
@@ -75,8 +76,37 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 	} {
 		t.Setenv(name, value)
 	}
+	createdNativeIDs := make([]string, 0, 2)
+	nativeCreationAttempts := 0
+	t.Cleanup(func() {
+		seen := make(map[string]struct{}, len(createdNativeIDs))
+		for _, nativeID := range createdNativeIDs {
+			if nativeID == "" {
+				continue
+			}
+			if _, duplicate := seen[nativeID]; duplicate {
+				continue
+			}
+			seen[nativeID] = struct{}{}
+			cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 20*time.Second)
+			command := exec.CommandContext(cleanupCtx, codexBinary, "delete", "--force", nativeID)
+			command.Dir = workspace
+			command.Env = os.Environ()
+			deleteErr := command.Run()
+			cancelCleanup()
+			if deleteErr != nil {
+				evidence.retain("Codex exact-session deletion failed")
+				t.Errorf("delete exact disposable Codex conversation %s; retained %s: %v", nativeID, artifacts, deleteErr)
+			}
+		}
+		if len(seen) < nativeCreationAttempts {
+			evidence.retain("a Codex creation attempt did not yield an exact UUID")
+			t.Errorf("%d disposable Codex creation attempts produced only %d recorded exact UUIDs; retained %s", nativeCreationAttempts, len(seen), artifacts)
+		}
+	})
 
-	projectID := initializeLiveProject(t, teamupBinary, workspace)
+	projectID, serviceClient := initializeAuthenticatedLiveProject(t, teamupBinary, workspace)
+	t.Cleanup(serviceClient.Close)
 	if output, commandErr := runLiveCommand(workspace, teamupBinary, "connector", "codex", "install"); commandErr != nil {
 		t.Fatalf("authorize managed Codex connector: %v (%s)", commandErr, output)
 	}
@@ -119,8 +149,20 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 		_ = manager.CloseOwned(closeCtx)
 	})
 
-	gateCtx, cancelGate := context.WithTimeout(context.Background(), 5*time.Minute)
+	gateStarted := time.Now()
+	logPhase := func(label string) {
+		t.Logf("live phase %s elapsed=%s", label, time.Since(gateStarted).Round(time.Millisecond))
+	}
+	gateCtx, cancelGate := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancelGate()
+	manager.SetControlOwnerClient(serviceClient)
+	manager.SetPauseFenceClient(serviceClient)
+	manager.SetServiceContextClient(serviceClient)
+	if err = manager.InitializeServiceContext(gateCtx); err != nil {
+		t.Fatal(err)
+	}
+	logPhase("managed_spawn_starting")
+	nativeCreationAttempts++
 	managed := successfulProjection(t, manager.Spawn(gateCtx, SpawnRequest{
 		CommandID: "cmd_codex_live_spawn", InputDigest: testDigest("codex-live-spawn"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "codex-live"},
@@ -133,6 +175,7 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 		t.Fatal("managed binding omitted its private native identity")
 	}
 	nativeID := stored.NativeLocator
+	createdNativeIDs = append(createdNativeIDs, nativeID)
 	if *managed.NativeConversationID != nativeID {
 		t.Fatalf("public native ID %q differs from stored exact ID %q", *managed.NativeConversationID, nativeID)
 	}
@@ -174,16 +217,9 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 		return readErr == nil && thread.Status.Type == "active"
 	})
 	channelID := liveGlobalChannel(t, workspace, teamupBinary)
-	if output, commandErr := runLiveCommand(workspace, teamupBinary,
-		"chat", "send", "--channel", channelID, "--to", *managed.MemberID,
-		"--text", "Acknowledge this steering instruction after the running command.",
-		"--delivery-method", "codex/steer", "--contract-version", "1", "--delivery-arguments", "{}", "--json"); commandErr != nil {
-		t.Fatalf("send managed Codex steer: %v (%s)", commandErr, output)
-	}
-	waitForLiveEvidence(t, gateCtx, "Codex managed steer success", func() bool {
-		output, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "deliveries", "--recipient", *managed.MemberID, "--state", "succeeded", "--json")
-		return commandErr == nil && strings.Contains(output, `"active_turn_id":`) && strings.Contains(output, turn.ID)
-	})
+	sendLiveNativeInput(t, gateCtx, workspace, teamupBinary, channelID, *managed.MemberID,
+		"Acknowledge this steering instruction after the running command.", "priority",
+		"codex-managed-live-priority", "steered", "", "steer", "applied")
 	terminal, err := control.controller.WaitTurnTerminal(gateCtx, nativeID, turn.ID)
 	if err != nil || terminal.Status != "completed" {
 		t.Fatalf("steered native turn did not complete: status=%q err=%v", terminal.Status, err)
@@ -229,7 +265,6 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 		}
 		return false
 	})
-	manager.SetPauseFenceClient(&fakePauseFence{})
 	pausing := successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
 		CommandID: "cmd_codex_live_pause", InputDigest: testDigest("codex-live-pause"), Operation: "controller.pause",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: acquired.Revision},
@@ -264,7 +299,9 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 		CommandID: "cmd_codex_live_final_release", InputDigest: testDigest("codex-live-final-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: managed.BindingID, ExpectedRevision: resumed.Revision},
 	}))
+	logPhase("managed_complete native_id=" + nativeID)
 
+	logPhase("byoc_controller_launching")
 	rawController, err := codex.Launch(gateCtx, codex.LaunchOptions{
 		Executable: codexBinary, Args: []string{"app-server"}, Directory: workspace,
 		Environment: os.Environ(), CloseGrace: 2 * time.Second,
@@ -283,12 +320,17 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 	if _, err = rawController.Preflight(gateCtx, codex.PreflightOptions{CWD: workspace, Model: model, ReasoningEffort: "low"}); err != nil {
 		t.Fatal(err)
 	}
+	nativeCreationAttempts++
+	logPhase("byoc_thread_starting")
 	rawThread, err := rawController.Start(gateCtx, codex.StartOptions{
 		CWD: workspace, Model: model, ReasoningEffort: "low", Sandbox: "danger-full-access",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	createdNativeIDs = append(createdNativeIDs, rawThread.Thread.ID)
+	logPhase("byoc_started native_id=" + rawThread.Thread.ID)
+	logPhase("byoc_onboarding_starting")
 	rawTurn, err := rawController.StartOnboarding(gateCtx, rawThread.Thread.ID, "codex-live-enrollment-source", "Reply with exactly READY. Do not call a tool.")
 	if err != nil {
 		t.Fatal(err)
@@ -297,6 +339,7 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 		t.Fatalf("external enrollment source did not become durable: status=%q err=%v", terminal.Status, waitErr)
 	}
 	var rawMemberID string
+	logPhase("byoc_attachment_wait_starting")
 	waitForLiveEvidence(t, gateCtx, "BYOC Codex attachment", func() bool {
 		online, ok := liveOnlineAgentIDs(workspace, teamupBinary)
 		if ok && len(online) == 1 {
@@ -305,21 +348,14 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 		}
 		return false
 	})
+	logPhase("byoc_attached member_id=" + rawMemberID)
 	beforeQueue, err := rawController.Read(gateCtx, rawThread.Thread.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	channelID = liveGlobalChannel(t, workspace, teamupBinary)
-	if output, commandErr := runLiveCommand(workspace, teamupBinary,
-		"chat", "send", "--channel", channelID, "--to", rawMemberID,
-		"--text", "Reply with exactly QUEUED.",
-		"--delivery-method", "codex/queue-message", "--contract-version", "1", "--delivery-arguments", "{}", "--json"); commandErr != nil {
-		t.Fatalf("send BYOC Codex queue delivery: %v (%s)", commandErr, output)
-	}
-	waitForLiveEvidence(t, gateCtx, "BYOC Codex queue acceptance", func() bool {
-		output, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "deliveries", "--recipient", rawMemberID, "--state", "succeeded", "--json")
-		return commandErr == nil && strings.Contains(output, `"queued_submission_id":`)
-	})
+	sendLiveNativeInput(t, gateCtx, workspace, teamupBinary, channelID, rawMemberID,
+		"Reply with exactly QUEUED.", "normal", "codex-byoc-live-normal", "queued", "native", "", "")
 	waitForLiveEvidence(t, gateCtx, "BYOC Codex queued turn completion", func() bool {
 		thread, readErr := rawController.Read(gateCtx, rawThread.Thread.ID, true)
 		if readErr != nil || thread.Status.Type != "idle" || len(thread.Turns) <= len(beforeQueue.Turns) {
@@ -375,6 +411,7 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 		online, ok := liveOnlineAgentIDs(workspace, teamupBinary)
 		return ok && len(online) == 1 && online[0] == rawMemberID
 	})
+	logPhase("byoc_reconnected member_id=" + rawMemberID)
 	if err = resumedController.Close(gateCtx); err != nil {
 		t.Fatal(err)
 	}
@@ -392,10 +429,95 @@ func TestLiveCodexManagedExactIdentityRoundTrip(t *testing.T) {
 	if enrolled.AdapterVersion != "1" || enrolled.MemberID == nil || *enrolled.MemberID != rawMemberID || enrolled.NativeConversationID == nil || *enrolled.NativeConversationID != reference || *enrolled.NativeConversationID == nativeID {
 		t.Fatalf("enrollment did not adopt the exact distinct conversation: %+v", enrolled)
 	}
+	logPhase("exact_enroll_complete binding_id=" + enrolled.BindingID)
 	_ = successfulProjection(t, manager.Mutate(gateCtx, MutationRequest{
 		CommandID: "cmd_codex_live_enroll_release", InputDigest: testDigest("codex-live-enroll-release"), Operation: "controller.release",
 		Input: operations.MutationInput{BindingID: enrolled.BindingID, ExpectedRevision: enrolled.Revision},
 	}))
+}
+
+func sendLiveNativeInput(t *testing.T, ctx context.Context, workspace, teamupBinary, channelID, memberID,
+	message, priority, idempotencyKey, wantDisposition, wantQueue, wantPriorityAction, wantPriorityOutcome string,
+) (string, string) {
+	t.Helper()
+	arguments := []string{"chat", "send", "--channel", channelID, "--to", memberID,
+		"--text", message, "--priority", priority, "--idempotency-key", idempotencyKey, "--json"}
+	type admissionDocument struct {
+		Message struct {
+			ID string `json:"id"`
+		} `json:"message"`
+		RecipientResults []struct {
+			MemberID       string  `json:"recipient_member_id"`
+			DeliveryID     *string `json:"delivery_id"`
+			Disposition    string  `json:"disposition"`
+			QueueLocation  *string `json:"queue_location"`
+			PriorityResult *struct {
+				Action  string `json:"action"`
+				Outcome string `json:"outcome"`
+			} `json:"priority_result"`
+		} `json:"recipient_results"`
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	messageID, deliveryID := "", ""
+	for {
+		output, commandErr := runLiveCommand(workspace, teamupBinary, arguments...)
+		if commandErr != nil {
+			t.Fatalf("send canonical %s live input: %v (%s)", priority, commandErr, output)
+		}
+		var admission admissionDocument
+		if err := json.Unmarshal([]byte(output), &admission); err != nil || admission.Message.ID == "" ||
+			len(admission.RecipientResults) != 1 || admission.RecipientResults[0].MemberID != memberID ||
+			admission.RecipientResults[0].DeliveryID == nil {
+			t.Fatalf("decode canonical live admission: %v (%s)", err, output)
+		}
+		result := admission.RecipientResults[0]
+		if messageID == "" {
+			messageID, deliveryID = admission.Message.ID, *result.DeliveryID
+		} else if admission.Message.ID != messageID || *result.DeliveryID != deliveryID {
+			t.Fatalf("same-key live admission changed identity: message %s/%s delivery %s/%s", messageID, admission.Message.ID, deliveryID, *result.DeliveryID)
+		}
+		if result.Disposition == wantDisposition {
+			if wantQueue != "" && (result.QueueLocation == nil || *result.QueueLocation != wantQueue) {
+				t.Fatalf("live input lacks %s queue receipt: %s", wantQueue, output)
+			}
+			if wantPriorityAction != "" && (result.PriorityResult == nil || result.PriorityResult.Action != wantPriorityAction || result.PriorityResult.Outcome != wantPriorityOutcome) {
+				t.Fatalf("live priority input lacks %s/%s receipt: %s", wantPriorityAction, wantPriorityOutcome, output)
+			}
+			break
+		}
+		if result.Disposition != "awaiting_receipt" {
+			t.Fatalf("live input reached unexpected disposition %q: %s", result.Disposition, output)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("live input receipt remained pending: %s", output)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("live input receipt: %v", ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	deadline = time.Now().Add(30 * time.Second)
+	for {
+		shown, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "delivery", deliveryID, "--json")
+		if commandErr != nil {
+			t.Fatalf("read exact live delivery %s: %v (%s)", deliveryID, commandErr, shown)
+		}
+		if strings.Contains(shown, `"state":"succeeded"`) {
+			return messageID, deliveryID
+		}
+		if strings.Contains(shown, `"state":"failed"`) || strings.Contains(shown, `"state":"outcome_unknown"`) || strings.Contains(shown, `"state":"cancelled"`) {
+			t.Fatalf("exact live delivery did not succeed: %s", shown)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("exact live delivery did not finish: %s", shown)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("wait exact live delivery: %v", ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func liveOnlineAgentIDs(workspace, teamupBinary string) ([]string, bool) {
@@ -403,23 +525,51 @@ func liveOnlineAgentIDs(workspace, teamupBinary string) ([]string, bool) {
 	if err != nil {
 		return nil, false
 	}
+	return onlineAgentIDsFromDocument(output)
+}
+
+func onlineAgentIDsFromDocument(output string) ([]string, bool) {
 	var page struct {
 		Members []struct {
-			ID     string `json:"id"`
-			Kind   string `json:"kind"`
-			Online bool   `json:"online"`
+			ID         string `json:"id"`
+			Kind       string `json:"kind"`
+			Membership string `json:"membership"`
+			Status     string `json:"status"`
 		} `json:"members"`
 	}
 	if json.Unmarshal([]byte(output), &page) != nil {
 		return nil, false
 	}
-	result := make([]string, 0)
+	result := make([]string, 0, len(page.Members))
 	for _, member := range page.Members {
-		if member.Kind == "agent" && member.Online {
+		if member.Kind != "agent" {
+			continue
+		}
+		switch member.Status {
+		case "offline", "idle", "busy", "unavailable", "unknown":
+		default:
+			return nil, false
+		}
+		if member.Membership == "active" && member.Status != "offline" {
 			result = append(result, member.ID)
 		}
 	}
 	return result, true
+}
+
+func TestOnlineAgentIDsFromCanonicalMemberStatus(t *testing.T) {
+	ids, ok := onlineAgentIDsFromDocument(`{"members":[
+		{"id":"mem_human","kind":"human","membership":"active","status":"online"},
+		{"id":"mem_offline","kind":"agent","membership":"active","status":"offline"},
+		{"id":"mem_unknown","kind":"agent","membership":"active","status":"unknown"},
+		{"id":"mem_dismissed","kind":"agent","membership":"dismissed","status":"idle"}
+	]}`)
+	if !ok || len(ids) != 1 || ids[0] != "mem_unknown" {
+		t.Fatalf("canonical online agent IDs = %v, %t", ids, ok)
+	}
+	if _, ok = onlineAgentIDsFromDocument(`{"members":[{"id":"mem_agent","kind":"agent","membership":"active","status":"removed-shape"}]}`); ok {
+		t.Fatal("unknown canonical member status was accepted")
+	}
 }
 
 func copyPrivateLiveFile(t *testing.T, source, destination string) {

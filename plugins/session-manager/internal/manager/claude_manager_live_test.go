@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 // TestLiveClaudeManagedRoundTrip is the promotion gate for the complete local
@@ -30,8 +32,10 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	originalEnvironment := os.Environ()
 	root, pluginRoot := repositoryRoots(t)
-	artifacts := privateLiveDirectory(t, "teamup-claude-manager-live.")
+	evidence := newRetainableLiveDirectory(t, "teamup-claude-manager-live.")
+	artifacts := evidence.path
 	teamupBinary := buildLiveBinary(t, root, "./cmd/teamup-core", filepath.Join(artifacts, "teamup"))
 	managerBinary := buildLiveBinary(t, pluginRoot, "./cmd/teamup-session-manager", filepath.Join(artifacts, "teamup-session-manager"))
 
@@ -50,15 +54,24 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 		t.Setenv(name, value)
 	}
 
-	projectID := initializeLiveProject(t, teamupBinary, workspace)
+	projectID, serviceClient := initializeAuthenticatedLiveProject(t, teamupBinary, workspace)
+	t.Cleanup(serviceClient.Close)
 	if output, commandErr := runLiveCommand(workspace, teamupBinary, "connector", "claude", "install"); commandErr != nil {
 		t.Fatalf("authorize managed Claude connector: %v (%s)", commandErr, output)
 	}
+	var createdNativeSessionID string
 	t.Cleanup(func() {
-		_, _ = runLiveCommand(workspace, teamupBinary, "server", "down", "--force")
-		command := exec.Command(claudeBinary, "project", "purge", "--yes", workspace)
-		if output, purgeErr := command.CombinedOutput(); purgeErr != nil {
-			t.Errorf("purge disposable Claude project: %v (%s)", purgeErr, output)
+		if _, downErr := runLiveCommand(workspace, teamupBinary, "server", "down", "--force"); downErr != nil {
+			evidence.retain("Teamup server teardown failed")
+			t.Errorf("stop disposable Claude project server; retained %s: %v", artifacts, downErr)
+		}
+		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancelCleanup()
+		command := exec.CommandContext(cleanupCtx, claudeBinary, "project", "purge", "--yes", workspace)
+		command.Env = originalEnvironment
+		if purgeErr := command.Run(); purgeErr != nil {
+			evidence.retain("Claude project purge failed")
+			t.Errorf("purge disposable Claude project for exact session %q; retained %s: %v", createdNativeSessionID, artifacts, purgeErr)
 		}
 	})
 
@@ -92,6 +105,12 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 
 	gateCtx, cancelGate := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancelGate()
+	manager.SetControlOwnerClient(serviceClient)
+	manager.SetPauseFenceClient(serviceClient)
+	manager.SetServiceContextClient(serviceClient)
+	if err = manager.InitializeServiceContext(gateCtx); err != nil {
+		t.Fatal(err)
+	}
 	spawn := SpawnRequest{
 		CommandID: "cmd_4123456789abcdefghjkmnpqrs", InputDigest: testDigest("claude-live-spawn"),
 		Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude-live"},
@@ -103,19 +122,13 @@ func TestLiveClaudeManagedRoundTrip(t *testing.T) {
 	if binding, readErr := state.Get(gateCtx, managed.BindingID); readErr != nil || binding.NativeLocator != *managed.NativeConversationID {
 		t.Fatalf("managed projection changed the exact native ID: binding=%+v err=%v", binding, readErr)
 	}
+	createdNativeSessionID = *managed.NativeConversationID
 
 	channelID := liveGlobalChannel(t, workspace, teamupBinary)
 	marker := "teamup-managed-live-reply-7c3d"
 	prompt := "Use the Teamup room_snapshot tool to identify the human member, then call the Teamup send tool in the global channel to send that human exactly this text: " + marker + ". Do not merely answer this native prompt."
-	if output, commandErr := runLiveCommand(workspace, teamupBinary,
-		"chat", "send", "--channel", channelID, "--to", *managed.MemberID,
-		"--text", prompt, "--delivery-method", "claude/queue-message", "--contract-version", "1", "--delivery-arguments", "{}", "--json"); commandErr != nil {
-		t.Fatalf("send managed delivery: %v (%s)", commandErr, output)
-	}
-	waitForLiveEvidence(t, gateCtx, "Claude delivery success", func() bool {
-		output, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "deliveries", "--recipient", *managed.MemberID, "--state", "succeeded", "--json")
-		return commandErr == nil && strings.Contains(output, `"queued_command_uuid":`) && strings.Contains(output, `"native_session_id":`)
-	})
+	sendLiveNativeInput(t, gateCtx, workspace, teamupBinary, channelID, *managed.MemberID,
+		prompt, "normal", "claude-managed-live-normal", "queued", "native", "", "")
 	waitForLiveEvidence(t, gateCtx, "Claude Teamup reply", func() bool {
 		output, commandErr := runLiveCommand(workspace, teamupBinary, "chat", "history", "--limit", "100", "--json")
 		return commandErr == nil && strings.Count(output, marker) >= 2
@@ -171,6 +184,41 @@ func privateLiveDirectory(t *testing.T, pattern string) string {
 	return directory
 }
 
+type retainableLiveDirectory struct {
+	path     string
+	retained bool
+	reason   string
+}
+
+func newRetainableLiveDirectory(t *testing.T, pattern string) *retainableLiveDirectory {
+	t.Helper()
+	directory, err := os.MkdirTemp("", pattern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	evidence := &retainableLiveDirectory{path: directory}
+	t.Cleanup(func() {
+		if evidence.retained {
+			t.Logf("retained live-test evidence at %s: %s", evidence.path, evidence.reason)
+			return
+		}
+		if err := os.RemoveAll(evidence.path); err != nil {
+			t.Errorf("remove live-test evidence %s: %v", evidence.path, err)
+		}
+	})
+	return evidence
+}
+
+func (evidence *retainableLiveDirectory) retain(reason string) {
+	evidence.retained = true
+	if evidence.reason == "" {
+		evidence.reason = reason
+	}
+}
+
 func buildLiveBinary(t *testing.T, directory, target, output string) string {
 	t.Helper()
 	command := exec.Command("go", "build", "-o", output, target)
@@ -183,6 +231,17 @@ func buildLiveBinary(t *testing.T, directory, target, output string) string {
 }
 
 func initializeLiveProject(t *testing.T, teamupBinary, workspace string) string {
+	t.Helper()
+	projectID, _ := initializeLiveProjectMode(t, teamupBinary, workspace, false)
+	return projectID
+}
+
+func initializeAuthenticatedLiveProject(t *testing.T, teamupBinary, workspace string) (string, *teamup.Client) {
+	t.Helper()
+	return initializeLiveProjectMode(t, teamupBinary, workspace, true)
+}
+
+func initializeLiveProjectMode(t *testing.T, teamupBinary, workspace string, captureService bool) (string, *teamup.Client) {
 	t.Helper()
 	root, pluginRoot := repositoryRoots(t)
 	managerDirectory := filepath.Join(filepath.Dir(teamupBinary), "manager-bin")
@@ -210,7 +269,60 @@ func initializeLiveProject(t *testing.T, teamupBinary, workspace string) string 
 		t.Fatal(err)
 	}
 	pluginExecutable := filepath.Join(bundle, "teamup-session-manager")
-	buildLiveBinary(t, pluginRoot, "./cmd/teamup-session-manager", pluginExecutable)
+	var listener *net.UnixListener
+	var bootstrapResult chan struct {
+		document teamup.Bootstrap
+		err      error
+	}
+	if captureService {
+		listenerDirectory, listenErr := os.MkdirTemp("", "tu-live-service.")
+		if listenErr != nil {
+			t.Fatal(listenErr)
+		}
+		if listenErr = os.Chmod(listenerDirectory, 0o700); listenErr != nil {
+			t.Fatal(listenErr)
+		}
+		listenerPath := filepath.Join(listenerDirectory, "bootstrap.sock")
+		listener, listenErr = net.ListenUnix("unix", &net.UnixAddr{Name: listenerPath, Net: "unix"})
+		if listenErr != nil {
+			t.Fatal(listenErr)
+		}
+		t.Cleanup(func() {
+			_ = listener.Close()
+			_ = os.RemoveAll(listenerDirectory)
+		})
+		testBinary, executableErr := os.Executable()
+		if executableErr != nil {
+			t.Fatal(executableErr)
+		}
+		script := fmt.Sprintf("#!/bin/sh\nexec env TEAMUP_TEST_LIVE_SERVICE_BOOTSTRAP=1 %q -test.run=^TestLiveServiceBootstrapHelper$ -- %q\n", testBinary, listenerPath)
+		if err = os.WriteFile(pluginExecutable, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		bootstrapResult = make(chan struct {
+			document teamup.Bootstrap
+			err      error
+		}, 1)
+		go func() {
+			connection, acceptErr := listener.AcceptUnix()
+			if acceptErr != nil {
+				bootstrapResult <- struct {
+					document teamup.Bootstrap
+					err      error
+				}{err: acceptErr}
+				return
+			}
+			defer connection.Close()
+			var document teamup.Bootstrap
+			decodeErr := json.NewDecoder(connection).Decode(&document)
+			bootstrapResult <- struct {
+				document teamup.Bootstrap
+				err      error
+			}{document: document, err: decodeErr}
+		}()
+	} else {
+		buildLiveBinary(t, pluginRoot, "./cmd/teamup-session-manager", pluginExecutable)
+	}
 	for _, name := range []string{"manifest.json", "THIRD_PARTY_NOTICES.txt"} {
 		contents, readErr := os.ReadFile(filepath.Join(pluginRoot, name))
 		if readErr != nil {
@@ -229,7 +341,63 @@ func initializeLiveProject(t *testing.T, teamupBinary, workspace string) string 
 	if output, err = runLiveCommand(workspace, teamupBinary, "server", "on-demand", "on"); err != nil {
 		t.Fatalf("create live project runtime configuration: %v (%s)", err, output)
 	}
-	return match
+	if !captureService {
+		return match, nil
+	}
+	select {
+	case result := <-bootstrapResult:
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		client, clientErr := teamup.NewClient(result.document)
+		if clientErr != nil {
+			t.Fatal(clientErr)
+		}
+		return match, client
+	case <-time.After(15 * time.Second):
+		t.Fatal("enabled service did not provide its private bootstrap")
+	}
+	return "", nil
+}
+
+// TestLiveServiceBootstrapHelper receives one real enabled-service bootstrap
+// over the production private descriptor, forwards it once over a test-owned
+// Unix socket, then renews only that exact service session. It never writes the
+// credential to disk, argv, native configuration, model input, or diagnostics.
+func TestLiveServiceBootstrapHelper(t *testing.T) {
+	if os.Getenv("TEAMUP_TEST_LIVE_SERVICE_BOOTSTRAP") != "1" {
+		return
+	}
+	if len(os.Args) < 2 {
+		t.Fatal("live service bootstrap helper omitted its private socket")
+	}
+	document, err := teamup.ReadBootstrap()
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: os.Args[len(os.Args)-1], Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.NewEncoder(connection).Encode(document); err != nil {
+		t.Fatal(err)
+	}
+	_ = connection.Close()
+	client, err := teamup.NewClient(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	interval := time.Duration(document.HeartbeatIntervalMS) * time.Millisecond
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		err = client.Publish(ctx, true, nil)
+		cancel()
+		if err != nil {
+			return
+		}
+		time.Sleep(interval)
+	}
 }
 
 func selectedLiveCoreBinary(workspace string) string {

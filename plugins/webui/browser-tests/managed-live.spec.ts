@@ -18,6 +18,9 @@ let manager = "";
 let launchURL = "";
 let browserProcess: ChildProcess | undefined;
 let browserOutput = "";
+let createdBindingID = "";
+const createdNativeThreadIDs: string[] = [];
+let nativeCreationAttempted = false;
 
 function run(command: string, args: string[], cwd: string): string {
   return execFileSync(command, args, {cwd, encoding: "utf8", timeout: 90_000,
@@ -144,6 +147,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
+  const cleanupFailures: string[] = [];
   if (browserProcess && browserProcess.exitCode === null && browserProcess.signalCode === null) {
     const exited = new Promise<void>((done) => browserProcess?.once("exit", () => done()));
     browserProcess.kill("SIGTERM");
@@ -155,14 +159,31 @@ test.afterAll(async () => {
     }
   }
   if (browserProcess && browserProcess.exitCode === null && browserProcess.signalCode === null) {
-    throw new Error(`WebUI client did not exit; retained disposable room at ${project}`);
+    cleanupFailures.push("WebUI client did not exit");
+  }
+  if (nativeCreationAttempted && createdNativeThreadIDs.length === 0 && createdBindingID) {
+    try {
+      const inspected = JSON.parse(teamup("worker", "show", createdBindingID, "--json")) as {
+        binding?: {native_conversation_id?: string};
+      };
+      const recovered = inspected.binding?.native_conversation_id;
+      if (recovered?.match(/^[0-9a-f-]{36}$/)) createdNativeThreadIDs.push(recovered);
+    } catch { /* The retained binding/scratch remains the recovery evidence. */ }
   }
   if (manager && project && existsSync(join(project, ".teamup", "project.json"))) {
     try { teamup("server", "down", "--force"); }
-    catch (error) { throw new Error(`server teardown failed; retained ${project}`, {cause: error}); }
+    catch { cleanupFailures.push("Teamup server teardown failed"); }
   }
-  // The native Codex conversation is confined to the copied CODEX_HOME and
-  // disappears with it, rather than leaving a thread in the user's account.
+  if (nativeCreationAttempted && createdNativeThreadIDs.length === 0) {
+    cleanupFailures.push(`a spawn attempt${createdBindingID ? ` for binding ${createdBindingID}` : ""} did not yield a recorded exact native conversation ID`);
+  }
+  for (const nativeThreadID of new Set(createdNativeThreadIDs)) {
+    try { run("codex", ["delete", "--force", nativeThreadID], project); }
+    catch { cleanupFailures.push(`exact Codex conversation ${nativeThreadID} could not be deleted`); }
+  }
+  if (cleanupFailures.length > 0) {
+    throw new Error(`managed WebUI live cleanup failed; retained ${artifacts}: ${cleanupFailures.join("; ")}`);
+  }
   if (artifacts && artifacts.startsWith(join(tmpdir(), "teamup-managed-webui-live-"))) rmSync(artifacts, {recursive: true, force: true});
 });
 
@@ -180,12 +201,14 @@ test("WebUI starts a task on the exact managed Codex conversation, then pauses",
   await spawnForm.getByRole("combobox").nth(1).selectOption("gpt-5.6-luna");
   await spawnForm.getByLabel("Reasoning effort").selectOption("low");
   page.once("dialog", (dialog) => void dialog.accept());
+  nativeCreationAttempted = true;
   await spawnForm.getByRole("button", {name: "Spawn worker"}).click();
   const binding = panel.locator(".binding");
   await expect(binding).toBeVisible({timeout: 60_000});
   const bindingText = await binding.innerText();
   const bindingID = bindingText.match(/bnd_[0-9a-z]+/)?.[0];
   expect(bindingID).toBeTruthy();
+  createdBindingID = bindingID!;
   await binding.getByRole("button", {name: "Inspect binding"}).click();
   await expect(binding.getByRole("button", {name: "Pause worker"})).toBeVisible();
   await panel.locator(".command-list li").filter({hasText: "worker.inspect@1"}).last().getByText("Result", {exact: true}).click();
@@ -194,6 +217,7 @@ test("WebUI starts a task on the exact managed Codex conversation, then pauses",
   const nativeThreadID = (await inspection.locator("dt:has-text('Native conversation ID') + dd").textContent())?.trim();
   const memberID = (await inspection.locator("dt:has-text('Room member') + dd").textContent())?.trim();
   expect(nativeThreadID).toMatch(/^[0-9a-f-]{36}$/);
+  createdNativeThreadIDs.push(nativeThreadID!);
   expect(memberID).toMatch(/^mem_/);
   await panel.getByRole("button", {name: "Close"}).click();
 
@@ -209,15 +233,26 @@ test("WebUI starts a task on the exact managed Codex conversation, then pauses",
   await page.getByRole("button", {name: "Send message"}).click();
   const admittedResponse = await admitted;
   expect(admittedResponse.ok()).toBe(true);
-  const admission = await admittedResponse.json() as {message: {id: string}};
+  const admission = await admittedResponse.json() as {
+    message: {id: string};
+    recipient_results: Array<{recipient_member_id: string; delivery_id?: string; disposition: string; queue_location?: string}>;
+  };
   expect(admission.message.id).toMatch(/^msg_/);
-  let delivery: {state: string; priority: string; recipient_member_id: string} | undefined;
+  expect(admission.recipient_results).toHaveLength(1);
+  const nativeReceipt = admission.recipient_results[0];
+  expect(nativeReceipt.recipient_member_id).toBe(memberID);
+  expect(nativeReceipt.delivery_id).toMatch(/^del_/);
+  // An idle managed Codex normal send must retain its turn/start acceptance
+  // boundary. A later succeeded delivery alone would not identify that route.
+  expect(nativeReceipt.disposition).toBe("accepted");
+  let delivery: {id: string; state: string; priority: string; recipient_member_id: string} | undefined;
   await expect.poll(async () => {
     const response = await browserGetJSON<{deliveries: typeof delivery[]}>(page, `api/v1/deliveries?message_id=${encodeURIComponent(admission.message.id)}`);
     if (response.status !== 200) return `HTTP ${response.status}`;
     delivery = response.body.deliveries?.[0];
     return delivery?.state ?? "missing";
   }, {timeout: 60_000}).toBe("succeeded");
+  expect(delivery).toMatchObject({id: nativeReceipt.delivery_id});
   expect(delivery?.priority).toBe("normal");
   expect(delivery?.recipient_member_id).toBe(memberID);
 
