@@ -25,6 +25,7 @@ func pausingCodexTask(t *testing.T) (*NativeManager, *store.Store, *fakeNativeCo
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	controller := runtime.controllers[0]
+	waitForCodexObserver(t, controller)
 	controller.mu.Lock()
 	controller.readStatus = "active"
 	controller.readTurns = []codex.Turn{{ID: nativeTurn, Status: "inProgress"}}
@@ -48,7 +49,7 @@ func TestStopTaskSucceedsOnlyForExactInterruptedTurnAndReplaysAfterPauseRelease(
 	manager, state, controller, fences, pausing := pausingCodexTask(t)
 	request := stopRequest(pausing)
 	result := successfulProjection(t, manager.Mutate(context.Background(), request))
-	if result.PauseState != "pausing" || result.Revision != pausing.Revision+1 || result.TurnState != "unknown" ||
+	if result.PauseState != "pausing" || result.Revision != pausing.Revision+2 || result.TurnState != "unknown" ||
 		controller.interruptCalls != 1 || controller.interruptThread != nativeThread || controller.interruptTurn != nativeTurn ||
 		fences.fence.State != "fenced" || controller.closed != 0 {
 		t.Fatalf("result=%+v controller=%+v fence=%+v", result, controller, fences.fence)
@@ -127,6 +128,11 @@ func TestStopTaskDoesNotRepeatAnUnknownInterruptInSamePause(t *testing.T) {
 	second := stopRequest(pausing)
 	second.CommandID = "cmd_9123456789abcdefghjkmnpqrs"
 	second.InputDigest = testDigest("second-stop-after-unknown")
+	current, err := state.Get(context.Background(), pausing.BindingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.Input.ExpectedRevision = current.Revision
 	outcome := manager.Mutate(context.Background(), second)
 	if outcome.Terminal != "failed" || outcome.Code != "state_unknown" || controller.interruptCalls != 1 {
 		t.Fatalf("second stop=%+v calls=%d", outcome, controller.interruptCalls)

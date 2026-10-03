@@ -82,6 +82,7 @@ func TestConfigureActiveTurnChangesOnlySubsequentTurnDefaults(t *testing.T) {
 	managed := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("active-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
+	waitForCodexObserver(t, runtime.controllers[0])
 	runtime.controllers[0].readStatus = "active"
 	model := "terra"
 	configured := successfulProjection(t, manager.Configure(context.Background(), ConfigureRequest{

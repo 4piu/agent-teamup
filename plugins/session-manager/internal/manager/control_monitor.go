@@ -15,7 +15,7 @@ func (manager *NativeManager) retainControl(bindingID string, control *managedCo
 	manager.controls[bindingID] = control
 	manager.mu.Unlock()
 	go manager.observeControllerExit(bindingID, control)
-	if observer, ok := control.controller.(codexNotificationObserver); control.observeExternal && ok {
+	if observer, ok := control.controller.(codexNotificationObserver); ok {
 		go manager.observeCodexExternalMutations(bindingID, control, observer)
 	}
 }
@@ -85,7 +85,11 @@ func codexDriftNotification(method string) bool {
 
 func (manager *NativeManager) reconcileCodexAuthoritativeRead(bindingID string, control *managedControl) bool {
 	for {
-		if !manager.codexControlRetained(bindingID, control) || channelClosed(control.controller.Done()) {
+		revision, retained, pauseAbsent := manager.codexObservationRevision(bindingID, control)
+		if !retained {
+			if pauseAbsent && manager.waitCodexPauseControlRestore(bindingID, control) {
+				continue
+			}
 			return false
 		}
 		readCtx, cancelRead := context.WithTimeout(context.Background(), releaseStepTimeout)
@@ -106,7 +110,7 @@ func (manager *NativeManager) reconcileCodexAuthoritativeRead(bindingID string, 
 				effective = &store.Settings{Model: stringCopy(thread.Model), ReasoningEffort: stringCopy(thread.ReasoningEffort), Sandbox: textPointer(sandbox), AccountContext: textPointer(account), ObservedAt: &now}
 			}
 		}
-		result := manager.persistCodexObservation(bindingID, control, turnState, effective)
+		result := manager.persistCodexObservation(bindingID, control, revision, turnState, effective)
 		if result != observationRetryRead {
 			return result == observationStored
 		}
@@ -115,7 +119,14 @@ func (manager *NativeManager) reconcileCodexAuthoritativeRead(bindingID string, 
 
 func (manager *NativeManager) reconcileCodexUnknown(bindingID string, control *managedControl) bool {
 	for {
-		result := manager.persistCodexObservation(bindingID, control, "unknown", nil)
+		revision, retained, pauseAbsent := manager.codexObservationRevision(bindingID, control)
+		if !retained {
+			if pauseAbsent && manager.waitCodexPauseControlRestore(bindingID, control) {
+				continue
+			}
+			return false
+		}
+		result := manager.persistCodexObservation(bindingID, control, revision, "unknown", nil)
 		if result != observationRetryRead {
 			return result == observationStored
 		}
@@ -130,16 +141,42 @@ const (
 	observationRetryRead
 )
 
-func (manager *NativeManager) persistCodexObservation(bindingID string, control *managedControl, turnState string, effective *store.Settings) observationResult {
-	if !manager.codexControlRetained(bindingID, control) || channelClosed(control.controller.Done()) {
+func (manager *NativeManager) codexObservationRevision(bindingID string, control *managedControl) (int64, bool, bool) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	current := manager.controls[bindingID]
+	done := channelClosed(control.controller.Done())
+	if current != control || done {
+		return 0, false, current == nil && manager.pauseDrained[bindingID] && !done
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), persistenceTimeout)
+	defer cancel()
+	binding, err := manager.store.Get(ctx, bindingID)
+	if err != nil {
+		return 0, false, false
+	}
+	return binding.Revision, true, false
+}
+
+func (manager *NativeManager) persistCodexObservation(bindingID string, control *managedControl, revision int64, turnState string, effective *store.Settings) observationResult {
+	// Pointer identity is the process-local generation fence. Keep it locked
+	// across the durable CAS so control removal cannot linearize between the
+	// final retained check and the observation write.
+	manager.mu.Lock()
+	current := manager.controls[bindingID]
+	done := channelClosed(control.controller.Done())
+	if current != control || done {
+		pauseAbsent := current == nil && manager.pauseDrained[bindingID] && !done
+		manager.mu.Unlock()
+		if pauseAbsent && manager.waitCodexPauseControlRestore(bindingID, control) {
+			return observationRetryRead
+		}
 		return observationStopped
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), persistenceTimeout)
-	binding, err := manager.store.Get(ctx, bindingID)
-	if err == nil && manager.codexControlRetained(bindingID, control) {
-		_, err = manager.store.ReconcileLiveObservation(ctx, bindingID, binding.Revision, turnState, effective)
-	}
+	_, err := manager.store.ReconcileLiveObservation(ctx, bindingID, revision, turnState, effective)
 	cancel()
+	manager.mu.Unlock()
 	if err == nil {
 		return observationStored
 	}
@@ -149,6 +186,38 @@ func (manager *NativeManager) persistCodexObservation(bindingID string, control 
 		}
 	}
 	return observationStopped
+}
+
+// Pause removes a control before closing it so the exit monitor cannot
+// mistake an intentional shutdown for a crash. If that close fails, the same
+// pointer is restored. An observer that sees this exact temporary absence
+// waits only for the bounded close step and then performs a fresh revision
+// capture and native read; evidence read before removal is never persisted.
+func (manager *NativeManager) waitCodexPauseControlRestore(bindingID string, control *managedControl) bool {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	timer := time.NewTimer(releaseStepTimeout)
+	defer timer.Stop()
+	for {
+		manager.mu.Lock()
+		current := manager.controls[bindingID]
+		drained := manager.pauseDrained[bindingID]
+		done := channelClosed(control.controller.Done())
+		manager.mu.Unlock()
+		switch {
+		case current == control && !done:
+			return true
+		case current != nil, !drained, done:
+			return false
+		}
+		select {
+		case <-control.controller.Done():
+			return false
+		case <-ticker.C:
+		case <-timer.C:
+			return false
+		}
+	}
 }
 
 func (manager *NativeManager) codexControlRetained(bindingID string, control *managedControl) bool {
@@ -164,7 +233,15 @@ func (manager *NativeManager) waitCodexObservationRetry(bindingID string, contro
 	case <-control.controller.Done():
 		return false
 	case <-timer.C:
-		return manager.codexControlRetained(bindingID, control)
+		manager.mu.Lock()
+		current := manager.controls[bindingID]
+		drained := manager.pauseDrained[bindingID]
+		done := channelClosed(control.controller.Done())
+		manager.mu.Unlock()
+		if current == control && !done {
+			return true
+		}
+		return current == nil && drained && !done && manager.waitCodexPauseControlRestore(bindingID, control)
 	}
 }
 

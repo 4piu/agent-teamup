@@ -320,6 +320,7 @@ func TestPauseReceiptWaitsForCoreFenceAndBusyTaskFinishesLater(t *testing.T) {
 		CommandID: testCommand, InputDigest: testDigest("pause-spawn"),
 		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
+	waitForCodexObserver(t, runtime.controllers[0])
 	runtime.controllers[0].mu.Lock()
 	runtime.controllers[0].readStatus = "active"
 	runtime.controllers[0].mu.Unlock()

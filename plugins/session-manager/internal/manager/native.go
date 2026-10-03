@@ -79,9 +79,10 @@ type codexAttachPublisher interface {
 	PublishAttach(config.Profile, string, CodexController) error
 }
 
-// codexNotificationObserver is optional because only the attachable App Server
-// topology needs to observe mutations made by another client. Observation is
-// non-destructive so request-specific notification waiters remain independent.
+// codexNotificationObserver is optional for controller implementations, but
+// every retained controller that exposes notification history is observed.
+// Observation is non-destructive so request-specific notification waiters
+// remain independent.
 type codexNotificationObserver interface {
 	NotificationCursor() uint64
 	WaitNotificationAfter(context.Context, uint64) (codex.Notification, error)

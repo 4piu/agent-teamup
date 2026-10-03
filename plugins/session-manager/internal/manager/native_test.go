@@ -80,6 +80,9 @@ type fakeNativeController struct {
 	afterStart        func()
 	afterRead         func()
 	afterClose        func()
+	closeErr          error
+	closeStarted      chan struct{}
+	closeRelease      <-chan struct{}
 	done              chan struct{}
 	notify            chan struct{}
 	notificationSeq   uint64
@@ -379,7 +382,7 @@ func (controller *fakeNativeController) Done() <-chan struct{} {
 	}
 	return controller.done
 }
-func (controller *fakeNativeController) Close(context.Context) error {
+func (controller *fakeNativeController) Close(ctx context.Context) error {
 	controller.mu.Lock()
 	controller.closed++
 	if controller.done == nil {
@@ -388,7 +391,23 @@ func (controller *fakeNativeController) Close(context.Context) error {
 	done := controller.done
 	afterClose := controller.afterClose
 	controller.afterClose = nil
+	closeErr := controller.closeErr
+	closeStarted, closeRelease := controller.closeStarted, controller.closeRelease
+	controller.closeStarted, controller.closeRelease = nil, nil
 	controller.mu.Unlock()
+	if closeStarted != nil {
+		close(closeStarted)
+	}
+	if closeRelease != nil {
+		select {
+		case <-closeRelease:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if closeErr != nil {
+		return closeErr
+	}
 	controller.exitOnce.Do(func() { close(done) })
 	if afterClose != nil {
 		afterClose()
@@ -554,6 +573,7 @@ func TestNativeManagerSpawnReplayReleaseAndAcquireExactBinding(t *testing.T) {
 	if outcome := manager.Mutate(context.Background(), already); outcome.Terminal != "failed" || outcome.Code != "already_acquired" || runtime.launched != 1 {
 		t.Fatalf("already acquired=%+v launches=%d", outcome, runtime.launched)
 	}
+	waitForCodexObserver(t, runtime.controllers[0])
 	runtime.controllers[0].readStatuses = []string{"idle", "active", "idle"}
 	runtime.controllers[0].readCalls = 0
 

@@ -1,0 +1,283 @@
+package manager
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+)
+
+func TestDefaultCodexObserverTracksOwnedTurnStartAndCompletion(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("default-observer"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
+	}))
+	controller := runtime.controllers[0]
+	waitForCodexObserver(t, controller)
+
+	controller.mu.Lock()
+	controller.readStatus = "active"
+	controller.mu.Unlock()
+	controller.emitNotification("turn/started", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "inProgress"}})
+	working := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.Revision > created.Revision && binding.TurnState == "working"
+	})
+	if working.AvailabilityCode != "busy" {
+		t.Fatalf("owned turn start was not projected busy: %+v", working)
+	}
+
+	controller.mu.Lock()
+	controller.readStatus = "idle"
+	controller.mu.Unlock()
+	controller.emitNotification("turn/completed", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "completed"}})
+	idle := waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.Revision > working.Revision && binding.TurnState == "idle"
+	})
+	if idle.AvailabilityCode != "ready" {
+		t.Fatalf("owned turn completion was not projected ready: %+v", idle)
+	}
+}
+
+func TestSubmittedUnknownStopSpanningReadCannotPersistStaleActivity(t *testing.T) {
+	_, state, controller, _, pausing := pausingCodexTask(t)
+	baselineWaits := codexObserverWaits(controller)
+	type completion struct {
+		binding store.Binding
+		err     error
+	}
+	completed := make(chan completion, 1)
+	controller.mu.Lock()
+	controller.readStatus = "active"
+	controller.afterRead = func() {
+		request := store.MutationRequest{
+			CommandID: "cmd_stop_observation_unknown", InputDigest: testDigest("stop-observation-unknown"),
+			BindingID: pausing.BindingID, Operation: "controller.stop-task", ExpectedRevision: pausing.Revision,
+		}
+		_, _, _, err := state.ReserveStopTask(context.Background(), request)
+		if err == nil {
+			err = state.PinStopTask(context.Background(), request.CommandID, nativeTurn)
+		}
+		if err == nil {
+			err = state.MarkStopTaskSubmitted(context.Background(), request.CommandID)
+		}
+		controller.mu.Lock()
+		controller.readStatus = "idle"
+		controller.mu.Unlock()
+		var terminal store.Binding
+		if err == nil {
+			terminal, err = state.CompleteStopTask(context.Background(), request.CommandID, "outcome_unknown", "state_unknown", "fixture response lost")
+		}
+		completed <- completion{binding: terminal, err: err}
+	}
+	controller.mu.Unlock()
+	controller.emitNotification("turn/started", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "inProgress"}})
+
+	var terminal store.Binding
+	select {
+	case result := <-completed:
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		terminal = result.binding
+	case <-time.After(2 * time.Second):
+		t.Fatal("observer read did not span the submitted Stop task")
+	}
+	waitForCodexObserverWaits(t, controller, baselineWaits+1)
+	stored, err := state.Get(context.Background(), pausing.BindingID)
+	if err != nil || stored.Revision != terminal.Revision || stored.Revision != pausing.Revision+1 ||
+		stored.ActiveCommandID != "" || stored.TurnState != "idle" || stored.AvailabilityCode != "ready" {
+		t.Fatalf("stale pre-Stop activity overwrote terminal state: pausing=%+v terminal=%+v stored=%+v err=%v", pausing, terminal, stored, err)
+	}
+}
+
+func TestCodexObserverReadCannotOverwriteConcurrentCommandCompletion(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("observer-command-race"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
+	}))
+	controller := runtime.controllers[0]
+	waitForCodexObserver(t, controller)
+	baselineWaits := codexObserverWaits(controller)
+	type completion struct {
+		binding store.Binding
+		err     error
+	}
+	completed := make(chan completion, 1)
+	controller.mu.Lock()
+	controller.readStatus = "active"
+	controller.afterRead = func() {
+		current, err := state.Get(context.Background(), created.BindingID)
+		if err == nil {
+			_, _, _, err = state.Reserve(context.Background(), store.MutationRequest{
+				CommandID: "cmd_observer_command_race", InputDigest: testDigest("observer-command-race-command"),
+				BindingID: created.BindingID, Operation: "worker.configure", ExpectedRevision: current.Revision,
+				TargetSettings: &current.RequestedSettings,
+			})
+		}
+		controller.mu.Lock()
+		controller.readStatus = "idle"
+		controller.mu.Unlock()
+		var terminal store.Binding
+		if err == nil {
+			terminal, err = state.Complete(context.Background(), "cmd_observer_command_race", "failed", store.Patch{
+				FailureCode: "provider_unavailable", FailureSummary: "fixture definite no effect",
+			})
+		}
+		completed <- completion{binding: terminal, err: err}
+	}
+	controller.mu.Unlock()
+	controller.emitNotification("turn/started", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "inProgress"}})
+
+	var terminal store.Binding
+	select {
+	case result := <-completed:
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		terminal = result.binding
+	case <-time.After(2 * time.Second):
+		t.Fatal("observer read did not span command completion")
+	}
+	waitForCodexObserverWaits(t, controller, baselineWaits+1)
+	stored, err := state.Get(context.Background(), created.BindingID)
+	if err != nil || stored.Revision != terminal.Revision || stored.TurnState != "idle" || stored.AvailabilityCode != "ready" {
+		t.Fatalf("stale pre-command activity overwrote terminal state: terminal=%+v stored=%+v err=%v", terminal, stored, err)
+	}
+}
+
+func TestCodexObserverSurvivesFailedPauseCloseRestoration(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("pause-observer-restore"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
+	}))
+	controller := runtime.controllers[0]
+	waitForCodexObserver(t, controller)
+	fences := &fakePauseFence{}
+	manager.SetPauseFenceClient(fences)
+	pausing := successfulProjection(t, manager.Mutate(context.Background(), MutationRequest{
+		CommandID: "cmd_pause_observer_restore", InputDigest: testDigest("pause-observer-restore-command"), Operation: "controller.pause",
+		Input: operations.MutationInput{BindingID: created.BindingID, ExpectedRevision: created.Revision},
+	}))
+
+	readStarted, releaseRead := make(chan struct{}), make(chan struct{})
+	closeStarted, releaseClose := make(chan struct{}), make(chan struct{})
+	controller.mu.Lock()
+	controller.readStatus = "idle"
+	controller.afterRead = func() { close(readStarted); <-releaseRead }
+	controller.closeErr = errors.New("fixture close unconfirmed")
+	controller.closeStarted = closeStarted
+	controller.closeRelease = releaseClose
+	controller.mu.Unlock()
+	controller.emitNotification("thread/status/changed", map[string]any{"threadId": nativeThread})
+	select {
+	case <-readStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("observer native read did not start")
+	}
+	closeDone := make(chan error, 1)
+	go func() {
+		binding, err := state.Get(context.Background(), created.BindingID)
+		if err != nil {
+			closeDone <- err
+			return
+		}
+		closeDone <- manager.closePausedControl(context.Background(), binding)
+	}()
+	select {
+	case <-closeStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Pause close did not remove the retained control")
+	}
+	close(releaseRead)
+	// Keep the map absent long enough for the observer to enter the existing
+	// pause-close restoration wait instead of racing past the failed close.
+	time.Sleep(30 * time.Millisecond)
+	close(releaseClose)
+	if err := <-closeDone; err == nil {
+		t.Fatal("fixture close unexpectedly succeeded")
+	}
+
+	baselineWaits := codexObserverWaits(controller)
+	controller.mu.Lock()
+	controller.readStatus = "active"
+	controller.mu.Unlock()
+	controller.emitNotification("turn/started", map[string]any{"threadId": nativeThread, "turn": map[string]any{"id": nativeTurn, "status": "inProgress"}})
+	waitForStoredBinding(t, state, created.BindingID, func(binding store.Binding) bool {
+		return binding.Revision > pausing.Revision && binding.TurnState == "working" && codexObserverWaits(controller) > baselineWaits
+	})
+}
+
+func TestCodexObservationFromReplacedControlCannotWriteStore(t *testing.T) {
+	manager, state, runtime := nativeManagerFixture(t)
+	created := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
+		CommandID: testCommand, InputDigest: testDigest("observer-replaced-control"),
+		Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
+	}))
+	oldController := runtime.controllers[0]
+	waitForCodexObserver(t, oldController)
+	manager.mu.Lock()
+	oldControl := manager.controls[created.BindingID]
+	manager.mu.Unlock()
+	readStarted, releaseRead := make(chan struct{}), make(chan struct{})
+	oldController.mu.Lock()
+	oldController.readStatus = "active"
+	oldController.afterRead = func() { close(readStarted); <-releaseRead }
+	oldController.mu.Unlock()
+	reconciled := make(chan bool, 1)
+	go func() { reconciled <- manager.reconcileCodexAuthoritativeRead(created.BindingID, oldControl) }()
+	select {
+	case <-readStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("old control read did not start")
+	}
+	replacementController := &fakeNativeController{profile: oldController.profile}
+	replacement := *oldControl
+	replacement.controller = replacementController
+	manager.mu.Lock()
+	manager.controls[created.BindingID] = &replacement
+	manager.mu.Unlock()
+	close(releaseRead)
+	select {
+	case stored := <-reconciled:
+		if stored {
+			t.Fatal("observation from replaced control reported a store write")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("observation from replaced control did not stop")
+	}
+	binding, err := state.Get(context.Background(), created.BindingID)
+	if err != nil || binding.Revision != created.Revision || binding.TurnState != "idle" || binding.AvailabilityCode != "ready" {
+		t.Fatalf("replaced control wrote stale activity: binding=%+v err=%v", binding, err)
+	}
+	_ = oldController.Close(context.Background())
+}
+
+func waitForCodexObserver(t *testing.T, controller *fakeNativeController) {
+	t.Helper()
+	waitForCodexObserverWaits(t, controller, 1)
+}
+
+func waitForCodexObserverWaits(t *testing.T, controller *fakeNativeController, minimum int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for codexObserverWaits(controller) < minimum {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for Codex observer: waits=%d want>=%d", codexObserverWaits(controller), minimum)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func codexObserverWaits(controller *fakeNativeController) int {
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	return controller.notificationWaits
+}
+
+var _ codexNotificationObserver = (*fakeNativeController)(nil)

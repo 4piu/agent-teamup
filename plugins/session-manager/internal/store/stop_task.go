@@ -10,8 +10,9 @@ import (
 var ErrUnresolvedStop = errors.New("a previous Stop task has an unknown native outcome in this Pause")
 
 // ReserveStopTask is independent of the already completed Pause command. The
-// active command reservation prevents background release and live observation
-// from changing this binding while one exact interrupt is being prepared.
+// active command reservation and revision advance prevent background release
+// and an already captured live observation from changing this binding while
+// one exact interrupt is being prepared.
 func (s *Store) ReserveStopTask(ctx context.Context, request MutationRequest) (Binding, Journal, bool, error) {
 	if err := validateCommand(request.CommandID, request.InputDigest); err != nil {
 		return Binding{}, Journal{}, false, err
@@ -63,7 +64,7 @@ func (s *Store) ReserveStopTask(ctx context.Context, request MutationRequest) (B
 		return Binding{}, Journal{}, false, ErrUnresolvedStop
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	result, err := tx.ExecContext(ctx, `UPDATE bindings SET active_command_id=?,updated_at=? WHERE id=? AND revision=? AND active_command_id IS NULL AND pause_state='pausing'`, request.CommandID, now, binding.ID, binding.Revision)
+	result, err := tx.ExecContext(ctx, `UPDATE bindings SET revision=revision+1,active_command_id=?,updated_at=? WHERE id=? AND revision=? AND active_command_id IS NULL AND pause_state='pausing'`, request.CommandID, now, binding.ID, binding.Revision)
 	if err != nil {
 		return Binding{}, Journal{}, false, err
 	}

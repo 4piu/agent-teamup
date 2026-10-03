@@ -47,6 +47,7 @@ func TestConfigureOmittedValuesUseCurrentNativePair(t *testing.T) {
 		CommandID: testCommand, InputDigest: testDigest("native-pair-spawn"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	controller := runtime.controllers[0]
+	waitForCodexObserver(t, controller)
 	controller.profile.Model, controller.profile.ReasoningEffort = "terra", "high"
 	model := "terra"
 	configured := successfulProjection(t, manager.Configure(context.Background(), ConfigureRequest{
@@ -94,6 +95,7 @@ func TestOptionalReadbackDoesNotGateDiscoveryOrExplicitConfigure(t *testing.T) {
 		CommandID: testCommand, InputDigest: testDigest("optional-readback"), Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
 	}))
 	controller := runtime.controllers[0]
+	waitForCodexObserver(t, controller)
 	controller.omitReadSettings = true
 	options := manager.ConfigureOptions(context.Background(), ConfigureOptionsRequest{Input: operations.ConfigureOptionsInput{BindingID: created.BindingID}})
 	if options.Terminal != "succeeded" {
