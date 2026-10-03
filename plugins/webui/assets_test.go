@@ -46,7 +46,7 @@ func TestEmbeddedRoomShellBuild(t *testing.T) {
 	}
 	// The launcher deliberately omits unsafe-eval from its CSP. Keep schema
 	// validation interpreted so adding a dependency cannot silently make every
-	// agent-method form fail in real browsers.
+	// service-operation form fail in real browsers.
 	dynamicCode := regexp.MustCompile(`(?:^|[^A-Za-z0-9_$])(?:new[[:space:]]+Function|Function|eval)[[:space:]]*\(`)
 	if dynamicCode.Find(script) != nil {
 		t.Fatal("room shell bundle contains dynamic code construction forbidden by CSP")

@@ -5,13 +5,17 @@ export interface Member {
   kind: "human" | "agent" | string;
   display_name: string;
   description?: string;
-  status: string;
+  membership: "active" | "dismissed";
+  status: "idle" | "busy" | "unavailable" | "offline" | "unknown" | "online";
+  delivery_paused: boolean;
+  reason: Reason | null;
+  observed_at: string | null;
+  control_mode: "byoc" | "managed" | null;
   revision: number;
   created_at: string;
   updated_at: string;
   dismissed_at?: string;
-  last_online_at?: string;
-  online: boolean;
+  last_online_at: string | null;
   profile?: string;
 }
 
@@ -36,38 +40,9 @@ export interface Instruction {
   updated_at: string;
 }
 
-export interface AgentAvailability {
-  state: string;
-  reason_code?: string;
-  summary?: string;
-  evidence_at: string;
-  retry_at?: string;
-}
-
-export interface AgentStatus {
-  member_id: string;
-  methods: AgentMethod[];
-  availability: AgentAvailability;
-  work_state: string;
-  published_at: string;
-  fresh_until: string;
-}
-
-export interface AgentMethod {
-  method_id: string;
-  contract_version: number;
-  display_label: string;
-  arguments_schema: Record<string, unknown>;
-  result_schema?: Record<string, unknown>;
-  maximum_arguments_bytes: number;
-  success_boundary: string;
-}
-
-export interface LiveMember {
-  member_id: string;
-  online: boolean;
-  agent_status?: AgentStatus;
-}
+export interface Reason { code: string; summary: string; retry_at: string | null }
+export interface PriorityResult { action: "none" | "steer" | "interrupt"; outcome: "not_attempted" | "applied" | "not_applied" | "unknown"; reason: Reason | null }
+export type LiveMember = Member;
 
 export interface LiveSnapshot {
   members: LiveMember[];
@@ -76,6 +51,7 @@ export interface LiveSnapshot {
 
 export interface RoomSnapshot {
   project: {project_id: string};
+  send_wait_timeout_ms: number;
   through_sequence: number;
   members: Member[];
   channels: Channel[];
@@ -190,8 +166,8 @@ export interface Message {
   channel_id: string;
   recipient_member_ids: string[];
   content: {format: string; text: string};
-  importance: string;
-  reply_to_message_id?: string;
+  priority: "normal" | "priority";
+  reply_to_message_id?: string | null;
   created_at: string;
 }
 
@@ -209,18 +185,14 @@ export interface Delivery {
   message_id: string;
   recipient_member_id: string;
   predecessor_delivery_id?: string;
-  method_id: string;
-  contract_version: number;
-  arguments: Record<string, unknown>;
+  priority: "normal" | "priority";
   state: DeliveryState;
   revision: number;
   created_at: string;
   updated_at: string;
   started_at?: string;
   terminal_at?: string;
-  terminal_code?: string;
-  terminal_summary?: string;
-  result?: Record<string, unknown>;
+  reason: Reason | null;
 }
 
 export interface DeliveryPage {
@@ -229,36 +201,43 @@ export interface DeliveryPage {
   next_after_creation_sequence?: number | null;
 }
 
-export interface DeliveryMethodRequest {
-  method_id: string;
-  contract_version: number;
-  arguments: Record<string, unknown>;
-}
-
 export interface MessageCreateRequest {
   channel_id: string;
   recipient_member_ids: string[];
-  importance: "low" | "normal" | "high" | "critical";
+  priority: "normal" | "priority";
   content: {format: "text/plain"; text: string};
-  reply_to_message_id?: string;
-  agent_delivery?: DeliveryMethodRequest;
-  offline_agent_behavior?: "reject" | "inbox_only";
+  reply_to_message_id: string | null;
+  selector_provenance: Record<string, unknown> | null;
 }
 
+export interface RecipientResult {
+  recipient_member_id: string;
+  delivery_id: string | null;
+  disposition: "inbox" | "queued" | "accepted" | "steered" | "interrupted" | "failed" | "cancelled" | "awaiting_receipt" | "outcome_unknown";
+  queue_location: "teamup" | "native" | null;
+  priority_result: PriorityResult | null;
+  recipient: Member;
+  reason: Reason | null;
+}
 export interface MessageAdmissionResponse {
   message: Message;
-  initial_deliveries: Array<{
-    id: string;
-    creation_sequence: number;
-    recipient_member_id: string;
-    method_id: string;
-    contract_version: number;
-    arguments: Record<string, unknown>;
-    initial_state: "pending";
-  }>;
+  recipient_results: RecipientResult[];
   idempotency_replayed: boolean;
 }
-
+export interface ClearQueueResult {
+  member_id: string;
+  cancelled_delivery_ids: string[];
+  cancelled_count: number;
+  excluded_executing_count: number;
+  idempotency_replayed: boolean;
+}
+export interface DeliveryFence {
+  member_id: string;
+  state: "released" | "fenced";
+  revision: number;
+  operation_token?: string;
+}
+export interface FenceResult { fence: DeliveryFence; cancelled_deliveries: number; replayed: boolean }
 export interface RedeliveryResponse {
   delivery: Delivery;
   idempotency_replayed: boolean;
@@ -272,9 +251,15 @@ export interface RoomView {
   selectedChannelID?: string;
   messages: Message[];
   deliveries: Record<string, Delivery[]>;
+  recipientResults?: Record<string, RecipientResult[]>;
+  redeliverySubmissions?: Record<string, {state: "sending" | "uncertain"; message: string}>;
+  memberActions?: Record<string, {state: "sending" | "uncertain"; message: string}>;
+  clearResults?: Record<string, ClearQueueResult>;
   olderCursor?: number;
   hasMore: boolean;
   loadingOlder: boolean;
   submission?: {state: "sending" | "uncertain"; message: string};
+  messageSubmissions?: Record<string, {state: "sending" | "uncertain"; message: string}>;
   deliveryNotice?: string;
+  deliveryNoticeMessageID?: string;
 }

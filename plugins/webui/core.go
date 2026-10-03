@@ -16,14 +16,16 @@ import (
 const (
 	teamupAuthorizationScheme = "TeamupSession"
 	maximumCoreResponseBytes  = 8 << 20
+	sendTransportMargin       = 5 * time.Second
 )
 
 type coreClient struct {
 	httpClient *http.Client
 
-	mu     sync.Mutex
-	handle string
-	closed bool
+	mu       sync.Mutex
+	handle   string
+	closed   bool
+	sendWait time.Duration
 }
 
 // A failed operator bootstrap cannot have sent the requested API mutation.
@@ -43,7 +45,26 @@ func newCoreClient(socketPath string) *coreClient {
 			return dialVerifiedCore(ctx, socketPath)
 		},
 	}
-	return &coreClient{httpClient: &http.Client{Transport: transport}}
+	return &coreClient{httpClient: &http.Client{Transport: transport}, sendWait: 20 * time.Second}
+}
+
+func (client *coreClient) sendRequestBudget() time.Duration {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	return client.sendWait + sendTransportMargin
+}
+
+func (client *coreClient) observeSnapshot(data []byte) {
+	var snapshot struct {
+		SendWaitMilliseconds int64 `json:"send_wait_timeout_ms"`
+	}
+	if json.Unmarshal(data, &snapshot) != nil || snapshot.SendWaitMilliseconds <= 0 ||
+		snapshot.SendWaitMilliseconds > int64((time.Duration(1<<63-1)-sendTransportMargin)/time.Millisecond) {
+		return
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	client.sendWait = time.Duration(snapshot.SendWaitMilliseconds) * time.Millisecond
 }
 
 func (client *coreClient) bootstrapOperator(ctx context.Context) error {

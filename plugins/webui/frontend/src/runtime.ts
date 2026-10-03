@@ -1,4 +1,4 @@
-import {validateMethodArguments} from "./composition";
+import {validateServiceObject} from "./composition";
 import {TransportResponseLostError, type RoomTransport} from "./transport";
 import type {PluginStatus, ServiceCommand, ServiceOperation, ServiceView, WorkerBindingSummary} from "./types";
 
@@ -236,8 +236,7 @@ export class RuntimeController {
     const operation = managerOperation(service, operationID);
     if (!service || !operation) throw new Error("That exact manager operation is not currently available.");
     const argumentsValue = managerArguments(operationID, fields);
-    const validation = validateMethodArguments(JSON.stringify(argumentsValue), [{method_id: operation.id, contract_version: operation.version,
-      display_label: operation.id, arguments_schema: operation.input_schema, maximum_arguments_bytes: 262144, success_boundary: operation.description}]);
+    const validation = validateServiceObject(JSON.stringify(argumentsValue), [{label: operation.id, schema: operation.input_schema, maximum_bytes: 262144}]);
     if (validation.errors.length > 0) throw new Error(validation.errors.join(" "));
     const pending = {serviceID: service.service_id, operation, arguments: argumentsValue, idempotencyKey: crypto.randomUUID(), generation: this.generation};
     this.pendingCommand = pending;
@@ -349,9 +348,9 @@ export class RuntimeController {
     if (command.state !== "succeeded") { this.listAccumulator = undefined; this.listContext = undefined; this.patch({provenanceKnown: false, listRefreshing: false}); return; }
     const result = command.result;
     const operation = managerOperation(managerService(this.state.plugins, this.state.services), "worker.list");
-    const resultValidation = result && operation ? validateMethodArguments(JSON.stringify(result), [{
-      method_id: operation.id, contract_version: operation.version, display_label: `${operation.id} result`,
-      arguments_schema: operation.result_schema, maximum_arguments_bytes: 262144, success_boundary: operation.description
+    const resultValidation = result && operation ? validateServiceObject(JSON.stringify(result), [{
+      label: `${operation.id} result`,
+      schema: operation.result_schema, maximum_bytes: 262144
     }]) : {errors: ["The worker.list result cannot be validated against the current service catalog."]};
     if (resultValidation.errors.length > 0 || !result || !Array.isArray(result.bindings) || !result.bindings.every(isBindingSummary) || !this.listAccumulator || !(result.next_cursor === null || (typeof result.next_cursor === "string" && result.next_cursor.length > 0))) {
       this.listAccumulator = undefined; this.listContext = undefined; this.patch({provenanceKnown: false, listRefreshing: false}); return;

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -88,7 +89,7 @@ func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Req
 			return
 		}
 		writer.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(writer, `{"through_sequence":7,"project":{"display_name":"safe"}}`)
+		_, _ = io.WriteString(writer, `{"through_sequence":7,"send_wait_timeout_ms":37000,"project":{"display_name":"safe"}}`)
 	case request.Method == http.MethodPost && request.URL.Path == "/v1/messages":
 		if !fixture.authorized(request) || request.Header.Get("Idempotency-Key") != "idem-1" {
 			http.Error(writer, "bad request", http.StatusBadRequest)
@@ -732,7 +733,15 @@ func TestBrowserRouteAllowlist(t *testing.T) {
 		{http.MethodGet, "/v1/service-commands/cmd_1", true},
 		{http.MethodPost, "/v1/channels/chn_1:archive", true},
 		{http.MethodPost, "/v1/channels/chn_1:delete", true},
-		{http.MethodPost, "/v1/members/mem_1:restore", true},
+		{http.MethodPost, "/v1/members/mem_1:restore", false},
+		{http.MethodGet, "/v1/members/mem_1/delivery-fence", true},
+		{http.MethodPost, "/v1/members/mem_1:fence-deliveries", true},
+		{http.MethodPost, "/v1/members/mem_1:release-deliveries", true},
+		{http.MethodPost, "/v1/members/mem_1:recover-deliveries", true},
+		{http.MethodPost, "/v1/members/mem_1/queue:clear", true},
+		{http.MethodPost, "/v1/managed/members/mem_1:fence-deliveries", false},
+		{http.MethodPost, "/v1/session/delivery-inputs:start", false},
+		{http.MethodPost, "/v1/delivery-inputs/inp_1:finish", false},
 		{http.MethodPost, "/v1/service-commands/cmd_1:cancel", true},
 		{http.MethodPost, "/v1/service-commands/cmd_1:report-result", false},
 		{http.MethodPost, "/v1/service-commands:claim", false},
@@ -745,6 +754,59 @@ func TestBrowserRouteAllowlist(t *testing.T) {
 		if got != test.want {
 			t.Errorf("%s %s allowed = %t, want %t", test.method, test.path, got, test.want)
 		}
+	}
+}
+
+type budgetTransport func(*http.Request) (*http.Response, error)
+
+func (transport budgetTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return transport(request)
+}
+
+func TestSendProxyBudgetUsesSnapshotPlusMarginWithoutChangingOtherCommands(t *testing.T) {
+	var calls int
+	core := newCoreClient("unused")
+	core.handle = testCoreHandle
+	core.httpClient.Transport = budgetTransport(func(request *http.Request) (*http.Response, error) {
+		calls++
+		deadline, bounded := request.Context().Deadline()
+		if request.Method == http.MethodPost && request.URL.Path == "/v1/messages" {
+			remaining := time.Until(deadline)
+			if !bounded || remaining > 42*time.Second || remaining < 41*time.Second {
+				t.Fatalf("send deadline = %v bounded=%t; want snapshot 37s + 5s margin", remaining, bounded)
+			}
+			body, _ := io.ReadAll(request.Body)
+			if string(body) != `{"priority":"priority"}` || request.Header.Get("Idempotency-Key") != "exact-original-key" {
+				t.Fatal("proxy changed retry body or key")
+			}
+		} else if bounded {
+			t.Fatalf("unrelated command/read gained a send deadline: %s", request.URL.Path)
+		}
+		data := `{"ok":true}`
+		if request.URL.Path == "/v1/snapshot" {
+			data = `{"send_wait_timeout_ms":37000}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(data))}, nil
+	})
+	instance := &launcher{core: core, origin: "http://127.0.0.1:12345", browserCookieName: "test-cookie", browserCookie: "cookie", csrfToken: "csrf", bootstrapUsed: true}
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/v1/snapshot", ""},
+		{http.MethodPost, "/api/v1/messages", `{"priority":"priority"}`},
+		{http.MethodPost, "/api/v1/channels", `{"name":"design"}`},
+	} {
+		request := httptest.NewRequest(tc.method, instance.origin+tc.path, strings.NewReader(tc.body))
+		request.AddCookie(&http.Cookie{Name: "test-cookie", Value: "cookie"})
+		request.Header.Set("Origin", instance.origin)
+		request.Header.Set("X-Teamup-CSRF", "csrf")
+		request.Header.Set("Idempotency-Key", "exact-original-key")
+		recorder := httptest.NewRecorder()
+		instance.proxyAPI(recorder, request, tc.path)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("%s = %d %s", tc.path, recorder.Code, recorder.Body.String())
+		}
+	}
+	if calls != 3 || core.sendRequestBudget() != 42*time.Second {
+		t.Fatalf("calls=%d budget=%v", calls, core.sendRequestBudget())
 	}
 }
 

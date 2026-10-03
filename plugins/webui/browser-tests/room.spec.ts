@@ -60,7 +60,7 @@ test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fiel
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
   const build = {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z"};
-  const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", status: "active", revision: 1, created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z", online: false};
+  const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", membership:"active",status:"offline",delivery_paused:false,reason:null,observed_at:null,last_online_at:null,control_mode:"byoc",revision:1, created_at:"2026-09-21T12:00:00Z",updated_at:"2026-09-21T12:00:00Z"};
   const prepared = {...original, through_sequence: 1, channels: [...original.channels, build], members: [...original.members, worker]};
   await request.post("http://127.0.0.1:4179/test/snapshot", {data: prepared});
   await loadRoom(page);
@@ -109,7 +109,7 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   await send.focus(); await page.keyboard.press("Enter");
 	await expect(page.getByRole("article", {name: "Message from Local Boss"}).getByText("Browser keyboard proof")).toBeVisible();
   const recorded = await (await request.get("http://127.0.0.1:4179/test/last-message")).json();
-  expect(recorded).toEqual({channel_id: "chn_global", recipient_member_ids: ["human_peer"], importance: "normal", content: {format: "text/plain", text: "Browser keyboard proof"}});
+  expect(recorded).toEqual({channel_id: "chn_global", recipient_member_ids: ["human_peer"], priority:"normal", content:{format:"text/plain",text:"Browser keyboard proof"},reply_to_message_id:null,selector_provenance:null});
 
   const admin = page.getByRole("button", {name: "Room admin"});
   await admin.focus(); await page.keyboard.press("Enter");
@@ -133,8 +133,8 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
 test("managed Pause and separate Stop task require current adapter inspection", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
-  const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", status: "active", revision: 1,
-    created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z", online: true};
+  const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", membership:"active",status:"busy",delivery_paused:false,reason:null,observed_at:null,last_online_at:null,control_mode:"managed",revision:1,
+    created_at:"2026-09-21T12:00:00Z",updated_at:"2026-09-21T12:00:00Z"};
   await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, members: [...original.members, worker]}});
   const now = "2026-09-21T12:00:00Z";
   const binding = {binding_id: "bnd_00000000000000000000000000", origin_command_id: "cmd_00000000000000000000000000", revision: 1,
@@ -183,7 +183,7 @@ test("managed Pause and separate Stop task require current adapter inspection", 
   await expect(workerView.getByRole("button", {name: "Pause worker"})).toBeVisible();
   page.once("dialog", (dialog) => void dialog.accept());
   await workerView.getByRole("button", {name: "Pause worker"}).click();
-  await expect(workerView.getByText("Pausing — new deliveries are blocked. The current task may still be running; controller release is pending.")).toBeVisible();
+  await expect(workerView.getByText("Pausing — native input is paused; new messages queue in Teamup. The current task may still be running; controller release is pending.")).toBeVisible();
   expect(lastPause).toEqual({binding_id: binding.binding_id, expected_revision: 1});
   await expect(workerView.getByRole("button", {name: "Pause worker"})).toHaveCount(0);
   await expect(workerView.getByRole("button", {name: "Stop task"})).toHaveCount(0);
@@ -219,4 +219,140 @@ test("phone exposes one keyboard-safe drawer without overflow", async ({page}, t
   await expect(peopleDialog.locator(":focus")).toHaveCount(1);
   await page.keyboard.press("Escape"); await expect(people).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
+test("canonical busy-plus-Pause and unavailable/offline recipients remain addressable",async({page,request})=>{
+  const original=await(await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const now="2026-09-21T12:00:00Z";
+  const agents=[
+    {id:"agent_busy",kind:"agent",display_name:"Busy worker",membership:"active",status:"busy",delivery_paused:true,reason:null,observed_at:now,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
+    {id:"agent_offline",kind:"agent",display_name:"Offline worker",membership:"active",status:"offline",delivery_paused:false,reason:null,observed_at:null,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
+    {id:"agent_unavailable",kind:"agent",display_name:"Quota worker",membership:"active",status:"unavailable",delivery_paused:false,reason:{code:"quota",summary:"Quota exhausted",retry_at:now},observed_at:now,last_online_at:now,control_mode:"managed",revision:1,created_at:now,updated_at:now}
+  ];
+  const members=[...original.members,...agents];
+  await request.post("http://127.0.0.1:4179/test/snapshot",{data:{...original,members,live:{...original.live,members}}});
+  await loadRoom(page);
+  if (page.viewportSize()!.width < 600) await page.getByRole("button",{name:"People",exact:true}).click();
+  const roster=page.locator("#roster-panel");
+  await expect(roster.getByText("Busy · Delivery paused",{exact:true})).toBeVisible();
+  await expect(roster.getByText(/Quota exhausted/)).toBeVisible();
+  await expect(roster.locator(".person").filter({hasText:"Offline worker"}).getByText("Offline",{exact:true})).toBeVisible();
+  if(page.viewportSize()!.width < 600) await page.keyboard.press("Escape");
+  for(const name of ["Busy worker","Offline worker","Quota worker"]) await page.getByRole("checkbox",{name:new RegExp(name)}).check();
+  await expect(page.getByLabel("Delivery method",{exact:true})).toHaveCount(0);
+  await expect(page.getByLabel("Importance",{exact:true})).toHaveCount(0);
+  await expect(page.getByRole("checkbox",{name:"Address as inbox history only"})).toHaveCount(0);
+  await page.getByRole("combobox",{name:"Priority",exact:true}).selectOption("priority");
+  await page.getByRole("textbox",{name:"Plain-text message"}).fill("Retain all queued recipients");
+  await expect(page.getByRole("button",{name:"Send message"})).toBeEnabled();
+  await page.getByRole("button",{name:"Send message"}).click();
+  const article=page.getByRole("article",{name:"Message from Local Boss"});
+  await expect(article.getByText("Queued in Teamup",{exact:true})).toHaveCount(3);
+  const body=await(await request.get("http://127.0.0.1:4179/test/last-message")).json();
+  expect(body.priority).toBe("priority");
+  expect(Object.keys(body).sort()).toEqual(["channel_id","content","priority","recipient_member_ids","reply_to_message_id","selector_provenance"]);
+});
+
+test("clear confirmation and uncertain exact replay preserve later arrivals",async({page,request},testInfo)=>{
+  test.skip(testInfo.project.name!=="desktop","desktop control flow");
+  const original=await(await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const now="2026-09-21T12:00:00Z";
+  const agent={id:"agent_queue",kind:"agent",display_name:"Queue worker",membership:"active",status:"busy",delivery_paused:false,reason:null,observed_at:now,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now};
+  const members=[...original.members,agent];
+  await request.post("http://127.0.0.1:4179/test/snapshot",{data:{...original,members,live:{...original.live,members}}});
+  let retained=["del_old"];const attempts:Array<{key:string|undefined;body:string|null}>=[];
+  await page.route("**/api/v1/deliveries?**",async route=>{
+    if(new URL(route.request().url()).searchParams.get("recipient_member_id")!=="agent_queue") return route.continue();
+    return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({deliveries:retained.map((id,index)=>({id,creation_sequence:index+1,message_id:"msg_old",recipient_member_id:"agent_queue",priority:"normal",state:"pending",revision:1,reason:null,created_at:now,updated_at:now})),through_creation_sequence:2,next_after_creation_sequence:null})});
+  });
+  await page.route("**/api/v1/members/agent_queue/queue:clear",async route=>{
+    attempts.push({key:route.request().headers()["idempotency-key"],body:route.request().postData()});
+    if(attempts.length===1){retained=["del_later"];return route.fulfill({status:502,headers:{"Content-Type":"application/json","X-Teamup-Proxy-Admission":"unknown"},body:JSON.stringify({error:{code:"upstream_unavailable"}})});}
+    return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({member_id:"agent_queue",cancelled_delivery_ids:["del_old"],cancelled_count:1,excluded_executing_count:2,idempotency_replayed:true})});
+  });
+  await loadRoom(page);
+  const person=page.locator(".person").filter({hasText:"Queue worker"});
+  await person.getByText("Delivery controls",{exact:true}).click();
+  page.once("dialog",dialog=>{expect(dialog.message()).toContain("1 pending: del_old");expect(dialog.message()).toContain("executing/native-accepted input is excluded");void dialog.accept();});
+  await person.getByRole("button",{name:"Clear pending queue"}).click();
+  await expect(person.getByRole("button",{name:"Retry exact member action"})).toBeVisible();
+  // Reopen the panel; the controller, not the panel callback, owns the retry.
+  await person.getByText("Delivery controls",{exact:true}).click();
+  await person.getByText("Delivery controls",{exact:true}).click();
+  await person.getByRole("button",{name:"Retry exact member action"}).click();
+  await expect(person.getByText(/Cleared 1: del_old. Excluded executing: 2/)).toBeVisible();
+  expect(attempts).toHaveLength(2);expect(attempts[1]).toEqual(attempts[0]);expect(attempts[0].body).toBe("{}");
+  expect(retained).toEqual(["del_later"]);
+});
+
+test("BYOC Pause/Resume uses generalized fence and leaves native Stop separate",async({page,request},testInfo)=>{
+  test.skip(testInfo.project.name!=="desktop","desktop control flow");
+  const original=await(await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const now="2026-09-21T12:00:00Z";
+  const agent={id:"agent_byoc",kind:"agent",display_name:"BYOC worker",membership:"active",status:"busy",delivery_paused:false,reason:null,observed_at:now,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now};
+  const members=[...original.members,agent];let current={...original,members,live:{...original.live,members}};
+  await request.post("http://127.0.0.1:4179/test/snapshot",{data:current});
+  let fence={member_id:agent.id,state:"released",revision:0,operation_token:""};
+  const posts:Array<{path:string;body:Record<string,unknown>}>=[];
+  await page.route("**/api/v1/members/agent_byoc**",async route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(route.request().method()==="GET") return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(fence)});
+    const body=route.request().postDataJSON();
+    posts.push({path,body});
+    const paused=path.endsWith(":fence-deliveries");
+    fence={member_id:agent.id,state:paused?"fenced":"released",revision:fence.revision+1,operation_token:String(body.operation_token)};
+    const changed={...agent,delivery_paused:paused};
+    const updatedMembers=[...original.members,changed];
+    current={...current,members:updatedMembers,live:{...current.live,members:updatedMembers}};
+    await request.post("http://127.0.0.1:4179/test/snapshot",{data:current});
+    return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({fence,cancelled_deliveries:paused?1:0,replayed:false})});
+  });
+  await loadRoom(page);
+  const person=page.locator(".person").filter({hasText:"BYOC worker"});
+  await person.getByText("Delivery controls",{exact:true}).click();
+  page.once("dialog",dialog=>{expect(dialog.message()).toContain("Current pending input is cancelled");void dialog.accept();});
+  await person.getByRole("button",{name:"Pause room delivery"}).click();
+  await expect(person.getByText("Busy · Delivery paused",{exact:true})).toBeVisible();
+  await person.getByRole("button",{name:"Resume room delivery"}).click();
+  await expect(person.getByText("Busy",{exact:true})).toBeVisible();
+  expect(posts).toHaveLength(2);
+  expect(posts[0].path).toContain("/v1/members/agent_byoc:fence-deliveries");
+  expect(posts[0].body.expected_revision).toBe(0);
+  expect(posts[1].path).toContain("/v1/members/agent_byoc:release-deliveries");
+  expect(posts[1].body).toEqual({expected_revision:1,operation_token:posts[0].body.operation_token});
+  await expect(person.getByRole("button",{name:/Stop task/})).toHaveCount(0);
+});
+
+test("late send receipt stays in its original channel and preserves a newer draft",async({page,request},testInfo)=>{
+  test.skip(testInfo.project.name!=="desktop","desktop navigation flow");
+  const original=await(await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const now="2026-09-21T12:00:00Z";
+  const build={id:"chn_build",name:"build",global:false,status:"active",revision:1,created_at:now,updated_at:now};
+  await request.post("http://127.0.0.1:4179/test/snapshot",{data:{...original,channels:[...original.channels,build]}});
+  let entered=false;
+  let release!:()=>void;
+  const barrier=new Promise<void>(resolve=>{release=resolve;});
+  await page.route("**/api/v1/messages",async route=>{
+    const input=route.request().postDataJSON();
+    if(input.channel_id==="chn_global"){entered=true;await barrier;}
+    return route.fulfill({status:201,contentType:"application/json",body:JSON.stringify({
+      message:{id:input.channel_id==="chn_global"?"msg_original":"msg_newview",accepted_sequence:2,sender_member_id:"human_self",...input,created_at:now},
+      recipient_results:[{recipient_member_id:"human_peer",delivery_id:null,disposition:"inbox",queue_location:null,priority_result:null,recipient:original.members[1],reason:null}],idempotency_replayed:false
+    })});
+  });
+  await loadRoom(page);
+  await page.getByRole("checkbox",{name:/Remote Boss/}).check();
+  await page.getByRole("textbox",{name:"Plain-text message"}).fill("Original delayed send");
+  await page.getByRole("button",{name:"Send message"}).click();
+  await expect.poll(()=>entered).toBe(true);
+  await page.getByRole("button",{name:"# build"}).click();
+  await page.getByRole("button",{name:"Retarget draft to # build"}).click();
+  await page.getByRole("textbox",{name:"Plain-text message"}).fill("New view message");
+  await page.getByRole("button",{name:"Send message"}).click();
+  await expect(page.getByRole("article",{name:"Message from Local Boss"}).getByText("New view message")).toBeVisible();
+  await page.getByRole("textbox",{name:"Plain-text message"}).fill("Newer unsent draft");
+  const originalResponse=page.waitForResponse(response=>response.request().method()==="POST" && response.request().postDataJSON().channel_id==="chn_global");
+  release();await originalResponse;
+  await expect(page.getByRole("textbox",{name:"Plain-text message"})).toHaveValue("Newer unsent draft");
+  await expect(page.getByRole("article",{name:"Message from Local Boss"}).getByText("Original delayed send")).toHaveCount(0);
 });

@@ -202,7 +202,7 @@ test("WebUI starts a task on the exact managed Codex conversation, then pauses",
   const recipient = snapshotResponse.body.members.find((member) => member.id === memberID);
   expect(recipient).toBeTruthy();
   await page.getByRole("checkbox", {name: new RegExp(recipient!.display_name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))}).check();
-  await page.getByLabel("Delivery method").selectOption("codex/start-turn@1");
+  await page.getByRole("combobox", {name:"Priority",exact:true}).selectOption("normal");
   const taskText = `Reply with READY only. Teamup live gate ${bindingID}.`;
   await page.getByRole("textbox", {name: "Plain-text message"}).fill(taskText);
   const admitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/messages") && response.request().method() === "POST");
@@ -211,22 +211,21 @@ test("WebUI starts a task on the exact managed Codex conversation, then pauses",
   expect(admittedResponse.ok()).toBe(true);
   const admission = await admittedResponse.json() as {message: {id: string}};
   expect(admission.message.id).toMatch(/^msg_/);
-  let delivery: {state: string; method_id: string; result?: {native_thread_id?: string; native_turn_id?: string}} | undefined;
+  let delivery: {state: string; priority: string; recipient_member_id: string} | undefined;
   await expect.poll(async () => {
     const response = await browserGetJSON<{deliveries: typeof delivery[]}>(page, `api/v1/deliveries?message_id=${encodeURIComponent(admission.message.id)}`);
     if (response.status !== 200) return `HTTP ${response.status}`;
     delivery = response.body.deliveries?.[0];
     return delivery?.state ?? "missing";
   }, {timeout: 60_000}).toBe("succeeded");
-  expect(delivery?.method_id).toBe("codex/start-turn");
-  expect(delivery?.result?.native_thread_id).toBe(nativeThreadID);
-  expect(delivery?.result?.native_turn_id).toMatch(/^[0-9a-f-]{36}$/);
+  expect(delivery?.priority).toBe("normal");
+  expect(delivery?.recipient_member_id).toBe(memberID);
 
   await page.getByRole("button", {name: "Runtime / Workers"}).click();
   await binding.getByRole("button", {name: "Inspect binding"}).click();
   await expect(binding.getByRole("button", {name: "Pause worker"})).toBeVisible();
   page.once("dialog", (dialog) => void dialog.accept());
   await binding.getByRole("button", {name: "Pause worker"}).click();
-  await expect(binding.getByText("Paused — new deliveries are blocked and the managed controller is released", {exact: false})).toBeVisible({timeout: 45_000});
+  await expect(binding.getByText("Paused — native input is paused; new messages queue in Teamup and the managed controller is released", {exact: false})).toBeVisible({timeout: 45_000});
   expect(bindingID).toMatch(/^bnd_/);
 });

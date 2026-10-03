@@ -116,10 +116,12 @@ describe("managed Pause controls", () => {
   };
   const inspected = (adapterID: string, worker: WorkerBindingSummary): ServiceCommand => ({...command("cmd_10", "succeeded", {binding_id: worker.binding_id, revision: worker.revision, adapter_id: adapterID}), operation_id: "worker.inspect"});
 
-  it("shows Pause only after current Codex or Claude inspection and keeps idle Release separate", () => {
+  it("shows Pause only after current Codex or Claude inspection without internal acquire/release controls", () => {
     const idle = binding("bnd_1", "mem_a");
     expect(renderBinding(idle)).not.toContain("Pause worker");
     expect(renderBinding(idle)).toContain("Inspect this binding to check whether Pause is supported.");
+    expect(renderBinding(idle)).not.toContain("<legend>Release controller</legend>");
+    expect(renderBinding(idle)).not.toContain("<legend>Resume worker</legend>");
     expect(renderBinding(idle, [inspected("codex-app-server", idle)])).toContain("Pause worker");
     expect(renderBinding(idle, [inspected("claude-stream-json", idle)])).toContain("Pause worker");
     expect(renderBinding(idle, [inspected("copilot-acp", idle)])).not.toContain("Pause worker");
@@ -136,9 +138,11 @@ describe("managed Pause controls", () => {
     const pausing = {...active, pause_state: "pausing" as const, revision: 2};
     const paused = {...active, pause_state: "paused" as const, revision: 3, controller_state: "none"};
     const errored = {...active, pause_state: "error" as const, revision: 3};
-    expect(renderBinding(pausing)).toContain("Pausing — new deliveries are blocked. The current task may still be running");
+    expect(renderBinding(pausing)).toContain("Pausing — native input is paused; new messages queue in Teamup. The current task may still be running");
     expect(renderBinding(pausing)).not.toContain("Pause worker");
-    expect(renderBinding(paused)).toContain("Paused — new deliveries are blocked and the managed controller is released");
+    expect(renderBinding(paused)).toContain("Paused — native input is paused; new messages queue in Teamup and the managed controller is released");
+    expect(renderBinding(paused)).toContain("<legend>Resume worker</legend>");
+    expect(renderBinding(paused)).not.toContain("<legend>Release controller</legend>");
     expect(renderBinding(errored)).toContain("Pause or resume needs attention");
   });
 

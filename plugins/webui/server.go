@@ -346,7 +346,13 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	if request.URL.RawQuery != "" {
 		upstreamPath += "?" + request.URL.RawQuery
 	}
-	response, err := launcher.core.authorizedRequest(request.Context(), request.Method, upstreamPath, request.Body, headers)
+	upstreamContext := request.Context()
+	if request.Method == http.MethodPost && corePath == "/v1/messages" {
+		var cancel context.CancelFunc
+		upstreamContext, cancel = context.WithTimeout(upstreamContext, launcher.core.sendRequestBudget())
+		defer cancel()
+	}
+	response, err := launcher.core.authorizedRequest(upstreamContext, request.Method, upstreamPath, request.Body, headers)
 	if err != nil {
 		var requestError *coreRequestError
 		outcome := "unknown"
@@ -362,6 +368,18 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 		return
 	}
 	defer response.Body.Close()
+	if request.Method == http.MethodGet && corePath == "/v1/snapshot" && response.StatusCode == http.StatusOK {
+		data, readErr := io.ReadAll(io.LimitReader(response.Body, maximumCoreResponseBytes+1))
+		if readErr != nil || len(data) > maximumCoreResponseBytes {
+			http.Error(writer, "The room snapshot response was incomplete.", http.StatusBadGateway)
+			return
+		}
+		launcher.core.observeSnapshot(data)
+		copySafeResponseHeaders(writer.Header(), response.Header)
+		writer.WriteHeader(response.StatusCode)
+		_, _ = writer.Write(data)
+		return
+	}
 	copySafeResponseHeaders(writer.Header(), response.Header)
 	writer.WriteHeader(response.StatusCode)
 	if isSSE && response.StatusCode == http.StatusOK && strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
@@ -522,7 +540,7 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 			return len(segments) == 1, len(segments) == 1
 		case "members":
 			return false, len(segments) == 1 || len(segments) == 2 ||
-				(len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "inbox-cursor"))
+				(len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "inbox-cursor" || segments[2] == "delivery-fence"))
 		case "channels":
 			return false, len(segments) == 1 || len(segments) == 2 ||
 				(len(segments) == 3 && (segments[2] == "cohort" || segments[2] == "instructions"))
@@ -548,6 +566,9 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 		if len(segments) == 3 && segments[0] == "services" && segments[2] == "commands" {
 			return false, true
 		}
+		if len(segments) == 3 && segments[0] == "members" && segments[2] == "queue:clear" {
+			return false, true
+		}
 		if len(segments) == 2 {
 			resource, action, found := strings.Cut(segments[1], ":")
 			if !found || resource == "" {
@@ -555,7 +576,8 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 			}
 			switch segments[0] {
 			case "members":
-				return false, action == "dismiss" || action == "restore" || action == "detach-current-session"
+				return false, action == "dismiss" || action == "detach-current-session" ||
+					action == "fence-deliveries" || action == "release-deliveries" || action == "recover-deliveries"
 			case "channels":
 				return false, action == "archive" || action == "delete"
 			case "plugins":

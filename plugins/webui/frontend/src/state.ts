@@ -1,4 +1,4 @@
-import type {Channel, ConnectionState, Delivery, DeliveryMethodRequest, DeliveryPage, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, RedeliveryResponse, RoomSnapshot, RoomView} from "./types";
+import type {Channel, ClearQueueResult, ConnectionState, DeliveryFence, FenceResult, Delivery, DeliveryPage, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, RedeliveryResponse, RoomSnapshot, RoomView} from "./types";
 import {RuntimeController} from "./runtime";
 import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
 export {createBrowserTransport, HTTPError, TransportResponseLostError};
@@ -43,18 +43,19 @@ export function initialChannel(snapshot: RoomSnapshot, prior?: string): string |
 export function replaceLiveMember(live: LiveSnapshot, member: LiveMember): LiveSnapshot {
   return {
     ...live,
-    members: [...live.members.filter((current) => current.member_id !== member.member_id), member]
+    members: [...live.members.filter((current) => current.id !== member.id), member]
   };
 }
 
 function validLiveSnapshot(value: LiveSnapshot): boolean {
-  return typeof value === "object" && value !== null && Array.isArray(value.members) &&
+  return typeof value === "object" && value !== null && Array.isArray(value.members) && value.members.every(validLiveMember) &&
     typeof value.runtime === "object" && value.runtime !== null && typeof value.runtime.state === "string";
 }
 
 function validLiveMember(value: LiveMember): boolean {
-  return typeof value === "object" && value !== null && typeof value.member_id === "string" &&
-    value.member_id.length > 0 && typeof value.online === "boolean";
+  return typeof value === "object" && value !== null && typeof value.id === "string" && value.id.length > 0 &&
+    ["active", "dismissed"].includes(value.membership) && ["idle", "busy", "unavailable", "offline", "unknown", "online"].includes(value.status) &&
+    typeof value.delivery_paused === "boolean";
 }
 
 function mergeMessages(current: Message[], older: Message[]): Message[] {
@@ -78,7 +79,10 @@ export class RoomController {
   private retryTimer?: number;
   private refetchTimer?: number;
   private channelRequest = 0;
-  private uncertainSubmission?: {request: MessageCreateRequest; idempotencyKey: string};
+  private readonly pendingMessages = new Map<string, {request: MessageCreateRequest; idempotencyKey: string; state: "sending" | "uncertain"}>();
+  private readonly pendingRedeliveries = new Map<string, {messageID: string; body: string; key: string}>();
+  private readonly pendingMemberActions = new Map<string, {path: string; body: string; key?: string; kind: "clear" | "fence"}>();
+  private readonly preparingMembers = new Set<string>();
 
   readonly runtime: RuntimeController;
 
@@ -109,7 +113,7 @@ export class RoomController {
     if (!this.state.snapshot || this.state.selectedChannelID === channelID) return;
     if (!activeChannels(this.state.snapshot).some((channel) => channel.id === channelID)) return;
     const request = ++this.channelRequest;
-    this.patch({selectedChannelID: channelID, messages: [], hasMore: false, olderCursor: undefined, loadingOlder: true, error: undefined});
+    this.patch({selectedChannelID: channelID, submission: this.messageSubmission(channelID), messages: [], hasMore: false, olderCursor: undefined, loadingOlder: true, error: undefined});
     try {
       const page = await this.fetchHistory(channelID, this.state.snapshot.through_sequence);
       const deliveries = await this.fetchDeliveriesForMessages(page.messages);
@@ -138,59 +142,140 @@ export class RoomController {
   }
 
   async submitMessage(request: MessageCreateRequest): Promise<MessageAdmissionResponse> {
-    if (this.state.submission) throw new Error("Resolve the previous exact message submission before sending another message.");
-    const pending = {request: structuredClone(request), idempotencyKey: crypto.randomUUID()};
-    this.uncertainSubmission = pending;
+    if (this.pendingMessages.has(request.channel_id)) throw new Error("Resolve the previous exact message submission before sending another message.");
+    const pending = {request: structuredClone(request), idempotencyKey: crypto.randomUUID(), state: "sending" as const};
+    this.pendingMessages.set(request.channel_id, pending);
     return await this.performMessageSubmission(pending);
   }
 
-  async retryUncertainMessage(): Promise<MessageAdmissionResponse> {
-    if (!this.uncertainSubmission || this.state.submission?.state !== "uncertain") {
+  async retryUncertainMessage(channelID = this.state.selectedChannelID): Promise<MessageAdmissionResponse> {
+    const pending = this.pendingMessages.get(channelID ?? "");
+    if (!pending || pending.state !== "uncertain") {
       throw new Error("There is no uncertain message submission to retry.");
     }
-    return await this.performMessageSubmission(this.uncertainSubmission);
+    return await this.performMessageSubmission(pending);
   }
 
   discardUncertainMessage(): void {
     if (this.state.submission?.state !== "uncertain") return;
-    this.uncertainSubmission = undefined;
+    this.pendingMessages.delete(this.state.selectedChannelID ?? "");
     this.patch({submission: undefined});
   }
 
-  async redeliver(message: Message, predecessor: Delivery, method: DeliveryMethodRequest): Promise<{delivery: Delivery; raced: boolean}> {
-    const idempotencyKey = crypto.randomUUID();
+  async redeliver(message: Message, predecessor: Delivery, priority: "normal" | "priority"): Promise<{delivery: Delivery; raced: boolean}> {
+    if (this.pendingRedeliveries.has(predecessor.id)) throw new Error("Resolve the existing exact redelivery request first.");
+    const pending = {messageID: message.id, body: JSON.stringify({recipient_member_id: predecessor.recipient_member_id,
+      predecessor_delivery_id: predecessor.id, priority}), key: crypto.randomUUID()};
+    this.pendingRedeliveries.set(predecessor.id, pending);
+    return this.performRedelivery(predecessor.id, pending);
+  }
+  async retryRedelivery(predecessorID: string): Promise<{delivery: Delivery; raced: boolean}> {
+    const pending = this.pendingRedeliveries.get(predecessorID);
+    if (!pending || this.state.redeliverySubmissions?.[predecessorID]?.state !== "uncertain") throw new Error("No uncertain redelivery to retry.");
+    return this.performRedelivery(predecessorID, pending);
+  }
+  private async performRedelivery(predecessorID: string, pending: {messageID: string; body: string; key: string}): Promise<{delivery: Delivery; raced: boolean}> {
+    this.patch({redeliverySubmissions: {...this.state.redeliverySubmissions, [predecessorID]: {state:"sending",message:"Submitting redelivery…"}}});
     try {
-      const response = await this.transport.fetchJSON<RedeliveryResponse>(`/api/v1/messages/${encodeURIComponent(message.id)}/deliveries`, {
-        method: "POST",
-        headers: {"Content-Type": "application/json", "Idempotency-Key": idempotencyKey},
-        body: JSON.stringify({
-          recipient_member_id: predecessor.recipient_member_id,
-          predecessor_delivery_id: predecessor.id,
-          method
-        })
+      const response = await this.transport.fetchJSON<RedeliveryResponse>(`/api/v1/messages/${encodeURIComponent(pending.messageID)}/deliveries`, {
+        method:"POST", headers:{"Content-Type":"application/json","Idempotency-Key":pending.key}, body:pending.body
       });
       this.mergeDelivery(response.delivery);
-      this.patch({deliveryNotice: "Redelivery admitted."});
-      return {delivery: response.delivery, raced: false};
+      this.patch({deliveryNotice:"Redelivery admitted.",deliveryNoticeMessageID:pending.messageID});
+      return {delivery:response.delivery,raced:false};
     } catch (error) {
-      if (error instanceof HTTPError && error.status === 409) {
+      if (error instanceof TransportResponseLostError) {
+        this.patch({redeliverySubmissions:{...this.state.redeliverySubmissions,[predecessorID]:{state:"uncertain",message:"The redelivery may have been admitted. Retry only the exact request."}}});
+      } else if (error instanceof HTTPError && error.status === 409) {
         const latestID = errorLatestDeliveryID(error.document);
         if (latestID) {
           const latest = await this.transport.fetchJSON<Delivery>(`/api/v1/deliveries/${encodeURIComponent(latestID)}`);
           this.mergeDelivery(latest);
-          this.patch({deliveryNotice: "Another request already created the latest delivery; showing it now."});
-          return {delivery: latest, raced: true};
+          this.patch({deliveryNotice:"Another request already created the latest delivery; showing it now.",deliveryNoticeMessageID:pending.messageID});
+          return {delivery:latest,raced:true};
         }
-        const refreshed = await this.fetchDeliveries(message.id);
-        this.patch({deliveries: {...this.state.deliveries, [message.id]: refreshed}, deliveryNotice: "Delivery state changed before redelivery; refreshed current state."});
+        await this.refreshDeliveries(pending.messageID);
       }
       throw error;
+    } finally {
+      if (this.state.redeliverySubmissions?.[predecessorID]?.state !== "uncertain") {
+        this.pendingRedeliveries.delete(predecessorID);
+        const submissions = {...this.state.redeliverySubmissions}; delete submissions[predecessorID];
+        this.patch({redeliverySubmissions:submissions});
+      }
+    }
+  }
+
+  async pendingQueue(memberID: string): Promise<Delivery[]> {
+    return this.fetchMemberDeliveries(memberID, "pending");
+  }
+  private async fetchMemberDeliveries(memberID: string, state: string): Promise<Delivery[]> {
+    const rows: Delivery[] = [];
+    let after = 0;
+    do {
+      const query = new URLSearchParams({recipient_member_id:memberID,state,limit:"100"});
+      if (after) query.set("after_creation_sequence",String(after));
+      const page = await this.transport.fetchJSON<DeliveryPage>(`/api/v1/deliveries?${query}`);
+      rows.push(...page.deliveries);
+      const next = page.next_after_creation_sequence ?? 0;
+      if (next && next <= after) throw new Error("Invalid queue cursor.");
+      after = next;
+    } while (after);
+    return rows;
+  }
+  async clearQueue(memberID: string): Promise<ClearQueueResult> {
+    if (this.pendingMemberActions.has(memberID) || this.preparingMembers.has(memberID)) throw new Error("Resolve the existing member action first.");
+    const pending = {path:`/api/v1/members/${encodeURIComponent(memberID)}/queue:clear`,body:"{}",key:crypto.randomUUID(),kind:"clear" as const};
+    this.pendingMemberActions.set(memberID,pending);
+    return this.performMemberAction(memberID,pending) as Promise<ClearQueueResult>;
+  }
+  async setBYOCPause(memberID: string, paused: boolean): Promise<FenceResult> {
+    const member = this.state.live?.members.find((item) => item.id === memberID) ?? this.state.snapshot?.members.find((item) => item.id === memberID);
+    if (this.state.snapshot?.caller.role !== "operator" || member?.control_mode !== "byoc") throw new Error("Only operator BYOC delivery controls use this action.");
+    if (this.pendingMemberActions.has(memberID) || this.preparingMembers.has(memberID)) throw new Error("Resolve the existing member action first.");
+    this.preparingMembers.add(memberID);
+    this.patch({memberActions:{...this.state.memberActions,[memberID]:{state:"sending",message:"Reading current delivery fence…"}}});
+    try {
+      const fence = await this.transport.fetchJSON<DeliveryFence>(`/api/v1/members/${encodeURIComponent(memberID)}/delivery-fence`);
+      const pending = {path:`/api/v1/members/${encodeURIComponent(memberID)}:${paused ? "fence" : "release"}-deliveries`,
+        body:JSON.stringify({expected_revision:fence.revision,operation_token:paused ? crypto.randomUUID() : fence.operation_token}),kind:"fence" as const};
+      this.pendingMemberActions.set(memberID,pending);
+      return await this.performMemberAction(memberID,pending) as FenceResult;
+    } finally {
+      this.preparingMembers.delete(memberID);
+      if (!this.pendingMemberActions.has(memberID)) {
+        const actions = {...this.state.memberActions}; delete actions[memberID]; this.patch({memberActions:actions});
+      }
+    }
+  }
+  async retryMemberAction(memberID: string): Promise<ClearQueueResult | FenceResult> {
+    const pending = this.pendingMemberActions.get(memberID);
+    if (!pending || this.state.memberActions?.[memberID]?.state !== "uncertain") throw new Error("No uncertain member action to retry.");
+    return this.performMemberAction(memberID,pending);
+  }
+  private async performMemberAction(memberID: string, pending: {path:string;body:string;key?:string;kind:"clear"|"fence"}): Promise<ClearQueueResult | FenceResult> {
+    this.patch({memberActions:{...this.state.memberActions,[memberID]:{state:"sending",message:"Applying member action…"}}});
+    try {
+      const response = await this.transport.fetchJSON<ClearQueueResult | FenceResult>(pending.path,{method:"POST",
+        headers:{"Content-Type":"application/json",...(pending.key ? {"Idempotency-Key":pending.key} : {})},body:pending.body});
+      if (pending.kind === "clear") this.patch({clearResults:{...this.state.clearResults,[memberID]:response as ClearQueueResult}});
+      return response;
+    } catch (error) {
+      if (error instanceof TransportResponseLostError) this.patch({memberActions:{...this.state.memberActions,[memberID]:{state:"uncertain",message:"Response lost. Retry only this exact action; a new clear could erase later arrivals."}}});
+      throw error;
+    } finally {
+      if (this.state.memberActions?.[memberID]?.state !== "uncertain") {
+        this.pendingMemberActions.delete(memberID);
+        const actions = {...this.state.memberActions}; delete actions[memberID]; this.patch({memberActions:actions});
+      }
+      // The action result is definitive before any presentation refresh.
+      void this.resynchronize("reconnecting");
     }
   }
 
   async refreshDeliveries(messageID: string): Promise<Delivery[]> {
     const deliveries = await this.fetchDeliveries(messageID);
-    this.patch({deliveries: {...this.state.deliveries, [messageID]: deliveries}, deliveryNotice: "Delivery state refreshed."});
+    this.patch({deliveries: {...this.state.deliveries, [messageID]: deliveries}, deliveryNotice: "Delivery state refreshed.", deliveryNoticeMessageID:messageID});
     return deliveries;
   }
 
@@ -202,7 +287,6 @@ export class RoomController {
   async updateInstruction(channelID: string, body: {expected_revision: number; text: string}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}/instructions`, "PUT", body); }
   async updateMember(memberID: string, body: {expected_revision: number; display_name: string; description: string}): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}`, "PATCH", body); }
   async dismissMember(memberID: string): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}:dismiss`, "POST"); }
-  async restoreMember(memberID: string): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}:restore`, "POST"); }
   async updateMemberProfile(memberID: string, body: {expected_revision: number; profile: "worker" | "coordinator"}): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}/profile`, "PUT", body); }
 
   private async roomMutation(path: string, method: string, body?: unknown, idempotencyKey?: string): Promise<void> {
@@ -229,6 +313,8 @@ export class RoomController {
     this.patch({connection, error: undefined});
     try {
       const snapshot = await this.transport.fetchJSON<RoomSnapshot>("/api/v1/snapshot");
+      if (!validLiveSnapshot(snapshot.live) || !Array.isArray(snapshot.members) || !snapshot.members.every(validLiveMember) ||
+        !Number.isSafeInteger(snapshot.send_wait_timeout_ms) || snapshot.send_wait_timeout_ms <= 0) throw new Error("The room snapshot uses an unsupported member or send-budget contract.");
       if (generation !== this.generation || this.stopped) return;
       const selectedChannelID = initialChannel(snapshot, this.state.selectedChannelID);
       const page = selectedChannelID
@@ -244,7 +330,7 @@ export class RoomController {
         return;
       }
       this.durableCursor = snapshot.through_sequence;
-      this.patch({snapshot, live: snapshot.live, selectedChannelID, ...historyState(page), deliveries});
+      this.patch({snapshot, live: snapshot.live, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), deliveries});
       this.openEvents(generation, snapshot.through_sequence);
     } catch (error) {
       if (generation !== this.generation || this.stopped) return;
@@ -283,7 +369,9 @@ export class RoomController {
   }
 
   private async performMessageSubmission(pending: {request: MessageCreateRequest; idempotencyKey: string}): Promise<MessageAdmissionResponse> {
-    this.patch({submission: {state: "sending", message: "Sending message…"}, error: undefined});
+    const channelID = pending.request.channel_id;
+    this.pendingMessages.set(channelID,{...pending,state:"sending"});
+    this.patch(this.state.selectedChannelID === channelID ? {submission:this.messageSubmission(channelID),error:undefined} : {});
     let response: MessageAdmissionResponse;
     try {
       response = await this.transport.fetchJSON<MessageAdmissionResponse>("/api/v1/messages", {
@@ -293,26 +381,33 @@ export class RoomController {
       });
     } catch (error) {
       if (error instanceof TransportResponseLostError) {
-        this.patch({submission: {state: "uncertain", message: "The message may have been admitted. Retry only this exact request with its existing idempotency key. Discarding the retry token and sending again may create a duplicate."}});
+        this.pendingMessages.set(channelID,{...pending,state:"uncertain"});
+        this.patch(this.state.selectedChannelID === channelID ? {submission:this.messageSubmission(channelID)} : {});
       } else {
-        this.uncertainSubmission = undefined;
-        this.patch({submission: undefined});
+        this.pendingMessages.delete(channelID);
+        this.patch(this.state.selectedChannelID === channelID ? {submission:undefined} : {});
       }
       throw error;
     }
     // Admission is confirmed at this point. Follow-up presentation reads must
     // never turn that successful mutation into an apparently failed send.
-    this.uncertainSubmission = undefined;
-    const messages = mergeMessages(this.state.messages, [response.message]);
-    this.patch({messages, submission: undefined});
-    try {
-      const deliveries = await this.fetchDeliveries(response.message.id);
+    this.pendingMessages.delete(channelID);
+    const messages = this.state.selectedChannelID === channelID ? mergeMessages(this.state.messages,[response.message]) : this.state.messages;
+    this.patch({messages, submission:this.messageSubmission(this.state.selectedChannelID),
+      recipientResults:{...this.state.recipientResults,[response.message.id]:response.recipient_results}});
+    void this.fetchDeliveries(response.message.id).then((deliveries) => {
       this.patch({deliveries: {...this.state.deliveries, [response.message.id]: deliveries}});
-    } catch {
+    }).catch(() => {
       // A durable invalidation/reconnect will refresh these rows. The caller
       // may safely clear its draft because admission itself was confirmed.
-    }
+    });
     return response;
+  }
+
+  private messageSubmission(channelID?: string): RoomView["submission"] {
+    const pending = this.pendingMessages.get(channelID ?? "");
+    return pending ? {state:pending.state,message:pending.state === "sending" ? "Waiting for message action receipts, not task completion…" :
+      "The message may have been admitted. Retry only this exact request with its existing key. Sending again may duplicate."} : undefined;
   }
 
   private mergeDelivery(delivery: Delivery): void {
@@ -424,6 +519,8 @@ export class RoomController {
 
   private patch(patch: Partial<RoomView>): void {
     this.state = {...this.state, ...patch};
+    this.state.submission = this.messageSubmission(this.state.selectedChannelID);
+    this.state.messageSubmissions = Object.fromEntries([...this.pendingMessages.keys()].map((channelID) => [channelID,this.messageSubmission(channelID)!]));
     for (const listener of this.listeners) listener(this.state);
   }
 }

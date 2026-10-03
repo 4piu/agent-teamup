@@ -10,7 +10,7 @@ export interface RoomPermissions {
 export function roomPermissions(snapshot: RoomSnapshot): RoomPermissions {
   const owner = snapshot.caller.role === "operator";
   const caller = snapshot.members.find((member) => member.id === snapshot.caller.member_id);
-  const coordinator = snapshot.caller.role === "agent" && caller?.profile === "coordinator" && caller.status === "active";
+  const coordinator = snapshot.caller.role === "agent" && caller?.profile === "coordinator" && caller.membership === "active";
   return {
     roomAdministration: owner || coordinator,
     coordinatorAssignment: owner,

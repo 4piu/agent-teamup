@@ -7,18 +7,19 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const prefix = "/test-launch";
 const now = "2026-09-21T12:00:00Z";
 const members = [
-  {id: "human_self", kind: "human", display_name: "Local Boss", status: "active", revision: 1, created_at: now, updated_at: now, online: true},
-  {id: "human_peer", kind: "human", display_name: "Remote Boss", status: "active", revision: 1, created_at: now, updated_at: now, online: false, last_online_at: now}
+  {id: "human_self", kind: "human", display_name: "Local Boss", membership:"active",status:"online",delivery_paused:false,reason:null,observed_at:null,last_online_at:now,control_mode:null,revision:1,created_at:now,updated_at:now},
+  {id: "human_peer", kind: "human", display_name: "Remote Boss", membership:"active",status:"offline",delivery_paused:false,reason:null,observed_at:null,last_online_at:now,control_mode:null,revision:1,created_at:now,updated_at:now}
 ];
-const live = {members: [{member_id: "human_self", online: true}, {member_id: "human_peer", online: false}], runtime: {state: "ready", idle_grace_active: false}};
+const live = {members: structuredClone(members), runtime: {state: "ready", idle_grace_active: false}};
 const baselineSnapshot = {
-  project: {project_id: "prj_browser_test"}, through_sequence: 0, members,
+  project: {project_id: "prj_browser_test"}, send_wait_timeout_ms:20000, through_sequence: 0, members,
   channels: [{id: "chn_global", name: "global", description: "Room-wide coordination", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
   cohorts: [], instructions: [{channel_id: "chn_global", text: "Coordinate clearly.", revision: 1, author_role: "operator", author_member_id: "human_self", updated_at: now}],
   caller: {role: "operator", member_id: "human_self"}, live
 };
 let snapshot = structuredClone(baselineSnapshot);
 let lastMessage;
+let deliveries = [];
 let loseNextMessageResponse = false;
 let messageAdmissions = 0;
 let messageAttempts = [];
@@ -70,7 +71,7 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/snapshot" && request.method === "GET") return json(response, snapshot);
   if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
-    publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; lastChannelCreate = undefined; rejectNextChannelCreate = false;
+    publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; deliveries = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
     loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map();
     return json(response, {ok: true});
   }
@@ -85,9 +86,14 @@ createServer(async (request, response) => {
   if (request.method === "GET" && path === "/browser-presence") return events(request, response, "browser.presence", {});
   if (request.method === "GET" && path === "/api/v1/snapshot") return json(response, snapshot);
   if (request.method === "GET" && path === "/api/v1/messages") return json(response, {messages: [], has_more: false});
-  if (request.method === "GET" && path === "/api/v1/deliveries") return json(response, {deliveries: [], through_creation_sequence: 0, next_after_creation_sequence: null});
+  if (request.method === "GET" && path === "/api/v1/deliveries") return json(response, {
+    deliveries:deliveries.filter(d=>(!url.searchParams.has("message_id") || d.message_id===url.searchParams.get("message_id")) &&
+      (!url.searchParams.has("recipient_member_id") || d.recipient_member_id===url.searchParams.get("recipient_member_id")) &&
+      (!url.searchParams.has("state") || d.state===url.searchParams.get("state"))),
+    through_creation_sequence:deliveries.length,next_after_creation_sequence:null
+  });
   if (request.method === "GET" && path === "/api/v1/events") {
-    events(request, response, "live.snapshot", live);
+    events(request, response, "live.snapshot", snapshot.live);
     roomStreams.add(response);
     request.on("close", () => roomStreams.delete(response));
     return;
@@ -107,7 +113,15 @@ createServer(async (request, response) => {
       return json(response, {error: {code: "upstream_unavailable"}}, 502, {"X-Teamup-Proxy-Admission": "unknown"});
     }
     const message = {id: "msg_browser", accepted_sequence: 1, sender_member_id: "human_self", ...input, created_at: now};
-    return json(response, {message, initial_deliveries: [], idempotency_replayed: Boolean(previous)}, 201);
+    const recipient_results=input.recipient_member_ids.map(id=>{
+      const recipient=snapshot.members.find(m=>m.id===id);
+      if(recipient?.kind!=="agent") return {recipient_member_id:id,delivery_id:null,disposition:"inbox",queue_location:null,priority_result:null,recipient,reason:null};
+      const deliveryID="del_"+id;
+      const reason={code:recipient.delivery_paused?"delivery_paused":"recipient_"+recipient.status,summary:recipient.reason?.summary ?? "Input queued in Teamup",retry_at:null};
+      if(!deliveries.some(d=>d.id===deliveryID)) deliveries.push({id:deliveryID,creation_sequence:deliveries.length+1,message_id:message.id,recipient_member_id:id,priority:input.priority,state:"pending",revision:1,reason,created_at:now,updated_at:now});
+      return {recipient_member_id:id,delivery_id:deliveryID,disposition:"queued",queue_location:"teamup",priority_result:null,recipient,reason};
+    });
+    return json(response, {message,recipient_results,idempotency_replayed:Boolean(previous)},201);
   }
   if (request.method === "POST" && path === "/api/v1/channels") {
     const input = await body(request);

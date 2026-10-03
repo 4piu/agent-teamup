@@ -71,7 +71,7 @@ function ManagerForms({service, controller, disabled}: {service: ServiceView; co
     {managerOperationIDs.map((id) => {
       const operation = managerOperation(service, id);
       if (!operation) return null;
-      if (id === "controller.pause" || id === "controller.release" || id === "controller.stop-task") return null;
+      if (id === "controller.acquire" || id === "controller.pause" || id === "controller.release" || id === "controller.stop-task") return null;
       if (id === "worker.list") return <button disabled={disabled} key={id} type="button" onClick={() => void controller.runtime.refreshWorkers()}>Refresh worker bindings</button>;
       if (id === "worker.spawn-options") return <button disabled={disabled} key={id} type="button" onClick={() => { setOptionsError(undefined); void controller.runtime.submitManager(id, {}).catch((cause) => setOptionsError(describe(cause))); }}>Load worker launch choices</button>;
       return <ManagerOperationForm disabled={disabled} key={id} id={id} operation={operation} service={service} controller={controller} spawnOptions={spawnOptions} />;
@@ -112,7 +112,7 @@ function ManagerOperationForm({id, operation, service, controller, binding, disa
 		if (binding) setFields((current) => synchronizeBindingFields(current, binding));
 	}, [binding?.binding_id, binding?.revision]);
   const set = (key: string, value: string) => setFields((current) => ({...current, [key]: value}));
-  const labels: Record<ManagerOperationID, string> = {"worker.spawn-options": "Load worker launch choices", "worker.spawn": "Spawn worker", "worker.enroll": "Enroll exact conversation", "worker.list": "List workers", "worker.inspect": "Inspect binding", "worker.configure-options": "Load configuration choices", "worker.configure": "Configure worker", "controller.acquire": "Acquire controller", "controller.release": "Release controller", "controller.pause": "Pause worker", "controller.stop-task": "Stop task"};
+  const labels: Record<ManagerOperationID, string> = {"worker.spawn-options": "Load worker launch choices", "worker.spawn": "Spawn worker", "worker.enroll": "Enroll exact conversation", "worker.list": "List workers", "worker.inspect": "Inspect binding", "worker.configure-options": "Load configuration choices", "worker.configure": "Configure worker", "controller.acquire": "Resume worker", "controller.release": "Release controller", "controller.pause": "Pause worker", "controller.stop-task": "Stop task"};
   const launch = id === "worker.spawn" || id === "worker.enroll";
   const harnessChoices = supportedWorkerHarnesses(operation, spawnOptions);
   const selectedHarness = harnessChoices.find((entry) => entry.harness_id === fields.harness_id);
@@ -153,20 +153,19 @@ function BindingView({binding, service, controller, disabled}: {binding: WorkerB
     (binding.turn_state === "idle" || binding.turn_state === "working");
   const canStopTask = pauseAdapter === "codex-app-server" && binding.pause_state === "pausing" && binding.binding_state === "managed" &&
     binding.controller_state === "ready" && binding.turn_state === "working";
-  const canRelease = binding.pause_state === "none" && binding.controller_state === "ready" && binding.turn_state === "idle";
   const canAcquire = !busy && (binding.pause_state === "none" || binding.pause_state === "paused") && binding.binding_state === "managed" &&
     binding.controller_state === "none" && binding.turn_state === "idle";
   const pauseOperation = managerOperation(service, "controller.pause");
   const stopTaskOperation = managerOperation(service, "controller.stop-task");
   return <div className="binding"><dl className="detail-grid"><dt>Binding</dt><dd>{binding.binding_id} · revision {binding.revision}</dd><dt>Binding state</dt><dd>{binding.binding_state}</dd><dt>Pause</dt><dd>{binding.pause_state}</dd><dt>Conversation</dt><dd>{binding.conversation_state}</dd><dt>Controller</dt><dd>{binding.controller_state}</dd><dt>Turn</dt><dd>{binding.turn_state}</dd><dt>Attachment</dt><dd>{binding.attachment_state}</dd><dt>Provider availability</dt><dd>{binding.availability_code} · evidence {binding.availability_observed_at ?? "unavailable"}</dd></dl>
     {binding.pause_state === "fencing" && <p>Pause is confirming the delivery block. Inspect this binding for current status.</p>}
-    {binding.pause_state === "pausing" && <p>Pausing — new deliveries are blocked. The current task may still be running; controller release is pending.</p>}
-    {binding.pause_state === "paused" && <p>Paused — new deliveries are blocked and the managed controller is released. Acquire controller to resume.</p>}
-    {binding.pause_state === "resuming" && <p>Resuming — deliveries remain blocked until the exact controller is attached.</p>}
+    {binding.pause_state === "pausing" && <p>Pausing — native input is paused; new messages queue in Teamup. The current task may still be running; controller release is pending.</p>}
+    {binding.pause_state === "paused" && <p>Paused — native input is paused; new messages queue in Teamup and the managed controller is released. Resume worker to reacquire the exact controller.</p>}
+    {binding.pause_state === "resuming" && <p>Resuming — native input remains paused until the exact controller is attached.</p>}
     {binding.pause_state === "error" && <p>Pause or resume needs attention. Inspect this binding before another control action.</p>}
     {busy && <p>Provider reports busy/external control. Teamup offers no takeover.</p>}
-    {(["worker.inspect", "worker.configure-options", "worker.configure", "controller.release"] as ManagerOperationID[]).map((id) => {
-      const operation = managerOperation(service, id); return operation && (id !== "controller.release" || canRelease) ? <ManagerOperationForm disabled={disabled} key={id} id={id} operation={operation} service={service} controller={controller} binding={binding} /> : null;
+    {(["worker.inspect", "worker.configure-options", "worker.configure"] as ManagerOperationID[]).map((id) => {
+      const operation = managerOperation(service, id); return operation ? <ManagerOperationForm disabled={disabled} key={id} id={id} operation={operation} service={service} controller={controller} binding={binding} /> : null;
     })}
     {pauseOperation && canPause && <ManagerOperationForm disabled={disabled} id="controller.pause" operation={pauseOperation} service={service} controller={controller} binding={binding} />}
     {stopTaskOperation && canStopTask && <ManagerOperationForm disabled={disabled} id="controller.stop-task" operation={stopTaskOperation} service={service} controller={controller} binding={binding} />}
