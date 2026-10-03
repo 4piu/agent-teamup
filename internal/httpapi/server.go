@@ -185,6 +185,9 @@ func (server *Server) endStream() {
 func (server *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sessions/operator", server.operatorBootstrap)
 	mux.HandleFunc("POST /v1/sessions/agent", server.agentBootstrapHandler)
+	mux.HandleFunc("POST /v1/managed/control-owners:inspect", server.inspectManagedControl)
+	mux.HandleFunc("POST /v1/managed/control-owners:claim", server.claimManagedControl)
+	mux.HandleFunc("POST /v1/managed/control-owners:release", server.releaseManagedControl)
 	mux.HandleFunc("POST /v1/session:heartbeat", server.heartbeat)
 	mux.HandleFunc("DELETE /v1/session", server.closeSession)
 	mux.HandleFunc("GET /v1/members", server.roomReadAuthenticatedNoQuery(server.listMembers))
@@ -467,12 +470,19 @@ type OperatorBootstrapRequest struct {
 }
 
 type AgentBootstrapRequest struct {
-	AdapterID        string `json:"adapter_id"`
-	AdapterVersion   string `json:"adapter_version"`
-	SubjectNamespace string `json:"subject_namespace"`
-	SubjectValue     string `json:"subject_value"`
-	DisplayName      string `json:"display_name"`
-	Description      string `json:"description,omitempty"`
+	AdapterID        string                 `json:"adapter_id"`
+	AdapterVersion   string                 `json:"adapter_version"`
+	SubjectNamespace string                 `json:"subject_namespace"`
+	SubjectValue     string                 `json:"subject_value"`
+	DisplayName      string                 `json:"display_name"`
+	Description      string                 `json:"description,omitempty"`
+	ManagedOwner     *ManagedBootstrapOwner `json:"managed_owner,omitempty"`
+}
+
+type ManagedBootstrapOwner struct {
+	BindingID     string `json:"binding_id"`
+	AcquisitionID string `json:"acquisition_id"`
+	Revision      int64  `json:"revision"`
 }
 
 type sessionDocument struct {
@@ -553,6 +563,15 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 		writeError(writer, invalidRequest(errors.New("invalid agent bootstrap metadata")))
 		return
 	}
+	var managedOwner *chat.ManagedServiceActor
+	if body.ManagedOwner != nil {
+		actor, _, ok := server.managedFenceActor(writer, request)
+		if !ok {
+			return
+		}
+		actor.BindingID, actor.AcquisitionID, actor.OwnershipRevision = body.ManagedOwner.BindingID, body.ManagedOwner.AcquisitionID, body.ManagedOwner.Revision
+		managedOwner = &actor
+	}
 	issueAttempted := false
 	attachment, err := server.agentBootstrap.AdmitAgentBootstrap(request.Context(), body, func() (chat.AgentAttachment, error) {
 		issueAttempted = true
@@ -560,6 +579,7 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 			Subject:     chat.AgentSubject{Namespace: body.SubjectNamespace, Value: body.SubjectValue},
 			DisplayName: body.DisplayName, Description: body.Description,
 			AdapterID: body.AdapterID, AdapterVersion: body.AdapterVersion,
+			ManagedOwner: managedOwner,
 		})
 	})
 	if err != nil {

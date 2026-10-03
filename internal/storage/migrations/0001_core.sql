@@ -281,8 +281,8 @@ CREATE TABLE messages (
     content_format           TEXT    NOT NULL
                                      CHECK (content_format IN ('text/plain', 'text/markdown')),
     content_text             TEXT    NOT NULL,
-    importance               TEXT    NOT NULL
-                                     CHECK (importance IN ('normal', 'priority')),
+    priority                 TEXT    NOT NULL
+                                     CHECK (priority IN ('normal', 'priority')),
     reply_to_message_id      TEXT    REFERENCES messages(message_id) ON DELETE RESTRICT,
     selector_provenance_json TEXT    CHECK (
                                          selector_provenance_json IS NULL
@@ -474,7 +474,10 @@ CREATE TABLE agent_control_owners (
     member_id TEXT PRIMARY KEY REFERENCES agent_members(member_id) ON DELETE RESTRICT,
     control_mode TEXT NOT NULL DEFAULT 'byoc' CHECK (control_mode IN ('byoc','managed')),
     owner_service_id TEXT,
-    owner_enablement_revision INTEGER
+    owner_enablement_revision INTEGER,
+    owner_binding_id TEXT NOT NULL,
+    owner_acquisition_id TEXT NOT NULL,
+    ownership_revision INTEGER NOT NULL CHECK (ownership_revision > 0)
 ) STRICT;
 
 -- Transactional-code invariants not expressible as row-local CHECK/FK rules:

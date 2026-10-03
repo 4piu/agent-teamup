@@ -445,9 +445,12 @@ func TestSimplifiedManagedOwnerSurvivesMCPLoss(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := room.repo.ClaimManagedControl(room.ctx, manager, member.ID); err != nil {
+	claimRequest := ManagedControlClaimRequest{Subject: AgentSubject{Namespace: "fixture/local", Value: "owned"}, DisplayName: "Owned", BindingID: "binding-1", AcquisitionID: "acquire-1"}
+	claim, err := room.repo.ClaimManagedControl(room.ctx, manager, claimRequest)
+	if err != nil {
 		t.Fatal(err)
 	}
+	manager.BindingID, manager.AcquisitionID, manager.OwnershipRevision = claim.Owner.BindingID, claim.Owner.AcquisitionID, claim.Owner.Revision
 	request := AgentSessionRequest{Subject: AgentSubject{Namespace: "fixture/local", Value: "owned"}, DisplayName: "Owned", AdapterID: "fixture", AdapterVersion: "1"}
 	if _, err := room.repo.IssueAgentSession(room.ctx, request); !errors.Is(err, ErrMemberAlreadyOnline) {
 		t.Fatalf("BYOC owner bypass %v", err)
@@ -467,7 +470,7 @@ func TestSimplifiedManagedOwnerSurvivesMCPLoss(t *testing.T) {
 	if _, err := room.repo.IssueAgentSession(room.ctx, request); !errors.Is(err, ErrMemberAlreadyOnline) {
 		t.Fatalf("MCP loss released writer %v", err)
 	}
-	if err := room.repo.ReleaseManagedControl(room.ctx, manager, member.ID); err != nil {
+	if _, err := room.repo.ReleaseManagedControl(room.ctx, manager, ManagedControlReleaseRequest{MemberID: member.ID, Owner: *claim.Owner}); err != nil {
 		t.Fatal(err)
 	}
 	byoc, err := room.repo.IssueAgentSession(room.ctx, request)
@@ -493,9 +496,12 @@ func TestManagedControlReleaseOlderClaimByCurrentGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := room.repo.ClaimManagedControl(room.ctx, old, member.ID); err != nil {
+	claimRequest := ManagedControlClaimRequest{Subject: AgentSubject{Namespace: "fixture/local", Value: "generation-owner"}, DisplayName: "Owned", BindingID: "binding-1", AcquisitionID: "acquire-1"}
+	claim, err := room.repo.ClaimManagedControl(room.ctx, old, claimRequest)
+	if err != nil {
 		t.Fatal(err)
 	}
+	releaseRequest := ManagedControlReleaseRequest{MemberID: member.ID, Owner: *claim.Owner}
 	current := old
 	current.SessionID = mustGenerateID(t, "ses")
 	current.EnablementRevision = 2
@@ -512,21 +518,23 @@ func TestManagedControlReleaseOlderClaimByCurrentGeneration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := room.repo.ReleaseManagedControl(room.ctx, old, member.ID); !errors.Is(err, ErrBridgeServiceFence) {
+	if _, err := room.repo.ReleaseManagedControl(room.ctx, old, releaseRequest); !errors.Is(err, ErrBridgeServiceFence) {
 		t.Fatalf("stale manager release = %v", err)
 	}
-	if err := room.repo.ClaimManagedControl(room.ctx, current, member.ID); !errors.Is(err, ErrConflict) {
+	claimRequest.AcquisitionID = "acquire-2"
+	if _, err := room.repo.ClaimManagedControl(room.ctx, current, claimRequest); !errors.Is(err, ErrConflict) {
 		t.Fatalf("new generation took over without verified release = %v", err)
 	}
 	for i := 0; i < 2; i++ {
-		if err := room.repo.ReleaseManagedControl(room.ctx, current, member.ID); err != nil {
+		if _, err := room.repo.ReleaseManagedControl(room.ctx, current, releaseRequest); err != nil {
 			t.Fatalf("current manager release/replay = %v", err)
 		}
 	}
-	if err := room.repo.ClaimManagedControl(room.ctx, current, member.ID); err != nil {
+	claimRequest.ExpectedRevision = claim.Owner.Revision
+	if _, err := room.repo.ClaimManagedControl(room.ctx, current, claimRequest); err != nil {
 		t.Fatal(err)
 	}
-	if err := room.repo.ReleaseManagedControl(room.ctx, old, member.ID); !errors.Is(err, ErrBridgeServiceFence) {
+	if _, err := room.repo.ReleaseManagedControl(room.ctx, old, releaseRequest); !errors.Is(err, ErrBridgeServiceFence) {
 		t.Fatalf("stale manager released newer claim = %v", err)
 	}
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM agent_control_owners WHERE member_id=? AND control_mode='managed' AND owner_enablement_revision=2", 1, member.ID)

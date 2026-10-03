@@ -10,16 +10,6 @@ import (
 
 const maxDeliveryResultBytes = 32 << 10
 
-// StartDelivery is a removed per-row operation. Native submissions require
-// a durable grouped input, even when that input contains a single message.
-func (r *Repository) StartDelivery(context.Context, session.Credential, string, StartDeliveryRequest) (StartDeliveryResult, error) {
-	return StartDeliveryResult{}, fmt.Errorf("%w: use delivery inputs", ErrInvalidRequest)
-}
-
-// FinishDelivery cannot provide an input receipt and therefore rejects.
-func (r *Repository) FinishDelivery(context.Context, session.Credential, string, FinishDeliveryRequest) (FinishDeliveryResult, error) {
-	return FinishDeliveryResult{}, fmt.Errorf("%w: use delivery inputs", ErrInvalidRequest)
-}
 func (r *Repository) authorizeDeliveryAgentTx(
 	ctx context.Context,
 	tx *sql.Tx,

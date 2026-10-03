@@ -10,7 +10,6 @@ import (
 
 const (
 	maxAgentDiagnosticBytes = 512
-	maxAgentSchemaBytes     = 16 << 10
 )
 
 var reasonCodePattern = regexp.MustCompile(`^[a-z0-9._-]{1,64}$`)
@@ -48,9 +47,6 @@ func cloneReason(reason *Reason) *Reason {
 	return &result
 }
 func prepareAgentStatus(memberID string, request AgentStatusRequest, nowUTC time.Time, config LiveConfig) (preparedAgentStatus, error) {
-	if request.Methods != nil || request.WorkState != "" || request.Availability.State != "" || !request.Availability.EvidenceAt.IsZero() {
-		return preparedAgentStatus{}, fmt.Errorf("%w: method and legacy availability publications are unsupported", ErrInvalidRequest)
-	}
 	switch request.Status {
 	case "idle", "busy", "unavailable", "unknown":
 	default:

@@ -689,7 +689,7 @@ affected_entity_type, affected_entity_id, payload_json
 'system', 'message', ?, '{}')`, testMessageA)
 	mustExec(t, db, `INSERT INTO messages(
 message_id, accepted_sequence, sender_member_id, channel_id, content_format,
-content_text, importance, created_at_us
+content_text, priority, created_at_us
 ) VALUES(?, 1, ?, ?, 'text/plain', 'hello', 'normal', 1)`,
 		testMessageA, testMemberA, testChannelA)
 	mustExec(t, db, `INSERT INTO message_recipients(message_id, recipient_member_id)
@@ -705,7 +705,7 @@ affected_entity_type, affected_entity_id, payload_json
 'system', 'message', ?, '{}')`, messageB)
 	mustExec(t, db, `INSERT INTO messages(
 message_id, accepted_sequence, sender_member_id, channel_id, content_format,
-content_text, importance, created_at_us
+content_text, priority, created_at_us
 ) VALUES(?, 2, ?, ?, 'text/plain', 'hello again', 'normal', 1)`,
 		messageB, testMemberA, testChannelA)
 	mustExec(t, db, `INSERT INTO message_recipients(message_id, recipient_member_id)
@@ -955,7 +955,7 @@ affected_entity_type, affected_entity_id, payload_json
 ) VALUES(?, 'message.accepted', 1, 1, 'system', 'message', ?, '{}')`, eventA, testMessageA)
 	mustExec(t, db, `INSERT INTO messages(
 message_id, accepted_sequence, sender_member_id, channel_id, content_format,
-content_text, importance, created_at_us
+content_text, priority, created_at_us
 ) VALUES(?, 1, ?, ?, 'text/plain', 'hello', 'normal', 1)`, testMessageA, testMemberA, testChannelA)
 	mustExec(t, db, `INSERT INTO message_recipients(message_id, recipient_member_id)
 VALUES(?, ?)`, testMessageA, testMemberA)

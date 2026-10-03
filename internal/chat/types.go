@@ -253,32 +253,16 @@ type CohortUpdate struct {
 	MemberIDs []string
 }
 
-type OfflineAgentPolicy string
-
-const (
-	OfflineAgentsReject    OfflineAgentPolicy = "reject"
-	OfflineAgentsInboxOnly OfflineAgentPolicy = "inbox_only"
-)
-
-type DeliveryMethod struct {
-	ID              string
-	ContractVersion int64
-	Arguments       json.RawMessage
-}
-
 type SendMessageRequest struct {
 	IdempotencyKey     string
 	ChannelID          string
 	RecipientIDs       []string
 	ContentFormat      string
 	ContentText        string
-	Importance         string
 	Priority           string
 	ReplyToMessageID   string
 	SelectorProvenance json.RawMessage
 	CorrelationID      string
-	OfflineAgents      OfflineAgentPolicy
-	Method             DeliveryMethod
 }
 
 // BridgeMessageActor is derived from a current service session. SendBridgeMessage
@@ -308,7 +292,6 @@ type Message struct {
 	RecipientIDs       []string
 	ContentFormat      string
 	ContentText        string
-	Importance         string
 	Priority           string
 	ReplyToMessageID   string
 	SelectorProvenance json.RawMessage
@@ -323,9 +306,6 @@ type InitialDelivery struct {
 	ID                string
 	CreationSequence  int64
 	RecipientMemberID string
-	MethodID          string
-	ContractVersion   int64
-	Arguments         json.RawMessage
 	InitialState      string
 }
 
@@ -358,9 +338,6 @@ type Delivery struct {
 	MessageID             string
 	RecipientMemberID     string
 	PredecessorDeliveryID string
-	MethodID              string
-	ContractVersion       int64
-	Arguments             json.RawMessage
 	State                 DeliveryState
 	Revision              int64
 	CreatedAt             time.Time
@@ -386,36 +363,6 @@ type DeliveryPage struct {
 	NextAfterCreationSequence *int64
 }
 
-type StartDeliveryRequest struct {
-	ExpectedRevision int64
-}
-
-type StartDeliveryDisposition string
-
-const (
-	StartDeliveryExecute  StartDeliveryDisposition = "execute"
-	StartDeliveryTerminal StartDeliveryDisposition = "terminal"
-)
-
-type StartDeliveryResult struct {
-	Disposition StartDeliveryDisposition
-	Delivery    Delivery
-	Message     *Message
-}
-
-type FinishDeliveryRequest struct {
-	ExpectedRevision int64
-	Outcome          DeliveryState
-	Code             string
-	Summary          string
-	Result           json.RawMessage
-}
-
-type FinishDeliveryResult struct {
-	Delivery Delivery
-	Replayed bool
-}
-
 // RedeliveryRequest freezes every instruction needed to create one explicit
 // successor. MessageID is an argument to RedeliverDelivery and is included in
 // the durable idempotency digest.
@@ -424,7 +371,6 @@ type RedeliveryRequest struct {
 	IdempotencyKey        string
 	RecipientMemberID     string
 	PredecessorDeliveryID string
-	Method                DeliveryMethod
 }
 
 type RedeliveryResult struct {
@@ -455,7 +401,6 @@ type MessageFilter struct {
 	SenderMemberID     string
 	RecipientMemberID  string
 	ReplyToMessageID   string
-	Importance         string
 }
 
 type MessagePage struct {
@@ -514,45 +459,21 @@ type PublicEventPage struct {
 	HasMore         bool
 }
 
-type AgentMethod struct {
-	MethodID              string          `json:"method_id"`
-	ContractVersion       int64           `json:"contract_version"`
-	DisplayLabel          string          `json:"display_label"`
-	ArgumentsSchema       json.RawMessage `json:"arguments_schema"`
-	ResultSchema          json.RawMessage `json:"result_schema,omitempty"`
-	MaximumArgumentsBytes int             `json:"maximum_arguments_bytes"`
-	SuccessBoundary       string          `json:"success_boundary"`
-}
-
-type AgentAvailability struct {
-	State      string     `json:"state"`
-	ReasonCode string     `json:"reason_code,omitempty"`
-	Summary    string     `json:"summary,omitempty"`
-	EvidenceAt time.Time  `json:"evidence_at"`
-	RetryAt    *time.Time `json:"retry_at,omitempty"`
-}
-
 type AgentStatusRequest struct {
-	Status        string            `json:"status"`
-	Reason        *Reason           `json:"reason"`
-	ObservedAt    *time.Time        `json:"observed_at"`
-	NativeSupport NativeSupport     `json:"native_support"`
-	Methods       []AgentMethod     `json:"-"`
-	Availability  AgentAvailability `json:"-"`
-	WorkState     string            `json:"-"`
+	Status        string        `json:"status"`
+	Reason        *Reason       `json:"reason"`
+	ObservedAt    *time.Time    `json:"observed_at"`
+	NativeSupport NativeSupport `json:"native_support"`
 }
 
 type CurrentAgentStatus struct {
-	Status        string            `json:"status"`
-	Reason        *Reason           `json:"reason"`
-	ObservedAt    *time.Time        `json:"observed_at"`
-	NativeSupport NativeSupport     `json:"native_support"`
-	MemberID      string            `json:"member_id"`
-	Methods       []AgentMethod     `json:"-"`
-	Availability  AgentAvailability `json:"-"`
-	WorkState     string            `json:"-"`
-	PublishedAt   time.Time         `json:"published_at"`
-	FreshUntil    time.Time         `json:"fresh_until"`
+	Status        string        `json:"status"`
+	Reason        *Reason       `json:"reason"`
+	ObservedAt    *time.Time    `json:"observed_at"`
+	NativeSupport NativeSupport `json:"native_support"`
+	MemberID      string        `json:"member_id"`
+	PublishedAt   time.Time     `json:"published_at"`
+	FreshUntil    time.Time     `json:"fresh_until"`
 }
 
 type LiveMember struct {

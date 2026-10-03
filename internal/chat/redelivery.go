@@ -197,9 +197,6 @@ func prepareRedeliveryRequest(messageID string, request RedeliveryRequest) (prep
 	if err := validateIdempotencyKey(request.IdempotencyKey); err != nil {
 		return preparedRedeliveryRequest{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
-	if request.Method.ID != "" || request.Method.ContractVersion != 0 || len(request.Method.Arguments) != 0 {
-		return preparedRedeliveryRequest{}, fmt.Errorf("%w: sender-selected methods are unsupported", ErrInvalidRequest)
-	}
 	if request.Priority != "normal" && request.Priority != "priority" {
 		return preparedRedeliveryRequest{}, ErrInvalidRequest
 	}

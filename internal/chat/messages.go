@@ -217,7 +217,7 @@ func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared pr
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO messages(
 message_id, accepted_sequence, sender_member_id, channel_id, content_format,
-content_text, importance, reply_to_message_id, selector_provenance_json,
+content_text, priority, reply_to_message_id, selector_provenance_json,
 correlation_id, created_at_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		messageID, sequence, admission.sender.ID, request.ChannelID, request.ContentFormat,
 		request.ContentText, request.Priority, replyID, selector, correlation, now.UnixMicro()); err != nil {
@@ -330,9 +330,6 @@ WHERE recipient_member_id = ? AND state = 'pending'`, recipient.memberID).Scan(&
 }
 
 func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, error) {
-	if request.Importance != "" || request.OfflineAgents != "" || request.Method.ID != "" || request.Method.ContractVersion != 0 || len(request.Method.Arguments) != 0 {
-		return preparedMessageRequest{}, errors.New("sender method, importance and offline policy are unsupported")
-	}
 	if err := identity.Validate(request.ChannelID, "chn"); err != nil {
 		return preparedMessageRequest{}, errors.New("invalid channel ID")
 	}
@@ -363,7 +360,7 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 	switch request.Priority {
 	case "normal", "priority":
 	default:
-		return preparedMessageRequest{}, errors.New("invalid message importance")
+		return preparedMessageRequest{}, errors.New("invalid message priority")
 	}
 	if request.ReplyToMessageID != "" {
 		if err := identity.Validate(request.ReplyToMessageID, "msg"); err != nil {

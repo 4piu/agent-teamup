@@ -4,13 +4,50 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/4piu/agent-teamup/internal/identity"
+	"strings"
 )
 
-// ClaimManagedControl records the manager's verified native-controller claim.
-// This is independent from an MCP attachment and is never cleared by expiry.
-func (r *Repository) ClaimManagedControl(ctx context.Context, actor ManagedServiceActor, memberID string) error {
+type ManagedControlOwner struct {
+	ControlMode        string `json:"control_mode"`
+	ServiceID          string `json:"service_id"`
+	EnablementRevision int64  `json:"enablement_revision"`
+	BindingID          string `json:"binding_id"`
+	AcquisitionID      string `json:"acquisition_id"`
+	Revision           int64  `json:"revision"`
+}
+type ManagedControlResult struct {
+	MemberID string               `json:"member_id"`
+	Owner    *ManagedControlOwner `json:"owner"`
+}
+type ManagedControlClaimRequest struct {
+	Subject                                            AgentSubject
+	DisplayName, Description, BindingID, AcquisitionID string
+	ExpectedRevision                                   int64
+}
+type ManagedControlReleaseRequest struct {
+	MemberID string
+	Owner    ManagedControlOwner
+}
+
+func validControlCorrelation(value string) bool {
+	return value != "" && len(value) <= 256 && strings.TrimSpace(value) == value && !strings.ContainsRune(value, '\x00')
+}
+func loadManagedControlTx(ctx context.Context, tx *sql.Tx, memberID string) (*ManagedControlOwner, error) {
+	var owner ManagedControlOwner
+	err := tx.QueryRowContext(ctx, "SELECT control_mode,owner_service_id,owner_enablement_revision,owner_binding_id,owner_acquisition_id,ownership_revision FROM agent_control_owners WHERE member_id=?", memberID).Scan(&owner.ControlMode, &owner.ServiceID, &owner.EnablementRevision, &owner.BindingID, &owner.AcquisitionID, &owner.Revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &owner, err
+}
+func (r *Repository) InspectManagedControl(ctx context.Context, actor ManagedServiceActor, subject AgentSubject) (ManagedControlResult, error) {
+	if validateAgentInput(subject, "Worker") != nil {
+		return ManagedControlResult{}, ErrInvalidRequest
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	var result ManagedControlResult
 	err := r.withWrite(ctx, func(tx *sql.Tx) error {
 		if actor.Actor.Role != "" {
 			return ErrForbidden
@@ -18,43 +55,92 @@ func (r *Repository) ClaimManagedControl(ctx context.Context, actor ManagedServi
 		if err := r.authorizeManagedServiceTx(ctx, tx, actor); err != nil {
 			return err
 		}
-		if err := requireActiveAgentMemberTx(ctx, tx, memberID); err != nil {
-			return err
+		err := tx.QueryRowContext(ctx, "SELECT member_id FROM agent_members WHERE connector_namespace=? AND connector_subject_value=?", subject.Namespace, subject.Value).Scan(&result.MemberID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
 		}
-		member, err := getMemberTx(ctx, tx, memberID, "")
 		if err != nil {
 			return err
 		}
-		var mode, service string
-		var generation int64
-		err = tx.QueryRowContext(ctx, "SELECT control_mode,coalesce(owner_service_id,''),coalesce(owner_enablement_revision,0) FROM agent_control_owners WHERE member_id=?", memberID).Scan(&mode, &service, &generation)
-		if err == nil && mode == "managed" {
-			if service == actor.ServiceID && generation == actor.EnablementRevision {
-				return nil
-			}
-			return ErrConflict
+		result.Owner, err = loadManagedControlTx(ctx, tx, result.MemberID)
+		return err
+	})
+	return result, err
+}
+
+// ClaimManagedControl reserves an exact native identity without an online
+// attachment. A replay cannot revive a released physical acquisition.
+func (r *Repository) ClaimManagedControl(ctx context.Context, actor ManagedServiceActor, request ManagedControlClaimRequest) (ManagedControlResult, error) {
+	if validateAgentInput(request.Subject, request.DisplayName) != nil || !validControlCorrelation(request.BindingID) || !validControlCorrelation(request.AcquisitionID) || request.ExpectedRevision < 0 {
+		return ManagedControlResult{}, ErrInvalidRequest
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var result ManagedControlResult
+	err := r.withWrite(ctx, func(tx *sql.Tx) error {
+		if actor.Actor.Role != "" {
+			return ErrForbidden
 		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if err := r.authorizeManagedServiceTx(ctx, tx, actor); err != nil {
 			return err
+		}
+		member, err := findAgentBySubjectTx(ctx, tx, request.Subject)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		result.MemberID = member.ID
+		current, err := loadManagedControlTx(ctx, tx, member.ID)
+		if err != nil {
+			return err
+		}
+		var revision int64
+		if current != nil {
+			revision = current.Revision
+			if current.ServiceID == actor.ServiceID && current.EnablementRevision == actor.EnablementRevision && current.BindingID == request.BindingID && current.AcquisitionID == request.AcquisitionID {
+				if current.ControlMode == "managed" && request.ExpectedRevision == revision-1 {
+					if member.Membership == MemberDismissed {
+						return ErrMemberDismissed
+					}
+					result.Owner = current
+					return nil
+				}
+				return ErrStaleRevision
+			}
+			if current.ControlMode == "managed" {
+				return ErrConflict
+			}
+		}
+		if request.ExpectedRevision != revision {
+			return ErrStaleRevision
 		}
 		if member.CurrentSessionID != "" {
 			return ErrMemberAlreadyOnline
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO agent_control_owners(member_id,control_mode,owner_service_id,owner_enablement_revision) VALUES(?,'managed',?,?) ON CONFLICT(member_id) DO UPDATE SET control_mode='managed',owner_service_id=excluded.owner_service_id,owner_enablement_revision=excluded.owner_enablement_revision`, memberID, actor.ServiceID, actor.EnablementRevision)
+		member, _, err = r.findOrCreateAgentTx(ctx, tx, request.Subject, request.DisplayName, request.Description)
+		if err != nil {
+			return err
+		}
+		result.MemberID = member.ID
+		owner := ManagedControlOwner{ControlMode: "managed", ServiceID: actor.ServiceID, EnablementRevision: actor.EnablementRevision, BindingID: request.BindingID, AcquisitionID: request.AcquisitionID, Revision: revision + 1}
+		_, err = tx.ExecContext(ctx, `INSERT INTO agent_control_owners(member_id,control_mode,owner_service_id,owner_enablement_revision,owner_binding_id,owner_acquisition_id,ownership_revision) VALUES(?,'managed',?,?,?,?,?) ON CONFLICT(member_id) DO UPDATE SET control_mode='managed',owner_service_id=excluded.owner_service_id,owner_enablement_revision=excluded.owner_enablement_revision,owner_binding_id=excluded.owner_binding_id,owner_acquisition_id=excluded.owner_acquisition_id,ownership_revision=excluded.ownership_revision`, member.ID, owner.ServiceID, owner.EnablementRevision, owner.BindingID, owner.AcquisitionID, owner.Revision)
+		result.Owner = &owner
 		return err
 	})
 	if err == nil {
-		r.syncLiveMemberAfterCommitLocked(ctx, memberID, true)
+		r.syncLiveMemberAfterCommitLocked(ctx, result.MemberID, true)
 	}
-	return err
+	return result, err
 }
 
-// ReleaseManagedControl is called only after verified native-controller exit.
-// The current service generation may release its older claim after verified
-// exit; a stale service generation cannot release a newer claim.
-func (r *Repository) ReleaseManagedControl(ctx context.Context, actor ManagedServiceActor, memberID string) error {
+// ReleaseManagedControl compares the captured owner, never whichever
+// acquisition happens to be current when a delayed cleanup arrives.
+func (r *Repository) ReleaseManagedControl(ctx context.Context, actor ManagedServiceActor, request ManagedControlReleaseRequest) (ManagedControlResult, error) {
+	if identity.Validate(request.MemberID, "mem") != nil || !validControlCorrelation(request.Owner.BindingID) || !validControlCorrelation(request.Owner.AcquisitionID) || request.Owner.Revision < 1 {
+		return ManagedControlResult{}, ErrInvalidRequest
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	result := ManagedControlResult{MemberID: request.MemberID}
 	err := r.withWrite(ctx, func(tx *sql.Tx) error {
 		if actor.Actor.Role != "" {
 			return ErrForbidden
@@ -62,40 +148,38 @@ func (r *Repository) ReleaseManagedControl(ctx context.Context, actor ManagedSer
 		if err := r.authorizeManagedServiceTx(ctx, tx, actor); err != nil {
 			return err
 		}
-		var mode, service string
-		var generation int64
-		err := tx.QueryRowContext(ctx, "SELECT control_mode,coalesce(owner_service_id,''),coalesce(owner_enablement_revision,0) FROM agent_control_owners WHERE member_id=?", memberID).Scan(&mode, &service, &generation)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
+		current, err := loadManagedControlTx(ctx, tx, request.MemberID)
 		if err != nil {
 			return err
 		}
-		if service != actor.ServiceID || generation > actor.EnablementRevision {
+		if current == nil {
+			return ErrNotFound
+		}
+		wanted := request.Owner
+		if actor.ServiceID != wanted.ServiceID || wanted.EnablementRevision > actor.EnablementRevision || current.ServiceID != wanted.ServiceID || current.EnablementRevision != wanted.EnablementRevision || current.BindingID != wanted.BindingID || current.AcquisitionID != wanted.AcquisitionID || current.Revision != wanted.Revision {
 			return ErrStaleRevision
 		}
-		if mode == "byoc" {
-			return nil
+		if current.ControlMode == "managed" {
+			if _, err := tx.ExecContext(ctx, "UPDATE agent_control_owners SET control_mode='byoc' WHERE member_id=?", request.MemberID); err != nil {
+				return err
+			}
 		}
-		// Preserve the correlation for exact release replay; it confers no owner.
-		_, err = tx.ExecContext(ctx, "UPDATE agent_control_owners SET control_mode='byoc' WHERE member_id=? AND owner_service_id=? AND owner_enablement_revision=?", memberID, actor.ServiceID, generation)
-		return err
+		current.ControlMode = "byoc"
+		result.Owner = current
+		return nil
 	})
 	if err == nil {
-		r.syncLiveMemberAfterCommitLocked(ctx, memberID, true)
+		r.syncLiveMemberAfterCommitLocked(ctx, result.MemberID, true)
 	}
-	return err
+	return result, err
 }
-
 func (r *Repository) authorizeControlAttachmentTx(ctx context.Context, tx *sql.Tx, memberID string, owner *ManagedServiceActor) error {
-	var mode, service string
-	var generation int64
-	err := tx.QueryRowContext(ctx, "SELECT control_mode,coalesce(owner_service_id,''),coalesce(owner_enablement_revision,0) FROM agent_control_owners WHERE member_id=?", memberID).Scan(&mode, &service, &generation)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	current, err := loadManagedControlTx(ctx, tx, memberID)
+	if err != nil {
 		return err
 	}
 	if owner == nil {
-		if mode == "managed" {
+		if current != nil && current.ControlMode == "managed" {
 			return ErrMemberAlreadyOnline
 		}
 		return nil
@@ -106,7 +190,7 @@ func (r *Repository) authorizeControlAttachmentTx(ctx context.Context, tx *sql.T
 	if err := r.authorizeManagedServiceTx(ctx, tx, *owner); err != nil {
 		return err
 	}
-	if mode != "managed" || service != owner.ServiceID || generation != owner.EnablementRevision {
+	if current == nil || current.ControlMode != "managed" || current.ServiceID != owner.ServiceID || current.EnablementRevision != owner.EnablementRevision || current.BindingID != owner.BindingID || current.AcquisitionID != owner.AcquisitionID || current.Revision != owner.OwnershipRevision {
 		return ErrSessionFence
 	}
 	return nil

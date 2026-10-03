@@ -99,7 +99,6 @@ func (r *Repository) admissionConditionTx(ctx context.Context, tx *sql.Tx, membe
 	return "live", nil, nil
 }
 func (r *Repository) projectSendResultTx(ctx context.Context, tx *sql.Tx, result *SendMessageResult) error {
-	result.Message.Priority = result.Message.Importance
 	online, err := r.onlineMemberIDsLocked(ctx, tx)
 	if err != nil {
 		return err

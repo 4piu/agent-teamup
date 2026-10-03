@@ -26,6 +26,9 @@ type ManagedServiceActor struct {
 	ServiceID          string
 	PluginID           string
 	EnablementRevision int64
+	BindingID          string
+	AcquisitionID      string
+	OwnershipRevision  int64
 }
 
 type ManagedDeliveryFence struct {
@@ -140,7 +143,7 @@ SELECT 1 FROM managed_delivery_fences WHERE member_id = ? AND state = 'fenced')`
 
 // ManagedFence blocks new native effects and cancels only work that has not
 // started. The writer lock serializes this transaction with send, redelivery,
-// and StartDelivery; already-executing work remains untouched.
+// and input start; already-executing work remains untouched.
 func (r *Repository) ManagedFence(ctx context.Context, actor ManagedServiceActor, memberID string, request ManagedFenceRequest) (ManagedFenceResult, error) {
 	if err := validateManagedFenceRequest(memberID, request); err != nil {
 		return ManagedFenceResult{}, err

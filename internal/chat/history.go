@@ -53,10 +53,6 @@ func (r *Repository) ListMessages(ctx context.Context, filter MessageFilter) (Me
 }
 
 func listMessages(ctx context.Context, database queryer, filter MessageFilter, afterEnvelope ...func()) (MessagePage, error) {
-	if filter.Importance != "" {
-		return MessagePage{}, fmt.Errorf("%w: importance filter is unsupported", ErrInvalidRequest)
-	}
-	filter.Importance = filter.Priority
 	if filter.AfterSequence < 0 {
 		return MessagePage{}, fmt.Errorf("%w: history cursor cannot be negative", ErrInvalidRequest)
 	}
@@ -88,11 +84,11 @@ func listMessages(ctx context.Context, database queryer, filter MessageFilter, a
 	if err := validateOptionalID(filter.ReplyToMessageID, "msg"); err != nil {
 		return MessagePage{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
-	if filter.Importance != "" {
-		switch filter.Importance {
+	if filter.Priority != "" {
+		switch filter.Priority {
 		case "normal", "priority":
 		default:
-			return MessagePage{}, fmt.Errorf("%w: invalid importance filter", ErrInvalidRequest)
+			return MessagePage{}, fmt.Errorf("%w: invalid priority filter", ErrInvalidRequest)
 		}
 	}
 
@@ -130,9 +126,9 @@ WHERE mr.message_id = m.message_id AND mr.recipient_member_id = ?)`
 		query += " AND m.reply_to_message_id = ?"
 		args = append(args, filter.ReplyToMessageID)
 	}
-	if filter.Importance != "" {
-		query += " AND m.importance = ?"
-		args = append(args, filter.Importance)
+	if filter.Priority != "" {
+		query += " AND m.priority = ?"
+		args = append(args, filter.Priority)
 	}
 	if filter.AtOrBeforeSequence != nil {
 		query += " ORDER BY m.accepted_sequence DESC, m.message_id DESC LIMIT ?"
@@ -269,7 +265,7 @@ WHERE member_id = ?`, throughSequence, r.now().UnixMicro(), member.ID)
 
 const messageSelect = `SELECT
 m.message_id, m.accepted_sequence, m.sender_member_id, m.channel_id,
-m.content_format, m.content_text, m.importance, m.reply_to_message_id,
+m.content_format, m.content_text, m.priority, m.reply_to_message_id,
 m.selector_provenance_json, m.correlation_id, m.created_at_us,
 s.service_id, s.plugin_id, s.external_system, s.external_actor_ref
 FROM messages m
@@ -283,13 +279,12 @@ func scanMessage(row rowScanner) (Message, error) {
 	if err := row.Scan(
 		&message.ID, &message.AcceptedSequence, &message.SenderMemberID,
 		&message.ChannelID, &message.ContentFormat, &message.ContentText,
-		&message.Importance, &reply, &selector, &correlation, &createdAt,
+		&message.Priority, &reply, &selector, &correlation, &createdAt,
 		&sourceServiceID, &sourcePluginID, &externalSystem, &externalActorRef,
 	); err != nil {
 		return Message{}, fmt.Errorf("scan message: %w", err)
 	}
 	message.ReplyToMessageID = reply.String
-	message.Priority = message.Importance
 	if selector.Valid {
 		message.SelectorProvenance = []byte(selector.String)
 	}
