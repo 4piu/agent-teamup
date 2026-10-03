@@ -184,7 +184,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		Members []struct {
 			ID     string `json:"id"`
 			Kind   string `json:"kind"`
-			Online bool   `json:"online"`
+			Status string `json:"status"`
 		} `json:"members"`
 	}
 	if err := json.Unmarshal(snapshotBody, &snapshot); err != nil || snapshot.Caller.Role != "operator" || snapshot.Caller.MemberID == "" || !snapshotMemberOnline(snapshot.Members, snapshot.Caller.MemberID) {
@@ -218,7 +218,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	memberValues, _ := members["members"].([]any)
 	for _, value := range memberValues {
 		member, _ := value.(map[string]any)
-		if member["id"] == snapshot.Caller.MemberID && member["online"] != false {
+		if member["id"] == snapshot.Caller.MemberID && member["status"] != "offline" {
 			t.Fatalf("Web UI human remained online after launcher exit: %#v", member)
 		}
 	}
@@ -291,7 +291,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	memberValues, _ = members["members"].([]any)
 	for _, value := range memberValues {
 		member, _ := value.(map[string]any)
-		if member["id"] == secondSnapshot.Caller.MemberID && member["online"] != false {
+		if member["id"] == secondSnapshot.Caller.MemberID && member["status"] != "offline" {
 			t.Fatalf("SIGTERM Web UI human remained online: %#v", member)
 		}
 	}
@@ -389,11 +389,11 @@ func readWebUIBody(t *testing.T, response *http.Response) []byte {
 func snapshotMemberOnline(members []struct {
 	ID     string `json:"id"`
 	Kind   string `json:"kind"`
-	Online bool   `json:"online"`
+	Status string `json:"status"`
 }, memberID string) bool {
 	for _, member := range members {
 		if member.ID == memberID {
-			return member.Kind == "human" && member.Online
+			return member.Kind == "human" && member.Status == "online"
 		}
 	}
 	return false

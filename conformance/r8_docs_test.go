@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -67,7 +68,19 @@ func TestR8QuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Errorf("remove documentation test scratch: %v", err)
+		}
+	})
+	cacheOutput, err := exec.Command("go", "env", "GOMODCACHE", "GOCACHE").Output()
+	if err != nil {
+		t.Fatalf("resolve shared Go test caches: %v", err)
+	}
+	caches := strings.Split(strings.TrimSpace(string(cacheOutput)), "\n")
+	if len(caches) != 2 || caches[0] == "" || caches[1] == "" {
+		t.Fatalf("invalid Go cache paths: %q", cacheOutput)
+	}
 	home := filepath.Join(root, "home")
 	binDirectory := filepath.Join(home, ".local", "bin")
 	config := filepath.Join(root, "config")
@@ -102,6 +115,9 @@ func TestR8QuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	environment := releaseEnvironment(os.Environ(),
+		// Keep build caches outside the disposable application home.
+		"GOMODCACHE="+caches[0],
+		"GOCACHE="+caches[1],
 		"HOME="+home,
 		"PATH="+binDirectory+":"+os.Getenv("PATH"),
 		"TMPDIR="+temporary,

@@ -10,11 +10,9 @@ import (
 	"time"
 )
 
-// This black-box test proves the managed-only native delivery route:
-// room delivery -> Codex MCP connector -> private binding driver -> owning App
-// Server. It steers the exact onboarding turn, then starts a new turn on the
-// same idle conversation and rejects a concurrent new turn without effect.
-func TestManagedCodexNativeDeliveryMethods(t *testing.T) {
+// This black-box test verifies busy priority steering, idle normal start and
+// busy normal queueing on the same managed conversation.
+func TestManagedCodexPriorityAndNormalRouting(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping managed Codex steer process conformance in short mode")
 	}
@@ -52,6 +50,7 @@ func TestManagedCodexNativeDeliveryMethods(t *testing.T) {
 		"PATH="+fixtureBin+":"+os.Getenv("PATH"),
 	)
 	project := harness.project(t, "managed-codex-steer")
+	setSendWait(t, project, 2000)
 	harness.run(t, project, "server", "up", "-d")
 	harness.installBundle(t, project, manifestPath)
 	configPath := filepath.Join(pluginDirectory, "config.json")
@@ -92,11 +91,13 @@ func TestManagedCodexNativeDeliveryMethods(t *testing.T) {
 		spawnResult <- commandResult{data: data, err: runErr}
 	}()
 
-	memberID := waitOnlineAgentMethod(t, harness, project, "codex/steer")
-	_, deliveryID := sendDelivery(t, harness, project, memberID, "codex/steer", `{}`)
+	memberID := waitOnlineAgentStatus(t, harness, project, "busy")
+	steerAdmission := sendAdmission(t, harness, project, memberID, "priority")
+	steerResult := simplifiedResult(t, steerAdmission)
+	deliveryID := steerResult["delivery_id"].(string)
 	delivery := waitDeliveryState(t, harness, project, deliveryID, "succeeded")
-	result, _ := delivery["result"].(map[string]any)
-	if delivery["terminal_code"] != "native_turn_steered" || result["native_thread_id"] == "" || result["active_turn_id"] == "" || countFixtureEvents(t, codexHome, "turn_steered") != 1 {
+	priorityResult, _ := steerResult["priority_result"].(map[string]any)
+	if priorityResult["action"] != "steer" || priorityResult["outcome"] != "applied" || countFixtureEvents(t, codexHome, "turn_steered") != 1 {
 		t.Fatalf("managed steer delivery=%#v", delivery)
 	}
 
@@ -115,57 +116,47 @@ func TestManagedCodexNativeDeliveryMethods(t *testing.T) {
 		t.Fatalf("spawn result=%#v", spawnEnvelope)
 	}
 
-	// Once the exact turn is idle, another steer is a definite-no-effect
-	// failure and must not create another fixture steer event.
-	_, idleDeliveryID := sendDelivery(t, harness, project, memberID, "codex/steer", `{}`)
-	idleDelivery := waitDeliveryState(t, harness, project, idleDeliveryID, "failed")
-	if idleDelivery["terminal_code"] != "native_not_active" || countFixtureEvents(t, codexHome, "turn_steered") != 1 {
-		t.Fatalf("idle steer delivery=%#v", idleDelivery)
-	}
-
 	// The same now-idle managed conversation accepts a new task from the room.
 	// Success is turn/start acceptance, not completion of that long-running turn.
-	_, startDeliveryID := sendDelivery(t, harness, project, memberID, "codex/start-turn", `{}`)
+	if idleMember := waitOnlineAgentStatus(t, harness, project, "idle"); idleMember != memberID {
+		t.Fatal("idle native identity changed")
+	}
+	_, startDeliveryID := sendDelivery(t, harness, project, memberID, "normal")
 	started := waitDeliveryState(t, harness, project, startDeliveryID, "succeeded")
-	startResult, _ := started["result"].(map[string]any)
-	if started["terminal_code"] != "native_turn_started" || startResult["native_thread_id"] != result["native_thread_id"] || startResult["native_turn_id"] == "" || countFixtureEvents(t, codexHome, "turn_accepted") != 2 {
+	if countFixtureEvents(t, codexHome, "turn_accepted") != 2 || countFixtureEvents(t, codexHome, "turn_steered") != 1 {
 		t.Fatalf("managed start-turn delivery=%#v", started)
 	}
-	// The native turn is still active. A second start-turn fails before effect,
-	// rather than becoming a hidden queue or a duplicate turn.
-	_, busyDeliveryID := sendDelivery(t, harness, project, memberID, "codex/start-turn", `{}`)
-	busy := waitDeliveryState(t, harness, project, busyDeliveryID, "failed")
-	if busy["terminal_code"] != "native_busy" || countFixtureEvents(t, codexHome, "turn_accepted") != 2 {
-		t.Fatalf("busy start-turn delivery=%#v", busy)
+	// This managed surface has no proven native queue. A busy normal message
+	// stays in Teamup's pending queue without starting a duplicate turn.
+	if busyMember := waitOnlineAgentStatus(t, harness, project, "busy"); busyMember != memberID {
+		t.Fatal("busy native identity changed")
+	}
+	busyAdmission := sendAdmission(t, harness, project, memberID, "normal")
+	busyResult := simplifiedResult(t, busyAdmission)
+	busy := waitDeliveryState(t, harness, project, busyResult["delivery_id"].(string), "pending")
+	if busyResult["disposition"] != "queued" || busyResult["queue_location"] != "teamup" || countFixtureEvents(t, codexHome, "turn_accepted") != 2 || countFixtureEvents(t, codexHome, "queue_accepted") != 0 {
+		t.Fatalf("busy normal delivery=%#v", busy)
 	}
 }
 
-func waitOnlineAgentMethod(t *testing.T, harness *conformanceHarness, project, methodID string) string {
+func waitOnlineAgentStatus(t *testing.T, harness *conformanceHarness, project, wantedStatus string) string {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		snapshot := decodeObject(t, harness.run(t, project, "chat", "snapshot", "--json"))
-		live, _ := snapshot["live"].(map[string]any)
-		members, _ := live["members"].([]any)
+		members, _ := snapshot["members"].([]any)
 		for _, rawMember := range members {
 			member, _ := rawMember.(map[string]any)
-			if member["online"] != true {
+			if member["kind"] != "agent" || member["status"] != wantedStatus {
 				continue
 			}
-			status, _ := member["agent_status"].(map[string]any)
-			methods, _ := status["methods"].([]any)
-			for _, rawMethod := range methods {
-				method, _ := rawMethod.(map[string]any)
-				if method["method_id"] == methodID {
-					memberID, _ := member["member_id"].(string)
-					if memberID != "" {
-						return memberID
-					}
-				}
+			memberID, _ := member["id"].(string)
+			if memberID != "" {
+				return memberID
 			}
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("no online agent advertised %s", methodID)
+	t.Fatalf("no agent reported native status %s", wantedStatus)
 	return ""
 }

@@ -10,7 +10,69 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
+
+func TestNativeReceiptGateRetainsOneDurableEffectBeforeAcknowledgement(t *testing.T) {
+	ledger := testLedger(t)
+	scenario := defaultScenario()
+	scenario.Methods["turn/start"] = []string{"hold_after_durable"}
+	server, output := testServer(t, ledger, scenario)
+	initializeServer(t, server)
+	threadID := startThread(t, server, output)
+	gate := filepath.Join(ledger.dir, "block-turn-receipt")
+	if err := os.WriteFile(gate, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(gate); server.close() })
+	params, _ := json.Marshal(map[string]any{"threadId": threadID, "input": []any{map[string]any{"type": "text", "text": "one original input"}}})
+	done := make(chan error, 1)
+	go func() {
+		done <- server.handle(request{ID: json.RawMessage(`100`), Method: "turn/start", Params: params})
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	reached := false
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(ledger.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(data, []byte(`"kind":"receipt_gate_waiting"`)) {
+			reached = true
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !reached {
+		t.Fatal("native receipt gate not reached")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("receipt returned before gate release: %v", err)
+	default:
+	}
+	data, err := os.ReadFile(ledger.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(data), `"kind":"turn_accepted"`) != 1 || strings.Count(string(data), `"kind":"turn_durable"`) != 1 {
+		t.Fatalf("durable effects=%s", data)
+	}
+	if err := os.Remove(gate); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("receipt not released")
+	}
+	if responseForID(t, output, "100").Error != nil {
+		t.Fatal("released native receipt failed")
+	}
+}
 
 func TestCompletedTurnPersistsAndExactResumeReadsCorrelation(t *testing.T) {
 	ledger := testLedger(t)

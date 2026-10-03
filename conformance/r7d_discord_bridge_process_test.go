@@ -519,7 +519,7 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	}
 
 	status, member := api.request(http.MethodGet, "/v1/members/"+humanID, nil, operator)
-	if status != http.StatusOK || member["online"] != false {
+	if status != http.StatusOK || member["status"] != "offline" {
 		t.Fatalf("Discord bridge created human presence status=%d member=%#v", status, member)
 	}
 	runtimeStatus := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
@@ -633,7 +633,7 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	}
 	agentHandle := attached["session_handle"].(string)
 	status, sent := api.requestHeaders(http.MethodPost, "/v1/messages", map[string]any{
-		"channel_id": channelID, "recipient_member_ids": []string{humanID}, "importance": "normal",
+		"channel_id": channelID, "recipient_member_ids": []string{humanID}, "priority": "normal",
 		"content": map[string]any{"format": "text/plain", "text": "crash at provider effect"},
 	}, agentHandle, map[string]string{"Idempotency-Key": "r7d-composed-crash"})
 	if status != http.StatusCreated {
@@ -683,7 +683,7 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	}
 	agentHandle = attached["session_handle"].(string)
 	status, sent = api.requestHeaders(http.MethodPost, "/v1/messages", map[string]any{
-		"channel_id": channelID, "recipient_member_ids": []string{humanID}, "importance": "normal",
+		"channel_id": channelID, "recipient_member_ids": []string{humanID}, "priority": "normal",
 		"content": map[string]any{"format": "text/plain", "text": "unknown outbound effect"},
 	}, agentHandle, map[string]string{"Idempotency-Key": "r7d-composed-unknown"})
 	if status != http.StatusCreated {
@@ -714,7 +714,7 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	}
 	agentHandle = attached["session_handle"].(string)
 	status, sent = api.requestHeaders(http.MethodPost, "/v1/messages", map[string]any{
-		"channel_id": channelID, "recipient_member_ids": []string{humanID}, "importance": "normal",
+		"channel_id": channelID, "recipient_member_ids": []string{humanID}, "priority": "normal",
 		"content": map[string]any{"format": "text/plain", "text": "rate limited outbound"},
 	}, agentHandle, map[string]string{"Idempotency-Key": "r7d-composed-rate"})
 	if status != http.StatusCreated {
@@ -826,7 +826,7 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	provider.waitGatewayClosed(7)
 	waitComposedServiceGone(t, api, operator, serviceID)
 	status, member = api.request(http.MethodGet, "/v1/members/"+humanID, nil, operator)
-	if status != http.StatusOK || member["online"] != false {
+	if status != http.StatusOK || member["status"] != "offline" {
 		t.Fatalf("disable changed human presence status=%d member=%#v", status, member)
 	}
 }

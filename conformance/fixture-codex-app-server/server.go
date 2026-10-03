@@ -722,10 +722,11 @@ func (s *server) turnStart(request request, action string) error {
 	}
 	if thread.explicitControls {
 		approval, approvalErr := decodeApprovalPolicy(params.ApprovalPolicy)
-		effort := rawString(params.Effort, "")
-		loadedEffort := thread.effort
-		if approvalErr != nil || approval != thread.approval || params.Model == nil || *params.Model != thread.model || effort != loadedEffort || policy == "" {
+		if approvalErr != nil || approval != thread.approval || policy == "" {
 			return s.writeError(request.ID, -32602, "explicit controller controls are required on onboarding")
+		}
+		if params.Model != nil || rawString(params.Effort, "") != "" {
+			return s.writeError(request.ID, -32602, "turn must inherit current native model and effort rather than replay cached settings")
 		}
 	}
 	if action == "fail_before_effect" {
@@ -759,6 +760,28 @@ func (s *server) turnStart(request request, action string) error {
 	last.Durable = true
 	last.Input = append([]json.RawMessage(nil), params.Input...)
 	thread.persisted.Durable = true
+	if action == "hold_after_durable" {
+		gate := filepath.Join(s.ledger.dir, "block-turn-receipt")
+		if _, err := s.ledger.append(ledgerEvent{Kind: "receipt_gate_waiting", ThreadID: params.ThreadID, TurnID: accepted.TurnID}); err != nil {
+			return err
+		}
+		deadline := time.NewTimer(30 * time.Second)
+		defer deadline.Stop()
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			if _, err := os.Stat(gate); errors.Is(err, os.ErrNotExist) {
+				break
+			} else if err != nil {
+				return err
+			}
+			select {
+			case <-ticker.C:
+			case <-deadline.C:
+				return errors.New("fixture native receipt gate timed out")
+			}
+		}
+	}
 	if action == "exit_after_durable" {
 		return s.exitNow()
 	}

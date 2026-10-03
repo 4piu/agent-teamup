@@ -156,14 +156,11 @@ func (fixture *externalBridgeFixture) request(input externalWireRequest) externa
 	return response
 }
 
-func bridgeMessageBody(channelID string, recipients []string, text string, allowOffline bool) map[string]any {
+func bridgeMessageBody(channelID string, recipients []string, text string) map[string]any {
 	body := map[string]any{
-		"channel_id": channelID, "recipient_member_ids": recipients, "importance": "normal",
+		"channel_id": channelID, "recipient_member_ids": recipients, "priority": "normal",
 		"content":        map[string]any{"format": "text/plain", "text": text},
 		"external_actor": map[string]any{"external_system": "fixture.remote", "external_actor_ref": "owner-1"},
-	}
-	if allowOffline {
-		body["offline_agent_behavior"] = "inbox_only"
 	}
 	return body
 }
@@ -212,7 +209,7 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 			t.Fatalf("enabled service snapshot status=%d", got)
 		}
 		input := externalWireRequest{Method: http.MethodPost, Path: "/v1/bridge/messages",
-			Headers: map[string]string{"Idempotency-Key": "shared-key"}, Body: bridgeMessageBody(channelID, []string{humanID}, "shared authority", false)}
+			Headers: map[string]string{"Idempotency-Key": "shared-key"}, Body: bridgeMessageBody(channelID, []string{humanID}, "shared authority")}
 		first := other.request(input)
 		second := all.request(input)
 		if first.Status != http.StatusCreated || second.Status != http.StatusCreated {
@@ -252,8 +249,8 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 			{Method: http.MethodPut, Path: "/v1/channels/" + channelID + "/cohort", Body: map[string]any{}},
 			{Method: http.MethodPut, Path: "/v1/channels/" + channelID + "/instructions", Body: map[string]any{}},
 			{Method: http.MethodPost, Path: "/v1/messages/msg_00000000000000000000000000/deliveries", Body: map[string]any{}},
-			{Method: http.MethodPost, Path: "/v1/deliveries/del_00000000000000000000000000:start", Body: map[string]any{}},
-			{Method: http.MethodPost, Path: "/v1/deliveries/del_00000000000000000000000000:finish", Body: map[string]any{}},
+			{Method: http.MethodPost, Path: "/v1/session/delivery-inputs:start", Body: map[string]any{"kind": "backlog"}},
+			{Method: http.MethodPost, Path: "/v1/delivery-inputs/inp_00000000000000000000000000:finish", Body: map[string]any{}},
 			{Method: http.MethodGet, Path: "/v1/plugins"},
 			{Method: http.MethodGet, Path: "/v1/services"},
 			{Method: http.MethodGet, Path: "/v1/service-commands"},
@@ -271,7 +268,7 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 
 		input := externalWireRequest{Method: http.MethodPost, Path: "/v1/bridge/messages",
 			Headers: map[string]string{"Idempotency-Key": "concurrent-owner-1"},
-			Body:    bridgeMessageBody(channelID, []string{humanID}, "concurrent remote", false)}
+			Body:    bridgeMessageBody(channelID, []string{humanID}, "concurrent remote")}
 		var concurrent struct {
 			Responses []externalWireResponse `json:"responses"`
 		}
@@ -300,7 +297,7 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 		source := message["source"].(map[string]any)
 		if message["sender_member_id"] != humanID || source["service_id"] != all.serviceID ||
 			source["plugin_id"] != all.pluginID || source["external_system"] != "fixture.remote" ||
-			source["external_actor_ref"] != "owner-1" || len(admitted["initial_deliveries"].([]any)) != 0 {
+			source["external_actor_ref"] != "owner-1" || simplifiedResult(t, admitted)["disposition"] != "inbox" || simplifiedResult(t, admitted)["delivery_id"] != nil {
 			t.Fatalf("attributed offline-human admission=%#v", admitted)
 		}
 		if got := all.request(externalWireRequest{Method: http.MethodGet, Path: "/v1/messages/" + messageID}).Status; got != http.StatusOK {
@@ -309,7 +306,7 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 
 		lostInput := externalWireRequest{Method: http.MethodPost, Path: "/v1/bridge/messages",
 			Headers: map[string]string{"Idempotency-Key": "lost-owner-1"},
-			Body:    bridgeMessageBody(channelID, []string{humanID}, "lost response", false)}
+			Body:    bridgeMessageBody(channelID, []string{humanID}, "lost response")}
 		var lost struct {
 			FirstStatus int                  `json:"first_status"`
 			Replay      externalWireResponse `json:"replay"`
@@ -364,7 +361,7 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 		agent, _ := attached["member"].(map[string]any)
 		agentID, _ := agent["id"].(string)
 		status, ordinary := api.requestHeaders(http.MethodPost, "/v1/messages", map[string]any{
-			"channel_id": channelID, "recipient_member_ids": []string{humanID}, "importance": "normal",
+			"channel_id": channelID, "recipient_member_ids": []string{humanID}, "priority": "normal",
 			"content": map[string]any{"format": "text/plain", "text": "ordinary agent message"},
 		}, agentHandle, map[string]string{"Idempotency-Key": "ordinary-source-null"})
 		ordinaryMessage, _ := ordinary["message"].(map[string]any)
@@ -396,28 +393,21 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 		}
 		evidence := time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano)
 		status, published := api.request(http.MethodPut, "/v1/session/agent-status", map[string]any{
-			"methods": []any{map[string]any{
-				"method_id": "fixture/queue", "contract_version": 1, "display_label": "Fixture queue",
-				"arguments_schema":        map[string]any{"type": "object", "additionalProperties": true},
-				"maximum_arguments_bytes": 1024, "success_boundary": "Fixture accepts the delivery.",
-			}},
-			"availability": map[string]any{"state": "available", "evidence_at": evidence}, "work_state": "idle",
+			"native_support": map[string]any{"start": false, "queue": true, "steer": false, "interrupt": false},
+			"status":         "idle", "reason": nil, "observed_at": evidence,
 		}, agentHandle)
 		if status != http.StatusOK {
 			t.Fatalf("agent status publish=%d response=%#v", status, published)
 		}
-		deliveryBody := bridgeMessageBody(channelID, []string{agentID}, "deliver online", false)
-		deliveryBody["agent_delivery"] = map[string]any{
-			"method_id": "fixture/queue", "contract_version": 1, "arguments": map[string]any{"value": "bridge"},
-		}
+		deliveryBody := bridgeMessageBody(channelID, []string{agentID}, "deliver online")
 		delivered := all.request(externalWireRequest{Method: http.MethodPost, Path: "/v1/bridge/messages",
 			Headers: map[string]string{"Idempotency-Key": "online-delivery"}, Body: deliveryBody})
 		deliveredBody := decodeExternalObject(t, delivered.Body)
-		initial, _ := deliveredBody["initial_deliveries"].([]any)
+		initial, _ := deliveredBody["recipient_results"].([]any)
 		if delivered.Status != http.StatusCreated || len(initial) != 1 {
 			t.Fatalf("online delivery admission status=%d response=%#v", delivered.Status, deliveredBody)
 		}
-		deliveryID, _ := initial[0].(map[string]any)["id"].(string)
+		deliveryID, _ := initial[0].(map[string]any)["delivery_id"].(string)
 		if got := all.request(externalWireRequest{Method: http.MethodGet, Path: "/v1/deliveries/" + deliveryID}).Status; got != http.StatusOK {
 			t.Fatalf("room.read delivery status=%d", got)
 		}
@@ -426,21 +416,16 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 			t.Fatalf("close agent status=%d", status)
 		}
 
-		reject := all.request(externalWireRequest{Method: http.MethodPost, Path: "/v1/bridge/messages",
-			Headers: map[string]string{"Idempotency-Key": "offline-reject"},
-			Body:    bridgeMessageBody(channelID, []string{agentID}, "reject offline", false)})
-		if reject.Status != http.StatusConflict {
-			t.Fatalf("offline agent default status=%d body=%s", reject.Status, reject.Body)
-		}
-		inboxOnly := all.request(externalWireRequest{Method: http.MethodPost, Path: "/v1/bridge/messages",
+		queued := all.request(externalWireRequest{Method: http.MethodPost, Path: "/v1/bridge/messages",
 			Headers: map[string]string{"Idempotency-Key": "offline-inbox"},
-			Body:    bridgeMessageBody(channelID, []string{agentID}, "queue offline", true)})
+			Body:    bridgeMessageBody(channelID, []string{agentID}, "queue offline")})
 		var admitted map[string]any
-		if err := json.Unmarshal(inboxOnly.Body, &admitted); err != nil {
+		if err := json.Unmarshal(queued.Body, &admitted); err != nil {
 			t.Fatal(err)
 		}
-		if inboxOnly.Status != http.StatusCreated || len(admitted["initial_deliveries"].([]any)) != 0 {
-			t.Fatalf("offline inbox admission status=%d response=%#v", inboxOnly.Status, admitted)
+		result := simplifiedResult(t, admitted)
+		if queued.Status != http.StatusCreated || result["disposition"] != "queued" || result["queue_location"] != "teamup" || result["delivery_id"] == nil || result["recipient"].(map[string]any)["status"] != "offline" {
+			t.Fatalf("offline queue admission status=%d response=%#v", queued.Status, admitted)
 		}
 	})
 }
@@ -504,7 +489,7 @@ func TestR7DExternalBridgeSSEDoesNotRenewLeaseOrPresence(t *testing.T) {
 	}
 	human := values[0].(map[string]any)
 	humanID := human["id"].(string)
-	if human["online"] != false {
+	if human["status"] != "offline" {
 		t.Fatalf("unattached human started online: %#v", human)
 	}
 	status, channels := api.request(http.MethodGet, "/v1/channels", nil, operator)
@@ -559,7 +544,7 @@ func TestR7DExternalBridgeSSEDoesNotRenewLeaseOrPresence(t *testing.T) {
 	agentHandle := attached["session_handle"].(string)
 	for index := 0; index < 3; index++ {
 		status, response := api.requestHeaders(http.MethodPost, "/v1/messages", map[string]any{
-			"channel_id": channelID, "recipient_member_ids": []string{humanID}, "importance": "normal",
+			"channel_id": channelID, "recipient_member_ids": []string{humanID}, "priority": "normal",
 			"content": map[string]any{"format": "text/plain", "text": "SSE lease event " + strconv.Itoa(index)},
 		}, agentHandle, map[string]string{"Idempotency-Key": "sse-lease-" + strconv.Itoa(index)})
 		if status != http.StatusCreated {
@@ -591,7 +576,7 @@ func TestR7DExternalBridgeSSEDoesNotRenewLeaseOrPresence(t *testing.T) {
 		t.Fatalf("expired service read status=%d", got)
 	}
 	status, member := api.request(http.MethodGet, "/v1/members/"+humanID, nil, operator)
-	if status != http.StatusOK || member["online"] != false {
+	if status != http.StatusOK || member["status"] != "offline" {
 		t.Fatalf("service/SSE created human presence status=%d member=%#v", status, member)
 	}
 }

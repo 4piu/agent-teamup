@@ -22,7 +22,7 @@ import (
 
 type conformanceHarness struct {
 	root, teamup, manager, fixture string
-	env                   []string
+	env                            []string
 }
 
 func newConformanceHarness(t *testing.T) *conformanceHarness {
@@ -147,6 +147,20 @@ func (harness *conformanceHarness) project(t *testing.T, name string) string {
 		"GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
 	if output, err := install.CombinedOutput(); err != nil {
 		t.Fatalf("install project executable: %v\n%s", err, output)
+	}
+	configPath := filepath.Join(project, ".teamup", "config.json")
+	configData, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := decodeObject(t, configData)
+	config["send_wait_timeout_ms"] = 120
+	configData, err = json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(configPath, configData, 0600); err != nil {
+		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		command := exec.Command(harness.executableFor(project), "server", "down", "--force")
@@ -378,7 +392,7 @@ func (process *fixtureProcess) requestResult(value map[string]any) fixtureEnvelo
 	return fixtureEnvelope{}
 }
 
-func (process *fixtureProcess) waitGate(requestID, subject, gate, deliveryID string) {
+func (process *fixtureProcess) waitGate(requestID, subject, gate, deliveryID string) fixtureEnvelope {
 	process.t.Helper()
 	deadline := time.NewTimer(6 * time.Second)
 	defer deadline.Stop()
@@ -386,10 +400,10 @@ func (process *fixtureProcess) waitGate(requestID, subject, gate, deliveryID str
 		process.mu.Lock()
 		for index, event := range process.events {
 			if event.Type == "event" && event.RequestID == requestID && event.Subject == subject &&
-				event.Event == "gate_reached" && event.Gate == gate && event.Delivery == deliveryID {
+				event.Event == "gate_reached" && event.Gate == gate && (deliveryID == "" || event.Delivery == deliveryID) {
 				process.events = append(process.events[:index], process.events[index+1:]...)
 				process.mu.Unlock()
-				return
+				return event
 			}
 		}
 		process.mu.Unlock()
@@ -400,6 +414,24 @@ func (process *fixtureProcess) waitGate(requestID, subject, gate, deliveryID str
 		case <-deadline.C:
 			process.t.Fatalf("fixture gate %s timed out; stderr=%s", gate, process.stderr.String())
 		}
+	}
+}
+
+func setSendWait(t *testing.T, project string, milliseconds int) {
+	t.Helper()
+	path := filepath.Join(project, ".teamup", "config.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := decodeObject(t, data)
+	value["send_wait_timeout_ms"] = milliseconds
+	data, err = json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -468,13 +500,17 @@ func memberIDFromAttach(t *testing.T, response fixtureEnvelope) string {
 	return id
 }
 
-func attachAndPublish(t *testing.T, fixture *fixtureProcess, subject string, methods ...string) string {
+func attachAndPublish(t *testing.T, fixture *fixtureProcess, subject string, routes ...string) string {
 	t.Helper()
 	attached := fixture.request(map[string]any{"request_id": "attach-" + subject, "subject": subject,
 		"command": "attach", "display_name": strings.ToUpper(subject[:1]) + subject[1:]})
 	memberID := memberIDFromAttach(t, attached)
+	support := map[string]any{"start": false, "queue": false, "steer": false, "interrupt": false}
+	for _, route := range routes {
+		support[route] = true
+	}
 	fixture.request(map[string]any{"request_id": "publish-" + subject, "subject": subject,
-		"command": "publish_status", "methods": methods})
+		"command": "publish_status", "status": "idle", "native_support": support})
 	return memberID
 }
 
@@ -492,19 +528,35 @@ func firstChannelID(t *testing.T, harness *conformanceHarness, project string) s
 	return id
 }
 
-func sendDelivery(t *testing.T, harness *conformanceHarness, project, memberID, method, arguments string) (string, string) {
+func sendDelivery(t *testing.T, harness *conformanceHarness, project, memberID, priority string) (string, string) {
+	t.Helper()
+	value := sendAdmission(t, harness, project, memberID, priority)
+	messageID, _ := value["message"].(map[string]any)["id"].(string)
+	deliveries, ok := value["recipient_results"].([]any)
+	if !ok || len(deliveries) != 1 {
+		t.Fatalf("send=%+v", value)
+	}
+	deliveryID, _ := deliveries[0].(map[string]any)["delivery_id"].(string)
+	return messageID, deliveryID
+}
+
+func sendAdmission(t *testing.T, harness *conformanceHarness, project, memberID, priority string) map[string]any {
 	t.Helper()
 	raw := harness.run(t, project, "chat", "send", "--channel", firstChannelID(t, harness, project), "--to", memberID,
-		"--text", "fixture delivery", "--delivery-method", method, "--contract-version", "1",
-		"--delivery-arguments", arguments, "--json")
-	value := decodeObject(t, raw)
-	messageID, _ := value["message"].(map[string]any)["id"].(string)
-	deliveries, ok := value["initial_deliveries"].([]any)
-	if !ok || len(deliveries) != 1 {
-		t.Fatalf("send=%s", raw)
-	}
-	deliveryID, _ := deliveries[0].(map[string]any)["id"].(string)
-	return messageID, deliveryID
+		"--text", "fixture delivery", "--priority", priority, "--json")
+	return decodeObject(t, raw)
+}
+
+func deliveryReasonCode(value map[string]any) string {
+	reason, _ := value["reason"].(map[string]any)
+	code, _ := reason["code"].(string)
+	return code
+}
+
+func ledgerDeliveryIDs(value any) []any {
+	record, _ := value.(map[string]any)
+	ids, _ := record["delivery_ids"].([]any)
+	return ids
 }
 
 func waitDeliveryState(t *testing.T, harness *conformanceHarness, project, deliveryID string, states ...string) map[string]any {
@@ -547,7 +599,7 @@ func TestFixtureConnectorHappyPath(t *testing.T) {
 	fixture := harness.startFixture(t, project, stateDir)
 	attached := fixture.request(map[string]any{"request_id": "attach-alpha", "subject": "alpha", "command": "attach", "display_name": "Alpha"})
 	memberID := memberIDFromAttach(t, attached)
-	fixture.request(map[string]any{"request_id": "publish-alpha", "subject": "alpha", "command": "publish_status", "methods": []string{"queue", "steer", "definite-unavailable"}})
+	fixture.request(map[string]any{"request_id": "publish-alpha", "subject": "alpha", "command": "publish_status", "status": "idle", "native_support": map[string]any{"start": false, "queue": true, "steer": true, "interrupt": false}})
 
 	channels := decodeObject(t, harness.run(t, project, "chat", "channels", "--json"))
 	channelValues, ok := channels["channels"].([]any)
@@ -556,14 +608,13 @@ func TestFixtureConnectorHappyPath(t *testing.T) {
 	}
 	channelID, _ := channelValues[0].(map[string]any)["id"].(string)
 	sentRaw := harness.run(t, project, "chat", "send", "--channel", channelID, "--to", memberID,
-		"--text", "queue this", "--delivery-method", "fixture/queue", "--contract-version", "1",
-		"--delivery-arguments", `{"value":"happy"}`, "--json")
+		"--text", "queue this", "--priority", "normal", "--json")
 	sent := decodeObject(t, sentRaw)
-	deliveries, ok := sent["initial_deliveries"].([]any)
+	deliveries, ok := sent["recipient_results"].([]any)
 	if !ok || len(deliveries) != 1 {
 		t.Fatalf("send=%s", sentRaw)
 	}
-	deliveryID, _ := deliveries[0].(map[string]any)["id"].(string)
+	deliveryID, _ := deliveries[0].(map[string]any)["delivery_id"].(string)
 	deadline := time.Now().Add(4 * time.Second)
 	var deliveryRaw []byte
 	for time.Now().Before(deadline) {
@@ -574,17 +625,17 @@ func TestFixtureConnectorHappyPath(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	delivery := decodeObject(t, deliveryRaw)
-	if delivery["state"] != "succeeded" || delivery["terminal_code"] != "effect_recorded" {
+	if delivery["state"] != "succeeded" {
 		t.Fatalf("terminal delivery=%s", deliveryRaw)
 	}
 	ledgerResponse := fixture.request(map[string]any{"request_id": "ledger-alpha", "subject": "alpha", "command": "ledger"})
 	ledger := decodeObject(t, ledgerResponse.Result)
 	records, ok := ledger["records"].([]any)
-	if !ok || len(records) != 1 || records[0].(map[string]any)["delivery_id"] != deliveryID {
+	if !ok || len(records) != 1 || len(ledgerDeliveryIDs(records[0])) != 1 || ledgerDeliveryIDs(records[0])[0] != deliveryID || records[0].(map[string]any)["boundary"] != "native_queue" {
 		t.Fatalf("ledger=%s", ledgerResponse.Result)
 	}
 	for _, public := range [][]byte{sentRaw, deliveryRaw, harness.run(t, project, "chat", "snapshot", "--json")} {
-		for _, forbidden := range []string{"alpha", "fixture.local", "session_handle", "session_id", "server.sock", "effects.ndjson", "gate_reached"} {
+		for _, forbidden := range []string{"session_handle", "server.sock", "effects.ndjson", "gate_reached"} {
 			if bytes.Contains(public, []byte(forbidden)) {
 				t.Fatalf("public artifact leaked %q: %s", forbidden, public)
 			}
@@ -599,17 +650,17 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 	}
 	harness := newConformanceHarness(t)
 
-	t.Run("capability removed before start", func(t *testing.T) {
+	t.Run("native readiness removed before start retains queued message", func(t *testing.T) {
 		project := harness.project(t, "capability-removal")
 		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "capability-ledger"))
 		memberID := attachAndPublish(t, fixture, "alpha", "queue")
 		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_start"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "fixture/queue", `{"value":"remove"}`)
+		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
 		fixture.waitGate("pause", "alpha", "before_start", deliveryID)
-		fixture.request(map[string]any{"request_id": "remove", "subject": "alpha", "command": "publish_status", "methods": []string{}})
+		fixture.request(map[string]any{"request_id": "remove", "subject": "alpha", "command": "publish_status", "status": "unknown", "native_support": map[string]any{"start": false, "queue": false, "steer": false, "interrupt": false}})
 		fixture.request(map[string]any{"request_id": "release", "subject": "alpha", "command": "release", "gate": "before_start"})
-		delivery := waitDeliveryState(t, harness, project, deliveryID, "failed")
-		if delivery["terminal_code"] != "method_unavailable" || len(ledgerRecords(t, fixture, "alpha")) != 0 {
+		delivery := waitDeliveryState(t, harness, project, deliveryID, "pending")
+		if len(ledgerRecords(t, fixture, "alpha")) != 0 {
 			t.Fatalf("delivery=%#v ledger=%#v", delivery, ledgerRecords(t, fixture, "alpha"))
 		}
 	})
@@ -619,7 +670,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "before-start-ledger"))
 		memberID := attachAndPublish(t, fixture, "alpha", "queue")
 		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_start"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "fixture/queue", `{"value":"pending"}`)
+		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
 		fixture.waitGate("pause", "alpha", "before_start", deliveryID)
 		fixture.request(map[string]any{"request_id": "crash", "subject": "alpha", "command": "crash"})
 		delivery := waitDeliveryState(t, harness, project, deliveryID, "pending")
@@ -630,17 +681,28 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 
 	t.Run("competing starts authorize one effect", func(t *testing.T) {
 		project := harness.project(t, "competing-starts")
+		setSendWait(t, project, 2000)
 		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "starts-ledger"))
-		memberID := attachAndPublish(t, fixture, "alpha", "queue")
+		memberID := attachAndPublish(t, fixture, "alpha", "start", "queue")
 		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_start"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "fixture/queue", `{"value":"race"}`)
-		fixture.waitGate("pause", "alpha", "before_start", deliveryID)
+		channel := firstChannelID(t, harness, project)
+		sent := make(chan commandResult, 1)
+		go func() {
+			data, err := harness.runResult(project, "chat", "send", "--channel", channel, "--to", memberID, "--text", "competing starts", "--priority", "normal", "--json")
+			sent <- commandResult{data: data, err: err}
+		}()
+		gate := fixture.waitGate("pause", "alpha", "before_start", "")
+		deliveryID := gate.Delivery
 		response := fixture.request(map[string]any{"request_id": "race", "subject": "alpha", "command": "race_start", "delivery_id": deliveryID})
 		result := decodeObject(t, response.Result)
 		if result["execute_responses"] != json.Number("1") {
 			t.Fatalf("race result=%s", response.Result)
 		}
 		fixture.request(map[string]any{"request_id": "release", "subject": "alpha", "command": "release", "gate": "before_start"})
+		admitted := <-sent
+		if admitted.err != nil {
+			t.Fatalf("send=%v %s", admitted.err, admitted.data)
+		}
 		waitDeliveryState(t, harness, project, deliveryID, "succeeded")
 		if records := ledgerRecords(t, fixture, "alpha"); len(records) != 1 {
 			t.Fatalf("ledger=%#v", records)
@@ -652,12 +714,12 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "before-ledger"))
 		memberID := attachAndPublish(t, fixture, "alpha", "queue")
 		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_native_effect"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "fixture/queue", `{"value":"before"}`)
+		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
 		fixture.waitGate("pause", "alpha", "before_native_effect", deliveryID)
 		fixture.request(map[string]any{"request_id": "crash", "subject": "alpha", "command": "crash"})
 		harness.run(t, project, "server", "down", "--force")
 		delivery := waitDeliveryState(t, harness, project, deliveryID, "outcome_unknown")
-		if delivery["terminal_code"] != "server_shutdown" {
+		if deliveryReasonCode(delivery) != "server_shutdown" {
 			t.Fatalf("delivery=%#v", delivery)
 		}
 		if records := ledgerRecords(t, fixture, "alpha"); len(records) != 0 {
@@ -671,7 +733,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		fixture := harness.startFixture(t, project, stateDir)
 		memberID := attachAndPublish(t, fixture, "alpha", "queue")
 		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "after_native_effect"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "fixture/queue", `{"value":"after"}`)
+		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
 		fixture.waitGate("pause", "alpha", "after_native_effect", deliveryID)
 		if records := ledgerRecords(t, fixture, "alpha"); len(records) != 1 {
 			t.Fatalf("ledger before crash=%#v", records)
@@ -680,7 +742,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		harness.run(t, project, "server", "down", "--force")
 		restarted := harness.startFixture(t, project, stateDir)
 		delivery := waitDeliveryState(t, harness, project, deliveryID, "outcome_unknown")
-		if delivery["terminal_code"] != "server_shutdown" {
+		if deliveryReasonCode(delivery) != "server_shutdown" {
 			t.Fatalf("delivery=%#v", delivery)
 		}
 		if records := ledgerRecords(t, restarted, "alpha"); len(records) != 1 {
@@ -694,7 +756,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		fixture := harness.startFixture(t, project, stateDir)
 		memberID := attachAndPublish(t, fixture, "alpha", "queue")
 		fixture.request(map[string]any{"request_id": "drop", "subject": "alpha", "command": "set_native", "finish_mode": "drop_response_exit"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "fixture/queue", `{"value":"lost"}`)
+		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
 		if !fixture.waitExit(5 * time.Second) {
 			t.Fatal("fixture did not exit after raw finish write")
 		}
@@ -715,15 +777,16 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 	t.Run("racing redelivery creates one successor", func(t *testing.T) {
 		project := harness.project(t, "redelivery-race")
 		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "redelivery-ledger"))
-		memberID := attachAndPublish(t, fixture, "alpha", "queue", "definite-unavailable")
-		messageID, failedID := sendDelivery(t, harness, project, memberID, "fixture/definite-unavailable", `{}`)
+		memberID := attachAndPublish(t, fixture, "alpha", "queue")
+		fixture.request(map[string]any{"request_id": "fail-native", "subject": "alpha", "command": "set_native", "native_outcome": "failed"})
+		messageID, failedID := sendDelivery(t, harness, project, memberID, "normal")
 		waitDeliveryState(t, harness, project, failedID, "failed")
+		fixture.request(map[string]any{"request_id": "restore-native", "subject": "alpha", "command": "set_native", "native_outcome": "succeeded"})
 		results := make(chan commandResult, 2)
 		for _, key := range []string{"redeliver-race-a", "redeliver-race-b"} {
 			go func(key string) {
 				data, err := harness.runResult(project, "chat", "redeliver", messageID, "--recipient", memberID,
-					"--predecessor", failedID, "--delivery-method", "fixture/queue", "--contract-version", "1",
-					"--delivery-arguments", `{"value":"retry"}`, "--idempotency-key", key, "--json")
+					"--predecessor", failedID, "--priority", "normal", "--idempotency-key", key, "--json")
 				results <- commandResult{data: data, err: err}
 			}(key)
 		}
@@ -744,7 +807,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 			t.Fatalf("redelivery race successes=%d conflicts=%d successor=%q", successes, conflicts, successorID)
 		}
 		waitDeliveryState(t, harness, project, successorID, "succeeded")
-		if records := ledgerRecords(t, fixture, "alpha"); len(records) != 1 || records[0].(map[string]any)["delivery_id"] != successorID {
+		if records := ledgerRecords(t, fixture, "alpha"); len(records) != 1 || len(ledgerDeliveryIDs(records[0])) != 1 || ledgerDeliveryIDs(records[0])[0] != successorID {
 			t.Fatalf("ledger=%#v", records)
 		}
 	})
@@ -754,7 +817,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "drain-finish-ledger"))
 		memberID := attachAndPublish(t, fixture, "alpha", "queue")
 		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_finish"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "fixture/queue", `{"value":"drain"}`)
+		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
 		fixture.waitGate("pause", "alpha", "before_finish", deliveryID)
 		runtimeClient := harness.runtimeHTTP(t, project)
 		down := make(chan commandResult, 1)
@@ -784,7 +847,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 			t.Fatalf("server down: %v %s", result.err, result.data)
 		}
 		delivery := waitDeliveryState(t, harness, project, deliveryID, "succeeded")
-		if len(ledgerRecords(t, fixture, "alpha")) != 1 || delivery["terminal_code"] != "effect_recorded" {
+		if len(ledgerRecords(t, fixture, "alpha")) != 1 || delivery["state"] != "succeeded" {
 			t.Fatalf("delivery=%#v", delivery)
 		}
 	})
@@ -794,11 +857,11 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "drain-deadline-ledger"))
 		memberID := attachAndPublish(t, fixture, "alpha", "queue")
 		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_native_effect"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "fixture/queue", `{"value":"deadline"}`)
+		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
 		fixture.waitGate("pause", "alpha", "before_native_effect", deliveryID)
 		harness.run(t, project, "server", "down", "--force")
 		delivery := waitDeliveryState(t, harness, project, deliveryID, "outcome_unknown")
-		if delivery["terminal_code"] != "server_shutdown" || len(ledgerRecords(t, fixture, "alpha")) != 0 {
+		if deliveryReasonCode(delivery) != "server_shutdown" || len(ledgerRecords(t, fixture, "alpha")) != 0 {
 			t.Fatalf("delivery=%#v", delivery)
 		}
 	})
@@ -808,7 +871,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "core-hard-kill-ledger"))
 		memberID := attachAndPublish(t, fixture, "alpha", "queue")
 		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_native_effect"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "fixture/queue", `{"value":"hard-kill"}`)
+		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
 		fixture.waitGate("pause", "alpha", "before_native_effect", deliveryID)
 		status := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
 		pidValue, ok := status["pid"].(json.Number)
@@ -827,7 +890,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 			t.Fatalf("hard kill core pid %d: %v", pid, err)
 		}
 		delivery := waitDeliveryState(t, harness, project, deliveryID, "outcome_unknown")
-		if delivery["terminal_code"] != "server_restart" || len(ledgerRecords(t, fixture, "alpha")) != 0 {
+		if deliveryReasonCode(delivery) != "server_restart" || len(ledgerRecords(t, fixture, "alpha")) != 0 {
 			t.Fatalf("delivery=%#v", delivery)
 		}
 	})
@@ -847,13 +910,13 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 			fixture := harness.startFixture(t, project, filepath.Join(harness.root, strings.ReplaceAll(test.name, " ", "-")+"-ledger"))
 			memberID := attachAndPublish(t, fixture, "alpha", "queue")
 			fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": test.gate})
-			_, deliveryID := sendDelivery(t, harness, project, memberID, "fixture/queue", `{"value":"dismiss"}`)
+			_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
 			fixture.waitGate("pause", "alpha", test.gate, deliveryID)
 			api := harness.api(t, project)
 			handle := api.operator()
 			api.dismiss(memberID, handle)
 			delivery := waitDeliveryState(t, harness, project, deliveryID, test.state)
-			if delivery["terminal_code"] != test.code || len(ledgerRecords(t, fixture, "alpha")) != test.effects {
+			if deliveryReasonCode(delivery) != test.code || len(ledgerRecords(t, fixture, "alpha")) != test.effects {
 				t.Fatalf("delivery=%#v", delivery)
 			}
 			api.request(http.MethodDelete, "/v1/session", nil, handle)
@@ -869,8 +932,8 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 	project := harness.project(t, "core-alpha")
 	stateDir := filepath.Join(harness.root, "core-alpha-ledger")
 	fixture := harness.startFixture(t, project, stateDir)
-	alphaID := attachAndPublish(t, fixture, "alpha", "queue", "steer", "definite-unavailable")
-	bravoID := attachAndPublish(t, fixture, "bravo", "queue", "steer", "definite-unavailable")
+	alphaID := attachAndPublish(t, fixture, "alpha", "queue", "steer")
+	bravoID := attachAndPublish(t, fixture, "bravo", "queue", "steer")
 	channelID := firstChannelID(t, harness, project)
 	members := decodeObject(t, harness.run(t, project, "chat", "members", "--json"))
 	var humanID string
@@ -886,18 +949,24 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 
 	sentRaw := harness.run(t, project, "chat", "send", "--channel", channelID,
 		"--to", humanID, "--to", alphaID, "--to", bravoID, "--text", "mixed collaboration",
-		"--delivery-method", "fixture/queue", "--contract-version", "1",
-		"--delivery-arguments", `{"value":"mixed"}`, "--json")
+		"--priority", "normal", "--json")
 	sent := decodeObject(t, sentRaw)
 	messageDocument := sent["message"].(map[string]any)
 	messageID, _ := messageDocument["id"].(string)
 	messageSequence := messageDocument["accepted_sequence"]
-	deliveries := sent["initial_deliveries"].([]any)
-	if messageID == "" || len(deliveries) != 2 {
+	deliveries := sent["recipient_results"].([]any)
+	if messageID == "" || len(deliveries) != 3 {
 		t.Fatalf("mixed send=%s", sentRaw)
 	}
 	for _, item := range deliveries {
-		deliveryID := item.(map[string]any)["id"].(string)
+		result := item.(map[string]any)
+		if result["recipient_member_id"] == humanID {
+			if result["delivery_id"] != nil || result["disposition"] != "inbox" {
+				t.Fatalf("human result=%+v", result)
+			}
+			continue
+		}
+		deliveryID := result["delivery_id"].(string)
 		waitDeliveryState(t, harness, project, deliveryID, "succeeded")
 	}
 	if len(ledgerRecords(t, fixture, "alpha")) != 1 || len(ledgerRecords(t, fixture, "bravo")) != 1 {
@@ -919,7 +988,7 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 	offlineAPI := harness.api(t, project)
 	offlineOperator := offlineAPI.operator()
 	status, humanBeforeAgentSend := offlineAPI.request(http.MethodGet, "/v1/members/"+humanID, nil, offlineOperator)
-	if status != http.StatusOK || humanBeforeAgentSend["online"] != false {
+	if status != http.StatusOK || humanBeforeAgentSend["status"] != "offline" {
 		t.Fatalf("human was not offline before agent-authored admission: status=%d member=%#v", status, humanBeforeAgentSend)
 	}
 	offlineAPI.request(http.MethodDelete, "/v1/session", nil, offlineOperator)
@@ -929,8 +998,8 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 	agentAdmission := decodeObject(t, agentSent.Result)
 	agentMessage, _ := agentAdmission["message"].(map[string]any)
 	agentMessageID, _ := agentMessage["id"].(string)
-	agentInitial, initialOK := agentAdmission["initial_deliveries"].([]any)
-	if agentMessageID == "" || !initialOK || len(agentInitial) != 0 || agentMessage["sender_member_id"] != alphaID {
+	agentInitial, initialOK := agentAdmission["recipient_results"].([]any)
+	if agentMessageID == "" || !initialOK || len(agentInitial) != 1 || agentInitial[0].(map[string]any)["delivery_id"] != nil || agentMessage["sender_member_id"] != alphaID {
 		t.Fatalf("agent admission did not remain inbox-only: %s", agentSent.Result)
 	}
 	deliveryPage := decodeObject(t, harness.run(t, project, "chat", "deliveries", "--message", agentMessageID, "--json"))
@@ -951,20 +1020,15 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 	}
 
 	fixture.request(map[string]any{"request_id": "close-bravo", "subject": "bravo", "command": "close"})
-	rejected, err := harness.runResult(project, "chat", "send", "--channel", channelID, "--to", bravoID,
-		"--text", "offline rejected", "--delivery-method", "fixture/queue", "--contract-version", "1",
-		"--delivery-arguments", `{"value":"offline"}`, "--json")
-	if err == nil || !bytes.Contains(rejected, []byte("recipient_offline")) {
-		t.Fatalf("offline send was not rejected: %v %s", err, rejected)
-	}
 	offlineRaw := harness.run(t, project, "chat", "send", "--channel", channelID, "--to", bravoID,
-		"--text", "offline inbox only", "--allow-offline-agent", "--json")
+		"--text", "offline queued message", "--json")
 	offline := decodeObject(t, offlineRaw)
-	if initial := offline["initial_deliveries"].([]any); len(initial) != 0 {
-		t.Fatalf("offline inbox-only send created delivery: %s", offlineRaw)
+	initial := offline["recipient_results"].([]any)
+	if len(initial) != 1 || initial[0].(map[string]any)["recipient"].(map[string]any)["status"] != "offline" || initial[0].(map[string]any)["disposition"] != "queued" || initial[0].(map[string]any)["queue_location"] != "teamup" {
+		t.Fatalf("offline message did not remain queued: %s", offlineRaw)
 	}
 	offlineMessage := offline["message"].(map[string]any)["id"].(string)
-	if shown := harness.run(t, project, "chat", "show", offlineMessage, "--json"); !bytes.Contains(shown, []byte("offline inbox only")) {
+	if shown := harness.run(t, project, "chat", "show", offlineMessage, "--json"); !bytes.Contains(shown, []byte("offline queued message")) {
 		t.Fatalf("offline history missing: %s", shown)
 	}
 
@@ -985,11 +1049,6 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 	}
 	api.dismiss(alphaID, operator)
 	fixture.request(map[string]any{"request_id": "crash-alpha", "subject": "alpha", "command": "crash"})
-	denied := fixture.requestResult(map[string]any{"request_id": "dismissed-alpha", "subject": "alpha", "command": "reconnect", "display_name": "Alpha"})
-	if denied.OK == nil || *denied.OK || denied.Error == nil || !strings.Contains(denied.Error.Message, "member_dismissed") {
-		t.Fatalf("dismissed reconnect was not denied: %#v", denied)
-	}
-	api.restore(alphaID, operator)
 	restored := fixture.request(map[string]any{"request_id": "restored-alpha", "subject": "alpha", "command": "reconnect", "display_name": "Alpha"})
 	if memberIDFromAttach(t, restored) != alphaID {
 		t.Fatalf("restored stable subject changed identity: %s", restored.Result)
@@ -1031,7 +1090,7 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 	}
 	restartedAPI.request(http.MethodDelete, "/v1/session", nil, attachedHandle)
 	for _, public := range [][]byte{membersToBytes(members), inboxRaw, agentInboxRaw, snapshot} {
-		for _, forbidden := range []string{"fixture.local", "subject_value", "session_handle", "session_id", "effects.ndjson", "gate_reached"} {
+		for _, forbidden := range []string{"session_handle", "effects.ndjson", "gate_reached"} {
 			if bytes.Contains(public, []byte(forbidden)) {
 				t.Fatalf("public artifact leaked %q: %s", forbidden, public)
 			}

@@ -56,6 +56,7 @@ var allowedActions = map[string]map[string]bool{
 		"accept_nondurable": true, "exit_after_accept": true,
 		"durable_working": true, "exit_after_durable": true,
 		"complete_lost_response": true, "invalid_params": true,
+		"hold_after_durable": true,
 	},
 	"turn/steer": {
 		"ok": true, "complete": true, "error_before_effect": true, "invalid_params": true,
