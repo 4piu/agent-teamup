@@ -29,6 +29,9 @@ type MutationRequest struct {
 	InputDigest string
 	Operation   string
 	Input       operations.MutationInput
+	origin      string
+	source      string
+	service     *teamup.ServiceContext
 }
 
 type ConfigureOptionsRequest struct {

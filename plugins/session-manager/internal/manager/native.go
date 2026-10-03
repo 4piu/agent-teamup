@@ -209,6 +209,10 @@ type OpenCodeRuntime interface {
 	Launch(context.Context, config.Profile) (OpenCodeController, error)
 }
 
+type ServiceContextClient interface {
+	ServiceContext(context.Context) (teamup.ServiceContext, error)
+}
+
 type NativeManager struct {
 	store             *store.Store
 	owners            ControlOwnerClient
@@ -221,7 +225,14 @@ type NativeManager struct {
 	cursorRuntime     CursorRuntime
 	candidateRuntimes map[string]CandidateACPRuntime
 	openCodeRuntime   OpenCodeRuntime
+	serviceContexts   ServiceContextClient
+	serviceContext    teamup.ServiceContext
+	hasServiceContext bool
 	mu                sync.Mutex
+	serviceMu         sync.RWMutex
+	recoveryMu        sync.Mutex
+	recoveryWait      sync.WaitGroup
+	recoveryInFlight  map[string]bool
 	pauseActionMu     sync.Mutex
 	controls          map[string]*managedControl
 	claudeControls    map[string]*managedClaudeControl
@@ -335,7 +346,8 @@ func NewAllHarnessManagerWithCandidates(state *store.Store, document config.Docu
 		candidateRuntimes: candidateRuntimes,
 		controls:          make(map[string]*managedControl), claudeControls: make(map[string]*managedClaudeControl), copilotControls: make(map[string]*managedCopilotControl),
 		cursorControls: make(map[string]*managedCursorControl), candidateControls: make(map[string]*managedCandidateACPControl), openCodeControls: make(map[string]*managedOpenCodeControl),
-		pauseDrained: make(map[string]bool),
+		pauseDrained:     make(map[string]bool),
+		recoveryInFlight: make(map[string]bool),
 	}, nil
 }
 
@@ -442,6 +454,7 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: codex.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: codexSubjectNamespace, ProfileSnapshot: snapshot,
+		ServiceContext: manager.currentStoreServiceContext(),
 	})
 	if err != nil {
 		return storeFailure(err)

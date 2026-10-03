@@ -29,6 +29,7 @@ func (manager *NativeManager) spawnCursor(ctx context.Context, request SpawnRequ
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: cursoracp.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: cursoracp.SubjectNamespace, ProfileSnapshot: snapshot,
+		ServiceContext: manager.currentStoreServiceContext(),
 	})
 	if err != nil {
 		return storeFailure(err)
@@ -151,6 +152,7 @@ func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRe
 		AdapterID: cursoracp.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: cursoracp.SubjectNamespace,
 		ProfileSnapshot:  snapshot, NativeLocator: session.ID, RequestedSettings: requested,
+		ServiceContext: manager.currentStoreServiceContext(),
 	})
 	if err != nil {
 		return storeFailure(err)
@@ -221,10 +223,7 @@ func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRe
 
 func (manager *NativeManager) acquireCursor(ctx context.Context, request MutationRequest) service.Outcome {
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
-	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
-		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
-		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
-	})
+	binding, journal, replay, err := manager.reserveMutation(ctx, request)
 	if err != nil {
 		return storeFailure(err)
 	}

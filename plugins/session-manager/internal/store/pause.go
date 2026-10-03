@@ -117,7 +117,7 @@ func (s *Store) ReservePause(ctx context.Context, request MutationRequest) (Bind
 		return Binding{}, Journal{}, false, ErrUnsafeState
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err = tx.ExecContext(ctx, `UPDATE bindings SET revision=revision+1,pause_state='fencing',pause_command_id=?,pause_token=?,pause_fence_expected_revision=-1,active_command_id=?,updated_at=? WHERE id=? AND revision=? AND active_command_id IS NULL AND pause_state='none'`, request.CommandID, request.CommandID, request.CommandID, now, binding.ID, binding.Revision)
+	_, err = tx.ExecContext(ctx, `UPDATE bindings SET revision=revision+1,pause_state='fencing',pause_command_id=?,pause_token=?,pause_fence_expected_revision=-1,active_command_id=?,desired_running=0,recovery_attempt_consumed=0,updated_at=? WHERE id=? AND revision=? AND active_command_id IS NULL AND pause_state='none'`, request.CommandID, request.CommandID, request.CommandID, now, binding.ID, binding.Revision)
 	if err != nil {
 		return Binding{}, Journal{}, false, err
 	}
@@ -341,17 +341,26 @@ func (s *Store) FinalizeResume(ctx context.Context, commandID string) (Binding, 
 	}
 	b.PauseState, b.PauseCommandID, b.PauseToken = "none", "", ""
 	b.PauseFenceExpectedRevision, b.PauseFenceRevision = -1, 0
+	if j.HasServiceContext {
+		b.DesiredRunning = true
+		b.DesiredSourceAcquisitionID = AcquisitionID(j)
+		b.RecoveryAttemptConsumed = false
+		b.ServiceID = j.ServiceID
+		b.EnablementRevision = j.EnablementRevision
+		b.IntentionalStopCount = j.IntentionalStopCount
+	}
 	b.Revision++
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	result, err := json.Marshal(b.Projection())
 	if err != nil {
 		return Binding{}, err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE bindings SET pause_state='none',pause_command_id=NULL,pause_token=NULL,pause_fence_expected_revision=-1,pause_fence_revision=0,revision=?,updated_at=? WHERE id=? AND revision=? AND pause_state='resuming'`, b.Revision, now, b.ID, b.Revision-1)
+	_, err = tx.ExecContext(ctx, `UPDATE bindings SET pause_state='none',pause_command_id=NULL,pause_token=NULL,pause_fence_expected_revision=-1,pause_fence_revision=0,desired_running=?,desired_source_acquisition_id=NULLIF(?,''),recovery_attempt_consumed=?,service_id=NULLIF(?,''),enablement_revision=?,intentional_stop_count=?,revision=?,updated_at=? WHERE id=? AND revision=? AND pause_state='resuming'`, b.DesiredRunning, b.DesiredSourceAcquisitionID, b.RecoveryAttemptConsumed, b.ServiceID, b.EnablementRevision, b.IntentionalStopCount, b.Revision, now, b.ID, b.Revision-1)
 	if err != nil {
 		return Binding{}, err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE journals SET terminal='succeeded',phase='terminal',result=?,resulting_revision=?,report_pending=1,updated_at=? WHERE command_id=? AND terminal='' AND phase='resume_attached' AND report_pending=0`, result, b.Revision, now, commandID)
+	reportPending := j.Origin == JournalOriginCoreCommand
+	_, err = tx.ExecContext(ctx, `UPDATE journals SET terminal='succeeded',phase='terminal',result=?,resulting_revision=?,report_pending=?,updated_at=? WHERE command_id=? AND terminal='' AND phase='resume_attached' AND report_pending=0`, result, b.Revision, reportPending, now, commandID)
 	if err != nil {
 		return Binding{}, err
 	}

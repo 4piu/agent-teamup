@@ -13,10 +13,7 @@ import (
 
 func (manager *NativeManager) acquire(ctx context.Context, request MutationRequest) service.Outcome {
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
-	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
-		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
-		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
-	})
+	binding, journal, replay, err := manager.reserveMutation(ctx, request)
 	if err != nil {
 		return storeFailure(err)
 	}

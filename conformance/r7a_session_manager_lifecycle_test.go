@@ -322,14 +322,14 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	restartedOperator := restartedAPI.operator()
 	waitServiceAvailability(t, restartedAPI, restartedOperator, serviceID, "ready")
 
-	firstAfterCrash := inspectManagedBinding(t, harness, project, serviceID, bindingID, "r7a-inspect-first-after-crash")
-	secondAfterCrash := inspectManagedBinding(t, harness, project, serviceID, secondBindingID, "r7a-inspect-second-after-crash")
+	firstAfterCrash := waitManagedBindingReady(t, harness, project, serviceID, bindingID, "r7a-inspect-first-after-crash")
+	secondAfterCrash := waitManagedBindingReady(t, harness, project, serviceID, secondBindingID, "r7a-inspect-second-after-crash")
 	firstAfterCrashRevision, firstRevisionOK := numberAsInt64(firstAfterCrash["revision"])
 	secondAfterCrashRevision, secondRevisionAfterCrashOK := numberAsInt64(secondAfterCrash["revision"])
-	if !firstRevisionOK || !secondRevisionAfterCrashOK || firstAfterCrash["controller_state"] != "none" || secondAfterCrash["controller_state"] != "none" ||
-		firstAfterCrash["attachment_state"] != "unknown" || secondAfterCrash["attachment_state"] != "unknown" ||
-		countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 2 {
-		t.Fatalf("restart resumed or replaced managed native state: first=%#v second=%#v", firstAfterCrash, secondAfterCrash)
+	if !firstRevisionOK || !secondRevisionAfterCrashOK || firstAfterCrash["member_id"] != memberID || secondAfterCrash["member_id"] != secondMemberID ||
+		firstAfterCrash["native_conversation_id"] != nativeID || secondAfterCrash["native_conversation_id"] != secondResult["native_conversation_id"] ||
+		countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 4 {
+		t.Fatalf("automatic recovery failed exact identity or duplicated native state: first=%#v second=%#v", firstAfterCrash, secondAfterCrash)
 	}
 	// The external fixture owns its own process. Clear its dead transport without
 	// asking the replacement server to authenticate the old server's handle,
@@ -346,17 +346,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	}
 	waitMemberOnline(t, harness, project, byocMemberID, true)
 
-	crashAcquireInput := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, firstAfterCrashRevision)
-	crashAcquireEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "controller.acquire",
-		"--input", crashAcquireInput, "--idempotency-key", "r7a-acquire-after-crash", "--yes", "--json"))
-	crashAcquireResult := serviceResultDocument(t, serviceCommandDocument(t, crashAcquireEnvelope))
-	crashAcquireRevision, crashAcquireRevisionOK := numberAsInt64(crashAcquireResult["revision"])
-	if !crashAcquireRevisionOK || crashAcquireResult["binding_id"] != bindingID || crashAcquireResult["member_id"] != memberID ||
-		crashAcquireResult["controller_state"] != "ready" || crashAcquireResult["attachment_state"] != "online" ||
-		countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 3 {
-		t.Fatalf("explicit post-crash acquire replaced identity: %#v", crashAcquireEnvelope)
-	}
-	firstFinalRelease := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, crashAcquireRevision)
+	firstFinalRelease := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, firstAfterCrashRevision)
 	harness.run(t, project, "service", "invoke", serviceID, "controller.release",
 		"--input", firstFinalRelease, "--idempotency-key", "r7a-release-final", "--yes", "--json")
 	secondRelease := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, secondBindingID, secondAfterCrashRevision)
@@ -370,7 +360,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	assertMemberOnline(t, harness, project, memberID, false)
 	assertMemberOnline(t, harness, project, secondMemberID, false)
 	waitMemberOnline(t, harness, project, byocMemberID, true)
-	if countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 3 {
+	if countFixtureEvents(t, codexHome, "thread_started") != 2 || countFixtureEvents(t, codexHome, "thread_resumed") != 4 {
 		t.Fatal("release paths repeated a native create or resume effect")
 	}
 
@@ -397,6 +387,28 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	// native lock; Teamup still does not take over or auto-acquire the binding.
 	closeExternalAgain := startExternalCodexWriter(t, fakeCodex, project, harness.env, threadIDs[1])
 	closeExternalAgain()
+
+	// A deliberate server stop must suppress established running intent even
+	// though the exact conversation remains resumable. The earlier hard-crash
+	// cut proved the opposite path without an explicit acquire request.
+	firstReleased := inspectManagedBinding(t, harness, project, serviceID, bindingID, "r7a-before-intentional-down")
+	firstReleasedRevision, releasedRevisionOK := numberAsInt64(firstReleased["revision"])
+	if !releasedRevisionOK {
+		t.Fatalf("released binding omitted revision: %#v", firstReleased)
+	}
+	intentionalAcquire := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, firstReleasedRevision)
+	harness.run(t, project, "service", "invoke", serviceID, "controller.acquire",
+		"--input", intentionalAcquire, "--idempotency-key", "r7a-acquire-before-intentional-down", "--yes", "--json")
+	resumesBeforeIntentionalDown := countFixtureEvents(t, codexHome, "thread_resumed")
+	harness.run(t, project, "server", "down", "--force")
+	harness.run(t, project, "server", "up", "-d")
+	intentionalAPI := harness.api(t, project)
+	waitServiceAvailability(t, intentionalAPI, intentionalAPI.operator(), serviceID, "ready")
+	firstStopped := inspectManagedBinding(t, harness, project, serviceID, bindingID, "r7a-after-intentional-down")
+	if firstStopped["controller_state"] != "none" || firstStopped["member_id"] != memberID ||
+		firstStopped["native_conversation_id"] != nativeID || countFixtureEvents(t, codexHome, "thread_resumed") != resumesBeforeIntentionalDown {
+		t.Fatalf("deliberate stop resurrected or replaced the worker: %#v", firstStopped)
+	}
 
 	// Crash after the third native conversation and its correlated onboarding
 	// item are durable, but before the active onboarding turn can complete or
@@ -641,6 +653,21 @@ func inspectManagedBinding(t *testing.T, harness *conformanceHarness, project, s
 	envelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "worker.inspect",
 		"--input", input, "--idempotency-key", key, "--json"))
 	return serviceResultDocument(t, serviceCommandDocument(t, envelope))
+}
+
+func waitManagedBindingReady(t *testing.T, harness *conformanceHarness, project, serviceID, bindingID, key string) map[string]any {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	var binding map[string]any
+	for attempt := 0; time.Now().Before(deadline); attempt++ {
+		binding = inspectManagedBinding(t, harness, project, serviceID, bindingID, fmt.Sprintf("%s-%d", key, attempt))
+		if binding["controller_state"] == "ready" && binding["attachment_state"] == "online" {
+			return binding
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("automatic recovery did not restore the pinned worker: %#v", binding)
+	return nil
 }
 
 func countFixtureEvents(t *testing.T, codexHome, kind string) int {

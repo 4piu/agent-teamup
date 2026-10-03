@@ -28,7 +28,7 @@ func (manager *NativeManager) spawnCandidateACP(ctx context.Context, request Spa
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: descriptor.AdapterID, AdapterVersion: managedAdapterVersion, SubjectNamespace: descriptor.SubjectNamespace,
-		ProfileSnapshot: snapshot,
+		ProfileSnapshot: snapshot, ServiceContext: manager.currentStoreServiceContext(),
 	})
 	if err != nil {
 		return storeFailure(err)
@@ -151,7 +151,7 @@ func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request En
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: descriptor.AdapterID, AdapterVersion: managedAdapterVersion, SubjectNamespace: descriptor.SubjectNamespace,
-		ProfileSnapshot: snapshot, NativeLocator: session.ID, RequestedSettings: requested,
+		ProfileSnapshot: snapshot, NativeLocator: session.ID, RequestedSettings: requested, ServiceContext: manager.currentStoreServiceContext(),
 	})
 	if err != nil {
 		return storeFailure(err)
@@ -225,10 +225,7 @@ func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request En
 func (manager *NativeManager) acquireCandidateACP(ctx context.Context, request MutationRequest, runtime CandidateACPRuntime) service.Outcome {
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	descriptor := runtime.Descriptor()
-	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
-		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
-		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
-	})
+	binding, journal, replay, err := manager.reserveMutation(ctx, request)
 	if err != nil {
 		return storeFailure(err)
 	}

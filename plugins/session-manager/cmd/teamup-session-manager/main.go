@@ -241,7 +241,11 @@ func runService(ctx context.Context) error {
 	defer client.Close()
 	native.SetPauseFenceClient(client)
 	native.SetControlOwnerClient(client)
+	native.SetServiceContextClient(client)
 	if err = native.ReconcileRestart(ctx); err != nil {
+		return err
+	}
+	if err = native.InitializeServiceContext(ctx); err != nil {
 		return err
 	}
 	pauseCtx, stopPause := context.WithCancel(ctx)
@@ -250,10 +254,18 @@ func runService(ctx context.Context) error {
 		defer close(pauseDone)
 		native.RunPauseReconciler(pauseCtx)
 	}()
+	recoveryCtx, stopRecovery := context.WithCancel(ctx)
+	recoveryDone := make(chan struct{})
+	go func() {
+		defer close(recoveryDone)
+		native.RunRecoveryReconciler(recoveryCtx)
+	}()
 	handler := manager.Handler{Queries: state, Mutator: native}
 	runErr := service.Run(ctx, client, handler, durableReports{state: state}, service.Options{HeartbeatInterval: time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond})
 	stopPause()
+	stopRecovery()
 	<-pauseDone
+	<-recoveryDone
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	closeErr := native.CloseOwned(shutdownCtx)
 	cancel()

@@ -31,6 +31,7 @@ func (manager *NativeManager) spawnClaude(ctx context.Context, request SpawnRequ
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: claude.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: claude.SubjectNamespace, ProfileSnapshot: snapshot,
+		ServiceContext: manager.currentStoreServiceContext(),
 	})
 	if err != nil {
 		return storeFailure(err)
@@ -228,10 +229,7 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 			manager.ownershipBeforeNativeLaunch(acquisition.bindingID, acquisition.commandID, acquisition.owner)
 		}
 	}()
-	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
-		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
-		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
-	})
+	binding, journal, replay, err := manager.reserveMutation(ctx, request)
 	if err != nil {
 		return storeFailure(err)
 	}

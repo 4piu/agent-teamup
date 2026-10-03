@@ -110,6 +110,7 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 		AdapterID: codex.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: codex.SubjectNamespace,
 		ProfileSnapshot:  snapshot, NativeLocator: thread.ID, RequestedSettings: requested,
+		ServiceContext: manager.currentStoreServiceContext(),
 	})
 	if err != nil {
 		return storeFailure(err)
