@@ -10,7 +10,8 @@ const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repositoryRoot = resolve(pluginRoot, "../..");
 const managerRoot = resolve(pluginRoot, "../session-manager");
 const enabled = process.env.TEAMUP_RUN_MANAGED_WEBUI_LIVE === "1";
-test.skip(!enabled || process.platform !== "linux", "opt in with TEAMUP_RUN_MANAGED_WEBUI_LIVE=1 on Linux; this creates one disposable Codex conversation and one low-cost turn");
+test.skip(!enabled || process.platform !== "linux", "opt in with TEAMUP_RUN_MANAGED_WEBUI_LIVE=1 on Linux; this creates one disposable Codex conversation and two low-cost turns");
+const liveGateStartedAt = Date.now();
 
 let artifacts = "";
 let project = "";
@@ -21,6 +22,13 @@ let browserOutput = "";
 let createdBindingID = "";
 const createdNativeThreadIDs: string[] = [];
 let nativeCreationAttempted = false;
+let nativeCommandPID: number | undefined;
+let nativeCommandPIDPath = "";
+let nativeCommandStartTicks = "";
+
+function recordPhase(name: string, detail = ""): void {
+  console.log(`[managed-live ${new Date().toISOString()} +${Date.now() - liveGateStartedAt}ms] ${name}${detail ? ` ${detail}` : ""}`);
+}
 
 function run(command: string, args: string[], cwd: string): string {
   return execFileSync(command, args, {cwd, encoding: "utf8", timeout: 90_000,
@@ -43,6 +51,31 @@ async function browserGetJSON<T>(page: Page, path: string): Promise<{status: num
     const response = await fetch(url, {credentials: "same-origin"});
     return {status: response.status, body: await response.json() as T};
   }, path);
+}
+
+type NativeCommandState = "owned" | "exited" | "uncertain";
+
+function nativeCommandState(pid: number, expectedStartTicks: string): NativeCommandState {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const fields = stat.slice(stat.lastIndexOf(") ") + 2).trim().split(/\s+/);
+    if (fields.length < 20) return "uncertain";
+    if (fields[19] !== expectedStartTicks) return "exited";
+    if (fields[0] === "Z" || fields[0] === "X") return "exited";
+    const command = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
+    return command.length === 2 && (command[0] === "sleep" || command[0].endsWith("/sleep")) && command[1] === "180"
+      ? "owned" : "uncertain";
+  } catch (error) {
+    return (error as {code?: string}).code === "ENOENT" ? "exited" : "uncertain";
+  }
+}
+
+function readNativeCommandMarker(): {pid: number; startTicks: string} | undefined {
+  if (!nativeCommandPIDPath || !existsSync(nativeCommandPIDPath)) return undefined;
+  const match = readFileSync(nativeCommandPIDPath, "utf8").trim().match(/^([1-9][0-9]*) ([1-9][0-9]*)$/);
+  if (!match) return undefined;
+  const pid = Number(match[1]);
+  return Number.isSafeInteger(pid) && pid > 1 ? {pid, startTicks: match[2]} : undefined;
 }
 
 async function trustDisposableCodexHook(codexHome: string, workspace: string): Promise<void> {
@@ -97,6 +130,7 @@ async function trustDisposableCodexHook(codexHome: string, workspace: string): P
 
 test.beforeAll(async () => {
   test.setTimeout(300_000);
+  recordPhase("setup-start");
   artifacts = mkdtempSync(join(tmpdir(), "teamup-managed-webui-live-"));
   project = join(artifacts, "project");
   const binaries = join(artifacts, "bin");
@@ -144,9 +178,11 @@ test.beforeAll(async () => {
   browserProcess.stdout?.on("data", (data: Buffer) => { browserOutput += data.toString("utf8"); });
   browserProcess.stderr?.on("data", (data: Buffer) => { browserOutput += data.toString("utf8"); });
   launchURL = await until(() => existsSync(openPath) ? readFileSync(openPath, "utf8").trim() || undefined : undefined);
+  recordPhase("setup-ready");
 });
 
 test.afterAll(async () => {
+  recordPhase("cleanup-start", `native_threads=${createdNativeThreadIDs.length}`);
   const cleanupFailures: string[] = [];
   if (browserProcess && browserProcess.exitCode === null && browserProcess.signalCode === null) {
     const exited = new Promise<void>((done) => browserProcess?.once("exit", () => done()));
@@ -174,6 +210,33 @@ test.afterAll(async () => {
     try { teamup("server", "down", "--force"); }
     catch { cleanupFailures.push("Teamup server teardown failed"); }
   }
+  if ((!nativeCommandPID || !nativeCommandStartTicks) && nativeCommandPIDPath && existsSync(nativeCommandPIDPath)) {
+    const recovered = readNativeCommandMarker();
+    if (recovered) {
+      nativeCommandPID = recovered.pid;
+      nativeCommandStartTicks = recovered.startTicks;
+    } else {
+      cleanupFailures.push("native command marker did not contain an exact PID and process start time");
+    }
+  }
+  if (nativeCommandPID && nativeCommandStartTicks && nativeCommandState(nativeCommandPID, nativeCommandStartTicks) === "owned") {
+    try {
+      process.kill(nativeCommandPID, "SIGTERM");
+      await until(() => nativeCommandPID && nativeCommandState(nativeCommandPID, nativeCommandStartTicks) === "exited" ? true : undefined, 3000);
+    } catch {
+      try {
+        if (nativeCommandState(nativeCommandPID, nativeCommandStartTicks) === "owned") {
+          process.kill(nativeCommandPID, "SIGKILL");
+          await until(() => nativeCommandPID && nativeCommandState(nativeCommandPID, nativeCommandStartTicks) === "exited" ? true : undefined, 3000);
+        }
+      }
+      catch { /* The check below records whether exact cleanup remains uncertain. */ }
+    }
+  }
+  if (nativeCommandPID && nativeCommandStartTicks) {
+    const commandState = nativeCommandState(nativeCommandPID, nativeCommandStartTicks);
+    if (commandState !== "exited") cleanupFailures.push(`native command process ${nativeCommandPID} cleanup is ${commandState}`);
+  }
   if (nativeCreationAttempted && createdNativeThreadIDs.length === 0) {
     cleanupFailures.push(`a spawn attempt${createdBindingID ? ` for binding ${createdBindingID}` : ""} did not yield a recorded exact native conversation ID`);
   }
@@ -182,15 +245,18 @@ test.afterAll(async () => {
     catch { cleanupFailures.push(`exact Codex conversation ${nativeThreadID} could not be deleted`); }
   }
   if (cleanupFailures.length > 0) {
+    recordPhase("cleanup-failed", cleanupFailures.join("; "));
     throw new Error(`managed WebUI live cleanup failed; retained ${artifacts}: ${cleanupFailures.join("; ")}`);
   }
   if (artifacts && artifacts.startsWith(join(tmpdir(), "teamup-managed-webui-live-"))) rmSync(artifacts, {recursive: true, force: true});
+  recordPhase("cleanup-complete");
 });
 
-test("WebUI starts a task on the exact managed Codex conversation, then pauses", async ({page}) => {
+test("WebUI starts and stops a busy task on the exact managed Codex conversation, then releases it paused", async ({page}) => {
   test.setTimeout(300_000);
   await page.goto(launchURL);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+  recordPhase("webui-connected");
   await page.getByRole("button", {name: "Runtime / Workers"}).click();
   const panel = page.getByRole("dialog", {name: "Runtime and workers"});
   await expect(panel.getByText("Catalog is fresh and ready.")).toBeVisible();
@@ -219,13 +285,22 @@ test("WebUI starts a task on the exact managed Codex conversation, then pauses",
   expect(nativeThreadID).toMatch(/^[0-9a-f-]{36}$/);
   createdNativeThreadIDs.push(nativeThreadID!);
   expect(memberID).toMatch(/^mem_/);
+  recordPhase("spawn-inspected", `binding=${bindingID} member=${memberID} native=${nativeThreadID}`);
   await panel.getByRole("button", {name: "Close"}).click();
 
-  const snapshotResponse = await browserGetJSON<{members: Array<{id: string; display_name: string}>}>(page, "api/v1/snapshot");
+  const snapshotResponse = await browserGetJSON<{members: Array<{id: string; display_name: string; status: string; delivery_paused: boolean; control_mode: string | null}>}>(page, "api/v1/snapshot");
   expect(snapshotResponse.status).toBe(200);
   const recipient = snapshotResponse.body.members.find((member) => member.id === memberID);
   expect(recipient).toBeTruthy();
-  await page.getByRole("checkbox", {name: new RegExp(recipient!.display_name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))}).check();
+  recordPhase("startup-state-observed", `member=${memberID} status=${recipient!.status} paused=${recipient!.delivery_paused} control=${recipient!.control_mode ?? "none"}`);
+  recordPhase("startup-idle-wait", `member=${memberID}`);
+  await expect.poll(async () => {
+    const response = await browserGetJSON<{members: Array<{id: string; status: string; delivery_paused: boolean; control_mode: string | null}>}>(page, "api/v1/snapshot");
+    return response.status === 200 ? response.body.members.find((member) => member.id === memberID) : undefined;
+  }, {timeout: 60_000}).toMatchObject({id: memberID, status: "idle", delivery_paused: false, control_mode: "managed"});
+  recordPhase("startup-idle-confirmed", `member=${memberID}`);
+  const recipientCheckbox = page.getByRole("checkbox", {name: new RegExp(recipient!.display_name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))});
+  await recipientCheckbox.check();
   await page.getByRole("combobox", {name:"Priority",exact:true}).selectOption("normal");
   const taskText = `Reply with READY only. Teamup live gate ${bindingID}.`;
   await page.getByRole("textbox", {name: "Plain-text message"}).fill(taskText);
@@ -234,12 +309,15 @@ test("WebUI starts a task on the exact managed Codex conversation, then pauses",
   const admittedResponse = await admitted;
   expect(admittedResponse.ok()).toBe(true);
   const admission = await admittedResponse.json() as {
-    message: {id: string};
+    message: {id: string; created_at: string};
     recipient_results: Array<{recipient_member_id: string; delivery_id?: string; disposition: string; queue_location?: string}>;
   };
   expect(admission.message.id).toMatch(/^msg_/);
+  const readyMessageCreatedAt = Date.parse(admission.message.created_at);
+  expect(Number.isFinite(readyMessageCreatedAt)).toBe(true);
   expect(admission.recipient_results).toHaveLength(1);
   const nativeReceipt = admission.recipient_results[0];
+  recordPhase("ready-admission", `disposition=${nativeReceipt.disposition} queue=${nativeReceipt.queue_location ?? "none"}`);
   expect(nativeReceipt.recipient_member_id).toBe(memberID);
   expect(nativeReceipt.delivery_id).toMatch(/^del_/);
   // An idle managed Codex normal send must retain its turn/start acceptance
@@ -255,12 +333,116 @@ test("WebUI starts a task on the exact managed Codex conversation, then pauses",
   expect(delivery).toMatchObject({id: nativeReceipt.delivery_id});
   expect(delivery?.priority).toBe("normal");
   expect(delivery?.recipient_member_id).toBe(memberID);
+  recordPhase("ready-turn-start-accepted", `delivery=${delivery?.id}`);
+  let readyIdleObservedAt = "";
+  await expect.poll(async () => {
+    const response = await browserGetJSON<{members: Array<{id: string; status: string; observed_at: string | null; delivery_paused: boolean; control_mode: string | null}>}>(page, "api/v1/snapshot");
+    const member = response.status === 200 ? response.body.members.find((candidate) => candidate.id === memberID) : undefined;
+    const observedAt = member?.observed_at ? Date.parse(member.observed_at) : Number.NaN;
+    if (!member || member.status !== "idle" || !Number.isFinite(observedAt) || observedAt <= readyMessageCreatedAt) return undefined;
+    readyIdleObservedAt = member.observed_at;
+    return member;
+  }, {timeout: 60_000}).toMatchObject({id: memberID, status: "idle", delivery_paused: false, control_mode: "managed"});
+  recordPhase("ready-turn-idle-confirmed", `member=${memberID} message_created_at=${admission.message.created_at} observed_at=${readyIdleObservedAt}`);
+
+  nativeCommandPIDPath = join(project, "managed-live-command.pid");
+  const longCommand = `/bin/sh -c 'awk "{print \\$1, \\$22}" /proc/$$/stat > ${nativeCommandPIDPath}; exec sleep 180'`;
+  const longTaskText = [
+    "Run this exact shell command with the shell tool and wait for it to finish before replying:",
+    "```sh",
+    longCommand,
+    "```",
+    "Do not shorten, replace, or background the command."
+  ].join("\n");
+  await recipientCheckbox.check();
+  await page.getByRole("textbox", {name: "Plain-text message"}).fill(longTaskText);
+  const longAdmitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/messages") && response.request().method() === "POST");
+  await page.getByRole("button", {name: "Send message"}).click();
+  const longAdmittedResponse = await longAdmitted;
+  expect(longAdmittedResponse.ok()).toBe(true);
+  const longAdmission = await longAdmittedResponse.json() as typeof admission;
+  expect(longAdmission.recipient_results).toHaveLength(1);
+  const longReceipt = longAdmission.recipient_results[0];
+  recordPhase("long-task-admission", `disposition=${longReceipt.disposition} queue=${longReceipt.queue_location ?? "none"}`);
+  expect(longReceipt).toMatchObject({recipient_member_id: memberID, disposition: "accepted"});
+  expect(longReceipt.delivery_id).toMatch(/^del_/);
+  const nativeCommandMarker = await until(() => readNativeCommandMarker(), 75_000);
+  nativeCommandPID = nativeCommandMarker.pid;
+  nativeCommandStartTicks = nativeCommandMarker.startTicks;
+  expect(nativeCommandState(nativeCommandPID, nativeCommandStartTicks)).toBe("owned");
+  await expect.poll(async () => {
+    const response = await browserGetJSON<{members: Array<{id: string; status: string; delivery_paused: boolean; control_mode: string | null}>}>(page, "api/v1/snapshot");
+    return response.status === 200 ? response.body.members.find((member) => member.id === memberID) : undefined;
+  }, {timeout: 15_000}).toMatchObject({id: memberID, status: "busy", delivery_paused: false, control_mode: "managed"});
+  recordPhase("long-task-running", `pid=${nativeCommandPID} start_ticks=${nativeCommandStartTicks}`);
 
   await page.getByRole("button", {name: "Runtime / Workers"}).click();
+  await expect(binding.locator("dt:has-text('Turn') + dd")).toHaveText("working", {timeout: 20_000});
   await binding.getByRole("button", {name: "Inspect binding"}).click();
   await expect(binding.getByRole("button", {name: "Pause worker"})).toBeVisible();
   page.once("dialog", (dialog) => void dialog.accept());
   await binding.getByRole("button", {name: "Pause worker"}).click();
+  await expect(binding.getByText("Pausing — native input is paused; new messages queue in Teamup", {exact: false})).toBeVisible({timeout: 30_000});
+  const pauseCommand = panel.locator(".command-list li").filter({hasText: "controller.pause@1"}).last();
+  await expect(pauseCommand).toContainText("succeeded");
+  recordPhase("pause-pausing-confirmed", `binding=${bindingID}`);
+
+  await panel.getByRole("button", {name: "Close"}).click();
+  const deferredText = `This must remain deferred while Pause releases ${bindingID}.`;
+  await recipientCheckbox.check();
+  await page.getByRole("textbox", {name: "Plain-text message"}).fill(deferredText);
+  const deferredAdmitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/messages") && response.request().method() === "POST");
+  await page.getByRole("button", {name: "Send message"}).click();
+  const deferredResponse = await deferredAdmitted;
+  expect(deferredResponse.ok()).toBe(true);
+  const deferredAdmission = await deferredResponse.json() as typeof admission;
+  expect(deferredAdmission.recipient_results).toHaveLength(1);
+  const deferredReceipt = deferredAdmission.recipient_results[0];
+  recordPhase("deferred-admission", `disposition=${deferredReceipt.disposition} queue=${deferredReceipt.queue_location ?? "none"}`);
+  expect(deferredReceipt).toMatchObject({recipient_member_id: memberID, disposition: "queued", queue_location: "teamup"});
+  expect(deferredReceipt.delivery_id).toMatch(/^del_/);
+  const deferredDeliveryResponse = await browserGetJSON<{deliveries: Array<{id: string; state: string}>}>(page,
+    `api/v1/deliveries?message_id=${encodeURIComponent(deferredAdmission.message.id)}`);
+  expect(deferredDeliveryResponse.status).toBe(200);
+  expect(deferredDeliveryResponse.body.deliveries).toContainEqual(expect.objectContaining({id: deferredReceipt.delivery_id, state: "pending"}));
+
+  await page.getByRole("button", {name: "Runtime / Workers"}).click();
+  await expect(binding.getByText("Pausing — native input is paused; new messages queue in Teamup", {exact: false})).toBeVisible();
+  await binding.getByRole("button", {name: "Inspect binding"}).click();
+  await expect(binding.getByRole("button", {name: "Stop task"})).toBeVisible();
+  page.once("dialog", (dialog) => void dialog.accept());
+  await binding.getByRole("button", {name: "Stop task"}).click();
+  const stopCommand = panel.locator(".command-list li").filter({hasText: "controller.stop-task@1"}).last();
+  await expect(stopCommand).toContainText("succeeded", {timeout: 30_000});
+  await expect(stopCommand.getByText("Codex confirmed the exact task ended as interrupted.", {exact: false})).toBeVisible();
+  recordPhase("stop-task-interrupted-confirmed", `binding=${bindingID}`);
+  await expect.poll(() => nativeCommandState(nativeCommandPID!, nativeCommandStartTicks), {timeout: 15_000}).toBe("exited");
+  recordPhase("native-command-exited", `pid=${nativeCommandPID}`);
+
   await expect(binding.getByText("Paused — native input is paused; new messages queue in Teamup and the managed controller is released", {exact: false})).toBeVisible({timeout: 45_000});
-  expect(bindingID).toMatch(/^bnd_/);
+  await expect(binding.locator("dt:has-text('Controller') + dd")).toHaveText("none");
+  await expect(binding.locator("dt:has-text('Turn') + dd")).toHaveText("idle");
+  const inspectCommands = panel.locator(".command-list li").filter({hasText: "worker.inspect@1"});
+  const inspectCount = await inspectCommands.count();
+  await binding.getByRole("button", {name: "Inspect binding"}).click();
+  await expect(inspectCommands).toHaveCount(inspectCount + 1);
+  const finalInspectCommand = inspectCommands.first();
+  await expect(finalInspectCommand).toContainText("succeeded");
+  await finalInspectCommand.getByText("Result", {exact: true}).click();
+  const finalInspection = finalInspectCommand.getByRole("heading", {name: "Inspected managed binding"}).locator("xpath=..");
+  await expect(finalInspection.locator("dt:has-text('Native conversation ID') + dd")).toHaveText(nativeThreadID!);
+  await expect(finalInspection.locator("dt:has-text('Room member') + dd")).toHaveText(memberID!);
+  await expect(finalInspection.locator("dt:has-text('Binding / revision') + dd")).toContainText(bindingID!);
+  await expect(finalInspection.locator("dt:has-text('Binding state') + dd")).toHaveText("managed");
+  await expect(finalInspection.locator("dt:has-text('Pause state') + dd")).toHaveText("paused");
+  recordPhase("pause-release-inspected", `binding=${bindingID} member=${memberID} native=${nativeThreadID}`);
+
+  await expect.poll(async () => {
+    const response = await browserGetJSON<{members: Array<{id: string; membership: string; delivery_paused: boolean; control_mode: string | null}>}>(page, "api/v1/snapshot");
+    return response.status === 200 ? response.body.members.find((member) => member.id === memberID) : undefined;
+  }, {timeout: 15_000}).toMatchObject({id: memberID, membership: "active", delivery_paused: true, control_mode: "byoc"});
+  const finalDeferredDelivery = await browserGetJSON<{deliveries: Array<{id: string; state: string}>}>(page,
+    `api/v1/deliveries?message_id=${encodeURIComponent(deferredAdmission.message.id)}`);
+  expect(finalDeferredDelivery.status).toBe(200);
+  expect(finalDeferredDelivery.body.deliveries).toContainEqual(expect.objectContaining({id: deferredReceipt.delivery_id, state: "pending"}));
 });
