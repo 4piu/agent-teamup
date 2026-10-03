@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-func TestLiveOpenCodePersistentNativeDeliveryMethods(t *testing.T) {
+func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 	if os.Getenv("TEAMUP_RUN_OPENCODE_NATIVE_LIVE") != "1" {
 		t.Skip("set TEAMUP_RUN_OPENCODE_NATIVE_LIVE=1 to run the model-free OpenCode native-delivery gate")
 	}
@@ -149,7 +149,8 @@ func TestLiveOpenCodePersistentNativeDeliveryMethods(t *testing.T) {
 			ID          string `json:"id"`
 			Kind        string `json:"kind"`
 			Description string `json:"description"`
-			Online      bool   `json:"online"`
+			Status      string `json:"status"`
+			Membership  string `json:"membership"`
 		} `json:"members"`
 	}
 	memberID := ""
@@ -160,7 +161,7 @@ func TestLiveOpenCodePersistentNativeDeliveryMethods(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, member := range members.Members {
-			if member.Kind == "agent" && member.Description == "OpenCode persistent project-plugin conversation" && member.Online {
+			if member.Kind == "agent" && member.Description == "OpenCode persistent project-plugin conversation" && (member.Membership == "active" && member.Status != "offline") {
 				memberID = member.ID
 			}
 		}
@@ -196,7 +197,7 @@ func TestLiveOpenCodePersistentNativeDeliveryMethods(t *testing.T) {
 		}
 		onlineAgents := 0
 		for _, member := range members.Members {
-			if member.Kind == "agent" && member.Description == "OpenCode persistent project-plugin conversation" && member.Online {
+			if member.Kind == "agent" && member.Description == "OpenCode persistent project-plugin conversation" && (member.Membership == "active" && member.Status != "offline") {
 				onlineAgents++
 			}
 		}
@@ -219,11 +220,11 @@ func TestLiveOpenCodePersistentNativeDeliveryMethods(t *testing.T) {
 		}
 		onlineAgents, firstOnline := 0, false
 		for _, member := range members.Members {
-			if member.Kind == "agent" && member.Online {
+			if member.Kind == "agent" && (member.Membership == "active" && member.Status != "offline") {
 				onlineAgents++
 			}
 			if member.ID == memberID {
-				firstOnline = member.Online
+				firstOnline = (member.Membership == "active" && member.Status != "offline")
 			}
 		}
 		if onlineAgents == 1 && firstOnline {
@@ -250,49 +251,52 @@ func TestLiveOpenCodePersistentNativeDeliveryMethods(t *testing.T) {
 		t.Fatal("global channel is missing")
 	}
 	snapshot := harness.mustRun(t, projectPath, "chat", "snapshot", "--json")
-	for _, method := range []string{QueueMethodIDForLive, SteerMethodIDForLive, InterruptSteerMethodIDForLive} {
-		if !strings.Contains(snapshot, `"method_id":"`+method+`"`) {
-			t.Fatalf("snapshot omitted %s: %s", method, snapshot)
-		}
+	if strings.Contains(snapshot, `"methods"`) || !strings.Contains(snapshot, `"membership":"active"`) {
+		t.Fatalf("noncanonical OpenCode roster: %s", snapshot)
 	}
-
-	for _, deliveryTest := range []struct {
-		method, marker, terminalCode string
-	}{
-		// Prove direct steer while idle, then use the composite to interrupt that
-		// resumed turn if it remains active at an unavailable provider. The
-		// composite also wakes its pending steer when the prior turn has already
-		// ended, so either native race has one exact delivered receipt.
-		{SteerMethodIDForLive, "OpenCode steer native gate.", "native_steer_delivered"},
-		{InterruptSteerMethodIDForLive, "OpenCode interrupt-and-steer native gate.", "native_interrupt_steer_delivered"},
-		{QueueMethodIDForLive, "OpenCode queue native gate.", "native_queue_admitted"},
+	for _, deliveryTest := range []struct{ priority, marker string }{
+		{"normal", "OpenCode normal native queue gate."},
+		{"priority", "OpenCode best-effort priority native gate."},
+		{"normal", "OpenCode second normal native queue gate."},
 	} {
 		admissionJSON := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
-			"--to", memberID, "--text", deliveryTest.marker, "--delivery-method", deliveryTest.method,
-			"--contract-version", "1", "--delivery-arguments", `{}`, "--json")
+			"--to", memberID, "--text", deliveryTest.marker, "--priority", deliveryTest.priority, "--json")
 		var admission struct {
-			InitialDeliveries []struct {
-				ID string `json:"id"`
-			} `json:"initial_deliveries"`
+			RecipientResults []struct {
+				DeliveryID     *string                           `json:"delivery_id"`
+				Disposition    string                            `json:"disposition"`
+				QueueLocation  *string                           `json:"queue_location"`
+				PriorityResult *struct{ Action, Outcome string } `json:"priority_result"`
+			} `json:"recipient_results"`
 		}
-		if err := json.Unmarshal([]byte(admissionJSON), &admission); err != nil || len(admission.InitialDeliveries) != 1 {
+		if err := json.Unmarshal([]byte(admissionJSON), &admission); err != nil || len(admission.RecipientResults) != 1 || admission.RecipientResults[0].DeliveryID == nil {
 			t.Fatalf("delivery admission=%s err=%v", admissionJSON, err)
 		}
-		deliveryID := admission.InitialDeliveries[0].ID
+		receipt := admission.RecipientResults[0]
+		// Sender intent cannot force a native method. A retained receipt may
+		// prove queue acceptance or an applied priority effect; a bare historical
+		// succeeded read does not reconstruct the chosen native route.
+		if receipt.Disposition != "awaiting_receipt" {
+			if receipt.Disposition == "queued" {
+				if receipt.QueueLocation == nil || *receipt.QueueLocation != "native" {
+					t.Fatalf("native queue acceptance not proved: %s", admissionJSON)
+				}
+			} else if receipt.Disposition == "steered" || receipt.Disposition == "interrupted_and_accepted" {
+				if deliveryTest.priority != "priority" || receipt.PriorityResult == nil || receipt.PriorityResult.Outcome != "applied" {
+					t.Fatalf("priority effect lacks native proof: %s", admissionJSON)
+				}
+			} else {
+				t.Fatalf("native input not accepted: %s", admissionJSON)
+			}
+		}
 		deadline = time.Now().Add(5 * time.Second)
 		for {
-			shown := harness.mustRun(t, projectPath, "chat", "delivery", deliveryID, "--json")
+			shown := harness.mustRun(t, projectPath, "chat", "delivery", *receipt.DeliveryID, "--json")
 			if strings.Contains(shown, `"state":"succeeded"`) {
-				if !strings.Contains(shown, `"terminal_code":"`+deliveryTest.terminalCode+`"`) || !strings.Contains(shown, `"native_message_id":"msg_teamup_`) {
-					t.Fatalf("invalid successful delivery: %s", shown)
-				}
-				if deliveryTest.method == InterruptSteerMethodIDForLive && !strings.Contains(shown, `"interrupted":true`) {
-					t.Fatalf("interrupt composite did not prove an active native interruption: %s", shown)
-				}
 				break
 			}
 			if strings.Contains(shown, `"state":"failed"`) || strings.Contains(shown, `"state":"outcome_unknown"`) || time.Now().After(deadline) {
-				t.Fatalf("OpenCode %s delivery did not succeed: %s", deliveryTest.method, shown)
+				t.Fatalf("OpenCode %s native input did not succeed: %s", deliveryTest.priority, shown)
 			}
 			time.Sleep(25 * time.Millisecond)
 		}
@@ -310,7 +314,7 @@ func TestLiveOpenCodePersistentNativeDeliveryMethods(t *testing.T) {
 		offline := false
 		for _, member := range members.Members {
 			if member.ID == memberID {
-				offline = !member.Online
+				offline = !(member.Membership == "active" && member.Status != "offline")
 			}
 		}
 		if offline {
@@ -322,12 +326,6 @@ func TestLiveOpenCodePersistentNativeDeliveryMethods(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 }
-
-const (
-	QueueMethodIDForLive          = "opencode/queue-message"
-	SteerMethodIDForLive          = "opencode/steer-message"
-	InterruptSteerMethodIDForLive = "opencode/interrupt-and-steer"
-)
 
 func TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation(t *testing.T) {
 	if os.Getenv("TEAMUP_RUN_OPENCODE_LIVE") != "1" {

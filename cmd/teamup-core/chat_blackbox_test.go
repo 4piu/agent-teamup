@@ -22,6 +22,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	}
 	harness := newRuntimeHarness(t)
 	project := harness.newProject(t, "chat-cli")
+	externalSetSendWait(t, project, 120)
 	harness.deferDown(t, project)
 
 	usage := harness.command(project, nil, "chat", "send", "--json", "--channel", "missing-recipients")
@@ -108,22 +109,21 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	if code != http.StatusCreated || json.Unmarshal(agentBody, &agent) != nil || agent.Member.ID == "" {
 		t.Fatalf("delivery CLI agent status=%d body=%s", code, agentBody)
 	}
-	statusBody := fmt.Sprintf(`{"methods":[{"method_id":"fixture/queue","contract_version":1,"display_label":"Fixture queue","arguments_schema":{"type":"object","required":["value"],"properties":{"value":{"type":"integer"}},"additionalProperties":false},"maximum_arguments_bytes":1024,"success_boundary":"The fixture proves its boundary."}],"availability":{"state":"available","evidence_at":%q},"work_state":"idle"}`,
+	statusBody := fmt.Sprintf(`{"status":"idle","reason":null,"observed_at":%q,"native_support":{"start":false,"queue":true,"steer":false,"interrupt":false}}`,
 		time.Now().UTC().Format(time.RFC3339Nano))
 	code, published := client.request(t, http.MethodPut, "/v1/session/agent-status", statusBody, agent.SessionHandle, nil)
 	if code != http.StatusOK {
 		t.Fatalf("delivery CLI status publication=%d body=%s", code, published)
 	}
 	deliverySend := harness.mustRun(t, project, "chat", "send", "--channel", channels.Channels[0].ID,
-		"--to", agent.Member.ID, "--text", "delivery from CLI", "--delivery-method", "fixture/queue",
-		"--contract-version", "1", "--delivery-arguments", `{"value":9223372036854775807}`, "--json")
+		"--to", agent.Member.ID, "--text", "delivery from CLI", "--priority", "normal", "--json")
 	var deliveryAdmission struct {
 		Message struct {
 			ID string `json:"id"`
 		} `json:"message"`
 		InitialDeliveries []struct {
-			ID string `json:"id"`
-		} `json:"initial_deliveries"`
+			ID string `json:"delivery_id"`
+		} `json:"recipient_results"`
 	}
 	if err := json.Unmarshal([]byte(deliverySend), &deliveryAdmission); err != nil ||
 		len(deliveryAdmission.InitialDeliveries) != 1 || deliveryAdmission.InitialDeliveries[0].ID == "" {
@@ -140,20 +140,13 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	if !bytes.Contains([]byte(shownDelivery), []byte(`"state":"pending"`)) {
 		t.Fatalf("delivery CLI show=%s", shownDelivery)
 	}
-	code, startedDelivery := client.request(t, http.MethodPost, "/v1/deliveries/"+deliveryID+":start",
-		`{"expected_revision":1}`, agent.SessionHandle, nil)
-	if code != http.StatusOK || !bytes.Contains(startedDelivery, []byte(`"disposition":"execute"`)) {
-		t.Fatalf("delivery CLI predecessor start=%d body=%s", code, startedDelivery)
-	}
-	code, failedDelivery := client.request(t, http.MethodPost, "/v1/deliveries/"+deliveryID+":finish",
-		`{"expected_revision":2,"outcome":"failed","code":"no_effect","summary":"The fixture proved no effect."}`,
-		agent.SessionHandle, nil)
-	if code != http.StatusOK || !bytes.Contains(failedDelivery, []byte(`"state":"failed"`)) {
-		t.Fatalf("delivery CLI predecessor finish=%d body=%s", code, failedDelivery)
+	inputID, inputRevision := externalClaimBacklog(t, client, agent.SessionHandle, "cli-predecessor-input")
+	failedDelivery := externalFinishInput(t, client, agent.SessionHandle, inputID, inputRevision, "failed", "no_input_effect", "no_effect", "The fixture proved no effect.")
+	if !bytes.Contains(failedDelivery, []byte(`"outcome":"failed"`)) {
+		t.Fatalf("delivery CLI predecessor finish=%s", failedDelivery)
 	}
 	redelivered := harness.mustRun(t, project, "chat", "redeliver", deliveryAdmission.Message.ID,
-		"--recipient", agent.Member.ID, "--predecessor", deliveryID, "--delivery-method", "fixture/queue",
-		"--contract-version", "1", "--delivery-arguments", `{"value":2}`, "--json")
+		"--recipient", agent.Member.ID, "--predecessor", deliveryID, "--priority", "normal", "--json")
 	if !bytes.Contains([]byte(redelivered), []byte(`"state":"pending"`)) ||
 		!bytes.Contains([]byte(redelivered), []byte(`"idempotency_key":"cli-`)) {
 		t.Fatalf("delivery CLI redeliver=%s", redelivered)

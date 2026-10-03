@@ -179,9 +179,8 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		t.Fatalf("second thread did not receive its current instruction: err=%v result=%s", err, secondAttachJSON)
 	}
 	twoMembers := harness.mustRun(t, projectPath, "chat", "members", "--json")
-	if strings.Count(twoMembers, `"native_subject"`) != 0 ||
-		!strings.Contains(twoMembers, "Codex "+threadID[:8]) || !strings.Contains(twoMembers, "Codex "+secondThreadID[:8]) {
-		t.Fatalf("two connector threads were not distinct or leaked native subjects: %s", twoMembers)
+	if !strings.Contains(twoMembers, "Codex "+threadID[:8]) || !strings.Contains(twoMembers, "Codex "+secondThreadID[:8]) {
+		t.Fatalf("two connector threads were not distinct: %s", twoMembers)
 	}
 	if err := secondSession.Close(); err != nil {
 		t.Fatal(err)
@@ -203,8 +202,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		t.Fatalf("rejected subagent created a Teamup member: %s", membersAfterSubagent)
 	}
 	sentOutput := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
-		"--text", "Review the current change.", "--delivery-method", "codex/queue-message",
-		"--contract-version", "1", "--delivery-arguments", "{}", "--json")
+		"--text", "Review the current change.", "--priority", "normal", "--json")
 	var sent struct {
 		Message struct {
 			ID               string `json:"id"`

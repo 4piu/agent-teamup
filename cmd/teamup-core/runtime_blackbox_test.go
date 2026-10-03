@@ -432,7 +432,19 @@ func newRuntimeHarness(t *testing.T) *runtimeHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Errorf("remove runtime test scratch: %v", err)
+		}
+	})
+	cacheOutput, err := exec.Command("go", "env", "GOMODCACHE", "GOCACHE").Output()
+	if err != nil {
+		t.Fatalf("resolve shared Go test caches: %v", err)
+	}
+	caches := strings.Split(strings.TrimSpace(string(cacheOutput)), "\n")
+	if len(caches) != 2 || caches[0] == "" || caches[1] == "" {
+		t.Fatalf("invalid Go cache paths: %q", cacheOutput)
+	}
 	bin := filepath.Join(root, "teamup")
 	build := exec.Command("go", "build", "-o", bin, ".")
 	build.Dir = "."
@@ -448,6 +460,10 @@ func newRuntimeHarness(t *testing.T) *runtimeHarness {
 		}
 	}
 	env := append(os.Environ(),
+		// Isolate application state, not Go's read-only module cache: the
+		// installer invokes Go, and a cache under the test home prevents cleanup.
+		"GOMODCACHE="+caches[0],
+		"GOCACHE="+caches[1],
 		"HOME="+home,
 		"XDG_CONFIG_HOME="+filepath.Join(root, "config"),
 		"XDG_DATA_HOME="+filepath.Join(root, "data"),

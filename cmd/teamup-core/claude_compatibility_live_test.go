@@ -12,8 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/4piu/agent-teamup/internal/connectors/claude"
 )
 
 // Run explicitly with TEAMUP_RUN_CLAUDE_COMPATIBILITY_LIVE=1. The gate uses
@@ -73,14 +71,12 @@ func TestLiveClaudeTmuxCompatibilityDelivery(t *testing.T) {
 	memberID := waitForClaudeCompatibilityMember(t, harness, projectPath, tmuxBinary, serverName, claudeEnvironment, debugLog)
 	channelID := claudeBYOCLiveChannel(t, harness, projectPath)
 	harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
-		"--text", "Read this compatibility-delivery probe.", "--delivery-method", claude.CompatibilityMethodID,
-		"--contract-version", "1", "--delivery-arguments", "{}", "--json")
+		"--text", "Read this compatibility-delivery probe.", "--priority", "normal", "--json")
 
 	deadline := time.Now().Add(40 * time.Second)
 	for time.Now().Before(deadline) {
 		output, runErr := harness.run(projectPath, nil, "chat", "deliveries", "--recipient", memberID, "--state", "succeeded", "--json")
-		if runErr == nil && strings.Contains(output, `"method_id":"`+claude.CompatibilityMethodID+`"`) &&
-			strings.Contains(output, `"terminal_code":"compatibility_prompt_observed"`) {
+		if runErr == nil && strings.Contains(output, `"state":"succeeded"`) {
 			return
 		}
 		time.Sleep(250 * time.Millisecond)
@@ -238,7 +234,7 @@ func waitForClaudeCompatibilityMember(t *testing.T, harness *runtimeHarness, pro
 				for _, member := range document.Members {
 					if strings.HasPrefix(member.DisplayName, "Claude ") {
 						snapshot, snapshotErr := harness.run(projectPath, nil, "chat", "snapshot", "--json")
-						if snapshotErr == nil && strings.Contains(snapshot, member.ID) && strings.Contains(snapshot, claude.CompatibilityMethodID) {
+						if snapshotErr == nil && strings.Contains(snapshot, member.ID) && strings.Contains(snapshot, `"membership":"active"`) && !strings.Contains(snapshot, `"methods"`) {
 							return member.ID
 						}
 					}

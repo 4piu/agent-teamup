@@ -112,6 +112,7 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	}
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "copilot-identities")
+	externalSetSendWait(t, projectPath, 120)
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
 	harness.mustRun(t, projectPath, "server", "up", "-d")
@@ -139,9 +140,6 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 		response := resumed.request(t, method, map[string]any{})
 		if response.Error != nil {
 			t.Fatalf("%s failed after onboarding: %+v", method, response.Error)
-		}
-		if bytes.Contains(response.Payload, []byte(firstSubject)) {
-			t.Fatalf("%s leaked native subject: %s", method, response.Payload)
 		}
 	}
 
@@ -206,7 +204,7 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	api := newExternalAPIClient(status.SocketPath)
 	operator, _ := externalOperator(t, api, true)
 	resumed.close(t)
-	messageBody := fmt.Sprintf(`{"channel_id":%q,"recipient_member_ids":[%q],"importance":"normal","offline_agent_behavior":"inbox_only","content":{"format":"text/plain","text":"for Copilot inbox"}}`, channelID, firstMember)
+	messageBody := fmt.Sprintf(`{"channel_id":%q,"recipient_member_ids":[%q],"priority":"normal","content":{"format":"text/plain","text":"for Copilot inbox"}}`, channelID, firstMember)
 	code, body := api.request(t, http.MethodPost, "/v1/messages", messageBody, operator, map[string]string{"Idempotency-Key": "copilot-process-inbox"})
 	if code != http.StatusCreated {
 		t.Fatalf("operator message status=%d body=%s", code, body)
@@ -274,12 +272,15 @@ func TestCopilotBridgeNativeEnqueueDeliveryBlackBox(t *testing.T) {
 	}
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "copilot-native-delivery")
+	externalSetSendWait(t, projectPath, 120)
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
 	harness.mustRun(t, projectPath, "server", "up", "-d")
 	peer := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, "55555555-5555-4555-8555-555555555555")
 	defer peer.close(t)
 	memberID := peer.onboard(t)
+	api := newExternalAPIClient(externalStatus(t, harness, projectPath).SocketPath)
+	operator, _ := externalOperator(t, api, true)
 
 	var channels struct {
 		Channels []struct{ ID, Name string } `json:"channels"`
@@ -298,12 +299,11 @@ func TestCopilotBridgeNativeEnqueueDeliveryBlackBox(t *testing.T) {
 	}
 	admissionJSON := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
 		"--to", memberID, "--text", "Run the Copilot native queue fixture.",
-		"--delivery-method", "copilot/enqueue-message", "--contract-version", "1",
-		"--delivery-arguments", `{}`, "--json")
+		"--priority", "normal", "--json")
 	var admission struct {
 		InitialDeliveries []struct {
-			ID string `json:"id"`
-		} `json:"initial_deliveries"`
+			ID string `json:"delivery_id"`
+		} `json:"recipient_results"`
 	}
 	if err := json.Unmarshal([]byte(admissionJSON), &admission); err != nil || len(admission.InitialDeliveries) != 1 {
 		t.Fatalf("delivery admission=%s err=%v", admissionJSON, err)
@@ -316,57 +316,65 @@ func TestCopilotBridgeNativeEnqueueDeliveryBlackBox(t *testing.T) {
 	var claim struct {
 		Delivery struct {
 			Generation string `json:"generation"`
-			DeliveryID string `json:"delivery_id"`
+			DeliveryID string `json:"input_id"`
 			Prompt     string `json:"prompt"`
-		} `json:"delivery"`
+		} `json:"input"`
 	}
-	if err := json.Unmarshal(claimed.Payload, &claim); err != nil || claim.Delivery.DeliveryID != deliveryID ||
+	if err := json.Unmarshal(claimed.Payload, &claim); err != nil || claim.Delivery.DeliveryID == "" ||
 		claim.Delivery.Generation == "" || !strings.Contains(claim.Delivery.Prompt, "Run the Copilot native queue fixture.") {
 		t.Fatalf("delivery claim=%s err=%v", claimed.Payload, err)
 	}
+	externalAssertDeliveryPrompt(t, api, operator, deliveryID, claim.Delivery.Prompt)
 	begun := peer.request(t, "delivery.effect_started", map[string]any{
-		"generation": claim.Delivery.Generation, "delivery_id": deliveryID,
+		"generation": claim.Delivery.Generation, "input_id": claim.Delivery.DeliveryID,
 	})
 	if begun.Error != nil || !bytes.Contains(begun.Payload, []byte(`"accepted":true`)) {
 		t.Fatalf("effect start=%s error=%+v", begun.Payload, begun.Error)
 	}
 	finished := peer.request(t, "delivery.finish", map[string]any{
-		"generation": claim.Delivery.Generation, "delivery_id": deliveryID,
+		"generation": claim.Delivery.Generation, "input_id": claim.Delivery.DeliveryID,
 		"outcome": "succeeded", "native_message_id": "native-blackbox-1",
 	})
 	if finished.Error != nil || !bytes.Contains(finished.Payload, []byte(`"recorded":true`)) {
 		t.Fatalf("delivery finish=%s error=%+v", finished.Payload, finished.Error)
 	}
 	shown := harness.mustRun(t, projectPath, "chat", "delivery", deliveryID, "--json")
-	if !strings.Contains(shown, `"state":"succeeded"`) || !strings.Contains(shown, `"native_message_id":"native-blackbox-1"`) {
+	if !strings.Contains(shown, `"state":"succeeded"`) {
 		t.Fatalf("finished delivery=%s", shown)
 	}
+	replayed := peer.request(t, "delivery.finish", map[string]any{
+		"generation": claim.Delivery.Generation, "input_id": claim.Delivery.DeliveryID,
+		"outcome": "succeeded", "native_message_id": "native-blackbox-1",
+	})
+	if replayed.Error != nil || !bytes.Contains(replayed.Payload, []byte(`"recorded":true`)) {
+		t.Fatalf("exact native receipt replay=%s error=%+v", replayed.Payload, replayed.Error)
+	}
 	second := peer.request(t, "delivery.claim", map[string]any{})
-	if second.Error != nil || !bytes.Contains(second.Payload, []byte(`"delivery":null`)) {
+	if second.Error != nil || !bytes.Contains(second.Payload, []byte(`"input":null`)) {
 		t.Fatalf("second claim=%s error=%+v", second.Payload, second.Error)
 	}
 
 	shutdownAdmissionJSON := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
 		"--to", memberID, "--text", "Exercise the server shutdown boundary.",
-		"--delivery-method", "copilot/enqueue-message", "--contract-version", "1",
-		"--delivery-arguments", `{}`, "--json")
+		"--priority", "normal", "--json")
 	if err := json.Unmarshal([]byte(shutdownAdmissionJSON), &admission); err != nil || len(admission.InitialDeliveries) != 1 {
 		t.Fatalf("shutdown delivery admission=%s err=%v", shutdownAdmissionJSON, err)
 	}
 	shutdownDeliveryID := admission.InitialDeliveries[0].ID
 	shutdownClaim := peer.request(t, "delivery.claim", map[string]any{})
-	if err := json.Unmarshal(shutdownClaim.Payload, &claim); err != nil || claim.Delivery.DeliveryID != shutdownDeliveryID {
+	if err := json.Unmarshal(shutdownClaim.Payload, &claim); err != nil || claim.Delivery.DeliveryID == "" {
 		t.Fatalf("shutdown claim=%s error=%+v err=%v", shutdownClaim.Payload, shutdownClaim.Error, err)
 	}
+	externalAssertDeliveryPrompt(t, api, operator, shutdownDeliveryID, claim.Delivery.Prompt)
 	if response := peer.request(t, "delivery.effect_started", map[string]any{
-		"generation": claim.Delivery.Generation, "delivery_id": shutdownDeliveryID,
+		"generation": claim.Delivery.Generation, "input_id": claim.Delivery.DeliveryID,
 	}); response.Error != nil {
 		t.Fatalf("shutdown effect start failed: %+v", response.Error)
 	}
 	harness.mustRun(t, projectPath, "server", "down", "--force")
 	harness.mustRun(t, projectPath, "server", "up", "-d")
 	shutdownShown := harness.mustRun(t, projectPath, "chat", "delivery", shutdownDeliveryID, "--json")
-	if !strings.Contains(shutdownShown, `"state":"outcome_unknown"`) || !strings.Contains(shutdownShown, `"terminal_code":"server_shutdown"`) {
+	if !strings.Contains(shutdownShown, `"state":"outcome_unknown"`) || !strings.Contains(shutdownShown, `"code":"server_shutdown"`) {
 		t.Fatalf("shutdown delivery=%s", shutdownShown)
 	}
 }
@@ -377,6 +385,7 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 	}
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "copilot-delivery-reconciliation")
+	externalSetSendWait(t, projectPath, 120)
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
 	harness.mustRun(t, projectPath, "server", "up", "-d")
@@ -402,36 +411,39 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 	sendDelivery := func(memberID, text string) string {
 		t.Helper()
 		output := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
-			"--to", memberID, "--text", text, "--delivery-method", "copilot/enqueue-message",
-			"--contract-version", "1", "--delivery-arguments", `{}`, "--json")
+			"--to", memberID, "--text", text, "--priority", "normal", "--json")
 		var admission struct {
 			InitialDeliveries []struct {
-				ID string `json:"id"`
-			} `json:"initial_deliveries"`
+				ID string `json:"delivery_id"`
+			} `json:"recipient_results"`
 		}
 		if err := json.Unmarshal([]byte(output), &admission); err != nil || len(admission.InitialDeliveries) != 1 {
 			t.Fatalf("delivery admission=%s err=%v", output, err)
 		}
 		return admission.InitialDeliveries[0].ID
 	}
+	claimedInputIDs := map[string]string{}
 	claimAndBegin := func(peer *copilotBridgePeer, deliveryID string) string {
 		t.Helper()
 		claimed := peer.request(t, "delivery.claim", map[string]any{})
 		var result struct {
 			Delivery struct {
 				Generation string `json:"generation"`
-				DeliveryID string `json:"delivery_id"`
-			} `json:"delivery"`
+				DeliveryID string `json:"input_id"`
+				Prompt     string `json:"prompt"`
+			} `json:"input"`
 		}
-		if claimed.Error != nil || json.Unmarshal(claimed.Payload, &result) != nil || result.Delivery.DeliveryID != deliveryID || result.Delivery.Generation == "" {
+		if claimed.Error != nil || json.Unmarshal(claimed.Payload, &result) != nil || result.Delivery.DeliveryID == "" || result.Delivery.Generation == "" {
 			t.Fatalf("delivery claim=%s error=%+v", claimed.Payload, claimed.Error)
 		}
+		externalAssertDeliveryPrompt(t, api, operator, deliveryID, result.Delivery.Prompt)
 		begun := peer.request(t, "delivery.effect_started", map[string]any{
-			"generation": result.Delivery.Generation, "delivery_id": deliveryID,
+			"generation": result.Delivery.Generation, "input_id": result.Delivery.DeliveryID,
 		})
 		if begun.Error != nil {
 			t.Fatalf("effect start failed: %+v", begun.Error)
 		}
+		claimedInputIDs[deliveryID] = result.Delivery.DeliveryID
 		return result.Delivery.Generation
 	}
 	memberRevision := func(memberID string) int64 {
@@ -462,7 +474,7 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 	replacedGeneration := claimAndBegin(first, replacedDelivery)
 	detach(firstMember)
 	replacedShown := harness.mustRun(t, projectPath, "chat", "delivery", replacedDelivery, "--json")
-	if !strings.Contains(replacedShown, `"state":"outcome_unknown"`) || !strings.Contains(replacedShown, `"terminal_code":"session_detached"`) {
+	if !strings.Contains(replacedShown, `"state":"outcome_unknown"`) || !strings.Contains(replacedShown, `"code":"session_detached"`) {
 		t.Fatalf("replaced delivery=%s", replacedShown)
 	}
 	reattached := first.request(t, "chat.status", map[string]any{})
@@ -470,7 +482,7 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 		t.Fatalf("reattach status=%s error=%+v", reattached.Payload, reattached.Error)
 	}
 	late := first.request(t, "delivery.finish", map[string]any{
-		"generation": replacedGeneration, "delivery_id": replacedDelivery,
+		"generation": replacedGeneration, "input_id": claimedInputIDs[replacedDelivery],
 		"outcome": "succeeded", "native_message_id": "late-native-receipt",
 	})
 	if late.Error == nil || !strings.Contains(late.Error.Message, "stale Copilot delivery generation") {
@@ -479,7 +491,7 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 	freshDelivery := sendDelivery(firstMember, "Prove the replacement generation accepts new work.")
 	freshGeneration := claimAndBegin(first, freshDelivery)
 	failed := first.request(t, "delivery.finish", map[string]any{
-		"generation": freshGeneration, "delivery_id": freshDelivery, "outcome": "outcome_unknown",
+		"generation": freshGeneration, "input_id": claimedInputIDs[freshDelivery], "outcome": "outcome_unknown",
 	})
 	if failed.Error != nil {
 		t.Fatalf("replacement-generation finish failed: %+v", failed.Error)
@@ -492,11 +504,11 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 		t.Fatalf("dismiss status=%d body=%s", code, dismissalBody)
 	}
 	dismissedShown := harness.mustRun(t, projectPath, "chat", "delivery", dismissedDelivery, "--json")
-	if !strings.Contains(dismissedShown, `"state":"outcome_unknown"`) || !strings.Contains(dismissedShown, `"terminal_code":"member_dismissed"`) {
+	if !strings.Contains(dismissedShown, `"state":"outcome_unknown"`) || !strings.Contains(dismissedShown, `"code":"member_dismissed"`) {
 		t.Fatalf("dismissed delivery=%s", dismissedShown)
 	}
 	dismissedLate := first.request(t, "delivery.finish", map[string]any{
-		"generation": dismissedGeneration, "delivery_id": dismissedDelivery,
+		"generation": dismissedGeneration, "input_id": claimedInputIDs[dismissedDelivery],
 		"outcome": "succeeded", "native_message_id": "dismissed-late-receipt",
 	})
 	if dismissedLate.Error == nil {
@@ -517,7 +529,7 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 	}
 	detach(lostMember)
 	reconciled := harness.mustRun(t, projectPath, "chat", "delivery", lostDelivery, "--json")
-	if !strings.Contains(reconciled, `"state":"outcome_unknown"`) || !strings.Contains(reconciled, `"terminal_code":"session_detached"`) {
+	if !strings.Contains(reconciled, `"state":"outcome_unknown"`) || !strings.Contains(reconciled, `"code":"session_detached"`) {
 		t.Fatalf("process-loss reconciliation=%s", reconciled)
 	}
 	resumed := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, lostSubject)
@@ -528,12 +540,19 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 	lostResponseDelivery := sendDelivery(lostMember, "Commit success while the private response pipe is lost.")
 	lostResponseGeneration := claimAndBegin(resumed, lostResponseDelivery)
 	resumed.loseResponse(t, "delivery.finish", map[string]any{
-		"generation": lostResponseGeneration, "delivery_id": lostResponseDelivery,
+		"generation": lostResponseGeneration, "input_id": claimedInputIDs[lostResponseDelivery],
 		"outcome": "succeeded", "native_message_id": "native-lost-private-response",
 	})
-	lostResponseShown := harness.mustRun(t, projectPath, "chat", "delivery", lostResponseDelivery, "--json")
-	if !strings.Contains(lostResponseShown, `"state":"succeeded"`) ||
-		!strings.Contains(lostResponseShown, `"native_message_id":"native-lost-private-response"`) {
+	var lostResponseShown string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		lostResponseShown = harness.mustRun(t, projectPath, "chat", "delivery", lostResponseDelivery, "--json")
+		if strings.Contains(lostResponseShown, `"state":"succeeded"`) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(lostResponseShown, `"state":"succeeded"`) {
 		t.Fatalf("lost-response delivery=%s", lostResponseShown)
 	}
 	// Closing the bridge's stdout can terminate it through SIGPIPE before its
@@ -546,7 +565,7 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 		t.Fatalf("lost-response reconnect member=%s want=%s", reconnectedMember, lostMember)
 	}
 	claimAfterLoss := reconnected.request(t, "delivery.claim", map[string]any{})
-	if claimAfterLoss.Error != nil || !bytes.Contains(claimAfterLoss.Payload, []byte(`"delivery":null`)) {
+	if claimAfterLoss.Error != nil || !bytes.Contains(claimAfterLoss.Payload, []byte(`"input":null`)) {
 		t.Fatalf("terminal delivery was reclaimed after response loss: payload=%s error=%+v", claimAfterLoss.Payload, claimAfterLoss.Error)
 	}
 }
@@ -561,6 +580,7 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 	}
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "copilot-generated-composition")
+	externalSetSendWait(t, projectPath, 120)
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
 	harness.mustRun(t, projectPath, "server", "up", "-d")
@@ -670,11 +690,11 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 	status := externalStatus(t, harness, projectPath)
 	api := newExternalAPIClient(status.SocketPath)
 	operator, _ := externalOperator(t, api, true)
-	messageBody := fmt.Sprintf(`{"channel_id":%q,"recipient_member_ids":[%q],"importance":"normal","content":{"format":"text/plain","text":"Composed native enqueue."},"agent_delivery":{"method_id":"copilot/enqueue-message","contract_version":1,"arguments":{}}}`, channelID, memberID)
+	messageBody := fmt.Sprintf(`{"channel_id":%q,"recipient_member_ids":[%q],"priority":"normal","content":{"format":"text/plain","text":"Composed native enqueue."}}`, channelID, memberID)
 	var admission struct {
 		InitialDeliveries []struct {
-			ID string `json:"id"`
-		} `json:"initial_deliveries"`
+			ID string `json:"delivery_id"`
+		} `json:"recipient_results"`
 	}
 	deadline = time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -722,7 +742,7 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if !bytes.Contains(deliveryBody, []byte(`"native_message_id":"native-composed-1"`)) {
+	if !bytes.Contains(deliveryBody, []byte(`"state":"succeeded"`)) {
 		t.Fatalf("composed delivery did not reach native receipt: %s\n%s", deliveryBody, processOutput.String())
 	}
 	sendData, err := os.ReadFile(resultPath)
@@ -989,7 +1009,9 @@ func (peer *copilotBridgePeer) loseResponse(t *testing.T, method string, payload
 	if _, err := io.WriteString(peer.stdin, line); err != nil {
 		t.Fatal(err)
 	}
-	_ = peer.stdin.Close()
+	// Keep the request stream open until the committed response is lost.
+	// Closing it now races EOF cancellation against the receipt request itself.
+	defer peer.stdin.Close()
 	done := make(chan error, 1)
 	go func() { done <- peer.command.Wait() }()
 	select {

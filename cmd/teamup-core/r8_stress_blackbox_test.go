@@ -159,7 +159,7 @@ func seedR8Project(t *testing.T, runtime *r8ProjectRuntime) {
 	if code != http.StatusOK || json.Unmarshal(channelBody, &channels) != nil || len(channels.Channels) != 1 {
 		t.Fatalf("seed channels status=%d body=%s", code, channelBody)
 	}
-	body := fmt.Sprintf(`{"channel_id":%q,"recipient_member_ids":[%q],"importance":"normal","content":{"format":"text/plain","text":%q}}`,
+	body := fmt.Sprintf(`{"channel_id":%q,"recipient_member_ids":[%q],"priority":"normal","content":{"format":"text/plain","text":%q}}`,
 		channels.Channels[0].ID, memberID, runtime.marker)
 	code, response := client.request(t, http.MethodPost, "/v1/messages", body, handle,
 		map[string]string{"Idempotency-Key": "r8-project-seed"})

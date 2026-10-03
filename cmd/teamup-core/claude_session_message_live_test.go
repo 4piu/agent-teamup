@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/4piu/agent-teamup/internal/connectors/claude"
 )
 
 // Run explicitly with TEAMUP_RUN_CLAUDE_SESSION_MESSAGE_LIVE=1. The gate uses
@@ -72,7 +70,7 @@ func TestLiveClaudeNativeSessionMessageDelivery(t *testing.T) {
 		_, _ = purge.CombinedOutput()
 	})
 
-	memberID := waitForClaudeMethodMember(t, harness, projectPath, claude.SessionMessageMethodID, 45*time.Second)
+	memberID := waitForClaudeConnectedMember(t, harness, projectPath, 45*time.Second)
 	if memberID == "" {
 		members, _ := harness.run(projectPath, nil, "chat", "members", "--json")
 		snapshot, _ := harness.run(projectPath, nil, "chat", "snapshot", "--json")
@@ -80,23 +78,21 @@ func TestLiveClaudeNativeSessionMessageDelivery(t *testing.T) {
 		if len(debug) > 8<<10 {
 			debug = debug[len(debug)-(8<<10):]
 		}
-		t.Fatalf("Claude member did not advertise %s\nmembers=%s\nsnapshot=%s\nlogs=%s\ndebug tail=%s",
-			claude.SessionMessageMethodID, members, snapshot, claudeBackgroundLogs(claudeBinary, handle, originalEnvironment), debug)
+		t.Fatalf("Claude member did not publish canonical status\nmembers=%s\nsnapshot=%s\nlogs=%s\ndebug tail=%s",
+			members, snapshot, claudeBackgroundLogs(claudeBinary, handle, originalEnvironment), debug)
 	}
-	if !waitForClaudeWorkState(harness, projectPath, `"work_state":"working"`, 15*time.Second) {
+	if !waitForClaudeWorkState(harness, projectPath, `"status":"busy"`, 15*time.Second) {
 		snapshot, _ := harness.run(projectPath, nil, "chat", "snapshot", "--json")
 		t.Fatalf("Claude did not expose an active turn before native delivery: %s", snapshot)
 	}
 	channelID := claudeBYOCLiveChannel(t, harness, projectPath)
 	harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
-		"--text", "Read this native session-message probe.", "--delivery-method", claude.SessionMessageMethodID,
-		"--contract-version", "1", "--delivery-arguments", "{}", "--json")
+		"--text", "Read this native session-message probe.", "--priority", "normal", "--json")
 
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		deliveries, runErr := harness.run(projectPath, nil, "chat", "deliveries", "--recipient", memberID, "--state", "succeeded", "--json")
-		if runErr == nil && strings.Contains(deliveries, `"method_id":"`+claude.SessionMessageMethodID+`"`) &&
-			strings.Contains(deliveries, `"terminal_code":"native_session_message_observed"`) {
+		if runErr == nil && strings.Contains(deliveries, `"state":"succeeded"`) {
 			return
 		}
 		time.Sleep(250 * time.Millisecond)
@@ -122,7 +118,7 @@ func waitForClaudeWorkState(harness *runtimeHarness, projectPath, state string, 
 	return false
 }
 
-func waitForClaudeMethodMember(t *testing.T, harness *runtimeHarness, projectPath, methodID string, timeout time.Duration) string {
+func waitForClaudeConnectedMember(t *testing.T, harness *runtimeHarness, projectPath string, timeout time.Duration) string {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -140,7 +136,7 @@ func waitForClaudeMethodMember(t *testing.T, harness *runtimeHarness, projectPat
 						continue
 					}
 					snapshot, snapshotErr := harness.run(projectPath, nil, "chat", "snapshot", "--json")
-					if snapshotErr == nil && strings.Contains(snapshot, member.ID) && strings.Contains(snapshot, methodID) {
+					if snapshotErr == nil && strings.Contains(snapshot, member.ID) && strings.Contains(snapshot, `"membership":"active"`) && !strings.Contains(snapshot, `"methods"`) {
 						return member.ID
 					}
 				}

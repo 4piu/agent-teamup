@@ -19,14 +19,16 @@ import (
 )
 
 type externalExecutingDelivery struct {
-	project, operator, agentHandle, deliveryID string
-	status                                     externalRuntimeStatus
-	client                                     *externalAPIClient
+	project, operator, agentHandle, deliveryID, inputID string
+	inputRevision                                       int64
+	status                                              externalRuntimeStatus
+	client                                              *externalAPIClient
 }
 
 func newExternalExecutingDelivery(t *testing.T, harness *runtimeHarness, name string, environment []string) externalExecutingDelivery {
 	t.Helper()
 	projectPath := harness.newProject(t, name)
+	externalSetSendWait(t, projectPath, 120)
 	output, err := harness.run(projectPath, environment, "server", "up", "-d")
 	if err != nil {
 		t.Fatalf("start drain fixture: %v\n%s", err, output)
@@ -55,32 +57,28 @@ func newExternalExecutingDelivery(t *testing.T, harness *runtimeHarness, name st
 	if code != http.StatusCreated || json.Unmarshal(agentBody, &agent) != nil || agent.Member.ID == "" {
 		t.Fatalf("drain agent status=%d body=%s", code, agentBody)
 	}
-	statusBody := fmt.Sprintf(`{"methods":[{"method_id":"fixture/queue","contract_version":1,"display_label":"Fixture queue","arguments_schema":{"type":"object","additionalProperties":false},"maximum_arguments_bytes":1024,"success_boundary":"The fixture proves the boundary."}],"availability":{"state":"available","evidence_at":%q},"work_state":"idle"}`,
+	statusBody := fmt.Sprintf(`{"status":"idle","reason":null,"observed_at":%q,"native_support":{"start":false,"queue":true,"steer":false,"interrupt":false}}`,
 		time.Now().UTC().Format(time.RFC3339Nano))
 	code, body := client.request(t, http.MethodPut, "/v1/session/agent-status", statusBody, agent.SessionHandle, nil)
 	if code != http.StatusOK {
 		t.Fatalf("drain status publication=%d body=%s", code, body)
 	}
-	messageBody := fmt.Sprintf(`{"channel_id":%q,"recipient_member_ids":[%q],"importance":"normal","content":{"format":"text/plain","text":"drain effect"},"agent_delivery":{"method_id":"fixture/queue","contract_version":1,"arguments":{}}}`,
+	messageBody := fmt.Sprintf(`{"channel_id":%q,"recipient_member_ids":[%q],"priority":"normal","content":{"format":"text/plain","text":"drain effect"}}`,
 		channels.Channels[0].ID, agent.Member.ID)
 	code, admissionBody := client.request(t, http.MethodPost, "/v1/messages", messageBody, operator,
 		map[string]string{"Idempotency-Key": "drain-" + name})
 	var admission struct {
 		Initial []struct {
-			ID string `json:"id"`
-		} `json:"initial_deliveries"`
+			ID string `json:"delivery_id"`
+		} `json:"recipient_results"`
 	}
 	if code != http.StatusCreated || json.Unmarshal(admissionBody, &admission) != nil || len(admission.Initial) != 1 {
 		t.Fatalf("drain admission status=%d body=%s", code, admissionBody)
 	}
 	deliveryID := admission.Initial[0].ID
-	code, body = client.request(t, http.MethodPost, "/v1/deliveries/"+deliveryID+":start",
-		`{"expected_revision":1}`, agent.SessionHandle, nil)
-	if code != http.StatusOK || !bytes.Contains(body, []byte(`"disposition":"execute"`)) {
-		t.Fatalf("drain start status=%d body=%s", code, body)
-	}
+	inputID, inputRevision := externalClaimBacklog(t, client, agent.SessionHandle, "drain-input-"+name)
 	return externalExecutingDelivery{project: projectPath, operator: operator,
-		agentHandle: agent.SessionHandle, deliveryID: deliveryID, status: status, client: client}
+		agentHandle: agent.SessionHandle, deliveryID: deliveryID, inputID: inputID, inputRevision: inputRevision, status: status, client: client}
 }
 
 func waitForExternalDrainGate(t *testing.T, fixture externalExecutingDelivery) {
@@ -191,11 +189,9 @@ func TestDeliveryDrainExternalBlackBox(t *testing.T) {
 		if code != http.StatusServiceUnavailable {
 			t.Fatalf("manual hold during drain status=%d", code)
 		}
-		code, body = fixture.client.request(t, http.MethodPost, "/v1/deliveries/"+fixture.deliveryID+":finish",
-			`{"expected_revision":2,"outcome":"succeeded","code":"done","summary":"The external effect completed during drain."}`,
-			fixture.agentHandle, nil)
-		if code != http.StatusOK || !bytes.Contains(body, []byte(`"state":"succeeded"`)) {
-			t.Fatalf("external drain finish status=%d body=%s", code, body)
+		body = externalFinishInput(t, fixture.client, fixture.agentHandle, fixture.inputID, fixture.inputRevision, "succeeded", "native_queue", "done", "The external effect completed during drain.")
+		if !bytes.Contains(body, []byte(`"outcome":"succeeded"`)) {
+			t.Fatalf("external drain finish body=%s", body)
 		}
 		waitCommandExit(t, down, 3*time.Second)
 		select {
@@ -206,7 +202,7 @@ func TestDeliveryDrainExternalBlackBox(t *testing.T) {
 		_ = stream.Body.Close()
 		assertRuntimeFilesGone(t, fixture)
 		got := restartedDelivery(t, harness, fixture)
-		if got["state"] != "succeeded" || got["terminal_code"] != "done" {
+		if got["state"] != "succeeded" {
 			t.Fatalf("post-drain finished delivery=%#v", got)
 		}
 	})
@@ -224,7 +220,7 @@ func TestDeliveryDrainExternalBlackBox(t *testing.T) {
 		}
 		assertRuntimeFilesGone(t, fixture)
 		got := restartedDelivery(t, harness, fixture)
-		if got["state"] != "outcome_unknown" || got["terminal_code"] != "server_shutdown" {
+		if got["state"] != "outcome_unknown" || externalDeliveryReason(got) != "server_shutdown" {
 			t.Fatalf("force drain delivery=%#v", got)
 		}
 	})
@@ -239,7 +235,7 @@ func TestDeliveryDrainExternalBlackBox(t *testing.T) {
 		waitForProcessExit(t, signalFixture.status.PID)
 		assertRuntimeFilesGone(t, signalFixture)
 		got := restartedDelivery(t, harness, signalFixture)
-		if got["state"] != "outcome_unknown" || got["terminal_code"] != "server_shutdown" {
+		if got["state"] != "outcome_unknown" || externalDeliveryReason(got) != "server_shutdown" {
 			t.Fatalf("signal drain delivery=%#v", got)
 		}
 
@@ -249,7 +245,7 @@ func TestDeliveryDrainExternalBlackBox(t *testing.T) {
 		}
 		waitForProcessExit(t, crashFixture.status.PID)
 		got = restartedDelivery(t, harness, crashFixture)
-		if got["state"] != "outcome_unknown" || got["terminal_code"] != "server_restart" {
+		if got["state"] != "outcome_unknown" || externalDeliveryReason(got) != "server_restart" {
 			t.Fatalf("startup-reconciled delivery=%#v", got)
 		}
 	})

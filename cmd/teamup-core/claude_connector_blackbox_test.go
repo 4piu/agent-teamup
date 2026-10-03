@@ -201,14 +201,14 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 		t.Fatalf("status = %s, %v", statusJSON, err)
 	}
 	membersOutput := harness.mustRun(t, projectPath, "chat", "members", "--json")
-	if !strings.Contains(membersOutput, `"display_name":"Claude `+sessionID[:8]+`"`) ||
-		!strings.Contains(membersOutput, `"status":"idle"`) {
-		t.Fatalf("BYOC member = %s", membersOutput)
-	}
 	var members struct {
 		Members []struct {
-			ID          string `json:"id"`
-			DisplayName string `json:"display_name"`
+			ID          string          `json:"id"`
+			DisplayName string          `json:"display_name"`
+			Membership  string          `json:"membership"`
+			ControlMode string          `json:"control_mode"`
+			Status      string          `json:"status"`
+			ObservedAt  json.RawMessage `json:"observed_at"`
 		} `json:"members"`
 	}
 	if err := json.Unmarshal([]byte(membersOutput), &members); err != nil {
@@ -217,6 +217,12 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	memberID := ""
 	for _, member := range members.Members {
 		if member.DisplayName == "Claude "+sessionID[:8] {
+			// No native lifecycle event has occurred: MCP attachment proves
+			// connectivity, not that this conversation is idle or working.
+			if memberID != "" || member.ID == "" || member.Membership != "active" || member.ControlMode != "byoc" ||
+				member.Status != "unknown" || string(member.ObservedAt) != "null" {
+				t.Fatalf("BYOC attachment fabricated native activity or duplicate identity: %+v", member)
+			}
 			memberID = member.ID
 		}
 	}

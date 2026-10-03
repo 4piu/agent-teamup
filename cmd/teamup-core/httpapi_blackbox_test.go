@@ -137,7 +137,7 @@ func TestHTTPAPIExternalBlackBox(t *testing.T) {
 	if code != http.StatusOK || json.Unmarshal(channelsBody, &channels) != nil || len(channels.Channels) != 1 {
 		t.Fatalf("list channels status=%d body=%s", code, channelsBody)
 	}
-	messageBody := fmt.Sprintf(`{"channel_id":"%s","recipient_member_ids":["%s"],"importance":"normal","content":{"format":"text/plain","text":"black box"}}`, channels.Channels[0].ID, humanID)
+	messageBody := fmt.Sprintf(`{"channel_id":"%s","recipient_member_ids":["%s"],"priority":"normal","content":{"format":"text/plain","text":"black box"}}`, channels.Channels[0].ID, humanID)
 	headers := map[string]string{"Idempotency-Key": "external-1"}
 	code, body := firstClient.request(t, http.MethodPost, "/v1/messages", messageBody, attached, headers)
 	if code != http.StatusCreated {
@@ -217,7 +217,7 @@ func TestHTTPAPIExternalBlackBox(t *testing.T) {
 		distinctAgent.Member.ID == "" || distinctAgent.Member.ID == secondAgent.Member.ID {
 		t.Fatalf("distinct agent status=%d stable=%s distinct=%s body=%s", code, secondAgent.Member.ID, distinctAgent.Member.ID, distinctAgentBody)
 	}
-	statusBody := fmt.Sprintf(`{"methods":[],"availability":{"state":"available","evidence_at":%q},"work_state":"idle"}`,
+	statusBody := fmt.Sprintf(`{"status":"idle","reason":null,"observed_at":%q,"native_support":{"start":false,"queue":false,"steer":false,"interrupt":false}}`,
 		time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano))
 	for _, agent := range []struct {
 		name, handle, memberID string
@@ -230,7 +230,7 @@ func TestHTTPAPIExternalBlackBox(t *testing.T) {
 			t.Fatalf("%s agent status=%d body=%s", agent.name, code, published)
 		}
 	}
-	agentMessageBody := fmt.Sprintf(`{"channel_id":"%s","recipient_member_ids":["%s"],"importance":"normal","content":{"format":"text/plain","text":"agent-authored durable message"}}`, channels.Channels[0].ID, humanID)
+	agentMessageBody := fmt.Sprintf(`{"channel_id":"%s","recipient_member_ids":["%s"],"priority":"normal","content":{"format":"text/plain","text":"agent-authored durable message"}}`, channels.Channels[0].ID, humanID)
 	code, agentMessageResponse := firstClient.request(t, http.MethodPost, "/v1/messages", agentMessageBody,
 		secondAgent.SessionHandle, map[string]string{"Idempotency-Key": "external-agent-message"})
 	var agentMessage struct {
