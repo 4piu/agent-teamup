@@ -262,7 +262,12 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	// finish the task before a later explicit clean release.
 	_, racedDeliveryID := sendDelivery(t, harness, project, memberID, "normal")
 	racedDelivery := waitDeliveryState(t, harness, project, racedDeliveryID, "succeeded")
-	raceReleaseInput := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, acquiredRevision)
+	working := waitManagedBindingTurn(t, harness, project, serviceID, bindingID, "working", "r7a-inspect-working-before-release")
+	workingRevision, ok := numberAsInt64(working["revision"])
+	if !ok {
+		t.Fatalf("working observation has no revision: %#v", working)
+	}
+	raceReleaseInput := fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, workingRevision)
 	busyReleaseRaw, busyReleaseErr := harness.runResult(project, "service", "invoke", serviceID, "controller.release",
 		"--input", raceReleaseInput, "--idempotency-key", "r7a-release-delivery-race", "--yes", "--json")
 	busyRelease := serviceCommandDocument(t, decodeObject(t, busyReleaseRaw))
@@ -279,7 +284,7 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	}
 	_, finishDeliveryID := sendDelivery(t, harness, project, memberID, "priority")
 	waitDeliveryState(t, harness, project, finishDeliveryID, "succeeded")
-	retained = inspectManagedBinding(t, harness, project, serviceID, bindingID, "r7a-inspect-after-finish-steer")
+	retained = waitManagedBindingTurn(t, harness, project, serviceID, bindingID, "idle", "r7a-inspect-after-finish-steer")
 	retainedRevision, _ := numberAsInt64(retained["revision"])
 	raceReleaseInput = fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, retainedRevision)
 	racedReleaseEnvelope := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "controller.release",
@@ -667,6 +672,21 @@ func waitManagedBindingReady(t *testing.T, harness *conformanceHarness, project,
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("automatic recovery did not restore the pinned worker: %#v", binding)
+	return nil
+}
+
+func waitManagedBindingTurn(t *testing.T, harness *conformanceHarness, project, serviceID, bindingID, turn, key string) map[string]any {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	var binding map[string]any
+	for attempt := 0; time.Now().Before(deadline); attempt++ {
+		binding = inspectManagedBinding(t, harness, project, serviceID, bindingID, fmt.Sprintf("%s-%d", key, attempt))
+		if binding["controller_state"] == "ready" && binding["attachment_state"] == "online" && binding["turn_state"] == turn {
+			return binding
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("managed worker did not observe native %s state: %#v", turn, binding)
 	return nil
 }
 
