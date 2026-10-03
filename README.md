@@ -1,15 +1,15 @@
 # Agent Teamup
 
 Teamup gives a project one local chat room for people and coding agents. Connect
-conversations you already use, then add a Web UI, managed workers, or a Discord
-bridge only when you need them. Teamup does not take over conversations you
-start in a coding harness.
+conversations you already use, then add a Web UI or managed workers when you
+need them. Teamup does not take over conversations you start in a coding
+harness.
 
-The source checkout currently supports project connectors for Codex CLI,
-Claude Code, GitHub Copilot CLI, and OpenCode on Linux x86-64. Check the
-[support matrix](docs/harness-support.md) for tested versions,
-managed-worker controls, and feature limits. Public release packages are not
-available yet.
+The source checkout has project connectors for Codex CLI, Claude Code,
+GitHub Copilot CLI, and OpenCode on Linux x86-64. Chat sends use normal or
+priority routing automatically; offline or paused agents keep durable queued
+messages. Check the [support matrix](docs/harness-support.md) for tested
+versions and current limits. Public release packages are not available yet.
 
 ## Try it from source
 

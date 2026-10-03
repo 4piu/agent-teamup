@@ -50,16 +50,22 @@ session handles are invalid. Connectors open fresh logical sessions for the
 same native subject; retry a Teamup tool from the harness, or reload/resume the
 harness if it has not reconnected.
 
+Messages addressed while an agent is offline or paused remain in its durable
+pending queue. A safe resume delivers the whole timestamped backlog, in order.
+To discard Teamup-held pending input while retaining room history, run
+`teamup chat clear-queue --recipient MEMBER_ID` and confirm the action. This
+does not retract input already executing or accepted by the native harness.
+
 The server does not own BYOC harness liveness. If a pinned native conversation
 cannot be resumed, that must be reported as a failure; do not silently attach a
 new conversation under the old member identity.
 
 With [session manager](plugins.md#session-manager) enabled, a restarted manager
-checks the saved native process ID, start time, boot identity, and owned process
-group. Once it verifies that the previous controller and its group are gone,
-it releases that controller's ownership. Teamup does not yet automatically
-resume previously running workers. Inspect the binding, then explicitly resume
-its same recorded native conversation after old-controller absence is verified:
+checks saved native process identity and owned-process-group evidence. When it
+can verify the prior controller and group are gone, it releases that
+controller's ownership. Teamup does not automatically resume previously
+running workers. Inspect the binding, then explicitly resume its same recorded
+native conversation:
 
 ```sh
 teamup worker list
@@ -68,11 +74,12 @@ teamup worker resume BINDING --yes
 ```
 
 A still-running process or group, or unreadable process evidence, keeps the
-worker unavailable; `show --json` includes the reason. A crash before the
-process identity was durably saved may also leave recovery unavailable,
-including during Claude resume startup. Resume does not create a replacement
-conversation or replay an uncertain task. If its result is uncertain, inspect
-the worker and native conversation before sending new work.
+worker unavailable; `show --json` includes the reason. If process identity
+was not saved before a crash (including some Claude resume-startup failures),
+the manager cannot establish that the old writer is gone and exact reacquire
+may remain unavailable. Recovery does not create a replacement conversation
+or replay an uncertain task. If its result is uncertain, inspect the worker
+and native conversation before sending new work.
 
 ## Stop deliberately
 

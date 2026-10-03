@@ -5,7 +5,7 @@ Teamup source and which integrations are still experimental. The versions
 below are tested examples, not an allowlist. Teamup checks the behavior it
 needs and reports compatibility problems when it encounters them.
 
-Current tested platform: **Linux x86-64**. Last updated: **2026-09-30**.
+Current tested platform: **Linux x86-64**. Last reviewed: **2026-10-03**.
 
 ## Legend
 
@@ -21,12 +21,18 @@ Symbols always include text so the matrix does not depend on color alone.
 
 ## Available harnesses
 
-| Harness | Existing chat (BYOC) | Native delivery | Managed spawn/release | Pause / Stop task | Adopt existing chat | Exact managed reacquire | Model/effort changes |
+| Harness | Existing chat (BYOC) | Native delivery evidence | Managed spawn/release | Pause / Stop task | Adopt existing chat | Exact managed reacquire | Model/effort changes |
 |---|---|---|---|---|---|---|---|
-| **Codex CLI `0.153.4` / `0.154.0` / `0.155.0-alpha.16.3`** | ✅ Room tools and stable root identity | ✅ BYOC queue; managed queue, idle start-turn, and active-turn steer | ✅ Live spawn, release, and reacquire | ◐ Native managed Pause/Stop/Resume tested; Web UI busy Stop not tested | ✅ Same conversation and room member | ✅ Same managed conversation and member, including after manager crash on `0.155.0-alpha.16.3` | ✅ Model and effort |
-| **Claude Code `2.1.281` managed**; **`2.1.277` / `2.1.278` / `2.1.280` existing chats** | ✅ Room tools and root-session identity | ◐ Native session message on tested Linux versions; optional idle-only tmux submit; managed queue | ✅ Live spawn, release, and reacquire on `2.1.281` | ◐ Pause implemented; live Pause test pending; Stop task not offered | ⬜ Not offered | ✅ Same conversation and member | ⬜ No live changes |
-| **GitHub Copilot CLI `1.0.86`** | ✅ Project-extension room tools | ✅ Existing-chat enqueue; managed terminal prompt | ✅ Live spawn, release, and reacquire | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ⬜ No live changes advertised by ACP |
-| **OpenCode `2.0.10`** | ✅ Persistent project-plugin room tools | ✅ Queue, steer, and interrupt-then-steer | ◐ Automatic first launch still needs a live test | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ✅ Model and optional variant while idle |
+| **Codex CLI `0.153.4` / `0.154.0` / `0.155.0-alpha.16.3`** | ✅ Room tools and stable root identity | ✅ Historical live queue/start/steer receipts; current routing fixture-tested | ✅ Live spawn, release, and reacquire | ◐ Native managed Pause/Stop/Resume tested; Web UI busy Stop not tested | ✅ Same conversation and room member | ✅ Same managed conversation and member, including after manager crash on `0.155.0-alpha.16.3` | ✅ Model and effort |
+| **Claude Code `2.1.281` managed**; **`2.1.277` / `2.1.278` / `2.1.280` existing chats** | ✅ Room tools and root-session identity | ◐ Historical native session/terminal input evidence; current routing fixture-tested | ✅ Live spawn, release, and reacquire on `2.1.281` | ◐ Pause implemented; live Pause test pending; Stop task not offered | ⬜ Not offered | ✅ Same conversation and member | ⬜ No live changes |
+| **GitHub Copilot CLI `1.0.86`** | ✅ Project-extension room tools | ✅ Historical enqueue/prompt receipts; current routing fixture-tested | ✅ Live spawn, release, and reacquire | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ⬜ No live changes advertised by ACP |
+| **OpenCode `2.0.10`** | ✅ Persistent project-plugin room tools | ✅ Historical queue/steer/interrupt receipts; current routing fixture-tested | ◐ Automatic first launch still needs a live test | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ✅ Model and optional variant while idle |
+
+The native-delivery entries summarize previously tested harness-specific
+surfaces. They do not certify the current normal/priority grouped-backlog
+protocol: that cutover has fixture and implementation evidence, but has not
+yet been re-proven against live native conversations. Preserve that distinction
+when interpreting older live results in this table.
 
 BYOC means Teamup joins a conversation that the user starts and controls.
 Managed support requires the separately installed session-manager plugin;
@@ -48,8 +54,8 @@ requires a human decision. A managed launch can prepare the hook, then report
 that trust is required before it creates a conversation; review and trust the
 hook in Codex, then retry the launch.
 
-The automatic managed setup has local tests and disposable live checks for
-Codex, Claude, and Copilot, but not yet for every harness installation. With
+The managed setup has local tests and disposable live checks for Codex,
+Claude, and Copilot, but not yet for every harness installation. With
 Codex CLI `0.155.0-alpha.16.3` and a managed `gpt-5.6-luna`/low profile, a
 disposable real-core Web UI check confirmed that an idle room send starts a
 turn on the pinned conversation and that Pause/release works. The test room,
@@ -58,30 +64,18 @@ Pause/Stop/Resume sequence also passes with a test delivery fence. Busy Stop
 through the Web UI still needs a live check; Claude Pause also remains
 untested.
 A harness may still ask you to trust its project configuration. Claude cannot
-yet adopt an existing conversation; Teamup rejects that request before starting native
-work. After its BYOC connector disconnects, enrolling the exact same Codex
-conversation for managed control retains its room member.
+yet adopt an existing conversation; Teamup rejects that request before starting
+native work. After its BYOC connector disconnects, enrolling the exact same
+Codex conversation for managed control retains its room member.
 
-The delivery methods have deliberately different success boundaries:
-
-- Codex BYOC advertises `codex/queue-message` only. Managed Codex additionally
-  advertises `codex/start-turn` for an idle conversation and `codex/steer` for
-  an active turn. Queue success means deferred admission; it does not start a
-  task. Start-turn succeeds when Codex accepts a new turn and returns its turn
-  ID; it does not mean the task finished. A busy rejection is a definite
-  failure. If the result is ambiguous after the call may have taken effect,
-  Teamup reports `outcome_unknown` and does not retry automatically. These
-  methods are explicit choices and never fall back to one another.
-- Claude: `claude/session-message`, optional
-  `claude/compatibility-submit`, or managed `claude/queue-message`.
-- Copilot: `copilot/enqueue-message` for BYOC and
-  `copilot/execute-prompt` for managed sessions.
-- OpenCode: `opencode/queue-message`, `opencode/steer-message`, and
-  `opencode/interrupt-and-steer`.
-
-Teamup never silently falls back from one delivery method to another. A method
-is successful only at its documented native boundary; uncertain post-effect
-loss is reported as `outcome_unknown` rather than retried.
+Current sends expose only normal and priority. Normal delivery follows the
+native route when available and otherwise remains queued in Teamup. Priority
+tries the supported steer route first, then uses a proved interruption path
+when possible, and otherwise queues. Sender-selected methods, method catalogs,
+and offline inbox-only policy are no longer part of the interface. A queued
+message is durable; after a safe resume the agent receives the whole
+timestamped pending backlog in order. `teamup chat clear-queue` discards only
+Teamup-held pending input and leaves room history intact.
 
 ## Experimental candidates
 
@@ -109,9 +103,10 @@ A worker's Teamup identity is pinned to the harness-native conversation, not
 its nickname, model, effort, process ID, or account label. Changing model or
 effort on a supported binding therefore does not create a new room member.
 
-Teamup currently does not switch provider accounts. Authentication remains in
-the harness's user-owned profile, and a detected account-context drift fails
-closed where the harness exposes enough evidence.
+Teamup does not switch provider accounts. Authentication remains in the
+harness's user-owned profile. Managed exact resume uses the current harness
+authentication and reports native access failures; optional unreadable current
+settings do not by themselves prevent resume.
 
 Run `teamup diagnostics` to inspect the tested profiles included in your
 installed build. It is read-only and does not start a harness or contact a

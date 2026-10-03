@@ -111,14 +111,14 @@ or Copilot require a matching preset that Teamup can validate before creating
 a conversation. A Codex `setup_required` catalog result can still allow a
 managed launch to prepare its project hook; explicit hook trust remains your
 decision, and the launch must be retried after trust is granted.
-Managed Codex offers three explicit delivery choices: `codex/queue-message`
-stores a deferred message, `codex/start-turn` starts a new turn when the
-conversation is idle, and `codex/steer` sends to an active turn. Queue
-acceptance does not start a task. Start-turn succeeds when Codex accepts the
-new turn and returns its turn ID; it does not mean the task has finished. A
-busy rejection is a definite failure. An ambiguous result after a possible
-effect is `outcome_unknown` and is never retried automatically. BYOC Codex
-remains queue-only, and none of these choices falls back to another method.
+Chat sends use normal or priority routing automatically for all harnesses.
+Normal delivery uses the supported native route when available; offline or
+paused agents retain queued input. Priority tries steering first and may
+continue to interruption or queueing only when the preceding route is known
+to have had no input effect. An ambiguous result is `outcome_unknown`; Teamup
+does not fall back or resend. Results describe native acceptance, not task
+completion or a reply. Native route details are implementation evidence, not
+sender-selectable methods.
 
 For scripts, supply the selections and confirmation explicitly:
 
@@ -164,13 +164,18 @@ and `--yes` for a changing action; `--json` is available for structured output.
 These commands inspect the latest binding state before acting, so an outdated
 choice fails instead of controlling a different worker.
 
-Pause is available for managed Codex and Claude workers. It immediately blocks
-new deliveries and cancels deliveries that were queued but had not started.
-It returns `pausing` while any current task finishes, then releases the
-controller and reports `paused`. Pause does not interrupt that task or remove
-the worker or native conversation. Resume reacquires the same pinned
-conversation and restores delivery only after its controller and room
-attachment are ready; it does not restart an interrupted task.
+Pause is available for managed Codex and Claude workers. The first Pause
+cancels queued-but-not-started messages admitted before its fence. It returns
+`pausing` while any current task finishes, then releases the controller and
+reports `paused`. Pause does not interrupt that task or remove the worker or
+native conversation. New messages sent while paused remain in Teamup's durable
+pending queue; replaying the same Pause does not clear them. On safe resume the
+worker receives the complete timestamped backlog in original order, and its
+controller and room attachment must be ready before delivery resumes. Resume
+does not restart an interrupted task.
+`teamup chat clear-queue --recipient MEMBER_ID` discards Teamup-held pending
+input after confirmation while preserving room history; executing and
+native-accepted input are not retracted.
 
 For a Codex worker in `pausing`, you can separately request interruption:
 
@@ -221,13 +226,17 @@ not yet been verified with every harness installation. Teamup does not reject
 a harness solely because its version differs from a tested profile; check the
 [support matrix](harness-support.md) for tested behavior and current limits.
 
-## Discord bridge preview
+## Discord bridge (deferred)
 
-The Discord bridge has local tests but is not release-supported until it is
-tested with a disposable Discord bot. It connects one bot to one guild,
-one text channel, and one owner account; it uses application commands and
-does not ingest ordinary Discord messages. Restrict that channel's Discord
-ACLs to the intended users.
+The Discord bridge is unavailable with the current chat API: its implementation
+has not been updated for the current member and message formats. Do not enable
+it for current testing. No external Discord integration or live bot behavior
+is claimed. The setup notes below describe the intended configuration if the
+bridge is brought up to date; they are not a supported working path today.
+
+The intended design connects one bot to one guild, one text channel, and one
+owner account; it uses application commands and does not ingest ordinary
+Discord messages. Restrict that channel's Discord ACLs to the intended users.
 
 First create the bot in Discord and store its token in an existing canonical,
 non-symlink regular file owned by your OS user with mode `0600`. Then:

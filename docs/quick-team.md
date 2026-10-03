@@ -89,11 +89,10 @@ would change.
 The Claude command adds one ownership-marked `teamup` entry to `.mcp.json` and
 one Teamup-owned SessionStart identity-check hook to
 `.claude/settings.json`; review them with `/mcp` and `/hooks` in Claude. The
-interactive installer also asks whether to keep, enable, or disable Claude's
-optional idle-only tmux compatibility delivery method. `keep` preserves an
-existing choice and defaults to disabled on a new installation; non-interactive
-installs use that same safe behavior. The
-Codex command updates Teamup-owned blocks in `.codex/config.toml` and
+interactive Claude installer also offers an optional idle-only tmux
+compatibility submission setting for Claude sessions running in their own
+tmux pane. Chat sends still use normal or priority routing automatically.
+The Codex command updates Teamup-owned blocks in `.codex/config.toml` and
 `.codex/hooks.json`; review the SessionStart hook with `/hooks` in Codex. The
 Copilot command installs the Teamup-owned project extension under
 `.github/extensions/teamup`; launch Copilot with `--experimental`, or enable
@@ -145,17 +144,19 @@ Check the resulting setup:
 ```
 
 The first column of `members` and `channels` is the ID used by send commands.
-Members also see the same room roster and delivery capabilities through their
-connector tools.
+The member roster reports canonical `status` (such as `busy`, `offline`, or
+`unknown`) and `delivery_paused` separately. Members see the same roster
+through their connector tools.
 
 ## 4. Communicate
 
-Messages always name a channel and explicit recipients. The channel organizes
+Messages name a channel and explicit recipients. The channel organizes
 role/topic context; it is not an access boundary. Every room member can read
-all room history.
+all room history. Normal is the default priority. Native routing is chosen
+automatically for each recipient; offline or paused agents retain a durable
+Teamup queue entry.
 
-Send to the human owner or another human recipient without a native delivery
-method:
+Send a message to the human owner or another human recipient:
 
 ```sh
 ./scripts/dev.sh teamup chat send \
@@ -164,102 +165,45 @@ method:
   --text "Please review the current result."
 ```
 
-Send to an online Codex member using its advertised method:
+Send to a Codex member:
+
+```sh
+./scripts/dev.sh teamup chat send \
+  --channel chn_REPLACE_WITH_GLOBAL_ID \
+  --to mem_REPLACE_WITH_CODEX_ID \
+  --text "Please inspect the failing test."
+```
+
+To request priority handling, add `--priority priority`:
 
 ```sh
 ./scripts/dev.sh teamup chat send \
   --channel chn_REPLACE_WITH_GLOBAL_ID \
   --to mem_REPLACE_WITH_CODEX_ID \
   --text "Please inspect the failing test." \
-  --delivery-method codex/queue-message \
-  --contract-version 1 \
-  --delivery-arguments '{}'
+  --priority priority
 ```
 
-`codex/queue-message` is available to BYOC and managed Codex; it queues work
-for later and does not start a task in an idle conversation. Managed Codex
-also offers `codex/start-turn` when idle and `codex/steer` while a turn is
-active. Select the intended method explicitly, with contract version `1` and
-empty arguments:
+Both commands use the same automatic routing regardless of harness. Priority
+routing may continue from steering to interruption or queueing only when the
+prior route is known to have had no input effect. If the result is ambiguous,
+Teamup reports `outcome_unknown` and does not fall back or resend. A send waits
+for bounded delivery results, not task completion or a reply.
+
+Read history, your inbox, or live room events with:
 
 ```sh
-./scripts/dev.sh teamup chat send \
-  --channel chn_REPLACE_WITH_GLOBAL_ID \
-  --to mem_REPLACE_WITH_CODEX_ID \
-  --text "Please inspect the failing test." \
-  --delivery-method codex/start-turn \
-  --contract-version 1 \
-  --delivery-arguments '{}'
+./scripts/dev.sh teamup chat history
+./scripts/dev.sh teamup chat inbox
+./scripts/dev.sh teamup chat watch
 ```
 
-Start-turn succeeds when Codex accepts a new turn and returns its turn ID; it
-does not mean the task completed. If Codex rejects the request because a turn
-is active, the delivery fails without starting another turn. If the result is
-uncertain after the call may have taken effect, Teamup reports
-`outcome_unknown`; it never retries automatically. Queue, start-turn, and
-steer do not fall back to one another.
-
-For Copilot, use `copilot/enqueue-message` with contract version `1`. One send
-has one selected delivery method, so recipients must all support that method.
-Send separate messages when addressing agents with different connector
-methods.
-
-OpenCode advertises three distinct version-1 methods:
-
-- `opencode/queue-message` succeeds when the exact message is durably admitted
-  to the bound native session queue; and
-- `opencode/steer-message` succeeds only after OpenCode promotes the exact
-  message into visible conversation context; and
-- `opencode/interrupt-and-steer` admits a non-waking steer, requests native
-  interrupt-and-resume, and succeeds only after the exact message becomes
-  visible. Its result reports whether an active execution was interrupted.
-
-No method falls back to another. If the project plugin or its volatile
-native event stream is lost after effect begins, Teamup reports
-`outcome_unknown` rather than retrying.
-
-On the pinned Linux Claude profile, a BYOC session advertises
-`claude/session-message` when its Teamup MCP child receives and validates the
-harness-owned per-session messaging socket. Claude accepts the message at an
-idle turn or the next safe active-turn tool boundary; Teamup succeeds only
-after the exact root hook observes it:
-
-```sh
-./scripts/dev.sh teamup chat send \
-  --channel chn_REPLACE_WITH_GLOBAL_ID \
-  --to mem_REPLACE_WITH_CLAUDE_ID \
-  --text "Please inspect the latest result." \
-  --delivery-method claude/session-message \
-  --contract-version 1 \
-  --delivery-arguments '{}'
-```
-
-If the connected Claude version/platform supplies no proven native endpoint,
-the same room tools remain available but the member advertises no delivery
-method. Explicitly place a message in that fallback inbox without claiming
-native delivery:
-
-```sh
-./scripts/dev.sh teamup chat send \
-  --channel chn_REPLACE_WITH_GLOBAL_ID \
-  --to mem_REPLACE_WITH_CLAUDE_ID \
-  --text "Read this when you next check Teamup." \
-  --allow-offline-agent
-```
-
-The flag also covers an online pull-only agent. The result contains no delivery
-row, and the agent may never read it. Ask that session to check its Teamup
-inbox when timeliness matters. Users may separately select the idle-only tmux
-compatibility profile by running `teamup connector claude install` and choosing
-`enable` at its interactive prompt. It advertises
-`claude/compatibility-submit`, never
-falls back from one delivery request to another method, and is available only
-when its exact pane proof succeeds.
-
-By default, a send to an offline agent fails instead of creating work the
-agent may never see. `--allow-offline-agent` explicitly stores an inbox-only
-message with no native delivery. Offline messages to humans are always
-allowed.
+When a recipient is offline or paused, Teamup retains the message in its
+durable pending queue. On a safe resume, Teamup presents the whole timestamped
+backlog in original order. To discard Teamup-held pending input for one agent
+while preserving room history, use `teamup chat clear-queue --recipient ID`;
+the command asks for confirmation. It does not retract executing or
+native-accepted input.
 
 Read current state or follow new events:
 
