@@ -177,7 +177,9 @@ func (s *Store) CompleteStopTask(ctx context.Context, commandID, terminal, code,
 	if terminal == "succeeded" && (j.Phase != "interrupt_requested" || j.CorrelationKey == "" || b.PauseState != "pausing") {
 		return Binding{}, ErrPhase
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	b.ActiveCommandID = ""
+	b.UpdatedAt = time.Now().UTC()
+	now := b.UpdatedAt.Format(time.RFC3339Nano)
 	var result []byte
 	revision := b.Revision
 	if terminal == "succeeded" {
@@ -207,5 +209,8 @@ func (s *Store) CompleteStopTask(ctx context.Context, commandID, terminal, code,
 	if err = tx.Commit(); err != nil {
 		return Binding{}, err
 	}
-	return s.Get(ctx, b.ID)
+	if s.afterReceiptCommit != nil {
+		s.afterReceiptCommit(commandID)
+	}
+	return b, nil
 }

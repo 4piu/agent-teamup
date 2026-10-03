@@ -36,7 +36,11 @@ func (manager *NativeManager) finishPausedAcquire(ctx context.Context, commandID
 		return storeFailure(err)
 	}
 	if binding.PauseState == "none" {
-		return service.Outcome{Terminal: "succeeded", Result: binding.Projection()}
+		journal, found, err := manager.store.Journal(ctx, commandID)
+		if err != nil || !found {
+			return failure("internal_error", "the recorded resume result could not be read")
+		}
+		return manager.replayBinding(binding, journal, journal.InputDigest, "controller.acquire", bindingID)
 	}
 	if binding.PauseState != "resuming" || manager.fences == nil {
 		return failure("state_unknown", "the paused worker has not completed an exact resume")
@@ -248,10 +252,32 @@ func (manager *NativeManager) ensurePauseFence(ctx context.Context, binding stor
 func (manager *NativeManager) RunPauseReconciler(ctx context.Context) {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
+	defer manager.pauseWait.Wait()
 	for {
 		manager.reconcileNativeProcesses(ctx)
 		manager.reconcileControlCleanup(ctx)
-		manager.reconcilePauses(ctx)
+		manager.reconcilePausesWith(ctx, func(bindingID string, run func()) {
+			manager.mu.Lock()
+			if manager.pauseInFlight == nil {
+				manager.pauseInFlight = make(map[string]bool)
+			}
+			if manager.pauseInFlight[bindingID] || ctx.Err() != nil {
+				manager.mu.Unlock()
+				return
+			}
+			manager.pauseInFlight[bindingID] = true
+			manager.pauseWait.Add(1)
+			manager.mu.Unlock()
+			go func() {
+				defer manager.pauseWait.Done()
+				defer func() {
+					manager.mu.Lock()
+					delete(manager.pauseInFlight, bindingID)
+					manager.mu.Unlock()
+				}()
+				run()
+			}()
+		})
 		select {
 		case <-ctx.Done():
 			return
@@ -261,6 +287,10 @@ func (manager *NativeManager) RunPauseReconciler(ctx context.Context) {
 }
 
 func (manager *NativeManager) reconcilePauses(ctx context.Context) {
+	manager.reconcilePausesWith(ctx, func(_ string, run func()) { run() })
+}
+
+func (manager *NativeManager) reconcilePausesWith(ctx context.Context, dispatch func(string, func())) {
 	intents, err := manager.store.ListPauseIntents(ctx)
 	if err != nil {
 		return
@@ -269,21 +299,23 @@ func (manager *NativeManager) reconcilePauses(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		switch binding.PauseState {
-		case "fencing":
-			if binding.ActiveCommandID != "" {
-				continue
+		dispatch(binding.ID, func() {
+			switch binding.PauseState {
+			case "fencing":
+				if binding.ActiveCommandID != "" {
+					return
+				}
+				fenced, err := manager.ensurePauseFence(ctx, binding)
+				if err != nil {
+					return
+				}
+				persistCtx, cancel := persistenceContext(ctx)
+				_, _ = manager.store.ConfirmPauseFence(persistCtx, binding.PauseCommandID, fenced.Revision)
+				cancel()
+			case "pausing":
+				manager.finishPauseWhenIdle(ctx, binding)
 			}
-			fenced, err := manager.ensurePauseFence(ctx, binding)
-			if err != nil {
-				continue
-			}
-			persistCtx, cancel := persistenceContext(ctx)
-			_, _ = manager.store.ConfirmPauseFence(persistCtx, binding.PauseCommandID, fenced.Revision)
-			cancel()
-		case "pausing":
-			manager.finishPauseWhenIdle(ctx, binding)
-		}
+		})
 	}
 	prepared, err := manager.store.ListUncertainPreparedResumes(ctx)
 	if err != nil {
@@ -295,7 +327,7 @@ func (manager *NativeManager) reconcilePauses(ctx context.Context) {
 		}
 		binding, err := manager.store.Get(ctx, journal.BindingID)
 		if err == nil && binding.PauseState == "resuming" {
-			_ = manager.reconcilePreparedResume(ctx, binding, journal.CommandID)
+			dispatch(binding.ID, func() { _ = manager.reconcilePreparedResume(ctx, binding, journal.CommandID) })
 		}
 	}
 }
@@ -303,8 +335,11 @@ func (manager *NativeManager) reconcilePauses(ctx context.Context) {
 func (manager *NativeManager) finishPauseWhenIdle(ctx context.Context, binding store.Binding) {
 	// Stop task owns a separate command while Pause is releasing in the
 	// background. Serialize its exact native read/interrupt with this drain.
-	manager.pauseActionMu.Lock()
-	defer manager.pauseActionMu.Unlock()
+	unlock, lockErr := manager.lockPauseAction(ctx, binding.ID)
+	if lockErr != nil {
+		return
+	}
+	defer unlock()
 	current, readErr := manager.store.Get(ctx, binding.ID)
 	if readErr != nil || current.PauseState != "pausing" || current.ActiveCommandID != "" {
 		return

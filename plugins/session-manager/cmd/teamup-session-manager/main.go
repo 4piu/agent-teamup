@@ -261,7 +261,10 @@ func runService(ctx context.Context) error {
 		native.RunRecoveryReconciler(recoveryCtx)
 	}()
 	handler := manager.Handler{Queries: state, Mutator: native}
-	runErr := service.Run(ctx, client, handler, durableReports{state: state}, service.Options{HeartbeatInterval: time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond})
+	runErr := service.Run(ctx, client, handler, durableReports{state: state}, service.Options{
+		HeartbeatInterval: time.Duration(bootstrap.HeartbeatIntervalMS) * time.Millisecond,
+		OnStopping:        func() { stopPause(); stopRecovery() },
+	})
 	stopPause()
 	stopRecovery()
 	<-pauseDone

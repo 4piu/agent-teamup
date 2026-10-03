@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -57,6 +58,8 @@ type Outcome struct {
 type Options struct {
 	HeartbeatInterval time.Duration
 	ClaimInterval     time.Duration
+	// OnStopping cancels associated background work before handlers are joined.
+	OnStopping func()
 }
 
 func Run(ctx context.Context, client Client, handler Handler, reports ReportStore, options Options) error {
@@ -75,37 +78,84 @@ func Run(ctx context.Context, client Client, handler Handler, reports ReportStor
 	if err := client.Publish(ctx, true, catalog()); err != nil {
 		return fmt.Errorf("publish initial service health: %w", err)
 	}
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	heartbeatErrors := make(chan error, 1)
-	go heartbeat(runCtx, client, options.HeartbeatInterval, heartbeatErrors)
-	if err := recoverPendingReports(ctx, client, reports); err != nil {
+	runCtx, cancel := context.WithCancelCause(ctx)
+	var stopping sync.Once
+	stop := func(cause error) {
+		cancel(cause)
+		stopping.Do(func() {
+			if options.OnStopping != nil {
+				options.OnStopping()
+			}
+		})
+	}
+	var work sync.WaitGroup
+	defer func() { stop(nil); work.Wait() }()
+	work.Add(1)
+	go func() {
+		defer work.Done()
+		heartbeat(runCtx, client, options.HeartbeatInterval, stop)
+	}()
+	if err := recoverPendingReports(runCtx, client, reports); err != nil {
 		return err
 	}
+	type completed struct {
+		commandID string
+		outcome   Outcome
+	}
+	results := make(chan completed)
 	claimTicker := time.NewTicker(options.ClaimInterval)
 	defer claimTicker.Stop()
 	for {
 		select {
-		case <-ctx.Done():
-			return nil
-		case err := <-heartbeatErrors:
-			return err
+		case <-runCtx.Done():
+			if ctx.Err() != nil {
+				return nil
+			}
+			return context.Cause(runCtx)
 		case <-claimTicker.C:
-			command, err := client.Claim(ctx)
+			command, err := client.Claim(runCtx)
 			if err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+				if runCtx.Err() != nil {
+					return context.Cause(runCtx)
+				}
 				return fmt.Errorf("claim service command: %w", err)
 			}
 			if command == nil {
 				continue
 			}
-			outcome := handler.Handle(ctx, *command)
-			if ctx.Err() != nil {
-				return nil
+			// Claim remains the exclusive durable dispatch boundary. Native
+			// reservation and exact replay belong to the handler; an unrelated
+			// slow worker must not stall subsequent queries or controls.
+			work.Add(1)
+			go func(command teamup.Command) {
+				defer work.Done()
+				if runCtx.Err() != nil {
+					return
+				}
+				outcome := handler.Handle(runCtx, command)
+				if outcome.Fatal != nil {
+					stop(fmt.Errorf("service command %s aborted without a terminal report: %w", command.ID, outcome.Fatal))
+					return
+				}
+				select {
+				case results <- completed{command.ID, outcome}:
+				case <-runCtx.Done():
+				}
+			}(*command)
+		case result := <-results:
+			if runCtx.Err() != nil {
+				continue
 			}
-			if outcome.Fatal != nil {
-				return fmt.Errorf("service command %s aborted without a terminal report: %w", command.ID, outcome.Fatal)
-			}
-			if err := reportAndSettle(ctx, client, reports, command.ID, outcome); err != nil {
+			if err := reportAndSettle(runCtx, client, reports, result.commandID, result.outcome); err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+				if runCtx.Err() != nil {
+					return context.Cause(runCtx)
+				}
 				return err
 			}
 		}
@@ -145,7 +195,7 @@ func reportAndSettle(ctx context.Context, client Client, reports ReportStore, co
 	return nil
 }
 
-func heartbeat(ctx context.Context, client Client, interval time.Duration, failures chan<- error) {
+func heartbeat(ctx context.Context, client Client, interval time.Duration, cancel context.CancelCauseFunc) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -154,10 +204,7 @@ func heartbeat(ctx context.Context, client Client, interval time.Duration, failu
 			return
 		case <-ticker.C:
 			if err := client.Publish(ctx, true, catalog()); err != nil && ctx.Err() == nil {
-				select {
-				case failures <- fmt.Errorf("publish service heartbeat: %w", err):
-				default:
-				}
+				cancel(fmt.Errorf("publish service heartbeat: %w", err))
 				return
 			}
 		}

@@ -234,7 +234,9 @@ type NativeManager struct {
 	recoveryMu        sync.Mutex
 	recoveryWait      sync.WaitGroup
 	recoveryInFlight  map[string]bool
-	pauseActionMu     sync.Mutex
+	pauseActions      map[string]*pauseActionLock
+	pauseWait         sync.WaitGroup
+	pauseInFlight     map[string]bool
 	controls          map[string]*managedControl
 	claudeControls    map[string]*managedClaudeControl
 	copilotControls   map[string]*managedCopilotControl
@@ -659,13 +661,16 @@ func (manager *NativeManager) onboard(ctx context.Context, controller CodexContr
 		return "", codex.Turn{}, &onboardingError{err: err, code: "state_unknown", summary: "the onboarding correlation could not be recorded", outcomeUnknown: true}
 	}
 	evidenceCtx, cancelEvidence := context.WithCancel(ctx)
-	defer cancelEvidence()
+	var waiters sync.WaitGroup
+	defer func() { cancelEvidence(); waiters.Wait() }()
 	type evidenceResult struct {
 		value codexproxy.AttachEvidence
 		err   error
 	}
 	evidenceChannel := make(chan evidenceResult, 1)
+	waiters.Add(1)
 	go func() {
+		defer waiters.Done()
 		value, acceptErr := lifecycle.AwaitAttach(evidenceCtx)
 		evidenceChannel <- evidenceResult{value: value, err: acceptErr}
 	}()
@@ -679,7 +684,9 @@ func (manager *NativeManager) onboard(ctx context.Context, controller CodexContr
 		err   error
 	}
 	terminalChannel := make(chan terminalResult, 1)
+	waiters.Add(1)
 	go func() {
+		defer waiters.Done()
 		value, waitErr := controller.WaitTurnTerminal(evidenceCtx, threadID, turn.ID)
 		terminalChannel <- terminalResult{value: value, err: waitErr}
 	}()

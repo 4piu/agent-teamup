@@ -207,7 +207,9 @@ func (s *Store) ConfirmPauseFence(ctx context.Context, commandID string, fencedR
 	b.PauseState = "pausing"
 	b.PauseFenceRevision = fencedRevision
 	b.Revision++
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	b.ActiveCommandID = ""
+	b.UpdatedAt = time.Now().UTC()
+	now := b.UpdatedAt.Format(time.RFC3339Nano)
 	projection, err := json.Marshal(b.Projection())
 	if err != nil {
 		return Binding{}, err
@@ -225,7 +227,13 @@ func (s *Store) ConfirmPauseFence(ctx context.Context, commandID string, fencedR
 	if err = tx.Commit(); err != nil {
 		return Binding{}, err
 	}
-	return s.Get(ctx, b.ID)
+	if j.Terminal == "outcome_unknown" {
+		return s.Get(ctx, b.ID)
+	}
+	if s.afterReceiptCommit != nil {
+		s.afterReceiptCommit(commandID)
+	}
+	return b, nil
 }
 
 // ListPauseIntents includes unfinished fencing and background release. Its
@@ -350,7 +358,9 @@ func (s *Store) FinalizeResume(ctx context.Context, commandID string) (Binding, 
 		b.IntentionalStopCount = j.IntentionalStopCount
 	}
 	b.Revision++
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	b.ActiveCommandID = ""
+	b.UpdatedAt = time.Now().UTC()
+	now := b.UpdatedAt.Format(time.RFC3339Nano)
 	result, err := json.Marshal(b.Projection())
 	if err != nil {
 		return Binding{}, err
@@ -367,7 +377,10 @@ func (s *Store) FinalizeResume(ctx context.Context, commandID string) (Binding, 
 	if err = tx.Commit(); err != nil {
 		return Binding{}, err
 	}
-	return s.Get(ctx, b.ID)
+	if s.afterReceiptCommit != nil {
+		s.afterReceiptCommit(commandID)
+	}
+	return b, nil
 }
 
 // MarkResumeRecovered records core's atomic recovery barrier after an

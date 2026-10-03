@@ -214,6 +214,9 @@ const EvidenceOwnedProcessAbsent ControllerAbsenceEvidence = "owned_process_abse
 type Store struct {
 	db        *sql.DB
 	projectID string
+	// Optional test barrier after a terminal receipt commits and before its
+	// transaction snapshot is returned to the caller.
+	afterReceiptCommit func(string)
 }
 
 const maximumProfileSnapshot = 64 << 10

@@ -13,6 +13,7 @@ import (
 type fakeClient struct {
 	mu               sync.Mutex
 	command          *teamup.Command
+	commands         []teamup.Command
 	publishes        int
 	reports          []string
 	pending          []PendingReport
@@ -67,6 +68,11 @@ func (client *fakeClient) Publish(_ context.Context, ready bool, operations []te
 func (client *fakeClient) Claim(context.Context) (*teamup.Command, error) {
 	client.mu.Lock()
 	defer client.mu.Unlock()
+	if len(client.commands) > 0 {
+		command := client.commands[0]
+		client.commands = client.commands[1:]
+		return &command, nil
+	}
 	command := client.command
 	client.command = nil
 	return command, nil

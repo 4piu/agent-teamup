@@ -16,8 +16,11 @@ type codexTaskStopper interface {
 }
 
 func (manager *NativeManager) stopTask(ctx context.Context, request MutationRequest) service.Outcome {
-	manager.pauseActionMu.Lock()
-	defer manager.pauseActionMu.Unlock()
+	unlock, lockErr := manager.lockPauseAction(ctx, request.Input.BindingID)
+	if lockErr != nil {
+		return failure("provider_unavailable", "Stop task was cancelled before worker control was acquired")
+	}
+	defer unlock()
 
 	binding, err := manager.store.Get(ctx, request.Input.BindingID)
 	if err != nil {
