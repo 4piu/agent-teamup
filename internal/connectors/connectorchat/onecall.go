@@ -124,10 +124,24 @@ func executeOneCall(ctx context.Context, callRoom ToolRoom, method string, raw [
 			return nil, err
 		}
 		attachment := callRoom.AcknowledgeInitialInstructions()
+		snapshot, err := callRoom.Snapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var member map[string]any
+		if members, ok := snapshot["members"].([]any); ok {
+			for _, value := range members {
+				if current, ok := value.(map[string]any); ok && current["id"] == attachment.MemberID {
+					member = current
+					break
+				}
+			}
+		}
 		return map[string]any{
 			"attached": true, "connected": callRoom.Connected(), "member_id": attachment.MemberID,
+			"member":         member,
 			"native_subject": attachment.NativeSubject, "channel_ids": attachment.ChannelIDs,
-			"instructions": attachment.Instructions, "delivery_methods": []any{},
+			"instructions": attachment.Instructions,
 		}, nil
 	case "read_instructions":
 		if err := decodeOneCallInput(raw, &EmptyInput{}); err != nil {
@@ -171,8 +185,7 @@ func executeOneCall(ctx context.Context, callRoom ToolRoom, method string, raw [
 		return callRoom.Send(ctx, SendRequest{
 			IdempotencyKey: request.IdempotencyKey, ChannelID: request.ChannelID,
 			RecipientMemberIDs: request.RecipientMemberIDs, Text: request.Text, Format: request.Format,
-			Importance: request.Importance, ReplyToMessageID: request.MessageID,
-			CorrelationID: request.CorrelationID, AllowOfflineAgent: request.AllowOfflineAgent, Delivery: request.Delivery,
+			Priority: request.Priority, ReplyToMessageID: request.MessageID,
 		})
 	case "acknowledge":
 		var request AcknowledgeInput

@@ -10,19 +10,21 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
 const (
-	testBindingID  = "bnd_0123456789abcdef0123456789abcdef"
-	testDeliveryID = "del_00000000000000000000000000"
+	testBindingID = "bnd_0123456789abcdef0123456789abcdef"
+	testInputID   = "inp_00000000000000000000000000"
 )
 
 func TestDriverCommandUUIDMatchesManagerVector(t *testing.T) {
-	got, err := driverCommandUUID(testSessionID, testDeliveryID)
+	got, err := driverCommandUUID(testSessionID, testInputID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != "7373b325-44d4-5cb9-8782-2994f00144d7" {
+	if got != "e643265a-95d9-53e8-8454-5f03168e2125" {
 		t.Fatalf("driver command UUID = %q", got)
 	}
 }
@@ -30,7 +32,7 @@ func TestDriverCommandUUIDMatchesManagerVector(t *testing.T) {
 func TestDriverClientRoundTrip(t *testing.T) {
 	path, requests, closeServer := startDriverServer(t, func(request map[string]any) DriverResponse {
 		return DriverResponse{
-			Version: driverProtocolVersion, DeliveryID: request["delivery_id"].(string),
+			Version: driverProtocolVersion, InputID: request["input_id"].(string),
 			CommandUUID: request["command_uuid"].(string), NativeSessionID: request["native_session_id"].(string),
 			Outcome: "succeeded", ReceiptState: "queued",
 		}
@@ -40,14 +42,72 @@ func TestDriverClientRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := client.Execute(context.Background(), testDeliveryID, "Do the work.")
+	response, err := client.Execute(context.Background(), testInputID, "Do the work.")
 	if err != nil || response.Outcome != "succeeded" {
 		t.Fatalf("response = %+v, err = %v", response, err)
 	}
 	request := <-requests
 	if request["version"] != float64(1) || request["binding_id"] != testBindingID || request["native_session_id"] != testSessionID ||
-		request["delivery_id"] != testDeliveryID || request["command_uuid"] != "7373b325-44d4-5cb9-8782-2994f00144d7" || request["text"] != "Do the work." {
+		request["input_id"] != testInputID || request["command_uuid"] != "e643265a-95d9-53e8-8454-5f03168e2125" || request["text"] != "Do the work." {
 		t.Fatalf("request = %#v", request)
+	}
+}
+
+func TestDriverManagedContextQueryIsSeparateFromNativeInput(t *testing.T) {
+	value := connectorchat.ManagedContext{SessionHandle: "private-service-handle", SubjectNamespace: "claude", SubjectValue: testSessionID,
+		Owner: connectorchat.ManagedControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: testBindingID, AcquisitionID: "one-acquisition", Revision: 1}}
+	path, requests, closeServer := startDriverServer(t, func(request map[string]any) DriverResponse {
+		return DriverResponse{Version: driverProtocolVersion, NativeSessionID: testSessionID, Outcome: "succeeded", ManagedContext: &value}
+	})
+	defer closeServer()
+	client, err := NewDriverClient(path, testBindingID, testSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := client.ManagedBootstrapContext(context.Background())
+	if err != nil || got != value {
+		t.Fatalf("managed bootstrap: %+v %v", got, err)
+	}
+	request := <-requests
+	if request["method"] != "managed-context" || request["input_id"] != "" || request["command_uuid"] != "" || request["text"] != "" {
+		t.Fatalf("context query submitted input: %#v", request)
+	}
+	response := DriverResponse{Version: driverProtocolVersion, NativeSessionID: testSessionID, Outcome: "succeeded", ManagedContext: &value}
+	if err := validateDriverResponse(response, "", "", testSessionID); err == nil {
+		t.Fatal("private authority accepted as native receipt")
+	}
+}
+
+func TestDriverCancellationAfterWriteDoesNotWaitForNativeReceipt(t *testing.T) {
+	release := make(chan struct{})
+	path, requests, closeServer := startDriverServer(t, func(request map[string]any) DriverResponse {
+		<-release
+		return DriverResponse{}
+	})
+	defer closeServer()
+	defer close(release)
+	client, err := NewDriverClient(path, testBindingID, testSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { _, err := client.Execute(ctx, testInputID, "whole original input"); result <- err }()
+	select {
+	case <-requests:
+	case <-time.After(2 * time.Second):
+		t.Fatal("private native request never arrived")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		var failure *DriverError
+		if !errors.As(err, &failure) || !failure.OutcomeUnknown || failure.DefiniteNoEffect {
+			t.Fatalf("post-write cancellation invented no effect: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancellation waited for the unrelated native receipt timeout")
 	}
 }
 
@@ -64,7 +124,7 @@ func TestDriverClientPreservesEffectBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = client.Execute(context.Background(), testDeliveryID, "text")
+	_, err = client.Execute(context.Background(), testInputID, "text")
 	var driverErr *DriverError
 	if !errors.As(err, &driverErr) || !driverErr.DefiniteNoEffect || driverErr.OutcomeUnknown {
 		t.Fatalf("connect error = %#v", err)
@@ -78,7 +138,7 @@ func TestDriverClientPreservesEffectBoundary(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	_, err = client.Execute(ctx, testDeliveryID, "text")
+	_, err = client.Execute(ctx, testInputID, "text")
 	if !errors.As(err, &driverErr) || driverErr.DefiniteNoEffect || !driverErr.OutcomeUnknown {
 		t.Fatalf("post-write error = %#v", err)
 	}
@@ -86,7 +146,7 @@ func TestDriverClientPreservesEffectBoundary(t *testing.T) {
 
 func TestDriverClientRejectsMismatchedResponseAsUnknown(t *testing.T) {
 	path, _, closeServer := startDriverServer(t, func(request map[string]any) DriverResponse {
-		return DriverResponse{Version: driverProtocolVersion, DeliveryID: testDeliveryID,
+		return DriverResponse{Version: driverProtocolVersion, InputID: testInputID,
 			CommandUUID: "223e4567-e89b-12d3-a456-426614174000", NativeSessionID: testSessionID,
 			Outcome: "succeeded", ReceiptState: "queued"}
 	})
@@ -95,7 +155,7 @@ func TestDriverClientRejectsMismatchedResponseAsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = client.Execute(context.Background(), testDeliveryID, "text")
+	_, err = client.Execute(context.Background(), testInputID, "text")
 	var driverErr *DriverError
 	if !errors.As(err, &driverErr) || !driverErr.OutcomeUnknown {
 		t.Fatalf("response error = %#v", err)

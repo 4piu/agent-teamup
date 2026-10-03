@@ -63,8 +63,8 @@ func (c *Controller) Preflight(ctx context.Context, options PreflightOptions) (P
 	if err := validateCanonicalDirectory(options.CWD); err != nil {
 		return PreflightObservation{}, errors.New("preflight cwd must be canonical and absolute")
 	}
-	if !validBounded(options.Model, 128) || !validBounded(options.ReasoningEffort, 64) {
-		return PreflightObservation{}, errors.New("preflight requires an explicit model and reasoning effort")
+	if (options.Model != "" && !validBounded(options.Model, 128)) || (options.ReasoningEffort != "" && !validBounded(options.ReasoningEffort, 64)) || (options.Model == "") != (options.ReasoningEffort == "") {
+		return PreflightObservation{}, errors.New("preflight settings must be a valid explicit pair or native defaults")
 	}
 	if err := c.verifyTeamupHook(ctx, options.CWD); err != nil {
 		return PreflightObservation{}, err
@@ -73,10 +73,12 @@ func (c *Controller) Preflight(ctx context.Context, options PreflightOptions) (P
 	if err != nil {
 		return PreflightObservation{}, err
 	}
-	if err = c.verifyModel(ctx, options.Model, options.ReasoningEffort); err != nil {
-		return PreflightObservation{}, err
+	if options.Model != "" {
+		if err = c.verifyModel(ctx, options.Model, options.ReasoningEffort); err != nil {
+			return PreflightObservation{}, err
+		}
 	}
-	return PreflightObservation{HookTrusted: true, AccountContext: accountContext, ModelAvailable: true}, nil
+	return PreflightObservation{HookTrusted: true, AccountContext: accountContext, ModelAvailable: options.Model != ""}, nil
 }
 
 type hookListResponse struct {

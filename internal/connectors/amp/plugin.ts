@@ -7,7 +7,6 @@ export const description = "Connects exact root Amp threads to the project-local
 const teamupExecutable = "__TEAMUP_EXECUTABLE__"
 const expectedTeamupRoomID = "__TEAMUP_ROOM_ID__"
 const maximumInput = 1 << 20
-const maximumFrame = 25 << 20
 const threadIDPattern = /^T-[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 type Frame = {
@@ -17,7 +16,7 @@ type Frame = {
 	input?: unknown
 	result?: unknown
 	error?: string
-	delivery_id?: string
+	input_id?: string
 	text?: string
 	outcome?: "succeeded" | "failed" | "outcome_unknown"
 	code?: string
@@ -32,6 +31,7 @@ class TeamupConnection {
 	private readonly thread: PluginThread
 	private readonly child: ChildProcessWithoutNullStreams
 	private readonly pending = new Map<number, Pending>()
+	private readonly inputs = new Map<string, { text: string; method: string; receipt: Promise<Frame> }>()
 	private nextID = 0
 	private buffer = Buffer.alloc(0)
 	private stderr = ""
@@ -98,7 +98,6 @@ class TeamupConnection {
 	private consume(chunk: Buffer): void {
 		if (this.closed) return
 		this.buffer = Buffer.concat([this.buffer, chunk])
-		if (this.buffer.length > maximumFrame) return this.fail(new Error("Teamup connector frame exceeds limit"))
 		for (;;) {
 			const newline = this.buffer.indexOf(0x0a)
 			if (newline < 0) return
@@ -137,18 +136,30 @@ class TeamupConnection {
 	}
 
 	private async deliver(frame: Frame): Promise<void> {
-		if (!Number.isSafeInteger(frame.id) || (frame.id ?? 0) <= 0 || typeof frame.delivery_id !== "string" || typeof frame.text !== "string" || frame.text.length === 0) {
+		if (!Number.isSafeInteger(frame.id) || (frame.id ?? 0) <= 0 || typeof frame.input_id !== "string" || typeof frame.text !== "string" || frame.text.length === 0) {
 			return this.fail(new Error("Teamup connector returned an invalid delivery request"))
 		}
 		const steer = frame.method === "amp/steer-queued" ? true : frame.method === "amp/append-message" ? false : undefined
 		if (steer === undefined) return this.fail(new Error("Teamup connector selected an unsupported Amp delivery method"))
-		try {
-			await this.thread.appendUserMessage({ type: "user-message", content: frame.text }, { steer })
-			this.write({ kind: "delivery_response", id: frame.id, delivery_id: frame.delivery_id, outcome: "succeeded", code: "native_message_queued" })
-		} catch (error) {
-			const summary = error instanceof Error && error.message ? error.message.slice(0, 512) : "Amp rejected the native message before queueing it."
-			this.write({ kind: "delivery_response", id: frame.id, delivery_id: frame.delivery_id, outcome: "failed", code: "native_message_rejected", summary })
+		let input = this.inputs.get(frame.input_id)
+		if (input && (input.text !== frame.text || input.method !== frame.method)) {
+			return this.fail(new Error("Teamup reused a native input with different content or route"))
 		}
+		if (!input) {
+			const receipt = Promise.resolve().then(async (): Promise<Frame> => {
+				try {
+				await this.thread.appendUserMessage({ type: "user-message", content: frame.text! }, { steer });
+					return { kind: "delivery_response", outcome: "succeeded", code: "native_message_queued" }
+				} catch (error) {
+					const summary = error instanceof Error && error.message ? error.message.slice(0, 512) : "Amp native message acceptance could not be confirmed."
+					return { kind: "delivery_response", outcome: "outcome_unknown", code: "native_message_result_unknown", summary }
+				}
+			})
+			input = { text: frame.text, method: frame.method!, receipt }
+			this.inputs.set(frame.input_id, input)
+		}
+		const receipt = await input.receipt
+		this.write({ ...receipt, id: frame.id, input_id: frame.input_id })
 	}
 
 	private write(frame: Frame): void {
@@ -168,12 +179,10 @@ class TeamupConnection {
 
 const integer = { type: "integer", minimum: 0 }
 const page = { after_sequence: integer, at_or_before_sequence: integer, limit: { type: "integer", minimum: 1, maximum: 100 } }
-const delivery = { type: "object", properties: { method_id: { type: "string" }, contract_version: { type: "integer", minimum: 1 }, arguments: { type: "object" } }, required: ["method_id", "contract_version", "arguments"], additionalProperties: false }
 const sendFields = {
 	idempotency_key: { type: "string" }, channel_id: { type: "string" },
 	recipient_member_ids: { type: "array", minItems: 1, items: { type: "string" } }, text: { type: "string" },
-	format: { type: "string", enum: ["text/plain", "text/markdown"] }, importance: { type: "string", enum: ["low", "normal", "high", "critical"] },
-	correlation_id: { type: "string" }, allow_offline_agent: { type: "boolean" }, delivery,
+	format: { type: "string", enum: ["text/plain", "text/markdown"] }, priority: { type: "string", enum: ["normal", "priority"] },
 }
 
 export default function teamup(amp: PluginAPI) {
@@ -208,7 +217,7 @@ export default function teamup(amp: PluginAPI) {
 	register("status", "Attach this exact root Amp thread and report its Teamup identity and context.", {})
 	register("read_instructions", "Read current Teamup channel instructions.", {})
 	register("room_snapshot", "Read current Teamup members, channels, instructions, presence, and inbox cursor.", {})
-	register("history", "Read bounded Teamup room history.", { ...page, channel_id: { type: "string" }, sender_member_id: { type: "string" }, recipient_member_id: { type: "string" }, reply_to_message_id: { type: "string" }, importance: { type: "string" } })
+	register("history", "Read bounded Teamup room history.", { ...page, channel_id: { type: "string" }, sender_member_id: { type: "string" }, recipient_member_id: { type: "string" }, reply_to_message_id: { type: "string" } })
 	register("inbox", "Read messages explicitly addressed to this member.", page)
 	register("send", "Send a Teamup message with explicit channel and recipients.", sendFields, ["idempotency_key", "channel_id", "recipient_member_ids", "text"])
 	register("reply", "Reply to a Teamup message with explicit channel and recipients.", { message_id: { type: "string" }, ...sendFields }, ["message_id", "idempotency_key", "channel_id", "recipient_member_ids", "text"])

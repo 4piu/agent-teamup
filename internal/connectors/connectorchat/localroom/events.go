@@ -73,7 +73,7 @@ func (room *Room) watchEvents(ctx context.Context, current session) error {
 	}
 	room.setConnected(true)
 	return readServerEvents(response.Body, func(event serverEvent) error {
-		return room.observeEvent(ctx, event)
+		return room.observeEvent(ctx, current, event)
 	})
 }
 
@@ -125,7 +125,10 @@ func readServerEvents(reader io.Reader, observe func(serverEvent) error) error {
 	return io.EOF
 }
 
-func (room *Room) observeEvent(ctx context.Context, event serverEvent) error {
+func (room *Room) observeEvent(ctx context.Context, source session, event serverEvent) error {
+	if room.currentSession().generation != source.generation {
+		return nil
+	}
 	var cursor int64
 	if event.id != "" && (event.kind == "durable.event" || event.kind == "durable.cursor") {
 		parsed, err := strconv.ParseInt(event.id, 10, 64)
@@ -145,14 +148,14 @@ func (room *Room) observeEvent(ctx context.Context, event serverEvent) error {
 			return errors.New("Teamup durable event omitted its event type")
 		}
 		if strings.HasPrefix(durable.EventType, "channel.") {
-			if err := room.refreshContext(ctx); err != nil {
+			if err := room.refreshContext(ctx, source); err != nil {
 				return err
 			}
 		}
 	}
 	if cursor > 0 {
 		room.mu.Lock()
-		if cursor > room.eventCursor {
+		if room.session.generation == source.generation && cursor > room.eventCursor {
 			room.eventCursor = cursor
 		}
 		room.mu.Unlock()
@@ -160,17 +163,20 @@ func (room *Room) observeEvent(ctx context.Context, event serverEvent) error {
 	return nil
 }
 
-func (room *Room) refreshContext(ctx context.Context) error {
+func (room *Room) refreshContext(ctx context.Context, source session) error {
 	var snapshot connectorchat.ContextSnapshot
-	if err := room.do(ctx, http.MethodGet, "/v1/snapshot", nil, nil, &snapshot); err != nil {
+	if err := request(ctx, source.client, http.MethodGet, "/v1/snapshot", nil, source.handle, nil, &snapshot); err != nil {
 		return err
 	}
 	attachment := room.Attachment()
 	channels, instructions := connectorchat.AssignedContext(snapshot, attachment.MemberID)
 	room.mu.Lock()
+	defer room.mu.Unlock()
+	if room.session.generation != source.generation {
+		return nil
+	}
 	room.recordInstructionChangesLocked(instructions)
 	room.attachment.ChannelIDs = channels
 	room.attachment.Instructions = instructions
-	room.mu.Unlock()
 	return nil
 }

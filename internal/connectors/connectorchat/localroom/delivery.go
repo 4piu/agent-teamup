@@ -4,11 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"net/http"
 	"net/url"
 	"strconv"
-
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
 func (room *Room) PendingDeliveries(ctx context.Context, memberID string, limit int) ([]connectorchat.DeliveryDocument, error) {
@@ -25,30 +24,64 @@ func (room *Room) PendingDeliveries(ctx context.Context, memberID string, limit 
 	return page.Deliveries, nil
 }
 
-func (room *Room) StartDelivery(ctx context.Context, deliveryID string, expectedRevision int64) (connectorchat.StartedDelivery, error) {
-	if deliveryID == "" || expectedRevision < 1 {
-		return connectorchat.StartedDelivery{}, errors.New("invalid local room delivery start")
-	}
-	body, _ := json.Marshal(map[string]any{"expected_revision": expectedRevision})
-	var started connectorchat.StartedDelivery
-	err := room.do(ctx, http.MethodPost, "/v1/deliveries/"+url.PathEscape(deliveryID)+":start", body, nil, &started)
-	return started, err
+// InputTransport pins every operation to the originating logical session.
+// Reattachment is a separate lifecycle action, never execution-proof recovery.
+func (room *Room) InputTransport() connectorchat.InputTransport {
+	return &inputTransport{room: room, session: room.currentSession()}
 }
 
-func (room *Room) FinishDelivery(ctx context.Context, delivery connectorchat.DeliveryDocument, outcome connectorchat.DeliveryOutcome) error {
-	if delivery.ID == "" || delivery.State != "executing" || delivery.Revision < 2 ||
-		(outcome.State != "succeeded" && outcome.State != "failed" && outcome.State != "outcome_unknown") || outcome.Code == "" || outcome.Summary == "" {
-		return errors.New("invalid local room delivery finish")
+type inputTransport struct {
+	room    *Room
+	session session
+}
+
+func (transport *inputTransport) do(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) error {
+	if transport.session.client == nil || transport.session.handle == "" {
+		return errors.New("Teamup input session disconnected")
 	}
-	finish := map[string]any{
-		"expected_revision": delivery.Revision,
-		"outcome":           outcome.State,
-		"code":              outcome.Code,
-		"summary":           outcome.Summary,
+	if transport.room.currentSession().generation != transport.session.generation {
+		return errors.New("Teamup input session retired; native input must not be repeated")
 	}
-	if outcome.Result != nil {
-		finish["result"] = outcome.Result
+	return request(ctx, transport.session.client, method, path, body, transport.session.handle, headers, target)
+}
+func (transport *inputTransport) StartInput(ctx context.Context, key string, input connectorchat.StartInputRequest) (connectorchat.StartedInput, error) {
+	var result connectorchat.StartedInput
+	if !connectorchat.ValidIdempotencyKey(key) || (input.Kind != "live" && input.Kind != "backlog") || (input.Kind == "live" && (input.DeliveryID == "" || input.ExpectedRevision < 1)) || (input.Kind == "backlog" && (input.DeliveryID != "" || input.ExpectedRevision != 0)) {
+		return result, errors.New("invalid input start")
 	}
-	body, _ := json.Marshal(finish)
-	return room.do(ctx, http.MethodPost, "/v1/deliveries/"+url.PathEscape(delivery.ID)+":finish", body, nil, nil)
+	body, err := json.Marshal(input)
+	if err != nil {
+		return result, err
+	}
+	err = transport.do(ctx, http.MethodPost, "/v1/session/delivery-inputs:start", body, map[string]string{"Idempotency-Key": key}, &result)
+	return result, err
+}
+func (transport *inputTransport) InputMessages(ctx context.Context, id string, after int64, limit int) (connectorchat.InputMessagePage, error) {
+	var result connectorchat.InputMessagePage
+	if id == "" || after < 0 || limit < 1 || limit > 100 {
+		return result, errors.New("invalid input page query")
+	}
+	err := transport.do(ctx, http.MethodGet, "/v1/delivery-inputs/"+url.PathEscape(id)+"/messages?after_index="+strconv.FormatInt(after, 10)+"&limit="+strconv.Itoa(limit), nil, nil, &result)
+	return result, err
+}
+func (transport *inputTransport) FinishInput(ctx context.Context, id string, input connectorchat.FinishInputRequest) (connectorchat.FinishedInput, error) {
+	var result connectorchat.FinishedInput
+	if id == "" || input.ExpectedRevision < 1 {
+		return result, errors.New("invalid input finish")
+	}
+	body, err := json.Marshal(input)
+	if err != nil {
+		return result, err
+	}
+	err = transport.do(ctx, http.MethodPost, "/v1/delivery-inputs/"+url.PathEscape(id)+":finish", body, nil, &result)
+	return result, err
+}
+func (room *Room) StartInput(ctx context.Context, key string, input connectorchat.StartInputRequest) (connectorchat.StartedInput, error) {
+	return room.InputTransport().StartInput(ctx, key, input)
+}
+func (room *Room) InputMessages(ctx context.Context, id string, after int64, limit int) (connectorchat.InputMessagePage, error) {
+	return room.InputTransport().InputMessages(ctx, id, after, limit)
+}
+func (room *Room) FinishInput(ctx context.Context, id string, input connectorchat.FinishInputRequest) (connectorchat.FinishedInput, error) {
+	return room.InputTransport().FinishInput(ctx, id, input)
 }

@@ -21,6 +21,9 @@ func HistoryQuery(input HistoryRequest, watermark *int64) (string, error) {
 	if input.Limit < 0 || input.Limit > 100 {
 		return "", errors.New("limit must be between 1 and 100 when set")
 	}
+	if input.Priority != "" && input.Priority != "normal" && input.Priority != "priority" {
+		return "", errors.New("priority must be normal or priority")
+	}
 	query := url.Values{}
 	if input.AfterSequence != nil {
 		query.Set("after_sequence", strconv.FormatInt(*input.AfterSequence, 10))
@@ -38,7 +41,7 @@ func HistoryQuery(input HistoryRequest, watermark *int64) (string, error) {
 	for name, value := range map[string]string{
 		"channel_id": input.ChannelID, "sender_member_id": input.SenderMemberID,
 		"recipient_member_id": input.RecipientMemberID, "reply_to_message_id": input.ReplyToMessageID,
-		"importance": input.Importance,
+		"priority": input.Priority,
 	} {
 		if value != "" {
 			query.Set(name, value)
@@ -60,30 +63,18 @@ func EncodeSend(input SendRequest) ([]byte, string, error) {
 	if input.Format != "text/plain" && input.Format != "text/markdown" {
 		return nil, "", errors.New("format must be text/plain or text/markdown")
 	}
-	if input.Importance == "" {
-		input.Importance = "normal"
+	if input.Priority == "" {
+		input.Priority = "normal"
+	}
+	if input.Priority != "normal" && input.Priority != "priority" {
+		return nil, "", errors.New("priority must be normal or priority")
 	}
 	request := map[string]any{
 		"channel_id": input.ChannelID, "recipient_member_ids": input.RecipientMemberIDs,
-		"importance": input.Importance, "content": map[string]string{"format": input.Format, "text": input.Text},
+		"priority": input.Priority, "content": map[string]string{"format": input.Format, "text": input.Text},
 	}
 	if input.ReplyToMessageID != "" {
 		request["reply_to_message_id"] = input.ReplyToMessageID
-	}
-	if input.CorrelationID != "" {
-		request["correlation_id"] = input.CorrelationID
-	}
-	if input.AllowOfflineAgent {
-		request["offline_agent_behavior"] = "inbox_only"
-	}
-	if input.Delivery != nil {
-		if input.Delivery.MethodID == "" || input.Delivery.ContractVersion < 1 {
-			return nil, "", errors.New("delivery method_id and a positive contract_version are required")
-		}
-		if input.Delivery.Arguments == nil {
-			input.Delivery.Arguments = map[string]any{}
-		}
-		request["agent_delivery"] = input.Delivery
 	}
 	body, err := json.Marshal(request)
 	return body, input.IdempotencyKey, err

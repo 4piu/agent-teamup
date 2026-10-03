@@ -5,13 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os/exec"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/google/uuid"
 )
 
 const (
@@ -24,9 +28,12 @@ const StartTurnSuccessBoundary = "Codex accepted a new turn with the exact Teamu
 
 type deliveryDocument = connectorchat.DeliveryDocument
 type messageDocument = connectorchat.DeliveryMessage
-type startDeliveryResponse = connectorchat.StartedDelivery
 
-func emptyJSONObject(raw json.RawMessage) bool { return connectorchat.EmptyJSONObject(raw) }
+type nativeActivity struct {
+	Status     string
+	Reason     *connectorchat.Reason
+	ObservedAt *time.Time
+}
 
 func (room *localRoom) deliveries(ctx context.Context) {
 	ticker := time.NewTicker(deliveryPollInterval)
@@ -41,60 +48,201 @@ func (room *localRoom) deliveries(ctx context.Context) {
 	}
 }
 
+// Native invocation and exact receipt recovery have one owner per logical
+// session. A replacement room session cannot reconstruct old submission rights.
 func (room *localRoom) executePending(ctx context.Context) error {
-	path := "/v1/deliveries?recipient_member_id=" + url.QueryEscape(room.Attachment().MemberID) + "&state=pending&limit=100"
+	room.deliveryMu.Lock()
+	defer room.deliveryMu.Unlock()
+	session := room.currentSession()
+	if room.inputGeneration != session.generation {
+		room.inputOwner = connectorchat.InputOwner{}
+		room.inputGeneration = session.generation
+		room.backlogObservation = ""
+		room.inputKey = ""
+		room.lastStatusRefresh = time.Time{}
+	}
+	if room.inputKey != "" {
+		return room.executeOwnedInput(ctx)
+	}
+	room.refreshNativeActivity(ctx)
 	var page struct {
 		Deliveries []deliveryDocument `json:"deliveries"`
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, localRequestTimeout)
-	err := room.request(requestCtx, http.MethodGet, path, nil, nil, &page)
+	err := room.request(requestCtx, http.MethodGet, "/v1/deliveries?recipient_member_id="+url.QueryEscape(room.Attachment().MemberID)+"&state=pending&limit=100", nil, nil, &page)
 	cancel()
-	if err != nil {
+	if err != nil || len(page.Deliveries) == 0 {
 		return err
 	}
+	if room.currentSession().generation != room.inputGeneration {
+		return nil
+	}
+	// Live admission is authoritative; sender-visible DTOs need no dispatch mode.
 	for _, delivery := range page.Deliveries {
-		if err := room.executeDelivery(ctx, delivery); err != nil {
+		room.inputKey = "live-" + delivery.ID + "-" + strconv.FormatInt(delivery.Revision, 10)
+		room.inputStart = connectorchat.StartInputRequest{Kind: "live", DeliveryID: delivery.ID, ExpectedRevision: delivery.Revision}
+		room.inputTransport = &codexInputTransport{room: room, session: room.currentSession()}
+		err = room.executeOwnedInput(ctx)
+		if err == nil {
+			return nil
+		}
+		var failure *localAPIError
+		if !errors.As(err, &failure) {
+			return err
+		}
+		switch failure.code {
+		case "input_not_ready", "revision_conflict", "delivery_already_started":
+			// Retained input can be gathered below at a safe native boundary.
+		case "input_busy", "recipient_paused", "channel_busy":
+			return nil
+		default:
 			return err
 		}
 	}
-	return nil
-}
-
-func (room *localRoom) executeDelivery(ctx context.Context, delivery deliveryDocument) error {
-	body, _ := json.Marshal(map[string]any{"expected_revision": delivery.Revision})
-	var started startDeliveryResponse
-	startCtx, cancelStart := context.WithTimeout(ctx, localRequestTimeout)
-	err := room.request(startCtx, http.MethodPost, "/v1/deliveries/"+url.PathEscape(delivery.ID)+":start", body, nil, &started)
-	cancelStart()
-	if err != nil || started.Disposition != "execute" {
+	var member struct {
+		Status         string `json:"status"`
+		DeliveryPaused bool   `json:"delivery_paused"`
+	}
+	if err := room.request(ctx, http.MethodGet, "/v1/members/"+url.PathEscape(room.Attachment().MemberID), nil, nil, &member); err != nil {
 		return err
 	}
-
-	outcome := nativeQueueOutcome{state: "failed", code: "invalid_delivery", summary: "The connector rejected an invalid Codex delivery before native execution."}
-	if (delivery.MethodID != QueueMethodID && delivery.MethodID != SteerMethodID && delivery.MethodID != StartTurnMethodID) || delivery.ContractVersion != 1 || !emptyJSONObject(delivery.Arguments) {
-		return room.finishDelivery(ctx, started.Delivery, outcome)
+	var observation strings.Builder
+	fmt.Fprintf(&observation, "%d:%s:%t", room.currentSession().generation, member.Status, member.DeliveryPaused)
+	for _, delivery := range page.Deliveries {
+		fmt.Fprintf(&observation, ":%s", delivery.ID)
 	}
-	message, renderErr := renderQueueMessage(started.Message)
-	if renderErr != nil {
-		outcome.code = "invalid_message"
-		outcome.summary = "The connector could not render the Teamup message; no Codex queue process was started."
-		return room.finishDelivery(ctx, started.Delivery, outcome)
+	if room.backlogObservation == observation.String() {
+		return nil
 	}
-	if delivery.MethodID == SteerMethodID || delivery.MethodID == StartTurnMethodID {
-		if room.managedDriver == nil {
-			outcome.code = "native_not_available"
-			outcome.summary = "This Codex connector has no manager-owned native delivery controller; no native effect occurred."
-		} else {
-			outcome = runNativeManaged(ctx, room.managedDriver, delivery.MethodID, started.Delivery.ID, message)
-		}
-	} else {
-		outcome = runNativeQueue(ctx, room.codexBinary, room.Attachment().NativeSubject, message)
+	room.backlogObservation = observation.String()
+	if member.DeliveryPaused || member.Status == "offline" || member.Status == "unavailable" ||
+		(room.managedDriver != nil && member.Status != "idle") {
+		return nil
 	}
-	return room.finishDelivery(ctx, started.Delivery, outcome)
+	key := "backlog-" + uuid.NewString()
+	room.inputKey, room.inputStart = key, connectorchat.StartInputRequest{Kind: "backlog"}
+	room.inputTransport = &codexInputTransport{room: room, session: room.currentSession()}
+	return room.executeOwnedInput(ctx)
 }
 
-func renderQueueMessage(message messageDocument) (string, error) {
-	return connectorchat.RenderDeliveryMessage(message)
+func (room *localRoom) executeOwnedInput(ctx context.Context) error {
+	_, err := room.inputOwner.Execute(ctx, room.inputTransport, room.inputKey, room.inputStart, room.nativeInput)
+	if err == nil {
+		room.inputKey = ""
+		room.lastStatusRefresh = time.Time{}
+	} else {
+		if _, _, pending := room.inputOwner.PendingOperation(); !pending {
+			room.inputKey = ""
+		}
+	}
+	return err
+}
+
+func (room *localRoom) refreshNativeActivity(ctx context.Context) {
+	if room.managedDriver == nil || (!room.lastStatusRefresh.IsZero() && time.Since(room.lastStatusRefresh) < 5*time.Second) {
+		return
+	}
+	room.lastStatusRefresh = time.Now()
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	response, err := room.managedDriver.Execute(probeCtx, "codex/status", "", "")
+	cancel()
+	status := nativeActivity{Status: "unknown"}
+	if err == nil && response.NativeThreadID == room.subject && response.Outcome == "succeeded" && (response.Status == "idle" || response.Status == "busy") {
+		if observed, parseErr := time.Parse(time.RFC3339Nano, response.ObservedAt); parseErr == nil {
+			status.Status, status.ObservedAt = response.Status, &observed
+		}
+	}
+	room.mu.Lock()
+	room.status = status
+	room.mu.Unlock()
+	publishCtx, cancel := context.WithTimeout(ctx, localRequestTimeout)
+	_ = room.request(publishCtx, http.MethodPut, "/v1/session/agent-status", room.agentStatusBody(), nil, nil)
+	cancel()
+}
+
+func (room *localRoom) nativeInput(ctx context.Context, input connectorchat.DeliveryInput, messages []connectorchat.InputMessage) connectorchat.FinishInputRequest {
+	text, err := connectorchat.RenderDeliveryInput(input, messages)
+	if err != nil {
+		return inputNoEffect("failed", "invalid_message", "The complete original input could not be rendered; nothing was submitted.")
+	}
+	priority := input.Kind == "live" && input.Priority == "priority"
+	var priorityResult *connectorchat.PriorityResult
+	if room.managedDriver != nil {
+		if priority {
+			outcome := runNativeManaged(ctx, room.managedDriver, SteerMethodID, input.ID, text)
+			if outcome.state == "succeeded" {
+				return connectorchat.FinishInputRequest{Outcome: "succeeded", Boundary: "steered", NativeCorrelation: &outcome.activeTurnID, PriorityResult: &connectorchat.PriorityResult{Action: "steer", Outcome: "applied"}}
+			}
+			if outcome.state == "outcome_unknown" {
+				return connectorchat.FinishInputRequest{Outcome: "outcome_unknown", Boundary: "unknown", Reason: &connectorchat.Reason{Code: outcome.code, Summary: outcome.summary}, PriorityResult: &connectorchat.PriorityResult{Action: "steer", Outcome: "unknown"}}
+			}
+			priorityResult = &connectorchat.PriorityResult{Action: "steer", Outcome: "not_applied", Reason: &connectorchat.Reason{Code: outcome.code, Summary: outcome.summary}}
+		}
+		outcome := runNativeManaged(ctx, room.managedDriver, StartTurnMethodID, input.ID, text)
+		if outcome.state == "succeeded" {
+			return connectorchat.FinishInputRequest{Outcome: "succeeded", Boundary: "accepted", NativeCorrelation: &outcome.nativeTurnID, PriorityResult: priorityResult}
+		}
+		if outcome.state == "outcome_unknown" {
+			return connectorchat.FinishInputRequest{Outcome: "outcome_unknown", Boundary: "unknown", Reason: &connectorchat.Reason{Code: outcome.code, Summary: outcome.summary}, PriorityResult: priorityResult}
+		}
+		result := inputNoEffect("deferred", outcome.code, outcome.summary)
+		result.PriorityResult = priorityResult
+		return result
+	}
+	outcome := runNativeQueue(ctx, room.codexBinary, room.subject, text)
+	if priority {
+		priorityResult = &connectorchat.PriorityResult{Action: "none", Outcome: "not_attempted", Reason: &connectorchat.Reason{Code: "priority_route_unavailable", Summary: "This BYOC connector supports native queueing, not steering or cancellation."}}
+	}
+	if outcome.state == "succeeded" {
+		return connectorchat.FinishInputRequest{Outcome: "succeeded", Boundary: "native_queue", NativeCorrelation: &outcome.submissionID, PriorityResult: priorityResult}
+	}
+	result := inputNoEffect("deferred", outcome.code, outcome.summary)
+	result.PriorityResult = priorityResult
+	if outcome.state == "outcome_unknown" {
+		result.Outcome, result.Boundary = "outcome_unknown", "unknown"
+	}
+	return result
+}
+
+func inputNoEffect(outcome, code, summary string) connectorchat.FinishInputRequest {
+	return connectorchat.FinishInputRequest{Outcome: outcome, Boundary: "no_input_effect", Reason: &connectorchat.Reason{Code: code, Summary: summary}}
+}
+
+type codexInputTransport struct {
+	room    *localRoom
+	session roomSession
+}
+
+func (transport *codexInputTransport) request(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) error {
+	if transport.room.currentSession().generation != transport.session.generation {
+		return errors.New("Codex input session retired; old native input cannot be repeated")
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, localRequestTimeout)
+	defer cancel()
+	return localRequestHeaders(requestCtx, transport.session.client, method, path, body, transport.session.handle, headers, target)
+}
+func (transport *codexInputTransport) StartInput(ctx context.Context, key string, start connectorchat.StartInputRequest) (connectorchat.StartedInput, error) {
+	body, err := json.Marshal(start)
+	if err != nil {
+		return connectorchat.StartedInput{}, err
+	}
+	var response connectorchat.StartedInput
+	err = transport.request(ctx, http.MethodPost, "/v1/session/delivery-inputs:start", body, map[string]string{"Idempotency-Key": key}, &response)
+	return response, err
+}
+func (transport *codexInputTransport) InputMessages(ctx context.Context, id string, after int64, limit int) (connectorchat.InputMessagePage, error) {
+	var response connectorchat.InputMessagePage
+	err := transport.request(ctx, http.MethodGet, "/v1/delivery-inputs/"+url.PathEscape(id)+"/messages?after_index="+strconv.FormatInt(after, 10)+"&limit="+strconv.Itoa(limit), nil, nil, &response)
+	return response, err
+}
+func (transport *codexInputTransport) FinishInput(ctx context.Context, id string, proof connectorchat.FinishInputRequest) (connectorchat.FinishedInput, error) {
+	body, err := json.Marshal(proof)
+	if err != nil {
+		return connectorchat.FinishedInput{}, err
+	}
+	var response connectorchat.FinishedInput
+	err = transport.request(ctx, http.MethodPost, "/v1/delivery-inputs/"+url.PathEscape(id)+":finish", body, nil, &response)
+	return response, err
 }
 
 type nativeQueueOutcome struct {
@@ -135,6 +283,9 @@ func runNativeQueue(parent context.Context, binary, subject, message string) nat
 	stdout, stderr := &cappedBuffer{limit: maximumQueueOutput}, &cappedBuffer{limit: maximumQueueOutput}
 	command.Stdout, command.Stderr = stdout, stderr
 	if err := command.Start(); err != nil {
+		if errors.Is(err, syscall.E2BIG) {
+			return nativeQueueOutcome{state: "failed", code: "backlog_too_large", summary: "The complete input exceeds this operating system's command argument limit. Nothing was submitted; clear pending input if needed."}
+		}
 		return nativeQueueOutcome{
 			state: "failed", code: "native_not_started",
 			summary: "The Codex queue process could not start; no native queue effect occurred.",
@@ -175,28 +326,6 @@ func parseQueueSuccess(output, subject string) (string, bool) {
 		return "", false
 	}
 	return identifier, true
-}
-
-func (room *localRoom) finishDelivery(parent context.Context, delivery deliveryDocument, outcome nativeQueueOutcome) error {
-	finish := map[string]any{
-		"expected_revision": delivery.Revision, "outcome": outcome.state,
-		"code": outcome.code, "summary": outcome.summary,
-	}
-	if outcome.submissionID != "" {
-		finish["result"] = map[string]any{"queued_submission_id": outcome.submissionID}
-	} else if outcome.activeTurnID != "" && outcome.nativeThreadID != "" {
-		finish["result"] = map[string]any{"native_thread_id": outcome.nativeThreadID, "active_turn_id": outcome.activeTurnID}
-	} else if outcome.nativeTurnID != "" && outcome.nativeThreadID != "" {
-		finish["result"] = map[string]any{"native_thread_id": outcome.nativeThreadID, "native_turn_id": outcome.nativeTurnID}
-	}
-	body, _ := json.Marshal(finish)
-	ctx := parent
-	if parent.Err() != nil {
-		ctx = context.Background()
-	}
-	finishCtx, cancel := context.WithTimeout(ctx, localRequestTimeout)
-	defer cancel()
-	return room.request(finishCtx, http.MethodPost, "/v1/deliveries/"+url.PathEscape(delivery.ID)+":finish", body, nil, nil)
 }
 
 type cappedBuffer struct {

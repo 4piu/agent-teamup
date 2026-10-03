@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
@@ -45,7 +46,9 @@ func (room *Room) Send(ctx context.Context, input connectorchat.SendRequest) (ma
 		return nil, err
 	}
 	var response map[string]any
-	err = room.do(ctx, http.MethodPost, "/v1/messages", body, map[string]string{"Idempotency-Key": key}, &response)
+	sendCtx, cancel := context.WithTimeout(ctx, room.SendTimeout())
+	defer cancel()
+	err = room.do(sendCtx, http.MethodPost, "/v1/messages", body, map[string]string{"Idempotency-Key": key}, &response)
 	if err != nil {
 		return nil, err
 	}
@@ -54,6 +57,16 @@ func (room *Room) Send(ctx context.Context, input connectorchat.SendRequest) (ma
 	}
 	response["idempotency_key"] = key
 	return response, nil
+}
+
+func (room *Room) SendTimeout() time.Duration {
+	room.mu.RLock()
+	defer room.mu.RUnlock()
+	budget := room.sendWait
+	if budget <= 0 {
+		budget = defaultSendWait
+	}
+	return budget + sendTransportMargin
 }
 
 func (room *Room) Acknowledge(ctx context.Context, throughSequence int64) (map[string]any, error) {

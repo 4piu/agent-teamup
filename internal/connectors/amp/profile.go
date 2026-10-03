@@ -17,15 +17,15 @@ import (
 const (
 	AdapterID        = "teamup.amp"
 	AdapterVersion   = "1"
-	SubjectNamespace = "amp/thread-v1"
+	SubjectNamespace = "amp"
 	PinnedVersion    = "0.0.1790152370-gb14497"
 )
 
 var threadIDPattern = regexp.MustCompile(`^T-[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 var deliveryMethods = []copilot.ManagedMethod{
-	{MethodID: "amp/append-message", DisplayLabel: "Queue Amp message", SuccessBoundary: "Amp accepted the message into the exact thread.", ResponseKind: "queued"},
-	{MethodID: "amp/steer-queued", DisplayLabel: "Prefer Amp steering message", SuccessBoundary: "Amp accepted the message with native steer preference; receiver execution is not yet claimed.", ResponseKind: "queued"},
+	{MethodID: "amp/append-message", DisplayLabel: "Queue Amp message", SuccessBoundary: "Amp accepted the message into the exact thread.", ResponseKind: "queued", NativeAction: "queue"},
+	{MethodID: "amp/steer-queued", DisplayLabel: "Prefer Amp steering message", SuccessBoundary: "Amp accepted the message with native steer preference; receiver execution is not yet claimed.", ResponseKind: "queued", NativeAction: "steer"},
 }
 
 func ValidThreadID(value string) bool { return threadIDPattern.MatchString(value) }

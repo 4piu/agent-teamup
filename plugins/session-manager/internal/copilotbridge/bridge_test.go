@@ -55,6 +55,9 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 		t.Fatalf("unbound bridge result = %#v, %v", unbound, err)
 	}
 	controller := &fixturePromptController{sessionID: bridgeSessionID, called: make(chan string, 1)}
+	if err = bridge.SetManagedContext(fixtureManagedContext("copilot")); err != nil {
+		t.Fatal(err)
+	}
 	if err = bridge.Bind(bridgeSessionID, controller); err != nil {
 		t.Fatal(err)
 	}
@@ -106,6 +109,9 @@ func TestCursorBridgeLaunchesCursorManagedPresence(t *testing.T) {
 		defer closeCancel()
 		_ = bridge.Close(closeCtx)
 	})
+	if err = bridge.SetManagedContext(fixtureManagedContext("cursor")); err != nil {
+		t.Fatal(err)
+	}
 	if err = bridge.Bind(bridgeSessionID, &fixturePromptController{sessionID: bridgeSessionID}); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +178,7 @@ func TestDeliveryOutcomeIsAtomicIdempotentAndRejectsConflictingContent(t *testin
 		controller: controller,
 		deliveries: make(map[string]*deliveryExecution),
 	}
-	request := streamFrame{DeliveryID: "del_00000000000000000000000000", Text: "one prompt"}
+	request := streamFrame{InputID: "inp_00000000000000000000000000", Text: "one prompt"}
 	results := make(chan streamFrame, 2)
 	go func() { results <- bridge.deliveryOutcome(context.Background(), request) }()
 	go func() { results <- bridge.deliveryOutcome(context.Background(), request) }()
@@ -186,7 +192,7 @@ func TestDeliveryOutcomeIsAtomicIdempotentAndRejectsConflictingContent(t *testin
 	}
 	close(controller.release)
 	first, second := <-results, <-results
-	conflict := bridge.deliveryOutcome(context.Background(), streamFrame{DeliveryID: request.DeliveryID, Text: "different prompt"})
+	conflict := bridge.deliveryOutcome(context.Background(), streamFrame{InputID: request.InputID, Text: "different prompt"})
 	if first.Outcome != "succeeded" || second.Outcome != "succeeded" {
 		t.Fatalf("same delivery outcomes = %#v, %#v", first, second)
 	}
@@ -283,12 +289,15 @@ if test "$3" = hold; then
   while IFS= read -r line; do
     id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
     kind=$(printf '%s' "$line" | sed -n 's/.*"kind":"\([^"]*\)".*/\1/p')
+    if test "$kind" = native_status; then
+      continue
+    fi
     if test "$kind" = delivery_response; then
       continue
     fi
     if test "$kind" = delivery_enable; then
       if test "${TEAMUP_BRIDGE_FIXTURE_DELIVERY:-}" = 1; then
-        printf '{"kind":"delivery_request","id":91,"delivery_id":"del_00000000000000000000000000","text":"fixture prompt"}\n'
+        printf '{"kind":"delivery_request","id":91,"input_id":"inp_00000000000000000000000000","text":"fixture prompt"}\n'
       fi
       continue
     fi

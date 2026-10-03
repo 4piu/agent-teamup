@@ -20,7 +20,7 @@ const (
 	AdapterID        = "grok-build-acp"
 	PinnedVersion    = "1.0.41"
 	PinnedBuild      = "4220f3b224a6"
-	SubjectNamespace = "grok-build/session-v1"
+	SubjectNamespace = "grok"
 )
 
 var acceptedNotifications = []string{

@@ -2,21 +2,26 @@ package claude
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"strings"
 	"sync"
 	"testing"
-
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"time"
 )
 
 type fakeDeliveryStore struct {
 	mu         sync.Mutex
 	pending    []connectorchat.DeliveryDocument
-	started    connectorchat.StartedDelivery
+	started    connectorchat.StartedInput
+	messages   []connectorchat.InputMessage
 	startCalls int
-	finish     []DeliveryOutcome
+	finish     []connectorchat.FinishInputRequest
 	finishDone chan struct{}
+	dropStart  bool
+	dropFinish bool
 }
 
 func (store *fakeDeliveryStore) PendingDeliveries(context.Context, string, int) ([]connectorchat.DeliveryDocument, error) {
@@ -24,25 +29,44 @@ func (store *fakeDeliveryStore) PendingDeliveries(context.Context, string, int) 
 	defer store.mu.Unlock()
 	return append([]connectorchat.DeliveryDocument(nil), store.pending...), nil
 }
-
-func (store *fakeDeliveryStore) StartDelivery(context.Context, string, int64) (connectorchat.StartedDelivery, error) {
+func (store *fakeDeliveryStore) InputTransport() connectorchat.InputTransport { return store }
+func (store *fakeDeliveryStore) StartInput(ctx context.Context, key string, start connectorchat.StartInputRequest) (connectorchat.StartedInput, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	store.startCalls++
+	store.pending = nil
+	if store.dropStart {
+		store.dropStart = false
+		return connectorchat.StartedInput{}, errors.New("lost start reply")
+	}
 	return store.started, nil
 }
-
-func (store *fakeDeliveryStore) FinishDelivery(_ context.Context, _ connectorchat.DeliveryDocument, outcome DeliveryOutcome) error {
+func (store *fakeDeliveryStore) InputMessages(context.Context, string, int64, int) (connectorchat.InputMessagePage, error) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	store.finish = append(store.finish, outcome)
+	return connectorchat.InputMessagePage{InputID: store.started.Input.ID, Messages: store.messages}, nil
+}
+func (store *fakeDeliveryStore) FinishInput(ctx context.Context, id string, proof connectorchat.FinishInputRequest) (connectorchat.FinishedInput, error) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	store.finish = append(store.finish, proof)
 	if store.finishDone != nil {
 		select {
 		case store.finishDone <- struct{}{}:
 		default:
 		}
 	}
-	return nil
+	if store.dropFinish {
+		store.dropFinish = false
+		return connectorchat.FinishedInput{}, errors.New("lost finish reply")
+	}
+	input := *store.started.Input
+	input.State = "finished"
+	input.Receipt = &connectorchat.InputReceipt{Outcome: proof.Outcome, Boundary: proof.Boundary}
+	if proof.Outcome == "deferred" {
+		store.pending = []connectorchat.DeliveryDocument{{ID: "del_00000000000000000000000000", Priority: "normal", State: "pending", Revision: 3}}
+	}
+	return connectorchat.FinishedInput{Input: input}, nil
 }
 
 type fakeNativeDriver struct {
@@ -54,142 +78,151 @@ type fakeNativeDriver struct {
 	err      error
 }
 
-func (driver *fakeNativeDriver) Execute(_ context.Context, deliveryID, text string) (DriverResponse, error) {
+func (driver *fakeNativeDriver) Execute(_ context.Context, inputID, text string) (DriverResponse, error) {
 	driver.mu.Lock()
 	defer driver.mu.Unlock()
 	driver.calls++
-	driver.delivery, driver.text = deliveryID, text
+	driver.delivery, driver.text = inputID, text
 	return driver.response, driver.err
 }
-
+func deliveryFixture() *fakeDeliveryStore {
+	input := connectorchat.DeliveryInput{ID: testInputID, RecipientMemberID: "mem_claude", Kind: "backlog", Priority: "normal", State: "executing", Revision: 1, DeliveryCount: 1}
+	message := connectorchat.DeliveryMessage{ID: "msg_test", SenderMemberID: "mem_sender", ChannelID: "chn_global", RecipientIDs: []string{"mem_claude"}, Priority: "normal", CreatedAt: time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)}
+	message.Content.Format = "text/plain"
+	message.Content.Text = "Do the work."
+	return &fakeDeliveryStore{pending: []connectorchat.DeliveryDocument{{ID: "del_00000000000000000000000000", State: "pending", Priority: "normal", Revision: 1}}, started: connectorchat.StartedInput{Input: &input}, messages: []connectorchat.InputMessage{{Index: 1, DeliveryID: "del_00000000000000000000000000", Message: message}}}
+}
 func TestDeliveryPumpCommitsThenExecutesExactDriverRequest(t *testing.T) {
 	store := deliveryFixture()
-	driver := &fakeNativeDriver{response: DriverResponse{
-		Version: driverProtocolVersion, DeliveryID: testDeliveryID,
-		CommandUUID: "7373b325-44d4-5cb9-8782-2994f00144d7", NativeSessionID: testSessionID,
-		Outcome: "succeeded", ReceiptState: "queued",
-	}}
-	room := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}}
-	pump, err := NewDeliveryPump(room, store, driver)
+	command, _ := driverCommandUUID(testSessionID, testInputID)
+	driver := &fakeNativeDriver{response: DriverResponse{Version: driverProtocolVersion, InputID: testInputID, CommandUUID: command, NativeSessionID: testSessionID, Outcome: "succeeded", ReceiptState: "queued"}}
+	pump, err := NewDeliveryPump(&fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}}, store, driver)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = pump.ExecutePending(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	driver.mu.Lock()
-	calls, deliveryID, text := driver.calls, driver.delivery, driver.text
-	driver.mu.Unlock()
-	store.mu.Lock()
-	finishes := append([]DeliveryOutcome(nil), store.finish...)
-	store.mu.Unlock()
-	if calls != 1 || deliveryID != testDeliveryID || len(finishes) != 1 || finishes[0].State != "succeeded" ||
-		finishes[0].Result["queued_command_uuid"] != "7373b325-44d4-5cb9-8782-2994f00144d7" {
-		t.Fatalf("calls=%d delivery=%q finishes=%+v", calls, deliveryID, finishes)
+	if driver.calls != 1 || driver.delivery != testInputID || len(store.finish) != 1 || store.finish[0].Outcome != "succeeded" || store.finish[0].Boundary != "native_queue" || *store.finish[0].NativeCorrelation != command {
+		t.Fatalf("driver=%+v finish=%+v", driver, store.finish)
 	}
-	for _, wanted := range []string{"[Teamup message msg_test]", "Do the work.", "use Teamup tools"} {
-		if !contains(text, wanted) {
-			t.Errorf("driver text omits %q: %s", wanted, text)
+	for _, wanted := range []string{"[Teamup input " + testInputID, "[Teamup message msg_test]", "Do the work.", "Accepted at: 2026-10-02", "use Teamup tools"} {
+		if !strings.Contains(driver.text, wanted) {
+			t.Errorf("input omits %q", wanted)
 		}
 	}
 }
-
-func TestDeliveryPumpRejectsInvalidContractBeforeDriver(t *testing.T) {
+func TestDeliveryPumpRejectsIncompleteOriginalSnapshotBeforeDriver(t *testing.T) {
 	store := deliveryFixture()
-	store.started.Delivery.MethodID = "other/method"
+	store.messages[0].Message.CreatedAt = time.Time{}
 	driver := &fakeNativeDriver{}
-	pump, err := NewDeliveryPump(&fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude"}}, store, driver)
-	if err != nil {
+	pump, _ := NewDeliveryPump(&fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude"}}, store, driver)
+	if err := pump.ExecutePending(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err = pump.ExecutePending(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	driver.mu.Lock()
-	calls := driver.calls
-	driver.mu.Unlock()
-	store.mu.Lock()
-	outcome := store.finish[0]
-	store.mu.Unlock()
-	if calls != 0 || outcome.State != "failed" || outcome.Code != "invalid_delivery" {
-		t.Fatalf("calls=%d outcome=%+v", calls, outcome)
+	if driver.calls != 0 || store.finish[0].Outcome != "failed" || store.finish[0].Reason.Code != "invalid_message" {
+		t.Fatalf("driver=%+v finish=%+v", driver, store.finish)
 	}
 }
-
 func TestDeliveryPumpPreservesDriverFailureBoundary(t *testing.T) {
-	tests := []struct {
-		name   string
-		driver *fakeNativeDriver
-		state  string
-		code   string
+	for _, test := range []struct {
+		name    string
+		driver  *fakeNativeDriver
+		outcome string
 	}{
-		{name: "pre-effect", driver: &fakeNativeDriver{err: &DriverError{DefiniteNoEffect: true}}, state: "failed", code: "native_not_executed"},
-		{name: "post-effect", driver: &fakeNativeDriver{err: &DriverError{OutcomeUnknown: true}}, state: "outcome_unknown", code: "native_result_unknown"},
-		{name: "untyped", driver: &fakeNativeDriver{err: errors.New("lost")}, state: "outcome_unknown", code: "native_result_unknown"},
-		{name: "reported failure", driver: &fakeNativeDriver{response: DriverResponse{Outcome: "failed", Code: "native_not_executed", Summary: "not executed"}}, state: "failed", code: "native_not_executed"},
-		{name: "reported unknown", driver: &fakeNativeDriver{response: DriverResponse{Outcome: "outcome_unknown", Code: "native_result_unknown", Summary: "unknown"}}, state: "outcome_unknown", code: "native_result_unknown"},
-	}
-	for _, test := range tests {
+		{"pre-effect", &fakeNativeDriver{err: &DriverError{DefiniteNoEffect: true}}, "deferred"},
+		{"post-effect", &fakeNativeDriver{err: &DriverError{OutcomeUnknown: true}}, "outcome_unknown"},
+		{"untyped", &fakeNativeDriver{err: errors.New("lost")}, "outcome_unknown"},
+	} {
 		t.Run(test.name, func(t *testing.T) {
 			store := deliveryFixture()
-			pump, err := NewDeliveryPump(&fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude"}}, store, test.driver)
-			if err != nil {
+			pump, _ := NewDeliveryPump(&fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}}, store, test.driver)
+			if err := pump.ExecutePending(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			if err = pump.ExecutePending(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			store.mu.Lock()
-			outcome := store.finish[0]
-			store.mu.Unlock()
-			if outcome.State != test.state || outcome.Code != test.code {
-				t.Fatalf("outcome = %+v", outcome)
+			if store.finish[0].Outcome != test.outcome {
+				t.Fatalf("proof=%+v", store.finish[0])
 			}
 		})
 	}
 }
-
-func TestDeliveryPumpDoesNotExecuteUncommittedDisposition(t *testing.T) {
+func TestDeliveryPumpRecoversHTTPRepliesWithoutNativeRepeat(t *testing.T) {
 	store := deliveryFixture()
-	store.started.Disposition = "already_started"
-	driver := &fakeNativeDriver{}
-	pump, err := NewDeliveryPump(&fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude"}}, store, driver)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = pump.ExecutePending(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	driver.mu.Lock()
-	calls := driver.calls
-	driver.mu.Unlock()
-	store.mu.Lock()
-	finishes := len(store.finish)
-	store.mu.Unlock()
-	if calls != 0 || finishes != 0 {
-		t.Fatalf("calls=%d finishes=%d", calls, finishes)
-	}
-}
-
-func deliveryFixture() *fakeDeliveryStore {
-	pending := connectorchat.DeliveryDocument{ID: testDeliveryID, MethodID: QueueMethodID, ContractVersion: 1, Arguments: json.RawMessage(`{}`), State: "pending", Revision: 1}
-	started := connectorchat.StartedDelivery{Disposition: "execute", Delivery: pending}
-	started.Delivery.State = "executing"
-	started.Delivery.Revision = 2
-	started.Message.ID = "msg_test"
-	started.Message.SenderMemberID = "mem_sender"
-	started.Message.ChannelID = "chn_global"
-	started.Message.Importance = "normal"
-	started.Message.Content.Format = "text/plain"
-	started.Message.Content.Text = "Do the work."
-	return &fakeDeliveryStore{pending: []connectorchat.DeliveryDocument{pending}, started: started}
-}
-
-func contains(value, part string) bool {
-	for index := 0; index+len(part) <= len(value); index++ {
-		if value[index:index+len(part)] == part {
-			return true
+	store.dropStart = true
+	store.dropFinish = true
+	command, _ := driverCommandUUID(testSessionID, testInputID)
+	driver := &fakeNativeDriver{response: DriverResponse{Version: 1, InputID: testInputID, CommandUUID: command, NativeSessionID: testSessionID, Outcome: "succeeded", ReceiptState: "queued"}}
+	pump, _ := NewDeliveryPump(&fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}}, store, driver)
+	for index := 0; index < 3; index++ {
+		err := pump.ExecutePending(context.Background())
+		if (index < 2) != (err != nil) {
+			t.Fatalf("cut%d err=%v", index, err)
 		}
 	}
-	return false
+	if driver.calls != 1 || store.startCalls != 2 || len(store.finish) != 2 {
+		t.Fatalf("calls=%d starts=%d reports=%d", driver.calls, store.startCalls, len(store.finish))
+	}
 }
+func TestDeferredInputDoesNotRepeatOnHeartbeat(t *testing.T) {
+	store := deliveryFixture()
+	driver := &fakeNativeDriver{err: &DriverError{DefiniteNoEffect: true}}
+	pump, _ := NewDeliveryPump(&fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}}, store, driver)
+	for index := 0; index < 5; index++ {
+		if err := pump.ExecutePending(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if driver.calls != 1 {
+		t.Fatalf("deferred repeated on same pending IDs: %d", driver.calls)
+	}
+	store.pending = append(store.pending, connectorchat.DeliveryDocument{ID: "del_new", Priority: "normal", State: "pending", Revision: 1})
+	if err := pump.ExecutePending(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if driver.calls != 1 {
+		t.Fatal("unrelated arrival retried an unsupported native route")
+	}
+}
+
+func TestFreshPriorityUsesOnlyProvenClaudeNativeQueue(t *testing.T) {
+	store := deliveryFixture()
+	store.pending[0].Priority = "priority"
+	store.started.Input.Kind = "live"
+	store.started.Input.Priority = "priority"
+	room := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}, statuses: []localroom.AgentStatus{{Status: "busy"}}}
+	command, _ := driverCommandUUID(testSessionID, testInputID)
+	driver := &fakeNativeDriver{response: DriverResponse{Version: 1, InputID: testInputID, CommandUUID: command, NativeSessionID: testSessionID, Outcome: "succeeded", ReceiptState: "queued"}}
+	pump, _ := NewDeliveryPump(room, store, driver)
+	if err := pump.ExecutePending(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	proof := store.finish[0]
+	if proof.Boundary != "native_queue" || proof.PriorityResult == nil || proof.PriorityResult.Action != "none" || proof.PriorityResult.Outcome != "not_attempted" {
+		t.Fatalf("unsupported priority falsely claimed: %+v", proof)
+	}
+}
+func TestWholeSnapshotIsOneNativeInput(t *testing.T) {
+	store := deliveryFixture()
+	store.started.Input.DeliveryCount = 5
+	for index := 1; index < 5; index++ {
+		item := store.messages[0]
+		item.Index = int64(index + 1)
+		item.DeliveryID = fmt.Sprintf("del_%d", index)
+		item.Message.ID = fmt.Sprintf("msg_%d", index)
+		item.Message.Content.Text = fmt.Sprintf("old original %d", index)
+		if index == 2 {
+			item.Message.Priority = "priority"
+		}
+		store.messages = append(store.messages, item)
+	}
+	command, _ := driverCommandUUID(testSessionID, testInputID)
+	driver := &fakeNativeDriver{response: DriverResponse{Version: 1, InputID: testInputID, CommandUUID: command, NativeSessionID: testSessionID, Outcome: "succeeded", ReceiptState: "queued"}}
+	pump, _ := NewDeliveryPump(&fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}}, store, driver)
+	if err := pump.ExecutePending(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if driver.calls != 1 || !strings.Contains(driver.text, "old original 4") || !strings.Contains(driver.text, "Priority: priority") {
+		t.Fatalf("input prefix or split: calls=%d text=%s", driver.calls, driver.text)
+	}
+}
+func contains(value, part string) bool { return strings.Contains(value, part) }

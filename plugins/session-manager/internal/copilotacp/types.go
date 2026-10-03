@@ -11,7 +11,7 @@ import (
 const (
 	AdapterID        = "copilot-acp"
 	PinnedVersion    = "1.0.86"
-	SubjectNamespace = "copilot/session-v1"
+	SubjectNamespace = "copilot"
 )
 
 type ErrorKind string

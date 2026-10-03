@@ -45,11 +45,11 @@ func TestCompatibilityDriverRequiresExactHookReceipt(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		response, executeErr := driver.Execute(context.Background(), testDeliveryID, "Do the exact task.")
+		response, executeErr := driver.Execute(context.Background(), testInputID, "Do the exact task.")
 		done <- result{response: response, err: executeErr}
 	}()
 	prompt := <-submitter.prompts
-	if !strings.Contains(prompt, testDeliveryID) || driver.ObserveUserPrompt(otherSessionID, prompt) ||
+	if !strings.Contains(prompt, testInputID) || driver.ObserveUserPrompt(otherSessionID, prompt) ||
 		driver.ObserveUserPrompt(testSessionID, prompt+" changed") {
 		t.Fatalf("unexpected envelope/receipt acceptance: %q", prompt)
 	}
@@ -58,7 +58,7 @@ func TestCompatibilityDriverRequiresExactHookReceipt(t *testing.T) {
 	}
 	completed := <-done
 	if completed.err != nil || completed.response.Outcome != "succeeded" || completed.response.ReceiptState != "user_prompt_submit" ||
-		completed.response.DeliveryID != testDeliveryID || completed.response.NativeSessionID != testSessionID {
+		completed.response.InputID != testInputID || completed.response.NativeSessionID != testSessionID {
 		t.Fatalf("completed = %+v", completed)
 	}
 }
@@ -73,7 +73,7 @@ func TestCompatibilityDriverAcceptsExactDocumentedPasteWrapper(t *testing.T) {
 	driver.SetIdle(true)
 	done := make(chan error, 1)
 	go func() {
-		_, executeErr := driver.Execute(context.Background(), testDeliveryID, "Do the exact task.")
+		_, executeErr := driver.Execute(context.Background(), testInputID, "Do the exact task.")
 		done <- executeErr
 	}()
 	prompt := <-submitter.prompts
@@ -109,7 +109,7 @@ func TestCompatibilityDriverPreservesTerminalEffectBoundary(t *testing.T) {
 			if test.waitForHook {
 				driver.timeout = time.Millisecond
 			}
-			_, executeErr := driver.Execute(context.Background(), testDeliveryID, "Do the task.")
+			_, executeErr := driver.Execute(context.Background(), testInputID, "Do the task.")
 			var failure *DriverError
 			if !errors.As(executeErr, &failure) || failure.DefiniteNoEffect != test.definite || failure.OutcomeUnknown != test.unknown {
 				t.Fatalf("error = %#v", executeErr)
@@ -120,8 +120,6 @@ func TestCompatibilityDriverPreservesTerminalEffectBoundary(t *testing.T) {
 
 func TestCompatibilityDeliveryPumpReportsHookReceipt(t *testing.T) {
 	store := deliveryFixture()
-	store.started.Delivery.MethodID = CompatibilityMethodID
-	store.pending[0].MethodID = CompatibilityMethodID
 	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
 	driver, err := NewCompatibilityDriver(testSessionID, submitter)
 	if err != nil {
@@ -145,8 +143,7 @@ func TestCompatibilityDeliveryPumpReportsHookReceipt(t *testing.T) {
 	store.mu.Lock()
 	outcome := store.finish[0]
 	store.mu.Unlock()
-	if outcome.State != "succeeded" || outcome.Code != "compatibility_prompt_observed" ||
-		outcome.Result["observed_delivery_id"] != testDeliveryID || outcome.Result["native_session_id"] != testSessionID {
+	if outcome.Outcome != "succeeded" || outcome.Boundary != "accepted" || outcome.NativeCorrelation == nil || *outcome.NativeCorrelation != testInputID {
 		t.Fatalf("outcome = %+v", outcome)
 	}
 }
@@ -160,7 +157,7 @@ func TestCompatibilityDriverWaitsForIdleBeforeTerminalEffect(t *testing.T) {
 	driver.timeout = time.Second
 	done := make(chan error, 1)
 	go func() {
-		_, executeErr := driver.Execute(context.Background(), testDeliveryID, "Wait until idle.")
+		_, executeErr := driver.Execute(context.Background(), testInputID, "Wait until idle.")
 		done <- executeErr
 	}()
 	select {
@@ -188,7 +185,7 @@ func TestSessionMessageDriverSubmitsWhileWorkingAndNeedsExactHook(t *testing.T) 
 	driver.SetIdle(false)
 	done := make(chan error, 1)
 	go func() {
-		_, executeErr := driver.Execute(context.Background(), testDeliveryID, "Native active-turn message.")
+		_, executeErr := driver.Execute(context.Background(), testInputID, "Native active-turn message.")
 		done <- executeErr
 	}()
 	prompt := <-submitter.prompts
@@ -204,7 +201,7 @@ func TestSessionMessageDriverSubmitsWhileWorkingAndNeedsExactHook(t *testing.T) 
 }
 
 func TestCompatibilityPromptMatchesDocumentedPasteWrapperOnly(t *testing.T) {
-	expected := "<teamup_delivery id=\"del_123\">\nDo it.\n</teamup_delivery>"
+	expected := "<teamup_input id=\"inp_123\">\nDo it.\n</teamup_input>"
 	for _, observed := range []string{
 		expected,
 		"<pasted_content id=\"1a2f\">\n" + expected + "\n</pasted_content id=\"1a2f\">",

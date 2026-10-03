@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	testBinding  = "bnd_0123456789abcdef0123456789abcdef"
-	testSession  = "123e4567-e89b-12d3-a456-426614174000"
-	testDelivery = "del_00000000000000000000000000"
+	testBinding = "bnd_0123456789abcdef0123456789abcdef"
+	testSession = "123e4567-e89b-12d3-a456-426614174000"
+	testInput   = "inp_00000000000000000000000000"
 )
 
 type fakeController struct {
@@ -47,19 +47,19 @@ func (control *fakeController) Submit(ctx context.Context, _, _ string) (claude.
 }
 
 func TestCommandUUIDIsStableAndDomainSeparated(t *testing.T) {
-	got, err := CommandUUID(testSession, testDelivery)
+	got, err := CommandUUID(testSession, testInput)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "7373b325-44d4-5cb9-8782-2994f00144d7"
+	const want = "e643265a-95d9-53e8-8454-5f03168e2125"
 	if got != want {
 		t.Fatalf("CommandUUID = %q, want %q", got, want)
 	}
-	other, err := CommandUUID(testSession, "del_00000000000000000000000004")
+	other, err := CommandUUID(testSession, "inp_00000000000000000000000004")
 	if err != nil || other == got {
 		t.Fatalf("other CommandUUID = %q, %v", other, err)
 	}
-	if _, err = CommandUUID(testSession, "del_bad"); err == nil {
+	if _, err = CommandUUID(testSession, "inp_bad"); err == nil {
 		t.Fatal("invalid delivery ID accepted")
 	}
 }
@@ -72,7 +72,7 @@ func TestExecuteRequiresExactBindingSessionAndDerivedCommand(t *testing.T) {
 		"version":  func(request *Request) { request.Version++ },
 		"binding":  func(request *Request) { request.BindingID = "bnd_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
 		"session":  func(request *Request) { request.NativeSessionID = "223e4567-e89b-12d3-a456-426614174000" },
-		"delivery": func(request *Request) { request.DeliveryID = "del_bad" },
+		"delivery": func(request *Request) { request.InputID = "inp_bad" },
 		"command":  func(request *Request) { request.CommandUUID = "223e4567-e89b-12d3-a456-426614174000" },
 		"text":     func(request *Request) { request.Text = "" },
 	} {
@@ -206,10 +206,10 @@ func newTestDriver(t *testing.T, control Controller) *Driver {
 
 func testRequest(t *testing.T) Request {
 	t.Helper()
-	command, err := CommandUUID(testSession, testDelivery)
+	command, err := CommandUUID(testSession, testInput)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return Request{Version: ProtocolVersion, BindingID: testBinding, NativeSessionID: testSession,
-		DeliveryID: testDelivery, CommandUUID: command, Text: "Do the work."}
+		InputID: testInput, CommandUUID: command, Text: "Do the work."}
 }

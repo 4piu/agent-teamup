@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -58,7 +59,7 @@ type streamFrame struct {
 	Input         json.RawMessage `json:"input,omitempty"`
 	Result        json.RawMessage `json:"result,omitempty"`
 	Error         string          `json:"error,omitempty"`
-	DeliveryID    string          `json:"delivery_id,omitempty"`
+	InputID       string          `json:"input_id,omitempty"`
 	Text          string          `json:"text,omitempty"`
 	Outcome       string          `json:"outcome,omitempty"`
 	Code          string          `json:"code,omitempty"`
@@ -66,6 +67,8 @@ type streamFrame struct {
 	StopReason    string          `json:"stop_reason,omitempty"`
 	MemberID      string          `json:"member_id,omitempty"`
 	NativeSubject string          `json:"native_subject,omitempty"`
+	Status        string          `json:"status,omitempty"`
+	ObservedAt    string          `json:"observed_at,omitempty"`
 }
 
 type deliveryExecution struct {
@@ -85,24 +88,26 @@ type Bridge struct {
 	connectorName string
 	displayName   string
 
-	mu         sync.RWMutex
-	sessionID  string
-	attach     chan AttachEvidence
-	done       chan struct{}
-	serveErr   error
-	holdErr    error
-	hold       *exec.Cmd
-	holdCancel context.CancelFunc
-	holdDone   chan struct{}
-	holdInput  io.WriteCloser
-	writeMu    sync.Mutex
-	rpcMu      sync.Mutex
-	nextRPC    uint64
-	pending    map[uint64]chan streamFrame
-	controller PromptController
-	deliveryMu sync.Mutex
-	deliveries map[string]*deliveryExecution
-	closeOnce  sync.Once
+	mu             sync.RWMutex
+	sessionID      string
+	attach         chan AttachEvidence
+	done           chan struct{}
+	serveErr       error
+	holdErr        error
+	hold           *exec.Cmd
+	holdCancel     context.CancelFunc
+	holdDone       chan struct{}
+	holdInput      io.WriteCloser
+	writeMu        sync.Mutex
+	rpcMu          sync.Mutex
+	nextRPC        uint64
+	pending        map[uint64]chan streamFrame
+	controller     PromptController
+	managedContext *teamup.ManagedContext
+	deliveryMu     sync.Mutex
+	deliveries     map[string]*deliveryExecution
+	closeOnce      sync.Once
+	statusOnce     sync.Once
 }
 
 type emptyInput struct{}
@@ -114,40 +119,28 @@ type historyInput struct {
 	SenderMemberID     string `json:"sender_member_id,omitempty"`
 	RecipientMemberID  string `json:"recipient_member_id,omitempty"`
 	ReplyToMessageID   string `json:"reply_to_message_id,omitempty"`
-	Importance         string `json:"importance,omitempty"`
 }
 type inboxInput struct {
 	AfterSequence      *int64 `json:"after_sequence,omitempty"`
 	AtOrBeforeSequence *int64 `json:"at_or_before_sequence,omitempty"`
 	Limit              int    `json:"limit,omitempty"`
 }
-type deliveryInput struct {
-	MethodID        string         `json:"method_id"`
-	ContractVersion int64          `json:"contract_version"`
-	Arguments       map[string]any `json:"arguments"`
-}
 type sendInput struct {
-	IdempotencyKey     string         `json:"idempotency_key"`
-	ChannelID          string         `json:"channel_id"`
-	RecipientMemberIDs []string       `json:"recipient_member_ids"`
-	Text               string         `json:"text"`
-	Format             string         `json:"format,omitempty"`
-	Importance         string         `json:"importance,omitempty"`
-	CorrelationID      string         `json:"correlation_id,omitempty"`
-	AllowOfflineAgent  bool           `json:"allow_offline_agent,omitempty"`
-	Delivery           *deliveryInput `json:"delivery,omitempty"`
+	IdempotencyKey     string   `json:"idempotency_key"`
+	ChannelID          string   `json:"channel_id"`
+	RecipientMemberIDs []string `json:"recipient_member_ids"`
+	Text               string   `json:"text"`
+	Format             string   `json:"format,omitempty"`
+	Priority           string   `json:"priority,omitempty"`
 }
 type replyInput struct {
-	IdempotencyKey     string         `json:"idempotency_key"`
-	MessageID          string         `json:"message_id"`
-	ChannelID          string         `json:"channel_id"`
-	RecipientMemberIDs []string       `json:"recipient_member_ids"`
-	Text               string         `json:"text"`
-	Format             string         `json:"format,omitempty"`
-	Importance         string         `json:"importance,omitempty"`
-	CorrelationID      string         `json:"correlation_id,omitempty"`
-	AllowOfflineAgent  bool           `json:"allow_offline_agent,omitempty"`
-	Delivery           *deliveryInput `json:"delivery,omitempty"`
+	IdempotencyKey     string   `json:"idempotency_key"`
+	MessageID          string   `json:"message_id"`
+	ChannelID          string   `json:"channel_id"`
+	RecipientMemberIDs []string `json:"recipient_member_ids"`
+	Text               string   `json:"text"`
+	Format             string   `json:"format,omitempty"`
+	Priority           string   `json:"priority,omitempty"`
 }
 type acknowledgeInput struct {
 	ThroughSequence int64 `json:"through_sequence"`
@@ -242,7 +235,26 @@ func (bridge *Bridge) MCPServer() copilotacp.MCPServer {
 	}
 }
 
+func (bridge *Bridge) SetManagedContext(value teamup.ManagedContext) error {
+	if value.SessionHandle == "" || value.SubjectNamespace == "" || value.SubjectValue == "" || value.Owner.ControlMode != "managed" || value.Owner.BindingID == "" || value.Owner.AcquisitionID == "" || value.Owner.Revision < 1 {
+		return errors.New("invalid managed ACP bootstrap context")
+	}
+	bridge.mu.Lock()
+	defer bridge.mu.Unlock()
+	if bridge.sessionID != "" {
+		return errors.New("managed ACP bootstrap must be installed before binding")
+	}
+	bridge.managedContext = &value
+	return nil
+}
+
 func (bridge *Bridge) Bind(sessionID string, controller PromptController) error {
+	bridge.mu.RLock()
+	managed := bridge.managedContext
+	bridge.mu.RUnlock()
+	if managed == nil || managed.SubjectValue != sessionID {
+		return errors.New("managed ACP acquisition is not armed for room attachment")
+	}
 	if !copilotacp.ValidSessionID(sessionID) {
 		return errors.New("exact managed ACP session ID is required")
 	}
@@ -284,10 +296,54 @@ func (bridge *Bridge) EnableDeliveries() error {
 	if !bound {
 		return errors.New("managed ACP bridge is not bound")
 	}
+	if err := bridge.publishNativeStatus(); err != nil {
+		return err
+	}
+	bridge.statusOnce.Do(func() { go bridge.observeNativeActivity() })
 	return bridge.writeFrame(streamFrame{Kind: "delivery_enable"})
 }
 
+func (bridge *Bridge) publishNativeStatus() error {
+	bridge.mu.RLock()
+	controller := bridge.controller
+	bridge.mu.RUnlock()
+	status, observed := "unknown", ""
+	closed := false
+	if lifecycle, ok := controller.(interface{ Done() <-chan struct{} }); ok {
+		select {
+		case <-lifecycle.Done():
+			closed = true
+		default:
+		}
+	}
+	if activity, ok := controller.(interface{ Idle() bool }); ok && !closed {
+		status = "busy"
+		if activity.Idle() {
+			status = "idle"
+		}
+		observed = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	return bridge.writeFrame(streamFrame{Kind: "native_status", Status: status, ObservedAt: observed})
+}
+
 func (bridge *Bridge) Done() <-chan struct{} { return bridge.done }
+
+func (bridge *Bridge) observeNativeActivity() {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-bridge.holdDone:
+			return
+		case <-bridge.done:
+			return
+		case <-ticker.C:
+			if err := bridge.publishNativeStatus(); err != nil {
+				return
+			}
+		}
+	}
+}
 
 func (bridge *Bridge) Close(ctx context.Context) error {
 	bridge.closeOnce.Do(func() {
@@ -337,6 +393,12 @@ func (bridge *Bridge) startHold(sessionID string) error {
 	command := exec.CommandContext(holdCtx, bridge.teamup, "connector", bridge.connectorName, "hold", "--session-id", sessionID)
 	command.Dir = bridge.directory
 	command.Env = replaceEnvironment(bridge.environment, "PWD", bridge.directory)
+	encodedContext, err := json.Marshal(bridge.managedContext)
+	if err != nil {
+		cancel()
+		return errors.New("encode private managed ACP bootstrap context")
+	}
+	command.Env = replaceEnvironment(command.Env, "TEAMUP_MANAGED_CONTEXT", string(encodedContext))
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	stdout, err := command.StdoutPipe()
 	if err != nil {
@@ -356,20 +418,16 @@ func (bridge *Bridge) startHold(sessionID string) error {
 		return err
 	}
 	bridge.hold, bridge.holdCancel, bridge.holdInput = command, cancel, stdin
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 32<<10), maximumToolOutput+(64<<10))
+	reader := bufio.NewReader(stdout)
 	ready := make(chan error, 1)
 	go func() {
-		if !scanner.Scan() {
-			if scanErr := scanner.Err(); scanErr != nil {
-				ready <- scanErr
-			} else {
-				ready <- errors.New("managed ACP presence exited before readiness")
-			}
+		line, readErr := reader.ReadBytes('\n')
+		if readErr != nil {
+			ready <- errors.New("managed ACP presence exited before readiness")
 			return
 		}
 		var frame streamFrame
-		if json.Unmarshal(scanner.Bytes(), &frame) != nil || frame.Kind != "ready" || frame.NativeSubject != sessionID || frame.MemberID == "" {
+		if len(line) > 64<<10 || json.Unmarshal(line, &frame) != nil || frame.Kind != "ready" || frame.NativeSubject != sessionID || frame.MemberID == "" {
 			ready <- errors.New("managed ACP presence returned invalid identity evidence")
 			return
 		}
@@ -390,7 +448,7 @@ func (bridge *Bridge) startHold(sessionID string) error {
 		}
 		return err
 	}
-	go bridge.readHold(holdCtx, scanner)
+	go bridge.readHold(holdCtx, reader)
 	go func() {
 		waitErr := command.Wait()
 		bridge.mu.Lock()
@@ -404,7 +462,7 @@ func (bridge *Bridge) startHold(sessionID string) error {
 	return nil
 }
 
-func (bridge *Bridge) readHold(ctx context.Context, scanner *bufio.Scanner) {
+func (bridge *Bridge) readHold(ctx context.Context, reader *bufio.Reader) {
 	protocolFailure := false
 	defer func() {
 		if !protocolFailure {
@@ -417,14 +475,23 @@ func (bridge *Bridge) readHold(ctx context.Context, scanner *bufio.Scanner) {
 			cancel()
 		}
 	}()
-	for scanner.Scan() {
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		if readErr != nil {
+			protocolFailure = !errors.Is(readErr, io.EOF) || len(line) != 0
+			return
+		}
 		var frame streamFrame
-		if json.Unmarshal(scanner.Bytes(), &frame) != nil || frame.ID == 0 {
+		if json.Unmarshal(line, &frame) != nil || frame.ID == 0 {
 			protocolFailure = true
 			return
 		}
 		switch frame.Kind {
 		case "tool_response":
+			if len(frame.Result) > maximumToolOutput || len(frame.Error) > maximumToolError {
+				protocolFailure = true
+				return
+			}
 			bridge.rpcMu.Lock()
 			response := bridge.pending[frame.ID]
 			bridge.rpcMu.Unlock()
@@ -436,7 +503,7 @@ func (bridge *Bridge) readHold(ctx context.Context, scanner *bufio.Scanner) {
 			default:
 			}
 		case "delivery_request":
-			if frame.DeliveryID == "" || len(frame.DeliveryID) > 128 || frame.Text == "" || len(frame.Text) > 16<<10 {
+			if frame.InputID == "" || len(frame.InputID) > 128 || frame.Text == "" {
 				_ = bridge.writeFrame(streamFrame{Kind: "delivery_response", ID: frame.ID, Outcome: "failed", Code: "invalid_request", Summary: "The private " + bridge.displayName + " prompt request was invalid."})
 				continue
 			}
@@ -446,19 +513,18 @@ func (bridge *Bridge) readHold(ctx context.Context, scanner *bufio.Scanner) {
 			return
 		}
 	}
-	protocolFailure = scanner.Err() != nil
 }
 
 func (bridge *Bridge) executeDelivery(ctx context.Context, request streamFrame) {
 	response := bridge.deliveryOutcome(ctx, request)
-	response.Kind, response.ID, response.DeliveryID = "delivery_response", request.ID, request.DeliveryID
+	response.Kind, response.ID, response.InputID = "delivery_response", request.ID, request.InputID
 	_ = bridge.writeFrame(response)
 }
 
 func (bridge *Bridge) deliveryOutcome(ctx context.Context, request streamFrame) streamFrame {
 	digest := sha256.Sum256([]byte(request.Text))
 	bridge.deliveryMu.Lock()
-	if existing := bridge.deliveries[request.DeliveryID]; existing != nil {
+	if existing := bridge.deliveries[request.InputID]; existing != nil {
 		if existing.digest != digest {
 			bridge.deliveryMu.Unlock()
 			return streamFrame{Outcome: "failed", Code: "delivery_conflict", Summary: "The delivery ID was already used for different prompt content; the conflicting prompt was not executed."}
@@ -476,7 +542,7 @@ func (bridge *Bridge) deliveryOutcome(ctx context.Context, request streamFrame) 
 		}
 	}
 	execution := &deliveryExecution{digest: digest, done: make(chan struct{})}
-	bridge.deliveries[request.DeliveryID] = execution
+	bridge.deliveries[request.InputID] = execution
 	bridge.deliveryMu.Unlock()
 
 	response := bridge.executePrompt(ctx, request.Text)
@@ -497,6 +563,7 @@ func (bridge *Bridge) executePrompt(ctx context.Context, text string) streamFram
 		return response
 	}
 	result, err := controller.Prompt(ctx, sessionID, text)
+	_ = bridge.publishNativeStatus()
 	if err != nil {
 		if native, ok := copilotacp.AsControllerError(err); ok && native.DefiniteNoEffect && !native.OutcomeUnknown {
 			response.Outcome, response.Code, response.Summary = "failed", "native_not_executed", bridge.displayName+" rejected the prompt before native execution."

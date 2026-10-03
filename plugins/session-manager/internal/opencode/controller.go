@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"io"
 	"net/http"
 	"net/url"
@@ -29,7 +30,7 @@ import (
 const (
 	PinnedVersion       = "2.0.10"
 	AdapterID           = "opencode-service"
-	SubjectNamespace    = "opencode-session-v1"
+	SubjectNamespace    = "opencode"
 	maximumStartupBytes = 4 << 10
 	maximumResponse     = 1 << 20
 	maximumCatalog      = 8 << 20
@@ -390,11 +391,14 @@ func (controller *Controller) SwitchModel(ctx context.Context, sessionID string,
 	return observed, nil
 }
 
-func (controller *Controller) Attach(ctx context.Context, sessionID string) (Attachment, error) {
+func (controller *Controller) AttachManaged(ctx context.Context, sessionID string, managed teamup.ManagedContext) (Attachment, error) {
+	if managed.SubjectNamespace != SubjectNamespace || managed.SubjectValue != sessionID || managed.SessionHandle == "" || managed.Owner.ControlMode != "managed" || managed.Owner.Revision < 1 {
+		return Attachment{}, errors.New("invalid managed OpenCode bootstrap context")
+	}
 	if !sessionIDPattern.MatchString(sessionID) {
 		return Attachment{}, errors.New("exact OpenCode session ID is required")
 	}
-	body := map[string]any{"input": map[string]any{"token": controller.managerToken, "session_id": sessionID}}
+	body := map[string]any{"input": map[string]any{"token": controller.managerToken, "session_id": sessionID, "managed_context": managed}}
 	var response struct {
 		Output Attachment `json:"output"`
 	}

@@ -3,6 +3,23 @@
 // or delivery execution policy.
 package connectorchat
 
+import "time"
+
+// Member is the ordinary roster projection shared by the API and agent tools.
+// Activity, room membership, delivery Pause, and controller mode are independent.
+type Member struct {
+	ID             string     `json:"id"`
+	Kind           string     `json:"kind"`
+	DisplayName    string     `json:"display_name"`
+	Membership     string     `json:"membership"`
+	Status         string     `json:"status"`
+	DeliveryPaused bool       `json:"delivery_paused"`
+	Reason         *Reason    `json:"reason"`
+	ObservedAt     *time.Time `json:"observed_at"`
+	LastOnlineAt   *time.Time `json:"last_online_at"`
+	ControlMode    *string    `json:"control_mode"`
+}
+
 type Attachment struct {
 	MemberID      string        `json:"member_id"`
 	NativeSubject string        `json:"native_subject"`
@@ -25,37 +42,25 @@ type HistoryRequest struct {
 	SenderMemberID     string `json:"sender_member_id,omitempty"`
 	RecipientMemberID  string `json:"recipient_member_id,omitempty"`
 	ReplyToMessageID   string `json:"reply_to_message_id,omitempty"`
-	Importance         string `json:"importance,omitempty"`
-}
-
-type DeliverySelection struct {
-	MethodID        string         `json:"method_id"`
-	ContractVersion int64          `json:"contract_version"`
-	Arguments       map[string]any `json:"arguments"`
+	Priority           string `json:"priority,omitempty"`
 }
 
 type SendRequest struct {
-	IdempotencyKey     string             `json:"idempotency_key" jsonschema:"caller-chosen operation ID; reuse this exact value when retrying an uncertain tool call"`
-	ChannelID          string             `json:"channel_id"`
-	RecipientMemberIDs []string           `json:"recipient_member_ids"`
-	Text               string             `json:"text"`
-	Format             string             `json:"format,omitempty" jsonschema:"text/plain or text/markdown; defaults to text/plain"`
-	Importance         string             `json:"importance,omitempty" jsonschema:"low, normal, high, or critical; defaults to normal"`
-	ReplyToMessageID   string             `json:"reply_to_message_id,omitempty"`
-	CorrelationID      string             `json:"correlation_id,omitempty"`
-	AllowOfflineAgent  bool               `json:"allow_offline_agent,omitempty"`
-	Delivery           *DeliverySelection `json:"delivery,omitempty" jsonschema:"required when a recipient needs native agent delivery"`
+	IdempotencyKey     string   `json:"idempotency_key" jsonschema:"caller-chosen operation ID; reuse this exact value when retrying an uncertain tool call"`
+	ChannelID          string   `json:"channel_id"`
+	RecipientMemberIDs []string `json:"recipient_member_ids"`
+	Text               string   `json:"text"`
+	Format             string   `json:"format,omitempty" jsonschema:"text/plain or text/markdown; defaults to text/plain"`
+	Priority           string   `json:"priority,omitempty" jsonschema:"normal or priority; defaults to normal; priority uses best-effort steering before queueing"`
+	ReplyToMessageID   string   `json:"reply_to_message_id,omitempty"`
 }
 
 type ReplyRequest struct {
-	IdempotencyKey     string             `json:"idempotency_key" jsonschema:"caller-chosen operation ID; reuse this exact value when retrying an uncertain tool call"`
-	MessageID          string             `json:"message_id" jsonschema:"message being replied to"`
-	ChannelID          string             `json:"channel_id"`
-	RecipientMemberIDs []string           `json:"recipient_member_ids"`
-	Text               string             `json:"text"`
-	Format             string             `json:"format,omitempty"`
-	Importance         string             `json:"importance,omitempty"`
-	CorrelationID      string             `json:"correlation_id,omitempty"`
-	AllowOfflineAgent  bool               `json:"allow_offline_agent,omitempty"`
-	Delivery           *DeliverySelection `json:"delivery,omitempty"`
+	IdempotencyKey     string   `json:"idempotency_key" jsonschema:"caller-chosen operation ID; reuse this exact value when retrying an uncertain tool call"`
+	MessageID          string   `json:"message_id" jsonschema:"message being replied to"`
+	ChannelID          string   `json:"channel_id"`
+	RecipientMemberIDs []string `json:"recipient_member_ids"`
+	Text               string   `json:"text"`
+	Format             string   `json:"format,omitempty"`
+	Priority           string   `json:"priority,omitempty"`
 }

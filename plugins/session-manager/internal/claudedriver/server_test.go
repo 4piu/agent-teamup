@@ -33,12 +33,12 @@ func TestPrivateServerRoundTripAndReplay(t *testing.T) {
 	}
 }
 
-func TestPrivateServerRejectsUnknownAndOversizedFrames(t *testing.T) {
+func TestPrivateServerRejectsUnknownAndMalformedFrames(t *testing.T) {
 	control := &fakeController{}
 	server := listenTestServer(t, newTestDriver(t, control))
 	for name, payload := range map[string]string{
 		"unknown":   `{"version":1,"unknown":true}` + "\n",
-		"oversized": strings.Repeat("x", maximumFrame) + "\n",
+		"malformed": strings.Repeat("x", maximumFrame) + "\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			connection, err := net.DialTimeout("unix", server.Path(), time.Second)
@@ -60,6 +60,17 @@ func TestPrivateServerRejectsUnknownAndOversizedFrames(t *testing.T) {
 	control.mu.Unlock()
 	if calls != 0 {
 		t.Fatalf("native calls = %d", calls)
+	}
+}
+
+func TestPrivateServerPreservesWholeLargeInput(t *testing.T) {
+	request := testRequest(t)
+	request.Text = strings.Repeat("whole original input ", 5000)
+	control := &fakeController{receipt: claude.Receipt{MessageID: request.CommandUUID, SessionID: testSession, State: "queued"}}
+	server := listenTestServer(t, newTestDriver(t, control))
+	response := roundTrip(t, server.Path(), request)
+	if response.Outcome != "succeeded" {
+		t.Fatalf("large input rejected: %+v", response)
 	}
 }
 

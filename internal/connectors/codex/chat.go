@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
@@ -40,6 +41,14 @@ func (room *localRoom) history(ctx context.Context, input historyRequest, inbox 
 }
 
 func (room *localRoom) send(ctx context.Context, input sendRequest) (map[string]any, error) {
+	room.mu.RLock()
+	timeout := room.sendWaitTimeout
+	room.mu.RUnlock()
+	if timeout <= 0 {
+		timeout = 25 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	body, key, err := connectorchat.EncodeSend(input)
 	if err != nil {
 		return nil, err

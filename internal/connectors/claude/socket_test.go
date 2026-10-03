@@ -79,6 +79,7 @@ func TestSocketSubmitterFailsClosedWhenEndpointChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	first.SetUnlinkOnClose(false)
 	values := map[string]string{
 		claudeMessagingSocketEnvironment: path,
 		claudeMessagingTokenEnvironment:  "private-test-token",
@@ -87,10 +88,12 @@ func TestSocketSubmitterFailsClosedWhenEndpointChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = first.Close(); err != nil {
+	// Keep the old inode allocated so replacement is deterministic on filesystems
+	// which may immediately reuse a just-unlinked socket's inode.
+	if err = os.Rename(path, path+".retired"); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err = first.Close(); err != nil {
 		t.Fatal(err)
 	}
 	second, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})

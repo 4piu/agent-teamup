@@ -12,7 +12,7 @@ import (
 const (
 	AdapterID        = "pi-rpc"
 	PinnedVersion    = "0.87.1"
-	SubjectNamespace = "pi/session-v1"
+	SubjectNamespace = "pi"
 )
 
 type ErrorKind string

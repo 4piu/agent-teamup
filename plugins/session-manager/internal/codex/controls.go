@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 )
 
 // SteerReceipt proves that Codex atomically accepted input for the exact
@@ -21,13 +22,13 @@ type InterruptReceipt struct {
 	Status   string
 }
 
-// Steer appends one bounded text item to an exact currently active turn. The
+// Steer appends one complete text item to an exact currently active turn. The
 // expected turn ID is an atomic provider precondition; no read-then-write busy
 // check and no fallback operation is used.
 func (c *Controller) Steer(ctx context.Context, threadID, expectedTurnID, correlation, text string) (SteerReceipt, error) {
 	if !canonicalID.MatchString(threadID) || !canonicalID.MatchString(expectedTurnID) ||
-		!validBounded(correlation, 256) || !validBounded(text, 16<<10) {
-		return SteerReceipt{}, errors.New("steer requires exact thread/turn IDs and bounded correlation/text")
+		!validBounded(correlation, 256) || text == "" || strings.ContainsRune(text, '\x00') {
+		return SteerReceipt{}, errors.New("steer requires exact thread/turn IDs, bounded correlation and nonempty text")
 	}
 	c.mu.Lock()
 	_, owned := c.observed[threadID]

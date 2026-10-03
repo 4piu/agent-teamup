@@ -23,8 +23,10 @@ type BootstrapResponse struct {
 }
 
 type ContextSnapshot struct {
-	ThroughSequence int64 `json:"through_sequence"`
-	Cohorts         []struct {
+	Members           []Member `json:"members"`
+	SendWaitTimeoutMS int64    `json:"send_wait_timeout_ms"`
+	ThroughSequence   int64    `json:"through_sequence"`
+	Cohorts           []struct {
 		ChannelID string   `json:"channel_id"`
 		MemberIDs []string `json:"member_ids"`
 	} `json:"cohorts"`
@@ -32,15 +34,26 @@ type ContextSnapshot struct {
 }
 
 func BootstrapBody(profile Profile, subject string) ([]byte, error) {
+	return BootstrapBodyWithManagedContext(profile, subject, nil)
+}
+
+func BootstrapBodyWithManagedContext(profile Profile, subject string, managed *ManagedContext) ([]byte, error) {
 	if profile.AdapterID == "" || profile.AdapterVersion == "" || profile.SubjectNamespace == "" || profile.DisplayPrefix == "" || profile.Description == "" || len(subject) < 8 {
 		return nil, errors.New("complete connector profile and native subject are required")
 	}
-	return json.Marshal(map[string]string{
+	body := map[string]any{
 		"adapter_id": profile.AdapterID, "adapter_version": profile.AdapterVersion,
 		"subject_namespace": profile.SubjectNamespace, "subject_value": subject,
 		"display_name": profile.DisplayPrefix + " " + subject[:8],
 		"description":  profile.Description,
-	})
+	}
+	if managed != nil {
+		if err := managed.Validate(profile.SubjectNamespace, subject); err != nil {
+			return nil, err
+		}
+		body["managed_owner"] = map[string]any{"binding_id": managed.Owner.BindingID, "acquisition_id": managed.Owner.AcquisitionID, "revision": managed.Owner.Revision}
+	}
+	return json.Marshal(body)
 }
 
 func AssignedContext(snapshot ContextSnapshot, memberID string) ([]string, []Instruction) {

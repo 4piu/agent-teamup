@@ -35,6 +35,7 @@ type Room struct {
 	cursorSet           bool
 	pendingInstructions []connectorchat.Instruction
 	status              AgentStatus
+	sendWait            time.Duration
 }
 
 type session struct {
@@ -51,9 +52,7 @@ func New(parent context.Context, options Options) (*Room, error) {
 		return nil, err
 	}
 	roomCtx, cancel := context.WithCancel(parent)
-	room := &Room{options: options, cancel: cancel, status: AgentStatus{
-		AvailabilityState: options.AvailabilityState, WorkState: options.WorkState,
-	}}
+	room := &Room{options: options, cancel: cancel, status: options.InitialStatus, sendWait: defaultSendWait}
 	if err := room.establish(parent, 0, false); err != nil {
 		cancel()
 		return nil, err
@@ -128,6 +127,9 @@ func (room *Room) establish(ctx context.Context, observedGeneration uint64, thro
 	}
 	room.session = session{client: client, handle: response.SessionHandle, generation: current.generation + 1}
 	room.connected = true
+	if snapshot.SendWaitTimeoutMS > 0 {
+		room.sendWait = time.Duration(snapshot.SendWaitTimeoutMS) * time.Millisecond
+	}
 	room.mu.Unlock()
 	if oldClient != nil {
 		oldClient.CloseIdleConnections()
@@ -167,14 +169,18 @@ func (room *Room) bootstrap(parent context.Context) (*http.Client, connectorchat
 		},
 	}
 	client := &http.Client{Transport: transport}
-	body, err := connectorchat.BootstrapBody(room.options.Profile, room.options.Subject)
+	body, err := connectorchat.BootstrapBodyWithManagedContext(room.options.Profile, room.options.Subject, room.options.ManagedContext)
 	if err != nil {
 		transport.CloseIdleConnections()
 		return nil, connectorchat.BootstrapResponse{}, err
 	}
 	var response connectorchat.BootstrapResponse
 	requestCtx, cancelRequest := context.WithTimeout(parent, room.options.RequestTimeout)
-	err = request(requestCtx, client, http.MethodPost, "/v1/sessions/agent", body, "", nil, &response)
+	serviceHandle := ""
+	if room.options.ManagedContext != nil {
+		serviceHandle = room.options.ManagedContext.SessionHandle
+	}
+	err = request(requestCtx, client, http.MethodPost, "/v1/sessions/agent", body, serviceHandle, nil, &response)
 	cancelRequest()
 	if err != nil {
 		transport.CloseIdleConnections()
@@ -191,20 +197,9 @@ func (room *Room) statusBody() []byte {
 	room.mu.RLock()
 	status := room.status
 	room.mu.RUnlock()
-	availability := map[string]any{
-		"state":       status.AvailabilityState,
-		"evidence_at": time.Now().UTC().Format(time.RFC3339Nano),
-	}
-	if status.ReasonCode != "" {
-		availability["reason_code"] = status.ReasonCode
-	}
-	if status.Summary != "" {
-		availability["summary"] = status.Summary
-	}
 	body, _ := json.Marshal(map[string]any{
-		"methods":      room.options.Methods,
-		"availability": availability,
-		"work_state":   status.WorkState,
+		"status": status.Status, "reason": status.Reason, "observed_at": status.ObservedAt,
+		"native_support": room.options.NativeSupport,
 	})
 	return body
 }
@@ -227,6 +222,10 @@ func (room *Room) Attachment() connectorchat.Attachment {
 	defer room.mu.RUnlock()
 	return cloneAttachment(room.attachment)
 }
+
+// SessionGeneration identifies this process's current logical attachment. It
+// is not native identity and never permits an old native invocation to repeat.
+func (room *Room) SessionGeneration() uint64 { return room.currentSession().generation }
 
 func (room *Room) AcknowledgeInitialInstructions() connectorchat.Attachment {
 	room.mu.Lock()

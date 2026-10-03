@@ -3,6 +3,7 @@ package codexdriver
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
@@ -28,12 +29,35 @@ func TestPrivateServerRoundTripAndReplay(t *testing.T) {
 	}
 }
 
-func TestPrivateServerRejectsUnknownAndOversizedFrames(t *testing.T) {
+func TestPrivateInputCarriesCompleteContentBeyondOldTextCap(t *testing.T) {
+	control := successfulController()
+	server := listenTestServer(t, newTestDriver(t, control))
+	connection, err := net.DialTimeout("unix", server.Path(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	_ = connection.SetDeadline(time.Now().Add(time.Second))
+	request := testRequest()
+	request.Text = strings.Repeat("Original full batch content. ", 4096)
+	if err := json.NewEncoder(connection).Encode(request); err != nil {
+		t.Fatal(err)
+	}
+	var response Response
+	if err := readFrame(bufio.NewReader(connection), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Outcome != "succeeded" || control.text != request.Text || control.steerCalls != 1 {
+		t.Fatalf("response=%+v bytes=%d calls=%d", response, len(control.text), control.steerCalls)
+	}
+}
+
+func TestPrivateServerRejectsUnknownAndMalformedFrames(t *testing.T) {
 	control := successfulController()
 	server := listenTestServer(t, newTestDriver(t, control))
 	for name, payload := range map[string]string{
 		"unknown":   `{"version":1,"unknown":true}` + "\n",
-		"oversized": strings.Repeat("x", maximumFrame) + "\n",
+		"malformed": strings.Repeat("x", maximumFrame) + "\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			connection, err := net.DialTimeout("unix", server.Path(), time.Second)

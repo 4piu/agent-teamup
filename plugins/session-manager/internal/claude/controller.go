@@ -17,7 +17,6 @@ import (
 )
 
 const (
-	maximumInput  = 16 << 10
 	maximumLine   = 24 << 20
 	maximumStderr = 64 << 10
 )
@@ -40,7 +39,6 @@ type Controller struct {
 	deliveries   map[string]*delivery
 	controls     map[string]chan controlOutcome
 	sessionID    string
-	version      string
 	capabilities map[string]bool
 	initialized  bool
 	notify       chan struct{}
@@ -61,8 +59,6 @@ type streamEnvelope struct {
 	CommandUUID     string          `json:"command_uuid"`
 	UUID            string          `json:"uuid"`
 	UserMessageUUID string          `json:"user_message_uuid"`
-	ClaudeVersion   string          `json:"claude_code_version"`
-	Version         string          `json:"version"`
 	Capabilities    []string        `json:"capabilities"`
 	TerminalReason  string          `json:"terminal_reason"`
 	Result          string          `json:"result"`
@@ -111,7 +107,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	}
 	c := &Controller{
 		cmd: cmd, stdin: stdin, deliveries: make(map[string]*delivery), controls: make(map[string]chan controlOutcome),
-		sessionID: options.ExpectedSessionID, version: options.ExpectedVersion,
+		sessionID:    options.ExpectedSessionID,
 		capabilities: make(map[string]bool), notify: make(chan struct{}),
 		wait: make(chan error, 1), done: make(chan struct{}), closeGrace: closeGrace,
 		stderr: &boundedBuffer{limit: maximumStderr},
@@ -138,11 +134,14 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 }
 
 // Submit writes one caller-identified user message and waits for both Claude's
-// queued receipt and its versioned init event. Once the write begins, any loss
+// queued receipt and its exact-session init event. Once the write begins, any loss
 // before that evidence is outcome-unknown and must not be retried automatically.
 func (c *Controller) Submit(ctx context.Context, messageID, text string) (Receipt, error) {
-	if !canonicalID.MatchString(messageID) || len(text) == 0 || len(text) > maximumInput {
-		return Receipt{}, errors.New("submit requires an exact message UUID and bounded non-empty text")
+	if !canonicalID.MatchString(messageID) || len(text) == 0 {
+		return Receipt{}, &ControllerError{Kind: ErrorProtocol, Operation: "validate", Message: "submit requires an exact message UUID and non-empty text", DefiniteNoEffect: true}
+	}
+	if err := ctx.Err(); err != nil {
+		return Receipt{}, &ControllerError{Kind: ErrorTimeout, Operation: "submit", Message: "submission was cancelled before native input", DefiniteNoEffect: true, Cause: err}
 	}
 	c.mu.Lock()
 	if _, exists := c.deliveries[messageID]; exists {
@@ -437,12 +436,15 @@ func (c *Controller) write(value any) error {
 	if err != nil {
 		return err
 	}
-	if len(data) > maximumInput+4096 {
-		return errors.New("request too large")
-	}
+
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	_, err = c.stdin.Write(append(data, '\n'))
+	frame := append(data, '\n')
+	var count int
+	count, err = c.stdin.Write(frame)
+	if err == nil && count != len(frame) {
+		err = io.ErrShortWrite
+	}
 	return err
 }
 
@@ -481,11 +483,7 @@ func (c *Controller) accept(event streamEnvelope) error {
 		if !canonicalID.MatchString(event.SessionID) {
 			return protocolError("invalid system init event", false)
 		}
-		version := event.ClaudeVersion
-		if version == "" {
-			version = event.Version
-		}
-		if version == "" || !c.acceptSessionLocked(event.SessionID) {
+		if !c.acceptSessionLocked(event.SessionID) {
 			return protocolError("Claude identity is invalid", true)
 		}
 		c.initialized = true

@@ -45,7 +45,8 @@ func TestClaudeRoomIntentSurvivesMoveAndRejectsInheritedOrStaleConfig(t *testing
 	}
 	t.Chdir(nested)
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "123e4567-e89b-12d3-a456-426614174000")
-	t.Setenv("CLAUDE_PROJECT_DIR", nested)
+	// Harness working-directory metadata does not override installed room intent.
+	t.Setenv("CLAUDE_PROJECT_DIR", "unrelated-relative-directory")
 	t.Setenv(expectedRoomEnvironment, installed.Binding.ProjectID)
 	if err := RunBYOCMCP(ctx, strings.NewReader(""), io.Discard); err == nil || !strings.Contains(err.Error(), "reinstall the connector") {
 		t.Fatalf("Claude MCP did not reject nested room before attachment: %v", err)

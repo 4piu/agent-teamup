@@ -11,10 +11,10 @@ import (
 )
 
 const (
-	testBinding  = "bnd_0123456789abcdef0123456789abcdef"
-	testThread   = "123e4567-e89b-12d3-a456-426614174000"
-	testTurn     = "223e4567-e89b-12d3-a456-426614174000"
-	testDelivery = "del_00000000000000000000000000"
+	testBinding = "bnd_0123456789abcdef0123456789abcdef"
+	testThread  = "123e4567-e89b-12d3-a456-426614174000"
+	testTurn    = "223e4567-e89b-12d3-a456-426614174000"
+	testInput   = "inp_00000000000000000000000000"
 )
 
 type fakeController struct {
@@ -99,8 +99,67 @@ func TestExecuteReadsExactActiveTurnAndSteers(t *testing.T) {
 	control.mu.Lock()
 	defer control.mu.Unlock()
 	if control.readCalls != 1 || control.steerCalls != 1 || control.readThread != testThread || !control.includeTurns ||
-		control.steerThread != testThread || control.steerTurn != testTurn || control.correlation != testDelivery || control.text != request.Text {
+		control.steerThread != testThread || control.steerTurn != testTurn || control.correlation != testInput || control.text != request.Text {
 		t.Fatalf("controller = %+v", control)
+	}
+}
+
+func TestWholeInputRouteAfterDefiniteFailureKeepsEachReceipt(t *testing.T) {
+	control := &fakeController{thread: codex.Thread{ID: testThread, Status: codex.ThreadStatus{Type: "idle"}}, startTurn: codex.Turn{ID: testTurn, Status: "inProgress"}}
+	driver := newTestDriver(t, control)
+	request := testRequest()
+	steer := driver.Execute(context.Background(), request)
+	if steer.Outcome != "failed" || steer.Code != "native_not_active" {
+		t.Fatalf("steer=%+v", steer)
+	}
+	startRequest := request
+	startRequest.MethodID = StartTurnMethodID
+	started := driver.Execute(context.Background(), startRequest)
+	if started.Outcome != "succeeded" {
+		t.Fatalf("start=%+v", started)
+	}
+	if replay := driver.Execute(context.Background(), request); replay != steer {
+		t.Fatalf("original failed receipt changed: %+v", replay)
+	}
+	if replay := driver.Execute(context.Background(), startRequest); replay != started {
+		t.Fatalf("start receipt changed: %+v", replay)
+	}
+	if control.steerCalls != 0 || control.startCalls != 1 {
+		t.Fatalf("calls steer/start=%d/%d", control.steerCalls, control.startCalls)
+	}
+}
+
+func TestWholeInputUnknownStopsAnotherNativeRoute(t *testing.T) {
+	control := successfulController()
+	control.steerErr = errors.New("receipt lost after write")
+	driver := newTestDriver(t, control)
+	request := testRequest()
+	first := driver.Execute(context.Background(), request)
+	request.MethodID = StartTurnMethodID
+	next := driver.Execute(context.Background(), request)
+	if first.Outcome != "outcome_unknown" || next.Outcome != "outcome_unknown" || control.startCalls != 0 || control.steerCalls != 1 {
+		t.Fatalf("first=%+v next=%+v calls=%d/%d", first, next, control.steerCalls, control.startCalls)
+	}
+}
+
+func TestNativeActivityEvidenceDoesNotSubmitInput(t *testing.T) {
+	control := successfulController()
+	driver := newTestDriver(t, control)
+	request := testRequest()
+	request.MethodID, request.InputID, request.Text = StatusMethodID, "", ""
+	busy := driver.Execute(context.Background(), request)
+	if busy.Status != "busy" || busy.ObservedAt == "" {
+		t.Fatalf("busy=%+v", busy)
+	}
+	control.thread = codex.Thread{ID: testThread, Status: codex.ThreadStatus{Type: "idle"}}
+	idle := driver.Execute(context.Background(), request)
+	if idle.Status != "idle" || idle.ObservedAt == "" {
+		t.Fatalf("idle=%+v", idle)
+	}
+	control.readErr = errors.New("native read unavailable")
+	unknown := driver.Execute(context.Background(), request)
+	if unknown.Status != "unknown" || unknown.ObservedAt != "" || control.steerCalls != 0 || control.startCalls != 0 {
+		t.Fatalf("unknown=%+v", unknown)
 	}
 }
 
@@ -113,7 +172,7 @@ func TestExecuteValidatesImmutableRequestBeforeRead(t *testing.T) {
 		"method":     func(request *Request) { request.MethodID = "codex/unknown" },
 		"binding":    func(request *Request) { request.BindingID = "bnd_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
 		"thread":     func(request *Request) { request.NativeThreadID = "not-a-thread" },
-		"delivery":   func(request *Request) { request.DeliveryID = "del_bad" },
+		"delivery":   func(request *Request) { request.InputID = "del_bad" },
 		"empty text": func(request *Request) { request.Text = "" },
 		"nul text":   func(request *Request) { request.Text = "bad\x00text" },
 	} {
@@ -261,8 +320,8 @@ func TestStartTurnUsesExactIdleBindingAndDeliveryCorrelation(t *testing.T) {
 	control.mu.Lock()
 	defer control.mu.Unlock()
 	if control.readCalls != 1 || control.startCalls != 1 || control.steerCalls != 0 || control.readThread != testThread ||
-		control.steerThread != testThread || control.correlation != testDelivery || control.text != request.Text ||
-		conflict.Outcome != "failed" || conflict.Code != "delivery_conflict" {
+		control.steerThread != testThread || control.correlation != testInput || control.text != request.Text ||
+		conflict.Outcome != "outcome_unknown" || conflict.Code != "input_already_submitted" {
 		t.Fatalf("controller=%+v conflict=%+v", control, conflict)
 	}
 }
@@ -385,5 +444,5 @@ func activeThread(threadID, turnID string) codex.Thread {
 
 func testRequest() Request {
 	return Request{Version: ProtocolVersion, MethodID: SteerMethodID, BindingID: testBinding, NativeThreadID: testThread,
-		DeliveryID: testDelivery, Text: "Steer this active turn."}
+		InputID: testInput, Text: "Steer this active turn."}
 }

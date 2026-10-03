@@ -71,6 +71,29 @@ func TestUnixWebSocketTransportSupportsTwoIndependentClients(t *testing.T) {
 	}
 }
 
+func TestUnixWebSocketTransportPreservesLargeNativeInputAndHistory(t *testing.T) {
+	payload := []byte(`{"id":1,"result":{"history":"` + strings.Repeat("complete original text ", 60000) + `"}}`)
+	server := newWebSocketTestServer(t, func(connection *websocket.Conn) {
+		kind, input, err := connection.ReadMessage()
+		if err != nil || kind != websocket.TextMessage || !bytes.Equal(input, payload) {
+			return
+		}
+		_ = connection.WriteMessage(websocket.TextMessage, input)
+	})
+	transport, err := dialUnixWebSocket(testContext(t), server.socketPath, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer transport.Close()
+	if err := transport.WriteMessage(payload); err != nil {
+		t.Fatal(err)
+	}
+	response, err := transport.ReadMessage()
+	if err != nil || !bytes.Equal(response, payload) {
+		t.Fatalf("full native envelope was capped: received=%d expected=%d err=%v", len(response), len(payload), err)
+	}
+}
+
 func TestUnixWebSocketTransportRejectsUnsafeEndpoints(t *testing.T) {
 	private := privateDir(t)
 	regular := filepath.Join(private, "regular")
@@ -174,7 +197,6 @@ func TestUnixWebSocketTransportRejectsInvalidFrames(t *testing.T) {
 	}{
 		{name: "binary", messageType: websocket.BinaryMessage, message: []byte(`{"id":1}`)},
 		{name: "empty", messageType: websocket.TextMessage, message: nil},
-		{name: "oversized", messageType: websocket.TextMessage, message: bytes.Repeat([]byte{'x'}, maximumLine+1)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server := newWebSocketTestServer(t, func(connection *websocket.Conn) {

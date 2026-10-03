@@ -22,7 +22,7 @@ import (
 const (
 	AdapterID              = "teamup.claude"
 	AdapterVersion         = "1"
-	SubjectNamespace       = "claude-code-session-v1"
+	SubjectNamespace       = "claude"
 	QueueMethodID          = "claude/queue-message"
 	SessionMessageMethodID = "claude/session-message"
 	CompatibilityMethodID  = "claude/compatibility-submit"
@@ -127,11 +127,11 @@ func newManagedConnector(ctx context.Context, expectedSubject string, factory Ro
 }
 
 func (connector *Connector) NewServer() *mcp.Server {
-	instructions := "Teamup is a project chatroom. This managed Claude session must call attach with the session UUID supplied by its manager before using room tools. Recipients and delivery methods are explicit."
+	instructions := "Teamup is a project chatroom. This managed Claude session must call attach with the session UUID supplied by its manager before using room tools. Recipients and channel are explicit; messages have normal or priority intent."
 	attachDescription := "Attach this manager-fenced Claude session to its exact Teamup member."
 	statusDescription := "Report this managed Claude session's Teamup attachment and connectivity."
 	if connector.byoc {
-		instructions = "Teamup is a project chatroom. This connector is bound to the Claude-owned session ID in its process environment. Call status or a read-only room tool before sending. Recipients and advertised delivery methods are explicit."
+		instructions = "Teamup is a local chatroom. This connector is bound to the Claude-owned session ID in its process environment. Call status or a read-only room tool before sending. Recipients and channel are explicit; messages have normal or priority intent."
 		switch connector.deliveryMethod {
 		case SessionMessageMethodID:
 			instructions += " This profile can receive a native session message at Claude's next safe boundary; success means the exact root prompt hook observed it, not that work completed."
@@ -215,7 +215,7 @@ type statusOutput struct {
 	Connected          bool                        `json:"connected"`
 	MemberID           string                      `json:"member_id,omitempty"`
 	NativeSubject      string                      `json:"native_subject,omitempty"`
-	DeliveryMethod     string                      `json:"delivery_method,omitempty"`
+	Member             map[string]any              `json:"member,omitempty"`
 	InstructionUpdates []connectorchat.Instruction `json:"instruction_updates,omitempty"`
 }
 
@@ -235,18 +235,25 @@ func (connector *Connector) status(ctx context.Context, _ *mcp.CallToolRequest, 
 	}
 	_ = room.EnsureConnected(ctx)
 	attachment := room.Attachment()
-	deliveryMethod := ""
-	connector.mu.Lock()
-	if connector.onboarded && connector.deliver != nil {
-		deliveryMethod = connector.deliveryMethod
+	snapshot, snapshotErr := room.Snapshot(ctx)
+	if snapshotErr != nil {
+		return nil, statusOutput{}, snapshotErr
 	}
-	connector.mu.Unlock()
+	var member map[string]any
+	if members, ok := snapshot["members"].([]any); ok {
+		for _, value := range members {
+			if current, ok := value.(map[string]any); ok && current["id"] == attachment.MemberID {
+				member = current
+				break
+			}
+		}
+	}
 	return nil, statusOutput{
 		Attached:           true,
 		Connected:          room.Connected(),
 		MemberID:           attachment.MemberID,
 		NativeSubject:      attachment.NativeSubject,
-		DeliveryMethod:     deliveryMethod,
+		Member:             member,
 		InstructionUpdates: room.TakeInstructionUpdates(),
 	}, nil
 }
@@ -295,7 +302,7 @@ func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolReq
 		connector.receiptDriver.ObserveUserPrompt(input.NativeSubject, input.Prompt)
 	}
 	if connector.receiptDriver != nil {
-		connector.receiptDriver.SetIdle(status.WorkState == "idle")
+		connector.receiptDriver.SetIdle(status.Status == "idle")
 	}
 	room, err := connector.bind()
 	if err != nil {
@@ -323,51 +330,53 @@ func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolReq
 }
 
 func claudeEventStatus(event, failure string) (localroom.AgentStatus, error) {
+	now := time.Now().UTC()
+	status := localroom.AgentStatus{Status: "busy", ObservedAt: &now}
 	switch event {
 	case "user_prompt_submit", "post_tool_use", "post_tool_use_failure", "permission_denied":
 		if failure != "" {
 			return localroom.AgentStatus{}, errors.New("non-failure Claude event cannot contain an error type")
 		}
-		return localroom.AgentStatus{AvailabilityState: "available", WorkState: "working"}, nil
 	case "permission_request":
 		if failure != "" {
 			return localroom.AgentStatus{}, errors.New("permission request cannot contain an error type")
 		}
-		return localroom.AgentStatus{AvailabilityState: "available", WorkState: "waiting"}, nil
+		status.Status = "unavailable"
+		status.Reason = &connectorchat.Reason{Code: "permission_required", Summary: "Claude is waiting for native permission approval."}
 	case "stop":
 		if failure != "" {
 			return localroom.AgentStatus{}, errors.New("stop cannot contain an error type")
 		}
-		return localroom.AgentStatus{AvailabilityState: "available", WorkState: "idle"}, nil
+		status.Status = "idle"
 	case "stop_failure":
 		return claudeFailureStatus(failure)
 	default:
 		return localroom.AgentStatus{}, errors.New("unsupported Claude session event")
 	}
+	return status, nil
 }
-
 func claudeFailureStatus(failure string) (localroom.AgentStatus, error) {
-	status := localroom.AgentStatus{AvailabilityState: "unavailable", WorkState: "idle"}
+	now := time.Now().UTC()
+	status := localroom.AgentStatus{Status: "unavailable", ObservedAt: &now, Reason: &connectorchat.Reason{}}
 	switch failure {
 	case "rate_limit":
-		status.ReasonCode, status.Summary = "rate_limited", "Claude reported a rate limit."
+		status.Reason.Code, status.Reason.Summary = "rate_limited", "Claude reported a rate limit."
 	case "authentication_failed", "oauth_org_not_allowed", "cloud_credential_error":
-		status.ReasonCode, status.Summary = "authentication_required", "Claude authentication is unavailable."
+		status.Reason.Code, status.Reason.Summary = "authentication_required", "Claude authentication is unavailable."
 	case "account_on_hold":
-		status.ReasonCode, status.Summary = "account_unavailable", "Claude reported that the account is on hold."
+		status.Reason.Code, status.Reason.Summary = "account_unavailable", "Claude reported that the account is on hold."
 	case "billing_error":
-		status.ReasonCode, status.Summary = "billing_error", "Claude reported a billing error."
+		status.Reason.Code, status.Reason.Summary = "billing_error", "Claude reported a billing error."
 	case "model_not_found":
-		status.ReasonCode, status.Summary = "model_unavailable", "Claude reported that the selected model is unavailable."
+		status.Reason.Code, status.Reason.Summary = "model_unavailable", "Claude reported that the selected model is unavailable."
 	case "overloaded", "server_error":
-		status.AvailabilityState = "degraded"
-		status.ReasonCode, status.Summary = "provider_unavailable", "Claude reported a provider-side availability failure."
+		status.Reason.Code, status.Reason.Summary = "provider_unavailable", "Claude reported a provider-side availability failure."
 	case "invalid_request", "max_output_tokens":
-		status.AvailabilityState = "available"
-		status.ReasonCode, status.Summary = "turn_failed", "Claude ended the turn without completing it."
+		status.Status = "idle"
+		status.Reason.Code, status.Reason.Summary = "turn_failed", "Claude ended the turn without completing it."
 	case "unknown":
-		status.AvailabilityState = "unknown"
-		status.ReasonCode, status.Summary = "unknown_failure", "Claude reported an unclassified turn failure."
+		status.Status = "unknown"
+		status.Reason.Code, status.Reason.Summary = "unknown_failure", "Claude reported an unclassified turn failure."
 	default:
 		return localroom.AgentStatus{}, errors.New("unsupported Claude StopFailure error type")
 	}
@@ -498,12 +507,8 @@ func (connector *Connector) reply(ctx context.Context, request *mcp.CallToolRequ
 		RecipientMemberIDs: input.RecipientMemberIDs,
 		Text:               input.Text,
 		Format:             input.Format,
-		Importance:         input.Importance,
-		ReplyToMessageID:   input.MessageID,
-		CorrelationID:      input.CorrelationID,
-		AllowOfflineAgent:  input.AllowOfflineAgent,
-		Delivery:           input.Delivery,
-	})
+		Priority:           input.Priority,
+		ReplyToMessageID:   input.MessageID})
 }
 
 func (connector *Connector) bind() (Room, error) {
@@ -641,7 +646,9 @@ func (connector *Connector) Run(ctx context.Context, input io.Reader, output io.
 		defer cancel()
 		_ = connector.Close(closeCtx)
 	}()
-	transport := &mcp.IOTransport{Reader: io.NopCloser(input), Writer: nopWriteCloser{output}, MaxLineLength: 1 << 20}
+	// Hook receipts can contain the complete grouped prompt. The SDK explicitly
+	// supports an uncapped line; ordinary message validation remains in core.
+	transport := &mcp.IOTransport{Reader: io.NopCloser(input), Writer: nopWriteCloser{output}, MaxLineLength: -1}
 	return connector.NewServer().Run(ctx, transport)
 }
 
@@ -653,7 +660,11 @@ func RunManagedMCP(ctx context.Context, input io.Reader, output io.Writer, sessi
 		return err
 	}
 	connector, err := NewManagedConnectorWithDriver(ctx, sessionID, func(factoryCtx context.Context, subject string) (Room, error) {
-		return NewManagedLocalRoom(factoryCtx, subject)
+		managed, err := driver.ManagedBootstrapContext(factoryCtx)
+		if err != nil {
+			return nil, err
+		}
+		return NewManagedLocalRoom(factoryCtx, subject, managed)
 	}, driver)
 	if err != nil {
 		return err
@@ -662,11 +673,11 @@ func RunManagedMCP(ctx context.Context, input io.Reader, output io.Writer, sessi
 }
 
 // RunBYOCMCP serves the project-scoped connector launched by Claude Code. The
-// native identity and project root must come from Claude-owned environment
-// variables rather than model arguments or Teamup-generated credentials.
+// native identity comes from Claude-owned environment, while the installed
+// room ID fences runtime discovery independently of harness working-directory
+// metadata.
 func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
 	sessionID := os.Getenv("CLAUDE_CODE_SESSION_ID")
-	projectRoot := os.Getenv("CLAUDE_PROJECT_DIR")
 	expectedRoomID := os.Getenv(expectedRoomEnvironment)
 	if err := identity.Validate(expectedRoomID, "prj"); err != nil {
 		return fmt.Errorf("Claude connector requires a valid installed Teamup room ID: %w", err)
@@ -675,9 +686,6 @@ func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
 	if err != nil || canonical != sessionID {
 		return errors.New("CLAUDE_CODE_SESSION_ID must be a canonical Claude session UUID")
 	}
-	if !filepath.IsAbs(projectRoot) {
-		return errors.New("CLAUDE_PROJECT_DIR must be an absolute path")
-	}
 	workingDirectory, err := os.Getwd()
 	if err != nil {
 		return err
@@ -685,13 +693,6 @@ func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
 	workingDirectory, err = filepath.EvalSymlinks(workingDirectory)
 	if err != nil {
 		return err
-	}
-	projectRoot, err = filepath.EvalSymlinks(projectRoot)
-	if err != nil {
-		return err
-	}
-	if workingDirectory != projectRoot {
-		return errors.New("Claude MCP working directory does not match CLAUDE_PROJECT_DIR")
 	}
 	if err := verifyClaudeRoomIntent(ctx, workingDirectory, expectedRoomID); err != nil {
 		return err

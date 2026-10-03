@@ -5,7 +5,6 @@ import { Type, type TSchema } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const MAXIMUM_INPUT = 1 << 20;
-const MAXIMUM_FRAME = 25 << 20;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 type Frame = {
@@ -15,7 +14,7 @@ type Frame = {
 	input?: unknown;
 	result?: unknown;
 	error?: string;
-	delivery_id?: string;
+	input_id?: string;
 	text?: string;
 	outcome?: "succeeded" | "failed" | "outcome_unknown";
 	code?: string;
@@ -29,6 +28,7 @@ type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => vo
 class TeamupConnection {
 	private readonly child: ChildProcessWithoutNullStreams;
 	private readonly pending = new Map<number, Pending>();
+	private readonly inputs = new Map<string, { text: string; method: string; receipt: Promise<Frame> }>();
 	private nextID = 0;
 	private buffer = Buffer.alloc(0);
 	private readyResolve!: (frame: Frame) => void;
@@ -98,7 +98,6 @@ class TeamupConnection {
 	private consume(chunk: Buffer): void {
 		if (this.closed) return;
 		this.buffer = Buffer.concat([this.buffer, chunk]);
-		if (this.buffer.length > MAXIMUM_FRAME) return this.fail(new Error("Teamup connector frame exceeds limit"));
 		for (;;) {
 			const newline = this.buffer.indexOf(0x0a);
 			if (newline < 0) return;
@@ -140,18 +139,30 @@ class TeamupConnection {
 	}
 
 	private async deliver(frame: Frame): Promise<void> {
-		if (!Number.isSafeInteger(frame.id) || (frame.id ?? 0) <= 0 || typeof frame.delivery_id !== "string" || typeof frame.text !== "string" || frame.text.length === 0) {
+		if (!Number.isSafeInteger(frame.id) || (frame.id ?? 0) <= 0 || typeof frame.input_id !== "string" || typeof frame.text !== "string" || frame.text.length === 0) {
 			return this.fail(new Error("Teamup connector returned an invalid delivery request"));
 		}
 		const deliverAs = frame.method === "pi/follow-up" ? "followUp" : frame.method === "pi/steer-queued" ? "steer" : undefined;
 		if (!deliverAs) return this.fail(new Error("Teamup connector selected an unsupported Pi delivery method"));
-		try {
-			this.pi.sendUserMessage(frame.text, { deliverAs, expandPromptTemplates: false });
-			this.write({ kind: "delivery_response", id: frame.id, delivery_id: frame.delivery_id, outcome: "succeeded", code: "native_message_queued" });
-		} catch (error) {
-			const summary = error instanceof Error && error.message ? error.message.slice(0, 512) : "Pi rejected the native message before queueing it.";
-			this.write({ kind: "delivery_response", id: frame.id, delivery_id: frame.delivery_id, outcome: "failed", code: "native_message_rejected", summary });
+		let input = this.inputs.get(frame.input_id);
+		if (input && (input.text !== frame.text || input.method !== frame.method)) {
+			return this.fail(new Error("Teamup reused a native input with different content or route"));
 		}
+		if (!input) {
+			const receipt = Promise.resolve().then(async (): Promise<Frame> => {
+				try {
+				this.pi.sendUserMessage(frame.text!, { deliverAs, expandPromptTemplates: false });
+					return { kind: "delivery_response", outcome: "succeeded", code: "native_message_queued" };
+				} catch (error) {
+					const summary = error instanceof Error && error.message ? error.message.slice(0, 512) : "Pi native message acceptance could not be confirmed.";
+					return { kind: "delivery_response", outcome: "outcome_unknown", code: "native_message_result_unknown", summary };
+				}
+			});
+			input = { text: frame.text, method: frame.method!, receipt };
+			this.inputs.set(frame.input_id, input);
+		}
+		const receipt = await input.receipt;
+		this.write({ ...receipt, id: frame.id, input_id: frame.input_id });
 	}
 
 	private write(frame: Frame): void {
@@ -176,21 +187,13 @@ const page = {
 	at_or_before_sequence: Type.Optional(Type.Integer({ minimum: 0 })),
 	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
 };
-const delivery = Type.Object({
-	method_id: Type.String({ minLength: 1, maxLength: 128 }),
-	contract_version: Type.Integer({ minimum: 1 }),
-	arguments: Type.Object({}, { additionalProperties: false }),
-}, { additionalProperties: false });
 const sendFields = {
 	idempotency_key: Type.String({ minLength: 1, maxLength: 128 }),
 	channel_id: Type.String({ minLength: 1, maxLength: 128 }),
 	recipient_member_ids: Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 64 }),
 	text: Type.String({ minLength: 1, maxLength: MAXIMUM_INPUT }),
 	format: Type.Optional(Type.Union([Type.Literal("text/plain"), Type.Literal("text/markdown")])),
-	importance: Type.Optional(Type.Union([Type.Literal("low"), Type.Literal("normal"), Type.Literal("high"), Type.Literal("critical")])),
-	correlation_id: Type.Optional(Type.String({ maxLength: 128 })),
-	allow_offline_agent: Type.Optional(Type.Boolean()),
-	delivery: Type.Optional(delivery),
+	priority: Type.Optional(Type.Union([Type.Literal("normal"), Type.Literal("priority")])),
 };
 
 export default function teamup(pi: ExtensionAPI) {
@@ -216,10 +219,10 @@ export default function teamup(pi: ExtensionAPI) {
 	register("room_snapshot", "Read current Teamup members, channels, cohorts, instructions, presence, and inbox cursor.", empty);
 	register("history", "Read bounded Teamup room history.", Type.Object({ ...page,
 		channel_id: Type.Optional(Type.String()), sender_member_id: Type.Optional(Type.String()), recipient_member_id: Type.Optional(Type.String()),
-		reply_to_message_id: Type.Optional(Type.String()), importance: Type.Optional(Type.String()),
+		reply_to_message_id: Type.Optional(Type.String()),
 	}, { additionalProperties: false }));
 	register("inbox", "Read messages explicitly addressed to this member.", Type.Object(page, { additionalProperties: false }));
-	register("send", "Send a Teamup message with explicit channel, recipients, and optional native delivery.", Type.Object(sendFields, { additionalProperties: false }));
+	register("send", "Send a normal or priority Teamup message with explicit channel and recipients.", Type.Object(sendFields, { additionalProperties: false }));
 	register("reply", "Reply to a Teamup message with explicit channel and recipients.", Type.Object({ message_id: Type.String({ minLength: 1, maxLength: 128 }), ...sendFields }, { additionalProperties: false }));
 	register("acknowledge", "Advance this member's addressed-inbox cursor.", Type.Object({ through_sequence: Type.Integer({ minimum: 0 }) }, { additionalProperties: false }));
 

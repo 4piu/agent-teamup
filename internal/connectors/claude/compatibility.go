@@ -10,8 +10,8 @@ import (
 
 const (
 	compatibilityReceiptTimeout = 30 * time.Second
-	compatibilityEnvelopePrefix = "<teamup_delivery id=\""
-	compatibilityEnvelopeSuffix = "</teamup_delivery>"
+	compatibilityEnvelopePrefix = "<teamup_input id=\""
+	compatibilityEnvelopeSuffix = "</teamup_input>"
 )
 
 type TerminalSubmitter interface {
@@ -61,8 +61,8 @@ func newPromptReceiptDriver(sessionID string, submitter TerminalSubmitter, waitI
 	}, nil
 }
 
-func (driver *CompatibilityDriver) Execute(ctx context.Context, deliveryID, text string) (DriverResponse, error) {
-	prompt, err := compatibilityEnvelope(deliveryID, text)
+func (driver *CompatibilityDriver) Execute(ctx context.Context, inputID, text string) (DriverResponse, error) {
+	prompt, err := compatibilityEnvelope(inputID, text)
 	if err != nil {
 		return DriverResponse{}, &DriverError{Operation: "validate", DefiniteNoEffect: true, Cause: err}
 	}
@@ -73,16 +73,16 @@ func (driver *CompatibilityDriver) Execute(ctx context.Context, deliveryID, text
 	}
 	waiter := &compatibilityWaiter{prompt: prompt, done: make(chan struct{})}
 	driver.mu.Lock()
-	if _, exists := driver.waiters[deliveryID]; exists {
+	if _, exists := driver.waiters[inputID]; exists {
 		driver.mu.Unlock()
 		return DriverResponse{}, &DriverError{Operation: "duplicate", DefiniteNoEffect: true, Cause: errors.New("delivery is already being submitted")}
 	}
-	driver.waiters[deliveryID] = waiter
+	driver.waiters[inputID] = waiter
 	driver.mu.Unlock()
 	defer func() {
 		driver.mu.Lock()
-		if driver.waiters[deliveryID] == waiter {
-			delete(driver.waiters, deliveryID)
+		if driver.waiters[inputID] == waiter {
+			delete(driver.waiters, inputID)
 		}
 		driver.mu.Unlock()
 	}()
@@ -99,7 +99,7 @@ func (driver *CompatibilityDriver) Execute(ctx context.Context, deliveryID, text
 	select {
 	case <-waiter.done:
 		return DriverResponse{
-			Version: driverProtocolVersion, DeliveryID: deliveryID, NativeSessionID: driver.sessionID,
+			Version: driverProtocolVersion, InputID: inputID, NativeSessionID: driver.sessionID,
 			Outcome: "succeeded", ReceiptState: "user_prompt_submit",
 		}, nil
 	case <-ctx.Done():
@@ -153,12 +153,12 @@ func (driver *CompatibilityDriver) ObserveUserPrompt(sessionID, prompt string) b
 			return false
 		}
 	}
-	deliveryID := compatibilityEnvelopeID(canonicalPrompt)
-	if deliveryID == "" {
+	inputID := compatibilityEnvelopeID(canonicalPrompt)
+	if inputID == "" {
 		return false
 	}
 	driver.mu.Lock()
-	waiter := driver.waiters[deliveryID]
+	waiter := driver.waiters[inputID]
 	driver.mu.Unlock()
 	if waiter == nil || waiter.prompt != canonicalPrompt {
 		return false
@@ -177,9 +177,6 @@ func matchesCompatibilityPrompt(expected, observed string) bool {
 }
 
 func canonicalCompatibilityPrompt(observed string) (string, bool) {
-	if len(observed) > driverMaximumText+128 {
-		return "", false
-	}
 	// Claude's terminal composer may retain line separators immediately around
 	// one bracketed paste even when it was empty before submission. They carry
 	// no prompt content; reject every other byte outside the exact envelope.
@@ -216,19 +213,16 @@ func fourHexCharacters(value string) bool {
 	return true
 }
 
-func compatibilityEnvelope(deliveryID, text string) (string, error) {
-	if !validDriverDeliveryID(deliveryID) || text == "" || strings.IndexByte(text, 0) >= 0 {
+func compatibilityEnvelope(inputID, text string) (string, error) {
+	if !validDriverInputID(inputID) || text == "" || strings.IndexByte(text, 0) >= 0 {
 		return "", errors.New("valid Teamup delivery and non-empty NUL-free text are required")
 	}
-	prompt := compatibilityEnvelopePrefix + deliveryID + "\">\n" + text + "\n" + compatibilityEnvelopeSuffix
-	if len(prompt) > driverMaximumText {
-		return "", errors.New("Claude compatibility prompt exceeds its bound")
-	}
+	prompt := compatibilityEnvelopePrefix + inputID + "\">\n" + text + "\n" + compatibilityEnvelopeSuffix
 	return prompt, nil
 }
 
 func compatibilityEnvelopeID(prompt string) string {
-	if len(prompt) > driverMaximumText || !strings.HasPrefix(prompt, compatibilityEnvelopePrefix) || !strings.HasSuffix(prompt, "\n"+compatibilityEnvelopeSuffix) {
+	if !strings.HasPrefix(prompt, compatibilityEnvelopePrefix) || !strings.HasSuffix(prompt, "\n"+compatibilityEnvelopeSuffix) {
 		return ""
 	}
 	remainder := prompt[len(compatibilityEnvelopePrefix):]
@@ -236,11 +230,11 @@ func compatibilityEnvelopeID(prompt string) string {
 	if end < 0 {
 		return ""
 	}
-	deliveryID := remainder[:end]
-	if !validDriverDeliveryID(deliveryID) {
+	inputID := remainder[:end]
+	if !validDriverInputID(inputID) {
 		return ""
 	}
-	return deliveryID
+	return inputID
 }
 
 var _ NativeDriver = (*CompatibilityDriver)(nil)

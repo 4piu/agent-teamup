@@ -34,15 +34,16 @@ func TestLineTransportPreservesMessageBoundaries(t *testing.T) {
 	}
 }
 
-func TestLineTransportRejectsInvalidSizes(t *testing.T) {
-	transport := newLineTransport(strings.NewReader(strings.Repeat("x", maximumLine+1)+"\n"), nopWriteCloser{Writer: io.Discard})
-	if _, err := transport.ReadMessage(); err == nil {
-		t.Fatal("oversized input was accepted")
+func TestLineTransportCompleteNativeContentAndEmptyWrite(t *testing.T) {
+	large := strings.Repeat("x", (1<<20)+1)
+	transport := newLineTransport(strings.NewReader(large+"\n"), nopWriteCloser{Writer: io.Discard})
+	if received, err := transport.ReadMessage(); err != nil || string(received) != large {
+		t.Fatalf("complete native observation was rejected or truncated: %v", err)
 	}
 	if err := transport.WriteMessage(nil); err == nil {
 		t.Fatal("empty output was accepted")
 	}
-	if err := transport.WriteMessage(bytes.Repeat([]byte{'x'}, maximumLine+1)); err == nil {
-		t.Fatal("oversized output was accepted")
+	if err := transport.WriteMessage(bytes.Repeat([]byte{'x'}, (1<<20)+1)); err != nil {
+		t.Fatalf("complete native input was rejected by an unproved outgoing cap: %v", err)
 	}
 }

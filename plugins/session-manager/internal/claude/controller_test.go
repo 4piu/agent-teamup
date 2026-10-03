@@ -2,11 +2,13 @@ package claude
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -55,6 +57,36 @@ func TestSubmitAndTerminalLifecycle(t *testing.T) {
 	}
 }
 
+type nativeQueuedWriter struct{ controller *Controller }
+
+func (writer nativeQueuedWriter) Close() error { return nil }
+func (writer nativeQueuedWriter) Write(data []byte) (int, error) {
+	var frame streamEnvelope
+	if err := json.Unmarshal(data, &frame); err != nil {
+		return 0, err
+	}
+	err := writer.controller.accept(streamEnvelope{Type: "command_lifecycle", State: "queued", CommandUUID: frame.UUID, SessionID: defaultFixtureSession})
+	return len(data), err
+}
+
+func TestNativeVersionMetadataDoesNotGateExactQueuedReceipt(t *testing.T) {
+	for _, metadata := range []string{"", `,"claude_code_version":"future-version"`, `,"version":42`} {
+		controller := &Controller{sessionID: defaultFixtureSession, deliveries: make(map[string]*delivery), capabilities: make(map[string]bool), notify: make(chan struct{})}
+		controller.stdin = nativeQueuedWriter{controller: controller}
+		var event streamEnvelope
+		if err := json.Unmarshal([]byte(`{"type":"system","subtype":"init","session_id":"`+defaultFixtureSession+`"`+metadata+`}`), &event); err != nil {
+			t.Fatal(err)
+		}
+		if err := controller.accept(event); err != nil {
+			t.Fatalf("metadata=%s rejected exact init: %v", metadata, err)
+		}
+		receipt, err := controller.Submit(testContext(t), "11111111-1111-4111-8111-111111111111", "exact input")
+		if err != nil || receipt.SessionID != defaultFixtureSession || receipt.State != "queued" {
+			t.Fatalf("metadata=%s receipt=%+v err=%v", metadata, receipt, err)
+		}
+	}
+}
+
 func TestDuplicateMessageIDFailsBeforeEffect(t *testing.T) {
 	controller := launchFixture(t, "happy", "")
 	defer controller.Close(context.Background())
@@ -66,6 +98,35 @@ func TestDuplicateMessageIDFailsBeforeEffect(t *testing.T) {
 	native, ok := AsControllerError(err)
 	if !ok || !native.DefiniteNoEffect || native.OutcomeUnknown {
 		t.Fatalf("duplicate classification=%+v err=%v", native, err)
+	}
+}
+
+func TestWholeOutgoingInputHasNoArtificialPromptCap(t *testing.T) {
+	controller := launchFixture(t, "happy", "")
+	defer controller.Close(context.Background())
+	text := strings.Repeat("whole original input ", 2000)
+	receipt, err := controller.Submit(testContext(t), "11111111-1111-4111-8111-111111111111", text)
+	if err != nil || receipt.State != "queued" {
+		t.Fatalf("whole input receipt=%+v err=%v", receipt, err)
+	}
+}
+
+func TestCancelledBeforeSubmitHasDefiniteNoEffect(t *testing.T) {
+	controller := launchFixture(t, "happy", "")
+	defer controller.Close(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	id := "11111111-1111-4111-8111-111111111111"
+	_, err := controller.Submit(ctx, id, "must not reach native")
+	native, ok := AsControllerError(err)
+	if !ok || !native.DefiniteNoEffect || native.OutcomeUnknown {
+		t.Fatalf("prewrite classification=%+v err=%v", native, err)
+	}
+	controller.mu.Lock()
+	_, exists := controller.deliveries[id]
+	controller.mu.Unlock()
+	if exists {
+		t.Fatal("cancelled prewrite reserved a native input")
 	}
 }
 
@@ -98,7 +159,7 @@ func TestLossAfterReceiptOrResultKeepsTerminalUnknown(t *testing.T) {
 	}
 }
 
-func TestIdentityVersionAndSyntaxDriftFailClosed(t *testing.T) {
+func TestIdentityAndSyntaxDriftFailClosed(t *testing.T) {
 	for _, scenario := range []string{"wrong-session", "malformed"} {
 		t.Run(scenario, func(t *testing.T) {
 			controller := launchFixture(t, scenario, defaultFixtureSession)
@@ -267,7 +328,7 @@ func launchFixture(t *testing.T, scenario, expectedSession string) *Controller {
 	controller, err := Launch(testContext(t), LaunchOptions{
 		Executable: fixtureBinary(t), Args: []string{"--scenario", scenario},
 		Directory: workspace, ExpectedSessionID: expectedSession,
-		ExpectedVersion: PinnedVersion, CloseGrace: 500 * time.Millisecond,
+		CloseGrace: 500 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)

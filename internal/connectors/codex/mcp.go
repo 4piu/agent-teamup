@@ -140,8 +140,6 @@ type statusOutput struct {
 	Connected          bool          `json:"connected"`
 	MemberID           string        `json:"member_id,omitempty"`
 	NativeSubject      string        `json:"native_subject,omitempty"`
-	DeliveryMethod     string        `json:"delivery_method,omitempty"`
-	DeliveryMethods    []string      `json:"delivery_methods,omitempty"`
 	InstructionUpdates []Instruction `json:"instruction_updates,omitempty"`
 }
 
@@ -161,14 +159,10 @@ func (connector *Connector) status(ctx context.Context, request *mcp.CallToolReq
 	}
 	attachment := room.Attachment()
 	updates := takeUpdates(room)
-	methods := []string{QueueMethodID}
-	if local, ok := room.(*localRoom); ok {
-		methods = local.deliveryMethodIDs()
-	}
 	connector.markOnboarded()
 	return nil, statusOutput{
 		Attached: true, Connected: connected, MemberID: attachment.MemberID, NativeSubject: attachment.NativeSubject,
-		DeliveryMethod: methods[0], DeliveryMethods: methods, InstructionUpdates: updates,
+		InstructionUpdates: updates,
 	}, nil
 }
 
@@ -238,9 +232,8 @@ func (connector *Connector) reply(ctx context.Context, request *mcp.CallToolRequ
 	value, err := room.send(ctx, sendRequest{
 		IdempotencyKey: input.IdempotencyKey,
 		ChannelID:      input.ChannelID, RecipientMemberIDs: input.RecipientMemberIDs,
-		Text: input.Text, Format: input.Format, Importance: input.Importance,
-		ReplyToMessageID: input.MessageID, CorrelationID: input.CorrelationID,
-		AllowOfflineAgent: input.AllowOfflineAgent, Delivery: input.Delivery,
+		Text: input.Text, Format: input.Format, Priority: input.Priority,
+		ReplyToMessageID: input.MessageID,
 	})
 	decorateUpdates(room, value, err)
 	return nil, value, err

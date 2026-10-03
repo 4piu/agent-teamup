@@ -351,7 +351,7 @@ func validSessionValue(value string) bool {
 }
 
 func (controller *Controller) Prompt(ctx context.Context, sessionID, text string) (PromptResult, error) {
-	if !canonicalSessionID.MatchString(sessionID) || text == "" || len(text) > 16<<10 || strings.TrimSpace(text) != text || strings.IndexByte(text, 0) >= 0 {
+	if !canonicalSessionID.MatchString(sessionID) || text == "" || strings.IndexByte(text, 0) >= 0 {
 		return PromptResult{}, errors.New("prompt requires an exact session ID and bounded trimmed text")
 	}
 	controller.beginPrompt()

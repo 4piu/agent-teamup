@@ -93,8 +93,9 @@ printf '{"kind":"ready","member_id":"mem_amp_fixture","native_subject":"%s"}\n' 
 while IFS= read -r frame; do
   case "$frame" in
     *'"kind":"delivery_enable"'*)
-	  printf '{"kind":"delivery_request","id":40,"method":"amp/append-message","delivery_id":"del_append","text":"append fixture"}\n'
-      printf '{"kind":"delivery_request","id":41,"method":"amp/steer-queued","delivery_id":"del_fixture","text":"steer fixture"}\n'
+	  printf '{"kind":"delivery_request","id":40,"method":"amp/append-message","input_id":"inp_append","text":"append fixture"}\n'
+      printf '{"kind":"delivery_request","id":41,"method":"amp/steer-queued","input_id":"inp_fixture","text":"steer fixture"}\n'
+      printf '{"kind":"delivery_request","id":42,"method":"amp/append-message","input_id":"inp_append","text":"append fixture"}\n'
       ;;
     *'"kind":"delivery_response"'*) ;;
     *'"kind":"tool_request"'*)

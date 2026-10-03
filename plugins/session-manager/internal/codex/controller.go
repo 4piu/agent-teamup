@@ -19,7 +19,6 @@ import (
 )
 
 const (
-	maximumLine          = 1 << 20
 	maximumNotifications = 4096
 	maximumStderr        = 64 << 10
 )
@@ -358,7 +357,7 @@ func (c *Controller) StartOnboarding(ctx context.Context, threadID, correlation,
 // StartTurn submits one user message to the exact loaded thread and returns
 // once Codex acknowledges a new turn. It does not wait for task completion.
 func (c *Controller) StartTurn(ctx context.Context, threadID, correlation, text string) (Turn, error) {
-	if !canonicalID.MatchString(threadID) || !validBounded(correlation, 256) || !validBounded(text, 16<<10) {
+	if !canonicalID.MatchString(threadID) || !validBounded(correlation, 256) || text == "" || strings.ContainsRune(text, '\x00') {
 		return Turn{}, errors.New("invalid turn-start input")
 	}
 	var envelope struct {
@@ -371,12 +370,6 @@ func (c *Controller) StartTurn(ctx context.Context, threadID, correlation, text 
 		return Turn{}, errors.New("thread controls are not available")
 	}
 	params := map[string]any{"threadId": threadID, "clientUserMessageId": correlation, "input": []map[string]any{{"type": "text", "text": text}}, "approvalPolicy": "never", "sandboxPolicy": observation.SandboxPolicy}
-	if observation.Model != "" {
-		params["model"] = observation.Model
-	}
-	if observation.ReasoningEffort != nil {
-		params["effort"] = *observation.ReasoningEffort
-	}
 	if err := c.call(ctx, "turn/start", params, &envelope, true); err != nil {
 		return Turn{}, err
 	}
@@ -599,9 +592,6 @@ func (c *Controller) write(value any) error {
 	if err != nil {
 		return err
 	}
-	if len(data) > maximumLine {
-		return errors.New("request too large")
-	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	if c.transport == nil {
@@ -760,7 +750,7 @@ func decodeThread(raw json.RawMessage, wantedID, wantedCWD string) (Thread, erro
 
 func decodeThreadVersion(raw json.RawMessage, wantedID, wantedCWD, expectedVersion string) (Thread, error) {
 	var thread Thread
-	if len(raw) == 0 || json.Unmarshal(raw, &thread) != nil || !canonicalID.MatchString(thread.ID) || thread.SessionID != thread.ID || !validRootSource(thread.Source) || thread.ParentThreadID != nil || validateCanonicalDirectory(thread.CWD) != nil {
+	if len(raw) == 0 || json.Unmarshal(raw, &thread) != nil || !canonicalID.MatchString(thread.ID) || thread.SessionID != thread.ID || !validRootSource(thread.Source) || thread.ParentThreadID != nil {
 		return Thread{}, &ControllerError{Kind: ErrorProtocol, Message: "invalid thread response"}
 	}
 	if wantedID != "" && thread.ID != wantedID {
@@ -808,15 +798,14 @@ func decodeObservation(envelope controllerEnvelope, wantedID, wantedCWD, wantedM
 		return ControllerObservation{}, err
 	}
 	effectiveSandbox := sandboxModeFromResponse(envelope.Sandbox.Type)
-	if (requireThreadCWD && envelope.CWD != thread.CWD) || envelope.CWD != wantedCWD || envelope.Model != wantedModel || envelope.ApprovalPolicy != "never" || effectiveSandbox != wantedSandbox {
+	if (requireThreadCWD && envelope.CWD != thread.CWD) || envelope.CWD != wantedCWD || (wantedModel != "" && envelope.Model != wantedModel) || envelope.ApprovalPolicy != "never" || effectiveSandbox != wantedSandbox {
 		return ControllerObservation{}, &ControllerError{Kind: ErrorProtocol, Message: "effective controller settings differ from requested profile", OutcomeUnknown: true}
 	}
 	if wantedEffort != "" && (envelope.ReasoningEffort == nil || *envelope.ReasoningEffort != wantedEffort) {
 		return ControllerObservation{}, &ControllerError{Kind: ErrorProtocol, Message: "effective reasoning effort differs from requested profile", OutcomeUnknown: true}
 	}
-	if thread.Model == nil || *thread.Model != envelope.Model || (thread.ReasoningEffort == nil) != (envelope.ReasoningEffort == nil) ||
-		(thread.ReasoningEffort != nil && *thread.ReasoningEffort != *envelope.ReasoningEffort) {
-		return ControllerObservation{}, &ControllerError{Kind: ErrorProtocol, Message: "thread settings differ from controller response", OutcomeUnknown: true}
+	if (envelope.Model != "" && !validBounded(envelope.Model, 128)) || (envelope.ReasoningEffort != nil && !validBounded(*envelope.ReasoningEffort, 64)) {
+		return ControllerObservation{}, &ControllerError{Kind: ErrorProtocol, Message: "invalid current controller settings", OutcomeUnknown: true}
 	}
 	return ControllerObservation{Thread: thread, CWD: envelope.CWD, Model: envelope.Model, ReasoningEffort: envelope.ReasoningEffort, Sandbox: effectiveSandbox, SandboxPolicy: envelope.Sandbox, ApprovalPolicy: envelope.ApprovalPolicy}, nil
 }
@@ -824,11 +813,11 @@ func validateControls(cwd, model, effort, sandbox string) error {
 	if err := validateCanonicalDirectory(cwd); err != nil {
 		return errors.New("controller cwd must be canonical and absolute")
 	}
-	if !validBounded(model, 128) {
-		return errors.New("explicit model is required")
+	if model != "" && !validBounded(model, 128) {
+		return errors.New("invalid explicit model")
 	}
-	if !validBounded(effort, 64) {
-		return errors.New("explicit reasoning effort is required")
+	if effort != "" && !validBounded(effort, 64) {
+		return errors.New("invalid explicit reasoning effort")
 	}
 	switch sandbox {
 	case "danger-full-access", "workspace-write", "read-only":

@@ -20,7 +20,7 @@ import (
 const (
 	AdapterID        = "cursor-acp"
 	PinnedVersion    = "2026.09.18-9a7762b"
-	SubjectNamespace = "cursor/acp-session-v1"
+	SubjectNamespace = "cursor"
 )
 
 // Capabilities records the initialize surface observed for the Cursor

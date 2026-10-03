@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"io"
 	"net"
 	"os"
@@ -27,12 +28,14 @@ const (
 // connection carries exactly one request and response; reconnect/replay safety
 // is owned by Driver rather than by transport state.
 type Server struct {
-	listener *net.UnixListener
-	path     string
-	driver   *Driver
-	ctx      context.Context
-	cancel   context.CancelFunc
-	limit    chan struct{}
+	listener       *net.UnixListener
+	path           string
+	driver         *Driver
+	ctx            context.Context
+	cancel         context.CancelFunc
+	limit          chan struct{}
+	contextMu      sync.RWMutex
+	managedContext *teamup.ManagedContext
 
 	closeOnce sync.Once
 	wg        sync.WaitGroup
@@ -70,6 +73,19 @@ func Listen(ctx context.Context, runtimeDirectory string, driver *Driver) (*Serv
 }
 
 func (server *Server) Path() string { return server.path }
+
+func (server *Server) SetManagedContext(value teamup.ManagedContext) error {
+	if value.SessionHandle == "" || value.SubjectNamespace != "claude" || value.SubjectValue != server.driver.sessionID || value.Owner.BindingID != server.driver.bindingID || value.Owner.ControlMode != "managed" || value.Owner.Revision < 1 {
+		return errors.New("invalid managed Claude bootstrap context")
+	}
+	server.contextMu.Lock()
+	defer server.contextMu.Unlock()
+	if server.managedContext != nil && (server.managedContext.SubjectValue != value.SubjectValue || server.managedContext.Owner != value.Owner) {
+		return errors.New("managed Claude acquisition changed")
+	}
+	server.managedContext = &value
+	return nil
+}
 
 func (server *Server) Close() error {
 	var result error
@@ -115,14 +131,25 @@ func (server *Server) serve(connection *net.UnixConn) {
 		return
 	}
 	_ = connection.SetReadDeadline(time.Time{})
-	response := server.driver.Execute(server.ctx, request)
+	var response Response
+	if request.Method == "managed-context" {
+		server.contextMu.RLock()
+		value := server.managedContext
+		server.contextMu.RUnlock()
+		response = failure(request, "managed_context_unavailable", "The exact managed acquisition is not armed for room attachment.")
+		if request.Version == ProtocolVersion && request.BindingID == server.driver.bindingID && request.NativeSessionID == server.driver.sessionID && request.InputID == "" && request.CommandUUID == "" && request.Text == "" && value != nil {
+			response = Response{Version: ProtocolVersion, NativeSessionID: request.NativeSessionID, Outcome: "succeeded", ManagedContext: value}
+		}
+	} else {
+		response = server.driver.Execute(server.ctx, request)
+	}
 	_ = connection.SetWriteDeadline(time.Now().Add(handshakeTimeout))
 	_ = writeFrame(connection, response)
 }
 
 func readFrame(reader *bufio.Reader, target any) error {
-	line, err := reader.ReadSlice('\n')
-	if err != nil || len(line) == 0 || len(line) > maximumFrame {
+	line, err := reader.ReadBytes('\n')
+	if err != nil || len(line) == 0 {
 		return errors.New("read bounded Claude driver frame")
 	}
 	decoder := json.NewDecoder(strings.NewReader(string(line)))
@@ -139,7 +166,7 @@ func readFrame(reader *bufio.Reader, target any) error {
 
 func writeFrame(writer io.Writer, value any) error {
 	data, err := json.Marshal(value)
-	if err != nil || len(data)+1 > maximumFrame {
+	if err != nil {
 		return errors.New("encode bounded Claude driver frame")
 	}
 	data = append(data, '\n')

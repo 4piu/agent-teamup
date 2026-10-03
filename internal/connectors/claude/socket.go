@@ -54,7 +54,7 @@ func NewSocketSubmitterFromEnvironment(getenv func(string) string) (*SocketSubmi
 }
 
 func (submitter *SocketSubmitter) Submit(ctx context.Context, prompt string) error {
-	if prompt == "" || len(prompt) > driverMaximumText || strings.IndexByte(prompt, 0) >= 0 {
+	if prompt == "" || strings.IndexByte(prompt, 0) >= 0 {
 		return &DriverError{Operation: "validate-socket-input", DefiniteNoEffect: true, Cause: errors.New("invalid bounded native prompt")}
 	}
 	current, err := os.Lstat(submitter.path)

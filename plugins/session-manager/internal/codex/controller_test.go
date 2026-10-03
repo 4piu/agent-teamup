@@ -130,6 +130,39 @@ func TestPreflightReturnsOnlyRedactedEvidence(t *testing.T) {
 	}
 }
 
+func TestResumeDefaultsDoNotRequireModelCatalogEligibility(t *testing.T) {
+	scenario := scenarioFile(t, map[string][]string{"model/list": {"error"}})
+	controller := launchFixture(t, privateDir(t), scenario)
+	defer controller.Close(context.Background())
+	observed, err := controller.Preflight(testContext(t), PreflightOptions{CWD: privateDir(t)})
+	if err != nil || !observed.HookTrusted || observed.AccountContext == "" || observed.ModelAvailable {
+		t.Fatalf("defaults=%+v err=%v", observed, err)
+	}
+}
+
+func TestExactThreadReadDoesNotRequireHistoricalDirectoryToExist(t *testing.T) {
+	thread := Thread{ID: "123e4567-e89b-12d3-a456-426614174000", SessionID: "123e4567-e89b-12d3-a456-426614174000", CWD: filepath.Join(t.TempDir(), "moved-away"), Source: "cli", Status: ThreadStatus{Type: "idle"}}
+	raw, _ := json.Marshal(thread)
+	if read, err := decodeThread(raw, thread.ID, ""); err != nil || read.ID != thread.ID {
+		t.Fatalf("exact-ID read gated by old directory: %+v %v", read, err)
+	}
+}
+
+func TestResumeObservationUsesCurrentNativeSettingsNotMissingHistory(t *testing.T) {
+	directory := privateDir(t)
+	thread := Thread{ID: "123e4567-e89b-12d3-a456-426614174000", SessionID: "123e4567-e89b-12d3-a456-426614174000", CWD: filepath.Join(directory, "historical-location"), Source: "cli", Status: ThreadStatus{Type: "idle"}}
+	raw, _ := json.Marshal(thread)
+	effort := "medium"
+	envelope := controllerEnvelope{Thread: raw, CWD: directory, Model: "current-native-model", ReasoningEffort: &effort, Sandbox: SandboxObservation{Type: "dangerFullAccess"}, ApprovalPolicy: "never"}
+	observed, err := decodeObservation(envelope, thread.ID, directory, "", "", "danger-full-access", "", false)
+	if err != nil || observed.Model != envelope.Model || observed.ReasoningEffort == nil || *observed.ReasoningEffort != effort {
+		t.Fatalf("native defaults rejected: %+v %v", observed, err)
+	}
+	if err := validateControls(directory, "", "", "danger-full-access"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestInspectTeamupHookReturnsExactUntrustedIdentityWithoutGrantingTrust(t *testing.T) {
 	scenario := scenarioFile(t, map[string][]string{"hooks/list": {"untrusted", "untrusted"}})
 	controller := launchFixture(t, privateDir(t), scenario)
@@ -772,16 +805,20 @@ func TestThreadIdentityRequiresPinnedRootEvidence(t *testing.T) {
 	}
 }
 
-func TestProfileControlsMustBeExplicit(t *testing.T) {
+func TestProfileSandboxMustBeExplicitAndNativeSettingsMayBeOmitted(t *testing.T) {
 	workspace := privateDir(t)
 	controller := &Controller{}
 	for _, options := range []StartOptions{
-		{CWD: workspace, ReasoningEffort: "low", Sandbox: "danger-full-access"},
-		{CWD: workspace, Model: "fixture-model", Sandbox: "danger-full-access"},
 		{CWD: workspace, Model: "fixture-model", ReasoningEffort: "low"},
+		{CWD: workspace, Model: "invalid\x00model", Sandbox: "danger-full-access"},
 	} {
 		if _, err := controller.Start(context.Background(), options); err == nil {
 			t.Fatalf("incomplete profile controls accepted: %+v", options)
+		}
+	}
+	for _, controls := range [][2]string{{"", ""}, {"fixture-model", ""}, {"", "low"}} {
+		if err := validateControls(workspace, controls[0], controls[1], "danger-full-access"); err != nil {
+			t.Fatalf("native defaults rejected: %v", err)
 		}
 	}
 }

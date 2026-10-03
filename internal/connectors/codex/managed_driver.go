@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"io"
 	"net"
 	"os"
@@ -17,26 +18,28 @@ import (
 )
 
 const (
-	managedDriverProtocolVersion = 2
+	managedDriverProtocolVersion = 3
 	managedDriverMaximumFrame    = 24 << 10
-	managedDriverMaximumText     = 16 << 10
 	managedDriverTimeout         = 30 * time.Second
 )
 
 var (
-	managedDriverBindingPattern  = regexp.MustCompile(`^bnd_[0-9a-f]{32}$`)
-	managedDriverDeliveryPattern = regexp.MustCompile(`^del_[0-9abcdefghjkmnpqrstvwxyz]{26}$`)
+	managedDriverBindingPattern = regexp.MustCompile(`^bnd_[0-9a-f]{32}$`)
+	managedDriverInputPattern   = regexp.MustCompile(`^inp_[0-9abcdefghjkmnpqrstvwxyz]{26}$`)
 )
 
 type ManagedDriverResponse struct {
-	Version        int    `json:"version"`
-	DeliveryID     string `json:"delivery_id,omitempty"`
-	NativeThreadID string `json:"native_thread_id,omitempty"`
-	ActiveTurnID   string `json:"active_turn_id,omitempty"`
-	Outcome        string `json:"outcome"`
-	Code           string `json:"code,omitempty"`
-	Summary        string `json:"summary,omitempty"`
-	ReceiptState   string `json:"receipt_state,omitempty"`
+	Version        int                           `json:"version"`
+	InputID        string                        `json:"input_id,omitempty"`
+	NativeThreadID string                        `json:"native_thread_id,omitempty"`
+	ActiveTurnID   string                        `json:"active_turn_id,omitempty"`
+	Outcome        string                        `json:"outcome"`
+	Code           string                        `json:"code,omitempty"`
+	Summary        string                        `json:"summary,omitempty"`
+	ReceiptState   string                        `json:"receipt_state,omitempty"`
+	Status         string                        `json:"status,omitempty"`
+	ObservedAt     string                        `json:"observed_at,omitempty"`
+	ManagedContext *connectorchat.ManagedContext `json:"managed_context,omitempty"`
 }
 
 type ManagedDriverError struct {
@@ -76,8 +79,9 @@ func NewManagedDriverClient(socketPath, bindingID, threadID string) (*ManagedDri
 	return &ManagedDriverClient{socketPath: socketPath, bindingID: bindingID, threadID: threadID}, nil
 }
 
-func (client *ManagedDriverClient) Execute(ctx context.Context, methodID, deliveryID, text string) (ManagedDriverResponse, error) {
-	if (methodID != SteerMethodID && methodID != StartTurnMethodID) || !validManagedDeliveryID(deliveryID) || len(text) == 0 || len(text) > managedDriverMaximumText || strings.IndexByte(text, 0) >= 0 {
+func (client *ManagedDriverClient) Execute(ctx context.Context, methodID, inputID, text string) (ManagedDriverResponse, error) {
+	statusRequest := (methodID == "codex/status" || methodID == "codex/managed-context") && inputID == "" && text == ""
+	if !statusRequest && ((methodID != SteerMethodID && methodID != StartTurnMethodID) || !validManagedInputID(inputID) || len(text) == 0 || strings.IndexByte(text, 0) >= 0) {
 		return ManagedDriverResponse{}, &ManagedDriverError{Operation: "validate", DefiniteNoEffect: true, Cause: errors.New("invalid immutable managed delivery input")}
 	}
 	if err := validateManagedDriverSocket(client.socketPath); err != nil {
@@ -88,11 +92,11 @@ func (client *ManagedDriverClient) Execute(ctx context.Context, methodID, delive
 		MethodID       string `json:"method_id"`
 		BindingID      string `json:"binding_id"`
 		NativeThreadID string `json:"native_thread_id"`
-		DeliveryID     string `json:"delivery_id"`
+		InputID        string `json:"input_id"`
 		Text           string `json:"text"`
-	}{managedDriverProtocolVersion, methodID, client.bindingID, client.threadID, deliveryID, text}
+	}{managedDriverProtocolVersion, methodID, client.bindingID, client.threadID, inputID, text}
 	encoded, err := json.Marshal(request)
-	if err != nil || len(encoded)+1 > managedDriverMaximumFrame {
+	if err != nil {
 		return ManagedDriverResponse{}, &ManagedDriverError{Operation: "encode", DefiniteNoEffect: true, Cause: errors.New("invalid bounded managed driver request")}
 	}
 	encoded = append(encoded, '\n')
@@ -102,6 +106,8 @@ func (client *ManagedDriverClient) Execute(ctx context.Context, methodID, delive
 		return ManagedDriverResponse{}, &ManagedDriverError{Operation: "connect", DefiniteNoEffect: true, Cause: err}
 	}
 	defer connection.Close()
+	stopCancellation := context.AfterFunc(ctx, func() { _ = connection.Close() })
+	defer stopCancellation()
 	unixConnection, ok := connection.(*net.UnixConn)
 	if !ok {
 		return ManagedDriverResponse{}, &ManagedDriverError{Operation: "connect", DefiniteNoEffect: true, Cause: errors.New("managed driver connection is not Unix")}
@@ -131,15 +137,45 @@ func (client *ManagedDriverClient) Execute(ctx context.Context, methodID, delive
 	if err = readManagedDriverFrame(bufio.NewReaderSize(unixConnection, managedDriverMaximumFrame+1), &response); err != nil {
 		return ManagedDriverResponse{}, managedDriverEffectError("read", true, err)
 	}
-	if err = validateManagedDriverResponse(response, methodID, deliveryID, client.threadID); err != nil {
+	if err = validateManagedDriverResponse(response, methodID, inputID, client.threadID); err != nil {
 		return ManagedDriverResponse{}, managedDriverEffectError("validate-response", true, err)
 	}
 	return response, nil
 }
 
-func validateManagedDriverResponse(response ManagedDriverResponse, methodID, deliveryID, threadID string) error {
-	if response.Version != managedDriverProtocolVersion || response.DeliveryID != deliveryID || response.NativeThreadID != threadID {
+func validateManagedDriverResponse(response ManagedDriverResponse, methodID, inputID, threadID string) error {
+	if response.Version != managedDriverProtocolVersion || response.InputID != inputID || response.NativeThreadID != threadID {
 		return errors.New("managed driver response identity mismatch")
+	}
+	if methodID == "codex/managed-context" {
+		if response.Outcome != "succeeded" || response.ManagedContext == nil || response.InputID != "" || response.ActiveTurnID != "" || response.ReceiptState != "" || response.Status != "" || response.ObservedAt != "" || response.Code != "" || response.Summary != "" {
+			return errors.New("managed Codex acquisition is not armed for room attachment")
+		}
+		return response.ManagedContext.Validate(SubjectNamespace, threadID)
+	}
+	if response.ManagedContext != nil {
+		return errors.New("unexpected private managed context")
+	}
+	if methodID == "codex/status" {
+		if response.Outcome != "succeeded" || response.Code != "" || response.Summary != "" || response.ReceiptState != "" || response.ActiveTurnID != "" {
+			return errors.New("invalid managed status response")
+		}
+		switch response.Status {
+		case "unknown":
+			if response.ObservedAt != "" {
+				return errors.New("unknown native status has no current activity evidence")
+			}
+		case "idle", "busy":
+			if _, err := time.Parse(time.RFC3339Nano, response.ObservedAt); err != nil {
+				return errors.New("native status omitted its observation time")
+			}
+		default:
+			return errors.New("invalid native activity")
+		}
+		return nil
+	}
+	if response.Status != "" || response.ObservedAt != "" {
+		return errors.New("input receipt contains unrelated activity fields")
 	}
 	switch response.Outcome {
 	case "succeeded":
@@ -209,8 +245,8 @@ func validateManagedDriverPeer(connection *net.UnixConn) error {
 	return nil
 }
 
-func validManagedDeliveryID(value string) bool {
-	return managedDriverDeliveryPattern.MatchString(value) && strings.ContainsRune("048cgmrw", rune(value[len(value)-1]))
+func validManagedInputID(value string) bool {
+	return managedDriverInputPattern.MatchString(value) && strings.ContainsRune("048cgmrw", rune(value[len(value)-1]))
 }
 
 func managedDriverEffectError(operation string, mayHaveEffect bool, cause error) error {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -30,13 +31,13 @@ func TestOptionsRequireCompleteBoundedProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if valid.RequestTimeout != defaultRequestTimeout || valid.HeartbeatInterval != defaultHeartbeat ||
-		valid.AvailabilityState != "available" || valid.WorkState != "unknown" {
+		valid.InitialStatus.Status != "unknown" {
 		t.Fatalf("normalized options = %+v", valid)
 	}
 	invalid := []Options{
 		{},
-		func() Options { value := testOptions(); value.Methods[0].MethodID = ""; return value }(),
-		func() Options { value := testOptions(); value.AvailabilityState = "online"; return value }(),
+		func() Options { value := testOptions(); value.InitialStatus.Status = "idle"; return value }(),
+		func() Options { value := testOptions(); value.InitialStatus.Status = "online"; return value }(),
 		func() Options { value := testOptions(); value.RequestTimeout = time.Millisecond; return value }(),
 	}
 	for index := range invalid {
@@ -94,9 +95,9 @@ func TestRoomChatAndDeliveryRequestsUsePinnedSession(t *testing.T) {
 		case request.Method == http.MethodGet && request.URL.Path == "/v1/deliveries":
 			response = `{"deliveries":[{"id":"del_00000000000000000000000000","method_id":"fixture/queue","contract_version":1,"arguments":{},"state":"pending","revision":1}]}`
 		case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, ":start"):
-			response = `{"disposition":"execute","delivery":{"id":"del_00000000000000000000000000","method_id":"fixture/queue","contract_version":1,"arguments":{},"state":"executing","revision":2},"message":{"id":"msg_test","sender_member_id":"mem_sender","channel_id":"chn_global","importance":"normal","recipient_member_ids":["mem_test"],"content":{"format":"text/plain","text":"work"}}}`
+			response = `{"input":{"id":"inp_test","state":"executing","revision":1,"delivery_count":1}}`
 		case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, ":finish"):
-			return responseWith(http.StatusNoContent, ""), nil
+			response = `{"input":{"id":"inp_test","state":"finished","receipt":{"outcome":"succeeded"}}}`
 		default:
 			response = `{}`
 		}
@@ -118,13 +119,11 @@ func TestRoomChatAndDeliveryRequestsUsePinnedSession(t *testing.T) {
 	if err != nil || len(pending) != 1 {
 		t.Fatalf("pending = %#v, %v", pending, err)
 	}
-	started, err := room.StartDelivery(context.Background(), pending[0].ID, pending[0].Revision)
-	if err != nil || started.Disposition != "execute" || started.Delivery.Revision != 2 {
+	started, err := room.StartInput(context.Background(), "input-key", connectorchat.StartInputRequest{Kind: "live", DeliveryID: pending[0].ID, ExpectedRevision: pending[0].Revision})
+	if err != nil || started.Input == nil || started.Input.Revision != 1 {
 		t.Fatalf("started = %#v, %v", started, err)
 	}
-	err = room.FinishDelivery(context.Background(), started.Delivery, connectorchat.DeliveryOutcome{
-		State: "succeeded", Code: "accepted", Summary: "accepted", Result: map[string]any{"receipt": "one"},
-	})
+	_, err = room.FinishInput(context.Background(), started.Input.ID, connectorchat.FinishInputRequest{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +138,7 @@ func TestRoomChatAndDeliveryRequestsUsePinnedSession(t *testing.T) {
 		"GET /v1/deliveries?recipient_member_id=mem_test&state=pending&limit=100",
 		`"expected_revision":1`,
 		`"outcome":"succeeded"`,
-		`"result":{"receipt":"one"}`,
+		`"boundary":"accepted"`,
 	} {
 		if !strings.Contains(joined, wanted) {
 			t.Errorf("requests omit %q:\n%s", wanted, joined)
@@ -153,16 +152,15 @@ func TestStatusAndInstructionProjection(t *testing.T) {
 	if err := json.Unmarshal(room.statusBody(), &status); err != nil {
 		t.Fatal(err)
 	}
-	methods, ok := status["methods"].([]any)
-	if !ok || len(methods) != 1 || status["work_state"] != "unknown" {
+	if status["status"] != "unknown" || status["native_support"] == nil || status["methods"] != nil {
 		t.Fatalf("status = %#v", status)
 	}
-	room.status = AgentStatus{AvailabilityState: "unavailable", ReasonCode: "rate_limited", Summary: "Harness reported a rate limit.", WorkState: "idle"}
+	room.status = AgentStatus{Status: "unavailable", Reason: &connectorchat.Reason{Code: "rate_limited", Summary: "Harness reported a rate limit."}}
 	if err := json.Unmarshal(room.statusBody(), &status); err != nil {
 		t.Fatal(err)
 	}
-	availability := status["availability"].(map[string]any)
-	if status["work_state"] != "idle" || availability["state"] != "unavailable" || availability["reason_code"] != "rate_limited" {
+	reason := status["reason"].(map[string]any)
+	if status["status"] != "unavailable" || reason["code"] != "rate_limited" {
 		t.Fatalf("dynamic status = %#v", status)
 	}
 	room.attachment.Instructions = []connectorchat.Instruction{
@@ -192,10 +190,9 @@ func TestReadServerEventsIsBoundedAndOrdered(t *testing.T) {
 
 func testOptions() Options {
 	return Options{
-		Profile: connectorchat.Profile{AdapterID: "teamup.fixture", AdapterVersion: "1", SubjectNamespace: "fixture/v1", DisplayPrefix: "Fixture", Description: "Fixture conversation"},
-		Subject: "123e4567-e89b-12d3-a456-426614174000",
-		Methods: []MethodAdvertisement{{MethodID: "fixture/queue", ContractVersion: 1, DisplayLabel: "Queue", MaximumArgumentsBytes: 2,
-			ArgumentsSchema: map[string]any{"type": "object"}, ResultSchema: map[string]any{"type": "object"}, SuccessBoundary: "fixture accepted"}},
+		Profile:       connectorchat.Profile{AdapterID: "teamup.fixture", AdapterVersion: "1", SubjectNamespace: "fixture/v1", DisplayPrefix: "Fixture", Description: "Fixture conversation"},
+		Subject:       "123e4567-e89b-12d3-a456-426614174000",
+		NativeSupport: connectorchat.NativeSupport{Queue: true},
 	}
 }
 
@@ -206,11 +203,84 @@ func testRoom(client *http.Client) *Room {
 		attachment: connectorchat.Attachment{MemberID: "mem_test", NativeSubject: options.Subject},
 		session:    session{client: client, handle: "ses_test", generation: 1},
 		options:    options,
-		status:     AgentStatus{AvailabilityState: options.AvailabilityState, WorkState: options.WorkState},
+		status:     options.InitialStatus,
 		connected:  true,
 	}
 }
 
 func responseWith(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(bytes.NewBufferString(body))}
+}
+
+func TestPinnedInputTransportDoesNotReattachOrTruncate(t *testing.T) {
+	requests := 0
+	payload := strings.Repeat("full original content ", 70000)
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		requests++
+		if request.Header.Get("Authorization") != "TeamupSession ses_test" {
+			t.Fatal("input used replacement identity")
+		}
+		body, _ := json.Marshal(map[string]any{"input_id": "inp_test", "messages": []any{map[string]any{"index": 1, "delivery_id": "del_test", "message": map[string]any{"id": "msg_test", "content": map[string]any{"text": payload}}}}, "next_after_index": nil})
+		return responseWith(http.StatusOK, string(body)), nil
+	})}
+	room := testRoom(client)
+	transport := room.InputTransport()
+	page, err := transport.InputMessages(context.Background(), "inp_test", 0, 100)
+	if err != nil || len(page.Messages) != 1 || page.Messages[0].Message.Content.Text != payload {
+		t.Fatalf("valid input content truncated: %v", err)
+	}
+	room.mu.Lock()
+	room.session.generation++
+	room.session.handle = "ses_replacement"
+	room.mu.Unlock()
+	if _, err = transport.StartInput(context.Background(), "stable", connectorchat.StartInputRequest{Kind: "backlog"}); err == nil || requests != 1 {
+		t.Fatalf("retired input reattached: requests=%d err=%v", requests, err)
+	}
+}
+
+func TestInputTransportLossRetainsOriginWithoutEnrollment(t *testing.T) {
+	requests := 0
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		requests++
+		return nil, errors.New("lost start response")
+	})}
+	room := testRoom(client)
+	transport := room.InputTransport()
+	for index := 0; index < 2; index++ {
+		if _, err := transport.StartInput(context.Background(), "stable", connectorchat.StartInputRequest{Kind: "backlog"}); err == nil {
+			t.Fatal("transport loss hidden")
+		}
+	}
+	if requests != 2 || room.currentSession().generation != 1 {
+		t.Fatal("input recovery enrolled a new session")
+	}
+}
+
+func TestNativeEvidenceTimestampAndSendBudget(t *testing.T) {
+	room := testRoom(&http.Client{})
+	observed := time.Date(2026, 10, 2, 1, 2, 3, 0, time.UTC)
+	room.status = AgentStatus{Status: "busy", ObservedAt: &observed}
+	var first, second map[string]any
+	_ = json.Unmarshal(room.statusBody(), &first)
+	_ = json.Unmarshal(room.statusBody(), &second)
+	if first["observed_at"] != "2026-10-02T01:02:03Z" || second["observed_at"] != first["observed_at"] {
+		t.Fatal("heartbeat fabricated native observation time")
+	}
+	room.sendWait = 45 * time.Second
+	if room.SendTimeout() != 50*time.Second {
+		t.Fatalf("send timeout=%s", room.SendTimeout())
+	}
+}
+
+func TestOldStreamCannotAdvanceNewSessionCursor(t *testing.T) {
+	room := testRoom(&http.Client{})
+	old := room.currentSession()
+	room.session.generation++
+	room.eventCursor = 3
+	if err := room.observeEvent(context.Background(), old, serverEvent{id: "99", kind: "durable.cursor", data: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	if room.eventCursor != 3 {
+		t.Fatal("old stream advanced replacement session cursor")
+	}
 }

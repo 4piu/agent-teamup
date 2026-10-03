@@ -26,31 +26,31 @@ type Profile struct {
 var profiles = map[string]Profile{
 	"cursor": {
 		Name: "cursor", DisplayName: "Cursor", AdapterID: "teamup.cursor", AdapterVersion: "1",
-		SubjectNamespace: "cursor/acp-session-v1", PromptMethodID: "cursor/execute-prompt",
+		SubjectNamespace: "cursor", PromptMethodID: "cursor/execute-prompt",
 		Description: "Cursor CLI managed ACP conversation",
 	},
 	"grok": {
 		Name: "grok", DisplayName: "Grok Build", AdapterID: "teamup.grok-build", AdapterVersion: "1",
-		SubjectNamespace: "grok-build/session-v1", PromptMethodID: "grok-build/execute-prompt",
+		SubjectNamespace: "grok", PromptMethodID: "grok-build/execute-prompt",
 		Description: "Grok Build managed ACP conversation",
 	},
 	"kimi": {
 		Name: "kimi", DisplayName: "Kimi Code", AdapterID: "teamup.kimi-code", AdapterVersion: "1",
-		SubjectNamespace: "kimi-code/session-v1", PromptMethodID: "kimi-code/execute-prompt",
+		SubjectNamespace: "kimi", PromptMethodID: "kimi-code/execute-prompt",
 		Description: "Kimi Code managed ACP conversation",
 	},
 	"qwen": {
 		Name: "qwen", DisplayName: "Qwen Code", AdapterID: "teamup.qwen-code", AdapterVersion: "1",
-		SubjectNamespace: "qwen-code/session-v1", PromptMethodID: "qwen-code/execute-prompt",
+		SubjectNamespace: "qwen", PromptMethodID: "qwen-code/execute-prompt",
 		Description: "Qwen Code managed ACP conversation",
 	},
 	"pi": {
 		Name: "pi", DisplayName: "Pi", AdapterID: "teamup.pi", AdapterVersion: "1",
-		SubjectNamespace: "pi/session-v1",
+		SubjectNamespace: "pi",
 		Description:      "Pi managed RPC conversation",
 		Methods: []copilot.ManagedMethod{
-			{MethodID: "pi/follow-up", DisplayLabel: "Queue Pi follow-up", SuccessBoundary: "Pi accepted the message into its native follow-up queue.", ResponseKind: "queued"},
-			{MethodID: "pi/steer-queued", DisplayLabel: "Queue Pi steering message", SuccessBoundary: "Pi accepted the message into its native steering queue; receiver execution is not yet claimed.", ResponseKind: "queued"},
+			{MethodID: "pi/follow-up", DisplayLabel: "Queue Pi follow-up", SuccessBoundary: "Pi accepted the message into its native follow-up queue.", ResponseKind: "queued", NativeAction: "queue"},
+			{MethodID: "pi/steer-queued", DisplayLabel: "Queue Pi steering message", SuccessBoundary: "Pi accepted the message into its native steering queue; receiver execution is not yet claimed.", ResponseKind: "queued", NativeAction: "steer"},
 		},
 	},
 }

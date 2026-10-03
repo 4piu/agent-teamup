@@ -9,11 +9,11 @@ import (
 
 func TestProfilesAreExactAndComplete(t *testing.T) {
 	want := map[string]string{
-		"cursor": "cursor/acp-session-v1",
-		"grok":   "grok-build/session-v1",
-		"kimi":   "kimi-code/session-v1",
-		"qwen":   "qwen-code/session-v1",
-		"pi":     "pi/session-v1",
+		"cursor": "cursor",
+		"grok":   "grok",
+		"kimi":   "kimi",
+		"qwen":   "qwen",
+		"pi":     "pi",
 	}
 	for name, namespace := range want {
 		profile, ok := Lookup(name)

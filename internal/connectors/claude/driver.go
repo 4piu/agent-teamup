@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"io"
 	"net"
 	"os"
@@ -21,26 +22,26 @@ import (
 const (
 	driverProtocolVersion = 1
 	driverMaximumFrame    = 24 << 10
-	driverMaximumText     = 16 << 10
 	driverTimeout         = 30 * time.Second
 	commandDomain         = "https://agent-teamup.local/claude-delivery-command/v1"
 )
 
 var (
-	driverBindingPattern  = regexp.MustCompile(`^bnd_[0-9a-f]{32}$`)
-	driverDeliveryPattern = regexp.MustCompile(`^del_[0-9abcdefghjkmnpqrstvwxyz]{26}$`)
-	driverCommandNS       = uuid.NewSHA1(uuid.NameSpaceURL, []byte(commandDomain))
+	driverBindingPattern = regexp.MustCompile(`^bnd_[0-9a-f]{32}$`)
+	driverInputPattern   = regexp.MustCompile(`^inp_[0-9abcdefghjkmnpqrstvwxyz]{26}$`)
+	driverCommandNS      = uuid.NewSHA1(uuid.NameSpaceURL, []byte(commandDomain))
 )
 
 type DriverResponse struct {
-	Version         int    `json:"version"`
-	DeliveryID      string `json:"delivery_id,omitempty"`
-	CommandUUID     string `json:"command_uuid,omitempty"`
-	NativeSessionID string `json:"native_session_id,omitempty"`
-	Outcome         string `json:"outcome"`
-	Code            string `json:"code,omitempty"`
-	Summary         string `json:"summary,omitempty"`
-	ReceiptState    string `json:"receipt_state,omitempty"`
+	Version         int                           `json:"version"`
+	InputID         string                        `json:"input_id,omitempty"`
+	CommandUUID     string                        `json:"command_uuid,omitempty"`
+	NativeSessionID string                        `json:"native_session_id,omitempty"`
+	Outcome         string                        `json:"outcome"`
+	Code            string                        `json:"code,omitempty"`
+	Summary         string                        `json:"summary,omitempty"`
+	ReceiptState    string                        `json:"receipt_state,omitempty"`
+	ManagedContext  *connectorchat.ManagedContext `json:"managed_context,omitempty"`
 }
 
 type DriverError struct {
@@ -55,7 +56,8 @@ func (err *DriverError) Unwrap() error { return err.Cause }
 
 // DriverClient invokes one manager-owned native controller through its
 // binding-scoped private socket. A client instance carries no retry loop; the
-// caller may replay only the same immutable delivery request.
+// caller submits one immutable input request; receipt loss does not authorize
+// another native call.
 type DriverClient struct {
 	socketPath string
 	bindingID  string
@@ -73,9 +75,9 @@ func NewDriverClient(socketPath, bindingID, sessionID string) (*DriverClient, er
 	return &DriverClient{socketPath: socketPath, bindingID: bindingID, sessionID: sessionID}, nil
 }
 
-func (client *DriverClient) Execute(ctx context.Context, deliveryID, text string) (DriverResponse, error) {
-	command, err := driverCommandUUID(client.sessionID, deliveryID)
-	if err != nil || len(text) == 0 || len(text) > driverMaximumText {
+func (client *DriverClient) Execute(ctx context.Context, inputID, text string) (DriverResponse, error) {
+	command, err := driverCommandUUID(client.sessionID, inputID)
+	if err != nil || len(text) == 0 {
 		return DriverResponse{}, &DriverError{Operation: "validate", DefiniteNoEffect: true, Cause: errors.New("invalid immutable delivery input")}
 	}
 	if err = validateDriverSocket(client.socketPath); err != nil {
@@ -85,12 +87,23 @@ func (client *DriverClient) Execute(ctx context.Context, deliveryID, text string
 		Version         int    `json:"version"`
 		BindingID       string `json:"binding_id"`
 		NativeSessionID string `json:"native_session_id"`
-		DeliveryID      string `json:"delivery_id"`
+		InputID         string `json:"input_id"`
 		CommandUUID     string `json:"command_uuid"`
 		Text            string `json:"text"`
-	}{driverProtocolVersion, client.bindingID, client.sessionID, deliveryID, command, text}
+	}{driverProtocolVersion, client.bindingID, client.sessionID, inputID, command, text}
+	response, err := client.roundTrip(ctx, request)
+	if err != nil {
+		return DriverResponse{}, err
+	}
+	if err = validateDriverResponse(response, inputID, command, client.sessionID); err != nil {
+		return DriverResponse{}, effectError("validate-response", true, err)
+	}
+	return response, nil
+}
+
+func (client *DriverClient) roundTrip(ctx context.Context, request any) (DriverResponse, error) {
 	encoded, err := json.Marshal(request)
-	if err != nil || len(encoded)+1 > driverMaximumFrame {
+	if err != nil {
 		return DriverResponse{}, &DriverError{Operation: "encode", DefiniteNoEffect: true, Cause: errors.New("invalid bounded driver request")}
 	}
 	encoded = append(encoded, '\n')
@@ -101,6 +114,8 @@ func (client *DriverClient) Execute(ctx context.Context, deliveryID, text string
 		return DriverResponse{}, &DriverError{Operation: "connect", DefiniteNoEffect: true, Cause: err}
 	}
 	defer connection.Close()
+	stopCancellation := context.AfterFunc(ctx, func() { _ = connection.Close() })
+	defer stopCancellation()
 	unixConnection, ok := connection.(*net.UnixConn)
 	if !ok {
 		return DriverResponse{}, &DriverError{Operation: "connect", DefiniteNoEffect: true, Cause: errors.New("driver connection is not Unix")}
@@ -130,22 +145,36 @@ func (client *DriverClient) Execute(ctx context.Context, deliveryID, text string
 	if err = readDriverFrame(bufio.NewReaderSize(unixConnection, driverMaximumFrame+1), &response); err != nil {
 		return DriverResponse{}, effectError("read", true, err)
 	}
-	if err = validateDriverResponse(response, deliveryID, command, client.sessionID); err != nil {
-		return DriverResponse{}, effectError("validate-response", true, err)
-	}
 	return response, nil
 }
 
-func driverCommandUUID(sessionID, deliveryID string) (string, error) {
-	canonical, err := canonicalSubject(sessionID)
-	if err != nil || canonical != sessionID || !validDriverDeliveryID(deliveryID) {
-		return "", errors.New("canonical Claude session and Teamup delivery are required")
+func (client *DriverClient) ManagedBootstrapContext(ctx context.Context) (connectorchat.ManagedContext, error) {
+	response, err := client.roundTrip(ctx, map[string]any{"version": driverProtocolVersion, "method": "managed-context", "binding_id": client.bindingID, "native_session_id": client.sessionID, "input_id": "", "command_uuid": "", "text": ""})
+	if err != nil {
+		return connectorchat.ManagedContext{}, err
 	}
-	return uuid.NewSHA1(driverCommandNS, []byte(sessionID+"\x00"+deliveryID)).String(), nil
+	if response.Version != driverProtocolVersion || response.NativeSessionID != client.sessionID || response.Outcome != "succeeded" || response.ManagedContext == nil || response.InputID != "" || response.CommandUUID != "" || response.Code != "" || response.Summary != "" || response.ReceiptState != "" || response.ManagedContext.Owner.BindingID != client.bindingID {
+		return connectorchat.ManagedContext{}, errors.New("managed Claude acquisition is not armed for room attachment")
+	}
+	if err = response.ManagedContext.Validate(SubjectNamespace, client.sessionID); err != nil {
+		return connectorchat.ManagedContext{}, err
+	}
+	return *response.ManagedContext, nil
 }
 
-func validateDriverResponse(response DriverResponse, deliveryID, command, sessionID string) error {
-	if response.Version != driverProtocolVersion || response.DeliveryID != deliveryID || response.CommandUUID != command || response.NativeSessionID != sessionID {
+func driverCommandUUID(sessionID, inputID string) (string, error) {
+	canonical, err := canonicalSubject(sessionID)
+	if err != nil || canonical != sessionID || !validDriverInputID(inputID) {
+		return "", errors.New("canonical Claude session and Teamup delivery are required")
+	}
+	return uuid.NewSHA1(driverCommandNS, []byte(sessionID+"\x00"+inputID)).String(), nil
+}
+
+func validateDriverResponse(response DriverResponse, inputID, command, sessionID string) error {
+	if response.ManagedContext != nil {
+		return errors.New("unexpected private managed context")
+	}
+	if response.Version != driverProtocolVersion || response.InputID != inputID || response.CommandUUID != command || response.NativeSessionID != sessionID {
 		return errors.New("driver response identity mismatch")
 	}
 	switch response.Outcome {
@@ -200,8 +229,8 @@ func validateDriverSocket(path string) error {
 	return nil
 }
 
-func validDriverDeliveryID(value string) bool {
-	if !driverDeliveryPattern.MatchString(value) {
+func validDriverInputID(value string) bool {
+	if !driverInputPattern.MatchString(value) {
 		return false
 	}
 	return strings.ContainsRune("048cgmrw", rune(value[len(value)-1]))

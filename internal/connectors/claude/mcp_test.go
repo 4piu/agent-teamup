@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -43,7 +42,13 @@ func (room *fakeRoom) EnsureConnected(context.Context) error {
 func (room *fakeRoom) Connected() bool { return room.connected }
 
 func (room *fakeRoom) Snapshot(context.Context) (map[string]any, error) {
-	return map[string]any{}, nil
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	status := "idle"
+	if len(room.statuses) > 0 {
+		status = room.statuses[len(room.statuses)-1].Status
+	}
+	return map[string]any{"members": []any{map[string]any{"id": room.attachment.MemberID, "status": status, "delivery_paused": false}}}, nil
 }
 
 func (room *fakeRoom) History(context.Context, connectorchat.HistoryRequest, bool) (map[string]any, error) {
@@ -220,8 +225,8 @@ func TestBYOCRootSessionEventsPublishStructuredStatus(t *testing.T) {
 	room.mu.Lock()
 	statuses := append([]localroom.AgentStatus(nil), room.statuses...)
 	room.mu.Unlock()
-	if len(statuses) != 5 || statuses[0].WorkState != "working" || statuses[1].WorkState != "waiting" ||
-		statuses[3].WorkState != "idle" || statuses[4].AvailabilityState != "unavailable" || statuses[4].ReasonCode != "rate_limited" {
+	if len(statuses) != 5 || statuses[0].Status != "busy" || statuses[1].Status != "unavailable" ||
+		statuses[3].Status != "idle" || statuses[4].Status != "unavailable" || statuses[4].Reason.Code != "rate_limited" {
 		t.Fatalf("statuses = %#v", statuses)
 	}
 	ignored := callTool(t, client, "session_event", map[string]any{
@@ -264,23 +269,16 @@ func TestBYOCSessionEventRejectsIdentityAndVocabularyDrift(t *testing.T) {
 }
 
 func TestRunBYOCMCPRejectsMissingHarnessIdentityBeforeServing(t *testing.T) {
+	t.Setenv(expectedRoomEnvironment, "prj_00000000000000000000000000")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	t.Setenv("CLAUDE_PROJECT_DIR", t.TempDir())
 	if err := RunBYOCMCP(context.Background(), bytes.NewReader(nil), &bytes.Buffer{}); err == nil {
 		t.Fatal("missing Claude-owned identity unexpectedly accepted")
 	}
 	t.Setenv("CLAUDE_CODE_SESSION_ID", testSessionID)
-	t.Setenv("CLAUDE_PROJECT_DIR", "relative")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "invalid-native-session")
 	if err := RunBYOCMCP(context.Background(), bytes.NewReader(nil), &bytes.Buffer{}); err == nil {
-		t.Fatal("relative Claude project root unexpectedly accepted")
-	}
-	workingDirectory, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("CLAUDE_PROJECT_DIR", t.TempDir())
-	if err := RunBYOCMCP(context.Background(), bytes.NewReader(nil), &bytes.Buffer{}); err == nil {
-		t.Fatalf("mismatched Claude project root unexpectedly accepted from %s", workingDirectory)
+		t.Fatal("invalid native session unexpectedly accepted")
 	}
 }
 
@@ -400,8 +398,8 @@ func TestManagedDriverStartsOnlyAfterExactAttachment(t *testing.T) {
 	store := deliveryFixture()
 	store.finishDone = make(chan struct{}, 1)
 	driver := &fakeNativeDriver{response: DriverResponse{
-		Version: driverProtocolVersion, DeliveryID: testDeliveryID,
-		CommandUUID: "7373b325-44d4-5cb9-8782-2994f00144d7", NativeSessionID: testSessionID,
+		Version: driverProtocolVersion, InputID: testInputID,
+		CommandUUID: "e643265a-95d9-53e8-8454-5f03168e2125", NativeSessionID: testSessionID,
 		Outcome: "succeeded", ReceiptState: "queued",
 	}}
 	room := &deliveryRoom{
@@ -430,15 +428,13 @@ func TestManagedDriverStartsOnlyAfterExactAttachment(t *testing.T) {
 	}
 	status := callTool(t, client, "status", map[string]any{})
 	body, ok := status.StructuredContent.(map[string]any)
-	if status.IsError || !ok || body["delivery_method"] != QueueMethodID {
+	if status.IsError || !ok || body["member"] == nil {
 		t.Fatalf("status = %+v body = %#v", status, status.StructuredContent)
 	}
 }
 
 func TestBYOCCompatibilityDeliveryRequiresExactRootPromptHook(t *testing.T) {
 	store := deliveryFixture()
-	store.pending[0].MethodID = CompatibilityMethodID
-	store.started.Delivery.MethodID = CompatibilityMethodID
 	store.finishDone = make(chan struct{}, 1)
 	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
 	driver, err := NewCompatibilityDriver(testSessionID, submitter)
@@ -494,20 +490,18 @@ func TestBYOCCompatibilityDeliveryRequiresExactRootPromptHook(t *testing.T) {
 	store.mu.Lock()
 	outcome := store.finish[0]
 	store.mu.Unlock()
-	if outcome.State != "succeeded" || outcome.Code != "compatibility_prompt_observed" {
+	if outcome.Outcome != "succeeded" || outcome.Boundary != "accepted" {
 		t.Fatalf("outcome = %+v", outcome)
 	}
 	status := callTool(t, client, "status", map[string]any{})
 	body, ok := status.StructuredContent.(map[string]any)
-	if status.IsError || !ok || body["delivery_method"] != CompatibilityMethodID {
+	if status.IsError || !ok || body["member"] == nil {
 		t.Fatalf("status = %+v body=%#v", status, status.StructuredContent)
 	}
 }
 
 func TestBYOCSessionMessageDeliveryRunsDuringActiveTurn(t *testing.T) {
 	store := deliveryFixture()
-	store.pending[0].MethodID = SessionMessageMethodID
-	store.started.Delivery.MethodID = SessionMessageMethodID
 	store.finishDone = make(chan struct{}, 1)
 	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
 	driver, err := NewSessionMessageDriver(testSessionID, submitter)
@@ -550,12 +544,12 @@ func TestBYOCSessionMessageDeliveryRunsDuringActiveTurn(t *testing.T) {
 	store.mu.Lock()
 	outcome := store.finish[0]
 	store.mu.Unlock()
-	if outcome.State != "succeeded" || outcome.Code != "native_session_message_observed" {
+	if outcome.Outcome != "succeeded" || outcome.Boundary != "accepted" {
 		t.Fatalf("outcome = %+v", outcome)
 	}
 	status := callTool(t, client, "status", map[string]any{})
 	body, ok := status.StructuredContent.(map[string]any)
-	if status.IsError || !ok || body["delivery_method"] != SessionMessageMethodID {
+	if status.IsError || !ok || body["member"] == nil {
 		t.Fatalf("status = %+v body=%#v", status, status.StructuredContent)
 	}
 }
@@ -584,13 +578,7 @@ func (room *deliveryRoom) PendingDeliveries(ctx context.Context, memberID string
 	return room.store.PendingDeliveries(ctx, memberID, limit)
 }
 
-func (room *deliveryRoom) StartDelivery(ctx context.Context, deliveryID string, revision int64) (connectorchat.StartedDelivery, error) {
-	return room.store.StartDelivery(ctx, deliveryID, revision)
-}
-
-func (room *deliveryRoom) FinishDelivery(ctx context.Context, delivery connectorchat.DeliveryDocument, outcome DeliveryOutcome) error {
-	return room.store.FinishDelivery(ctx, delivery, outcome)
-}
+func (room *deliveryRoom) InputTransport() connectorchat.InputTransport { return room.store }
 
 func sendArguments(key string) map[string]any {
 	return map[string]any{

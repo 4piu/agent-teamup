@@ -63,7 +63,7 @@ func NewTmuxSubmitterFromEnvironment(getenv func(string) string) (*TmuxSubmitter
 }
 
 func (submitter *TmuxSubmitter) Submit(ctx context.Context, prompt string) error {
-	if prompt == "" || len(prompt) > driverMaximumText || strings.IndexByte(prompt, 0) >= 0 {
+	if prompt == "" || strings.IndexByte(prompt, 0) >= 0 {
 		return &DriverError{Operation: "validate-terminal-input", DefiniteNoEffect: true, Cause: errors.New("invalid bounded terminal prompt")}
 	}
 	submitter.mu.Lock()

@@ -19,7 +19,7 @@ import (
 const (
 	AdapterID        = "qwen-code-acp"
 	PinnedVersion    = "0.24.4"
-	SubjectNamespace = "qwen-code/session-v1"
+	SubjectNamespace = "qwen"
 )
 
 type ProbeOptions struct {

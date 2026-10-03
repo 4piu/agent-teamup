@@ -43,7 +43,18 @@ type localRoom struct {
 	cursorSet           bool
 	pendingInstructions []Instruction
 	managedDriver       ManagedDriver
+	managedContext      *connectorchat.ManagedContext
 	expectedRoomID      string
+	inputOwner          connectorchat.InputOwner
+	deliveryMu          sync.Mutex
+	inputGeneration     uint64
+	backlogObservation  string
+	status              nativeActivity
+	sendWaitTimeout     time.Duration
+	inputKey            string
+	inputStart          connectorchat.StartInputRequest
+	inputTransport      connectorchat.InputTransport
+	lastStatusRefresh   time.Time
 }
 
 type roomSession struct {
@@ -60,6 +71,8 @@ type localAPIError struct {
 func (failure *localAPIError) Error() string {
 	return fmt.Sprintf("Teamup API returned HTTP %d (%s)", failure.status, failure.code)
 }
+
+func (failure *localAPIError) APIErrorCode() string { return failure.code }
 
 func newLocalRoom(parent context.Context, subject, codexBinary, expectedRoomID string) (Room, error) {
 	return newLocalRoomWithManagedDriverAndProfileAndRoom(parent, subject, codexBinary, nil, connectorchat.Profile{
@@ -79,6 +92,21 @@ func newLocalRoomWithManagedDriverAndProfileAndRoom(parent context.Context, subj
 	}
 	roomCtx, cancel := context.WithCancel(parent)
 	room := &localRoom{subject: subject, bootstrapProfile: profile, codexBinary: resolvedCodex, cancel: cancel, managedDriver: driver, expectedRoomID: expectedRoomID}
+	if driver != nil {
+		contextDriver, ok := driver.(interface {
+			ManagedBootstrapContext(context.Context) (connectorchat.ManagedContext, error)
+		})
+		if !ok {
+			cancel()
+			return nil, errors.New("managed Codex bootstrap authority is unavailable")
+		}
+		value, err := contextDriver.ManagedBootstrapContext(parent)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		room.managedContext = &value
+	}
 	if err := room.establish(parent, 0, false); err != nil {
 		cancel()
 		return nil, err
@@ -99,7 +127,7 @@ func newLocalRoomWithManagedDriverAndProfileAndRoom(parent context.Context, subj
 	return room, nil
 }
 
-func bootstrapLocalSession(parent context.Context, subject string, profile connectorchat.Profile, expectedRoomID string) (*http.Client, bootstrapResponse, error) {
+func bootstrapLocalSession(parent context.Context, subject string, profile connectorchat.Profile, expectedRoomID string, managed *connectorchat.ManagedContext) (*http.Client, bootstrapResponse, error) {
 	if err := verifyCodexRoomIntent(parent, expectedRoomID); err != nil {
 		return nil, bootstrapResponse{}, err
 	}
@@ -119,14 +147,18 @@ func bootstrapLocalSession(parent context.Context, subject string, profile conne
 		},
 	}
 	client := &http.Client{Transport: transport}
-	body, err := connectorchat.BootstrapBody(profile, subject)
+	body, err := connectorchat.BootstrapBodyWithManagedContext(profile, subject, managed)
 	if err != nil {
 		transport.CloseIdleConnections()
 		return nil, bootstrapResponse{}, err
 	}
 	var response bootstrapResponse
 	requestCtx, cancelRequest := context.WithTimeout(parent, localRequestTimeout)
-	err = localRequest(requestCtx, client, http.MethodPost, "/v1/sessions/agent", body, "", &response)
+	serviceHandle := ""
+	if managed != nil {
+		serviceHandle = managed.SessionHandle
+	}
+	err = localRequest(requestCtx, client, http.MethodPost, "/v1/sessions/agent", body, serviceHandle, &response)
 	cancelRequest()
 	if err != nil {
 		transport.CloseIdleConnections()
@@ -168,7 +200,7 @@ func (room *localRoom) establish(ctx context.Context, observedGeneration uint64,
 		return errors.New("Teamup reattachment is waiting for its bounded retry delay")
 	}
 
-	client, response, err := bootstrapLocalSession(ctx, room.subject, room.bootstrapProfile, room.expectedRoomID)
+	client, response, err := bootstrapLocalSession(ctx, room.subject, room.bootstrapProfile, room.expectedRoomID, room.managedContext)
 	if err == nil {
 		statusCtx, cancelStatus := context.WithTimeout(ctx, localRequestTimeout)
 		err = localRequest(statusCtx, client, http.MethodPut, "/v1/session/agent-status", room.agentStatusBody(), response.SessionHandle, nil)
@@ -220,6 +252,7 @@ func (room *localRoom) establish(ctx context.Context, observedGeneration uint64,
 		room.eventCursor, room.cursorSet = snapshot.ThroughSequence, true
 	}
 	room.session = roomSession{client: client, handle: response.SessionHandle, generation: current.generation + 1}
+	room.sendWaitTimeout = time.Duration(snapshot.SendWaitTimeoutMS)*time.Millisecond + 5*time.Second
 	room.connected = true
 	room.mu.Unlock()
 	if oldClient != nil {
@@ -334,72 +367,18 @@ func (room *localRoom) heartbeat(ctx context.Context) {
 }
 
 func (room *localRoom) agentStatusBody() []byte {
-	methods := []map[string]any{queueMethodAdvertisement()}
-	if room.managedDriver != nil {
-		methods = append(methods, steerMethodAdvertisement(), startTurnMethodAdvertisement())
+	room.mu.RLock()
+	status := room.status
+	room.mu.RUnlock()
+	if status.Status == "" {
+		status.Status = "unknown"
 	}
+	support := connectorchat.NativeSupport{Queue: room.managedDriver == nil, Start: room.managedDriver != nil, Steer: room.managedDriver != nil}
 	body, _ := json.Marshal(map[string]any{
-		"methods":      methods,
-		"availability": map[string]any{"state": "available", "evidence_at": time.Now().UTC().Format(time.RFC3339Nano)},
-		"work_state":   "unknown",
+		"status": status.Status, "reason": status.Reason,
+		"observed_at": status.ObservedAt, "native_support": support,
 	})
 	return body
-}
-
-func queueMethodAdvertisement() map[string]any {
-	return map[string]any{
-		"method_id": QueueMethodID, "contract_version": 1,
-		"display_label": "Queue message", "maximum_arguments_bytes": 2,
-		"arguments_schema": map[string]any{"type": "object", "additionalProperties": false},
-		"result_schema": map[string]any{
-			"type": "object", "required": []string{"queued_submission_id"},
-			"properties":           map[string]any{"queued_submission_id": map[string]any{"type": "string", "minLength": 1, "maxLength": 256}},
-			"additionalProperties": false,
-		},
-		"success_boundary": QueueSuccessBoundary,
-	}
-}
-
-func steerMethodAdvertisement() map[string]any {
-	return map[string]any{
-		"method_id": SteerMethodID, "contract_version": 1,
-		"display_label": "Steer active turn", "maximum_arguments_bytes": 2,
-		"arguments_schema": map[string]any{"type": "object", "additionalProperties": false},
-		"result_schema": map[string]any{
-			"type": "object", "required": []string{"native_thread_id", "active_turn_id"},
-			"properties": map[string]any{
-				"native_thread_id": map[string]any{"type": "string", "format": "uuid"},
-				"active_turn_id":   map[string]any{"type": "string", "format": "uuid"},
-			},
-			"additionalProperties": false,
-		},
-		"success_boundary": SteerSuccessBoundary,
-	}
-}
-
-func startTurnMethodAdvertisement() map[string]any {
-	return map[string]any{
-		"method_id": StartTurnMethodID, "contract_version": 1,
-		"display_label": "Start new turn", "maximum_arguments_bytes": 2,
-		"arguments_schema": map[string]any{"type": "object", "additionalProperties": false},
-		"result_schema": map[string]any{
-			"type": "object", "required": []string{"native_thread_id", "native_turn_id"},
-			"properties": map[string]any{
-				"native_thread_id": map[string]any{"type": "string", "format": "uuid"},
-				"native_turn_id":   map[string]any{"type": "string", "format": "uuid"},
-			},
-			"additionalProperties": false,
-		},
-		"success_boundary": StartTurnSuccessBoundary,
-	}
-}
-
-func (room *localRoom) deliveryMethodIDs() []string {
-	methods := []string{QueueMethodID}
-	if room.managedDriver != nil {
-		methods = append(methods, SteerMethodID, StartTurnMethodID)
-	}
-	return methods
 }
 
 func (room *localRoom) Close(ctx context.Context) error {
@@ -491,7 +470,7 @@ func localRequestHeaders(ctx context.Context, client *http.Client, method, path 
 		return err
 	}
 	defer response.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	data, err := io.ReadAll(response.Body)
 	if err != nil {
 		return err
 	}

@@ -12,21 +12,21 @@ import (
 	"sync"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/google/uuid"
 )
 
 const (
 	ProtocolVersion = 1
 	MethodID        = "claude/queue-message"
-	maximumText     = 16 << 10
 	commandDomain   = "https://agent-teamup.local/claude-delivery-command/v1"
 )
 
 var (
-	bindingPattern  = regexp.MustCompile(`^bnd_[0-9a-f]{32}$`)
-	sessionPattern  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	deliveryPattern = regexp.MustCompile(`^del_[0-9abcdefghjkmnpqrstvwxyz]{26}$`)
-	commandNS       = uuid.NewSHA1(uuid.NameSpaceURL, []byte(commandDomain))
+	bindingPattern = regexp.MustCompile(`^bnd_[0-9a-f]{32}$`)
+	sessionPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	inputPattern   = regexp.MustCompile(`^inp_[0-9abcdefghjkmnpqrstvwxyz]{26}$`)
+	commandNS      = uuid.NewSHA1(uuid.NameSpaceURL, []byte(commandDomain))
 )
 
 type Controller interface {
@@ -34,23 +34,25 @@ type Controller interface {
 }
 
 type Request struct {
+	Method          string `json:"method,omitempty"`
 	Version         int    `json:"version"`
 	BindingID       string `json:"binding_id"`
 	NativeSessionID string `json:"native_session_id"`
-	DeliveryID      string `json:"delivery_id"`
+	InputID         string `json:"input_id"`
 	CommandUUID     string `json:"command_uuid"`
 	Text            string `json:"text"`
 }
 
 type Response struct {
-	Version         int    `json:"version"`
-	DeliveryID      string `json:"delivery_id,omitempty"`
-	CommandUUID     string `json:"command_uuid,omitempty"`
-	NativeSessionID string `json:"native_session_id,omitempty"`
-	Outcome         string `json:"outcome"`
-	Code            string `json:"code,omitempty"`
-	Summary         string `json:"summary,omitempty"`
-	ReceiptState    string `json:"receipt_state,omitempty"`
+	Version         int                    `json:"version"`
+	InputID         string                 `json:"input_id,omitempty"`
+	CommandUUID     string                 `json:"command_uuid,omitempty"`
+	NativeSessionID string                 `json:"native_session_id,omitempty"`
+	Outcome         string                 `json:"outcome"`
+	Code            string                 `json:"code,omitempty"`
+	Summary         string                 `json:"summary,omitempty"`
+	ReceiptState    string                 `json:"receipt_state,omitempty"`
+	ManagedContext  *teamup.ManagedContext `json:"managed_context,omitempty"`
 }
 
 type execution struct {
@@ -86,11 +88,11 @@ func New(bindingID, sessionID string, control Controller) (*Driver, error) {
 // CommandUUID deterministically maps one native session and immutable core
 // delivery ID to the UUID passed to Claude. The domain-separated UUIDv5 keeps
 // reconnects from creating a second native command identity.
-func CommandUUID(sessionID, deliveryID string) (string, error) {
-	if !canonicalUUID(sessionID) || !validDeliveryID(deliveryID) {
+func CommandUUID(sessionID, inputID string) (string, error) {
+	if !canonicalUUID(sessionID) || !validInputID(inputID) {
 		return "", errors.New("canonical Claude session and Teamup delivery are required")
 	}
-	return uuid.NewSHA1(commandNS, []byte(sessionID+"\x00"+deliveryID)).String(), nil
+	return uuid.NewSHA1(commandNS, []byte(sessionID+"\x00"+inputID)).String(), nil
 }
 
 func (driver *Driver) Execute(ctx context.Context, request Request) Response {
@@ -100,7 +102,7 @@ func (driver *Driver) Execute(ctx context.Context, request Request) Response {
 	fingerprint := requestFingerprint(request)
 
 	driver.mu.Lock()
-	if existing := driver.executions[request.DeliveryID]; existing != nil {
+	if existing := driver.executions[request.InputID]; existing != nil {
 		if existing.fingerprint != fingerprint {
 			driver.mu.Unlock()
 			return failure(request, "delivery_conflict", "the delivery ID was already bound to different immutable input")
@@ -118,7 +120,7 @@ func (driver *Driver) Execute(ctx context.Context, request Request) Response {
 		}
 	}
 	entry := &execution{fingerprint: fingerprint, done: make(chan struct{})}
-	driver.executions[request.DeliveryID] = entry
+	driver.executions[request.InputID] = entry
 	driver.mu.Unlock()
 
 	receipt, err := driver.control.Submit(ctx, request.CommandUUID, request.Text)
@@ -132,11 +134,11 @@ func (driver *Driver) Execute(ctx context.Context, request Request) Response {
 }
 
 func (driver *Driver) validate(request Request) error {
-	if request.Version != ProtocolVersion || request.BindingID != driver.bindingID || request.NativeSessionID != driver.sessionID ||
-		!validDeliveryID(request.DeliveryID) || !canonicalUUID(request.CommandUUID) || len(request.Text) == 0 || len(request.Text) > maximumText {
+	if request.Method != "" || request.Version != ProtocolVersion || request.BindingID != driver.bindingID || request.NativeSessionID != driver.sessionID ||
+		!validInputID(request.InputID) || !canonicalUUID(request.CommandUUID) || len(request.Text) == 0 {
 		return errors.New("invalid driver request")
 	}
-	want, err := CommandUUID(request.NativeSessionID, request.DeliveryID)
+	want, err := CommandUUID(request.NativeSessionID, request.InputID)
 	if err != nil || request.CommandUUID != want {
 		return errors.New("command UUID does not match immutable delivery")
 	}
@@ -154,18 +156,18 @@ func classify(request Request, receipt claude.Receipt, err error) Response {
 		return unknown(request, "invalid_native_receipt", "Claude returned a receipt that did not match the requested delivery")
 	}
 	return Response{
-		Version: ProtocolVersion, DeliveryID: request.DeliveryID, CommandUUID: request.CommandUUID,
+		Version: ProtocolVersion, InputID: request.InputID, CommandUUID: request.CommandUUID,
 		NativeSessionID: request.NativeSessionID, Outcome: "succeeded", ReceiptState: "queued",
 	}
 }
 
 func failure(request Request, code, summary string) Response {
-	return Response{Version: ProtocolVersion, DeliveryID: request.DeliveryID, CommandUUID: request.CommandUUID,
+	return Response{Version: ProtocolVersion, InputID: request.InputID, CommandUUID: request.CommandUUID,
 		NativeSessionID: request.NativeSessionID, Outcome: "failed", Code: code, Summary: summary}
 }
 
 func unknown(request Request, code, summary string) Response {
-	return Response{Version: ProtocolVersion, DeliveryID: request.DeliveryID, CommandUUID: request.CommandUUID,
+	return Response{Version: ProtocolVersion, InputID: request.InputID, CommandUUID: request.CommandUUID,
 		NativeSessionID: request.NativeSessionID, Outcome: "outcome_unknown", Code: code, Summary: summary}
 }
 
@@ -179,8 +181,8 @@ func canonicalUUID(value string) bool {
 	return err == nil && parsed.String() == value
 }
 
-func validDeliveryID(value string) bool {
-	if !deliveryPattern.MatchString(value) {
+func validInputID(value string) bool {
+	if !inputPattern.MatchString(value) {
 		return false
 	}
 	// Teamup's 128-bit Crockford encoding has three zero padding bits, so only

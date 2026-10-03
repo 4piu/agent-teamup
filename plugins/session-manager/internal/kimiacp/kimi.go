@@ -19,7 +19,7 @@ import (
 const (
 	AdapterID        = "kimi-code-acp"
 	PinnedVersion    = "2.0.2"
-	SubjectNamespace = "kimi-code/session-v1"
+	SubjectNamespace = "kimi"
 )
 
 type ProbeOptions struct {

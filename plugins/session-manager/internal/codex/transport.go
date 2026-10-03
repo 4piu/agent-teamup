@@ -16,34 +16,30 @@ type messageTransport interface {
 }
 
 type lineTransport struct {
-	scanner *bufio.Scanner
-	writer  io.WriteCloser
+	reader *bufio.Reader
+	writer io.WriteCloser
 }
 
 func newLineTransport(reader io.Reader, writer io.WriteCloser) *lineTransport {
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 4096), maximumLine)
-	return &lineTransport{scanner: scanner, writer: writer}
+	return &lineTransport{reader: bufio.NewReader(reader), writer: writer}
 }
 
 func (transport *lineTransport) ReadMessage() ([]byte, error) {
-	if transport == nil || transport.scanner == nil {
+	if transport == nil || transport.reader == nil {
 		return nil, errors.New("stdio transport has no reader")
 	}
-	if !transport.scanner.Scan() {
-		if err := transport.scanner.Err(); err != nil {
-			return nil, err
-		}
-		return nil, io.EOF
+	line, err := transport.reader.ReadBytes('\n')
+	if err != nil {
+		return nil, err
 	}
-	return append([]byte(nil), transport.scanner.Bytes()...), nil
+	return line[:len(line)-1], nil
 }
 
 func (transport *lineTransport) WriteMessage(message []byte) error {
 	if transport == nil || transport.writer == nil {
 		return errors.New("stdio transport has no writer")
 	}
-	if len(message) == 0 || len(message) > maximumLine {
+	if len(message) == 0 {
 		return errors.New("invalid stdio message size")
 	}
 	framed := make([]byte, len(message)+1)

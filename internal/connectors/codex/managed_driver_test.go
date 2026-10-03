@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	testBindingID  = "bnd_0123456789abcdef0123456789abcdef"
-	testDeliveryID = "del_00000000000000000000000000"
-	testTurnID     = "223e4567-e89b-12d3-a456-426614174000"
+	testBindingID = "bnd_0123456789abcdef0123456789abcdef"
+	testInputID   = "inp_00000000000000000000000000"
+	testTurnID    = "223e4567-e89b-12d3-a456-426614174000"
 )
 
 func TestManagedDriverClientExactRoundTrip(t *testing.T) {
@@ -44,19 +44,19 @@ func TestManagedDriverClientExactRoundTrip(t *testing.T) {
 			MethodID       string `json:"method_id"`
 			BindingID      string `json:"binding_id"`
 			NativeThreadID string `json:"native_thread_id"`
-			DeliveryID     string `json:"delivery_id"`
+			InputID        string `json:"input_id"`
 			Text           string `json:"text"`
 		}
 		if decodeErr := json.NewDecoder(bufio.NewReader(connection)).Decode(&request); decodeErr != nil {
 			serverResult <- decodeErr
 			return
 		}
-		if request.Version != managedDriverProtocolVersion || request.MethodID != SteerMethodID || request.BindingID != testBindingID || request.NativeThreadID != testThreadID || request.DeliveryID != testDeliveryID || request.Text != "bounded correction" {
+		if request.Version != managedDriverProtocolVersion || request.MethodID != SteerMethodID || request.BindingID != testBindingID || request.NativeThreadID != testThreadID || request.InputID != testInputID || request.Text != "bounded correction" {
 			serverResult <- context.Canceled
 			return
 		}
 		serverResult <- json.NewEncoder(connection).Encode(ManagedDriverResponse{
-			Version: managedDriverProtocolVersion, DeliveryID: request.DeliveryID, NativeThreadID: request.NativeThreadID,
+			Version: managedDriverProtocolVersion, InputID: request.InputID, NativeThreadID: request.NativeThreadID,
 			ActiveTurnID: testTurnID, Outcome: "succeeded", ReceiptState: "steered",
 		})
 	}()
@@ -65,7 +65,7 @@ func TestManagedDriverClientExactRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := client.Execute(context.Background(), SteerMethodID, testDeliveryID, "bounded correction")
+	response, err := client.Execute(context.Background(), SteerMethodID, testInputID, "bounded correction")
 	if err != nil || response.Outcome != "succeeded" || response.ActiveTurnID != testTurnID || response.NativeThreadID != testThreadID {
 		t.Fatalf("response=%+v err=%v", response, err)
 	}
@@ -101,18 +101,18 @@ func TestManagedStartTurnClientRoundTrip(t *testing.T) {
 			Version        int    `json:"version"`
 			MethodID       string `json:"method_id"`
 			NativeThreadID string `json:"native_thread_id"`
-			DeliveryID     string `json:"delivery_id"`
+			InputID        string `json:"input_id"`
 		}
 		if decodeErr := json.NewDecoder(bufio.NewReader(connection)).Decode(&request); decodeErr != nil {
 			serverResult <- decodeErr
 			return
 		}
-		if request.Version != managedDriverProtocolVersion || request.MethodID != StartTurnMethodID || request.NativeThreadID != testThreadID || request.DeliveryID != testDeliveryID {
+		if request.Version != managedDriverProtocolVersion || request.MethodID != StartTurnMethodID || request.NativeThreadID != testThreadID || request.InputID != testInputID {
 			serverResult <- context.Canceled
 			return
 		}
 		serverResult <- json.NewEncoder(connection).Encode(ManagedDriverResponse{
-			Version: managedDriverProtocolVersion, DeliveryID: request.DeliveryID, NativeThreadID: request.NativeThreadID,
+			Version: managedDriverProtocolVersion, InputID: request.InputID, NativeThreadID: request.NativeThreadID,
 			ActiveTurnID: testTurnID, Outcome: "succeeded", ReceiptState: "turn_started",
 		})
 	}()
@@ -120,7 +120,7 @@ func TestManagedStartTurnClientRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := client.Execute(context.Background(), StartTurnMethodID, testDeliveryID, "start new work")
+	response, err := client.Execute(context.Background(), StartTurnMethodID, testInputID, "start new work")
 	if err != nil || response.Outcome != "succeeded" || response.ReceiptState != "turn_started" || response.ActiveTurnID != testTurnID {
 		t.Fatalf("start response=%+v err=%v", response, err)
 	}
@@ -137,7 +137,7 @@ func TestManagedDriverClientFaultBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = missing.Execute(context.Background(), SteerMethodID, testDeliveryID, "message")
+	_, err = missing.Execute(context.Background(), SteerMethodID, testInputID, "message")
 	failure, ok := err.(*ManagedDriverError)
 	if !ok || !failure.DefiniteNoEffect || failure.OutcomeUnknown {
 		t.Fatalf("missing endpoint error=%+v", err)
@@ -163,13 +163,13 @@ func TestManagedDriverClientFaultBoundaries(t *testing.T) {
 		}
 		defer connection.Close()
 		_, _ = bufio.NewReader(connection).ReadBytes('\n')
-		_, _ = connection.Write([]byte(`{"version":1,"delivery_id":"wrong","native_thread_id":"` + testThreadID + `","outcome":"failed","code":"x","summary":"x"}` + "\n"))
+		_, _ = connection.Write([]byte(`{"version":1,"input_id":"wrong","native_thread_id":"` + testThreadID + `","outcome":"failed","code":"x","summary":"x"}` + "\n"))
 	}()
 	client, err := NewManagedDriverClient(path, testBindingID, testThreadID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = client.Execute(context.Background(), SteerMethodID, testDeliveryID, "message")
+	_, err = client.Execute(context.Background(), SteerMethodID, testInputID, "message")
 	failure, ok = err.(*ManagedDriverError)
 	if !ok || failure.DefiniteNoEffect || !failure.OutcomeUnknown {
 		t.Fatalf("invalid response error=%+v", err)
@@ -177,21 +177,24 @@ func TestManagedDriverClientFaultBoundaries(t *testing.T) {
 	_ = listener.Close()
 }
 
-func TestManagedStatusAdvertisesNativeMethodsSeparately(t *testing.T) {
+func TestManagedStatusPublishesOnlyCanonicalSupport(t *testing.T) {
 	room := &localRoom{managedDriver: fakeManagedDriver{}}
 	var status struct {
-		Methods []struct {
-			MethodID string `json:"method_id"`
-		} `json:"methods"`
+		Status        string                                        `json:"status"`
+		NativeSupport struct{ Start, Queue, Steer, Interrupt bool } `json:"native_support"`
 	}
 	if err := json.Unmarshal(room.agentStatusBody(), &status); err != nil {
 		t.Fatal(err)
 	}
-	if len(status.Methods) != 3 || status.Methods[0].MethodID != QueueMethodID || status.Methods[1].MethodID != SteerMethodID || status.Methods[2].MethodID != StartTurnMethodID {
-		t.Fatalf("methods=%+v", status.Methods)
+	if status.Status != "unknown" || !status.NativeSupport.Start || !status.NativeSupport.Steer || status.NativeSupport.Queue || status.NativeSupport.Interrupt {
+		t.Fatalf("status=%+v", status)
 	}
-	if methods := room.deliveryMethodIDs(); len(methods) != 3 || methods[0] != QueueMethodID || methods[1] != SteerMethodID || methods[2] != StartTurnMethodID {
-		t.Fatalf("method ids=%v", methods)
+	var fields map[string]any
+	_ = json.Unmarshal(room.agentStatusBody(), &fields)
+	for _, legacy := range []string{"methods", "availability", "work_state"} {
+		if _, present := fields[legacy]; present {
+			t.Fatalf("legacy field %s published", legacy)
+		}
 	}
 }
 

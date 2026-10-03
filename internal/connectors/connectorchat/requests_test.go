@@ -25,12 +25,22 @@ func TestEncodeSendAppliesStableDefaults(t *testing.T) {
 	body, key, err := EncodeSend(SendRequest{
 		IdempotencyKey: "send_1", ChannelID: "chn_example",
 		RecipientMemberIDs: []string{"mem_example"}, Text: "hello",
-		Delivery: &DeliverySelection{MethodID: "fixture/queue", ContractVersion: 1},
 	})
-	if err != nil || key != "send_1" || !json.Valid(body) || !strings.Contains(string(body), `"format":"text/plain"`) || !strings.Contains(string(body), `"importance":"normal"`) || !strings.Contains(string(body), `"arguments":{}`) {
+	if err != nil || key != "send_1" || !json.Valid(body) || !strings.Contains(string(body), `"format":"text/plain"`) || !strings.Contains(string(body), `"priority":"normal"`) || strings.Contains(string(body), `agent_delivery`) {
 		t.Fatalf("body=%s key=%q err=%v", body, key, err)
 	}
 	if _, _, err = EncodeSend(SendRequest{IdempotencyKey: "bad key", ChannelID: "c", RecipientMemberIDs: []string{"m"}, Text: "x"}); err == nil {
 		t.Fatal("invalid idempotency key accepted")
+	}
+}
+
+func TestToolSendRejectsReplacedSelectors(t *testing.T) {
+	for _, field := range []string{`"importance":"high"`, `"delivery":{"method_id":"queue"}`, `"allow_offline_agent":true`, `"correlation_id":"old"`} {
+		if err := validateOneCallInput("send", []byte(`{"idempotency_key":"stable","channel_id":"c","recipient_member_ids":["m"],"text":"hello",`+field+`}`)); err == nil {
+			t.Fatalf("replaced selector accepted: %s", field)
+		}
+	}
+	if _, _, err := EncodeSend(SendRequest{IdempotencyKey: "stable", ChannelID: "c", RecipientMemberIDs: []string{"m"}, Text: "hello", Priority: "high"}); err == nil {
+		t.Fatal("invalid priority accepted")
 	}
 }

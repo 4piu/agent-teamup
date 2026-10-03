@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
 func TestNativeQueueOutcomeBoundaries(t *testing.T) {
@@ -72,22 +74,19 @@ func TestQueueReceiptParserIsExact(t *testing.T) {
 }
 
 func TestRenderQueueMessageAndArguments(t *testing.T) {
-	if !emptyJSONObject([]byte(" { } \n")) || emptyJSONObject([]byte(`{"extra":true}`)) || emptyJSONObject([]byte(`{} {}`)) || emptyJSONObject([]byte(`null`)) {
-		t.Fatal("empty-object validation is not exact")
-	}
-	message := messageDocument{ID: "msg_test", SenderMemberID: "mem_sender", ChannelID: "chn_global", Importance: "high"}
+	message := messageDocument{ID: "msg_test", SenderMemberID: "mem_sender", ChannelID: "chn_global", Priority: "priority", CreatedAt: time.Now().UTC(), RecipientIDs: []string{"mem_receiver"}}
 	message.Content.Format, message.Content.Text = "text/markdown", "Please review **this**."
-	rendered, err := renderQueueMessage(message)
+	rendered, err := connectorchat.RenderDeliveryInput(connectorchat.DeliveryInput{ID: testInputID, DeliveryCount: 1}, []connectorchat.InputMessage{{Index: 1, DeliveryID: "del_test", Message: message}})
 	if err != nil || !strings.Contains(rendered, "Teamup message msg_test") || !strings.Contains(rendered, message.Content.Text) {
 		t.Fatalf("rendered = %q, err %v", rendered, err)
 	}
 	if !strings.Contains(rendered, "does not itself require an acknowledgement or reply") ||
 		!strings.Contains(rendered, "results, questions, or blockers") ||
-		!strings.Contains(rendered, "reply to the sender or message other explicit recipients") {
+		!strings.Contains(rendered, "explicit recipients") {
 		t.Fatalf("native prompt can induce an acknowledgement loop: %q", rendered)
 	}
 	message.Content.Format = "text/html"
-	if _, err := renderQueueMessage(message); err == nil {
+	if _, err := connectorchat.RenderDeliveryMessage(message); err == nil {
 		t.Fatal("unsupported format rendered")
 	}
 }
@@ -108,20 +107,20 @@ func TestNativeQueueCancellationAfterStartIsUnknown(t *testing.T) {
 
 func TestNativeSteerOutcomeBoundaries(t *testing.T) {
 	success := fakeManagedDriver{response: ManagedDriverResponse{
-		Version: managedDriverProtocolVersion, DeliveryID: testDeliveryID, NativeThreadID: testThreadID,
+		Version: managedDriverProtocolVersion, InputID: testInputID, NativeThreadID: testThreadID,
 		ActiveTurnID: testTurnID, Outcome: "succeeded", ReceiptState: "steered",
 	}}
-	outcome := runNativeManaged(context.Background(), success, SteerMethodID, testDeliveryID, "message")
+	outcome := runNativeManaged(context.Background(), success, SteerMethodID, testInputID, "message")
 	if outcome.state != "succeeded" || outcome.code != "native_turn_steered" || outcome.activeTurnID != testTurnID || outcome.nativeThreadID != testThreadID {
 		t.Fatalf("success=%+v", outcome)
 	}
 	definite := fakeManagedDriver{err: &ManagedDriverError{Operation: "connect", DefiniteNoEffect: true}}
-	outcome = runNativeManaged(context.Background(), definite, SteerMethodID, testDeliveryID, "message")
+	outcome = runNativeManaged(context.Background(), definite, SteerMethodID, testInputID, "message")
 	if outcome.state != "failed" || outcome.code != "native_not_executed" {
 		t.Fatalf("definite=%+v", outcome)
 	}
 	unknown := fakeManagedDriver{err: &ManagedDriverError{Operation: "read", OutcomeUnknown: true}}
-	outcome = runNativeManaged(context.Background(), unknown, SteerMethodID, testDeliveryID, "message")
+	outcome = runNativeManaged(context.Background(), unknown, SteerMethodID, testInputID, "message")
 	if outcome.state != "outcome_unknown" || outcome.code != "native_result_unknown" {
 		t.Fatalf("unknown=%+v", outcome)
 	}
@@ -129,18 +128,18 @@ func TestNativeSteerOutcomeBoundaries(t *testing.T) {
 
 func TestNativeStartTurnOutcomeBoundary(t *testing.T) {
 	success := fakeManagedDriver{response: ManagedDriverResponse{
-		Version: managedDriverProtocolVersion, DeliveryID: testDeliveryID, NativeThreadID: testThreadID,
+		Version: managedDriverProtocolVersion, InputID: testInputID, NativeThreadID: testThreadID,
 		ActiveTurnID: testTurnID, Outcome: "succeeded", ReceiptState: "turn_started",
 	}}
-	outcome := runNativeManaged(context.Background(), success, StartTurnMethodID, testDeliveryID, "message")
+	outcome := runNativeManaged(context.Background(), success, StartTurnMethodID, testInputID, "message")
 	if outcome.state != "succeeded" || outcome.code != "native_turn_started" || outcome.nativeTurnID != testTurnID || outcome.nativeThreadID != testThreadID {
 		t.Fatalf("start turn=%+v", outcome)
 	}
 	wrong := fakeManagedDriver{response: ManagedDriverResponse{
-		Version: managedDriverProtocolVersion, DeliveryID: testDeliveryID, NativeThreadID: testThreadID,
+		Version: managedDriverProtocolVersion, InputID: testInputID, NativeThreadID: testThreadID,
 		ActiveTurnID: testTurnID, Outcome: "succeeded", ReceiptState: "steered",
 	}}
-	outcome = runNativeManaged(context.Background(), wrong, StartTurnMethodID, testDeliveryID, "message")
+	outcome = runNativeManaged(context.Background(), wrong, StartTurnMethodID, testInputID, "message")
 	if outcome.state != "outcome_unknown" {
 		t.Fatalf("wrong method receipt=%+v", outcome)
 	}

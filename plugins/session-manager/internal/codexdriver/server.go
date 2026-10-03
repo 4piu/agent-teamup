@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"io"
 	"net"
 	"os"
@@ -27,12 +28,14 @@ const (
 // connection carries exactly one request and response; replay safety belongs
 // to Driver rather than transport state.
 type Server struct {
-	listener *net.UnixListener
-	path     string
-	driver   *Driver
-	ctx      context.Context
-	cancel   context.CancelFunc
-	limit    chan struct{}
+	listener       *net.UnixListener
+	path           string
+	driver         *Driver
+	ctx            context.Context
+	cancel         context.CancelFunc
+	limit          chan struct{}
+	contextMu      sync.RWMutex
+	managedContext *teamup.ManagedContext
 
 	closeOnce sync.Once
 	wg        sync.WaitGroup
@@ -70,6 +73,19 @@ func Listen(ctx context.Context, runtimeDirectory string, driver *Driver) (*Serv
 }
 
 func (server *Server) Path() string { return server.path }
+
+func (server *Server) SetManagedContext(value teamup.ManagedContext) error {
+	if value.SessionHandle == "" || value.SubjectNamespace != "codex" || !canonicalUUID(value.SubjectValue) || value.Owner.BindingID != server.driver.bindingID || value.Owner.ControlMode != "managed" || value.Owner.Revision < 1 {
+		return errors.New("invalid managed Codex bootstrap context")
+	}
+	server.contextMu.Lock()
+	defer server.contextMu.Unlock()
+	if server.managedContext != nil && (server.managedContext.SubjectValue != value.SubjectValue || server.managedContext.Owner != value.Owner) {
+		return errors.New("managed Codex acquisition changed")
+	}
+	server.managedContext = &value
+	return nil
+}
 
 func (server *Server) Close() error {
 	var result error
@@ -111,13 +127,43 @@ func (server *Server) serve(connection *net.UnixConn) {
 	_ = connection.SetReadDeadline(time.Now().Add(handshakeTimeout))
 	reader := bufio.NewReaderSize(connection, maximumFrame+1)
 	var request Request
-	if err := readFrame(reader, &request); err != nil {
+	if err := readInputFrame(reader, &request); err != nil {
 		return
 	}
 	_ = connection.SetReadDeadline(time.Time{})
-	response := server.driver.Execute(server.ctx, request)
+	var response Response
+	if request.MethodID == "codex/managed-context" {
+		server.contextMu.RLock()
+		value := server.managedContext
+		server.contextMu.RUnlock()
+		response = failure(request, "managed_context_unavailable", "The exact managed acquisition is not armed for room attachment.")
+		if request.Version == ProtocolVersion && request.BindingID == server.driver.bindingID && request.InputID == "" && request.Text == "" && value != nil && request.NativeThreadID == value.SubjectValue {
+			response = Response{Version: ProtocolVersion, NativeThreadID: request.NativeThreadID, Outcome: "succeeded", ManagedContext: value}
+		}
+	} else {
+		response = server.driver.Execute(server.ctx, request)
+	}
 	_ = connection.SetWriteDeadline(time.Now().Add(handshakeTimeout))
 	_ = writeFrame(connection, response)
+}
+
+// Input content is not truncated or limited by a second private-protocol cap.
+// The controller reports a transport/native refusal before claiming acceptance.
+func readInputFrame(reader *bufio.Reader, target any) error {
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		return errors.New("read Codex input frame")
+	}
+	decoder := json.NewDecoder(strings.NewReader(line))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return errors.New("trailing Codex input data")
+	}
+	return nil
 }
 
 func readFrame(reader *bufio.Reader, target any) error {

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 func TestLaunchOwnsStdioLifetimeAndPinsEnvironment(t *testing.T) {
@@ -112,12 +114,13 @@ func TestControllerExactSessionAndAttachmentAPI(t *testing.T) {
 			writer.WriteHeader(http.StatusNoContent)
 		case request.Method == http.MethodPost && request.URL.Path == "/api/rpc/teamup/attach":
 			var body struct {
-				Input map[string]string `json:"input"`
+				Input map[string]any `json:"input"`
 			}
 			if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
 				t.Fatal(err)
 			}
-			if body.Input["token"] != "manager" || body.Input["session_id"] != sessionID {
+			managed, _ := body.Input["managed_context"].(map[string]any)
+			if body.Input["token"] != "manager" || body.Input["session_id"] != sessionID || managed["subject_value"] != sessionID || managed["session_handle"] != "private-service-handle" {
 				t.Fatalf("attach body = %#v", body)
 			}
 			_, _ = writer.Write([]byte(`{"output":{"member_id":"mem_open","native_subject":"` + sessionID + `"}}`))
@@ -146,7 +149,9 @@ func TestControllerExactSessionAndAttachmentAPI(t *testing.T) {
 	if err := controller.MoveSession(context.Background(), sessionID, "/tmp/opencode-moved"); err != nil {
 		t.Fatalf("move session: %v", err)
 	}
-	attachment, err := controller.Attach(context.Background(), sessionID)
+	managed := teamup.ManagedContext{SessionHandle: "private-service-handle", SubjectNamespace: "opencode", SubjectValue: sessionID,
+		Owner: teamup.ControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: "binding-one", AcquisitionID: "acquisition-one", Revision: 1}}
+	attachment, err := controller.AttachManaged(context.Background(), sessionID, managed)
 	if err != nil || attachment.MemberID != "mem_open" || attachment.NativeSubject != sessionID {
 		t.Fatalf("attachment=%#v err=%v", attachment, err)
 	}

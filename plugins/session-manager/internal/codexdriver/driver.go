@@ -12,22 +12,24 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/google/uuid"
 )
 
 const (
-	ProtocolVersion   = 2
+	ProtocolVersion   = 3
 	SteerMethodID     = "codex/steer"
 	StartTurnMethodID = "codex/start-turn"
-	maximumText       = 16 << 10
+	StatusMethodID    = "codex/status"
 )
 
 var (
-	bindingPattern  = regexp.MustCompile(`^bnd_[0-9a-f]{32}$`)
-	deliveryPattern = regexp.MustCompile(`^del_[0-9abcdefghjkmnpqrstvwxyz]{26}$`)
+	bindingPattern = regexp.MustCompile(`^bnd_[0-9a-f]{32}$`)
+	inputPattern   = regexp.MustCompile(`^inp_[0-9abcdefghjkmnpqrstvwxyz]{26}$`)
 )
 
 // Controller is the narrow manager-owned Codex control surface needed for a
@@ -44,23 +46,27 @@ type Request struct {
 	MethodID       string `json:"method_id"`
 	BindingID      string `json:"binding_id"`
 	NativeThreadID string `json:"native_thread_id"`
-	DeliveryID     string `json:"delivery_id"`
+	InputID        string `json:"input_id"`
 	Text           string `json:"text"`
 }
 
 type Response struct {
-	Version        int    `json:"version"`
-	DeliveryID     string `json:"delivery_id,omitempty"`
-	NativeThreadID string `json:"native_thread_id,omitempty"`
-	ActiveTurnID   string `json:"active_turn_id,omitempty"`
-	Outcome        string `json:"outcome"`
-	Code           string `json:"code,omitempty"`
-	Summary        string `json:"summary,omitempty"`
-	ReceiptState   string `json:"receipt_state,omitempty"`
+	Version        int                    `json:"version"`
+	InputID        string                 `json:"input_id,omitempty"`
+	NativeThreadID string                 `json:"native_thread_id,omitempty"`
+	ActiveTurnID   string                 `json:"active_turn_id,omitempty"`
+	Outcome        string                 `json:"outcome"`
+	Code           string                 `json:"code,omitempty"`
+	Summary        string                 `json:"summary,omitempty"`
+	ReceiptState   string                 `json:"receipt_state,omitempty"`
+	Status         string                 `json:"status,omitempty"`
+	ObservedAt     string                 `json:"observed_at,omitempty"`
+	ManagedContext *teamup.ManagedContext `json:"managed_context,omitempty"`
 }
 
 type execution struct {
 	fingerprint [sha256.Size]byte
+	request     Request
 	done        chan struct{}
 	response    Response
 }
@@ -94,10 +100,14 @@ func (driver *Driver) Execute(ctx context.Context, request Request) Response {
 	if err := driver.validate(request); err != nil {
 		return failure(request, "invalid_request", "the private Codex delivery request was rejected before native execution")
 	}
+	if request.MethodID == StatusMethodID {
+		return driver.observeStatus(ctx, request)
+	}
 	fingerprint := requestFingerprint(request)
+	key := request.InputID + "/" + request.MethodID
 
 	driver.mu.Lock()
-	if existing := driver.executions[request.DeliveryID]; existing != nil {
+	if existing := driver.executions[key]; existing != nil {
 		if existing.fingerprint != fingerprint {
 			driver.mu.Unlock()
 			return failure(request, "delivery_conflict", "the delivery ID was already bound to different immutable input")
@@ -114,8 +124,27 @@ func (driver *Driver) Execute(ctx context.Context, request Request) Response {
 			return unknown(request, "driver_wait_interrupted", "the original native delivery is still resolving")
 		}
 	}
-	entry := &execution{fingerprint: fingerprint, done: make(chan struct{})}
-	driver.executions[request.DeliveryID] = entry
+	for _, existing := range driver.executions {
+		if existing.request.InputID != request.InputID {
+			continue
+		}
+		if existing.request.Text != request.Text || existing.request.NativeThreadID != request.NativeThreadID {
+			driver.mu.Unlock()
+			return failure(request, "input_conflict", "the input ID already names different immutable content")
+		}
+		select {
+		case <-existing.done:
+			if existing.response.Outcome != "failed" {
+				driver.mu.Unlock()
+				return unknown(request, "input_already_submitted", "another route for this input may already have an effect")
+			}
+		default:
+			driver.mu.Unlock()
+			return unknown(request, "input_still_resolving", "another route for this input is still resolving")
+		}
+	}
+	entry := &execution{fingerprint: fingerprint, request: request, done: make(chan struct{})}
+	driver.executions[key] = entry
 	driver.mu.Unlock()
 
 	response := driver.execute(ctx, request)
@@ -123,6 +152,28 @@ func (driver *Driver) Execute(ctx context.Context, request Request) Response {
 	entry.response = response
 	close(entry.done)
 	driver.mu.Unlock()
+	return response
+}
+
+func (driver *Driver) observeStatus(ctx context.Context, request Request) Response {
+	response := Response{Version: ProtocolVersion, NativeThreadID: request.NativeThreadID, Outcome: "succeeded", Status: "unknown"}
+	thread, err := driver.control.Read(ctx, request.NativeThreadID, true)
+	if err != nil || thread.ID != request.NativeThreadID {
+		return response
+	}
+	if thread.Status.Type == "idle" {
+		response.Status = "idle"
+		for _, turn := range thread.Turns {
+			if turn.Status == "inProgress" {
+				response.Status = "unknown"
+			}
+		}
+	} else if _, active := exactActiveTurn(thread, request.NativeThreadID); active {
+		response.Status = "busy"
+	}
+	if response.Status != "unknown" {
+		response.ObservedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
 	return response
 }
 
@@ -149,7 +200,7 @@ func (driver *Driver) executeSteer(ctx context.Context, request Request) Respons
 		return failure(request, "native_not_active", "the bound Codex thread did not have exactly one active turn")
 	}
 
-	receipt, err := driver.control.Steer(ctx, request.NativeThreadID, turnID, request.DeliveryID, request.Text)
+	receipt, err := driver.control.Steer(ctx, request.NativeThreadID, turnID, request.InputID, request.Text)
 	if err != nil {
 		if native, ok := codex.AsControllerError(err); ok && native.DefiniteNoEffect {
 			return failure(request, "native_not_executed", "Codex rejected the steer before native execution")
@@ -160,7 +211,7 @@ func (driver *Driver) executeSteer(ctx context.Context, request Request) Respons
 		return unknown(request, "invalid_native_receipt", "Codex returned a receipt that did not match the requested active turn")
 	}
 	return Response{
-		Version: ProtocolVersion, DeliveryID: request.DeliveryID, NativeThreadID: request.NativeThreadID,
+		Version: ProtocolVersion, InputID: request.InputID, NativeThreadID: request.NativeThreadID,
 		ActiveTurnID: turnID, Outcome: "succeeded", ReceiptState: "steered",
 	}
 }
@@ -183,7 +234,7 @@ func (driver *Driver) executeStartTurn(ctx context.Context, request Request) Res
 			return failure(request, "native_busy", "the bound Codex thread has an active turn")
 		}
 	}
-	turn, err := driver.control.StartTurn(ctx, request.NativeThreadID, request.DeliveryID, request.Text)
+	turn, err := driver.control.StartTurn(ctx, request.NativeThreadID, request.InputID, request.Text)
 	if err != nil {
 		if native, ok := codex.AsControllerError(err); ok && native.DefiniteNoEffect {
 			if native.Method == "turn/start" && native.Message == "thread already has an active turn" {
@@ -197,7 +248,7 @@ func (driver *Driver) executeStartTurn(ctx context.Context, request Request) Res
 		return unknown(request, "invalid_native_receipt", "Codex returned an invalid turn-start receipt")
 	}
 	return Response{
-		Version: ProtocolVersion, DeliveryID: request.DeliveryID, NativeThreadID: request.NativeThreadID,
+		Version: ProtocolVersion, InputID: request.InputID, NativeThreadID: request.NativeThreadID,
 		ActiveTurnID: turn.ID, Outcome: "succeeded", ReceiptState: "turn_started",
 	}
 }
@@ -212,10 +263,13 @@ func validTurnStatus(status string) bool {
 }
 
 func (driver *Driver) validate(request Request) error {
+	if request.MethodID == StatusMethodID && request.Version == ProtocolVersion && request.BindingID == driver.bindingID && canonicalUUID(request.NativeThreadID) && request.InputID == "" && request.Text == "" {
+		return nil
+	}
 	if request.Version != ProtocolVersion || request.BindingID != driver.bindingID ||
 		(request.MethodID != SteerMethodID && request.MethodID != StartTurnMethodID) ||
-		!canonicalUUID(request.NativeThreadID) || !validDeliveryID(request.DeliveryID) ||
-		len(request.Text) == 0 || len(request.Text) > maximumText ||
+		!canonicalUUID(request.NativeThreadID) || !validInputID(request.InputID) ||
+		len(request.Text) == 0 ||
 		!utf8.ValidString(request.Text) || strings.IndexByte(request.Text, 0) >= 0 {
 		return errors.New("invalid driver request")
 	}
@@ -240,12 +294,12 @@ func exactActiveTurn(thread codex.Thread, threadID string) (string, bool) {
 }
 
 func failure(request Request, code, summary string) Response {
-	return Response{Version: ProtocolVersion, DeliveryID: request.DeliveryID,
+	return Response{Version: ProtocolVersion, InputID: request.InputID,
 		NativeThreadID: request.NativeThreadID, Outcome: "failed", Code: code, Summary: summary}
 }
 
 func unknown(request Request, code, summary string) Response {
-	return Response{Version: ProtocolVersion, DeliveryID: request.DeliveryID,
+	return Response{Version: ProtocolVersion, InputID: request.InputID,
 		NativeThreadID: request.NativeThreadID, Outcome: "outcome_unknown", Code: code, Summary: summary}
 }
 
@@ -259,8 +313,8 @@ func canonicalUUID(value string) bool {
 	return err == nil && parsed.String() == value
 }
 
-func validDeliveryID(value string) bool {
-	if !deliveryPattern.MatchString(value) {
+func validInputID(value string) bool {
+	if !inputPattern.MatchString(value) {
 		return false
 	}
 	return strings.ContainsRune("048cgmrw", rune(value[len(value)-1]))

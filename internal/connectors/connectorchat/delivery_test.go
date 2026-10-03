@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestEmptyJSONObjectIsExact(t *testing.T) {
@@ -20,14 +21,14 @@ func TestEmptyJSONObjectIsExact(t *testing.T) {
 }
 
 func TestRenderDeliveryMessage(t *testing.T) {
-	message := DeliveryMessage{ID: "msg_test", SenderMemberID: "mem_sender", ChannelID: "chn_engineer", Importance: "high"}
+	message := DeliveryMessage{ID: "msg_test", SenderMemberID: "mem_sender", ChannelID: "chn_engineer", Priority: "priority", CreatedAt: time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC), RecipientIDs: []string{"mem_receiver"}}
 	message.Content.Format = "text/markdown"
 	message.Content.Text = "Please review **this**."
 	rendered, err := RenderDeliveryMessage(message)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, wanted := range []string{"[Teamup message msg_test]", "Channel: chn_engineer", "From: mem_sender", "Importance: high", "Please review **this**.", "use Teamup tools"} {
+	for _, wanted := range []string{"[Teamup message msg_test]", "Channel: chn_engineer", "From: mem_sender", "Priority: priority", "Please review **this**.", "Accepted at: 2026-10-02T12:00:00Z", "Recipients: mem_receiver"} {
 		if !strings.Contains(rendered, wanted) {
 			t.Errorf("rendered message omits %q: %s", wanted, rendered)
 		}

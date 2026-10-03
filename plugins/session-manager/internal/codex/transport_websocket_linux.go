@@ -59,7 +59,6 @@ func dialUnixWebSocket(ctx context.Context, socketPath string, handshakeTimeout 
 		}
 		return nil, fmt.Errorf("connect App Server Unix WebSocket: %w", err)
 	}
-	connection.SetReadLimit(maximumLine)
 	return &websocketTransport{connection: connection}, nil
 }
 
@@ -114,7 +113,7 @@ func (transport *websocketTransport) ReadMessage() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if messageType != websocket.TextMessage || len(message) == 0 || len(message) > maximumLine {
+	if messageType != websocket.TextMessage || len(message) == 0 {
 		return nil, errors.New("App Server WebSocket returned an invalid message")
 	}
 	return message, nil
@@ -124,7 +123,7 @@ func (transport *websocketTransport) WriteMessage(message []byte) error {
 	if transport == nil || transport.connection == nil {
 		return errors.New("WebSocket transport is unavailable")
 	}
-	if len(message) == 0 || len(message) > maximumLine {
+	if len(message) == 0 {
 		return errors.New("invalid WebSocket message size")
 	}
 	return transport.connection.WriteMessage(websocket.TextMessage, message)
