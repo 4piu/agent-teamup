@@ -80,6 +80,34 @@ func TestClientClaimEmpty(t *testing.T) {
 	}
 }
 
+func TestClientServiceContextUsesServiceSessionAndValidatesAuthority(t *testing.T) {
+	document, err := DecodeBootstrap(strings.NewReader(validBootstrap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests := 0
+	client := &Client{document: document, http: &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		requests++
+		if request.Method != http.MethodGet || request.URL.Path != "/v1/session/service-context" || request.Body != nil {
+			t.Fatalf("service context request = %s %s body=%v", request.Method, request.URL.Path, request.Body)
+		}
+		if request.Header.Get("Authorization") != "TeamupSession opaque-secret" {
+			t.Fatalf("authorization = %q", request.Header.Get("Authorization"))
+		}
+		if requests == 1 {
+			return response(http.StatusOK, `{"service_id":"`+document.ServiceID+`","enablement_revision":7,"intentional_stop_count":3,"future_field":true}`), nil
+		}
+		return response(http.StatusOK, `{"service_id":"svc_00000000000000000000000000","enablement_revision":7,"intentional_stop_count":3}`), nil
+	})}}
+	serviceContext, err := client.ServiceContext(context.Background())
+	if err != nil || serviceContext.ServiceID != document.ServiceID || serviceContext.EnablementRevision != 7 || serviceContext.IntentionalStopCount != 3 {
+		t.Fatalf("service context = %#v, %v", serviceContext, err)
+	}
+	if _, err := client.ServiceContext(context.Background()); err == nil || !strings.Contains(err.Error(), "invalid service context") {
+		t.Fatalf("mismatched service context error = %v", err)
+	}
+}
+
 func TestReportKeepsEveryConflictVisible(t *testing.T) {
 	document, err := DecodeBootstrap(strings.NewReader(validBootstrap))
 	if err != nil {

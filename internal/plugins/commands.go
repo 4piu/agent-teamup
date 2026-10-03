@@ -718,7 +718,7 @@ func (repository *ProjectRepository) ReportServiceCommandResult(
 	if err != nil {
 		return ServiceCommand{}, err
 	}
-	authenticated, err := repository.authenticateService(ctx, credential, true)
+	authenticated, _, err := repository.authenticateService(ctx, credential, true, false)
 	if err != nil {
 		return ServiceCommand{}, err
 	}

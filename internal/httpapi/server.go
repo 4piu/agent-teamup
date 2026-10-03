@@ -189,6 +189,7 @@ func (server *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/managed/control-owners:claim", server.claimManagedControl)
 	mux.HandleFunc("POST /v1/managed/control-owners:release", server.releaseManagedControl)
 	mux.HandleFunc("POST /v1/session:heartbeat", server.heartbeat)
+	mux.HandleFunc("GET /v1/session/service-context", server.getServiceContext)
 	mux.HandleFunc("DELETE /v1/session", server.closeSession)
 	mux.HandleFunc("GET /v1/members", server.roomReadAuthenticatedNoQuery(server.listMembers))
 	mux.HandleFunc("GET /v1/members/{member_id}", server.roomReadAuthenticatedNoQuery(server.getMember))
@@ -241,7 +242,7 @@ func (server *Server) Register(mux *http.ServeMux) {
 	// Methodless twins let the public API keep a JSON error envelope for method
 	// mismatches; the method-qualified patterns above remain more specific.
 	for _, pattern := range []string{
-		"/v1/sessions/operator", "/v1/sessions/agent", "/v1/session:heartbeat", "/v1/session",
+		"/v1/sessions/operator", "/v1/sessions/agent", "/v1/session:heartbeat", "/v1/session/service-context", "/v1/session",
 		"/v1/members", "/v1/members/{member_id}", "/v1/members/{member_id}/profile",
 		"/v1/channels", "/v1/channels/{channel_id}", "/v1/channels/{channel_id}/cohort",
 		"/v1/channels/{channel_id}/instructions", "/v1/messages", "/v1/bridge/messages", "/v1/messages/{message_id}",

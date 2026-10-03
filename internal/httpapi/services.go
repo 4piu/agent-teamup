@@ -21,6 +21,33 @@ type ServiceDirectory interface {
 type ServiceAuthentication interface {
 	AuthenticateService(context.Context, session.Credential) (plugins.ServiceSession, error)
 	LookupService(context.Context, session.Credential) (plugins.ServiceSession, error)
+	ServiceContext(context.Context, session.Credential) (plugins.ServiceContext, error)
+}
+
+func (server *Server) getServiceContext(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	if !server.requireReady(writer) {
+		return
+	}
+	if request.URL.RawQuery != "" {
+		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
+		return
+	}
+	if server.serviceAuthentication == nil {
+		writeServiceDirectoryUnavailable(writer)
+		return
+	}
+	credential, err := session.ParseAuthorizationHeader(request.Header)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	serviceContext, err := server.serviceAuthentication.ServiceContext(request.Context(), credential)
+	if err != nil {
+		writeError(writer, mapPluginError(err))
+		return
+	}
+	writeJSON(writer, http.StatusOK, serviceContext)
 }
 
 func (server *Server) listServices(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {

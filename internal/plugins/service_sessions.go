@@ -47,6 +47,15 @@ type ServiceSession struct {
 	EnablementRevision int64
 }
 
+// ServiceContext is the current enabled service generation and its durable
+// intentional-stop authority. It contains no service credential or session
+// identifier.
+type ServiceContext struct {
+	ServiceID            string `json:"service_id"`
+	EnablementRevision   int64  `json:"enablement_revision"`
+	IntentionalStopCount int64  `json:"intentional_stop_count"`
+}
+
 // IssueServiceSession creates one current process-local service session from
 // the lifetime pin. It never starts a process.
 func (repository *ProjectRepository) IssueServiceSession(ctx context.Context, pluginID string) (ServiceBootstrap, error) {
@@ -241,7 +250,26 @@ func (repository *ProjectRepository) AuthenticateService(
 	ctx context.Context,
 	credential session.Credential,
 ) (ServiceSession, error) {
-	return repository.authenticateService(ctx, credential, false)
+	service, _, err := repository.authenticateService(ctx, credential, false, false)
+	return service, err
+}
+
+// ServiceContext authenticates and renews the current enabled service
+// generation, then reads its cumulative intentional-stop count in the same
+// repository transaction. Retained service-session rows are the sole source;
+// no second lifecycle ledger is maintained.
+func (repository *ProjectRepository) ServiceContext(
+	ctx context.Context,
+	credential session.Credential,
+) (ServiceContext, error) {
+	service, intentionalStopCount, err := repository.authenticateService(ctx, credential, false, true)
+	if err != nil {
+		return ServiceContext{}, err
+	}
+	return ServiceContext{
+		ServiceID: service.ServiceID, EnablementRevision: service.EnablementRevision,
+		IntentionalStopCount: intentionalStopCount,
+	}, nil
 }
 
 // LookupService validates the current service generation without renewing its
@@ -289,24 +317,25 @@ func (repository *ProjectRepository) authenticateService(
 	ctx context.Context,
 	credential session.Credential,
 	allowDuringDrain bool,
-) (ServiceSession, error) {
+	readIntentionalStopCount bool,
+) (ServiceSession, int64, error) {
 	repository.mu.Lock()
 	defer repository.mu.Unlock()
 	if repository.draining && !allowDuringDrain {
-		return ServiceSession{}, ErrEnablementDraining
+		return ServiceSession{}, 0, ErrEnablementDraining
 	}
 	snapshot, err := repository.serviceSessions.Authenticate(credential)
 	if err != nil {
-		return ServiceSession{}, err
+		return ServiceSession{}, 0, err
 	}
 	if snapshot.Role != session.RoleService || snapshot.ActingServiceID == "" {
 		_, _ = repository.serviceSessions.Revoke(credential)
-		return ServiceSession{}, ErrServiceSessionFence
+		return ServiceSession{}, 0, ErrServiceSessionFence
 	}
 	tx, err := repository.store.BeginWrite(ctx)
 	if err != nil {
 		_, _ = repository.serviceSessions.Revoke(credential)
-		return ServiceSession{}, err
+		return ServiceSession{}, 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck -- commit below makes rollback harmless.
 	result, err := tx.ExecContext(ctx, `UPDATE plugin_service_sessions SET
@@ -322,12 +351,12 @@ AND EXISTS (SELECT 1 FROM plugin_enablements e
 		snapshot.ActingServiceID, snapshot.ID, snapshot.ActingServiceID)
 	if err != nil {
 		_, _ = repository.serviceSessions.Revoke(credential)
-		return ServiceSession{}, fmt.Errorf("renew plugin service session: %w", err)
+		return ServiceSession{}, 0, fmt.Errorf("renew plugin service session: %w", err)
 	}
 	changed, err := result.RowsAffected()
 	if err != nil || changed != 1 {
 		_, _ = repository.serviceSessions.Revoke(credential)
-		return ServiceSession{}, ErrServiceSessionFence
+		return ServiceSession{}, 0, ErrServiceSessionFence
 	}
 	var pluginID string
 	var enablementRevision int64
@@ -335,16 +364,27 @@ AND EXISTS (SELECT 1 FROM plugin_enablements e
 		"SELECT plugin_id, revision FROM plugin_enablements WHERE service_id = ?", snapshot.ActingServiceID,
 	).Scan(&pluginID, &enablementRevision); err != nil {
 		_, _ = repository.serviceSessions.Revoke(credential)
-		return ServiceSession{}, fmt.Errorf("resolve plugin service identity: %w", err)
+		return ServiceSession{}, 0, fmt.Errorf("resolve plugin service identity: %w", err)
+	}
+	var intentionalStopCount int64
+	if readIntentionalStopCount {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*)
+FROM plugin_service_sessions
+WHERE service_id = ? AND close_code IN ('server_shutdown', 'plugin_disabled', 'operator_stop')`,
+			snapshot.ActingServiceID,
+		).Scan(&intentionalStopCount); err != nil {
+			_, _ = repository.serviceSessions.Revoke(credential)
+			return ServiceSession{}, 0, fmt.Errorf("read service intentional-stop count: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		_, _ = repository.serviceSessions.Revoke(credential)
-		return ServiceSession{}, fmt.Errorf("commit plugin service renewal: %w", err)
+		return ServiceSession{}, 0, fmt.Errorf("commit plugin service renewal: %w", err)
 	}
 	return ServiceSession{
 		Session: snapshot, PluginID: pluginID, ServiceID: snapshot.ActingServiceID,
 		EnablementRevision: enablementRevision,
-	}, nil
+	}, intentionalStopCount, nil
 }
 
 // RevokeServiceSession fences a known service before its owned process is

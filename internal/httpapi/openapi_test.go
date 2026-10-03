@@ -98,6 +98,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/service-commands:claim":                      {"post"},
 		"/v1/service-commands/{command_id}:cancel":        {"post"},
 		"/v1/service-commands/{command_id}:report-result": {"post"},
+		"/v1/session/service-context":                     {"get"},
 		"/v1/session/agent-status":                        {"put"}, "/v1/events": {"get"},
 		"/health/live": {"get"}, "/health/ready": {"get"},
 	}
@@ -141,7 +142,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"ErrorDetails", "Reason", "PriorityResult", "RecipientResult", "DeliveryInput", "DeliveryInputReceipt", "DeliveryInputPage", "ClearQueueResponse", "Delivery", "DeliveryPage",
 		"Message", "BridgeSource", "BridgeMessageCreateRequest", "MessageAdmissionResponse", "DeliveryInputResponse", "FinishDeliveryInputRequest",
 		"RedeliveryResponse", "PublicDurableEvent", "PluginStatus", "PluginMutationResponse", "EnabledService",
-		"PublishedOperation", "ServiceOperation", "ServicePublicationRequest", "ServicePublication", "ServiceView",
+		"PublishedOperation", "ServiceOperation", "ServicePublicationRequest", "ServicePublication", "ServiceContext", "ServiceView",
 		"ServiceCommand", "ServiceCommandSubmitRequest", "ServiceCommandResponse",
 		"ServiceCommandAdmissionResponse", "ServiceCommandPage",
 		"ManagedDeliveryFence", "ManagedFenceResponse",
@@ -149,6 +150,17 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		schema, ok := schemas[name].(map[string]any)
 		if !ok || schema["additionalProperties"] != false {
 			t.Errorf("new fixed schema %s is missing additionalProperties:false", name)
+		}
+	}
+	serviceContextSchema := schemas["ServiceContext"].(map[string]any)
+	serviceContextProperties := serviceContextSchema["properties"].(map[string]any)
+	serviceContextRequired := serviceContextSchema["required"].([]any)
+	if len(serviceContextProperties) != 3 || len(serviceContextRequired) != 3 {
+		t.Fatalf("ServiceContext must expose exactly its three bounded lifecycle fields: %#v", serviceContextSchema)
+	}
+	for _, name := range []string{"service_id", "enablement_revision", "intentional_stop_count"} {
+		if _, ok := serviceContextProperties[name]; !ok || !containsJSONText(serviceContextRequired, name) {
+			t.Errorf("ServiceContext is missing required field %s: %#v", name, serviceContextSchema)
 		}
 	}
 	reportSchema := schemas["ServiceCommandReportRequest"].(map[string]any)

@@ -116,6 +116,35 @@ func TestServicePublicationRequiresStrictBoundedBody(t *testing.T) {
 	}
 }
 
+func TestServiceContextRequiresCurrentServiceCredential(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	serviceHandle, auth := installHTTPBridgeFixture(t, fixture)
+	auth.revision = 7
+	auth.intentionalStopCount = 4
+	operator, _ := bootstrapOperator(t, fixture, false)
+
+	response := fixture.request(http.MethodGet, "/v1/session/service-context", "", serviceHandle, nil)
+	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" ||
+		response.Body.String() != `{"service_id":"`+fixtureServiceID+`","enablement_revision":7,"intentional_stop_count":4}`+"\n" {
+		t.Fatalf("service context status=%d headers=%v body=%s", response.Code, response.Header(), response.Body.String())
+	}
+	for _, request := range []struct {
+		name, path, handle string
+		want               int
+	}{
+		{name: "missing", path: "/v1/session/service-context", want: http.StatusUnauthorized},
+		{name: "operator", path: "/v1/session/service-context", handle: operator, want: http.StatusUnauthorized},
+		{name: "query", path: "/v1/session/service-context?extra=1", handle: serviceHandle, want: http.StatusBadRequest},
+	} {
+		t.Run(request.name, func(t *testing.T) {
+			response := fixture.request(http.MethodGet, request.path, "", request.handle, nil)
+			if response.Code != request.want {
+				t.Fatalf("status=%d want=%d body=%s", response.Code, request.want, response.Body.String())
+			}
+		})
+	}
+}
+
 func TestServiceRoutesPreserveMethodMismatchSemantics(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
 	fixture.server.serviceDirectory = &fixtureServiceDirectory{handle: strings.Repeat("A", 43)}
@@ -123,6 +152,7 @@ func TestServiceRoutesPreserveMethodMismatchSemantics(t *testing.T) {
 	for _, request := range []struct{ method, path string }{
 		{http.MethodPost, "/v1/services/" + fixtureServiceID},
 		{http.MethodGet, "/v1/services/" + fixtureServiceID + ":health-and-operations"},
+		{http.MethodPost, "/v1/session/service-context"},
 	} {
 		response := fixture.request(request.method, request.path, "", operator, nil)
 		if response.Code != http.StatusMethodNotAllowed {

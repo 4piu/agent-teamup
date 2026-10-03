@@ -71,6 +71,25 @@ type Client struct {
 	http     *http.Client
 }
 
+// ServiceContext is the core's current enabled-service generation and the
+// cumulative intentional-stop authority for this stable service identity.
+type ServiceContext struct {
+	ServiceID            string `json:"service_id"`
+	EnablementRevision   int64  `json:"enablement_revision"`
+	IntentionalStopCount int64  `json:"intentional_stop_count"`
+}
+
+func (client *Client) ServiceContext(ctx context.Context) (ServiceContext, error) {
+	var result ServiceContext
+	if err := client.request(ctx, http.MethodGet, "/v1/session/service-context", nil, http.StatusOK, &result); err != nil {
+		return ServiceContext{}, err
+	}
+	if result.ServiceID != client.document.ServiceID || result.EnablementRevision < 1 || result.IntentionalStopCount < 0 {
+		return ServiceContext{}, errors.New("Teamup returned an invalid service context")
+	}
+	return result, nil
+}
+
 // ControlOwner is the exact native-writer claim, independent of MCP presence.
 // Release callers retain this tuple rather than reading a newer acquisition.
 type ControlOwner struct {

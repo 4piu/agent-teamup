@@ -73,6 +73,78 @@ func TestLookupServiceDoesNotRenewAndStillChecksFence(t *testing.T) {
 	}
 }
 
+func TestServiceContextProjectsRetainedIntentionalStopsUnderCurrentAuthority(t *testing.T) {
+	fixture := newProjectRepositoryFixture(t)
+	ctx := context.Background()
+	enabled, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := func() ServiceBootstrap {
+		t.Helper()
+		bootstrap, err := fixture.repository.IssueServiceSession(ctx, projectRepositoryPluginID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bootstrap
+	}
+	assertContext := func(bootstrap ServiceBootstrap, revision, stopCount int64) {
+		t.Helper()
+		serviceContext, err := fixture.repository.ServiceContext(ctx, bootstrap.Issued.Handle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if serviceContext.ServiceID != enabled.Enablement.ServiceID ||
+			serviceContext.EnablementRevision != revision || serviceContext.IntentionalStopCount != stopCount {
+			t.Fatalf("service context = %#v, want service=%q revision=%d stops=%d",
+				serviceContext, enabled.Enablement.ServiceID, revision, stopCount)
+		}
+	}
+	closeAndReplace := func(bootstrap ServiceBootstrap, code string) ServiceBootstrap {
+		t.Helper()
+		if err := fixture.repository.RevokeServiceSession(ctx, bootstrap.ServiceID, code); err != nil {
+			t.Fatal(err)
+		}
+		return issue()
+	}
+
+	current := issue()
+	assertContext(current, 1, 0)
+	current = closeAndReplace(current, "process_exit")
+	assertContext(current, 1, 0)
+	current = closeAndReplace(current, "operator_stop")
+	assertContext(current, 1, 1)
+	// A failed intermediate service generation cannot mask the earlier stop.
+	current = closeAndReplace(current, "process_exit")
+	assertContext(current, 1, 1)
+	// An explicit process restart preserves worker recovery intent, so its
+	// service-session close is retained but is not intentional-stop authority.
+	current = closeAndReplace(current, "operator_restart")
+	assertContext(current, 1, 1)
+	current = closeAndReplace(current, "server_shutdown")
+	assertContext(current, 1, 2)
+
+	disabled, err := fixture.repository.Disable(ctx, fixture.actor, projectRepositoryPluginID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.repository.ServiceContext(ctx, current.Issued.Handle); !errors.Is(err, session.ErrSessionRevoked) {
+		t.Fatalf("disabled service context authentication = %v", err)
+	}
+	reenabled, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{
+		ExpectedRevision: disabled.Enablement.Revision,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reenabled.Enablement.ServiceID != enabled.Enablement.ServiceID {
+		t.Fatalf("service identity changed across disable: before=%q after=%q",
+			enabled.Enablement.ServiceID, reenabled.Enablement.ServiceID)
+	}
+	current = issue()
+	assertContext(current, reenabled.Enablement.Revision, 3)
+}
+
 func TestDisableAtomicallyFencesServiceSession(t *testing.T) {
 	fixture := newProjectRepositoryFixture(t)
 	ctx := context.Background()

@@ -17,10 +17,11 @@ import (
 )
 
 type fixtureServiceAuthentication struct {
-	manager   *session.Manager
-	pluginID  string
-	serviceID string
-	revision  int64
+	manager              *session.Manager
+	pluginID             string
+	serviceID            string
+	revision             int64
+	intentionalStopCount int64
 }
 
 func (auth *fixtureServiceAuthentication) AuthenticateService(_ context.Context, credential session.Credential) (plugins.ServiceSession, error) {
@@ -37,6 +38,17 @@ func (auth *fixtureServiceAuthentication) LookupService(_ context.Context, crede
 		return plugins.ServiceSession{}, err
 	}
 	return auth.project(snapshot)
+}
+
+func (auth *fixtureServiceAuthentication) ServiceContext(ctx context.Context, credential session.Credential) (plugins.ServiceContext, error) {
+	service, err := auth.AuthenticateService(ctx, credential)
+	if err != nil {
+		return plugins.ServiceContext{}, err
+	}
+	return plugins.ServiceContext{
+		ServiceID: service.ServiceID, EnablementRevision: service.EnablementRevision,
+		IntentionalStopCount: auth.intentionalStopCount,
+	}, nil
 }
 
 func (auth *fixtureServiceAuthentication) project(snapshot session.Session) (plugins.ServiceSession, error) {
