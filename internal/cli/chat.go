@@ -33,7 +33,6 @@ const (
 	watchReconnectDelay     = 100 * time.Millisecond
 	minimumHeartbeatDelay   = 10 * time.Millisecond
 	maxCLITextBytes         = 64 << 10
-	maxCLIDeliveryArguments = 32 << 10
 )
 
 type chatOptions struct {
@@ -44,7 +43,8 @@ type chatOptions struct {
 }
 
 type chatAPIClient struct {
-	http *http.Client
+	http        *http.Client
+	sendTimeout time.Duration
 }
 
 type chatSession struct {
@@ -74,6 +74,11 @@ func runChat(args []string, _ Environment, stdin io.Reader, stdout, stderr io.Wr
 	if err != nil {
 		return chatUsageError(stderr, hasJSONFlag(args), err.Error())
 	}
+	if !interactiveInput(stdin) || options.json {
+		if err := requireChatInputs(options); err != nil {
+			return chatUsageError(stderr, options.json, err.Error())
+		}
+	}
 	if options.command == "watch" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -93,7 +98,7 @@ func runChat(args []string, _ Environment, stdin io.Reader, stdout, stderr io.Wr
 
 func parseChat(args []string) (chatOptions, error) {
 	if len(args) == 0 {
-		return chatOptions{}, errors.New("usage: teamup chat members|channels|delete-channel|snapshot|history|inbox|show|acknowledge|send|deliveries|delivery|redeliver|watch")
+		return chatOptions{}, errors.New("usage: teamup chat members|channels|delete-channel|snapshot|history|inbox|show|acknowledge|send|deliveries|delivery|redeliver|clear-queue|watch")
 	}
 	result := chatOptions{command: args[0], values: make(map[string][]string)}
 	positional := make([]string, 0, 1)
@@ -111,7 +116,7 @@ func parseChat(args []string) (chatOptions, error) {
 			continue
 		}
 		name := strings.TrimPrefix(argument, "--")
-		if name == "allow-offline-agent" || name == "yes" {
+		if name == "yes" {
 			result.values[name] = append(result.values[name], "true")
 			continue
 		}
@@ -162,7 +167,10 @@ func validateChatOptions(options chatOptions) error {
 		if len(options.args) != 0 {
 			return errors.New("teamup chat history accepts no positional arguments")
 		}
-		if err := allowed("after", "at-or-before", "limit", "channel", "sender", "recipient", "reply-to", "importance", "created-at-or-after", "created-before"); err != nil {
+		if err := allowed("after", "at-or-before", "limit", "channel", "sender", "recipient", "reply-to", "priority", "created-at-or-after", "created-before"); err != nil {
+			return err
+		}
+		if err := validateChatPriority(options); err != nil {
 			return err
 		}
 		return validateCursorOptions(options)
@@ -207,46 +215,47 @@ func validateChatOptions(options chatOptions) error {
 		if len(options.args) != 0 {
 			return errors.New("teamup chat send accepts no positional arguments")
 		}
-		if err := allowed("channel", "to", "text", "text-file", "format", "importance", "reply-to", "correlation-id", "idempotency-key", "allow-offline-agent", "delivery-method", "contract-version", "delivery-arguments", "delivery-arguments-file"); err != nil {
+		if err := allowed("channel", "to", "text", "text-file", "format", "priority", "reply-to", "idempotency-key"); err != nil {
 			return err
 		}
-		if one(options, "channel") == "" || len(options.values["to"]) == 0 {
-			return errors.New("send requires --channel and at least one --to")
-		}
-		if (one(options, "text") == "") == (one(options, "text-file") == "") {
-			return errors.New("send requires exactly one of --text or --text-file")
+		if one(options, "text") != "" && one(options, "text-file") != "" {
+			return errors.New("send accepts only one of --text or --text-file")
 		}
 		format := one(options, "format")
 		if format != "" && format != "text/plain" && format != "text/markdown" {
 			return errors.New("--format must be text/plain or text/markdown")
 		}
-		if importance := one(options, "importance"); importance != "" && importance != "low" && importance != "normal" && importance != "high" && importance != "critical" {
-			return errors.New("--importance must be low, normal, high, or critical")
+		if err := validateChatPriority(options); err != nil {
+			return err
 		}
 		if key := one(options, "idempotency-key"); key != "" && !validCLIIdempotencyKey(key) {
 			return errors.New("invalid --idempotency-key")
 		}
-		if err := validateDeliveryArgumentGroup(options); err != nil {
-			return err
-		}
-		if one(options, "text-file") == "-" && one(options, "delivery-arguments-file") == "-" {
-			return errors.New("message text and delivery arguments cannot both read from stdin")
-		}
 	case "redeliver":
 		if len(options.args) != 1 {
-			return errors.New("usage: teamup chat redeliver MESSAGE --recipient ID --predecessor DELIVERY --delivery-method ID --contract-version N (--delivery-arguments JSON|--delivery-arguments-file PATH|-) [--idempotency-key KEY] [--json]")
+			return errors.New("usage: teamup chat redeliver MESSAGE --recipient ID --predecessor DELIVERY [--priority normal|priority] [--idempotency-key KEY] [--json]")
 		}
-		if err := allowed("recipient", "predecessor", "delivery-method", "contract-version", "delivery-arguments", "delivery-arguments-file", "idempotency-key"); err != nil {
+		if err := allowed("recipient", "predecessor", "priority", "idempotency-key"); err != nil {
 			return err
 		}
 		if one(options, "recipient") == "" || one(options, "predecessor") == "" {
 			return errors.New("redeliver requires --recipient and --predecessor")
 		}
-		if err := validateDeliveryArgumentGroup(options); err != nil {
+		if err := validateChatPriority(options); err != nil {
 			return err
 		}
-		if one(options, "delivery-method") == "" {
-			return errors.New("redeliver requires a delivery method group")
+		if key := one(options, "idempotency-key"); key != "" && !validCLIIdempotencyKey(key) {
+			return errors.New("invalid --idempotency-key")
+		}
+	case "clear-queue":
+		if len(options.args) != 0 {
+			return errors.New("usage: teamup chat clear-queue [--recipient ID] [--yes] [--idempotency-key KEY] [--json]")
+		}
+		if err := allowed("recipient", "yes", "idempotency-key"); err != nil {
+			return err
+		}
+		if options.json && one(options, "yes") == "" {
+			return errors.New("--json queue clearing requires --yes")
 		}
 		if key := one(options, "idempotency-key"); key != "" && !validCLIIdempotencyKey(key) {
 			return errors.New("invalid --idempotency-key")
@@ -270,21 +279,9 @@ func validateChatOptions(options chatOptions) error {
 	return nil
 }
 
-func validateDeliveryArgumentGroup(options chatOptions) error {
-	method := one(options, "delivery-method")
-	version := one(options, "contract-version")
-	arguments := one(options, "delivery-arguments")
-	argumentsFile := one(options, "delivery-arguments-file")
-	present := method != "" || version != "" || arguments != "" || argumentsFile != ""
-	if !present {
-		return nil
-	}
-	if method == "" || version == "" || (arguments == "") == (argumentsFile == "") {
-		return errors.New("delivery requires --delivery-method, --contract-version, and exactly one argument source")
-	}
-	parsed, err := strconv.ParseInt(version, 10, 64)
-	if err != nil || parsed < 1 || strconv.FormatInt(parsed, 10) != version {
-		return errors.New("invalid --contract-version")
+func validateChatPriority(options chatOptions) error {
+	if value := one(options, "priority"); value != "" && value != "normal" && value != "priority" {
+		return errors.New("--priority must be normal or priority")
 	}
 	return nil
 }
@@ -349,7 +346,14 @@ func (client *chatAPIClient) request(ctx context.Context, method, path string, b
 	requestCtx := ctx
 	var cancel context.CancelFunc
 	if method != http.MethodGet || path != "/v1/events" && !strings.HasPrefix(path, "/v1/events?") {
-		requestCtx, cancel = context.WithTimeout(ctx, chatRequestTimeout)
+		timeout := chatRequestTimeout
+		if method == http.MethodPost && path == "/v1/messages" {
+			if client.sendTimeout <= 0 {
+				return nil, nil, errors.New("send timeout has not been resolved from the room snapshot")
+			}
+			timeout = client.sendTimeout
+		}
+		requestCtx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
 	request, err := http.NewRequestWithContext(requestCtx, method, "http://teamup.local"+path, bytes.NewReader(body))
@@ -490,6 +494,14 @@ func runFiniteChatWithSession(ctx context.Context, client *chatAPIClient, option
 		defer cancel()
 		_ = client.closeSession(closeCtx, session)
 	}()
+	stopHeartbeat := func() {}
+	if session.MemberID != "" {
+		stopHeartbeat = client.keepSessionAlive(ctx, session)
+		defer stopHeartbeat()
+	}
+	if err := client.prepareChat(ctx, &options, session, stdin, stdout, interactiveInput(stdin) && !options.json); err != nil {
+		return err
+	}
 
 	var output any
 	var err error
@@ -518,15 +530,41 @@ func runFiniteChatWithSession(ctx context.Context, client *chatAPIClient, option
 		output, err = client.getObject(ctx, "/v1/deliveries/"+url.PathEscape(options.args[0]), session.Handle)
 	case "redeliver":
 		output, err = client.redeliver(ctx, options, session, stdin)
+	case "clear-queue":
+		output, err = client.clearQueue(ctx, options, session, stdin, stdout)
 	}
 	if err != nil {
 		return err
 	}
+	stopHeartbeat()
 	closeCtx, cancel := context.WithTimeout(context.Background(), chatRequestTimeout)
 	_ = client.closeSession(closeCtx, session)
 	cancel()
 	closed = true
 	return writeChatOutput(stdout, options.command, output, options.json)
+}
+
+func (client *chatAPIClient) keepSessionAlive(ctx context.Context, session chatSession) func() {
+	heartbeatCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		timer := time.NewTimer(heartbeatDelay(session.ExpiresAt))
+		defer timer.Stop()
+		for {
+			select {
+			case <-heartbeatCtx.Done():
+				return
+			case <-timer.C:
+				expires, err := client.heartbeat(heartbeatCtx, session.Handle)
+				if err != nil {
+					return
+				}
+				timer.Reset(heartbeatDelay(expires))
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
 }
 
 func (client *chatAPIClient) getObject(ctx context.Context, path, handle string) (map[string]any, error) {
@@ -600,7 +638,7 @@ func (client *chatAPIClient) history(ctx context.Context, options chatOptions, s
 	}
 	for cliName, apiName := range map[string]string{
 		"limit": "limit", "channel": "channel_id", "sender": "sender_member_id",
-		"recipient": "recipient_member_id", "reply-to": "reply_to_message_id", "importance": "importance",
+		"recipient": "recipient_member_id", "reply-to": "reply_to_message_id", "priority": "priority",
 		"created-at-or-after": "created_at_or_after", "created-before": "created_before",
 	} {
 		if value := one(options, cliName); value != "" {
@@ -678,6 +716,9 @@ func (client *chatAPIClient) acknowledge(ctx context.Context, messageID string, 
 }
 
 func (client *chatAPIClient) send(ctx context.Context, options chatOptions, session chatSession, stdin io.Reader) (map[string]any, error) {
+	if err := client.resolveSendTimeout(ctx, session.Handle); err != nil {
+		return nil, err
+	}
 	text, err := readSendText(options, stdin)
 	if err != nil {
 		return nil, err
@@ -686,9 +727,9 @@ func (client *chatAPIClient) send(ctx context.Context, options chatOptions, sess
 	if format == "" {
 		format = "text/plain"
 	}
-	importance := one(options, "importance")
-	if importance == "" {
-		importance = "normal"
+	priority := one(options, "priority")
+	if priority == "" {
+		priority = "normal"
 	}
 	key := one(options, "idempotency-key")
 	if key == "" {
@@ -699,27 +740,10 @@ func (client *chatAPIClient) send(ctx context.Context, options chatOptions, sess
 	}
 	request := map[string]any{
 		"channel_id": one(options, "channel"), "recipient_member_ids": options.values["to"],
-		"importance": importance, "content": map[string]string{"format": format, "text": text},
+		"priority": priority, "content": map[string]string{"format": format, "text": text},
 	}
 	if value := one(options, "reply-to"); value != "" {
 		request["reply_to_message_id"] = value
-	}
-	if value := one(options, "correlation-id"); value != "" {
-		request["correlation_id"] = value
-	}
-	if len(options.values["allow-offline-agent"]) != 0 {
-		request["offline_agent_behavior"] = "inbox_only"
-	}
-	if one(options, "delivery-method") != "" {
-		arguments, argumentErr := readDeliveryArguments(options, stdin)
-		if argumentErr != nil {
-			return nil, argumentErr
-		}
-		version, _ := strconv.ParseInt(one(options, "contract-version"), 10, 64)
-		request["agent_delivery"] = map[string]any{
-			"method_id": one(options, "delivery-method"), "contract_version": version,
-			"arguments": arguments,
-		}
 	}
 	body, err := json.Marshal(request)
 	if err != nil {
@@ -733,7 +757,7 @@ func (client *chatAPIClient) send(ctx context.Context, options chatOptions, sess
 		}
 	}
 	if err != nil {
-		return nil, err
+		return nil, chatMutationError("send", key, err)
 	}
 	result := make(map[string]any)
 	if err := decodeJSONObject(data, &result); err != nil {
@@ -760,12 +784,8 @@ func (client *chatAPIClient) deliveries(ctx context.Context, options chatOptions
 	return client.getObject(ctx, path, session.Handle)
 }
 
-func (client *chatAPIClient) redeliver(ctx context.Context, options chatOptions, session chatSession, stdin io.Reader) (map[string]any, error) {
-	arguments, err := readDeliveryArguments(options, stdin)
-	if err != nil {
-		return nil, err
-	}
-	version, _ := strconv.ParseInt(one(options, "contract-version"), 10, 64)
+func (client *chatAPIClient) redeliver(ctx context.Context, options chatOptions, session chatSession, _ io.Reader) (map[string]any, error) {
+	var err error
 	key := one(options, "idempotency-key")
 	if key == "" {
 		key, err = newCLIIdempotencyKey()
@@ -776,8 +796,7 @@ func (client *chatAPIClient) redeliver(ctx context.Context, options chatOptions,
 	body, err := json.Marshal(map[string]any{
 		"recipient_member_id":     one(options, "recipient"),
 		"predecessor_delivery_id": one(options, "predecessor"),
-		"method": map[string]any{"method_id": one(options, "delivery-method"),
-			"contract_version": version, "arguments": arguments},
+		"priority":                defaultPriority(options),
 	})
 	if err != nil {
 		return nil, errors.New("could not encode the redelivery request")
@@ -792,7 +811,7 @@ func (client *chatAPIClient) redeliver(ctx context.Context, options chatOptions,
 		}
 	}
 	if err != nil {
-		return nil, err
+		return nil, chatMutationError("redeliver", key, err)
 	}
 	result := make(map[string]any)
 	if err := decodeJSONObject(data, &result); err != nil {
@@ -800,98 +819,6 @@ func (client *chatAPIClient) redeliver(ctx context.Context, options chatOptions,
 	}
 	result["idempotency_key"] = key
 	return result, nil
-}
-
-func readDeliveryArguments(options chatOptions, stdin io.Reader) (map[string]any, error) {
-	var data []byte
-	if inline := one(options, "delivery-arguments"); inline != "" {
-		data = []byte(inline)
-	} else {
-		path := one(options, "delivery-arguments-file")
-		reader := stdin
-		var file *os.File
-		if path != "-" {
-			var err error
-			file, err = os.Open(path)
-			if err != nil {
-				return nil, errors.New("could not open the delivery arguments file")
-			}
-			defer file.Close()
-			reader = file
-		}
-		var err error
-		data, err = io.ReadAll(io.LimitReader(reader, maxCLIDeliveryArguments+1))
-		if err != nil {
-			return nil, errors.New("could not read delivery arguments")
-		}
-	}
-	if len(data) == 0 || len(data) > maxCLIDeliveryArguments || !utf8.Valid(data) {
-		return nil, errors.New("delivery arguments are not valid bounded UTF-8 JSON")
-	}
-	if err := rejectCLIDuplicateObjectNames(data); err != nil {
-		return nil, errors.New("delivery arguments contain duplicate object fields")
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	value := make(map[string]any)
-	if err := decoder.Decode(&value); err != nil || value == nil {
-		return nil, errors.New("delivery arguments must be a JSON object")
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return nil, errors.New("delivery arguments contain trailing JSON")
-	}
-	return value, nil
-}
-
-func rejectCLIDuplicateObjectNames(data []byte) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var visit func() error
-	visit = func() error {
-		token, err := decoder.Token()
-		if err != nil {
-			return err
-		}
-		delimiter, compound := token.(json.Delim)
-		if !compound {
-			return nil
-		}
-		switch delimiter {
-		case '{':
-			seen := make(map[string]struct{})
-			for decoder.More() {
-				nameToken, err := decoder.Token()
-				if err != nil {
-					return err
-				}
-				name, ok := nameToken.(string)
-				if !ok {
-					return errors.New("invalid JSON object member")
-				}
-				if _, duplicate := seen[name]; duplicate {
-					return errors.New("duplicate JSON object member")
-				}
-				seen[name] = struct{}{}
-				if err := visit(); err != nil {
-					return err
-				}
-			}
-			_, err = decoder.Token()
-			return err
-		case '[':
-			for decoder.More() {
-				if err := visit(); err != nil {
-					return err
-				}
-			}
-			_, err = decoder.Token()
-			return err
-		default:
-			return errors.New("invalid JSON delimiter")
-		}
-	}
-	return visit()
 }
 
 func readSendText(options chatOptions, stdin io.Reader) (string, error) {
@@ -953,7 +880,7 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 	object, _ := value.(map[string]any)
 	switch command {
 	case "members":
-		return writeHumanCollection(writer, object["members"], []string{"id", "kind", "status", "online", "display_name"})
+		return writeHumanMembers(writer, object["members"])
 	case "channels":
 		return writeHumanCollection(writer, object["channels"], []string{"id", "status", "global", "name"})
 	case "delete-channel":
@@ -972,23 +899,10 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 		return err
 	case "send":
 		message, _ := object["message"].(map[string]any)
-		initial, _ := object["initial_deliveries"].([]any)
-		if len(initial) == 0 {
-			_, err := fmt.Fprintf(writer, "Stored %v at sequence %v for inbox delivery only (idempotency key %v)\n", message["id"], message["accepted_sequence"], object["idempotency_key"])
+		if _, err := fmt.Fprintf(writer, "Stored %v at sequence %v (idempotency key %v)\n", message["id"], message["accepted_sequence"], object["idempotency_key"]); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(writer, "Admitted %v at sequence %v with %d pending deliveries (idempotency key %v)\n", message["id"], message["accepted_sequence"], len(initial), object["idempotency_key"]); err != nil {
-			return err
-		}
-		for _, item := range initial {
-			delivery, _ := item.(map[string]any)
-			if _, err := fmt.Fprintf(writer, "  %v %v/%v state=%v recipient=%v\n",
-				delivery["id"], delivery["method_id"], delivery["contract_version"],
-				delivery["initial_state"], delivery["recipient_member_id"]); err != nil {
-				return err
-			}
-		}
-		return nil
+		return writeHumanRecipientResults(writer, object["recipient_results"])
 	case "deliveries":
 		return writeHumanDeliveries(writer, object["deliveries"])
 	case "delivery":
@@ -999,6 +913,9 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 			return err
 		}
 		_, err := fmt.Fprintf(writer, "Idempotency key: %v\n", object["idempotency_key"])
+		return err
+	case "clear-queue":
+		_, err := fmt.Fprintf(writer, "Cleared %v pending deliveries for %v; excluded %v executing deliveries. History and native-accepted input are preserved.\nIdempotency key: %v\n", object["cancelled_count"], object["member_id"], object["excluded_executing_count"], object["idempotency_key"])
 		return err
 	}
 	return errors.New("unsupported chat output")
@@ -1017,13 +934,65 @@ func writeHumanDeliveries(writer io.Writer, value any) error {
 
 func writeHumanDelivery(writer io.Writer, delivery map[string]any) error {
 	terminal := ""
-	if code, _ := delivery["terminal_code"].(string); code != "" {
-		terminal = " code=" + code
+	if reason, ok := delivery["reason"].(map[string]any); ok {
+		terminal = fmt.Sprintf(" reason=%v: %v", reason["code"], reason["summary"])
 	}
-	_, err := fmt.Fprintf(writer, "%v %v/%v state=%v revision=%v recipient=%v%s\n",
-		delivery["id"], delivery["method_id"], delivery["contract_version"],
+	_, err := fmt.Fprintf(writer, "%v priority=%v state=%v revision=%v recipient=%v%s\n",
+		delivery["id"], delivery["priority"],
 		delivery["state"], delivery["revision"], delivery["recipient_member_id"], terminal)
 	return err
+}
+
+func writeHumanMembers(writer io.Writer, value any) error {
+	items, _ := value.([]any)
+	for _, item := range items {
+		member, _ := item.(map[string]any)
+		if _, err := fmt.Fprintf(writer, "%v %v (%v) membership=%v status=%v paused=%v control=%v", member["id"], member["display_name"], member["kind"], member["membership"], member["status"], member["delivery_paused"], member["control_mode"]); err != nil {
+			return err
+		}
+		if reason, ok := member["reason"].(map[string]any); ok {
+			if _, err := fmt.Fprintf(writer, " reason=%v: %v", reason["code"], reason["summary"]); err != nil {
+				return err
+			}
+		}
+		if _, err := io.WriteString(writer, "\n"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeHumanRecipientResults(writer io.Writer, value any) error {
+	items, _ := value.([]any)
+	for _, item := range items {
+		result, _ := item.(map[string]any)
+		recipient, _ := result["recipient"].(map[string]any)
+		if _, err := fmt.Fprintf(writer, "  %v: %v (status=%v; paused=%v", result["recipient_member_id"], result["disposition"], recipient["status"], recipient["delivery_paused"]); err != nil {
+			return err
+		}
+		if result["queue_location"] != nil {
+			if _, err := fmt.Fprintf(writer, "; queue=%v", result["queue_location"]); err != nil {
+				return err
+			}
+		}
+		if priority, ok := result["priority_result"].(map[string]any); ok {
+			if _, err := fmt.Fprintf(writer, "; priority=%v/%v", priority["action"], priority["outcome"]); err != nil {
+				return err
+			}
+		}
+		if _, err := io.WriteString(writer, ")"); err != nil {
+			return err
+		}
+		if reason, ok := result["reason"].(map[string]any); ok {
+			if _, err := fmt.Fprintf(writer, " %v: %v", reason["code"], reason["summary"]); err != nil {
+				return err
+			}
+		}
+		if _, err := io.WriteString(writer, "\n"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func writeHumanCollection(writer io.Writer, value any, fields []string) error {

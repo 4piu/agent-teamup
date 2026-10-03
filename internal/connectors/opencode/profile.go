@@ -4,7 +4,7 @@ package opencode
 const (
 	AdapterID        = "teamup.opencode"
 	AdapterVersion   = "1"
-	SubjectNamespace = "opencode-session-v1"
+	SubjectNamespace = "opencode"
 )
 
 type MethodEvidence struct {

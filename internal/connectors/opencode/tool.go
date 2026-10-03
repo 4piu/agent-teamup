@@ -21,14 +21,12 @@ func newLocalRoom(parent context.Context, subject string) (room, error) {
 			AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 			DisplayPrefix: "OpenCode", Description: "OpenCode project-plugin conversation",
 		},
-		Subject: subject, Methods: []localroom.MethodAdvertisement{},
-		AvailabilityState: "available", WorkState: "unknown",
+		Subject: subject, InitialStatus: localroom.AgentStatus{Status: "unknown"},
 	})
 }
 
-// RunTool preserves compatibility with the first generated plugin by performing
-// one bounded room operation for the exact session ID supplied by OpenCode's
-// tool executor context. Current plugins use RunBridge for persistent presence.
+// RunTool performs one bounded operation for the exact session ID supplied
+// by OpenCode's tool executor. Persistent plugins use RunBridge for presence.
 func RunTool(ctx context.Context, input io.Reader, output io.Writer, sessionID, method string) error {
 	return runTool(ctx, input, output, sessionID, method, newLocalRoom)
 }

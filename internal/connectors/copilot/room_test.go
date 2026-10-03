@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"io"
 	"net/http"
 	"strings"
@@ -77,7 +78,7 @@ func TestCopilotNativeDeliveryBoundaries(t *testing.T) {
 		{name: "accepted receipt and lost private response", begin: true, finish: &nativeFinishInput{Outcome: "succeeded", NativeMessageID: "native-message-1"}, wantOutcome: "succeeded", wantNativeID: "native-message-1"},
 		{name: "crash before receipt", begin: true, settle: true, wantOutcome: "outcome_unknown"},
 		{name: "crash before effect fence", settle: true, wantOutcome: "failed"},
-		{name: "dismissal fences result", begin: true, finish: &nativeFinishInput{Outcome: "succeeded", NativeMessageID: "native-message-2"}, finishStatus: http.StatusConflict, wantNativeID: "native-message-2", wantFinishErr: true},
+		{name: "dismissal fences result", begin: true, finish: &nativeFinishInput{Outcome: "succeeded", NativeMessageID: "native-message-2"}, finishStatus: http.StatusUnauthorized, wantNativeID: "native-message-2", wantFinishErr: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -85,17 +86,17 @@ func TestCopilotNativeDeliveryBoundaries(t *testing.T) {
 			room := deliveryTestRoom(transport)
 			state := newBridgeState()
 			claimed, err := state.claim(context.Background(), room)
-			if err != nil || claimed["delivery"] == nil {
+			if err != nil || claimed["input"] == nil {
 				t.Fatalf("claim = %#v, %v", claimed, err)
 			}
 			active := state.active
 			if test.begin {
-				if err := state.beginEffect(room, state.generation, active.Delivery.ID); err != nil {
+				if err := state.beginEffect(room, state.generation, active.Input.ID); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if test.finish != nil {
-				test.finish.Generation, test.finish.DeliveryID = state.generation, active.Delivery.ID
+				test.finish.Generation, test.finish.InputID = state.generation, active.Input.ID
 				err = state.finish(context.Background(), room, *test.finish)
 				if (err != nil) != test.wantFinishErr {
 					t.Fatalf("finish error = %v", err)
@@ -130,7 +131,7 @@ func TestCopilotDeliveryReplacementGenerationAndServerShutdownFence(t *testing.T
 		t.Fatal(err)
 	}
 	active := state.active
-	if err := state.beginEffect(room, state.generation, active.Delivery.ID); err != nil {
+	if err := state.beginEffect(room, state.generation, active.Input.ID); err != nil {
 		t.Fatal(err)
 	}
 	state.settle(room)
@@ -141,7 +142,7 @@ func TestCopilotDeliveryReplacementGenerationAndServerShutdownFence(t *testing.T
 	room.session.generation++
 	room.mu.Unlock()
 	if err := state.finish(context.Background(), room, nativeFinishInput{
-		Generation: state.generation, DeliveryID: active.Delivery.ID,
+		Generation: state.generation, InputID: active.Input.ID,
 		Outcome: "succeeded", NativeMessageID: "late-native-receipt",
 	}); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("late replacement-generation result = %v", err)
@@ -149,7 +150,7 @@ func TestCopilotDeliveryReplacementGenerationAndServerShutdownFence(t *testing.T
 	transport.mu.Lock()
 	transport.pending = false
 	transport.mu.Unlock()
-	if result, err := state.claim(context.Background(), room); err != nil || result["delivery"] != nil {
+	if result, err := state.claim(context.Background(), room); err != nil || result["input"] != nil {
 		t.Fatalf("claim after replacement generation = %#v, %v", result, err)
 	}
 	if state.active != nil {
@@ -166,7 +167,7 @@ func TestCopilotDeliveryReplacementGenerationAndServerShutdownFence(t *testing.T
 	preEffectRoom.mu.Lock()
 	preEffectRoom.session.generation++
 	preEffectRoom.mu.Unlock()
-	if err := preEffectState.beginEffect(preEffectRoom, preEffectState.generation, preEffectActive.Delivery.ID); err == nil || !strings.Contains(err.Error(), "stale") {
+	if err := preEffectState.beginEffect(preEffectRoom, preEffectState.generation, preEffectActive.Input.ID); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("replacement session entered native effect: %v", err)
 	}
 	if preEffectState.active != nil || preEffectState.effectStarted || preEffectState.terminal != nil {
@@ -175,7 +176,7 @@ func TestCopilotDeliveryReplacementGenerationAndServerShutdownFence(t *testing.T
 }
 
 func TestCopilotDeliveryLostStartAndFinishResponsesDoNotDuplicateEffect(t *testing.T) {
-	t.Run("lost start response is terminalized before native effect", func(t *testing.T) {
+	t.Run("lost start response recovers exact input before native effect", func(t *testing.T) {
 		transport := &deliveryTransport{startError: errors.New("lost start response")}
 		room := deliveryTestRoom(transport)
 		state := newBridgeState()
@@ -185,8 +186,13 @@ func TestCopilotDeliveryLostStartAndFinishResponsesDoNotDuplicateEffect(t *testi
 		transport.mu.Lock()
 		outcome := transport.outcome
 		transport.mu.Unlock()
-		if outcome != "failed" || state.active != nil {
+		if outcome != "" || state.active == nil || state.effectStarted {
 			t.Fatalf("lost start response outcome=%q active=%+v", outcome, state.active)
+		}
+		key := state.active.StartKey
+		result, err := state.claim(context.Background(), room)
+		if err != nil || result["input"] == nil || state.active.StartKey != key || state.effectStarted {
+			t.Fatalf("lost start recovery=%#v active=%+v err=%v", result, state.active, err)
 		}
 	})
 
@@ -198,18 +204,18 @@ func TestCopilotDeliveryLostStartAndFinishResponsesDoNotDuplicateEffect(t *testi
 			t.Fatal(err)
 		}
 		active := state.active
-		if err := state.beginEffect(room, state.generation, active.Delivery.ID); err != nil {
+		if err := state.beginEffect(room, state.generation, active.Input.ID); err != nil {
 			t.Fatal(err)
 		}
 		finish := nativeFinishInput{
-			Generation: state.generation, DeliveryID: active.Delivery.ID,
+			Generation: state.generation, InputID: active.Input.ID,
 			Outcome: "succeeded", NativeMessageID: "native-message-lost-response",
 		}
 		if err := state.finish(context.Background(), room, finish); err == nil || state.active == nil || state.terminal == nil {
 			t.Fatalf("lost finish response err=%v active=%+v terminal=%+v", err, state.active, state.terminal)
 		}
 		result, err := state.claim(context.Background(), room)
-		if err != nil || result["delivery"] != nil || state.active != nil {
+		if err != nil || result["input"] != nil || state.active != nil {
 			t.Fatalf("terminal retry result=%#v err=%v active=%+v", result, err, state.active)
 		}
 		transport.mu.Lock()
@@ -228,7 +234,7 @@ func TestCopilotBackgroundDeliveryClaimDoesNotReattach(t *testing.T) {
 		},
 		projectRoot: "/must-not-be-ensured-by-background-delivery",
 	}
-	if _, err := room.claimDelivery(context.Background()); err == nil || err.Error() != "Teamup API transport failed" {
+	if _, err := newBridgeState().claim(context.Background(), room); err == nil || err.Error() != "Teamup API transport failed" {
 		t.Fatalf("background claim error = %v", err)
 	}
 	if generation := room.currentSession().generation; generation != 7 {
@@ -237,18 +243,18 @@ func TestCopilotBackgroundDeliveryClaimDoesNotReattach(t *testing.T) {
 }
 
 func TestRenderEnqueueMessageDoesNotDemandReply(t *testing.T) {
-	message := deliveryMessage{
-		ID: "msg_peer", SenderMemberID: "mem_sender", ChannelID: "chn_global", Importance: "normal",
+	message := connectorchat.DeliveryMessage{
+		ID: "msg_peer", SenderMemberID: "mem_sender", ChannelID: "chn_global", Priority: "normal", RecipientIDs: []string{"mem_copilot"}, CreatedAt: time.Now().UTC(),
 	}
 	message.Content.Format = "text/plain"
 	message.Content.Text = "C4_PEER_REPLY_OK"
-	prompt, err := renderEnqueueMessage(message)
+	prompt, err := connectorchat.RenderDeliveryInput(connectorchat.DeliveryInput{ID: "inp_example", DeliveryCount: 1}, []connectorchat.InputMessage{{Index: 1, DeliveryID: "del_example", Message: message}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(prompt, "does not itself require an acknowledgement or reply") ||
 		!strings.Contains(prompt, "results, questions, or blockers") ||
-		!strings.Contains(prompt, "reply to the sender or message other explicit recipients") {
+		!strings.Contains(prompt, "Teamup tools with explicit recipients") {
 		t.Fatalf("native prompt can induce an acknowledgement loop: %q", prompt)
 	}
 }
@@ -262,15 +268,15 @@ func TestCopilotStatusMethodAndReactiveFreshness(t *testing.T) {
 	if err := json.Unmarshal(room.agentStatusBody(at.Add(time.Second)), &fresh); err != nil {
 		t.Fatal(err)
 	}
-	methods := fresh["methods"].([]any)
-	if len(methods) != 1 || methods[0].(map[string]any)["method_id"] != EnqueueMethodID || fresh["work_state"] != "working" {
+	support := fresh["native_support"].(map[string]any)
+	if support["queue"] != true || support["steer"] != false || fresh["status"] != "busy" || fresh["methods"] != nil {
 		t.Fatalf("fresh status = %#v", fresh)
 	}
 	var stale map[string]any
 	if err := json.Unmarshal(room.agentStatusBody(at.Add(roomStatusFreshness)), &stale); err != nil {
 		t.Fatal(err)
 	}
-	if stale["work_state"] != "unknown" || stale["availability"].(map[string]any)["state"] != "unknown" {
+	if stale["status"] != "unknown" || stale["observed_at"] != nil {
 		t.Fatalf("stale status = %#v", stale)
 	}
 	for _, mapping := range []struct{ errorType, reason string }{
@@ -334,46 +340,50 @@ type deliveryTransport struct {
 func (transport *deliveryTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	transport.mu.Lock()
 	defer transport.mu.Unlock()
-	if !transport.pending && !transport.started && request.Method == http.MethodGet && request.URL.Path == "/v1/deliveries" {
-		transport.pending = true
-	}
 	status, body := http.StatusOK, `{}`
 	switch {
 	case request.Method == http.MethodGet && request.URL.Path == "/v1/deliveries":
-		if transport.pending && !transport.started {
-			body = `{"deliveries":[{"id":"del_native","method_id":"copilot/enqueue-message","contract_version":1,"arguments":{},"state":"pending","revision":1}]}`
-		} else {
-			body = `{"deliveries":[]}`
+		body = `{"deliveries":[{"id":"del_native","message_id":"msg_native","recipient_member_id":"mem_copilot","priority":"normal","state":"pending","revision":1}]}`
+	case request.Method == http.MethodPost && request.URL.Path == "/v1/session/delivery-inputs:start":
+		if transport.started && !transport.pending {
+			status = http.StatusNoContent
+			body = ""
+			break
 		}
-	case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, ":start"):
-		transport.started = true
+		transport.pending, transport.started = true, true
 		if transport.startError != nil {
 			err := transport.startError
 			transport.startError = nil
 			return nil, err
 		}
-		body = `{"disposition":"execute","delivery":{"id":"del_native","method_id":"copilot/enqueue-message","contract_version":1,"arguments":{},"state":"executing","revision":2},"message":{"id":"msg_native","sender_member_id":"mem_sender","channel_id":"chn_global","importance":"normal","recipient_member_ids":["mem_copilot"],"content":{"format":"text/plain","text":"Do the next task."}}}`
+		body = `{"input":{"id":"inp_native","recipient_member_id":"mem_copilot","kind":"backlog","priority":"normal","state":"executing","revision":1,"delivery_count":1,"created_at":"2026-10-02T12:00:00Z","receipt":null},"idempotency_replayed":false}`
+	case request.Method == http.MethodGet && request.URL.Path == "/v1/delivery-inputs/inp_native/messages":
+		body = `{"input_id":"inp_native","messages":[{"index":1,"delivery_id":"del_native","message":{"id":"msg_native","created_at":"2026-10-02T12:00:00Z","sender_member_id":"mem_sender","channel_id":"chn_global","priority":"normal","recipient_member_ids":["mem_copilot"],"content":{"format":"text/plain","text":"Do the next task."}}}],"next_after_index":null}`
 	case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, ":finish"):
 		transport.finishCalls++
 		data, _ := io.ReadAll(request.Body)
-		var finish struct {
-			Outcome string `json:"outcome"`
-			Result  struct {
-				NativeMessageID string `json:"native_message_id"`
-			} `json:"result"`
-		}
+		var finish connectorchat.FinishInputRequest
 		_ = json.Unmarshal(data, &finish)
-		transport.outcome, transport.nativeID = finish.Outcome, finish.Result.NativeMessageID
+		transport.outcome = finish.Outcome
+		if finish.NativeCorrelation != nil {
+			transport.nativeID = *finish.NativeCorrelation
+		}
 		if transport.finishFailures > 0 {
 			transport.finishFailures--
 			return nil, errors.New("lost finish response")
 		}
 		if transport.finishStatus != 0 {
 			status = transport.finishStatus
-			body = `{"error":{"code":"delivery_not_executing"}}`
+			body = `{"error":{"code":"server_stopping"}}`
+			if status == http.StatusUnauthorized {
+				body = `{"error":{"code":"stale_session"}}`
+			}
+		} else {
+			result := connectorchat.FinishedInput{Input: connectorchat.DeliveryInput{ID: "inp_native", State: "finished", Receipt: &connectorchat.InputReceipt{Outcome: finish.Outcome, Boundary: finish.Boundary}}}
+			encoded, _ := json.Marshal(result)
+			body = string(encoded)
 		}
 	case request.Method == http.MethodPut && request.URL.Path == "/v1/session/agent-status":
-		body = `{}`
 	default:
 		status = http.StatusNotFound
 		body = `{"error":{"code":"not_found"}}`

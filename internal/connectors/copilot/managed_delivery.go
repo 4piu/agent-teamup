@@ -9,6 +9,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/google/uuid"
 )
 
 const (
@@ -17,7 +18,7 @@ const (
 	managedDeliveryLimit = 100
 )
 
-var errManagedDeliveryMismatch = errors.New("managed Copilot delivery response ID mismatch")
+var errManagedDeliveryMismatch = errors.New("managed native input response ID mismatch")
 
 type managedFrame struct {
 	Kind          string          `json:"kind"`
@@ -26,7 +27,7 @@ type managedFrame struct {
 	Input         json.RawMessage `json:"input,omitempty"`
 	Result        json.RawMessage `json:"result,omitempty"`
 	Error         string          `json:"error,omitempty"`
-	DeliveryID    string          `json:"delivery_id,omitempty"`
+	InputID       string          `json:"input_id,omitempty"`
 	Text          string          `json:"text,omitempty"`
 	Outcome       string          `json:"outcome,omitempty"`
 	Code          string          `json:"code,omitempty"`
@@ -34,6 +35,8 @@ type managedFrame struct {
 	StopReason    string          `json:"stop_reason,omitempty"`
 	MemberID      string          `json:"member_id,omitempty"`
 	NativeSubject string          `json:"native_subject,omitempty"`
+	Status        string          `json:"status,omitempty"`
+	ObservedAt    *time.Time      `json:"observed_at,omitempty"`
 }
 
 type managedStream struct {
@@ -49,13 +52,13 @@ func (stream *managedStream) write(frame managedFrame) error {
 	return stream.encode(frame)
 }
 
-func (stream *managedStream) execute(ctx context.Context, deliveryID, text, methodID string) (managedFrame, error) {
+func (stream *managedStream) execute(ctx context.Context, inputID, text, methodID string) (managedFrame, error) {
 	stream.mu.Lock()
 	stream.nextID++
 	id := stream.nextID
 	response := make(chan managedFrame, 1)
 	stream.pending[id] = response
-	err := stream.encode(managedFrame{Kind: "delivery_request", ID: id, Method: methodID, DeliveryID: deliveryID, Text: text})
+	err := stream.encode(managedFrame{Kind: "delivery_request", ID: id, Method: methodID, InputID: inputID, Text: text})
 	stream.mu.Unlock()
 	if err != nil {
 		stream.remove(id)
@@ -84,7 +87,6 @@ func (stream *managedStream) resolve(frame managedFrame) bool {
 		return false
 	}
 }
-
 func (stream *managedStream) remove(id uint64) {
 	stream.mu.Lock()
 	delete(stream.pending, id)
@@ -93,16 +95,41 @@ func (stream *managedStream) remove(id uint64) {
 
 type managedDeliveryStore interface {
 	PendingDeliveries(context.Context, string, int) ([]connectorchat.DeliveryDocument, error)
-	StartDelivery(context.Context, string, int64) (connectorchat.StartedDelivery, error)
-	FinishDelivery(context.Context, connectorchat.DeliveryDocument, connectorchat.DeliveryOutcome) error
+	InputTransport() connectorchat.InputTransport
+	UpdateStatus(context.Context, localroom.AgentStatus) error
+	SessionGeneration() uint64
 }
 
 type managedDeliveryPump struct {
-	room        connectorchat.ToolRoom
-	store       managedDeliveryStore
-	stream      *managedStream
-	methods     map[string]ManagedMethod
-	displayName string
+	room               connectorchat.ToolRoom
+	store              managedDeliveryStore
+	stream             *managedStream
+	methods            map[string]ManagedMethod // Trusted native action, never a sender selector.
+	displayName        string
+	owner              connectorchat.InputOwner
+	mu                 sync.Mutex
+	activity           string
+	generation         uint64
+	deferredGeneration uint64
+	blocked            bool
+	sessionGeneration  uint64
+}
+
+func (pump *managedDeliveryPump) observeStatus(ctx context.Context, frame managedFrame) error {
+	status := localroom.AgentStatus{Status: frame.Status, ObservedAt: frame.ObservedAt}
+	if frame.Code != "" || frame.Summary != "" {
+		status.Reason = &connectorchat.Reason{Code: frame.Code, Summary: frame.Summary}
+	}
+	if err := pump.store.UpdateStatus(ctx, status); err != nil {
+		return err
+	}
+	pump.mu.Lock()
+	if pump.activity != frame.Status {
+		pump.generation++
+	}
+	pump.activity = frame.Status
+	pump.mu.Unlock()
+	return nil
 }
 
 func (pump *managedDeliveryPump) run(ctx context.Context) {
@@ -119,122 +146,185 @@ func (pump *managedDeliveryPump) run(ctx context.Context) {
 }
 
 func (pump *managedDeliveryPump) executePending(ctx context.Context) error {
-	memberID := pump.room.Attachment().MemberID
-	deliveries, err := pump.store.PendingDeliveries(ctx, memberID, managedDeliveryLimit)
-	if err != nil {
+	generation := pump.store.SessionGeneration()
+	if generation != pump.sessionGeneration {
+		pump.owner = connectorchat.InputOwner{}
+		pump.sessionGeneration = generation
+		pump.mu.Lock()
+		pump.blocked = false
+		pump.mu.Unlock()
+	}
+	if key, start, pending := pump.owner.PendingOperation(); pending {
+		result, err := pump.owner.Execute(ctx, pump.store.InputTransport(), key, start, pump.executeNative)
+		if err == nil {
+			pump.noteReceipt(result)
+		}
 		return err
 	}
-	for _, pending := range deliveries {
-		started, startErr := pump.store.StartDelivery(ctx, pending.ID, pending.Revision)
-		if startErr != nil {
-			return startErr
+	pump.mu.Lock()
+	blocked := pump.blocked && pump.deferredGeneration == pump.generation
+	pump.mu.Unlock()
+	if blocked {
+		return nil
+	}
+	pending, err := pump.store.PendingDeliveries(ctx, pump.room.Attachment().MemberID, managedDeliveryLimit)
+	if err != nil || len(pending) == 0 {
+		return err
+	}
+	for _, candidate := range pending {
+		result, err := pump.owner.Execute(ctx, pump.store.InputTransport(), "managed-live-"+candidate.ID+"-"+uuid.NewString(), connectorchat.StartInputRequest{Kind: "live", DeliveryID: candidate.ID, ExpectedRevision: candidate.Revision}, pump.executeNative)
+		if err == nil && result.Input.ID != "" {
+			pump.noteReceipt(result)
+			return nil
 		}
-		if started.Disposition != "execute" {
-			continue
-		}
-		outcome := connectorchat.DeliveryOutcome{State: "failed", Code: "invalid_delivery", Summary: "The connector rejected an invalid " + pump.displayName + " prompt delivery before native execution."}
-		method, supported := pump.methods[started.Delivery.MethodID]
-		if started.Delivery.ID != pending.ID || started.Delivery.State != "executing" || started.Delivery.Revision <= pending.Revision ||
-			!supported || started.Delivery.ContractVersion != 1 || !connectorchat.EmptyJSONObject(started.Delivery.Arguments) {
-			if finishErr := pump.finish(ctx, started.Delivery, outcome); finishErr != nil {
-				return finishErr
-			}
-			continue
-		}
-		message, renderErr := connectorchat.RenderDeliveryMessage(started.Message)
-		if renderErr != nil {
-			outcome.Code, outcome.Summary = "invalid_message", "The connector could not render the Teamup message; no "+pump.displayName+" native effect occurred."
-		} else {
-			response, driverErr := pump.stream.execute(ctx, started.Delivery.ID, message, started.Delivery.MethodID)
-			if driverErr == nil && response.DeliveryID != started.Delivery.ID {
-				driverErr = errManagedDeliveryMismatch
-			}
-			outcome = managedDriverOutcomeForMethod(response, driverErr, pump.displayName, method)
-		}
-		if finishErr := pump.finish(ctx, started.Delivery, outcome); finishErr != nil {
-			return finishErr
+		var rejected connectorchat.ResponseError
+		if err != nil && (!errors.As(err, &rejected) || rejected.APIErrorCode() != "input_not_ready" && rejected.APIErrorCode() != "revision_conflict") {
+			return err
 		}
 	}
-	return nil
+	result, err := pump.owner.Execute(ctx, pump.store.InputTransport(), "managed-backlog-"+uuid.NewString(), connectorchat.StartInputRequest{Kind: "backlog"}, pump.executeNative)
+	if err == nil {
+		pump.noteReceipt(result)
+	}
+	return err
 }
 
-func managedDriverOutcome(response managedFrame, err error) connectorchat.DeliveryOutcome {
-	return managedDriverOutcomeFor(response, err, "Copilot")
+func (pump *managedDeliveryPump) noteReceipt(result connectorchat.FinishedInput) {
+	if result.Input.Receipt != nil && result.Input.Receipt.Outcome == "deferred" {
+		pump.mu.Lock()
+		pump.blocked = true
+		pump.deferredGeneration = pump.generation
+		pump.mu.Unlock()
+	}
 }
 
-func managedDriverOutcomeFor(response managedFrame, err error, displayName string) connectorchat.DeliveryOutcome {
-	return managedDriverOutcomeForMethod(response, err, displayName, ManagedMethod{ResponseKind: "terminal_prompt"})
-}
-
-func managedDriverOutcomeForMethod(response managedFrame, err error, displayName string, method ManagedMethod) connectorchat.DeliveryOutcome {
+func (pump *managedDeliveryPump) executeNative(ctx context.Context, input connectorchat.DeliveryInput, messages []connectorchat.InputMessage) connectorchat.FinishInputRequest {
+	text, err := connectorchat.RenderDeliveryInput(input, messages)
 	if err != nil {
-		return connectorchat.DeliveryOutcome{State: "outcome_unknown", Code: "native_result_unknown", Summary: displayName + " may have accepted the prompt, but its terminal result was not observed."}
+		return managedNoEffect("failed", "invalid_message", "The complete original Teamup input could not be rendered.")
+	}
+	pump.mu.Lock()
+	activity := pump.activity
+	pump.mu.Unlock()
+	routes := []string{}
+	requestedPriority := input.Kind == "live" && input.Priority == "priority"
+	priority := requestedPriority && activity == "busy"
+	if priority {
+		routes = append(routes, "steer", "interrupt")
+	}
+	if activity == "idle" {
+		routes = append(routes, "start")
+	}
+	routes = append(routes, "queue")
+	var prior *connectorchat.PriorityResult
+	for _, action := range routes {
+		method, ok := pump.methods[action]
+		if !ok {
+			continue
+		}
+		response, err := pump.stream.execute(ctx, input.ID, text, method.MethodID)
+		if err == nil && response.InputID != input.ID {
+			err = errManagedDeliveryMismatch
+		}
+		proof := managedDriverOutcomeForMethod(response, err, pump.displayName, method)
+		if action == "steer" || action == "interrupt" {
+			proof.PriorityResult = &connectorchat.PriorityResult{Action: action, Outcome: "unknown", Reason: proof.Reason}
+			if proof.Outcome == "succeeded" && proof.Boundary == "native_queue" && action == "steer" {
+				proof.PriorityResult.Outcome = "not_applied"
+				proof.PriorityResult.Reason = &connectorchat.Reason{Code: "native_priority_queued", Summary: pump.displayName + " accepted native queue preference, not receiver-context steering."}
+			} else if proof.Outcome == "succeeded" {
+				proof.PriorityResult.Outcome = "applied"
+				if action == "steer" {
+					proof.Boundary = "steered"
+				} else {
+					proof.Boundary = "interrupted_and_accepted"
+				}
+			}
+			if proof.Outcome == "failed" {
+				proof.PriorityResult.Outcome = "not_applied"
+				prior = proof.PriorityResult
+				continue
+			}
+		}
+		if proof.PriorityResult == nil {
+			proof.PriorityResult = prior
+			if requestedPriority && prior == nil {
+				proof.PriorityResult = &connectorchat.PriorityResult{Action: "none", Outcome: "not_attempted", Reason: &connectorchat.Reason{Code: "priority_safe_route", Summary: pump.displayName + " accepted the safe normal input route; priority handling was unavailable."}}
+			}
+		}
+		if proof.Outcome == "failed" {
+			proof.Outcome = "deferred"
+		}
+		return proof
+	}
+	proof := managedNoEffect("deferred", "native_input_not_ready", pump.displayName+" has no proven safe input route for its current activity; input remains queued.")
+	proof.PriorityResult = prior
+	if requestedPriority && prior == nil {
+		proof.PriorityResult = &connectorchat.PriorityResult{Action: "none", Outcome: "not_attempted", Reason: proof.Reason}
+	}
+	return proof
+}
+
+func managedNoEffect(outcome, code, summary string) connectorchat.FinishInputRequest {
+	return connectorchat.FinishInputRequest{Outcome: outcome, Boundary: "no_input_effect", Reason: &connectorchat.Reason{Code: code, Summary: summary}}
+}
+
+func managedDriverOutcome(response managedFrame, err error) connectorchat.FinishInputRequest {
+	return managedDriverOutcomeForMethod(response, err, "Copilot", ManagedMethod{NativeAction: "start", ResponseKind: "terminal_prompt"})
+}
+
+func managedDriverOutcomeForMethod(response managedFrame, err error, displayName string, method ManagedMethod) connectorchat.FinishInputRequest {
+	unknown := connectorchat.FinishInputRequest{Outcome: "outcome_unknown", Boundary: "unknown", Reason: &connectorchat.Reason{Code: "native_result_unknown", Summary: displayName + " may have accepted the input, but its exact receipt was not observed."}}
+	if err != nil {
+		return unknown
 	}
 	switch response.Outcome {
 	case "succeeded":
 		if method.ResponseKind == "terminal_prompt" && response.StopReason != "" && response.Code == "" && response.Summary == "" {
-			return connectorchat.DeliveryOutcome{State: "succeeded", Code: "native_prompt_terminal", Summary: displayName + " completed the bound ACP prompt.", Result: map[string]any{"stop_reason": response.StopReason}}
+			return connectorchat.FinishInputRequest{Outcome: "succeeded", Boundary: "accepted", NativeCorrelation: &response.InputID}
 		}
 		if method.ResponseKind == "queued" && response.StopReason == "" && response.Code == "native_message_queued" && response.Summary == "" {
-			return connectorchat.DeliveryOutcome{State: "succeeded", Code: response.Code, Summary: method.SuccessBoundary, Result: map[string]any{"method_id": method.MethodID}}
+			return connectorchat.FinishInputRequest{Outcome: "succeeded", Boundary: "native_queue", NativeCorrelation: &response.InputID}
 		}
 	case "failed", "outcome_unknown":
 		if response.Code != "" && response.Summary != "" && response.StopReason == "" {
-			return connectorchat.DeliveryOutcome{State: response.Outcome, Code: response.Code, Summary: response.Summary}
-		}
-	}
-	return connectorchat.DeliveryOutcome{State: "outcome_unknown", Code: "native_result_unknown", Summary: "The " + displayName + " driver returned an invalid terminal response."}
-}
-
-func (pump *managedDeliveryPump) finish(parent context.Context, delivery connectorchat.DeliveryDocument, outcome connectorchat.DeliveryOutcome) error {
-	ctx := parent
-	if parent.Err() != nil {
-		ctx = context.Background()
-	}
-	finishCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	return pump.store.FinishDelivery(finishCtx, delivery, outcome)
-}
-
-func copilotManagedMethod() []localroom.MethodAdvertisement {
-	return managedPromptMethod(PromptMethodID, "Copilot")
-}
-
-func managedPromptMethod(methodID, displayName string) []localroom.MethodAdvertisement {
-	methods, _, _ := managedMethodAdvertisements([]ManagedMethod{{
-		MethodID: methodID, DisplayLabel: "Execute ACP prompt",
-		SuccessBoundary: displayName + " returned a terminal result for the exact ACP prompt.", ResponseKind: "terminal_prompt",
-	}})
-	return methods
-}
-
-func managedMethodAdvertisements(methods []ManagedMethod) ([]localroom.MethodAdvertisement, map[string]ManagedMethod, error) {
-	if len(methods) == 0 || len(methods) > 8 {
-		return nil, nil, errors.New("managed delivery methods must contain 1 to 8 entries")
-	}
-	advertisements := make([]localroom.MethodAdvertisement, 0, len(methods))
-	index := make(map[string]ManagedMethod, len(methods))
-	for _, method := range methods {
-		if method.MethodID == "" || method.DisplayLabel == "" || method.SuccessBoundary == "" || (method.ResponseKind != "terminal_prompt" && method.ResponseKind != "queued") || index[method.MethodID].MethodID != "" {
-			return nil, nil, errors.New("managed delivery method is invalid")
-		}
-		index[method.MethodID] = method
-		resultSchema := map[string]any{
-			"type": "object", "additionalProperties": false, "required": []string{"stop_reason"},
-			"properties": map[string]any{"stop_reason": map[string]any{"type": "string"}},
-		}
-		if method.ResponseKind == "queued" {
-			resultSchema = map[string]any{
-				"type": "object", "additionalProperties": false, "required": []string{"method_id"},
-				"properties": map[string]any{"method_id": map[string]any{"const": method.MethodID}},
+			if response.Outcome == "failed" {
+				return managedNoEffect("failed", response.Code, response.Summary)
 			}
+			unknown.Reason = &connectorchat.Reason{Code: response.Code, Summary: response.Summary}
+			return unknown
 		}
-		advertisements = append(advertisements, localroom.MethodAdvertisement{
-			MethodID: method.MethodID, ContractVersion: 1, DisplayLabel: method.DisplayLabel, MaximumArgumentsBytes: 2,
-			ArgumentsSchema: map[string]any{"type": "object", "additionalProperties": false},
-			ResultSchema:    resultSchema,
-			SuccessBoundary: method.SuccessBoundary,
-		})
 	}
-	return advertisements, index, nil
+	return unknown
+}
+
+func managedNativeMethods(methods []ManagedMethod) (connectorchat.NativeSupport, map[string]ManagedMethod, error) {
+	support := connectorchat.NativeSupport{}
+	index := map[string]ManagedMethod{}
+	if len(methods) == 0 {
+		return support, nil, errors.New("managed native routes required")
+	}
+	for _, method := range methods {
+		if method.MethodID == "" || method.DisplayLabel == "" || method.SuccessBoundary == "" || method.ResponseKind != "terminal_prompt" && method.ResponseKind != "queued" || index[method.NativeAction].MethodID != "" {
+			return support, nil, errors.New("invalid managed native route")
+		}
+		switch method.NativeAction {
+		case "start":
+			support.Start = true
+		case "queue":
+			support.Queue = true
+		case "steer":
+			if method.ResponseKind == "queued" {
+				support.Queue = true
+			} else {
+				support.Steer = true
+			}
+		case "interrupt":
+			support.Interrupt = true
+		default:
+			return support, nil, errors.New("managed native action must be start, queue, steer, or interrupt")
+		}
+		index[method.NativeAction] = method
+	}
+	return support, index, nil
 }

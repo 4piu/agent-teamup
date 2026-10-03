@@ -68,7 +68,7 @@ func TestCopilotSharedConnectorConformance(t *testing.T) {
 			room := deliveryTestRoom(transport)
 			state := newBridgeState()
 			claimed, err := state.claim(context.Background(), room)
-			if err != nil || claimed["delivery"] == nil {
+			if err != nil || claimed["input"] == nil {
 				t.Fatalf("claim = %#v, %v", claimed, err)
 			}
 			active := state.active
@@ -76,18 +76,18 @@ func TestCopilotSharedConnectorConformance(t *testing.T) {
 			switch scenario {
 			case connectortest.DeliveryBeforeEffectStartFailure:
 				err = state.finish(context.Background(), room, nativeFinishInput{
-					Generation: state.generation, DeliveryID: active.Delivery.ID, Outcome: "failed",
+					Generation: state.generation, InputID: active.Input.ID, Outcome: "failed",
 				})
 			case connectortest.DeliveryReceiptRecorded:
-				if err = state.beginEffect(room, state.generation, active.Delivery.ID); err == nil {
+				if err = state.beginEffect(room, state.generation, active.Input.ID); err == nil {
 					effectStarts++
 					err = state.finish(context.Background(), room, nativeFinishInput{
-						Generation: state.generation, DeliveryID: active.Delivery.ID,
+						Generation: state.generation, InputID: active.Input.ID,
 						Outcome: "succeeded", NativeMessageID: "shared-native-receipt",
 					})
 				}
 			case connectortest.DeliveryAfterEffectStartLoss:
-				if err = state.beginEffect(room, state.generation, active.Delivery.ID); err == nil {
+				if err = state.beginEffect(room, state.generation, active.Input.ID); err == nil {
 					effectStarts++
 					state.settle(room)
 				}

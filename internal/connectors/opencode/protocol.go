@@ -68,7 +68,7 @@ func (frame bridgeFrame) validate() error {
 	if frame.Version != bridgeProtocolVersion {
 		return fmt.Errorf("unsupported OpenCode bridge protocol version %d", frame.Version)
 	}
-	if len(frame.Payload) > maximumPayloadBytes {
+	if len(frame.Payload) > maximumPayloadBytes && !frame.hasNativeInput() {
 		return errFrameTooLarge
 	}
 	if len(frame.Payload) > 0 && !json.Valid(frame.Payload) {
@@ -202,7 +202,7 @@ func (encoder *bridgeEncoder) encode(frame bridgeFrame) error {
 	if err != nil {
 		return err
 	}
-	if len(data)+1 > maximumFrameBytes {
+	if len(data)+1 > maximumFrameBytes && !frame.hasNativeInput() {
 		return errFrameTooLarge
 	}
 	data = append(data, '\n')
@@ -219,6 +219,23 @@ func (encoder *bridgeEncoder) encode(frame bridgeFrame) error {
 		data = data[written:]
 	}
 	return nil
+}
+
+func (frame bridgeFrame) hasNativeInput() bool {
+	if frame.Kind != "response" || frame.Error != nil {
+		return false
+	}
+	var value struct {
+		Input *struct {
+			Generation      string `json:"generation"`
+			InputID         string `json:"input_id"`
+			Prompt          string `json:"prompt"`
+			NativeMessageID string `json:"native_message_id"`
+			Delivery        string `json:"delivery"`
+			Operation       string `json:"operation"`
+		} `json:"input"`
+	}
+	return decodePayload(frame.Payload, &value) == nil && value.Input != nil && value.Input.InputID != "" && value.Input.Generation != "" && value.Input.Prompt != "" && validNativeMessageID(value.Input.NativeMessageID)
 }
 
 func decodePayload(raw json.RawMessage, target any) error {
@@ -241,8 +258,8 @@ type persistentRoom interface {
 	connectorchat.ToolRoom
 	EnsureConnected(context.Context) error
 	PendingDeliveries(context.Context, string, int) ([]connectorchat.DeliveryDocument, error)
-	StartDelivery(context.Context, string, int64) (connectorchat.StartedDelivery, error)
-	FinishDelivery(context.Context, connectorchat.DeliveryDocument, connectorchat.DeliveryOutcome) error
+	InputTransport() connectorchat.InputTransport
+	SessionGeneration() uint64
 	UpdateStatus(context.Context, localroom.AgentStatus) error
 }
 
@@ -267,47 +284,29 @@ func managedBootstrapProfile() connectorchat.Profile {
 }
 
 func persistentRoomWithProfile(parent context.Context, subject, expectedRoomID string, profile connectorchat.Profile) (persistentRoom, error) {
+	managed, err := connectorchat.ManagedContextFromEnvironment(profile.SubjectNamespace, subject)
+	if err != nil {
+		return nil, err
+	}
 	return localroom.New(parent, localroom.Options{
+		ManagedContext: managed,
 		Profile:        profile,
 		ExpectedRoomID: expectedRoomID,
-		Subject:        subject, Methods: openCodeMethods(),
-		AvailabilityState: "available", WorkState: "unknown",
+		Subject:        subject, NativeSupport: connectorchat.NativeSupport{Queue: true, Steer: true, Interrupt: true},
+		InitialStatus: localroom.AgentStatus{Status: "unknown"},
 	})
 }
 
-func openCodeMethods() []localroom.MethodAdvertisement {
-	empty := map[string]any{"type": "object", "additionalProperties": false}
-	result := func(delivery string, interrupted bool) map[string]any {
-		required := []string{"native_message_id", "delivery"}
-		properties := map[string]any{
-			"native_message_id": map[string]any{"type": "string", "minLength": 1, "maxLength": 256},
-			"delivery":          map[string]any{"type": "string", "enum": []string{delivery}},
-		}
-		if interrupted {
-			required = append(required, "interrupted")
-			properties["interrupted"] = map[string]any{"type": "boolean"}
-		}
-		return map[string]any{
-			"type": "object", "additionalProperties": false, "required": required, "properties": properties,
-		}
-	}
-	return []localroom.MethodAdvertisement{
-		{MethodID: QueueMethodID, ContractVersion: 1, DisplayLabel: "Queue message", MaximumArgumentsBytes: 2,
-			ArgumentsSchema: empty, ResultSchema: result("queue", false),
-			SuccessBoundary: "OpenCode durably admitted the exact message to the bound session queue."},
-		{MethodID: SteerMethodID, ContractVersion: 1, DisplayLabel: "Steer active session", MaximumArgumentsBytes: 2,
-			ArgumentsSchema: empty, ResultSchema: result("steer", false),
-			SuccessBoundary: "OpenCode promoted the exact message as steering input for the bound session."},
-		{MethodID: InterruptSteerMethodID, ContractVersion: 1, DisplayLabel: "Interrupt and steer", MaximumArgumentsBytes: 2,
-			ArgumentsSchema: empty, ResultSchema: result("steer", true),
-			SuccessBoundary: "OpenCode admitted the exact steering message, requested interrupt-and-resume, and promoted that message into the bound session; the result reports whether an active execution was interrupted."},
-	}
-}
-
 type claimedDelivery struct {
-	Delivery        connectorchat.DeliveryDocument
+	Input           connectorchat.DeliveryInput
 	Prompt          string
 	NativeMessageID string
+	Operation       string
+	Session         uint64
+	StartKey        string
+	Start           connectorchat.StartInputRequest
+	Transport       connectorchat.InputTransport
+	Attempts        int
 }
 
 type nativeOutcome struct {
@@ -321,13 +320,19 @@ type nativeOutcome struct {
 
 type bridgeState struct {
 	mu            sync.Mutex
+	claimMu       sync.Mutex
 	generation    string
 	active        *claimedDelivery
 	effectStarted bool
 	terminal      *nativeOutcome
+	assertion     *nativeFinishInput
+	completed     map[string]nativeFinishInput
+	activity      string
 }
 
-func newBridgeState() *bridgeState { return &bridgeState{generation: uuid.NewString()} }
+func newBridgeState() *bridgeState {
+	return &bridgeState{generation: uuid.NewString(), completed: map[string]nativeFinishInput{}, activity: "unknown"}
+}
 
 func nativeMessageID(deliveryID string) string {
 	digest := sha256.Sum256([]byte(deliveryID))
@@ -335,84 +340,113 @@ func nativeMessageID(deliveryID string) string {
 }
 
 func (state *bridgeState) claim(ctx context.Context, room persistentRoom) (map[string]any, error) {
+	state.claimMu.Lock()
+	defer state.claimMu.Unlock()
 	state.mu.Lock()
-	if state.active != nil {
-		active, terminal := state.active, state.terminal
-		state.mu.Unlock()
-		if terminal != nil {
-			if err := state.recordTerminal(ctx, room, active, *terminal); err != nil {
-				return nil, err
-			}
-			return map[string]any{"delivery": nil}, nil
-		}
-		return map[string]any{"delivery": mapDelivery(state.generation, active)}, nil
+	if state.active != nil && state.active.Session != room.SessionGeneration() {
+		state.active, state.terminal, state.assertion, state.effectStarted = nil, nil, nil, false
 	}
+	active, terminal, effectStarted := state.active, state.terminal, state.effectStarted
 	state.mu.Unlock()
-
-	memberID := room.Attachment().MemberID
-	pending, err := room.PendingDeliveries(ctx, memberID, deliveryPageSize)
-	if err != nil || len(pending) == 0 {
-		return map[string]any{"delivery": nil}, err
+	if terminal != nil {
+		return map[string]any{"input": nil}, state.recordTerminal(ctx, room, active, *terminal)
 	}
-	for _, candidate := range pending {
-		started, startErr := room.StartDelivery(ctx, candidate.ID, candidate.Revision)
-		if startErr != nil {
-			return nil, startErr
+	if effectStarted {
+		return map[string]any{"input": nil}, nil
+	}
+	if active == nil {
+		pending, err := room.PendingDeliveries(ctx, room.Attachment().MemberID, deliveryPageSize)
+		if err != nil || len(pending) == 0 {
+			return map[string]any{"input": nil}, err
 		}
-		if started.Disposition != "execute" {
-			continue
-		}
-		claimed := &claimedDelivery{Delivery: started.Delivery, NativeMessageID: nativeMessageID(started.Delivery.ID)}
+		start := connectorchat.StartInputRequest{Kind: "live", DeliveryID: pending[0].ID, ExpectedRevision: pending[0].Revision}
 		state.mu.Lock()
-		state.active, state.effectStarted, state.terminal = claimed, false, nil
+		if state.activity == "busy" {
+			for _, candidate := range pending {
+				if candidate.Priority == "priority" {
+					start = connectorchat.StartInputRequest{Kind: "live", DeliveryID: candidate.ID, ExpectedRevision: candidate.Revision}
+					break
+				}
+			}
+		}
+		active = &claimedDelivery{Session: room.SessionGeneration(), StartKey: "opencode-input-" + uuid.NewString(), Start: start, Transport: room.InputTransport()}
+		state.active = active
 		state.mu.Unlock()
-		if started.Delivery.ID != candidate.ID || started.Delivery.State != "executing" ||
-			started.Delivery.Revision <= candidate.Revision || started.Delivery.ContractVersion != 1 ||
-			(started.Delivery.MethodID != QueueMethodID && started.Delivery.MethodID != SteerMethodID &&
-				started.Delivery.MethodID != InterruptSteerMethodID) ||
-			!connectorchat.EmptyJSONObject(started.Delivery.Arguments) {
-			outcome := nativeOutcome{state: "failed", code: "invalid_delivery", summary: "The connector rejected an invalid OpenCode delivery before native execution."}
-			state.mu.Lock()
-			state.terminal = &outcome
-			state.mu.Unlock()
-			_ = state.recordTerminal(ctx, room, claimed, outcome)
-			return nil, errors.New("invalid committed OpenCode delivery start")
-		}
-		prompt, renderErr := connectorchat.RenderDeliveryMessage(started.Message)
-		if renderErr != nil {
-			outcome := nativeOutcome{state: "failed", code: "invalid_message", summary: "The connector could not render the Teamup message; no OpenCode native effect occurred."}
-			state.mu.Lock()
-			state.terminal = &outcome
-			state.mu.Unlock()
-			_ = state.recordTerminal(ctx, room, claimed, outcome)
-			return nil, renderErr
-		}
-		claimed.Prompt = prompt
-		return map[string]any{"delivery": mapDelivery(state.generation, claimed)}, nil
 	}
-	return map[string]any{"delivery": nil}, nil
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if active.Input.ID == "" {
+		active.Attempts++
+		started, err := active.Transport.StartInput(ctx, active.StartKey, active.Start)
+		var rejected connectorchat.ResponseError
+		if errors.As(err, &rejected) && active.Start.Kind == "live" && (rejected.APIErrorCode() == "input_not_ready" || rejected.APIErrorCode() == "revision_conflict" || rejected.APIErrorCode() == "delivery_already_started") {
+			active.Start = connectorchat.StartInputRequest{Kind: "backlog"}
+			active.StartKey = "opencode-backlog-" + uuid.NewString()
+			active.Attempts = 1
+			started, err = active.Transport.StartInput(ctx, active.StartKey, active.Start)
+		}
+		if err != nil {
+			var rejection connectorchat.ResponseError
+			if errors.As(err, &rejection) && connectorchat.InputStartDefinitelyRejected(rejection.APIErrorCode()) {
+				state.active = nil
+				if rejection.APIErrorCode() == "input_not_ready" || rejection.APIErrorCode() == "revision_conflict" {
+					return map[string]any{"input": nil}, nil
+				}
+			}
+			return nil, err
+		}
+		if started.Input == nil || started.Input.State == "finished" {
+			state.active = nil
+			return map[string]any{"input": nil}, nil
+		}
+		active.Input = *started.Input
+		if started.IdempotencyReplayed && active.Attempts == 1 {
+			state.effectStarted = true
+			return nil, errors.New("OpenCode invocation ledger was lost; retire the logical session rather than repeat native input")
+		}
+	}
+	if active.Prompt == "" {
+		messages, err := connectorchat.ReadInputMessages(ctx, active.Transport, active.Input)
+		if err != nil {
+			var rejection connectorchat.ResponseError
+			if errors.As(err, &rejection) && rejection.APIErrorCode() == "input_consumed" {
+				state.active = nil
+			}
+			return nil, err
+		}
+		active.Prompt, err = connectorchat.RenderDeliveryInput(active.Input, messages)
+		if err != nil {
+			return nil, err
+		}
+		active.NativeMessageID = nativeMessageID(active.Input.ID)
+		active.Operation = "queue"
+		if active.Input.Kind == "live" && active.Input.Priority == "priority" && state.activity == "busy" {
+			active.Operation = "steer"
+		}
+	}
+	return map[string]any{"input": mapDelivery(state.generation, active)}, nil
 }
 
 func mapDelivery(generation string, claimed *claimedDelivery) map[string]any {
 	delivery, operation := "queue", "queue"
-	if claimed.Delivery.MethodID == SteerMethodID {
+	if claimed.Operation == "steer" {
 		delivery = "steer"
 		operation = "steer"
 	}
-	if claimed.Delivery.MethodID == InterruptSteerMethodID {
+	if claimed.Operation == "interrupt_and_steer" {
 		delivery = "steer"
 		operation = "interrupt_and_steer"
 	}
 	return map[string]any{
-		"generation": generation, "delivery_id": claimed.Delivery.ID, "prompt": claimed.Prompt,
+		"generation": generation, "input_id": claimed.Input.ID, "prompt": claimed.Prompt,
 		"native_message_id": claimed.NativeMessageID, "delivery": delivery, "operation": operation,
 	}
 }
 
-func (state *bridgeState) beginEffect(generation, deliveryID string) error {
+func (state *bridgeState) beginEffect(room persistentRoom, generation, deliveryID string) error {
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	if generation != state.generation || state.active == nil || state.active.Delivery.ID != deliveryID {
+	if generation != state.generation || state.active == nil || state.active.Input.ID != deliveryID || state.active.Session != room.SessionGeneration() {
 		return errors.New("stale OpenCode delivery generation")
 	}
 	if state.effectStarted {
@@ -424,7 +458,7 @@ func (state *bridgeState) beginEffect(generation, deliveryID string) error {
 
 type nativeFinishInput struct {
 	Generation      string `json:"generation"`
-	DeliveryID      string `json:"delivery_id"`
+	InputID         string `json:"input_id"`
 	Outcome         string `json:"outcome"`
 	NativeMessageID string `json:"native_message_id,omitempty"`
 	Delivery        string `json:"delivery,omitempty"`
@@ -433,17 +467,24 @@ type nativeFinishInput struct {
 
 func (state *bridgeState) finish(ctx context.Context, room persistentRoom, input nativeFinishInput) error {
 	state.mu.Lock()
-	if input.Generation != state.generation || state.active == nil || state.active.Delivery.ID != input.DeliveryID {
+	if prior, ok := state.completed[input.InputID]; ok {
+		state.mu.Unlock()
+		if !sameNativeFinish(prior, input) {
+			return errors.New("OpenCode native input already has a different completion assertion")
+		}
+		return nil
+	}
+	if input.Generation != state.generation || state.active == nil || state.active.Input.ID != input.InputID || state.active.Session != room.SessionGeneration() {
 		state.mu.Unlock()
 		return errors.New("stale OpenCode delivery generation")
 	}
 	claimed, effectStarted := state.active, state.effectStarted
 	state.mu.Unlock()
 	expectedDelivery := "queue"
-	if claimed.Delivery.MethodID == SteerMethodID || claimed.Delivery.MethodID == InterruptSteerMethodID {
+	if claimed.Operation != "queue" {
 		expectedDelivery = "steer"
 	}
-	expectsInterrupted := claimed.Delivery.MethodID == InterruptSteerMethodID
+	expectsInterrupted := claimed.Operation == "interrupt_and_steer"
 	var outcome nativeOutcome
 	switch input.Outcome {
 	case "succeeded":
@@ -452,7 +493,7 @@ func (state *bridgeState) finish(ctx context.Context, room persistentRoom, input
 			return errors.New("OpenCode success receipt does not match the active delivery")
 		}
 		code, summary := "native_queue_admitted", "OpenCode durably admitted one queued message for the bound native session."
-		if claimed.Delivery.MethodID == SteerMethodID {
+		if claimed.Operation == "steer" {
 			code, summary = "native_steer_delivered", "OpenCode promoted one steering message into the bound native session."
 		}
 		if expectsInterrupted {
@@ -483,40 +524,79 @@ func (state *bridgeState) finish(ctx context.Context, room persistentRoom, input
 	if state.terminal == nil {
 		state.terminal = &outcome
 	}
+	assertion := input
+	if input.Interrupted != nil {
+		value := *input.Interrupted
+		assertion.Interrupted = &value
+	}
+	state.assertion = &assertion
 	state.mu.Unlock()
 	return state.recordTerminal(ctx, room, claimed, outcome)
 }
 
 func (state *bridgeState) recordTerminal(ctx context.Context, room persistentRoom, claimed *claimedDelivery, outcome nativeOutcome) error {
-	result := map[string]any(nil)
+	proof := connectorchat.FinishInputRequest{ExpectedRevision: claimed.Input.Revision, Outcome: outcome.state, Boundary: "no_input_effect", Reason: &connectorchat.Reason{Code: outcome.code, Summary: outcome.summary}}
 	if outcome.nativeMessageID != "" {
-		delivery := "queue"
-		if claimed.Delivery.MethodID == SteerMethodID || claimed.Delivery.MethodID == InterruptSteerMethodID {
-			delivery = "steer"
+		proof.Reason = nil
+		proof.NativeCorrelation = &outcome.nativeMessageID
+		proof.Boundary = "native_queue"
+		if claimed.Operation == "steer" {
+			proof.Boundary = "steered"
+			proof.PriorityResult = &connectorchat.PriorityResult{Action: "steer", Outcome: "applied"}
+		} else if claimed.Operation == "interrupt_and_steer" {
+			if outcome.interrupted {
+				proof.Boundary = "interrupted_and_accepted"
+				proof.PriorityResult = &connectorchat.PriorityResult{Action: "interrupt", Outcome: "applied"}
+			} else {
+				proof.Boundary = "steered"
+				proof.PriorityResult = &connectorchat.PriorityResult{Action: "steer", Outcome: "applied", Reason: &connectorchat.Reason{Code: "native_no_task_to_interrupt", Summary: "OpenCode promoted the exact steering message, but reported no active task was interrupted."}}
+			}
 		}
-		result = map[string]any{"native_message_id": outcome.nativeMessageID, "delivery": delivery}
-		if outcome.hasInterrupted {
-			result["interrupted"] = outcome.interrupted
+	} else if outcome.state == "outcome_unknown" {
+		proof.Boundary = "unknown"
+	}
+	if claimed.Input.Priority == "priority" && proof.PriorityResult == nil {
+		proof.PriorityResult = &connectorchat.PriorityResult{Action: "none", Outcome: "not_attempted", Reason: &connectorchat.Reason{Code: "priority_queued", Summary: "The input was queued without interrupting or steering an active task."}}
+		if claimed.Operation != "queue" {
+			action, result := "steer", "not_applied"
+			if claimed.Operation == "interrupt_and_steer" {
+				action = "interrupt"
+			}
+			if outcome.state == "outcome_unknown" {
+				result = "unknown"
+			}
+			proof.PriorityResult = &connectorchat.PriorityResult{Action: action, Outcome: result, Reason: proof.Reason}
 		}
 	}
-	err := room.FinishDelivery(ctx, claimed.Delivery, connectorchat.DeliveryOutcome{
-		State: outcome.state, Code: outcome.code, Summary: outcome.summary, Result: result,
-	})
-	if err == nil {
+	result, err := claimed.Transport.FinishInput(ctx, claimed.Input.ID, proof)
+	if err == nil && (result.Input.ID != claimed.Input.ID || result.Input.State != "finished" || result.Input.Receipt == nil) {
+		err = errors.New("OpenCode native input completion acknowledgement is incomplete")
+	}
+	var rejection connectorchat.ResponseError
+	consumed := errors.As(err, &rejection) && (rejection.APIErrorCode() == "input_consumed" || rejection.APIErrorCode() == "stale_session" || rejection.APIErrorCode() == "member_dismissed")
+	if err == nil || consumed {
 		state.mu.Lock()
-		if state.active != nil && state.active.Delivery.ID == claimed.Delivery.ID {
+		if err == nil && state.assertion != nil {
+			state.completed[claimed.Input.ID] = *state.assertion
+		}
+		if state.active != nil && state.active.Input.ID == claimed.Input.ID {
 			state.active, state.effectStarted, state.terminal = nil, false, nil
+			state.assertion = nil
 		}
 		state.mu.Unlock()
 	}
 	return err
 }
 
+func sameNativeFinish(a, b nativeFinishInput) bool {
+	return a.Generation == b.Generation && a.InputID == b.InputID && a.Outcome == b.Outcome && a.NativeMessageID == b.NativeMessageID && a.Delivery == b.Delivery && (a.Interrupted == nil) == (b.Interrupted == nil) && (a.Interrupted == nil || *a.Interrupted == *b.Interrupted)
+}
+
 func (state *bridgeState) settle(room persistentRoom) {
 	state.mu.Lock()
 	claimed, effectStarted, terminal := state.active, state.effectStarted, state.terminal
 	state.mu.Unlock()
-	if claimed == nil {
+	if claimed == nil || claimed.Input.ID == "" {
 		return
 	}
 	outcome := nativeOutcome{state: "failed", code: "native_not_started", summary: "The OpenCode connector stopped before the native prompt operation began."}
@@ -622,6 +702,8 @@ func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory p
 
 	state := newBridgeState()
 	defer state.settle(room)
+	var handlers sync.WaitGroup
+	defer func() { cancelBridge(); handlers.Wait() }()
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -641,9 +723,16 @@ func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory p
 		case "goodbye":
 			return nil
 		case "request":
-			if err := encoder.encode(handleBridgeRequest(ctx, room, state, frame)); err != nil {
-				return err
-			}
+			handlers.Add(1)
+			go func(request bridgeFrame) {
+				defer handlers.Done()
+				if err := encoder.encode(handleBridgeRequest(bridgeCtx, room, state, request)); err != nil {
+					cancelBridge()
+					if closer, ok := input.(io.Closer); ok {
+						_ = closer.Close()
+					}
+				}
+			}(frame)
 		default:
 			return fmt.Errorf("unexpected OpenCode bridge %s frame", frame.Kind)
 		}
@@ -693,7 +782,9 @@ func handleBridgeRequest(ctx context.Context, room persistentRoom, state *bridge
 		response.Error = &bridgeError{Code: "internal_error", Message: "encode OpenCode bridge response"}
 		return response
 	}
-	if len(payload) > maximumPayloadBytes {
+	response.Payload = payload
+	if len(payload) > maximumPayloadBytes && !response.hasNativeInput() {
+		response.Payload = nil
 		response.Error = &bridgeError{Code: "response_too_large", Message: "Teamup response is too large; narrow or paginate the request"}
 		return response
 	}
@@ -702,7 +793,11 @@ func handleBridgeRequest(ctx context.Context, room persistentRoom, state *bridge
 }
 
 func dispatchBridgeRequest(ctx context.Context, room persistentRoom, state *bridgeState, method string, payload json.RawMessage) (any, error) {
-	requestCtx, cancel := context.WithTimeout(ctx, bridgeRequestTimeout)
+	requestCtx, cancel := context.WithCancel(ctx)
+	if method != "chat.send" && method != "chat.reply" {
+		cancel()
+		requestCtx, cancel = context.WithTimeout(ctx, bridgeRequestTimeout)
+	}
 	defer cancel()
 	switch method {
 	case "bridge.ping":
@@ -743,12 +838,12 @@ func dispatchBridgeRequest(ctx context.Context, room persistentRoom, state *brid
 	case "delivery.effect_started":
 		var input struct {
 			Generation string `json:"generation"`
-			DeliveryID string `json:"delivery_id"`
+			InputID    string `json:"input_id"`
 		}
 		if err := decodePayload(payload, &input); err != nil {
 			return nil, err
 		}
-		if err := state.beginEffect(input.Generation, input.DeliveryID); err != nil {
+		if err := state.beginEffect(room, input.Generation, input.InputID); err != nil {
 			return nil, err
 		}
 		return map[string]any{"accepted": true}, nil
@@ -768,16 +863,23 @@ func dispatchBridgeRequest(ctx context.Context, room persistentRoom, state *brid
 		if err := decodePayload(payload, &input); err != nil {
 			return nil, err
 		}
-		status := localroom.AgentStatus{AvailabilityState: "available", WorkState: input.Kind}
-		if input.Kind == "unknown" {
-			status.AvailabilityState, status.WorkState = "unknown", "unknown"
-		}
 		if input.Kind != "working" && input.Kind != "idle" && input.Kind != "waiting" && input.Kind != "unknown" {
 			return nil, errors.New("invalid OpenCode session signal")
+		}
+		status := localroom.AgentStatus{Status: "unknown"}
+		now := time.Now().UTC()
+		if input.Kind == "working" {
+			status.Status, status.ObservedAt = "busy", &now
+		}
+		if input.Kind == "idle" {
+			status.Status, status.ObservedAt = "idle", &now
 		}
 		if err := room.UpdateStatus(requestCtx, status); err != nil {
 			return nil, err
 		}
+		state.mu.Lock()
+		state.activity = status.Status
+		state.mu.Unlock()
 		return map[string]any{"recorded": true}, nil
 	}
 	if strings.HasPrefix(method, "chat.") {
@@ -785,11 +887,7 @@ func dispatchBridgeRequest(ctx context.Context, room persistentRoom, state *brid
 		if !connectorchat.ValidOneCallMethod(toolMethod) {
 			return nil, errors.New("unsupported OpenCode bridge method")
 		}
-		result, err := connectorchat.ExecuteTool(requestCtx, room, toolMethod, payload)
-		if err == nil && toolMethod == "status" {
-			result["delivery_methods"] = openCodeMethods()
-		}
-		return result, err
+		return connectorchat.ExecuteTool(requestCtx, room, toolMethod, payload)
 	}
 	return nil, errors.New("unsupported OpenCode bridge method")
 }

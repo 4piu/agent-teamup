@@ -16,28 +16,24 @@ var chatHelp = map[string]helpCommand{
 	"channels":       {"teamup chat channels [--json]", "List channels and their current instructions."},
 	"delete-channel": {"teamup chat delete-channel CHANNEL [--yes] [--json]", "Permanently remove a non-global channel and its Teamup-local history. Without --yes, confirm by typing yes. Already delivered external messages cannot be recalled."},
 	"snapshot":       {"teamup chat snapshot [--json]", "Read a consistent room snapshot."},
-	"history":        {"teamup chat history [filters] [--json]", "Search durable room messages. Filters include --after, --at-or-before, --limit, --channel, --sender, --recipient, --reply-to, --importance, --created-at-or-after, and --created-before."},
+	"history":        {"teamup chat history [filters] [--json]", "Search durable room messages. Filters include --after, --at-or-before, --limit, --channel, --sender, --recipient, --reply-to, --priority normal|priority, --created-at-or-after, and --created-before."},
 	"inbox":          {"teamup chat inbox [--after N] [--at-or-before N] [--limit N] [--json]", "Read messages addressed to the current human member."},
 	"show":           {"teamup chat show MESSAGE [--json]", "Show one message and its durable metadata."},
 	"acknowledge":    {"teamup chat acknowledge MESSAGE [--json]", "Advance the current human member's acknowledgement through a message."},
-	"send": {"teamup chat send --channel ID --to ID [--to ID ...] (--text TEXT | --text-file PATH) [message options] [delivery options] [--json]", `Create one message with explicit recipients. Use --text-file - to read text from stdin.
+	"send": {"teamup chat send [--channel ID] [--to ID ...] [--text TEXT | --text-file PATH] [message options] [--json]", `Create one message with explicit recipients. In a terminal, missing channel, recipients, priority and text are guided with selectable choices. Otherwise provide channel, recipients and text explicitly. Use --text-file - to read text from stdin.
 
 Message options:
   --format text/plain|text/markdown
-  --importance low|normal|high|critical
+  --priority normal|priority
   --reply-to MESSAGE
-  --correlation-id ID
   --idempotency-key KEY
-  --allow-offline-agent
 
-Native delivery requires all three:
-  --delivery-method ID
-  --contract-version N
-  --delivery-arguments JSON | --delivery-arguments-file PATH|-`},
-	"deliveries": {"teamup chat deliveries [--message ID] [--recipient ID] [--state STATE] [--after-creation N] [--limit N] [--json]", "List native-delivery records, optionally filtered by message, recipient, or state."},
-	"delivery":   {"teamup chat delivery DELIVERY [--json]", "Show one native-delivery record."},
-	"redeliver":  {"teamup chat redeliver MESSAGE --recipient ID --predecessor DELIVERY --delivery-method ID --contract-version N (--delivery-arguments JSON|--delivery-arguments-file PATH|-) [--idempotency-key KEY] [--json]", "Create the single allowed successor to a definitely failed delivery. Content and recipient remain unchanged."},
-	"watch":      {"teamup chat watch [--after N] [--json]", "Follow the room's resumable live event stream until interrupted."},
+Normal queues; priority tries steering first and otherwise best-effort interruption or queueing. Offline and paused recipients retain queued messages. Send waits for bounded delivery results, not task completion or a reply.`},
+	"deliveries":  {"teamup chat deliveries [--message ID] [--recipient ID] [--state STATE] [--after-creation N] [--limit N] [--json]", "List native-delivery records, optionally filtered by message, recipient, or state."},
+	"delivery":    {"teamup chat delivery DELIVERY [--json]", "Show one native-delivery record."},
+	"redeliver":   {"teamup chat redeliver MESSAGE --recipient ID --predecessor DELIVERY [--priority normal|priority] [--idempotency-key KEY] [--json]", "Create the single allowed successor to a definitely failed delivery. Content and recipient remain unchanged. Native routing is automatic."},
+	"clear-queue": {"teamup chat clear-queue [--recipient ID] [--yes] [--idempotency-key KEY] [--json]", "Discard Teamup-held pending input for one agent, preserving history. Executing and native-accepted input are excluded. In a terminal choose a missing recipient and confirm; non-interactive use requires --recipient and --yes."},
+	"watch":       {"teamup chat watch [--after N] [--json]", "Follow the room's resumable live event stream until interrupted."},
 }
 
 var serverHelp = map[string]helpCommand{

@@ -250,7 +250,7 @@ process.stdin.on("data", (chunk) => {
     } else if (frame.method === "chat.status") {
       response(frame.id, { attached: true, member_id: "mem_open" });
     } else if (frame.method === "delivery.claim") {
-      response(frame.id, { delivery: null });
+      response(frame.id, { input: null });
     } else if (frame.method === "session.signal") {
       response(frame.id, { recorded: true });
     } else {
@@ -298,7 +298,12 @@ const ctx = {
 const cleanup = await plugin.setup(ctx);
 let invalidTokenRejected = false;
 try { await rpcHandlers.attach({ token: "wrong", session_id: rootID }); } catch { invalidTokenRejected = true; }
-const attached = await rpcHandlers.attach({ token: process.env.TEAMUP_OPENCODE_MANAGER_TOKEN, session_id: rootID });
+const managed = { subject_namespace: "opencode", subject_value: rootID, session_handle: "test-managed-handle", owner: { control_mode: "managed", service_id: "test-service", enablement_revision: 1, binding_id: "test-binding", acquisition_id: "test-acquisition", revision: 1 } };
+const attached = await rpcHandlers.attach({ token: process.env.TEAMUP_OPENCODE_MANAGER_TOKEN, session_id: rootID, managed_context: managed });
+await rpcHandlers.attach({ token: process.env.TEAMUP_OPENCODE_MANAGER_TOKEN, session_id: rootID, managed_context: { ...managed, session_handle: "refreshed-service-handle", owner: { revision: 1, acquisition_id: "test-acquisition", binding_id: "test-binding", enablement_revision: 1, service_id: "test-service", control_mode: "managed" } } });
+let changedOwnerRejected = false;
+try { await rpcHandlers.attach({ token: process.env.TEAMUP_OPENCODE_MANAGER_TOKEN, session_id: rootID, managed_context: { ...managed, owner: { ...managed.owner, acquisition_id: "different-acquisition" } } }); } catch { changedOwnerRejected = true; }
+if (!changedOwnerRejected) throw new Error("changed acquisition was accepted");
 const event = { sessionID: rootID, messageID: "msg_user", prompt: { text: "hello" }, delivery: "steer" };
 await promptHook(event);
 const status = await tools.get("status").execute({}, { sessionID: rootID, signal: new AbortController().signal });
@@ -358,11 +363,13 @@ func TestGeneratedPluginExecutesQueueSteerAndInterruptComposite(t *testing.T) {
 const fs = require("node:fs");
 const frames = process.env.TEAMUP_TEST_FRAMES;
 const claims = [
-  { generation: "gen-1", delivery_id: "del_queue", prompt: "queue work", native_message_id: "msg_teamup_queue", delivery: "queue", operation: "queue" },
-  { generation: "gen-1", delivery_id: "del_steer", prompt: "steer work", native_message_id: "msg_teamup_steer", delivery: "steer", operation: "steer" },
-  { generation: "gen-1", delivery_id: "del_interrupt", prompt: "interrupt work", native_message_id: "msg_teamup_interrupt", delivery: "steer", operation: "interrupt_and_steer" },
+  { generation: "gen-1", input_id: "inp_queue", prompt: "queue work " + "x".repeat(300000) + " complete input end", native_message_id: "msg_teamup_queue", delivery: "queue", operation: "queue" },
+  { generation: "gen-1", input_id: "inp_queue", prompt: "queue work " + "x".repeat(300000) + " complete input end", native_message_id: "msg_teamup_queue", delivery: "queue", operation: "queue" },
+  { generation: "gen-1", input_id: "inp_steer", prompt: "steer work", native_message_id: "msg_teamup_steer", delivery: "steer", operation: "steer" },
+  { generation: "gen-1", input_id: "inp_interrupt", prompt: "interrupt work", native_message_id: "msg_teamup_interrupt", delivery: "steer", operation: "interrupt_and_steer" },
 ];
 let claim = 0;
+let lostFinish = false;
 let input = "";
 function write(frame) { process.stdout.write(JSON.stringify(frame) + "\n"); }
 function response(id, payload) { write({ version: 1, kind: "response", id, payload }); }
@@ -382,8 +389,9 @@ process.stdin.on("data", (chunk) => {
     else if (frame.method === "chat.onboard") response(frame.id, { member_id: "mem_open", native_subject: "ses_0123456789abcdefghijklmnop", channel_ids: ["chn_global"], instructions: [] });
     else if (frame.method === "chat.instruction_updates") response(frame.id, { changed: false });
     else if (frame.method === "chat.status") response(frame.id, { attached: true, member_id: "mem_open" });
-    else if (frame.method === "delivery.claim") response(frame.id, { delivery: claims[claim++] ?? null });
+    else if (frame.method === "delivery.claim") response(frame.id, { input: claims[claim++] ?? null });
     else if (frame.method === "delivery.effect_started") response(frame.id, { accepted: true });
+    else if (frame.method === "delivery.finish" && !lostFinish) { lostFinish = true; write({ version: 1, kind: "response", id: frame.id, error: { code: "request_failed", message: "lost completion acknowledgement" } }); }
     else if (frame.method === "delivery.finish") response(frame.id, { recorded: true });
     else if (frame.method === "session.signal") response(frame.id, { recorded: true });
     else write({ version: 1, kind: "response", id: frame.id, error: { code: "request_failed", message: "unexpected method" } });
@@ -450,7 +458,7 @@ await tools.get("status").execute({}, { sessionID, signal: new AbortController()
 const deadline = Date.now() + 4000;
 while (Date.now() < deadline) {
   const data = fs.existsSync(frames) ? fs.readFileSync(frames, "utf8") : "";
-  if ((data.match(/\"method\":\"delivery.finish\"/g) ?? []).length >= 3) break;
+  if ((data.match(/\"method\":\"delivery.finish\"/g) ?? []).length >= 5) break;
   await new Promise((resolve) => setTimeout(resolve, 25));
 }
 await cleanup();
@@ -469,6 +477,7 @@ process.stdout.write(JSON.stringify({ nativeCalls, interruptCalls }));
 	var result struct {
 		NativeCalls []struct {
 			ID       string `json:"id"`
+			Text     string `json:"text"`
 			Delivery string `json:"delivery"`
 			Resume   bool   `json:"resume"`
 		} `json:"nativeCalls"`
@@ -484,6 +493,9 @@ process.stdout.write(JSON.stringify({ nativeCalls, interruptCalls }));
 		result.NativeCalls[1].ID != "msg_teamup_steer" || result.NativeCalls[1].Delivery != "steer" || !result.NativeCalls[1].Resume ||
 		result.NativeCalls[2].ID != "msg_teamup_interrupt" || result.NativeCalls[2].Delivery != "steer" || result.NativeCalls[2].Resume {
 		t.Fatalf("native calls = %#v", result.NativeCalls)
+	}
+	if len(result.NativeCalls[0].Text) < 300000 || !strings.HasSuffix(result.NativeCalls[0].Text, " complete input end") {
+		t.Fatal("native bridge truncated its complete input")
 	}
 	if len(result.InterruptCalls) != 1 || result.InterruptCalls[0].SessionID != "ses_0123456789abcdefghijklmnop" || !result.InterruptCalls[0].Resume {
 		t.Fatalf("interrupt calls = %#v", result.InterruptCalls)

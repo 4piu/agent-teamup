@@ -34,7 +34,7 @@ func RunManagedHoldProfile(ctx context.Context, input io.Reader, output io.Write
 	return RunManagedHoldMethods(ctx, input, output, sessionID, profile, []ManagedMethod{{
 		MethodID: promptMethodID, DisplayLabel: "Execute ACP prompt",
 		SuccessBoundary: profile.DisplayPrefix + " returned a terminal result for the exact ACP prompt.",
-		ResponseKind:    "terminal_prompt",
+		ResponseKind:    "terminal_prompt", NativeAction: "start",
 	}})
 }
 
@@ -44,6 +44,7 @@ func RunManagedHoldProfile(ctx context.Context, input io.Reader, output io.Write
 type ManagedMethod struct {
 	MethodID, DisplayLabel, SuccessBoundary string
 	ResponseKind                            string
+	NativeAction                            string
 }
 
 // RunManagedHoldMethods is the multi-method form used by native harnesses such
@@ -75,17 +76,22 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 	if profile.AdapterID == "" || profile.AdapterVersion == "" || profile.SubjectNamespace == "" || profile.DisplayPrefix == "" || profile.Description == "" {
 		return errors.New("managed ACP profile is incomplete")
 	}
-	advertisements, methodIndex, err := managedMethodAdvertisements(methods)
+	support, methodIndex, err := managedNativeMethods(methods)
 	if err != nil {
 		return err
 	}
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
+	managedContext, err := connectorchat.ManagedContextFromEnvironment(profile.SubjectNamespace, subject)
+	if err != nil {
+		return err
+	}
 	room, err := localroom.New(runCtx, localroom.Options{
+		ManagedContext: managedContext,
 		Profile:        profile,
 		ExpectedRoomID: expectedRoomID,
-		Subject:        subject, Methods: advertisements,
-		AvailabilityState: "available", WorkState: "unknown",
+		Subject:        subject, NativeSupport: support,
+		InitialStatus: localroom.AgentStatus{Status: "unknown"},
 	})
 	if err != nil {
 		return err
@@ -126,6 +132,10 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 			}
 			deliveriesStarted = true
 			go pump.run(runCtx)
+		case "native_status":
+			if err := pump.observeStatus(runCtx, frame); err != nil {
+				return err
+			}
 		case "tool_request":
 			if frame.ID == 0 || !connectorchat.ValidOneCallMethod(frame.Method) || len(frame.Input) == 0 {
 				return errors.New("invalid managed Copilot tool request")

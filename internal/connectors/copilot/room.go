@@ -16,9 +16,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
+	"github.com/google/uuid"
 )
 
 const (
@@ -112,6 +114,8 @@ var (
 func (failure *roomAPIError) Error() string {
 	return fmt.Sprintf("Teamup API returned HTTP %d (%s)", failure.status, failure.code)
 }
+
+func (failure *roomAPIError) APIErrorCode() string { return failure.code }
 
 func newCopilotRoom(parent context.Context, projectRoot, subject, expectedRoomID string) (*copilotRoom, error) {
 	roomCtx, cancel := context.WithCancel(parent)
@@ -331,31 +335,25 @@ func (room *copilotRoom) agentStatusBody(now time.Time) []byte {
 	if status.observedAt.IsZero() || now.Sub(status.observedAt) >= roomStatusFreshness {
 		status = nativeStatus{availability: "unknown", workState: "unknown", observedAt: now}
 	}
-	availability := map[string]any{
-		"state": status.availability, "evidence_at": status.observedAt.UTC().Format(time.RFC3339Nano),
+	activity := "unknown"
+	if status.availability == "unavailable" {
+		activity = "unavailable"
+	} else if status.workState == "working" {
+		activity = "busy"
+	} else if status.workState == "idle" {
+		activity = "idle"
 	}
+	var reason *connectorchat.Reason
 	if status.reasonCode != "" {
-		availability["reason_code"] = status.reasonCode
+		reason = &connectorchat.Reason{Code: status.reasonCode, Summary: status.summary}
 	}
-	if status.summary != "" {
-		availability["summary"] = status.summary
+	var observed *time.Time
+	if activity != "unknown" {
+		observed = &status.observedAt
 	}
 	body, _ := json.Marshal(map[string]any{
-		"methods": []map[string]any{{
-			"method_id": EnqueueMethodID, "contract_version": 1,
-			"display_label": "Enqueue message", "maximum_arguments_bytes": 2,
-			"arguments_schema": map[string]any{"type": "object", "additionalProperties": false},
-			"result_schema": map[string]any{
-				"type": "object", "required": []string{"native_message_id"},
-				"properties": map[string]any{
-					"native_message_id": map[string]any{"type": "string", "minLength": 1, "maxLength": 256},
-				},
-				"additionalProperties": false,
-			},
-			"success_boundary": EnqueueSuccessBoundary,
-		}},
-		"availability": availability,
-		"work_state":   status.workState,
+		"status": activity, "reason": reason, "observed_at": observed,
+		"native_support": connectorchat.NativeSupport{Queue: true},
 	})
 	return body
 }
@@ -546,133 +544,112 @@ func roomRequest(ctx context.Context, client *http.Client, method, path string, 
 	return nil
 }
 
-type historyInput struct {
-	AfterSequence      *int64 `json:"after_sequence,omitempty"`
-	AtOrBeforeSequence *int64 `json:"at_or_before_sequence,omitempty"`
-	Limit              int    `json:"limit,omitempty"`
-	ChannelID          string `json:"channel_id,omitempty"`
-	SenderMemberID     string `json:"sender_member_id,omitempty"`
-	RecipientMemberID  string `json:"recipient_member_id,omitempty"`
-	ReplyToMessageID   string `json:"reply_to_message_id,omitempty"`
-	Importance         string `json:"importance,omitempty"`
-}
-
-type sendInput struct {
-	IdempotencyKey     string             `json:"idempotency_key"`
-	ChannelID          string             `json:"channel_id"`
-	RecipientMemberIDs []string           `json:"recipient_member_ids"`
-	Text               string             `json:"text"`
-	Format             string             `json:"format,omitempty"`
-	Importance         string             `json:"importance,omitempty"`
-	ReplyToMessageID   string             `json:"reply_to_message_id,omitempty"`
-	CorrelationID      string             `json:"correlation_id,omitempty"`
-	AllowOfflineAgent  bool               `json:"allow_offline_agent,omitempty"`
-	Delivery           *deliverySelection `json:"delivery,omitempty"`
-}
-
-type deliverySelection struct {
-	MethodID        string         `json:"method_id"`
-	ContractVersion int64          `json:"contract_version"`
-	Arguments       map[string]any `json:"arguments"`
-}
-
-type deliveryDocument struct {
-	ID              string          `json:"id"`
-	MethodID        string          `json:"method_id"`
-	ContractVersion int64           `json:"contract_version"`
-	Arguments       json.RawMessage `json:"arguments"`
-	State           string          `json:"state"`
-	Revision        int64           `json:"revision"`
-}
-
-type deliveryMessage struct {
-	ID             string   `json:"id"`
-	SenderMemberID string   `json:"sender_member_id"`
-	ChannelID      string   `json:"channel_id"`
-	Importance     string   `json:"importance"`
-	RecipientIDs   []string `json:"recipient_member_ids"`
-	Content        struct {
-		Format string `json:"format"`
-		Text   string `json:"text"`
-	} `json:"content"`
-}
+type historyInput = connectorchat.HistoryRequest
+type sendInput = connectorchat.SendRequest
 
 type claimedDelivery struct {
-	Delivery deliveryDocument
-	Message  deliveryMessage
-	Session  uint64
-	Prompt   string
+	Input     connectorchat.DeliveryInput
+	Session   uint64
+	Prompt    string
+	StartKey  string
+	Start     connectorchat.StartInputRequest
+	Attempts  int
+	Transport connectorchat.InputTransport
 }
 
-func (room *copilotRoom) claimDelivery(ctx context.Context) (*claimedDelivery, error) {
-	memberID := room.Attachment().MemberID
-	path := "/v1/deliveries?recipient_member_id=" + url.QueryEscape(memberID) + "&state=pending&limit=1"
-	var page struct {
-		Deliveries []deliveryDocument `json:"deliveries"`
+type copilotInputTransport struct {
+	room    *copilotRoom
+	session roomSession
+}
+
+func (transport *copilotInputTransport) request(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) error {
+	if transport.session.generation != transport.room.currentSession().generation {
+		return errors.New("originating Copilot logical session retired; input must not be repeated")
 	}
-	if err := room.requestAttached(ctx, http.MethodGet, path, nil, nil, &page); err != nil {
-		return nil, err
-	}
-	if len(page.Deliveries) == 0 {
-		return nil, nil
-	}
-	candidate := page.Deliveries[0]
-	body, _ := json.Marshal(map[string]any{"expected_revision": candidate.Revision})
-	var started struct {
-		Disposition string           `json:"disposition"`
-		Delivery    deliveryDocument `json:"delivery"`
-		Message     deliveryMessage  `json:"message"`
-	}
-	uncertain := &claimedDelivery{
-		Delivery: candidate, Session: room.currentSession().generation,
-	}
-	uncertain.Delivery.Revision++
-	uncertain.Delivery.State = "executing"
-	if err := room.requestAttached(ctx, http.MethodPost, "/v1/deliveries/"+url.PathEscape(candidate.ID)+":start", body, nil, &started); err != nil {
-		var apiError *roomAPIError
-		if errors.As(err, &apiError) {
-			return nil, err
-		}
-		// Any malformed, oversized, cancelled, or transport-lost success
-		// response may follow a committed executing transition. Native send has
-		// not begun, so retain enough state to terminalize it as definite no effect.
-		return uncertain, err
-	}
-	if started.Disposition != "execute" {
-		return nil, nil
-	}
-	claimed := &claimedDelivery{Delivery: started.Delivery, Message: started.Message, Session: room.currentSession().generation}
-	if started.Delivery.MethodID != EnqueueMethodID || started.Delivery.ContractVersion != 1 || !emptyObject(started.Delivery.Arguments) {
-		return claimed, errors.New("invalid Copilot enqueue delivery contract")
-	}
-	prompt, err := renderEnqueueMessage(started.Message)
+	return roomRequest(ctx, transport.session.client, method, path, body, transport.session.handle, headers, target)
+}
+func (transport *copilotInputTransport) StartInput(ctx context.Context, key string, input connectorchat.StartInputRequest) (connectorchat.StartedInput, error) {
+	var result connectorchat.StartedInput
+	body, err := json.Marshal(input)
 	if err != nil {
-		return claimed, err
+		return result, err
 	}
-	claimed.Prompt = prompt
-	return claimed, nil
+	err = transport.request(ctx, http.MethodPost, "/v1/session/delivery-inputs:start", body, map[string]string{"Idempotency-Key": key}, &result)
+	return result, err
+}
+func (transport *copilotInputTransport) InputMessages(ctx context.Context, id string, after int64, limit int) (connectorchat.InputMessagePage, error) {
+	var result connectorchat.InputMessagePage
+	err := transport.request(ctx, http.MethodGet, "/v1/delivery-inputs/"+url.PathEscape(id)+"/messages?after_index="+strconv.FormatInt(after, 10)+"&limit="+strconv.Itoa(limit), nil, nil, &result)
+	return result, err
+}
+func (transport *copilotInputTransport) FinishInput(ctx context.Context, id string, input connectorchat.FinishInputRequest) (connectorchat.FinishedInput, error) {
+	var result connectorchat.FinishedInput
+	body, err := json.Marshal(input)
+	if err != nil {
+		return result, err
+	}
+	err = transport.request(ctx, http.MethodPost, "/v1/delivery-inputs/"+url.PathEscape(id)+":finish", body, nil, &result)
+	return result, err
 }
 
-func emptyObject(raw json.RawMessage) bool {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var value map[string]any
-	if err := decoder.Decode(&value); err != nil || value == nil || len(value) != 0 {
-		return false
+// claimDelivery retains its key and originating transport across lost start
+// and page replies. It never reattaches to recover native invocation permission.
+func (room *copilotRoom) claimDelivery(ctx context.Context, claimed *claimedDelivery) (bool, error) {
+	if claimed.Input.ID == "" {
+		if claimed.Start.Kind == "" {
+			var pending struct {
+				Deliveries []connectorchat.DeliveryDocument `json:"deliveries"`
+			}
+			session := room.currentSession()
+			if session.generation != claimed.Session {
+				return false, errors.New("originating Copilot logical session retired; input must not be repeated")
+			}
+			if err := roomRequest(ctx, session.client, http.MethodGet, "/v1/deliveries?recipient_member_id="+url.QueryEscape(room.Attachment().MemberID)+"&state=pending&limit=100", nil, session.handle, nil, &pending); err != nil {
+				return false, err
+			}
+			if len(pending.Deliveries) == 0 {
+				return false, nil
+			}
+			candidate := pending.Deliveries[0]
+			claimed.Start = connectorchat.StartInputRequest{Kind: "live", DeliveryID: candidate.ID, ExpectedRevision: candidate.Revision}
+		}
+		claimed.Attempts++
+		started, err := claimed.Transport.StartInput(ctx, claimed.StartKey, claimed.Start)
+		var rejection connectorchat.ResponseError
+		if errors.As(err, &rejection) && claimed.Start.Kind == "live" && (rejection.APIErrorCode() == "input_not_ready" || rejection.APIErrorCode() == "revision_conflict" || rejection.APIErrorCode() == "delivery_already_started") {
+			claimed.StartKey = "copilot-backlog-" + uuid.NewString()
+			claimed.Start = connectorchat.StartInputRequest{Kind: "backlog"}
+			claimed.Attempts = 1
+			started, err = claimed.Transport.StartInput(ctx, claimed.StartKey, claimed.Start)
+		}
+		if err != nil {
+			return false, err
+		}
+		if started.Input == nil {
+			return false, nil
+		}
+		claimed.Input = *started.Input
+		if claimed.Input.State == "finished" {
+			return false, nil
+		}
+		if started.IdempotencyReplayed && claimed.Attempts == 1 {
+			return false, errors.New("Copilot invocation ledger was lost; retire the logical session rather than repeat native input")
+		}
 	}
-	var trailing any
-	return decoder.Decode(&trailing) == io.EOF
-}
-
-func renderEnqueueMessage(message deliveryMessage) (string, error) {
-	if message.ID == "" || message.SenderMemberID == "" || message.ChannelID == "" || message.Content.Text == "" {
-		return "", errors.New("incomplete Teamup delivery message")
+	if claimed.Input.State != "executing" {
+		return false, errors.New("Copilot input is not executable")
 	}
-	if message.Content.Format != "text/plain" && message.Content.Format != "text/markdown" {
-		return "", errors.New("unsupported Teamup delivery message format")
+	if claimed.Prompt == "" {
+		messages, err := connectorchat.ReadInputMessages(ctx, claimed.Transport, claimed.Input)
+		if err != nil {
+			return false, err
+		}
+		claimed.Prompt, err = connectorchat.RenderDeliveryInput(claimed.Input, messages)
+		if err != nil {
+			return false, err
+		}
 	}
-	return fmt.Sprintf("[Teamup message %s]\nChannel: %s\nFrom: %s\nImportance: %s\n\n%s\n\nDelivery through Teamup does not itself require an acknowledgement or reply. If the message requests a response, or you have substantive results, questions, or blockers to report, use Teamup tools to reply to the sender or message other explicit recipients.",
-		message.ID, message.ChannelID, message.SenderMemberID, message.Importance, message.Content.Text), nil
+	return true, nil
 }
 
 type nativeDeliveryOutcome struct {
@@ -680,18 +657,29 @@ type nativeDeliveryOutcome struct {
 }
 
 func (room *copilotRoom) finishDelivery(ctx context.Context, claimed *claimedDelivery, outcome nativeDeliveryOutcome) error {
-	if claimed == nil {
-		return errors.New("Copilot delivery is not active")
+	if claimed == nil || claimed.Input.ID == "" {
+		return errors.New("Copilot native input is not active")
 	}
-	finish := map[string]any{
-		"expected_revision": claimed.Delivery.Revision, "outcome": outcome.state,
-		"code": outcome.code, "summary": outcome.summary,
+	proof := connectorchat.FinishInputRequest{ExpectedRevision: claimed.Input.Revision, Outcome: outcome.state}
+	switch outcome.state {
+	case "succeeded":
+		proof.Boundary = "native_queue"
+		proof.NativeCorrelation = &outcome.nativeMessageID
+		if claimed.Input.Priority == "priority" {
+			proof.PriorityResult = &connectorchat.PriorityResult{Action: "none", Outcome: "not_attempted", Reason: &connectorchat.Reason{Code: "priority_queue_only", Summary: "Copilot accepted the message in its native queue; receiver-context steering was not attempted."}}
+		}
+	case "failed", "deferred":
+		proof.Boundary = "no_input_effect"
+		proof.Reason = &connectorchat.Reason{Code: outcome.code, Summary: outcome.summary}
+	default:
+		proof.Boundary = "unknown"
+		proof.Reason = &connectorchat.Reason{Code: outcome.code, Summary: outcome.summary}
 	}
-	if outcome.nativeMessageID != "" {
-		finish["result"] = map[string]any{"native_message_id": outcome.nativeMessageID}
+	result, err := claimed.Transport.FinishInput(ctx, claimed.Input.ID, proof)
+	if err == nil && (result.Input.ID != claimed.Input.ID || result.Input.State != "finished" || result.Input.Receipt == nil) {
+		return errors.New("Copilot native input completion acknowledgement is incomplete")
 	}
-	body, _ := json.Marshal(finish)
-	return room.requestAttached(ctx, http.MethodPost, "/v1/deliveries/"+url.PathEscape(claimed.Delivery.ID)+":finish", body, nil, nil)
+	return err
 }
 
 func (room *copilotRoom) snapshot(ctx context.Context) (map[string]any, error) {
@@ -734,7 +722,7 @@ func (room *copilotRoom) history(ctx context.Context, input historyInput, inbox 
 	if input.Limit != 0 {
 		query.Set("limit", strconv.Itoa(input.Limit))
 	}
-	for name, value := range map[string]string{"channel_id": input.ChannelID, "sender_member_id": input.SenderMemberID, "recipient_member_id": input.RecipientMemberID, "reply_to_message_id": input.ReplyToMessageID, "importance": input.Importance} {
+	for name, value := range map[string]string{"channel_id": input.ChannelID, "sender_member_id": input.SenderMemberID, "recipient_member_id": input.RecipientMemberID, "reply_to_message_id": input.ReplyToMessageID, "priority": input.Priority} {
 		if value != "" {
 			query.Set(name, value)
 		}
@@ -759,34 +747,32 @@ func (room *copilotRoom) send(ctx context.Context, input sendInput) (map[string]
 	if input.Format != "text/plain" && input.Format != "text/markdown" {
 		return nil, errors.New("format must be text/plain or text/markdown")
 	}
-	if input.Importance == "" {
-		input.Importance = "normal"
+	if input.Priority == "" {
+		input.Priority = "normal"
 	}
-	request := map[string]any{"channel_id": input.ChannelID, "recipient_member_ids": input.RecipientMemberIDs, "importance": input.Importance, "content": map[string]string{"format": input.Format, "text": input.Text}}
+	if input.Priority != "normal" && input.Priority != "priority" {
+		return nil, errors.New("priority must be normal or priority")
+	}
+	request := map[string]any{"channel_id": input.ChannelID, "recipient_member_ids": input.RecipientMemberIDs, "priority": input.Priority, "content": map[string]string{"format": input.Format, "text": input.Text}}
 	if input.ReplyToMessageID != "" {
 		request["reply_to_message_id"] = input.ReplyToMessageID
 	}
-	if input.CorrelationID != "" {
-		request["correlation_id"] = input.CorrelationID
+	snapshot, err := room.snapshot(ctx)
+	if err != nil {
+		return nil, err
 	}
-	if input.AllowOfflineAgent {
-		request["offline_agent_behavior"] = "inbox_only"
+	budget, ok := interfaceInt64(snapshot["send_wait_timeout_ms"])
+	if !ok || budget <= 0 || budget > int64((time.Duration(1<<63-1)-roomRequestTimeout)/time.Millisecond) {
+		return nil, errors.New("invalid room send wait timeout")
 	}
-	if input.Delivery != nil {
-		if input.Delivery.MethodID == "" || input.Delivery.ContractVersion < 1 {
-			return nil, errors.New("delivery method_id and a positive contract_version are required")
-		}
-		if input.Delivery.Arguments == nil {
-			input.Delivery.Arguments = map[string]any{}
-		}
-		request["agent_delivery"] = input.Delivery
-	}
+	sendCtx, cancel := context.WithTimeout(ctx, time.Duration(budget)*time.Millisecond+roomRequestTimeout)
+	defer cancel()
 	body, err := json.Marshal(request)
 	if err != nil {
 		return nil, err
 	}
 	var response map[string]any
-	err = room.request(ctx, http.MethodPost, "/v1/messages", body, map[string]string{"Idempotency-Key": input.IdempotencyKey}, &response)
+	err = room.request(sendCtx, http.MethodPost, "/v1/messages", body, map[string]string{"Idempotency-Key": input.IdempotencyKey}, &response)
 	if err != nil {
 		return nil, err
 	}

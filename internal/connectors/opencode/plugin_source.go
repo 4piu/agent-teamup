@@ -6,9 +6,8 @@ const maxPayloadBytes = 240 * 1024;
 const maxErrorBytes = 512;
 const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const integer = { type: "integer", minimum: 0 };
-const history = { after_sequence: integer, at_or_before_sequence: integer, limit: { type: "integer", minimum: 1, maximum: 100 }, channel_id: { type: "string" }, sender_member_id: { type: "string" }, recipient_member_id: { type: "string" }, reply_to_message_id: { type: "string" }, importance: { type: "string" } };
-const delivery = object({ method_id: { type: "string" }, contract_version: { type: "integer", minimum: 1 }, arguments: { type: "object" } }, ["method_id", "contract_version", "arguments"]);
-const send = { idempotency_key: { type: "string" }, channel_id: { type: "string" }, recipient_member_ids: { type: "array", minItems: 1, items: { type: "string" } }, text: { type: "string" }, format: { type: "string", enum: ["text/plain", "text/markdown"] }, importance: { type: "string", enum: ["low", "normal", "high", "critical"] }, correlation_id: { type: "string" }, allow_offline_agent: { type: "boolean" }, delivery };
+const history = { after_sequence: integer, at_or_before_sequence: integer, limit: { type: "integer", minimum: 1, maximum: 100 }, channel_id: { type: "string" }, sender_member_id: { type: "string" }, recipient_member_id: { type: "string" }, reply_to_message_id: { type: "string" }, priority: { type: "string", enum: ["normal", "priority"] } };
+const send = { idempotency_key: { type: "string" }, channel_id: { type: "string" }, recipient_member_ids: { type: "array", minItems: 1, items: { type: "string" } }, text: { type: "string" }, format: { type: "string", enum: ["text/plain", "text/markdown"] }, priority: { type: "string", enum: ["normal", "priority"] } };
 const managerToken = process.env.TEAMUP_OPENCODE_MANAGER_TOKEN;
 
 function boundedError(value) {
@@ -34,9 +33,9 @@ export default {
   id: "teamup.opencode",
   async setup(ctx) {
     const projectRoot = ctx.location.project.canonical;
-    if (ctx.location.directory !== projectRoot) throw new Error("Teamup requires the canonical OpenCode project root");
 
     const bridges = new Map();
+	const managedContexts = new Map();
     const starting = new Map();
     const registrations = [];
     const eventAbort = new AbortController();
@@ -53,6 +52,7 @@ export default {
         this.readyState = false;
         this.stopping = false;
         this.deliveryRunning = false;
+        this.nativeInputLedger = new Map();
         this.onboarded = false;
         this.contextTail = Promise.resolve();
         this.resolveReady = undefined;
@@ -61,6 +61,7 @@ export default {
         void this.ready.catch(() => {});
         this.child = spawn(teamupExecutable, ["connector", "opencode", "bridge"], {
           cwd: projectRoot,
+		  env: managerToken ? { ...process.env, TEAMUP_MANAGED_CONTEXT: JSON.stringify(managedContexts.get(sessionID)) } : process.env,
           stdio: ["pipe", "pipe", "pipe"],
         });
         this.startupTimer = setTimeout(() => this.stop(new Error("Teamup connector did not become ready within 5 seconds")), 5000);
@@ -88,7 +89,7 @@ export default {
         if (!this.child.stdin.destroyed && this.child.stdin.writable) this.child.stdin.write(JSON.stringify(frame) + "\n");
       }
 
-      request(method, payload = {}, signal) {
+      request(method, payload = {}, signal, timeout = 10000) {
         if (this.stopping || !this.readyState) return Promise.reject(new Error("Teamup chat is unavailable"));
         const id = "request-" + (++this.sequence);
         return new Promise((resolve, reject) => {
@@ -96,7 +97,7 @@ export default {
             this.pending.delete(id);
             reject(new Error("Teamup bridge request timed out"));
             this.stop(new Error("Teamup bridge request timed out"));
-          }, 10000);
+          }, timeout);
           timer.unref();
           const abort = () => {
             const pending = this.pending.get(id);
@@ -118,11 +119,6 @@ export default {
         for (;;) {
           const newline = this.buffer.indexOf(10);
           if (newline < 0) {
-            if (this.buffer.length > maxFrameBytes) this.stop(new Error("Teamup connector sent an oversized frame"));
-            return;
-          }
-          if (newline + 1 > maxFrameBytes) {
-            this.stop(new Error("Teamup connector sent an oversized frame"));
             return;
           }
           const line = this.buffer.subarray(0, newline);
@@ -134,7 +130,12 @@ export default {
           let frame;
           try {
             frame = JSON.parse(line.toString("utf8"));
-            if (frame?.payload !== undefined && Buffer.byteLength(JSON.stringify(frame.payload), "utf8") > maxPayloadBytes) throw new Error("oversized payload");
+            const input = frame?.payload?.input;
+            const nativeInput = frame?.kind === "response" && frame?.error === undefined && hasExactKeys(frame.payload, ["input"]) &&
+              hasExactKeys(input, ["generation", "input_id", "prompt", "native_message_id", "delivery", "operation"]) &&
+              typeof input.generation === "string" && input.generation.length > 0 && typeof input.input_id === "string" && input.input_id.length > 0 &&
+              typeof input.prompt === "string" && input.prompt.length > 0 && validNativeMessageID(input.native_message_id);
+            if (!nativeInput && (line.length + 1 > maxFrameBytes || (frame?.payload !== undefined && Buffer.byteLength(JSON.stringify(frame.payload), "utf8") > maxPayloadBytes))) throw new Error("oversized payload");
           } catch {
             this.stop(new Error("Teamup connector sent invalid JSON"));
             return;
@@ -224,27 +225,36 @@ export default {
         let terminal;
         try {
           const response = await this.request("delivery.claim", {});
-          if (!hasExactKeys(response, ["delivery"])) throw new Error("invalid delivery claim response");
-          claimed = response.delivery;
+          if (!hasExactKeys(response, ["input"])) throw new Error("invalid input claim response");
+          claimed = response.input;
           if (claimed === null) return;
-          if (!hasExactKeys(claimed, ["generation", "delivery_id", "prompt", "native_message_id", "delivery", "operation"]) ||
+          if (!hasExactKeys(claimed, ["generation", "input_id", "prompt", "native_message_id", "delivery", "operation"]) ||
               typeof claimed.generation !== "string" || claimed.generation.length === 0 ||
-              typeof claimed.delivery_id !== "string" || claimed.delivery_id.length === 0 ||
+              typeof claimed.input_id !== "string" || claimed.input_id.length === 0 ||
               typeof claimed.prompt !== "string" || claimed.prompt.length === 0 ||
               !validNativeMessageID(claimed.native_message_id) ||
               (claimed.delivery !== "queue" && claimed.delivery !== "steer") ||
               !["queue", "steer", "interrupt_and_steer"].includes(claimed.operation) ||
               (claimed.operation === "queue") !== (claimed.delivery === "queue") ||
               (claimed.operation === "interrupt_and_steer" && claimed.delivery !== "steer")) throw new Error("invalid claimed delivery");
+          const prior = this.nativeInputLedger.get(claimed.input_id);
+          if (prior) {
+            if (prior.proof) { await this.request("delivery.finish", prior.proof); return; }
+            this.stop(new Error("Native input invocation knowledge is incomplete; retiring the logical session"));
+            return;
+          }
+          const ledger = { invoked: false, proof: undefined };
+          this.nativeInputLedger.set(claimed.input_id, ledger);
           if (claimed.delivery === "steer") wait = this.waitForDelivery(claimed.native_message_id);
-          const begun = await this.request("delivery.effect_started", { generation: claimed.generation, delivery_id: claimed.delivery_id });
+          const begun = await this.request("delivery.effect_started", { generation: claimed.generation, input_id: claimed.input_id });
           if (!hasExactKeys(begun, ["accepted"]) || begun.accepted !== true) throw new Error("native effect fence was not accepted");
           effectStarted = true;
+          ledger.invoked = true;
           const result = await ctx.session.prompt({
             sessionID: this.sessionID,
             id: claimed.native_message_id,
             text: claimed.prompt,
-            metadata: { teamup_delivery_id: claimed.delivery_id },
+            metadata: { teamup_input_id: claimed.input_id },
             delivery: claimed.delivery,
             resume: claimed.operation !== "interrupt_and_steer",
           });
@@ -262,22 +272,26 @@ export default {
           if (wait) await wait;
           terminal = {
             generation: claimed.generation,
-            delivery_id: claimed.delivery_id,
+            input_id: claimed.input_id,
             outcome: "succeeded",
             native_message_id: claimed.native_message_id,
             delivery: claimed.delivery,
             ...(interrupted === undefined ? {} : { interrupted }),
           };
+          ledger.proof = Object.freeze({ ...terminal });
           await this.request("delivery.finish", terminal);
         } catch (error) {
           if (claimed?.native_message_id) this.cancelDeliveryWait(claimed.native_message_id, error);
           if (claimed) {
             try {
-              await this.request("delivery.finish", terminal ?? {
+              const ledger = this.nativeInputLedger.get(claimed.input_id);
+              terminal = terminal ?? {
                 generation: claimed.generation,
-                delivery_id: claimed.delivery_id,
+                input_id: claimed.input_id,
                 outcome: effectStarted ? "outcome_unknown" : "failed",
-              });
+              };
+              if (ledger) ledger.proof = Object.freeze({ ...terminal });
+              await this.request("delivery.finish", terminal);
             } catch {
               this.stop(new Error("Teamup could not record the OpenCode delivery outcome"));
             }
@@ -352,7 +366,7 @@ export default {
         return undefined;
       }
       const info = await ctx.session.get({ sessionID });
-      if (info?.id !== sessionID || info?.location?.directory !== projectRoot) throw new Error("OpenCode returned a mismatched native session");
+      if (info?.id !== sessionID) throw new Error("OpenCode returned a mismatched native session");
       if (info.parentID !== undefined) {
         if (strict) throw new Error("Teamup tools are restricted to root OpenCode sessions");
         return undefined;
@@ -361,6 +375,10 @@ export default {
     }
 
     async function ensureBridge(sessionID, strict = true) {
+	  if (managerToken && !managedContexts.has(sessionID)) {
+		if (strict) throw new Error("The exact managed acquisition is not armed for room attachment");
+		return undefined;
+	  }
       if (!eventHealthy) throw new Error("Teamup OpenCode event observation is unavailable until the plugin reloads");
       const existing = bridges.get(sessionID);
       if (existing && !existing.stopping) {
@@ -388,7 +406,14 @@ export default {
 
     async function invokeTeamup(method, args, context) {
       const bridge = await ensureBridge(context.sessionID, true);
-      const result = await bridge.request("chat." + method, args ?? {}, context.signal);
+      let timeout = 10000;
+      if (method === "send" || method === "reply") {
+        const snapshot = await bridge.request("chat.snapshot", {}, context.signal);
+        const budget = snapshot?.send_wait_timeout_ms;
+        if (!Number.isSafeInteger(budget) || budget <= 0 || budget > 2147473647) throw new Error("Teamup send wait timeout is unavailable or invalid");
+        timeout = budget + 10000;
+      }
+      const result = await bridge.request("chat." + method, args ?? {}, context.signal, timeout);
       return { content: JSON.stringify(result) };
     }
 
@@ -429,7 +454,7 @@ export default {
         id: "teamup",
         methods: {
           attach: {
-            input: object({ token: { type: "string" }, session_id: { type: "string" } }, ["token", "session_id"]),
+            input: object({ token: { type: "string" }, session_id: { type: "string" }, managed_context: { type: "object" } }, ["token", "session_id", "managed_context"]),
             output: object({ member_id: { type: "string" }, native_subject: { type: "string" } }, ["member_id", "native_subject"]),
           },
         },
@@ -437,6 +462,11 @@ export default {
       }, {
         attach: async (input) => {
           if (input.token !== managerToken) throw new Error("Teamup manager token is invalid");
+		  const managed = input.managed_context;
+		  if (!managed || managed.subject_namespace !== "opencode" || managed.subject_value !== input.session_id || typeof managed.session_handle !== "string" || !managed.session_handle || managed.owner?.control_mode !== "managed" || !managed.owner.binding_id || !managed.owner.acquisition_id || !Number.isSafeInteger(managed.owner.revision) || managed.owner.revision < 1) throw new Error("Invalid managed OpenCode bootstrap context");
+		  const old = managedContexts.get(input.session_id);
+		  if (old && ["control_mode", "service_id", "enablement_revision", "binding_id", "acquisition_id", "revision"].some((field) => old.owner[field] !== managed.owner[field])) throw new Error("The managed OpenCode acquisition changed");
+		  managedContexts.set(input.session_id, managed);
           const bridge = await ensureBridge(input.session_id, true);
           const identity = await bridge.request("bridge.identity", {});
           if (!hasExactKeys(identity, ["member_id", "native_subject"]) || typeof identity.member_id !== "string" ||

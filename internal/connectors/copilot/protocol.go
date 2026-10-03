@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/google/uuid"
 )
@@ -22,7 +23,7 @@ import (
 const (
 	AdapterID        = "teamup.copilot"
 	AdapterVersion   = "1"
-	SubjectNamespace = "copilot/session-v1"
+	SubjectNamespace = "copilot"
 	EnqueueMethodID  = "copilot/enqueue-message"
 
 	BridgeProtocolVersion = 1
@@ -72,7 +73,7 @@ func (frame Frame) Validate() error {
 	if frame.Version != BridgeProtocolVersion {
 		return fmt.Errorf("unsupported Copilot bridge protocol version %d", frame.Version)
 	}
-	if len(frame.Payload) > MaxBridgePayloadBytes {
+	if len(frame.Payload) > MaxBridgePayloadBytes && !frame.hasNativeInput() {
 		return ErrFrameTooLarge
 	}
 	if len(frame.Payload) > 0 && !json.Valid(frame.Payload) {
@@ -232,7 +233,7 @@ func (encoder *Encoder) Encode(frame Frame) error {
 	if err != nil {
 		return fmt.Errorf("encode Copilot bridge frame: %w", err)
 	}
-	if len(encoded)+1 > MaxBridgeFrameBytes {
+	if len(encoded)+1 > MaxBridgeFrameBytes && !frame.hasNativeInput() {
 		return ErrFrameTooLarge
 	}
 	encoded = append(encoded, '\n')
@@ -249,6 +250,23 @@ func (encoder *Encoder) Encode(frame Frame) error {
 		encoded = encoded[written:]
 	}
 	return nil
+}
+
+func (frame Frame) hasNativeInput() bool {
+	if frame.Kind != "response" || frame.Error != nil {
+		return false
+	}
+	var payload struct {
+		Input *struct {
+			Generation string `json:"generation"`
+			ID         string `json:"input_id"`
+			Prompt     string `json:"prompt"`
+		} `json:"input"`
+	}
+	if DecodePayload(frame.Payload, &payload) != nil || payload.Input == nil {
+		return false
+	}
+	return payload.Input.Generation != "" && payload.Input.ID != "" && payload.Input.Prompt != ""
 }
 
 func DecodePayload(raw json.RawMessage, target any) error {
@@ -269,14 +287,19 @@ func DecodePayload(raw json.RawMessage, target any) error {
 
 type bridgeState struct {
 	mu            sync.Mutex
+	claimMu       sync.Mutex
 	onboarded     bool
 	generation    string
 	active        *claimedDelivery
 	effectStarted bool
 	terminal      *nativeDeliveryOutcome
+	completed     map[string]nativeFinishInput
+	assertion     *nativeFinishInput
 }
 
-func newBridgeState() *bridgeState { return &bridgeState{generation: uuid.NewString()} }
+func newBridgeState() *bridgeState {
+	return &bridgeState{generation: uuid.NewString(), completed: map[string]nativeFinishInput{}}
+}
 
 type publicAttachment struct {
 	MemberID     string        `json:"member_id"`
@@ -303,53 +326,50 @@ func (state *bridgeState) isOnboarded() bool {
 }
 
 func (state *bridgeState) claim(ctx context.Context, room *copilotRoom) (map[string]any, error) {
+	state.claimMu.Lock()
+	defer state.claimMu.Unlock()
 	state.mu.Lock()
 	if state.active != nil && state.active.Session != room.currentSession().generation {
-		// A replacement logical session fences the old executor. Core shutdown,
-		// dismissal, or session revocation owns the old delivery's terminal state.
 		state.active, state.effectStarted, state.terminal = nil, false, nil
 	}
-	if state.active != nil {
-		claimed, terminal := state.active, state.terminal
-		state.mu.Unlock()
-		if terminal != nil {
-			if err := state.recordTerminal(ctx, room, claimed, *terminal); err != nil {
-				return nil, err
-			}
-		}
-		return map[string]any{"delivery": nil}, nil
+	if state.active == nil {
+		session := room.currentSession()
+		state.active = &claimedDelivery{Session: session.generation, StartKey: "copilot-backlog-" + uuid.NewString(), Transport: &copilotInputTransport{room: room, session: session}}
 	}
+	claimed, terminal, effectStarted := state.active, state.terminal, state.effectStarted
 	state.mu.Unlock()
-	claimed, err := room.claimDelivery(ctx)
-	if claimed == nil {
-		return map[string]any{"delivery": nil}, err
+	if terminal != nil {
+		if err := state.recordTerminal(ctx, room, claimed, *terminal); err != nil {
+			return nil, err
+		}
+		return map[string]any{"input": nil}, nil
+	}
+	if effectStarted {
+		return map[string]any{"input": nil}, nil
 	}
 	state.mu.Lock()
-	state.active, state.effectStarted, state.terminal = claimed, false, nil
+	executable, err := room.claimDelivery(ctx, claimed)
+	if err != nil {
+		var response interface{ APIErrorCode() string }
+		if errors.As(err, &response) && (response.APIErrorCode() == "input_consumed" || connectorchat.InputStartDefinitelyRejected(response.APIErrorCode()) && claimed.Input.ID == "") {
+			state.active = nil
+		}
+	}
 	state.mu.Unlock()
 	if err != nil {
-		finishCtx, cancel := context.WithTimeout(context.Background(), roomRequestTimeout)
-		outcome := nativeDeliveryOutcome{
-			state: "failed", code: "invalid_delivery",
-			summary: "The connector could not obtain a valid committed Copilot delivery start; the native SDK was not invoked.",
-		}
-		state.mu.Lock()
-		state.terminal = &outcome
-		state.mu.Unlock()
-		finishErr := state.recordTerminal(finishCtx, room, claimed, outcome)
-		cancel()
-		_ = finishErr
 		return nil, err
 	}
-	return map[string]any{"delivery": map[string]any{
-		"generation": state.generation, "delivery_id": claimed.Delivery.ID, "prompt": claimed.Prompt,
-	}}, nil
+	if !executable {
+		state.clearActive(claimed.Input.ID)
+		return map[string]any{"input": nil}, nil
+	}
+	return map[string]any{"input": map[string]any{"generation": state.generation, "input_id": claimed.Input.ID, "prompt": claimed.Prompt}}, nil
 }
 
 func (state *bridgeState) beginEffect(room *copilotRoom, generation, deliveryID string) error {
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	if generation != state.generation || state.active == nil || state.active.Delivery.ID != deliveryID {
+	if generation != state.generation || state.active == nil || state.active.Input.ID != deliveryID {
 		return errors.New("stale Copilot delivery generation")
 	}
 	if state.active.Session != room.currentSession().generation {
@@ -368,7 +388,14 @@ func (state *bridgeState) beginEffect(room *copilotRoom, generation, deliveryID 
 
 func (state *bridgeState) finish(ctx context.Context, room *copilotRoom, input nativeFinishInput) error {
 	state.mu.Lock()
-	if input.Generation != state.generation || state.active == nil || state.active.Delivery.ID != input.DeliveryID {
+	if prior, ok := state.completed[input.InputID]; ok {
+		state.mu.Unlock()
+		if prior != input {
+			return errors.New("native input already has a different completion assertion")
+		}
+		return nil
+	}
+	if input.Generation != state.generation || state.active == nil || state.active.Input.ID != input.InputID {
 		state.mu.Unlock()
 		return errors.New("stale Copilot delivery generation")
 	}
@@ -409,29 +436,49 @@ func (state *bridgeState) finish(ctx context.Context, room *copilotRoom, input n
 		return errors.New("invalid Copilot native delivery outcome")
 	}
 	state.mu.Lock()
+	if state.terminal != nil && *state.terminal != outcome {
+		state.mu.Unlock()
+		return errors.New("native input already has a different completion assertion")
+	}
 	state.terminal = &outcome
+	assertion := input
+	state.assertion = &assertion
 	state.mu.Unlock()
-	return state.recordTerminal(ctx, room, claimed, outcome)
+	err := state.recordTerminal(ctx, room, claimed, outcome)
+	if err == nil {
+		state.mu.Lock()
+		state.completed[input.InputID] = input
+		state.mu.Unlock()
+	}
+	return err
 }
 
 func (state *bridgeState) recordTerminal(ctx context.Context, room *copilotRoom, claimed *claimedDelivery, outcome nativeDeliveryOutcome) error {
 	err := room.finishDelivery(ctx, claimed, outcome)
+	if err == nil {
+		state.mu.Lock()
+		if state.assertion != nil && state.assertion.InputID == claimed.Input.ID {
+			state.completed[claimed.Input.ID] = *state.assertion
+		}
+		state.mu.Unlock()
+	}
 	if err == nil || terminalDeliveryOwnershipError(err) {
-		state.clearActive(claimed.Delivery.ID)
+		state.clearActive(claimed.Input.ID)
 	}
 	return err
 }
 
 func terminalDeliveryOwnershipError(err error) bool {
 	var apiError *roomAPIError
-	return errors.As(err, &apiError) && (apiError.status == 401 || apiError.status == 403 || apiError.status == 404 || apiError.status == 409)
+	return errors.As(err, &apiError) && (apiError.status == 401 || apiError.code == "stale_session" || apiError.code == "member_dismissed" || apiError.code == "input_consumed")
 }
 
 func (state *bridgeState) clearActive(deliveryID string) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	if state.active != nil && state.active.Delivery.ID == deliveryID {
+	if state.active != nil && state.active.Input.ID == deliveryID {
 		state.active, state.effectStarted, state.terminal = nil, false, nil
+		state.assertion = nil
 	}
 }
 
@@ -461,7 +508,7 @@ func (state *bridgeState) settle(room *copilotRoom) {
 
 type nativeFinishInput struct {
 	Generation      string `json:"generation"`
-	DeliveryID      string `json:"delivery_id"`
+	InputID         string `json:"input_id"`
 	Outcome         string `json:"outcome"`
 	NativeMessageID string `json:"native_message_id,omitempty"`
 }
@@ -546,6 +593,8 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 
 	state := newBridgeState()
 	defer state.settle(room)
+	var requests sync.WaitGroup
+	defer func() { cancelBridge(); requests.Wait() }()
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -565,10 +614,17 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 		case "goodbye":
 			return nil
 		case "request":
-			response := handleBridgeRequest(ctx, room, state, frame)
-			if err := encoder.Encode(response); err != nil {
-				return err
-			}
+			requests.Add(1)
+			go func(frame Frame) {
+				defer requests.Done()
+				response := handleBridgeRequest(bridgeCtx, room, state, frame)
+				if encoder.Encode(response) != nil {
+					cancelBridge()
+					if closer, ok := input.(io.Closer); ok {
+						_ = closer.Close()
+					}
+				}
+			}(frame)
 		default:
 			return fmt.Errorf("unexpected Copilot bridge %s frame", frame.Kind)
 		}
@@ -591,7 +647,7 @@ func handleBridgeRequest(ctx context.Context, room *copilotRoom, state *bridgeSt
 		response.Error = &FrameError{Code: "internal_error", Message: "encode Copilot bridge response"}
 		return response
 	}
-	if len(payload) > MaxBridgePayloadBytes {
+	if len(payload) > MaxBridgePayloadBytes && !(Frame{Kind: "response", Payload: payload}).hasNativeInput() {
 		response.Error = &FrameError{Code: "response_too_large", Message: "Teamup response is too large; narrow or paginate the request"}
 		return response
 	}
@@ -600,7 +656,11 @@ func handleBridgeRequest(ctx context.Context, room *copilotRoom, state *bridgeSt
 }
 
 func dispatchBridgeRequest(ctx context.Context, room *copilotRoom, state *bridgeState, method string, payload json.RawMessage) (any, error) {
-	requestCtx, cancel := context.WithTimeout(ctx, roomRequestTimeout)
+	requestCtx := ctx
+	cancel := func() {}
+	if method != "chat.send" && method != "chat.reply" {
+		requestCtx, cancel = context.WithTimeout(ctx, roomRequestTimeout)
+	}
 	defer cancel()
 	switch method {
 	case "bridge.ping":
@@ -659,7 +719,7 @@ func dispatchBridgeRequest(ctx context.Context, room *copilotRoom, state *bridge
 		if err := DecodePayload(payload, &input); err != nil {
 			return nil, err
 		}
-		if input.ChannelID != "" || input.SenderMemberID != "" || input.RecipientMemberID != "" || input.ReplyToMessageID != "" || input.Importance != "" {
+		if input.ChannelID != "" || input.SenderMemberID != "" || input.RecipientMemberID != "" || input.ReplyToMessageID != "" || input.Priority != "" {
 			return nil, errors.New("inbox accepts only sequence and limit filters")
 		}
 		value, err := room.history(requestCtx, input, true)
@@ -712,12 +772,12 @@ func dispatchBridgeRequest(ctx context.Context, room *copilotRoom, state *bridge
 	case "delivery.effect_started":
 		var input struct {
 			Generation string `json:"generation"`
-			DeliveryID string `json:"delivery_id"`
+			InputID    string `json:"input_id"`
 		}
 		if err := DecodePayload(payload, &input); err != nil {
 			return nil, err
 		}
-		if err := state.beginEffect(room, input.Generation, input.DeliveryID); err != nil {
+		if err := state.beginEffect(room, input.Generation, input.InputID); err != nil {
 			return nil, err
 		}
 		return map[string]any{"accepted": true}, nil

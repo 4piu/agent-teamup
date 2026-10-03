@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -38,17 +37,17 @@ func TestLicensesWritesEmbeddedThirdPartyNotices(t *testing.T) {
 }
 
 func TestChatOptionGrammar(t *testing.T) {
-	parsed, err := parseChat([]string{"send", "--channel", "chn_x", "--to", "mem_a", "--to", "mem_b", "--text", "hello", "--allow-offline-agent", "--json"})
+	parsed, err := parseChat([]string{"send", "--channel", "chn_x", "--to", "mem_a", "--to", "mem_b", "--text", "hello", "--priority", "priority", "--json"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parsed.command != "send" || !parsed.json || len(parsed.values["to"]) != 2 || len(parsed.values["allow-offline-agent"]) != 1 {
+	if parsed.command != "send" || !parsed.json || len(parsed.values["to"]) != 2 || one(parsed, "priority") != "priority" {
 		t.Fatalf("parsed options=%#v", parsed)
 	}
 	for _, arguments := range [][]string{
 		{"history", "--after", "0", "--at-or-before", "1"},
 		{"send", "--channel", "x", "--to", "y", "--text", "a", "--text-file", "b"},
-		{"send", "--channel", "x", "--text", "a"},
+		{"send", "--channel", "x", "--text", "a", "--priority", "high"},
 		{"watch", "--at-or-before", "1"},
 		{"send", "--channel", "x", "--to", "y", "--text", "a", "--delivery-method", "fixture/queue"},
 		{"send", "--channel", "x", "--to", "y", "--text-file", "-", "--delivery-method", "fixture/queue", "--contract-version", "1", "--delivery-arguments-file", "-"},
@@ -65,8 +64,10 @@ func TestChatOptionGrammar(t *testing.T) {
 	for _, arguments := range [][]string{
 		{"deliveries", "--message", "msg_x", "--recipient", "mem_x", "--state", "failed", "--after-creation", "0", "--limit", "100", "--json"},
 		{"delivery", "del_x", "--json"},
-		{"send", "--channel", "chn_x", "--to", "mem_x", "--text", "hello", "--delivery-method", "fixture/queue", "--contract-version", "1", "--delivery-arguments", "{}"},
-		{"redeliver", "msg_x", "--recipient", "mem_x", "--predecessor", "del_x", "--delivery-method", "fixture/queue", "--contract-version", "1", "--delivery-arguments", "{}"},
+		{"send", "--channel", "chn_x", "--to", "mem_x", "--text", "hello", "--priority", "priority"},
+		{"send"},
+		{"redeliver", "msg_x", "--recipient", "mem_x", "--predecessor", "del_x", "--priority", "normal"},
+		{"clear-queue", "--recipient", "mem_x", "--yes", "--json"},
 		{"delete-channel", "chn_x"},
 		{"delete-channel", "chn_x", "--yes", "--json"},
 	} {
@@ -174,8 +175,8 @@ func TestChatJSONPreservesInt64Sequences(t *testing.T) {
 	}
 }
 
-func TestSendRetriesWithOneIdempotencyKeyAndOfflinePolicy(t *testing.T) {
-	options, err := parseChat([]string{"send", "--channel", "chn_x", "--to", "mem_x", "--text", "hello", "--allow-offline-agent"})
+func TestSendRetriesWithOneIdempotencyKeyAndPriority(t *testing.T) {
+	options, err := parseChat([]string{"send", "--channel", "chn_x", "--to", "mem_x", "--text", "hello", "--priority", "priority"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,54 +189,32 @@ func TestSendRetriesWithOneIdempotencyKeyAndOfflinePolicy(t *testing.T) {
 	if transport.calls != 2 || len(transport.keys) != 2 || transport.keys[0] == "" || transport.keys[0] != transport.keys[1] || result["idempotency_key"] != transport.keys[0] {
 		t.Fatalf("calls=%d keys=%v result=%#v", transport.calls, transport.keys, result)
 	}
-	if !bytes.Contains(transport.bodies[1], []byte(`"offline_agent_behavior":"inbox_only"`)) {
+	if !bytes.Contains(transport.bodies[1], []byte(`"priority":"priority"`)) || bytes.Contains(transport.bodies[1], []byte("offline_agent_behavior")) {
 		t.Fatalf("request body=%s", transport.bodies[1])
 	}
 }
 
-func TestDeliveryArgumentJSONSourcesBoundsAndNumbers(t *testing.T) {
-	inline, err := parseChat([]string{"redeliver", "msg_x", "--recipient", "mem_x", "--predecessor", "del_x",
-		"--delivery-method", "fixture/queue", "--contract-version", "1",
-		"--delivery-arguments", `{"large":9223372036854775807,"nested":{"ok":true}}`})
-	if err != nil {
-		t.Fatal(err)
+func TestRemovedSenderDeliveryOptionsAreRejected(t *testing.T) {
+	for _, extra := range [][]string{
+		{"--importance", "high"}, {"--delivery-method", "queue"}, {"--contract-version", "1"},
+		{"--delivery-arguments", "{}"}, {"--delivery-arguments-file", "args.json"},
+		{"--allow-offline-agent"}, {"--correlation-id", "correlation"},
+	} {
+		args := append([]string{"send", "--channel", "chn_x", "--to", "mem_x", "--text", "hello"}, extra...)
+		if _, err := parseChat(args); err == nil {
+			t.Fatalf("superseded sender option accepted: %v", extra)
+		}
 	}
-	value, err := readDeliveryArguments(inline, strings.NewReader(""))
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, _ := json.Marshal(value)
-	if !bytes.Contains(encoded, []byte("9223372036854775807")) {
-		t.Fatalf("large integer lost precision: %s", encoded)
-	}
-
-	stdin, err := parseChat([]string{"redeliver", "msg_x", "--recipient", "mem_x", "--predecessor", "del_x",
-		"--delivery-method", "fixture/queue", "--contract-version", "1", "--delivery-arguments-file", "-"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if value, err := readDeliveryArguments(stdin, strings.NewReader(`{"stdin":true}`)); err != nil || value["stdin"] != true {
-		t.Fatalf("stdin arguments=%#v err=%v", value, err)
-	}
-
-	path := filepath.Join(t.TempDir(), "arguments.json")
-	if err := os.WriteFile(path, []byte(`{"file":"ok"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fileOptions, err := parseChat([]string{"redeliver", "msg_x", "--recipient", "mem_x", "--predecessor", "del_x",
-		"--delivery-method", "fixture/queue", "--contract-version", "1", "--delivery-arguments-file", path})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if value, err := readDeliveryArguments(fileOptions, strings.NewReader("")); err != nil || value["file"] != "ok" {
-		t.Fatalf("file arguments=%#v err=%v", value, err)
-	}
-
-	for _, raw := range []string{`[]`, `null`, `{"a":1} trailing`, `{"a":1,"a":2}`, `{"nested":{"a":1,"a":2}}`, `{"too_large":"` + strings.Repeat("x", maxCLIDeliveryArguments) + `"}`} {
-		bad := inline
-		bad.values["delivery-arguments"] = []string{raw}
-		if _, err := readDeliveryArguments(bad, strings.NewReader("")); err == nil {
-			t.Errorf("invalid delivery arguments accepted: %.80q", raw)
+	for _, args := range [][]string{
+		{"send"}, {"send", "--channel", "chn_x", "--text", "hello"},
+		{"clear-queue"}, {"clear-queue", "--recipient", "mem_x"},
+	} {
+		options, err := parseChat(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := requireChatInputs(options); err == nil {
+			t.Fatalf("missing non-interactive input accepted: %v", args)
 		}
 	}
 }
@@ -264,12 +243,11 @@ func TestDeliveryClientURLRetryAndRequestShape(t *testing.T) {
 	}
 
 	transport = &deliveryRecordingTransport{failFirst: true, responses: []string{
-		`{"delivery":{"id":"del_x","method_id":"fixture/queue","contract_version":1,"state":"pending","revision":1,"recipient_member_id":"mem_x"},"idempotency_replayed":true}`,
+		`{"delivery":{"id":"del_x","priority":"priority","state":"pending","revision":1,"recipient_member_id":"mem_x"},"idempotency_replayed":true}`,
 	}}
 	client = &chatAPIClient{http: &http.Client{Transport: transport}}
 	redeliver, err := parseChat([]string{"redeliver", "msg_a/b", "--recipient", "mem_x", "--predecessor", "del_x",
-		"--delivery-method", "fixture/queue", "--contract-version", "1",
-		"--delivery-arguments", `{"sequence":9223372036854775807}`})
+		"--priority", "priority"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +257,7 @@ func TestDeliveryClientURLRetryAndRequestShape(t *testing.T) {
 	}
 	if len(transport.keys) != 2 || transport.keys[0] == "" || transport.keys[0] != transport.keys[1] ||
 		result["idempotency_key"] != transport.keys[0] || transport.paths[1] != "/v1/messages/msg_a%2Fb/deliveries" ||
-		!bytes.Contains(transport.bodies[1], []byte("9223372036854775807")) {
+		!bytes.Contains(transport.bodies[1], []byte(`"priority":"priority"`)) || bytes.Contains(transport.bodies[1], []byte(`"method"`)) {
 		t.Fatalf("redelivery calls=%d keys=%v paths=%v bodies=%s result=%#v",
 			transport.calls, transport.keys, transport.paths, transport.bodies, result)
 	}
@@ -316,26 +294,26 @@ func (transport *deliveryRecordingTransport) RoundTrip(request *http.Request) (*
 }
 
 func TestDeliveryHumanAndJSONOutput(t *testing.T) {
-	delivery := map[string]any{"id": "del_x", "method_id": "fixture/queue", "contract_version": json.Number("1"),
-		"state": "failed", "revision": json.Number("3"), "recipient_member_id": "mem_x", "terminal_code": "no_effect"}
+	delivery := map[string]any{"id": "del_x", "priority": "normal",
+		"state": "failed", "revision": json.Number("3"), "recipient_member_id": "mem_x", "reason": map[string]any{"code": "no_effect", "summary": "Not accepted"}}
 	var human bytes.Buffer
 	if err := writeChatOutput(&human, "delivery", delivery, false); err != nil ||
-		!strings.Contains(human.String(), "fixture/queue/1 state=failed") || !strings.Contains(human.String(), "code=no_effect") {
+		!strings.Contains(human.String(), "priority=normal state=failed") || !strings.Contains(human.String(), "reason=no_effect: Not accepted") {
 		t.Fatalf("human delivery=%q err=%v", human.String(), err)
 	}
 	human.Reset()
 	send := map[string]any{"message": map[string]any{"id": "msg_x", "accepted_sequence": json.Number("7")},
-		"idempotency_key": "key", "initial_deliveries": []any{map[string]any{
-			"id": "del_x", "method_id": "fixture/queue", "contract_version": json.Number("1"),
-			"initial_state": "pending", "recipient_member_id": "mem_x",
+		"idempotency_key": "key", "recipient_results": []any{map[string]any{
+			"delivery_id": "del_x", "queue_location": "teamup", "disposition": "queued", "recipient_member_id": "mem_x",
+			"recipient": map[string]any{"status": "offline", "delivery_paused": true},
 		}}}
 	if err := writeChatOutput(&human, "send", send, false); err != nil ||
-		!strings.Contains(human.String(), "del_x fixture/queue/1 state=pending") {
+		!strings.Contains(human.String(), "mem_x: queued (status=offline; paused=true; queue=teamup)") {
 		t.Fatalf("human send=%q err=%v", human.String(), err)
 	}
 	human.Reset()
-	send["initial_deliveries"] = []any{}
-	if err := writeChatOutput(&human, "send", send, false); err != nil || !strings.Contains(human.String(), "inbox delivery only") {
+	send["recipient_results"] = []any{map[string]any{"recipient_member_id": "mem_h", "disposition": "inbox", "recipient": map[string]any{"status": "offline", "delivery_paused": false}}}
+	if err := writeChatOutput(&human, "send", send, false); err != nil || !strings.Contains(human.String(), "mem_h: inbox") {
 		t.Fatalf("inbox-only send=%q err=%v", human.String(), err)
 	}
 	var jsonOutput bytes.Buffer
@@ -455,6 +433,9 @@ type recordingTransport struct {
 }
 
 func (transport *recordingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Method == http.MethodGet && request.URL.Path == "/v1/snapshot" {
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"send_wait_timeout_ms":20000}`))}, nil
+	}
 	transport.calls++
 	transport.keys = append(transport.keys, request.Header.Get("Idempotency-Key"))
 	body, _ := io.ReadAll(request.Body)
@@ -612,7 +593,7 @@ func TestContextualHelp(t *testing.T) {
 		},
 		{
 			args:     []string{"help", "chat", "send"},
-			want:     []string{"teamup chat send", "--delivery-method ID", "--allow-offline-agent"},
+			want:     []string{"teamup chat send", "--priority normal|priority", "Offline and paused"},
 			wantCode: ExitOK,
 		},
 		{
