@@ -37,12 +37,18 @@ func InspectOwnedConfig(projectRoot string) (OwnedInventory, error) {
 	allowedDirs := map[string]bool{root: true}
 	activeDirs := map[string]bool{}
 	defaultsFiles := map[string]string{}
+	stageModes := map[string]os.FileMode{}
 	knownIDs := map[string]bool{}
 	for id := range selected.Plugins {
 		knownIDs[id] = true
+		activeDirs[filepath.Join(root, id, "active")] = true
 	}
 	for _, receipt := range ledger.Bundles {
 		knownIDs[receipt.PluginID] = true
+	}
+	for id := range ledger.ConfigOwners {
+		knownIDs[id] = true
+		activeDirs[filepath.Join(root, id, "active")] = true
 	}
 	for id := range knownIDs {
 		if err := plugins.ValidatePluginID(id); err != nil {
@@ -52,8 +58,9 @@ func InspectOwnedConfig(projectRoot string) (OwnedInventory, error) {
 		active := filepath.Join(idDir, "active")
 		allowedDirs[idDir] = true
 		allowedDirs[filepath.Join(idDir, "defaults")] = true
-		allowedDirs[active] = true
-		activeDirs[active] = true
+		if activeDirs[active] {
+			allowedDirs[active] = true
+		}
 	}
 	for _, receipt := range ledger.Bundles {
 		defaultsRel := "config-defaults"
@@ -79,6 +86,35 @@ func InspectOwnedConfig(projectRoot string) (OwnedInventory, error) {
 			if strings.HasPrefix(rel, defaultsRel+string(filepath.Separator)) {
 				child := strings.TrimPrefix(rel, defaultsRel+string(filepath.Separator))
 				defaultsFiles[filepath.Join(candidate, child)] = file.SHA256
+			}
+		}
+		files, dirs := configReceiptTree(receipt)
+		stages := []ownedStage{
+			{path: configCandidateStagePath(projectRoot, receipt), files: files, dirs: dirs,
+				fileModes: func(bundleFile) map[os.FileMode]bool { return map[os.FileMode]bool{0o400: true} }},
+			{path: configActiveStagePath(projectRoot, receipt), files: files, dirs: dirs,
+				fileModes: func(bundleFile) map[os.FileMode]bool { return map[os.FileMode]bool{0o600: true} }},
+		}
+		for _, stage := range stages {
+			inspected, present, err := inspectOwnedStage(stage)
+			if err != nil {
+				return OwnedInventory{}, fmt.Errorf("plugin config stage differs from ledger: %w", err)
+			}
+			if !present {
+				continue
+			}
+			allowedDirs[stage.path] = true
+			for _, dir := range inspected.dirs {
+				allowedDirs[dir] = true
+			}
+			for _, path := range inspected.files {
+				rel, _ := filepath.Rel(stage.path, path)
+				defaultsFiles[path] = files[rel].SHA256
+				if strings.Contains(filepath.Base(stage.path), ".active-") {
+					stageModes[path] = 0o600
+				} else {
+					stageModes[path] = 0o400
+				}
 			}
 		}
 	}
@@ -136,7 +172,11 @@ func InspectOwnedConfig(projectRoot string) (OwnedInventory, error) {
 			return err
 		}
 		if expected, ok := defaultsFiles[path]; ok {
-			if info.Mode().Perm() != 0o400 || hash != expected {
+			expectedMode := os.FileMode(0o400)
+			if mode, staged := stageModes[path]; staged {
+				expectedMode = mode
+			}
+			if info.Mode().Perm() != expectedMode || hash != expected {
 				return fmt.Errorf("plugin config default differs from installed bundle: %s", path)
 			}
 		} else if withinActiveTree(path, activeDirs) {

@@ -210,6 +210,16 @@ func TestOwnershipLedgerRejectsMissingLedgerWithUnknownStore(t *testing.T) {
 	}
 }
 
+func TestOwnershipLedgerRejectsPreviousSchemaWithoutMigration(t *testing.T) {
+	root := testProject(t)
+	if err := os.WriteFile(ledgerPath(root), []byte("{\"format_version\":1,\"bundles\":{},\"config_owners\":null}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := readLedger(root); err == nil || !strings.Contains(err.Error(), "invalid plugin bundle ledger") {
+		t.Fatalf("previous ledger schema accepted: %v", err)
+	}
+}
+
 func TestPluginConfigDefaultsBootstrapAndPreserveActiveAcrossSelections(t *testing.T) {
 	root := testProject(t)
 	first := testBundle(t, "1.0.0")

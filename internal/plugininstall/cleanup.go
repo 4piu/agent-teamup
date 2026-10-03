@@ -59,9 +59,12 @@ func cleanupSupersededLocked(ctx context.Context, projectRoot, descriptorPath, s
 		if err != nil {
 			return err
 		}
-		stages, stageProblems := cleanupInstallStages(projectRoot)
+		stages, err := recoverOwnedStages(projectRoot, ledger)
+		if err != nil {
+			result.Problems = append(result.Problems, fmt.Sprintf("interrupted plugin publication retained: %v", err))
+			return nil
+		}
 		result.StagesRemoved = stages
-		result.Problems = append(result.Problems, stageProblems...)
 		result.Deferred = serverCleanupBarrier(descriptorPath, socketPath)
 		if result.Deferred != "" {
 			return nil
@@ -76,18 +79,37 @@ func cleanupSupersededLocked(ctx context.Context, projectRoot, descriptorPath, s
 			selected[filepath.Clean(strings.TrimPrefix(pin.Manifest, ".teamup"+string(filepath.Separator)))] = true
 		}
 		changed := false
+		var removable []string
 		for _, key := range keys {
 			if selected[filepath.Join(key, "manifest.json")] {
 				continue
 			}
 			receipt := ledger.Bundles[key]
+			if err := verifyOwnedBundleRemoval(projectRoot, key, receipt); err != nil {
+				result.Problems = append(result.Problems, fmt.Sprintf("%s: %v", key, err))
+				return nil
+			}
+			removable = append(removable, key)
+		}
+		for _, key := range removable {
+			receipt := ledger.Bundles[key]
 			if err := removeOwnedBundle(projectRoot, key, receipt); err != nil {
 				result.Problems = append(result.Problems, fmt.Sprintf("%s: %v", key, err))
-				continue
+				return nil
 			}
 			delete(ledger.Bundles, key)
 			changed = true
 			result.Removed = append(result.Removed, key)
+		}
+		for id := range ledger.ConfigOwners {
+			active := filepath.Join(projectRoot, ".teamup", "plugin-config", id, "active")
+			if _, err := os.Lstat(active); errors.Is(err, os.ErrNotExist) {
+				delete(ledger.ConfigOwners, id)
+				changed = true
+			} else if err != nil {
+				result.Problems = append(result.Problems, fmt.Sprintf("inspect owned active config %s: %v", id, err))
+				return nil
+			}
 		}
 		if changed {
 			if err := writeLedger(projectRoot, ledger); err != nil {
@@ -99,98 +121,119 @@ func cleanupSupersededLocked(ctx context.Context, projectRoot, descriptorPath, s
 	return result, err
 }
 
-// InstallBundle holds the lifecycle lock from before it creates an .install-
-// stage until that stage is either published or removed. Therefore any stage
-// found under this lock is abandoned. Download and package stages are guarded
-// by the separate acquisition lock and are not touched here.
-func cleanupInstallStages(root string) ([]string, []string) {
-	store := filepath.Join(root, ".teamup", "plugins")
-	entries, err := os.ReadDir(store)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, []string{fmt.Sprintf("inspect install stages: %v", err)}
-	}
-	var removed, problems []string
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasPrefix(name, ".install-") {
-			continue
-		}
-		if !validInstallStageName(name) {
-			problems = append(problems, fmt.Sprintf("unrecognized install stage name %q retained", name))
-			continue
-		}
-		path := filepath.Join(store, name)
-		files, dirs, err := inspectInstallStage(path)
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("install stage %q retained: %v", name, err))
-			continue
-		}
-		for _, file := range files {
-			if err = os.Remove(file); err != nil {
-				break
-			}
-		}
-		if err == nil {
-			sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
-			for _, dir := range dirs {
-				if err = os.Remove(dir); err != nil {
-					break
+type ownedStage struct {
+	path      string
+	files     map[string]bundleFile
+	dirs      []string
+	fileModes func(bundleFile) map[os.FileMode]bool
+}
+
+type inspectedStage struct {
+	stage ownedStage
+	files []string
+	dirs  []string
+}
+
+// recoverOwnedStages removes only exact stage paths derived from durable
+// receipts. It first validates every present stage and rejects any unrecorded
+// stage name, so one unknown member cannot cause a misleading partial cleanup.
+func recoverOwnedStages(root string, ledger bundleLedger) ([]string, error) {
+	expected := map[string]ownedStage{}
+	for _, receipt := range ledger.Bundles {
+		bundle := ownedStage{path: bundleStagePath(root, receipt), files: receipt.Files, dirs: receipt.Directories,
+			fileModes: func(file bundleFile) map[os.FileMode]bool {
+				if file.Executable {
+					return map[os.FileMode]bool{0o700: true, 0o500: true}
 				}
-			}
-		}
-		if err == nil {
-			err = os.Remove(path)
-		}
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("install stage %q removal incomplete: %v", name, err))
+				return map[os.FileMode]bool{0o600: true, 0o400: true}
+			}}
+		expected[bundle.path] = bundle
+		if !hasConfigDefaults(receipt) {
 			continue
 		}
-		removed = append(removed, name)
+		files, dirs := configReceiptTree(receipt)
+		candidate := ownedStage{path: configCandidateStagePath(root, receipt), files: files, dirs: dirs,
+			fileModes: func(bundleFile) map[os.FileMode]bool { return map[os.FileMode]bool{0o400: true} }}
+		active := ownedStage{path: configActiveStagePath(root, receipt), files: files, dirs: dirs,
+			fileModes: func(bundleFile) map[os.FileMode]bool { return map[os.FileMode]bool{0o600: true} }}
+		expected[candidate.path], expected[active.path] = candidate, active
 	}
-	return removed, problems
-}
-
-func validInstallStageName(name string) bool {
-	suffix, ok := strings.CutPrefix(name, ".install-")
-	if !ok || len(suffix) < 6 {
-		return false
+	if unknown, err := findUnknownPublicationStages(root, expected); err != nil {
+		return nil, err
+	} else if len(unknown) != 0 {
+		return nil, fmt.Errorf("unrecorded publication stage %s", strings.Join(unknown, ", "))
 	}
-	for _, char := range suffix {
-		if !((char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9')) {
-			return false
+	paths := make([]string, 0, len(expected))
+	for path := range expected {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	inspected := make([]inspectedStage, 0, len(paths))
+	for _, path := range paths {
+		stage, present, err := inspectOwnedStage(expected[path])
+		if err != nil {
+			return nil, fmt.Errorf("stage %s retained: %w", path, err)
+		}
+		if present {
+			inspected = append(inspected, stage)
 		}
 	}
-	return true
+	removed := make([]string, 0, len(inspected))
+	for _, stage := range inspected {
+		for _, file := range stage.files {
+			if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return removed, fmt.Errorf("remove verified stage file %s: %w", file, err)
+			}
+		}
+		sort.Slice(stage.dirs, func(i, j int) bool { return len(stage.dirs[i]) > len(stage.dirs[j]) })
+		for _, dir := range stage.dirs {
+			if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return removed, fmt.Errorf("remove verified stage directory %s: %w", dir, err)
+			}
+		}
+		if err := os.Remove(stage.stage.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return removed, fmt.Errorf("remove verified stage %s: %w", stage.stage.path, err)
+		}
+		rel, _ := filepath.Rel(filepath.Join(root, ".teamup"), stage.stage.path)
+		removed = append(removed, rel)
+	}
+	return removed, nil
 }
 
-func inspectInstallStage(root string) ([]string, []string, error) {
-	files, dirs := []string{}, []string{}
-	var total int64
-	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+func inspectOwnedStage(stage ownedStage) (inspectedStage, bool, error) {
+	if _, err := os.Lstat(stage.path); errors.Is(err, os.ErrNotExist) {
+		return inspectedStage{}, false, nil
+	} else if err != nil {
+		return inspectedStage{}, false, err
+	}
+	allowedDirs := map[string]bool{".": true}
+	for _, dir := range stage.dirs {
+		allowedDirs[dir] = true
+	}
+	result := inspectedStage{stage: stage}
+	err := filepath.WalkDir(stage.path, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
+		rel, err := filepath.Rel(stage.path, path)
+		if err != nil {
+			return err
+		}
 		if entry.IsDir() {
-			if len(dirs) >= maxBundleFiles || strings.Count(strings.TrimPrefix(path, root), string(filepath.Separator)) > 16 {
-				return errors.New("stage directory count or depth exceeds bundle limit")
+			if !allowedDirs[rel] {
+				return fmt.Errorf("unrecorded directory %s", rel)
 			}
-			if err := checkDirectory(path); err != nil {
+			if err := checkPrivateConfigDirectory(path); err != nil {
 				return err
 			}
-			info, err := entry.Info()
-			if err != nil {
-				return err
-			}
-			if info.Mode().Perm() != 0o700 {
-				return fmt.Errorf("stage directory mode changed: %s", path)
-			}
-			if path != root {
-				dirs = append(dirs, path)
+			if rel != "." {
+				result.dirs = append(result.dirs, path)
 			}
 			return nil
+		}
+		receipt, ok := stage.files[rel]
+		if !ok {
+			return fmt.Errorf("unrecorded file %s", rel)
 		}
 		if err := checkRegular(path); err != nil {
 			return err
@@ -201,19 +244,73 @@ func inspectInstallStage(root string) ([]string, []string, error) {
 		}
 		stat, ok := info.Sys().(*syscall.Stat_t)
 		if !ok || stat.Nlink != 1 {
-			return fmt.Errorf("stage file has multiple links: %s", path)
+			return fmt.Errorf("file has multiple links: %s", rel)
 		}
-		if mode := info.Mode().Perm(); mode != 0o400 && mode != 0o500 && mode != 0o600 && mode != 0o700 {
-			return fmt.Errorf("stage file mode changed: %s", path)
+		if !stage.fileModes(receipt)[info.Mode().Perm()] {
+			return fmt.Errorf("file mode changed: %s", rel)
 		}
-		files = append(files, path)
-		total += info.Size()
-		if len(files) > maxBundleFiles || total > maxBundleBytes {
-			return errors.New("stage exceeds bundle size or file limit")
+		digest, err := toolchain.SHA256File(path)
+		if err != nil || digest != receipt.SHA256 {
+			return fmt.Errorf("file content changed: %s", rel)
 		}
+		result.files = append(result.files, path)
 		return nil
 	})
-	return files, dirs, err
+	return result, true, err
+}
+
+func verifyCompleteOwnedStage(stage ownedStage) error {
+	inspected, present, err := inspectOwnedStage(stage)
+	if err != nil {
+		return err
+	}
+	if !present || len(inspected.files) != len(stage.files) || len(inspected.dirs) != len(stage.dirs) {
+		return errors.New("publication stage is incomplete")
+	}
+	return nil
+}
+
+func findUnknownPublicationStages(root string, expected map[string]ownedStage) ([]string, error) {
+	var unknown []string
+	pluginsRoot := filepath.Join(root, ".teamup", "plugins")
+	if err := findUnknownStageChildren(root, pluginsRoot, ".install-", expected, &unknown); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	configRoot := filepath.Join(root, ".teamup", "plugin-config")
+	ids, err := os.ReadDir(configRoot)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for _, id := range ids {
+		idDir := filepath.Join(configRoot, id.Name())
+		if err := findUnknownStageChildren(root, idDir, ".active-", expected, &unknown); err != nil {
+			return nil, err
+		}
+		if err := findUnknownStageChildren(root, filepath.Join(idDir, "defaults"), ".candidate-", expected, &unknown); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	sort.Strings(unknown)
+	return unknown, nil
+}
+
+func findUnknownStageChildren(root, directory, prefix string, expected map[string]ownedStage, unknown *[]string) error {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), prefix) {
+			continue
+		}
+		path := filepath.Join(directory, entry.Name())
+		if _, ok := expected[path]; ok {
+			continue
+		}
+		rel, _ := filepath.Rel(filepath.Join(root, ".teamup"), path)
+		*unknown = append(*unknown, rel)
+	}
+	return nil
 }
 
 // A valid live process is conservatively a barrier even if health is down or
@@ -254,28 +351,44 @@ func endpointCleanupBarrier(socketPath string) string {
 }
 
 func removeOwnedBundle(root, key string, receipt bundleReceipt) error {
-	bundle := filepath.Join(root, ".teamup", key)
-	if err := verifyReceiptTree(bundle, receipt.Files, receipt.Directories); err != nil {
-		return fmt.Errorf("bundle differs from installer receipt: %w", err)
+	if err := verifyOwnedBundleRemoval(root, key, receipt); err != nil {
+		return err
 	}
+	bundle := filepath.Join(root, ".teamup", key)
 	// A packaged default candidate is immutable and independently inventoried.
 	// Never touch the mutable active configuration tree.
 	if hasConfigDefaults(receipt) {
 		candidate := filepath.Join(root, ".teamup", "plugin-config", receipt.PluginID, "defaults", receipt.Version+"-"+receipt.Digest)
 		files, dirs := configReceiptTree(receipt)
-		if err := verifyReceiptTree(candidate, files, dirs); err != nil {
-			return fmt.Errorf("config default candidate differs from installer receipt: %w", err)
-		}
 		if err := removeReceiptTree(candidate, files, dirs); err != nil {
 			return fmt.Errorf("remove config default candidate: %w", err)
 		}
-		_ = os.Remove(filepath.Dir(candidate)) // retain nonempty/user-owned siblings
+		defaults := filepath.Dir(candidate)
+		idDir := filepath.Dir(defaults)
+		_ = os.Remove(defaults) // retain nonempty/user-owned siblings
+		_ = os.Remove(idDir)    // active or unknown contents keep their parent
+		_ = os.Remove(filepath.Dir(idDir))
 	}
 	if err := removeReceiptTree(bundle, receipt.Files, receipt.Directories); err != nil {
 		return fmt.Errorf("remove bundle: %w", err)
 	}
 	_ = os.Remove(filepath.Dir(bundle))
 	_ = os.Remove(filepath.Dir(filepath.Dir(bundle)))
+	return nil
+}
+
+func verifyOwnedBundleRemoval(root, key string, receipt bundleReceipt) error {
+	bundle := filepath.Join(root, ".teamup", key)
+	if err := verifyReceiptTree(bundle, receipt.Files, receipt.Directories); err != nil {
+		return fmt.Errorf("bundle differs from installer receipt: %w", err)
+	}
+	if hasConfigDefaults(receipt) {
+		candidate := configCandidatePath(root, receipt)
+		files, dirs := configReceiptTree(receipt)
+		if err := verifyReceiptTree(candidate, files, dirs); err != nil {
+			return fmt.Errorf("config default candidate differs from installer receipt: %w", err)
+		}
+	}
 	return nil
 }
 

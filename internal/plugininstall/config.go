@@ -14,92 +14,80 @@ import (
 )
 
 // installConfigDefaults publishes an immutable candidate and initializes the
-// mutable active directory once. The caller holds the toolchain lock and must
-// call the returned rollback if the selection transaction fails.
-func installConfigDefaults(ctx context.Context, projectRoot, bundle, pluginID, version, digest string) (func() error, error) {
+// mutable active directory once. The exact receipt is durable before this is
+// called, so interrupted stages and publications remain recoverable.
+func installConfigDefaults(ctx context.Context, projectRoot, bundle string, receipt bundleReceipt) error {
 	source := filepath.Join(bundle, "config-defaults")
 	if _, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
-		return func() error { return nil }, nil
+		return nil
 	} else if err != nil {
-		return nil, err
+		return err
 	}
 	if err := checkDirectory(source); err != nil {
-		return nil, fmt.Errorf("plugin config defaults: %w", err)
+		return fmt.Errorf("plugin config defaults: %w", err)
 	}
 	base := filepath.Join(projectRoot, ".teamup", "plugin-config")
-	idDir := filepath.Join(base, pluginID)
+	idDir := filepath.Join(base, receipt.PluginID)
 	defaults := filepath.Join(idDir, "defaults")
-	candidate := filepath.Join(defaults, version+"-"+digest)
+	candidate := configCandidatePath(projectRoot, receipt)
 	active := filepath.Join(idDir, "active")
-	createdDirs := []string{}
-	createdCandidate, createdActive := false, false
-	rollback := func() error {
-		var errs []error
-		if createdActive {
-			errs = append(errs, os.RemoveAll(active))
-		}
-		if createdCandidate {
-			errs = append(errs, os.RemoveAll(candidate))
-		}
-		for i := len(createdDirs) - 1; i >= 0; i-- {
-			if err := os.Remove(createdDirs[i]); err != nil && !errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, os.ErrNotExist) {
-				errs = append(errs, err)
-			}
-		}
-		return errors.Join(errs...)
-	}
-	fail := func(err error) (func() error, error) { return nil, errors.Join(err, rollback()) }
 	for _, dir := range []string{base, idDir, defaults} {
-		if err := os.Mkdir(dir, 0o700); err == nil {
-			createdDirs = append(createdDirs, dir)
-		} else if !errors.Is(err, os.ErrExist) {
-			return fail(err)
+		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
 		}
 		if err := checkPrivateConfigDirectory(dir); err != nil {
-			return fail(err)
+			return err
 		}
 	}
 	if _, err := os.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
-		stage, err := os.MkdirTemp(defaults, ".candidate-")
-		if err != nil {
-			return fail(err)
+		stage := configCandidateStagePath(projectRoot, receipt)
+		if err := os.Mkdir(stage, 0o700); err != nil {
+			return err
 		}
 		if err := copyConfigTree(ctx, source, stage, false); err != nil {
-			return fail(errors.Join(err, os.RemoveAll(stage)))
+			return err
+		}
+		files, dirs := configReceiptTree(receipt)
+		if err := verifyCompleteOwnedStage(ownedStage{path: stage, files: files, dirs: dirs,
+			fileModes: func(bundleFile) map[os.FileMode]bool { return map[os.FileMode]bool{0o400: true} }}); err != nil {
+			return fmt.Errorf("verify plugin config candidate stage: %w", err)
 		}
 		if err := unix.Renameat2(unix.AT_FDCWD, stage, unix.AT_FDCWD, candidate, unix.RENAME_NOREPLACE); err != nil {
-			return fail(errors.Join(err, os.RemoveAll(stage)))
+			return err
 		}
-		createdCandidate = true
 		if err := syncDirectory(defaults); err != nil {
-			return fail(err)
+			return err
 		}
 	} else if err != nil {
-		return fail(err)
+		return err
 	} else if err := verifyConfigCandidate(source, candidate); err != nil {
-		return fail(err)
+		return err
 	}
 	if _, err := os.Lstat(active); errors.Is(err, os.ErrNotExist) {
-		stage, err := os.MkdirTemp(idDir, ".active-")
-		if err != nil {
-			return fail(err)
+		stage := configActiveStagePath(projectRoot, receipt)
+		if err := os.Mkdir(stage, 0o700); err != nil {
+			return err
 		}
 		if err := copyConfigTree(ctx, candidate, stage, true); err != nil {
-			return fail(errors.Join(err, os.RemoveAll(stage)))
+			return err
+		}
+		files, dirs := configReceiptTree(receipt)
+		if err := verifyCompleteOwnedStage(ownedStage{path: stage, files: files, dirs: dirs,
+			fileModes: func(bundleFile) map[os.FileMode]bool { return map[os.FileMode]bool{0o600: true} }}); err != nil {
+			return fmt.Errorf("verify plugin active config stage: %w", err)
 		}
 		if err := unix.Renameat2(unix.AT_FDCWD, stage, unix.AT_FDCWD, active, unix.RENAME_NOREPLACE); err != nil {
-			return fail(errors.Join(err, os.RemoveAll(stage)))
+			return err
 		}
-		createdActive = true
 		if err := syncDirectory(idDir); err != nil {
-			return fail(err)
+			return err
 		}
 	} else if err != nil {
-		return fail(err)
+		return err
 	} else if err := checkPrivateConfigDirectory(active); err != nil {
-		return fail(err)
+		return err
 	}
-	return rollback, nil
+	return nil
 }
 
 func checkPrivateConfigDirectory(path string) error {

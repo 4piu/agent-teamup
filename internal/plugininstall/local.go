@@ -17,6 +17,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -105,45 +106,34 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	if err := ensurePrivateDirectory(pluginsRoot); err != nil {
 		return Result{}, err
 	}
-	stage, err := os.MkdirTemp(pluginsRoot, ".install-")
+	if err := validateBundleSource(ctx, source, executableRel); err != nil {
+		return Result{}, err
+	}
+	digest, err := toolchain.BundleDigest(source)
 	if err != nil {
 		return Result{}, err
 	}
-	defer os.RemoveAll(stage)
-	if err := copyBundle(ctx, source, stage, executableRel); err != nil {
-		return Result{}, err
-	}
-	for _, name := range []string{"manifest.json", executableRel, "THIRD_PARTY_NOTICES.txt"} {
-		if err := checkRegular(filepath.Join(stage, name)); err != nil {
-			return Result{}, fmt.Errorf("required plugin file %q: %w", name, err)
-		}
-	}
-	stagedManifest, err := plugins.LoadManifest(filepath.Join(stage, "manifest.json"))
-	if err != nil {
-		return Result{}, fmt.Errorf("validate copied plugin manifest: %w", err)
-	}
-	if stagedManifest.PluginID != manifest.PluginID || stagedManifest.PluginVersion != manifest.PluginVersion ||
-		stagedManifest.Entrypoint.Executable != filepath.Join(stage, executableRel) {
-		return Result{}, errors.New("copied plugin identity or executable changed")
-	}
-	digest, err := toolchain.BundleDigest(stage)
+	manifestSHA, err := toolchain.SHA256File(filepath.Join(source, "manifest.json"))
 	if err != nil {
 		return Result{}, err
 	}
-	manifestSHA, err := toolchain.SHA256File(filepath.Join(stage, "manifest.json"))
+	executableSHA, err := toolchain.SHA256File(filepath.Join(source, executableRel))
 	if err != nil {
 		return Result{}, err
 	}
-	executableSHA, err := toolchain.SHA256File(filepath.Join(stage, executableRel))
+	receipt, err := receiptFromBundle(source, manifest.PluginID, manifest.PluginVersion, digest, manifestSHA, executableRel, executableSHA)
 	if err != nil {
 		return Result{}, err
 	}
-	receipt, err := receiptFromBundle(stage, manifest.PluginID, manifest.PluginVersion, digest, manifestSHA, executableRel, executableSHA)
-	if err != nil {
-		return Result{}, err
+	// Re-read identity after hashing the complete source. A source that changes
+	// during acquisition is rejected again after the recorded copy is made.
+	validatedManifest, err := plugins.LoadManifest(filepath.Join(source, "manifest.json"))
+	if err != nil || validatedManifest.PluginID != manifest.PluginID || validatedManifest.PluginVersion != manifest.PluginVersion ||
+		validatedManifest.Entrypoint.Executable != filepath.Join(source, executableRel) {
+		return Result{}, errors.New("plugin source identity changed while it was inspected")
 	}
 	finalDir := filepath.Join(pluginsRoot, manifest.PluginID, manifest.PluginVersion, digest)
-	ledgerKey := filepath.Join("plugins", manifest.PluginID, manifest.PluginVersion, digest)
+	ledgerKey := bundleKey(receipt)
 	manifestRel := filepath.Join(".teamup", "plugins", manifest.PluginID, manifest.PluginVersion, digest, "manifest.json")
 	next := toolchain.Plugin{Source: sourceInfo.Kind, SourceRef: sourceInfo.Reference,
 		ArchiveSHA256: sourceInfo.ArchiveSHA256, Version: manifest.PluginVersion, Manifest: manifestRel,
@@ -156,7 +146,6 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 		return Result{}, fmt.Errorf("invalid plugin artifact source: %w", err)
 	}
 	result := Result{PluginID: manifest.PluginID, Version: manifest.PluginVersion, ManifestPath: filepath.Join(finalDir, "manifest.json"), Digest: digest}
-	var configRollback func() error
 	err = toolchain.Update(projectRoot, func(document *toolchain.Document) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -165,47 +154,49 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 		if err != nil {
 			return err
 		}
+		if _, err := recoverOwnedStages(projectRoot, ledger); err != nil {
+			return fmt.Errorf("recover interrupted plugin publication: %w", err)
+		}
 		if existing, ok := ledger.Bundles[ledgerKey]; ok && !reflect.DeepEqual(existing, receipt) {
 			return errors.New("managed plugin bundle conflicts with ownership ledger")
 		}
 		current, selected := document.Plugins[manifest.PluginID]
-		if selected && sameArtifact(current, next) {
-			if err := verifyExistingBundle(finalDir, digest, manifestSHA, executableRel, executableSHA); err != nil {
-				return err
-			}
-			configRollback, err = installConfigDefaults(ctx, projectRoot, finalDir, manifest.PluginID, manifest.PluginVersion, digest)
-			if err != nil {
-				return err
-			}
-			if _, ok := ledger.Bundles[ledgerKey]; !ok {
-				ledger.Bundles[ledgerKey] = receipt
-				if err := writeLedger(projectRoot, ledger); err != nil {
-					return err
-				}
-			}
-			result.Revision = current.Revision
-			return nil
-		}
-		if len(document.PluginRevisions) >= plugins.MaxRegistrations && document.PluginRevisions[manifest.PluginID] == 0 {
+		sameSelection := selected && sameArtifact(current, next)
+		if !sameSelection && len(document.PluginRevisions) >= plugins.MaxRegistrations && document.PluginRevisions[manifest.PluginID] == 0 {
 			return errors.New("project plugin revision history is full")
 		}
-		if len(document.Plugins) >= plugins.MaxRegistrations && !selected {
+		if !sameSelection && len(document.Plugins) >= plugins.MaxRegistrations && !selected {
 			return errors.New("project plugin selections are full")
 		}
 		previous := document.PluginRevisions[manifest.PluginID]
-		if previous == int64(^uint64(0)>>1) {
+		if !sameSelection && previous == int64(^uint64(0)>>1) {
 			return errors.New("plugin revision exhausted")
+		}
+		ledgerChanged := false
+		if _, recorded := ledger.Bundles[ledgerKey]; !recorded {
+			ledger.Bundles[ledgerKey] = receipt
+			ledgerChanged = true
+		}
+		if hasConfigDefaults(receipt) {
+			active := filepath.Join(projectRoot, ".teamup", "plugin-config", receipt.PluginID, "active")
+			if _, statErr := os.Lstat(active); errors.Is(statErr, os.ErrNotExist) {
+				if _, owned := ledger.ConfigOwners[receipt.PluginID]; !owned {
+					ledger.ConfigOwners[receipt.PluginID] = configOwnership{Active: filepath.Join("plugin-config", receipt.PluginID, "active")}
+					ledgerChanged = true
+				}
+			} else if statErr != nil {
+				return statErr
+			}
+		}
+		// The exact receipt (including prospective active-config ownership) is
+		// durable before any bundle or config stage is created.
+		if ledgerChanged {
+			if err := writeLedger(projectRoot, ledger); err != nil {
+				return err
+			}
 		}
 		idDir := filepath.Dir(filepath.Dir(finalDir))
 		versionDir := filepath.Dir(finalDir)
-		_, idStatErr := os.Lstat(idDir)
-		if idStatErr != nil && !errors.Is(idStatErr, os.ErrNotExist) {
-			return idStatErr
-		}
-		_, versionStatErr := os.Lstat(versionDir)
-		if versionStatErr != nil && !errors.Is(versionStatErr, os.ErrNotExist) {
-			return versionStatErr
-		}
 		if err := ensurePrivateDirectory(idDir); err != nil {
 			return err
 		}
@@ -218,41 +209,42 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 		if err := syncDirectory(pluginsRoot); err != nil {
 			return err
 		}
-		created := false
 		if _, err := os.Lstat(finalDir); errors.Is(err, os.ErrNotExist) {
+			stage := bundleStagePath(projectRoot, receipt)
+			if err := os.Mkdir(stage, 0o700); err != nil {
+				return err
+			}
+			if err := copyBundle(ctx, source, stage, executableRel); err != nil {
+				return err
+			}
+			copied, err := receiptFromBundle(stage, receipt.PluginID, receipt.Version, receipt.Digest,
+				receipt.ManifestSHA256, receipt.Executable, receipt.ExecutableSHA256)
+			if err != nil || !reflect.DeepEqual(copied, receipt) {
+				return errors.New("plugin source changed while it was copied")
+			}
 			if err := makeReadOnly(stage); err != nil {
 				return err
 			}
-			if err := os.Rename(stage, finalDir); err != nil {
+			if err := verifyExistingBundle(stage, digest, manifestSHA, executableRel, executableSHA); err != nil {
+				return fmt.Errorf("verify copied plugin bundle: %w", err)
+			}
+			if err := unix.Renameat2(unix.AT_FDCWD, stage, unix.AT_FDCWD, finalDir, unix.RENAME_NOREPLACE); err != nil {
 				return err
 			}
-			created = true
 			if err := syncDirectory(filepath.Dir(finalDir)); err != nil {
-				return errors.Join(err, cleanupNewBundle(finalDir, digest, manifestSHA, executableRel, executableSHA,
-					errors.Is(versionStatErr, os.ErrNotExist), errors.Is(idStatErr, os.ErrNotExist)))
+				return err
 			}
 		} else if err != nil {
 			return err
 		} else if err := verifyExistingBundle(finalDir, digest, manifestSHA, executableRel, executableSHA); err != nil {
 			return err
 		}
-		configRollback, err = installConfigDefaults(ctx, projectRoot, finalDir, manifest.PluginID, manifest.PluginVersion, digest)
-		if err != nil {
-			if created {
-				return errors.Join(err, cleanupNewBundle(finalDir, digest, manifestSHA, executableRel, executableSHA,
-					errors.Is(versionStatErr, os.ErrNotExist), errors.Is(idStatErr, os.ErrNotExist)))
-			}
+		if err := installConfigDefaults(ctx, projectRoot, finalDir, receipt); err != nil {
 			return err
 		}
-		if _, recorded := ledger.Bundles[ledgerKey]; !recorded {
-			ledger.Bundles[ledgerKey] = receipt
-			if err := writeLedger(projectRoot, ledger); err != nil {
-				if created {
-					return errors.Join(err, cleanupNewBundle(finalDir, digest, manifestSHA, executableRel, executableSHA,
-						errors.Is(versionStatErr, os.ErrNotExist), errors.Is(idStatErr, os.ErrNotExist)))
-				}
-				return err
-			}
+		if sameSelection {
+			result.Revision = current.Revision
+			return nil
 		}
 		if document.Plugins == nil {
 			document.Plugins = map[string]toolchain.Plugin{}
@@ -267,9 +259,6 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 		return nil
 	})
 	if err != nil {
-		if configRollback != nil {
-			err = errors.Join(err, configRollback())
-		}
 		return Result{}, err
 	}
 	return result, nil
@@ -330,6 +319,65 @@ func ensurePrivateDirectory(path string) error {
 	return checkDirectory(path)
 }
 
+// validateBundleSource applies the same ownership, link, mode, depth, and size
+// bounds as the copier without creating any project-local artifact. The exact
+// hashes are recorded only after this succeeds, and the copied tree is then
+// compared with that receipt to close source-mutation races.
+func validateBundleSource(ctx context.Context, source, executableRel string) error {
+	files, directories, total := 0, 0, int64(0)
+	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return checkDirectory(path)
+		}
+		if rel == ledgerName {
+			return errors.New("local plugin bundle contains reserved ownership filename")
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0o022 != 0 {
+			return fmt.Errorf("unsafe bundle member %q", rel)
+		}
+		if entry.IsDir() {
+			directories++
+			if directories > maxBundleFiles || strings.Count(rel, string(filepath.Separator)) >= 16 {
+				return errors.New("local plugin bundle exceeds directory-count or depth limit")
+			}
+			if (rel == "config-defaults" || strings.HasPrefix(rel, "config-defaults"+string(filepath.Separator))) && info.Mode().Perm() != 0o700 {
+				return fmt.Errorf("plugin config default directory must be private: %s", rel)
+			}
+			return nil
+		}
+		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || stat.Nlink != 1 {
+			return fmt.Errorf("bundle member %q must be a single-link regular file", rel)
+		}
+		files++
+		total += info.Size()
+		if files > maxBundleFiles || total > maxBundleBytes {
+			return errors.New("local plugin bundle exceeds size or file-count limit")
+		}
+		if rel == executableRel && info.Mode().Perm()&0o100 == 0 {
+			return errors.New("plugin executable is not executable")
+		}
+		if strings.HasPrefix(rel, "config-defaults"+string(filepath.Separator)) && info.Mode().Perm()&0o111 != 0 {
+			return fmt.Errorf("plugin config default must be nonexecutable: %s", rel)
+		}
+		return nil
+	})
+}
+
 func copyBundle(ctx context.Context, source, stage, executableRel string) error {
 	files, directories, total := 0, 0, int64(0)
 	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
@@ -344,7 +392,7 @@ func copyBundle(ctx context.Context, source, stage, executableRel string) error 
 			return err
 		}
 		if rel == "." {
-			return nil
+			return checkDirectory(path)
 		}
 		if rel == ledgerName {
 			return errors.New("local plugin bundle contains reserved ownership filename")
@@ -502,24 +550,4 @@ func verifyExistingBundle(path, digest, manifestSHA, executableRel, executableSH
 	}
 	_, err = plugins.LoadManifest(filepath.Join(path, "manifest.json"))
 	return err
-}
-
-func cleanupNewBundle(path, digest, manifestSHA, executableRel, executableSHA string, removeVersionDir, removeIDDir bool) error {
-	if err := verifyExistingBundle(path, digest, manifestSHA, executableRel, executableSHA); err != nil {
-		return fmt.Errorf("new plugin bundle changed before cleanup: %w", err)
-	}
-	if err := os.RemoveAll(path); err != nil {
-		return err
-	}
-	if removeVersionDir {
-		if err := os.Remove(filepath.Dir(path)); err != nil && !errors.Is(err, syscall.ENOTEMPTY) {
-			return err
-		}
-	}
-	if removeIDDir {
-		if err := os.Remove(filepath.Dir(filepath.Dir(path))); err != nil && !errors.Is(err, syscall.ENOTEMPTY) {
-			return err
-		}
-	}
-	return nil
 }

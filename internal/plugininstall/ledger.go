@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	ledgerFormatVersion = 1
+	ledgerFormatVersion = 2
 	maxLedgerBytes      = 8 << 20
 	ledgerName          = "plugin-bundles.json"
 )
@@ -38,8 +38,13 @@ type bundleReceipt struct {
 }
 
 type bundleLedger struct {
-	FormatVersion int                      `json:"format_version"`
-	Bundles       map[string]bundleReceipt `json:"bundles"`
+	FormatVersion int                        `json:"format_version"`
+	Bundles       map[string]bundleReceipt   `json:"bundles"`
+	ConfigOwners  map[string]configOwnership `json:"config_owners"`
+}
+
+type configOwnership struct {
+	Active string `json:"active"`
 }
 
 // OwnedBundle is one exact installer-owned artifact, whether selected or not.
@@ -63,8 +68,28 @@ type OwnedInventory struct {
 
 func ledgerPath(root string) string { return filepath.Join(root, ".teamup", ledgerName) }
 
+func bundleKey(receipt bundleReceipt) string {
+	return filepath.Join("plugins", receipt.PluginID, receipt.Version, receipt.Digest)
+}
+
+func bundleStagePath(root string, receipt bundleReceipt) string {
+	return filepath.Join(root, ".teamup", "plugins", ".install-"+receipt.Digest)
+}
+
+func configCandidatePath(root string, receipt bundleReceipt) string {
+	return filepath.Join(root, ".teamup", "plugin-config", receipt.PluginID, "defaults", receipt.Version+"-"+receipt.Digest)
+}
+
+func configCandidateStagePath(root string, receipt bundleReceipt) string {
+	return filepath.Join(root, ".teamup", "plugin-config", receipt.PluginID, "defaults", ".candidate-"+receipt.Digest)
+}
+
+func configActiveStagePath(root string, receipt bundleReceipt) string {
+	return filepath.Join(root, ".teamup", "plugin-config", receipt.PluginID, ".active-"+receipt.Digest)
+}
+
 func newLedger() bundleLedger {
-	return bundleLedger{FormatVersion: ledgerFormatVersion, Bundles: map[string]bundleReceipt{}}
+	return bundleLedger{FormatVersion: ledgerFormatVersion, Bundles: map[string]bundleReceipt{}, ConfigOwners: map[string]configOwnership{}}
 }
 
 func readLedger(root string) (bundleLedger, bool, error) {
@@ -142,8 +167,14 @@ func writeLedger(root string, ledger bundleLedger) error {
 }
 
 func validateLedger(ledger bundleLedger) error {
-	if ledger.FormatVersion != ledgerFormatVersion || ledger.Bundles == nil {
+	if ledger.FormatVersion != ledgerFormatVersion || ledger.Bundles == nil || ledger.ConfigOwners == nil {
 		return errors.New("invalid plugin bundle ledger format or size")
+	}
+	for id, owner := range ledger.ConfigOwners {
+		expected := filepath.Join("plugin-config", id, "active")
+		if plugins.ValidatePluginID(id) != nil || owner.Active != expected {
+			return fmt.Errorf("invalid plugin config ownership %q", id)
+		}
 	}
 	for key, receipt := range ledger.Bundles {
 		parts := strings.Split(key, string(filepath.Separator))
@@ -248,6 +279,7 @@ func InspectOwnedBundles(projectRoot string) (OwnedInventory, error) {
 	store := filepath.Join(projectRoot, ".teamup", "plugins")
 	allowedDirs := map[string]bool{store: true}
 	executableModes := map[string]bool{}
+	stageModes := map[string]map[os.FileMode]bool{}
 	for key, receipt := range ledger.Bundles {
 		bundle := filepath.Join(projectRoot, ".teamup", key)
 		idDir := filepath.Dir(filepath.Dir(bundle))
@@ -263,9 +295,28 @@ func InspectOwnedBundles(projectRoot string) (OwnedInventory, error) {
 			result.Files[absolute] = file.SHA256
 			executableModes[absolute] = file.Executable
 		}
-		result.Bundles = append(result.Bundles, OwnedBundle{Path: bundle, PluginID: receipt.PluginID,
-			Version: receipt.Version, Digest: receipt.Digest,
-			ManifestPath: filepath.Join(bundle, "manifest.json"), ExecutablePath: filepath.Join(bundle, receipt.Executable)})
+		stage := ownedStage{path: bundleStagePath(projectRoot, receipt), files: receipt.Files, dirs: receipt.Directories,
+			fileModes: func(file bundleFile) map[os.FileMode]bool {
+				if file.Executable {
+					return map[os.FileMode]bool{0o700: true, 0o500: true}
+				}
+				return map[os.FileMode]bool{0o600: true, 0o400: true}
+			}}
+		inspected, present, err := inspectOwnedStage(stage)
+		if err != nil {
+			return OwnedInventory{}, fmt.Errorf("managed plugin stage differs from ledger: %w", err)
+		}
+		if present {
+			allowedDirs[stage.path] = true
+			for _, dir := range inspected.dirs {
+				allowedDirs[dir] = true
+			}
+			for _, path := range inspected.files {
+				rel, _ := filepath.Rel(stage.path, path)
+				result.Files[path] = receipt.Files[rel].SHA256
+				stageModes[path] = stage.fileModes(receipt.Files[rel])
+			}
+		}
 	}
 	for dir := range allowedDirs {
 		if dir != store {
@@ -273,7 +324,6 @@ func InspectOwnedBundles(projectRoot string) (OwnedInventory, error) {
 		}
 	}
 	sort.Strings(result.Directories)
-	sort.Slice(result.Bundles, func(i, j int) bool { return result.Bundles[i].Path < result.Bundles[j].Path })
 	if _, err := os.Lstat(store); errors.Is(err, os.ErrNotExist) {
 		if exists && len(ledger.Bundles) != 0 {
 			return result, nil
@@ -304,10 +354,16 @@ func InspectOwnedBundles(projectRoot string) (OwnedInventory, error) {
 			return err
 		}
 		expectedMode := os.FileMode(0o400)
-		if executableModes[path] {
-			expectedMode = 0o500
+		validMode := false
+		if modes, staged := stageModes[path]; staged {
+			validMode = modes[info.Mode().Perm()]
+		} else {
+			if executableModes[path] {
+				expectedMode = 0o500
+			}
+			validMode = info.Mode().Perm() == expectedMode
 		}
-		if info.Mode().Perm() != expectedMode {
+		if !validMode {
 			return fmt.Errorf("managed plugin file has changed mode: %s", path)
 		}
 		actual, err := toolchain.SHA256File(path)
@@ -330,6 +386,11 @@ func InspectOwnedBundles(projectRoot string) (OwnedInventory, error) {
 	for key, receipt := range ledger.Bundles {
 		bundle := filepath.Join(projectRoot, ".teamup", key)
 		complete := true
+		if _, err := os.Lstat(bundle); errors.Is(err, os.ErrNotExist) {
+			complete = false
+		} else if err != nil {
+			return OwnedInventory{}, err
+		}
 		for rel := range receipt.Files {
 			if _, err := os.Lstat(filepath.Join(bundle, rel)); errors.Is(err, os.ErrNotExist) {
 				complete = false
@@ -350,6 +411,10 @@ func InspectOwnedBundles(projectRoot string) (OwnedInventory, error) {
 			manifest.Entrypoint.Executable != filepath.Join(bundle, receipt.Executable) {
 			return OwnedInventory{}, fmt.Errorf("managed plugin manifest differs from ledger: %s", bundle)
 		}
+		result.Bundles = append(result.Bundles, OwnedBundle{Path: bundle, PluginID: receipt.PluginID,
+			Version: receipt.Version, Digest: receipt.Digest,
+			ManifestPath: filepath.Join(bundle, "manifest.json"), ExecutablePath: filepath.Join(bundle, receipt.Executable)})
 	}
+	sort.Slice(result.Bundles, func(i, j int) bool { return result.Bundles[i].Path < result.Bundles[j].Path })
 	return result, nil
 }

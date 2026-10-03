@@ -59,6 +59,85 @@ func TestCleanupSupersededPreservesSelectionAndActiveConfig(t *testing.T) {
 	}
 }
 
+func TestCleanupRetainsOnlyPersistentActiveConfigOwnership(t *testing.T) {
+	root := testProject(t)
+	bundle := testBundle(t, "1.0.0")
+	writeTestDefaults(t, bundle, "packaged")
+	installed, err := InstallLocal(context.Background(), root, bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := toolchain.Update(root, func(document *toolchain.Document) error {
+		delete(document.Plugins, "fixture.service")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := CleanupSuperseded(context.Background(), root)
+	if err != nil || len(result.Problems) != 0 || len(result.Removed) != 1 {
+		t.Fatalf("cleanup = %#v, %v", result, err)
+	}
+	if _, err := os.Lstat(installed.ManifestPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unselected bundle remains: %v", err)
+	}
+	ledger, _, err := readLedger(root)
+	if err != nil || len(ledger.Bundles) != 0 || ledger.ConfigOwners["fixture.service"].Active != filepath.Join("plugin-config", "fixture.service", "active") {
+		t.Fatalf("persistent config ownership = %#v, %v", ledger, err)
+	}
+	bundles, err := InspectOwnedBundles(root)
+	if err != nil || len(bundles.Bundles) != 0 {
+		t.Fatalf("removed bundle reported usable: %#v, %v", bundles.Bundles, err)
+	}
+	config, err := InspectOwnedConfig(root)
+	if err != nil {
+		t.Fatalf("owned active config rejected: %v", err)
+	}
+	active := filepath.Join(root, ".teamup", "plugin-config", "fixture.service", "active", "nested", "settings.json")
+	if config.Files[active] == "" {
+		t.Fatalf("active config absent from inventory: %#v", config.Files)
+	}
+}
+
+func TestCleanupNeverClaimsOrRemovesPreexistingActiveConfig(t *testing.T) {
+	root := testProject(t)
+	active := filepath.Join(root, ".teamup", "plugin-config", "fixture.service", "active")
+	if err := os.MkdirAll(active, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	userFile := filepath.Join(active, "user.json")
+	if err := os.WriteFile(userFile, []byte("user-owned"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bundle := testBundle(t, "1.0.0")
+	writeTestDefaults(t, bundle, "packaged")
+	if _, err := InstallLocal(context.Background(), root, bundle); err != nil {
+		t.Fatal(err)
+	}
+	ledger, _, err := readLedger(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, claimed := ledger.ConfigOwners["fixture.service"]; claimed {
+		t.Fatal("preexisting active config was claimed by installer receipt")
+	}
+	if err := toolchain.Update(root, func(document *toolchain.Document) error {
+		delete(document.Plugins, "fixture.service")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := CleanupSuperseded(context.Background(), root)
+	if err != nil || len(result.Problems) != 0 || len(result.Removed) != 1 {
+		t.Fatalf("cleanup = %#v, %v", result, err)
+	}
+	if data, err := os.ReadFile(userFile); err != nil || string(data) != "user-owned" {
+		t.Fatalf("preexisting active config changed: %q, %v", data, err)
+	}
+	if _, err := InspectOwnedConfig(root); err == nil || !strings.Contains(err.Error(), "unrecorded plugin config directory") {
+		t.Fatalf("preexisting active config remained falsely owned: %v", err)
+	}
+}
+
 func TestCleanupSupersededDefersLiveOrUnknownRuntime(t *testing.T) {
 	root := testProject(t)
 	old, err := InstallLocal(context.Background(), root, testBundle(t, "1.0.0"))
@@ -239,35 +318,108 @@ func TestBundleLedgerAllowsRepeatedLocalRebuilds(t *testing.T) {
 	}
 }
 
-func TestCleanupInstallStagesKeepsUnexpectedMembers(t *testing.T) {
+func TestCleanupInstallStagesRequiresReceiptAndInspectsAllBeforeRemoval(t *testing.T) {
 	root := testProject(t)
+	bundle := testBundle(t, "1.0.0")
+	digest, err := toolchain.BundleDigest(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestSHA, err := toolchain.SHA256File(filepath.Join(bundle, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	executableSHA, err := toolchain.SHA256File(filepath.Join(bundle, "fixture-service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := receiptFromBundle(bundle, "fixture.service", "1.0.0", digest, manifestSHA, "fixture-service", executableSHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger := newLedger()
+	ledger.Bundles[bundleKey(receipt)] = receipt
+	if err := writeLedger(root, ledger); err != nil {
+		t.Fatal(err)
+	}
 	store := filepath.Join(root, ".teamup", "plugins")
 	if err := os.Mkdir(store, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	abandoned, err := os.MkdirTemp(store, ".install-")
+	abandoned := bundleStagePath(root, receipt)
+	if err := os.Mkdir(abandoned, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	license, err := os.ReadFile(filepath.Join(bundle, "LICENSE"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(abandoned, "partial"), []byte("staged"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(abandoned, "LICENSE"), license, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	unknown, err := os.MkdirTemp(store, ".install-")
-	if err != nil {
+	unknown := filepath.Join(store, ".install-unknown")
+	if err := os.Mkdir(unknown, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("elsewhere", filepath.Join(unknown, "unexpected-link")); err != nil {
 		t.Fatal(err)
 	}
 	result, err := CleanupSuperseded(context.Background(), root)
-	if err != nil || len(result.StagesRemoved) != 1 || len(result.Problems) != 1 {
+	if err != nil || len(result.StagesRemoved) != 0 || len(result.Problems) != 1 {
 		t.Fatalf("stage cleanup = %#v, %v", result, err)
 	}
-	if _, err := os.Lstat(abandoned); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("abandoned stage survived: %v", err)
+	if _, err := os.Lstat(filepath.Join(abandoned, "LICENSE")); err != nil {
+		t.Fatalf("proved stage was partially removed: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(unknown, "unexpected-link")); err != nil {
 		t.Fatalf("unexpected stage member removed: %v", err)
+	}
+	if err := os.Remove(filepath.Join(unknown, "unexpected-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(unknown); err != nil {
+		t.Fatal(err)
+	}
+	result, err = CleanupSuperseded(context.Background(), root)
+	if err != nil || len(result.StagesRemoved) != 1 || len(result.Problems) != 0 {
+		t.Fatalf("recorded stage recovery = %#v, %v", result, err)
+	}
+	if _, err := os.Lstat(abandoned); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("proved stage survived: %v", err)
+	}
+}
+
+func TestCleanupRetainsChangedRecordedStage(t *testing.T) {
+	root := testProject(t)
+	bundle := testBundle(t, "1.0.0")
+	receipt, err := testReceipt(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger := newLedger()
+	ledger.Bundles[bundleKey(receipt)] = receipt
+	if err := writeLedger(root, ledger); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, ".teamup", "plugins"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stage := bundleStagePath(root, receipt)
+	if err := os.Mkdir(stage, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	changed := filepath.Join(stage, "LICENSE")
+	// This is the byte shape a SIGKILL during io.CopyN can leave. It is also
+	// indistinguishable from a later user modification, so recovery retains it.
+	if err := os.WriteFile(changed, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err := CleanupSuperseded(context.Background(), root)
+	if err != nil || len(result.StagesRemoved) != 0 || len(result.Problems) != 1 || !strings.Contains(result.Problems[0], "content changed") {
+		t.Fatalf("changed stage cleanup = %#v, %v", result, err)
+	}
+	if data, err := os.ReadFile(changed); err != nil || string(data) != "fixture" {
+		t.Fatalf("changed stage member removed: %q, %v", data, err)
 	}
 }
 
