@@ -56,6 +56,11 @@ type startOptions struct {
 	idleGrace       time.Duration
 }
 
+type healthUnavailableError struct{ err error }
+
+func (err healthUnavailableError) Error() string { return err.err.Error() }
+func (err healthUnavailableError) Unwrap() error { return err.err }
+
 // Init creates or reuses the binding for path.
 func Init(ctx context.Context, path string) (project.Project, error) {
 	if path == "" {
@@ -189,7 +194,14 @@ func Down(ctx context.Context, start string, force bool) (Status, error) {
 		return Status{}, err
 	}
 	defer lock.Release()
-	status, descriptor, err := inspectDescriptorLocked(ctx, resolved, true)
+	var status Status
+	var descriptor *localruntime.Descriptor
+	healthAvailable := true
+	if force {
+		status, descriptor, healthAvailable, err = inspectForceDescriptorLocked(ctx, resolved)
+	} else {
+		status, descriptor, err = inspectDescriptorLocked(ctx, resolved, true)
+	}
 	if err != nil {
 		return Status{}, err
 	}
@@ -206,7 +218,12 @@ func Down(ctx context.Context, start string, force bool) (Status, error) {
 	if err := activator.Publish(*descriptor); err != nil {
 		return Status{}, err
 	}
-	requestErr := postControl(ctx, descriptor.SocketPath, "/control/shutdown", true)
+	var requestErr error
+	if healthAvailable {
+		requestErr = postControl(ctx, descriptor.SocketPath, "/control/shutdown", true)
+	} else {
+		requestErr = errors.New("live server health is unavailable")
+	}
 	if requestErr != nil && !force {
 		_ = activator.Publish(readyDescriptor)
 		return Status{}, requestErr
@@ -235,11 +252,65 @@ func Down(ctx context.Context, start string, force bool) (Status, error) {
 		for processMatches(*descriptor) && time.Now().Before(killDeadline) {
 			time.Sleep(10 * time.Millisecond)
 		}
+		if processMatches(*descriptor) {
+			return Status{}, errors.New("server process remained alive after forced termination")
+		}
 	}
 	if err := cleanupPublishedFiles(resolved.paths.SocketPath, resolved.paths.DescriptorPath); err != nil {
 		return Status{}, err
 	}
 	return statusUnlocked(resolved), nil
+}
+
+// inspectForceDescriptorLocked preserves descriptor, process-start and socket
+// ownership checks while allowing an explicitly forced shutdown to target a
+// verified process that cannot answer health. A server that does answer must
+// still match the descriptor identity exactly.
+func inspectForceDescriptorLocked(ctx context.Context, resolved resolvedProject) (Status, *localruntime.Descriptor, bool, error) {
+	base := statusUnlocked(resolved)
+	descriptor, err := localruntime.ReadDescriptor(resolved.paths.DescriptorPath)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) {
+		base.State = "not_running"
+		return base, nil, false, nil
+	}
+	if err != nil {
+		return Status{}, nil, false, err
+	}
+	if descriptor.ProjectID != resolved.project.Binding.ProjectID || descriptor.SocketPath != resolved.paths.SocketPath {
+		return Status{}, nil, false, errors.New("runtime descriptor does not match selected project paths")
+	}
+	if err := localruntime.ValidateLiveProcess(descriptor); err != nil {
+		return Status{}, nil, false, err
+	}
+	if err := validateSocket(descriptor.SocketPath); err != nil {
+		return Status{}, nil, false, fmt.Errorf("live server has unsafe socket: %w", err)
+	}
+	health, err := getHealth(ctx, descriptor.SocketPath)
+	if err != nil {
+		if ctx.Err() != nil {
+			return Status{}, nil, false, ctx.Err()
+		}
+		var unavailable healthUnavailableError
+		if !errors.As(err, &unavailable) {
+			return Status{}, nil, false, fmt.Errorf("live server returned invalid health: %w", err)
+		}
+		base.PID = descriptor.PID
+		base.ProcessStartTicks = descriptor.ProcessStartTicks
+		base.ProtocolVersion = descriptor.ProtocolVersion
+		base.SocketPath = descriptor.SocketPath
+		base.Compatibility = "compatible"
+		base.State = "stale"
+		return base, &descriptor, false, nil
+	}
+	if err := localruntime.ValidateHealthIdentity(descriptor, localruntime.HealthIdentity{
+		ProtocolVersion: health.ProtocolVersion,
+		ProjectID:       health.ProjectID,
+		InstanceNonce:   health.InstanceNonce,
+	}); err != nil {
+		return Status{}, nil, false, err
+	}
+	status := statusFrom(resolved, descriptor, health)
+	return status, &descriptor, true, nil
 }
 
 func resolve(ctx context.Context, start string) (resolvedProject, error) {
@@ -345,9 +416,7 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 	command.Stdin = nil
 	command.Stdout = nil
 	command.Stderr = nil
-	if options.foreground {
-		command.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
-	}
+	configureServerChildCommand(command, resolved.project.Root, options.foreground)
 	if err := command.Start(); err != nil {
 		return Status{}, nil, err
 	}
@@ -459,6 +528,15 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		return status, nil, nil
 	}
 	return status, command, nil
+}
+
+func configureServerChildCommand(command *exec.Cmd, workingDirectory string, foreground bool) {
+	command.Dir = workingDirectory
+	if foreground {
+		command.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
+		return
+	}
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
 
 func inspectLocked(ctx context.Context, resolved resolvedProject, cleanStale bool) (Status, error) {
@@ -621,7 +699,7 @@ func getHealth(ctx context.Context, socketPath string) (healthDocument, error) {
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return healthDocument{}, err
+		return healthDocument{}, healthUnavailableError{err: err}
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {

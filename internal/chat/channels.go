@@ -317,10 +317,22 @@ WHERE channel_id = ? AND revision = ?`,
 }
 
 func (r *Repository) GetChannelCohort(ctx context.Context, channelID string) ([]string, error) {
-	if _, err := r.GetChannel(ctx, channelID); err != nil {
+	return r.getChannelCohortSnapshot(ctx, channelID, nil)
+}
+
+func (r *Repository) getChannelCohortSnapshot(ctx context.Context, channelID string, afterChannel func()) ([]string, error) {
+	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
 		return nil, err
 	}
-	rows, err := r.store.DB().QueryContext(ctx, `SELECT member_id
+	defer tx.Rollback()
+	if _, err := getChannelTx(ctx, tx, channelID); err != nil {
+		return nil, err
+	}
+	if afterChannel != nil {
+		afterChannel()
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT member_id
 FROM channel_cohort_members WHERE channel_id = ? ORDER BY member_id`, channelID)
 	if err != nil {
 		return nil, fmt.Errorf("list channel cohort: %w", err)
@@ -337,7 +349,10 @@ FROM channel_cohort_members WHERE channel_id = ? ORDER BY member_id`, channelID)
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate channel cohort: %w", err)
 	}
-	return memberIDs, nil
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close channel cohort: %w", err)
+	}
+	return memberIDs, tx.Commit()
 }
 
 func (r *Repository) UpdateInstruction(

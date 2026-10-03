@@ -232,14 +232,12 @@ waitForStop:
 		case stopRequest = <-server.stop:
 			break waitForStop
 		case generation := <-server.idleFire:
-			server.mu.Lock()
-			idleStillApplies := server.idleExpiryAppliesLocked(generation)
-			if idleStillApplies {
-				server.idle = nil
-				server.idleDeadline = time.Time{}
+			idleStop, err := server.beginIdleDrain(generation)
+			if err != nil {
+				server.beginDrain()
+				break waitForStop
 			}
-			server.mu.Unlock()
-			if idleStillApplies {
+			if idleStop {
 				break waitForStop
 			}
 		case <-reaper.C:
@@ -559,19 +557,28 @@ func (server *childServer) healthReady(writer http.ResponseWriter, _ *http.Reque
 }
 
 func (server *childServer) manualHold(writer http.ResponseWriter, request *http.Request) {
-	if server.repository != nil && server.repository.IsDraining() {
-		http.Error(writer, "server is stopping", http.StatusServiceUnavailable)
-		return
+	admit := func() {
+		server.mu.Lock()
+		defer server.mu.Unlock()
+		server.manual = true
+		server.resetIdleLocked()
 	}
-	server.mu.Lock()
-	if server.draining {
+	if server.repository != nil {
+		if err := server.repository.AdmitRuntimeHold(admit); err != nil {
+			http.Error(writer, "server is stopping", http.StatusServiceUnavailable)
+			return
+		}
+	} else {
+		server.mu.Lock()
+		if server.draining {
+			server.mu.Unlock()
+			http.Error(writer, "server is stopping", http.StatusServiceUnavailable)
+			return
+		}
+		server.manual = true
+		server.resetIdleLocked()
 		server.mu.Unlock()
-		http.Error(writer, "server is stopping", http.StatusServiceUnavailable)
-		return
 	}
-	server.manual = true
-	server.resetIdleLocked()
-	server.mu.Unlock()
 	server.publishRuntime()
 	writeJSON(writer, map[string]bool{"manual_hold": true})
 }
@@ -592,19 +599,20 @@ func (server *childServer) testPresence(writer http.ResponseWriter, request *htt
 		http.Error(writer, "invalid active value", http.StatusBadRequest)
 		return
 	}
-	if server.repository != nil && server.repository.IsDraining() {
-		http.Error(writer, "server is stopping", http.StatusServiceUnavailable)
-		return
+	admit := func() {
+		server.mu.Lock()
+		defer server.mu.Unlock()
+		server.fixtureDemand = active
+		server.resetIdleLocked()
 	}
-	server.mu.Lock()
-	if server.draining {
-		server.mu.Unlock()
-		http.Error(writer, "server is stopping", http.StatusServiceUnavailable)
-		return
+	if server.repository != nil {
+		if err := server.repository.AdmitRuntimeHold(admit); err != nil {
+			http.Error(writer, "server is stopping", http.StatusServiceUnavailable)
+			return
+		}
+	} else {
+		admit()
 	}
-	server.fixtureDemand = active
-	server.resetIdleLocked()
-	server.mu.Unlock()
 	server.publishRuntime()
 	writeJSON(writer, map[string]bool{"presence_demand": active})
 }
@@ -658,7 +666,12 @@ func (server *childServer) refreshDemand() {
 	if server.repository == nil {
 		return
 	}
-	demand, err := server.repository.PresenceDemand(context.Background())
+	err := server.repository.RefreshPresenceDemand(context.Background(), func(demand bool) {
+		server.mu.Lock()
+		server.realDemand = demand
+		server.resetIdleLocked()
+		server.mu.Unlock()
+	})
 	if err != nil {
 		server.beginDrain()
 		select {
@@ -667,11 +680,30 @@ func (server *childServer) refreshDemand() {
 		}
 		return
 	}
-	server.mu.Lock()
-	server.realDemand = demand
-	server.resetIdleLocked()
-	server.mu.Unlock()
 	server.publishRuntime()
+}
+
+func (server *childServer) beginIdleDrain(generation uint64) (bool, error) {
+	if server.repository == nil {
+		return false, errors.New("idle drain requires a chat repository")
+	}
+	accepted, err := server.repository.BeginIdleDrain(context.Background(), func() bool {
+		server.mu.Lock()
+		defer server.mu.Unlock()
+		if !server.idleExpiryAppliesLocked(generation) {
+			return false
+		}
+		server.idle = nil
+		server.idleDeadline = time.Time{}
+		return true
+	})
+	if err != nil || !accepted {
+		return accepted, err
+	}
+	// BeginIdleDrain already closed repository mutation admission. Complete the
+	// runtime/plugin state transition after leaving the repository callback.
+	server.beginDrain()
+	return true, nil
 }
 
 func (server *childServer) isReady() bool {

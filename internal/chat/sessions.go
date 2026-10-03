@@ -247,10 +247,7 @@ func (r *Repository) ReapExpiredSessions(ctx context.Context) ([]session.Session
 	return expired, nil
 }
 
-// PresenceDemand reports whether this server instance currently has an
-// unexpired attached-human or agent session. Unattached operator sessions do
-// not keep an on-demand server alive.
-func (r *Repository) PresenceDemand(ctx context.Context) (bool, error) {
+func (r *Repository) presenceDemandLocked(ctx context.Context) (bool, error) {
 	var present bool
 	err := r.store.DB().QueryRowContext(ctx, `SELECT EXISTS(
 SELECT 1 FROM logical_sessions s
@@ -261,6 +258,53 @@ WHERE s.server_instance_id = ? AND s.status = 'active' AND s.expires_at_us > ?
 		return false, fmt.Errorf("read logical-session presence demand: %w", err)
 	}
 	return present, nil
+}
+
+// PresenceDemand reports whether this server instance currently has an
+// unexpired attached-human or agent session. Unattached operator sessions do
+// not keep an on-demand server alive.
+func (r *Repository) PresenceDemand(ctx context.Context) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.presenceDemandLocked(ctx)
+}
+
+// RefreshPresenceDemand samples durable presence and applies the sample while
+// holding the ordinary mutation gate. This prevents two concurrent refreshes
+// from publishing database samples in reverse mutation order. apply must not
+// call back into Repository.
+func (r *Repository) RefreshPresenceDemand(ctx context.Context, apply func(bool)) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	present, err := r.presenceDemandLocked(ctx)
+	if err != nil {
+		return err
+	}
+	apply(present)
+	return nil
+}
+
+// BeginIdleDrain closes ordinary mutation admission only when a fresh durable
+// presence read and the process-local idle predicate both still authorize it.
+// It provides the winning boundary between new attachment/manual-hold demand
+// and idle shutdown. eligible must not call back into Repository.
+func (r *Repository) BeginIdleDrain(ctx context.Context, eligible func() bool) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.drainRequested.Load() || r.draining {
+		return true, nil
+	}
+	present, err := r.presenceDemandLocked(ctx)
+	if err != nil {
+		return false, err
+	}
+	if present || !eligible() {
+		return false, nil
+	}
+	r.drainRequested.Store(true)
+	r.draining = true
+	r.notifyExecutionChanged()
+	return true, nil
 }
 
 // ShutdownSessions durably revokes every active logical session owned by this

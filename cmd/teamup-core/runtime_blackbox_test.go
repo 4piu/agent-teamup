@@ -45,6 +45,54 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	}
 	harness.deferDown(t, first)
 	harness.deferDown(t, second)
+
+	// A detached child owns a distinct session, so signalling the activating
+	// launcher's process group cannot stop the shared room. Launch
+	// from a nested directory at the same time to prove the child uses the
+	// resolved project root as its explicit working directory.
+	detached := harness.newProject(t, "detached-session")
+	nested := filepath.Join(detached, "nested")
+	if err := os.Mkdir(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	detachedCommand := exec.Command("sh", "-c", `"$1" server up -d && exec sleep 30`,
+		"runtime-detached-launcher", harness.projectBinary(detached))
+	detachedCommand.Dir = nested
+	detachedCommand.Env = append([]string{}, harness.env...)
+	detachedCommand.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var detachedOutput strings.Builder
+	detachedCommand.Stdout = &detachedOutput
+	detachedCommand.Stderr = &detachedOutput
+	if err := detachedCommand.Start(); err != nil {
+		t.Fatal(err)
+	}
+	launcherPID := detachedCommand.Process.Pid
+	launcherDone := false
+	t.Cleanup(func() {
+		if !launcherDone {
+			_ = syscall.Kill(-launcherPID, syscall.SIGKILL)
+		}
+	})
+	waitForState(t, harness, detached, "running")
+	detachedStatus := harness.mustRun(t, detached, "server", "status")
+	detachedPID := statusPID(t, detachedStatus)
+	if cwd, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", detachedPID)); err != nil || cwd != detached {
+		t.Fatalf("detached child cwd=%q err=%v, want %q", cwd, err, detached)
+	}
+	if err := syscall.Kill(-launcherPID, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	waitErr := detachedCommand.Wait()
+	launcherDone = true
+	if waitErr == nil {
+		t.Fatal("signalled detached launcher exited successfully")
+	}
+	time.Sleep(250 * time.Millisecond)
+	if after := harness.mustRun(t, detached, "server", "status"); statusPID(t, after) != detachedPID || statusField(after, "State") != "running" {
+		t.Fatalf("activator process-group signal stopped detached child: %s", after)
+	}
+	harness.deferDown(t, detached)
+
 	harness.mustRun(t, first, "server", "down")
 	secondAfterFirstStop := harness.mustRun(t, second, "server", "status")
 	if statusPID(t, secondAfterFirstStop) != secondPID {
@@ -101,6 +149,77 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	if recoveredPID == winnerPID {
 		t.Fatal("crashed server PID was reused as healthy")
 	}
+
+	hung := harness.newProject(t, "hung-force-down")
+	hungStatus := harness.mustRun(t, hung, "server", "up", "-d")
+	hungPID := statusPID(t, hungStatus)
+	hungTicks, err := localruntime.ProcessStartTicks(hungPID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(hungPID, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if ticks, tickErr := localruntime.ProcessStartTicks(hungPID); tickErr == nil && ticks == hungTicks {
+			_ = syscall.Kill(hungPID, syscall.SIGKILL)
+		}
+	})
+	if output, err := harness.run(hung, nil, "server", "down"); err == nil || !strings.Contains(output, "health is unavailable") {
+		t.Fatalf("ordinary down of stopped server err=%v output=%q", err, output)
+	}
+	if _, err := harness.run(hung, nil, "server", "down", "--force"); err != nil {
+		t.Fatalf("force down of stopped owned server: %v", err)
+	}
+	waitForProcessExit(t, hungPID)
+	restarted := harness.mustRun(t, hung, "server", "up", "-d")
+	restartedPID := statusPID(t, restarted)
+	if restartedPID == hungPID {
+		t.Fatal("clean restart reused the forced-down process")
+	}
+	harness.deferDown(t, hung)
+
+	hungProject, err := project.Discover(context.Background(), hung)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hungPaths, err := localruntime.ResolvePaths(hungProject.Root, hungProject.Binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restartedDescriptor, err := localruntime.ReadDescriptor(hungPaths.DescriptorPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeDescriptor := func(value localruntime.Descriptor) {
+		t.Helper()
+		encoded, encodeErr := json.Marshal(value)
+		if encodeErr != nil {
+			t.Fatal(encodeErr)
+		}
+		if writeErr := os.WriteFile(hungPaths.DescriptorPath, append(encoded, '\n'), 0o600); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+	}
+	mismatchedStart := restartedDescriptor
+	mismatchedStart.ProcessStartTicks++
+	writeDescriptor(mismatchedStart)
+	if output, err := harness.run(hung, nil, "server", "down", "--force"); err == nil || !strings.Contains(output, "stale descriptor") {
+		t.Fatalf("force accepted mismatched start identity err=%v output=%q", err, output)
+	}
+	if !processAlive(restartedPID) {
+		t.Fatal("mismatched start identity signalled the server")
+	}
+	respondingConflict := restartedDescriptor
+	respondingConflict.InstanceNonce = strings.Repeat("b", 32)
+	writeDescriptor(respondingConflict)
+	if output, err := harness.run(hung, nil, "server", "down", "--force"); err == nil || !strings.Contains(output, "health identity does not match") {
+		t.Fatalf("force accepted responding identity conflict err=%v output=%q", err, output)
+	}
+	if !processAlive(restartedPID) {
+		t.Fatal("responding identity conflict signalled the server")
+	}
+	writeDescriptor(restartedDescriptor)
 
 	stale := harness.newProject(t, "stale")
 	selected, err := project.Discover(context.Background(), stale)
@@ -575,6 +694,11 @@ func waitForProcessExit(t *testing.T, pid int) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("process %d did not exit", pid)
+}
+
+func processAlive(pid int) bool {
+	_, err := localruntime.ProcessStartTicks(pid)
+	return err == nil
 }
 
 func waitForAbsent(t *testing.T, path string) {
