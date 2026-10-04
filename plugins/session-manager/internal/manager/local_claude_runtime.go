@@ -129,8 +129,8 @@ type localClaudeControl struct {
 	driver    *claudedriver.Server
 	deferred  *deferredClaudeController
 	cancel    context.CancelFunc
+	closeMu   sync.Mutex
 	closeOnce sync.Once
-	closeErr  error
 }
 
 func (control *localClaudeControl) Lifecycle() ProxyLifecycle { return control.lifecycle }
@@ -142,15 +142,19 @@ func (control *localClaudeControl) Bind(controller ClaudeController) error {
 	return control.deferred.Bind(controller)
 }
 func (control *localClaudeControl) Close() error {
+	control.closeMu.Lock()
+	defer control.closeMu.Unlock()
 	control.closeOnce.Do(func() {
 		control.deferred.Close()
 		control.cancel()
-		control.closeErr = errors.Join(control.driver.Close(), control.lifecycle.Close())
-		if err := os.Remove(control.directory); err != nil && !errors.Is(err, os.ErrNotExist) {
-			control.closeErr = errors.Join(control.closeErr, err)
-		}
 	})
-	return control.closeErr
+	// Endpoint shutdown is idempotent. Retry unfinished directory cleanup;
+	// an earlier filesystem error is not evidence that it still fails now.
+	closeErr := errors.Join(control.driver.Close(), control.lifecycle.Close())
+	if err := os.Remove(control.directory); err != nil && !errors.Is(err, os.ErrNotExist) {
+		closeErr = errors.Join(closeErr, err)
+	}
+	return closeErr
 }
 
 type deferredClaudeController struct {

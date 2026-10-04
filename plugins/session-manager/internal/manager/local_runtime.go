@@ -156,8 +156,8 @@ type localCodexControl struct {
 	driver    *codexdriver.Server
 	deferred  *deferredCodexController
 	cancel    context.CancelFunc
+	closeMu   sync.Mutex
 	closeOnce sync.Once
-	closeErr  error
 }
 
 func (control *localCodexControl) Lifecycle() ProxyLifecycle { return control.lifecycle }
@@ -169,15 +169,19 @@ func (control *localCodexControl) Bind(controller CodexController, threadID stri
 	return control.deferred.Bind(controller, threadID)
 }
 func (control *localCodexControl) Close() error {
+	control.closeMu.Lock()
+	defer control.closeMu.Unlock()
 	control.closeOnce.Do(func() {
 		control.deferred.Close()
 		control.cancel()
-		control.closeErr = errors.Join(control.driver.Close(), control.lifecycle.Close())
-		if err := os.Remove(control.directory); err != nil && !errors.Is(err, os.ErrNotExist) {
-			control.closeErr = errors.Join(control.closeErr, err)
-		}
 	})
-	return control.closeErr
+	// Endpoint shutdown is idempotent. Retry unfinished directory cleanup;
+	// an earlier filesystem error is not evidence that it still fails now.
+	closeErr := errors.Join(control.driver.Close(), control.lifecycle.Close())
+	if err := os.Remove(control.directory); err != nil && !errors.Is(err, os.ErrNotExist) {
+		closeErr = errors.Join(closeErr, err)
+	}
+	return closeErr
 }
 
 type deferredCodexController struct {

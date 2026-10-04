@@ -274,6 +274,13 @@ func (manager *NativeManager) observeControllerExit(bindingID string, control *m
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), persistenceTimeout)
 		binding, err := manager.store.Get(ctx, bindingID)
+		if err == nil && (binding.PauseState == "fencing" || binding.PauseState == "pausing" || binding.PauseState == "error") {
+			// Pause owns retryable connector cleanup. Do not discard its exact
+			// handle or infer a completed task merely because native Done fired.
+			cancel()
+			manager.mu.Unlock()
+			return
+		}
 		if err == nil && binding.ControllerState == "none" && binding.ActiveCommandID == "" {
 			delete(manager.controls, bindingID)
 			cancel()
@@ -332,6 +339,11 @@ func (manager *NativeManager) observeClaudeControllerExit(bindingID string, cont
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), persistenceTimeout)
 		binding, err := manager.store.Get(ctx, bindingID)
+		if err == nil && (binding.PauseState == "fencing" || binding.PauseState == "pausing" || binding.PauseState == "error") {
+			cancel()
+			manager.mu.Unlock()
+			return
+		}
 		if err == nil && binding.ControllerState == "none" && binding.ActiveCommandID == "" {
 			delete(manager.claudeControls, bindingID)
 			cancel()

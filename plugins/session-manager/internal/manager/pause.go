@@ -167,10 +167,8 @@ func (manager *NativeManager) pause(ctx context.Context, request MutationRequest
 	if err != nil {
 		return storeFailure(err)
 	}
-	// Only these two connectors currently prove that their request-local MCP
-	// child has drained before the controller can be released. ACP bridges
-	// launch delivery goroutines which Close does not yet join, while OpenCode
-	// has no equivalent connector drain evidence.
+	// Only these two adapters currently implement the complete Pause workflow.
+	// Other adapters' graceful release support does not imply Pause support.
 	if binding.AdapterID != codex.AdapterID && binding.AdapterID != claude.AdapterID {
 		return failure("unsupported_operation", "Pause requires connector drain evidence; this managed harness does not provide it yet")
 	}
@@ -314,6 +312,8 @@ func (manager *NativeManager) reconcilePausesWith(ctx context.Context, dispatch 
 				cancel()
 			case "pausing":
 				manager.finishPauseWhenIdle(ctx, binding)
+			case "error":
+				manager.reconcilePauseError(ctx, binding.ID)
 			}
 		})
 	}
@@ -330,6 +330,120 @@ func (manager *NativeManager) reconcilePausesWith(ctx context.Context, dispatch 
 			dispatch(binding.ID, func() { _ = manager.reconcilePreparedResume(ctx, binding, journal.CommandID) })
 		}
 	}
+}
+
+func (manager *NativeManager) reconcilePauseError(ctx context.Context, bindingID string) {
+	unlock, err := manager.lockPauseAction(ctx, bindingID)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	binding, err := manager.store.Get(ctx, bindingID)
+	if err != nil || binding.PauseState != "error" || binding.ActiveCommandID != "" || manager.fences == nil ||
+		(binding.AdapterID != codex.AdapterID && binding.AdapterID != claude.AdapterID) {
+		return
+	}
+	fence, err := manager.fences.DeliveryFence(ctx, binding.MemberID)
+	if err != nil || fence.State != "fenced" || fence.OperationToken != binding.PauseToken ||
+		fence.Revision != binding.PauseFenceRevision || fence.Revision < 1 {
+		return
+	}
+	if manager.pauseControllerReady(binding) {
+		// Continue the ordinary idle/drain workflow on the next pass. It also
+		// leaves Stop task available while a live task finishes.
+		_, _ = manager.store.RetryPauseRelease(ctx, binding.ID, binding.Revision, fence.Revision)
+		return
+	}
+	if !manager.cleanupExitedPauseControl(ctx, binding) {
+		return
+	}
+	current, err := manager.store.Get(ctx, binding.ID)
+	if err != nil || current.PauseState != "error" || current.ActiveCommandID != "" ||
+		current.PendingControlClaim != nil || current.PendingOwnerRelease != nil ||
+		(current.ControlOwner != nil && current.ControlOwner.ControlMode == "managed") {
+		return
+	}
+	continued, err := manager.store.RetryPauseRelease(ctx, current.ID, current.Revision, fence.Revision)
+	if err == nil {
+		_, _ = manager.store.FinishPauseRelease(ctx, continued.ID, continued.Revision)
+	}
+}
+
+// cleanupExitedPauseControl uses the current acquisition's durable process
+// evidence, or an exact retained controller's Done signal for an in-process
+// implementation. A missing handle alone never proves ownership release.
+func (manager *NativeManager) cleanupExitedPauseControl(ctx context.Context, binding store.Binding) bool {
+	manager.mu.Lock()
+	codexControl := manager.controls[binding.ID]
+	claudeControl := manager.claudeControls[binding.ID]
+	manager.mu.Unlock()
+	var captured *store.ControlRelease
+	var closePlane func() error
+	var remove func()
+	switch binding.AdapterID {
+	case codex.AdapterID:
+		if codexControl != nil {
+			if codexControl.threadID != binding.NativeLocator || !channelClosed(codexControl.controller.Done()) {
+				return false
+			}
+			captured, closePlane = codexControl.owner, codexControl.plane.Close
+			remove = func() {
+				manager.mu.Lock()
+				defer manager.mu.Unlock()
+				if manager.controls[binding.ID] == codexControl {
+					delete(manager.controls, binding.ID)
+					delete(manager.pauseDrained, binding.ID)
+				}
+			}
+		}
+	case claude.AdapterID:
+		if claudeControl != nil {
+			if claudeControl.controller.SessionID() != binding.NativeLocator || !channelClosed(claudeControl.controller.Done()) {
+				return false
+			}
+			captured, closePlane = claudeControl.owner, claudeControl.plane.Close
+			remove = func() {
+				manager.mu.Lock()
+				defer manager.mu.Unlock()
+				if manager.claudeControls[binding.ID] == claudeControl {
+					delete(manager.claudeControls, binding.ID)
+					delete(manager.pauseDrained, binding.ID)
+				}
+			}
+		}
+	}
+	record, recorded, err := manager.store.NativeProcess(ctx, binding.ID)
+	if err != nil || (!recorded && closePlane == nil) {
+		return false
+	}
+	if recorded {
+		if (captured != nil && captured.Owner.AcquisitionID != record.AcquisitionID) ||
+			(binding.ControlOwner != nil && binding.ControlOwner.ControlMode == "managed" && binding.ControlOwner.AcquisitionID != record.AcquisitionID) ||
+			(binding.PendingControlClaim != nil && binding.PendingControlClaim.AcquisitionID != record.AcquisitionID) {
+			return false
+		}
+		if !record.Exited {
+			absent, observeErr := manager.processObserver.Absent(record.Identity)
+			if observeErr != nil || !absent {
+				return false
+			}
+			if manager.store.MarkNativeProcessExited(ctx, binding.ID, record.AcquisitionID) != nil {
+				return false
+			}
+		}
+	}
+	if closePlane != nil {
+		if closePlane() != nil {
+			return false
+		}
+		remove()
+	}
+	if captured == nil && binding.ControlOwner != nil && binding.ControlOwner.ControlMode == "managed" {
+		captured = &store.ControlRelease{MemberID: binding.MemberID, Owner: *binding.ControlOwner}
+	}
+	manager.ownershipAfterVerifiedExit(binding.ID, record.CommandID, captured)
+	manager.reconcileControlCleanup(ctx)
+	return true
 }
 
 func (manager *NativeManager) finishPauseWhenIdle(ctx context.Context, binding store.Binding) {
@@ -379,7 +493,12 @@ func (manager *NativeManager) finishPauseWhenIdle(ctx context.Context, binding s
 	persistCtx, cancel := persistenceContext(ctx)
 	current, err = manager.store.Get(persistCtx, binding.ID)
 	if err == nil && current.PauseState == "pausing" {
-		_, _ = manager.store.FinishPauseRelease(persistCtx, binding.ID, current.Revision)
+		if current.PendingControlClaim != nil || current.PendingOwnerRelease != nil ||
+			(current.ControlOwner != nil && current.ControlOwner.ControlMode == "managed") {
+			_, _ = manager.store.MarkPauseError(persistCtx, binding.ID, current.Revision, "ownership_release_unconfirmed", "the controller exited but its ownership handback remains unconfirmed")
+		} else {
+			_, _ = manager.store.FinishPauseRelease(persistCtx, binding.ID, current.Revision)
+		}
 	}
 	cancel()
 }
@@ -511,6 +630,9 @@ func (manager *NativeManager) closePausedControl(ctx context.Context, binding st
 			return err
 		}
 		if err := codexControl.plane.Close(); err != nil {
+			manager.mu.Lock()
+			manager.controls[binding.ID] = codexControl
+			manager.mu.Unlock()
 			return err
 		}
 		manager.mu.Lock()
@@ -555,6 +677,9 @@ func (manager *NativeManager) closePausedControl(ctx context.Context, binding st
 			return err
 		}
 		if err := claudeControl.plane.Close(); err != nil {
+			manager.mu.Lock()
+			manager.claudeControls[binding.ID] = claudeControl
+			manager.mu.Unlock()
 			return err
 		}
 		manager.mu.Lock()

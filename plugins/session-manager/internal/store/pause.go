@@ -286,6 +286,24 @@ func (s *Store) MarkPauseError(ctx context.Context, bindingID string, expectedRe
 	return s.Get(ctx, bindingID)
 }
 
+// RetryPauseRelease continues an existing intent after its exact delivery
+// fence has been confirmed again. Error diagnostics and command receipts are
+// preserved; this is not an acquisition or an automatic resume.
+func (s *Store) RetryPauseRelease(ctx context.Context, bindingID string, expectedRevision, fenceRevision int64) (Binding, error) {
+	if fenceRevision < 1 {
+		return Binding{}, ErrUnsafeState
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	result, err := s.db.ExecContext(ctx, `UPDATE bindings SET pause_state='pausing',revision=revision+1,updated_at=? WHERE id=? AND revision=? AND pause_state='error' AND active_command_id IS NULL AND pause_fence_revision=? AND pause_token IS NOT NULL`, now, bindingID, expectedRevision, fenceRevision)
+	if err != nil {
+		return Binding{}, err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return Binding{}, ErrRevision
+	}
+	return s.Get(ctx, bindingID)
+}
+
 // PauseJournal remains an ordinary service-command journal. A pre-fence
 // failure is uncertain to the caller, while the durable intent remains for
 // background reconciliation.
@@ -412,7 +430,7 @@ func (s *Store) MarkResumeRecovered(ctx context.Context, commandID, recoveryToke
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	const code = "resume_recovery_fenced"
-	const summary = "the prepared resume could not be finalized; an atomic recovery fence blocks new deliveries, and any live exact controller remains manager-owned until restart or shutdown"
+	const summary = "the prepared resume could not be finalized; an atomic recovery fence blocks new deliveries while the manager safely releases the exact controller"
 	_, err = tx.ExecContext(ctx, `UPDATE bindings SET pause_state='error',pause_token=?,pause_fence_expected_revision=?,pause_fence_revision=?,availability_code='unknown',last_failure_at=?,last_failure_code=?,last_failure_summary=?,revision=revision+1,updated_at=? WHERE id=? AND revision=? AND pause_state='resuming'`, recoveryToken, fenceRevision-1, fenceRevision, now, code, summary, now, b.ID, b.Revision)
 	if err != nil {
 		return Binding{}, err
