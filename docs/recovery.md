@@ -145,8 +145,12 @@ native cancellation or undo tool effects. If cleanup cannot be verified,
 Teamup retains its handles and ownership evidence and reports the cause in
 worker inspection or the initiating operation's result, as applicable. Inspect
 the worker and native conversation before taking further action. These paths
-have model-free transport/process coverage;
-[native ACP cancellation support remains unverified](harness-support.md).
+have model-free transport/process coverage. Disposable Copilot CLI `1.0.86`
+checks observed the exact shell child stop after either internal Cancel or a
+supplied task deadline, while preserving the native `end_turn` result and
+allowing a normal next turn on the same conversation. They did not establish
+native `cancelled` acknowledgement or live cleanup after unconfirmed cancellation;
+[public ACP Stop task support remains unavailable](harness-support.md).
 
 ## Stop deliberately
 

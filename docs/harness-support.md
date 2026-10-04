@@ -25,14 +25,15 @@ Symbols always include text so the matrix does not depend on color alone.
 |---|---|---|---|---|---|---|---|
 | **Codex CLI `0.153.4` / `0.154.0` / `0.155.0-alpha.16.3` / `0.160.0`** | ✅ Room tools and stable root identity | ✅ Native queue/start/steer receipts on `0.160.0`; grouped backlog verified live | ✅ Live spawn, release, and reacquire | ✅ Managed Pause/Stop/Resume, including busy Stop through Web UI, tested live | ✅ Same conversation and room member | ✅ Same managed conversation and member; explicit reacquire after manager crash tested on `0.155.0-alpha.16.3`; automatic recovery after manager-process loss tested live on `0.160.0` | ✅ Model and effort |
 | **Claude Code `2.1.281` managed**; **`2.1.277` / `2.1.278` / `2.1.280` existing chats** | ✅ Room tools and root-session identity | ◐ Historical native session/terminal input evidence; current routing fixture-tested | ✅ Historical live spawn/release on `2.1.281`; current cutover fixture-tested, follow-up postponed while subscription access is expired | ◐ Pause implemented; live follow-up postponed while subscription access is expired; Stop task not offered | ⬜ Not offered | ✅ Historical live exact reacquire on `2.1.281`; current cutover fixture-tested, follow-up postponed while subscription access is expired | ⬜ No live changes |
-| **GitHub Copilot CLI `1.0.86`** | ✅ Project-extension room tools | ✅ Historical enqueue/prompt receipts; current routing fixture-tested | ✅ Live spawn, release, and reacquire | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ⬜ No live changes advertised by ACP |
+| **GitHub Copilot CLI `1.0.86`** | ✅ Project-extension room tools | ✅ Current normal delivery, durable successful receipt and human-directed reply verified live | ✅ Live spawn, release, and exact reacquire with process-group exit and ownership handback | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ⬜ No live changes advertised by ACP |
 | **OpenCode `2.0.10`** | ✅ Persistent project-plugin room tools | ✅ Historical queue/steer/interrupt receipts; current routing fixture-tested | ◐ Automatic first launch still needs a live test | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ✅ Model and optional variant while idle |
 
 The native-delivery entries summarize harness-specific evidence. The current
 normal/priority grouped-backlog protocol has been verified live on Codex CLI
-`0.160.0`; for the other harnesses, current routing has fixture and
-implementation evidence, while older live results cover their earlier
-surfaces.
+`0.160.0`. Copilot CLI `1.0.86` has a current live normal-delivery check with
+an exact durable successful receipt and a separately attributed reply addressed
+to the sending human. Other harnesses have current routing fixture evidence
+and older live results for their earlier surfaces.
 
 Model-free tests also cover long Codex notification streams without controller
 failure, failed-Pause cleanup and recovery, and delivery-admission races during
@@ -44,10 +45,20 @@ The shared ACP controller retains a submitted task and its response listener
 when a caller stops waiting. An explicit internal cancellation request or a
 supplied task deadline waits for the original Prompt's terminal response;
 sending Cancel alone does not confirm cancellation. Model-free normal, race,
-and process tests cover this lifecycle and its cancellation ordering. Native
-cooperative cancellation and partial-write behavior have not been reverified
-against Copilot or the experimental ACP harnesses. These changes do not add
-public Pause or Stop task support for them.
+and process tests cover this lifecycle and its cancellation ordering.
+
+Disposable live Copilot CLI `1.0.86` checks requested `gpt-5-mini` with low
+effort; ACP did not independently report the effective model/effort. Ending a
+caller's wait retained busy state and the original response until normal
+completion. Explicit internal Cancel and a supplied 30-second task deadline
+each stopped the exact test-owned shell child, but both native responses said
+`end_turn`, not `cancelled`. A subsequent turn completed normally on the same
+native conversation in both cases. A separate real-core check verified current
+managed spawn, normal delivery and addressed reply, release, exact-ID reacquire,
+then release again with verified process-group absence and ownership handback.
+These checks establish no native cancellation acknowledgement, live cleanup
+after unconfirmed cancellation, partial-write behavior or public Pause/Stop
+task support. Experimental ACP harnesses remain bounded by fixture evidence.
 
 BYOC means Teamup joins a conversation that the user starts and controls.
 Managed support requires the separately installed session-manager plugin;
