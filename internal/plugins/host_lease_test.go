@@ -1,0 +1,275 @@
+//go:build linux
+
+package plugins
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/session"
+)
+
+func TestHostLeaseExpiryIsUnexpectedLoss(t *testing.T) {
+	_, host, _ := newHostFixture(t, false, false)
+	for _, reason := range []string{"", "lease_expired", "operator_stop", "operator_restart", "plugin_disabled", "server_shutdown", "bootstrap_failed"} {
+		t.Run(reason, func(t *testing.T) {
+			unexpected := reason == "" || reason == "lease_expired"
+			if got := unexpectedProcessLoss(reason); got != unexpected {
+				t.Fatalf("unexpectedProcessLoss(%q) = %v", reason, got)
+			}
+			status := host.processStatusLocked(&ownedProcess{stopReason: reason}, time.Time{}, "")
+			if status.ExpectedStop == unexpected {
+				t.Fatalf("stop reason %q has ExpectedStop = %v", reason, status.ExpectedStop)
+			}
+		})
+	}
+}
+
+func TestHostLeaseExpiryRecoversPinnedGenerationAfterExit(t *testing.T) {
+	fixture, host, paths := newHostFixture(t, false, false)
+	var old *ownedProcess
+	var starts atomic.Int32
+	startCommand := host.startCommand
+	host.startCommand = func(command *exec.Cmd) error {
+		if starts.Add(1) > 1 {
+			// startCommand is called with host.mu held. The exit callback must
+			// have observed Wait's result and removed the old generation first.
+			if old == nil || old.cmd.ProcessState == nil || old.state != RuntimeExited || host.processes[projectRepositoryPluginID] != nil {
+				t.Error("replacement attempted before the old owned child exited")
+				return errors.New("old generation still alive")
+			}
+			if status := host.last[projectRepositoryPluginID]; status.ExpectedStop || status.LastFailure != "lease_expired" {
+				t.Errorf("expired generation was classified as an intentional stop: %#v", status)
+			}
+		}
+		return startCommand(command)
+	}
+	first, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.mu.Lock()
+	old = host.processes[projectRepositoryPluginID]
+	host.mu.Unlock()
+	document := readHostBootstrap(t, paths.bootstrap)
+	credential := parseServiceCredential(t, document.SessionHandle)
+	settingsPath := filepath.Join(document.ConfigPath, "settings.json")
+	if err := os.WriteFile(settingsPath, []byte(`{"retained":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newManifest, _ := writeRegistryTestManifest(t,
+		testManagedBundleDirectory(fixture.registry.root, projectRepositoryPluginID, "2.0.0"),
+		projectRepositoryPluginID, "2.0.0", "")
+	selectTestBundle(t, fixture.registry, newManifest)
+	fixture.now = fixture.now.Add(session.DefaultLeaseDuration + time.Second)
+	if err := host.ReapExpired(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.repository.AuthenticateService(context.Background(), credential); !errors.Is(err, session.ErrSessionExpired) {
+		t.Fatalf("old service session remains usable after expiry: %v", err)
+	}
+	select {
+	case <-old.done:
+	default:
+		t.Fatal("expiry returned before the retained child exited")
+	}
+	// Multiple scans of the retired session must neither cancel its pending
+	// replacement nor start additional recovery workers.
+	for range 3 {
+		if err := host.ReapExpired(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	second := waitHostNewGeneration(t, host, first.Generation)
+	if second.ServiceID != first.ServiceID || second.SessionID == first.SessionID ||
+		second.Version != first.Version || second.ManifestPath != first.ManifestPath {
+		t.Fatalf("replacement lost stable identity or lifetime pin: first=%#v second=%#v", first, second)
+	}
+	waitHostStartCount(t, paths.starts, 2)
+	nextDocument := readHostBootstrap(t, paths.bootstrap)
+	if nextDocument.SessionHandle == document.SessionHandle || nextDocument.ConfigPath != document.ConfigPath {
+		t.Fatal("replacement reused old credentials or changed active configuration")
+	}
+	service, err := fixture.repository.AuthenticateService(context.Background(), parseServiceCredential(t, nextDocument.SessionHandle))
+	if err != nil || service.Session.ID != second.SessionID {
+		t.Fatalf("replacement service session = %#v, %v", service, err)
+	}
+	if settings, err := os.ReadFile(settingsPath); err != nil || string(settings) != `{"retained":true}` {
+		t.Fatalf("replacement changed active settings: %q, %v", settings, err)
+	}
+	for range 3 {
+		if err := host.ReapExpired(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host.mu.Lock()
+	pending := host.recoveryPending[projectRepositoryPluginID]
+	host.mu.Unlock()
+	if starts.Load() != 2 || pending || host.RuntimeStatus(projectRepositoryPluginID).Generation != second.Generation {
+		t.Fatalf("repeated reap duplicated recovery: starts=%d pending=%v", starts.Load(), pending)
+	}
+}
+
+func TestHostRenewedHeartbeatPreservesGeneration(t *testing.T) {
+	fixture, host, paths := newHostFixture(t, false, false)
+	first, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := readHostBootstrap(t, paths.bootstrap)
+	fixture.now = fixture.now.Add(60 * time.Second)
+	if _, err := fixture.repository.AuthenticateService(context.Background(), parseServiceCredential(t, document.SessionHandle)); err != nil {
+		t.Fatal(err)
+	}
+	fixture.now = fixture.now.Add(35 * time.Second)
+	if err := host.ReapExpired(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if current := host.RuntimeStatus(projectRepositoryPluginID); current.Generation != first.Generation || current.State != RuntimeRunning {
+		t.Fatalf("fresh heartbeat did not preserve the child: %#v", current)
+	}
+	host.mu.Lock()
+	pending := host.recoveryPending[projectRepositoryPluginID]
+	host.mu.Unlock()
+	waitHostStartCount(t, paths.starts, 1)
+	if pending {
+		t.Fatal("fresh service session queued a recovery")
+	}
+}
+
+func TestHostLeaseExpiryRecoveryCancelledByIntentionalStop(t *testing.T) {
+	for _, action := range []string{"disable", "stop", "drain"} {
+		t.Run(action, func(t *testing.T) {
+			fixture, host, paths := newHostFixture(t, false, false)
+			if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+				t.Fatal(err)
+			}
+			waitHostStartCount(t, paths.starts, 1)
+			fixture.now = fixture.now.Add(session.DefaultLeaseDuration + time.Second)
+			if err := host.ReapExpired(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			host.mu.Lock()
+			pending := host.recoveryPending[projectRepositoryPluginID]
+			host.mu.Unlock()
+			if !pending {
+				t.Fatal("expiry failed to queue replacement")
+			}
+			switch action {
+			case "disable":
+				if _, err := host.Disable(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+					t.Fatal(err)
+				}
+			case "stop":
+				if _, err := host.Stop(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+					t.Fatal(err)
+				}
+			case "drain":
+				host.BeginDrain()
+			}
+			// Exercise the invalidated epoch directly instead of relying on
+			// sleeps to establish that it has no launch authority.
+			host.recoverAfterDelay(projectRepositoryPluginID, "", 0, 1)
+			if current := host.RuntimeStatus(projectRepositoryPluginID); current.State != RuntimeExited {
+				t.Fatalf("intentional %s allowed replacement: %#v", action, current)
+			}
+			if count := strings.Count(waitReadFile(t, paths.starts), "started\n"); count != 1 {
+				t.Fatalf("intentional %s produced %d starts", action, count)
+			}
+		})
+	}
+}
+
+func TestHostLeaseExpiryRecoveryKeepsExistingBackoffAndBudget(t *testing.T) {
+	fixture, host, paths := newHostFixture(t, false, false)
+	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
+		t.Fatal(err)
+	}
+	waitHostStartCount(t, paths.starts, 1)
+	attempts := make(chan time.Time, maxUnexpectedRestarts+1)
+	host.startCommand = func(*exec.Cmd) error {
+		attempts <- time.Now()
+		return errors.New("fixture replacement start failed")
+	}
+	fixture.now = fixture.now.Add(session.DefaultLeaseDuration + time.Second)
+	begin := time.Now()
+	if err := host.ReapExpired(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	previous := begin
+	for attempt := 1; attempt <= maxUnexpectedRestarts; attempt++ {
+		select {
+		case at := <-attempts:
+			minimumDelay := time.Duration(1<<(attempt-1)) * 200 * time.Millisecond
+			if elapsed := at.Sub(previous); elapsed < minimumDelay {
+				t.Fatalf("retry %d arrived after %s, before existing %s backoff", attempt, elapsed, minimumDelay)
+			}
+			previous = at
+		case <-time.After(3 * time.Second):
+			t.Fatalf("retry %d did not occur", attempt)
+		}
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		host.mu.Lock()
+		pending := host.recoveryPending[projectRepositoryPluginID]
+		consumed := host.recoveryAttempts[projectRepositoryPluginID]
+		host.mu.Unlock()
+		if !pending && consumed == maxUnexpectedRestarts {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("failed replacements did not settle at the existing retry budget")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if status, err := host.Status(context.Background(), projectRepositoryPluginID); err != nil ||
+		status.State != PluginStateUnavailable || status.LastFailure != "unexpected_restart_failed" {
+		t.Fatalf("exhausted replacement was not visibly unavailable: %#v, %v", status, err)
+	}
+	if err := host.ReapExpired(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-attempts:
+		t.Fatal("expired session bypassed the exhausted retry budget")
+	default:
+	}
+}
+
+func waitHostNewGeneration(t *testing.T, host *Host, previous uint64) ProcessStatus {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		status := host.RuntimeStatus(projectRepositoryPluginID)
+		if status.State == RuntimeRunning && status.Generation > previous {
+			return status
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("replacement generation did not start: %#v", status)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func waitHostStartCount(t *testing.T, path string, count int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		data, err := os.ReadFile(path)
+		if err == nil && strings.Count(string(data), "started\n") == count {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("fixture did not record %d starts: %q, %v", count, data, err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

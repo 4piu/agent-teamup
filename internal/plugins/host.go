@@ -451,6 +451,8 @@ func (host *Host) wait(process *ownedProcess) {
 		failure := ""
 		if fenceErr != nil {
 			failure = "session_fence_failed"
+		} else if process.stopReason == "lease_expired" {
+			failure = "lease_expired"
 		} else if process.stopReason == "" {
 			failure = "unexpected_process_exit"
 			if waitErr != nil {
@@ -458,7 +460,7 @@ func (host *Host) wait(process *ownedProcess) {
 			}
 		}
 		host.last[process.pluginID] = host.processStatusLocked(process, exitedAt, failure)
-		if process.stopReason == "" && !host.draining {
+		if unexpectedProcessLoss(process.stopReason) && !host.draining {
 			host.scheduleRecoveryLocked(process)
 		}
 	}
@@ -466,7 +468,11 @@ func (host *Host) wait(process *ownedProcess) {
 	close(process.done)
 }
 
-// A service is retried only after an unexpected owned-process loss. The
+func unexpectedProcessLoss(stopReason string) bool {
+	return stopReason == "" || stopReason == "lease_expired"
+}
+
+// A service is retried only after an unexpected owned-process or heartbeat loss. The
 // bounded burst prevents an invalid executable or persistent crash from
 // becoming a hot loop; a stable minute starts a fresh burst.
 func (host *Host) scheduleRecoveryLocked(process *ownedProcess) {
@@ -553,7 +559,7 @@ func (host *Host) processStatusLocked(process *ownedProcess, exitedAt time.Time,
 	status := ProcessStatus{
 		PluginID: process.pluginID, ServiceID: process.serviceID, SessionID: process.sessionID,
 		Generation: process.generation, State: process.state, StartedAt: &startedAt, LastFailure: failure,
-		ExpectedStop: process.stopReason != "",
+		ExpectedStop: !unexpectedProcessLoss(process.stopReason),
 		Version:      process.version, ManifestPath: process.manifestPath,
 	}
 	if !exitedAt.IsZero() {
