@@ -166,6 +166,10 @@ type EnrollRequest struct {
 }
 
 type MutationRequest struct {
+	// ReleaseIdleObserved is trusted current native evidence, never a caller
+	// argument. It permits only an explicitly retried incomplete drain to
+	// reserve against its stale turn projection while keeping the same revision.
+	ReleaseIdleObserved                          bool
 	CommandID, InputDigest, BindingID, Operation string
 	Origin, SourceAcquisitionID                  string
 	ExpectedRevision                             int64
@@ -600,7 +604,11 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 		j, _, _ := s.Journal(ctx, request.CommandID)
 		return b, j, false, nil
 	}
-	if err := safeFor(request.Operation, b); err != nil {
+	checked := b
+	if request.ReleaseIdleObserved && request.Operation == "controller.release" && b.LastFailure != nil && b.LastFailure.Code == "delivery_drain_incomplete" {
+		checked.TurnState = "idle"
+	}
+	if err := safeFor(request.Operation, checked); err != nil {
 		return Binding{}, Journal{}, false, err
 	}
 	controller := "starting"

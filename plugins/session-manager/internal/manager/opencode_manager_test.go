@@ -42,6 +42,8 @@ type fakeOpenCodeController struct {
 	moveErr           error
 	moveEffectOnError bool
 	moveStaysOld      bool
+	drainFn           func(context.Context, string) error
+	releaseEvents     []string
 }
 
 func (controller *fakeOpenCodeController) CreateSession(_ context.Context, options managedopencode.CreateOptions) (managedopencode.Session, error) {
@@ -83,12 +85,20 @@ func (controller *fakeOpenCodeController) Attach(_ context.Context, sessionID st
 	return managedopencode.Attachment{MemberID: controller.memberID, NativeSubject: sessionID}, nil
 }
 func (controller *fakeOpenCodeController) WaitIdle(_ context.Context, sessionID string) error {
+	controller.releaseEvents = append(controller.releaseEvents, "idle")
 	controller.waited = append(controller.waited, sessionID)
 	if controller.waitErr == nil && controller.pendingMove != "" {
 		controller.sessionDirectory = controller.pendingMove
 		controller.pendingMove = ""
 	}
 	return controller.waitErr
+}
+func (controller *fakeOpenCodeController) DrainManaged(ctx context.Context, sessionID string) error {
+	controller.releaseEvents = append(controller.releaseEvents, "drain")
+	if controller.drainFn != nil {
+		return controller.drainFn(ctx, sessionID)
+	}
+	return nil
 }
 func (controller *fakeOpenCodeController) SessionActive(context.Context, string) (bool, error) {
 	return controller.active, controller.activeErr
@@ -104,7 +114,10 @@ func (controller *fakeOpenCodeController) SwitchModel(_ context.Context, session
 }
 func (controller *fakeOpenCodeController) Done() <-chan struct{} { return controller.done }
 func (controller *fakeOpenCodeController) Close(context.Context) error {
-	controller.closeOnce.Do(func() { close(controller.done) })
+	controller.closeOnce.Do(func() {
+		controller.releaseEvents = append(controller.releaseEvents, "close")
+		close(controller.done)
+	})
 	return nil
 }
 func (controller *fakeOpenCodeController) session(sessionID string) managedopencode.Session {

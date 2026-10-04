@@ -320,9 +320,14 @@ func (manager *NativeManager) acquireCandidateACP(ctx context.Context, request M
 
 func (manager *NativeManager) releaseCandidateACP(ctx context.Context, request MutationRequest, runtime CandidateACPRuntime) service.Outcome {
 	descriptor := runtime.Descriptor()
+	manager.mu.Lock()
+	retained := manager.candidateControls[request.Input.BindingID]
+	retryIdle := retained != nil && retained.descriptor == descriptor && !channelClosed(retained.controller.Done()) && retained.controller.Idle()
+	manager.mu.Unlock()
 	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
 		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
+		ReleaseIdleObserved: retryIdle,
 	})
 	if err != nil {
 		return storeFailure(err)
@@ -342,11 +347,11 @@ func (manager *NativeManager) releaseCandidateACP(ctx context.Context, request M
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "drain_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", fmt.Sprintf("the %s bridge drain boundary could not be recorded", descriptor.Label))
 	}
-	closeCtx, cancelClose := boundedContext(ctx, releaseStepTimeout)
-	err = control.bridge.Close(closeCtx)
-	cancelClose()
+	drainCtx, cancelDrain := boundedContext(ctx, releaseStepTimeout)
+	err = control.bridge.Drain(drainCtx)
+	cancelDrain()
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the %s bridge shutdown could not be established", descriptor.Label))
+		return manager.finishACPDrainFailure(ctx, request.CommandID, descriptor.Label, control.controller.Idle())
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "drain_requested", "drain_observed"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the %s bridge drain result could not be recorded", descriptor.Label))
@@ -355,7 +360,13 @@ func (manager *NativeManager) releaseCandidateACP(ctx context.Context, request M
 	err = control.controller.WaitIdle(idleCtx)
 	cancelIdle()
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("%s idleness after bridge shutdown could not be established", descriptor.Label))
+		return manager.finishACPDrainFailure(ctx, request.CommandID, descriptor.Label, control.controller.Idle())
+	}
+	closeCtx, cancelClose := boundedContext(ctx, releaseStepTimeout)
+	err = control.bridge.Close(closeCtx)
+	cancelClose()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the %s bridge shutdown could not be established", descriptor.Label))
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "drain_observed", "controller_stop_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", fmt.Sprintf("the %s controller stop boundary could not be recorded", descriptor.Label))

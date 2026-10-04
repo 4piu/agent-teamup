@@ -331,9 +331,23 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 }
 
 func (manager *NativeManager) releaseOpenCode(ctx context.Context, request MutationRequest) service.Outcome {
+	retryIdle := false
+	prior, priorErr := manager.store.Get(ctx, request.Input.BindingID)
+	if priorErr == nil && prior.LastFailure != nil && prior.LastFailure.Code == "delivery_drain_incomplete" {
+		manager.mu.Lock()
+		retained := manager.openCodeControls[prior.ID]
+		manager.mu.Unlock()
+		if retained != nil && !channelClosed(retained.controller.Done()) {
+			observeCtx, cancelObserve := boundedContext(ctx, releaseStepTimeout)
+			active, observeErr := retained.controller.SessionActive(observeCtx, prior.NativeLocator)
+			cancelObserve()
+			retryIdle = observeErr == nil && !active
+		}
+	}
 	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
 		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
+		ReleaseIdleObserved: retryIdle,
 	})
 	if err != nil {
 		return storeFailure(err)
@@ -347,13 +361,25 @@ func (manager *NativeManager) releaseOpenCode(ctx context.Context, request Mutat
 	if control == nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the owned OpenCode service handle is unavailable")
 	}
+	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "drain_requested"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the OpenCode drain boundary could not be recorded")
+	}
+	drainCtx, cancelDrain := boundedContext(ctx, releaseStepTimeout)
+	err = control.controller.DrainManaged(drainCtx, binding.NativeLocator)
+	cancelDrain()
+	if err != nil {
+		return manager.finishOpenCodeDrainFailure(ctx, request.CommandID, binding.NativeLocator, control.controller)
+	}
+	if err = manager.store.Advance(ctx, request.CommandID, "drain_requested", "drain_observed"); err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the OpenCode drain result could not be recorded")
+	}
 	idleCtx, cancelIdle := boundedContext(ctx, releaseStepTimeout)
 	err = control.controller.WaitIdle(idleCtx, binding.NativeLocator)
 	cancelIdle()
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "turn_active", "the OpenCode worker did not become idle before release")
+		return manager.finishOpenCodeDrainFailure(ctx, request.CommandID, binding.NativeLocator, control.controller)
 	}
-	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "controller_stop_requested"); err != nil {
+	if err = manager.store.Advance(ctx, request.CommandID, "drain_observed", "controller_stop_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the OpenCode controller stop boundary could not be recorded")
 	}
 	closeCtx, cancelClose := boundedContext(ctx, releaseStepTimeout)
@@ -372,6 +398,20 @@ func (manager *NativeManager) releaseOpenCode(ctx context.Context, request Mutat
 		return terminalPersistenceFailure(err)
 	}
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
+}
+
+func (manager *NativeManager) finishOpenCodeDrainFailure(ctx context.Context, commandID, sessionID string, controller OpenCodeController) service.Outcome {
+	turn := "unknown"
+	observeCtx, cancelObserve := persistenceContext(ctx)
+	active, observeErr := controller.SessionActive(observeCtx, sessionID)
+	cancelObserve()
+	if observeErr == nil {
+		turn = "idle"
+		if active {
+			turn = "working"
+		}
+	}
+	return manager.finishFailurePatch(ctx, commandID, "failed", "delivery_drain_incomplete", "the OpenCode plugin drain or native idle release did not complete; its controller is retained, input may remain fenced, and explicit release retry can finish cleanup", store.Patch{TurnState: &turn})
 }
 
 func effectiveOpenCodeSettings(session managedopencode.Session, profile config.Profile) store.Settings {

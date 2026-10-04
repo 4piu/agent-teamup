@@ -137,6 +137,7 @@ type CopilotBridge interface {
 	Bind(string, copilotbridge.PromptController) error
 	AwaitAttach(context.Context) (copilotbridge.AttachEvidence, error)
 	EnableDeliveries() error
+	Drain(context.Context) error
 	Done() <-chan struct{}
 	Close(context.Context) error
 }
@@ -201,6 +202,7 @@ type OpenCodeController interface {
 	SessionActive(context.Context, string) (bool, error)
 	SwitchModel(context.Context, string, managedopencode.ModelRef) (managedopencode.Session, error)
 	WaitIdle(context.Context, string) error
+	DrainManaged(context.Context, string) error
 	Done() <-chan struct{}
 	Close(context.Context) error
 }

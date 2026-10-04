@@ -30,6 +30,7 @@ type fakeCopilotController struct {
 	resolveRef string
 	resolveErr error
 	loadErr    error
+	waitIdleFn func(context.Context) error
 }
 
 func (controller *fakeCopilotController) Initialize(context.Context) (copilotacp.Capabilities, error) {
@@ -68,7 +69,10 @@ func (controller *fakeCopilotController) Prompt(context.Context, string, string)
 	return copilotacp.PromptResult{SessionID: controller.sessionID, StopReason: "end_turn"}, nil
 }
 func (controller *fakeCopilotController) Idle() bool { return !controller.active }
-func (controller *fakeCopilotController) WaitIdle(context.Context) error {
+func (controller *fakeCopilotController) WaitIdle(ctx context.Context) error {
+	if controller.waitIdleFn != nil {
+		return controller.waitIdleFn(ctx)
+	}
 	if controller.active {
 		return context.DeadlineExceeded
 	}
@@ -86,6 +90,8 @@ type fakeCopilotBridge struct {
 	memberID  string
 	done      chan struct{}
 	closeOnce sync.Once
+	drainFn   func(context.Context) error
+	onClose   func()
 }
 
 func (bridge *fakeCopilotBridge) MCPServer() copilotacp.MCPServer {
@@ -103,8 +109,19 @@ func (bridge *fakeCopilotBridge) AwaitAttach(context.Context) (copilotbridge.Att
 }
 func (bridge *fakeCopilotBridge) EnableDeliveries() error { return nil }
 func (bridge *fakeCopilotBridge) Done() <-chan struct{}   { return bridge.done }
+func (bridge *fakeCopilotBridge) Drain(ctx context.Context) error {
+	if bridge.drainFn != nil {
+		return bridge.drainFn(ctx)
+	}
+	return nil
+}
 func (bridge *fakeCopilotBridge) Close(context.Context) error {
-	bridge.closeOnce.Do(func() { close(bridge.done) })
+	bridge.closeOnce.Do(func() {
+		if bridge.onClose != nil {
+			bridge.onClose()
+		}
+		close(bridge.done)
+	})
 	return nil
 }
 

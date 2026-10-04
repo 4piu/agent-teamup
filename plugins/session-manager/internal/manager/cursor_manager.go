@@ -319,9 +319,14 @@ func (manager *NativeManager) acquireCursor(ctx context.Context, request Mutatio
 }
 
 func (manager *NativeManager) releaseCursor(ctx context.Context, request MutationRequest) service.Outcome {
+	manager.mu.Lock()
+	retained := manager.cursorControls[request.Input.BindingID]
+	retryIdle := retained != nil && !channelClosed(retained.controller.Done()) && retained.controller.Idle()
+	manager.mu.Unlock()
 	binding, journal, replay, err := manager.store.Reserve(ctx, store.MutationRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, BindingID: request.Input.BindingID,
 		Operation: request.Operation, ExpectedRevision: request.Input.ExpectedRevision,
+		ReleaseIdleObserved: retryIdle,
 	})
 	if err != nil {
 		return storeFailure(err)
@@ -341,11 +346,11 @@ func (manager *NativeManager) releaseCursor(ctx context.Context, request Mutatio
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "drain_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Cursor bridge drain boundary could not be recorded")
 	}
-	closeCtx, cancelClose := boundedContext(ctx, releaseStepTimeout)
-	err = control.bridge.Close(closeCtx)
-	cancelClose()
+	drainCtx, cancelDrain := boundedContext(ctx, releaseStepTimeout)
+	err = control.bridge.Drain(drainCtx)
+	cancelDrain()
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Cursor bridge shutdown could not be established")
+		return manager.finishACPDrainFailure(ctx, request.CommandID, "Cursor", control.controller.Idle())
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "drain_requested", "drain_observed"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Cursor bridge drain result could not be recorded")
@@ -354,7 +359,13 @@ func (manager *NativeManager) releaseCursor(ctx context.Context, request Mutatio
 	err = control.controller.WaitIdle(idleCtx)
 	cancelIdle()
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "Cursor idleness after bridge shutdown could not be established")
+		return manager.finishACPDrainFailure(ctx, request.CommandID, "Cursor", control.controller.Idle())
+	}
+	closeCtx, cancelClose := boundedContext(ctx, releaseStepTimeout)
+	err = control.bridge.Close(closeCtx)
+	cancelClose()
+	if err != nil {
+		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Cursor bridge shutdown could not be established")
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "drain_observed", "controller_stop_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Cursor controller stop boundary could not be recorded")

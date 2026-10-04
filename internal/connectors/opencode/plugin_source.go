@@ -36,6 +36,8 @@ export default {
 
     const bridges = new Map();
 	const managedContexts = new Map();
+    const drainingSessions = new Set();
+    const nativeDeliveries = new Map();
     const starting = new Map();
     const registrations = [];
     const eventAbort = new AbortController();
@@ -51,7 +53,6 @@ export default {
         this.buffer = Buffer.alloc(0);
         this.readyState = false;
         this.stopping = false;
-        this.deliveryRunning = false;
         this.nativeInputLedger = new Map();
         this.onboarded = false;
         this.contextTail = Promise.resolve();
@@ -216,9 +217,18 @@ export default {
         return this.contextTail;
       }
 
-      async processDelivery() {
-        if (this.stopping || !this.readyState || this.deliveryRunning) return;
-        this.deliveryRunning = true;
+      processDelivery() {
+        if (this.stopping || !this.readyState || drainingSessions.has(this.sessionID) || nativeDeliveries.has(this.sessionID)) return;
+        const task = this.executeDelivery();
+        nativeDeliveries.set(this.sessionID, task);
+        const finished = () => {
+          if (nativeDeliveries.get(this.sessionID) === task) nativeDeliveries.delete(this.sessionID);
+        };
+        void task.then(finished, finished);
+        return task;
+      }
+
+      async executeDelivery() {
         let claimed;
         let effectStarted = false;
         let wait;
@@ -296,8 +306,6 @@ export default {
               this.stop(new Error("Teamup could not record the OpenCode delivery outcome"));
             }
           }
-        } finally {
-          this.deliveryRunning = false;
         }
       }
 
@@ -385,6 +393,10 @@ export default {
         await existing.ready;
         return existing;
       }
+      if (drainingSessions.has(sessionID)) {
+        if (strict) throw new Error("The managed OpenCode session is draining; no connector may be recreated");
+        return undefined;
+      }
       const pending = starting.get(sessionID);
       if (pending) return pending;
       const start = (async () => {
@@ -457,6 +469,10 @@ export default {
             input: object({ token: { type: "string" }, session_id: { type: "string" }, managed_context: { type: "object" } }, ["token", "session_id", "managed_context"]),
             output: object({ member_id: { type: "string" }, native_subject: { type: "string" } }, ["member_id", "native_subject"]),
           },
+          drain: {
+            input: object({ token: { type: "string" }, session_id: { type: "string" } }, ["token", "session_id"]),
+            output: object({ drained: { type: "boolean" }, native_subject: { type: "string" } }, ["drained", "native_subject"]),
+          },
         },
         events: {},
       }, {
@@ -474,6 +490,20 @@ export default {
             throw new Error("Teamup bridge returned a mismatched attachment identity");
           }
           return identity;
+        },
+        drain: async (input) => {
+          if (input.token !== managerToken) throw new Error("Teamup manager token is invalid");
+          if (!validSessionID(input.session_id) || !managedContexts.has(input.session_id)) throw new Error("The exact managed OpenCode acquisition is not attached");
+          // The fence is synchronous: no timer, hook, or reattachment can admit
+          // another native input while this request waits for existing work.
+          drainingSessions.add(input.session_id);
+          const pending = starting.get(input.session_id);
+          if (pending) await pending;
+          const bridge = bridges.get(input.session_id);
+          if (bridge?.deliveryTimer) clearInterval(bridge.deliveryTimer);
+          const task = nativeDeliveries.get(input.session_id);
+          if (task) await task;
+          return { drained: true, native_subject: input.session_id };
         },
       }));
     }

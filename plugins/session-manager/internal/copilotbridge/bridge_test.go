@@ -173,15 +173,17 @@ func TestBridgeAcceptsFixedCandidateHarnessNames(t *testing.T) {
 
 func TestDeliveryOutcomeIsAtomicIdempotentAndRejectsConflictingContent(t *testing.T) {
 	controller := &blockingPromptController{started: make(chan struct{}), release: make(chan struct{})}
+	writes := &drainReceiptWriter{}
 	bridge := &Bridge{
 		sessionID:  bridgeSessionID,
 		controller: controller,
 		deliveries: make(map[string]*deliveryExecution),
+		holdInput:  writes,
 	}
-	request := streamFrame{InputID: "inp_00000000000000000000000000", Text: "one prompt"}
-	results := make(chan streamFrame, 2)
-	go func() { results <- bridge.deliveryOutcome(context.Background(), request) }()
-	go func() { results <- bridge.deliveryOutcome(context.Background(), request) }()
+	request := streamFrame{ID: 1, InputID: "inp_00000000000000000000000000", Text: "one prompt"}
+	bridge.startDelivery(context.Background(), request)
+	request.ID = 2
+	bridge.startDelivery(context.Background(), request)
 	select {
 	case <-controller.started:
 	case <-time.After(time.Second):
@@ -190,9 +192,20 @@ func TestDeliveryOutcomeIsAtomicIdempotentAndRejectsConflictingContent(t *testin
 	if calls := controller.calls.Load(); calls != 1 {
 		t.Fatalf("native calls while duplicate was pending = %d", calls)
 	}
+	bridge.startDelivery(context.Background(), streamFrame{ID: 3, InputID: request.InputID, Text: "different prompt"})
 	close(controller.release)
-	first, second := <-results, <-results
-	conflict := bridge.deliveryOutcome(context.Background(), streamFrame{InputID: request.InputID, Text: "different prompt"})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := bridge.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	responses := map[uint64]streamFrame{}
+	for _, frame := range writes.frames(t) {
+		if frame.Kind == "delivery_response" {
+			responses[frame.ID] = frame
+		}
+	}
+	first, second, conflict := responses[1], responses[2], responses[3]
 	if first.Outcome != "succeeded" || second.Outcome != "succeeded" {
 		t.Fatalf("same delivery outcomes = %#v, %#v", first, second)
 	}

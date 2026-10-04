@@ -426,6 +426,28 @@ func (controller *Controller) DeleteSession(ctx context.Context, sessionID strin
 	return controller.request(ctx, http.MethodDelete, "/api/session/"+url.PathEscape(sessionID), controller.locationQuery(), nil, nil)
 }
 
+// DrainManaged fences the managed plugin's per-session delivery loop and
+// waits for its current native-input operation, without stopping native work.
+func (controller *Controller) DrainManaged(ctx context.Context, sessionID string) error {
+	if !sessionIDPattern.MatchString(sessionID) {
+		return errors.New("exact OpenCode session ID is required")
+	}
+	body := map[string]any{"input": map[string]any{"token": controller.managerToken, "session_id": sessionID}}
+	var response struct {
+		Output struct {
+			Drained       bool   `json:"drained"`
+			NativeSubject string `json:"native_subject"`
+		} `json:"output"`
+	}
+	if err := controller.request(ctx, http.MethodPost, "/api/rpc/teamup/drain", controller.locationQuery(), body, &response); err != nil {
+		return err
+	}
+	if !response.Output.Drained || response.Output.NativeSubject != sessionID {
+		return errors.New("OpenCode did not confirm the exact managed session drain")
+	}
+	return nil
+}
+
 func (controller *Controller) WaitIdle(ctx context.Context, sessionID string) error {
 	if !sessionIDPattern.MatchString(sessionID) {
 		return errors.New("exact OpenCode session ID is required")

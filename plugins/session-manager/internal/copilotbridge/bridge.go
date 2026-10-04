@@ -106,6 +106,10 @@ type Bridge struct {
 	managedContext *teamup.ManagedContext
 	deliveryMu     sync.Mutex
 	deliveries     map[string]*deliveryExecution
+	draining       bool
+	drained        bool
+	admitted       int
+	admissionsIdle chan struct{}
 	closeOnce      sync.Once
 	statusOnce     sync.Once
 }
@@ -328,6 +332,83 @@ func (bridge *Bridge) publishNativeStatus() error {
 
 func (bridge *Bridge) Done() <-chan struct{} { return bridge.done }
 
+// Drain fences new native executions and joins requests already admitted by
+// this bridge. Unlike Close, it leaves the connector and receipt path alive.
+// A timed-out drain remains fenced and can be explicitly retried.
+func (bridge *Bridge) Drain(ctx context.Context) error {
+	bridge.deliveryMu.Lock()
+	bridge.draining = true
+	if bridge.admitted == 0 {
+		bridge.drained = true
+	}
+	idle := bridge.admissionsIdle
+	bridge.deliveryMu.Unlock()
+	if idle == nil {
+		return nil
+	}
+	select {
+	case <-idle:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (bridge *Bridge) finishDelivery() {
+	bridge.deliveryMu.Lock()
+	defer bridge.deliveryMu.Unlock()
+	bridge.admitted--
+	if bridge.admitted == 0 {
+		if bridge.draining {
+			bridge.drained = true
+		}
+		close(bridge.admissionsIdle)
+	}
+}
+
+func (bridge *Bridge) startDelivery(ctx context.Context, frame streamFrame) {
+	// Registration precedes goroutine scheduling, including its first native
+	// idle-accounting operation. Drain cannot miss a not-yet-started goroutine.
+	digest := sha256.Sum256([]byte(frame.Text))
+	bridge.deliveryMu.Lock()
+	execution := bridge.deliveries[frame.InputID]
+	if execution != nil && execution.digest != digest {
+		bridge.deliveryMu.Unlock()
+		_ = bridge.writeFrame(streamFrame{Kind: "delivery_response", ID: frame.ID, InputID: frame.InputID, Outcome: "failed", Code: "delivery_conflict", Summary: "The delivery ID was already used for different prompt content; the conflicting prompt was not executed."})
+		return
+	}
+	if execution == nil && bridge.draining {
+		bridge.deliveryMu.Unlock()
+		_ = bridge.writeFrame(streamFrame{Kind: "delivery_response", ID: frame.ID, InputID: frame.InputID, Outcome: "failed", Code: "native_not_executed", Summary: "The native controller is draining; the prompt was not executed."})
+		return
+	}
+	if execution != nil && bridge.drained {
+		// Every registered response writer has finished. Replay retained proof
+		// synchronously rather than reopening the completed drain's work count.
+		response := execution.response
+		bridge.deliveryMu.Unlock()
+		response.Kind, response.ID, response.InputID = "delivery_response", frame.ID, frame.InputID
+		_ = bridge.writeFrame(response)
+		return
+	}
+	first := execution == nil
+	if first {
+		execution = &deliveryExecution{digest: digest, done: make(chan struct{})}
+		bridge.deliveries[frame.InputID] = execution
+	}
+	if bridge.admitted == 0 {
+		bridge.admissionsIdle = make(chan struct{})
+	}
+	bridge.admitted++
+	bridge.deliveryMu.Unlock()
+	go func() {
+		defer bridge.finishDelivery()
+		response := bridge.settleDelivery(ctx, frame, execution, first)
+		response.Kind, response.ID, response.InputID = "delivery_response", frame.ID, frame.InputID
+		_ = bridge.writeFrame(response)
+	}()
+}
+
 func (bridge *Bridge) observeNativeActivity() {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
@@ -346,6 +427,11 @@ func (bridge *Bridge) observeNativeActivity() {
 }
 
 func (bridge *Bridge) Close(ctx context.Context) error {
+	// Forced cleanup also fences late buffered requests, but deliberately does
+	// not await long native tasks. Graceful release must call Drain first.
+	bridge.deliveryMu.Lock()
+	bridge.draining = true
+	bridge.deliveryMu.Unlock()
 	bridge.closeOnce.Do(func() {
 		bridge.mu.Lock()
 		if bridge.holdInput != nil {
@@ -507,7 +593,7 @@ func (bridge *Bridge) readHold(ctx context.Context, reader *bufio.Reader) {
 				_ = bridge.writeFrame(streamFrame{Kind: "delivery_response", ID: frame.ID, Outcome: "failed", Code: "invalid_request", Summary: "The private " + bridge.displayName + " prompt request was invalid."})
 				continue
 			}
-			go bridge.executeDelivery(ctx, frame)
+			bridge.startDelivery(ctx, frame)
 		default:
 			protocolFailure = true
 			return
@@ -515,35 +601,18 @@ func (bridge *Bridge) readHold(ctx context.Context, reader *bufio.Reader) {
 	}
 }
 
-func (bridge *Bridge) executeDelivery(ctx context.Context, request streamFrame) {
-	response := bridge.deliveryOutcome(ctx, request)
-	response.Kind, response.ID, response.InputID = "delivery_response", request.ID, request.InputID
-	_ = bridge.writeFrame(response)
-}
-
-func (bridge *Bridge) deliveryOutcome(ctx context.Context, request streamFrame) streamFrame {
-	digest := sha256.Sum256([]byte(request.Text))
-	bridge.deliveryMu.Lock()
-	if existing := bridge.deliveries[request.InputID]; existing != nil {
-		if existing.digest != digest {
-			bridge.deliveryMu.Unlock()
-			return streamFrame{Outcome: "failed", Code: "delivery_conflict", Summary: "The delivery ID was already used for different prompt content; the conflicting prompt was not executed."}
-		}
-		done := existing.done
-		bridge.deliveryMu.Unlock()
+func (bridge *Bridge) settleDelivery(ctx context.Context, request streamFrame, execution *deliveryExecution, first bool) streamFrame {
+	if !first {
 		select {
-		case <-done:
+		case <-execution.done:
 			bridge.deliveryMu.Lock()
-			response := existing.response
+			response := execution.response
 			bridge.deliveryMu.Unlock()
 			return response
 		case <-ctx.Done():
 			return streamFrame{Outcome: "outcome_unknown", Code: "native_result_unknown", Summary: bridge.displayName + " prompt execution did not produce a terminal result before the bridge stopped."}
 		}
 	}
-	execution := &deliveryExecution{digest: digest, done: make(chan struct{})}
-	bridge.deliveries[request.InputID] = execution
-	bridge.deliveryMu.Unlock()
 
 	response := bridge.executePrompt(ctx, request.Text)
 	bridge.deliveryMu.Lock()
