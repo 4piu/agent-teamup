@@ -1285,7 +1285,9 @@ func TestRestartReconciliationNeverPromptsAndUsesRecordedEvidence(t *testing.T) 
 		t.Fatalf("restart reconciliation launches=%d controller=%+v", runtime.launched, runtime.controllers[1])
 	}
 	released, err := state.Get(context.Background(), managed.BindingID)
-	if err != nil || released.ControllerState != "none" || released.TurnState != "idle" {
+	// This in-process controller supplies no durable process-exit record.
+	// Restart cannot infer native absence from ownership handback alone.
+	if err != nil || released.ControllerState != "unknown" || released.TurnState != "unknown" {
 		t.Fatalf("released=%+v err=%v", released, err)
 	}
 	failed, err := state.GetByOrigin(context.Background(), "cmd_4123456789abcdefghjkmnpqrs")
