@@ -71,11 +71,13 @@ func TestHappyStartDurableTerminalReadAndResume(t *testing.T) {
 		t.Fatalf("found durable turn=%+v found=%v err=%v", foundTurn, found, err)
 	}
 	seen := map[string]bool{}
+	var cursor uint64
 	for len(seen) < 3 {
-		event, err := controller.NextNotification(testContext(t))
+		event, err := controller.WaitNotificationAfter(testContext(t), cursor)
 		if err != nil {
 			t.Fatal(err)
 		}
+		cursor = event.Sequence
 		seen[event.Method] = true
 	}
 	for _, method := range []string{"thread/started", "turn/started", "item/started"} {
@@ -744,15 +746,14 @@ func TestValidationRejectsIdentityAndPathDrift(t *testing.T) {
 func TestNotificationObservationIsNonDestructiveAndGapAware(t *testing.T) {
 	controller := &Controller{
 		notify: make(chan struct{}), notificationSequence: 3,
-		notifications:       []Notification{{Sequence: 2, Method: "turn/started"}, {Sequence: 3, Method: "turn/completed"}},
 		notificationHistory: []Notification{{Sequence: 2, Method: "turn/started"}, {Sequence: 3, Method: "turn/completed"}},
 	}
 	if cursor := controller.NotificationCursor(); cursor != 3 {
 		t.Fatalf("cursor=%d", cursor)
 	}
 	observed, err := controller.WaitNotificationAfter(testContext(t), 1)
-	if err != nil || observed.Sequence != 2 || observed.Method != "turn/started" || len(controller.notifications) != 2 {
-		t.Fatalf("observed=%+v err=%v queued=%+v", observed, err, controller.notifications)
+	if err != nil || observed.Sequence != 2 || observed.Method != "turn/started" || len(controller.notificationHistory) != 2 {
+		t.Fatalf("observed=%+v err=%v history=%+v", observed, err, controller.notificationHistory)
 	}
 	controller.notificationHistory = []Notification{{Sequence: 3, Method: "turn/completed"}}
 	if _, err = controller.WaitNotificationAfter(testContext(t), 1); err == nil {

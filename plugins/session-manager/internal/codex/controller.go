@@ -61,7 +61,6 @@ type Controller struct {
 	mu                   sync.Mutex
 	nextID               int64
 	pending              map[string]chan pendingResponse
-	notifications        []Notification
 	notificationHistory  []Notification
 	notificationSequence uint64
 	notify               chan struct{}
@@ -383,9 +382,14 @@ func (c *Controller) WaitTurnTerminal(ctx context.Context, threadID, turnID stri
 	if !canonicalID.MatchString(threadID) || !canonicalID.MatchString(turnID) {
 		return Turn{}, errors.New("invalid thread or turn ID")
 	}
+	var cursor uint64
 	for {
 		c.mu.Lock()
-		for index, event := range c.notifications {
+		gap := len(c.notificationHistory) > 0 && c.notificationHistory[0].Sequence > cursor+1
+		for _, event := range c.notificationHistory {
+			if event.Sequence <= cursor {
+				continue
+			}
 			if event.Method != "turn/completed" {
 				continue
 			}
@@ -394,7 +398,6 @@ func (c *Controller) WaitTurnTerminal(ctx context.Context, threadID, turnID stri
 				Turn     Turn   `json:"turn"`
 			}
 			if json.Unmarshal(event.Params, &value) == nil && value.ThreadID == threadID && value.Turn.ID == turnID {
-				c.notifications = append(c.notifications[:index], c.notifications[index+1:]...)
 				c.mu.Unlock()
 				if err := validateTurn(value.Turn); err != nil {
 					return Turn{}, effectProtocolError(err)
@@ -405,38 +408,36 @@ func (c *Controller) WaitTurnTerminal(ctx context.Context, threadID, turnID stri
 				return value.Turn, nil
 			}
 		}
+		cursor = c.notificationSequence
 		terminal := c.terminalErr
 		notify := c.notify
 		c.mu.Unlock()
+		if gap {
+			// A retained exact terminal is sufficient even if unrelated earlier
+			// events were evicted. Otherwise read the exact native turn, without
+			// replaying input or treating thread idleness as turn completion.
+			thread, err := c.Read(ctx, threadID, true)
+			if err != nil {
+				if native, ok := AsControllerError(err); ok {
+					failure := *native
+					failure.DefiniteNoEffect, failure.OutcomeUnknown = false, true
+					failure.Message = "terminal observation gap could not be reconciled: " + native.Message
+					return Turn{}, &failure
+				}
+				return Turn{}, &ControllerError{Kind: ErrorProtocol, Method: "turn/completed", Message: "terminal observation gap could not be reconciled", OutcomeUnknown: true, Cause: err}
+			}
+			for _, turn := range thread.Turns {
+				if turn.ID == turnID && turn.Terminal() {
+					return turn, nil
+				}
+			}
+		}
 		if terminal != nil {
 			return Turn{}, &ControllerError{Kind: ErrorTransport, Method: "turn/completed", Message: "transport ended before terminal observation", OutcomeUnknown: true, Cause: terminal}
 		}
 		select {
 		case <-ctx.Done():
 			return Turn{}, &ControllerError{Kind: ErrorTimeout, Method: "turn/completed", Message: ctx.Err().Error(), OutcomeUnknown: true, Cause: ctx.Err()}
-		case <-notify:
-		}
-	}
-}
-
-func (c *Controller) NextNotification(ctx context.Context) (Notification, error) {
-	for {
-		c.mu.Lock()
-		if len(c.notifications) > 0 {
-			event := c.notifications[0]
-			c.notifications = c.notifications[1:]
-			c.mu.Unlock()
-			return event, nil
-		}
-		terminal := c.terminalErr
-		notify := c.notify
-		c.mu.Unlock()
-		if terminal != nil {
-			return Notification{}, terminal
-		}
-		select {
-		case <-ctx.Done():
-			return Notification{}, ctx.Err()
 		case <-notify:
 		}
 	}
@@ -670,17 +671,13 @@ func (c *Controller) readLoop() {
 			return
 		}
 		c.mu.Lock()
-		if len(c.notifications) >= maximumNotifications {
-			c.mu.Unlock()
-			c.fail(&ControllerError{Kind: ErrorProtocol, Message: "notification queue overflow"})
-			return
-		}
 		c.notificationSequence++
 		notification := Notification{Sequence: c.notificationSequence, Method: header.Method, Params: append(json.RawMessage(nil), header.Params...)}
-		c.notifications = append(c.notifications, notification)
-		c.notificationHistory = append(c.notificationHistory, notification)
-		if len(c.notificationHistory) > maximumNotifications {
-			c.notificationHistory = append([]Notification(nil), c.notificationHistory[len(c.notificationHistory)-maximumNotifications:]...)
+		if len(c.notificationHistory) == maximumNotifications {
+			copy(c.notificationHistory, c.notificationHistory[1:])
+			c.notificationHistory[maximumNotifications-1] = notification
+		} else {
+			c.notificationHistory = append(c.notificationHistory, notification)
 		}
 		close(c.notify)
 		c.notify = make(chan struct{})
