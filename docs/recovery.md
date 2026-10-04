@@ -114,6 +114,20 @@ being repeated in the background. Explicit Resume targets the same native ID;
 if its result is uncertain, inspect the worker and native conversation before
 sending new work.
 
+A failed Pause keeps new native deliveries blocked while the manager retries
+safe cleanup. If the controller is alive, its current task may finish; Pause
+does not interrupt it. If the controller was lost, cleanup waits for verified
+process termination and ownership release. Once cleanup succeeds, the worker
+becomes `paused`; explicitly Resume it to reopen the same conversation. An
+uncertain earlier Resume remains uncertain even after cleanup. Unverifiable
+process evidence or unfinished connector cleanup leaves the worker unavailable
+rather than starting another controller.
+
+An enabled service that loses its heartbeat is stopped and restarted under the
+server's existing bounded retry policy, after its old process exits. Disable or
+server shutdown cancels that recovery. Inspect `teamup plugin status` if the
+service remains unavailable after repeated failures.
+
 ## Stop deliberately
 
 ```sh

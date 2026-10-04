@@ -64,7 +64,9 @@ retry a stopped service; it does not restart an unchanged running service.
 requires a chat-server restart. Changing active settings never silently
 restarts a service; disable and re-enable it explicitly to apply such a
 change. The server attempts to restart an enabled service after an unexpected
-exit and reports a persistent startup failure in plugin status.
+exit or lost heartbeat, waiting for the old process to exit first. Recovery uses
+the same pinned bundle and active settings and is cancelled by disable or server
+shutdown. Persistent restart failure remains visible in plugin status.
 
 For a first-party plugin that needs setup, `enable` guides missing settings in
 a terminal before granting access. `teamup configure <plugin-id>` makes later
@@ -183,9 +185,22 @@ pending queue; replaying the same Pause does not clear them. On safe resume the
 worker receives the complete timestamped backlog in original order, and its
 controller and room attachment must be ready before delivery resumes. Resume
 does not restart an interrupted task.
+
+A failed Pause blocks native delivery while safe cleanup retries. A live task
+is not interrupted; a lost controller must be verified gone and its ownership
+released. Successful cleanup returns the same worker to `paused`, ready for
+explicit Resume. If cleanup cannot be proved, inspect the worker rather than
+starting a replacement conversation.
+
 `teamup chat clear-queue --recipient MEMBER_ID` discards Teamup-held pending
 input after confirmation while preserving room history; executing and
 native-accepted input are not retracted.
+
+Managed release blocks further native input before stopping a controller. If
+Copilot or OpenCode cannot finish draining admitted work, release fails and
+retains the controller; input may remain blocked. Inspect its state and retry
+release after the task is idle. This does not add Pause or Stop task support
+for either harness.
 
 For a Codex worker in `pausing`, you can separately request interruption:
 

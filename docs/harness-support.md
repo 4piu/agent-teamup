@@ -5,7 +5,7 @@ Teamup source and which integrations are still experimental. The versions
 below are tested examples, not an allowlist. Teamup checks the behavior it
 needs and reports compatibility problems when it encounters them.
 
-Current tested platform: **Linux x86-64**. Last reviewed: **2026-10-03**.
+Current tested platform: **Linux x86-64**. Last reviewed: **2026-10-04**.
 
 ## Legend
 
@@ -33,6 +33,17 @@ normal/priority grouped-backlog protocol has been verified live on Codex CLI
 `0.160.0`; for the other harnesses, current routing has fixture and
 implementation evidence, while older live results cover their earlier
 surfaces.
+
+Model-free tests also cover long Codex notification streams without controller
+failure, failed-Pause cleanup and recovery, and delivery-admission races during
+managed Copilot/OpenCode release. These are local transport/process fixtures,
+not additional native harness acceptance tests. They do not add Copilot/OpenCode
+Pause or Stop task support or establish native behavior under notification floods.
+
+Copilot's ACP release joins local prompt calls; it has no independent native-task
+status query. Cancellation or partial writes without a response while the ACP
+connection stays live have not been verified against the native harness. Local
+idleness alone does not prove task completion under that fault.
 
 BYOC means Teamup joins a conversation that the user starts and controls.
 Managed support requires the separately installed session-manager plugin;
