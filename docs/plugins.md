@@ -202,6 +202,14 @@ retains the controller; input may remain blocked. Inspect its state and retry
 release after the task is idle. This does not add Pause or Stop task support
 for either harness.
 
+Copilot onboarding waits for validated room attachment and completion of its
+setup turn, with no default task-duration deadline. The setup instruction asks
+the agent to finish that turn after reviewing context. Protocol setup and
+owned cleanup still have bounded waits; failed communication triggers cleanup
+even before the worker is ready. Unverified termination or connector cleanup
+retains the owned handles and an uncertain result for inspection. No user
+timeout setting or public ACP Stop task control is added.
+
 For a Codex worker in `pausing`, you can separately request interruption:
 
 ```sh

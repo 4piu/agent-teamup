@@ -40,10 +40,14 @@ managed Copilot/OpenCode release. These are local transport/process fixtures,
 not additional native harness acceptance tests. They do not add Copilot/OpenCode
 Pause or Stop task support or establish native behavior under notification floods.
 
-Copilot's ACP release joins local prompt calls; it has no independent native-task
-status query. Cancellation or partial writes without a response while the ACP
-connection stays live have not been verified against the native harness. Local
-idleness alone does not prove task completion under that fault.
+The shared ACP controller retains a submitted task and its response listener
+when a caller stops waiting. An explicit internal cancellation request or a
+supplied task deadline waits for the original Prompt's terminal response;
+sending Cancel alone does not confirm cancellation. Model-free normal, race,
+and process tests cover this lifecycle and its cancellation ordering. Native
+cooperative cancellation and partial-write behavior have not been reverified
+against Copilot or the experimental ACP harnesses. These changes do not add
+public Pause or Stop task support for them.
 
 BYOC means Teamup joins a conversation that the user starts and controls.
 Managed support requires the separately installed session-manager plugin;

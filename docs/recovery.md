@@ -128,6 +128,26 @@ server's existing bounded retry policy, after its old process exits. Disable or
 server shutdown cancels that recovery. Inspect `teamup plugin status` if the
 service remains unavailable after repeated failures.
 
+For managed Copilot and the experimental ACP controllers, ending a caller's
+wait does not end the submitted task. Healthy release waits also leave native
+work running. The controller keeps its original response listener; a later
+native result can settle task liveness without changing an earlier uncertain
+delivery into success. After manager restart, the original live request/result
+association cannot be recovered, and uncertain input is not replayed.
+
+An internal ACP cancellation request waits for the original task's native
+terminal response. If confirmation does not arrive within the default
+ten-second grace, or communication fails, Teamup stops its owned controller
+and verifies its process group before handing back ownership. The grace is an
+engineering cleanup budget, not a native latency guarantee or a duration limit
+on healthy tasks. Verified exit leaves the worker offline and does not prove
+native cancellation or undo tool effects. If cleanup cannot be verified,
+Teamup retains its handles and ownership evidence and reports the cause in
+worker inspection or the initiating operation's result, as applicable. Inspect
+the worker and native conversation before taking further action. These paths
+have model-free transport/process coverage;
+[native ACP cancellation support remains unverified](harness-support.md).
+
 ## Stop deliberately
 
 ```sh
