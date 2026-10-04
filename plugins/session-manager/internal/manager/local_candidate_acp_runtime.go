@@ -100,26 +100,32 @@ func (runtime *LocalCandidateACPRuntime) Launch(ctx context.Context, profile con
 		profile.Model == "" || profile.ReasoningEffort == "" || profile.Sandbox != "danger-full-access" || profile.ApprovalPolicy != "never" {
 		return nil, errors.New("complete full-access candidate ACP profile is required")
 	}
+	var controller CopilotController
+	var err error
 	switch profile.Adapter {
 	case config.GrokAdapterID:
-		return grokacp.Launch(ctx, grokacp.LaunchOptions{
+		controller, err = grokacp.Launch(ctx, grokacp.LaunchOptions{
 			Executable: profile.GrokBinary, Directory: profile.Workspace,
 			Environment: append([]string(nil), runtime.environment...), Model: profile.Model,
 			ReasoningEffort: profile.ReasoningEffort, CloseGrace: runtime.closeGrace,
 		})
 	case config.KimiAdapterID:
-		return kimiacp.Launch(ctx, kimiacp.LaunchOptions{
+		controller, err = kimiacp.Launch(ctx, kimiacp.LaunchOptions{
 			Executable: profile.KimiBinary, Directory: profile.Workspace,
 			Environment: append([]string(nil), runtime.environment...), CloseGrace: runtime.closeGrace,
 		})
 	case config.QwenAdapterID:
-		return qwenacp.Launch(ctx, qwenacp.LaunchOptions{
+		controller, err = qwenacp.Launch(ctx, qwenacp.LaunchOptions{
 			Executable: profile.QwenBinary, Directory: profile.Workspace,
 			Environment: append([]string(nil), runtime.environment...), Model: profile.Model, CloseGrace: runtime.closeGrace,
 		})
 	default:
 		return nil, errors.New("unrecognized candidate ACP profile")
 	}
+	if err != nil {
+		return nil, err
+	}
+	return controller, nil
 }
 
 func (runtime *LocalCandidateACPRuntime) Authenticate(ctx context.Context, controller CopilotController, capabilities copilotacp.Capabilities, profile config.Profile) error {

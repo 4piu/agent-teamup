@@ -64,10 +64,14 @@ func (runtime *LocalCursorRuntime) Launch(ctx context.Context, profile config.Pr
 	if err != nil {
 		return nil, err
 	}
-	return cursoracp.Launch(ctx, cursoracp.LaunchOptions{
+	controller, err := cursoracp.Launch(ctx, cursoracp.LaunchOptions{
 		Executable: profile.CursorBinary, ArgumentPrefix: arguments, Directory: profile.Workspace,
 		Environment: append([]string(nil), runtime.environment...), CloseGrace: runtime.closeGrace,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return controller, nil
 }
 
 func cursorArguments(profile config.Profile) ([]string, error) {

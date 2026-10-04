@@ -63,10 +63,14 @@ func (runtime *LocalCopilotRuntime) Launch(ctx context.Context, profile config.P
 		}
 		arguments = append(arguments, "--log-level", "debug", "--log-dir", runtime.logDirectory)
 	}
-	return copilotacp.Launch(ctx, copilotacp.LaunchOptions{
+	controller, err := copilotacp.Launch(ctx, copilotacp.LaunchOptions{
 		Executable: profile.CopilotBinary, Args: arguments, Directory: profile.Workspace,
 		Environment: append([]string(nil), runtime.environment...), CloseGrace: runtime.closeGrace,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return controller, nil
 }
 
 func copilotArguments(profile config.Profile) ([]string, error) {
