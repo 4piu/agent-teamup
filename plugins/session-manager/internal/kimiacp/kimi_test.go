@@ -69,7 +69,11 @@ func TestControllerLifecycleAndScalarSettings(t *testing.T) {
 			t.Fatal(updateErr)
 		}
 	}
-	if result, promptErr := controller.Prompt(testContext(t), session.ID, "test"); promptErr != nil || result.StopReason != "end_turn" {
+	task, err := controller.StartPrompt(testContext(t), session.ID, "test", PromptOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, promptErr := task.Wait(testContext(t)); promptErr != nil || result.StopReason != "end_turn" {
 		t.Fatalf("result=%+v err=%v", result, promptErr)
 	}
 	if loaded, loadErr := controller.LoadSession(testContext(t), workspace, session.ID, servers); loadErr != nil || loaded.ID != session.ID {

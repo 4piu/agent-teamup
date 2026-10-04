@@ -1,7 +1,6 @@
 package copilotacp
 
-// These characterize current controller accounting, not desired release
-// behavior. Task state comes from the controlled model-free peer; these tests
+// Task state comes from the controlled model-free peer; these tests
 // do not establish native-provider behavior or bridge/manager reachability.
 
 import (
@@ -11,6 +10,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -38,7 +38,7 @@ type promptObservation struct {
 	err    error
 }
 
-func newControlledACPFixture(t *testing.T) *controlledACPFixture {
+func newControlledACPFixture(t *testing.T, overrides ...LaunchOptions) *controlledACPFixture {
 	t.Helper()
 	directory, err := os.MkdirTemp("", "tu-acp-idle.")
 	if err != nil {
@@ -66,13 +66,20 @@ func newControlledACPFixture(t *testing.T) *controlledACPFixture {
 			t.Errorf("remove disposable ACP control directory: %v", err)
 		}
 	})
-	fixture.controller, err = Launch(context.Background(), LaunchOptions{
+	options := LaunchOptions{
 		Executable: os.Args[0], Args: []string{"-test.run=^TestControlledACPIdleHelperProcess$"}, Directory: t.TempDir(),
 		Environment: append(os.Environ(), "TEAMUP_ACP_IDLE_HELPER=1", "TEAMUP_ACP_IDLE_CONTROL="+listener.Addr().String()),
 		// Leave race-instrumented binaries time to finish exit reporting rather
 		// than SIGTERM an already-exiting fixture during cleanup.
 		CloseGrace: 2 * time.Second,
-	})
+	}
+	if len(overrides) > 0 {
+		options.CancellationGrace = overrides[0].CancellationGrace
+		if overrides[0].CloseGrace > 0 {
+			options.CloseGrace = overrides[0].CloseGrace
+		}
+	}
+	fixture.controller, err = Launch(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,13 +216,15 @@ func TestControllerPromptCallerReturnDoesNotProveNativeIdle(t *testing.T) {
 			if !ok || failure.Kind != ErrorTimeout || !failure.OutcomeUnknown || failure.DefiniteNoEffect || !errors.Is(observation.err, cause) {
 				t.Fatalf("written Prompt did not retain unknown outcome: %+v, %v", failure, observation.err)
 			}
-			fixture.assertPending(t, written.RequestID, false)
-			fixture.assertAliveAndIdle(t)
+			fixture.assertPending(t, written.RequestID, true)
+			if fixture.controller.Idle() {
+				t.Fatal("caller departure falsely retired the native task")
+			}
 			stillWorking := fixture.command(t, "inspect")
 			if !stillWorking.Working || stillWorking.RequestID != written.RequestID || stillWorking.Cancels != 0 || stillWorking.Prompts != 1 {
 				t.Fatalf("native task was not still running after caller return: %+v", stillWorking)
 			}
-			t.Logf("%s after prompt-received -> unknown Prompt -> pending correlation removed, Idle=true/WaitIdle=nil while task=true, Done open, process alive, no session/cancel", mode)
+			t.Logf("%s after prompt-received -> unknown caller result -> correlation retained, Idle=false while task=true, no session/cancel", mode)
 			finished := fixture.command(t, "complete_valid")
 			if finished.Working || finished.RequestID != written.RequestID {
 				t.Fatalf("delayed completion did not stop exact task: %+v", finished)
@@ -224,6 +233,9 @@ func TestControllerPromptCallerReturnDoesNotProveNativeIdle(t *testing.T) {
 			// barrier after the late prompt response on the same stdout stream.
 			if _, err := fixture.controller.Initialize(testContext(t)); err != nil {
 				t.Fatalf("transport failed after late response: %v", err)
+			}
+			if err := fixture.controller.WaitIdle(testContext(t)); err != nil {
+				t.Fatal(err)
 			}
 			fixture.assertPending(t, written.RequestID, false)
 			fixture.assertAliveAndIdle(t)
@@ -259,10 +271,10 @@ func TestControllerPromptProcessExitHasDifferentEvidenceThanCallerReturn(t *test
 		t.Fatal("Done did not establish actual child exit")
 	}
 	fixture.assertPending(t, written.RequestID, false)
-	if !fixture.controller.Idle() || fixture.controller.WaitIdle(testContext(t)) != nil {
-		t.Fatal("process-loss caller return did not release local active accounting")
+	if fixture.controller.Idle() || fixture.controller.WaitIdle(testContext(t)) == nil {
+		t.Fatal("stopped controller falsely claimed available idle")
 	}
-	t.Log("prompt received/working -> process exits without completion -> unknown Prompt, Idle=true/WaitIdle=nil, but Done closed and child Wait establishes termination")
+	t.Log("prompt received/working -> process exits without completion -> unknown Prompt, Idle=false/WaitIdle unavailable, Done closed and child Wait establishes termination")
 }
 
 func TestControllerPromptInvalidTerminalReplyStillHasStoppedTask(t *testing.T) {
@@ -327,15 +339,23 @@ func TestControlledACPIdleHelperProcess(t *testing.T) {
 		os.Exit(23)
 	}
 	publicWriter := json.NewEncoder(os.Stdout)
+	ignoreClose := false
 	for {
 		select {
 		case request, open := <-requests:
 			if !open {
+				if ignoreClose {
+					requests = nil
+					continue
+				}
 				os.Exit(0)
 			}
 			if request.Method == "session/cancel" {
 				state.Cancels++
-				state.Working = false
+				state.Event = "cancel_received"
+				if privateWriter.Encode(state) != nil {
+					os.Exit(31)
+				}
 				continue
 			}
 			var id int64
@@ -366,7 +386,12 @@ func TestControlledACPIdleHelperProcess(t *testing.T) {
 			state.Event = command
 			switch command {
 			case "inspect", "exit_running":
-			case "complete_valid", "complete_missing", "complete_invalid":
+			case "ignore_close":
+				ignoreClose = true
+				signal.Ignore(syscall.SIGTERM)
+			case "fault_live":
+				_, _ = os.Stdout.WriteString("malformed ACP frame\n")
+			case "complete_valid", "complete_missing", "complete_invalid", "complete_cancelled":
 				if !state.Working || state.RequestID == 0 {
 					os.Exit(28)
 				}
@@ -374,6 +399,8 @@ func TestControlledACPIdleHelperProcess(t *testing.T) {
 				result := map[string]any{}
 				if command == "complete_valid" {
 					result["stopReason"] = "end_turn"
+				} else if command == "complete_cancelled" {
+					result["stopReason"] = "cancelled"
 				} else if command == "complete_invalid" {
 					result["stopReason"] = 17
 				}

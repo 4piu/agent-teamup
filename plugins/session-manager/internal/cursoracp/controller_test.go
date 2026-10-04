@@ -59,15 +59,24 @@ func TestControllerLifecycleSettingsAndBlockingRequests(t *testing.T) {
 	if err = controller.SetConfigOption(testCursorContext(t), cursorFixtureSession, "effort", "low"); err != nil {
 		t.Fatal(err)
 	}
-	result, err := controller.Prompt(testCursorContext(t), cursorFixtureSession, "exercise Cursor ACP")
+	task, err := controller.StartPrompt(testCursorContext(t), cursorFixtureSession, "exercise Cursor ACP", PromptOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := task.Wait(testCursorContext(t))
 	if err != nil || result.StopReason != "end_turn" {
 		t.Fatalf("prompt = %#v, %v; stderr=%s", result, err, controller.Stderr())
 	}
-	if err = controller.Cancel(cursorFixtureSession); err != nil {
-		t.Fatal(err)
+	if _, err = controller.Cancel(testCursorContext(t), cursorFixtureSession); err == nil {
+		t.Fatal("cancel without an active task should fail with no effect")
 	}
 	if len(controller.Updates()) != 1 {
 		t.Fatalf("updates = %d", len(controller.Updates()))
+	}
+	select {
+	case <-controller.Faulted():
+		t.Fatal("healthy wrapper faulted")
+	default:
 	}
 }
 

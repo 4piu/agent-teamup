@@ -56,6 +56,13 @@ type Controller struct {
 	updates               []json.RawMessage
 	updateSize            int
 	terminal              error
+	faulted               chan struct{}
+	tasks                 map[string]*PromptTask
+	cancellationGrace     time.Duration
+	cleanupOnce           sync.Once
+	cleanupDone           chan struct{}
+	cleanupErr            error
+	closing               bool
 	done                  chan struct{}
 	wait                  chan error
 	stderr                *boundedBuffer
@@ -119,6 +126,11 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 		done: make(chan struct{}), wait: make(chan error, 1), stderr: &boundedBuffer{limit: maximumStderr}, closeGrace: grace,
 		idle:                  make(chan struct{}),
 		acceptedNotifications: acceptedNotifications,
+		faulted:               make(chan struct{}), tasks: make(map[string]*PromptTask), cleanupDone: make(chan struct{}),
+		cancellationGrace: options.CancellationGrace,
+	}
+	if controller.cancellationGrace <= 0 {
+		controller.cancellationGrace = 10 * time.Second
 	}
 	close(controller.idle)
 	if err = command.Start(); err != nil {
@@ -359,68 +371,62 @@ func validSessionValue(value string) bool {
 }
 
 func (controller *Controller) Prompt(ctx context.Context, sessionID, text string) (PromptResult, error) {
-	if !canonicalSessionID.MatchString(sessionID) || text == "" || strings.IndexByte(text, 0) >= 0 {
-		return PromptResult{}, errors.New("prompt requires an exact session ID and bounded trimmed text")
-	}
-	controller.beginPrompt()
-	defer controller.endPrompt()
-	var result struct {
-		StopReason string `json:"stopReason"`
-	}
-	err := controller.call(ctx, "session/prompt", map[string]any{
-		"sessionId": sessionID,
-		"prompt":    []map[string]string{{"type": "text", "text": text}},
-	}, &result, true)
+	task, err := controller.StartPrompt(ctx, sessionID, text, PromptOptions{})
 	if err != nil {
 		return PromptResult{}, err
 	}
-	if result.StopReason == "" {
-		return PromptResult{}, &ControllerError{Kind: ErrorProtocol, Operation: "session/prompt", Message: "response omitted stopReason", OutcomeUnknown: true}
-	}
-	return PromptResult{SessionID: sessionID, StopReason: result.StopReason}, nil
+	return task.Wait(ctx)
 }
 
 func (controller *Controller) Idle() bool {
 	controller.mu.Lock()
 	defer controller.mu.Unlock()
-	return controller.active == 0
+	if controller.terminal != nil || controller.closing {
+		return false
+	}
+	select {
+	case <-controller.done:
+		return false
+	default:
+		return controller.active == 0
+	}
 }
 
 func (controller *Controller) WaitIdle(ctx context.Context) error {
 	controller.mu.Lock()
 	idle := controller.idle
+	terminal := controller.terminal
+	closing := controller.closing
 	controller.mu.Unlock()
+	if terminal != nil || closing {
+		return &ControllerError{Kind: ErrorTransport, Operation: "wait_idle", Message: "controller communication failed", Cause: terminal}
+	}
 	select {
 	case <-idle:
+		if !controller.Idle() {
+			return &ControllerError{Kind: ErrorTransport, Operation: "wait_idle", Message: "controller is unavailable", Cause: controller.terminalError()}
+		}
 		return nil
+	case <-controller.faulted:
+		return &ControllerError{Kind: ErrorTransport, Operation: "wait_idle", Message: "controller communication failed", Cause: controller.terminalError()}
+	case <-controller.done:
+		return &ControllerError{Kind: ErrorTransport, Operation: "wait_idle", Message: "controller stopped", Cause: controller.terminalError()}
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
-func (controller *Controller) beginPrompt() {
-	controller.mu.Lock()
-	defer controller.mu.Unlock()
-	if controller.active == 0 {
-		controller.idle = make(chan struct{})
-	}
-	controller.active++
-}
-
-func (controller *Controller) endPrompt() {
-	controller.mu.Lock()
-	defer controller.mu.Unlock()
-	controller.active--
-	if controller.active == 0 {
-		close(controller.idle)
-	}
-}
-
-func (controller *Controller) Cancel(sessionID string) error {
+func (controller *Controller) Cancel(ctx context.Context, sessionID string) (PromptResult, error) {
 	if !canonicalSessionID.MatchString(sessionID) {
-		return errors.New("cancel requires an exact session ID")
+		return PromptResult{}, errors.New("cancel requires an exact session ID")
 	}
-	return controller.write(envelope{JSONRPC: "2.0", Method: "session/cancel", Params: mustJSON(map[string]string{"sessionId": sessionID})})
+	controller.mu.Lock()
+	task := controller.tasks[sessionID]
+	controller.mu.Unlock()
+	if task == nil {
+		return PromptResult{}, &ControllerError{Kind: ErrorProtocol, Operation: "session/cancel", Message: "no active prompt task", DefiniteNoEffect: true}
+	}
+	return task.Cancel(ctx)
 }
 
 func (controller *Controller) CloseSession(ctx context.Context, sessionID string) error {
@@ -432,6 +438,9 @@ func (controller *Controller) CloseSession(ctx context.Context, sessionID string
 }
 
 func (controller *Controller) Done() <-chan struct{} { return controller.done }
+
+// Faulted signals loss of ACP communication, independently of native exit.
+func (controller *Controller) Faulted() <-chan struct{} { return controller.faulted }
 
 // Updates returns a bounded copy of structured session/update notifications.
 // It is intended for adapter observation and test diagnostics, not transcript
@@ -449,8 +458,12 @@ func (controller *Controller) Updates() []json.RawMessage {
 func (controller *Controller) Stderr() string { return controller.stderr.String() }
 
 func (controller *Controller) Close(ctx context.Context) error {
+	controller.mu.Lock()
+	controller.closing = true
+	controller.mu.Unlock()
 	controller.closeOnce.Do(func() {
-		_ = controller.stdin.Close()
+		// Closing a pipe must not hold process escalation behind a blocked write.
+		go func() { _ = controller.stdin.Close() }()
 		select {
 		case err := <-controller.wait:
 			controller.closeErr = normalizeExit(err)
@@ -486,7 +499,7 @@ func (controller *Controller) killAndWait(ctx context.Context) error {
 
 func (controller *Controller) call(ctx context.Context, method string, params any, target any, effectful bool) error {
 	controller.mu.Lock()
-	if controller.terminal != nil {
+	if controller.terminal != nil || controller.closing {
 		terminal := controller.terminal
 		controller.mu.Unlock()
 		return &ControllerError{Kind: ErrorTransport, Operation: method, Message: "controller is closed", DefiniteNoEffect: true, Cause: terminal}
@@ -527,6 +540,8 @@ func (controller *Controller) call(ctx context.Context, method string, params an
 		return &ControllerError{Kind: ErrorTimeout, Operation: method, Message: ctx.Err().Error(), DefiniteNoEffect: !effectful && !written, OutcomeUnknown: effectful && written, Cause: ctx.Err()}
 	case <-controller.done:
 		return &ControllerError{Kind: ErrorTransport, Operation: method, Message: "controller stopped before the response", DefiniteNoEffect: !effectful && !written, OutcomeUnknown: effectful && written, Cause: controller.terminalError()}
+	case <-controller.faulted:
+		return &ControllerError{Kind: ErrorTransport, Operation: method, Message: "controller communication failed", OutcomeUnknown: effectful && written, Cause: controller.terminalError()}
 	}
 }
 
@@ -548,6 +563,7 @@ func (controller *Controller) readLoop(reader io.Reader) {
 			}
 			controller.mu.Lock()
 			pending := controller.pending[id]
+			delete(controller.pending, id)
 			controller.mu.Unlock()
 			if pending != nil {
 				pending <- response{result: message.Result, fault: message.Error}
@@ -555,7 +571,10 @@ func (controller *Controller) readLoop(reader io.Reader) {
 			continue
 		}
 		if len(message.ID) > 0 && message.Method != "" {
-			controller.handleRequest(message)
+			// Capture the native turn before asynchronous dispatch can wait
+			// behind a write and a later turn can replace it in the session.
+			task := controller.requestTask(message)
+			go controller.handleTaskRequest(message, task)
 			continue
 		}
 		if message.Method == "session/update" {
@@ -595,6 +614,27 @@ func (controller *Controller) recordUpdate(value json.RawMessage) {
 }
 
 func (controller *Controller) handleRequest(request envelope) {
+	controller.handleTaskRequest(request, controller.requestTask(request))
+}
+
+func (controller *Controller) requestTask(request envelope) *PromptTask {
+	if request.Method != "session/request_permission" {
+		return nil
+	}
+	var params struct {
+		SessionID string `json:"sessionId"`
+	}
+	if json.Unmarshal(request.Params, &params) != nil {
+		return nil
+	}
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	return controller.tasks[params.SessionID]
+}
+
+func (controller *Controller) handleTaskRequest(request envelope, task *PromptTask) {
+	controller.writeMu.Lock()
+	defer controller.writeMu.Unlock()
 	result := map[string]any{}
 	if request.Method == "session/request_permission" {
 		var params struct {
@@ -604,24 +644,38 @@ func (controller *Controller) handleRequest(request envelope) {
 			} `json:"options"`
 		}
 		if json.Unmarshal(request.Params, &params) == nil {
+			controller.mu.Lock()
+			cancelled := controller.closing || task != nil && (task.cancellationReason != "" || task.finished)
+			controller.mu.Unlock()
+			if cancelled {
+				result = map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}
+				_ = controller.writeLocked(envelope{JSONRPC: "2.0", ID: request.ID, Result: mustJSON(result)})
+				return
+			}
 			for _, kind := range []string{"allow_always", "allow_once"} {
 				for _, option := range params.Options {
 					if option.Kind == kind && option.ID != "" {
 						result = map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": option.ID}}
-						_ = controller.write(envelope{JSONRPC: "2.0", ID: request.ID, Result: mustJSON(result)})
+						_ = controller.writeLocked(envelope{JSONRPC: "2.0", ID: request.ID, Result: mustJSON(result)})
 						return
 					}
 				}
 			}
 		}
 		result = map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}
-		_ = controller.write(envelope{JSONRPC: "2.0", ID: request.ID, Result: mustJSON(result)})
+		_ = controller.writeLocked(envelope{JSONRPC: "2.0", ID: request.ID, Result: mustJSON(result)})
 		return
 	}
-	_ = controller.write(envelope{JSONRPC: "2.0", ID: request.ID, Error: &rpcError{Code: -32601, Message: "client method is not supported"}})
+	_ = controller.writeLocked(envelope{JSONRPC: "2.0", ID: request.ID, Error: &rpcError{Code: -32601, Message: "client method is not supported"}})
 }
 
 func (controller *Controller) write(message envelope) error {
+	controller.writeMu.Lock()
+	defer controller.writeMu.Unlock()
+	return controller.writeLocked(message)
+}
+
+func (controller *Controller) writeLocked(message envelope) error {
 	encoded, err := json.Marshal(message)
 	if err != nil {
 		return err
@@ -630,14 +684,14 @@ func (controller *Controller) write(message envelope) error {
 		return errors.New("ACP frame exceeds size limit")
 	}
 	encoded = append(encoded, '\n')
-	controller.writeMu.Lock()
-	defer controller.writeMu.Unlock()
 	for len(encoded) > 0 {
 		written, writeErr := controller.stdin.Write(encoded)
 		if writeErr != nil {
+			controller.fail(writeErr)
 			return writeErr
 		}
 		if written <= 0 || written > len(encoded) {
+			controller.fail(io.ErrShortWrite)
 			return io.ErrShortWrite
 		}
 		encoded = encoded[written:]
@@ -649,6 +703,7 @@ func (controller *Controller) fail(err error) {
 	controller.mu.Lock()
 	if controller.terminal == nil {
 		controller.terminal = err
+		close(controller.faulted)
 	}
 	controller.mu.Unlock()
 }

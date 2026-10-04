@@ -49,8 +49,8 @@ func TestControllerCreateLoadPromptPermissionAndClose(t *testing.T) {
 	if err != nil || result.SessionID != fixtureSessionID || result.StopReason != "end_turn" {
 		t.Fatalf("prompt = %#v, %v", result, err)
 	}
-	if err = controller.Cancel(fixtureSessionID); err != nil {
-		t.Fatal(err)
+	if _, err = controller.Cancel(testContext(t), fixtureSessionID); err == nil {
+		t.Fatal("cancel without an active task should fail with no effect")
 	}
 	if err = controller.CloseSession(testContext(t), fixtureSessionID); err != nil {
 		t.Fatal(err)

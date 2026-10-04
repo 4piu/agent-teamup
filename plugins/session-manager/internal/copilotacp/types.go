@@ -54,6 +54,7 @@ type LaunchOptions struct {
 	Environment           []string
 	AcceptedNotifications []string
 	CloseGrace            time.Duration
+	CancellationGrace     time.Duration
 }
 
 type Capabilities struct {
@@ -105,8 +106,14 @@ type SessionInfo struct {
 }
 
 type PromptResult struct {
-	SessionID  string
-	StopReason string
+	SessionID          string
+	StopReason         string
+	CancellationReason string
+}
+
+type PromptOptions struct {
+	// Timeout requests cancellation after this task duration; zero has no limit.
+	Timeout time.Duration
 }
 
 func ValidSessionID(value string) bool { return canonicalSessionID.MatchString(value) }

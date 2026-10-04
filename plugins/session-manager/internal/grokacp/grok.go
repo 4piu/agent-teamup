@@ -42,13 +42,14 @@ type Observation struct {
 }
 
 type LaunchOptions struct {
-	Executable      string
-	ArgumentPrefix  []string
-	Directory       string
-	Environment     []string
-	Model           string
-	ReasoningEffort string
-	CloseGrace      time.Duration
+	Executable        string
+	ArgumentPrefix    []string
+	Directory         string
+	Environment       []string
+	Model             string
+	ReasoningEffort   string
+	CloseGrace        time.Duration
+	CancellationGrace time.Duration
 }
 
 type Controller struct{ inner *copilotacp.Controller }
@@ -57,6 +58,8 @@ type MCPServer = copilotacp.MCPServer
 type Session = copilotacp.Session
 type SessionInfo = copilotacp.SessionInfo
 type PromptResult = copilotacp.PromptResult
+type PromptOptions = copilotacp.PromptOptions
+type PromptTask = copilotacp.PromptTask
 
 // Probe performs only version and ACP initialize. It does not authenticate or
 // create, load, prompt, or modify a native session.
@@ -114,6 +117,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 		Executable: options.Executable, Args: args, Directory: options.Directory,
 		Environment:           append([]string(nil), options.Environment...),
 		AcceptedNotifications: acceptedNotifications, CloseGrace: options.CloseGrace,
+		CancellationGrace: options.CancellationGrace,
 	})
 	if err != nil {
 		return nil, err
@@ -165,8 +169,12 @@ func (controller *Controller) SetReasoningEffort(ctx context.Context, sessionID,
 	return controller.inner.SetConfigOptionChoice(ctx, sessionID, "reasoning_effort", value)
 }
 
-func (controller *Controller) Cancel(sessionID string) error {
-	return controller.inner.Cancel(sessionID)
+func (controller *Controller) StartPrompt(ctx context.Context, sessionID, text string, options PromptOptions) (*PromptTask, error) {
+	return controller.inner.StartPrompt(ctx, sessionID, text, options)
+}
+
+func (controller *Controller) Cancel(ctx context.Context, sessionID string) (PromptResult, error) {
+	return controller.inner.Cancel(ctx, sessionID)
 }
 func (controller *Controller) CloseSession(ctx context.Context, sessionID string) error {
 	return controller.inner.CloseSession(ctx, sessionID)
@@ -176,6 +184,7 @@ func (controller *Controller) WaitIdle(ctx context.Context) error {
 	return controller.inner.WaitIdle(ctx)
 }
 func (controller *Controller) Done() <-chan struct{}           { return controller.inner.Done() }
+func (controller *Controller) Faulted() <-chan struct{}        { return controller.inner.Faulted() }
 func (controller *Controller) Close(ctx context.Context) error { return controller.inner.Close(ctx) }
 
 func validChoice(value string) bool {

@@ -68,7 +68,11 @@ func TestControllerUsesTypedSettingsAndExactLifecycle(t *testing.T) {
 	if err = controller.SetReasoningEffort(testContext(t), session.ID, "low"); err != nil {
 		t.Fatal(err)
 	}
-	result, err := controller.Prompt(testContext(t), session.ID, "test")
+	task, err := controller.StartPrompt(testContext(t), session.ID, "test", PromptOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := task.Wait(testContext(t))
 	if err != nil || result.StopReason != "end_turn" {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}

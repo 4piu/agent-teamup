@@ -18,16 +18,19 @@ var cursorNotifications = []string{
 }
 
 type LaunchOptions struct {
-	Executable     string
-	ArgumentPrefix []string
-	Directory      string
-	Environment    []string
-	CloseGrace     time.Duration
+	Executable        string
+	ArgumentPrefix    []string
+	Directory         string
+	Environment       []string
+	CloseGrace        time.Duration
+	CancellationGrace time.Duration
 }
 
 type HTTPHeader = copilotacp.HTTPHeader
 type MCPServer = copilotacp.MCPServer
 type PromptResult = copilotacp.PromptResult
+type PromptOptions = copilotacp.PromptOptions
+type PromptTask = copilotacp.PromptTask
 type ControllerError = copilotacp.ControllerError
 
 type Session struct {
@@ -70,6 +73,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 		Args:       append(append([]string(nil), options.ArgumentPrefix...), "acp"),
 		Directory:  options.Directory, Environment: append([]string(nil), options.Environment...),
 		AcceptedNotifications: append([]string(nil), cursorNotifications...), CloseGrace: options.CloseGrace,
+		CancellationGrace: options.CancellationGrace,
 	})
 	if err != nil {
 		return nil, err
@@ -127,8 +131,12 @@ func (controller *Controller) Prompt(ctx context.Context, sessionID, text string
 	return controller.inner.Prompt(ctx, sessionID, text)
 }
 
-func (controller *Controller) Cancel(sessionID string) error {
-	return controller.inner.Cancel(sessionID)
+func (controller *Controller) StartPrompt(ctx context.Context, sessionID, text string, options PromptOptions) (*PromptTask, error) {
+	return controller.inner.StartPrompt(ctx, sessionID, text, options)
+}
+
+func (controller *Controller) Cancel(ctx context.Context, sessionID string) (PromptResult, error) {
+	return controller.inner.Cancel(ctx, sessionID)
 }
 
 func (controller *Controller) SetMode(ctx context.Context, sessionID, modeID string) error {
@@ -167,6 +175,7 @@ func (controller *Controller) WaitIdle(ctx context.Context) error {
 }
 func (controller *Controller) Updates() []json.RawMessage      { return controller.inner.Updates() }
 func (controller *Controller) Done() <-chan struct{}           { return controller.inner.Done() }
+func (controller *Controller) Faulted() <-chan struct{}        { return controller.inner.Faulted() }
 func (controller *Controller) Close(ctx context.Context) error { return controller.inner.Close(ctx) }
 func (controller *Controller) Stderr() string                  { return controller.inner.Stderr() }
 
