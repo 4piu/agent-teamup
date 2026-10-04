@@ -95,16 +95,12 @@ func (manager *NativeManager) ReconcileRestart(ctx context.Context) error {
 		}
 		if current.ActiveCommandID == "" && current.ControllerState == "unknown" && (current.ControlOwner == nil || current.ControlOwner.ControlMode == "byoc") {
 			record, recorded, processErr := manager.store.NativeProcess(ctx, current.ID)
-			if processErr != nil || (recorded && !record.Exited) {
+			// A missing capture can mean the manager crashed after launch.
+			// Only the exact recorded acquisition can establish absence here.
+			if processErr != nil || !recorded || !record.Exited {
 				continue
 			}
-			if recorded {
-				if _, reconcileErr := manager.store.ReconcileRecordedControllerAbsent(ctx, current.ID, current.Revision, record.AcquisitionID); reconcileErr != nil {
-					return reconcileErr
-				}
-				continue
-			}
-			if _, reconcileErr := manager.store.ReconcileControllerAbsent(ctx, current.ID, current.Revision, store.EvidenceOwnedProcessAbsent); reconcileErr != nil {
+			if _, reconcileErr := manager.store.ReconcileRecordedControllerAbsent(ctx, current.ID, current.Revision, record.AcquisitionID); reconcileErr != nil {
 				return reconcileErr
 			}
 		}
