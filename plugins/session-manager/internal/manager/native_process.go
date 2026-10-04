@@ -9,17 +9,40 @@ import (
 
 func (acquisition *nativeAcquisition) recordProcess(ctx context.Context, bindingID string, controller any) error {
 	acquisition.bindingID = bindingID
-	process, ok := controller.(interface{ ProcessID() int })
-	if !ok { // In-process test controllers have no kernel process to observe.
-		return nil
+	if err := acquisition.captureProcess(controller); err != nil {
+		return err
 	}
-	identity, err := acquisition.manager.processObserver.Capture(process.ProcessID())
-	if err != nil {
-		return fmt.Errorf("capture native controller process: %w", err)
+	acquisition.exit.mu.Lock()
+	identity, captured := acquisition.exit.processIdentity, acquisition.exit.processCaptureAttempted
+	acquisition.exit.mu.Unlock()
+	if !captured {
+		return nil
 	}
 	persistCtx, cancel := persistenceContext(ctx)
 	defer cancel()
 	return acquisition.manager.store.RecordNativeProcess(persistCtx, bindingID, acquisition.commandID, identity)
+}
+
+// captureProcess retains exact process identity before protocol setup, including
+// launches that fail before a durable binding exists. A failed capture cannot
+// later be replaced by evidence from a reused PID.
+func (acquisition *nativeAcquisition) captureProcess(controller any) error {
+	process, ok := controller.(interface{ ProcessID() int })
+	if !ok { // In-process test controllers have no kernel process to observe.
+		return nil
+	}
+	acquisition.exit.mu.Lock()
+	defer acquisition.exit.mu.Unlock()
+	if acquisition.exit.processCaptureAttempted {
+		return acquisition.exit.processCaptureError
+	}
+	identity, err := acquisition.manager.processObserver.Capture(process.ProcessID())
+	acquisition.exit.processCaptureAttempted = true
+	acquisition.exit.processIdentity = identity
+	if err != nil {
+		acquisition.exit.processCaptureError = fmt.Errorf("capture native controller process: %w", err)
+	}
+	return acquisition.exit.processCaptureError
 }
 
 // reconcileNativeProcesses observes prior acquisitions; it never stops a

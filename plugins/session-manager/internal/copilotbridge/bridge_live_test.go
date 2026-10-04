@@ -132,7 +132,7 @@ func TestLiveCopilotACPHTTPBridgeExactLoad(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if err = second.Cancel(session.ID); err != nil {
+	if _, err = second.Cancel(liveContext(t), session.ID); err != nil {
 		t.Fatal(err)
 	}
 	cancelledAt := time.Now()

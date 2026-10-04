@@ -17,18 +17,20 @@ const cursorFixtureSession = "55555555-5555-4555-8555-555555555555"
 const cursorFixtureSessionTwo = "66666666-6666-4666-8666-666666666666"
 
 type fakeCursorController struct {
-	sessionID     string
-	done          chan struct{}
-	closeOnce     sync.Once
-	authenticated bool
-	newCalls      int
-	loads         []string
-	prompts       int
-	model         string
-	effort        string
-	mode          string
-	active        bool
-	resolveRef    string
+	sessionID       string
+	done            chan struct{}
+	closeOnce       sync.Once
+	authenticated   bool
+	newCalls        int
+	loads           []string
+	prompts         int
+	model           string
+	effort          string
+	mode            string
+	active          bool
+	resolveRef      string
+	promptDeadlines []bool
+	promptTexts     []string
 }
 
 func (controller *fakeCursorController) Initialize(context.Context) (cursoracp.Capabilities, error) {
@@ -72,8 +74,11 @@ func (controller *fakeCursorController) SetConfigOption(_ context.Context, _ str
 	controller.effort = value
 	return nil
 }
-func (controller *fakeCursorController) Prompt(context.Context, string, string) (cursoracp.PromptResult, error) {
+func (controller *fakeCursorController) Prompt(ctx context.Context, _ string, text string) (cursoracp.PromptResult, error) {
 	controller.prompts++
+	_, deadline := ctx.Deadline()
+	controller.promptDeadlines = append(controller.promptDeadlines, deadline)
+	controller.promptTexts = append(controller.promptTexts, text)
 	return cursoracp.PromptResult{SessionID: controller.sessionID, StopReason: "end_turn"}, nil
 }
 func (controller *fakeCursorController) Idle() bool { return !controller.active }
@@ -83,7 +88,8 @@ func (controller *fakeCursorController) WaitIdle(context.Context) error {
 	}
 	return nil
 }
-func (controller *fakeCursorController) Done() <-chan struct{} { return controller.done }
+func (controller *fakeCursorController) Done() <-chan struct{}    { return controller.done }
+func (controller *fakeCursorController) Faulted() <-chan struct{} { return nil }
 func (controller *fakeCursorController) Close(context.Context) error {
 	controller.closeOnce.Do(func() { close(controller.done) })
 	return nil

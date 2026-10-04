@@ -234,19 +234,19 @@ func (manager *NativeManager) CloseOwned(ctx context.Context) error {
 		claudeControls = append(claudeControls, controller)
 		delete(manager.claudeControls, id)
 	}
-	copilotControls := make([]*managedCopilotControl, 0, len(manager.copilotControls))
+	copilotControls := make(map[string]*managedCopilotControl, len(manager.copilotControls))
 	for id, controller := range manager.copilotControls {
-		copilotControls = append(copilotControls, controller)
+		copilotControls[id] = controller
 		delete(manager.copilotControls, id)
 	}
-	cursorControls := make([]*managedCursorControl, 0, len(manager.cursorControls))
+	cursorControls := make(map[string]*managedCursorControl, len(manager.cursorControls))
 	for id, controller := range manager.cursorControls {
-		cursorControls = append(cursorControls, controller)
+		cursorControls[id] = controller
 		delete(manager.cursorControls, id)
 	}
-	candidateControls := make([]*managedCandidateACPControl, 0, len(manager.candidateControls))
+	candidateControls := make(map[string]*managedCandidateACPControl, len(manager.candidateControls))
 	for id, controller := range manager.candidateControls {
-		candidateControls = append(candidateControls, controller)
+		candidateControls[id] = controller
 		delete(manager.candidateControls, id)
 	}
 	openCodeControls := make([]*managedOpenCodeControl, 0, len(manager.openCodeControls))
@@ -266,17 +266,56 @@ func (manager *NativeManager) CloseOwned(ctx context.Context) error {
 		joined = errors.Join(joined, manager.closeCapturedNative(ctx, control.controller, control.owner, control.exit))
 		joined = errors.Join(joined, control.plane.Close())
 	}
-	for _, control := range copilotControls {
-		joined = errors.Join(joined, control.bridge.Close(ctx))
-		joined = errors.Join(joined, manager.closeCapturedNative(ctx, control.controller, control.owner, control.exit))
+	for id, control := range copilotControls {
+		var closeErr error
+		if control.bridge != nil {
+			closeErr = control.bridge.Close(ctx)
+		}
+		if control.controller != nil {
+			closeErr = errors.Join(closeErr, manager.closeCapturedNative(ctx, control.controller, control.owner, control.exit))
+		}
+		joined = errors.Join(joined, closeErr)
+		if closeErr != nil {
+			manager.mu.Lock()
+			if manager.copilotControls[id] == nil {
+				manager.copilotControls[id] = control
+			}
+			manager.mu.Unlock()
+		}
 	}
-	for _, control := range cursorControls {
-		joined = errors.Join(joined, control.bridge.Close(ctx))
-		joined = errors.Join(joined, manager.closeCapturedNative(ctx, control.controller, control.owner, control.exit))
+	for id, control := range cursorControls {
+		var closeErr error
+		if control.bridge != nil {
+			closeErr = control.bridge.Close(ctx)
+		}
+		if control.controller != nil {
+			closeErr = errors.Join(closeErr, manager.closeCapturedNative(ctx, control.controller, control.owner, control.exit))
+		}
+		joined = errors.Join(joined, closeErr)
+		if closeErr != nil {
+			manager.mu.Lock()
+			if manager.cursorControls[id] == nil {
+				manager.cursorControls[id] = control
+			}
+			manager.mu.Unlock()
+		}
 	}
-	for _, control := range candidateControls {
-		joined = errors.Join(joined, control.bridge.Close(ctx))
-		joined = errors.Join(joined, manager.closeCapturedNative(ctx, control.controller, control.owner, control.exit))
+	for id, control := range candidateControls {
+		var closeErr error
+		if control.bridge != nil {
+			closeErr = control.bridge.Close(ctx)
+		}
+		if control.controller != nil {
+			closeErr = errors.Join(closeErr, manager.closeCapturedNative(ctx, control.controller, control.owner, control.exit))
+		}
+		joined = errors.Join(joined, closeErr)
+		if closeErr != nil {
+			manager.mu.Lock()
+			if manager.candidateControls[id] == nil {
+				manager.candidateControls[id] = control
+			}
+			manager.mu.Unlock()
+		}
 	}
 	for _, control := range openCodeControls {
 		joined = errors.Join(joined, manager.closeCapturedNative(ctx, control.controller, control.owner, control.exit))

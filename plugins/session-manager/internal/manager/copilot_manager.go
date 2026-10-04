@@ -16,31 +16,35 @@ import (
 
 func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollRequest, profile config.Profile) service.Outcome {
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
+	cleanup := acpStartupCleanup{acquisition: &acquisition, descriptor: CandidateACPDescriptor{AdapterID: config.CopilotAdapterID, Label: "Copilot"}}
 	profile.Model, profile.ReasoningEffort = "", ""
 	profile, err := manager.copilotRuntime.Prepare(profile)
 	if err != nil {
-		return failure("setup_required", "the Copilot and Teamup executables could not be resolved")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return failure("setup_required", "the Copilot and Teamup executables could not be resolved")
+		})
 	}
-	controller, capabilities, err := manager.launchCopilot(ctx, profile)
+	controller, capabilities, err := manager.launchCopilot(ctx, &acquisition, profile)
+	cleanup.controller = controller
 	if err != nil {
-		return failure("provider_unavailable", err.Error())
+		return cleanup.finish(ctx, func() service.Outcome { return failure("provider_unavailable", err.Error()) })
 	}
-	controllerRetained := false
-	defer func() {
-		if !controllerRetained {
-			acquisition.close(controller)
-		}
-	}()
 	if !capabilities.LoadSession || !capabilities.HTTPMCP {
-		return failure("unsupported_configuration", "Copilot ACP did not advertise exact load and HTTP MCP support")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return failure("unsupported_configuration", "Copilot ACP did not advertise exact load and HTTP MCP support")
+		})
 	}
 	if !copilotacp.ValidSessionID(request.Input.NativeConversationID) {
-		return failure("context_mismatch", "the exact Copilot conversation ID is invalid")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return failure("context_mismatch", "the exact Copilot conversation ID is invalid")
+		})
 	}
 	session := copilotacp.SessionInfo{ID: request.Input.NativeConversationID}
 	snapshot, err := encodeProfileSnapshot(profile, "")
 	if err != nil {
-		return failure("internal_error", "the adopted Copilot worker profile could not be recorded")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return failure("internal_error", "the adopted Copilot worker profile could not be recorded")
+		})
 	}
 	requested := requestedCopilotSettings(profile)
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
@@ -51,84 +55,102 @@ func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollR
 		ServiceContext: manager.currentStoreServiceContext(),
 	})
 	if err != nil {
-		return storeFailure(err)
+		return cleanup.finish(ctx, func() service.Outcome { return storeFailure(err) })
 	}
 	if replay {
-		return manager.replayBinding(binding, journal, request.InputDigest, "worker.enroll", "")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.replayBinding(binding, journal, request.InputDigest, "worker.enroll", "")
+		})
 	}
+	acquisition.bindingID = binding.ID
 
 	bridge, err := manager.copilotRuntime.OpenBridge(context.Background(), profile)
+	cleanup.bridge = bridge
 	if err != nil {
-		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "provider_unavailable", "the private Copilot MCP bridge could not be initialized")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "provider_unavailable", "the private Copilot MCP bridge could not be initialized")
+		})
 	}
-	bridgeRetained := false
-	defer func() {
-		if !bridgeRetained {
-			closeCtx, cancel := boundedContext(context.Background(), releaseStepTimeout)
-			_ = bridge.Close(closeCtx)
-			cancel()
-		}
-	}()
 	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+		})
 	}
 	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
-		return manager.finishOwnershipError(ctx, request.CommandID, err)
+		return cleanup.finish(ctx, func() service.Outcome { return manager.finishOwnershipError(ctx, request.CommandID, err) })
 	}
 	if err = bridge.SetManagedContext(acquisition.context); err != nil {
-		return manager.finishOwnershipError(ctx, request.CommandID, err)
+		return cleanup.finish(ctx, func() service.Outcome { return manager.finishOwnershipError(ctx, request.CommandID, err) })
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
-		return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "internal_error", "the Copilot resume boundary could not be recorded")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "internal_error", "the Copilot resume boundary could not be recorded")
+		})
 	}
 	resumeCtx, cancelResume := boundedContext(ctx, controllerStartupTimeout)
 	loaded, err := controller.LoadSession(resumeCtx, profile.Workspace, session.ID, []copilotacp.MCPServer{bridge.MCPServer()})
 	cancelResume()
 	if err != nil {
 		if native, ok := copilotacp.AsControllerError(err); ok && native.DefiniteNoEffect && !native.OutcomeUnknown {
-			return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "provider_unavailable", "Copilot rejected the exact conversation before resume")
+			return cleanup.finish(ctx, func() service.Outcome {
+				return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "provider_unavailable", "Copilot rejected the exact conversation before resume")
+			})
 		}
-		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Copilot exact resume outcome is unknown")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the Copilot exact resume outcome is unknown")
+		})
 	}
 	if loaded.ID != session.ID {
-		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "Copilot returned a different native conversation after exact resume")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "Copilot returned a different native conversation after exact resume")
+		})
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact Copilot resume result could not be recorded")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact Copilot resume result could not be recorded")
+		})
 	}
 	if err = bridge.Bind(session.ID, controller); err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Copilot bridge could not bind the selected conversation")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Copilot bridge could not bind the selected conversation")
+		})
 	}
-	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
+	onboardCtx, cancelOnboard := context.WithCancel(ctx)
 	member, err := manager.onboardCopilot(onboardCtx, controller, bridge, request.CommandID, "resume_observed", session.ID, profile.BaseInstructions, true)
 	cancelOnboard()
 	if err != nil {
-		return manager.finishCopilotOnboardingError(ctx, request.CommandID, err)
+		return cleanup.finish(ctx, func() service.Outcome { return manager.finishCopilotOnboardingError(ctx, request.CommandID, err) })
 	}
 	if err = bridge.EnableDeliveries(); err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the Copilot native delivery pump could not be enabled")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the Copilot native delivery pump could not be enabled")
+		})
 	}
 	effective := effectiveCopilotSettings(profile)
 	persistCtx, cancelPersist := persistenceContext(ctx)
 	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &effective})
 	cancelPersist()
 	if err != nil {
-		return terminalPersistenceFailure(err)
+		return cleanup.finish(ctx, func() service.Outcome { return terminalPersistenceFailure(err) })
 	}
 	manager.retainCopilotControl(done.ID, &managedCopilotControl{controller: controller, bridge: bridge, owner: acquisition.owner, exit: &acquisition.exit})
-	controllerRetained, bridgeRetained = true, true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
 func (manager *NativeManager) spawnCopilot(ctx context.Context, request SpawnRequest, profile config.Profile) service.Outcome {
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
+	cleanup := acpStartupCleanup{acquisition: &acquisition, descriptor: CandidateACPDescriptor{AdapterID: config.CopilotAdapterID, Label: "Copilot"}}
 	profile, err := manager.copilotRuntime.Prepare(profile)
 	if err != nil {
-		return failure("setup_required", "the Copilot and Teamup executables could not be resolved")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return failure("setup_required", "the Copilot and Teamup executables could not be resolved")
+		})
 	}
 	snapshot, err := encodeProfileSnapshot(profile, "")
 	if err != nil {
-		return failure("internal_error", "the Copilot worker profile could not be recorded")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return failure("internal_error", "the Copilot worker profile could not be recorded")
+		})
 	}
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
@@ -137,180 +159,203 @@ func (manager *NativeManager) spawnCopilot(ctx context.Context, request SpawnReq
 		ServiceContext: manager.currentStoreServiceContext(),
 	})
 	if err != nil {
-		return storeFailure(err)
+		return cleanup.finish(ctx, func() service.Outcome { return storeFailure(err) })
 	}
 	if replay {
-		return manager.replayBinding(binding, journal, request.InputDigest, "worker.spawn", "")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.replayBinding(binding, journal, request.InputDigest, "worker.spawn", "")
+		})
 	}
+	acquisition.bindingID = binding.ID
 
 	bridge, err := manager.copilotRuntime.OpenBridge(context.Background(), profile)
+	cleanup.bridge = bridge
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the private Copilot MCP bridge could not be initialized")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the private Copilot MCP bridge could not be initialized")
+		})
 	}
-	bridgeRetained := false
-	defer func() {
-		if !bridgeRetained {
-			closeCtx, cancel := boundedContext(context.Background(), releaseStepTimeout)
-			_ = bridge.Close(closeCtx)
-			cancel()
-		}
-	}()
-	controller, capabilities, err := manager.launchCopilot(ctx, profile)
+	controller, capabilities, err := manager.launchCopilot(ctx, &acquisition, profile)
+	cleanup.controller = controller
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", err.Error())
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", err.Error())
+		})
 	}
-	controllerRetained := false
-	defer func() {
-		if !controllerRetained {
-			acquisition.close(controller)
-		}
-	}()
 	if !capabilities.LoadSession || !capabilities.HTTPMCP {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", "Copilot ACP did not advertise exact load and HTTP MCP support")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", "Copilot ACP did not advertise exact load and HTTP MCP support")
+		})
 	}
 	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+		})
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "thread_start_requested"); err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Copilot creation boundary could not be recorded")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Copilot creation boundary could not be recorded")
+		})
 	}
 	createCtx, cancelCreate := boundedContext(ctx, controllerStartupTimeout)
 	session, err := controller.NewSession(createCtx, profile.Workspace, []copilotacp.MCPServer{bridge.MCPServer()})
 	cancelCreate()
 	if err != nil {
-		return manager.finishCopilotNativeError(ctx, request.CommandID, err)
+		return cleanup.finish(ctx, func() service.Outcome { return manager.finishCopilotNativeError(ctx, request.CommandID, err) })
 	}
 	persistCtx, cancelPersist := persistenceContext(ctx)
 	err = manager.store.SetNativeIdentity(persistCtx, request.CommandID, copilotacp.SubjectNamespace, session.ID)
 	cancelPersist()
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the created Copilot conversation could not be durably recorded")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the created Copilot conversation could not be durably recorded")
+		})
 	}
 	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+		})
 	}
 	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
-		return manager.finishOwnershipError(ctx, request.CommandID, err)
+		return cleanup.finish(ctx, func() service.Outcome { return manager.finishOwnershipError(ctx, request.CommandID, err) })
 	}
 	if err = bridge.SetManagedContext(acquisition.context); err != nil {
-		return manager.finishOwnershipError(ctx, request.CommandID, err)
+		return cleanup.finish(ctx, func() service.Outcome { return manager.finishOwnershipError(ctx, request.CommandID, err) })
 	}
 	if err = bridge.Bind(session.ID, controller); err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Copilot bridge could not bind the created conversation")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Copilot bridge could not bind the created conversation")
+		})
 	}
-	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
+	onboardCtx, cancelOnboard := context.WithCancel(ctx)
 	member, err := manager.onboardCopilot(onboardCtx, controller, bridge, request.CommandID, "native_identity_recorded", session.ID, profile.BaseInstructions, true)
 	cancelOnboard()
 	if err != nil {
-		return manager.finishCopilotOnboardingError(ctx, request.CommandID, err)
+		return cleanup.finish(ctx, func() service.Outcome { return manager.finishCopilotOnboardingError(ctx, request.CommandID, err) })
 	}
 	if err = bridge.EnableDeliveries(); err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the Copilot native delivery pump could not be enabled")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the Copilot native delivery pump could not be enabled")
+		})
 	}
 	effective := effectiveCopilotSettings(profile)
 	persistCtx, cancelPersist = persistenceContext(ctx)
 	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &effective})
 	cancelPersist()
 	if err != nil {
-		return terminalPersistenceFailure(err)
+		return cleanup.finish(ctx, func() service.Outcome { return terminalPersistenceFailure(err) })
 	}
 	manager.retainCopilotControl(done.ID, &managedCopilotControl{controller: controller, bridge: bridge, owner: acquisition.owner, exit: &acquisition.exit})
-	controllerRetained, bridgeRetained = true, true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
 func (manager *NativeManager) acquireCopilot(ctx context.Context, request MutationRequest) service.Outcome {
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
+	cleanup := acpStartupCleanup{acquisition: &acquisition, descriptor: CandidateACPDescriptor{AdapterID: config.CopilotAdapterID, Label: "Copilot"}}
 	binding, journal, replay, err := manager.reserveMutation(ctx, request)
 	if err != nil {
-		return storeFailure(err)
+		return cleanup.finish(ctx, func() service.Outcome { return storeFailure(err) })
 	}
 	if replay || journal.Terminal != "" {
-		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
+		})
 	}
+	acquisition.bindingID = binding.ID
 	profile, err := decodeCopilotProfileSnapshot(binding.ProfileSnapshot)
 	if err != nil || binding.AdapterID != copilotacp.AdapterID || binding.SubjectNamespace != copilotacp.SubjectNamespace {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored Copilot worker profile is invalid")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored Copilot worker profile is invalid")
+		})
 	}
 	profile.Workspace = manager.config.Workspace
 	profile.Model, profile.ReasoningEffort = "", ""
 	profile, err = manager.copilotRuntime.Prepare(profile)
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the Copilot and Teamup executables are unavailable")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the Copilot and Teamup executables are unavailable")
+		})
 	}
 	bridge, err := manager.copilotRuntime.OpenBridge(context.Background(), profile)
+	cleanup.bridge = bridge
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the private Copilot MCP bridge could not be initialized")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the private Copilot MCP bridge could not be initialized")
+		})
 	}
-	bridgeRetained := false
-	defer func() {
-		if !bridgeRetained {
-			closeCtx, cancel := boundedContext(context.Background(), releaseStepTimeout)
-			_ = bridge.Close(closeCtx)
-			cancel()
-		}
-	}()
-	controller, capabilities, err := manager.launchCopilot(ctx, profile)
+	controller, capabilities, err := manager.launchCopilot(ctx, &acquisition, profile)
+	cleanup.controller = controller
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", err.Error())
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", err.Error())
+		})
 	}
-	controllerRetained := false
-	defer func() {
-		if !controllerRetained {
-			acquisition.close(controller)
-		}
-	}()
 	if !capabilities.LoadSession || !capabilities.HTTPMCP {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", "Copilot ACP did not advertise exact load and HTTP MCP support")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "unsupported_configuration", "Copilot ACP did not advertise exact load and HTTP MCP support")
+		})
 	}
 	if err = acquisition.recordProcess(ctx, binding.ID, controller); err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "process_observation_failed", err.Error())
+		})
 	}
 	if err = acquisition.claim(ctx, binding.ID, binding.ProfileID); err != nil {
-		return manager.finishOwnershipError(ctx, request.CommandID, err)
+		return cleanup.finish(ctx, func() service.Outcome { return manager.finishOwnershipError(ctx, request.CommandID, err) })
 	}
 	if err = bridge.SetManagedContext(acquisition.context); err != nil {
-		return manager.finishOwnershipError(ctx, request.CommandID, err)
+		return cleanup.finish(ctx, func() service.Outcome { return manager.finishOwnershipError(ctx, request.CommandID, err) })
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "resume_requested"); err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Copilot resume boundary could not be recorded")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Copilot resume boundary could not be recorded")
+		})
 	}
 	resumeCtx, cancelResume := boundedContext(ctx, controllerStartupTimeout)
 	session, err := controller.LoadSession(resumeCtx, profile.Workspace, binding.NativeLocator, []copilotacp.MCPServer{bridge.MCPServer()})
 	cancelResume()
 	if err != nil {
-		return manager.finishCopilotNativeError(ctx, request.CommandID, err)
+		return cleanup.finish(ctx, func() service.Outcome { return manager.finishCopilotNativeError(ctx, request.CommandID, err) })
 	}
 	if session.ID != binding.NativeLocator {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "Copilot resumed a different native conversation")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "Copilot resumed a different native conversation")
+		})
 	}
 	if err = manager.store.Advance(ctx, request.CommandID, "resume_requested", "resume_observed"); err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact Copilot resume result could not be recorded")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact Copilot resume result could not be recorded")
+		})
 	}
 	if err = bridge.Bind(binding.NativeLocator, controller); err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Copilot bridge could not bind the resumed conversation")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the Copilot bridge could not bind the resumed conversation")
+		})
 	}
-	onboardCtx, cancelOnboard := boundedContext(ctx, onboardingTimeout)
+	onboardCtx, cancelOnboard := context.WithCancel(ctx)
 	member, err := manager.onboardCopilot(onboardCtx, controller, bridge, request.CommandID, "resume_observed", binding.NativeLocator, profile.BaseInstructions, false)
 	cancelOnboard()
 	if err != nil {
-		return manager.finishCopilotOnboardingError(ctx, request.CommandID, err)
+		return cleanup.finish(ctx, func() service.Outcome { return manager.finishCopilotOnboardingError(ctx, request.CommandID, err) })
 	}
 	if member != binding.MemberID {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the pinned Copilot conversation recovered a different Teamup member")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the pinned Copilot conversation recovered a different Teamup member")
+		})
 	}
 	if err = bridge.EnableDeliveries(); err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the Copilot native delivery pump could not be enabled")
+		return cleanup.finish(ctx, func() service.Outcome {
+			return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the Copilot native delivery pump could not be enabled")
+		})
 	}
 	effective := effectiveCopilotSettings(profile)
 	persistCtx, cancelPersist := persistenceContext(ctx)
 	done, err := manager.store.Complete(persistCtx, request.CommandID, "succeeded", store.Patch{MemberID: &member, EffectiveSettings: &effective})
 	cancelPersist()
 	if err != nil {
-		return terminalPersistenceFailure(err)
+		return cleanup.finish(ctx, func() service.Outcome { return terminalPersistenceFailure(err) })
 	}
 	manager.retainCopilotControl(done.ID, &managedCopilotControl{controller: controller, bridge: bridge, owner: acquisition.owner, exit: &acquisition.exit})
-	controllerRetained, bridgeRetained = true, true
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
@@ -392,19 +437,23 @@ func (manager *NativeManager) finishACPDrainFailure(ctx context.Context, command
 	return manager.finishFailurePatch(ctx, commandID, "failed", "delivery_drain_incomplete", label+" delivery drain or idle release did not complete; the native controller is retained, input may remain fenced, and an explicit release retry can finish cleanup.", store.Patch{TurnState: &turn})
 }
 
-func (manager *NativeManager) launchCopilot(ctx context.Context, profile config.Profile) (CopilotController, copilotacp.Capabilities, error) {
+func (manager *NativeManager) launchCopilot(ctx context.Context, acquisition *nativeAcquisition, profile config.Profile) (CopilotController, copilotacp.Capabilities, error) {
 	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
 	controller, err := manager.copilotRuntime.Launch(launchCtx, profile)
 	cancelLaunch()
+	if controller != nil {
+		if captureErr := acquisition.captureProcess(controller); captureErr != nil {
+			return controller, copilotacp.Capabilities{}, captureErr
+		}
+	}
 	if err != nil {
-		return nil, copilotacp.Capabilities{}, errors.New("Copilot ACP could not be started")
+		return controller, copilotacp.Capabilities{}, errors.New("Copilot ACP could not be started")
 	}
 	initializeCtx, cancelInitialize := boundedContext(ctx, controllerStartupTimeout)
 	capabilities, err := controller.Initialize(initializeCtx)
 	cancelInitialize()
 	if err != nil {
-		_ = controller.Close(context.Background())
-		return nil, copilotacp.Capabilities{}, errors.New("Copilot ACP initialization failed")
+		return controller, copilotacp.Capabilities{}, errors.New("Copilot ACP initialization failed")
 	}
 	return controller, capabilities, nil
 }
@@ -414,7 +463,7 @@ func (manager *NativeManager) onboardCopilot(ctx context.Context, controller Cop
 	if err := manager.store.RecordCorrelation(ctx, commandID, phase, "onboarding_requested", correlation); err != nil {
 		return "", &onboardingError{err: err, code: "state_unknown", summary: "the Copilot onboarding correlation could not be recorded", outcomeUnknown: true}
 	}
-	text := "Call the status tool from the teamup MCP server exactly once. After it succeeds, review the room's current context and wait for a directed task."
+	text := "Call the status tool from the teamup MCP server exactly once. After it succeeds, review the room's current context and finish this onboarding turn with a brief READY response. Do not wait for future messages or begin project work in this turn."
 	if baseInstructions != "" {
 		text += " Project instructions: " + baseInstructions
 	}
@@ -464,10 +513,17 @@ func (manager *NativeManager) onboardCopilot(ctx context.Context, controller Cop
 				return "", &onboardingError{code: "state_unknown", summary: "Copilot returned a mismatched onboarding result", outcomeUnknown: true}
 			}
 			terminal = true
+		case <-controller.Faulted():
+			return "", &onboardingError{code: "state_unknown", summary: "the Copilot ACP transport failed before onboarding completed; owned cleanup is required", outcomeUnknown: true}
+		case <-controller.Done():
+			return "", &onboardingError{code: "state_unknown", summary: "the Copilot ACP process exited before onboarding completed", outcomeUnknown: true}
 		case <-ctx.Done():
-			summary := fmt.Sprintf("the Copilot onboarding evidence deadline elapsed (native_terminal=%t, attachment_observed=%t)", terminal, attached)
+			summary := fmt.Sprintf("the Copilot onboarding wait ended (native_terminal=%t, attachment_observed=%t): %v", terminal, attached, ctx.Err())
 			return "", &onboardingError{err: ctx.Err(), code: "state_unknown", summary: summary, outcomeUnknown: true}
 		}
+	}
+	if channelClosed(controller.Faulted()) || channelClosed(controller.Done()) {
+		return "", &onboardingError{code: "state_unknown", summary: "the Copilot ACP controller became unavailable during onboarding", outcomeUnknown: true}
 	}
 	return member, nil
 }

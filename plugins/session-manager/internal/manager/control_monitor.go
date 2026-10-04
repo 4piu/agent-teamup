@@ -379,6 +379,7 @@ func (manager *NativeManager) retainCopilotControl(bindingID string, control *ma
 
 func (manager *NativeManager) observeCopilotControlExit(bindingID string, control *managedCopilotControl) {
 	select {
+	case <-control.controller.Faulted():
 	case <-control.controller.Done():
 	case <-control.bridge.Done():
 	}
@@ -386,6 +387,9 @@ func (manager *NativeManager) observeCopilotControlExit(bindingID string, contro
 	errClose := manager.closeCapturedNative(closeCtx, control.controller, control.owner, control.exit)
 	cancelClose()
 	if errClose != nil {
+		manager.recordACPControlCleanupFailure(bindingID, control.owner, errClose, func() bool {
+			return manager.copilotControls[bindingID] == control
+		})
 		return
 	}
 
@@ -438,6 +442,7 @@ func (manager *NativeManager) retainCursorControl(bindingID string, control *man
 
 func (manager *NativeManager) observeCursorControlExit(bindingID string, control *managedCursorControl) {
 	select {
+	case <-control.controller.Faulted():
 	case <-control.controller.Done():
 	case <-control.bridge.Done():
 	}
@@ -445,6 +450,9 @@ func (manager *NativeManager) observeCursorControlExit(bindingID string, control
 	errClose := manager.closeCapturedNative(closeCtx, control.controller, control.owner, control.exit)
 	cancelClose()
 	if errClose != nil {
+		manager.recordACPControlCleanupFailure(bindingID, control.owner, errClose, func() bool {
+			return manager.cursorControls[bindingID] == control
+		})
 		return
 	}
 
@@ -497,6 +505,7 @@ func (manager *NativeManager) retainCandidateACPControl(bindingID string, contro
 
 func (manager *NativeManager) observeCandidateACPControlExit(bindingID string, control *managedCandidateACPControl) {
 	select {
+	case <-control.controller.Faulted():
 	case <-control.controller.Done():
 	case <-control.bridge.Done():
 	}
@@ -504,6 +513,9 @@ func (manager *NativeManager) observeCandidateACPControlExit(bindingID string, c
 	errClose := manager.closeCapturedNative(closeCtx, control.controller, control.owner, control.exit)
 	cancelClose()
 	if errClose != nil {
+		manager.recordACPControlCleanupFailure(bindingID, control.owner, errClose, func() bool {
+			return manager.candidateControls[bindingID] == control
+		})
 		return
 	}
 

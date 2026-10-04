@@ -14,9 +14,8 @@ const (
 	persistenceTimeout       = 5 * time.Second
 )
 
-// boundedContext prevents one wedged harness or proxy boundary from blocking
-// the single service-command consumer forever. An earlier caller deadline is
-// preserved by context.WithTimeout.
+// boundedContext bounds a protocol setup, observation or cleanup step. It is
+// not an ACP task-duration limit. An earlier caller deadline is preserved.
 func boundedContext(parent context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(parent, limit)
 }

@@ -191,6 +191,7 @@ type acpExperimentRuntime struct {
 	bridge                *acpExperimentBridge
 	holdPrompt, holdClose bool
 	delayFaultDone        bool
+	onboardingFault       bool
 }
 
 func (r *acpExperimentRuntime) Prepare(p config.Profile) (config.Profile, error) { return p, nil }
@@ -209,7 +210,11 @@ func (r *acpExperimentRuntime) Launch(ctx context.Context, p config.Profile) (Co
 	// Use the production default grace. A race-instrumented Go subprocess
 	// deliberately waits one second in os.Exit; a shorter fixture-only grace
 	// would test SIGTERM escalation rather than these context boundaries.
-	c, err := copilotacp.Launch(ctx, copilotacp.LaunchOptions{Executable: os.Args[0], Args: []string{"-test.run=^TestACPExperimentHelperProcess$"}, Directory: p.Workspace, Environment: append(os.Environ(), "TEAMUP_ACP_EXPERIMENT_ROLE=native", "TEAMUP_ACP_EXPERIMENT_URL="+r.broker.server.URL)})
+	environment := append(os.Environ(), "TEAMUP_ACP_EXPERIMENT_ROLE=native", "TEAMUP_ACP_EXPERIMENT_URL="+r.broker.server.URL)
+	if r.onboardingFault {
+		environment = append(environment, "TEAMUP_ACP_EXPERIMENT_ONBOARDING_FAULT=1")
+	}
+	c, err := copilotacp.Launch(ctx, copilotacp.LaunchOptions{Executable: os.Args[0], Args: []string{"-test.run=^TestACPExperimentHelperProcess$"}, Directory: p.Workspace, Environment: environment})
 	if err != nil {
 		return nil, err
 	}
@@ -234,6 +239,18 @@ type acpExperimentFixture struct {
 }
 
 func newACPContextExperiment(t *testing.T, holdPrompt, holdClose, delayFaultDone bool) *acpExperimentFixture {
+	t.Helper()
+	f := newACPContextExperimentUnstarted(t, holdPrompt, holdClose, delayFaultDone)
+	f.created = successfulProjection(t, f.manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("real-acp-context-experiment"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"}}))
+	f.broker.wait(t, "delivery_enabled")
+	event := f.broker.wait(t, "presence_started")
+	if err := json.Unmarshal(event.Data, &f.presencePID); err != nil || f.presencePID <= 0 {
+		t.Fatalf("presence process identity: %s %v", event.Data, err)
+	}
+	return f
+}
+
+func newACPContextExperimentUnstarted(t *testing.T, holdPrompt, holdClose, delayFaultDone bool) *acpExperimentFixture {
 	t.Helper()
 	broker := newACPExperimentBroker(t)
 	manager, state, _ := copilotManagerFixture(t)
@@ -280,13 +297,39 @@ func newACPContextExperiment(t *testing.T, holdPrompt, holdClose, delayFaultDone
 			}
 		}
 	})
-	f.created = successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("real-acp-context-experiment"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"}}))
-	broker.wait(t, "delivery_enabled")
-	event := broker.wait(t, "presence_started")
-	if err := json.Unmarshal(event.Data, &f.presencePID); err != nil || f.presencePID <= 0 {
-		t.Fatalf("presence process identity: %s %v", event.Data, err)
-	}
 	return f
+}
+
+func TestACPOnboardingTransportFaultCleansOwnedProcessWithoutTaskDeadline(t *testing.T) {
+	f := newACPContextExperimentUnstarted(t, false, false, false)
+	f.runtime.onboardingFault = true
+	finished := make(chan service.Outcome, 1)
+	go func() {
+		finished <- f.manager.Spawn(context.Background(), SpawnRequest{CommandID: testCommand, InputDigest: testDigest("acp-onboarding-transport-fault"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"}})
+	}()
+	f.broker.wait(t, "native_onboarding_fault")
+	outcome := acpExperimentAwait(t, finished, "onboarding fault cleanup without task deadline")
+	if outcome.Terminal != "outcome_unknown" {
+		t.Fatalf("onboarding fault invented a terminal task result: %+v", outcome)
+	}
+	if !channelClosed(f.runtime.controller.Faulted()) || !channelClosed(f.runtime.controller.Done()) || !channelClosed(f.runtime.bridge.Done()) {
+		t.Fatal("pre-ready fault left native or connector process running")
+	}
+	journal, found, err := f.state.Journal(context.Background(), testCommand)
+	if err != nil || !found || journal.Terminal != "outcome_unknown" {
+		t.Fatalf("fault journal=%+v found=%t err=%v", journal, found, err)
+	}
+	binding, err := f.state.Get(context.Background(), journal.BindingID)
+	if err != nil || binding.ControllerState == "ready" || binding.NativeLocator != copilotFixtureSession {
+		t.Fatalf("fault lost identity or invented ready: %+v err=%v", binding, err)
+	}
+	record, found, err := f.state.NativeProcess(context.Background(), journal.BindingID)
+	if err != nil || !found || !record.Exited {
+		t.Fatalf("pre-ready owned exit not recorded: %+v found=%t err=%v", record, found, err)
+	}
+	if f.owners.releaseCalls != 1 {
+		t.Fatalf("pre-ready exact handback count=%d", f.owners.releaseCalls)
+	}
 }
 
 func acpExperimentAwait[T any](t *testing.T, ch <-chan T, name string) T {
@@ -495,25 +538,43 @@ func TestACPContextExperimentFaultCancellationAndReleaseRace(t *testing.T) {
 			}
 			prompt := acpExperimentAwait(t, f.runtime.controller.promptReturned, "production hold-context cancellation")
 			failure, ok := copilotacp.AsControllerError(prompt.err)
-			if !ok || !failure.OutcomeUnknown || prompt.contextErr != context.Canceled || !f.runtime.controller.Idle() {
+			if !ok || !failure.OutcomeUnknown || prompt.contextErr != context.Canceled || f.runtime.controller.Idle() {
 				t.Fatalf("cancelled Prompt=%+v failure=%+v idle=%v", prompt, failure, f.runtime.controller.Idle())
 			}
-			idleCtx, idleCancel := context.WithTimeout(context.Background(), time.Second)
-			if err := f.runtime.controller.Controller.WaitIdle(idleCtx); err != nil {
-				t.Fatal(err)
+			idleCtx, idleCancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+			if err := f.runtime.controller.Controller.WaitIdle(idleCtx); err != context.DeadlineExceeded {
+				t.Fatalf("unresolved native task passed WaitIdle: %v", err)
 			}
 			idleCancel()
 			// The fake native task remains unresolved and the real controller
 			// is live. Only the deliberately held Close makes this inspectable.
 			f.assertLiveOwned(t)
+			if schedule == "release_while_pending" {
+				busy := f.release(context.Background(), "cmd_fault_still_working", f.created.Revision)
+				if busy.Terminal != "failed" || busy.Code != "turn_active" {
+					t.Fatalf("unresolved-task release=%+v", busy)
+				}
+				f.assertNativeTaskWorking(t)
+				close(f.runtime.controller.closePermit)
+				acpExperimentAwait(t, f.runtime.controller.Done(), "fault cleanup native exit")
+				acpExperimentAwaitManagerCleanup(t, f)
+				f.assertExitedHandback(t)
+				t.Log("fault ended caller wait, not native tracking: task stayed busy, release refused; independent fault cleanup verified exit before exact handback")
+				return
+			}
 			if schedule == "late_terminal" {
 				f.broker.commands["native"] <- "terminal"
 				f.broker.wait(t, "native_terminal_written")
 				// A subsequent correlated initialize reply is a read-loop barrier:
-				// the late Prompt terminal response has already been read/ignored.
+				// the late Prompt terminal response has already been correlated.
 				if _, err := f.runtime.controller.Initialize(context.Background()); err != nil {
 					t.Fatal(err)
 				}
+				idleCtx, idleCancel := context.WithTimeout(context.Background(), time.Second)
+				if err := f.runtime.controller.Controller.WaitIdle(idleCtx); err != nil {
+					t.Fatal(err)
+				}
+				idleCancel()
 				select {
 				case again := <-f.runtime.controller.promptReturned:
 					t.Fatalf("late response rewrote original unknown result: %+v", again)
@@ -547,15 +608,16 @@ func TestACPContextExperimentFaultCancellationAndReleaseRace(t *testing.T) {
 			}
 			acpExperimentAwaitManagerCleanup(t, f)
 			f.assertExitedHandback(t)
-			t.Logf("%s forced Close schedule: protocol fault scheduled Close BEFORE release; cancelled written Prompt returned unknown and real Idle=true while native process remained alive. Release passed drain/WaitIdle and waited on captured Close; succeeded only after verified process exit and exact handback. Native task pending at release=%v; original private receipt may be lost with dead presence; no core durability claim", schedule, schedule == "release_while_pending")
+			t.Logf("%s: the late matching response settled native liveness without rewriting the original unknown input; release waited for shared fault cleanup and verified process exit before exact handback; no core receipt durability claim", schedule)
 		})
 	}
 }
 
 func TestACPContextExperimentReleaseWinsFaultProofLock(t *testing.T) {
 	// Complementary forced schedule: delay only the monitor's observation of
-	// bridge Done, not the bridge fault or native context cancellation itself.
-	// Release acquires the shared exit-proof lock first; monitor then contends.
+	// bridge Done, not the bridge fault or caller-wait cancellation itself.
+	// A late native terminal settles tracked work first; release then acquires
+	// the shared exit-proof lock before the monitor observes that bridge fault.
 	f := newACPContextExperiment(t, false, true, true)
 	f.broker.commands["presence"] <- "deliver"
 	f.broker.wait(t, "native_delivery_started")
@@ -563,7 +625,7 @@ func TestACPContextExperimentReleaseWinsFaultProofLock(t *testing.T) {
 	acpExperimentAwait(t, f.runtime.bridge.Bridge.Done(), "actual bridge fault exit")
 	prompt := acpExperimentAwait(t, f.runtime.controller.promptReturned, "actual fault-cancelled Prompt")
 	failure, ok := copilotacp.AsControllerError(prompt.err)
-	if !ok || !failure.OutcomeUnknown || prompt.contextErr != context.Canceled || !f.runtime.controller.Idle() {
+	if !ok || !failure.OutcomeUnknown || prompt.contextErr != context.Canceled || f.runtime.controller.Idle() {
 		t.Fatalf("fault result=%+v idle=%v", prompt, f.runtime.controller.Idle())
 	}
 	if channelClosed(f.runtime.controller.closeEntered) {
@@ -571,13 +633,22 @@ func TestACPContextExperimentReleaseWinsFaultProofLock(t *testing.T) {
 	}
 	f.assertLiveOwned(t)
 	f.assertNativeTaskWorking(t)
+	f.broker.commands["native"] <- "terminal"
+	f.broker.wait(t, "native_terminal_written")
+	if _, err := f.runtime.controller.Initialize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	idleCtx, cancelIdle := context.WithTimeout(context.Background(), time.Second)
+	defer cancelIdle()
+	if err := f.runtime.controller.Controller.WaitIdle(idleCtx); err != nil {
+		t.Fatal(err)
+	}
 	released := make(chan service.Outcome, 1)
 	go func() { released <- f.release(context.Background(), "cmd_release_wins_fault", f.created.Revision) }()
 	acpExperimentAwait(t, f.runtime.controller.waitIdlePassed, "release passed real WaitIdle")
 	acpExperimentAwait(t, f.runtime.controller.closeEntered, "release holds native exit-proof lock")
 	acpExperimentAwaitReleasePhase(t, f, "cmd_release_wins_fault", "controller_stop_requested")
 	f.assertLiveOwned(t)
-	f.assertNativeTaskWorking(t)
 	if f.broker.count("delivery_response") != 0 {
 		t.Fatal("dead presence captured original receipt")
 	}
@@ -594,7 +665,7 @@ func TestACPContextExperimentReleaseWinsFaultProofLock(t *testing.T) {
 	}
 	acpExperimentAwaitManagerCleanup(t, f)
 	f.assertExitedHandback(t)
-	t.Log("forced Done visibility schedule: actual protocol fault first; release won shared exit-proof lock while simulated native task unresolved, then monitor was allowed to observe fault; one native cleanup, verified exit and one exact owner handback. This is fault teardown, not a normal graceful-release completion proof")
+	t.Log("forced Done visibility schedule: bridge fault ended caller waiting, late exact terminal settled tracked native work; release then won the shared exit-proof lock, monitor observed the fault, and one verified exit preceded one exact handback. Original input uncertainty was not rewritten")
 }
 
 func acpExperimentAwaitReleasePhase(t *testing.T, f *acpExperimentFixture, command, phase string) {
@@ -855,6 +926,11 @@ func TestACPExperimentHelperProcess(t *testing.T) {
 				deliveryID = append(json.RawMessage(nil), request.ID...)
 				nativeMu.Unlock()
 				event("native_delivery_started", nil)
+				continue
+			}
+			if os.Getenv("TEAMUP_ACP_EXPERIMENT_ONBOARDING_FAULT") == "1" {
+				write(map[string]any{"invalid": "ACP framing"})
+				event("native_onboarding_fault", nil)
 				continue
 			}
 			client := mcp.NewClient(&mcp.Implementation{Name: "fake-native-onboarding", Version: "1"}, nil)

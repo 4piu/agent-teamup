@@ -320,6 +320,13 @@ func (bridge *Bridge) publishNativeStatus() error {
 		default:
 		}
 	}
+	if transport, ok := controller.(interface{ Faulted() <-chan struct{} }); ok {
+		select {
+		case <-transport.Faulted():
+			closed = true
+		default:
+		}
+	}
 	if activity, ok := controller.(interface{ Idle() bool }); ok && !closed {
 		status = "busy"
 		if activity.Idle() {

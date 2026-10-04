@@ -127,6 +127,7 @@ type CopilotController interface {
 	Prompt(context.Context, string, string) (copilotacp.PromptResult, error)
 	Idle() bool
 	WaitIdle(context.Context) error
+	Faulted() <-chan struct{}
 	Done() <-chan struct{}
 	Close(context.Context) error
 }
@@ -162,6 +163,7 @@ type CursorController interface {
 	Prompt(context.Context, string, string) (cursoracp.PromptResult, error)
 	Idle() bool
 	WaitIdle(context.Context) error
+	Faulted() <-chan struct{}
 	Done() <-chan struct{}
 	Close(context.Context) error
 }

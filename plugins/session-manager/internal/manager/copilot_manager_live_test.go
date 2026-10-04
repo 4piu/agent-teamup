@@ -183,7 +183,8 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rawController, capabilities, err := manager.launchCopilot(gateCtx, profile)
+	rawAcquisition := nativeAcquisition{manager: manager}
+	rawController, capabilities, err := manager.launchCopilot(gateCtx, &rawAcquisition, profile)
 	if err != nil {
 		t.Fatal(err)
 	}

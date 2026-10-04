@@ -20,17 +20,19 @@ const copilotFixtureSession = "33333333-3333-4333-8333-333333333333"
 const copilotFixtureSessionTwo = "44444444-4444-4444-8444-444444444444"
 
 type fakeCopilotController struct {
-	sessionID  string
-	done       chan struct{}
-	closeOnce  sync.Once
-	newCalls   int
-	loads      []string
-	prompts    int
-	active     bool
-	resolveRef string
-	resolveErr error
-	loadErr    error
-	waitIdleFn func(context.Context) error
+	sessionID       string
+	done            chan struct{}
+	closeOnce       sync.Once
+	newCalls        int
+	loads           []string
+	prompts         int
+	active          bool
+	resolveRef      string
+	resolveErr      error
+	loadErr         error
+	waitIdleFn      func(context.Context) error
+	promptDeadlines []bool
+	promptTexts     []string
 }
 
 func (controller *fakeCopilotController) Initialize(context.Context) (copilotacp.Capabilities, error) {
@@ -64,8 +66,11 @@ func (controller *fakeCopilotController) ResolveSessionReference(_ context.Conte
 	}
 	return copilotacp.SessionInfo{ID: controller.sessionID, CWD: cwd}, nil
 }
-func (controller *fakeCopilotController) Prompt(context.Context, string, string) (copilotacp.PromptResult, error) {
+func (controller *fakeCopilotController) Prompt(ctx context.Context, _ string, text string) (copilotacp.PromptResult, error) {
 	controller.prompts++
+	_, deadline := ctx.Deadline()
+	controller.promptDeadlines = append(controller.promptDeadlines, deadline)
+	controller.promptTexts = append(controller.promptTexts, text)
 	return copilotacp.PromptResult{SessionID: controller.sessionID, StopReason: "end_turn"}, nil
 }
 func (controller *fakeCopilotController) Idle() bool { return !controller.active }
@@ -78,7 +83,8 @@ func (controller *fakeCopilotController) WaitIdle(ctx context.Context) error {
 	}
 	return nil
 }
-func (controller *fakeCopilotController) Done() <-chan struct{} { return controller.done }
+func (controller *fakeCopilotController) Done() <-chan struct{}    { return controller.done }
+func (controller *fakeCopilotController) Faulted() <-chan struct{} { return nil }
 func (controller *fakeCopilotController) Close(context.Context) error {
 	controller.closeOnce.Do(func() { close(controller.done) })
 	return nil

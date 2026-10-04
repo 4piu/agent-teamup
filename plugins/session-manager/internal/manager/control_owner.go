@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
@@ -28,8 +29,12 @@ type nativeAcquisition struct {
 }
 
 type nativeExitProof struct {
-	mu       sync.Mutex
-	verified bool
+	mu                       sync.Mutex
+	verified                 bool
+	bindingID, acquisitionID string
+	processIdentity          nativeprocess.Identity
+	processCaptureAttempted  bool
+	processCaptureError      error
 }
 
 func (acquisition *nativeAcquisition) claim(ctx context.Context, bindingID, displayName string) error {
@@ -49,12 +54,56 @@ func (acquisition *nativeAcquisition) claim(ctx context.Context, bindingID, disp
 func (acquisition *nativeAcquisition) close(controller interface {
 	Close(context.Context) error
 	Done() <-chan struct{}
-}) {
+}) error {
+	return acquisition.closeWithHandback(controller, true)
+}
+
+func (acquisition *nativeAcquisition) closeWithHandback(controller interface {
+	Close(context.Context) error
+	Done() <-chan struct{}
+}, handback bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), releaseStepTimeout)
 	defer cancel()
-	if acquisition.manager.closeCapturedNative(ctx, controller, acquisition.owner, &acquisition.exit) == nil && acquisition.bindingID != "" {
+	if acquisition.bindingID != "" {
+		bindingID, acquisitionID := acquisition.bindingID, ""
+		acquisition.exit.mu.Lock()
+		if acquisition.exit.bindingID == "" {
+			acquisition.exit.bindingID = bindingID
+		}
+		frozenBinding, frozenAcquisition := acquisition.exit.bindingID, acquisition.exit.acquisitionID
+		acquisition.exit.mu.Unlock()
+		if acquisition.owner != nil {
+			bindingID, acquisitionID = acquisition.owner.Owner.BindingID, acquisition.owner.Owner.AcquisitionID
+		} else if frozenBinding == bindingID && frozenAcquisition != "" {
+			acquisitionID = frozenAcquisition
+		} else {
+			journal, found, err := acquisition.manager.store.Journal(ctx, acquisition.commandID)
+			if err != nil || !found || journal.BindingID != acquisition.bindingID {
+				// Stopping is still best effort even when persistence cannot
+				// establish the correlation required for proof and handback.
+				return errors.Join(errors.New("exact native acquisition evidence is unavailable for cleanup"), err, controller.Close(ctx))
+			}
+			acquisitionID = store.AcquisitionID(journal)
+		}
+		acquisition.exit.mu.Lock()
+		if acquisition.exit.bindingID != bindingID || (acquisition.exit.acquisitionID != "" && acquisition.exit.acquisitionID != acquisitionID) {
+			acquisition.exit.mu.Unlock()
+			return errors.Join(errors.New("native cleanup acquisition correlation changed"), controller.Close(ctx))
+		}
+		acquisition.exit.bindingID, acquisition.exit.acquisitionID = bindingID, acquisitionID
+		acquisition.exit.mu.Unlock()
+	}
+	captured := acquisition.owner
+	if !handback {
+		captured = nil
+	}
+	if err := acquisition.manager.closeCapturedNative(ctx, controller, captured, &acquisition.exit); err != nil {
+		return err
+	}
+	if handback && acquisition.bindingID != "" {
 		acquisition.manager.ownershipAfterVerifiedExit(acquisition.bindingID, acquisition.commandID, acquisition.owner)
 	}
+	return nil
 }
 
 func (manager *NativeManager) SetControlOwnerClient(client ControlOwnerClient) {
@@ -277,6 +326,9 @@ func (manager *NativeManager) closeCapturedNative(ctx context.Context, controlle
 	proof.mu.Lock()
 	defer proof.mu.Unlock()
 	if proof.verified {
+		if captured != nil {
+			manager.ownershipAfterVerifiedExit(captured.Owner.BindingID, "", captured)
+		}
 		return nil
 	}
 	if err := controller.Close(ctx); err != nil {
@@ -285,20 +337,48 @@ func (manager *NativeManager) closeCapturedNative(ctx context.Context, controlle
 	if !channelClosed(controller.Done()) {
 		return errors.New("native controller termination is unconfirmed")
 	}
-	if captured != nil {
-		proofCtx, cancelProof := persistenceContext(ctx)
-		defer cancelProof()
-		record, recorded, err := manager.store.NativeProcess(proofCtx, captured.Owner.BindingID)
+	if proof.processCaptureAttempted {
+		if proof.processCaptureError != nil {
+			return proof.processCaptureError
+		}
+		absent, err := manager.processObserver.Absent(proof.processIdentity)
 		if err != nil {
 			return err
 		}
-		if recorded && record.AcquisitionID == captured.Owner.AcquisitionID && !record.Exited {
+		if !absent {
+			return errors.New("the owned native process group has not terminated")
+		}
+	}
+	bindingID, acquisitionID := proof.bindingID, proof.acquisitionID
+	if captured != nil {
+		bindingID, acquisitionID = captured.Owner.BindingID, captured.Owner.AcquisitionID
+	}
+	if bindingID != "" {
+		if acquisitionID == "" {
+			return errors.New("exact native acquisition correlation remains unconfirmed")
+		}
+		proofCtx, cancelProof := persistenceContext(ctx)
+		defer cancelProof()
+		record, recorded, err := manager.store.NativeProcess(proofCtx, bindingID)
+		if err != nil {
+			return err
+		}
+		if !recorded {
+			if _, native := controller.(interface{ ProcessID() int }); native && !proof.processCaptureAttempted {
+				return errors.New("owned native process evidence is unavailable for cleanup")
+			}
+		} else if record.AcquisitionID != acquisitionID {
+			return errors.New("owned native process evidence does not match the captured acquisition")
+		} else if !record.Exited {
 			absent, observeErr := manager.processObserver.Absent(record.Identity)
 			if observeErr != nil {
 				return observeErr
 			}
 			if !absent {
 				return errors.New("the owned native process group has not terminated")
+			}
+			if err := manager.store.MarkNativeProcessExited(proofCtx, bindingID, acquisitionID); err != nil {
+				return err
 			}
 		}
 	}
