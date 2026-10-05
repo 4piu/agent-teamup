@@ -1,0 +1,370 @@
+package codex
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+)
+
+const (
+	rolloutTailWindow   = 4 << 20
+	rolloutMaxLineBytes = 1 << 20
+	rolloutReadChunk    = 64 << 10
+	rolloutPollInterval = time.Second
+	// A larger backlog than this after a reader stall is rescanned from the
+	// bounded tail instead of being read in one polling pass.
+	rolloutMaxFollowBytes = 2 * rolloutTailWindow
+)
+
+var rolloutLifecycleTypes = [][]byte{[]byte(`"task_started"`), []byte(`"task_complete"`), []byte(`"turn_aborted"`)}
+
+// rolloutObserver derives BYOC activity from the thread's native rollout, the
+// only observed source that records every tested turn ending. It reads a
+// bounded tail once, then follows appended bytes. Durable history alone never
+// becomes current busy: an open turn found at startup stays unknown until a
+// record observed live settles it.
+type rolloutObserver struct {
+	locate func() (string, error)
+
+	path     string
+	info     os.FileInfo
+	offset   int64
+	partial  []byte
+	skipping bool
+	// skippedLifecycle records that a discarded oversized line may have been
+	// a lifecycle record, so current turn state can no longer be trusted.
+	skippedLifecycle bool
+	carry            []byte
+
+	open     map[string]bool // turn ID -> started as a root turn
+	liveOpen map[string]bool // open turns whose start was read after startup
+	settled  bool            // a known root turn's start and end were both seen
+	live     bool            // records are now being read as they are appended
+	lastPoll time.Time
+	status   nativeActivity
+	read     int64 // bytes read, for bounding tests
+}
+
+type rolloutRecord struct {
+	Timestamp string `json:"timestamp"`
+	Type      string `json:"type"`
+	Payload   struct {
+		Type       string           `json:"type"`
+		TurnID     string           `json:"turn_id"`
+		RootTurnID string           `json:"root_turn_id"`
+		Error      *json.RawMessage `json:"error"`
+	} `json:"payload"`
+}
+
+func newRolloutObserver(subject string) *rolloutObserver {
+	observer := &rolloutObserver{locate: func() (string, error) { return codexRolloutPath(subject) }}
+	observer.reset()
+	return observer
+}
+
+// poll refreshes the observation at most once per interval and reports
+// whether the published status changed.
+func (observer *rolloutObserver) poll(now time.Time) (nativeActivity, bool) {
+	if !observer.lastPoll.IsZero() && now.Sub(observer.lastPoll) < rolloutPollInterval {
+		return observer.status, false
+	}
+	observer.lastPoll = now
+	previous := observer.status
+	observer.status = observer.observe()
+	return observer.status, !sameActivity(previous, observer.status)
+}
+
+func (observer *rolloutObserver) observe() nativeActivity {
+	if observer.path == "" {
+		path, err := observer.locate()
+		if err != nil {
+			return unknownActivity()
+		}
+		observer.path = path
+	}
+	info, err := os.Stat(observer.path)
+	if err != nil || !info.Mode().IsRegular() {
+		observer.reset()
+		return unknownActivity()
+	}
+	if observer.info == nil || !os.SameFile(observer.info, info) || info.Size() < observer.offset {
+		observer.reset()
+		observer.info = info
+		return observer.startup(info.Size())
+	}
+	observer.info = info
+	return observer.follow(info.Size())
+}
+
+func (observer *rolloutObserver) reset() {
+	observer.info, observer.offset, observer.partial, observer.skipping = nil, 0, nil, false
+	observer.skippedLifecycle, observer.carry = false, nil
+	observer.open, observer.liveOpen, observer.settled, observer.live = map[string]bool{}, map[string]bool{}, false, false
+	observer.status = nativeActivity{}
+}
+
+// startup scans only the bounded tail. It claims idle only after observing a
+// root turn both start and end with nothing left open; an empty or truncated
+// history is not evidence of idleness, because a long turn's start can precede
+// the window.
+func (observer *rolloutObserver) startup(size int64) nativeActivity {
+	start := size - rolloutTailWindow
+	if start < 0 {
+		start = 0
+	}
+	observer.offset = start
+	observer.skipping = start > 0 // Drop the partial first line of the window.
+	last, err := observer.consume(size)
+	if err != nil {
+		observer.reset()
+		return unknownActivity()
+	}
+	activity := observer.project(last)
+	observer.live = true
+	return activity
+}
+
+func (observer *rolloutObserver) follow(size int64) nativeActivity {
+	if size == observer.offset {
+		return observer.status
+	}
+	if size-observer.offset > rolloutMaxFollowBytes {
+		info := observer.info
+		observer.reset()
+		observer.info = info
+		return observer.startup(size)
+	}
+	last, err := observer.consume(size)
+	if err != nil {
+		observer.reset()
+		return unknownActivity()
+	}
+	if last == nil && !observer.skippedLifecycle {
+		return observer.status
+	}
+	return observer.project(last)
+}
+
+// project maps tracked lifecycle state to spec01 activity. Only a validated
+// lifecycle record changes state; unrelated output never revives a turn.
+func (observer *rolloutObserver) project(last *rolloutRecord) nativeActivity {
+	if observer.skippedLifecycle {
+		// A possibly-lifecycle line was discarded: forget turn state until a
+		// root turn is again observed from start to end.
+		observer.skippedLifecycle = false
+		observer.open, observer.liveOpen, observer.settled = map[string]bool{}, map[string]bool{}, false
+		return unknownActivity()
+	}
+	if last == nil {
+		return unknownActivity()
+	}
+	if len(observer.open) > 0 {
+		// History alone is never current work: busy needs a start read live.
+		if len(observer.liveOpen) > 0 {
+			return busyActivity(last)
+		}
+		return unknownActivity()
+	}
+	if !observer.settled {
+		return unknownActivity()
+	}
+	if last.Payload.Error != nil && string(*last.Payload.Error) != "null" {
+		return failedActivity(last)
+	}
+	return idleActivity(last)
+}
+
+// consume reads [offset, size) in bounded chunks and applies every complete
+// lifecycle line. It returns the last lifecycle record applied.
+func (observer *rolloutObserver) consume(size int64) (*rolloutRecord, error) {
+	file, err := os.Open(observer.path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	if _, err := file.Seek(observer.offset, io.SeekStart); err != nil {
+		return nil, err
+	}
+	var last *rolloutRecord
+	buffer := make([]byte, rolloutReadChunk)
+	for observer.offset < size {
+		want := size - observer.offset
+		if want > int64(len(buffer)) {
+			want = int64(len(buffer))
+		}
+		count, err := file.Read(buffer[:want])
+		observer.offset += int64(count)
+		observer.read += int64(count)
+		chunk := buffer[:count]
+		for len(chunk) > 0 {
+			newline := bytes.IndexByte(chunk, '\n')
+			if newline < 0 {
+				observer.appendPartial(chunk)
+				break
+			}
+			observer.appendPartial(chunk[:newline])
+			chunk = chunk[newline+1:]
+			line, skipped := observer.partial, observer.skipping
+			observer.partial, observer.skipping, observer.carry = nil, false, nil
+			if skipped {
+				continue
+			}
+			record, err := parseRolloutLifecycle(line)
+			if err != nil {
+				observer.skippedLifecycle = true // Lost evidence, not a fatal read.
+				continue
+			}
+			if record != nil && observer.apply(record) {
+				last = record
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return last, nil
+}
+
+// appendPartial keeps at most one bounded line; longer lines are discarded,
+// never buffered, because lifecycle records are small.
+func (observer *rolloutObserver) appendPartial(data []byte) {
+	if observer.skipping {
+		observer.noteDiscarded(data)
+		return
+	}
+	if len(observer.partial)+len(data) > rolloutMaxLineBytes {
+		observer.noteDiscarded(observer.partial)
+		observer.noteDiscarded(data)
+		observer.partial, observer.skipping = nil, true
+		return
+	}
+	observer.partial = append(observer.partial, data...)
+}
+
+// noteDiscarded scans discarded bytes, with a short carry across chunks, for a
+// lifecycle type name. The window's dropped first line is included: it may be
+// the missing record, which project then treats as lost evidence.
+func (observer *rolloutObserver) noteDiscarded(data []byte) {
+	if observer.skippedLifecycle || len(data) == 0 {
+		return
+	}
+	window := append(observer.carry, data...)
+	for _, kind := range rolloutLifecycleTypes {
+		if bytes.Contains(window, kind) {
+			observer.skippedLifecycle = true
+			return
+		}
+	}
+	keep := len(`"task_complete"`) - 1
+	if len(window) > keep {
+		window = window[len(window)-keep:]
+	}
+	observer.carry = append(observer.carry[:0], window...)
+}
+
+// apply reports whether the record changed tracked turn state. Only an
+// accepted record may become the projection's last observation.
+func (observer *rolloutObserver) apply(record *rolloutRecord) bool {
+	turn := record.Payload.TurnID
+	switch record.Payload.Type {
+	case "task_started":
+		observer.open[turn] = record.Payload.RootTurnID == "" || record.Payload.RootTurnID == turn
+		if observer.live {
+			observer.liveOpen[turn] = true
+		}
+	default:
+		root, known := observer.open[turn]
+		if !known {
+			return false // Untracked, duplicate, or its start precedes the window.
+		}
+		delete(observer.open, turn)
+		delete(observer.liveOpen, turn)
+		if root {
+			observer.settled = true
+		}
+	}
+	return true
+}
+
+// parseRolloutLifecycle returns nil for any non-lifecycle line. A line that
+// claims to be a lifecycle record but has an unexpected shape is an error, so
+// the observer fails closed to unknown instead of guessing.
+func parseRolloutLifecycle(line []byte) (*rolloutRecord, error) {
+	if !bytes.Contains(line, []byte(`"event_msg"`)) {
+		return nil, nil
+	}
+	lifecycle := false
+	for _, kind := range rolloutLifecycleTypes {
+		if bytes.Contains(line, kind) {
+			lifecycle = true
+			break
+		}
+	}
+	if !lifecycle {
+		return nil, nil
+	}
+	var record rolloutRecord
+	if err := json.Unmarshal(line, &record); err != nil {
+		return nil, errors.New("Codex rollout candidate lifecycle line is not valid JSON")
+	}
+	if record.Type != "event_msg" {
+		return nil, nil
+	}
+	switch record.Payload.Type {
+	case "task_started", "task_complete", "turn_aborted":
+	default:
+		return nil, nil
+	}
+	if record.Payload.TurnID == "" {
+		return nil, errors.New("Codex rollout lifecycle record has no turn ID")
+	}
+	if _, err := time.Parse(time.RFC3339Nano, record.Timestamp); err != nil {
+		return nil, errors.New("Codex rollout lifecycle record has an invalid timestamp")
+	}
+	return &record, nil
+}
+
+func recordTime(record *rolloutRecord) *time.Time {
+	if record == nil {
+		return nil
+	}
+	observed, err := time.Parse(time.RFC3339Nano, record.Timestamp)
+	if err != nil {
+		return nil
+	}
+	return &observed
+}
+
+func unknownActivity() nativeActivity { return nativeActivity{Status: "unknown"} }
+
+func busyActivity(record *rolloutRecord) nativeActivity {
+	return nativeActivity{Status: "busy", ObservedAt: recordTime(record)}
+}
+
+func idleActivity(record *rolloutRecord) nativeActivity {
+	return nativeActivity{Status: "idle", ObservedAt: recordTime(record)}
+}
+
+func failedActivity(record *rolloutRecord) nativeActivity {
+	return nativeActivity{Status: "unknown", ObservedAt: recordTime(record), Reason: &connectorchat.Reason{
+		Code: "unknown_failure", Summary: "Codex reported a turn failure.",
+	}}
+}
+
+func sameActivity(left, right nativeActivity) bool {
+	if left.Status != right.Status || (left.Reason == nil) != (right.Reason == nil) || (left.ObservedAt == nil) != (right.ObservedAt == nil) {
+		return false
+	}
+	if left.Reason != nil && left.Reason.Code != right.Reason.Code {
+		return false
+	}
+	return left.ObservedAt == nil || left.ObservedAt.Equal(*right.ObservedAt)
+}

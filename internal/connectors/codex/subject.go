@@ -17,22 +17,11 @@ const maxCodexSessionMetaBytes = 1 << 20
 // exact-version adapter checks the structured first record of its persisted
 // native conversation before creating any Teamup state.
 func validateCodexRootThread(subject string) error {
-	home, err := codexStateHome()
+	path, err := codexRolloutPath(subject)
 	if err != nil {
 		return err
 	}
-	pattern := filepath.Join(home, "sessions", "*", "*", "*", "*-"+subject+".jsonl")
-	matches, err := filepath.Glob(pattern)
-	if err != nil {
-		return fmt.Errorf("locate Codex session metadata: %w", err)
-	}
-	if len(matches) == 0 {
-		return errors.New("Codex session metadata was not found")
-	}
-	if len(matches) != 1 {
-		return errors.New("Codex session metadata is ambiguous")
-	}
-	file, err := os.Open(matches[0])
+	file, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("open Codex session metadata: %w", err)
 	}
@@ -76,6 +65,27 @@ func validateCodexRootThread(subject string) error {
 		}
 	}
 	return errors.New("Codex session source is not a supported root conversation")
+}
+
+// codexRolloutPath finds the one persisted native rollout for a thread. Zero
+// or several matches are reported rather than guessed.
+func codexRolloutPath(subject string) (string, error) {
+	home, err := codexStateHome()
+	if err != nil {
+		return "", err
+	}
+	pattern := filepath.Join(home, "sessions", "*", "*", "*", "*-"+subject+".jsonl")
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		return "", fmt.Errorf("locate Codex session metadata: %w", err)
+	}
+	if len(matches) == 0 {
+		return "", errors.New("Codex session metadata was not found")
+	}
+	if len(matches) != 1 {
+		return "", errors.New("Codex session metadata is ambiguous")
+	}
+	return matches[0], nil
 }
 
 func codexStateHome() (string, error) {

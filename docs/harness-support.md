@@ -61,9 +61,13 @@ after unconfirmed cancellation, partial-write behavior or public Pause/Stop
 task support. Experimental ACP harnesses remain bounded by fixture evidence.
 
 BYOC means Teamup joins a conversation that the user starts and controls.
-BYOC Codex reports connectivity, but its busy/idle work state is currently
-`unknown`. Native queued acceptance does not tell whether Codex is mid-task.
-Managed Codex and Claude BYOC publish activity from native observations.
+BYOC Codex publishes busy/idle from its native session record: busy while a
+turn that the connector saw start is running, idle after a turn ends or is
+interrupted. A failed turn, a turn already running when the connector
+started, or an unrecognized record shows `unknown` rather than a guess, and
+an approval wait shows as busy. Native queued acceptance still does not mean
+Codex has read a message. Managed Codex and Claude BYOC also publish activity
+from native observations.
 Managed support requires the separately installed session-manager plugin;
 installing the core alone does not make Teamup own harness processes.
 

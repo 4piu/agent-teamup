@@ -139,7 +139,11 @@ func (room *localRoom) executeOwnedInput(ctx context.Context) error {
 }
 
 func (room *localRoom) refreshNativeActivity(ctx context.Context) {
-	if room.managedDriver == nil || (!room.lastStatusRefresh.IsZero() && time.Since(room.lastStatusRefresh) < 5*time.Second) {
+	if room.managedDriver == nil {
+		room.refreshRolloutActivity(ctx)
+		return
+	}
+	if !room.lastStatusRefresh.IsZero() && time.Since(room.lastStatusRefresh) < 5*time.Second {
 		return
 	}
 	room.lastStatusRefresh = time.Now()
@@ -151,6 +155,25 @@ func (room *localRoom) refreshNativeActivity(ctx context.Context) {
 		if observed, parseErr := time.Parse(time.RFC3339Nano, response.ObservedAt); parseErr == nil {
 			status.Status, status.ObservedAt = response.Status, &observed
 		}
+	}
+	room.mu.Lock()
+	room.status = status
+	room.mu.Unlock()
+	publishCtx, cancel := context.WithTimeout(ctx, localRequestTimeout)
+	_ = room.request(publishCtx, http.MethodPut, "/v1/session/agent-status", room.agentStatusBody(), nil, nil)
+	cancel()
+}
+
+// refreshRolloutActivity publishes BYOC activity observed in the thread's
+// native rollout. The observer is per room, so it restarts with a fresh
+// startup scan only when the room itself is recreated.
+func (room *localRoom) refreshRolloutActivity(ctx context.Context) {
+	if room.rollout == nil {
+		room.rollout = newRolloutObserver(room.subject)
+	}
+	status, changed := room.rollout.poll(time.Now())
+	if !changed {
+		return
 	}
 	room.mu.Lock()
 	room.status = status

@@ -55,6 +55,7 @@ type localRoom struct {
 	inputStart          connectorchat.StartInputRequest
 	inputTransport      connectorchat.InputTransport
 	lastStatusRefresh   time.Time
+	rollout             *rolloutObserver
 }
 
 type roomSession struct {
