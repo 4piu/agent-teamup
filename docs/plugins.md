@@ -68,6 +68,14 @@ exit or lost heartbeat, waiting for the old process to exit first. Recovery uses
 the same pinned bundle and active settings and is cancelled by disable or server
 shutdown. Persistent restart failure remains visible in plugin status.
 
+A service's standard error output is kept in
+`.teamup/logs/plugins/<plugin-id>.stderr.log`, plus one previous file ending in
+`.1`; each is at most 64 KiB. The files are private to your user. Teamup
+redacts the service's own session credential, but cannot recognize every
+secret a plugin might print. `teamup destroy` removes these logs. If the log
+cannot be opened safely, the service does not start and the start request
+reports the error.
+
 For a first-party plugin that needs setup, `enable` guides missing settings in
 a terminal before granting access. `teamup configure <plugin-id>` makes later
 edits. A non-interactive call with missing setup fails with guidance; secrets
@@ -247,7 +255,18 @@ there. Advanced named presets may be placed in
 they are optional and must belong to the same project. Its `state_path`, if
 provided, must be relative to that active directory and stay within it.
 Updating this file
-does not silently restart the service. Direct attachment to a managed Codex
+does not silently restart the service: disable and re-enable
+`teamup.session-manager`, or restart the server, to load the change. A spawn
+that names a preset missing from the loaded settings says so. A Copilot preset
+must use `sandbox` `danger-full-access` and `approval_policy` `never`, and must
+set `model` and `reasoning_effort` together or omit both; these rules are
+checked when the settings load.
+
+Without a `teamup_binary` override, managed workers use this room's installed
+core, `.teamup/bin/teamup-core`; Teamup does not search `PATH` for a `teamup`
+executable. When a managed Copilot launch fails, the worker command result
+names the failed step and its cause. For any harness, the session manager's
+service log may have more detail. Direct attachment to a managed Codex
 TUI remains experimental and is not part of the ordinary commands.
 
 If `.teamup` moves, managed OpenCode reacquire uses OpenCode's native session

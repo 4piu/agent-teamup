@@ -60,6 +60,12 @@ yourself:
 ./scripts/dev.sh teamup worker options
 ```
 
+Managed workers started this way use the project's installed core, so no
+`teamup` executable on `PATH` and no `teamup_binary` setting is needed. If a
+worker launch fails, read the worker command result; the session manager's
+service log, `.teamup/logs/plugins/teamup.session-manager.stderr.log`, may
+contain additional diagnostics.
+
 `build-plugin` prints the bundle directory under `build/dev/bundles/`.
 `install-plugin` builds that bundle and installs an independent copy into the
 chosen project's `.teamup/plugins` directory; it does not enable the plugin.
