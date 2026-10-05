@@ -1,0 +1,231 @@
+//go:build linux
+
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// claudeCredentialVariables are the CLAUDE_* names a child Claude may need to
+// authenticate or select its provider and configuration directory. Source:
+// the Claude Code environment-variable reference and the names present in the
+// Claude Code 2.1.288 executable. *_FILE_DESCRIPTOR variants are omitted
+// because a child started by exec does not inherit the parent's descriptor.
+var claudeCredentialVariables = map[string]bool{
+	"CLAUDE_CONFIG_DIR":                            true,
+	"CLAUDE_CODE_OAUTH_TOKEN":                      true,
+	"CLAUDE_CODE_OAUTH_REFRESH_TOKEN":              true,
+	"CLAUDE_CODE_OAUTH_SCOPES":                     true,
+	"CLAUDE_CODE_OAUTH_CLIENT_ID":                  true,
+	"CLAUDE_CODE_API_KEY_HELPER_TTL_MS":            true,
+	"CLAUDE_CODE_CLIENT_CERT":                      true,
+	"CLAUDE_CODE_CLIENT_KEY":                       true,
+	"CLAUDE_CODE_CLIENT_KEY_PASSPHRASE":            true,
+	"CLAUDE_CODE_USE_BEDROCK":                      true,
+	"CLAUDE_CODE_USE_VERTEX":                       true,
+	"CLAUDE_CODE_USE_FOUNDRY":                      true,
+	"CLAUDE_CODE_USE_MANTLE":                       true,
+	"CLAUDE_CODE_USE_GATEWAY":                      true,
+	"CLAUDE_CODE_USE_ANTHROPIC_AWS":                true,
+	"CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD":       true,
+	"CLAUDE_CODE_SKIP_BEDROCK_AUTH":                true,
+	"CLAUDE_CODE_SKIP_VERTEX_AUTH":                 true,
+	"CLAUDE_CODE_SKIP_FOUNDRY_AUTH":                true,
+	"CLAUDE_CODE_SKIP_MANTLE_AUTH":                 true,
+	"CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH":          true,
+	"CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH": true,
+}
+
+// claudeChildEnvironment removes a parent Claude session's markers, such as
+// CLAUDE_CODE_CHILD_SESSION or CLAUDE_PID, so a live test's Claude starts as
+// an independent root session. Credential and provider names are kept;
+// ANTHROPIC_* and every other variable pass through unchanged.
+func claudeChildEnvironment(base []string) []string {
+	result := make([]string, 0, len(base))
+	for _, value := range base {
+		name := strings.SplitN(value, "=", 2)[0]
+		if (strings.HasPrefix(name, "CLAUDE_") || name == "CLAUDECODE") && !claudeCredentialVariables[name] {
+			continue
+		}
+		result = append(result, value)
+	}
+	return result
+}
+
+// liveClaudeEnvironment is the environment for a live test's child Claude:
+// the developer's credentials with this harness's isolated Teamup state.
+func liveClaudeEnvironment(harness *runtimeHarness) []string {
+	return claudeChildEnvironment(replaceEnvironment(os.Environ(), harness.env,
+		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"))
+}
+
+// installClaudeConnector installs through the test-owned manager, as a real
+// install does, so .mcp.json records that absolute manager rather than a bare
+// "teamup" resolved from the developer's PATH.
+func installClaudeConnector(t *testing.T, harness *runtimeHarness, projectPath string, arguments ...string) string {
+	t.Helper()
+	command := append([]string{"connector", "claude", "install"}, arguments...)
+	output, err := harness.run(projectPath, []string{"TEAMUP_MANAGER_EXECUTABLE=" + testTeamupManager(t)}, command...)
+	if err != nil {
+		t.Fatalf("teamup %v: %v\n%s", command, err, output)
+	}
+	return output
+}
+
+// lockedBuffer lets a failure message read child stderr while exec may still
+// be copying into it.
+type lockedBuffer struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (buffer *lockedBuffer) Write(data []byte) (int, error) {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return buffer.buffer.Write(data)
+}
+
+func (buffer *lockedBuffer) String() string {
+	buffer.mu.Lock()
+	defer buffer.mu.Unlock()
+	return buffer.buffer.String()
+}
+
+func TestClaudeChildEnvironmentKeepsEveryCredentialVariable(t *testing.T) {
+	var base []string
+	for name := range claudeCredentialVariables {
+		base = append(base, name+"=dummy")
+	}
+	sort.Strings(base)
+	dropped := []string{"CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR=3", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR=4"}
+	got := claudeChildEnvironment(append(append([]string{}, base...), dropped...))
+	if len(base) != 22 || strings.Join(got, "\n") != strings.Join(base, "\n") {
+		t.Fatalf("credential variables = %d kept:\n%s", len(base), strings.Join(got, "\n"))
+	}
+}
+
+func TestClaudeChildEnvironmentDropsParentSessionMarkers(t *testing.T) {
+	got := claudeChildEnvironment([]string{
+		"CLAUDE_CODE_CHILD_SESSION=1", "CLAUDE_PID=4242", "CLAUDE_CODE_ENTRYPOINT=claude-vscode",
+		"CLAUDE_EFFORT=medium", "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=parent",
+		"CLAUDE_CODE_OAUTH_TOKEN=dummy-oauth", "CLAUDE_CONFIG_DIR=/dummy/claude",
+		"CLAUDE_CODE_USE_BEDROCK=1", "CLAUDE_CODE_SKIP_VERTEX_AUTH=1",
+		"ANTHROPIC_API_KEY=dummy-key", "PATH=/usr/bin", "HOME=/home/dummy",
+	})
+	want := []string{
+		"CLAUDE_CODE_OAUTH_TOKEN=dummy-oauth", "CLAUDE_CONFIG_DIR=/dummy/claude",
+		"CLAUDE_CODE_USE_BEDROCK=1", "CLAUDE_CODE_SKIP_VERTEX_AUTH=1",
+		"ANTHROPIC_API_KEY=dummy-key", "PATH=/usr/bin", "HOME=/home/dummy",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("child environment =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// The installed Claude MCP command must be the test-owned manager, and that
+// manager must delegate to the project core and serve the Teamup tools. This is
+// the model-free half of every Claude live test's launch path.
+func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
+	manager := testTeamupManager(t)
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "claude-installed-mcp")
+	harness.deferDown(t, projectPath)
+	installClaudeConnector(t, harness, projectPath)
+
+	var config struct {
+		MCPServers map[string]struct {
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Env     map[string]string `json:"env"`
+		} `json:"mcpServers"`
+	}
+	data, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
+	if err != nil || json.Unmarshal(data, &config) != nil {
+		t.Fatalf("read installed .mcp.json: %v\n%s", err, data)
+	}
+	server, ok := config.MCPServers["teamup"]
+	if !ok || server.Command != manager {
+		t.Fatalf("installed Teamup MCP command = %q, want test-owned manager %q", server.Command, manager)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, server.Command, server.Args...)
+	command.Dir = projectPath
+	command.Env = liveClaudeEnvironment(harness)
+	for key, value := range server.Env {
+		command.Env = append(command.Env, key+"="+value)
+	}
+	// Claude supplies its own session UUID to MCP children.
+	command.Env = append(command.Env, "CLAUDE_CODE_SESSION_ID="+uuid.NewString())
+	stderr := &lockedBuffer{}
+	command.Stderr = stderr
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Stop the server on every path, including a failed assertion below.
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		cancel()
+		_ = command.Wait()
+	})
+	write := func(message string) {
+		if _, err := io.WriteString(stdin, message+"\n"); err != nil {
+			t.Fatalf("write MCP message: %v; stderr=%s", err, stderr.String())
+		}
+	}
+	write(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"teamup-test","version":"0"}}}`)
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 1<<20), 1<<20)
+	var names []string
+	for listed := false; !listed && scanner.Scan(); {
+		var response struct {
+			ID     int `json:"id"`
+			Result struct {
+				Tools []struct {
+					Name string `json:"name"`
+				} `json:"tools"`
+			} `json:"result"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &response) != nil {
+			continue
+		}
+		switch response.ID {
+		case 1:
+			write(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+			write(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`)
+		case 2:
+			for _, tool := range response.Result.Tools {
+				names = append(names, tool.Name)
+			}
+			listed = true
+		}
+	}
+	sort.Strings(names)
+	want := "acknowledge attach history inbox room_snapshot send session_check session_event status"
+	if strings.Join(names, " ") != want {
+		t.Fatalf("Teamup MCP tools = %v, want %s; scan=%v stderr=%s", names, want, scanner.Err(), stderr.String())
+	}
+}

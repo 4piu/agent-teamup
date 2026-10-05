@@ -28,11 +28,11 @@ func TestLiveClaudeNativeSessionMessageDelivery(t *testing.T) {
 	if err != nil {
 		t.Skip("claude is unavailable")
 	}
-	originalEnvironment := os.Environ()
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "claude-session-message-live")
+	claudeEnvironment := liveClaudeEnvironment(harness)
 	harness.deferDown(t, projectPath)
-	harness.mustRun(t, projectPath, "connector", "claude", "install")
+	installClaudeConnector(t, harness, projectPath)
 	settings, err := os.ReadFile(filepath.Join(projectPath, ".claude", "settings.json"))
 	if err != nil || strings.Contains(string(settings), "crossSessionInbound") {
 		t.Fatalf("native gate must not broaden Claude inbound settings: %v\n%s", err, settings)
@@ -48,8 +48,7 @@ func TestLiveClaudeNativeSessionMessageDelivery(t *testing.T) {
 		"Call the Teamup status tool once. Then use Bash to run exactly sleep 5. After it completes, reply exactly CLAUDE_NATIVE_READY.",
 	)
 	start.Dir = projectPath
-	start.Env = replaceEnvironment(originalEnvironment, harness.env,
-		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR")
+	start.Env = claudeEnvironment
 	output, err := start.CombinedOutput()
 	if err != nil {
 		t.Fatalf("start Claude native-session gate: %v\n%s", err, output)
@@ -60,13 +59,13 @@ func TestLiveClaudeNativeSessionMessageDelivery(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		stop := exec.Command(claudeBinary, "stop", handle)
-		stop.Env = originalEnvironment
+		stop.Env = claudeEnvironment
 		_, _ = stop.CombinedOutput()
 		remove := exec.Command(claudeBinary, "rm", handle)
-		remove.Env = originalEnvironment
+		remove.Env = claudeEnvironment
 		_, _ = remove.CombinedOutput()
 		purge := exec.Command(claudeBinary, "project", "purge", "--yes", projectPath)
-		purge.Env = originalEnvironment
+		purge.Env = claudeEnvironment
 		_, _ = purge.CombinedOutput()
 	})
 
@@ -79,7 +78,7 @@ func TestLiveClaudeNativeSessionMessageDelivery(t *testing.T) {
 			debug = debug[len(debug)-(8<<10):]
 		}
 		t.Fatalf("Claude member did not publish canonical status\nmembers=%s\nsnapshot=%s\nlogs=%s\ndebug tail=%s",
-			members, snapshot, claudeBackgroundLogs(claudeBinary, handle, originalEnvironment), debug)
+			members, snapshot, claudeBackgroundLogs(claudeBinary, handle, claudeEnvironment), debug)
 	}
 	if !waitForClaudeWorkState(harness, projectPath, `"status":"busy"`, 15*time.Second) {
 		snapshot, _ := harness.run(projectPath, nil, "chat", "snapshot", "--json")
@@ -98,7 +97,7 @@ func TestLiveClaudeNativeSessionMessageDelivery(t *testing.T) {
 		time.Sleep(250 * time.Millisecond)
 	}
 	deliveries, _ := harness.run(projectPath, nil, "chat", "deliveries", "--recipient", memberID, "--json")
-	logs := claudeBackgroundLogs(claudeBinary, handle, originalEnvironment)
+	logs := claudeBackgroundLogs(claudeBinary, handle, claudeEnvironment)
 	debug, _ := os.ReadFile(debugLog)
 	if len(debug) > 8<<10 {
 		debug = debug[len(debug)-(8<<10):]

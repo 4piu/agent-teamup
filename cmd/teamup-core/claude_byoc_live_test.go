@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,19 +17,19 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 	if os.Getenv("TEAMUP_RUN_CLAUDE_BYOC_LIVE") != "1" {
 		t.Skip("set TEAMUP_RUN_CLAUDE_BYOC_LIVE=1 to run the authenticated Claude BYOC gate")
 	}
-	originalEnvironment := os.Environ()
 	claudeBinary, err := exec.LookPath("claude")
 	if err != nil {
 		t.Fatal(err)
 	}
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "claude-byoc-live")
+	claudeEnvironment := liveClaudeEnvironment(harness)
 	var createdNativeSessionID string
 	t.Cleanup(func() {
 		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancelCleanup()
 		purge := exec.CommandContext(cleanupCtx, claudeBinary, "project", "purge", "--yes", projectPath)
-		purge.Env = originalEnvironment
+		purge.Env = claudeEnvironment
 		if purgeErr := purge.Run(); purgeErr != nil {
 			retained := harness.root + ".cleanup-failed"
 			if renameErr := os.Rename(harness.root, retained); renameErr != nil {
@@ -39,10 +40,7 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 		}
 	})
 	harness.deferDown(t, projectPath)
-	harness.mustRun(t, projectPath, "connector", "claude", "install")
-
-	claudeEnvironment := replaceEnvironment(originalEnvironment, harness.env,
-		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR")
+	installClaudeConnector(t, harness, projectPath)
 
 	first := runClaudeBYOCLive(t, claudeBinary, projectPath, claudeEnvironment, &createdNativeSessionID,
 		"Use Teamup tools to call status, inspect room_snapshot, then send exactly CLAUDE_BYOC_LIVE_REPLY to the Owner in global with idempotency_key claude-byoc-live-reply. After send succeeds, reply exactly CLAUDE_BYOC_LIVE_OK.")
@@ -127,6 +125,9 @@ func runClaudeBYOCLive(t *testing.T, binary, projectPath string, environment []s
 	arguments := append([]string{}, prefix...)
 	arguments = append(arguments,
 		"-p", "--model", "haiku", "--effort", "low", "--permission-mode", "bypassPermissions",
+		// Load exactly the installed server, independent of the developer's
+		// project approvals; a real user approves it interactively instead.
+		"--strict-mcp-config", "--mcp-config="+filepath.Join(projectPath, ".mcp.json"),
 		"--allowedTools", "mcp__teamup__status,mcp__teamup__room_snapshot,mcp__teamup__inbox,mcp__teamup__acknowledge,mcp__teamup__send",
 		"--output-format", "json", prompt,
 	)

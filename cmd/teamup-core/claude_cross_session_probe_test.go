@@ -58,6 +58,8 @@ func TestProbeClaudeDirectCrossSessionSocketReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Keep the empty MCP config; only drop the parent session's markers.
+	claudeEnvironment := claudeChildEnvironment(os.Environ())
 	sessionID := uuid.NewString()
 	name := "teamup-socket-" + strings.ReplaceAll(sessionID[:8], "-", "")
 	start := exec.Command(claudeBinary,
@@ -68,6 +70,7 @@ func TestProbeClaudeDirectCrossSessionSocketReceipt(t *testing.T) {
 		"Reply exactly CLAUDE_SOCKET_READY.",
 	)
 	start.Dir = root
+	start.Env = claudeEnvironment
 	output, err := start.CombinedOutput()
 	if err != nil {
 		t.Fatalf("start disposable Claude background session: %v\n%s", err, output)
@@ -78,21 +81,24 @@ func TestProbeClaudeDirectCrossSessionSocketReceipt(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		stop := exec.Command(claudeBinary, "stop", handle)
+		stop.Env = claudeEnvironment
 		_, _ = stop.CombinedOutput()
 		remove := exec.Command(claudeBinary, "rm", handle)
+		remove.Env = claudeEnvironment
 		_, _ = remove.CombinedOutput()
 		purge := exec.Command(claudeBinary, "project", "purge", "--yes", root)
+		purge.Env = claudeEnvironment
 		_, _ = purge.CombinedOutput()
 	})
 
 	socketPath, token := waitForClaudeSocketEvidence(t, socketEvidence)
-	waitForClaudeBackgroundLog(t, claudeBinary, handle, "CLAUDE_SOCKET_READY", 45*time.Second)
+	waitForClaudeBackgroundLog(t, claudeBinary, claudeEnvironment, handle, "CLAUDE_SOCKET_READY", 45*time.Second)
 	marker := "CLAUDE_SOCKET_DELIVERED_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	reply, writeErr := postClaudeSocket(socketPath, token, "Reply exactly "+marker+".")
 	if writeErr != nil {
 		t.Fatalf("post direct Claude socket message: %v; response=%q", writeErr, reply)
 	}
-	waitForClaudeBackgroundLog(t, claudeBinary, handle, marker, 60*time.Second)
+	waitForClaudeBackgroundLog(t, claudeBinary, claudeEnvironment, handle, marker, 60*time.Second)
 	hooks, _ := os.ReadFile(hookEvidence)
 	debug, _ := os.ReadFile(debugLog)
 	if len(debug) > 8<<10 {
@@ -136,13 +142,14 @@ func waitForClaudeSocketEvidence(t *testing.T, path string) (string, string) {
 	return "", ""
 }
 
-func waitForClaudeBackgroundLog(t *testing.T, claudeBinary, handle, marker string, timeout time.Duration) string {
+func waitForClaudeBackgroundLog(t *testing.T, claudeBinary string, environment []string, handle, marker string, timeout time.Duration) string {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	var last string
 	for time.Now().Before(deadline) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		command := exec.CommandContext(ctx, claudeBinary, "logs", handle)
+		command.Env = environment
 		output, err := command.CombinedOutput()
 		cancel()
 		last = string(output)

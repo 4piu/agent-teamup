@@ -23,7 +23,6 @@ func TestLiveClaudeTmuxCompatibilityDelivery(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping live Claude compatibility gate in short mode")
 	}
-	originalEnvironment := os.Environ()
 	claudeBinary, err := exec.LookPath("claude")
 	if err != nil {
 		t.Skip("claude is unavailable")
@@ -35,10 +34,9 @@ func TestLiveClaudeTmuxCompatibilityDelivery(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "claude-compatibility-live")
 	harness.deferDown(t, projectPath)
-	harness.mustRun(t, projectPath, "connector", "claude", "install", "--compatibility-submit", "on")
+	installClaudeConnector(t, harness, projectPath, "--compatibility-submit", "on")
 	promptCapture := installClaudePromptCapture(t, projectPath, harness.root)
-	claudeEnvironment := replaceEnvironment(originalEnvironment, harness.env,
-		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR")
+	claudeEnvironment := liveClaudeEnvironment(harness)
 
 	serverName := fmt.Sprintf("teamup-claude-%d", os.Getpid())
 	launcher := filepath.Join(harness.root, "launch-claude-compatibility")
@@ -60,7 +58,7 @@ func TestLiveClaudeTmuxCompatibilityDelivery(t *testing.T) {
 		kill.Env = claudeEnvironment
 		_, _ = kill.CombinedOutput()
 		purge := exec.Command(claudeBinary, "project", "purge", "--yes", projectPath)
-		purge.Env = originalEnvironment
+		purge.Env = claudeEnvironment
 		_, _ = purge.CombinedOutput()
 	})
 	acceptDisposableClaudeWorkspace(t, tmuxBinary, serverName, claudeEnvironment)
