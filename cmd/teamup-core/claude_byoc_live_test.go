@@ -42,22 +42,39 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 	harness.deferDown(t, projectPath)
 	installClaudeConnector(t, harness, projectPath)
 
+	// Teamup's own records are the oracle; model text is checked last.
+	initial, err := decodeLiveRoster(
+		[]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
+		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false)
+	if err != nil {
+		t.Fatalf("disposable room before attach: %v", err)
+	}
+
 	first := runClaudeBYOCLive(t, claudeBinary, projectPath, claudeEnvironment, &createdNativeSessionID,
 		"Use Teamup tools to call status, inspect room_snapshot, then send exactly CLAUDE_BYOC_LIVE_REPLY to the Owner in global with idempotency_key claude-byoc-live-reply. After send succeeds, reply exactly CLAUDE_BYOC_LIVE_OK.")
-	if first.Result != "CLAUDE_BYOC_LIVE_OK" || first.SessionID == "" {
-		t.Fatalf("first Claude result = %+v", first)
+	if first.SessionID == "" {
+		t.Fatalf("first Claude result has no session ID: %+v", first)
 	}
 	createdNativeSessionID = first.SessionID
-	history := harness.mustRun(t, projectPath, "chat", "history", "--limit", "20", "--json")
-	if !strings.Contains(history, "CLAUDE_BYOC_LIVE_REPLY") {
-		t.Fatalf("Claude reply absent from Teamup history: %s", history)
+	attached := liveRosterAfterAttach(t, harness, projectPath, initial)
+	history := []byte(harness.mustRun(t, projectPath, "chat", "history", "--limit", "20", "--json"))
+	if _, err := findLiveMessage(history, "CLAUDE_BYOC_LIVE_REPLY", attached.agentID, attached.globalID, []string{attached.humanID}, nil); err != nil {
+		t.Fatalf("first Claude send: %v\n%s", err, history)
 	}
-	memberID, channelID := claudeBYOCLiveTargets(t, harness, projectPath, first.SessionID)
-	waitForClaudeBYOCOffline(t, harness, projectPath, memberID)
-	queuedJSON := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
+	if !finalLineIs(first.Result, "CLAUDE_BYOC_LIVE_OK") {
+		t.Fatalf("first Claude result does not end with its marker: %q", first.Result)
+	}
+
+	waitForClaudeBYOCOffline(t, harness, projectPath, attached.agentID)
+	queuedJSON := harness.mustRun(t, projectPath, "chat", "send", "--channel", attached.globalID, "--to", attached.agentID,
 		"--text", "CLAUDE_BYOC_INBOX_REQUEST", "--priority", "normal",
 		"--idempotency-key", "claude-byoc-offline-normal", "--json")
 	var queued struct {
+		Message struct {
+			ID             string `json:"id"`
+			SenderMemberID string `json:"sender_member_id"`
+			ChannelID      string `json:"channel_id"`
+		} `json:"message"`
 		RecipientResults []struct {
 			MemberID      string  `json:"recipient_member_id"`
 			DeliveryID    *string `json:"delivery_id"`
@@ -65,28 +82,46 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 			QueueLocation *string `json:"queue_location"`
 		} `json:"recipient_results"`
 	}
-	if err = json.Unmarshal([]byte(queuedJSON), &queued); err != nil || len(queued.RecipientResults) != 1 ||
-		queued.RecipientResults[0].MemberID != memberID || queued.RecipientResults[0].DeliveryID == nil ||
+	if err = json.Unmarshal([]byte(queuedJSON), &queued); err != nil || queued.Message.ID == "" ||
+		queued.Message.SenderMemberID != attached.humanID || queued.Message.ChannelID != attached.globalID ||
+		len(queued.RecipientResults) != 1 ||
+		queued.RecipientResults[0].MemberID != attached.agentID || queued.RecipientResults[0].DeliveryID == nil ||
 		queued.RecipientResults[0].Disposition != "queued" || queued.RecipientResults[0].QueueLocation == nil ||
 		*queued.RecipientResults[0].QueueLocation != "teamup" {
-		t.Fatalf("Claude BYOC offline normal input was not durably queued: %s, %v", queuedJSON, err)
+		t.Fatalf("Claude BYOC offline normal input was not durably queued from the known human in global: %s, %v", queuedJSON, err)
 	}
+	requestID := queued.Message.ID
 
 	second := runClaudeBYOCLive(t, claudeBinary, projectPath, claudeEnvironment, &createdNativeSessionID,
-		"Call Teamup status, then read inbox. Find CLAUDE_BYOC_INBOX_REQUEST, acknowledge through its accepted sequence, and reply to that exact message in the same channel to its human sender with exactly CLAUDE_BYOC_RESUME_REPLY and idempotency_key claude-byoc-resume-reply. If every tool succeeds and native_subject equals this resumed Claude session, reply exactly CLAUDE_BYOC_RESUME_OK.",
+		"Call Teamup status, then read inbox. Find CLAUDE_BYOC_INBOX_REQUEST and acknowledge through its accepted sequence. Then reply to that exact message: call Teamup send in the same channel to its human sender with text exactly CLAUDE_BYOC_RESUME_REPLY, idempotency_key claude-byoc-resume-reply, and reply_to_message_id set to that message's ID. If every tool succeeds and native_subject equals this resumed Claude session, reply exactly CLAUDE_BYOC_RESUME_OK.",
 		"--resume", first.SessionID)
-	if second.Result != "CLAUDE_BYOC_RESUME_OK" || second.SessionID != first.SessionID {
-		t.Fatalf("resumed Claude result = %+v; first = %+v", second, first)
+	if second.SessionID != first.SessionID {
+		t.Fatalf("resume changed the native session: first=%q second=%q", first.SessionID, second.SessionID)
 	}
+	resumed := liveRosterAfterAttach(t, harness, projectPath, initial)
+	if resumed.agentID != attached.agentID {
+		t.Fatalf("resume changed the room member: before=%s after=%s", attached.agentID, resumed.agentID)
+	}
+	history = []byte(harness.mustRun(t, projectPath, "chat", "history", "--limit", "20", "--json"))
+	if _, err := findLiveMessage(history, "CLAUDE_BYOC_RESUME_REPLY", resumed.agentID, resumed.globalID, []string{resumed.humanID}, &requestID); err != nil {
+		t.Fatalf("resumed Claude reply: %v\n%s", err, history)
+	}
+	if !finalLineIs(second.Result, "CLAUDE_BYOC_RESUME_OK") {
+		t.Fatalf("resumed Claude result does not end with its marker: %q", second.Result)
+	}
+}
+
+// liveRosterAfterAttach requires exactly one BYOC agent and the same single
+// human and global channel recorded before the agent attached.
+func liveRosterAfterAttach(t *testing.T, harness *runtimeHarness, projectPath string, initial liveRoster) liveRoster {
+	t.Helper()
 	members := harness.mustRun(t, projectPath, "chat", "members", "--json")
-	if strings.Count(members, `"description":"Claude BYOC conversation"`) != 1 ||
-		!strings.Contains(members, `"display_name":"Claude `+first.SessionID[:8]+`"`) {
-		t.Fatalf("resume did not preserve one Teamup identity: %s", members)
+	roster, err := decodeLiveRoster([]byte(members),
+		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), true)
+	if err != nil || roster.humanID != initial.humanID || roster.globalID != initial.globalID {
+		t.Fatalf("attached room = %+v, %v; initial = %+v\n%s", roster, err, initial, members)
 	}
-	history = harness.mustRun(t, projectPath, "chat", "history", "--limit", "20", "--json")
-	if !strings.Contains(history, "CLAUDE_BYOC_RESUME_REPLY") {
-		t.Fatalf("resumed Claude reply absent from Teamup history: %s", history)
-	}
+	return roster
 }
 
 func waitForClaudeBYOCOffline(t *testing.T, harness *runtimeHarness, projectPath, memberID string) {
@@ -147,44 +182,6 @@ func runClaudeBYOCLive(t *testing.T, binary, projectPath string, environment []s
 		t.Fatalf("decode Claude BYOC result: %v\n%s", decodeErr, output)
 	}
 	return result
-}
-
-func claudeBYOCLiveTargets(t *testing.T, harness *runtimeHarness, projectPath, sessionID string) (string, string) {
-	t.Helper()
-	var members struct {
-		Members []struct {
-			ID          string `json:"id"`
-			DisplayName string `json:"display_name"`
-		} `json:"members"`
-	}
-	if output := harness.mustRun(t, projectPath, "chat", "members", "--json"); json.Unmarshal([]byte(output), &members) != nil {
-		t.Fatalf("decode members: %s", output)
-	}
-	memberID := ""
-	for _, member := range members.Members {
-		if member.DisplayName == "Claude "+sessionID[:8] {
-			memberID = member.ID
-		}
-	}
-	var channels struct {
-		Channels []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"channels"`
-	}
-	if output := harness.mustRun(t, projectPath, "chat", "channels", "--json"); json.Unmarshal([]byte(output), &channels) != nil {
-		t.Fatalf("decode channels: %s", output)
-	}
-	channelID := ""
-	for _, channel := range channels.Channels {
-		if channel.Name == "global" {
-			channelID = channel.ID
-		}
-	}
-	if memberID == "" || channelID == "" {
-		t.Fatalf("missing live member/channel: member=%q channel=%q", memberID, channelID)
-	}
-	return memberID, channelID
 }
 
 func replaceEnvironment(base, overrides []string, names ...string) []string {
