@@ -81,9 +81,11 @@ would change.
 ```
 
 The Claude command adds one ownership-marked `teamup` entry to `.mcp.json` and
-Teamup-owned hooks to `.claude/settings.json`: a SessionStart identity check
-and lifecycle hooks that report busy, idle and permission waits. Review them
-with `/mcp` and `/hooks` in Claude. The
+Teamup-owned hooks to `.claude/settings.json`: a SessionStart identity check,
+a SessionStart hook that tells the agent its Teamup `session_id`, and lifecycle
+hooks that report busy, idle and permission waits. It also adds a
+`/teamup-join` project command (`.claude/commands/teamup-join.md`). Review them
+with `/mcp`, `/hooks` and `/help` in Claude. The
 interactive Claude installer also offers an optional idle-only tmux
 compatibility submission setting for Claude sessions running in their own
 tmux pane. Chat sends still use normal or priority routing automatically.
@@ -116,9 +118,26 @@ reinstall it and reload the harness MCP or extension.
 
 ## 3. Attach conversations
 
-Start or resume the harness normally from this project. Claude's project MCP
-process receives the harness-owned session UUID and attaches on the agent's
-first room-tool call or activity hook. Codex attaches
+Start or resume the harness normally from this project. **A Claude
+conversation joins the room deliberately:** run `/teamup-join`, or ask the
+agent to call Teamup's `join` tool. Until then its room tools explain how to
+join, and nothing is enrolled. Every Claude room tool takes a `session_id`; the
+agent reads it from the "Teamup session_id" line that Teamup's SessionStart
+hook adds to its context. This is a temporary measure until Claude Code reports
+the conversation on each tool call (upstream issue #41836). A joined
+conversation reconnects on its next tool call after a restart or `--resume`.
+Each Claude process serves one current conversation: the one it started
+with, then the latest conversation Claude's SessionStart hook reports after
+`/resume` or `/clear`. A call that names any other `session_id` is refused, so
+a switched-away conversation goes offline and stays offline until it is
+reported again. Its queued messages wait in its inbox. If that hook report is
+missing or delayed, the correct `session_id` is refused until it arrives or
+Claude is restarted.
+Messages are pushed into the current conversation. A delayed switch report
+could briefly push one message into the wrong conversation around a switch;
+this is accepted until Claude reports the conversation on each call.
+Subagents act for their parent conversation: they pass the parent's
+`session_id`, and they share its member and inbox cursor. Codex attaches
 the root thread through its project MCP server and SessionStart hook. If a
 resume races or does not invoke that hook, the first Teamup tool call performs
 the same safe lazy attachment. Copilot attaches the foreground root session
@@ -139,10 +158,10 @@ resumed after connector installation. Teamup never replaces an unresumable
 native conversation with a new identity.
 
 Claude can keep an existing MCP child alive when `/clear`, in-process
-`/resume`, compaction, or fork changes the conversation. The installed hook
-checks the new Claude session ID. A mismatch detaches the stale Teamup client
-and requires an MCP reload or Claude restart; it never silently reuses or
-rebinds the old member identity.
+`/resume`, compaction, or fork changes the conversation. The same process
+then serves the new conversation, and the previous conversation's member goes
+offline when the switch is reported. After `/clear`, the cleared chat is a new
+conversation: it joins again if it should be in the room.
 
 Check the resulting setup:
 

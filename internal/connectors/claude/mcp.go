@@ -46,9 +46,9 @@ type fencedRoom interface {
 func enrollmentRefusal(err error) (error, bool) {
 	switch {
 	case errors.Is(err, localroom.ErrNotEnrolled):
-		return fmt.Errorf("this Claude conversation has not joined the Teamup room; joining Claude conversations is not available in this version yet, so room tools stay unavailable here (%w)", err), true
+		return fmt.Errorf("this Claude conversation has not joined the Teamup room; call the Teamup join tool with your session_id and a new idempotency_key (or use /teamup-join) (%w)", err), true
 	case errors.Is(err, localroom.ErrMemberDismissed):
-		return fmt.Errorf("this Claude conversation's Teamup member was dismissed; it can return when an operator restores it or through an explicit join, and this version has no Claude join yet (%w)", err), true
+		return fmt.Errorf("this Claude conversation's Teamup member was dismissed; it can return when an operator restores it or through an explicit join (%w)", err), true
 	case errors.Is(err, localroom.ErrManagedOwned):
 		return fmt.Errorf("this Claude conversation's Teamup member is under managed control; BYOC tools cannot use it (%w)", err), true
 	}
@@ -756,6 +756,20 @@ func (connector *Connector) abandonUnpumped(room Room, cause error) error {
 	return cause
 }
 
+// clearRefusal drops a cached enrollment refusal, after an explicit join.
+func (connector *Connector) clearRefusal() {
+	connector.mu.Lock()
+	connector.refusal = nil
+	connector.mu.Unlock()
+}
+
+// hasRoom reports whether this connector currently holds an attachment.
+func (connector *Connector) hasRoom() bool {
+	connector.mu.Lock()
+	defer connector.mu.Unlock()
+	return connector.room != nil
+}
+
 func (connector *Connector) boundRoom() (Room, error) {
 	connector.mu.Lock()
 	defer connector.mu.Unlock()
@@ -1015,38 +1029,61 @@ func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
 	if err := verifyClaudeRoomIntent(ctx, workingDirectory, expectedRoomID); err != nil {
 		return err
 	}
-	var connector *Connector
+	// P6: the router serves only the current conversation (the startup ID,
+	// then the latest accepted SessionStart report), named per call by the
+	// required session_id; any other session_id is refused. Native push, when
+	// this process has a native route, goes to that conversation only.
+	router, err := NewRouter(ctx, sessionID, func(factoryCtx context.Context, subject string) (Room, error) {
+		return NewBYOCLocalRoom(factoryCtx, subject, expectedRoomID)
+	}, func(enrollCtx context.Context, subject, key string) (localroom.JoinResult, error) {
+		return EnrollBYOC(enrollCtx, subject, expectedRoomID, key)
+	})
+	if err != nil {
+		return err
+	}
+	if push := byocPushFromEnvironment(expectedRoomID); push != nil {
+		router.EnablePush(push)
+	}
+	return router.Run(ctx, input, output)
+}
+
+// byocPushFromEnvironment selects this process's native route: the explicitly
+// installed tmux compatibility submission, else Claude's session messaging
+// socket, else none (pull-only).
+func byocPushFromEnvironment(expectedRoomID string) PushConnectorFunc {
 	if os.Getenv(compatibilityEnvironment) == "1" {
-		if submitter, submitErr := NewTmuxSubmitterFromEnvironment(os.Getenv); submitErr == nil {
-			driver, driverErr := NewCompatibilityDriver(sessionID, submitter)
-			if driverErr != nil {
-				return driverErr
+		if _, err := NewTmuxSubmitterFromEnvironment(os.Getenv); err == nil {
+			return func(ctx context.Context, subject string) (*Connector, error) {
+				submitter, err := NewTmuxSubmitterFromEnvironment(os.Getenv)
+				if err != nil {
+					return nil, err
+				}
+				driver, err := NewCompatibilityDriver(subject, submitter)
+				if err != nil {
+					return nil, err
+				}
+				return NewBYOCConnectorWithCompatibility(ctx, subject, func(factoryCtx context.Context, subject string) (Room, error) {
+					return NewBYOCCompatibilityLocalRoom(factoryCtx, subject, expectedRoomID)
+				}, driver)
 			}
-			connector, err = NewBYOCConnectorWithCompatibility(ctx, sessionID, func(factoryCtx context.Context, subject string) (Room, error) {
-				return NewBYOCCompatibilityLocalRoom(factoryCtx, subject, expectedRoomID)
-			}, driver)
 		}
 	}
-	if connector == nil && err == nil {
-		if submitter, submitErr := NewSocketSubmitterFromEnvironment(os.Getenv); submitErr == nil {
-			driver, driverErr := NewSessionMessageDriver(sessionID, submitter)
-			if driverErr != nil {
-				return driverErr
+	if _, err := NewSocketSubmitterFromEnvironment(os.Getenv); err == nil {
+		return func(ctx context.Context, subject string) (*Connector, error) {
+			submitter, err := NewSocketSubmitterFromEnvironment(os.Getenv)
+			if err != nil {
+				return nil, err
 			}
-			connector, err = NewBYOCConnectorWithSessionMessage(ctx, sessionID, func(factoryCtx context.Context, subject string) (Room, error) {
+			driver, err := NewSessionMessageDriver(subject, submitter)
+			if err != nil {
+				return nil, err
+			}
+			return NewBYOCConnectorWithSessionMessage(ctx, subject, func(factoryCtx context.Context, subject string) (Room, error) {
 				return NewBYOCSessionMessageLocalRoom(factoryCtx, subject, expectedRoomID)
 			}, driver)
 		}
 	}
-	if connector == nil && err == nil {
-		connector, err = NewBYOCConnector(ctx, sessionID, func(factoryCtx context.Context, subject string) (Room, error) {
-			return NewBYOCLocalRoom(factoryCtx, subject, expectedRoomID)
-		})
-	}
-	if err != nil {
-		return err
-	}
-	return connector.Run(ctx, input, output)
+	return nil
 }
 
 func verifyClaudeRoomIntent(ctx context.Context, workingDirectory, expectedRoomID string) error {

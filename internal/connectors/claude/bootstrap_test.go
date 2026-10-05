@@ -51,7 +51,14 @@ func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(repeat.Changes) != 2 {
+	commandPath := filepath.Join(root, ".claude", "commands", joinCommandFile)
+	if command, err := os.ReadFile(commandPath); err != nil || string(command) != joinCommandContent {
+		t.Fatalf("/teamup-join command = %q, %v", command, err)
+	}
+	if !bytes.Contains(settings, []byte(`"'/opt/teamup/bin/teamup' connector claude session-context"`)) {
+		t.Fatalf("session-context hook missing: %s", settings)
+	}
+	if len(repeat.Changes) != 3 {
 		t.Fatalf("repeat changes = %d", len(repeat.Changes))
 	}
 	for _, change := range repeat.Changes {
@@ -77,6 +84,12 @@ func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
 	if err != nil || bytes.Contains(removedSettings, []byte("session_check")) || bytes.Contains(removedSettings, []byte("session_event")) ||
 		!bytes.Contains(removedSettings, []byte(`"Stop"`)) || !bytes.Contains(removedSettings, []byte(`"other": "keep"`)) {
 		t.Fatalf("uninstalled settings = %s, %v", removedSettings, err)
+	}
+	if bytes.Contains(removedSettings, []byte("session-context")) {
+		t.Fatalf("session-context hook left behind: %s", removedSettings)
+	}
+	if _, err := os.Stat(commandPath); !os.IsNotExist(err) {
+		t.Fatalf("/teamup-join command left behind: %v", err)
 	}
 	if InspectBootstrap(root) != InstallNotInstalled {
 		t.Fatalf("uninstalled state = %s", InspectBootstrap(root))
@@ -360,6 +373,12 @@ func TestBootstrapRepairsInstallMissingPreToolUseHook(t *testing.T) {
 	}
 	for event, groups := range before.Hooks {
 		want := groups
+		if event == "SessionStart" {
+			ownedJSON, _ := json.Marshal(sessionContextGroup(sessionContextCommand("/opt/teamup/bin/teamup")))
+			var decoded any
+			_ = json.Unmarshal(ownedJSON, &decoded)
+			want = append(append([]any{}, groups...), decoded)
+		}
 		if event == "PreToolUse" {
 			var owned any
 			for _, specification := range claudeHookSpecifications() {
@@ -377,5 +396,149 @@ func TestBootstrapRepairsInstallMissingPreToolUseHook(t *testing.T) {
 		if !bytes.Equal(got, expected) {
 			t.Fatalf("%s hooks = %s, want %s", event, got, expected)
 		}
+	}
+}
+
+func TestSessionContextHookFollowsTheExecutableAndKeepsUserFiles(t *testing.T) {
+	root := t.TempDir()
+	settingsPath := filepath.Join(root, ".claude", "settings.json")
+	commandPath := filepath.Join(root, ".claude", "commands", joinCommandFile)
+	if err := os.MkdirAll(filepath.Dir(commandPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	userCommand := []byte("my own teamup-join\n")
+	if err := os.WriteFile(commandPath, userCommand, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	userHook := `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo mine"}]}]}}`
+	if err := os.WriteFile(settingsPath, []byte(userHook+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, executable := range []string{"/opt/a b/teamup", "/opt/it's/teamup", "teamup"} {
+		plan, err := PlanBootstrap(root, executable, "prj_00000000000000000000000000")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ApplyBootstrap(plan); err != nil {
+			t.Fatal(err)
+		}
+		settings, _ := os.ReadFile(settingsPath)
+		if bytes.Count(settings, []byte("connector claude session-context")) != 1 || !bytes.Contains(settings, []byte("echo mine")) {
+			t.Fatalf("executable %q: settings = %s", executable, settings)
+		}
+		var document struct {
+			Hooks map[string][]any `json:"hooks"`
+		}
+		decoder := json.NewDecoder(bytes.NewReader(settings))
+		decoder.UseNumber()
+		if err := decoder.Decode(&document); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, group := range document.Hooks["SessionStart"] {
+			if isSessionContextGroup(group) {
+				found = true
+				command := group.(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"]
+				if command != sessionContextCommand(executable) {
+					t.Fatalf("command = %q, want %q", command, sessionContextCommand(executable))
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("executable %q: owned hook not recognized", executable)
+		}
+		if got, _ := os.ReadFile(commandPath); !bytes.Equal(got, userCommand) {
+			t.Fatalf("user /teamup-join overwritten: %q", got)
+		}
+	}
+	if sessionContextCommand("/opt/it's/teamup") != `'/opt/it'\''s/teamup' connector claude session-context` {
+		t.Fatalf("quoting = %s", sessionContextCommand("/opt/it's/teamup"))
+	}
+	uninstall, err := PlanUnbootstrap(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(uninstall); err != nil {
+		t.Fatal(err)
+	}
+	settings, _ := os.ReadFile(settingsPath)
+	if bytes.Contains(settings, []byte("session-context")) || !bytes.Contains(settings, []byte("echo mine")) {
+		t.Fatalf("uninstalled settings = %s", settings)
+	}
+	if got, err := os.ReadFile(commandPath); err != nil || !bytes.Equal(got, userCommand) {
+		t.Fatalf("user /teamup-join removed: %q %v", got, err)
+	}
+}
+
+func TestSessionContextOwnershipIsStrict(t *testing.T) {
+	for _, executable := range []string{"teamup", "/opt/teamup/bin/teamup", "/opt/a b/teamup", "/opt/it's/teamup"} {
+		if !ownedSessionContextCommand(sessionContextCommand(executable)) {
+			t.Errorf("own command for %q not recognized", executable)
+		}
+	}
+	for _, foreign := range []string{
+		`printf '%s\n' connector claude session-context`,
+		`echo connector claude session-context`,
+		`'relative/teamup' connector claude session-context`,
+		`'/opt/teamup' ; rm -rf ~ ; ' connector claude session-context`,
+		`"/opt/teamup/bin/teamup" connector claude session-context`,
+		`/opt/teamup/bin/teamup connector claude session-context`,
+		`'/opt/teamup/bin/teamup' connector claude session-context --extra`,
+	} {
+		if ownedSessionContextCommand(foreign) {
+			t.Errorf("foreign command claimed: %s", foreign)
+		}
+	}
+}
+
+func TestLookalikeSessionContextHookIsPreserved(t *testing.T) {
+	root := t.TempDir()
+	settingsPath := filepath.Join(root, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	foreign := `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"printf '%s\\n' connector claude session-context","timeout":10}]}]}}`
+	if err := os.WriteFile(settingsPath, []byte(foreign+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, plan := range []func() (BootstrapPlan, error){
+		func() (BootstrapPlan, error) {
+			return PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
+		},
+		func() (BootstrapPlan, error) { return PlanUnbootstrap(root) },
+	} {
+		p, err := plan()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ApplyBootstrap(p); err != nil {
+			t.Fatal(err)
+		}
+		settings, _ := os.ReadFile(settingsPath)
+		if !bytes.Contains(settings, []byte(`printf '%s\\n' connector claude session-context`)) {
+			t.Fatalf("lookalike foreign hook was overwritten or removed: %s", settings)
+		}
+	}
+}
+
+func TestBootstrapDeleteIsRolledBack(t *testing.T) {
+	root := t.TempDir()
+	victim := filepath.Join(root, "teamup-join.md")
+	if err := os.WriteFile(victim, []byte(joinCommandContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(root, "not-a-dir")
+	if err := os.WriteFile(blocker, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plan := BootstrapPlan{Changes: []BootstrapChange{
+		{Path: victim, Before: []byte(joinCommandContent), Existed: true, Mode: 0o644, Delete: true},
+		{Path: filepath.Join(blocker, "child.json"), After: []byte("{}\n"), Mode: 0o644},
+	}}
+	if err := ApplyBootstrap(plan); err == nil {
+		t.Fatal("a failing plan succeeded")
+	}
+	if restored, err := os.ReadFile(victim); err != nil || string(restored) != joinCommandContent {
+		t.Fatalf("deleted file not restored by rollback: %q, %v", restored, err)
 	}
 }

@@ -1,0 +1,485 @@
+package claude
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// P6 (temporary, until Claude Code supplies conversation identity per call;
+// upstream #41836). Every Claude BYOC room tool carries a required session_id
+// that the agent copies from the SessionStart context line Teamup's command
+// hook injects. The router serves exactly one current conversation: the
+// startup session ID, then the latest accepted SessionStart report. A call
+// naming any other conversation is refused, which keeps switched-away
+// conversations offline and stops typos or invented IDs before they can join.
+// If a switch report is missing or delayed, the correct ID is refused until
+// the report arrives or Claude restarts. The server's stored enrollment
+// authorizes the current one.
+
+// EnrollFunc performs one explicit join for subject with an intent key.
+type EnrollFunc func(ctx context.Context, subject, key string) (localroom.JoinResult, error)
+
+// PushConnectorFunc builds a push-capable connector (native delivery through
+// this Claude process) for subject.
+type PushConnectorFunc func(ctx context.Context, subject string) (*Connector, error)
+
+type Router struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	factory RoomFactory
+	enroll  EnrollFunc
+	push    PushConnectorFunc // nil: no native route; the current conversation is pull-only
+	// stopping reports a definite "server is stopping" refusal, which wrote
+	// nothing: join retries it briefly with the same intent key.
+	stopping func(error) bool
+	// joinBackoff is the wait before retry attempt+1 of a stopping join.
+	joinBackoff func(attempt int) time.Duration
+
+	mu      sync.Mutex
+	closed  bool
+	current string
+	active  *Connector // the current conversation's attachment, if any
+	// retirements the router has started; a new native pump never starts
+	// while any is unfinished. Completed ones are dropped unless cleanup
+	// failed, so Close keeps reporting that failure.
+	retirements []*retirement
+	joins       sync.WaitGroup
+	// joinsDone closes once every join admitted before Close has finished;
+	// Close admits no further join, so it is created once and shared.
+	joinsOnce sync.Once
+	joinsDone chan struct{}
+}
+
+// maxJoinAttempts bounds a join's retries of a definite server_stopping.
+const maxJoinAttempts = 5
+
+// retirement is the router's record of taking one attachment down. It is
+// created under router.mu before teardown starts and completes only when the
+// connector is permanently closed (it can never start another pump), its pump
+// has exited, and room cleanup has returned. Waiters that give up keep no
+// ownership: the record stays reachable, and every later waiter sees the same
+// completion and the same cleanup outcome.
+type retirement struct {
+	done chan struct{}
+	err  error // the cleanup outcome; read only after done
+}
+
+func (router *Router) retireLocked(connector *Connector) *retirement {
+	record := &retirement{done: make(chan struct{})}
+	router.retirements = append(router.retirements, record)
+	go func() {
+		// No deadline: completion means the pump really drained.
+		record.err = connector.Close(context.Background())
+		close(record.done)
+	}()
+	return record
+}
+
+func (record *retirement) finished() bool {
+	select {
+	case <-record.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// wait reports a completed outcome even when ctx has already expired, and
+// waits within ctx only while the retirement is unfinished.
+func (record *retirement) wait(ctx context.Context) error {
+	if record.finished() {
+		return record.err
+	}
+	select {
+	case <-record.done:
+		return record.err
+	case <-ctx.Done():
+		return fmt.Errorf("Teamup delivery did not stop: %w", ctx.Err())
+	}
+}
+
+func NewRouter(ctx context.Context, startupSubject string, factory RoomFactory, enroll EnrollFunc) (*Router, error) {
+	if ctx == nil || factory == nil || enroll == nil {
+		return nil, errors.New("Claude router requires a context, room factory and enrollment")
+	}
+	if canonical, err := canonicalSubject(startupSubject); err != nil || canonical != startupSubject {
+		return nil, errors.New("startup Claude session ID must be a canonical UUID")
+	}
+	routerCtx, cancel := context.WithCancel(ctx)
+	return &Router{ctx: routerCtx, cancel: cancel, factory: factory, enroll: enroll, current: startupSubject,
+		stopping:    func(err error) bool { return localroom.APIErrorCode(err) == "server_stopping" },
+		joinBackoff: func(attempt int) time.Duration { return time.Duration(attempt+1) * 250 * time.Millisecond }}, nil
+}
+
+// EnablePush makes the current conversation's attachment push-capable.
+func (router *Router) EnablePush(push PushConnectorFunc) {
+	router.mu.Lock()
+	router.push = push
+	router.mu.Unlock()
+}
+
+var (
+	errSessionIDRequired = errors.New("session_id is required: pass the value from the latest 'Teamup session_id' line in your context (or run: echo $CLAUDE_CODE_SESSION_ID)")
+	errRouterClosed      = errors.New("Claude connector is closed")
+	errDeliveryStopping  = errors.New("the previous conversation's Teamup delivery is still stopping; try again shortly")
+)
+
+func validSessionID(value string) (string, error) {
+	if value == "" {
+		return "", errSessionIDRequired
+	}
+	canonical, err := canonicalSubject(value)
+	if err != nil || canonical != value {
+		return "", fmt.Errorf("session_id must be your canonical Claude session UUID: %w", errSessionIDRequired)
+	}
+	return value, nil
+}
+
+// notCurrentError refuses a conversation the process does not currently serve.
+func notCurrentError(subject string) error {
+	return fmt.Errorf("session_id %s is not the conversation this Claude process currently serves (the startup session or the latest SessionStart report); use the session_id from your latest 'Teamup session_id' context line", subject)
+}
+
+// pruneRetirementsLocked drops cleanly completed retirements and reports
+// whether any retirement is still unfinished.
+func (router *Router) pruneRetirementsLocked() bool {
+	kept := router.retirements[:0]
+	unfinished := false
+	for _, record := range router.retirements {
+		switch {
+		case !record.finished():
+			unfinished = true
+			kept = append(kept, record)
+		case record.err != nil:
+			kept = append(kept, record)
+		}
+	}
+	clear(router.retirements[len(kept):])
+	router.retirements = kept
+	return unfinished
+}
+
+// resolve returns the current conversation's attachment for a room tool
+// call, creating it on first use. A call naming any other conversation is
+// refused before it reaches the server.
+func (router *Router) resolve(sessionID string) (*Connector, error) {
+	subject, err := validSessionID(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	router.mu.Lock()
+	defer router.mu.Unlock()
+	if router.closed {
+		return nil, errRouterClosed
+	}
+	if subject != router.current {
+		return nil, notCurrentError(subject)
+	}
+	if router.active != nil {
+		return router.active, nil
+	}
+	var connector *Connector
+	unfinished := router.pruneRetirementsLocked()
+	if router.push != nil {
+		if unfinished {
+			return nil, errDeliveryStopping
+		}
+		connector, err = router.push(router.ctx, subject)
+	} else {
+		connector, err = NewBYOCConnector(router.ctx, subject, router.factory)
+	}
+	if err != nil {
+		return nil, err
+	}
+	router.active = connector
+	return connector, nil
+}
+
+// switchTo records that Claude now shows subject and retires the previous
+// attachment, which takes that member offline and stops its pump. The
+// retirement is recorded before the lock is released, so no new pump can
+// start until it completes; this call only waits for it within a bound.
+func (router *Router) switchTo(ctx context.Context, subject string) error {
+	router.mu.Lock()
+	if router.closed {
+		router.mu.Unlock()
+		return errRouterClosed
+	}
+	if subject == router.current {
+		router.mu.Unlock()
+		return nil
+	}
+	router.current = subject
+	var record *retirement
+	if router.active != nil {
+		record = router.retireLocked(router.active)
+		router.active = nil
+	}
+	router.mu.Unlock()
+	if record == nil {
+		return nil
+	}
+	closeCtx, cancel := context.WithTimeout(ctx, closeTimeout)
+	defer cancel()
+	return record.wait(closeCtx)
+}
+
+// hookOrigin rejects calls the model made to a hook-only entry point: model
+// tool calls carry Claude's claudecode/toolUseId metadata, hook calls do not
+// (P4 evidence on the tested path). Under P6's relaxed threat model this
+// stops ordinary model use; an origin the SDK cannot distinguish (an explicit
+// null _meta, never observed) is an accepted residual risk.
+func hookOrigin(request *mcp.CallToolRequest) error {
+	if request != nil && request.Params != nil && request.Params.Meta != nil {
+		if _, model := request.Params.Meta["claudecode/toolUseId"]; model {
+			return errors.New("this Teamup entry point is for Claude's lifecycle hooks, not model use")
+		}
+	}
+	return nil
+}
+
+// Tool inputs: the shared request plus the required Claude session_id.
+type sessionInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+}
+type sessionHistoryInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.HistoryRequest
+}
+type sessionInboxInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.InboxRequest
+}
+type sessionSendInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.SendRequest
+}
+type sessionAcknowledgeInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.AcknowledgeInput
+}
+
+// claudeJoinInput is the join input with session_id required, since Claude
+// does not supply conversation identity per call (#41836).
+type claudeJoinInput struct {
+	SessionID      string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	IdempotencyKey string `json:"idempotency_key" jsonschema:"a new key for this join; reuse it only to retry the same join"`
+}
+
+type joinOutput struct {
+	Outcome            string `json:"outcome"`
+	Replayed           bool   `json:"replayed"`
+	MemberID           string `json:"member_id,omitempty"`
+	EnrollmentRevision int64  `json:"enrollment_revision,omitempty"`
+	Reason             string `json:"reason,omitempty"`
+}
+
+func (router *Router) NewServer() *mcp.Server {
+	instructions := "Teamup is a local chatroom. Pass session_id on every Teamup tool call: use the value from the latest 'Teamup session_id' line in your context, or run `echo $CLAUDE_CODE_SESSION_ID`. A conversation must join once (join tool, or /teamup-join) before using the room. Current channel instructions arrive with your first Teamup tool result. Recipients and channel are explicit; messages have normal or priority intent."
+	server := mcp.NewServer(&mcp.Implementation{Name: "teamup-claude", Version: AdapterVersion}, &mcp.ServerOptions{Instructions: instructions, Capabilities: &mcp.ServerCapabilities{}})
+	mcp.AddTool(server, &mcp.Tool{Name: "join", Description: "Join this Claude conversation to the Teamup room once. session_id is your Claude session ID; idempotency_key is a new key for this join (reuse it only to retry the same join)."}, router.join)
+	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Report this Claude conversation's Teamup membership and connectivity."},
+		func(ctx context.Context, request *mcp.CallToolRequest, input sessionInput) (*mcp.CallToolResult, statusOutput, error) {
+			connector, err := router.resolve(input.SessionID)
+			if err != nil {
+				return nil, statusOutput{}, err
+			}
+			return connector.status(ctx, request, statusInput{})
+		})
+	mcp.AddTool(server, &mcp.Tool{Name: "session_check", Description: "Claude SessionStart hook entry: records the conversation Claude now shows in this process. Not for model use."}, router.sessionCheck)
+	mcp.AddTool(server, &mcp.Tool{Name: "session_event", Description: "Claude lifecycle hook entry for Teamup availability. Not for model use."}, router.sessionEvent)
+	mcp.AddTool(server, &mcp.Tool{Name: "room_snapshot", Description: "List current Teamup members, channels, channel cohorts and instructions, presence, and this caller's inbox cursor."},
+		func(ctx context.Context, request *mcp.CallToolRequest, input sessionInput) (*mcp.CallToolResult, any, error) {
+			connector, err := router.resolve(input.SessionID)
+			if err != nil {
+				return nil, nil, err
+			}
+			return connector.roomSnapshot(ctx, request, connectorchat.EmptyInput{})
+		})
+	mcp.AddTool(server, &mcp.Tool{Name: "history", Description: "Read bounded Teamup room history. All members may read all channels; channel organizes role and topic context."},
+		func(ctx context.Context, request *mcp.CallToolRequest, input sessionHistoryInput) (*mcp.CallToolResult, any, error) {
+			connector, err := router.resolve(input.SessionID)
+			if err != nil {
+				return nil, nil, err
+			}
+			return connector.history(ctx, request, input.HistoryRequest)
+		})
+	mcp.AddTool(server, &mcp.Tool{Name: "inbox", Description: "Read messages explicitly addressed to this Teamup member. Use acknowledge after processing them."},
+		func(ctx context.Context, request *mcp.CallToolRequest, input sessionInboxInput) (*mcp.CallToolResult, any, error) {
+			connector, err := router.resolve(input.SessionID)
+			if err != nil {
+				return nil, nil, err
+			}
+			return connector.inbox(ctx, request, input.InboxRequest)
+		})
+	mcp.AddTool(server, &mcp.Tool{Name: "send", Description: "Send a Teamup message with explicit channel, recipients, and normal or priority intent. Offline and paused recipients retain queued messages. Reuse the exact idempotency_key and content after an uncertain tool result. Acceptance is not task completion."},
+		func(ctx context.Context, request *mcp.CallToolRequest, input sessionSendInput) (*mcp.CallToolResult, any, error) {
+			connector, err := router.resolve(input.SessionID)
+			if err != nil {
+				return nil, nil, err
+			}
+			return connector.send(ctx, request, input.SendRequest)
+		})
+	mcp.AddTool(server, &mcp.Tool{Name: "acknowledge", Description: "Advance this member's addressed-inbox cursor through a processed durable sequence."},
+		func(ctx context.Context, request *mcp.CallToolRequest, input sessionAcknowledgeInput) (*mcp.CallToolResult, any, error) {
+			connector, err := router.resolve(input.SessionID)
+			if err != nil {
+				return nil, nil, err
+			}
+			return connector.acknowledge(ctx, request, input.AcknowledgeInput)
+		})
+	return server
+}
+
+func (router *Router) join(ctx context.Context, _ *mcp.CallToolRequest, input claudeJoinInput) (*mcp.CallToolResult, joinOutput, error) {
+	if err := connectorchat.ValidateJoinKey(input.IdempotencyKey); err != nil {
+		return nil, joinOutput{}, err
+	}
+	subject, err := validSessionID(input.SessionID)
+	if err != nil {
+		return nil, joinOutput{}, err
+	}
+	router.mu.Lock()
+	if router.closed {
+		router.mu.Unlock()
+		return nil, joinOutput{}, errRouterClosed
+	}
+	if subject != router.current {
+		router.mu.Unlock()
+		return nil, joinOutput{}, notCurrentError(subject)
+	}
+	router.joins.Add(1)
+	router.mu.Unlock()
+	defer router.joins.Done()
+	// Router close cancels an in-flight enrollment; one already committed is
+	// still reported honestly below.
+	enrollCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(router.ctx, cancel)
+	defer stop()
+	// The on-demand server may be idle-stopping when a join arrives. That
+	// refusal is definite and the key is idempotent, so retry briefly; the
+	// next attempt's ensure starts the server again.
+	var result localroom.JoinResult
+	for attempt := 0; ; attempt++ {
+		result, err = router.enroll(enrollCtx, subject, input.IdempotencyKey)
+		if err == nil || !router.stopping(err) || attempt == maxJoinAttempts-1 {
+			break
+		}
+		timer := time.NewTimer(router.joinBackoff(attempt))
+		select {
+		case <-enrollCtx.Done():
+			timer.Stop()
+			return nil, joinOutput{}, enrollCtx.Err()
+		case <-timer.C:
+		}
+	}
+	if err != nil {
+		return nil, joinOutput{}, err
+	}
+	output := joinOutput{Outcome: string(result.Outcome), Replayed: result.Replayed, MemberID: result.MemberID, EnrollmentRevision: result.EnrollmentRevision}
+	if result.Outcome != localroom.JoinEnrolled {
+		return nil, output, nil
+	}
+	connector, err := router.resolve(subject)
+	if err != nil {
+		output.Outcome, output.Reason = "joined_offline", err.Error()
+		return nil, output, nil
+	}
+	connector.clearRefusal()
+	if _, err := connector.readyBYOC(); err != nil {
+		output.Outcome, output.Reason = "joined_offline", err.Error()
+		return nil, output, nil
+	}
+	output.Outcome = "joined_ready"
+	return nil, output, nil
+}
+
+func (router *Router) sessionCheck(ctx context.Context, request *mcp.CallToolRequest, input sessionCheckInput) (*mcp.CallToolResult, sessionCheckOutput, error) {
+	if err := hookOrigin(request); err != nil {
+		return nil, sessionCheckOutput{}, err
+	}
+	subject, err := canonicalSubject(input.NativeSubject)
+	if err != nil || subject != input.NativeSubject {
+		return nil, sessionCheckOutput{}, errors.New("native_subject must be a canonical Claude session UUID")
+	}
+	if err := router.switchTo(ctx, subject); err != nil {
+		return nil, sessionCheckOutput{}, fmt.Errorf("taking the previous Claude conversation offline was incomplete: %w", err)
+	}
+	return nil, sessionCheckOutput{Matched: true, NativeSubject: subject}, nil
+}
+
+func (router *Router) sessionEvent(ctx context.Context, request *mcp.CallToolRequest, input sessionEventInput) (*mcp.CallToolResult, sessionEventOutput, error) {
+	if err := hookOrigin(request); err != nil {
+		return nil, sessionEventOutput{}, err
+	}
+	subject, err := canonicalSubject(input.NativeSubject)
+	if err != nil || subject != input.NativeSubject {
+		return nil, sessionEventOutput{}, errors.New("native_subject must be a canonical Claude session UUID")
+	}
+	if _, err := claudeEventStatus(input.Event, input.Error); err != nil {
+		return nil, sessionEventOutput{}, err
+	}
+	router.mu.Lock()
+	connector := router.active
+	current := router.current
+	router.mu.Unlock()
+	if subject != current || connector == nil || !connector.hasRoom() {
+		// Lifecycle hooks never create an attachment, and an event for a
+		// conversation the process no longer shows changes nothing.
+		return nil, sessionEventOutput{Observed: false, Root: input.AgentID == ""}, nil
+	}
+	return connector.sessionEvent(ctx, request, input)
+}
+
+// Close retires the current attachment, cancels in-flight joins, and waits,
+// within ctx, for every retirement and join. A Close that times out leaves the
+// retirements in place, so a repeated or concurrent Close waits for the same
+// completion and reports the same cleanup outcome.
+func (router *Router) Close(ctx context.Context) error {
+	router.mu.Lock()
+	router.closed = true
+	if router.active != nil {
+		router.retireLocked(router.active)
+		router.active = nil
+	}
+	records := append([]*retirement(nil), router.retirements...)
+	router.mu.Unlock()
+	router.cancel()
+	var errs []error
+	for _, record := range records {
+		errs = append(errs, record.wait(ctx))
+	}
+	router.joinsOnce.Do(func() {
+		router.joinsDone = make(chan struct{})
+		go func() { router.joins.Wait(); close(router.joinsDone) }()
+	})
+	select {
+	case <-router.joinsDone:
+	default:
+		select {
+		case <-router.joinsDone:
+		case <-ctx.Done():
+			errs = append(errs, fmt.Errorf("Teamup join did not finish: %w", ctx.Err()))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (router *Router) Run(ctx context.Context, input io.Reader, output io.Writer) error {
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		defer cancel()
+		_ = router.Close(closeCtx)
+	}()
+	transport := &mcp.IOTransport{Reader: io.NopCloser(input), Writer: nopWriteCloser{output}, MaxLineLength: -1}
+	return router.NewServer().Run(ctx, transport)
+}

@@ -195,7 +195,14 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	}
 	t.Cleanup(func() { _ = session.Close() })
 
-	status, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{}})
+	// P6: a fresh conversation is refused until it joins; every room tool
+	// carries the conversation's session_id.
+	refused, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{"session_id": sessionID}})
+	if err != nil || !refused.IsError || !strings.Contains(claudeToolText(refused), "has not joined") {
+		t.Fatalf("unjoined status = %+v, %v", refused, err)
+	}
+	claudeJoinSession(t, session, sessionID)
+	status, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{"session_id": sessionID}})
 	statusJSON, _ := json.Marshal(status.StructuredContent)
 	if err != nil || status.IsError || !strings.Contains(string(statusJSON), `"native_subject":"`+sessionID+`"`) ||
 		strings.Contains(string(statusJSON), `"delivery_method"`) {
@@ -252,7 +259,7 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 		t.Fatalf("pull-only send did not retain the message in Teamup: %s", sent)
 	}
 	inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "inbox", Arguments: map[string]any{"after_sequence": 0, "limit": 10},
+		Name: "inbox", Arguments: map[string]any{"session_id": sessionID, "after_sequence": 0, "limit": 10},
 	})
 	inboxJSON, _ := json.Marshal(inbox.StructuredContent)
 	if err != nil || inbox.IsError || !strings.Contains(string(inboxJSON), "pull-only instruction") {
@@ -343,7 +350,10 @@ func TestClaudeBYOCConnectorUsesNativeSessionSocketAndExactHookReceipt(t *testin
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = session.Close() })
-	status, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{}})
+	// P6: the conversation joins, and every call carries its session_id. The
+	// process's current conversation (here the startup one) gets native push.
+	claudeJoinSession(t, session, sessionID)
+	status, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{"session_id": sessionID}})
 	statusJSON, _ := json.Marshal(status.StructuredContent)
 	if err != nil || status.IsError || !strings.Contains(string(statusJSON), `"member":`) || strings.Contains(string(statusJSON), `"delivery_method"`) {
 		t.Fatalf("native status = %s, %v", statusJSON, err)
@@ -396,6 +406,31 @@ func TestClaudeBYOCConnectorUsesNativeSessionSocketAndExactHookReceipt(t *testin
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatal("native session-message delivery did not reach succeeded")
+}
+
+// claudeJoinSession joins a Claude BYOC conversation through its join tool.
+func claudeJoinSession(t *testing.T, session *mcp.ClientSession, sessionID string) {
+	t.Helper()
+	joined, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "join", Arguments: map[string]any{
+		"session_id": sessionID, "idempotency_key": "blackbox-join",
+	}})
+	joinedJSON, _ := json.Marshal(joined.StructuredContent)
+	if err != nil || joined.IsError || !strings.Contains(string(joinedJSON), `"outcome":"joined_ready"`) {
+		t.Fatalf("join = %s %s, %v", joinedJSON, claudeToolText(joined), err)
+	}
+}
+
+func claudeToolText(result *mcp.CallToolResult) string {
+	if result == nil {
+		return ""
+	}
+	var parts []string
+	for _, content := range result.Content {
+		if text, ok := content.(*mcp.TextContent); ok {
+			parts = append(parts, text.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 func TestManagedClaudeConnectorDeliveryBlackBox(t *testing.T) {

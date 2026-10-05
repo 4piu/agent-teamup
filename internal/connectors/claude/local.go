@@ -31,6 +31,15 @@ func NewBYOCCompatibilityLocalRoom(parent context.Context, subject, expectedRoom
 func NewBYOCSessionMessageLocalRoom(parent context.Context, subject, expectedRoomID string) (Room, error) {
 	return newBYOCLocalRoom(parent, subject, expectedRoomID, connectorchat.NativeSupport{Queue: true})
 }
+func byocProfile() connectorchat.Profile {
+	return connectorchat.Profile{AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace, DisplayPrefix: "Claude", Description: "Claude BYOC conversation"}
+}
+
 func newBYOCLocalRoom(parent context.Context, subject, expectedRoomID string, support connectorchat.NativeSupport) (Room, error) {
-	return localroom.New(parent, localroom.Options{Profile: connectorchat.Profile{AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace, DisplayPrefix: "Claude", Description: "Claude BYOC conversation"}, Subject: subject, ExpectedRoomID: expectedRoomID, NativeSupport: support})
+	return localroom.New(parent, localroom.Options{Profile: byocProfile(), Subject: subject, ExpectedRoomID: expectedRoomID, NativeSupport: support})
+}
+
+// EnrollBYOC performs one explicit join of a Claude conversation.
+func EnrollBYOC(ctx context.Context, subject, expectedRoomID, key string) (localroom.JoinResult, error) {
+	return localroom.Enroll(ctx, localroom.Options{Profile: byocProfile(), Subject: subject, ExpectedRoomID: expectedRoomID}, key)
 }

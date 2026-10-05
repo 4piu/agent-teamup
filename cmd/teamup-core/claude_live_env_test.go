@@ -196,7 +196,8 @@ func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
 		command.Env = append(command.Env, key+"="+value)
 	}
 	// Claude supplies its own session UUID to MCP children.
-	command.Env = append(command.Env, "CLAUDE_CODE_SESSION_ID="+uuid.NewString())
+	liveSessionID := uuid.NewString()
+	command.Env = append(command.Env, "CLAUDE_CODE_SESSION_ID="+liveSessionID)
 	stderr := &lockedBuffer{}
 	command.Stderr = stderr
 	stdin, err := command.StdinPipe()
@@ -249,7 +250,7 @@ func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	want := "acknowledge attach history inbox room_snapshot send session_check session_event status"
+	want := "acknowledge history inbox join room_snapshot send session_check session_event status"
 	if strings.Join(names, " ") != want {
 		t.Fatalf("Teamup MCP tools = %v, want %s; scan=%v stderr=%s", names, want, scanner.Err(), stderr.String())
 	}
@@ -261,18 +262,32 @@ func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
 		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false); err != nil {
 		t.Fatalf("initialization alone enrolled a member: %v; stderr=%s", err, stderr.String())
 	}
-	// The first Teamup tool call attaches the member.
-	write(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{}}}`)
-	for scanner.Scan() {
-		var response struct {
-			ID int `json:"id"`
-		}
-		if json.Unmarshal(scanner.Bytes(), &response) == nil && response.ID == 3 {
-			if strings.Contains(scanner.Text(), `"isError":true`) {
-				t.Fatalf("first status = %s", scanner.Text())
+	// P6: an unjoined conversation is refused and creates no member; an
+	// explicit join enrolls and attaches it.
+	await := func(id int) string {
+		for scanner.Scan() {
+			var response struct {
+				ID int `json:"id"`
 			}
-			break
+			if json.Unmarshal(scanner.Bytes(), &response) == nil && response.ID == id {
+				return scanner.Text()
+			}
 		}
+		t.Fatalf("no response %d: %v; stderr=%s", id, scanner.Err(), stderr.String())
+		return ""
+	}
+	write(fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{"session_id":%q}}}`, liveSessionID))
+	if refused := await(3); !strings.Contains(refused, `"isError":true`) || !strings.Contains(refused, "has not joined") {
+		t.Fatalf("unjoined status = %s", refused)
+	}
+	if _, err := decodeLiveRoster(
+		[]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
+		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false); err != nil {
+		t.Fatalf("an unjoined call enrolled a member: %v; stderr=%s", err, stderr.String())
+	}
+	write(fmt.Sprintf(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"join","arguments":{"session_id":%q,"idempotency_key":"live-join"}}}`, liveSessionID))
+	if joined := await(4); strings.Contains(joined, `"isError":true`) || !strings.Contains(joined, "joined_ready") {
+		t.Fatalf("join = %s", joined)
 	}
 	waitForLiveRoster(t, harness, projectPath, true, stderr)
 	// An attached connector's heartbeat reattaches after an explicit down,
@@ -416,7 +431,8 @@ func TestClaudeFirstSendPresentsChannelInstructions(t *testing.T) {
 	for key, value := range server.Env {
 		command.Env = append(command.Env, key+"="+value)
 	}
-	command.Env = append(command.Env, "CLAUDE_CODE_SESSION_ID="+uuid.NewString())
+	liveSessionID := uuid.NewString()
+	command.Env = append(command.Env, "CLAUDE_CODE_SESSION_ID="+liveSessionID)
 	stderr := &lockedBuffer{}
 	command.Stderr = stderr
 	stdin, _ := command.StdinPipe()
@@ -447,8 +463,11 @@ func TestClaudeFirstSendPresentsChannelInstructions(t *testing.T) {
 	if _, err := io.WriteString(stdin, `{"jsonrpc":"2.0","method":"notifications/initialized"}`+"\n"); err != nil {
 		t.Fatal(err)
 	}
-	send := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"send","arguments":{"idempotency_key":"first-send","channel_id":%q,"recipient_member_ids":[%q],"text":"first"}}}`,
-		roster.globalID, roster.humanID)
+	if joined := call(5, fmt.Sprintf(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"join","arguments":{"session_id":%q,"idempotency_key":"live-join"}}}`, liveSessionID)); bytes.Contains(joined, []byte(`"isError":true`)) {
+		t.Fatalf("join = %s", joined)
+	}
+	send := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"send","arguments":{"session_id":%q,"idempotency_key":"first-send","channel_id":%q,"recipient_member_ids":[%q],"text":"first"}}}`,
+		liveSessionID, roster.globalID, roster.humanID)
 	var result struct {
 		Result struct {
 			IsError           bool `json:"isError"`
@@ -498,7 +517,8 @@ func TestClaudeConversationSwitchLeavesNoZombieMember(t *testing.T) {
 	for key, value := range server.Env {
 		command.Env = append(command.Env, key+"="+value)
 	}
-	command.Env = append(command.Env, "CLAUDE_CODE_SESSION_ID="+uuid.NewString())
+	liveSessionID := uuid.NewString()
+	command.Env = append(command.Env, "CLAUDE_CODE_SESSION_ID="+liveSessionID)
 	// A disposable, never-contacted messaging socket selects the
 	// session-message profile, whose polling delivery pump drove the zombie.
 	socketDirectory, err := os.MkdirTemp("", "tu-msg-")
@@ -544,8 +564,8 @@ func TestClaudeConversationSwitchLeavesNoZombieMember(t *testing.T) {
 	if _, err := io.WriteString(stdin, `{"jsonrpc":"2.0","method":"notifications/initialized"}`+"\n"); err != nil {
 		t.Fatal(err)
 	}
-	if status := call(2, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}`); strings.Contains(status, `"isError":true`) {
-		t.Fatalf("status = %s", status)
+	if joined := call(2, fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"join","arguments":{"session_id":%q,"idempotency_key":"live-join"}}}`, liveSessionID)); strings.Contains(joined, `"isError":true`) {
+		t.Fatalf("join = %s", joined)
 	}
 	waitForLiveRoster(t, harness, projectPath, true, stderr)
 	before, err := decodeLiveRoster(
@@ -556,8 +576,14 @@ func TestClaudeConversationSwitchLeavesNoZombieMember(t *testing.T) {
 	}
 
 	switched := call(3, fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session_check","arguments":{"native_subject":%q}}}`, uuid.NewString()))
-	if !strings.Contains(switched, `"isError":true`) || !strings.Contains(switched, "changed conversations") {
-		t.Fatalf("conversation switch was not rejected: %s", switched)
+	// P6: the switch is recorded and takes the previous conversation offline.
+	if strings.Contains(switched, `"isError":true`) || !strings.Contains(switched, `"matched":true`) {
+		t.Fatalf("conversation switch = %s", switched)
+	}
+	// A late call naming the switched-away conversation is refused and must
+	// not reattach it (the watch below proves it stays offline).
+	if late := call(4, fmt.Sprintf(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"status","arguments":{"session_id":%q}}}`, liveSessionID)); !strings.Contains(late, `"isError":true`) || !strings.Contains(late, "not the conversation") {
+		t.Fatalf("late call for the switched-away conversation = %s", late)
 	}
 	// The exact original member must go offline and stay offline across the
 	// pump's polling and reconnect backoff, with no presence demand held and

@@ -37,6 +37,8 @@ type BootstrapChange struct {
 	After   []byte
 	Existed bool
 	Mode    os.FileMode
+	// Delete removes the file instead of writing After.
+	Delete bool
 }
 
 type BootstrapPlan struct {
@@ -88,14 +90,112 @@ func planBootstrap(projectRoot, executable, expectedRoomID string, install bool,
 	if err != nil {
 		return BootstrapPlan{}, err
 	}
-	settingsAfter, err := renderClaudeSettings(settingsBefore, install)
+	settingsAfter, err := renderClaudeSettings(settingsBefore, install, executable)
 	if err != nil {
 		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", settingsPath, err)
 	}
+	commandPath := filepath.Join(projectRoot, ".claude", "commands", joinCommandFile)
+	commandBefore, commandMode, commandExisted, err := readBootstrapFile(projectRoot, commandPath)
+	if err != nil {
+		return BootstrapPlan{}, err
+	}
+	command := BootstrapChange{Path: commandPath, Before: commandBefore, After: commandBefore, Existed: commandExisted, Mode: commandMode}
+	switch {
+	case install && !commandExisted:
+		command.After, command.Mode = []byte(joinCommandContent), 0o644
+	case !install && commandExisted && string(commandBefore) == joinCommandContent:
+		command.Delete = true
+	}
+	// A user-edited /teamup-join file is left untouched in both directions.
 	return BootstrapPlan{Changes: []BootstrapChange{
 		{Path: mcpPath, Before: mcpBefore, After: mcpAfter, Existed: mcpExisted, Mode: mcpMode},
 		{Path: settingsPath, Before: settingsBefore, After: settingsAfter, Existed: settingsExisted, Mode: settingsMode},
+		command,
 	}}, nil
+}
+
+const joinCommandFile = "teamup-join.md"
+
+// joinCommandContent is the project /teamup-join command (owner decision D3).
+// It only asks the agent to call the trusted join tool; identity is checked
+// by the connector.
+const joinCommandContent = `---
+description: Join this Claude conversation to the Teamup room
+---
+Join this conversation to the Teamup room: call the Teamup ` + "`join`" + ` tool with
+` + "`session_id`" + ` set to the value from the "Teamup session_id" line in your context
+(or the output of ` + "`echo $CLAUDE_CODE_SESSION_ID`" + `) and ` + "`idempotency_key`" + ` set to a new
+unique key such as ` + "`join-`" + ` followed by the current time. Report the outcome.
+`
+
+const sessionContextArgs = "connector claude session-context"
+
+func sessionContextCommand(executable string) string {
+	if executable == "teamup" {
+		return "teamup " + sessionContextArgs
+	}
+	return "'" + strings.ReplaceAll(executable, "'", `'\''`) + "' " + sessionContextArgs
+}
+
+// isSessionContextGroup recognizes Teamup's SessionStart command hook group by
+// its exact shape and command suffix, whatever executable path it names.
+func isSessionContextGroup(entry any) bool {
+	group, ok := entry.(map[string]any)
+	if !ok || len(group) != 1 {
+		return false
+	}
+	handlers, ok := group["hooks"].([]any)
+	if !ok || len(handlers) != 1 {
+		return false
+	}
+	handler, ok := handlers[0].(map[string]any)
+	if !ok || len(handler) != 3 || handler["type"] != "command" || handler["timeout"] != json.Number("10") {
+		return false
+	}
+	command, ok := handler["command"].(string)
+	return ok && ownedSessionContextCommand(command)
+}
+
+// ownedSessionContextCommand accepts only the exact forms this installer
+// writes: "teamup <args>" or a single-quoted absolute executable path followed
+// by the args. Any other shell text, including a lookalike suffix, is foreign.
+func ownedSessionContextCommand(command string) bool {
+	if command == "teamup "+sessionContextArgs {
+		return true
+	}
+	quoted, found := strings.CutSuffix(command, " "+sessionContextArgs)
+	if !found || len(quoted) < 2 || quoted[0] != '\'' {
+		return false
+	}
+	path, ok := unquoteSingle(quoted)
+	return ok && filepath.IsAbs(path) && sessionContextCommand(path) == command
+}
+
+// unquoteSingle reverses sessionContextCommand's quoting: '…' segments joined
+// by \' escapes, and nothing else.
+func unquoteSingle(value string) (string, bool) {
+	var out strings.Builder
+	for len(value) > 0 {
+		switch {
+		case strings.HasPrefix(value, `\'`):
+			out.WriteByte('\'')
+			value = value[2:]
+		case value[0] == '\'':
+			end := strings.IndexByte(value[1:], '\'')
+			if end < 0 {
+				return "", false
+			}
+			out.WriteString(value[1 : 1+end])
+			value = value[2+end:]
+		default:
+			return "", false
+		}
+	}
+	return out.String(), true
+}
+
+func sessionContextGroup(command string) map[string]any {
+	return map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": json.Number("10")}}}
 }
 
 func readBootstrapFile(projectRoot, path string) ([]byte, os.FileMode, bool, error) {
@@ -252,7 +352,7 @@ func compatibilityEnabled(value any) bool {
 	return ok && environment[compatibilityEnvironment] == "1"
 }
 
-func renderClaudeSettings(before []byte, install bool) ([]byte, error) {
+func renderClaudeSettings(before []byte, install bool, executable string) ([]byte, error) {
 	document, err := decodeJSONObject(before)
 	if err != nil {
 		return nil, err
@@ -310,6 +410,43 @@ func renderClaudeSettings(before []byte, install bool) ([]byte, error) {
 			delete(hooks, specification.event)
 		} else {
 			hooks[specification.event] = groups
+		}
+	}
+	// The SessionStart command hook that tells the agent its session ID (P6).
+	// An empty executable (inspection) keeps an existing owned hook as is.
+	{
+		entries, _ := hooks["SessionStart"].([]any)
+		found := -1
+		for index, entry := range entries {
+			if isSessionContextGroup(entry) {
+				if found != -1 {
+					return nil, errors.New("duplicate Teamup Claude session-context hooks")
+				}
+				found = index
+			}
+		}
+		switch {
+		case install && found == -1:
+			command := "teamup " + sessionContextArgs
+			if executable != "" {
+				command = sessionContextCommand(executable)
+			}
+			entries = append(entries, sessionContextGroup(command))
+			changed = true
+		case install && executable != "":
+			want := sessionContextGroup(sessionContextCommand(executable))
+			if !reflect.DeepEqual(entries[found], want) {
+				entries[found] = want
+				changed = true
+			}
+		case !install && found != -1:
+			entries = append(entries[:found], entries[found+1:]...)
+			changed = true
+		}
+		if len(entries) == 0 {
+			delete(hooks, "SessionStart")
+		} else {
+			hooks["SessionStart"] = entries
 		}
 	}
 	if !changed {
@@ -428,6 +565,13 @@ func containsTeamupHookHandler(entry any, tool string) bool {
 func ApplyBootstrap(plan BootstrapPlan) error {
 	applied := make([]BootstrapChange, 0, len(plan.Changes))
 	for _, change := range plan.Changes {
+		if change.Delete {
+			if err := os.Remove(change.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return errors.Join(err, rollbackBootstrap(applied))
+			}
+			applied = append(applied, change)
+			continue
+		}
 		if bytes.Equal(change.Before, change.After) {
 			continue
 		}
@@ -510,11 +654,11 @@ func inspectHookBootstrap(projectRoot string) InstallState {
 		}
 		return InstallInvalid
 	}
-	withHooks, err := renderClaudeSettings(data, true)
+	withHooks, err := renderClaudeSettings(data, true, "")
 	if err != nil {
 		return InstallInvalid
 	}
-	withoutHooks, err := renderClaudeSettings(data, false)
+	withoutHooks, err := renderClaudeSettings(data, false, "")
 	if err != nil {
 		return InstallInvalid
 	}
