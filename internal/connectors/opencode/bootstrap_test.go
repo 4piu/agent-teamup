@@ -216,12 +216,17 @@ func TestGeneratedPluginKeepsOneRootBridgeAndRejectsSubagents(t *testing.T) {
 	if err != nil {
 		t.Skip("node is unavailable")
 	}
-	root := t.TempDir()
+	base := t.TempDir()
+	root := filepath.Join(base, "original")
 	frames := filepath.Join(root, "frames.ndjson")
-	fakeTeamup := filepath.Join(root, "teamup")
+	fakeTeamup := filepath.Join(root, ".teamup", "bin", "teamup-core")
+	if err := os.MkdirAll(filepath.Dir(fakeTeamup), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	bridgeScript := `#!/usr/bin/env node
 const fs = require("node:fs");
 const frames = process.env.TEAMUP_TEST_FRAMES;
+fs.appendFileSync(frames, JSON.stringify({ cwd: process.cwd() }) + "\n");
 let input = "";
 function write(frame) { process.stdout.write(JSON.stringify(frame) + "\n"); }
 function response(id, payload) { write({ version: 1, kind: "response", id, payload }); }
@@ -262,10 +267,11 @@ process.stdin.on("data", (chunk) => {
 	if err := os.WriteFile(fakeTeamup, []byte(bridgeScript), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	body, err := renderPluginBody(fakeTeamup, "prj_00000000000000000000000000")
+	plan, err := PlanManagedBootstrap(root, fakeTeamup)
 	if err != nil {
 		t.Fatal(err)
 	}
+	body := plan.Changes[0].After
 	plugin := filepath.Join(root, "teamup.mjs")
 	if err := os.WriteFile(plugin, body, 0o600); err != nil {
 		t.Fatal(err)
@@ -315,8 +321,16 @@ process.stdout.write(JSON.stringify({ prompt: event.prompt.text, status: JSON.pa
 	if err := os.WriteFile(driver, []byte(driverSource), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	moved := filepath.Join(base, "relocated")
+	if err := os.Rename(root, moved); err != nil {
+		t.Fatal(err)
+	}
+	root = moved
+	plugin, driver, frames = filepath.Join(root, "teamup.mjs"), filepath.Join(root, "driver.mjs"), filepath.Join(root, "frames.ndjson")
 	command := exec.Command(node, driver)
-	command.Dir = root
+	// The harness/launch process is elsewhere; the bridge must use the
+	// native project's canonical directory, including after a room move.
+	command.Dir = t.TempDir()
 	command.Env = append(os.Environ(),
 		"TEAMUP_TEST_ROOT="+root,
 		"TEAMUP_TEST_PLUGIN="+plugin,
@@ -348,6 +362,48 @@ process.stdout.write(JSON.stringify({ prompt: event.prompt.text, status: JSON.pa
 	}
 	if strings.Count(string(data), `"kind":"hello"`) != 1 || !strings.Contains(string(data), `"kind":"goodbye"`) {
 		t.Fatalf("bridge frames = %s", data)
+	}
+	first, _, _ := strings.Cut(string(data), "\n")
+	var location struct {
+		CWD string `json:"cwd"`
+	}
+	if err := json.Unmarshal([]byte(first), &location); err != nil || location.CWD != root {
+		t.Fatalf("bridge used wrong cwd after relocation: %s, %v", first, err)
+	}
+}
+
+func TestManagedSelectedCoreBootstrapOwnershipRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	selected := filepath.Join(root, ".teamup", "bin", "teamup-core")
+	plan, err := PlanManagedBootstrap(root, selected)
+	if err != nil || !bytes.Contains(plan.Changes[0].After, []byte(`const teamupExecutable = "./.teamup/bin/teamup-core";`)) || bytes.Contains(plan.Changes[0].After, []byte(root)) {
+		t.Fatalf("selected core was not portable: %v", err)
+	}
+	if err := ApplyBootstrap(root, plan); err != nil {
+		t.Fatal(err)
+	}
+	if InspectBootstrap(root) != InstallInstalled {
+		t.Fatal("managed variant not recognized as owned")
+	}
+	uninstall, err := PlanUnbootstrap(root)
+	if err != nil || ApplyBootstrap(root, uninstall) != nil {
+		t.Fatalf("managed variant could not be uninstalled: %v", err)
+	}
+	if err := ApplyBootstrap(root, plan); err != nil {
+		t.Fatal(err)
+	}
+	byoc, err := PlanBootstrap(root, "/opt/explicit/teamup", "prj_00000000000000000000000000")
+	if err != nil || ApplyBootstrap(root, byoc) != nil {
+		t.Fatalf("managed variant could not be replaced by BYOC install: %v", err)
+	}
+	managed, err := PlanManagedBootstrap(root, selected)
+	if err != nil || !bytes.Equal(managed.Changes[0].Before, managed.Changes[0].After) {
+		t.Fatalf("managed planning changed BYOC file: %v", err)
+	}
+	for _, invalid := range []string{selected, managedCoreExecutable} {
+		if _, err := PlanBootstrap(root, invalid, "prj_00000000000000000000000000"); err == nil {
+			t.Fatal("BYOC installed the project-local core rather than the manager")
+		}
 	}
 }
 

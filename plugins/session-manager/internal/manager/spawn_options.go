@@ -135,7 +135,7 @@ func (manager *NativeManager) observeOpenCodeSpawnOptions(ctx context.Context, e
 		entry.Reason = textPointer("OpenCode is not installed")
 		return
 	}
-	teamupExecutable, err := resolveExecutable("", "teamup")
+	teamupExecutable, err := resolveTeamupExecutable("", manager.config.Workspace)
 	if err != nil {
 		entry.AvailabilityCode = "setup_required"
 		entry.Reason = textPointer("Teamup project executable is unavailable")

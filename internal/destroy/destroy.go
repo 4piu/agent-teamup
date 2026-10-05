@@ -25,6 +25,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/packageacquire"
 	"github.com/4piu/agent-teamup/internal/plugininstall"
+	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 	"golang.org/x/sys/unix"
@@ -421,7 +422,7 @@ func (plan Plan) applyConnectors() error {
 
 func (plan *Plan) inventory(ctx context.Context) error {
 	state := filepath.Join(plan.Root, ".teamup")
-	allowedDirs := map[string]bool{".": true, "data": true, "logs": true, "run": true, "exchange": true, "bin": true, "plugins": true, "plugin-config": true}
+	allowedDirs := map[string]bool{".": true, "data": true, "logs": true, "logs/plugins": true, "run": true, "exchange": true, "bin": true, "plugins": true, "plugin-config": true}
 	allowedFiles := map[string]bool{
 		"project.json": true, ".gitignore": true, "config.json": true,
 		"toolchain.json": true, "toolchain.lock": true, "plugin-bundles.json": true, "bin/teamup-core": true,
@@ -538,7 +539,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("unsafe file %s: %w", path, err)
 		}
-		if !allowedFiles[rel] {
+		if !allowedFiles[rel] && !(filepath.Dir(rel) == filepath.Join("logs", "plugins") && plugins.IsServiceLogFile(filepath.Base(rel))) {
 			return fmt.Errorf("unrecognized file %s", path)
 		}
 		if rel == ".gitignore" {

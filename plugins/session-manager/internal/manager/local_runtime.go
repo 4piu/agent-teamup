@@ -297,13 +297,16 @@ func resolveExecutable(value, fallback string) (string, error) {
 const projectCoreRelativePath = ".teamup/bin/teamup-core"
 
 func resolveTeamupExecutable(value, workspace string) (string, error) {
+	if value == "" {
+		value = projectCoreRelativePath
+	}
 	if value == projectCoreRelativePath {
 		if !filepath.IsAbs(workspace) || filepath.Clean(workspace) != workspace {
 			return "", errors.New("project core requires a current room workspace")
 		}
 		value = filepath.Join(workspace, projectCoreRelativePath)
 	}
-	return resolveExecutable(value, "teamup")
+	return resolveExecutable(value, "")
 }
 
 var _ CodexRuntime = (*LocalCodexRuntime)(nil)

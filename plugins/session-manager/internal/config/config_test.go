@@ -324,6 +324,10 @@ func TestValidatePinnedCopilotProfile(t *testing.T) {
 	for name, mutate := range map[string]func(*Profile){
 		"codex binary":  func(value *Profile) { value.CodexBinary = "/opt/codex" },
 		"claude binary": func(value *Profile) { value.ClaudeBinary = "/opt/claude" },
+		"sandbox":       func(value *Profile) { value.Sandbox = "workspace-write" },
+		"approval":      func(value *Profile) { value.ApprovalPolicy = "on-request" },
+		"model only":    func(value *Profile) { value.ReasoningEffort = "" },
+		"effort only":   func(value *Profile) { value.Model = "" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			invalid := profile

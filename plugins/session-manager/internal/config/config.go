@@ -239,10 +239,15 @@ func (profile Profile) validate() error {
 	switch profile.Sandbox {
 	case "read-only", "workspace-write", "danger-full-access":
 	default:
-		return errors.New("sandbox is not supported by the first Codex slice")
+		return errors.New("sandbox must be read-only, workspace-write, or danger-full-access")
 	}
 	if profile.ApprovalPolicy != "never" {
-		return errors.New("approval_policy must be \"never\" in the first Codex slice")
+		return errors.New("managed approval_policy must be \"never\"")
+	}
+	if profile.Adapter == CopilotAdapterID {
+		if err := profile.ValidateCopilotLaunch(); err != nil {
+			return err
+		}
 	}
 	// Model/effort are optional creation intent. A profile can supply only
 	// non-model policy for enrollment; each native operation validates any
@@ -278,6 +283,21 @@ func (profile Profile) validate() error {
 		if err := validateOptionalCommand(value); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
+	}
+	return nil
+}
+
+// ValidateCopilotLaunch checks deterministic policy and paired native choices.
+// Native model availability is not a configuration-file validation rule.
+func (profile Profile) ValidateCopilotLaunch() error {
+	if profile.Adapter != CopilotAdapterID {
+		return errors.New("Copilot profile is required")
+	}
+	if profile.Sandbox != "danger-full-access" || profile.ApprovalPolicy != "never" {
+		return errors.New("Copilot requires sandbox danger-full-access and approval_policy never")
+	}
+	if (profile.Model == "") != (profile.ReasoningEffort == "") {
+		return errors.New("Copilot model and reasoning_effort must both be specified or both omitted")
 	}
 	return nil
 }

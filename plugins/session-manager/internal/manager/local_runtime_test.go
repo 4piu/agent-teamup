@@ -30,6 +30,36 @@ func TestLocalRuntimePinsResolvedExecutablesInPreparedProfile(t *testing.T) {
 	}
 }
 
+func TestDefaultTeamupExecutableUsesSelectedRoomCoreNotPATH(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, ".teamup", "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	selected := executableFixture(t, bin, "teamup-core")
+	pathBin := t.TempDir()
+	unrelated := executableFixture(t, pathBin, "teamup")
+	for _, path := range []string{t.TempDir(), pathBin} {
+		t.Setenv("PATH", path)
+		resolved, err := resolveTeamupExecutable("", root)
+		if err != nil || resolved != selected {
+			t.Errorf("default executable=%q, %v; want selected %q", resolved, err, selected)
+		}
+	}
+	if resolved, err := resolveTeamupExecutable(unrelated, root); err != nil || resolved != unrelated {
+		t.Fatalf("explicit override=%q, %v", resolved, err)
+	}
+	if err := os.Remove(selected); err != nil {
+		t.Fatal(err)
+	}
+	if resolved, err := resolveTeamupExecutable("", root); err == nil {
+		t.Fatalf("missing selected core fell back to %q", resolved)
+	}
+	if _, err := resolveTeamupExecutable("", ""); err == nil {
+		t.Fatal("default core accepted no room workdir")
+	}
+}
+
 func TestProjectCoreSnapshotRebasesWithoutChangingExternalExecutable(t *testing.T) {
 	base := t.TempDir()
 	first := filepath.Join(base, "first")

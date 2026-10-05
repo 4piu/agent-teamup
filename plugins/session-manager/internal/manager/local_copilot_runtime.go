@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -35,11 +36,11 @@ func (runtime *LocalCopilotRuntime) Prepare(profile config.Profile) (config.Prof
 	var err error
 	profile.CopilotBinary, err = resolveExecutable(profile.CopilotBinary, "copilot")
 	if err != nil {
-		return config.Profile{}, errors.New("resolve Copilot executable")
+		return config.Profile{}, fmt.Errorf("resolve Copilot executable: %w", err)
 	}
 	profile.TeamupBinary, err = resolveTeamupExecutable(profile.TeamupBinary, profile.Workspace)
 	if err != nil {
-		return config.Profile{}, errors.New("resolve Teamup executable")
+		return config.Profile{}, fmt.Errorf("resolve Teamup executable: %w", err)
 	}
 	return profile, nil
 }
@@ -74,11 +75,8 @@ func (runtime *LocalCopilotRuntime) Launch(ctx context.Context, profile config.P
 }
 
 func copilotArguments(profile config.Profile) ([]string, error) {
-	if profile.Adapter != config.CopilotAdapterID || (profile.Model == "") != (profile.ReasoningEffort == "") {
-		return nil, errors.New("complete Copilot profile is required")
-	}
-	if profile.Sandbox != "danger-full-access" || profile.ApprovalPolicy != "never" {
-		return nil, errors.New("Copilot managed v1 requires the disclosed full-access profile")
+	if err := profile.ValidateCopilotLaunch(); err != nil {
+		return nil, err
 	}
 	arguments := []string{
 		"--acp", "--allow-all",

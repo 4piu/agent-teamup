@@ -111,6 +111,7 @@ type ownedProcess struct {
 	version           string
 	manifestPath      string
 	controlSocketPath string
+	diagnostics       *serviceLog
 }
 
 type bootstrapDocument struct {
@@ -302,9 +303,22 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string) (Process
 		return ProcessStatus{}, fmt.Errorf("create plugin bootstrap pipe: %w", err)
 	}
 	defer writePipe.Close()
+	diagnostics, err := openServiceLog(host.repository.registry.root, pluginID, document.SessionHandle)
+	if err != nil {
+		_ = readPipe.Close()
+		_ = host.repository.RevokeServiceSessionIfCurrent(ctx, bootstrap.ServiceID, bootstrap.Issued.Session.ID, "log_unavailable")
+		return ProcessStatus{}, fmt.Errorf("prepare plugin stderr log: %w", err)
+	}
+	started := false
+	defer func() {
+		if !started {
+			_ = diagnostics.Close()
+		}
+	}()
 	command := exec.Command(bootstrap.Entrypoint.Executable, bootstrap.Entrypoint.Arguments...)
 	command.Env = bootstrapEnvironment(os.Environ())
 	command.ExtraFiles = []*os.File{readPipe}
+	command.Stderr, command.WaitDelay = diagnostics, host.stopGrace
 	configureOwnedProcess(command)
 
 	host.mu.Lock()
@@ -328,6 +342,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string) (Process
 		)
 		return ProcessStatus{}, fmt.Errorf("start plugin process: %w", err)
 	}
+	started = true
 	host.nextGeneration++
 	process := &ownedProcess{
 		pluginID: pluginID, serviceID: bootstrap.ServiceID, sessionID: bootstrap.Issued.Session.ID,
@@ -336,6 +351,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string) (Process
 		operations: cloneOperations(bootstrap.Operations),
 		version:    bootstrap.Version, manifestPath: bootstrap.ManifestPath,
 		controlSocketPath: document.ControlSocketPath,
+		diagnostics:       diagnostics,
 	}
 	host.processes[pluginID] = process
 	host.mu.Unlock()
@@ -437,6 +453,9 @@ func bootstrapEnvironment(environment []string) []string {
 
 func (host *Host) wait(process *ownedProcess) {
 	waitErr := process.cmd.Wait()
+	// Close the sole writer after bounded pipe draining, before publishing
+	// exit/removing the generation. A successor may then open the same logs.
+	waitErr = errors.Join(waitErr, process.diagnostics.Close())
 	exitedAt := host.now().UTC()
 	fenceContext, cancelFence := context.WithTimeout(context.Background(), host.bootstrapTimeout)
 	fenceErr := host.repository.RevokeServiceSessionIfCurrent(

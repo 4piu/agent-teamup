@@ -60,7 +60,7 @@ func (manager *NativeManager) selectedProfile(harnessID, profileID string, model
 		var found bool
 		profile, found = manager.config.Profiles[profileID]
 		if !found {
-			return config.Profile{}, "", errors.New("named worker profile is unavailable")
+			return config.Profile{}, "", errors.New("named worker profile is unavailable in the loaded settings; after editing session-manager.json, restart the server or disable and re-enable teamup.session-manager")
 		}
 		if profile.Adapter != adapter {
 			return config.Profile{}, "", errors.New("worker profile harness differs from the request")

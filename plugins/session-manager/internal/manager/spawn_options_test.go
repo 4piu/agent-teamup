@@ -77,7 +77,11 @@ func TestSpawnOptionsOpenCodeDoesNotInventDefaultModel(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte("#!/bin/sh\nprintf '2.0.10\\n'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(bin, "teamup"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+	coreDirectory := filepath.Join(workspace, ".teamup", "bin")
+	if err := os.MkdirAll(coreDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(coreDirectory, "teamup-core"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)

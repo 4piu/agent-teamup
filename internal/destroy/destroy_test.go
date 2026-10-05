@@ -137,6 +137,45 @@ func TestDestroyRemovesOwnedStartupDiagnosticButRejectsOtherLogFiles(t *testing.
 	}
 }
 
+func TestDestroyRemovesServiceLogsButRejectsForeignFilesAndSymlinks(t *testing.T) {
+	root := testRoot(t)
+	directory := filepath.Join(root, ".teamup", "logs", "plugins")
+	for _, name := range []string{"teamup.session-manager.stderr.log", "teamup.session-manager.stderr.log.1"} {
+		writeTestFile(t, filepath.Join(directory, name), "diagnostic")
+	}
+	if _, err := Preview(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	foreign := filepath.Join(directory, "personal.txt")
+	writeTestFile(t, foreign, "keep")
+	if _, err := Preview(context.Background(), root); err == nil {
+		t.Fatal("accepted unknown log")
+	}
+	if err := os.Remove(foreign); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(directory, "teamup.fixture.stderr.log")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "foreign"), link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Preview(context.Background(), root); err == nil {
+		t.Fatal("accepted symlinked generated log")
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Execute(context.Background(), plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".teamup")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state remains: %v", err)
+	}
+}
+
 func TestUnknownStateStopsBeforeAnyCleanup(t *testing.T) {
 	root := testRoot(t)
 	unknown := filepath.Join(root, ".teamup", "personal.txt")

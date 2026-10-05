@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
@@ -21,13 +22,15 @@ func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollR
 	profile, err := manager.copilotRuntime.Prepare(profile)
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
-			return failure("setup_required", "the Copilot and Teamup executables could not be resolved")
+			return failure("setup_required", copilotFailureSummary("prepare Copilot worker", err))
 		})
 	}
 	controller, capabilities, err := manager.launchCopilot(ctx, &acquisition, profile)
 	cleanup.controller = controller
 	if err != nil {
-		return cleanup.finish(ctx, func() service.Outcome { return failure("provider_unavailable", err.Error()) })
+		return cleanup.finish(ctx, func() service.Outcome {
+			return failure("provider_unavailable", copilotFailureSummary("launch Copilot worker", err))
+		})
 	}
 	if !capabilities.LoadSession || !capabilities.HTTPMCP {
 		return cleanup.finish(ctx, func() service.Outcome {
@@ -143,7 +146,7 @@ func (manager *NativeManager) spawnCopilot(ctx context.Context, request SpawnReq
 	profile, err := manager.copilotRuntime.Prepare(profile)
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
-			return failure("setup_required", "the Copilot and Teamup executables could not be resolved")
+			return failure("setup_required", copilotFailureSummary("prepare Copilot worker", err))
 		})
 	}
 	snapshot, err := encodeProfileSnapshot(profile, "")
@@ -179,7 +182,7 @@ func (manager *NativeManager) spawnCopilot(ctx context.Context, request SpawnReq
 	cleanup.controller = controller
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
-			return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", err.Error())
+			return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", copilotFailureSummary("launch Copilot worker", err))
 		})
 	}
 	if !capabilities.LoadSession || !capabilities.HTTPMCP {
@@ -273,7 +276,7 @@ func (manager *NativeManager) acquireCopilot(ctx context.Context, request Mutati
 	profile, err = manager.copilotRuntime.Prepare(profile)
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
-			return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the Copilot and Teamup executables are unavailable")
+			return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", copilotFailureSummary("prepare Copilot worker", err))
 		})
 	}
 	bridge, err := manager.copilotRuntime.OpenBridge(context.Background(), profile)
@@ -287,7 +290,7 @@ func (manager *NativeManager) acquireCopilot(ctx context.Context, request Mutati
 	cleanup.controller = controller
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
-			return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", err.Error())
+			return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", copilotFailureSummary("launch Copilot worker", err))
 		})
 	}
 	if !capabilities.LoadSession || !capabilities.HTTPMCP {
@@ -447,15 +450,25 @@ func (manager *NativeManager) launchCopilot(ctx context.Context, acquisition *na
 		}
 	}
 	if err != nil {
-		return controller, copilotacp.Capabilities{}, errors.New("Copilot ACP could not be started")
+		return controller, copilotacp.Capabilities{}, fmt.Errorf("start Copilot ACP: %w", err)
 	}
 	initializeCtx, cancelInitialize := boundedContext(ctx, controllerStartupTimeout)
 	capabilities, err := controller.Initialize(initializeCtx)
 	cancelInitialize()
 	if err != nil {
-		return controller, copilotacp.Capabilities{}, errors.New("Copilot ACP initialization failed")
+		return controller, copilotacp.Capabilities{}, fmt.Errorf("initialize Copilot ACP: %w", err)
 	}
 	return controller, capabilities, nil
+}
+
+func copilotFailureSummary(step string, err error) string {
+	// Match cleanup summaries' rune budget to fit the terminal API's
+	// 1024-byte UTF-8 text limit even when a native diagnostic is oversized.
+	cause := []rune(strings.TrimSpace(strings.ReplaceAll(strings.ToValidUTF8(err.Error(), "?"), "\x00", "?")))
+	if len(cause) > 180 {
+		cause = append(cause[:180], '…')
+	}
+	return step + ": " + string(cause)
 }
 
 func (manager *NativeManager) onboardCopilot(ctx context.Context, controller CopilotController, bridge CopilotBridge, commandID, phase, sessionID, baseInstructions string, recordMember bool) (string, error) {
