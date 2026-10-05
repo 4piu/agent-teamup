@@ -217,9 +217,14 @@ For a Codex worker in `pausing`, you can separately request interruption:
 ```
 
 Stop task is available only for Codex in this state. It reports success only
-when Codex confirms that the exact active task ended as interrupted. If the
-result is uncertain, inspect the native conversation and worker before taking
-another action. This control does not dismiss the worker. A disposable Codex
+when Codex confirms that the exact active task ended as interrupted. Success
+confirms interruption of the exact turn, not that every command it started has
+exited. The worker stays pausing until its controller is released; commands
+may continue during that interval. The paused state confirms controller
+release. Processes left running after an abrupt harness shutdown are a
+harness-owned limitation, outside Teamup's cleanup guarantee. If the result is
+uncertain, inspect the native conversation and worker before taking another
+action. This control does not dismiss the worker. A disposable Codex
 managed test verified Pause, exact-turn Stop task, and Resume against the
 native controller with a test delivery fence. A separate disposable live Web
 UI check with Codex CLI `0.160.0` and `gpt-5.6-luna`/low verified a busy task,
