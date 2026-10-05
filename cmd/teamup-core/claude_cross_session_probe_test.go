@@ -59,7 +59,7 @@ func TestProbeClaudeDirectCrossSessionSocketReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Keep the empty MCP config; only drop the parent session's markers.
-	claudeEnvironment := claudeChildEnvironment(os.Environ())
+	claudeEnvironment := claudeChildEnvironment(hostEnvironment)
 	sessionID := uuid.NewString()
 	name := "teamup-socket-" + strings.ReplaceAll(sessionID[:8], "-", "")
 	start := exec.Command(claudeBinary,

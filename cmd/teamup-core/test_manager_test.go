@@ -8,6 +8,11 @@ import (
 	"testing"
 )
 
+// hostEnvironment is the developer's environment after host-harness scrubbing,
+// captured before any runtime harness replaces HOME and XDG with t.Setenv. A
+// live test's Claude needs this HOME to find its credentials.
+var hostEnvironment []string
+
 var testManager struct {
 	once      sync.Once
 	directory string

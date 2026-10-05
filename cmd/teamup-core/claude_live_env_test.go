@@ -67,9 +67,11 @@ func claudeChildEnvironment(base []string) []string {
 }
 
 // liveClaudeEnvironment is the environment for a live test's child Claude:
-// the developer's credentials with this harness's isolated Teamup state.
+// the developer's credentials with this harness's isolated Teamup state. It
+// starts from hostEnvironment because the harness has already replaced HOME
+// in this process.
 func liveClaudeEnvironment(harness *runtimeHarness) []string {
-	return claudeChildEnvironment(replaceEnvironment(os.Environ(), harness.env,
+	return claudeChildEnvironment(replaceEnvironment(hostEnvironment, harness.env,
 		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"))
 }
 
@@ -103,6 +105,17 @@ func (buffer *lockedBuffer) String() string {
 	buffer.mu.Lock()
 	defer buffer.mu.Unlock()
 	return buffer.buffer.String()
+}
+
+// environmentValue returns the last value for name, as exec would use it.
+func environmentValue(environment []string, name string) string {
+	value := ""
+	for _, entry := range environment {
+		if strings.HasPrefix(entry, name+"=") {
+			value = strings.TrimPrefix(entry, name+"=")
+		}
+	}
+	return value
 }
 
 func TestClaudeChildEnvironmentKeepsEveryCredentialVariable(t *testing.T) {
@@ -145,6 +158,15 @@ func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
 	projectPath := harness.newProject(t, "claude-installed-mcp")
 	harness.deferDown(t, projectPath)
 	installClaudeConnector(t, harness, projectPath)
+	// The child Claude must keep the developer's HOME, where its credentials
+	// live, while Teamup state stays in the harness XDG directories.
+	if want, got := environmentValue(hostEnvironment, "HOME"), environmentValue(liveClaudeEnvironment(harness), "HOME"); want == "" || got != want ||
+		got == environmentValue(harness.env, "HOME") {
+		t.Fatalf("live Claude HOME = %q, host HOME = %q, harness HOME = %q", got, want, environmentValue(harness.env, "HOME"))
+	}
+	if got := environmentValue(liveClaudeEnvironment(harness), "XDG_STATE_HOME"); got != environmentValue(harness.env, "XDG_STATE_HOME") {
+		t.Fatalf("live Claude XDG_STATE_HOME = %q, want harness value", got)
+	}
 
 	var config struct {
 		MCPServers map[string]struct {

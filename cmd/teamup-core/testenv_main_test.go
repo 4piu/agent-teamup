@@ -9,6 +9,7 @@ import (
 
 func TestMain(m *testing.M) {
 	testenv.ScrubHostHarness()
+	hostEnvironment = os.Environ()
 	code := m.Run()
 	removeTestTeamupManager()
 	os.Exit(code)
