@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -344,5 +346,106 @@ func TestClaudeEarlyBindCleansUpOnImmediateClose(t *testing.T) {
 			t.Fatalf("closed connector cleanup not confirmed: status=%s err=%v decode=%v; stderr=%s", output, statusErr, decodeErr, stderr.String())
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// With a channel instruction already set, a Claude BYOC agent's first room
+// tool may be a send: it succeeds without a prior read, and its real-core
+// result presents the current instruction.
+func TestClaudeFirstSendPresentsChannelInstructions(t *testing.T) {
+	testTeamupManager(t)
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "claude-first-send")
+	harness.deferDown(t, projectPath)
+	installClaudeConnector(t, harness, projectPath)
+	roster, err := decodeLiveRoster(
+		[]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
+		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness.mustRun(t, projectPath, "server", "up", "-d")
+	apiClient := newExternalAPIClient(externalStatus(t, harness, projectPath).SocketPath)
+	operatorHandle, _ := externalOperator(t, apiClient, true)
+	const instruction = "Reply in one sentence."
+	code, body := apiClient.request(t, http.MethodPut, "/v1/channels/"+roster.globalID+"/instructions",
+		`{"expected_revision":0,"text":"`+instruction+`"}`, operatorHandle, nil)
+	if code != http.StatusOK {
+		t.Fatalf("set instruction status=%d body=%s", code, body)
+	}
+	if code, _ = apiClient.request(t, http.MethodDelete, "/v1/session", "", operatorHandle, nil); code != http.StatusNoContent {
+		t.Fatalf("close operator status=%d", code)
+	}
+
+	var config struct {
+		MCPServers map[string]struct {
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Env     map[string]string `json:"env"`
+		} `json:"mcpServers"`
+	}
+	data, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
+	if err != nil || json.Unmarshal(data, &config) != nil {
+		t.Fatalf("read installed .mcp.json: %v", err)
+	}
+	server := config.MCPServers["teamup"]
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, server.Command, server.Args...)
+	command.Dir = projectPath
+	command.Env = liveClaudeEnvironment(harness)
+	for key, value := range server.Env {
+		command.Env = append(command.Env, key+"="+value)
+	}
+	command.Env = append(command.Env, "CLAUDE_CODE_SESSION_ID="+uuid.NewString())
+	stderr := &lockedBuffer{}
+	command.Stderr = stderr
+	stdin, _ := command.StdinPipe()
+	stdout, _ := command.StdoutPipe()
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close(); cancel(); _ = command.Wait() })
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 1<<20), 1<<20)
+	call := func(id int, message string) []byte {
+		t.Helper()
+		if _, err := io.WriteString(stdin, message+"\n"); err != nil {
+			t.Fatalf("write: %v; stderr=%s", err, stderr.String())
+		}
+		for scanner.Scan() {
+			var response struct {
+				ID int `json:"id"`
+			}
+			if json.Unmarshal(scanner.Bytes(), &response) == nil && response.ID == id {
+				return append([]byte(nil), scanner.Bytes()...)
+			}
+		}
+		t.Fatalf("no response %d: %v; stderr=%s", id, scanner.Err(), stderr.String())
+		return nil
+	}
+	call(1, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"teamup-test","version":"0"}}}`)
+	if _, err := io.WriteString(stdin, `{"jsonrpc":"2.0","method":"notifications/initialized"}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	send := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"send","arguments":{"idempotency_key":"first-send","channel_id":%q,"recipient_member_ids":[%q],"text":"first"}}}`,
+		roster.globalID, roster.humanID)
+	var result struct {
+		Result struct {
+			IsError           bool `json:"isError"`
+			StructuredContent struct {
+				InstructionUpdates []struct {
+					Text string `json:"text"`
+				} `json:"instruction_updates"`
+			} `json:"structuredContent"`
+		} `json:"result"`
+	}
+	raw := call(2, send)
+	if err := json.Unmarshal(raw, &result); err != nil || result.Result.IsError {
+		t.Fatalf("first send failed: %s; stderr=%s", raw, stderr.String())
+	}
+	updates := result.Result.StructuredContent.InstructionUpdates
+	if len(updates) != 1 || updates[0].Text != instruction {
+		t.Fatalf("first send did not present the channel instruction: %s", raw)
 	}
 }

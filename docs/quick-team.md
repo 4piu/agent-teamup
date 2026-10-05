@@ -119,9 +119,9 @@ reinstall it and reload the harness MCP or extension.
 Start or resume the harness normally from this project. Claude's project MCP
 process receives the harness-owned session UUID and joins the room when MCP
 initialization completes, so the member is present before first use; its
-activity stays unknown until a native lifecycle observation. The agent still
-reads the room instructions on its first Teamup `status` or other read-only
-tool. Codex attaches
+activity stays unknown until a native lifecycle observation. It can send
+straight away; the current channel instructions appear in its first Teamup
+tool result, whether that is `status` or a `send`. Codex attaches
 the root thread through its project MCP server and SessionStart hook. If a
 resume races or does not invoke that hook, the first read-only Teamup tool call
 performs the same safe lazy attachment. Copilot

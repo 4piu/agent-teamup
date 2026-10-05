@@ -111,7 +111,7 @@ func TestNewManagedConnectorRequiresFencedCanonicalSession(t *testing.T) {
 	}
 }
 
-func TestBYOCConnectorUsesFencedIdentityAndLazilyOnboards(t *testing.T) {
+func TestBYOCConnectorUsesFencedIdentityWithoutReadGate(t *testing.T) {
 	room := &fakeRoom{
 		attachment: connectorchat.Attachment{
 			MemberID:      "mem_claude_byoc",
@@ -142,19 +142,19 @@ func TestBYOCConnectorUsesFencedIdentityAndLazilyOnboards(t *testing.T) {
 		}
 	}
 
-	// MCP initialization binds the member early; onboarding stays lazy, so a
-	// mutation before the first explicit read-only tool is still rejected.
+	// MCP initialization binds the member early, and there is no
+	// read-before-mutate gate: a first send succeeds on the same binding.
 	connector.earlyWG.Wait()
-	if mutation := callTool(t, client, "send", sendArguments("before onboarding")); !mutation.IsError || factoryCalls != 1 {
-		t.Fatalf("pre-onboarding mutation = %+v, factory calls = %d", mutation, factoryCalls)
+	if mutation := callTool(t, client, "send", sendArguments("before any read")); mutation.IsError || factoryCalls != 1 {
+		t.Fatalf("first send without a prior read = %+v, factory calls = %d", mutation, factoryCalls)
 	}
 	status := callTool(t, client, "status", map[string]any{})
 	body, ok := status.StructuredContent.(map[string]any)
 	if status.IsError || !ok || body["attached"] != true || body["native_subject"] != testSessionID || body["delivery_method"] != nil || factoryCalls != 1 {
 		t.Fatalf("status = %+v body = %#v factory calls = %d", status, status.StructuredContent, factoryCalls)
 	}
-	if sent := callTool(t, client, "send", sendArguments("after onboarding")); sent.IsError {
-		t.Fatalf("post-onboarding send = %+v", sent)
+	if sent := callTool(t, client, "send", sendArguments("after status")); sent.IsError {
+		t.Fatalf("send after status = %+v", sent)
 	}
 	if attached := callTool(t, client, "attach", map[string]any{}); attached.IsError || factoryCalls != 1 {
 		t.Fatalf("implicit attach = %+v, factory calls = %d", attached, factoryCalls)

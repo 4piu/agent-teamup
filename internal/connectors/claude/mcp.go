@@ -54,7 +54,7 @@ type Connector struct {
 
 	mu             sync.Mutex
 	room           Room
-	onboarded      bool
+	onboarded      bool // managed only: the manager-fenced attach completed
 	closed         bool
 	stale          bool
 	driver         NativeDriver
@@ -156,7 +156,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 	attachDescription := "Attach this manager-fenced Claude session to its exact Teamup member."
 	statusDescription := "Report this managed Claude session's Teamup attachment and connectivity."
 	if connector.byoc {
-		instructions = "Teamup is a local chatroom. This connector is bound to the Claude-owned session ID in its process environment. Call status or a read-only room tool before sending. Recipients and channel are explicit; messages have normal or priority intent."
+		instructions = "Teamup is a local chatroom. This connector is bound to the Claude-owned session ID in its process environment. Current channel instructions arrive with your first Teamup tool result. Recipients and channel are explicit; messages have normal or priority intent."
 		switch connector.deliveryMethod {
 		case SessionMessageMethodID:
 			instructions += " This profile can receive a native session message at Claude's next safe boundary; success means the exact root prompt hook observed it, not that work completed."
@@ -245,7 +245,7 @@ func (connector *Connector) attach(_ context.Context, _ *mcp.CallToolRequest, in
 	if err = connector.startDeliveries(room); err != nil {
 		return nil, attachOutput{}, err
 	}
-	if err = connector.commitOnboarding(room); err != nil {
+	if err = connector.commitAttachment(room); err != nil {
 		return nil, attachOutput{}, err
 	}
 	return nil, attachOutput{
@@ -267,10 +267,7 @@ type statusOutput struct {
 func (connector *Connector) status(ctx context.Context, _ *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, statusOutput, error) {
 	room, err := connector.boundRoom()
 	if connector.byoc {
-		room, err = connector.onboardedRoom()
-		if err != nil {
-			room, err = connector.onboardBYOC()
-		}
+		room, err = connector.roomForTool()
 	}
 	if err != nil {
 		if connector.byoc {
@@ -354,9 +351,9 @@ func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolReq
 		return nil, sessionEventOutput{}, err
 	}
 	// Compatibility delivery must become live when the lifecycle hook creates
-	// the room, even if Claude has not called an ordinary Teamup tool yet. Do
-	// not onboard here: the agent must still receive and acknowledge its initial
-	// room instructions on its first explicit Teamup interaction.
+	// the room, even if Claude has not called an ordinary Teamup tool yet. A
+	// hook reply is not shown to the model, so it must not consume the queued
+	// initial instructions meant for the first ordinary tool result.
 	if connector.receiptDriver != nil {
 		if err := connector.startDeliveries(room); err != nil {
 			return nil, sessionEventOutput{}, err
@@ -494,7 +491,7 @@ func (connector *Connector) startDeliveries(room Room) error {
 }
 
 func (connector *Connector) roomSnapshot(ctx context.Context, _ *mcp.CallToolRequest, _ connectorchat.EmptyInput) (*mcp.CallToolResult, any, error) {
-	room, err := connector.roomForTool(true)
+	room, err := connector.roomForTool()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -504,7 +501,7 @@ func (connector *Connector) roomSnapshot(ctx context.Context, _ *mcp.CallToolReq
 }
 
 func (connector *Connector) history(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.HistoryRequest) (*mcp.CallToolResult, any, error) {
-	room, err := connector.roomForTool(true)
+	room, err := connector.roomForTool()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -514,7 +511,7 @@ func (connector *Connector) history(ctx context.Context, _ *mcp.CallToolRequest,
 }
 
 func (connector *Connector) inbox(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.InboxRequest) (*mcp.CallToolResult, any, error) {
-	room, err := connector.roomForTool(true)
+	room, err := connector.roomForTool()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -528,7 +525,7 @@ func (connector *Connector) inbox(ctx context.Context, _ *mcp.CallToolRequest, i
 }
 
 func (connector *Connector) send(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.SendRequest) (*mcp.CallToolResult, any, error) {
-	room, err := connector.roomForTool(false)
+	room, err := connector.roomForTool()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -538,7 +535,7 @@ func (connector *Connector) send(ctx context.Context, _ *mcp.CallToolRequest, in
 }
 
 func (connector *Connector) acknowledge(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.AcknowledgeInput) (*mcp.CallToolResult, any, error) {
-	room, err := connector.roomForTool(false)
+	room, err := connector.roomForTool()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -601,35 +598,38 @@ func (connector *Connector) onboardedRoom() (Room, error) {
 	return connector.room, nil
 }
 
-func (connector *Connector) onboardBYOC() (Room, error) {
+// readyBYOC returns the live room with the profile's pump started, binding on
+// first use if the early bind has not. It is idempotent: bind and
+// startDeliveries reuse an existing room and pump. It does not acknowledge
+// initial instructions: they stay queued, so the first successful room-tool
+// result presents them through decorate.
+func (connector *Connector) readyBYOC() (Room, error) {
 	room, err := connector.bind()
 	if err != nil {
 		return nil, err
 	}
-	if initial, ok := room.(interface {
-		AcknowledgeInitialInstructions() connectorchat.Attachment
-	}); ok {
-		initial.AcknowledgeInitialInstructions()
-	}
 	if err = connector.startDeliveries(room); err != nil {
 		return nil, err
 	}
-	if err = connector.commitOnboarding(room); err != nil {
+	if err = connector.commitAttachment(room); err != nil {
 		return nil, err
 	}
 	return room, nil
 }
 
-// commitOnboarding marks room onboarded only while it is still this
-// connector's live room. Close, an early-bind cleanup or a mismatched session
-// check can detach it after delivery setup but before this commit.
-func (connector *Connector) commitOnboarding(room Room) error {
+// commitAttachment confirms room is still this connector's live room before a
+// caller uses it; Close, an early-bind cleanup or a mismatched session check
+// can detach it after delivery setup. A managed attach also records its
+// manager-fenced attachment here.
+func (connector *Connector) commitAttachment(room Room) error {
 	connector.mu.Lock()
 	defer connector.mu.Unlock()
 	if connector.closed || connector.stale || connector.room != room {
-		return errors.New("Teamup room was detached before onboarding completed")
+		return errors.New("Teamup room was detached before it could be used")
 	}
-	connector.onboarded = true
+	if !connector.byoc {
+		connector.onboarded = true
+	}
 	return nil
 }
 
@@ -652,18 +652,19 @@ func (connector *Connector) startEarlyBind() {
 	})
 }
 
-// earlyBind binds and starts the existing delivery pump without onboarding:
-// the first explicit Teamup tool still acknowledges initial instructions. On
-// failure the first-use path is unchanged; nothing retries in the background.
+// earlyBind binds and starts the existing delivery pump, which is all a BYOC
+// process needs to be ready. It does not consume queued instructions; the
+// first room-tool result presents them. On failure the first-use path is
+// unchanged; nothing retries in the background.
 func (connector *Connector) earlyBind() {
 	room, err := connector.bind()
 	if err == nil {
 		err = connector.startDeliveries(room)
 		if err != nil {
 			// Do not leave a native route advertised without its pump, but never
-			// close a room an ordinary path has since onboarded or pumped.
+			// close a room whose pump another path has since started.
 			connector.mu.Lock()
-			detach := connector.room == room && !connector.onboarded && connector.deliver == nil
+			detach := connector.room == room && connector.deliver == nil
 			if detach {
 				connector.room = nil
 			}
@@ -684,12 +685,14 @@ func (connector *Connector) earlyBind() {
 	}
 }
 
-func (connector *Connector) roomForTool(attachIfMissing bool) (Room, error) {
-	room, err := connector.onboardedRoom()
-	if err != nil && attachIfMissing && connector.byoc {
-		return connector.onboardBYOC()
+// roomForTool returns the room for a model-facing room tool. A BYOC process
+// becomes ready on use (attachment plus its pump) with no read-before-mutate
+// gate; a managed process still requires its manager-fenced attach.
+func (connector *Connector) roomForTool() (Room, error) {
+	if connector.byoc {
+		return connector.readyBYOC()
 	}
-	return room, err
+	return connector.onboardedRoom()
 }
 
 func decorate(room Room, value map[string]any, err error) {

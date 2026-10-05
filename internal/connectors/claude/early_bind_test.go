@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -53,7 +54,7 @@ func connectorState(connector *Connector) (room Room, onboarded, pumping bool) {
 	return connector.room, connector.onboarded, connector.deliver != nil
 }
 
-func TestBYOCInitializedBindsOnceWithoutOnboarding(t *testing.T) {
+func TestBYOCInitializedBindsOnce(t *testing.T) {
 	factory := &countingFactory{room: byocRoom(), entered: make(chan struct{}, 4)}
 	connector, err := NewBYOCConnector(context.Background(), testSessionID, factory.build)
 	if err != nil {
@@ -73,9 +74,6 @@ func TestBYOCInitializedBindsOnceWithoutOnboarding(t *testing.T) {
 	connector.earlyWG.Wait()
 	if result := callTool(t, client, "status", map[string]any{}); result.IsError {
 		t.Fatalf("first status after early bind = %+v", result)
-	}
-	if _, onboarded, _ := connectorState(connector); !onboarded {
-		t.Fatal("first explicit tool did not onboard")
 	}
 	if calls := factory.count(); calls != 1 {
 		t.Fatalf("factory calls = %d, want 1", calls)
@@ -186,7 +184,7 @@ func TestBYOCEarlyBindFailureFallsBackToFirstUse(t *testing.T) {
 	factory.mu.Lock()
 	factory.err, factory.room = nil, byocRoom()
 	factory.mu.Unlock()
-	if _, err := connector.onboardBYOC(); err != nil {
+	if _, err := connector.readyBYOC(); err != nil {
 		t.Fatalf("first use after failed early bind: %v", err)
 	}
 	if calls := factory.count(); calls != 2 {
@@ -286,7 +284,7 @@ func TestConcurrentEarlyBindAndFirstUseShareOneRoomAndPump(t *testing.T) {
 	connector.startEarlyBind()
 	firstUse := make(chan error, 1)
 	go func() {
-		_, err := connector.onboardBYOC()
+		_, err := connector.readyBYOC()
 		firstUse <- err
 	}()
 	close(gate)
@@ -296,12 +294,12 @@ func TestConcurrentEarlyBindAndFirstUseShareOneRoomAndPump(t *testing.T) {
 	}
 	connector.mu.Lock()
 	deliver := connector.deliver
-	onboarded := connector.onboarded
+	bound := connector.room
 	connector.mu.Unlock()
 	calls.Lock()
 	defer calls.Unlock()
-	if factoryCalls != 1 || deliver == nil || !onboarded {
-		t.Fatalf("factory calls=%d pumping=%v onboarded=%v", factoryCalls, deliver != nil, onboarded)
+	if factoryCalls != 1 || deliver == nil || bound != Room(room) {
+		t.Fatalf("factory calls=%d pumping=%v bound=%v", factoryCalls, deliver != nil, bound != nil)
 	}
 }
 
@@ -335,11 +333,11 @@ func TestDetachedRoomCannotStartPumpOrOnboard(t *testing.T) {
 	}
 }
 
-// Pump failure after an early bind detaches only an unchanged, un-onboarded,
-// pump-less room; a room an ordinary path already onboarded stays open.
+// Pump failure after an early bind detaches only an unchanged room with no
+// pump; a room whose pump another path already started stays open.
 func TestEarlyPumpFailureDetachOnlyWhenUnowned(t *testing.T) {
 	submitter := &fakeTerminalSubmitter{}
-	for _, onboardedFirst := range []bool{false, true} {
+	for _, pumpedFirst := range []bool{false, true} {
 		driver, err := NewSessionMessageDriver(testSessionID, submitter)
 		if err != nil {
 			t.Fatal(err)
@@ -351,9 +349,9 @@ func TestEarlyPumpFailureDetachOnlyWhenUnowned(t *testing.T) {
 			t.Fatal(err)
 		}
 		connector.diagnostics = &lockedLog{}
-		if onboardedFirst {
+		if pumpedFirst {
 			connector.mu.Lock()
-			connector.room, connector.onboarded = room, true
+			connector.room, connector.deliver = room, func() {}
 			connector.mu.Unlock()
 		}
 		connector.earlyBind()
@@ -361,10 +359,10 @@ func TestEarlyPumpFailureDetachOnlyWhenUnowned(t *testing.T) {
 		room.mu.Lock()
 		closed := room.closed
 		room.mu.Unlock()
-		if onboardedFirst && (bound == nil || closed != 0) {
-			t.Fatalf("early cleanup closed an onboarded room: bound=%v closed=%d", bound != nil, closed)
+		if pumpedFirst && (bound == nil || closed != 0) {
+			t.Fatalf("early cleanup closed a room with a running pump: bound=%v closed=%d", bound != nil, closed)
 		}
-		if !onboardedFirst && (bound != nil || closed != 1) {
+		if !pumpedFirst && (bound != nil || closed != 1) {
 			t.Fatalf("unusable early room stayed advertised: bound=%v closed=%d", bound != nil, closed)
 		}
 		_ = connector.Close(context.Background())
@@ -406,10 +404,6 @@ func (room *ackBlockingRoom) AcknowledgeInitialInstructions() connectorchat.Atta
 // guard: a room detached inside that window must not be marked onboarded.
 func TestDetachedRoomCannotCompleteOnboardingOrAttach(t *testing.T) {
 	paths := map[string]func(*Connector) error{
-		"first use": func(connector *Connector) error {
-			_, err := connector.onboardBYOC()
-			return err
-		},
 		"explicit attach": func(connector *Connector) error {
 			_, _, err := connector.attach(context.Background(), nil, attachInput{})
 			return err
@@ -437,4 +431,86 @@ func TestDetachedRoomCannotCompleteOnboardingOrAttach(t *testing.T) {
 			}
 		})
 	}
+}
+
+// First use has no step between bind and its final commit, so test the
+// guarded commit directly: a room detached by Close cannot become ready.
+func TestDetachedRoomCannotBecomeReady(t *testing.T) {
+	room := byocRoom()
+	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, err := connector.bind()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := connector.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := connector.commitAttachment(bound); err == nil {
+		t.Fatal("a room detached by Close was confirmed for use")
+	}
+}
+
+// Initial channel instructions are presented exactly once, in the first
+// successful room-tool result of any kind; hooks and failed calls do not
+// consume them.
+func TestBYOCFirstToolResultPresentsInitialInstructions(t *testing.T) {
+	initial := connectorchat.Instruction{ChannelID: "chn_global", Text: "Be brief.", Revision: 1}
+	for _, first := range []string{"status", "send", "acknowledge"} {
+		t.Run(first, func(t *testing.T) {
+			room := &failOnceRoom{fakeRoom: byocRoom()}
+			room.updates = []connectorchat.Instruction{initial}
+			connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := connectTestMCP(t, connector)
+			connector.earlyWG.Wait()
+			if hook := callTool(t, client, "session_event", map[string]any{"native_subject": testSessionID, "event": "stop"}); hook.IsError {
+				t.Fatalf("hook = %+v", hook)
+			}
+			// A failed call must leave the instructions pending.
+			room.failNextSend.Store(true)
+			if failed := callTool(t, client, "send", sendArguments("fails")); !failed.IsError {
+				t.Fatalf("injected send failure succeeded: %+v", failed)
+			}
+			arguments := map[string]any{}
+			switch first {
+			case "send":
+				arguments = sendArguments("first")
+			case "acknowledge":
+				arguments = map[string]any{"through_sequence": 0}
+			}
+			result := callTool(t, client, first, arguments)
+			body, ok := result.StructuredContent.(map[string]any)
+			updates, _ := body["instruction_updates"].([]any)
+			if result.IsError || !ok || len(updates) != 1 {
+				t.Fatalf("first %s result lacks the initial instructions: %+v", first, result.StructuredContent)
+			}
+			got, _ := updates[0].(map[string]any)
+			if got["channel_id"] != initial.ChannelID || got["text"] != initial.Text {
+				t.Fatalf("first %s presented %#v, want channel %s text %q", first, got, initial.ChannelID, initial.Text)
+			}
+			again := callTool(t, client, "send", sendArguments("second"))
+			if body, ok := again.StructuredContent.(map[string]any); again.IsError || !ok || body["instruction_updates"] != nil {
+				t.Fatalf("instructions repeated on a later result: %+v", again.StructuredContent)
+			}
+		})
+	}
+}
+
+// failOnceRoom fails the next Send when asked, to prove failed calls keep
+// pending instructions.
+type failOnceRoom struct {
+	*fakeRoom
+	failNextSend atomic.Bool
+}
+
+func (room *failOnceRoom) Send(ctx context.Context, request connectorchat.SendRequest) (map[string]any, error) {
+	if room.failNextSend.CompareAndSwap(true, false) {
+		return nil, errors.New("injected send failure")
+	}
+	return room.fakeRoom.Send(ctx, request)
 }
