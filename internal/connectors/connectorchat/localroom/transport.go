@@ -19,9 +19,9 @@ type apiError struct {
 // APIErrorCode exposes a definite server response without converting transport
 // loss into proof that no effect occurred.
 func APIErrorCode(err error) string {
-	var failure *apiError
+	var failure interface{ APIErrorCode() string }
 	if errors.As(err, &failure) {
-		return failure.code
+		return failure.APIErrorCode()
 	}
 	return ""
 }
@@ -31,6 +31,7 @@ func (failure *apiError) Error() string {
 }
 
 func (failure *apiError) APIErrorCode() string { return failure.code }
+func (failure *apiError) APIErrorStatus() int  { return failure.status }
 
 func request(ctx context.Context, client *http.Client, method, path string, body []byte, handle string, headers map[string]string, target any) error {
 	httpRequest, err := http.NewRequestWithContext(ctx, method, "http://teamup.local"+path, bytes.NewReader(body))
@@ -88,13 +89,18 @@ var (
 	ErrManagedOwned    = errors.New("this conversation's Teamup member is under managed control")
 )
 
-// terminalCause maps a definite server refusal to its typed terminal outcome.
-func terminalCause(err error) error {
-	var failure *apiError
-	if !errors.As(err, &failure) || failure.status != http.StatusConflict {
+// AttachmentTerminalCause shares definite bootstrap refusal classification
+// with adapter-owned room engines. Only a structured HTTP 409 is authority;
+// transport failures and error text never become terminal outcomes.
+func AttachmentTerminalCause(err error) error {
+	var failure interface {
+		APIErrorStatus() int
+		APIErrorCode() string
+	}
+	if !errors.As(err, &failure) || failure.APIErrorStatus() != http.StatusConflict {
 		return nil
 	}
-	switch failure.code {
+	switch failure.APIErrorCode() {
 	case "not_enrolled":
 		return ErrNotEnrolled
 	case "member_dismissed":
@@ -104,6 +110,8 @@ func terminalCause(err error) error {
 	}
 	return nil
 }
+
+func terminalCause(err error) error { return AttachmentTerminalCause(err) }
 
 func isUnauthorized(err error) bool {
 	var failure *apiError

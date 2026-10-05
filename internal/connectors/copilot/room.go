@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
@@ -70,6 +71,16 @@ type copilotRoom struct {
 	pendingInstructions []instruction
 	closed              bool
 	status              nativeStatus
+	ctx                 context.Context
+	terminal            error
+	fenced              chan struct{}
+	cleanupTarget       roomSession
+	cleanupDone         chan struct{}
+	cleanupClaimed      bool
+	cleanupResult       error
+	drainOnce           sync.Once
+	drainDone           chan struct{}
+	bootstrapSession    func(context.Context) (*http.Client, bootstrapResponse, error)
 }
 
 type nativeStatus struct {
@@ -118,22 +129,36 @@ func (failure *roomAPIError) Error() string {
 }
 
 func (failure *roomAPIError) APIErrorCode() string { return failure.code }
+func (failure *roomAPIError) APIErrorStatus() int  { return failure.status }
 
 func newCopilotRoom(parent context.Context, projectRoot, subject, expectedRoomID string) (*copilotRoom, error) {
 	roomCtx, cancel := context.WithCancel(parent)
 	room := &copilotRoom{
-		subject: subject, cancel: cancel,
+		subject: subject, cancel: cancel, ctx: roomCtx, fenced: make(chan struct{}),
 		status: nativeStatus{availability: "unknown", workState: "unknown", observedAt: time.Now().UTC()},
 	}
 	// The extension-owned hello selects both values. Neither is accepted from a
 	// model tool argument. Project discovery is anchored to that bound root.
 	room.projectRoot = projectRoot
 	room.expectedRoomID = expectedRoomID
-	if err := room.establish(parent, 0, false); err != nil {
-		cancel()
+	if err := room.initialize(roomCtx); err != nil {
 		return nil, err
 	}
+	return room, nil
+}
+
+func (room *copilotRoom) initialize(roomCtx context.Context) error {
+	if err := room.establish(roomCtx, 0, false); err != nil {
+		room.cancel()
+		return err
+	}
+	room.mu.Lock()
+	if room.closed {
+		room.mu.Unlock()
+		return room.closedErr()
+	}
 	room.group.Add(2)
+	room.mu.Unlock()
 	go func() {
 		defer room.group.Done()
 		room.heartbeat(roomCtx)
@@ -142,7 +167,7 @@ func newCopilotRoom(parent context.Context, projectRoot, subject, expectedRoomID
 		defer room.group.Done()
 		room.events(roomCtx)
 	}()
-	return room, nil
+	return nil
 }
 
 func bootstrapCopilotSession(parent context.Context, projectRoot, subject, expectedRoomID string) (*http.Client, bootstrapResponse, error) {
@@ -198,11 +223,17 @@ func verifyCopilotRoomIntent(ctx context.Context, projectRoot, expectedRoomID st
 }
 
 func (room *copilotRoom) establish(ctx context.Context, observedGeneration uint64, throttle bool) error {
-	if room.isClosed() {
-		return errors.New("Copilot room is closed")
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if room.ctx != nil {
+		stop := context.AfterFunc(room.ctx, cancel)
+		defer stop()
 	}
 	room.reconnectMu.Lock()
 	defer room.reconnectMu.Unlock()
+	if err := room.closedErr(); err != nil {
+		return err
+	}
 	current := room.currentSession()
 	if current.generation != observedGeneration {
 		return nil
@@ -210,7 +241,17 @@ func (room *copilotRoom) establish(ctx context.Context, observedGeneration uint6
 	if throttle && time.Now().Before(room.nextRetry) {
 		return errors.New("Teamup reattachment is waiting for its bounded retry delay")
 	}
-	client, response, err := bootstrapCopilotSession(ctx, room.projectRoot, room.subject, room.expectedRoomID)
+	bootstrap := room.bootstrapSession
+	if bootstrap == nil {
+		bootstrap = func(ctx context.Context) (*http.Client, bootstrapResponse, error) {
+			return bootstrapCopilotSession(ctx, room.projectRoot, room.subject, room.expectedRoomID)
+		}
+	}
+	client, response, err := bootstrap(ctx)
+	if cause := localroom.AttachmentTerminalCause(err); cause != nil {
+		room.markFenced(cause) // decide while reconnectMu is still held
+		return room.closedErr()
+	}
 	if err == nil {
 		statusBody := room.agentStatusBody(time.Now().UTC())
 		statusCtx, cancel := context.WithTimeout(ctx, roomRequestTimeout)
@@ -225,15 +266,23 @@ func (room *copilotRoom) establish(ctx context.Context, observedGeneration uint6
 	}
 	if err != nil {
 		if client != nil {
-			closeCtx, cancel := context.WithTimeout(context.Background(), roomRequestTimeout)
-			_ = roomRequest(closeCtx, client, http.MethodDelete, "/v1/session", nil, response.SessionHandle, nil, nil)
-			cancel()
-			client.CloseIdleConnections()
+			err = errors.Join(err, room.closeSession(client, response.SessionHandle))
+		}
+		if closedErr := room.closedErr(); closedErr != nil {
+			return errors.Join(closedErr, err)
 		}
 		room.noteReconnectFailure()
 		return err
 	}
+	return room.commitSession(client, response, snapshot, current)
+}
+
+func (room *copilotRoom) commitSession(client *http.Client, response bootstrapResponse, snapshot contextSnapshot, current roomSession) error {
 	room.mu.Lock()
+	if room.closed {
+		room.mu.Unlock()
+		return errors.Join(room.closedErr(), room.closeSession(client, response.SessionHandle))
+	}
 	if room.attachment.MemberID != "" && room.attachment.MemberID != response.Member.ID {
 		room.mu.Unlock()
 		closeCtx, cancel := context.WithTimeout(context.Background(), roomRequestTimeout)
@@ -248,14 +297,6 @@ func (room *copilotRoom) establish(ctx context.Context, observedGeneration uint6
 	if len(channels) == 0 && len(response.ChannelIDs) > 0 {
 		channels = append([]string(nil), response.ChannelIDs...)
 		instructions = append([]instruction(nil), response.Instructions...)
-	}
-	if room.closed {
-		room.mu.Unlock()
-		closeCtx, cancel := context.WithTimeout(context.Background(), roomRequestTimeout)
-		_ = roomRequest(closeCtx, client, http.MethodDelete, "/v1/session", nil, response.SessionHandle, nil, nil)
-		cancel()
-		client.CloseIdleConnections()
-		return errors.New("Copilot room closed during attachment")
 	}
 	if room.attachment.MemberID != "" {
 		room.recordInstructionChangesLocked(instructions)
@@ -423,29 +464,17 @@ func (room *copilotRoom) observeNativeSignal(ctx context.Context, kind, errorTyp
 }
 
 func (room *copilotRoom) Close(ctx context.Context) error {
-	room.mu.Lock()
-	room.closed = true
-	room.mu.Unlock()
-	room.cancel()
-	done := make(chan struct{})
-	go func() { room.group.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-ctx.Done():
-		return ctx.Err()
+	if room.cancel != nil {
+		room.cancel()
 	}
-	session := room.currentSession()
-	if session.client == nil {
-		return nil
-	}
-	err := roomRequest(ctx, session.client, http.MethodDelete, "/v1/session", nil, session.handle, nil, nil)
-	session.client.CloseIdleConnections()
-	return err
+	room.markFenced(nil)
+	room.finishFence()
+	return room.waitClosed(ctx)
 }
 
 func (room *copilotRoom) request(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) error {
-	if room.isClosed() {
-		return errors.New("Copilot room is closed")
+	if err := room.closedErr(); err != nil {
+		return err
 	}
 	session := room.currentSession()
 	if session.client == nil || session.handle == "" {
@@ -464,7 +493,11 @@ func (room *copilotRoom) request(ctx context.Context, method, path string, body 
 	}
 	room.setConnected(false)
 	if reconnectErr := room.establish(ctx, session.generation, true); reconnectErr != nil {
-		return errors.New("Teamup API transport failed and reattachment did not succeed")
+		if errors.Is(reconnectErr, errCopilotRoomClosed) {
+			cleanup := room.finishFence()
+			return errors.Join(room.closedErr(), fmt.Errorf("request failed before reattach: %v", err), reconnectErr, cleanup)
+		}
+		return fmt.Errorf("%w; reattach failed: %v", err, reconnectErr)
 	}
 	replacement := room.currentSession()
 	if replacement.generation == session.generation {
@@ -479,8 +512,8 @@ func (room *copilotRoom) request(ctx context.Context, method, path string, body 
 // event work use it so an intentional server shutdown remains stopped until a
 // foreground tool request explicitly needs the room again.
 func (room *copilotRoom) requestAttached(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) error {
-	if room.isClosed() {
-		return errors.New("Copilot room is closed")
+	if err := room.closedErr(); err != nil {
+		return err
 	}
 	session := room.currentSession()
 	if session.client == nil || session.handle == "" {
@@ -502,6 +535,9 @@ func (room *copilotRoom) requestAttached(ctx context.Context, method, path strin
 }
 
 func reconnectableRoomError(err error) bool {
+	if errors.Is(err, errCopilotRoomClosed) || errors.Is(err, localroom.ErrNotEnrolled) || errors.Is(err, localroom.ErrMemberDismissed) || errors.Is(err, localroom.ErrManagedOwned) {
+		return false
+	}
 	if errors.Is(err, errRoomResponseTooLarge) || errors.Is(err, errRoomResponseInvalid) {
 		return false
 	}
@@ -514,7 +550,9 @@ func reconnectableRoomError(err error) bool {
 
 func (room *copilotRoom) setConnected(value bool) {
 	room.mu.Lock()
-	room.connected = value
+	if !value || !room.closed {
+		room.connected = value
+	}
 	room.mu.Unlock()
 }
 

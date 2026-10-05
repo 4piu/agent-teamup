@@ -47,6 +47,12 @@ type Room struct {
 	cleanupDone    chan struct{}
 	cleanupClaimed bool
 	cleanupResult  error
+	ctx            context.Context
+	drainOnce      sync.Once
+	drainDone      chan struct{}
+	// Optional per-instance connection dependency for contract fixtures;
+	// existing tests using connectRoom remain supported.
+	connectSession func(context.Context, Options) (*http.Client, error)
 }
 
 var errClosed = errors.New("Teamup room is closed")
@@ -65,14 +71,27 @@ func New(parent context.Context, options Options) (*Room, error) {
 		return nil, err
 	}
 	roomCtx, cancel := context.WithCancel(parent)
-	room := &Room{options: options, cancel: cancel, status: options.InitialStatus, sendWait: defaultSendWait, fenced: make(chan struct{})}
-	if err := room.establish(parent, 0, false); err != nil {
-		cancel()
+	room := &Room{options: options, ctx: roomCtx, cancel: cancel, status: options.InitialStatus, sendWait: defaultSendWait, fenced: make(chan struct{})}
+	if err := room.initialize(roomCtx); err != nil {
 		// A terminal outcome (not enrolled, dismissed, managed) is returned
 		// typed; no Room exists, so recovery is a new explicit join and New.
 		return nil, err
 	}
+	return room, nil
+}
+
+func (room *Room) initialize(roomCtx context.Context) error {
+	if err := room.establish(roomCtx, 0, false); err != nil {
+		room.cancel()
+		return err
+	}
+	room.mu.Lock()
+	if room.closed {
+		room.mu.Unlock()
+		return room.closedErr()
+	}
 	room.group.Add(2)
+	room.mu.Unlock()
 	go func() {
 		defer room.group.Done()
 		room.heartbeat(roomCtx)
@@ -81,14 +100,20 @@ func New(parent context.Context, options Options) (*Room, error) {
 		defer room.group.Done()
 		room.events(roomCtx)
 	}()
-	return room, nil
+	return nil
 }
 
 func (room *Room) establish(ctx context.Context, observedGeneration uint64, throttle bool) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if room.ctx != nil {
+		stop := context.AfterFunc(room.ctx, cancel)
+		defer stop()
+	}
 	room.reconnectMu.Lock()
 	defer room.reconnectMu.Unlock()
-	if room.isClosed() {
-		return errClosed
+	if err := room.closedErr(); err != nil {
+		return err
 	}
 	current := room.currentSession()
 	if current.generation != observedGeneration {
@@ -118,7 +143,10 @@ func (room *Room) establish(ctx context.Context, observedGeneration uint64, thro
 	}
 	if err != nil {
 		if client != nil {
-			_ = room.closeSession(client, response.SessionHandle)
+			err = errors.Join(err, room.closeSession(client, response.SessionHandle))
+		}
+		if closedErr := room.closedErr(); closedErr != nil {
+			return errors.Join(closedErr, err)
 		}
 		room.noteReconnectFailure()
 		return err
@@ -178,7 +206,11 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 }
 
 func (room *Room) bootstrap(parent context.Context) (*http.Client, connectorchat.BootstrapResponse, error) {
-	client, err := connectRoom(parent, room.options)
+	connect := room.connectSession
+	if connect == nil {
+		connect = connectRoom
+	}
+	client, err := connect(parent, room.options)
 	if err != nil {
 		return nil, connectorchat.BootstrapResponse{}, err
 	}
@@ -450,23 +482,25 @@ func (room *Room) closeSession(client *http.Client, handle string) error {
 // deletes itself. Deletion uses its own bounded context, so it still runs when
 // ctx has expired; only the background-loop drain is bounded by ctx.
 func (room *Room) Close(ctx context.Context) error {
+	if room.cancel != nil {
+		room.cancel()
+	} // cancel setup before acquiring mu
 	room.markFenced(nil)
 	room.finishFence()
 	room.mu.RLock()
 	cleanupDone := room.cleanupDone
 	room.mu.RUnlock()
-	drained := make(chan struct{})
-	go func() {
-		room.group.Wait()
-		close(drained)
-	}()
+	room.drainOnce.Do(func() {
+		room.drainDone = make(chan struct{})
+		go func() { room.group.Wait(); close(room.drainDone) }()
+	})
 	// Wait for the loops and for the one cleanup, whoever claimed it (another
 	// Close, a loop, or an ordinary caller that hit a terminal outcome).
 	var waitErr error
 	for _, wait := range []struct {
 		done <-chan struct{}
 		what string
-	}{{drained, "Teamup room loops did not stop"}, {cleanupDone, "Teamup session cleanup did not finish"}} {
+	}{{room.drainDone, "Teamup room loops did not stop"}, {cleanupDone, "Teamup session cleanup did not finish"}} {
 		select {
 		case <-wait.done:
 			continue // already complete: never report a timeout for it

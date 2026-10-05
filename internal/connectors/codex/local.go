@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
@@ -56,6 +57,19 @@ type localRoom struct {
 	inputTransport      connectorchat.InputTransport
 	lastStatusRefresh   time.Time
 	rollout             *rolloutObserver
+	ctx                 context.Context
+	closed              bool
+	terminal            error
+	fenced              chan struct{}
+	cleanupTarget       roomSession
+	cleanupDone         chan struct{}
+	cleanupClaimed      bool
+	cleanupResult       error
+	drainOnce           sync.Once
+	drainDone           chan struct{}
+	// Per-room dependency, populated before use. Tests can exercise bootstrap
+	// races without replacing a process-global runtime discovery function.
+	bootstrapSession func(context.Context) (*http.Client, bootstrapResponse, error)
 }
 
 type roomSession struct {
@@ -74,6 +88,7 @@ func (failure *localAPIError) Error() string {
 }
 
 func (failure *localAPIError) APIErrorCode() string { return failure.code }
+func (failure *localAPIError) APIErrorStatus() int  { return failure.status }
 
 func newLocalRoom(parent context.Context, subject, codexBinary, expectedRoomID string) (Room, error) {
 	return newLocalRoomWithManagedDriverAndProfileAndRoom(parent, subject, codexBinary, nil, connectorchat.Profile{
@@ -92,7 +107,7 @@ func newLocalRoomWithManagedDriverAndProfileAndRoom(parent context.Context, subj
 		return nil, fmt.Errorf("locate Codex queue executable: %w", err)
 	}
 	roomCtx, cancel := context.WithCancel(parent)
-	room := &localRoom{subject: subject, bootstrapProfile: profile, codexBinary: resolvedCodex, cancel: cancel, managedDriver: driver, expectedRoomID: expectedRoomID}
+	room := &localRoom{subject: subject, bootstrapProfile: profile, codexBinary: resolvedCodex, cancel: cancel, ctx: roomCtx, fenced: make(chan struct{}), managedDriver: driver, expectedRoomID: expectedRoomID}
 	if driver != nil {
 		contextDriver, ok := driver.(interface {
 			ManagedBootstrapContext(context.Context) (connectorchat.ManagedContext, error)
@@ -108,11 +123,24 @@ func newLocalRoomWithManagedDriverAndProfileAndRoom(parent context.Context, subj
 		}
 		room.managedContext = &value
 	}
-	if err := room.establish(parent, 0, false); err != nil {
-		cancel()
+	if err := room.initialize(roomCtx); err != nil {
 		return nil, err
 	}
+	return room, nil
+}
+
+func (room *localRoom) initialize(roomCtx context.Context) error {
+	if err := room.establish(roomCtx, 0, false); err != nil {
+		room.cancel()
+		return err
+	}
+	room.mu.Lock()
+	if room.closed {
+		room.mu.Unlock()
+		return room.closedErr()
+	}
 	room.group.Add(3)
+	room.mu.Unlock()
 	go func() {
 		defer room.group.Done()
 		room.heartbeat(roomCtx)
@@ -125,7 +153,7 @@ func newLocalRoomWithManagedDriverAndProfileAndRoom(parent context.Context, subj
 		defer room.group.Done()
 		room.events(roomCtx)
 	}()
-	return room, nil
+	return nil
 }
 
 func bootstrapLocalSession(parent context.Context, subject string, profile connectorchat.Profile, expectedRoomID string, managed *connectorchat.ManagedContext) (*http.Client, bootstrapResponse, error) {
@@ -191,8 +219,17 @@ func verifyCodexRoomIntent(ctx context.Context, expectedRoomID string) error {
 }
 
 func (room *localRoom) establish(ctx context.Context, observedGeneration uint64, throttle bool) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if room.ctx != nil {
+		stop := context.AfterFunc(room.ctx, cancel)
+		defer stop()
+	}
 	room.reconnectMu.Lock()
 	defer room.reconnectMu.Unlock()
+	if err := room.closedErr(); err != nil {
+		return err
+	}
 	current := room.currentSession()
 	if current.generation != observedGeneration {
 		return nil
@@ -201,7 +238,17 @@ func (room *localRoom) establish(ctx context.Context, observedGeneration uint64,
 		return errors.New("Teamup reattachment is waiting for its bounded retry delay")
 	}
 
-	client, response, err := bootstrapLocalSession(ctx, room.subject, room.bootstrapProfile, room.expectedRoomID, room.managedContext)
+	bootstrap := room.bootstrapSession
+	if bootstrap == nil {
+		bootstrap = func(ctx context.Context) (*http.Client, bootstrapResponse, error) {
+			return bootstrapLocalSession(ctx, room.subject, room.bootstrapProfile, room.expectedRoomID, room.managedContext)
+		}
+	}
+	client, response, err := bootstrap(ctx)
+	if cause := localroom.AttachmentTerminalCause(err); cause != nil {
+		room.markFenced(cause) // still serialized by reconnectMu
+		return room.closedErr()
+	}
 	if err == nil {
 		statusCtx, cancelStatus := context.WithTimeout(ctx, localRequestTimeout)
 		err = localRequest(statusCtx, client, http.MethodPut, "/v1/session/agent-status", room.agentStatusBody(), response.SessionHandle, nil)
@@ -215,16 +262,24 @@ func (room *localRoom) establish(ctx context.Context, observedGeneration uint64,
 	}
 	if err != nil {
 		if client != nil {
-			closeCtx, cancelClose := context.WithTimeout(context.Background(), localRequestTimeout)
-			_ = localRequest(closeCtx, client, http.MethodDelete, "/v1/session", nil, response.SessionHandle, nil)
-			cancelClose()
-			client.CloseIdleConnections()
+			err = errors.Join(err, room.closeSession(client, response.SessionHandle))
+		}
+		if closedErr := room.closedErr(); closedErr != nil {
+			return errors.Join(closedErr, err)
 		}
 		room.noteReconnectFailure()
 		return err
 	}
 
+	return room.commitSession(client, response, snapshot, current)
+}
+
+func (room *localRoom) commitSession(client *http.Client, response bootstrapResponse, snapshot contextSnapshot, current roomSession) error {
 	room.mu.Lock()
+	if room.closed {
+		room.mu.Unlock()
+		return errors.Join(room.closedErr(), room.closeSession(client, response.SessionHandle))
+	}
 	if room.attachment.MemberID != "" && room.attachment.MemberID != response.Member.ID {
 		room.mu.Unlock()
 		closeCtx, cancelClose := context.WithTimeout(context.Background(), localRequestTimeout)
@@ -304,7 +359,9 @@ func (room *localRoom) isConnected() bool {
 
 func (room *localRoom) setConnected(value bool) {
 	room.mu.Lock()
-	room.connected = value
+	if !value || !room.closed {
+		room.connected = value
+	}
 	room.mu.Unlock()
 }
 
@@ -383,27 +440,19 @@ func (room *localRoom) agentStatusBody() []byte {
 }
 
 func (room *localRoom) Close(ctx context.Context) error {
-	room.cancel()
-	done := make(chan struct{})
-	go func() {
-		room.group.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-ctx.Done():
-		return ctx.Err()
+	// Cancel setup before acquiring a mutex that setup might still need.
+	if room.cancel != nil {
+		room.cancel()
 	}
-	session := room.currentSession()
-	if session.client == nil {
-		return nil
-	}
-	err := localRequest(ctx, session.client, http.MethodDelete, "/v1/session", nil, session.handle, nil)
-	session.client.CloseIdleConnections()
-	return err
+	room.markFenced(nil)
+	room.finishFence()
+	return room.waitClosed(ctx)
 }
 
 func (room *localRoom) request(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) error {
+	if err := room.closedErr(); err != nil {
+		return err
+	}
 	session := room.currentSession()
 	if session.client == nil || session.handle == "" {
 		return errors.New("Teamup agent session is disconnected")
@@ -425,6 +474,10 @@ func (room *localRoom) request(ctx context.Context, method, path string, body []
 	}
 	room.setConnected(false)
 	if reconnectErr := room.establish(ctx, session.generation, true); reconnectErr != nil {
+		if errors.Is(reconnectErr, errLocalRoomClosed) {
+			cleanup := room.finishFence()
+			return errors.Join(room.closedErr(), fmt.Errorf("request failed before reattach: %v", err), reconnectErr, cleanup)
+		}
 		return fmt.Errorf("%w; reattach failed: %v", err, reconnectErr)
 	}
 	replacement := room.currentSession()
@@ -441,6 +494,9 @@ func (room *localRoom) request(ctx context.Context, method, path string, body []
 }
 
 func reconnectableLocalError(err error) bool {
+	if errors.Is(err, errLocalRoomClosed) || errors.Is(err, localroom.ErrNotEnrolled) || errors.Is(err, localroom.ErrMemberDismissed) || errors.Is(err, localroom.ErrManagedOwned) {
+		return false
+	}
 	var apiError *localAPIError
 	if !errors.As(err, &apiError) {
 		return true
