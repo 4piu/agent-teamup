@@ -75,9 +75,11 @@ are a harness-owned limitation, not covered by Teamup's own group-exit proof.
 ### Messaging
 
 Messages have explicit recipients and channel. To reply, call `send` with
-`reply_to_message_id`; there is no separate reply tool. That revised tool
-surface is model-free tested and awaits live verification after connector
-reinstallation.
+`reply_to_message_id`; there is no separate reply tool. The revised tool
+surface is model-free tested across connectors; a linked reply is live
+verified for Claude BYOC in a disposable room. Other harnesses remain pending
+native verification. After upgrading, regenerate/reinstall existing connectors
+and reload their harness.
 
 Normal uses a supported native route or stays queued in Teamup. Priority tries
 non-interrupting steering first, then proven interruption or queueing. Native
@@ -132,7 +134,7 @@ verification is distinct from real-work dogfooding.
 | Harness / version | Native evidence and remaining limits |
 | --- | --- |
 | **Codex CLI `0.153.4`, `0.154.0`, `0.155.0-alpha.16.3`, `0.160.0`** | Older BYOC/managed checks include explicit reacquire after manager crash on `0.155.0-alpha.16.3`. Current `0.160.0`, `gpt-5.6-luna`/low checks cover spawn, priority steering, Pause/Stop/Resume, Configure, BYOC queue acceptance and same-member exact enrollment/reconnect. Real-core Web UI checks cover a send to the pinned conversation and busy Pause→queued send→Stop→release while retaining identity. Automatic recovery after killing the manager reacquired the same conversation/member; three paused messages became one native input with original texts, IDs and timestamps. Owned sessions/processes were cleaned. **Core-crash recovery and large backlog capacity remain unverified.** |
-| **Claude Code `2.1.281` managed; `2.1.277` / `2.1.278` / `2.1.280` existing chats** | Historical native session/terminal input and managed spawn/release/exact reacquire; current routing is model-free tested. An authenticated Haiku/low check on 2026-10-03 failed with 403 before inference; managed work was not attempted. Disposable Haiku probes succeeded on 2026-10-05 and confirmed the continued-Stop false-idle defect, not the later tool-start fix or current managed acceptance. Current managed follow-up remains pending. |
+| **Claude Code `2.1.281` managed; `2.1.277` / `2.1.278` / `2.1.280` / `2.1.288` existing chats** | Historical native session/terminal input and managed spawn/release/exact reacquire; current routing is model-free tested. An authenticated Haiku/low check on 2026-10-03 failed with 403 before inference; managed work was not attempted. Disposable Haiku probes succeeded on 2026-10-05 and confirmed the continued-Stop false-idle defect, not the later tool-start fix or current managed acceptance. A disposable `2.1.288` Haiku/low BYOC check on 2026-10-05 verified, from room records, an attached member's send, exact resume of the same native session and room member, and a resumed reply linked to its request through `send`'s `reply_to_message_id`. Current managed follow-up remains pending. |
 | **Copilot CLI `1.0.86`** | Current real-core normal delivery, exact successful receipt, separately attributed human-directed reply, spawn/release/exact reacquire and process-group absence/ownership handback. Requested `gpt-5-mini`/low; ACP did not independently report effective settings. Separate task tests retained busy/result correlation after caller departure. Internal Cancel and a supplied 30-second deadline each stopped the exact owned shell child and allowed a normal successor on the same conversation; both responses were `end_turn`, **not `cancelled` acknowledgement**. No live proof of unconfirmed-cancellation cleanup, partial writes or public ACP Pause/Stop. |
 | **OpenCode `2.0.10`** | Historical native queue/steer/interrupt receipts; current routing model-free tested. Automatic managed first launch still needs live verification. |
 
