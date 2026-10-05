@@ -21,10 +21,10 @@ const (
 // QueueSuccessBoundary is the exact success claim advertised by this profile.
 const QueueSuccessBoundary = "Codex durably accepted one queued submission for this exact thread; model execution is not implied."
 
-// MethodEvidence is one delivery method backed by the exact harness profile.
-type MethodEvidence struct {
-	MethodID        string `json:"method_id"`
-	ContractVersion int64  `json:"contract_version"`
+// NativeRoute is one native delivery route recorded in the harness profile
+// evidence. It describes historical evidence, not a sender-selectable method.
+type NativeRoute struct {
+	Route           string `json:"route"`
 	SuccessBoundary string `json:"success_boundary"`
 }
 
@@ -32,16 +32,16 @@ type MethodEvidence struct {
 // adapter. It is static compatibility evidence, not a probe of an installed
 // harness executable.
 type ProfileEvidence struct {
-	AdapterID        string           `json:"adapter_id"`
-	AdapterVersion   string           `json:"adapter_version"`
-	SubjectNamespace string           `json:"subject_namespace"`
-	Harness          string           `json:"harness"`
-	HarnessVersion   string           `json:"harness_version"`
-	Platform         string           `json:"platform"`
-	Surface          string           `json:"surface"`
-	EvidenceStatus   string           `json:"evidence_status"`
-	EvidenceDate     string           `json:"evidence_date"`
-	Methods          []MethodEvidence `json:"methods"`
+	AdapterID        string        `json:"adapter_id"`
+	AdapterVersion   string        `json:"adapter_version"`
+	SubjectNamespace string        `json:"subject_namespace"`
+	Harness          string        `json:"harness"`
+	HarnessVersion   string        `json:"harness_version"`
+	Platform         string        `json:"platform"`
+	Surface          string        `json:"surface"`
+	EvidenceStatus   string        `json:"evidence_status"`
+	EvidenceDate     string        `json:"evidence_date"`
+	NativeRoutes     []NativeRoute `json:"native_routes"`
 }
 
 var profileEvidence = ProfileEvidence{
@@ -54,9 +54,8 @@ var profileEvidence = ProfileEvidence{
 	Surface:          "root conversations",
 	EvidenceStatus:   "passing",
 	EvidenceDate:     "2026-09-20",
-	Methods: []MethodEvidence{{
-		MethodID:        QueueMethodID,
-		ContractVersion: 1,
+	NativeRoutes: []NativeRoute{{
+		Route:           QueueMethodID,
 		SuccessBoundary: QueueSuccessBoundary,
 	}},
 }
@@ -64,7 +63,7 @@ var profileEvidence = ProfileEvidence{
 // Evidence returns an independent copy of the exact supported profile.
 func Evidence() ProfileEvidence {
 	evidence := profileEvidence
-	evidence.Methods = append([]MethodEvidence(nil), profileEvidence.Methods...)
+	evidence.NativeRoutes = append([]NativeRoute(nil), profileEvidence.NativeRoutes...)
 	return evidence
 }
 

@@ -14,13 +14,13 @@ func TestEvidenceReturnsExactIndependentProfile(t *testing.T) {
 		got.Surface != "root conversations" || got.EvidenceStatus != "passing" || got.EvidenceDate != "2026-09-20" {
 		t.Fatalf("unexpected evidence: %#v", got)
 	}
-	if len(got.Methods) != 1 || got.Methods[0].MethodID != QueueMethodID || got.Methods[0].ContractVersion != 1 ||
-		got.Methods[0].SuccessBoundary != "Codex durably accepted one queued submission for this exact thread; model execution is not implied." {
-		t.Fatalf("unexpected methods: %#v", got.Methods)
+	if len(got.NativeRoutes) != 1 || got.NativeRoutes[0].Route != QueueMethodID ||
+		got.NativeRoutes[0].SuccessBoundary != "Codex durably accepted one queued submission for this exact thread; model execution is not implied." {
+		t.Fatalf("unexpected native routes: %#v", got.NativeRoutes)
 	}
-	got.Methods[0].MethodID = "changed"
-	if fresh := Evidence(); fresh.Methods[0].MethodID != QueueMethodID {
-		t.Fatalf("Evidence returned shared method storage: %#v", fresh.Methods)
+	got.NativeRoutes[0].Route = "changed"
+	if fresh := Evidence(); fresh.NativeRoutes[0].Route != QueueMethodID {
+		t.Fatalf("Evidence returned shared route storage: %#v", fresh.NativeRoutes)
 	}
 }
 

@@ -89,6 +89,15 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
 		t.Fatalf("decode diagnostics: %v; output=%q", err, stdout)
 	}
+	// Evidence is presented as native routes, not the removed method catalog.
+	for _, legacy := range []string{`"methods"`, `"method_id"`, `"contract_version"`} {
+		if strings.Contains(stdout, legacy) {
+			t.Fatalf("diagnostics JSON still contains legacy key %s: %s", legacy, stdout)
+		}
+	}
+	if !strings.Contains(stdout, `"native_routes":[{"route":`) {
+		t.Fatalf("diagnostics JSON lacks native_routes[].route: %s", stdout)
+	}
 	if report.SchemaVersion != 1 || report.Operation != "diagnostics" || report.Outcome != "succeeded" ||
 		!report.Project.Detected || report.Project.ProjectID != initialized.Binding.ProjectID {
 		t.Fatalf("report header = %#v", report)
@@ -99,15 +108,15 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		t.Fatalf("connector order = %#v", report.Connectors)
 	}
 	for _, connector := range report.Connectors {
-		expectedMethods := 1
+		expectedRoutes := 1
 		if connector.AdapterID == claude.AdapterID {
-			expectedMethods = 3
+			expectedRoutes = 3
 		}
 		if connector.AdapterID == teamupopencode.AdapterID {
-			expectedMethods = 3
+			expectedRoutes = 3
 		}
 		if connector.InstallState != "installed" ||
-			connector.EvidenceStatus != "passing" || len(connector.Methods) != expectedMethods {
+			connector.EvidenceStatus != "passing" || len(connector.NativeRoutes) != expectedRoutes {
 			t.Fatalf("connector evidence = %#v", connector)
 		}
 	}
@@ -125,18 +134,21 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	for _, expected := range []string{
 		"Teamup diagnostics (schema 1)", "Project: " + initialized.Binding.ProjectID,
 		"teamup.claude/1: install installed",
-		"Claude Code 2.1.278 on linux/amd64", "claude/queue-message v1", "claude/session-message v1", "claude/compatibility-submit v1",
+		"Claude Code 2.1.278 on linux/amd64", "Native route: claude/compatibility-submit —", "Native route: claude/queue-message —", "Native route: claude/session-message —",
 		"teamup.codex/1: install installed",
-		"Codex CLI 0.153.4 on linux/amd64", "codex/queue-message v1",
+		"Codex CLI 0.153.4 on linux/amd64", "Native route: codex/queue-message —",
 		"teamup.copilot/1: install installed",
-		"GitHub Copilot CLI 1.0.86 on linux/amd64", "copilot/enqueue-message v1",
+		"GitHub Copilot CLI 1.0.86 on linux/amd64", "Native route: copilot/enqueue-message —",
 		"teamup.opencode/1: install installed",
 		"OpenCode 2.0.10 on linux/amd64", "persistent root-session project plugin",
-		"opencode/queue-message v1", "opencode/steer-message v1", "opencode/interrupt-and-steer v1",
+		"Native route: opencode/interrupt-and-steer —", "Native route: opencode/queue-message —", "Native route: opencode/steer-message —",
 	} {
 		if !strings.Contains(human, expected) {
 			t.Fatalf("human output missing %q: %q", expected, human)
 		}
+	}
+	if strings.Contains(human, "Method:") || strings.Contains(human, " v1 —") {
+		t.Fatalf("human output still uses method-catalog wording: %q", human)
 	}
 	if strings.Contains(human, root) || strings.Contains(human, configRoot) {
 		t.Fatalf("human output exposed a local path: %q", human)

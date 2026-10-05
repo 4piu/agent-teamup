@@ -143,9 +143,9 @@ func assertClaudeDiagnosticState(t *testing.T, output, installState string) {
 			AdapterID      string `json:"adapter_id"`
 			InstallState   string `json:"install_state"`
 			EvidenceStatus string `json:"evidence_status"`
-			Methods        []struct {
-				MethodID string `json:"method_id"`
-			} `json:"methods"`
+			NativeRoutes   []struct {
+				Route string `json:"route"`
+			} `json:"native_routes"`
 		} `json:"connectors"`
 	}
 	if err := json.Unmarshal([]byte(output), &report); err != nil {
@@ -156,9 +156,9 @@ func assertClaudeDiagnosticState(t *testing.T, output, installState string) {
 			continue
 		}
 		if connector.InstallState != installState ||
-			connector.EvidenceStatus != "passing" || len(connector.Methods) != 3 ||
-			connector.Methods[0].MethodID != claude.CompatibilityMethodID || connector.Methods[1].MethodID != claude.QueueMethodID ||
-			connector.Methods[2].MethodID != claude.SessionMessageMethodID {
+			connector.EvidenceStatus != "passing" || len(connector.NativeRoutes) != 3 ||
+			connector.NativeRoutes[0].Route != claude.CompatibilityMethodID || connector.NativeRoutes[1].Route != claude.QueueMethodID ||
+			connector.NativeRoutes[2].Route != claude.SessionMessageMethodID {
 			t.Fatalf("Claude diagnostics = %+v", connector)
 		}
 		return

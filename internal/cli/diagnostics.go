@@ -33,22 +33,21 @@ type diagnosticsProject struct {
 }
 
 type diagnosticsConnector struct {
-	AdapterID        string              `json:"adapter_id"`
-	AdapterVersion   string              `json:"adapter_version"`
-	SubjectNamespace string              `json:"subject_namespace"`
-	Harness          string              `json:"harness"`
-	HarnessVersion   string              `json:"harness_version"`
-	Platform         string              `json:"platform"`
-	Surface          string              `json:"surface"`
-	EvidenceStatus   string              `json:"evidence_status"`
-	EvidenceDate     string              `json:"evidence_date"`
-	InstallState     string              `json:"install_state"`
-	Methods          []diagnosticsMethod `json:"methods"`
+	AdapterID        string             `json:"adapter_id"`
+	AdapterVersion   string             `json:"adapter_version"`
+	SubjectNamespace string             `json:"subject_namespace"`
+	Harness          string             `json:"harness"`
+	HarnessVersion   string             `json:"harness_version"`
+	Platform         string             `json:"platform"`
+	Surface          string             `json:"surface"`
+	EvidenceStatus   string             `json:"evidence_status"`
+	EvidenceDate     string             `json:"evidence_date"`
+	InstallState     string             `json:"install_state"`
+	NativeRoutes     []diagnosticsRoute `json:"native_routes"`
 }
 
-type diagnosticsMethod struct {
-	MethodID        string `json:"method_id"`
-	ContractVersion int64  `json:"contract_version"`
+type diagnosticsRoute struct {
+	Route           string `json:"route"`
 	SuccessBoundary string `json:"success_boundary"`
 }
 
@@ -108,60 +107,55 @@ func collectDiagnostics(ctx context.Context, start string) (diagnosticsReport, b
 }
 
 func claudeDiagnostics(profile claude.ProfileEvidence) diagnosticsConnector {
-	methods := make([]diagnosticsMethod, len(profile.Methods))
-	for index, method := range profile.Methods {
-		methods[index] = diagnosticsMethod(method)
+	routes := make([]diagnosticsRoute, len(profile.NativeRoutes))
+	for index, route := range profile.NativeRoutes {
+		routes[index] = diagnosticsRoute(route)
 	}
 	return newDiagnosticsConnector(profile.AdapterID, profile.AdapterVersion, profile.SubjectNamespace,
 		profile.Harness, profile.HarnessVersion, profile.Platform, profile.Surface,
-		profile.EvidenceStatus, profile.EvidenceDate, methods)
+		profile.EvidenceStatus, profile.EvidenceDate, routes)
 }
 
 func codexDiagnostics(profile codex.ProfileEvidence) diagnosticsConnector {
-	methods := make([]diagnosticsMethod, len(profile.Methods))
-	for index, method := range profile.Methods {
-		methods[index] = diagnosticsMethod(method)
+	routes := make([]diagnosticsRoute, len(profile.NativeRoutes))
+	for index, route := range profile.NativeRoutes {
+		routes[index] = diagnosticsRoute(route)
 	}
 	return newDiagnosticsConnector(profile.AdapterID, profile.AdapterVersion, profile.SubjectNamespace,
 		profile.Harness, profile.HarnessVersion, profile.Platform, profile.Surface,
-		profile.EvidenceStatus, profile.EvidenceDate, methods)
+		profile.EvidenceStatus, profile.EvidenceDate, routes)
 }
 
 func copilotDiagnostics(profile copilot.ProfileEvidence) diagnosticsConnector {
-	methods := make([]diagnosticsMethod, len(profile.Methods))
-	for index, method := range profile.Methods {
-		methods[index] = diagnosticsMethod(method)
+	routes := make([]diagnosticsRoute, len(profile.NativeRoutes))
+	for index, route := range profile.NativeRoutes {
+		routes[index] = diagnosticsRoute(route)
 	}
 	return newDiagnosticsConnector(profile.AdapterID, profile.AdapterVersion, profile.SubjectNamespace,
 		profile.Harness, profile.HarnessVersion, profile.Platform, profile.Surface,
-		profile.EvidenceStatus, profile.EvidenceDate, methods)
+		profile.EvidenceStatus, profile.EvidenceDate, routes)
 }
 
 func opencodeDiagnostics(profile teamupopencode.ProfileEvidence) diagnosticsConnector {
-	methods := make([]diagnosticsMethod, len(profile.Methods))
-	for index, method := range profile.Methods {
-		methods[index] = diagnosticsMethod(method)
+	routes := make([]diagnosticsRoute, len(profile.NativeRoutes))
+	for index, route := range profile.NativeRoutes {
+		routes[index] = diagnosticsRoute(route)
 	}
 	return newDiagnosticsConnector(profile.AdapterID, profile.AdapterVersion, profile.SubjectNamespace,
 		profile.Harness, profile.HarnessVersion, profile.Platform, profile.Surface,
-		profile.EvidenceStatus, profile.EvidenceDate, methods)
+		profile.EvidenceStatus, profile.EvidenceDate, routes)
 }
 
 func newDiagnosticsConnector(adapterID, adapterVersion, subjectNamespace, harness,
 	harnessVersion, platform, surface, evidenceStatus, evidenceDate string,
-	methods []diagnosticsMethod,
+	routes []diagnosticsRoute,
 ) diagnosticsConnector {
-	sort.Slice(methods, func(left, right int) bool {
-		if methods[left].MethodID != methods[right].MethodID {
-			return methods[left].MethodID < methods[right].MethodID
-		}
-		return methods[left].ContractVersion < methods[right].ContractVersion
-	})
+	sort.Slice(routes, func(left, right int) bool { return routes[left].Route < routes[right].Route })
 	return diagnosticsConnector{
 		AdapterID: adapterID, AdapterVersion: adapterVersion, SubjectNamespace: subjectNamespace,
 		Harness: harness, HarnessVersion: harnessVersion, Platform: platform, Surface: surface,
 		EvidenceStatus: evidenceStatus, EvidenceDate: evidenceDate,
-		InstallState: "unknown", Methods: methods,
+		InstallState: "unknown", NativeRoutes: routes,
 	}
 }
 
@@ -190,9 +184,8 @@ func writeDiagnostics(output io.Writer, report diagnosticsReport, jsonOutput boo
 			_, _ = fmt.Fprintf(&text, "  Profile: %s %s on %s; %s evidence dated %s; %s\n",
 				connector.Harness, connector.HarnessVersion, connector.Platform, connector.EvidenceStatus,
 				connector.EvidenceDate, connector.Surface)
-			for _, method := range connector.Methods {
-				_, _ = fmt.Fprintf(&text, "  Method: %s v%d — %s\n", method.MethodID,
-					method.ContractVersion, method.SuccessBoundary)
+			for _, route := range connector.NativeRoutes {
+				_, _ = fmt.Fprintf(&text, "  Native route: %s — %s\n", route.Route, route.SuccessBoundary)
 			}
 		}
 		data = []byte(text.String())
