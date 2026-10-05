@@ -43,15 +43,13 @@ type Clock interface {
 }
 
 type Config struct {
-	Clock                      Clock
-	RateClock                  Clock
-	Entropy                    io.Reader
-	Limits                     Limits
-	RateLimits                 RateLimits
-	Live                       LiveConfig
-	DeliveryListAfterWatermark func()
-	SendWaitTimeout            time.Duration
-	MessageReadAfterEnvelope   func()
+	Clock           Clock
+	RateClock       Clock
+	Entropy         io.Reader
+	Limits          Limits
+	RateLimits      RateLimits
+	Live            LiveConfig
+	SendWaitTimeout time.Duration
 }
 
 const (

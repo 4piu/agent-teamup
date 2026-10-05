@@ -148,7 +148,9 @@ func TestCompoundHistoryReadVersusDeleteUsesOneSnapshot(t *testing.T) {
 			reached := make(chan struct{})
 			release := make(chan struct{})
 			var once sync.Once
-			room := newRoomFixtureWithConfig(t, Config{MessageReadAfterEnvelope: func() { once.Do(func() { close(reached); <-release }) }})
+			room := newRoomFixtureWithConfig(t, Config{})
+			// Set before any request goroutine exists; only request paths read it.
+			room.repo.messageReadAfterEnvelope = func() { once.Do(func() { close(reached); <-release }) }
 			channel, err := room.repo.CreateChannel(room.ctx, room.actor, "coherent", "Delete", "")
 			if err != nil {
 				t.Fatal(err)

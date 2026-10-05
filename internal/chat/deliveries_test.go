@@ -90,12 +90,14 @@ func TestDeliveryListUsesCapturedWatermarkSnapshot(t *testing.T) {
 	reached := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
-	room := newRoomFixtureWithConfig(t, Config{DeliveryListAfterWatermark: func() {
+	room := newRoomFixtureWithConfig(t, Config{})
+	// Set before any request goroutine exists; only request paths read it.
+	room.repo.deliveryListAfterWatermark = func() {
 		once.Do(func() {
 			close(reached)
 			<-release
 		})
-	}})
+	}
 	recipient := mustAttachAgent(t, room, "delivery-watermark")
 	mustPublishReadyAgent(t, room, recipient)
 	first := sendDeliveryMessage(t, room, recipient.Member.ID, "watermark-one")

@@ -93,12 +93,10 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 		store: store, sessions: sessions, clock: config.Clock, rateClock: config.RateClock,
 		entropy: config.Entropy, limits: config.Limits,
 		live: live, pendingTerminals: make(map[string]session.Session),
-		deliveryListAfterWatermark: config.DeliveryListAfterWatermark,
-		rates:                      newCommandRateLimiter(config.RateLimits),
-		executionChanged:           make(chan struct{}, 1),
-		deletingChannels:           make(map[string]struct{}),
-		sendWaitTimeout:            config.SendWaitTimeout,
-		messageReadAfterEnvelope:   config.MessageReadAfterEnvelope,
+		rates:            newCommandRateLimiter(config.RateLimits),
+		executionChanged: make(chan struct{}, 1),
+		deletingChannels: make(map[string]struct{}),
+		sendWaitTimeout:  config.SendWaitTimeout,
 	}
 	if err := repository.reconcileStartup(ctx); err != nil {
 		return nil, err
