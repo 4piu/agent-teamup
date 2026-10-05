@@ -142,8 +142,7 @@ func TestBYOCConnectorUsesFencedIdentityWithoutReadGate(t *testing.T) {
 		}
 	}
 
-	// MCP initialization binds the member early, and there is no
-	// read-before-mutate gate: a first send succeeds on the same binding.
+	// There is no read-before-mutate gate: a first send attaches and succeeds.
 	connector.earlyWG.Wait()
 	if mutation := callTool(t, client, "send", sendArguments("before any read")); mutation.IsError || factoryCalls != 1 {
 		t.Fatalf("first send without a prior read = %+v, factory calls = %d", mutation, factoryCalls)

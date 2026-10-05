@@ -38,9 +38,7 @@ does not make Teamup own their processes.
   and idle at Stop. If another Stop hook forces continuation, status may stay
   idle until a tool starts, or throughout a text-only continuation. Idle-only
   tmux compatibility input can be submitted during that window. The new
-  tool-start signal is model-free tested, not yet live verified. A Claude
-  BYOC member also joins when MCP initialization completes rather than on
-  first use; this is model-free tested, not yet live verified.
+  tool-start signal is model-free tested, not yet live verified.
 
 Activity is an observation, not proof that an agent has read a queued message.
 Managed Codex also publishes activity from native observations.

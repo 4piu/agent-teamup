@@ -172,26 +172,12 @@ func (connector *Connector) NewServer() *mcp.Server {
 		Instructions: instructions,
 		Capabilities: &mcp.ServerCapabilities{},
 	}
-	if connector.byoc {
-		// MCP initialization completes at the legacy initialized notification,
-		// or at a successful server/discover for stateless protocol versions,
-		// which have no initialize handshake. Either starts the single early
-		// bind. The pinned session ID is already trusted; nothing from the
-		// request is read, and the room lives under the connector.
-		options.InitializedHandler = func(context.Context, *mcp.InitializedRequest) { connector.startEarlyBind() }
-	}
+	// Temporary (P1b): no attachment at MCP initialization. Early binding
+	// enrolled every fresh chat, including one immediately abandoned by an
+	// in-process /resume; the owner chose deliberate enrollment instead. The
+	// BYOC redesign (P3) decides how enrolled conversations reattach;
+	// startEarlyBind/earlyBind stay unwired until then.
 	server := mcp.NewServer(&mcp.Implementation{Name: "teamup-claude", Version: AdapterVersion}, options)
-	if connector.byoc {
-		server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
-			return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
-				result, err := next(ctx, method, request)
-				if err == nil && method == "server/discover" {
-					connector.startEarlyBind()
-				}
-				return result, err
-			}
-		})
-	}
 	mcp.AddTool(server, &mcp.Tool{Name: "attach", Description: attachDescription}, connector.attach)
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: statusDescription}, connector.status)
 	if connector.byoc {

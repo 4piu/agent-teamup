@@ -254,8 +254,26 @@ func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
 		t.Fatalf("Teamup MCP tools = %v, want %s; scan=%v stderr=%s", names, want, scanner.Err(), stderr.String())
 	}
 
-	// MCP initialization alone, with no Teamup tool call, makes the member
-	// present and the on-demand server running.
+	// P1b containment: MCP initialization alone enrolls nothing. Listing the
+	// room through the CLI must show no agent member.
+	if _, err := decodeLiveRoster(
+		[]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
+		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false); err != nil {
+		t.Fatalf("initialization alone enrolled a member: %v; stderr=%s", err, stderr.String())
+	}
+	// The first Teamup tool call attaches the member.
+	write(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{}}}`)
+	for scanner.Scan() {
+		var response struct {
+			ID int `json:"id"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &response) == nil && response.ID == 3 {
+			if strings.Contains(scanner.Text(), `"isError":true`) {
+				t.Fatalf("first status = %s", scanner.Text())
+			}
+			break
+		}
+	}
 	waitForLiveRoster(t, harness, projectPath, true, stderr)
 	// An attached connector's heartbeat reattaches after an explicit down,
 	// restarting the on-demand server.

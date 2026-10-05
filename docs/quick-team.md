@@ -117,9 +117,8 @@ reinstall it and reload the harness MCP or extension.
 ## 3. Attach conversations
 
 Start or resume the harness normally from this project. Claude's project MCP
-process receives the harness-owned session UUID and joins the room when MCP
-initialization completes, so the member is present before first use; its
-activity stays unknown until a native lifecycle observation. Codex attaches
+process receives the harness-owned session UUID and attaches on the agent's
+first room-tool call or activity hook. Codex attaches
 the root thread through its project MCP server and SessionStart hook. If a
 resume races or does not invoke that hook, the first Teamup tool call performs
 the same safe lazy attachment. Copilot attaches the foreground root session

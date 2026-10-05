@@ -54,29 +54,27 @@ func connectorState(connector *Connector) (room Room, onboarded, pumping bool) {
 	return connector.room, connector.onboarded, connector.deliver != nil
 }
 
-func TestBYOCInitializedBindsOnce(t *testing.T) {
-	factory := &countingFactory{room: byocRoom(), entered: make(chan struct{}, 4)}
+// P1b containment: MCP initialization alone never enrolls a fresh chat; the
+// first Teamup tool attaches, as before C1.
+func TestBYOCInitializationDoesNotEnroll(t *testing.T) {
+	factory := &countingFactory{room: byocRoom()}
 	connector, err := NewBYOCConnector(context.Background(), testSessionID, factory.build)
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := connectTestMCP(t, connector) // sends notifications/initialized
-	select {
-	case <-factory.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("initialized did not start an early bind")
+	client := connectTestMCP(t, connector)
+	// A full request round trip orders after initialization completes.
+	if _, err := client.ListTools(context.Background(), nil); err != nil {
+		t.Fatal(err)
 	}
-	connector.earlyWG.Wait()
-	if room, onboarded, pumping := connectorState(connector); room == nil || onboarded || pumping {
-		t.Fatalf("early bind state: room=%v onboarded=%v pumping=%v", room != nil, onboarded, pumping)
+	if calls := factory.count(); calls != 0 {
+		t.Fatalf("initialization enrolled a fresh chat: %d factory calls", calls)
 	}
-	connector.startEarlyBind() // a repeated initialized notification
-	connector.earlyWG.Wait()
 	if result := callTool(t, client, "status", map[string]any{}); result.IsError {
-		t.Fatalf("first status after early bind = %+v", result)
+		t.Fatalf("first status = %+v", result)
 	}
 	if calls := factory.count(); calls != 1 {
-		t.Fatalf("factory calls = %d, want 1", calls)
+		t.Fatalf("first tool factory calls = %d, want 1", calls)
 	}
 }
 
