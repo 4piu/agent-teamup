@@ -28,7 +28,32 @@ const (
 	SessionMessageMethodID = "claude/session-message"
 	CompatibilityMethodID  = "claude/compatibility-submit"
 	closeTimeout           = 10 * time.Second
+	// refusalTTL bounds how long a definite enrollment refusal is reused
+	// without asking the server again, so lifecycle hooks of an unjoined chat
+	// neither error repeatedly nor restart the on-demand server on every event.
+	refusalTTL = 30 * time.Second
 )
+
+// fencedRoom is the optional localroom signal that a room closed itself after
+// a terminal attachment outcome (not enrolled, dismissed, managed).
+type fencedRoom interface {
+	Fenced() <-chan struct{}
+	TerminalCause() error
+}
+
+// enrollmentRefusal reports whether err is a definite terminal attachment
+// outcome, and explains it for the model and the human.
+func enrollmentRefusal(err error) (error, bool) {
+	switch {
+	case errors.Is(err, localroom.ErrNotEnrolled):
+		return fmt.Errorf("this Claude conversation has not joined the Teamup room; joining Claude conversations is not available in this version yet, so room tools stay unavailable here (%w)", err), true
+	case errors.Is(err, localroom.ErrMemberDismissed):
+		return fmt.Errorf("this Claude conversation's Teamup member was dismissed; it can return when an operator restores it or through an explicit join, and this version has no Claude join yet (%w)", err), true
+	case errors.Is(err, localroom.ErrManagedOwned):
+		return fmt.Errorf("this Claude conversation's Teamup member is under managed control; BYOC tools cannot use it (%w)", err), true
+	}
+	return err, false
+}
 
 type Room interface {
 	Attachment() connectorchat.Attachment
@@ -63,6 +88,16 @@ type Connector struct {
 	deliver        context.CancelFunc
 	deliverWG      sync.WaitGroup
 	byoc           bool
+	// pumpDone closes when the current pump's goroutine exits. A pump retired
+	// by a terminal fence must finish before another may start.
+	pumpDone chan struct{}
+	// refusal caches a definite enrollment refusal until refusalUntil.
+	refusal      error
+	refusalUntil time.Time
+	// roomStop ends the current room's fence watcher when the room is
+	// detached; watchWG tracks those watchers for teardown.
+	roomStop chan struct{}
+	watchWG  sync.WaitGroup
 
 	// BYOC only: setup is cancelled by Close before it waits for mu, so an
 	// in-flight bind cannot hold shutdown behind its network setup. A bound
@@ -220,19 +255,30 @@ func (connector *Connector) attach(_ context.Context, _ *mcp.CallToolRequest, in
 		return nil, attachOutput{}, err
 	}
 	attachment := room.Attachment()
+	if attachment.NativeSubject != connector.expectedSubject || attachment.MemberID == "" {
+		return nil, attachOutput{}, errors.New("Teamup room returned mismatched Claude identity")
+	}
+	if err = connector.startDeliveries(room); err != nil {
+		return nil, attachOutput{}, connector.abandonUnpumped(room, err)
+	}
+	if err = connector.commitAttachment(room); err != nil {
+		return nil, attachOutput{}, err
+	}
+	// Present and consume the initial instructions only on success, so a
+	// failed attach leaves them for the next successful result.
 	if initial, ok := room.(interface {
 		AcknowledgeInitialInstructions() connectorchat.Attachment
 	}); ok {
 		attachment = initial.AcknowledgeInitialInstructions()
 	}
-	if attachment.NativeSubject != connector.expectedSubject || attachment.MemberID == "" {
-		return nil, attachOutput{}, errors.New("Teamup room returned mismatched Claude identity")
-	}
-	if err = connector.startDeliveries(room); err != nil {
-		return nil, attachOutput{}, err
-	}
-	if err = connector.commitAttachment(room); err != nil {
-		return nil, attachOutput{}, err
+	// Close or a conversation switch may have detached the room during
+	// presentation; both end this process's attachment, so the consumed
+	// instructions have no later result to belong to.
+	connector.mu.Lock()
+	current := !connector.closed && !connector.stale && connector.room == room
+	connector.mu.Unlock()
+	if !current {
+		return nil, attachOutput{}, errors.New("Teamup room was detached before it could be used")
 	}
 	return nil, attachOutput{
 		Attached: true, MemberID: attachment.MemberID, NativeSubject: attachment.NativeSubject,
@@ -333,6 +379,12 @@ func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolReq
 		connector.receiptDriver.SetIdle(status.Status == "idle")
 	}
 	room, err := connector.bind()
+	if _, refused := enrollmentRefusal(err); refused {
+		// A lifecycle hook of a conversation that has not joined (or was
+		// dismissed) is not an error: Claude must not report a hook failure on
+		// every event. Ordinary room tools carry the explanation instead.
+		return nil, sessionEventOutput{Observed: false, Root: true}, nil
+	}
 	if err != nil {
 		return nil, sessionEventOutput{}, err
 	}
@@ -342,7 +394,7 @@ func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolReq
 	// initial instructions meant for the first ordinary tool result.
 	if connector.receiptDriver != nil {
 		if err := connector.startDeliveries(room); err != nil {
-			return nil, sessionEventOutput{}, err
+			return nil, sessionEventOutput{}, connector.abandonUnpumped(room, err)
 		}
 	}
 	updater, ok := room.(interface {
@@ -461,14 +513,42 @@ func (connector *Connector) startDeliveries(room Room) error {
 	if connector.deliver != nil {
 		return nil
 	}
+	if connector.pumpDone != nil {
+		select {
+		case <-connector.pumpDone:
+		default:
+			return errors.New("the previous Teamup delivery is still stopping; try again shortly")
+		}
+	}
 	deliveryCtx, cancel := context.WithCancel(connector.ctx)
+	pumpDone := make(chan struct{})
 	connector.deliver = cancel
+	connector.pumpDone = pumpDone
 	connector.deliverWG.Add(1)
 	go func() {
 		defer connector.deliverWG.Done()
+		defer close(pumpDone)
 		pump.Run(deliveryCtx)
 	}()
 	return nil
+}
+
+// retireFenced retires a room that fenced itself after a terminal attachment
+// outcome, whether or not it has a pump, so the next use re-asks the server
+// (and reports the refusal) instead of using a dead room. The pump drains
+// through deliverWG; startDeliveries refuses a new pump until it has exited.
+func (connector *Connector) retireFenced(room Room, cause error) {
+	connector.mu.Lock()
+	if connector.room != room {
+		connector.mu.Unlock()
+		return
+	}
+	if cause == nil {
+		cause = errors.New("Teamup room was closed")
+	}
+	deliver, _ := connector.detachFencedLocked(room, cause)
+	connector.mu.Unlock()
+	connector.finishRetire(room, deliver)
 }
 
 func (connector *Connector) roomSnapshot(ctx context.Context, _ *mcp.CallToolRequest, _ connectorchat.EmptyInput) (*mcp.CallToolResult, any, error) {
@@ -535,12 +615,30 @@ func (connector *Connector) bind() (Room, error) {
 		return nil, errors.New("Claude conversation changed; reload Teamup MCP or restart Claude")
 	}
 	if connector.room != nil {
+		if fenced := fenceCause(connector.room); fenced != nil {
+			room := connector.room
+			deliver, explained := connector.detachFencedLocked(room, fenced)
+			connector.watchWG.Add(1)
+			go func() {
+				defer connector.watchWG.Done()
+				connector.finishRetire(room, deliver)
+			}()
+			return nil, explained
+		}
 		return connector.room, nil
 	}
+	if connector.refusal != nil && time.Now().Before(connector.refusalUntil) {
+		return nil, connector.refusal
+	}
 	room, err := connector.factory(connector.factoryContext(), connector.expectedSubject)
+	if explained, refused := enrollmentRefusal(err); refused {
+		connector.refusal, connector.refusalUntil = explained, time.Now().Add(refusalTTL)
+		return nil, explained
+	}
 	if err != nil {
 		return nil, err
 	}
+	connector.refusal = nil
 	if room == nil {
 		return nil, errors.New("Teamup room factory returned no room")
 	}
@@ -552,7 +650,110 @@ func (connector *Connector) bind() (Room, error) {
 		return nil, errors.New("Teamup room returned mismatched Claude identity")
 	}
 	connector.room = room
+	connector.watchFence(room)
 	return room, nil
+}
+
+// fenceCause reports a room that has fenced itself (nil if not fenced or not
+// a fencing room). A fenced room is never reused or reported ready.
+func fenceCause(room Room) error {
+	fenced, ok := room.(fencedRoom)
+	if !ok {
+		return nil
+	}
+	select {
+	case <-fenced.Fenced():
+		if cause := fenced.TerminalCause(); cause != nil {
+			return cause
+		}
+		return errors.New("Teamup room was closed")
+	default:
+		return nil
+	}
+}
+
+// watchFence runs for the attachment's lifetime, independent of any pump:
+// when the room fences itself it is retired. Callers hold mu.
+func (connector *Connector) watchFence(room Room) {
+	fenced, ok := room.(fencedRoom)
+	if !ok {
+		return
+	}
+	stop := make(chan struct{})
+	connector.roomStop = stop
+	connector.watchWG.Add(1)
+	go func() {
+		defer connector.watchWG.Done()
+		select {
+		case <-stop:
+		case <-fenced.Fenced():
+			connector.retireFenced(room, fenced.TerminalCause())
+		}
+	}()
+}
+
+// detachFencedLocked detaches room if it is still current, stops its watcher,
+// caches the explained refusal and returns the pump cancel to call outside mu.
+func (connector *Connector) detachFencedLocked(room Room, cause error) (context.CancelFunc, error) {
+	explained, refused := enrollmentRefusal(cause)
+	// An old room's callback may report its own failure, but it never changes
+	// the current attachment's state or cache.
+	if connector.room != room {
+		return nil, explained
+	}
+	if refused {
+		connector.refusal, connector.refusalUntil = explained, time.Now().Add(refusalTTL)
+	}
+	deliver := connector.deliver
+	connector.room = nil
+	connector.deliver = nil
+	connector.onboarded = false
+	if connector.roomStop != nil {
+		close(connector.roomStop)
+		connector.roomStop = nil
+	}
+	return deliver, explained
+}
+
+// finishRetire cancels the retired room's pump and closes the room under its
+// own bound, outside mu. It never waits on deliverWG.
+func (connector *Connector) finishRetire(room Room, deliver context.CancelFunc) {
+	if deliver != nil {
+		deliver()
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+	err := room.Close(cleanupCtx)
+	cancel()
+	if err != nil && connector.diagnostics != nil {
+		_, _ = fmt.Fprintf(connector.diagnostics, "teamup: cleanup after the Teamup room closed itself failed: %s\n", strings.Join(strings.Fields(err.Error()), " "))
+	}
+}
+
+// abandonUnpumped detaches and closes a new attachment whose required pump
+// failed to start, unless another path has since installed its pump, so the
+// core never holds presence for an attachment that cannot deliver. It keeps
+// the original error and reports a cleanup failure with it.
+func (connector *Connector) abandonUnpumped(room Room, cause error) error {
+	connector.mu.Lock()
+	detach := connector.room == room && connector.deliver == nil
+	if detach {
+		connector.room = nil
+		connector.onboarded = false
+		if connector.roomStop != nil {
+			close(connector.roomStop)
+			connector.roomStop = nil
+		}
+	}
+	connector.mu.Unlock()
+	if !detach {
+		return cause
+	}
+	closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+	defer cancel()
+	if err := room.Close(closeCtx); err != nil {
+		return errors.Join(cause, fmt.Errorf("closing the undeliverable Teamup attachment failed: %w", err))
+	}
+	return cause
 }
 
 func (connector *Connector) boundRoom() (Room, error) {
@@ -590,7 +791,7 @@ func (connector *Connector) readyBYOC() (Room, error) {
 		return nil, err
 	}
 	if err = connector.startDeliveries(room); err != nil {
-		return nil, err
+		return nil, connector.abandonUnpumped(room, err)
 	}
 	if err = connector.commitAttachment(room); err != nil {
 		return nil, err
@@ -604,10 +805,17 @@ func (connector *Connector) readyBYOC() (Room, error) {
 // manager-fenced attachment here.
 func (connector *Connector) commitAttachment(room Room) error {
 	connector.mu.Lock()
-	defer connector.mu.Unlock()
 	if connector.closed || connector.stale || connector.room != room {
+		connector.mu.Unlock()
 		return errors.New("Teamup room was detached before it could be used")
 	}
+	if cause := fenceCause(room); cause != nil {
+		deliver, explained := connector.detachFencedLocked(room, cause)
+		connector.mu.Unlock()
+		connector.finishRetire(room, deliver)
+		return explained
+	}
+	defer connector.mu.Unlock()
 	if !connector.byoc {
 		connector.onboarded = true
 	}
@@ -709,6 +917,10 @@ func (connector *Connector) teardown(ctx context.Context, stale bool) error {
 	connector.mu.Lock()
 	room := connector.room
 	deliver := connector.deliver
+	if connector.roomStop != nil {
+		close(connector.roomStop)
+		connector.roomStop = nil
+	}
 	connector.room = nil
 	connector.onboarded = false
 	connector.deliver = nil
@@ -731,6 +943,7 @@ func (connector *Connector) teardown(ctx context.Context, stale bool) error {
 	go func() {
 		connector.deliverWG.Wait()
 		connector.earlyWG.Wait()
+		connector.watchWG.Wait()
 		close(done)
 	}()
 	select {

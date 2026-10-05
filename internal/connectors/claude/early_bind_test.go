@@ -384,8 +384,8 @@ func (log *lockedLog) String() string {
 	return log.buffer.String()
 }
 
-// ackBlockingRoom blocks AcknowledgeInitialInstructions, which onboarding and
-// explicit attach call after bind and before their final commit.
+// ackBlockingRoom blocks AcknowledgeInitialInstructions, which explicit attach
+// calls after its readiness commit and before its final currency check.
 type ackBlockingRoom struct {
 	*fakeRoom
 	entered chan struct{}
