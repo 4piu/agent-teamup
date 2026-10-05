@@ -32,6 +32,9 @@ const (
 type AgentBootstrapPolicy interface {
 	AuthorizeAgentBootstrap(context.Context, AgentBootstrapRequest) error
 	AdmitAgentBootstrap(context.Context, AgentBootstrapRequest, func() (chat.AgentAttachment, error)) (chat.AgentAttachment, error)
+	// AdmitAgentEnrollment runs an explicit BYOC join under the same admission
+	// barrier. It must deny managed adapter tuples before enroll runs.
+	AdmitAgentEnrollment(context.Context, AgentBootstrapRequest, func() error) error
 }
 
 type AgentBootstrapPolicyFunc func(context.Context, AgentBootstrapRequest) error
@@ -47,6 +50,13 @@ func (f AgentBootstrapPolicyFunc) AdmitAgentBootstrap(ctx context.Context, reque
 	return issue()
 }
 
+func (f AgentBootstrapPolicyFunc) AdmitAgentEnrollment(ctx context.Context, request AgentBootstrapRequest, enroll func() error) error {
+	if err := f(ctx, request); err != nil {
+		return err
+	}
+	return enroll()
+}
+
 // DenyAgentBootstrap is the production default until connector configuration
 // supplies a policy implementation.
 type DenyAgentBootstrap struct{}
@@ -57,6 +67,10 @@ func (DenyAgentBootstrap) AuthorizeAgentBootstrap(context.Context, AgentBootstra
 
 func (DenyAgentBootstrap) AdmitAgentBootstrap(context.Context, AgentBootstrapRequest, func() (chat.AgentAttachment, error)) (chat.AgentAttachment, error) {
 	return chat.AgentAttachment{}, chat.ErrForbidden
+}
+
+func (DenyAgentBootstrap) AdmitAgentEnrollment(context.Context, AgentBootstrapRequest, func() error) error {
+	return chat.ErrForbidden
 }
 
 type Config struct {
@@ -185,6 +199,7 @@ func (server *Server) endStream() {
 func (server *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sessions/operator", server.operatorBootstrap)
 	mux.HandleFunc("POST /v1/sessions/agent", server.agentBootstrapHandler)
+	mux.HandleFunc("POST /v1/sessions/agent:join", server.agentJoinHandler)
 	mux.HandleFunc("POST /v1/managed/control-owners:inspect", server.inspectManagedControl)
 	mux.HandleFunc("POST /v1/managed/control-owners:claim", server.claimManagedControl)
 	mux.HandleFunc("POST /v1/managed/control-owners:release", server.releaseManagedControl)
@@ -576,12 +591,17 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 	issueAttempted := false
 	attachment, err := server.agentBootstrap.AdmitAgentBootstrap(request.Context(), body, func() (chat.AgentAttachment, error) {
 		issueAttempted = true
-		return server.repository.IssueAgentSession(request.Context(), chat.AgentSessionRequest{
+		sessionRequest := chat.AgentSessionRequest{
 			Subject:     chat.AgentSubject{Namespace: body.SubjectNamespace, Value: body.SubjectValue},
 			DisplayName: body.DisplayName, Description: body.Description,
 			AdapterID: body.AdapterID, AdapterVersion: body.AdapterVersion,
 			ManagedOwner: managedOwner,
-		})
+		}
+		if managedOwner == nil {
+			// BYOC bootstrap only reattaches an enrolled member; it never enrolls.
+			return server.repository.ReattachAgentSession(request.Context(), sessionRequest)
+		}
+		return server.repository.IssueAgentSession(request.Context(), sessionRequest)
 	})
 	if err != nil {
 		if !issueAttempted && !errors.Is(err, chat.ErrForbidden) {
@@ -602,6 +622,72 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 	}
 	server.onPresenceChanged()
 	writeJSON(writer, http.StatusCreated, response)
+}
+
+type agentJoinRequest struct {
+	AdapterID        string `json:"adapter_id"`
+	AdapterVersion   string `json:"adapter_version"`
+	SubjectNamespace string `json:"subject_namespace"`
+	SubjectValue     string `json:"subject_value"`
+	DisplayName      string `json:"display_name"`
+	Description      string `json:"description,omitempty"`
+	IdempotencyKey   string `json:"idempotency_key"`
+}
+
+type agentJoinResponse struct {
+	Outcome            string         `json:"outcome"`
+	Replayed           bool           `json:"replayed"`
+	Member             memberDocument `json:"member"`
+	EnrollmentRevision int64          `json:"enrollment_revision"`
+}
+
+// agentJoinHandler records an explicit BYOC enrollment. It never issues a
+// session or returns a bearer handle; the connector then reattaches through
+// the ordinary bootstrap route.
+func (server *Server) agentJoinHandler(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	if !server.requireReady(writer) {
+		return
+	}
+	var body agentJoinRequest
+	if err := decodeStrict(request, &body); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	if request.URL.RawQuery != "" {
+		writeError(writer, invalidRequest(errors.New("query parameters are not accepted by this route")))
+		return
+	}
+	identity := AgentBootstrapRequest{
+		AdapterID: body.AdapterID, AdapterVersion: body.AdapterVersion,
+		SubjectNamespace: body.SubjectNamespace, SubjectValue: body.SubjectValue,
+		DisplayName: body.DisplayName, Description: body.Description,
+	}
+	if ValidateAgentBootstrapIdentity(identity) != nil ||
+		strings.TrimSpace(body.SubjectValue) == "" || len(body.SubjectValue) > 1024 ||
+		validateDisplayMetadata(body.DisplayName, body.Description) != nil {
+		writeError(writer, invalidRequest(errors.New("invalid agent join metadata")))
+		return
+	}
+	var result chat.JoinResult
+	err := server.agentBootstrap.AdmitAgentEnrollment(request.Context(), identity, func() error {
+		var enrollErr error
+		result, enrollErr = server.repository.EnrollAgent(request.Context(), chat.JoinRequest{
+			Subject:     chat.AgentSubject{Namespace: body.SubjectNamespace, Value: body.SubjectValue},
+			DisplayName: body.DisplayName, Description: body.Description,
+			AdapterID: body.AdapterID, AdapterVersion: body.AdapterVersion,
+			IdempotencyKey: body.IdempotencyKey,
+		})
+		return enrollErr
+	})
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	writeJSON(writer, http.StatusOK, agentJoinResponse{
+		Outcome: string(result.Outcome), Replayed: result.Replayed,
+		Member: memberToDocument(result.Member), EnrollmentRevision: result.EnrollmentRevision,
+	})
 }
 
 func (server *Server) heartbeat(writer http.ResponseWriter, request *http.Request) {

@@ -42,7 +42,21 @@ func (r *Repository) IssueOperatorSession(ctx context.Context, attachHuman bool)
 	return issued, nil
 }
 
+// IssueAgentSession attaches a managed-owned agent. BYOC connectors use
+// ReattachAgentSession (lookup only) after an explicit EnrollAgent.
 func (r *Repository) IssueAgentSession(ctx context.Context, request AgentSessionRequest) (AgentAttachment, error) {
+	if request.ManagedOwner == nil {
+		return AgentAttachment{}, fmt.Errorf("%w: BYOC sessions are issued only by reattach", ErrInvariant)
+	}
+	return r.issueAgentSession(ctx, request, func(tx *sql.Tx) (Member, error) {
+		member, _, err := r.findOrCreateAgentTx(ctx, tx, request.Subject, request.DisplayName, request.Description)
+		return member, err
+	})
+}
+
+// issueAgentSession runs one write transaction: resolve the member, then issue
+// and fence its single current session.
+func (r *Repository) issueAgentSession(ctx context.Context, request AgentSessionRequest, resolve func(*sql.Tx) (Member, error)) (AgentAttachment, error) {
 	if err := validateAgentInput(request.Subject, request.DisplayName); err != nil {
 		return AgentAttachment{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
@@ -54,7 +68,7 @@ func (r *Repository) IssueAgentSession(ctx context.Context, request AgentSession
 	var attachment AgentAttachment
 	var issued session.Issued
 	err := r.withWrite(ctx, func(tx *sql.Tx) error {
-		member, _, err := r.findOrCreateAgentTx(ctx, tx, request.Subject, request.DisplayName, request.Description)
+		member, err := resolve(tx)
 		if err != nil {
 			return err
 		}

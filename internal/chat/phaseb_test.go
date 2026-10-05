@@ -64,7 +64,7 @@ WHERE event_type = 'member.session.detached' ORDER BY sequence DESC LIMIT 1`).Sc
 	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type LIKE 'session.%'"); got != 0 {
 		t.Fatalf("session event count after detach = %d", got)
 	}
-	reattached, err := room.repo.IssueAgentSession(room.ctx, testAgentRequest("eventless-session"))
+	reattached, err := room.attachAgent(testAgentRequest("eventless-session"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestDurableSnapshotUsesCanonicalActiveRosterAfterSameIDRestoration(t *testi
 		t.Fatal(err)
 	}
 	check(false)
-	restored := mustAttachAgent(t, room, "snapshot-roster")
+	restored := mustRejoinAgent(t, room, "snapshot-roster", "rejoin-1")
 	if restored.Member.ID != agent.Member.ID {
 		t.Fatal("fresh enrollment changed durable member identity")
 	}

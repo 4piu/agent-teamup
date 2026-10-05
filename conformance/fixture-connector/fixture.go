@@ -155,8 +155,14 @@ func (fixture *fixture) attach(command controlCommand, existing *fixtureSubject)
 		}
 		fixture.removeSubject(command.Subject, existing)
 	}
+	// "attach" is an explicit join (its request ID is the join intent key, so
+	// a retried command replays it); "reconnect" only reattaches.
+	joinKey := ""
+	if command.Command == "attach" {
+		joinKey = "fixture-" + command.RequestID
+	}
 	subject, err := attachSubject(context.Background(), fixture.client, fixture.ledger, fixture.output,
-		command.Subject, command.DisplayName)
+		command.Subject, command.DisplayName, joinKey)
 	if err != nil {
 		return nil, err
 	}

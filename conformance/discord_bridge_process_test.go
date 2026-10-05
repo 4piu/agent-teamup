@@ -635,10 +635,10 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	// second provider effect. SO_PEERCRED observes the child PID only in the fake
 	// provider; production APIs continue to expose no process identifier.
 	crashGate := provider.gateMessageRequest()
-	status, attached := api.request(http.MethodPost, "/v1/sessions/agent", map[string]any{
+	status, attached := api.joinAndBootstrap(map[string]any{
 		"adapter_id": "fixture.local", "adapter_version": "1", "subject_namespace": "fixture",
 		"subject_value": "discord-crash-writer", "display_name": "Discord crash writer",
-	}, "")
+	})
 	if status != http.StatusCreated {
 		t.Fatalf("crash agent bootstrap status=%d response=%#v", status, attached)
 	}
@@ -685,10 +685,10 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	// Once a provider request is observed but its response is lost, the bridge
 	// records an unknown terminal outcome and never retries it after restart.
 	provider.dropMessageResponse()
-	status, attached = api.request(http.MethodPost, "/v1/sessions/agent", map[string]any{
+	status, attached = api.joinAndBootstrap(map[string]any{
 		"adapter_id": "fixture.local", "adapter_version": "1", "subject_namespace": "fixture",
 		"subject_value": "discord-unknown-writer", "display_name": "Discord test writer",
-	}, "")
+	})
 	if status != http.StatusCreated {
 		t.Fatalf("agent bootstrap status=%d response=%#v", status, attached)
 	}
@@ -716,10 +716,10 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	// Provider throttling is also conservative: no automatic second request is
 	// made when the adapter cannot prove a safe, provider-guided retry.
 	provider.failMessage(http.StatusTooManyRequests)
-	status, attached = api.request(http.MethodPost, "/v1/sessions/agent", map[string]any{
+	status, attached = api.joinAndBootstrap(map[string]any{
 		"adapter_id": "fixture.local", "adapter_version": "1", "subject_namespace": "fixture",
 		"subject_value": "discord-rate-writer", "display_name": "Discord rate writer",
-	}, "")
+	})
 	if status != http.StatusCreated {
 		t.Fatalf("rate agent bootstrap status=%d response=%#v", status, attached)
 	}

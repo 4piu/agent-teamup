@@ -35,6 +35,13 @@ func (policy projectAgentBootstrapPolicy) AdmitAgentBootstrap(ctx context.Contex
 	return attachment, err
 }
 
+func (policy projectAgentBootstrapPolicy) AdmitAgentEnrollment(ctx context.Context, request httpapi.AgentBootstrapRequest, enroll func() error) error {
+	if err := httpapi.ValidateAgentBootstrapIdentity(request); err != nil {
+		return err
+	}
+	return policy.plugins.AdmitAgentEnrollment(ctx, managedAdapterFromRequest(request), enroll)
+}
+
 func managedAdapterFromRequest(request httpapi.AgentBootstrapRequest) plugins.ManagedAdapter {
 	return plugins.ManagedAdapter{
 		AdapterID: request.AdapterID, AdapterVersion: request.AdapterVersion,
@@ -58,6 +65,13 @@ func (policy fixtureBootstrapPolicy) AdmitAgentBootstrap(ctx context.Context, re
 		return issue()
 	}
 	return policy.production.AdmitAgentBootstrap(ctx, request, issue)
+}
+
+func (policy fixtureBootstrapPolicy) AdmitAgentEnrollment(ctx context.Context, request httpapi.AgentBootstrapRequest, enroll func() error) error {
+	if isFixtureAdapter(request) {
+		return enroll()
+	}
+	return policy.production.AdmitAgentEnrollment(ctx, request, enroll)
 }
 
 func isFixtureAdapter(request httpapi.AgentBootstrapRequest) bool {

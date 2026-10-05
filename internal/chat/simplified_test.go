@@ -452,11 +452,11 @@ func TestSimplifiedManagedOwnerSurvivesMCPLoss(t *testing.T) {
 	}
 	manager.BindingID, manager.AcquisitionID, manager.OwnershipRevision = claim.Owner.BindingID, claim.Owner.AcquisitionID, claim.Owner.Revision
 	request := AgentSessionRequest{Subject: AgentSubject{Namespace: "fixture/local", Value: "owned"}, DisplayName: "Owned", AdapterID: "fixture", AdapterVersion: "1"}
-	if _, err := room.repo.IssueAgentSession(room.ctx, request); !errors.Is(err, ErrMemberAlreadyOnline) {
+	if _, err := room.attachAgent(request); !errors.Is(err, ErrManagedOwned) {
 		t.Fatalf("BYOC owner bypass %v", err)
 	}
 	request.ManagedOwner = &manager
-	managed, err := room.repo.IssueAgentSession(room.ctx, request)
+	managed, err := room.attachAgent(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -467,22 +467,39 @@ func TestSimplifiedManagedOwnerSurvivesMCPLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	request.ManagedOwner = nil
-	if _, err := room.repo.IssueAgentSession(room.ctx, request); !errors.Is(err, ErrMemberAlreadyOnline) {
+	if _, err := room.attachAgent(request); !errors.Is(err, ErrManagedOwned) {
 		t.Fatalf("MCP loss released writer %v", err)
 	}
 	if _, err := room.repo.ReleaseManagedControl(room.ctx, manager, ManagedControlReleaseRequest{MemberID: member.ID, Owner: *claim.Owner}); err != nil {
 		t.Fatal(err)
 	}
-	byoc, err := room.repo.IssueAgentSession(room.ctx, request)
+	// P3: a released managed member was never opted in, so BYOC reattach is
+	// refused until an explicit join.
+	if _, err := room.attachAgent(request); !errors.Is(err, ErrNotEnrolled) {
+		t.Fatalf("released managed member reattached without a join: %v", err)
+	}
+	join := JoinRequest{Subject: request.Subject, DisplayName: request.DisplayName, AdapterID: request.AdapterID, AdapterVersion: request.AdapterVersion, IdempotencyKey: "handoff-join"}
+	if joined, err := room.repo.EnrollAgent(room.ctx, join); err != nil || joined.Outcome != JoinEnrolled {
+		t.Fatalf("handoff join %#v, %v", joined, err)
+	}
+	byoc, err := room.attachAgent(request)
 	if err != nil || byoc.Member.ID != member.ID || byoc.Member.ControlMode != "byoc" {
 		t.Fatalf("handoff %#v, %v", byoc, err)
 	}
 	if _, err := room.repo.DismissMember(room.ctx, room.actor, member.ID); err != nil {
 		t.Fatal(err)
 	}
-	restored, err := room.repo.IssueAgentSession(room.ctx, request)
+	// P3 contract change: no automatic restore; a fresh join key restores.
+	if _, err := room.attachAgent(request); !errors.Is(err, ErrMemberDismissed) {
+		t.Fatalf("reattach restored a dismissed member: %v", err)
+	}
+	join.IdempotencyKey = "restore-join"
+	if joined, err := room.repo.EnrollAgent(room.ctx, join); err != nil || joined.Outcome != JoinEnrolled {
+		t.Fatalf("restore join %#v, %v", joined, err)
+	}
+	restored, err := room.attachAgent(request)
 	if err != nil || restored.Member.ID != member.ID || restored.Member.Membership != MemberActive {
-		t.Fatalf("automatic restore %#v, %v", restored, err)
+		t.Fatalf("join restore %#v, %v", restored, err)
 	}
 	if _, err := room.repo.LookupSession(room.ctx, byoc.Issued.Handle); err == nil {
 		t.Fatal("old handle revived")

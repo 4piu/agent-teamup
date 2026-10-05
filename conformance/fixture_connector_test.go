@@ -211,6 +211,20 @@ func (harness *conformanceHarness) api(t *testing.T, project string) *externalAP
 	return &externalAPI{t: t, client: harness.runtimeHTTP(t, project)}
 }
 
+// joinAndBootstrap is a BYOC agent attach after P3: explicit join
+// (enrollment only), then the reattach-only bootstrap.
+func (api *externalAPI) joinAndBootstrap(body map[string]any) (int, map[string]any) {
+	api.t.Helper()
+	join := map[string]any{"idempotency_key": "fixture-join"}
+	for key, value := range body {
+		join[key] = value
+	}
+	if status, joined := api.request(http.MethodPost, "/v1/sessions/agent:join", join, ""); status != http.StatusOK || joined["outcome"] != "enrolled" {
+		api.t.Fatalf("agent join status=%d response=%#v", status, joined)
+	}
+	return api.request(http.MethodPost, "/v1/sessions/agent", body, "")
+}
+
 func (api *externalAPI) request(method, path string, body any, handle string) (int, map[string]any) {
 	return api.requestHeaders(method, path, body, handle, nil)
 }
@@ -1049,7 +1063,13 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 	}
 	api.dismiss(alphaID, operator)
 	fixture.request(map[string]any{"request_id": "crash-alpha", "subject": "alpha", "command": "crash"})
-	restored := fixture.request(map[string]any{"request_id": "restored-alpha", "subject": "alpha", "command": "reconnect", "display_name": "Alpha"})
+	// P3: reconnect only reattaches, so a dismissed subject is refused; an
+	// explicit join (the fixture's attach) restores the same member.
+	refused := fixture.requestResult(map[string]any{"request_id": "reconnect-dismissed-alpha", "subject": "alpha", "command": "reconnect", "display_name": "Alpha"})
+	if refused.OK == nil || *refused.OK || refused.Error == nil || !strings.Contains(refused.Error.Message, "member_dismissed") {
+		t.Fatalf("reconnect restored a dismissed member: %#v", refused)
+	}
+	restored := fixture.request(map[string]any{"request_id": "restored-alpha", "subject": "alpha", "command": "attach", "display_name": "Alpha"})
 	if memberIDFromAttach(t, restored) != alphaID {
 		t.Fatalf("restored stable subject changed identity: %s", restored.Result)
 	}

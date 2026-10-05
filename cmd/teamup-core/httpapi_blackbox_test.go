@@ -32,6 +32,25 @@ func newExternalAPIClient(socket string) *externalAPIClient {
 	return &externalAPIClient{http: &http.Client{Transport: transport, Timeout: 3 * time.Second}}
 }
 
+// joinAndBootstrap is a BYOC agent attach after P3: explicit join
+// (enrollment only), then the reattach-only bootstrap.
+func (client *externalAPIClient) joinAndBootstrap(t *testing.T, body string) (int, []byte) {
+	t.Helper()
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(body), &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["idempotency_key"] = "fixture-join"
+	joinBody, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, joined := client.request(t, http.MethodPost, "/v1/sessions/agent:join", string(joinBody), "", nil); code != http.StatusOK || !bytes.Contains(joined, []byte(`"outcome":"enrolled"`)) {
+		t.Fatalf("agent join status=%d body=%s", code, joined)
+	}
+	return client.request(t, http.MethodPost, "/v1/sessions/agent", body, "", nil)
+}
+
 func (client *externalAPIClient) request(t *testing.T, method, path, body, handle string, headers map[string]string) (int, []byte) {
 	t.Helper()
 	request, err := http.NewRequest(method, "http://teamup.local"+path, strings.NewReader(body))
@@ -178,7 +197,7 @@ func TestHTTPAPIExternalBlackBox(t *testing.T) {
 	}
 
 	agentRequest := `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"continuity","display_name":"Worker"}`
-	code, agentOne := firstClient.request(t, http.MethodPost, "/v1/sessions/agent", agentRequest, "", nil)
+	code, agentOne := firstClient.joinAndBootstrap(t, agentRequest)
 	if code != http.StatusCreated {
 		t.Fatalf("agent bootstrap status=%d body=%s", code, agentOne)
 	}
@@ -195,7 +214,7 @@ func TestHTTPAPIExternalBlackBox(t *testing.T) {
 	if code != http.StatusNoContent {
 		t.Fatalf("agent close status=%d", code)
 	}
-	code, agentTwo := firstClient.request(t, http.MethodPost, "/v1/sessions/agent", agentRequest, "", nil)
+	code, agentTwo := firstClient.joinAndBootstrap(t, agentRequest)
 	var secondAgent struct {
 		SessionHandle string `json:"session_handle"`
 		Member        struct {
@@ -206,7 +225,7 @@ func TestHTTPAPIExternalBlackBox(t *testing.T) {
 		t.Fatalf("agent continuity status=%d first=%s second=%s body=%s", code, firstAgent.Member.ID, secondAgent.Member.ID, agentTwo)
 	}
 	distinctAgentRequest := `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"distinct-agent","display_name":"Reviewer"}`
-	code, distinctAgentBody := firstClient.request(t, http.MethodPost, "/v1/sessions/agent", distinctAgentRequest, "", nil)
+	code, distinctAgentBody := firstClient.joinAndBootstrap(t, distinctAgentRequest)
 	var distinctAgent struct {
 		SessionHandle string `json:"session_handle"`
 		Member        struct {

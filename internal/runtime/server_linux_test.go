@@ -258,7 +258,7 @@ func TestIdleExpiryAndFreshAttachmentHaveOneAdmissionOrder(t *testing.T) {
 		}
 		server.refreshDemand()
 		generation := armExpiredIdle(t, server)
-		attached, err := server.repository.IssueAgentSession(context.Background(), chat.AgentSessionRequest{
+		attached, err := enrollAndAttach(server, chat.AgentSessionRequest{
 			Subject:     chat.AgentSubject{Namespace: "fixture", Value: "idle-attach-winner"},
 			DisplayName: "Idle attach winner", AdapterID: "fixture.local", AdapterVersion: "1",
 		})
@@ -287,7 +287,7 @@ func TestIdleExpiryAndFreshAttachmentHaveOneAdmissionOrder(t *testing.T) {
 		if err != nil || !accepted || !server.repository.IsDraining() {
 			t.Fatalf("idle drain accepted=%t draining=%t err=%v", accepted, server.repository.IsDraining(), err)
 		}
-		_, err = server.repository.IssueAgentSession(context.Background(), chat.AgentSessionRequest{
+		_, err = enrollAndAttach(server, chat.AgentSessionRequest{
 			Subject:     chat.AgentSubject{Namespace: "fixture", Value: "idle-stop-winner"},
 			DisplayName: "Idle stop loser", AdapterID: "fixture.local", AdapterVersion: "1",
 		})
@@ -373,7 +373,7 @@ func TestPresenceRefreshCallbacksCannotApplyOutOfOrder(t *testing.T) {
 	<-entered
 	attachDone := make(chan error, 1)
 	go func() {
-		_, err := server.repository.IssueAgentSession(context.Background(), chat.AgentSessionRequest{
+		_, err := enrollAndAttach(server, chat.AgentSessionRequest{
 			Subject:     chat.AgentSubject{Namespace: "fixture", Value: "ordered-refresh"},
 			DisplayName: "Ordered refresh", AdapterID: "fixture.local", AdapterVersion: "1",
 		})
@@ -396,7 +396,7 @@ func TestPresenceRefreshCallbacksCannotApplyOutOfOrder(t *testing.T) {
 
 func startRuntimeTestDelivery(t *testing.T, server *childServer, boot chat.BootstrapResult, operator session.Issued) (chat.AgentAttachment, chat.DeliveryInput, string) {
 	t.Helper()
-	agent, err := server.repository.IssueAgentSession(context.Background(), chat.AgentSessionRequest{
+	agent, err := enrollAndAttach(server, chat.AgentSessionRequest{
 		Subject:     chat.AgentSubject{Namespace: "fixture", Value: "runtime-drain"},
 		DisplayName: "Runtime drain agent", AdapterID: "fixture.local", AdapterVersion: "1",
 	})
@@ -484,4 +484,16 @@ func TestCompleteDomainDrainRevokesSessionsWithinSharedDeadline(t *testing.T) {
 	if time.Now().After(server.shutdownDeadline()) {
 		t.Fatal("domain drain exceeded the child shutdown deadline")
 	}
+}
+
+// enrollAndAttach models a BYOC connector after P3: explicit join, then the
+// lookup-only reattach.
+func enrollAndAttach(server *childServer, request chat.AgentSessionRequest) (chat.AgentAttachment, error) {
+	if _, err := server.repository.EnrollAgent(context.Background(), chat.JoinRequest{
+		Subject: request.Subject, DisplayName: request.DisplayName, Description: request.Description,
+		AdapterID: request.AdapterID, AdapterVersion: request.AdapterVersion, IdempotencyKey: "fixture-join",
+	}); err != nil {
+		return chat.AgentAttachment{}, err
+	}
+	return server.repository.ReattachAgentSession(context.Background(), request)
 }

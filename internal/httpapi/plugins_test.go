@@ -117,8 +117,8 @@ func TestPluginAdministrationRoutesRequireOperatorAndStrictBodies(t *testing.T) 
 		t.Fatalf("removed run status=%d body=%s", response.Code, response.Body.String())
 	}
 
-	agentResponse := fixture.request(http.MethodPost, "/v1/sessions/agent",
-		`{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"plugin-agent","display_name":"Agent"}`, "", nil)
+	agentResponse := fixture.joinAndBootstrap(
+		`{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"plugin-agent","display_name":"Agent"}`)
 	var agent struct {
 		SessionHandle string `json:"session_handle"`
 	}

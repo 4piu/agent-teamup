@@ -350,10 +350,10 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 	})
 
 	t.Run("ordinary source null and offline agent behavior", func(t *testing.T) {
-		status, attached := api.request(http.MethodPost, "/v1/sessions/agent", map[string]any{
+		status, attached := api.joinAndBootstrap(map[string]any{
 			"adapter_id": "fixture.local", "adapter_version": "1", "subject_namespace": "fixture",
 			"subject_value": "bridge-offline", "display_name": "Offline worker",
-		}, "")
+		})
 		if status != http.StatusCreated {
 			t.Fatalf("agent bootstrap status=%d response=%#v", status, attached)
 		}
@@ -534,10 +534,10 @@ func TestR7DExternalBridgeSSEDoesNotRenewLeaseOrPresence(t *testing.T) {
 		streamDone <- result
 	}()
 	time.Sleep(100 * time.Millisecond)
-	status, attached := api.request(http.MethodPost, "/v1/sessions/agent", map[string]any{
+	status, attached := api.joinAndBootstrap(map[string]any{
 		"adapter_id": "fixture.local", "adapter_version": "1", "subject_namespace": "fixture",
 		"subject_value": "sse-writer", "display_name": "SSE writer",
-	}, "")
+	})
 	if status != http.StatusCreated {
 		t.Fatalf("agent bootstrap status=%d response=%#v", status, attached)
 	}

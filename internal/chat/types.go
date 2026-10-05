@@ -36,6 +36,8 @@ var (
 	ErrServerStopping           = errors.New("server is stopping")
 	ErrBridgeServiceFence       = errors.New("bridge service session is not current")
 	ErrManagedDeliveryFenced    = errors.New("managed agent delivery is paused")
+	ErrNotEnrolled              = errors.New("agent conversation is not enrolled")
+	ErrManagedOwned             = errors.New("agent member is under managed control")
 )
 
 type Clock interface {

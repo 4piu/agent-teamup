@@ -150,7 +150,7 @@ func TestRedeliveryRejectsStateScopeAndInactiveMembership(t *testing.T) {
 		if err != nil || cancelled.State != DeliveryCancelled {
 			t.Fatalf("cancelled=%#v err=%v", cancelled, err)
 		}
-		restored := mustAttachAgent(t, room, "cancelled")
+		restored := mustRejoinAgent(t, room, "cancelled", "rejoin-1")
 		if restored.Member.ID != fixture.agent.Member.ID {
 			t.Fatal("restore changed identity")
 		}

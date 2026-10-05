@@ -25,6 +25,7 @@ var publicEventResources = map[string]struct {
 	"member.session.detached":         {"member", "mem"},
 	"member.dismissed":                {"member", "mem"},
 	"member.restored":                 {"member", "mem"},
+	"member.enrolled":                 {"member", "mem"},
 	"member.delivery_fence.updated":   {"member", "mem"},
 	"channel.created":                 {"channel", "chn"},
 	"channel.updated":                 {"channel", "chn"},

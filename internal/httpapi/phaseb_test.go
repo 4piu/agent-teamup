@@ -20,8 +20,8 @@ import (
 
 func bootstrapTestAgent(t *testing.T, fixture *apiFixture, subject string) (string, string) {
 	t.Helper()
-	response := fixture.request(http.MethodPost, "/v1/sessions/agent",
-		fmt.Sprintf(`{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":%q,"display_name":"Agent"}`, subject), "", nil)
+	response := fixture.joinAndBootstrap(
+		fmt.Sprintf(`{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":%q,"display_name":"Agent"}`, subject))
 	var value struct {
 		SessionHandle string         `json:"session_handle"`
 		Member        memberDocument `json:"member"`

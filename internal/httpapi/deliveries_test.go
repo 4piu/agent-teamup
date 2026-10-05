@@ -54,9 +54,8 @@ func newDeliveryAPIFixture(t *testing.T) deliveryAPIFixture {
 	if channels.Code != http.StatusOK || len(channelList.Channels) != 1 {
 		t.Fatalf("channels status=%d body=%s", channels.Code, channels.Body.String())
 	}
-	agent := api.request(http.MethodPost, "/v1/sessions/agent",
-		`{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"delivery-agent","display_name":"Delivery agent"}`,
-		"", nil)
+	agent := api.joinAndBootstrap(
+		`{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"delivery-agent","display_name":"Delivery agent"}`)
 	if agent.Code != http.StatusCreated {
 		t.Fatalf("agent bootstrap status=%d body=%s", agent.Code, agent.Body.String())
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -161,5 +162,110 @@ func TestManagedAdmissionAndDisableCommitSerialize(t *testing.T) {
 		return nil
 	}); !errors.Is(err, chat.ErrForbidden) {
 		t.Fatalf("post-disable admission error = %v", err)
+	}
+}
+
+func TestAgentEnrollmentNeverAdmitsManagedAdapters(t *testing.T) {
+	fixture := newProjectRepositoryFixture(t)
+	ctx := context.Background()
+	adapter := ManagedAdapter{AdapterID: "fixture.managed", AdapterVersion: "1", SubjectNamespace: "fixture/session-v1"}
+	mutateStatusManifest(t, fixture.manifest, func(document map[string]any) {
+		document["managed_adapters"] = []any{map[string]any{
+			"adapter_id": adapter.AdapterID, "adapter_version": adapter.AdapterVersion,
+			"subject_namespace": adapter.SubjectNamespace,
+		}}
+	})
+	selectTestBundle(t, fixture.registry, fixture.manifest)
+	called := 0
+	enroll := func() error { called++; return nil }
+	if err := fixture.repository.AdmitAgentEnrollment(ctx, adapter, enroll); !errors.Is(err, chat.ErrForbidden) || called != 0 {
+		t.Fatalf("declared managed adapter joined while disabled: error=%v called=%d", err, called)
+	}
+	if _, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	// Even an enabled service's managed adapter is acquired, never joined.
+	if err := fixture.repository.AdmitAgentEnrollment(ctx, adapter, enroll); !errors.Is(err, chat.ErrForbidden) || called != 0 {
+		t.Fatalf("enabled managed adapter joined: error=%v called=%d", err, called)
+	}
+	byoc := ManagedAdapter{AdapterID: "teamup.fixture", AdapterVersion: "1", SubjectNamespace: "fixture/session-v1"}
+	if err := fixture.repository.AdmitAgentEnrollment(ctx, byoc, enroll); err != nil || called != 1 {
+		t.Fatalf("BYOC enrollment: error=%v called=%d", err, called)
+	}
+	failure := errors.New("enroll failed")
+	if err := fixture.repository.AdmitAgentEnrollment(ctx, byoc, func() error { return failure }); !errors.Is(err, failure) {
+		t.Fatalf("enrollment error not returned: %v", err)
+	}
+}
+
+func TestAgentEnrollmentAndEnablementCommitSerialize(t *testing.T) {
+	fixture := newProjectRepositoryFixture(t)
+	ctx := context.Background()
+	byoc := ManagedAdapter{AdapterID: "teamup.fixture", AdapterVersion: "1", SubjectNamespace: "fixture/session-v1"}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	enrollDone := make(chan error, 1)
+	enableDone := make(chan error, 1)
+	enableStarted := false
+	t.Cleanup(func() {
+		releaseAll()
+		for _, done := range []struct {
+			name    string
+			ch      chan error
+			started bool
+		}{{"enrollment", enrollDone, true}, {"enable", enableDone, enableStarted}} {
+			if !done.started {
+				continue
+			}
+			select {
+			case <-done.ch:
+			case <-time.After(5 * time.Second):
+				t.Errorf("%s did not finish during cleanup", done.name)
+			}
+		}
+	})
+	go func() {
+		enrollDone <- fixture.repository.AdmitAgentEnrollment(ctx, byoc, func() error {
+			close(entered)
+			<-release
+			return nil
+		})
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("enrollment did not reach its closure")
+	}
+	enableStarted = true
+	go func() {
+		_, err := fixture.repository.Enable(ctx, fixture.actor, projectRepositoryPluginID, EnableRequest{})
+		enableDone <- err
+	}()
+	select {
+	case err := <-enableDone:
+		enableDone <- err
+		t.Fatalf("enable committed while an enrollment closure was running: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	releaseAll()
+	select {
+	case err := <-enrollDone:
+		enrollDone <- err
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("enrollment did not finish")
+	}
+	select {
+	case err := <-enableDone:
+		enableDone <- err
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("enable did not finish after enrollment")
 	}
 }

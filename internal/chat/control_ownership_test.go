@@ -23,12 +23,12 @@ func TestManagedControlAcquisitionReplayCannotCrossNewOwner(t *testing.T) {
 		t.Fatalf("replay %#v %v", replay, err)
 	}
 	attachment := AgentSessionRequest{Subject: subject, DisplayName: "Owned", AdapterID: "codex-app-server", AdapterVersion: "1"}
-	if _, err := room.repo.IssueAgentSession(room.ctx, attachment); !errors.Is(err, ErrMemberAlreadyOnline) {
+	if _, err := room.attachAgent(attachment); !errors.Is(err, ErrManagedOwned) {
 		t.Fatalf("offline claimed writer bypass: %v", err)
 	}
 	manager.BindingID, manager.AcquisitionID, manager.OwnershipRevision = first.Owner.BindingID, first.Owner.AcquisitionID, first.Owner.Revision
 	attachment.ManagedOwner = &manager
-	attached, err := room.repo.IssueAgentSession(room.ctx, attachment)
+	attached, err := room.attachAgent(attachment)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestManagedControlAcquisitionReplayCannotCrossNewOwner(t *testing.T) {
 	if _, err := room.repo.ReleaseManagedControl(room.ctx, manager, release); !errors.Is(err, ErrStaleRevision) {
 		t.Fatalf("old release cleared new owner: %v", err)
 	}
-	if _, err := room.repo.IssueAgentSession(room.ctx, attachment); !errors.Is(err, ErrSessionFence) {
+	if _, err := room.attachAgent(attachment); !errors.Is(err, ErrSessionFence) {
 		t.Fatalf("old attachment crossed new owner: %v", err)
 	}
 	current, err := room.repo.InspectManagedControl(room.ctx, manager, subject)

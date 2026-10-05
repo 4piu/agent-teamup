@@ -158,20 +158,20 @@ func TestNativeConversationIdentitySurvivesAdapterChange(t *testing.T) {
 	byoc := testAgentRequest("same-native-conversation")
 	byoc.Subject.Namespace = "codex"
 	byoc.AdapterID = "teamup.codex"
-	first, err := room.repo.IssueAgentSession(room.ctx, byoc)
+	first, err := room.attachAgent(byoc)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	managed := byoc
 	managed.AdapterID = "codex-app-server"
-	if _, err := room.repo.IssueAgentSession(room.ctx, managed); !errors.Is(err, ErrMemberAlreadyOnline) {
+	if _, err := room.attachAgent(managed); !errors.Is(err, ErrMemberAlreadyOnline) {
 		t.Fatalf("second controller of the same native conversation was admitted: %v", err)
 	}
 	if _, err := room.repo.CloseSession(room.ctx, first.Issued.Handle); err != nil {
 		t.Fatal(err)
 	}
-	second, err := room.repo.IssueAgentSession(room.ctx, managed)
+	second, err := room.attachAgent(managed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestNativeConversationIdentitySurvivesAdapterChange(t *testing.T) {
 	if _, err := room.repo.CloseSession(room.ctx, second.Issued.Handle); err != nil {
 		t.Fatal(err)
 	}
-	returned, err := room.repo.IssueAgentSession(room.ctx, byoc)
+	returned, err := room.attachAgent(byoc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestNativeConversationIdentitySurvivesAdapterChange(t *testing.T) {
 
 	otherHarness := testAgentRequest("same-native-conversation")
 	otherHarness.Subject.Namespace = "other-harness"
-	other, err := room.repo.IssueAgentSession(room.ctx, otherHarness)
+	other, err := room.attachAgent(otherHarness)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestNativeConversationIdentitySurvivesAdapterChange(t *testing.T) {
 func TestLogicalSessionFenceHeartbeatDetachCloseAndExpiry(t *testing.T) {
 	room := newRoomFixture(t)
 	request := testAgentRequest("session-flow")
-	attached, err := room.repo.IssueAgentSession(room.ctx, request)
+	attached, err := room.attachAgent(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestLogicalSessionFenceHeartbeatDetachCloseAndExpiry(t *testing.T) {
 	if len(attached.ChannelIDs) != 1 || attached.ChannelIDs[0] != room.boot.Global.ID {
 		t.Fatalf("default onboarding channels = %v", attached.ChannelIDs)
 	}
-	if _, err := room.repo.IssueAgentSession(room.ctx, request); !errors.Is(err, ErrMemberAlreadyOnline) {
+	if _, err := room.attachAgent(request); !errors.Is(err, ErrMemberAlreadyOnline) {
 		t.Fatalf("duplicate attach = %v", err)
 	}
 
@@ -243,7 +243,7 @@ func TestLogicalSessionFenceHeartbeatDetachCloseAndExpiry(t *testing.T) {
 		t.Fatalf("detached credential remains usable: %v", err)
 	}
 
-	second, err := room.repo.IssueAgentSession(room.ctx, request)
+	second, err := room.attachAgent(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ func TestLogicalSessionFenceHeartbeatDetachCloseAndExpiry(t *testing.T) {
 		t.Fatalf("presence after close = %#v, %v", afterClose, err)
 	}
 
-	third, err := room.repo.IssueAgentSession(room.ctx, request)
+	third, err := room.attachAgent(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestLogicalSessionFenceHeartbeatDetachCloseAndExpiry(t *testing.T) {
 
 func TestExpiredHeartbeatPersistsTerminalFenceWithoutReaper(t *testing.T) {
 	room := newRoomFixture(t)
-	attached, err := room.repo.IssueAgentSession(room.ctx, testAgentRequest("heartbeat-expiry"))
+	attached, err := room.attachAgent(testAgentRequest("heartbeat-expiry"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestConcurrentAgentAttachHasOneCurrentSession(t *testing.T) {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
-			attached, err := room.repo.IssueAgentSession(room.ctx, request)
+			attached, err := room.attachAgent(request)
 			if err != nil {
 				errs <- err
 				return
@@ -439,8 +439,13 @@ func TestCoordinatorRoomAdministrationAndOwnerOnlyProfile(t *testing.T) {
 	if err != nil || dismissed.Member.Membership != MemberDismissed {
 		t.Fatalf("coordinator dismissal = %#v, %v", dismissed, err)
 	}
-	if attached, err := room.repo.IssueAgentSession(room.ctx, testAgentRequest("worker")); err != nil || attached.Member.ID != worker.Member.ID || attached.Member.Membership != MemberActive {
-		t.Fatalf("same-ID enrollment did not restore membership: %#v, %v", attached, err)
+	// P3 contract change: reattach never restores a dismissed member; only an
+	// explicit new join does.
+	if _, err := room.attachAgent(testAgentRequest("worker")); !errors.Is(err, ErrMemberDismissed) {
+		t.Fatalf("reattach restored a dismissed member: %v", err)
+	}
+	if attached := mustRejoinAgent(t, room, "worker", "rejoin-1"); attached.Member.ID != worker.Member.ID || attached.Member.Membership != MemberActive {
+		t.Fatalf("explicit join did not restore membership: %#v", attached)
 	}
 	restored, err := room.repo.RestoreMember(room.ctx, coordinatorActor, worker.Member.ID)
 	if err != nil || restored.Membership != MemberActive || restored.ID != worker.Member.ID {
@@ -747,9 +752,56 @@ func testAgentRequest(subject string) AgentSessionRequest {
 	}
 }
 
+// attachAgent is the fixture's agent attach. Managed requests use the managed
+// path. BYOC requests reattach, first enrolling a subject that has never been
+// managed and was never enrolled (as an explicit join or the M1 backfill
+// would); dismissed, managed or released-managed subjects are left alone so
+// tests observe the real reattach contract.
+func (room *roomFixture) attachAgent(request AgentSessionRequest) (AgentAttachment, error) {
+	if request.ManagedOwner != nil {
+		return room.repo.IssueAgentSession(room.ctx, request)
+	}
+	var eligible int
+	if err := room.store.DB().QueryRow(`SELECT count(*) FROM agent_members a JOIN members m USING(member_id)
+WHERE a.connector_namespace = ? AND a.connector_subject_value = ?
+  AND (m.status = 'dismissed' OR a.byoc_enrolled_at_us IS NOT NULL
+       OR a.member_id IN (SELECT member_id FROM agent_control_owners))`,
+		request.Subject.Namespace, request.Subject.Value).Scan(&eligible); err != nil {
+		return AgentAttachment{}, err
+	}
+	if eligible == 0 {
+		if _, err := room.repo.EnrollAgent(room.ctx, JoinRequest{
+			Subject: request.Subject, DisplayName: request.DisplayName, Description: request.Description,
+			AdapterID: request.AdapterID, AdapterVersion: request.AdapterVersion, IdempotencyKey: "fixture-join",
+		}); err != nil {
+			return AgentAttachment{}, err
+		}
+	}
+	return room.repo.ReattachAgentSession(room.ctx, request)
+}
+
+// mustRejoinAgent models an explicit new join (a fresh intent key), which is
+// the only path that restores a dismissed member, followed by reattach.
+func mustRejoinAgent(t *testing.T, room *roomFixture, subject, key string) AgentAttachment {
+	t.Helper()
+	request := testAgentRequest(subject)
+	joined, err := room.repo.EnrollAgent(room.ctx, JoinRequest{
+		Subject: request.Subject, DisplayName: request.DisplayName, Description: request.Description,
+		AdapterID: request.AdapterID, AdapterVersion: request.AdapterVersion, IdempotencyKey: key,
+	})
+	if err != nil || joined.Outcome != JoinEnrolled || joined.Replayed {
+		t.Fatalf("rejoin %#v, %v", joined, err)
+	}
+	attached, err := room.repo.ReattachAgentSession(room.ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return attached
+}
+
 func mustAttachAgent(t *testing.T, room *roomFixture, subject string) AgentAttachment {
 	t.Helper()
-	attached, err := room.repo.IssueAgentSession(room.ctx, testAgentRequest(subject))
+	attached, err := room.attachAgent(testAgentRequest(subject))
 	if err != nil {
 		t.Fatal(err)
 	}

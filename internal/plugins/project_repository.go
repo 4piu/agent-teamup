@@ -221,22 +221,34 @@ func (repository *ProjectRepository) Statuses(ctx context.Context) ([]PluginStat
 	return statuses, nil
 }
 
-// AdmitAgentBootstrap keeps the authorization decision and logical-session
-// creation on one side of every enable/disable commit. The callback must
-// create exactly one agent session and must not acquire a plugin registry
-// update lock.
-func (repository *ProjectRepository) AdmitAgentBootstrap(
+// AdmitAgentEnrollment serializes an explicit BYOC join with enablement, like
+// AdmitAgentBootstrap, but never admits a declared managed adapter: managed
+// members are acquired by their service, not joined.
+func (repository *ProjectRepository) AdmitAgentEnrollment(
 	ctx context.Context, adapter ManagedAdapter,
-	issue func() error,
+	enroll func() error,
 ) error {
-	if issue == nil {
-		return errors.New("agent session issuer is required")
+	if enroll == nil {
+		return errors.New("agent enrollment is required")
 	}
 	repository.admissionMu.Lock()
 	defer repository.admissionMu.Unlock()
-	registrations, err := repository.registry.List(ctx)
+	managed, err := repository.declaresManagedAdapter(ctx, adapter)
 	if err != nil {
 		return err
+	}
+	if managed {
+		return chat.ErrForbidden
+	}
+	return enroll()
+}
+
+// declaresManagedAdapter reports whether any registered or pinned service
+// declares this adapter tuple. Callers hold admissionMu.
+func (repository *ProjectRepository) declaresManagedAdapter(ctx context.Context, adapter ManagedAdapter) (bool, error) {
+	registrations, err := repository.registry.List(ctx)
+	if err != nil {
+		return false, err
 	}
 	managed := isBuiltInManagedAdapter(adapter)
 	for _, registration := range registrations {
@@ -260,6 +272,26 @@ func (repository *ProjectRepository) AdmitAgentBootstrap(
 		}
 	}
 	repository.mu.Unlock()
+	return managed, nil
+}
+
+// AdmitAgentBootstrap keeps the authorization decision and logical-session
+// creation on one side of every enable/disable commit. The callback must
+// create exactly one agent session and must not acquire a plugin registry
+// update lock.
+func (repository *ProjectRepository) AdmitAgentBootstrap(
+	ctx context.Context, adapter ManagedAdapter,
+	issue func() error,
+) error {
+	if issue == nil {
+		return errors.New("agent session issuer is required")
+	}
+	repository.admissionMu.Lock()
+	defer repository.admissionMu.Unlock()
+	managed, err := repository.declaresManagedAdapter(ctx, adapter)
+	if err != nil {
+		return err
+	}
 	if managed {
 		enablements, err := repository.List(ctx)
 		if err != nil {

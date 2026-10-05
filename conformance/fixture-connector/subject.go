@@ -60,9 +60,24 @@ type instructionDocument struct {
 	Revision  int64  `json:"revision"`
 }
 
-func attachSubject(parent context.Context, client *publicClient, ledger *effectLedger, output *controlWriter, name, displayName string) (*fixtureSubject, error) {
+func attachSubject(parent context.Context, client *publicClient, ledger *effectLedger, output *controlWriter, name, displayName, joinKey string) (*fixtureSubject, error) {
 	body, _ := json.Marshal(map[string]any{"adapter_id": "fixture.local", "adapter_version": "1",
 		"subject_namespace": "fixture", "subject_value": name, "display_name": displayName})
+	// An explicit join (enrollment only), then the reattach-only bootstrap.
+	if joinKey != "" {
+		joinBody, _ := json.Marshal(map[string]any{"adapter_id": "fixture.local", "adapter_version": "1",
+			"subject_namespace": "fixture", "subject_value": name, "display_name": displayName,
+			"idempotency_key": joinKey})
+		var joined struct {
+			Outcome string `json:"outcome"`
+		}
+		if err := client.request(parent, http.MethodPost, "/v1/sessions/agent:join", joinBody, "", &joined); err != nil {
+			return nil, err
+		}
+		if joined.Outcome != "enrolled" {
+			return nil, fmt.Errorf("agent join outcome %q", joined.Outcome)
+		}
+	}
 	var response struct {
 		SessionHandle string `json:"session_handle"`
 		Member        struct {

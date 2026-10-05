@@ -47,7 +47,7 @@ func newExternalExecutingDelivery(t *testing.T, harness *runtimeHarness, name st
 		t.Fatalf("drain channels status=%d body=%s", code, channelsBody)
 	}
 	agentRequest := fmt.Sprintf(`{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":%q,"display_name":"Drain worker"}`, name)
-	code, agentBody := client.request(t, http.MethodPost, "/v1/sessions/agent", agentRequest, "", nil)
+	code, agentBody := client.joinAndBootstrap(t, agentRequest)
 	var agent struct {
 		SessionHandle string `json:"session_handle"`
 		Member        struct {

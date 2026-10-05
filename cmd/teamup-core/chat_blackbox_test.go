@@ -99,7 +99,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	}
 	client := newExternalAPIClient(runtimeStatus.SocketPath)
 	agentRequest := `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"chat-cli-delivery","display_name":"CLI delivery agent"}`
-	code, agentBody := client.request(t, http.MethodPost, "/v1/sessions/agent", agentRequest, "", nil)
+	code, agentBody := client.joinAndBootstrap(t, agentRequest)
 	var agent struct {
 		SessionHandle string `json:"session_handle"`
 		Member        struct {

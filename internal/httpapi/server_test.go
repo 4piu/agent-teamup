@@ -59,6 +59,24 @@ func newAPIFixtureWithSessionConfig(t *testing.T, policy AgentBootstrapPolicy, s
 	return &apiFixture{t: t, handler: mux, store: store, repo: repository, server: server}
 }
 
+// joinAndBootstrap models a BYOC connector after P3: an explicit join with a
+// fixture intent key, then the ordinary (reattach-only) bootstrap. The join
+// result is not checked here; the bootstrap response carries the outcome.
+func (f *apiFixture) joinAndBootstrap(body string) *httptest.ResponseRecorder {
+	f.t.Helper()
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(body), &fields); err != nil {
+		f.t.Fatal(err)
+	}
+	fields["idempotency_key"] = "fixture-join"
+	joinBody, err := json.Marshal(fields)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.request(http.MethodPost, "/v1/sessions/agent:join", string(joinBody), "", nil)
+	return f.request(http.MethodPost, "/v1/sessions/agent", body, "", nil)
+}
+
 func (f *apiFixture) request(method, path, body, handle string, headers map[string]string) *httptest.ResponseRecorder {
 	f.t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -218,7 +236,7 @@ func TestAgentBootstrapPolicyDefaultsDenyAndCanBeInjected(t *testing.T) {
 		t.Fatalf("default policy status=%d body=%s", denied.Code, denied.Body.String())
 	}
 	allowedFixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
-	allowed := allowedFixture.request(http.MethodPost, "/v1/sessions/agent", body, "", nil)
+	allowed := allowedFixture.joinAndBootstrap(body)
 	if allowed.Code != http.StatusCreated {
 		t.Fatalf("injected policy status=%d body=%s", allowed.Code, allowed.Body.String())
 	}
@@ -471,7 +489,7 @@ func TestChannelDeleteRouteRejectsNonOwnerAndConsumesCreateKey(t *testing.T) {
 	}
 	var channel channelDocument
 	decodeResponse(t, created, &channel)
-	agent := fixture.request(http.MethodPost, "/v1/sessions/agent", `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"channel-delete","display_name":"Coordinator"}`, "", nil)
+	agent := fixture.joinAndBootstrap(`{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"channel-delete","display_name":"Coordinator"}`)
 	var attachment struct {
 		SessionHandle string         `json:"session_handle"`
 		Member        memberDocument `json:"member"`
@@ -505,7 +523,7 @@ func TestChannelDeleteRouteRejectsNonOwnerAndConsumesCreateKey(t *testing.T) {
 func TestPhaseARouteConformanceMatrix(t *testing.T) {
 	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
 	operator, humanID := bootstrapOperator(t, fixture, true)
-	agentBootstrap := fixture.request(http.MethodPost, "/v1/sessions/agent", `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"matrix","display_name":"Worker"}`, "", nil)
+	agentBootstrap := fixture.joinAndBootstrap(`{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"matrix","display_name":"Worker"}`)
 	var agent struct {
 		SessionHandle string         `json:"session_handle"`
 		Member        memberDocument `json:"member"`
@@ -622,9 +640,19 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 	if restore.Code != http.StatusNotFound {
 		t.Fatalf("removed restore route=%d %s", restore.Code, restore.Body.String())
 	}
-	enrollment := fixture.request(http.MethodPost, "/v1/sessions/agent", `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"matrix","display_name":"Worker"}`, "", nil)
+	// P3 contract change: bootstrap never restores a dismissed member; an
+	// explicit join with a new intent key does, without returning a handle.
+	matrix := `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"matrix","display_name":"Worker"}`
+	if refused := fixture.request(http.MethodPost, "/v1/sessions/agent", matrix, "", nil); refused.Code != http.StatusConflict || !strings.Contains(refused.Body.String(), "member_dismissed") {
+		t.Fatalf("bootstrap restored a dismissed member=%d %s", refused.Code, refused.Body.String())
+	}
+	join := fixture.request(http.MethodPost, "/v1/sessions/agent:join", `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"matrix","display_name":"Worker","idempotency_key":"rejoin-1"}`, "", nil)
+	if join.Code != http.StatusOK || !strings.Contains(join.Body.String(), `"outcome":"enrolled"`) || strings.Contains(join.Body.String(), "session_handle") {
+		t.Fatalf("explicit join=%d %s", join.Code, join.Body.String())
+	}
+	enrollment := fixture.request(http.MethodPost, "/v1/sessions/agent", matrix, "", nil)
 	if enrollment.Code != http.StatusCreated {
-		t.Fatalf("automatic restore=%d %s", enrollment.Code, enrollment.Body.String())
+		t.Fatalf("reattach after join=%d %s", enrollment.Code, enrollment.Body.String())
 	}
 	var restored agentBootstrapResponse
 	decodeResponse(t, enrollment, &restored)

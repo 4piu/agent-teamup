@@ -112,7 +112,8 @@ last_online_at_us = CASE WHEN ? = '' THEN last_online_at_us
 WHERE member_id = ? AND status = 'active'`, now, now, member.CurrentSessionID, now, memberID); err != nil {
 			return fmt.Errorf("dismiss member: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE agent_members SET current_session_id = NULL WHERE member_id = ?", memberID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET current_session_id = NULL,
+byoc_enrollment_revision = byoc_enrollment_revision + 1 WHERE member_id = ?`, memberID); err != nil {
 			return fmt.Errorf("clear dismissed session fence: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM channel_cohort_members
@@ -173,6 +174,12 @@ func (r *Repository) RestoreMember(ctx context.Context, actor Actor, memberID st
 status = 'active', revision = revision + 1, updated_at_us = max(?, updated_at_us), dismissed_at_us = NULL
 WHERE member_id = ? AND status = 'dismissed'`, now, memberID); err != nil {
 			return fmt.Errorf("restore member: %w", err)
+		}
+		// Restoration revives an earlier BYOC opt-in only if one exists; it
+		// never creates one.
+		if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET byoc_enrollment_revision = byoc_enrollment_revision + 1
+WHERE member_id = ? AND byoc_enrolled_at_us IS NOT NULL`, memberID); err != nil {
+			return fmt.Errorf("revive enrollment: %w", err)
 		}
 		var globalID string
 		if err := tx.QueryRowContext(ctx, "SELECT channel_id FROM channels WHERE is_global = 1").Scan(&globalID); err != nil {
