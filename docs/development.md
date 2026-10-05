@@ -123,5 +123,23 @@ npm run test:browser:real
 The real-room check builds temporary local executables, starts an isolated
 room, and removes it afterward. It needs Playwright's Chromium browser.
 
+### Plugin dependency boundary
+
+First-party plugins are separate Go modules. They may import only the root
+module's public packages, never `internal/...`, not even from tests:
+
+- `localapi`: verified Unix-socket HTTP client and authenticated request
+  construction for the local API. Each plugin keeps its own response handling.
+- `opencodebootstrap`: planning and applying Teamup's OpenCode project plugin.
+- `testenv`: a `TestMain` helper that prevents model-free subprocess tests
+  from accidentally inheriting a live harness session's messaging endpoints.
+
+These packages use only the standard library and are not a stable SDK. Check
+the boundary before pushing; CI runs the same script:
+
+```sh
+./scripts/check-plugin-boundary.sh
+```
+
 For packaging and command details beyond the helper, run
 `./scripts/dev.sh teamup help install` or the relevant contextual help page.
