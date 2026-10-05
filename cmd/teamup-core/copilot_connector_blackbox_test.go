@@ -603,7 +603,7 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 	fakeSDK := strings.Join([]string{
 		"import { existsSync, writeFileSync } from 'node:fs';",
 		"export async function joinSession(options) {",
-		"  if (!Array.isArray(options.tools) || options.tools.length !== 8) throw new Error('missing Teamup tools');",
+		"  if (!Array.isArray(options.tools) || options.tools.length !== 7) throw new Error('missing Teamup tools');",
 		"  const listeners = new Map();",
 		"  return {",
 		"    sessionId: '" + subject + "',",
