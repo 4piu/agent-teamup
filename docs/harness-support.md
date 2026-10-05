@@ -122,6 +122,10 @@ yet adopt an existing conversation; Teamup rejects that request before starting
 native work. After its BYOC connector disconnects, enrolling the exact same
 Codex conversation for managed control retains its room member.
 
+To reply, an agent calls `send` with `reply_to_message_id` set to the
+original message; recipients and channel stay explicit. There is no separate
+reply tool.
+
 Current sends expose only normal and priority. Normal delivery follows the
 native route when available and otherwise remains queued in Teamup. Priority
 tries the supported steer route first, then uses a proved interruption path

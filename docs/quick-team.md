@@ -115,6 +115,10 @@ again in each separate checkout. If installation reports that a running server
 needs a restart, stop it cleanly with `teamup server down`; the next connector
 or chat request starts it again when on-demand mode is on.
 
+After upgrading Teamup, run each installed connector's install command again
+and reload or resume the harness. If a connector still offers a removed tool,
+reinstall it and reload the harness MCP or extension.
+
 ## 3. Attach conversations
 
 Start or resume the harness normally from this project. Claude's project MCP
