@@ -67,7 +67,11 @@ interrupted. A failed turn, a turn already running when the connector
 started, or an unrecognized record shows `unknown` rather than a guess, and
 an approval wait shows as busy. Native queued acceptance still does not mean
 Codex has read a message. Managed Codex and Claude BYOC also publish activity
-from native observations.
+from native observations. BYOC Claude shows busy when a prompt or tool starts
+and idle at Stop. If another Stop hook makes Claude continue, the room may
+show idle until the continuation starts a tool, or for the whole continuation
+if it uses no tools. Idle-only tmux compatibility input can be submitted
+during that window.
 Managed support requires the separately installed session-manager plugin;
 installing the core alone does not make Teamup own harness processes.
 

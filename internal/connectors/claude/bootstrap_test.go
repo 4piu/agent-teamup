@@ -301,3 +301,81 @@ func TestBootstrapTreatsLegacyPartialHookSetAsRepairableInvalid(t *testing.T) {
 		t.Fatalf("repaired state = %s", state)
 	}
 }
+
+// An install made before PreToolUse was owned has every other Teamup hook. It
+// must read as repairable, and repair must add only the missing group while
+// keeping a user's own PreToolUse hook and every other entry unchanged.
+func TestBootstrapRepairsInstallMissingPreToolUseHook(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mcp, err := renderMCPConfig(nil, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000", true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".mcp.json"), mcp, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	foreign := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "/usr/local/bin/audit-tool"}}}
+	hooks := map[string]any{"PreToolUse": []any{foreign}}
+	for _, specification := range claudeHookSpecifications() {
+		if specification.event != "PreToolUse" {
+			hooks[specification.event] = []any{specification.group}
+		}
+	}
+	data, err := json.MarshalIndent(map[string]any{"hooks": hooks}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settingsPath := filepath.Join(root, ".claude", "settings.json")
+	if err := os.WriteFile(settingsPath, append(data, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if state := InspectBootstrap(root); state != InstallInvalid {
+		t.Fatalf("install without PreToolUse state = %s", state)
+	}
+	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(plan); err != nil {
+		t.Fatal(err)
+	}
+	if state := InspectBootstrap(root); state != InstallInstalled {
+		t.Fatalf("repaired state = %s", state)
+	}
+	repaired, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after struct {
+		Hooks map[string][]any `json:"hooks"`
+	}
+	if json.Unmarshal(data, &before) != nil || json.Unmarshal(repaired, &after) != nil {
+		t.Fatalf("decode settings: %s", repaired)
+	}
+	if len(after.Hooks) != len(before.Hooks) {
+		t.Fatalf("hook events changed: before=%d after=%d", len(before.Hooks), len(after.Hooks))
+	}
+	for event, groups := range before.Hooks {
+		want := groups
+		if event == "PreToolUse" {
+			var owned any
+			for _, specification := range claudeHookSpecifications() {
+				if specification.event == "PreToolUse" {
+					owned = specification.group
+				}
+			}
+			ownedJSON, _ := json.Marshal(owned)
+			var decoded any
+			_ = json.Unmarshal(ownedJSON, &decoded)
+			want = append(append([]any{}, groups...), decoded)
+		}
+		got, _ := json.Marshal(after.Hooks[event])
+		expected, _ := json.Marshal(want)
+		if !bytes.Equal(got, expected) {
+			t.Fatalf("%s hooks = %s, want %s", event, got, expected)
+		}
+	}
+}

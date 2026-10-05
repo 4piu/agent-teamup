@@ -87,8 +87,9 @@ would change.
 ```
 
 The Claude command adds one ownership-marked `teamup` entry to `.mcp.json` and
-one Teamup-owned SessionStart identity-check hook to
-`.claude/settings.json`; review them with `/mcp` and `/hooks` in Claude. The
+Teamup-owned hooks to `.claude/settings.json`: a SessionStart identity check
+and lifecycle hooks that report busy, idle and permission waits. Review them
+with `/mcp` and `/hooks` in Claude. The
 interactive Claude installer also offers an optional idle-only tmux
 compatibility submission setting for Claude sessions running in their own
 tmux pane. Chat sends still use normal or priority routing automatically.

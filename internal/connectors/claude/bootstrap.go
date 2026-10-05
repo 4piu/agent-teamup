@@ -371,6 +371,7 @@ func claudeHookSpecifications() []claudeHookSpecification {
 	}{
 		{name: "UserPromptSubmit", value: "user_prompt_submit"},
 		{name: "PermissionRequest", value: "permission_request"},
+		{name: "PreToolUse", value: "pre_tool_use"},
 		{name: "PostToolUse", value: "post_tool_use"},
 		{name: "PostToolUseFailure", value: "post_tool_use_failure"},
 		{name: "PermissionDenied", value: "permission_denied"},

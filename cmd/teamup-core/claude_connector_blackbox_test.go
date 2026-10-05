@@ -81,6 +81,7 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 		!bytes.Contains(firstSettings, []byte(`"UserPromptSubmit"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"prompt": "${prompt}"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"StopFailure"`)) ||
+		!bytes.Contains(firstSettings, []byte(`"PreToolUse"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"native_subject": "${session_id}"`)) {
 		t.Fatalf("Claude hook bootstrap = %s, %v", firstSettings, err)
 	}

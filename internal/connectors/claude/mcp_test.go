@@ -636,3 +636,81 @@ func connectTestMCP(t *testing.T, connector *Connector) *mcp.ClientSession {
 	})
 	return session
 }
+
+// A Stop that another hook blocks continues the turn. PreToolUse is the first
+// native signal of that continuation, so it must republish busy after idle.
+func TestBYOCPreToolUseRepublishesBusyAfterStop(t *testing.T) {
+	room := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude_byoc", NativeSubject: testSessionID}}
+	connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	for _, event := range []string{"stop", "pre_tool_use"} {
+		if result := callTool(t, client, "session_event", map[string]any{"native_subject": testSessionID, "event": event}); result.IsError {
+			t.Fatalf("%s = %+v", event, result)
+		}
+	}
+	if failed := callTool(t, client, "session_event", map[string]any{
+		"native_subject": testSessionID, "event": "pre_tool_use", "error": "rate_limit",
+	}); !failed.IsError {
+		t.Fatalf("pre_tool_use accepted an error type: %+v", failed)
+	}
+	room.mu.Lock()
+	statuses := append([]localroom.AgentStatus(nil), room.statuses...)
+	room.mu.Unlock()
+	if len(statuses) != 2 || statuses[0].Status != "idle" || statuses[1].Status != "busy" {
+		t.Fatalf("statuses = %#v", statuses)
+	}
+}
+
+// Compatibility input is held outside the terminal while Claude works. After a
+// blocked Stop reported idle, PreToolUse must close that gate again. A
+// cancelled context probes the gate without timing: closed, Execute returns a
+// no-effect wait error; open, it submits.
+func TestBYOCCompatibilityPreToolUseClosesIdleGate(t *testing.T) {
+	submitter := &fakeTerminalSubmitter{}
+	driver, err := NewCompatibilityDriver(testSessionID, submitter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No pending deliveries: only this test's probes can reach the submitter.
+	room := &deliveryRoom{
+		fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}, connected: true},
+		store:    &fakeDeliveryStore{},
+	}
+	connector, err := NewBYOCConnectorWithCompatibility(context.Background(), testSessionID,
+		func(context.Context, string) (Room, error) { return room, nil }, driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	event := func(name string) {
+		t.Helper()
+		if result := callTool(t, client, "session_event", map[string]any{"native_subject": testSessionID, "event": name}); result.IsError {
+			t.Fatalf("%s = %+v", name, result.Content[0])
+		}
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	submitted := func() int {
+		submitter.mu.Lock()
+		defer submitter.mu.Unlock()
+		return len(submitter.submitted)
+	}
+
+	event("stop")
+	event("pre_tool_use")
+	_, err = driver.Execute(cancelled, testInputID, "Held while working.")
+	var effect *DriverError
+	if !errors.As(err, &effect) || effect.Operation != "wait-idle" || !effect.DefiniteNoEffect || submitted() != 0 {
+		t.Fatalf("closed gate: err=%v submitted=%d", err, submitted())
+	}
+
+	// Control: the next Stop reopens the gate and the same probe submits.
+	event("stop")
+	_, _ = driver.Execute(cancelled, testInputID, "Submitted at the boundary.")
+	if submitted() != 1 {
+		t.Fatalf("open gate did not submit; submitted=%d", submitted())
+	}
+}

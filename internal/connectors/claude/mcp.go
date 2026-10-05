@@ -333,7 +333,9 @@ func claudeEventStatus(event, failure string) (localroom.AgentStatus, error) {
 	now := time.Now().UTC()
 	status := localroom.AgentStatus{Status: "busy", ObservedAt: &now}
 	switch event {
-	case "user_prompt_submit", "post_tool_use", "post_tool_use_failure", "permission_denied":
+	// pre_tool_use marks work that resumes after a Stop another hook blocked;
+	// the time before that continuation's first tool still reads as idle.
+	case "user_prompt_submit", "pre_tool_use", "post_tool_use", "post_tool_use_failure", "permission_denied":
 		if failure != "" {
 			return localroom.AgentStatus{}, errors.New("non-failure Claude event cannot contain an error type")
 		}
