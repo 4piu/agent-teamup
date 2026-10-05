@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 )
 
 func TestLiveCopilotACPHTTPBridgeExactLoad(t *testing.T) {
@@ -72,7 +72,7 @@ func TestLiveCopilotACPHTTPBridgeExactLoad(t *testing.T) {
 		t.Fatalf("Copilot ACP capabilities = %#v", capabilities)
 	}
 	mcpServer := bridge.MCPServer()
-	session, err := first.NewSession(liveContext(t), project, []copilotacp.MCPServer{mcpServer})
+	session, err := first.NewSession(liveContext(t), project, []acp.MCPServer{mcpServer})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestLiveCopilotACPHTTPBridgeExactLoad(t *testing.T) {
 	if err != nil || len(listed) == 0 {
 		t.Fatalf("session list = %#v, %v", listed, err)
 	}
-	loaded, err := second.LoadSession(liveContext(t), project, session.ID, []copilotacp.MCPServer{mcpServer})
+	loaded, err := second.LoadSession(liveContext(t), project, session.ID, []acp.MCPServer{mcpServer})
 	if err != nil || loaded.ID != session.ID {
 		t.Fatalf("exact load = %#v, %v", loaded, err)
 	}
@@ -111,7 +111,7 @@ func TestLiveCopilotACPHTTPBridgeExactLoad(t *testing.T) {
 		t.Fatalf("resumed attachment = %#v, %v; prompt=%#v updates=%q stderr=%s diagnostics=%s", evidence, err, secondResult, second.Updates(), second.Stderr(), copilotDiagnostics(filepath.Join(isolatedHome, "logs"), mcpServer.Headers[0].Value))
 	}
 	type promptOutcome struct {
-		result copilotacp.PromptResult
+		result acp.PromptResult
 		err    error
 	}
 	cancelledPrompt := make(chan promptOutcome, 1)
@@ -208,7 +208,7 @@ func TestLiveCopilotACPExactLoadAfterWorkspaceMove(t *testing.T) {
 				defer cancel()
 				_ = bridge.Close(closeCtx)
 			}()
-			servers := []copilotacp.MCPServer{bridge.MCPServer()}
+			servers := []acp.MCPServer{bridge.MCPServer()}
 			first := launchLiveCopilot(t, copilot, before, isolatedHome, replaceEnvironment(environment, "PWD", before))
 			if _, err := first.Initialize(liveContext(t)); err != nil {
 				closeController(t, first)
@@ -294,9 +294,9 @@ func updatesContain(updates []json.RawMessage, value string) bool {
 	return false
 }
 
-func launchLiveCopilot(t *testing.T, executable, project, isolatedHome string, environment []string) *copilotacp.Controller {
+func launchLiveCopilot(t *testing.T, executable, project, isolatedHome string, environment []string) *acp.Controller {
 	t.Helper()
-	controller, err := copilotacp.Launch(context.Background(), copilotacp.LaunchOptions{
+	controller, err := acp.Launch(context.Background(), acp.LaunchOptions{
 		Executable: executable, Directory: project, Environment: environment, CloseGrace: 3 * time.Second,
 		Args: []string{"--acp", "--allow-all", "--model", "auto", "--reasoning-effort", "low", "--disable-builtin-mcps", "--no-custom-instructions", "--no-auto-update", "--no-color", "--log-level", "debug", "--log-dir", filepath.Join(isolatedHome, "logs"), "-C", project},
 	})
@@ -306,7 +306,7 @@ func launchLiveCopilot(t *testing.T, executable, project, isolatedHome string, e
 	return controller
 }
 
-func closeController(t *testing.T, controller *copilotacp.Controller) {
+func closeController(t *testing.T, controller *acp.Controller) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

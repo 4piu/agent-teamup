@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -220,16 +220,16 @@ func TestDeliveryOutcomeIsAtomicIdempotentAndRejectsConflictingContent(t *testin
 func TestExecutePromptPreservesNativeEffectBoundaries(t *testing.T) {
 	tests := []struct {
 		name    string
-		result  copilotacp.PromptResult
+		result  acp.PromptResult
 		err     error
 		outcome string
 		code    string
 	}{
-		{name: "terminal", result: copilotacp.PromptResult{SessionID: bridgeSessionID, StopReason: "end_turn"}, outcome: "succeeded"},
-		{name: "cancelled", result: copilotacp.PromptResult{SessionID: bridgeSessionID, StopReason: "cancelled"}, outcome: "outcome_unknown", code: "native_prompt_cancelled"},
-		{name: "mismatched", result: copilotacp.PromptResult{SessionID: "33333333-3333-4333-8333-333333333333", StopReason: "end_turn"}, outcome: "outcome_unknown", code: "native_result_unknown"},
-		{name: "definite rejection", err: &copilotacp.ControllerError{Operation: "session/prompt", Message: "rejected", DefiniteNoEffect: true}, outcome: "failed", code: "native_not_executed"},
-		{name: "response loss", err: &copilotacp.ControllerError{Operation: "session/prompt", Message: "lost", OutcomeUnknown: true}, outcome: "outcome_unknown", code: "native_result_unknown"},
+		{name: "terminal", result: acp.PromptResult{SessionID: bridgeSessionID, StopReason: "end_turn"}, outcome: "succeeded"},
+		{name: "cancelled", result: acp.PromptResult{SessionID: bridgeSessionID, StopReason: "cancelled"}, outcome: "outcome_unknown", code: "native_prompt_cancelled"},
+		{name: "mismatched", result: acp.PromptResult{SessionID: "33333333-3333-4333-8333-333333333333", StopReason: "end_turn"}, outcome: "outcome_unknown", code: "native_result_unknown"},
+		{name: "definite rejection", err: &acp.ControllerError{Operation: "session/prompt", Message: "rejected", DefiniteNoEffect: true}, outcome: "failed", code: "native_not_executed"},
+		{name: "response loss", err: &acp.ControllerError{Operation: "session/prompt", Message: "lost", OutcomeUnknown: true}, outcome: "outcome_unknown", code: "native_result_unknown"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -249,31 +249,31 @@ type blockingPromptController struct {
 	once    sync.Once
 }
 
-func (controller *blockingPromptController) Prompt(_ context.Context, sessionID, _ string) (copilotacp.PromptResult, error) {
+func (controller *blockingPromptController) Prompt(_ context.Context, sessionID, _ string) (acp.PromptResult, error) {
 	controller.calls.Add(1)
 	controller.once.Do(func() { close(controller.started) })
 	<-controller.release
-	return copilotacp.PromptResult{SessionID: sessionID, StopReason: "end_turn"}, nil
+	return acp.PromptResult{SessionID: sessionID, StopReason: "end_turn"}, nil
 }
 
 type fixturePromptController struct {
 	sessionID string
 	called    chan string
-	result    copilotacp.PromptResult
+	result    acp.PromptResult
 	err       error
 }
 
-func (controller *fixturePromptController) Prompt(_ context.Context, sessionID, text string) (copilotacp.PromptResult, error) {
+func (controller *fixturePromptController) Prompt(_ context.Context, sessionID, text string) (acp.PromptResult, error) {
 	if controller.called != nil {
 		controller.called <- text
 	}
 	if controller.err != nil {
-		return copilotacp.PromptResult{}, controller.err
+		return acp.PromptResult{}, controller.err
 	}
 	if controller.result.StopReason != "" || controller.result.SessionID != "" {
 		return controller.result, nil
 	}
-	return copilotacp.PromptResult{SessionID: sessionID, StopReason: "end_turn"}, nil
+	return acp.PromptResult{SessionID: sessionID, StopReason: "end_turn"}, nil
 }
 
 type authTransport struct{ token string }

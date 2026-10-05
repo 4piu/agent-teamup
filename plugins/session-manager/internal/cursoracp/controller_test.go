@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 )
 
 const cursorFixtureSession = "22222222-2222-4222-8222-222222222222"
@@ -97,7 +97,7 @@ func TestControllerRejectsInvalidRequests(t *testing.T) {
 			t.Fatalf("invalid mode %q was accepted", mode)
 		}
 	}
-	if copilotacp.ValidSessionID("not-a-session") {
+	if acp.ValidSessionID("not-a-session") {
 		t.Fatal("invalid native identity was accepted")
 	}
 }

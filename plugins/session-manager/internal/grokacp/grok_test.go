@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 )
 
 const fixtureSession = "00000000-0000-7000-8000-000000000001"
@@ -57,7 +57,7 @@ func TestControllerUsesTypedSettingsAndExactLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	workspace := filepath.Clean(t.TempDir())
-	servers := []MCPServer{{Type: "http", Name: "teamup", URL: "http://127.0.0.1:19291/mcp", Headers: []copilotacp.HTTPHeader{{Name: "Authorization", Value: "Bearer fixture"}}}}
+	servers := []MCPServer{{Type: "http", Name: "teamup", URL: "http://127.0.0.1:19291/mcp", Headers: []acp.HTTPHeader{{Name: "Authorization", Value: "Bearer fixture"}}}}
 	session, err := controller.NewSession(testContext(t), workspace, servers)
 	if err != nil || session.ID != fixtureSession {
 		t.Fatalf("session=%+v err=%v", session, err)

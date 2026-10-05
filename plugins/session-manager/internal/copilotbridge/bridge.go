@@ -25,7 +25,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -49,7 +49,7 @@ type AttachEvidence struct {
 }
 
 type PromptController interface {
-	Prompt(context.Context, string, string) (copilotacp.PromptResult, error)
+	Prompt(context.Context, string, string) (acp.PromptResult, error)
 }
 
 type streamFrame struct {
@@ -231,11 +231,11 @@ func Listen(parent context.Context, options Options) (*Bridge, error) {
 	return bridge, nil
 }
 
-func (bridge *Bridge) MCPServer() copilotacp.MCPServer {
-	return copilotacp.MCPServer{
+func (bridge *Bridge) MCPServer() acp.MCPServer {
+	return acp.MCPServer{
 		Type: "http", Name: "teamup",
 		URL:     "http://" + bridge.listener.Addr().String() + bridge.path,
-		Headers: []copilotacp.HTTPHeader{{Name: "Authorization", Value: "Bearer " + bridge.token}},
+		Headers: []acp.HTTPHeader{{Name: "Authorization", Value: "Bearer " + bridge.token}},
 	}
 }
 
@@ -259,7 +259,7 @@ func (bridge *Bridge) Bind(sessionID string, controller PromptController) error 
 	if managed == nil || managed.SubjectValue != sessionID {
 		return errors.New("managed ACP acquisition is not armed for room attachment")
 	}
-	if !copilotacp.ValidSessionID(sessionID) {
+	if !acp.ValidSessionID(sessionID) {
 		return errors.New("exact managed ACP session ID is required")
 	}
 	if controller == nil {
@@ -641,7 +641,7 @@ func (bridge *Bridge) executePrompt(ctx context.Context, text string) streamFram
 	result, err := controller.Prompt(ctx, sessionID, text)
 	_ = bridge.publishNativeStatus()
 	if err != nil {
-		if native, ok := copilotacp.AsControllerError(err); ok && native.DefiniteNoEffect && !native.OutcomeUnknown {
+		if native, ok := acp.AsControllerError(err); ok && native.DefiniteNoEffect && !native.OutcomeUnknown {
 			response.Outcome, response.Code, response.Summary = "failed", "native_not_executed", bridge.displayName+" rejected the prompt before native execution."
 		} else {
 			response.Outcome, response.Code, response.Summary = "outcome_unknown", "native_result_unknown", bridge.displayName+" may have accepted the prompt, but its terminal result was not observed."

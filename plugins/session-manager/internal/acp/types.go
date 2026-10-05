@@ -1,6 +1,6 @@
-// Package copilotacp controls the pinned GitHub Copilot CLI ACP server.
+// Package acp controls ACP servers for managed harness adapters.
 // It deliberately contains no Teamup room or manager state.
-package copilotacp
+package acp
 
 import (
 	"errors"

@@ -30,7 +30,7 @@ codex	supported	extended	runnable	yes	0	none	plugins/session-manager	./internal/
 codex	supported	extended	runnable	yes	3	gpt-5.6-luna	plugins/session-manager	./internal/manager	TestLiveCodexManagerCrashReacquire	TEAMUP_RUN_CODEX_FULL_CRASH_LIVE=1;TEAMUP_CODEX_FULL_CRASH_MODEL=
 codex	supported	extended	runnable	yes	4	gpt-5.6-luna	.	./cmd/teamup-core	TestLiveCodexAutomaticRecoveryAndGroupedBacklog	TEAMUP_RUN_CODEX_RECOVERY_BACKLOG_LIVE=1
 copilot	supported	smoke	runnable	no	3	gpt-5-mini/low	plugins/session-manager	./internal/manager	TestLiveCopilotCurrentManagedRoundTrip	TEAMUP_RUN_COPILOT_CURRENT_MANAGER_LIVE=1;TEAMUP_COPILOT_LIVE_MODEL=gpt-5-mini;TEAMUP_COPILOT_LIVE_EFFORT=low
-copilot	supported	extended	runnable	no	6	gpt-5-mini/low	plugins/session-manager	./internal/copilotacp	TestLiveCopilotTaskLifecycle	TEAMUP_RUN_COPILOT_TASK_LIVE=1;TEAMUP_COPILOT_LIVE_MODEL=gpt-5-mini;TEAMUP_COPILOT_LIVE_EFFORT=low
+copilot	supported	extended	runnable	no	6	gpt-5-mini/low	plugins/session-manager	./internal/acp	TestLiveCopilotTaskLifecycle	TEAMUP_RUN_COPILOT_TASK_LIVE=1;TEAMUP_COPILOT_LIVE_MODEL=gpt-5-mini;TEAMUP_COPILOT_LIVE_EFFORT=low
 copilot	supported	extended	excluded:test-hardcodes-model-auto	no	4	auto	plugins/session-manager	./internal/copilotbridge	TestLiveCopilotACPHTTPBridgeExactLoad	TEAMUP_RUN_COPILOT_ACP_LIVE=1
 copilot	supported	extended	excluded:test-hardcodes-model-auto	no	2	auto	plugins/session-manager	./internal/copilotbridge	TestLiveCopilotACPExactLoadAfterWorkspaceMove	TEAMUP_RUN_COPILOT_ACP_LIVE=1
 copilot	supported	smoke	excluded:test-hardcodes-model-auto	no	2	auto	plugins/session-manager	./internal/manager	TestLiveCopilotManagedRoundTrip	TEAMUP_RUN_COPILOT_MANAGER_LIVE=1

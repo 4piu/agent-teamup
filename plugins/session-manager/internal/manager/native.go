@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
@@ -121,10 +121,10 @@ type ClaudeRuntime interface {
 }
 
 type CopilotController interface {
-	Initialize(context.Context) (copilotacp.Capabilities, error)
-	NewSession(context.Context, string, []copilotacp.MCPServer) (copilotacp.Session, error)
-	LoadSession(context.Context, string, string, []copilotacp.MCPServer) (copilotacp.Session, error)
-	Prompt(context.Context, string, string) (copilotacp.PromptResult, error)
+	Initialize(context.Context) (acp.Capabilities, error)
+	NewSession(context.Context, string, []acp.MCPServer) (acp.Session, error)
+	LoadSession(context.Context, string, string, []acp.MCPServer) (acp.Session, error)
+	Prompt(context.Context, string, string) (acp.PromptResult, error)
 	Idle() bool
 	WaitIdle(context.Context) error
 	Faulted() <-chan struct{}
@@ -134,7 +134,7 @@ type CopilotController interface {
 
 type CopilotBridge interface {
 	SetManagedContext(teamup.ManagedContext) error
-	MCPServer() copilotacp.MCPServer
+	MCPServer() acp.MCPServer
 	Bind(string, copilotbridge.PromptController) error
 	AwaitAttach(context.Context) (copilotbridge.AttachEvidence, error)
 	EnableDeliveries() error
@@ -191,8 +191,8 @@ type CandidateACPRuntime interface {
 	Prepare(config.Profile) (config.Profile, error)
 	OpenBridge(context.Context, config.Profile) (CopilotBridge, error)
 	Launch(context.Context, config.Profile) (CopilotController, error)
-	Authenticate(context.Context, CopilotController, copilotacp.Capabilities, config.Profile) error
-	Configure(context.Context, CopilotController, CopilotBridge, config.Profile, copilotacp.Session) (copilotacp.Session, error)
+	Authenticate(context.Context, CopilotController, acp.Capabilities, config.Profile) error
+	Configure(context.Context, CopilotController, CopilotBridge, config.Profile, acp.Session) (acp.Session, error)
 }
 
 type OpenCodeController interface {
@@ -603,7 +603,7 @@ func (manager *NativeManager) mutateController(ctx context.Context, request Muta
 			}
 			return manager.releaseClaude(ctx, request)
 		}
-		if binding.AdapterID == copilotacp.AdapterID {
+		if binding.AdapterID == acp.AdapterID {
 			if manager.copilotRuntime == nil {
 				return failure("setup_required", "the binding's Copilot adapter is not enabled by this manager")
 			}

@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 )
 
 type statusPromptController struct {
@@ -15,8 +15,8 @@ type statusPromptController struct {
 	faulted chan struct{}
 }
 
-func (*statusPromptController) Prompt(context.Context, string, string) (copilotacp.PromptResult, error) {
-	return copilotacp.PromptResult{}, nil
+func (*statusPromptController) Prompt(context.Context, string, string) (acp.PromptResult, error) {
+	return acp.PromptResult{}, nil
 }
 func (controller *statusPromptController) Idle() bool               { return controller.idle }
 func (controller *statusPromptController) Done() <-chan struct{}    { return controller.done }

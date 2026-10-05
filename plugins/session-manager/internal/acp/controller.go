@@ -1,4 +1,4 @@
-package copilotacp
+package acp
 
 import (
 	"bufio"

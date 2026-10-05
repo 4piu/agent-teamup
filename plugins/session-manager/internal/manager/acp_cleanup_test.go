@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
@@ -31,18 +31,18 @@ type startupCleanupCopilotController struct {
 	fault *startupCleanupFault
 }
 
-func (controller *startupCleanupCopilotController) Initialize(ctx context.Context) (copilotacp.Capabilities, error) {
+func (controller *startupCleanupCopilotController) Initialize(ctx context.Context) (acp.Capabilities, error) {
 	if controller.fault.initializeCheck != nil {
 		controller.fault.initializeCheck()
 	}
 	if controller.fault.initializeFailure {
-		return copilotacp.Capabilities{}, errors.New("fixture initialization failed")
+		return acp.Capabilities{}, errors.New("fixture initialization failed")
 	}
 	return controller.CopilotController.Initialize(ctx)
 }
-func (controller *startupCleanupCopilotController) NewSession(ctx context.Context, cwd string, servers []copilotacp.MCPServer) (copilotacp.Session, error) {
+func (controller *startupCleanupCopilotController) NewSession(ctx context.Context, cwd string, servers []acp.MCPServer) (acp.Session, error) {
 	if controller.fault.beforeClaim {
-		return copilotacp.Session{}, &copilotacp.ControllerError{Operation: "session/new", OutcomeUnknown: true, Message: "fixture response lost"}
+		return acp.Session{}, &acp.ControllerError{Operation: "session/new", OutcomeUnknown: true, Message: "fixture response lost"}
 	}
 	return controller.CopilotController.NewSession(ctx, cwd, servers)
 }

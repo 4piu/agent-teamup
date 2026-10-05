@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp"
 	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
@@ -144,7 +144,7 @@ func (manager *NativeManager) pauseControllerReady(binding store.Binding) bool {
 	case claude.AdapterID:
 		control := manager.claudeControls[binding.ID]
 		return control != nil && control.controller.SessionID() == binding.NativeLocator && !channelClosed(control.controller.Done())
-	case copilotacp.AdapterID:
+	case acp.AdapterID:
 		control := manager.copilotControls[binding.ID]
 		return control != nil && !channelClosed(control.controller.Done())
 	case cursoracp.AdapterID:
@@ -542,7 +542,7 @@ func (manager *NativeManager) pauseNativeIdle(ctx context.Context, binding store
 			return false, errPauseControllerAbsent
 		}
 		return claudeControl.controller.Idle(), nil
-	case copilotacp.AdapterID:
+	case acp.AdapterID:
 		if copilotControl == nil {
 			return false, errPauseControllerAbsent
 		}
@@ -686,7 +686,7 @@ func (manager *NativeManager) closePausedControl(ctx context.Context, binding st
 		delete(manager.pauseDrained, binding.ID)
 		manager.mu.Unlock()
 		return nil
-	case copilotacp.AdapterID:
+	case acp.AdapterID:
 		if copilotControl == nil {
 			return errors.New("Copilot controller absent")
 		}

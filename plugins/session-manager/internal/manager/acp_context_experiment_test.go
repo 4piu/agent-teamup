@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
@@ -109,7 +109,7 @@ func (b *acpExperimentBroker) wait(t *testing.T, kind string) acpExperimentEvent
 }
 
 type acpExperimentPrompt struct {
-	result     copilotacp.PromptResult
+	result     acp.PromptResult
 	err        error
 	contextErr error
 }
@@ -118,7 +118,7 @@ type acpExperimentPrompt struct {
 // only in forced-schedule fault tests; Prompt admission is held only in the
 // graceful initial-idle/drain test, before forwarding to the real controller.
 type acpExperimentController struct {
-	*copilotacp.Controller
+	*acp.Controller
 	promptEntered  chan struct{}
 	promptPermit   chan struct{}
 	promptReturned chan acpExperimentPrompt
@@ -137,7 +137,7 @@ func (c *acpExperimentController) WaitIdle(ctx context.Context) error {
 	return err
 }
 
-func (c *acpExperimentController) Prompt(ctx context.Context, session, text string) (copilotacp.PromptResult, error) {
+func (c *acpExperimentController) Prompt(ctx context.Context, session, text string) (acp.PromptResult, error) {
 	if text != acpExperimentText {
 		return c.Controller.Prompt(ctx, session, text)
 	}
@@ -214,7 +214,7 @@ func (r *acpExperimentRuntime) Launch(ctx context.Context, p config.Profile) (Co
 	if r.onboardingFault {
 		environment = append(environment, "TEAMUP_ACP_EXPERIMENT_ONBOARDING_FAULT=1")
 	}
-	c, err := copilotacp.Launch(ctx, copilotacp.LaunchOptions{Executable: os.Args[0], Args: []string{"-test.run=^TestACPExperimentHelperProcess$"}, Directory: p.Workspace, Environment: environment})
+	c, err := acp.Launch(ctx, acp.LaunchOptions{Executable: os.Args[0], Args: []string{"-test.run=^TestACPExperimentHelperProcess$"}, Directory: p.Workspace, Environment: environment})
 	if err != nil {
 		return nil, err
 	}
@@ -398,7 +398,7 @@ func (f *acpExperimentFixture) assertExitedHandback(t *testing.T) {
 	if err != nil || !absent {
 		t.Fatalf("owned native process group not absent: %+v %v", record, err)
 	}
-	owner, err := f.owners.InspectControlOwner(context.Background(), copilotacp.SubjectNamespace, copilotFixtureSession)
+	owner, err := f.owners.InspectControlOwner(context.Background(), acp.SubjectNamespace, copilotFixtureSession)
 	if err != nil || owner.Owner == nil || owner.Owner.ControlMode != "byoc" || owner.Owner.AcquisitionID != testCommand+"/1" {
 		t.Fatalf("exact native ownership not handed back: %+v %v", owner, err)
 	}
@@ -525,7 +525,7 @@ func TestACPContextExperimentFaultCancellationAndReleaseRace(t *testing.T) {
 				}
 				close(f.runtime.controller.closePermit)
 				prompt := acpExperimentAwait(t, f.runtime.controller.promptReturned, "forced fault native exit")
-				failure, ok := copilotacp.AsControllerError(prompt.err)
+				failure, ok := acp.AsControllerError(prompt.err)
 				if !ok || !failure.OutcomeUnknown || prompt.contextErr != nil {
 					t.Fatalf("EOF native result=%+v", prompt)
 				}
@@ -537,7 +537,7 @@ func TestACPContextExperimentFaultCancellationAndReleaseRace(t *testing.T) {
 				return
 			}
 			prompt := acpExperimentAwait(t, f.runtime.controller.promptReturned, "production hold-context cancellation")
-			failure, ok := copilotacp.AsControllerError(prompt.err)
+			failure, ok := acp.AsControllerError(prompt.err)
 			if !ok || !failure.OutcomeUnknown || prompt.contextErr != context.Canceled || f.runtime.controller.Idle() {
 				t.Fatalf("cancelled Prompt=%+v failure=%+v idle=%v", prompt, failure, f.runtime.controller.Idle())
 			}
@@ -624,7 +624,7 @@ func TestACPContextExperimentReleaseWinsFaultProofLock(t *testing.T) {
 	f.broker.commands["presence"] <- "protocol_failure"
 	acpExperimentAwait(t, f.runtime.bridge.Bridge.Done(), "actual bridge fault exit")
 	prompt := acpExperimentAwait(t, f.runtime.controller.promptReturned, "actual fault-cancelled Prompt")
-	failure, ok := copilotacp.AsControllerError(prompt.err)
+	failure, ok := acp.AsControllerError(prompt.err)
 	if !ok || !failure.OutcomeUnknown || prompt.contextErr != context.Canceled || f.runtime.controller.Idle() {
 		t.Fatalf("fault result=%+v idle=%v", prompt, f.runtime.controller.Idle())
 	}
@@ -885,7 +885,7 @@ func TestACPExperimentHelperProcess(t *testing.T) {
 			}
 		}
 	}()
-	var server copilotacp.MCPServer
+	var server acp.MCPServer
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		var request struct {
@@ -902,7 +902,7 @@ func TestACPExperimentHelperProcess(t *testing.T) {
 			result(map[string]any{"protocolVersion": 1, "agentInfo": map[string]any{"name": "copilot", "version": "experiment"}, "agentCapabilities": map[string]any{"loadSession": true, "mcpCapabilities": map[string]bool{"http": true}}})
 		case "session/new":
 			var params struct {
-				Servers []copilotacp.MCPServer `json:"mcpServers"`
+				Servers []acp.MCPServer `json:"mcpServers"`
 			}
 			if json.Unmarshal(request.Params, &params) != nil || len(params.Servers) != 1 {
 				os.Exit(26)

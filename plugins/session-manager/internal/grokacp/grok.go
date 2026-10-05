@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 )
 
 const (
@@ -38,7 +38,7 @@ type ProbeOptions struct {
 
 type Observation struct {
 	Version      string
-	Capabilities copilotacp.Capabilities
+	Capabilities acp.Capabilities
 }
 
 type LaunchOptions struct {
@@ -52,14 +52,14 @@ type LaunchOptions struct {
 	CancellationGrace time.Duration
 }
 
-type Controller struct{ inner *copilotacp.Controller }
+type Controller struct{ inner *acp.Controller }
 
-type MCPServer = copilotacp.MCPServer
-type Session = copilotacp.Session
-type SessionInfo = copilotacp.SessionInfo
-type PromptResult = copilotacp.PromptResult
-type PromptOptions = copilotacp.PromptOptions
-type PromptTask = copilotacp.PromptTask
+type MCPServer = acp.MCPServer
+type Session = acp.Session
+type SessionInfo = acp.SessionInfo
+type PromptResult = acp.PromptResult
+type PromptOptions = acp.PromptOptions
+type PromptTask = acp.PromptTask
 
 // Probe performs only version and ACP initialize. It does not authenticate or
 // create, load, prompt, or modify a native session.
@@ -77,7 +77,7 @@ func Probe(ctx context.Context, options ProbeOptions) (Observation, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	version, _ := executableVersion(probeCtx, options)
-	inner, err := copilotacp.Launch(probeCtx, copilotacp.LaunchOptions{
+	inner, err := acp.Launch(probeCtx, acp.LaunchOptions{
 		Executable: options.Executable, Args: append(append([]string(nil), options.ArgumentPrefix...), "agent", "--no-leader", "stdio"),
 		Directory: options.Directory, Environment: append([]string(nil), options.Environment...),
 		AcceptedNotifications: acceptedNotifications, CloseGrace: time.Second,
@@ -113,7 +113,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 		args = append(args, "--reasoning-effort", options.ReasoningEffort)
 	}
 	args = append(args, "stdio")
-	inner, err := copilotacp.Launch(ctx, copilotacp.LaunchOptions{
+	inner, err := acp.Launch(ctx, acp.LaunchOptions{
 		Executable: options.Executable, Args: args, Directory: options.Directory,
 		Environment:           append([]string(nil), options.Environment...),
 		AcceptedNotifications: acceptedNotifications, CloseGrace: options.CloseGrace,
@@ -125,18 +125,18 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	return &Controller{inner: inner}, nil
 }
 
-func (controller *Controller) Initialize(ctx context.Context) (copilotacp.Capabilities, error) {
+func (controller *Controller) Initialize(ctx context.Context) (acp.Capabilities, error) {
 	capabilities, err := controller.inner.Initialize(ctx)
 	if err != nil {
-		return copilotacp.Capabilities{}, err
+		return acp.Capabilities{}, err
 	}
 	if err = validateCapabilities(capabilities); err != nil {
-		return copilotacp.Capabilities{}, err
+		return acp.Capabilities{}, err
 	}
 	return capabilities, nil
 }
 
-func validateCapabilities(value copilotacp.Capabilities) error {
+func validateCapabilities(value acp.Capabilities) error {
 	if value.ProtocolVersion != 1 || value.AgentName != "" || value.AgentVersion != "" ||
 		!value.LoadSession || !value.HTTPMCP || !value.SSEMCP || value.ImagePrompt || value.AudioPrompt || !value.EmbeddedContext ||
 		!value.CloseSession || !value.ListSessions || !value.ResumeSession || len(value.AuthMethods) != 1 || value.AuthMethods[0] != "grok.com" ||

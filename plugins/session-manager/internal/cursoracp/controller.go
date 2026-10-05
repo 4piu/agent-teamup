@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 )
 
 const cursorAuthMethod = "cursor_login"
@@ -26,12 +26,12 @@ type LaunchOptions struct {
 	CancellationGrace time.Duration
 }
 
-type HTTPHeader = copilotacp.HTTPHeader
-type MCPServer = copilotacp.MCPServer
-type PromptResult = copilotacp.PromptResult
-type PromptOptions = copilotacp.PromptOptions
-type PromptTask = copilotacp.PromptTask
-type ControllerError = copilotacp.ControllerError
+type HTTPHeader = acp.HTTPHeader
+type MCPServer = acp.MCPServer
+type PromptResult = acp.PromptResult
+type PromptOptions = acp.PromptOptions
+type PromptTask = acp.PromptTask
+type ControllerError = acp.ControllerError
 
 type Session struct {
 	ID            string
@@ -48,7 +48,7 @@ type SessionInfo struct {
 }
 
 type Controller struct {
-	inner        *copilotacp.Controller
+	inner        *acp.Controller
 	version      string
 	capabilities Capabilities
 }
@@ -68,7 +68,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 		Executable: options.Executable, ArgumentPrefix: options.ArgumentPrefix,
 		Directory: options.Directory, Environment: options.Environment, Timeout: 10 * time.Second,
 	})
-	inner, err := copilotacp.Launch(ctx, copilotacp.LaunchOptions{
+	inner, err := acp.Launch(ctx, acp.LaunchOptions{
 		Executable: options.Executable,
 		Args:       append(append([]string(nil), options.ArgumentPrefix...), "acp"),
 		Directory:  options.Directory, Environment: append([]string(nil), options.Environment...),
@@ -94,7 +94,7 @@ func (controller *Controller) Initialize(ctx context.Context) (Capabilities, err
 	return capabilities, nil
 }
 
-func mapCapabilities(value copilotacp.Capabilities) Capabilities {
+func mapCapabilities(value acp.Capabilities) Capabilities {
 	return Capabilities{
 		ProtocolVersion: value.ProtocolVersion, LoadSession: value.LoadSession,
 		HTTPMCP: value.HTTPMCP, SSEMCP: value.SSEMCP, ImagePrompt: value.ImagePrompt,
@@ -123,7 +123,7 @@ func (controller *Controller) LoadSession(ctx context.Context, cwd, sessionID st
 	return cursorSession(session), err
 }
 
-func cursorSession(session copilotacp.Session) Session {
+func cursorSession(session acp.Session) Session {
 	return Session{ID: session.ID, ConfigOptions: session.ConfigOptions, Modes: session.Modes, Models: session.Models}
 }
 
@@ -180,5 +180,5 @@ func (controller *Controller) Close(ctx context.Context) error { return controll
 func (controller *Controller) Stderr() string                  { return controller.inner.Stderr() }
 
 func AsControllerError(err error) (*ControllerError, bool) {
-	return copilotacp.AsControllerError(err)
+	return acp.AsControllerError(err)
 }

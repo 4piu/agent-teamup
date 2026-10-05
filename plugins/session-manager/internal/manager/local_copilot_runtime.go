@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
 )
 
@@ -64,7 +64,7 @@ func (runtime *LocalCopilotRuntime) Launch(ctx context.Context, profile config.P
 		}
 		arguments = append(arguments, "--log-level", "debug", "--log-dir", runtime.logDirectory)
 	}
-	controller, err := copilotacp.Launch(ctx, copilotacp.LaunchOptions{
+	controller, err := acp.Launch(ctx, acp.LaunchOptions{
 		Executable: profile.CopilotBinary, Args: arguments, Directory: profile.Workspace,
 		Environment: append([]string(nil), runtime.environment...), CloseGrace: runtime.closeGrace,
 	})

@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -74,7 +74,7 @@ func (manager *NativeManager) spawnCandidateACP(ctx context.Context, request Spa
 		})
 	}
 	createCtx, cancelCreate := boundedContext(ctx, controllerStartupTimeout)
-	session, err := controller.NewSession(createCtx, profile.Workspace, []copilotacp.MCPServer{bridge.MCPServer()})
+	session, err := controller.NewSession(createCtx, profile.Workspace, []acp.MCPServer{bridge.MCPServer()})
 	cancelCreate()
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
@@ -158,12 +158,12 @@ func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request En
 			return failure("unsupported_configuration", fmt.Sprintf("%s ACP did not advertise exact load and HTTP MCP support", descriptor.Label))
 		})
 	}
-	if !copilotacp.ValidSessionID(request.Input.NativeConversationID) {
+	if !acp.ValidSessionID(request.Input.NativeConversationID) {
 		return cleanup.finish(ctx, func() service.Outcome {
 			return failure("context_mismatch", fmt.Sprintf("the exact %s conversation ID is invalid", descriptor.Label))
 		})
 	}
-	session := copilotacp.SessionInfo{ID: request.Input.NativeConversationID}
+	session := acp.SessionInfo{ID: request.Input.NativeConversationID}
 	snapshot, err := encodeProfileSnapshot(profile, "")
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
@@ -209,10 +209,10 @@ func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request En
 		})
 	}
 	resumeCtx, cancelResume := boundedContext(ctx, controllerStartupTimeout)
-	loaded, err := controller.LoadSession(resumeCtx, profile.Workspace, session.ID, []copilotacp.MCPServer{bridge.MCPServer()})
+	loaded, err := controller.LoadSession(resumeCtx, profile.Workspace, session.ID, []acp.MCPServer{bridge.MCPServer()})
 	cancelResume()
 	if err != nil {
-		if native, ok := copilotacp.AsControllerError(err); ok && native.DefiniteNoEffect && !native.OutcomeUnknown {
+		if native, ok := acp.AsControllerError(err); ok && native.DefiniteNoEffect && !native.OutcomeUnknown {
 			return cleanup.finish(ctx, func() service.Outcome {
 				return manager.finishEnrollmentPreEffectFailure(ctx, request.CommandID, "provider_unavailable", fmt.Sprintf("%s rejected the exact conversation before resume", descriptor.Label))
 			})
@@ -324,7 +324,7 @@ func (manager *NativeManager) acquireCandidateACP(ctx context.Context, request M
 		})
 	}
 	resumeCtx, cancelResume := boundedContext(ctx, controllerStartupTimeout)
-	session, err := controller.LoadSession(resumeCtx, profile.Workspace, binding.NativeLocator, []copilotacp.MCPServer{bridge.MCPServer()})
+	session, err := controller.LoadSession(resumeCtx, profile.Workspace, binding.NativeLocator, []acp.MCPServer{bridge.MCPServer()})
 	cancelResume()
 	if err != nil {
 		return cleanup.finish(ctx, func() service.Outcome {
@@ -446,30 +446,30 @@ func (manager *NativeManager) releaseCandidateACP(ctx context.Context, request M
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
-func (manager *NativeManager) launchCandidateACP(ctx context.Context, acquisition *nativeAcquisition, profile config.Profile, runtime CandidateACPRuntime) (CopilotController, copilotacp.Capabilities, error) {
+func (manager *NativeManager) launchCandidateACP(ctx context.Context, acquisition *nativeAcquisition, profile config.Profile, runtime CandidateACPRuntime) (CopilotController, acp.Capabilities, error) {
 	descriptor := runtime.Descriptor()
 	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
 	controller, err := runtime.Launch(launchCtx, profile)
 	cancelLaunch()
 	if controller != nil {
 		if captureErr := acquisition.captureProcess(controller); captureErr != nil {
-			return controller, copilotacp.Capabilities{}, captureErr
+			return controller, acp.Capabilities{}, captureErr
 		}
 	}
 	if err != nil {
-		return controller, copilotacp.Capabilities{}, fmt.Errorf("%s ACP could not be started", descriptor.Label)
+		return controller, acp.Capabilities{}, fmt.Errorf("%s ACP could not be started", descriptor.Label)
 	}
 	initializeCtx, cancelInitialize := boundedContext(ctx, controllerStartupTimeout)
 	capabilities, err := controller.Initialize(initializeCtx)
 	cancelInitialize()
 	if err != nil {
-		return controller, copilotacp.Capabilities{}, fmt.Errorf("%s ACP initialization failed", descriptor.Label)
+		return controller, acp.Capabilities{}, fmt.Errorf("%s ACP initialization failed", descriptor.Label)
 	}
 	authenticateCtx, cancelAuthenticate := boundedContext(ctx, controllerStartupTimeout)
 	err = runtime.Authenticate(authenticateCtx, controller, capabilities, profile)
 	cancelAuthenticate()
 	if err != nil {
-		return controller, copilotacp.Capabilities{}, fmt.Errorf("%s ACP authentication failed", descriptor.Label)
+		return controller, acp.Capabilities{}, fmt.Errorf("%s ACP authentication failed", descriptor.Label)
 	}
 	return controller, capabilities, nil
 }
@@ -484,7 +484,7 @@ func (manager *NativeManager) onboardCandidateACP(ctx context.Context, controlle
 		text += " Project instructions: " + baseInstructions
 	}
 	type promptResult struct {
-		value copilotacp.PromptResult
+		value acp.PromptResult
 		err   error
 	}
 	prompt := make(chan promptResult, 1)
@@ -545,7 +545,7 @@ func (manager *NativeManager) onboardCandidateACP(ctx context.Context, controlle
 }
 
 func classifyCandidateACPOnboardingError(err error, descriptor CandidateACPDescriptor) *onboardingError {
-	if native, ok := copilotacp.AsControllerError(err); ok && (native.OutcomeUnknown || !native.DefiniteNoEffect) {
+	if native, ok := acp.AsControllerError(err); ok && (native.OutcomeUnknown || !native.DefiniteNoEffect) {
 		return &onboardingError{err: err, code: "state_unknown", summary: fmt.Sprintf("the %s onboarding request outcome is unknown", descriptor.Label), outcomeUnknown: true}
 	}
 	return &onboardingError{err: err, code: "provider_unavailable", summary: fmt.Sprintf("%s rejected the onboarding request before effect", descriptor.Label)}
@@ -566,14 +566,14 @@ func (manager *NativeManager) finishCandidateACPOnboardingError(ctx context.Cont
 func (manager *NativeManager) finishCandidateACPNativeError(ctx context.Context, commandID string, descriptor CandidateACPDescriptor, err error) service.Outcome {
 	terminal, code := "failed", "provider_unavailable"
 	summary := fmt.Sprintf("%s rejected the native operation before effect", descriptor.Label)
-	if native, ok := copilotacp.AsControllerError(err); ok && (native.OutcomeUnknown || !native.DefiniteNoEffect) {
+	if native, ok := acp.AsControllerError(err); ok && (native.OutcomeUnknown || !native.DefiniteNoEffect) {
 		terminal, code = "outcome_unknown", "state_unknown"
 		summary = fmt.Sprintf("the %s native operation outcome is unknown", descriptor.Label)
 	}
 	return manager.finishFailure(ctx, commandID, terminal, code, summary)
 }
 
-func effectiveCandidateACPSettings(profile config.Profile, session copilotacp.Session) store.Settings {
+func effectiveCandidateACPSettings(profile config.Profile, session acp.Session) store.Settings {
 	observed := time.Now().UTC().Format(time.RFC3339Nano)
 	var model, effort string
 	effortID := "reasoning_effort"

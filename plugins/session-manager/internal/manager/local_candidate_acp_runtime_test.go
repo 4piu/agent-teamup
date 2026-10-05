@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/grokacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/kimiacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/qwenacp"
@@ -77,11 +77,11 @@ func TestCandidateSettingsMatchPreservesHarnessShapes(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if !candidateSettingsMatch(test.profile, copilotacp.Session{ID: "00000000-0000-4000-8000-000000000001", ConfigOptions: test.options}) {
+			if !candidateSettingsMatch(test.profile, acp.Session{ID: "00000000-0000-4000-8000-000000000001", ConfigOptions: test.options}) {
 				t.Fatal("matching complete settings were rejected")
 			}
 			incomplete := append([]map[string]any(nil), test.options[:len(test.options)-1]...)
-			if candidateSettingsMatch(test.profile, copilotacp.Session{ConfigOptions: incomplete}) {
+			if candidateSettingsMatch(test.profile, acp.Session{ConfigOptions: incomplete}) {
 				t.Fatal("incomplete settings were accepted")
 			}
 		})

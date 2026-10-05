@@ -7,8 +7,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/grokacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/kimiacp"
@@ -128,7 +128,7 @@ func (runtime *LocalCandidateACPRuntime) Launch(ctx context.Context, profile con
 	return controller, nil
 }
 
-func (runtime *LocalCandidateACPRuntime) Authenticate(ctx context.Context, controller CopilotController, capabilities copilotacp.Capabilities, profile config.Profile) error {
+func (runtime *LocalCandidateACPRuntime) Authenticate(ctx context.Context, controller CopilotController, capabilities acp.Capabilities, profile config.Profile) error {
 	switch profile.Adapter {
 	case config.GrokAdapterID:
 		typed, ok := controller.(*grokacp.Controller)
@@ -153,64 +153,64 @@ func (runtime *LocalCandidateACPRuntime) Authenticate(ctx context.Context, contr
 	}
 }
 
-func (runtime *LocalCandidateACPRuntime) Configure(ctx context.Context, controller CopilotController, bridge CopilotBridge, profile config.Profile, session copilotacp.Session) (copilotacp.Session, error) {
+func (runtime *LocalCandidateACPRuntime) Configure(ctx context.Context, controller CopilotController, bridge CopilotBridge, profile config.Profile, session acp.Session) (acp.Session, error) {
 	if session.ID == "" {
-		return copilotacp.Session{}, errors.New("candidate ACP returned an empty native conversation identity")
+		return acp.Session{}, errors.New("candidate ACP returned an empty native conversation identity")
 	}
 	switch profile.Adapter {
 	case config.GrokAdapterID:
 		typed, ok := controller.(*grokacp.Controller)
 		if !ok {
-			return copilotacp.Session{}, errors.New("Grok controller type mismatch")
+			return acp.Session{}, errors.New("Grok controller type mismatch")
 		}
 		if err := typed.SetModel(ctx, session.ID, profile.Model); err != nil {
-			return copilotacp.Session{}, err
+			return acp.Session{}, err
 		}
 		if err := typed.SetReasoningEffort(ctx, session.ID, profile.ReasoningEffort); err != nil {
-			return copilotacp.Session{}, err
+			return acp.Session{}, err
 		}
 	case config.KimiAdapterID:
 		typed, ok := controller.(*kimiacp.Controller)
 		if !ok {
-			return copilotacp.Session{}, errors.New("Kimi controller type mismatch")
+			return acp.Session{}, errors.New("Kimi controller type mismatch")
 		}
 		if err := typed.SetMode(ctx, session.ID, "default"); err != nil {
-			return copilotacp.Session{}, err
+			return acp.Session{}, err
 		}
 		if err := typed.SetModel(ctx, session.ID, profile.Model); err != nil {
-			return copilotacp.Session{}, err
+			return acp.Session{}, err
 		}
 		if err := typed.SetThinking(ctx, session.ID, profile.ReasoningEffort); err != nil {
-			return copilotacp.Session{}, err
+			return acp.Session{}, err
 		}
 	case config.QwenAdapterID:
 		typed, ok := controller.(*qwenacp.Controller)
 		if !ok {
-			return copilotacp.Session{}, errors.New("Qwen controller type mismatch")
+			return acp.Session{}, errors.New("Qwen controller type mismatch")
 		}
 		if err := typed.SetMode(ctx, session.ID, "yolo"); err != nil {
-			return copilotacp.Session{}, err
+			return acp.Session{}, err
 		}
 		if err := typed.SetModel(ctx, session.ID, profile.Model); err != nil {
-			return copilotacp.Session{}, err
+			return acp.Session{}, err
 		}
 		if err := typed.SetReasoningEffort(ctx, session.ID, profile.ReasoningEffort); err != nil {
-			return copilotacp.Session{}, err
+			return acp.Session{}, err
 		}
 	default:
-		return copilotacp.Session{}, errors.New("unrecognized candidate ACP profile")
+		return acp.Session{}, errors.New("unrecognized candidate ACP profile")
 	}
-	observed, err := controller.LoadSession(ctx, profile.Workspace, session.ID, []copilotacp.MCPServer{bridge.MCPServer()})
+	observed, err := controller.LoadSession(ctx, profile.Workspace, session.ID, []acp.MCPServer{bridge.MCPServer()})
 	if err != nil {
-		return copilotacp.Session{}, err
+		return acp.Session{}, err
 	}
 	if observed.ID != session.ID || !candidateSettingsMatch(profile, observed) {
-		return copilotacp.Session{}, errors.New("candidate ACP did not confirm the requested session settings")
+		return acp.Session{}, errors.New("candidate ACP did not confirm the requested session settings")
 	}
 	return observed, nil
 }
 
-func candidateSettingsMatch(profile config.Profile, session copilotacp.Session) bool {
+func candidateSettingsMatch(profile config.Profile, session acp.Session) bool {
 	want := map[string]string{"model": profile.Model}
 	switch profile.Adapter {
 	case config.GrokAdapterID:

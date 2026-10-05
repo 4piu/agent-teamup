@@ -9,8 +9,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 )
 
@@ -38,9 +38,9 @@ type diagnosticCopilotController struct {
 	initializeErr error
 }
 
-func (controller *diagnosticCopilotController) Initialize(ctx context.Context) (copilotacp.Capabilities, error) {
+func (controller *diagnosticCopilotController) Initialize(ctx context.Context) (acp.Capabilities, error) {
 	if controller.initializeErr != nil {
-		return copilotacp.Capabilities{}, controller.initializeErr
+		return acp.Capabilities{}, controller.initializeErr
 	}
 	return controller.CopilotController.Initialize(ctx)
 }

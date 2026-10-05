@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
@@ -151,7 +151,7 @@ func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRe
 			return failure("unsupported_configuration", "Cursor ACP did not advertise exact load and HTTP MCP support")
 		})
 	}
-	if !copilotacp.ValidSessionID(request.Input.NativeConversationID) {
+	if !acp.ValidSessionID(request.Input.NativeConversationID) {
 		return cleanup.finish(ctx, func() service.Outcome {
 			return failure("context_mismatch", "the exact Cursor conversation ID is invalid")
 		})

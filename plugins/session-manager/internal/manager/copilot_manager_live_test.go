@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
@@ -191,7 +191,7 @@ func TestLiveCopilotManagedRoundTrip(t *testing.T) {
 	if !capabilities.ListSessions {
 		t.Fatal("Copilot ACP did not advertise session listing")
 	}
-	rawSession, err := rawController.NewSession(gateCtx, workspace, []copilotacp.MCPServer{rawBridge.MCPServer()})
+	rawSession, err := rawController.NewSession(gateCtx, workspace, []acp.MCPServer{rawBridge.MCPServer()})
 	if err != nil {
 		t.Fatal(err)
 	}

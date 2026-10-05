@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 )
 
 const (
@@ -71,7 +71,7 @@ func Probe(ctx context.Context, options ProbeOptions) (Observation, error) {
 	if err != nil {
 		return Observation{}, err
 	}
-	controller, err := copilotacp.Launch(probeCtx, copilotacp.LaunchOptions{
+	controller, err := acp.Launch(probeCtx, acp.LaunchOptions{
 		Executable: options.Executable,
 		Args:       append(append([]string(nil), options.ArgumentPrefix...), "--acp"),
 		Directory:  options.Directory, Environment: append([]string(nil), options.Environment...),
@@ -96,7 +96,7 @@ func Probe(ctx context.Context, options ProbeOptions) (Observation, error) {
 	return Observation{Version: version, Capabilities: capabilities}, nil
 }
 
-func mapCapabilities(value copilotacp.Capabilities) Capabilities {
+func mapCapabilities(value acp.Capabilities) Capabilities {
 	return Capabilities{
 		ProtocolVersion: value.ProtocolVersion, AgentName: value.AgentName, AgentVersion: value.AgentVersion,
 		AuthMethods: append([]string(nil), value.AuthMethods...), LoadSession: value.LoadSession,

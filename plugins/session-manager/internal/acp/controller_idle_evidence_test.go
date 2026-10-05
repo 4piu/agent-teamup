@@ -1,4 +1,4 @@
-package copilotacp
+package acp
 
 // Task state comes from the controlled model-free peer; these tests
 // do not establish native-provider behavior or bridge/manager reachability.

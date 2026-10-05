@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -35,43 +35,43 @@ type fakeCopilotController struct {
 	promptTexts     []string
 }
 
-func (controller *fakeCopilotController) Initialize(context.Context) (copilotacp.Capabilities, error) {
-	return copilotacp.Capabilities{ProtocolVersion: 1, AgentVersion: config.CopilotPinnedVersion, LoadSession: true, HTTPMCP: true, ListSessions: true}, nil
+func (controller *fakeCopilotController) Initialize(context.Context) (acp.Capabilities, error) {
+	return acp.Capabilities{ProtocolVersion: 1, AgentVersion: config.CopilotPinnedVersion, LoadSession: true, HTTPMCP: true, ListSessions: true}, nil
 }
-func (controller *fakeCopilotController) NewSession(_ context.Context, _ string, servers []copilotacp.MCPServer) (copilotacp.Session, error) {
+func (controller *fakeCopilotController) NewSession(_ context.Context, _ string, servers []acp.MCPServer) (acp.Session, error) {
 	controller.newCalls++
 	if len(servers) != 1 {
-		return copilotacp.Session{}, context.Canceled
+		return acp.Session{}, context.Canceled
 	}
-	return copilotacp.Session{ID: controller.sessionID}, nil
+	return acp.Session{ID: controller.sessionID}, nil
 }
-func (controller *fakeCopilotController) LoadSession(_ context.Context, _ string, sessionID string, servers []copilotacp.MCPServer) (copilotacp.Session, error) {
+func (controller *fakeCopilotController) LoadSession(_ context.Context, _ string, sessionID string, servers []acp.MCPServer) (acp.Session, error) {
 	controller.loads = append(controller.loads, sessionID)
 	if controller.loadErr != nil {
-		return copilotacp.Session{}, controller.loadErr
+		return acp.Session{}, controller.loadErr
 	}
 	if sessionID != copilotFixtureSession && sessionID != copilotFixtureSessionTwo {
-		return copilotacp.Session{}, &copilotacp.ControllerError{Kind: copilotacp.ErrorRemote, Operation: "session/load", Message: "session not found", Code: -32001, DefiniteNoEffect: true}
+		return acp.Session{}, &acp.ControllerError{Kind: acp.ErrorRemote, Operation: "session/load", Message: "session not found", Code: -32001, DefiniteNoEffect: true}
 	}
 	controller.sessionID = sessionID
 	if len(servers) != 1 {
-		return copilotacp.Session{}, context.Canceled
+		return acp.Session{}, context.Canceled
 	}
-	return copilotacp.Session{ID: sessionID}, nil
+	return acp.Session{ID: sessionID}, nil
 }
-func (controller *fakeCopilotController) ResolveSessionReference(_ context.Context, cwd, reference string) (copilotacp.SessionInfo, error) {
+func (controller *fakeCopilotController) ResolveSessionReference(_ context.Context, cwd, reference string) (acp.SessionInfo, error) {
 	controller.resolveRef = reference
 	if controller.resolveErr != nil {
-		return copilotacp.SessionInfo{}, controller.resolveErr
+		return acp.SessionInfo{}, controller.resolveErr
 	}
-	return copilotacp.SessionInfo{ID: controller.sessionID, CWD: cwd}, nil
+	return acp.SessionInfo{ID: controller.sessionID, CWD: cwd}, nil
 }
-func (controller *fakeCopilotController) Prompt(ctx context.Context, _ string, text string) (copilotacp.PromptResult, error) {
+func (controller *fakeCopilotController) Prompt(ctx context.Context, _ string, text string) (acp.PromptResult, error) {
 	controller.prompts++
 	_, deadline := ctx.Deadline()
 	controller.promptDeadlines = append(controller.promptDeadlines, deadline)
 	controller.promptTexts = append(controller.promptTexts, text)
-	return copilotacp.PromptResult{SessionID: controller.sessionID, StopReason: "end_turn"}, nil
+	return acp.PromptResult{SessionID: controller.sessionID, StopReason: "end_turn"}, nil
 }
 func (controller *fakeCopilotController) Idle() bool { return !controller.active }
 func (controller *fakeCopilotController) WaitIdle(ctx context.Context) error {
@@ -100,8 +100,8 @@ type fakeCopilotBridge struct {
 	onClose   func()
 }
 
-func (bridge *fakeCopilotBridge) MCPServer() copilotacp.MCPServer {
-	return copilotacp.MCPServer{Type: "http", Name: "teamup", URL: "http://127.0.0.1:54321/mcp", Headers: []copilotacp.HTTPHeader{{Name: "Authorization", Value: "Bearer fixture"}}}
+func (bridge *fakeCopilotBridge) MCPServer() acp.MCPServer {
+	return acp.MCPServer{Type: "http", Name: "teamup", URL: "http://127.0.0.1:54321/mcp", Headers: []acp.HTTPHeader{{Name: "Authorization", Value: "Bearer fixture"}}}
 }
 func (bridge *fakeCopilotBridge) Bind(sessionID string, _ copilotbridge.PromptController) error {
 	if bridge.managed == nil || bridge.managed.SubjectValue != sessionID {
@@ -169,7 +169,7 @@ func TestCopilotEnrollResolvesRedactedReferenceAndLoadsExactSession(t *testing.T
 		CommandID: testCommand, InputDigest: testDigest("copilot-enroll"),
 		Input: operations.EnrollInput{HarnessID: "copilot", ProfileID: "copilot", NativeConversationID: reference},
 	}))
-	if managed.AdapterID != copilotacp.AdapterID || managed.NativeConversationID == nil || *managed.NativeConversationID != reference || managed.MemberID == nil || *managed.MemberID != nativeMember {
+	if managed.AdapterID != acp.AdapterID || managed.NativeConversationID == nil || *managed.NativeConversationID != reference || managed.MemberID == nil || *managed.MemberID != nativeMember {
 		t.Fatalf("managed=%+v", managed)
 	}
 	controller := runtime.controllers[0]
@@ -196,7 +196,7 @@ func TestCopilotEnrollMissingReferenceHasNoBindingOrResumeEffect(t *testing.T) {
 
 func TestCopilotEnrollDefiniteLoadRejectionReleasesIdentityReservation(t *testing.T) {
 	manager, state, runtime := copilotManagerFixture(t)
-	runtime.loadErr = &copilotacp.ControllerError{Operation: "session/load", Message: "busy", DefiniteNoEffect: true}
+	runtime.loadErr = &acp.ControllerError{Operation: "session/load", Message: "busy", DefiniteNoEffect: true}
 	reference := copilotFixtureSession
 	outcome := manager.Enroll(context.Background(), EnrollRequest{
 		CommandID: testCommand, InputDigest: testDigest("copilot-enroll-load-rejected"),
@@ -289,7 +289,7 @@ func TestCopilotManagerSpawnReleaseAcquireExactSession(t *testing.T) {
 	spawned := successfulProjection(t, manager.Spawn(context.Background(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("copilot-spawn"), Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"},
 	}))
-	if spawned.AdapterID != copilotacp.AdapterID || spawned.MemberID == nil || *spawned.MemberID != nativeMember || runtime.controllers[0].newCalls != 1 || runtime.controllers[0].prompts != 1 {
+	if spawned.AdapterID != acp.AdapterID || spawned.MemberID == nil || *spawned.MemberID != nativeMember || runtime.controllers[0].newCalls != 1 || runtime.controllers[0].prompts != 1 {
 		t.Fatalf("spawned=%+v controller=%+v", spawned, runtime.controllers[0])
 	}
 	binding, err := state.Get(context.Background(), spawned.BindingID)

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 )
 
 const (
@@ -70,7 +70,7 @@ func Probe(ctx context.Context, options ProbeOptions) (Observation, error) {
 	defer cancel()
 	version, _ := executableVersion(probeCtx, options)
 
-	controller, err := copilotacp.Launch(probeCtx, copilotacp.LaunchOptions{
+	controller, err := acp.Launch(probeCtx, acp.LaunchOptions{
 		Executable:  options.Executable,
 		Args:        append(append([]string(nil), options.ArgumentPrefix...), "acp"),
 		Directory:   options.Directory,

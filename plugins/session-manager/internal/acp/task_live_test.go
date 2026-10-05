@@ -1,6 +1,6 @@
 //go:build linux
 
-package copilotacp
+package acp
 
 import (
 	"context"

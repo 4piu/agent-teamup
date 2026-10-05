@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
@@ -48,16 +48,16 @@ func (runtime *fakeCandidateACPRuntime) Launch(context.Context, config.Profile) 
 	runtime.controllers = append(runtime.controllers, controller)
 	return controller, nil
 }
-func (runtime *fakeCandidateACPRuntime) Authenticate(context.Context, CopilotController, copilotacp.Capabilities, config.Profile) error {
+func (runtime *fakeCandidateACPRuntime) Authenticate(context.Context, CopilotController, acp.Capabilities, config.Profile) error {
 	runtime.authenticated++
 	return nil
 }
-func (runtime *fakeCandidateACPRuntime) Configure(ctx context.Context, controller CopilotController, bridge CopilotBridge, profile config.Profile, session copilotacp.Session) (copilotacp.Session, error) {
+func (runtime *fakeCandidateACPRuntime) Configure(ctx context.Context, controller CopilotController, bridge CopilotBridge, profile config.Profile, session acp.Session) (acp.Session, error) {
 	runtime.configured++
 	if runtime.configureErr != nil {
-		return copilotacp.Session{}, runtime.configureErr
+		return acp.Session{}, runtime.configureErr
 	}
-	return controller.LoadSession(ctx, profile.Workspace, session.ID, []copilotacp.MCPServer{bridge.MCPServer()})
+	return controller.LoadSession(ctx, profile.Workspace, session.ID, []acp.MCPServer{bridge.MCPServer()})
 }
 
 func TestCandidateACPManagerLifecycleForFrozenRoster(t *testing.T) {
@@ -121,7 +121,7 @@ func TestCandidateACPProfilesRemainDisabledWithoutInjectedRuntime(t *testing.T) 
 
 func TestCandidateACPConfigurationFailureIsOutcomeUnknown(t *testing.T) {
 	manager, state, runtime := candidateACPManagerFixture(t, config.GrokAdapterID, true)
-	runtime.configureErr = &copilotacp.ControllerError{Operation: "session/set_config_option", Message: "lost response", OutcomeUnknown: true}
+	runtime.configureErr = &acp.ControllerError{Operation: "session/set_config_option", Message: "lost response", OutcomeUnknown: true}
 	outcome := manager.Spawn(context.Background(), SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("candidate-config-unknown"), Input: operations.SpawnInput{HarnessID: "candidate", ProfileID: "candidate"},
 	})
