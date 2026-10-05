@@ -4,12 +4,16 @@ package plugins
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -92,7 +96,7 @@ func TestHostLeaseExpiryRecoversPinnedGenerationAfterExit(t *testing.T) {
 		second.Version != first.Version || second.ManifestPath != first.ManifestPath {
 		t.Fatalf("replacement lost stable identity or lifetime pin: first=%#v second=%#v", first, second)
 	}
-	waitHostStartCount(t, paths.starts, 2)
+	waitHostStartCount(t, host, paths, 2)
 	nextDocument := readHostBootstrap(t, paths.bootstrap)
 	if nextDocument.SessionHandle == document.SessionHandle || nextDocument.ConfigPath != document.ConfigPath {
 		t.Fatal("replacement reused old credentials or changed active configuration")
@@ -138,7 +142,7 @@ func TestHostRenewedHeartbeatPreservesGeneration(t *testing.T) {
 	host.mu.Lock()
 	pending := host.recoveryPending[projectRepositoryPluginID]
 	host.mu.Unlock()
-	waitHostStartCount(t, paths.starts, 1)
+	waitHostStartCount(t, host, paths, 1)
 	if pending {
 		t.Fatal("fresh service session queued a recovery")
 	}
@@ -151,7 +155,7 @@ func TestHostLeaseExpiryRecoveryCancelledByIntentionalStop(t *testing.T) {
 			if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
 				t.Fatal(err)
 			}
-			waitHostStartCount(t, paths.starts, 1)
+			waitHostStartCount(t, host, paths, 1)
 			fixture.now = fixture.now.Add(session.DefaultLeaseDuration + time.Second)
 			if err := host.ReapExpired(context.Background()); err != nil {
 				t.Fatal(err)
@@ -192,7 +196,7 @@ func TestHostLeaseExpiryRecoveryKeepsExistingBackoffAndBudget(t *testing.T) {
 	if _, err := host.Start(context.Background(), fixture.actor, projectRepositoryPluginID); err != nil {
 		t.Fatal(err)
 	}
-	waitHostStartCount(t, paths.starts, 1)
+	waitHostStartCount(t, host, paths, 1)
 	attempts := make(chan time.Time, maxUnexpectedRestarts+1)
 	host.startCommand = func(*exec.Cmd) error {
 		attempts <- time.Now()
@@ -259,17 +263,99 @@ func waitHostNewGeneration(t *testing.T, host *Host, previous uint64) ProcessSta
 	}
 }
 
-func waitHostStartCount(t *testing.T, path string, count int) {
+func waitHostStartCount(t *testing.T, host *Host, paths hostTestPaths, count int) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	began := time.Now()
+	deadline := began.Add(3 * time.Second)
 	for {
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(paths.starts)
 		if err == nil && strings.Count(string(data), "started\n") == count {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("fixture did not record %d starts: %q, %v", count, data, err)
+			t.Fatalf("fixture did not record %d starts: %q, %v\n%s", count, data, err, hostStartEvidence(host, paths, began))
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// hostStartEvidence describes how far the fixture child got and what the host
+// believed at that moment. It is read-only and redacts bootstrap credentials.
+// The child steps run in order: bootstrap, environment, arguments, starts.
+func hostStartEvidence(host *Host, paths hostTestPaths, began time.Time) string {
+	var report strings.Builder
+	fmt.Fprintf(&report, "evidence after %s:\n", time.Since(began).Round(time.Millisecond))
+
+	host.mu.Lock()
+	process := host.processes[projectRepositoryPluginID]
+	var current ProcessStatus
+	var pid int
+	var done <-chan struct{}
+	if process != nil {
+		current = host.processStatusLocked(process, time.Time{}, "")
+		if process.cmd != nil && process.cmd.Process != nil {
+			pid = process.cmd.Process.Pid
+		}
+		done = process.done
+	}
+	last, hasLast := host.last[projectRepositoryPluginID]
+	host.mu.Unlock()
+
+	if process == nil {
+		report.WriteString("  host process: none\n")
+	} else {
+		fmt.Fprintf(&report, "  host process: generation=%d state=%s session=%s last_failure=%q expected_stop=%v pid=%d\n",
+			current.Generation, current.State, current.SessionID, current.LastFailure, current.ExpectedStop, pid)
+		select {
+		case <-done:
+			// Wait has returned, so ProcessState is published.
+			fmt.Fprintf(&report, "  child exit: confirmed, %v\n", process.cmd.ProcessState)
+		default:
+			report.WriteString("  child exit: not confirmed\n")
+		}
+		if pid > 0 {
+			// A point-in-time probe only; it does not prove the PID is still ours.
+			fmt.Fprintf(&report, "  kill(pid, 0) probe: %v\n", syscall.Kill(pid, 0))
+		}
+	}
+	if hasLast {
+		fmt.Fprintf(&report, "  host last: generation=%d state=%s session=%s last_failure=%q expected_stop=%v\n",
+			last.Generation, last.State, last.SessionID, last.LastFailure, last.ExpectedStop)
+	} else {
+		report.WriteString("  host last: none\n")
+	}
+
+	for _, file := range []struct{ name, path string }{
+		{"bootstrap", paths.bootstrap}, {"environment", paths.environment},
+		{"arguments", paths.arguments}, {"starts", paths.starts},
+	} {
+		info, err := os.Stat(file.path)
+		if err != nil {
+			fmt.Fprintf(&report, "  %s: %v\n", file.name, err)
+			continue
+		}
+		fmt.Fprintf(&report, "  %s: size=%d mtime=%s", file.name, info.Size(), info.ModTime().Format(time.RFC3339Nano))
+		data, err := os.ReadFile(file.path)
+		switch {
+		case err != nil:
+			fmt.Fprintf(&report, " read=%v", err)
+		case file.name == "bootstrap":
+			// Never print bootstrap bytes: a partial file may hold a truncated credential.
+			var document bootstrapDocument
+			if err := json.Unmarshal(data, &document); err != nil {
+				fmt.Fprintf(&report, " parse=%v", err)
+			} else {
+				digest := sha256.Sum256([]byte(document.SessionHandle))
+				fmt.Fprintf(&report, " session_handle_present=%v session_handle_sha256=%x config_path=%q",
+					document.SessionHandle != "", digest[:4], document.ConfigPath)
+			}
+		case file.name == "environment":
+			// The environment may hold secrets; only its size is useful here.
+			fmt.Fprintf(&report, " lines=%d", strings.Count(string(data), "\n"))
+		default:
+			fmt.Fprintf(&report, " content=%q", data)
+		}
+		report.WriteString("\n")
+	}
+	return report.String()
 }
