@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/4piu/agent-teamup/internal/testenv"
+	"github.com/4piu/agent-teamup/testenv"
 )
 
 const (

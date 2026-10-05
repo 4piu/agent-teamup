@@ -23,15 +23,16 @@ func TestScrubHostHarnessRemovesInheritedEndpoints(t *testing.T) {
 
 var subprocessPattern = regexp.MustCompile(`exec\.Command|os\.Args\[0\]|mcp\.CommandTransport|os\.StartProcess`)
 
-// Separate modules that cannot depend on the root module own their own
-// isolation; none of them currently starts a subprocess from a test.
+// Modules outside this guard's scan own their own isolation. Fixtures and the
+// Web UI do not depend on the root module; the Discord bridge may import this
+// public package, but none of them currently starts a subprocess from a test.
 var independentModules = []string{
 	"plugins/webui", "plugins/discord-bridge",
 	"conformance/fixture-",
 }
 
 func TestEverySubprocessTestPackageScrubsHostHarness(t *testing.T) {
-	root, err := filepath.Abs(filepath.Join("..", ".."))
+	root, err := filepath.Abs(filepath.Join(".."))
 	if err != nil {
 		t.Fatal(err)
 	}

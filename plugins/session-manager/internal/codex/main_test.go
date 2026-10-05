@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/4piu/agent-teamup/internal/testenv"
+	"github.com/4piu/agent-teamup/testenv"
 )
 
 func TestMain(testingMain *testing.M) {
