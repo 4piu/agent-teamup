@@ -15,12 +15,12 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
-	"github.com/4piu/agent-teamup/internal/connectors/opencode"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/plugininstall"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
+	opencode "github.com/4piu/agent-teamup/opencodebootstrap"
 )
 
 func testRoot(t *testing.T) string {

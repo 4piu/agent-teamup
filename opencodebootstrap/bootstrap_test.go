@@ -1,4 +1,4 @@
-package opencode
+package opencodebootstrap
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 )
+
+const testSessionID = "ses_0123456789abcdefghijklmnop"
 
 func TestBootstrapInstallUpdateIdempotentAndUninstall(t *testing.T) {
 	root := t.TempDir()

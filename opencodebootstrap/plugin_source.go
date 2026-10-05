@@ -1,4 +1,4 @@
-package opencode
+package opencodebootstrap
 
 const pluginSource = `
 const maxFrameBytes = 256 * 1024;

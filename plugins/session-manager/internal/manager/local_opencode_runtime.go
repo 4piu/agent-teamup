@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
+	teamupopencode "github.com/4piu/agent-teamup/opencodebootstrap"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 )

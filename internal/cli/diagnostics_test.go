@@ -16,6 +16,7 @@ import (
 	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/opencodebootstrap"
 )
 
 func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
@@ -58,11 +59,11 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	if err := copilot.ApplyBootstrap(root, copilotPlan); err != nil {
 		t.Fatal(err)
 	}
-	opencodePlan, err := teamupopencode.PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
+	opencodePlan, err := opencodebootstrap.PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := teamupopencode.ApplyBootstrap(root, opencodePlan); err != nil {
+	if err := opencodebootstrap.ApplyBootstrap(root, opencodePlan); err != nil {
 		t.Fatal(err)
 	}
 

@@ -1,4 +1,5 @@
-package opencode
+// Package opencodebootstrap prepares Teamup's project-local OpenCode plugin.
+package opencodebootstrap
 
 import (
 	"bytes"
@@ -8,8 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-
-	"github.com/4piu/agent-teamup/internal/identity"
 )
 
 const (
@@ -49,7 +48,7 @@ func PlanBootstrap(projectRoot, executable, roomID string) (BootstrapPlan, error
 	if executable == managedCoreExecutable || executable == filepath.Join(projectRoot, ".teamup", "bin", "teamup-core") {
 		return BootstrapPlan{}, errors.New("BYOC bootstrap requires the Teamup manager, not the project-local core")
 	}
-	if err := identity.Validate(roomID, "prj"); err != nil {
+	if err := validateRoomID(roomID); err != nil {
 		return BootstrapPlan{}, fmt.Errorf("invalid expected Teamup room ID: %w", err)
 	}
 	return planBootstrap(projectRoot, executable, roomID)
@@ -174,7 +173,7 @@ func renderPluginBody(executable, roomID string) ([]byte, error) {
 		return nil, errors.New("Teamup manager must be an absolute path or teamup on PATH")
 	}
 	if roomID != "" {
-		if err := identity.Validate(roomID, "prj"); err != nil {
+		if err := validateRoomID(roomID); err != nil {
 			return nil, fmt.Errorf("invalid expected Teamup room ID: %w", err)
 		}
 	}
@@ -231,7 +230,7 @@ func ownedPluginExecutable(data []byte) (string, bool) {
 		return "", false
 	}
 	var roomID string
-	if err := json.Unmarshal(body[roomStart:roomStart+roomEnd], &roomID); err != nil || (roomID != "" && identity.Validate(roomID, "prj") != nil) {
+	if err := json.Unmarshal(body[roomStart:roomStart+roomEnd], &roomID); err != nil || (roomID != "" && validateRoomID(roomID) != nil) {
 		return "", false
 	}
 	return executable, true

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/opencodebootstrap"
 )
 
 func TestOpenCodeRoomIntentSurvivesMovesAndRejectsWrongRoom(t *testing.T) {
@@ -21,7 +22,7 @@ func TestOpenCodeRoomIntentSurvivesMovesAndRejectsWrongRoom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := PlanBootstrap(root, "teamup", selected.Binding.ProjectID)
+	plan, err := opencodebootstrap.PlanBootstrap(root, "teamup", selected.Binding.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}

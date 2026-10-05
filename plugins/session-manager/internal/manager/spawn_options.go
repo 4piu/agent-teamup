@@ -6,7 +6,7 @@ import (
 	"os/exec"
 	"time"
 
-	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
+	teamupopencode "github.com/4piu/agent-teamup/opencodebootstrap"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"

@@ -24,6 +24,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/toolchain"
+	"github.com/4piu/agent-teamup/opencodebootstrap"
 )
 
 // Stable process exit codes.
@@ -583,16 +584,16 @@ func runOpenCodeBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	if err != nil {
 		return commandError(stderr, "discover project", err)
 	}
-	var plan teamupopencode.BootstrapPlan
+	var plan opencodebootstrap.BootstrapPlan
 	if install {
 		var executable string
 		executable, err = connectorManagerExecutable(selected.Root)
 		if err != nil {
 			return commandError(stderr, "resolve Teamup manager executable", err)
 		}
-		plan, err = teamupopencode.PlanBootstrap(selected.Root, executable, selected.Binding.ProjectID)
+		plan, err = opencodebootstrap.PlanBootstrap(selected.Root, executable, selected.Binding.ProjectID)
 	} else {
-		plan, err = teamupopencode.PlanUnbootstrap(selected.Root)
+		plan, err = opencodebootstrap.PlanUnbootstrap(selected.Root)
 	}
 	if err != nil {
 		return commandError(stderr, "prepare OpenCode connector", err)
@@ -613,7 +614,7 @@ func runOpenCodeBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stdout, "Dry run only; no files were changed.")
 		return ExitOK
 	}
-	if err := teamupopencode.ApplyBootstrap(selected.Root, plan); err != nil {
+	if err := opencodebootstrap.ApplyBootstrap(selected.Root, plan); err != nil {
 		return commandError(stderr, verb+" OpenCode project integration", err)
 	}
 	_, _ = fmt.Fprintf(stdout, "OpenCode connector %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)

@@ -14,6 +14,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
 	teamupopencode "github.com/4piu/agent-teamup/internal/connectors/opencode"
 	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/opencodebootstrap"
 )
 
 const diagnosticsSchemaVersion = 1
@@ -99,7 +100,7 @@ func collectDiagnostics(ctx context.Context, start string) (diagnosticsReport, b
 		case copilot.AdapterID:
 			connector.InstallState = string(copilot.InspectBootstrap(selected.Root))
 		case teamupopencode.AdapterID:
-			connector.InstallState = string(teamupopencode.InspectBootstrap(selected.Root))
+			connector.InstallState = string(opencodebootstrap.InspectBootstrap(selected.Root))
 		}
 	}
 	report.Outcome = "succeeded"
