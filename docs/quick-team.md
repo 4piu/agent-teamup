@@ -93,7 +93,11 @@ interactive Claude installer also offers an optional idle-only tmux
 compatibility submission setting for Claude sessions running in their own
 tmux pane. Chat sends still use normal or priority routing automatically.
 The Codex command updates Teamup-owned blocks in `.codex/config.toml` and
-`.codex/hooks.json`; review the SessionStart hook with `/hooks` in Codex. The
+`.codex/hooks.json`; review the SessionStart hook with `/hooks` in Codex. Its
+entry records this project's absolute path as the launch directory, so Codex
+started from an IDE still finds this room. That entry is specific to this
+machine and room: do not commit it, and rerun the install command after moving
+the project. The
 Copilot command installs the Teamup-owned project extension under
 `.github/extensions/teamup`; launch Copilot with `--experimental`, or enable
 project extensions with `/experimental on`, and review the extension before
@@ -105,7 +109,9 @@ Connector installation records the intended room ID and launches the
 project-aware `teamup` manager. The manager selects that room's installed
 core. A connector refuses to join if its working directory discovers a
 different room, such as a nested project with its own `.teamup`; install that
-project's connector separately. If installation reports that a running server
+project's connector separately. Codex checks the launch directory recorded at
+install, not the thread's current workspace, so install the Codex connector
+again in each separate checkout. If installation reports that a running server
 needs a restart, stop it cleanly with `teamup server down`; the next connector
 or chat request starts it again when on-demand mode is on.
 

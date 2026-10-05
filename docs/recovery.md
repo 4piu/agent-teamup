@@ -198,6 +198,13 @@ If its working directory now discovers a different room, reinstall the
 connector for the intended room. Follow any server restart notice printed by
 the command.
 
+After you move a project, `diagnostics` reports the Codex connector as
+`invalid` because its launch directory still names the old location. Rerun
+`teamup connector codex install` in the new location, then reload Codex's MCP
+servers. Room and conversation identity do not change. A copied or
+version-controlled Codex entry still points at the project it was installed
+in and can attach there while that directory exists; reinstall it in each copy.
+
 Teamup does not reject a harness solely because its version differs from a
 tested profile. Compare the version you run with the tested profiles printed
 by `diagnostics` when investigating a compatibility problem.
