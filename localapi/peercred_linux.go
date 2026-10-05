@@ -1,6 +1,6 @@
 //go:build linux
 
-package teamup
+package localapi
 
 import (
 	"context"

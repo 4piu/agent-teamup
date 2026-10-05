@@ -7,11 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/4piu/agent-teamup/localapi"
 )
 
 const (
@@ -266,13 +267,7 @@ func NewClient(document Bootstrap) (*Client, error) {
 	if err := document.Validate(); err != nil {
 		return nil, err
 	}
-	transport := &http.Transport{
-		DisableKeepAlives: true,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dialVerifiedCore(ctx, document.SocketPath)
-		},
-	}
-	return &Client{document: document, http: &http.Client{Transport: transport}}, nil
+	return &Client{document: document, http: localapi.NewHTTPClient(document.SocketPath)}, nil
 }
 
 func (client *Client) Close() {
@@ -369,17 +364,9 @@ func (client *Client) do(ctx context.Context, method, path string, body []byte, 
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	var reader io.Reader
-	if body != nil {
-		reader = bytes.NewReader(body)
-	}
-	request, err := http.NewRequestWithContext(requestCtx, method, "http://teamup.local"+path, reader)
+	request, err := localapi.NewRequest(requestCtx, client.document.SessionHandle, method, path, body, nil)
 	if err != nil {
 		return 0, err
-	}
-	request.Header.Set("Authorization", "TeamupSession "+client.document.SessionHandle)
-	if body != nil {
-		request.Header.Set("Content-Type", "application/json")
 	}
 	response, err := client.http.Do(request)
 	if err != nil {

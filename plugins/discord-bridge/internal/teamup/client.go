@@ -8,13 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/4piu/agent-teamup/localapi"
 )
 
 const (
@@ -158,13 +159,7 @@ func NewClient(document Bootstrap) (*Client, error) {
 	if err := document.Validate(); err != nil {
 		return nil, err
 	}
-	transport := &http.Transport{
-		DisableKeepAlives: true,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dialVerifiedCore(ctx, document.SocketPath)
-		},
-	}
-	return &Client{document: document, http: &http.Client{Transport: transport}}, nil
+	return &Client{document: document, http: localapi.NewHTTPClient(document.SocketPath)}, nil
 }
 
 func (client *Client) Close() {
@@ -266,12 +261,10 @@ func (client *Client) StreamEvents(ctx context.Context, afterSequence int64, con
 		return errors.New("initialized client, non-negative cursor, and event consumer are required")
 	}
 	path := "/v1/events?after_sequence=" + strconv.FormatInt(afterSequence, 10)
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://teamup.local"+path, nil)
+	request, err := localapi.NewRequest(ctx, client.document.SessionHandle, http.MethodGet, path, nil, map[string]string{"Accept": "text/event-stream"})
 	if err != nil {
 		return err
 	}
-	request.Header.Set("Authorization", "TeamupSession "+client.document.SessionHandle)
-	request.Header.Set("Accept", "text/event-stream")
 	response, err := client.http.Do(request)
 	if err != nil {
 		return err
@@ -370,20 +363,9 @@ func (client *Client) do(ctx context.Context, method, path string, body []byte, 
 		requestCtx, cancel = context.WithTimeout(ctx, requestTimeout)
 		defer cancel()
 	}
-	var reader io.Reader
-	if body != nil {
-		reader = bytes.NewReader(body)
-	}
-	request, err := http.NewRequestWithContext(requestCtx, method, "http://teamup.local"+path, reader)
+	request, err := localapi.NewRequest(requestCtx, client.document.SessionHandle, method, path, body, headers)
 	if err != nil {
 		return 0, err
-	}
-	request.Header.Set("Authorization", "TeamupSession "+client.document.SessionHandle)
-	if body != nil {
-		request.Header.Set("Content-Type", "application/json")
-	}
-	for name, value := range headers {
-		request.Header.Set(name, value)
 	}
 	response, err := client.http.Do(request)
 	if err != nil {
