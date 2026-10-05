@@ -153,7 +153,7 @@ func (manager *NativeManager) claimControl(ctx context.Context, commandID, bindi
 		if current.Owner != nil {
 			revision = current.Owner.Revision
 		}
-		prepared := store.ControlClaim{CommandID: commandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: displayName,
+		prepared := store.ControlClaim{CommandID: commandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: managedDisplayName(displayName, binding.NativeLocator),
 			BindingID: binding.ID, AcquisitionID: acquisitionID, ExpectedRevision: revision}
 		binding, err = manager.store.PrepareControlClaim(ctx, prepared)
 		if err != nil {
@@ -387,4 +387,18 @@ func (manager *NativeManager) closeCapturedNative(ctx context.Context, controlle
 		manager.ownershipAfterVerifiedExit(captured.Owner.BindingID, "", captured)
 	}
 	return nil
+}
+
+// managedDisplayName gives each new managed member a readable default that
+// stays distinguishable when several workers share one preset. It only seeds a
+// new member; names remain mutable aliases and never identify the worker.
+func managedDisplayName(profileID, nativeLocator string) string {
+	suffix := nativeLocator
+	if len(suffix) > 8 {
+		suffix = suffix[:8]
+	}
+	if suffix == "" {
+		return profileID
+	}
+	return profileID + " " + suffix
 }

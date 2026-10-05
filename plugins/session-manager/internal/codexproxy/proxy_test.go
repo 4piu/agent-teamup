@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/testenv"
 )
 
 const (
@@ -402,6 +404,7 @@ func fixtureOptions(t *testing.T, evidencePath, mode string, delay time.Duration
 }
 
 func TestMain(m *testing.M) {
+	testenv.ScrubHostHarness()
 	code := m.Run()
 	if fixtureBuild.dir != "" {
 		_ = os.RemoveAll(fixtureBuild.dir)

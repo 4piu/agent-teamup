@@ -181,6 +181,14 @@ func TestCanonicalRosterAndPriorityReceiptHumanOutput(t *testing.T) {
 		}
 	}
 	output.Reset()
+	humanMember := map[string]any{"id": "mem_h", "kind": "human", "membership": "active", "display_name": "Owner", "status": "offline", "delivery_paused": false, "control_mode": nil}
+	if err := writeChatOutput(&output, "members", map[string]any{"members": []any{humanMember}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output.String(), "control=") || strings.Contains(output.String(), "<nil>") {
+		t.Errorf("human roster row shows agent-only control: %s", output.String())
+	}
+	output.Reset()
 	if err := writeHumanRecipientResults(&output, []any{map[string]any{"recipient_member_id": "mem_x", "disposition": "queued", "queue_location": "teamup", "recipient": member, "priority_result": map[string]any{"action": "interrupt", "outcome": "applied"}, "reason": map[string]any{"code": "input_rejected", "summary": "Task cancelled; message retained"}}}); err != nil {
 		t.Fatal(err)
 	}

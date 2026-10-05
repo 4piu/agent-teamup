@@ -23,6 +23,16 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		t.Skip("skipping connector process fixture in short mode")
 	}
 	harness := newRuntimeHarness(t)
+	// Installation only resolves the harness executable. Shadow any user Codex
+	// so this model-free fixture neither needs nor reaches a real installation.
+	fakeBin := filepath.Join(harness.root, "fake-bin")
+	if err := os.Mkdir(fakeBin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeBin, "codex"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	harness.env = append(harness.env, "PATH="+fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	projectPath := harness.newProject(t, "codex-connector")
 	harness.deferDown(t, projectPath)
 

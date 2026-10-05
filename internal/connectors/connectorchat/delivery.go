@@ -76,6 +76,15 @@ type InputMessage struct {
 	Index      int64           `json:"index"`
 	DeliveryID string          `json:"delivery_id"`
 	Message    DeliveryMessage `json:"message"`
+	Names      InputNames      `json:"names"`
+}
+
+// InputNames are current display names for presentation only. Routing and
+// replies always use the IDs in DeliveryMessage.
+type InputNames struct {
+	Sender     string            `json:"sender"`
+	Channel    string            `json:"channel"`
+	Recipients map[string]string `json:"recipients"`
 }
 type InputMessagePage struct {
 	InputID        string         `json:"input_id"`
@@ -120,7 +129,7 @@ func EmptyJSONObject(raw json.RawMessage) bool {
 	return decoder.Decode(&trailing) == io.EOF
 }
 
-func RenderDeliveryMessage(message DeliveryMessage) (string, error) {
+func RenderDeliveryMessage(message DeliveryMessage, names InputNames) (string, error) {
 	if message.ID == "" || message.SenderMemberID == "" || message.ChannelID == "" || message.Content.Text == "" || message.CreatedAt.IsZero() || len(message.RecipientIDs) == 0 {
 		return "", errors.New("incomplete original message")
 	}
@@ -134,7 +143,20 @@ func RenderDeliveryMessage(message DeliveryMessage) (string, error) {
 	if message.ReplyToMessageID != nil {
 		reply = "\nReply to: " + *message.ReplyToMessageID
 	}
-	return fmt.Sprintf("[Teamup message %s]\nAccepted at: %s\nChannel: %s\nFrom: %s\nRecipients: %s\nPriority: %s%s\nFormat: %s\n\n%s", message.ID, message.CreatedAt.UTC().Format(time.RFC3339Nano), message.ChannelID, message.SenderMemberID, strings.Join(message.RecipientIDs, ", "), message.Priority, reply, message.Content.Format, message.Content.Text), nil
+	recipients := make([]string, 0, len(message.RecipientIDs))
+	for _, id := range message.RecipientIDs {
+		recipients = append(recipients, namedID(names.Recipients[id], id))
+	}
+	return fmt.Sprintf("[Teamup message %s]\nAccepted at: %s\nChannel: %s\nFrom: %s\nRecipients: %s\nPriority: %s%s\nFormat: %s\n\n%s", message.ID, message.CreatedAt.UTC().Format(time.RFC3339Nano), namedID(names.Channel, message.ChannelID), namedID(names.Sender, message.SenderMemberID), strings.Join(recipients, ", "), message.Priority, reply, message.Content.Format, message.Content.Text), nil
+}
+
+// namedID shows a current name beside its stable ID. Names are not unique and
+// may change, so the ID is always present for routing.
+func namedID(name, id string) string {
+	if name == "" {
+		return id
+	}
+	return fmt.Sprintf("%s (%s)", name, id)
 }
 
 // RenderDeliveryInput presents one complete ordered native input. Paging never
@@ -149,7 +171,7 @@ func RenderDeliveryInput(input DeliveryInput, messages []InputMessage) (string, 
 		if item.Index != int64(index+1) || item.DeliveryID == "" {
 			return "", errors.New("invalid input message order")
 		}
-		rendered, err := RenderDeliveryMessage(item.Message)
+		rendered, err := RenderDeliveryMessage(item.Message, item.Names)
 		if err != nil {
 			return "", err
 		}

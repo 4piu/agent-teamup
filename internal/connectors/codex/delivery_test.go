@@ -86,7 +86,7 @@ func TestRenderQueueMessageAndArguments(t *testing.T) {
 		t.Fatalf("native prompt can induce an acknowledgement loop: %q", rendered)
 	}
 	message.Content.Format = "text/html"
-	if _, err := connectorchat.RenderDeliveryMessage(message); err == nil {
+	if _, err := connectorchat.RenderDeliveryMessage(message, connectorchat.InputNames{}); err == nil {
 		t.Fatal("unsupported format rendered")
 	}
 }

@@ -947,8 +947,14 @@ func writeHumanMembers(writer io.Writer, value any) error {
 	items, _ := value.([]any)
 	for _, item := range items {
 		member, _ := item.(map[string]any)
-		if _, err := fmt.Fprintf(writer, "%v %v (%v) membership=%v status=%v paused=%v control=%v", member["id"], member["display_name"], member["kind"], member["membership"], member["status"], member["delivery_paused"], member["control_mode"]); err != nil {
+		if _, err := fmt.Fprintf(writer, "%v %v (%v) membership=%v status=%v paused=%v", member["id"], member["display_name"], member["kind"], member["membership"], member["status"], member["delivery_paused"]); err != nil {
 			return err
+		}
+		// Control mode applies to agents only; humans omit it.
+		if control, ok := member["control_mode"]; ok && control != nil {
+			if _, err := fmt.Fprintf(writer, " control=%v", control); err != nil {
+				return err
+			}
 		}
 		if reason, ok := member["reason"].(map[string]any); ok {
 			if _, err := fmt.Fprintf(writer, " reason=%v: %v", reason["code"], reason["summary"]); err != nil {

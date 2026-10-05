@@ -522,9 +522,11 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 	}
 	status = statusFrom(resolved, descriptorValue, health)
 	if !options.foreground {
-		if err := command.Process.Release(); err != nil {
-			return Status{}, nil, err
-		}
+		// A long-lived activator, such as a connector, would otherwise keep
+		// the exited server as a zombie whose PID and start identity still
+		// match the descriptor, so stop would report it alive. The server's
+		// own session keeps it independent of this process's lifetime.
+		go func() { _ = command.Wait() }()
 		return status, nil, nil
 	}
 	return status, command, nil

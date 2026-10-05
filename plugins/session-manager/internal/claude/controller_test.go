@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/testenv"
 )
 
 var fixtureBuild struct {
@@ -318,6 +320,7 @@ func TestIdleRequiresEveryKnownDeliveryToBeTerminal(t *testing.T) {
 const defaultFixtureSession = "00000000-0000-4000-8000-000000000001"
 
 func TestMain(m *testing.M) {
+	testenv.ScrubHostHarness()
 	code := m.Run()
 	if fixtureBuild.dir != "" {
 		_ = os.RemoveAll(fixtureBuild.dir)

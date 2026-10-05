@@ -59,9 +59,18 @@ type StartDeliveryInputResult struct {
 	Replayed bool           `json:"idempotency_replayed"`
 }
 type DeliveryInputMessage struct {
-	Index      int64   `json:"index"`
-	DeliveryID string  `json:"delivery_id"`
-	Message    Message `json:"message"`
+	Index      int64              `json:"index"`
+	DeliveryID string             `json:"delivery_id"`
+	Message    Message            `json:"message"`
+	Names      DeliveryInputNames `json:"names"`
+}
+
+// DeliveryInputNames carries current display names for presentation only.
+// Names are mutable aliases; IDs in Message remain the routing identity.
+type DeliveryInputNames struct {
+	Sender     string            `json:"sender"`
+	Channel    string            `json:"channel"`
+	Recipients map[string]string `json:"recipients"`
 }
 type DeliveryInputPage struct {
 	InputID        string                 `json:"input_id"`

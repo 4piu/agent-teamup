@@ -152,13 +152,14 @@ func (s *Server) listDeliveryInputMessages(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	type inputMessageDocument struct {
-		Index      int64           `json:"index"`
-		DeliveryID string          `json:"delivery_id"`
-		Message    messageDocument `json:"message"`
+		Index      int64                   `json:"index"`
+		DeliveryID string                  `json:"delivery_id"`
+		Message    messageDocument         `json:"message"`
+		Names      chat.DeliveryInputNames `json:"names"`
 	}
 	messages := make([]inputMessageDocument, 0, len(p.Messages))
 	for _, value := range p.Messages {
-		messages = append(messages, inputMessageDocument{Index: value.Index, DeliveryID: value.DeliveryID, Message: messageToDocument(value.Message)})
+		messages = append(messages, inputMessageDocument{Index: value.Index, DeliveryID: value.DeliveryID, Message: messageToDocument(value.Message), Names: value.Names})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"input_id": p.InputID, "messages": messages, "next_after_index": p.NextAfterIndex})
 }

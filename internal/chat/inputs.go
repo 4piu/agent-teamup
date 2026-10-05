@@ -338,9 +338,37 @@ func (r *Repository) ListDeliveryInputMessages(ctx context.Context, actor Actor,
 		if err != nil {
 			return DeliveryInputPage{}, err
 		}
-		page.Messages = append(page.Messages, DeliveryInputMessage{Index: item.index, DeliveryID: item.delivery, Message: message})
+		names, err := loadInputNamesTx(ctx, tx, message)
+		if err != nil {
+			return DeliveryInputPage{}, err
+		}
+		page.Messages = append(page.Messages, DeliveryInputMessage{Index: item.index, DeliveryID: item.delivery, Message: message, Names: names})
 	}
 	return page, tx.Commit()
+}
+
+func loadInputNamesTx(ctx context.Context, tx *sql.Tx, message Message) (DeliveryInputNames, error) {
+	names := DeliveryInputNames{Recipients: make(map[string]string, len(message.RecipientIDs))}
+	if err := tx.QueryRowContext(ctx, "SELECT name FROM channels WHERE channel_id=?", message.ChannelID).Scan(&names.Channel); err != nil {
+		return DeliveryInputNames{}, fmt.Errorf("load input channel name: %w", err)
+	}
+	memberName := func(id string) (string, error) {
+		var name string
+		if err := tx.QueryRowContext(ctx, "SELECT display_name FROM members WHERE member_id=?", id).Scan(&name); err != nil {
+			return "", fmt.Errorf("load input member name: %w", err)
+		}
+		return name, nil
+	}
+	var err error
+	if names.Sender, err = memberName(message.SenderMemberID); err != nil {
+		return DeliveryInputNames{}, err
+	}
+	for _, id := range message.RecipientIDs {
+		if names.Recipients[id], err = memberName(id); err != nil {
+			return DeliveryInputNames{}, err
+		}
+	}
+	return names, nil
 }
 
 func prepareInputFinish(request FinishDeliveryInputRequest) ([]byte, error) {

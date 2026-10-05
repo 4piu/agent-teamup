@@ -55,6 +55,22 @@ var pluginHelp = map[string]helpCommand{
 	"restart":   {"teamup plugin restart <plugin-id> [--json]", "Restart a running project service."},
 }
 
+var serviceHelp = map[string]helpCommand{
+	"operations": {"teamup service operations <service> [--json]", "List one enabled service's public operations and input contracts."},
+	"invoke":     {"teamup service invoke <service> <operation-id> [--input JSON] [--idempotency-key KEY] [--correlation-id ID] [--yes] [--json]", "Invoke one public service operation. --input must be one bounded JSON object."},
+}
+
+var workerHelp = map[string]helpCommand{
+	"list":      {"teamup worker list [--json]", "List current managed worker bindings and their state."},
+	"show":      {"teamup worker show [BINDING] [--json]", "Inspect one current binding. A terminal can select from a numbered list."},
+	"pause":     {"teamup worker pause [BINDING] [--yes] [--json]", "Pause one existing binding using its current manager revision. A terminal can select a binding."},
+	"resume":    {"teamup worker resume [BINDING] [--yes] [--json]", "Reacquire the pinned native conversation of a paused or released binding. This does not replay its interrupted turn."},
+	"stop-task": {"teamup worker stop-task [BINDING] [--yes] [--json]", "Stop the current task of a Codex worker while Pause is pausing. This is a separate action and does not dismiss the worker."},
+	"options":   {"teamup worker options [--harness ID] [--json]", "Ask the active session manager for observed harness, model, and effort choices without creating a conversation."},
+	"spawn":     {"teamup worker spawn [--harness ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]", "Create a pinned managed worker. Without --harness, a terminal presents selectable known choices."},
+	"enroll":    {"teamup worker enroll [--harness ID] [--native-id ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]", "Adopt one exact existing native conversation. Missing choices are prompted in a terminal."},
+}
+
 func runHelp(args []string, stdout, stderr io.Writer) int {
 	page, ok := resolveHelp(args)
 	if !ok {
@@ -147,23 +163,9 @@ List the public operations of an enabled service or invoke one. Potentially
 effectful operations require confirmation unless --yes is supplied.
 `, true
 		}
-		commands := map[string]helpCommand{
-			"operations": {"teamup service operations <service> [--json]", "List one enabled service's public operations and input contracts."},
-			"invoke":     {"teamup service invoke <service> <operation-id> [--input JSON] [--idempotency-key KEY] [--correlation-id ID] [--yes] [--json]", "Invoke one public service operation. --input must be one bounded JSON object."},
-		}
-		return resolveCommandGroupHelp("service", "Inspect or invoke public plugin service operations.", commands, args[1:])
+		return resolveCommandGroupHelp("service", "Inspect or invoke public plugin service operations.", serviceHelp, args[1:])
 	case "worker":
-		commands := map[string]helpCommand{
-			"list":      {"teamup worker list [--json]", "List current managed worker bindings and their state."},
-			"show":      {"teamup worker show [BINDING] [--json]", "Inspect one current binding. A terminal can select from a numbered list."},
-			"pause":     {"teamup worker pause [BINDING] [--yes] [--json]", "Pause one existing binding using its current manager revision. A terminal can select a binding."},
-			"resume":    {"teamup worker resume [BINDING] [--yes] [--json]", "Reacquire the pinned native conversation of a paused or released binding. This does not replay its interrupted turn."},
-			"stop-task": {"teamup worker stop-task [BINDING] [--yes] [--json]", "Stop the current task of a Codex worker while Pause is pausing. This is a separate action and does not dismiss the worker."},
-			"options":   {"teamup worker options [--harness ID] [--json]", "Ask the active session manager for observed harness, model, and effort choices without creating a conversation."},
-			"spawn":     {"teamup worker spawn [--harness ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]", "Create a pinned managed worker. Without --harness, a terminal presents selectable known choices."},
-			"enroll":    {"teamup worker enroll [--harness ID] [--native-id ID] [--model ID] [--effort ID] [--profile ID] [--yes] [--json]", "Adopt one exact existing native conversation. Missing choices are prompted in a terminal."},
-		}
-		return resolveCommandGroupHelp("worker", "The session manager owns managed worker bindings and native conversation identity. Pause, resume, and stop-task use a fresh binding revision and require confirmation.", commands, args[1:])
+		return resolveCommandGroupHelp("worker", "The session manager owns managed worker bindings and native conversation identity. Pause, resume, and stop-task use a fresh binding revision and require confirmation.", workerHelp, args[1:])
 	case "webui":
 		return simpleHelp(args, "teamup webui", "Start the selected Teamup Web UI as a foreground client.")
 	case "diagnostics":
@@ -211,11 +213,13 @@ func commandOrder(group string) []string {
 	case "server":
 		return []string{"status", "ensure", "up", "down", "on-demand"}
 	case "chat":
-		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "acknowledge", "send", "deliveries", "delivery", "redeliver", "watch"}
+		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "acknowledge", "send", "deliveries", "delivery", "redeliver", "clear-queue", "watch"}
 	case "plugin":
 		return []string{"remove", "list", "enable", "configure", "disable", "status", "stop", "restart"}
 	case "service":
 		return []string{"operations", "invoke"}
+	case "worker":
+		return []string{"list", "show", "options", "spawn", "enroll", "pause", "resume", "stop-task"}
 	default:
 		return nil
 	}

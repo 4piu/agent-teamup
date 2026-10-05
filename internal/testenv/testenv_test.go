@@ -1,0 +1,86 @@
+package testenv
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestScrubHostHarnessRemovesInheritedEndpoints(t *testing.T) {
+	for _, name := range HostHarnessVariables {
+		t.Setenv(name, "inherited")
+	}
+	ScrubHostHarness()
+	for _, name := range HostHarnessVariables {
+		if value, present := os.LookupEnv(name); present {
+			t.Errorf("%s survived scrubbing with %q", name, value)
+		}
+	}
+}
+
+var subprocessPattern = regexp.MustCompile(`exec\.Command|os\.Args\[0\]|mcp\.CommandTransport|os\.StartProcess`)
+
+// Separate modules that cannot depend on the root module own their own
+// isolation; none of them currently starts a subprocess from a test.
+var independentModules = []string{
+	"plugins/webui", "plugins/discord-bridge",
+	"conformance/fixture-",
+}
+
+func TestEverySubprocessTestPackageScrubsHostHarness(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spawning := map[string]bool{}
+	scrubbing := map[string]bool{}
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, _ := filepath.Rel(root, path)
+		if entry.IsDir() {
+			switch entry.Name() {
+			case ".git", "dev-notes", "node_modules", "third_party", "build", ".teamup":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		directory := filepath.Dir(relative)
+		if subprocessPattern.Match(data) {
+			spawning[directory] = true
+		}
+		if strings.Contains(string(data), "testenv.ScrubHostHarness()") {
+			scrubbing[directory] = true
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for directory := range spawning {
+		independent := false
+		for _, prefix := range independentModules {
+			if strings.HasPrefix(filepath.ToSlash(directory), prefix) {
+				independent = true
+			}
+		}
+		if independent {
+			t.Errorf("%s starts subprocesses from tests but its module cannot use testenv; isolate its environment explicitly and update this list", directory)
+			continue
+		}
+		if !scrubbing[directory] {
+			t.Errorf("%s starts subprocesses from tests without a TestMain calling testenv.ScrubHostHarness()", directory)
+		}
+	}
+}

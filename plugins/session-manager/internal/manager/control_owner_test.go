@@ -295,3 +295,17 @@ func TestRestartCannotReleaseClaimOrInventExitFromReservedJournal(t *testing.T) 
 		t.Fatalf("restart inferred native exit: %+v %+v err=%v %v", binding, journal, err, journalErr)
 	}
 }
+
+func TestManagedDisplayNameDistinguishesSharedPreset(t *testing.T) {
+	first := managedDisplayName("mini", "6b3624ae-2b92-46f0-8d6f-3f50c5f201a5")
+	second := managedDisplayName("mini", "e53460c9-9e12-47db-8789-4ebd5fadd8b4")
+	if first != "mini 6b3624ae" || second != "mini e53460c9" {
+		t.Fatalf("display names = %q, %q", first, second)
+	}
+	if got := managedDisplayName("mini", "abc"); got != "mini abc" {
+		t.Fatalf("short locator name = %q", got)
+	}
+	if got := managedDisplayName("mini", ""); got != "mini" {
+		t.Fatalf("missing locator name = %q", got)
+	}
+}
