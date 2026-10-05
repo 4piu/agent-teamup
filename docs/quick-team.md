@@ -127,7 +127,9 @@ through its project extension. Each native conversation becomes one stable
 room member and initially belongs to `global`. An existing Claude, Codex or
 Copilot chat can send straight away, with no read first; the current channel
 instructions appear once in its first successful Teamup tool result, whether
-that is `status` or a `send`.
+that is `status` or a `send`. If Copilot's instructions do not fit alongside a
+tool result, they stay pending for a later result that fits; the tool's
+outcome is unchanged.
 OpenCode's project plugin attaches each root session persistently when its first
 prompt or Teamup tool runs. That member remains reachable through OpenCode's
 native inbox until the session is deleted or the project plugin unloads.
