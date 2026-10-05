@@ -5,18 +5,12 @@ one or more existing coding-agent conversations. Teamup does not own those
 conversations. A Web UI, session manager, and remote bridge are optional
 separate components.
 
-The current implemented connector profiles are Codex CLI `0.153.4`,
-`0.154.0`, and `0.155.0-alpha.16.3` root conversations; Claude Code
-`2.1.277`, `2.1.278`, and `2.1.280` project conversations; GitHub Copilot CLI
-`1.0.86` foreground root sessions,
-and OpenCode `2.0.10` project conversations on Linux x86-64. These are tested
-versions, not an allowlist: Teamup reports a compatibility problem when it
-encounters one, rather than refusing a harness solely because its version
-changed. `teamup diagnostics` lists tested profiles; it does not check the
-harness executable in `PATH`.
-
-See the [harness support matrix](harness-support.md) for a feature-by-feature
-comparison and the experimental integrations.
+Codex, Claude Code, GitHub Copilot CLI and OpenCode are supported on Linux
+x86-64, with different feature limits. See the [harness support matrix](harness-support.md)
+for those limits, tested versions and experimental integrations. Tested
+versions are not an allowlist: Teamup reports encountered compatibility
+problems rather than rejecting a version number. `teamup diagnostics` lists
+included profiles; it does not check the harness executable in `PATH`.
 
 ## 1. Initialize the room
 
@@ -215,14 +209,6 @@ backlog in original order. To discard Teamup-held pending input for one agent
 while preserving room history, use `teamup chat clear-queue --recipient ID`;
 the command asks for confirmation. It does not retract executing or
 native-accepted input.
-
-Read current state or follow new events:
-
-```sh
-./scripts/dev.sh teamup chat history
-./scripts/dev.sh teamup chat inbox
-./scripts/dev.sh teamup chat watch
-```
 
 `watch` keeps the human client online until interrupted. Finite chat commands
 open a short-lived human session and close it after printing their result.
