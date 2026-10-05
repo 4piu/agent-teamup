@@ -51,17 +51,11 @@ func (acquisition *nativeAcquisition) claim(ctx context.Context, bindingID, disp
 	return err
 }
 
-func (acquisition *nativeAcquisition) close(controller interface {
-	Close(context.Context) error
-	Done() <-chan struct{}
-}) error {
+func (acquisition *nativeAcquisition) close(controller nativeControllerLifecycle) error {
 	return acquisition.closeWithHandback(controller, true)
 }
 
-func (acquisition *nativeAcquisition) closeWithHandback(controller interface {
-	Close(context.Context) error
-	Done() <-chan struct{}
-}, handback bool) error {
+func (acquisition *nativeAcquisition) closeWithHandback(controller nativeControllerLifecycle, handback bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), releaseStepTimeout)
 	defer cancel()
 	if acquisition.bindingID != "" {
@@ -309,17 +303,11 @@ func wireOwner(owner store.ControlOwner) teamup.ControlOwner {
 	return teamup.ControlOwner{ControlMode: owner.ControlMode, ServiceID: owner.ServiceID, EnablementRevision: owner.EnablementRevision, BindingID: owner.BindingID, AcquisitionID: owner.AcquisitionID, Revision: owner.Revision}
 }
 
-func verifiedNativeClose(ctx context.Context, controller interface {
-	Close(context.Context) error
-	Done() <-chan struct{}
-}) bool {
+func verifiedNativeClose(ctx context.Context, controller nativeControllerLifecycle) bool {
 	return controller.Close(ctx) == nil && channelClosed(controller.Done())
 }
 
-func (manager *NativeManager) closeCapturedNative(ctx context.Context, controller interface {
-	Close(context.Context) error
-	Done() <-chan struct{}
-}, captured *store.ControlRelease, proof *nativeExitProof) error {
+func (manager *NativeManager) closeCapturedNative(ctx context.Context, controller nativeControllerLifecycle, captured *store.ControlRelease, proof *nativeExitProof) error {
 	if proof == nil {
 		proof = &nativeExitProof{}
 	}

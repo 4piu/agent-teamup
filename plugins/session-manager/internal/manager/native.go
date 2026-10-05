@@ -31,6 +31,7 @@ const (
 // CodexController is the exact native surface used by the first manager
 // slice. It deliberately contains no generic cross-harness abstraction.
 type CodexController interface {
+	nativeControllerLifecycle
 	Preflight(context.Context, codex.PreflightOptions) (codex.PreflightObservation, error)
 	AccountContext(context.Context) (string, error)
 	ListModels(context.Context) ([]codex.ModelOption, error)
@@ -41,8 +42,6 @@ type CodexController interface {
 	WaitTurnTerminal(context.Context, string, string) (codex.Turn, error)
 	Read(context.Context, string, bool) (codex.Thread, error)
 	Steer(context.Context, string, string, string, string) (codex.SteerReceipt, error)
-	Done() <-chan struct{}
-	Close(context.Context) error
 }
 
 type ProxyLifecycle interface {
@@ -92,13 +91,12 @@ type codexNotificationObserver interface {
 // managed surface is one persistent stream rather than an app-server client,
 // and only the operations proven for that stream belong here.
 type ClaudeController interface {
+	nativeControllerLifecycle
 	Submit(context.Context, string, string) (claude.Receipt, error)
 	WaitResult(context.Context, string) (claude.Result, error)
 	Idle() bool
 	WaitIdle(context.Context) error
 	SessionID() string
-	Done() <-chan struct{}
-	Close(context.Context) error
 }
 
 // ClaudeControlPlane owns the two binding-scoped private endpoints. It is
@@ -121,6 +119,7 @@ type ClaudeRuntime interface {
 }
 
 type CopilotController interface {
+	nativeControllerLifecycle
 	Initialize(context.Context) (acp.Capabilities, error)
 	NewSession(context.Context, string, []acp.MCPServer) (acp.Session, error)
 	LoadSession(context.Context, string, string, []acp.MCPServer) (acp.Session, error)
@@ -128,8 +127,6 @@ type CopilotController interface {
 	Idle() bool
 	WaitIdle(context.Context) error
 	Faulted() <-chan struct{}
-	Done() <-chan struct{}
-	Close(context.Context) error
 }
 
 type CopilotBridge interface {
@@ -153,6 +150,7 @@ type CopilotRuntime interface {
 // speak ACP. Cursor has a distinct authentication step, capability envelope,
 // settings surface, and exact-version policy.
 type CursorController interface {
+	nativeControllerLifecycle
 	Initialize(context.Context) (cursoracp.Capabilities, error)
 	Authenticate(context.Context) error
 	NewSession(context.Context, string, []cursoracp.MCPServer) (cursoracp.Session, error)
@@ -164,8 +162,6 @@ type CursorController interface {
 	Idle() bool
 	WaitIdle(context.Context) error
 	Faulted() <-chan struct{}
-	Done() <-chan struct{}
-	Close(context.Context) error
 }
 
 type CursorRuntime interface {
@@ -196,6 +192,7 @@ type CandidateACPRuntime interface {
 }
 
 type OpenCodeController interface {
+	nativeControllerLifecycle
 	AttachManaged(context.Context, string, teamup.ManagedContext) (managedopencode.Attachment, error)
 	CreateSession(context.Context, managedopencode.CreateOptions) (managedopencode.Session, error)
 	GetSession(context.Context, string) (managedopencode.Session, error)
@@ -205,8 +202,6 @@ type OpenCodeController interface {
 	SwitchModel(context.Context, string, managedopencode.ModelRef) (managedopencode.Session, error)
 	WaitIdle(context.Context, string) error
 	DrainManaged(context.Context, string) error
-	Done() <-chan struct{}
-	Close(context.Context) error
 }
 
 type OpenCodeRuntime interface {
