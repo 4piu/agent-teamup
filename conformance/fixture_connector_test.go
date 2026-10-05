@@ -1105,7 +1105,7 @@ func membersToBytes(value map[string]any) []byte {
 
 func TestNoPrivateHTTPBackdoorInFixtureOrHarness(t *testing.T) {
 	privatePrefix := "/" + "_test" + "/"
-	for _, path := range []string{"fixture-connector", "r4_fixture_test.go"} {
+	for _, path := range []string{"fixture-connector", "fixture_connector_test.go"} {
 		data, err := readTree(path)
 		if err != nil {
 			t.Fatal(err)
