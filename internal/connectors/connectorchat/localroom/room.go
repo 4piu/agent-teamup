@@ -36,9 +36,17 @@ type Room struct {
 	pendingInstructions []connectorchat.Instruction
 	status              AgentStatus
 	sendWait            time.Duration
-	// closed is permanent: once set by Close, no request reattaches and no
-	// late bootstrap may commit a session.
-	closed bool
+	// closed is permanent: once set by Close or a terminal attachment outcome,
+	// no request reattaches and no late bootstrap may commit a session.
+	closed   bool
+	terminal error
+	fenced   chan struct{}
+	// One cleanup per fence: cleanupDone is created by markFenced and closed
+	// when the claimed DELETE completes; cleanupResult then stays stable.
+	cleanupTarget  session
+	cleanupDone    chan struct{}
+	cleanupClaimed bool
+	cleanupResult  error
 }
 
 var errClosed = errors.New("Teamup room is closed")
@@ -57,9 +65,11 @@ func New(parent context.Context, options Options) (*Room, error) {
 		return nil, err
 	}
 	roomCtx, cancel := context.WithCancel(parent)
-	room := &Room{options: options, cancel: cancel, status: options.InitialStatus, sendWait: defaultSendWait}
+	room := &Room{options: options, cancel: cancel, status: options.InitialStatus, sendWait: defaultSendWait, fenced: make(chan struct{})}
 	if err := room.establish(parent, 0, false); err != nil {
 		cancel()
+		// A terminal outcome (not enrolled, dismissed, managed) is returned
+		// typed; no Room exists, so recovery is a new explicit join and New.
 		return nil, err
 	}
 	room.group.Add(2)
@@ -89,6 +99,12 @@ func (room *Room) establish(ctx context.Context, observedGeneration uint64, thro
 	}
 
 	client, response, err := room.bootstrap(ctx)
+	if cause := terminalCause(err); cause != nil {
+		// Decide the permanent fence while still serialized, so no waiting
+		// establish can recover this Room; cleanup happens after unlock.
+		room.markFenced(cause)
+		return fmt.Errorf("%w: %w", errClosed, cause)
+	}
 	if err == nil {
 		statusCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
 		err = request(statusCtx, client, http.MethodPut, "/v1/session/agent-status", room.statusBody(), response.SessionHandle, nil, nil)
@@ -162,38 +178,13 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 }
 
 func (room *Room) bootstrap(parent context.Context) (*http.Client, connectorchat.BootstrapResponse, error) {
-	if room.options.ExpectedRoomID != "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return nil, connectorchat.BootstrapResponse{}, err
-		}
-		selected, err := project.Discover(parent, cwd)
-		if err != nil {
-			return nil, connectorchat.BootstrapResponse{}, err
-		}
-		if selected.Binding.ProjectID != room.options.ExpectedRoomID {
-			return nil, connectorchat.BootstrapResponse{}, fmt.Errorf("connector is installed for Teamup room %s, but this directory belongs to room %s; reinstall the connector for this room", room.options.ExpectedRoomID, selected.Binding.ProjectID)
-		}
-	}
-	ensureCtx, cancelEnsure := context.WithTimeout(parent, room.options.RequestTimeout)
-	status, err := runtimecore.Ensure(ensureCtx, "")
-	cancelEnsure()
+	client, err := connectRoom(parent, room.options)
 	if err != nil {
 		return nil, connectorchat.BootstrapResponse{}, err
 	}
-	if room.options.ExpectedRoomID != "" && status.ProjectID != room.options.ExpectedRoomID {
-		return nil, connectorchat.BootstrapResponse{}, fmt.Errorf("connector is installed for Teamup room %s, but the discovered server is room %s; reinstall the connector for this room", room.options.ExpectedRoomID, status.ProjectID)
-	}
-	transport := &http.Transport{
-		DisableKeepAlives: true,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return localruntime.DialVerified(ctx, status.SocketPath)
-		},
-	}
-	client := &http.Client{Transport: transport}
 	body, err := connectorchat.BootstrapBodyWithManagedContext(room.options.Profile, room.options.Subject, room.options.ManagedContext)
 	if err != nil {
-		transport.CloseIdleConnections()
+		client.CloseIdleConnections()
 		return nil, connectorchat.BootstrapResponse{}, err
 	}
 	var response connectorchat.BootstrapResponse
@@ -205,7 +196,7 @@ func (room *Room) bootstrap(parent context.Context) (*http.Client, connectorchat
 	err = request(requestCtx, client, http.MethodPost, "/v1/sessions/agent", body, serviceHandle, nil, &response)
 	cancelRequest()
 	if err != nil {
-		transport.CloseIdleConnections()
+		client.CloseIdleConnections()
 		return nil, connectorchat.BootstrapResponse{}, err
 	}
 	if response.SessionHandle == "" || response.Member.ID == "" {
@@ -213,6 +204,46 @@ func (room *Room) bootstrap(parent context.Context) (*http.Client, connectorchat
 		return nil, connectorchat.BootstrapResponse{}, errors.New("incomplete Teamup agent bootstrap response")
 	}
 	return client, response, nil
+}
+
+// connectRoom is connect; tests replace it to reach a fake server without
+// runtime discovery.
+var connectRoom = connect
+
+// connect verifies the expected room, ensures the local server, and returns a
+// client bound to its verified socket. Each phase is bounded by RequestTimeout.
+func connect(parent context.Context, options Options) (*http.Client, error) {
+	if options.ExpectedRoomID != "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return nil, err
+		}
+		discoverCtx, cancel := context.WithTimeout(parent, options.RequestTimeout)
+		selected, err := project.Discover(discoverCtx, cwd)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		if selected.Binding.ProjectID != options.ExpectedRoomID {
+			return nil, fmt.Errorf("connector is installed for Teamup room %s, but this directory belongs to room %s; reinstall the connector for this room", options.ExpectedRoomID, selected.Binding.ProjectID)
+		}
+	}
+	ensureCtx, cancelEnsure := context.WithTimeout(parent, options.RequestTimeout)
+	status, err := runtimecore.Ensure(ensureCtx, "")
+	cancelEnsure()
+	if err != nil {
+		return nil, err
+	}
+	if options.ExpectedRoomID != "" && status.ProjectID != options.ExpectedRoomID {
+		return nil, fmt.Errorf("connector is installed for Teamup room %s, but the discovered server is room %s; reinstall the connector for this room", options.ExpectedRoomID, status.ProjectID)
+	}
+	transport := &http.Transport{
+		DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return localruntime.DialVerified(ctx, status.SocketPath)
+		},
+	}
+	return &http.Client{Transport: transport}, nil
 }
 
 func (room *Room) statusBody() []byte {
@@ -289,9 +320,13 @@ func (room *Room) currentSession() session {
 	return room.session
 }
 
+// setConnected never marks a fenced room connected: a late response that
+// completes after Close or a terminal fence must not resurrect it.
 func (room *Room) setConnected(value bool) {
 	room.mu.Lock()
-	room.connected = value
+	if !(value && room.closed) {
+		room.connected = value
+	}
 	room.mu.Unlock()
 }
 
@@ -347,8 +382,8 @@ func (room *Room) heartbeat(ctx context.Context) {
 }
 
 func (room *Room) do(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) error {
-	if room.isClosed() {
-		return errClosed
+	if err := room.closedErr(); err != nil {
+		return err
 	}
 	current := room.currentSession()
 	if current.client == nil || current.handle == "" {
@@ -371,6 +406,14 @@ func (room *Room) do(ctx context.Context, method, path string, body []byte, head
 	}
 	room.setConnected(false)
 	if reconnectErr := room.establish(ctx, current.generation, true); reconnectErr != nil {
+		// establish has released reconnectMu here. A terminal outcome fences
+		// the room permanently without draining its loops: this may run on
+		// the heartbeat or event goroutine itself.
+		if errors.Is(reconnectErr, errClosed) {
+			cleanup := room.finishFence()
+			// reconnectErr may carry a late-bootstrap deletion failure.
+			return errors.Join(room.closedErr(), fmt.Errorf("request failed before reattach: %v", err), reconnectErr, cleanup)
+		}
 		return fmt.Errorf("%w; reattach failed: %v", err, reconnectErr)
 	}
 	replacement := room.currentSession()
@@ -407,38 +450,127 @@ func (room *Room) closeSession(client *http.Client, handle string) error {
 // deletes itself. Deletion uses its own bounded context, so it still runs when
 // ctx has expired; only the background-loop drain is bounded by ctx.
 func (room *Room) Close(ctx context.Context) error {
-	room.mu.Lock()
-	room.closed = true
-	current := room.session
-	room.mu.Unlock()
-	if room.cancel != nil {
-		room.cancel()
-	}
-	var deleteErr error
-	if current.client != nil {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), room.options.RequestTimeout)
-		deleteErr = request(cleanupCtx, current.client, http.MethodDelete, "/v1/session", nil, current.handle, nil, nil)
-		cancel()
-		current.client.CloseIdleConnections()
-		if deleteErr != nil {
-			deleteErr = fmt.Errorf("delete Teamup session: %w", deleteErr)
-		}
-	}
-	done := make(chan struct{})
+	room.markFenced(nil)
+	room.finishFence()
+	room.mu.RLock()
+	cleanupDone := room.cleanupDone
+	room.mu.RUnlock()
+	drained := make(chan struct{})
 	go func() {
 		room.group.Wait()
-		close(done)
+		close(drained)
 	}()
-	select {
-	case <-done:
-		return deleteErr
-	case <-ctx.Done():
-		return errors.Join(deleteErr, fmt.Errorf("Teamup room loops did not stop: %w", ctx.Err()))
+	// Wait for the loops and for the one cleanup, whoever claimed it (another
+	// Close, a loop, or an ordinary caller that hit a terminal outcome).
+	var waitErr error
+	for _, wait := range []struct {
+		done <-chan struct{}
+		what string
+	}{{drained, "Teamup room loops did not stop"}, {cleanupDone, "Teamup session cleanup did not finish"}} {
+		select {
+		case <-wait.done:
+			continue // already complete: never report a timeout for it
+		default:
+		}
+		select {
+		case <-wait.done:
+		case <-ctx.Done():
+			waitErr = errors.Join(waitErr, fmt.Errorf("%s: %w", wait.what, ctx.Err()))
+		}
 	}
+	room.mu.RLock()
+	cleanupErr := room.cleanupResult
+	room.mu.RUnlock()
+	return errors.Join(cleanupErr, waitErr)
 }
 
 func (room *Room) isClosed() bool {
 	room.mu.RLock()
 	defer room.mu.RUnlock()
 	return room.closed
+}
+
+// markFenced decides, atomically under mu, that the room is permanently
+// closed, records the first terminal cause, and prepares exactly one cleanup
+// of the captured session with a completion signal. It does no network work,
+// so establish may call it while serialized under reconnectMu.
+func (room *Room) markFenced(cause error) {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if room.closed {
+		return
+	}
+	room.closed = true
+	room.terminal = cause
+	room.connected = false
+	room.cleanupTarget = room.session
+	room.cleanupDone = make(chan struct{})
+	if room.fenced != nil {
+		close(room.fenced)
+	}
+}
+
+// finishFence cancels the loops and, if no one has claimed it yet, performs
+// the single cleanup of the captured session under its own bounded context,
+// outside all locks. It never waits for the loops, so a loop may call it. The
+// claimant returns the cleanup failure; the result is kept stable for Close.
+// Already-revoked outcomes are not failures.
+func (room *Room) finishFence() error {
+	if room.cancel != nil {
+		room.cancel()
+	}
+	room.mu.Lock()
+	if room.cleanupDone == nil || room.cleanupClaimed {
+		room.mu.Unlock()
+		return nil
+	}
+	room.cleanupClaimed = true
+	current, done := room.cleanupTarget, room.cleanupDone
+	room.cleanupTarget = session{}
+	room.mu.Unlock()
+	var err error
+	if current.client != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), room.options.RequestTimeout)
+		err = request(cleanupCtx, current.client, http.MethodDelete, "/v1/session", nil, current.handle, nil, nil)
+		cancel()
+		current.client.CloseIdleConnections()
+		if err != nil && (terminalCause(err) != nil || isUnauthorized(err)) {
+			err = nil
+		}
+		if err != nil {
+			err = fmt.Errorf("delete Teamup session: %w", err)
+		}
+	}
+	room.mu.Lock()
+	room.cleanupResult = err
+	room.mu.Unlock()
+	close(done)
+	return err
+}
+
+// closedErr reports why a fenced room refuses work: the typed terminal cause
+// when there is one (still matching errClosed), otherwise errClosed.
+func (room *Room) closedErr() error {
+	room.mu.RLock()
+	defer room.mu.RUnlock()
+	if !room.closed {
+		return nil
+	}
+	if room.terminal != nil {
+		return fmt.Errorf("%w: %w", errClosed, room.terminal)
+	}
+	return errClosed
+}
+
+// Fenced is closed once the room is permanently closed, by Close or by a
+// terminal attachment outcome. Pump owners select on it and stop their
+// native work; a closed Room alone does not stop a pump.
+func (room *Room) Fenced() <-chan struct{} { return room.fenced }
+
+// TerminalCause is the typed reason the room fenced itself (ErrNotEnrolled,
+// ErrMemberDismissed or ErrManagedOwned), or nil.
+func (room *Room) TerminalCause() error {
+	room.mu.RLock()
+	defer room.mu.RUnlock()
+	return room.terminal
 }

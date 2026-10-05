@@ -205,6 +205,7 @@ func testRoom(client *http.Client) *Room {
 		options:    options,
 		status:     options.InitialStatus,
 		connected:  true,
+		fenced:     make(chan struct{}),
 	}
 }
 

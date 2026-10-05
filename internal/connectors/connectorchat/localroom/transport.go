@@ -80,8 +80,38 @@ func request(ctx context.Context, client *http.Client, method, path string, body
 	return nil
 }
 
+// Terminal attachment outcomes. They are final for one Room: recovery is a
+// new explicit join and a new Room, never a reconnect loop.
+var (
+	ErrNotEnrolled     = errors.New("this conversation has not joined the Teamup room")
+	ErrMemberDismissed = errors.New("this conversation's Teamup member is dismissed")
+	ErrManagedOwned    = errors.New("this conversation's Teamup member is under managed control")
+)
+
+// terminalCause maps a definite server refusal to its typed terminal outcome.
+func terminalCause(err error) error {
+	var failure *apiError
+	if !errors.As(err, &failure) || failure.status != http.StatusConflict {
+		return nil
+	}
+	switch failure.code {
+	case "not_enrolled":
+		return ErrNotEnrolled
+	case "member_dismissed":
+		return ErrMemberDismissed
+	case "managed_owned":
+		return ErrManagedOwned
+	}
+	return nil
+}
+
+func isUnauthorized(err error) bool {
+	var failure *apiError
+	return errors.As(err, &failure) && failure.status == http.StatusUnauthorized
+}
+
 func reconnectable(err error) bool {
-	if errors.Is(err, errClosed) {
+	if errors.Is(err, errClosed) || errors.Is(err, ErrNotEnrolled) || errors.Is(err, ErrMemberDismissed) || errors.Is(err, ErrManagedOwned) {
 		return false
 	}
 	var failure *apiError
