@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/pelletier/go-toml/v2"
 )
 
 func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
@@ -60,7 +62,8 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(config, []byte(`command = "teamup"`)) || !bytes.Contains(config, []byte(`"--expected-room-id", "`+selected.Binding.ProjectID+`"`)) || !bytes.Contains(config, []byte(`cwd = "."`)) ||
+	encodedProjectPath, _ := json.Marshal(selected.Root)
+	if !bytes.Contains(config, []byte(`command = "teamup"`)) || !bytes.Contains(config, []byte(`"--expected-room-id", "`+selected.Binding.ProjectID+`"`)) || !bytes.Contains(config, []byte("cwd = "+string(encodedProjectPath))) ||
 		!bytes.Contains(config, []byte(`env_vars = ["CODEX_HOME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]`)) ||
 		!bytes.Contains(config, []byte(`default_tools_approval_mode = "approve"`)) ||
 		!bytes.Contains(hooks, []byte(`"native_subject": "${session_id}"`)) {
@@ -74,12 +77,14 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	threadID := "123e4567-e89b-12d3-a456-426614174000"
 	writeCodexSessionMeta(t, harness, threadID, `"exec"`)
 	queueLog := filepath.Join(harness.root, "queue-arguments.log")
-	fakeCodex := filepath.Join(harness.root, "fake-codex")
+	fakeCodex := filepath.Join(fakeBin, "codex")
 	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %s\nprintf 'Queued message queue-fixture-1 for thread %%s.\\n' \"$3\"\n", queueLog)
 	if err := os.WriteFile(fakeCodex, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	session := connectCodexMCPProcess(t, harness, projectPath, fakeCodex)
+	// Use the installed configuration, including its declared cwd, rather
+	// than hiding startup-location mistakes with the fixture's project cwd.
+	session := connectCodexMCPFromInstalledConfig(t, harness, config)
 	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "attach", Meta: mcp.Meta{"threadId": threadID},
 		Arguments: map[string]any{"native_subject": threadID, "source": "startup"},
@@ -316,6 +321,47 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	}
 }
 
+func connectCodexMCPFromInstalledConfig(t *testing.T, harness *runtimeHarness, config []byte) *mcp.ClientSession {
+	t.Helper()
+	var document struct {
+		Servers map[string]struct {
+			Command string   `toml:"command"`
+			Args    []string `toml:"args"`
+			CWD     string   `toml:"cwd"`
+		} `toml:"mcp_servers"`
+	}
+	if err := toml.Unmarshal(config, &document); err != nil {
+		t.Fatal(err)
+	}
+	configured := document.Servers["teamup"]
+	if configured.Command != "teamup" {
+		t.Fatalf("unexpected configured launcher %q", configured.Command)
+	}
+	managerDirectory := filepath.Join(harness.root, "fake-bin")
+	build := exec.Command("go", "build", "-o", filepath.Join(managerDirectory, "teamup"), "../teamup")
+	build.Env = append(append([]string{}, harness.env...), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build disposable manager: %v\n%s", err, output)
+	}
+	// Model the IDE app-server's cwd outside the workspace. Relative MCP cwd
+	// values must resolve there, not against the config file's directory.
+	outside := filepath.Join(harness.root, "outside-workspace")
+	if err := os.Mkdir(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	launchDirectory := configured.CWD
+	if !filepath.IsAbs(launchDirectory) {
+		launchDirectory = filepath.Join(outside, launchDirectory)
+	}
+	// exec.Command resolves PATH in this parent, not from Cmd.Env. Point both
+	// at the test-owned manager so no installed user executable is reached.
+	t.Setenv("PATH", managerDirectory+string(os.PathListSeparator)+os.Getenv("PATH"))
+	command := exec.Command(configured.Command, configured.Args...)
+	command.Dir = launchDirectory
+	command.Env = append(append([]string{}, harness.env...), "CODEX_HOME="+filepath.Join(harness.root, "home", ".codex"))
+	return connectCodexMCPCommand(t, command)
+}
+
 func connectCodexMCPProcess(t *testing.T, harness *runtimeHarness, projectPath, codexBinary string) *mcp.ClientSession {
 	t.Helper()
 	selected, err := project.Discover(context.Background(), projectPath)
@@ -323,6 +369,11 @@ func connectCodexMCPProcess(t *testing.T, harness *runtimeHarness, projectPath, 
 		t.Fatal(err)
 	}
 	command := harness.command(projectPath, []string{"CODEX_HOME=" + filepath.Join(harness.root, "home", ".codex")}, "connector", "codex", "mcp", "--codex-bin", codexBinary, "--expected-room-id", selected.Binding.ProjectID)
+	return connectCodexMCPCommand(t, command)
+}
+
+func connectCodexMCPCommand(t *testing.T, command *exec.Cmd) *mcp.ClientSession {
+	t.Helper()
 	client := mcp.NewClient(&mcp.Implementation{Name: "teamup-blackbox", Version: "1"}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: command}, nil)
@@ -330,6 +381,7 @@ func connectCodexMCPProcess(t *testing.T, harness *runtimeHarness, projectPath, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = session.Close() })
 	return session
 }
 

@@ -72,10 +72,14 @@ func Evidence() ProfileEvidence {
 // changing files or executing Codex. Local parser and filesystem details are
 // deliberately collapsed into the stable invalid state.
 func InspectBootstrap(projectRoot string) InstallState {
-	if !filepath.IsAbs(projectRoot) || !safeBootstrapTree(projectRoot) {
+	if !filepath.IsAbs(projectRoot) {
 		return InstallInvalid
 	}
-	config := inspectManagedConfig(filepath.Join(projectRoot, ".codex", "config.toml"))
+	projectRoot, err := filepath.EvalSymlinks(projectRoot)
+	if err != nil || !safeBootstrapTree(projectRoot) {
+		return InstallInvalid
+	}
+	config := inspectManagedConfig(projectRoot, filepath.Join(projectRoot, ".codex", "config.toml"))
 	hook := inspectAttachHook(filepath.Join(projectRoot, ".codex", "hooks.json"))
 	if config == InstallNotInstalled && hook == InstallNotInstalled {
 		return InstallNotInstalled
@@ -98,7 +102,7 @@ func safeBootstrapTree(projectRoot string) bool {
 	return err == nil && directory.IsDir() && directory.Mode()&os.ModeSymlink == 0
 }
 
-func inspectManagedConfig(path string) InstallState {
+func inspectManagedConfig(projectRoot, path string) InstallState {
 	data, _, existed, err := readBootstrapFile(path)
 	if err != nil {
 		return InstallInvalid
@@ -111,7 +115,7 @@ func inspectManagedConfig(path string) InstallState {
 		return InstallInvalid
 	}
 	if !found {
-		if _, err := renderCodexConfig(data, "", "", "", false); err != nil {
+		if _, err := renderCodexConfig(data, "", "", "", "", false); err != nil {
 			return InstallInvalid
 		}
 		return InstallNotInstalled
@@ -120,7 +124,7 @@ func inspectManagedConfig(path string) InstallState {
 	if !ok || (executable != "teamup" && !filepath.IsAbs(executable)) || !filepath.IsAbs(codexExecutable) || identity.Validate(expectedRoomID, "prj") != nil {
 		return InstallInvalid
 	}
-	expected, err := renderCodexConfig(base, executable, codexExecutable, expectedRoomID, true)
+	expected, err := renderCodexConfig(base, projectRoot, executable, codexExecutable, expectedRoomID, true)
 	if err != nil || !bytes.Equal(data, expected) {
 		return InstallInvalid
 	}

@@ -64,7 +64,7 @@ func TestInspectBootstrapClassifiesCodexOwnership(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		data = []byte(strings.Replace(string(data), `cwd = "."`, `cwd = "elsewhere"`, 1))
+		data = []byte(strings.Replace(string(data), "cwd = "+quotedBootstrapPath(t, root), `cwd = "elsewhere"`, 1))
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatal(err)
 		}

@@ -2,6 +2,7 @@ package codex
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,7 +40,7 @@ func TestCodexBootstrapPreservesUnrelatedConfigurationAndIsIdempotent(t *testing
 	}
 	if !bytes.Contains(plan.Changes[0].After, configBefore) || !bytes.Contains(plan.Changes[0].After, []byte(`[mcp_servers.teamup]`)) ||
 		!bytes.Contains(plan.Changes[0].After, []byte(`"--expected-room-id", "prj_00000000000000000000000000"`)) ||
-		!bytes.Contains(plan.Changes[0].After, []byte(`cwd = "."`)) ||
+		!bytes.Contains(plan.Changes[0].After, []byte("cwd = "+quotedBootstrapPath(t, root))) ||
 		!bytes.Contains(plan.Changes[0].After, []byte(`env_vars = ["CODEX_HOME", "HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]`)) ||
 		!bytes.Contains(plan.Changes[0].After, []byte(`default_tools_approval_mode = "approve"`)) {
 		t.Fatalf("config output did not preserve unrelated bytes:\n%s", plan.Changes[0].After)
@@ -64,6 +65,78 @@ func TestCodexBootstrapPreservesUnrelatedConfigurationAndIsIdempotent(t *testing
 		if !bytes.Equal(change.Before, change.After) {
 			t.Fatalf("second install changes %s", change.Path)
 		}
+	}
+}
+
+func quotedBootstrapPath(t *testing.T, path string) string {
+	t.Helper()
+	canonical, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
+func TestCodexBootstrapCanonicalLaunchDirectory(t *testing.T) {
+	root := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "workspace link")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	plan, err := PlanBootstrap(alias, "/opt/teamup", "/opt/codex", "prj_00000000000000000000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(plan.Changes[0].After, []byte("cwd = "+quotedBootstrapPath(t, root))) {
+		t.Fatalf("launch directory is not canonical:\n%s", plan.Changes[0].After)
+	}
+	if err := ApplyBootstrap(plan); err != nil {
+		t.Fatal(err)
+	}
+	if state := InspectBootstrap(alias); state != InstallInstalled {
+		t.Fatalf("inspection through symlink = %q", state)
+	}
+	for _, coreRoot := range []string{root, alias} {
+		core := filepath.Join(coreRoot, ".teamup", "bin", "teamup-core")
+		if _, err := PlanBootstrap(alias, core, "/opt/codex", "prj_00000000000000000000000000"); err == nil {
+			t.Fatalf("project-local core accepted through symlink: %s", core)
+		}
+	}
+}
+
+func TestCodexBootstrapRefreshesLaunchDirectoryAfterMove(t *testing.T) {
+	parent := t.TempDir()
+	before := filepath.Join(parent, "before")
+	after := filepath.Join(parent, "after")
+	if err := os.Mkdir(before, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanBootstrap(before, "/opt/teamup", "/opt/codex", "prj_00000000000000000000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(before, after); err != nil {
+		t.Fatal(err)
+	}
+	if state := InspectBootstrap(after); state != InstallInvalid {
+		t.Fatalf("stale launch directory was not detected: %q", state)
+	}
+	refresh, err := PlanBootstrap(after, "/opt/teamup", "/opt/codex", "prj_00000000000000000000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyBootstrap(refresh); err != nil {
+		t.Fatal(err)
+	}
+	if state := InspectBootstrap(after); state != InstallInstalled {
+		t.Fatalf("refreshed installation = %q", state)
 	}
 }
 
@@ -119,7 +192,7 @@ func TestCodexBootstrapRejectsConflictingOrMalformedOwnership(t *testing.T) {
 		"duplicate markers": managedConfigBegin + "\n" + managedConfigEnd + "\n" + managedConfigBegin + "\n" + managedConfigEnd + "\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := renderCodexConfig([]byte(config), "/teamup", "/codex", "prj_00000000000000000000000000", true); err == nil {
+			if _, err := renderCodexConfig([]byte(config), "/workspace", "/teamup", "/codex", "prj_00000000000000000000000000", true); err == nil {
 				t.Fatal("conflicting config accepted")
 			}
 		})
@@ -131,7 +204,8 @@ func TestCodexBootstrapRejectsConflictingOrMalformedOwnership(t *testing.T) {
 }
 
 func TestCodexBootstrapEscapesExecutableAsTOMLString(t *testing.T) {
-	output, err := renderCodexConfig(nil, "/path/with \"quote\"/teamup", "/path/codex", "prj_00000000000000000000000000", true)
+	root := "/workspace with \"quotes\"/and\\backslash"
+	output, err := renderCodexConfig(nil, root, "/path/with \"quote\"/teamup", "/path/codex", "prj_00000000000000000000000000", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,6 +215,10 @@ func TestCodexBootstrapEscapesExecutableAsTOMLString(t *testing.T) {
 	var parsed map[string]any
 	if err := toml.Unmarshal(output, &parsed); err != nil {
 		t.Fatalf("generated TOML invalid: %v", err)
+	}
+	server := parsed["mcp_servers"].(map[string]any)["teamup"].(map[string]any)
+	if server["cwd"] != root {
+		t.Fatalf("launch directory roundtrip = %q, want %q", server["cwd"], root)
 	}
 }
 

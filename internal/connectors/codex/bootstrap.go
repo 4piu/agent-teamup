@@ -41,7 +41,12 @@ func PlanBootstrap(projectRoot, executable, codexExecutable, expectedRoomID stri
 	if !filepath.IsAbs(projectRoot) || (executable != "teamup" && !filepath.IsAbs(executable)) || !filepath.IsAbs(codexExecutable) {
 		return BootstrapPlan{}, errors.New("project root and Codex executable must be absolute paths; Teamup command must be teamup or an absolute manager path")
 	}
-	if executable == filepath.Join(projectRoot, ".teamup", "bin", "teamup-core") {
+	installedRoot := projectRoot
+	projectRoot, err := filepath.EvalSymlinks(projectRoot)
+	if err != nil {
+		return BootstrapPlan{}, fmt.Errorf("resolve Codex connector launch directory: %w", err)
+	}
+	if executable == filepath.Join(installedRoot, ".teamup", "bin", "teamup-core") || executable == filepath.Join(projectRoot, ".teamup", "bin", "teamup-core") {
 		return BootstrapPlan{}, errors.New("project-local teamup-core cannot be installed as the connector launcher")
 	}
 	if err := identity.Validate(expectedRoomID, "prj"); err != nil {
@@ -58,7 +63,7 @@ func PlanBootstrap(projectRoot, executable, codexExecutable, expectedRoomID stri
 	if err != nil {
 		return BootstrapPlan{}, err
 	}
-	configAfter, err := renderCodexConfig(configBefore, executable, codexExecutable, expectedRoomID, true)
+	configAfter, err := renderCodexConfig(configBefore, projectRoot, executable, codexExecutable, expectedRoomID, true)
 	if err != nil {
 		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", configPath, err)
 	}
@@ -88,7 +93,7 @@ func PlanUnbootstrap(projectRoot string) (BootstrapPlan, error) {
 	if err != nil {
 		return BootstrapPlan{}, err
 	}
-	configAfter, err := renderCodexConfig(configBefore, "", "", "", false)
+	configAfter, err := renderCodexConfig(configBefore, "", "", "", "", false)
 	if err != nil {
 		return BootstrapPlan{}, fmt.Errorf("prepare %s: %w", configPath, err)
 	}
@@ -120,7 +125,7 @@ func readBootstrapFile(path string) ([]byte, os.FileMode, bool, error) {
 	return data, info.Mode().Perm(), true, err
 }
 
-func renderCodexConfig(before []byte, executable, codexExecutable, expectedRoomID string, install bool) ([]byte, error) {
+func renderCodexConfig(before []byte, projectRoot, executable, codexExecutable, expectedRoomID string, install bool) ([]byte, error) {
 	base, found, err := removeManagedConfigBlock(before)
 	if err != nil {
 		return nil, err
@@ -143,11 +148,14 @@ func renderCodexConfig(before []byte, executable, codexExecutable, expectedRoomI
 	encodedExecutable, _ := json.Marshal(executable)
 	encodedCodexExecutable, _ := json.Marshal(codexExecutable)
 	encodedRoomID, _ := json.Marshal(expectedRoomID)
+	encodedRoot, _ := json.Marshal(projectRoot)
+	// IDE app-servers may start outside the workspace; a relative cwd would
+	// discover their room rather than this installation's room.
 	block := managedConfigBegin + "\n" +
 		"[mcp_servers." + mcpServerName + "]\n" +
 		"command = " + string(encodedExecutable) + "\n" +
 		"args = [\"connector\", \"codex\", \"mcp\", \"--codex-bin\", " + string(encodedCodexExecutable) + ", \"--expected-room-id\", " + string(encodedRoomID) + "]\n" +
-		"cwd = \".\"\n" +
+		"cwd = " + string(encodedRoot) + "\n" +
 		"env_vars = [\"CODEX_HOME\", \"HOME\", \"XDG_CONFIG_HOME\", \"XDG_DATA_HOME\", \"XDG_STATE_HOME\", \"XDG_RUNTIME_DIR\"]\n" +
 		"default_tools_approval_mode = \"approve\"\n" +
 		managedConfigEnd + "\n"
