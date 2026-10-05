@@ -435,18 +435,13 @@ func (connector *Connector) verifyNativeSubject(ctx context.Context, subject str
 	if subject == connector.expectedSubject {
 		return nil
 	}
-	connector.mu.Lock()
-	connector.stale = true
-	room := connector.room
-	connector.room = nil
-	connector.onboarded = false
-	connector.mu.Unlock()
-	if room != nil {
-		closeCtx, cancel := context.WithTimeout(ctx, closeTimeout)
-		defer cancel()
-		_ = room.Close(closeCtx)
+	teardownCtx, cancel := context.WithTimeout(ctx, closeTimeout)
+	defer cancel()
+	mismatch := errors.New("Claude changed conversations inside the running MCP process; reload Teamup MCP or restart Claude before using room tools")
+	if err := connector.teardown(teardownCtx, true); err != nil {
+		return fmt.Errorf("%w; cleanup of the previous attachment was incomplete: %v", mismatch, err)
 	}
-	return errors.New("Claude changed conversations inside the running MCP process; reload Teamup MCP or restart Claude before using room tools")
+	return mismatch
 }
 
 func (connector *Connector) startDeliveries(room Room) error {
@@ -712,6 +707,16 @@ func canonicalSubject(value string) (string, error) {
 }
 
 func (connector *Connector) Close(ctx context.Context) error {
+	return connector.teardown(ctx, false)
+}
+
+// teardown retires this process's attachment, for Close or a conversation
+// switch. Order matters: cancel setup before taking mu (bind holds mu while
+// the factory runs); fence the room before any wait that can time out, so a
+// stuck pump can never reopen it; then stop and drain the pump. Room cleanup
+// has its own bounded context, so it runs even when ctx has expired. Every
+// failure is reported.
+func (connector *Connector) teardown(ctx context.Context, stale bool) error {
 	if connector.setupCancel != nil {
 		connector.setupCancel()
 	}
@@ -720,9 +725,19 @@ func (connector *Connector) Close(ctx context.Context) error {
 	deliver := connector.deliver
 	connector.room = nil
 	connector.onboarded = false
-	connector.closed = true
 	connector.deliver = nil
+	if stale {
+		connector.stale = true
+	} else {
+		connector.closed = true
+	}
 	connector.mu.Unlock()
+	var closeErr error
+	if room != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		closeErr = room.Close(cleanupCtx)
+		cancel()
+	}
 	if deliver != nil {
 		deliver()
 	}
@@ -734,13 +749,10 @@ func (connector *Connector) Close(ctx context.Context) error {
 	}()
 	select {
 	case <-done:
+		return closeErr
 	case <-ctx.Done():
-		return ctx.Err()
+		return errors.Join(closeErr, fmt.Errorf("Teamup delivery did not stop: %w", ctx.Err()))
 	}
-	if room == nil {
-		return nil
-	}
-	return room.Close(ctx)
 }
 
 type nopWriteCloser struct{ io.Writer }

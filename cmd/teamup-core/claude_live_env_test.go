@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -447,5 +448,155 @@ func TestClaudeFirstSendPresentsChannelInstructions(t *testing.T) {
 	updates := result.Result.StructuredContent.InstructionUpdates
 	if len(updates) != 1 || updates[0].Text != instruction {
 		t.Fatalf("first send did not present the channel instruction: %s", raw)
+	}
+}
+
+// The owner's /resume zombie, model-free: a bound Claude BYOC process whose
+// conversation switches must leave the room and stay out, with no session
+// re-created by its delivery pump or heartbeat.
+func TestClaudeConversationSwitchLeavesNoZombieMember(t *testing.T) {
+	testTeamupManager(t)
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "claude-switch-zombie")
+	harness.deferDown(t, projectPath)
+	installClaudeConnector(t, harness, projectPath)
+	var config struct {
+		MCPServers map[string]struct {
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Env     map[string]string `json:"env"`
+		} `json:"mcpServers"`
+	}
+	data, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
+	if err != nil || json.Unmarshal(data, &config) != nil {
+		t.Fatalf("read installed .mcp.json: %v", err)
+	}
+	server := config.MCPServers["teamup"]
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, server.Command, server.Args...)
+	command.Dir = projectPath
+	command.Env = liveClaudeEnvironment(harness)
+	for key, value := range server.Env {
+		command.Env = append(command.Env, key+"="+value)
+	}
+	command.Env = append(command.Env, "CLAUDE_CODE_SESSION_ID="+uuid.NewString())
+	// A disposable, never-contacted messaging socket selects the
+	// session-message profile, whose polling delivery pump drove the zombie.
+	socketDirectory, err := os.MkdirTemp("", "tu-msg-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(socketDirectory) })
+	listener, err := net.Listen("unix", filepath.Join(socketDirectory, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	command.Env = append(command.Env,
+		"CLAUDE_CODE_MESSAGING_SOCKET="+filepath.Join(socketDirectory, "s"),
+		"CLAUDE_CODE_MESSAGING_TOKEN=test-token")
+	stderr := &lockedBuffer{}
+	command.Stderr = stderr
+	stdin, _ := command.StdinPipe()
+	stdout, _ := command.StdoutPipe()
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close(); cancel(); _ = command.Wait() })
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 1<<20), 1<<20)
+	call := func(id int, message string) string {
+		t.Helper()
+		if _, err := io.WriteString(stdin, message+"\n"); err != nil {
+			t.Fatalf("write: %v; stderr=%s", err, stderr.String())
+		}
+		for scanner.Scan() {
+			var response struct {
+				ID int `json:"id"`
+			}
+			if json.Unmarshal(scanner.Bytes(), &response) == nil && response.ID == id {
+				return scanner.Text()
+			}
+		}
+		t.Fatalf("no response %d: %v; stderr=%s", id, scanner.Err(), stderr.String())
+		return ""
+	}
+	call(1, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"teamup-test","version":"0"}}}`)
+	if _, err := io.WriteString(stdin, `{"jsonrpc":"2.0","method":"notifications/initialized"}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	if status := call(2, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}`); strings.Contains(status, `"isError":true`) {
+		t.Fatalf("status = %s", status)
+	}
+	waitForLiveRoster(t, harness, projectPath, true, stderr)
+	before, err := decodeLiveRoster(
+		[]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
+		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	switched := call(3, fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session_check","arguments":{"native_subject":%q}}}`, uuid.NewString()))
+	if !strings.Contains(switched, `"isError":true`) || !strings.Contains(switched, "changed conversations") {
+		t.Fatalf("conversation switch was not rejected: %s", switched)
+	}
+	// The exact original member must go offline and stay offline across the
+	// pump's polling and reconnect backoff, with no presence demand held and
+	// no replacement agent member created.
+	offline := func() (bool, string) {
+		members, err := harness.run(projectPath, nil, "chat", "members", "--json")
+		if err != nil {
+			return false, err.Error()
+		}
+		var page struct {
+			Members []struct {
+				ID     string `json:"id"`
+				Kind   string `json:"kind"`
+				Status string `json:"status"`
+			} `json:"members"`
+		}
+		if json.Unmarshal([]byte(members), &page) != nil {
+			return false, members
+		}
+		agents := 0
+		for _, member := range page.Members {
+			if member.Kind != "agent" {
+				continue
+			}
+			agents++
+			if member.ID != before.agentID || member.Status != "offline" {
+				return false, members
+			}
+		}
+		if agents != 1 {
+			return false, members
+		}
+		status, err := harness.run(projectPath, nil, "server", "status", "--json")
+		var server struct {
+			PresenceDemand *bool `json:"presence_demand"`
+		}
+		if err != nil || json.Unmarshal([]byte(status), &server) != nil || server.PresenceDemand == nil || *server.PresenceDemand {
+			return false, members + " status=" + status
+		}
+		return true, members
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if ok, _ := offline(); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			_, members := offline()
+			t.Fatalf("switched-away member did not go offline: %s; stderr=%s", members, stderr.String())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	watch := time.Now().Add(6 * time.Second)
+	for time.Now().Before(watch) {
+		if ok, members := offline(); !ok {
+			t.Fatalf("switched-away member came back: %s; stderr=%s", members, stderr.String())
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 }

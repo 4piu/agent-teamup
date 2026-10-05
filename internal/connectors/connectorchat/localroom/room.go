@@ -36,7 +36,12 @@ type Room struct {
 	pendingInstructions []connectorchat.Instruction
 	status              AgentStatus
 	sendWait            time.Duration
+	// closed is permanent: once set by Close, no request reattaches and no
+	// late bootstrap may commit a session.
+	closed bool
 }
+
+var errClosed = errors.New("Teamup room is closed")
 
 type session struct {
 	client     *http.Client
@@ -72,6 +77,9 @@ func New(parent context.Context, options Options) (*Room, error) {
 func (room *Room) establish(ctx context.Context, observedGeneration uint64, throttle bool) error {
 	room.reconnectMu.Lock()
 	defer room.reconnectMu.Unlock()
+	if room.isClosed() {
+		return errClosed
+	}
 	current := room.currentSession()
 	if current.generation != observedGeneration {
 		return nil
@@ -94,16 +102,30 @@ func (room *Room) establish(ctx context.Context, observedGeneration uint64, thro
 	}
 	if err != nil {
 		if client != nil {
-			room.closeSession(client, response.SessionHandle)
+			_ = room.closeSession(client, response.SessionHandle)
 		}
 		room.noteReconnectFailure()
 		return err
 	}
 
+	return room.commitSession(client, response, snapshot, current)
+}
+
+// commitSession installs a newly bootstrapped session unless Close fenced the
+// room while the bootstrap was in flight; then the late session is deleted.
+func (room *Room) commitSession(client *http.Client, response connectorchat.BootstrapResponse, snapshot connectorchat.ContextSnapshot, current session) error {
 	room.mu.Lock()
+	if room.closed {
+		room.mu.Unlock()
+		if err := room.closeSession(client, response.SessionHandle); err != nil {
+			// errClosed stays matchable, so the caller never reconnects.
+			return errors.Join(errClosed, fmt.Errorf("delete late Teamup session: %w", err))
+		}
+		return errClosed
+	}
 	if room.attachment.MemberID != "" && room.attachment.MemberID != response.Member.ID {
 		room.mu.Unlock()
-		room.closeSession(client, response.SessionHandle)
+		_ = room.closeSession(client, response.SessionHandle)
 		room.noteReconnectFailure()
 		return errors.New("Teamup reattachment returned a different member for the pinned native conversation")
 	}
@@ -187,7 +209,7 @@ func (room *Room) bootstrap(parent context.Context) (*http.Client, connectorchat
 		return nil, connectorchat.BootstrapResponse{}, err
 	}
 	if response.SessionHandle == "" || response.Member.ID == "" {
-		room.closeSession(client, response.SessionHandle)
+		_ = room.closeSession(client, response.SessionHandle)
 		return nil, connectorchat.BootstrapResponse{}, errors.New("incomplete Teamup agent bootstrap response")
 	}
 	return client, response, nil
@@ -325,6 +347,9 @@ func (room *Room) heartbeat(ctx context.Context) {
 }
 
 func (room *Room) do(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) error {
+	if room.isClosed() {
+		return errClosed
+	}
 	current := room.currentSession()
 	if current.client == nil || current.handle == "" {
 		return errors.New("Teamup agent session is disconnected")
@@ -361,20 +386,44 @@ func (room *Room) do(ctx context.Context, method, path string, body []byte, head
 	return err
 }
 
-func (room *Room) closeSession(client *http.Client, handle string) {
+// closeSession deletes a session under its own bounded context and reports
+// whether the deletion failed; pre-existing failure paths may ignore it.
+func (room *Room) closeSession(client *http.Client, handle string) error {
 	if client == nil {
-		return
+		return nil
 	}
+	var err error
 	if handle != "" {
 		closeCtx, cancel := context.WithTimeout(context.Background(), room.options.RequestTimeout)
-		_ = request(closeCtx, client, http.MethodDelete, "/v1/session", nil, handle, nil, nil)
+		err = request(closeCtx, client, http.MethodDelete, "/v1/session", nil, handle, nil, nil)
 		cancel()
 	}
 	client.CloseIdleConnections()
+	return err
 }
 
+// Close fences the room permanently and snapshots its session atomically, so
+// a bootstrap that committed first is deleted here and one that commits later
+// deletes itself. Deletion uses its own bounded context, so it still runs when
+// ctx has expired; only the background-loop drain is bounded by ctx.
 func (room *Room) Close(ctx context.Context) error {
-	room.cancel()
+	room.mu.Lock()
+	room.closed = true
+	current := room.session
+	room.mu.Unlock()
+	if room.cancel != nil {
+		room.cancel()
+	}
+	var deleteErr error
+	if current.client != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), room.options.RequestTimeout)
+		deleteErr = request(cleanupCtx, current.client, http.MethodDelete, "/v1/session", nil, current.handle, nil, nil)
+		cancel()
+		current.client.CloseIdleConnections()
+		if deleteErr != nil {
+			deleteErr = fmt.Errorf("delete Teamup session: %w", deleteErr)
+		}
+	}
 	done := make(chan struct{})
 	go func() {
 		room.group.Wait()
@@ -382,14 +431,14 @@ func (room *Room) Close(ctx context.Context) error {
 	}()
 	select {
 	case <-done:
+		return deleteErr
 	case <-ctx.Done():
-		return ctx.Err()
+		return errors.Join(deleteErr, fmt.Errorf("Teamup room loops did not stop: %w", ctx.Err()))
 	}
-	current := room.currentSession()
-	if current.client == nil {
-		return nil
-	}
-	err := request(ctx, current.client, http.MethodDelete, "/v1/session", nil, current.handle, nil, nil)
-	current.client.CloseIdleConnections()
-	return err
+}
+
+func (room *Room) isClosed() bool {
+	room.mu.RLock()
+	defer room.mu.RUnlock()
+	return room.closed
 }

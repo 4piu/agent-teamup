@@ -81,6 +81,9 @@ func request(ctx context.Context, client *http.Client, method, path string, body
 }
 
 func reconnectable(err error) bool {
+	if errors.Is(err, errClosed) {
+		return false
+	}
 	var failure *apiError
 	if !errors.As(err, &failure) {
 		return true

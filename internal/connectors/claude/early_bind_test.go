@@ -514,3 +514,138 @@ func (room *failOnceRoom) Send(ctx context.Context, request connectorchat.SendRe
 	}
 	return room.fakeRoom.Send(ctx, request)
 }
+
+// stuckSubmitter blocks every submission until released, ignoring
+// cancellation, and records the context it was given.
+type stuckSubmitter struct {
+	entered chan context.Context
+	release chan struct{}
+	once    sync.Once
+}
+
+func (submitter *stuckSubmitter) unblock() { submitter.once.Do(func() { close(submitter.release) }) }
+
+// waitEntered waits, bounded, for the pump to reach the native call.
+func (submitter *stuckSubmitter) waitEntered(t *testing.T) context.Context {
+	t.Helper()
+	select {
+	case ctx := <-submitter.entered:
+		return ctx
+	case <-time.After(5 * time.Second):
+		t.Fatal("the pump never reached its native call")
+		return nil
+	}
+}
+
+func (submitter *stuckSubmitter) Submit(ctx context.Context, _ string) error {
+	submitter.entered <- ctx
+	<-submitter.release
+	return nil
+}
+
+func stuckPumpConnector(t *testing.T) (*Connector, *deliveryRoom, *stuckSubmitter) {
+	t.Helper()
+	submitter := &stuckSubmitter{entered: make(chan context.Context, 1), release: make(chan struct{})}
+	driver, err := NewSessionMessageDriver(testSessionID, submitter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := &deliveryRoom{fakeRoom: *byocRoom(), store: deliveryFixture()}
+	connector, err := NewBYOCConnectorWithSessionMessage(context.Background(), testSessionID,
+		func(context.Context, string) (Room, error) { return room, nil }, driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connector.diagnostics = &lockedLog{}
+	// Release the fake and drain the pump on every exit path, including a
+	// failed assertion, so a mutation cannot leak a stuck goroutine.
+	t.Cleanup(func() {
+		submitter.unblock()
+		closeCtx, cancelClose := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = connector.Close(closeCtx)
+		cancelClose()
+		drained := make(chan struct{})
+		go func() { connector.deliverWG.Wait(); close(drained) }()
+		select {
+		case <-drained:
+		case <-time.After(5 * time.Second):
+			t.Error("the pump did not drain after release")
+		}
+	})
+	if _, err := connector.readyBYOC(); err != nil {
+		t.Fatal(err)
+	}
+	return connector, room, submitter
+}
+
+func closedCount(room *deliveryRoom) int {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	return room.closed
+}
+
+// A conversation switch must fence the room before waiting on a pump that may
+// never stop, cancel that pump directly, and still return within its bound.
+func TestConversationSwitchFencesRoomBeforeStuckPumpWait(t *testing.T) {
+	connector, room, submitter := stuckPumpConnector(t)
+	pumpCtx := submitter.waitEntered(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	err := connector.verifyNativeSubject(ctx, otherSessionID)
+	if err == nil || !strings.Contains(err.Error(), "cleanup of the previous attachment was incomplete") {
+		t.Fatalf("switch with a stuck pump = %v", err)
+	}
+	if closedCount(room) != 1 {
+		t.Fatal("room was not closed before the timed-out pump wait")
+	}
+	if pumpCtx.Err() == nil {
+		t.Fatal("the pump's context was not cancelled")
+	}
+	if bound, _, _ := connectorState(connector); bound != nil {
+		t.Fatal("stale connector kept its room")
+	}
+	submitter.unblock()
+	connector.deliverWG.Wait() // the pump exits once its native call returns
+	if _, err := connector.readyBYOC(); err == nil {
+		t.Fatal("a stale connector rebound")
+	}
+}
+
+func TestCloseFencesRoomBeforeStuckPumpWait(t *testing.T) {
+	connector, room, submitter := stuckPumpConnector(t)
+	pumpCtx := submitter.waitEntered(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := connector.Close(ctx); err == nil || !strings.Contains(err.Error(), "delivery did not stop") {
+		t.Fatalf("close with a stuck pump = %v", err)
+	}
+	if closedCount(room) != 1 || pumpCtx.Err() == nil {
+		t.Fatalf("closed=%d pump cancelled=%v", closedCount(room), pumpCtx.Err() != nil)
+	}
+}
+
+// A switch while bind is stuck in setup cancels that setup without any
+// external release and returns within its bound.
+func TestConversationSwitchCancelsBlockedSetup(t *testing.T) {
+	factory := &countingFactory{block: true, entered: make(chan struct{}, 1)}
+	connector, err := NewBYOCConnector(context.Background(), testSessionID, factory.build)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connector.diagnostics = &lockedLog{}
+	connector.startEarlyBind()
+	<-factory.entered
+	done := make(chan error, 1)
+	go func() { done <- connector.verifyNativeSubject(context.Background(), otherSessionID) }()
+	select {
+	case err := <-done:
+		if err == nil || strings.Contains(err.Error(), "incomplete") {
+			t.Fatalf("switch during setup = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("switch stayed blocked behind setup")
+	}
+	if bound, _, _ := connectorState(connector); bound != nil {
+		t.Fatal("cancelled setup left a room")
+	}
+}
