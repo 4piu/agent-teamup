@@ -56,7 +56,9 @@ type Connector struct {
 	mu        sync.Mutex
 	subject   string
 	room      Room
-	onboarded bool
+	managed   bool
+	onboarded bool // managed-only presentation gate
+	closed    bool
 }
 
 func newConnector(ctx context.Context, factory roomFactory) *Connector {
@@ -69,13 +71,17 @@ func newValidatedConnector(ctx context.Context, validate subjectValidator, facto
 
 // NewServer constructs the profile's stdio-compatible MCP server.
 func (connector *Connector) NewServer() *mcp.Server {
+	instructions := "Teamup is a local chatroom. Recipients are explicit; delivery success is native queue acceptance, not task completion. Any room tool safely attaches this Codex thread when the SessionStart hook has not already done so. Current channel instructions arrive with your first successful room-tool result."
+	if connector.managed {
+		instructions = "Teamup is a project chatroom. Recipients are explicit; delivery success is native queue acceptance, not task completion. A read-only Teamup tool safely attaches this Codex thread when the SessionStart hook has not already done so; call status or room_snapshot before mutating chat state."
+	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "teamup-codex", Version: AdapterVersion}, &mcp.ServerOptions{
-		Instructions: "Teamup is a project chatroom. Recipients are explicit; delivery success is native queue acceptance, not task completion. A read-only Teamup tool safely attaches this Codex thread when the SessionStart hook has not already done so; call status or room_snapshot before mutating chat state.",
+		Instructions: instructions,
 		Capabilities: &mcp.ServerCapabilities{},
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "attach",
-		Description: "Attach this exact Codex root thread to its project Teamup room. Normally invoked by the trusted SessionStart hook; read-only Teamup tools can safely attach on first use if the hook raced MCP startup.",
+		Description: "Attach this exact Codex root thread to its Teamup room. Normally invoked by the trusted SessionStart hook; room tools can safely attach on first use if the hook raced MCP startup.",
 	}, connector.attach)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "status",
@@ -122,7 +128,7 @@ func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolReq
 		return nil, attachOutput{}, err
 	}
 	attachment := room.Attachment()
-	if room, ok := room.(chatRoom); ok {
+	if room, ok := room.(chatRoom); ok && connector.managed {
 		attachment = room.attachmentAndAcknowledgeInstructions()
 	}
 	connector.markOnboarded()
@@ -243,13 +249,17 @@ func (connector *Connector) boundChatRoom(request *mcp.CallToolRequest, attachIf
 		return nil, err
 	}
 	var room Room
-	if attachIfMissing {
+	if attachIfMissing || !connector.managed {
 		room, err = connector.bindTrusted(trusted)
 		if err != nil {
 			return nil, err
 		}
 	} else {
 		connector.mu.Lock()
+		if connector.closed {
+			connector.mu.Unlock()
+			return nil, errors.New("Codex connector is closed")
+		}
 		if connector.subject != "" && connector.subject != trusted {
 			connector.mu.Unlock()
 			return nil, errors.New("Codex-owned thread metadata conflicts with the bound identity")
@@ -274,6 +284,9 @@ func (connector *Connector) boundChatRoom(request *mcp.CallToolRequest, attachIf
 func (connector *Connector) bindTrusted(trusted string) (Room, error) {
 	connector.mu.Lock()
 	defer connector.mu.Unlock()
+	if connector.closed {
+		return nil, errors.New("Codex connector is closed")
+	}
 	if connector.subject != "" && connector.subject != trusted {
 		return nil, errors.New("Codex-owned thread metadata conflicts with the bound identity")
 	}
@@ -297,7 +310,7 @@ func (connector *Connector) bindTrusted(trusted string) (Room, error) {
 
 func (connector *Connector) markOnboarded() {
 	connector.mu.Lock()
-	if connector.room != nil {
+	if connector.managed && !connector.closed && connector.room != nil {
 		connector.onboarded = true
 	}
 	connector.mu.Unlock()
@@ -341,6 +354,7 @@ func canonicalThreadID(value string) (string, error) {
 func (connector *Connector) Close(ctx context.Context) error {
 	connector.mu.Lock()
 	room := connector.room
+	connector.closed = true
 	connector.room = nil
 	connector.onboarded = false
 	connector.mu.Unlock()
@@ -388,6 +402,7 @@ func RunManagedMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codex
 		}
 		return newLocalRoomWithManagedDriverAndProfile(ctx, subject, codexBinary, driver, profile)
 	})
+	connector.managed = true
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), localRequestTimeout)
 		defer cancel()

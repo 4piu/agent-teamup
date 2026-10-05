@@ -27,13 +27,25 @@ type fakeRoom struct {
 	mu              sync.Mutex
 	closed          int
 	sendCalls       int
+	updates         []Instruction
 }
 
-func (room *fakeRoom) Attachment() Attachment                           { return room.attachment }
-func (room *fakeRoom) ensureConnected(context.Context) error            { return nil }
-func (room *fakeRoom) isConnected() bool                                { return true }
-func (room *fakeRoom) attachmentAndAcknowledgeInstructions() Attachment { return room.attachment }
-func (room *fakeRoom) takeInstructionUpdates() []Instruction            { return nil }
+func (room *fakeRoom) Attachment() Attachment                { return room.attachment }
+func (room *fakeRoom) ensureConnected(context.Context) error { return nil }
+func (room *fakeRoom) isConnected() bool                     { return true }
+func (room *fakeRoom) attachmentAndAcknowledgeInstructions() Attachment {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	room.updates = nil
+	return room.attachment
+}
+func (room *fakeRoom) takeInstructionUpdates() []Instruction {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	updates := append([]Instruction(nil), room.updates...)
+	room.updates = nil
+	return updates
+}
 func (room *fakeRoom) snapshot(ctx context.Context) (map[string]any, error) {
 	if room.snapshotStarted != nil {
 		close(room.snapshotStarted)
@@ -208,7 +220,7 @@ func TestFirstModelToolLazilyAttachesWithTrustedThread(t *testing.T) {
 	}
 }
 
-func TestFirstMutatingToolRequiresOnboardingAttach(t *testing.T) {
+func TestFirstMutatingToolAttachesWithoutPriorRead(t *testing.T) {
 	for tool, arguments := range map[string]map[string]any{
 		"send":        {"idempotency_key": "test-send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello", "reply_to_message_id": "msg_test"},
 		"acknowledge": {"through_sequence": 0},
@@ -223,7 +235,7 @@ func TestFirstMutatingToolRequiresOnboardingAttach(t *testing.T) {
 			result, err := client.CallTool(context.Background(), &mcp.CallToolParams{
 				Name: tool, Meta: mcp.Meta{"threadId": testThreadID}, Arguments: arguments,
 			})
-			if err != nil || !result.IsError || calls != 0 {
+			if err != nil || result.IsError || calls != 1 {
 				t.Fatalf("first %s mutation: err=%v result=%+v factory calls=%d", tool, err, result, calls)
 			}
 			status, err := client.CallTool(context.Background(), &mcp.CallToolParams{
@@ -242,7 +254,7 @@ func TestFirstMutatingToolRequiresOnboardingAttach(t *testing.T) {
 	}
 }
 
-func TestFailedReadDoesNotCompleteOnboarding(t *testing.T) {
+func TestFailedReadDoesNotBlockMutation(t *testing.T) {
 	room := &fakeRoom{
 		attachment:  Attachment{MemberID: "mem_test", NativeSubject: testThreadID},
 		snapshotErr: errors.New("snapshot failed"),
@@ -265,7 +277,7 @@ func TestFailedReadDoesNotCompleteOnboarding(t *testing.T) {
 	room.mu.Lock()
 	sendCalls := room.sendCalls
 	room.mu.Unlock()
-	if err != nil || !result.IsError || sendCalls != 0 {
+	if err != nil || result.IsError || sendCalls != 1 {
 		t.Fatalf("mutation after failed read = err %v result %+v send calls %d", err, result, sendCalls)
 	}
 
@@ -284,12 +296,12 @@ func TestFailedReadDoesNotCompleteOnboarding(t *testing.T) {
 	room.mu.Lock()
 	sendCalls = room.sendCalls
 	room.mu.Unlock()
-	if err != nil || result.IsError || sendCalls != 1 {
+	if err != nil || result.IsError || sendCalls != 2 {
 		t.Fatalf("mutation after status = err %v result %+v send calls %d", err, result, sendCalls)
 	}
 }
 
-func TestConcurrentMutationWaitsForSuccessfulOnboardingRead(t *testing.T) {
+func TestConcurrentMutationDoesNotWaitForIndependentRead(t *testing.T) {
 	room := &fakeRoom{
 		attachment:      Attachment{MemberID: "mem_test", NativeSubject: testThreadID},
 		snapshotStarted: make(chan struct{}),
@@ -320,7 +332,7 @@ func TestConcurrentMutationWaitsForSuccessfulOnboardingRead(t *testing.T) {
 	room.mu.Lock()
 	sendCalls := room.sendCalls
 	room.mu.Unlock()
-	if err != nil || !mutation.IsError || sendCalls != 0 {
+	if err != nil || mutation.IsError || sendCalls != 1 {
 		t.Fatalf("concurrent mutation = err %v result %+v send calls %d", err, mutation, sendCalls)
 	}
 
@@ -338,7 +350,7 @@ func TestConcurrentMutationWaitsForSuccessfulOnboardingRead(t *testing.T) {
 	room.mu.Lock()
 	sendCalls = room.sendCalls
 	room.mu.Unlock()
-	if err != nil || mutation.IsError || sendCalls != 1 {
+	if err != nil || mutation.IsError || sendCalls != 2 {
 		t.Fatalf("mutation after snapshot = err %v result %+v send calls %d", err, mutation, sendCalls)
 	}
 }

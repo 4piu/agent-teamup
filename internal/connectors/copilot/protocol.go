@@ -32,11 +32,12 @@ const (
 )
 
 var (
-	ErrFrameTooLarge  = errors.New("Copilot bridge frame exceeds the size limit")
-	ErrTruncatedFrame = errors.New("Copilot bridge frame is missing its newline terminator")
-	frameIDPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
-	methodPattern     = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,127}$`)
-	codePattern       = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+	ErrFrameTooLarge          = errors.New("Copilot bridge frame exceeds the size limit")
+	ErrTruncatedFrame         = errors.New("Copilot bridge frame is missing its newline terminator")
+	errBridgeResponseTooLarge = errors.New("Teamup response is too large; narrow or paginate the request")
+	frameIDPattern            = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+	methodPattern             = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,127}$`)
+	codePattern               = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 )
 
 // Frame is one versioned newline-delimited message on the private
@@ -288,7 +289,6 @@ func DecodePayload(raw json.RawMessage, target any) error {
 type bridgeState struct {
 	mu            sync.Mutex
 	claimMu       sync.Mutex
-	onboarded     bool
 	generation    string
 	active        *claimedDelivery
 	effectStarted bool
@@ -311,18 +311,6 @@ func modelAttachment(value attachment) publicAttachment {
 	return publicAttachment{
 		MemberID: value.MemberID, ChannelIDs: value.ChannelIDs, Instructions: value.Instructions,
 	}
-}
-
-func (state *bridgeState) markOnboarded() {
-	state.mu.Lock()
-	state.onboarded = true
-	state.mu.Unlock()
-}
-
-func (state *bridgeState) isOnboarded() bool {
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	return state.onboarded
 }
 
 func (state *bridgeState) claim(ctx context.Context, room *copilotRoom) (map[string]any, error) {
@@ -643,6 +631,9 @@ func handleBridgeRequest(ctx context.Context, room *copilotRoom, state *bridgeSt
 		if errors.Is(err, connectorchat.ErrUnsupportedToolMethod) {
 			code = "unsupported_method"
 		}
+		if errors.Is(err, errBridgeResponseTooLarge) {
+			code = "response_too_large"
+		}
 		response.Error = &FrameError{Code: code, Message: message}
 		return response
 	}
@@ -660,6 +651,48 @@ func handleBridgeRequest(ctx context.Context, room *copilotRoom, state *bridgeSt
 }
 
 func dispatchBridgeRequest(ctx context.Context, room *copilotRoom, state *bridgeState, method string, payload json.RawMessage) (any, error) {
+	result, err := dispatchBridgeOperation(ctx, room, state, method, payload)
+	// Hook/private operations never consume context intended for a model-facing
+	// response. An explicit instruction read already presents the full context.
+	if err == nil {
+		switch method {
+		case "chat.status", "chat.snapshot", "chat.history", "chat.inbox", "chat.send", "chat.acknowledge":
+			if value, ok := result.(map[string]any); ok {
+				room.presentPendingInstructions(value)
+			}
+		}
+	}
+	return result, err
+}
+
+// Drain only when the decorated payload fits the existing bridge boundary.
+// Optional context must not turn an already-committed operation into a failure.
+func (room *copilotRoom) presentPendingInstructions(value map[string]any) {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if len(room.pendingInstructions) == 0 {
+		return
+	}
+	value["instruction_updates"] = append([]instruction(nil), room.pendingInstructions...)
+	if err := checkBridgeResponseSize(value); err != nil {
+		delete(value, "instruction_updates")
+		return
+	}
+	room.pendingInstructions = nil
+}
+
+func checkBridgeResponseSize(value any) error {
+	payload, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Errorf("encode Copilot bridge response: %w", err)
+	}
+	if len(payload) > MaxBridgePayloadBytes {
+		return errBridgeResponseTooLarge
+	}
+	return nil
+}
+
+func dispatchBridgeOperation(ctx context.Context, room *copilotRoom, state *bridgeState, method string, payload json.RawMessage) (any, error) {
 	requestCtx := ctx
 	cancel := func() {}
 	if method != "chat.send" {
@@ -677,36 +710,25 @@ func dispatchBridgeRequest(ctx context.Context, room *copilotRoom, state *bridge
 			return nil, err
 		}
 		value, err := room.refreshAndAttachment(requestCtx)
-		if err == nil {
-			state.markOnboarded()
-		}
 		return modelAttachment(value), err
 	case "chat.status":
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err
 		}
 		value, err := room.refreshAndAttachment(requestCtx)
-		if err == nil {
-			state.markOnboarded()
-		}
+		value.Instructions = nil // pending instructions accompany the result once
 		return map[string]any{"attached": err == nil, "connected": err == nil, "attachment": modelAttachment(value)}, err
 	case "chat.instructions":
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err
 		}
-		value, err := room.refreshAndAttachment(requestCtx)
-		if err == nil {
-			state.markOnboarded()
-		}
+		value, err := room.presentInstructions(requestCtx)
 		return modelAttachment(value), err
 	case "chat.snapshot":
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err
 		}
 		value, err := room.snapshot(requestCtx)
-		if err == nil {
-			state.markOnboarded()
-		}
 		return value, err
 	case "chat.history":
 		var input historyInput
@@ -714,9 +736,6 @@ func dispatchBridgeRequest(ctx context.Context, room *copilotRoom, state *bridge
 			return nil, err
 		}
 		value, err := room.history(requestCtx, input, false)
-		if err == nil {
-			state.markOnboarded()
-		}
 		return value, err
 	case "chat.inbox":
 		var input historyInput
@@ -727,28 +746,25 @@ func dispatchBridgeRequest(ctx context.Context, room *copilotRoom, state *bridge
 			return nil, errors.New("inbox accepts only sequence and limit filters")
 		}
 		value, err := room.history(requestCtx, input, true)
-		if err == nil {
-			state.markOnboarded()
-		}
 		return value, err
 	case "chat.instruction_updates":
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err
 		}
 		return map[string]any{"changed": room.takeInstructionUpdate()}, nil
-	case "chat.send":
-		if !state.isOnboarded() {
-			return nil, errors.New("Teamup onboarding is not complete; use a read tool first")
+	case "chat.send_budget":
+		if err := requireEmptyPayload(payload); err != nil {
+			return nil, err
 		}
+		budget, err := room.sendWaitBudget(requestCtx)
+		return map[string]any{"send_wait_timeout_ms": budget}, err
+	case "chat.send":
 		var input sendInput
 		if err := DecodePayload(payload, &input); err != nil {
 			return nil, err
 		}
 		return room.send(requestCtx, input)
 	case "chat.acknowledge":
-		if !state.isOnboarded() {
-			return nil, errors.New("Teamup onboarding is not complete; use a read tool first")
-		}
 		var input struct {
 			ThroughSequence int64 `json:"through_sequence"`
 		}

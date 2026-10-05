@@ -395,8 +395,9 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		"      return;",
 		"    }",
 		"    else if (frame.method === 'chat.instruction_updates') payload = { changed: ++updateChecks === 1 };",
-		"    else if (frame.method === 'chat.snapshot') payload = { send_wait_timeout_ms: 1000 };",
-		"    else if (frame.method === 'chat.send') payload = frame.payload;",
+		"    else if (frame.method === 'chat.send_budget') { if (JSON.stringify(frame.payload) !== '{}') process.exit(32); payload = { send_wait_timeout_ms: 1000 }; }",
+		"    else if (frame.method === 'chat.snapshot') process.exit(33); // invisible snapshots must not consume model context",
+		"    else if (frame.method === 'chat.send') payload = { ...frame.payload, instruction_updates: [{ channel_id: 'channel-1', text: 'First-send context.', revision: 2 }] };",
 		"    else payload = {};",
 		"    process.stdout.write(JSON.stringify({ version: 1, kind: 'response', id: frame.id, payload }) + '\\n');",
 		"  } else if (frame.kind === 'goodbye') process.exit(0);",
@@ -447,11 +448,13 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		"      result.unchangedNotice = await options.hooks.onUserPromptSubmitted({ sessionId: session.sessionId }, { sessionId: session.sessionId });",
 		"      try { await tool.handler({}, { sessionId: session.sessionId, toolCallId: 'bypass-1', toolName: 'teamup_status' }); result.bypassDenied = false; } catch { result.bypassDenied = true; }",
 		"      result.sendTargets = [];",
+		"      result.sendInstructions = [];",
 		"      for (const target of ['', 'msg_parent']) {",
 		"        await options.hooks.onPreToolUse({ toolName: 'teamup_send', sessionId: session.sessionId }, { sessionId: session.sessionId });",
 		"        const input = { idempotency_key: 'send-' + target, channel_id: 'channel-1', recipient_member_ids: ['member-peer'], text: 'hello', ...(target ? { reply_to_message_id: target } : {}) };",
 		"        const sent = await send.handler(input, { sessionId: session.sessionId, toolCallId: 'send-' + target, toolName: 'teamup_send' });",
 		"        result.sendTargets.push(JSON.parse(sent.textResultForLlm).reply_to_message_id ?? '');",
+		"        result.sendInstructions.push(JSON.parse(sent.textResultForLlm).instruction_updates);",
 		"      }",
 		"    } catch (error) { result.error = String(error?.stack ?? error); }",
 		"    writeFileSync(process.env.TEAMUP_SDK_RESULT, JSON.stringify(result));",
@@ -535,13 +538,14 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		UpdateNotice struct {
 			AdditionalContext string `json:"additionalContext"`
 		} `json:"updateNotice"`
-		UnchangedNotice           any      `json:"unchangedNotice"`
-		ReplayDenied              bool     `json:"replayDenied"`
-		BypassDenied              bool     `json:"bypassDenied"`
-		WrongHandlerSessionDenied bool     `json:"wrongHandlerSessionDenied"`
-		ExpiredDenied             bool     `json:"expiredDenied"`
-		SendTargets               []string `json:"sendTargets"`
-		Error                     string   `json:"error"`
+		UnchangedNotice           any             `json:"unchangedNotice"`
+		ReplayDenied              bool            `json:"replayDenied"`
+		BypassDenied              bool            `json:"bypassDenied"`
+		WrongHandlerSessionDenied bool            `json:"wrongHandlerSessionDenied"`
+		ExpiredDenied             bool            `json:"expiredDenied"`
+		SendTargets               []string        `json:"sendTargets"`
+		SendInstructions          [][]instruction `json:"sendInstructions"`
+		Error                     string          `json:"error"`
 	}
 	if err := json.Unmarshal(data, &result); err != nil {
 		t.Fatal(err)
@@ -566,6 +570,14 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 	}
 	if len(result.SendTargets) != 2 || result.SendTargets[0] != "" || result.SendTargets[1] != "msg_parent" {
 		t.Fatalf("send reply targets not forwarded: %s", data)
+	}
+	if len(result.SendInstructions) != 2 {
+		t.Fatalf("send instructions not forwarded: %s", data)
+	}
+	for _, updates := range result.SendInstructions {
+		if len(updates) != 1 || updates[0].ChannelID != "channel-1" || updates[0].Text != "First-send context." || updates[0].Revision != 2 {
+			t.Fatalf("actual send result lost context: %s", data)
+		}
 	}
 }
 

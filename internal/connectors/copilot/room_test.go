@@ -57,6 +57,9 @@ func TestInstructionUpdatesCoalesceToChangedMarker(t *testing.T) {
 	if room.takeInstructionUpdate() {
 		t.Fatal("instruction changed marker was not consumed")
 	}
+	if len(room.pendingInstructions) != 1 || room.pendingInstructions[0].Revision != 9999 {
+		t.Fatalf("unread revisions were not coalesced to current settings: %+v", room.pendingInstructions)
+	}
 	room.recordInstructionChangesLocked(nil)
 	if !room.takeInstructionUpdate() {
 		t.Fatal("cohort removal did not set the changed marker")

@@ -67,6 +67,8 @@ type copilotRoom struct {
 	eventCursor         int64
 	cursorSet           bool
 	instructionsChanged bool
+	pendingInstructions []instruction
+	closed              bool
 	status              nativeStatus
 }
 
@@ -196,6 +198,9 @@ func verifyCopilotRoomIntent(ctx context.Context, projectRoot, expectedRoomID st
 }
 
 func (room *copilotRoom) establish(ctx context.Context, observedGeneration uint64, throttle bool) error {
+	if room.isClosed() {
+		return errors.New("Copilot room is closed")
+	}
 	room.reconnectMu.Lock()
 	defer room.reconnectMu.Unlock()
 	current := room.currentSession()
@@ -244,8 +249,18 @@ func (room *copilotRoom) establish(ctx context.Context, observedGeneration uint6
 		channels = append([]string(nil), response.ChannelIDs...)
 		instructions = append([]instruction(nil), response.Instructions...)
 	}
+	if room.closed {
+		room.mu.Unlock()
+		closeCtx, cancel := context.WithTimeout(context.Background(), roomRequestTimeout)
+		_ = roomRequest(closeCtx, client, http.MethodDelete, "/v1/session", nil, response.SessionHandle, nil, nil)
+		cancel()
+		client.CloseIdleConnections()
+		return errors.New("Copilot room closed during attachment")
+	}
 	if room.attachment.MemberID != "" {
 		room.recordInstructionChangesLocked(instructions)
+	} else {
+		room.pendingInstructions = append(room.pendingInstructions, instructions...)
 	}
 	room.attachment = attachment{MemberID: response.Member.ID, NativeSubject: room.subject, ChannelIDs: channels, Instructions: instructions}
 	if !room.cursorSet {
@@ -408,6 +423,9 @@ func (room *copilotRoom) observeNativeSignal(ctx context.Context, kind, errorTyp
 }
 
 func (room *copilotRoom) Close(ctx context.Context) error {
+	room.mu.Lock()
+	room.closed = true
+	room.mu.Unlock()
 	room.cancel()
 	done := make(chan struct{})
 	go func() { room.group.Wait(); close(done) }()
@@ -426,6 +444,9 @@ func (room *copilotRoom) Close(ctx context.Context) error {
 }
 
 func (room *copilotRoom) request(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) error {
+	if room.isClosed() {
+		return errors.New("Copilot room is closed")
+	}
 	session := room.currentSession()
 	if session.client == nil || session.handle == "" {
 		return errors.New("Teamup agent session is disconnected")
@@ -458,6 +479,9 @@ func (room *copilotRoom) request(ctx context.Context, method, path string, body 
 // event work use it so an intentional server shutdown remains stopped until a
 // foreground tool request explicitly needs the room again.
 func (room *copilotRoom) requestAttached(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) error {
+	if room.isClosed() {
+		return errors.New("Copilot room is closed")
+	}
 	session := room.currentSession()
 	if session.client == nil || session.handle == "" {
 		return errors.New("Teamup agent session is disconnected")
@@ -492,6 +516,12 @@ func (room *copilotRoom) setConnected(value bool) {
 	room.mu.Lock()
 	room.connected = value
 	room.mu.Unlock()
+}
+
+func (room *copilotRoom) isClosed() bool {
+	room.mu.RLock()
+	defer room.mu.RUnlock()
+	return room.closed
 }
 
 func roomRequest(ctx context.Context, client *http.Client, method, path string, body []byte, handle string, headers map[string]string, target any) error {
@@ -693,6 +723,22 @@ func (room *copilotRoom) refreshAndAttachment(ctx context.Context) (attachment, 
 	return room.Attachment(), nil
 }
 
+func (room *copilotRoom) presentInstructions(ctx context.Context) (attachment, error) {
+	if err := room.refreshContext(ctx); err != nil {
+		return attachment{}, err
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	value := room.attachment
+	value.ChannelIDs = append([]string(nil), value.ChannelIDs...)
+	value.Instructions = append([]instruction(nil), value.Instructions...)
+	if err := checkBridgeResponseSize(modelAttachment(value)); err != nil {
+		return attachment{}, err
+	}
+	room.pendingInstructions = nil
+	return value, nil
+}
+
 func (room *copilotRoom) history(ctx context.Context, input historyInput, inbox bool) (map[string]any, error) {
 	if input.AfterSequence != nil && input.AtOrBeforeSequence != nil {
 		return nil, errors.New("after_sequence and at_or_before_sequence are mutually exclusive")
@@ -757,13 +803,9 @@ func (room *copilotRoom) send(ctx context.Context, input sendInput) (map[string]
 	if input.ReplyToMessageID != "" {
 		request["reply_to_message_id"] = input.ReplyToMessageID
 	}
-	snapshot, err := room.snapshot(ctx)
+	budget, err := room.sendWaitBudget(ctx)
 	if err != nil {
 		return nil, err
-	}
-	budget, ok := interfaceInt64(snapshot["send_wait_timeout_ms"])
-	if !ok || budget <= 0 || budget > int64((time.Duration(1<<63-1)-roomRequestTimeout)/time.Millisecond) {
-		return nil, errors.New("invalid room send wait timeout")
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, time.Duration(budget)*time.Millisecond+roomRequestTimeout)
 	defer cancel()
@@ -781,6 +823,20 @@ func (room *copilotRoom) send(ctx context.Context, input sendInput) (map[string]
 	}
 	response["idempotency_key"] = input.IdempotencyKey
 	return response, nil
+}
+
+// sendWaitBudget reads routing configuration without presenting or consuming
+// the pending instructions meant for the actual tool result.
+func (room *copilotRoom) sendWaitBudget(ctx context.Context) (int64, error) {
+	snapshot, err := room.snapshot(ctx)
+	if err != nil {
+		return 0, err
+	}
+	budget, ok := interfaceInt64(snapshot["send_wait_timeout_ms"])
+	if !ok || budget <= 0 || budget > int64((time.Duration(1<<63-1)-roomRequestTimeout)/time.Millisecond) {
+		return 0, errors.New("invalid room send wait timeout")
+	}
+	return budget, nil
 }
 
 func (room *copilotRoom) acknowledge(ctx context.Context, through int64) (map[string]any, error) {
@@ -980,13 +1036,26 @@ func (room *copilotRoom) recordInstructionChangesLocked(current []instruction) {
 		currentChannels[value.ChannelID] = true
 		if old, ok := previous[value.ChannelID]; !ok || old.Revision != value.Revision {
 			room.instructionsChanged = true
+			room.queueInstructionLocked(value)
 		}
 	}
 	for _, value := range room.attachment.Instructions {
 		if !currentChannels[value.ChannelID] {
 			room.instructionsChanged = true
+			room.queueInstructionLocked(instruction{ChannelID: value.ChannelID, Removed: true})
 		}
 	}
+}
+
+// Only current settings matter; coalesce unread changes for each channel.
+func (room *copilotRoom) queueInstructionLocked(value instruction) {
+	for index, pending := range room.pendingInstructions {
+		if pending.ChannelID == value.ChannelID {
+			room.pendingInstructions[index] = value
+			return
+		}
+	}
+	room.pendingInstructions = append(room.pendingInstructions, value)
 }
 
 func (room *copilotRoom) takeInstructionUpdate() bool {
