@@ -137,7 +137,7 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 				return err
 			}
 		case "tool_request":
-			if frame.ID == 0 || !connectorchat.ValidOneCallMethod(frame.Method) || len(frame.Input) == 0 {
+			if frame.ID == 0 || len(frame.Input) == 0 {
 				return errors.New("invalid managed Copilot tool request")
 			}
 			result, callErr := connectorchat.ExecuteTool(runCtx, room, frame.Method, frame.Input)

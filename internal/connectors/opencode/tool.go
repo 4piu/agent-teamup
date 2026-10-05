@@ -36,7 +36,7 @@ func runTool(ctx context.Context, input io.Reader, output io.Writer, sessionID, 
 		return errors.New("OpenCode session ID is invalid")
 	}
 	if !connectorchat.ValidOneCallMethod(method) {
-		return errors.New("OpenCode Teamup tool method is invalid")
+		return connectorchat.ErrUnsupportedToolMethod
 	}
 	if factory == nil {
 		return errors.New("OpenCode room factory is required")

@@ -132,6 +132,15 @@ func TestBYOCConnectorUsesFencedIdentityAndLazilyOnboards(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := connectTestMCP(t, connector)
+	listed, listErr := client.ListTools(context.Background(), nil)
+	if listErr != nil || len(listed.Tools) != 9 {
+		t.Fatalf("tools=%+v err=%v", listed, listErr)
+	}
+	for _, tool := range listed.Tools {
+		if tool.Name == "reply" {
+			t.Fatal("retired reply tool advertised")
+		}
+	}
 
 	if mutation := callTool(t, client, "send", sendArguments("before onboarding")); !mutation.IsError || factoryCalls != 0 {
 		t.Fatalf("pre-onboarding mutation = %+v, factory calls = %d", mutation, factoryCalls)
@@ -303,6 +312,15 @@ func TestManagedConnectorRequiresExactAttachBeforeRoomTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := connectTestMCP(t, connector)
+	listed, listErr := client.ListTools(context.Background(), nil)
+	if listErr != nil || len(listed.Tools) != 7 {
+		t.Fatalf("tools=%+v err=%v", listed, listErr)
+	}
+	for _, tool := range listed.Tools {
+		if tool.Name == "reply" {
+			t.Fatal("retired reply tool advertised")
+		}
+	}
 
 	status := callTool(t, client, "status", map[string]any{})
 	if status.IsError || factoryCalls != 0 {

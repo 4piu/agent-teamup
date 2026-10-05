@@ -2,6 +2,7 @@ package copilotbridge
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -20,9 +21,10 @@ const bridgeSessionID = "22222222-2222-4222-8222-222222222222"
 
 func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	executable := fakeTeamup(t)
+	frames := filepath.Join(t.TempDir(), "tool-frames")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	bridge, err := Listen(ctx, Options{TeamupExecutable: executable, Directory: t.TempDir(), Environment: append(os.Environ(), "TEAMUP_BRIDGE_FIXTURE_DELIVERY=1")})
+	bridge, err := Listen(ctx, Options{TeamupExecutable: executable, Directory: t.TempDir(), Environment: append(os.Environ(), "TEAMUP_BRIDGE_FIXTURE_DELIVERY=1", "TEAMUP_BRIDGE_FIXTURE_FRAMES="+frames)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +52,30 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
+	listed, err := session.ListTools(context.Background(), nil)
+	if err != nil || len(listed.Tools) != 7 {
+		t.Fatalf("listed tools=%+v err=%v", listed, err)
+	}
+	for _, tool := range listed.Tools {
+		if tool.Name == "reply" {
+			t.Fatal("removed reply tool is listed")
+		}
+		if tool.Name == "send" {
+			data, _ := json.Marshal(tool.InputSchema)
+			var schema struct {
+				Properties map[string]any
+				Required   []string
+			}
+			if json.Unmarshal(data, &schema) != nil || schema.Properties["reply_to_message_id"] == nil {
+				t.Fatalf("send schema missing optional reply target: %s", data)
+			}
+			for _, required := range schema.Required {
+				if required == "reply_to_message_id" {
+					t.Fatal("reply target is required")
+				}
+			}
+		}
+	}
 	unbound, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{}})
 	if err != nil || unbound == nil || !unbound.IsError {
 		t.Fatalf("unbound bridge result = %#v, %v", unbound, err)
@@ -87,6 +113,41 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	evidence, err := bridge.AwaitAttach(evidenceCtx)
 	if err != nil || evidence.SessionID != bridgeSessionID || evidence.MemberID != "mem_fixture" {
 		t.Fatalf("evidence = %#v, %v", evidence, err)
+	}
+	for _, target := range []string{"", "msg_parent"} {
+		arguments := map[string]any{"idempotency_key": "bridge-send-" + target, "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "message"}
+		if target != "" {
+			arguments["reply_to_message_id"] = target
+		}
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "send", Arguments: arguments})
+		if err != nil || result == nil || result.IsError {
+			t.Fatalf("send result=%+v err=%v", result, err)
+		}
+	}
+	data, err := os.ReadFile(frames)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var targets []string
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var frame streamFrame
+		if json.Unmarshal([]byte(line), &frame) != nil {
+			t.Fatal("invalid fixture frame")
+		}
+		if frame.Method == "send" {
+			var input sendInput
+			if json.Unmarshal(frame.Input, &input) != nil {
+				t.Fatal("invalid send input")
+			}
+			targets = append(targets, input.ReplyToMessageID)
+		}
+	}
+	if len(targets) != 2 || targets[0] != "" || targets[1] != "msg_parent" {
+		t.Fatalf("forwarded targets=%v", targets)
+	}
+	removed, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "reply", Arguments: map[string]any{}})
+	if err == nil && (removed == nil || !removed.IsError) {
+		t.Fatal("removed tool accepted")
 	}
 }
 
@@ -315,6 +376,9 @@ if test "$3" = hold; then
       continue
     fi
     method=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
+    if test -n "${TEAMUP_BRIDGE_FIXTURE_FRAMES:-}"; then
+      printf '%s\n' "$line" >> "$TEAMUP_BRIDGE_FIXTURE_FRAMES"
+    fi
     if test "$method" = status; then
       printf '{"kind":"tool_response","id":%s,"result":{"attached":true,"connected":true,"member_id":"mem_fixture","native_subject":"%s","channel_ids":["chn_global"],"instructions":[],"delivery_methods":[]}}\n' "$id" "$session_id"
     else

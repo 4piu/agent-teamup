@@ -192,12 +192,19 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	if err := json.Unmarshal(sent.Payload, &sentResult); err != nil || sentResult.Message.ID == "" {
 		t.Fatalf("send payload=%s err=%v", sent.Payload, err)
 	}
-	replied := resumed.request(t, "chat.reply", map[string]any{
+	replied := resumed.request(t, "chat.send", map[string]any{
 		"idempotency_key": "copilot-process-reply", "channel_id": channelID,
 		"recipient_member_ids": []string{ownerID}, "text": "Copilot reply", "reply_to_message_id": sentResult.Message.ID,
 	})
 	if replied.Error != nil {
 		t.Fatalf("reply failed: %+v", replied.Error)
+	}
+	if !bytes.Contains(replied.Payload, []byte(`"reply_to_message_id":"`+sentResult.Message.ID+`"`)) {
+		t.Fatalf("reply linkage omitted: %s", replied.Payload)
+	}
+	retired := resumed.request(t, "chat.reply", map[string]any{})
+	if retired.Error == nil || retired.Error.Code != "unsupported_method" || !strings.Contains(retired.Error.Message, "reinstall") {
+		t.Fatalf("retired tool lacks repair hint: %+v", retired)
 	}
 
 	status := externalStatus(t, harness, projectPath)

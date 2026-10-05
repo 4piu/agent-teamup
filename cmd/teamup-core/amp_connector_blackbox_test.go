@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,12 +70,28 @@ func TestAmpBootstrapAndPresenceBlackBox(t *testing.T) {
 	if err = command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	ready := make(chan map[string]any, 1)
+	stopped := false
+	t.Cleanup(func() {
+		if !stopped {
+			_ = stdin.Close()
+			_ = command.Process.Kill()
+			_ = command.Wait()
+		}
+	})
+	ready := make(chan map[string]any)
+	readDone := make(chan struct{})
+	defer close(readDone)
 	go func() {
-		var frame map[string]any
-		line, _ := bufio.NewReader(stdout).ReadString('\n')
-		_ = json.Unmarshal([]byte(line), &frame)
-		ready <- frame
+		scanner := bufio.NewScanner(stdout)
+		for scanner.Scan() {
+			var frame map[string]any
+			_ = json.Unmarshal(scanner.Bytes(), &frame)
+			select {
+			case ready <- frame:
+			case <-readDone:
+				return
+			}
+		}
 	}()
 	select {
 	case frame := <-ready:
@@ -82,12 +99,87 @@ func TestAmpBootstrapAndPresenceBlackBox(t *testing.T) {
 			t.Fatalf("ready=%+v", frame)
 		}
 	case <-time.After(5 * time.Second):
-		_ = command.Process.Kill()
 		t.Fatal("Amp connector did not become ready")
+	}
+	// Amp and Pi use the same persistent tool execution stream. A retired
+	// method must return an error without killing presence or routing a send.
+	for index, method := range []string{"reply", "status"} {
+		if err := json.NewEncoder(stdin).Encode(map[string]any{"kind": "tool_request", "id": index + 1, "method": method, "input": map[string]any{}}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case frame := <-ready:
+			if frame["kind"] != "tool_response" || frame["id"] != float64(index+1) {
+				t.Fatalf("response=%+v", frame)
+			}
+			if method == "reply" {
+				message, _ := frame["error"].(string)
+				if !strings.Contains(message, "unsupported") || !strings.Contains(message, "reinstall") {
+					t.Fatalf("retired method=%+v", frame)
+				}
+			} else if frame["error"] != nil || frame["result"] == nil {
+				t.Fatalf("stream did not survive retired method: %+v", frame)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no response for %s", method)
+		}
+	}
+	// Use the current snapshot to retain explicit recipients and channel.
+	var snapshot struct {
+		Members []struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+		} `json:"members"`
+		Channels []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"channels"`
+	}
+	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "snapshot", "--json")), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	ownerID, channelID := "", ""
+	for _, member := range snapshot.Members {
+		if member.DisplayName == "Owner" {
+			ownerID = member.ID
+		}
+	}
+	for _, channel := range snapshot.Channels {
+		if channel.Name == "global" {
+			channelID = channel.ID
+		}
+	}
+	if ownerID == "" || channelID == "" {
+		t.Fatalf("missing room routing: %+v", snapshot)
+	}
+	parentID := ""
+	for index := 0; index < 2; index++ {
+		input := map[string]any{"idempotency_key": fmt.Sprintf("amp-send-%d", index), "channel_id": channelID, "recipient_member_ids": []string{ownerID}, "text": "Amp stream send"}
+		if parentID != "" {
+			input["reply_to_message_id"] = parentID
+		}
+		if err := json.NewEncoder(stdin).Encode(map[string]any{"kind": "tool_request", "id": index + 3, "method": "send", "input": input}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case frame := <-ready:
+			result, _ := frame["result"].(map[string]any)
+			message, _ := result["message"].(map[string]any)
+			if frame["kind"] != "tool_response" || frame["error"] != nil || message["id"] == nil {
+				t.Fatalf("send response=%+v", frame)
+			}
+			if parentID != "" && message["reply_to_message_id"] != parentID {
+				t.Fatalf("reply target lost in stream: %+v", frame)
+			}
+			parentID, _ = message["id"].(string)
+		case <-time.After(5 * time.Second):
+			t.Fatal("no send response")
+		}
 	}
 	_ = stdin.Close()
 	_ = command.Process.Signal(os.Interrupt)
 	_ = command.Wait()
+	stopped = true
 
 	harness.mustRun(t, projectPath, "server", "down", "--force")
 	uninstalled := harness.mustRun(t, projectPath, "connector", "amp", "uninstall")

@@ -7,7 +7,7 @@ const maxErrorBytes = 512;
 const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const integer = { type: "integer", minimum: 0 };
 const history = { after_sequence: integer, at_or_before_sequence: integer, limit: { type: "integer", minimum: 1, maximum: 100 }, channel_id: { type: "string" }, sender_member_id: { type: "string" }, recipient_member_id: { type: "string" }, reply_to_message_id: { type: "string" }, priority: { type: "string", enum: ["normal", "priority"] } };
-const send = { idempotency_key: { type: "string" }, channel_id: { type: "string" }, recipient_member_ids: { type: "array", minItems: 1, items: { type: "string" } }, text: { type: "string" }, format: { type: "string", enum: ["text/plain", "text/markdown"] }, priority: { type: "string", enum: ["normal", "priority"] } };
+const send = { idempotency_key: { type: "string" }, channel_id: { type: "string" }, recipient_member_ids: { type: "array", minItems: 1, items: { type: "string" } }, text: { type: "string" }, format: { type: "string", enum: ["text/plain", "text/markdown"] }, priority: { type: "string", enum: ["normal", "priority"] }, reply_to_message_id: { type: "string" } };
 const managerToken = process.env.TEAMUP_OPENCODE_MANAGER_TOKEN;
 
 function boundedError(value) {
@@ -419,7 +419,7 @@ export default {
     async function invokeTeamup(method, args, context) {
       const bridge = await ensureBridge(context.sessionID, true);
       let timeout = 10000;
-      if (method === "send" || method === "reply") {
+      if (method === "send") {
         const snapshot = await bridge.request("chat.snapshot", {}, context.signal);
         const budget = snapshot?.send_wait_timeout_ms;
         if (!Number.isSafeInteger(budget) || budget <= 0 || budget > 2147473647) throw new Error("Teamup send wait timeout is unavailable or invalid");
@@ -520,7 +520,6 @@ export default {
       add("history", "Read bounded Teamup room history. Channels organize context and are not read boundaries.", object(history));
       add("inbox", "Read messages explicitly addressed to this member; acknowledge after processing.", object({ after_sequence: integer, at_or_before_sequence: integer, limit: { type: "integer", minimum: 1, maximum: 100 } }));
       add("send", "Send a Teamup message with explicit channel and recipients. Reuse idempotency_key after an uncertain result.", object(send, ["idempotency_key", "channel_id", "recipient_member_ids", "text"]));
-      add("reply", "Reply to a Teamup message with explicit channel and recipients.", object({ ...send, message_id: { type: "string" } }, ["idempotency_key", "message_id", "channel_id", "recipient_member_ids", "text"]));
       add("acknowledge", "Advance this member's addressed-inbox cursor through a processed durable sequence.", object({ through_sequence: integer }, ["through_sequence"]));
     }));
 

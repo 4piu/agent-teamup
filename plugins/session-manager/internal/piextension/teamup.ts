@@ -194,6 +194,7 @@ const sendFields = {
 	text: Type.String({ minLength: 1, maxLength: MAXIMUM_INPUT }),
 	format: Type.Optional(Type.Union([Type.Literal("text/plain"), Type.Literal("text/markdown")])),
 	priority: Type.Optional(Type.Union([Type.Literal("normal"), Type.Literal("priority")])),
+	reply_to_message_id: Type.Optional(Type.String()),
 };
 
 export default function teamup(pi: ExtensionAPI) {
@@ -223,7 +224,6 @@ export default function teamup(pi: ExtensionAPI) {
 	}, { additionalProperties: false }));
 	register("inbox", "Read messages explicitly addressed to this member.", Type.Object(page, { additionalProperties: false }));
 	register("send", "Send a normal or priority Teamup message with explicit channel and recipients.", Type.Object(sendFields, { additionalProperties: false }));
-	register("reply", "Reply to a Teamup message with explicit channel and recipients.", Type.Object({ message_id: Type.String({ minLength: 1, maxLength: 128 }), ...sendFields }, { additionalProperties: false }));
 	register("acknowledge", "Advance this member's addressed-inbox cursor.", Type.Object({ through_sequence: Type.Integer({ minimum: 0 }) }, { additionalProperties: false }));
 
 	pi.on("session_start", async (_event, ctx) => {

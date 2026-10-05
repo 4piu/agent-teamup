@@ -639,7 +639,11 @@ func handleBridgeRequest(ctx context.Context, room *copilotRoom, state *bridgeSt
 		if len(message) > 512 {
 			message = message[:512]
 		}
-		response.Error = &FrameError{Code: "request_failed", Message: message}
+		code := "request_failed"
+		if errors.Is(err, connectorchat.ErrUnsupportedToolMethod) {
+			code = "unsupported_method"
+		}
+		response.Error = &FrameError{Code: code, Message: message}
 		return response
 	}
 	payload, marshalErr := json.Marshal(result)
@@ -658,7 +662,7 @@ func handleBridgeRequest(ctx context.Context, room *copilotRoom, state *bridgeSt
 func dispatchBridgeRequest(ctx context.Context, room *copilotRoom, state *bridgeState, method string, payload json.RawMessage) (any, error) {
 	requestCtx := ctx
 	cancel := func() {}
-	if method != "chat.send" && method != "chat.reply" {
+	if method != "chat.send" {
 		requestCtx, cancel = context.WithTimeout(ctx, roomRequestTimeout)
 	}
 	defer cancel()
@@ -741,18 +745,6 @@ func dispatchBridgeRequest(ctx context.Context, room *copilotRoom, state *bridge
 			return nil, err
 		}
 		return room.send(requestCtx, input)
-	case "chat.reply":
-		if !state.isOnboarded() {
-			return nil, errors.New("Teamup onboarding is not complete; use a read tool first")
-		}
-		var input sendInput
-		if err := DecodePayload(payload, &input); err != nil {
-			return nil, err
-		}
-		if input.ReplyToMessageID == "" {
-			return nil, errors.New("reply_to_message_id is required")
-		}
-		return room.send(requestCtx, input)
 	case "chat.acknowledge":
 		if !state.isOnboarded() {
 			return nil, errors.New("Teamup onboarding is not complete; use a read tool first")
@@ -803,7 +795,7 @@ func dispatchBridgeRequest(ctx context.Context, room *copilotRoom, state *bridge
 		}
 		return map[string]any{"recorded": true}, nil
 	default:
-		return nil, errors.New("unsupported Copilot bridge method")
+		return nil, connectorchat.ErrUnsupportedToolMethod
 	}
 }
 

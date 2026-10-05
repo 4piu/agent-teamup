@@ -52,15 +52,5 @@ type SendRequest struct {
 	Text               string   `json:"text"`
 	Format             string   `json:"format,omitempty" jsonschema:"text/plain or text/markdown; defaults to text/plain"`
 	Priority           string   `json:"priority,omitempty" jsonschema:"normal or priority; defaults to normal; priority uses best-effort steering before queueing"`
-	ReplyToMessageID   string   `json:"reply_to_message_id,omitempty"`
-}
-
-type ReplyRequest struct {
-	IdempotencyKey     string   `json:"idempotency_key" jsonschema:"caller-chosen operation ID; reuse this exact value when retrying an uncertain tool call"`
-	MessageID          string   `json:"message_id" jsonschema:"message being replied to"`
-	ChannelID          string   `json:"channel_id"`
-	RecipientMemberIDs []string `json:"recipient_member_ids"`
-	Text               string   `json:"text"`
-	Format             string   `json:"format,omitempty"`
-	Priority           string   `json:"priority,omitempty"`
+	ReplyToMessageID   string   `json:"reply_to_message_id,omitempty" jsonschema:"optional message ID to reply to; recipients and channel remain explicit"`
 }

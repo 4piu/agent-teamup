@@ -94,21 +94,21 @@ func TestRunToolValidatesIdentityMethodAndInputBeforeRoom(t *testing.T) {
 	}
 }
 
-func TestRunToolForwardsSendAndReply(t *testing.T) {
-	for _, method := range []string{"send", "reply"} {
-		t.Run(method, func(t *testing.T) {
+func TestRunToolForwardsOptionalReplyTarget(t *testing.T) {
+	for _, target := range []string{"", "msg_parent"} {
+		t.Run("target="+target, func(t *testing.T) {
 			callRoom := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_open", NativeSubject: testSessionID}}
 			input := `{"idempotency_key":"idem-1","channel_id":"chn_global","recipient_member_ids":["mem_owner"],"text":"hello"}`
-			if method == "reply" {
-				input = `{"idempotency_key":"idem-1","message_id":"msg_parent","channel_id":"chn_global","recipient_member_ids":["mem_owner"],"text":"hello"}`
+			if target != "" {
+				input = `{"idempotency_key":"idem-1","reply_to_message_id":"msg_parent","channel_id":"chn_global","recipient_member_ids":["mem_owner"],"text":"hello"}`
 			}
-			err := runTool(context.Background(), bytes.NewBufferString(input), &bytes.Buffer{}, testSessionID, method, func(context.Context, string) (room, error) {
+			err := runTool(context.Background(), bytes.NewBufferString(input), &bytes.Buffer{}, testSessionID, "send", func(context.Context, string) (room, error) {
 				return callRoom, nil
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if callRoom.sent == nil || callRoom.sent.Text != "hello" || (method == "reply" && callRoom.sent.ReplyToMessageID != "msg_parent") {
+			if callRoom.sent == nil || callRoom.sent.Text != "hello" || callRoom.sent.ReplyToMessageID != target {
 				t.Fatalf("sent = %#v", callRoom.sent)
 			}
 		})

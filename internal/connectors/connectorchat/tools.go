@@ -24,7 +24,6 @@ type ToolHandlers struct {
 	Inbox        func(context.Context, *mcp.CallToolRequest, InboxRequest) (*mcp.CallToolResult, any, error)
 	Send         func(context.Context, *mcp.CallToolRequest, SendRequest) (*mcp.CallToolResult, any, error)
 	Acknowledge  func(context.Context, *mcp.CallToolRequest, AcknowledgeInput) (*mcp.CallToolResult, any, error)
-	Reply        func(context.Context, *mcp.CallToolRequest, ReplyRequest) (*mcp.CallToolResult, any, error)
 }
 
 func AddTools(server *mcp.Server, handlers ToolHandlers) {
@@ -33,5 +32,4 @@ func AddTools(server *mcp.Server, handlers ToolHandlers) {
 	mcp.AddTool(server, &mcp.Tool{Name: "inbox", Description: "Read messages explicitly addressed to this Teamup member. Use acknowledge after processing them."}, handlers.Inbox)
 	mcp.AddTool(server, &mcp.Tool{Name: "send", Description: "Send a Teamup message with explicit channel, recipients, and normal or priority intent. Offline and paused recipients retain queued messages. Priority tries non-interrupting steering before supported interruption or queueing. Reuse the exact idempotency_key and content after an uncertain tool result. Acceptance is not task completion."}, handlers.Send)
 	mcp.AddTool(server, &mcp.Tool{Name: "acknowledge", Description: "Advance this member's addressed-inbox cursor through a processed durable sequence."}, handlers.Acknowledge)
-	mcp.AddTool(server, &mcp.Tool{Name: "reply", Description: "Reply to a Teamup message with explicit channel, recipients, normal or priority intent, and a stable idempotency_key."}, handlers.Reply)
 }

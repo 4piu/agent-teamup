@@ -774,7 +774,11 @@ func handleBridgeRequest(ctx context.Context, room persistentRoom, state *bridge
 		if len(message) > 512 {
 			message = message[:512]
 		}
-		response.Error = &bridgeError{Code: "request_failed", Message: message}
+		code := "request_failed"
+		if errors.Is(err, connectorchat.ErrUnsupportedToolMethod) {
+			code = "unsupported_method"
+		}
+		response.Error = &bridgeError{Code: code, Message: message}
 		return response
 	}
 	payload, err := json.Marshal(result)
@@ -794,7 +798,7 @@ func handleBridgeRequest(ctx context.Context, room persistentRoom, state *bridge
 
 func dispatchBridgeRequest(ctx context.Context, room persistentRoom, state *bridgeState, method string, payload json.RawMessage) (any, error) {
 	requestCtx, cancel := context.WithCancel(ctx)
-	if method != "chat.send" && method != "chat.reply" {
+	if method != "chat.send" {
 		cancel()
 		requestCtx, cancel = context.WithTimeout(ctx, bridgeRequestTimeout)
 	}
@@ -885,11 +889,11 @@ func dispatchBridgeRequest(ctx context.Context, room persistentRoom, state *brid
 	if strings.HasPrefix(method, "chat.") {
 		toolMethod := strings.TrimPrefix(method, "chat.")
 		if !connectorchat.ValidOneCallMethod(toolMethod) {
-			return nil, errors.New("unsupported OpenCode bridge method")
+			return nil, connectorchat.ErrUnsupportedToolMethod
 		}
 		return connectorchat.ExecuteTool(requestCtx, room, toolMethod, payload)
 	}
-	return nil, errors.New("unsupported OpenCode bridge method")
+	return nil, connectorchat.ErrUnsupportedToolMethod
 }
 
 func requireEmptyPayload(payload json.RawMessage) error {

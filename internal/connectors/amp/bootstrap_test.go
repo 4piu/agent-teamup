@@ -99,7 +99,9 @@ while IFS= read -r frame; do
       ;;
     *'"kind":"delivery_response"'*) ;;
     *'"kind":"tool_request"'*)
-      printf '{"kind":"tool_response","id":1,"result":{"attached":true,"native_subject":"%s"}}\n' "$thread_id"
+      printf '%s\n' "$frame" >> "$TEAMUP_TEST_TOOL_FRAMES"
+      id=$(printf '%s' "$frame" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      printf '{"kind":"tool_response","id":%s,"result":{"attached":true,"native_subject":"%s"}}\n' "$id" "$thread_id"
       ;;
     *) exit 9 ;;
   esac
@@ -134,6 +136,12 @@ const thread = {
 }
 await handlers.get("session.start")({ thread: { id: thread.id } }, { thread })
 const status = await tools.get("teamup_status").execute({}, { thread })
+if (tools.size !== 7 || tools.has("teamup_reply")) throw new Error("unexpected tool surface")
+const send = tools.get("teamup_send")
+if (!send.inputSchema.properties.reply_to_message_id || send.inputSchema.required.includes("reply_to_message_id")) throw new Error("optional reply target missing")
+for (const target of ["", "msg_parent"]) {
+  await send.execute({ idempotency_key: "send-" + target, channel_id: "chn_global", recipient_member_ids: ["mem_peer"], text: "hello", ...(target ? { reply_to_message_id: target } : {}) }, { thread })
+}
 const child = { id: "T-19941a55-3765-421e-972f-05dc1138c3a3", async parentThreadID() { return thread.id } }
 let childRejected = false
 try { await tools.get("teamup_status").execute({}, { thread: child }) } catch { childRejected = true }
@@ -148,6 +156,8 @@ process.stdout.write(JSON.stringify({ status: JSON.parse(status), appended, chil
 	defer cancel()
 	command := exec.CommandContext(ctx, node, "--experimental-strip-types", runner, plan.Changes[0].Path)
 	command.Dir = root
+	framesPath := filepath.Join(root, "tool-frames.jsonl")
+	command.Env = append(os.Environ(), "TEAMUP_TEST_TOOL_FRAMES="+framesPath)
 	output, err := command.Output()
 	if err != nil {
 		t.Fatalf("plugin fixture: %v", err)
@@ -169,5 +179,27 @@ process.stdout.write(JSON.stringify({ status: JSON.parse(status), appended, chil
 	}
 	if json.Unmarshal(output, &result) != nil || !result.Status.Attached || result.Status.NativeSubject != "T-f9941a55-3765-421e-972f-05dc1138c3a3" || !result.ChildRejected || len(result.Appended) != 2 || result.Appended[0].Message.Content != "append fixture" || result.Appended[0].Options.Steer || result.Appended[1].Message.Content != "steer fixture" || !result.Appended[1].Options.Steer {
 		t.Fatalf("fixture result=%s", output)
+	}
+	frames, err := os.ReadFile(framesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var targets []string
+	for _, line := range bytes.Split(bytes.TrimSpace(frames), []byte{'\n'}) {
+		var frame struct {
+			Method string `json:"method"`
+			Input  struct {
+				ReplyToMessageID string `json:"reply_to_message_id"`
+			} `json:"input"`
+		}
+		if err := json.Unmarshal(line, &frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame.Method == "send" {
+			targets = append(targets, frame.Input.ReplyToMessageID)
+		}
+	}
+	if len(targets) != 2 || targets[0] != "" || targets[1] != "msg_parent" {
+		t.Fatalf("reply targets not forwarded: %s", frames)
 	}
 }

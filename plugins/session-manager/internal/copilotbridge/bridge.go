@@ -136,15 +136,7 @@ type sendInput struct {
 	Text               string   `json:"text"`
 	Format             string   `json:"format,omitempty"`
 	Priority           string   `json:"priority,omitempty"`
-}
-type replyInput struct {
-	IdempotencyKey     string   `json:"idempotency_key"`
-	MessageID          string   `json:"message_id"`
-	ChannelID          string   `json:"channel_id"`
-	RecipientMemberIDs []string `json:"recipient_member_ids"`
-	Text               string   `json:"text"`
-	Format             string   `json:"format,omitempty"`
-	Priority           string   `json:"priority,omitempty"`
+	ReplyToMessageID   string   `json:"reply_to_message_id,omitempty"`
 }
 type acknowledgeInput struct {
 	ThroughSequence int64 `json:"through_sequence"`
@@ -695,7 +687,6 @@ func (bridge *Bridge) registerTools(server *mcp.Server) {
 	addTool[historyInput](bridge, server, "history", "Read bounded Teamup room history.")
 	addTool[inboxInput](bridge, server, "inbox", "Read messages explicitly addressed to this member.")
 	addTool[sendInput](bridge, server, "send", "Send a Teamup message with explicit channel and recipients.")
-	addTool[replyInput](bridge, server, "reply", "Reply to a Teamup message with explicit channel and recipients.")
 	addTool[acknowledgeInput](bridge, server, "acknowledge", "Advance this member's addressed-inbox cursor.")
 }
 

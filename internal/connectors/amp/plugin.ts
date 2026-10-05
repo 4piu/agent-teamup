@@ -183,6 +183,7 @@ const sendFields = {
 	idempotency_key: { type: "string" }, channel_id: { type: "string" },
 	recipient_member_ids: { type: "array", minItems: 1, items: { type: "string" } }, text: { type: "string" },
 	format: { type: "string", enum: ["text/plain", "text/markdown"] }, priority: { type: "string", enum: ["normal", "priority"] },
+	reply_to_message_id: { type: "string" },
 }
 
 export default function teamup(amp: PluginAPI) {
@@ -220,7 +221,6 @@ export default function teamup(amp: PluginAPI) {
 	register("history", "Read bounded Teamup room history.", { ...page, channel_id: { type: "string" }, sender_member_id: { type: "string" }, recipient_member_id: { type: "string" }, reply_to_message_id: { type: "string" } })
 	register("inbox", "Read messages explicitly addressed to this member.", page)
 	register("send", "Send a Teamup message with explicit channel and recipients.", sendFields, ["idempotency_key", "channel_id", "recipient_member_ids", "text"])
-	register("reply", "Reply to a Teamup message with explicit channel and recipients.", { message_id: { type: "string" }, ...sendFields }, ["message_id", "idempotency_key", "channel_id", "recipient_member_ids", "text"])
 	register("acknowledge", "Advance this member's addressed-inbox cursor.", { through_sequence: integer }, ["through_sequence"])
 
 	amp.on("session.start", async (_event, ctx) => { await ensure(ctx.thread) })

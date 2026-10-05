@@ -12,6 +12,8 @@ import (
 
 const MaximumToolInputBytes = 1 << 20
 
+var ErrUnsupportedToolMethod = errors.New("unsupported Teamup tool method; reinstall the project's Teamup connector and reload the harness MCP or extension")
+
 // ToolRoom is the provider-neutral room surface used by connectors whose
 // harness invokes one isolated Teamup operation at a time.
 type ToolRoom interface {
@@ -33,7 +35,7 @@ type ToolRoomFactory func(context.Context) (ToolRoom, error)
 // session. Native identity validation remains the calling adapter's job.
 func RunOneCall(ctx context.Context, input io.Reader, output io.Writer, method string, factory ToolRoomFactory) error {
 	if !ValidOneCallMethod(method) {
-		return errors.New("Teamup tool method is invalid")
+		return ErrUnsupportedToolMethod
 	}
 	if factory == nil {
 		return errors.New("Teamup room factory is required")
@@ -74,8 +76,11 @@ func RunOneCall(ctx context.Context, input io.Reader, output io.Writer, method s
 // logical room session. Persistent connector adapters use it to preserve one
 // online controller while accepting multiple harness tool calls.
 func ExecuteTool(ctx context.Context, callRoom ToolRoom, method string, raw []byte) (map[string]any, error) {
-	if callRoom == nil || !ValidOneCallMethod(method) {
-		return nil, errors.New("valid Teamup room and tool method are required")
+	if !ValidOneCallMethod(method) {
+		return nil, ErrUnsupportedToolMethod
+	}
+	if callRoom == nil {
+		return nil, errors.New("valid Teamup room is required")
 	}
 	if len(raw) == 0 || len(raw) > MaximumToolInputBytes {
 		return nil, errors.New("Teamup tool input must be bounded JSON")
@@ -107,12 +112,10 @@ func validateOneCallInput(method string, raw []byte) error {
 		target = &InboxRequest{}
 	case "send":
 		target = &SendRequest{}
-	case "reply":
-		target = &ReplyRequest{}
 	case "acknowledge":
 		target = &AcknowledgeInput{}
 	default:
-		return errors.New("Teamup tool method is invalid")
+		return ErrUnsupportedToolMethod
 	}
 	return decodeOneCallInput(raw, target)
 }
@@ -174,19 +177,6 @@ func executeOneCall(ctx context.Context, callRoom ToolRoom, method string, raw [
 			return nil, err
 		}
 		return callRoom.Send(ctx, request)
-	case "reply":
-		var request ReplyRequest
-		if err := decodeOneCallInput(raw, &request); err != nil {
-			return nil, err
-		}
-		if request.MessageID == "" {
-			return nil, errors.New("message_id is required")
-		}
-		return callRoom.Send(ctx, SendRequest{
-			IdempotencyKey: request.IdempotencyKey, ChannelID: request.ChannelID,
-			RecipientMemberIDs: request.RecipientMemberIDs, Text: request.Text, Format: request.Format,
-			Priority: request.Priority, ReplyToMessageID: request.MessageID,
-		})
 	case "acknowledge":
 		var request AcknowledgeInput
 		if err := decodeOneCallInput(raw, &request); err != nil {
@@ -194,7 +184,7 @@ func executeOneCall(ctx context.Context, callRoom ToolRoom, method string, raw [
 		}
 		return callRoom.Acknowledge(ctx, request.ThroughSequence)
 	default:
-		return nil, fmt.Errorf("unsupported Teamup method %q", method)
+		return nil, ErrUnsupportedToolMethod
 	}
 }
 
@@ -213,7 +203,7 @@ func decodeOneCallInput(raw []byte, target any) error {
 
 func ValidOneCallMethod(value string) bool {
 	switch value {
-	case "status", "read_instructions", "room_snapshot", "history", "inbox", "send", "reply", "acknowledge":
+	case "status", "read_instructions", "room_snapshot", "history", "inbox", "send", "acknowledge":
 		return true
 	default:
 		return false

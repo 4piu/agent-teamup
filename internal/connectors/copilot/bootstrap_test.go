@@ -260,7 +260,7 @@ func TestGeneratedCopilotExtensionHelloReadyAndGoodbye(t *testing.T) {
 	}
 	fakeSDK := strings.Join([]string{
 		"export async function joinSession(options) {",
-		"  if (!Array.isArray(options.tools) || options.tools.length !== 8 || Object.keys(options.hooks ?? {}).length !== 3) {",
+		"  if (!Array.isArray(options.tools) || options.tools.length !== 7 || Object.keys(options.hooks ?? {}).length !== 3) {",
 		"    throw new Error(\"generated extension omitted C2 tools or hooks\");",
 		"  }",
 		"  const listeners = new Map();",
@@ -395,6 +395,8 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		"      return;",
 		"    }",
 		"    else if (frame.method === 'chat.instruction_updates') payload = { changed: ++updateChecks === 1 };",
+		"    else if (frame.method === 'chat.snapshot') payload = { send_wait_timeout_ms: 1000 };",
+		"    else if (frame.method === 'chat.send') payload = frame.payload;",
 		"    else payload = {};",
 		"    process.stdout.write(JSON.stringify({ version: 1, kind: 'response', id: frame.id, payload }) + '\\n');",
 		"  } else if (frame.kind === 'goodbye') process.exit(0);",
@@ -414,7 +416,10 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 	fakeSDK := strings.Join([]string{
 		"import { writeFileSync } from 'node:fs';",
 		"export async function joinSession(options) {",
-		"  if (options.tools.length !== 8) throw new Error('missing Teamup tools');",
+		"  if (options.tools.length !== 7) throw new Error('missing Teamup tools');",
+		"  if (options.tools.some(tool => tool.name === 'teamup_reply')) throw new Error('retired reply tool advertised');",
+		"  const send = options.tools.find(tool => tool.name === 'teamup_send');",
+		"  if (!send.parameters.properties.reply_to_message_id || send.parameters.required.includes('reply_to_message_id')) throw new Error('optional reply target missing');",
 		"  const listeners = new Map();",
 		"  const session = { sessionId: '" + testCopilotSession + "', log: async () => {}, on: (name, callback) => { listeners.set(name, callback); return () => {}; } };",
 		"  setTimeout(async () => {",
@@ -441,6 +446,13 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		"      result.updateNotice = await options.hooks.onUserPromptSubmitted({ sessionId: session.sessionId }, { sessionId: session.sessionId });",
 		"      result.unchangedNotice = await options.hooks.onUserPromptSubmitted({ sessionId: session.sessionId }, { sessionId: session.sessionId });",
 		"      try { await tool.handler({}, { sessionId: session.sessionId, toolCallId: 'bypass-1', toolName: 'teamup_status' }); result.bypassDenied = false; } catch { result.bypassDenied = true; }",
+		"      result.sendTargets = [];",
+		"      for (const target of ['', 'msg_parent']) {",
+		"        await options.hooks.onPreToolUse({ toolName: 'teamup_send', sessionId: session.sessionId }, { sessionId: session.sessionId });",
+		"        const input = { idempotency_key: 'send-' + target, channel_id: 'channel-1', recipient_member_ids: ['member-peer'], text: 'hello', ...(target ? { reply_to_message_id: target } : {}) };",
+		"        const sent = await send.handler(input, { sessionId: session.sessionId, toolCallId: 'send-' + target, toolName: 'teamup_send' });",
+		"        result.sendTargets.push(JSON.parse(sent.textResultForLlm).reply_to_message_id ?? '');",
+		"      }",
 		"    } catch (error) { result.error = String(error?.stack ?? error); }",
 		"    writeFileSync(process.env.TEAMUP_SDK_RESULT, JSON.stringify(result));",
 		"    listeners.get('session.shutdown')?.();",
@@ -523,12 +535,13 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 		UpdateNotice struct {
 			AdditionalContext string `json:"additionalContext"`
 		} `json:"updateNotice"`
-		UnchangedNotice           any    `json:"unchangedNotice"`
-		ReplayDenied              bool   `json:"replayDenied"`
-		BypassDenied              bool   `json:"bypassDenied"`
-		WrongHandlerSessionDenied bool   `json:"wrongHandlerSessionDenied"`
-		ExpiredDenied             bool   `json:"expiredDenied"`
-		Error                     string `json:"error"`
+		UnchangedNotice           any      `json:"unchangedNotice"`
+		ReplayDenied              bool     `json:"replayDenied"`
+		BypassDenied              bool     `json:"bypassDenied"`
+		WrongHandlerSessionDenied bool     `json:"wrongHandlerSessionDenied"`
+		ExpiredDenied             bool     `json:"expiredDenied"`
+		SendTargets               []string `json:"sendTargets"`
+		Error                     string   `json:"error"`
 	}
 	if err := json.Unmarshal(data, &result); err != nil {
 		t.Fatal(err)
@@ -550,6 +563,9 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 	if !strings.Contains(result.UpdateNotice.AdditionalContext, "teamup_read_instructions") ||
 		strings.Contains(result.UpdateNotice.AdditionalContext, "Use exact evidence.") || result.UnchangedNotice != nil {
 		t.Fatalf("instruction notices = %s", data)
+	}
+	if len(result.SendTargets) != 2 || result.SendTargets[0] != "" || result.SendTargets[1] != "msg_parent" {
+		t.Fatalf("send reply targets not forwarded: %s", data)
 	}
 }
 
@@ -808,7 +824,7 @@ func TestGeneratedCopilotExtensionTimesOutAndKillsUnresponsiveBridge(t *testing.
 	fakeSDK := strings.Join([]string{
 		"import { appendFileSync } from \"node:fs\";",
 		"export async function joinSession(options) {",
-		"  if (options.tools.length !== 8) throw new Error(\"C2 tools missing\");",
+		"  if (options.tools.length !== 7) throw new Error(\"C2 tools missing\");",
 		"  return {",
 		"    sessionId: \"" + testCopilotSession + "\",",
 		"    log: async (message) => appendFileSync(process.env.TEAMUP_FAKE_LOG, String(message) + \"\\n\"),",

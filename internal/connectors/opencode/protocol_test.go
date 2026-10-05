@@ -30,6 +30,13 @@ type persistentFakeRoom struct {
 	generation uint64
 }
 
+func TestRetiredReplyReturnsReinstallErrorWithoutRoomUse(t *testing.T) {
+	response := handleBridgeRequest(context.Background(), nil, &bridgeState{}, bridgeFrame{Version: 1, Kind: "request", ID: "retired", Method: "chat.reply", Payload: json.RawMessage(`{}`)})
+	if response.Error == nil || response.Error.Code != "unsupported_method" || !strings.Contains(response.Error.Message, "reinstall") || response.ID != "retired" {
+		t.Fatalf("retired method response = %+v", response)
+	}
+}
+
 func (*persistentFakeRoom) EnsureConnected(context.Context) error { return nil }
 func (r *persistentFakeRoom) PendingDeliveries(context.Context, string, int) ([]connectorchat.DeliveryDocument, error) {
 	return r.pending, nil

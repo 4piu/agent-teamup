@@ -73,6 +73,15 @@ func TestEveryChatToolRequiresTheBoundTrustedThread(t *testing.T) {
 	room := &fakeRoom{attachment: Attachment{MemberID: "mem_test", NativeSubject: testThreadID}}
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	client := connectTestMCP(t, connector)
+	listed, listErr := client.ListTools(context.Background(), nil)
+	if listErr != nil || len(listed.Tools) != 7 {
+		t.Fatalf("tools=%+v err=%v", listed, listErr)
+	}
+	for _, tool := range listed.Tools {
+		if tool.Name == "reply" {
+			t.Fatal("retired reply tool advertised")
+		}
+	}
 	attached, err := client.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "attach", Meta: mcp.Meta{"threadId": testThreadID},
 		Arguments: map[string]any{"native_subject": testThreadID, "source": "startup"},
@@ -84,9 +93,8 @@ func TestEveryChatToolRequiresTheBoundTrustedThread(t *testing.T) {
 		"room_snapshot": {},
 		"history":       {},
 		"inbox":         {},
-		"send":          {"idempotency_key": "test-send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello"},
+		"send":          {"idempotency_key": "test-send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello", "reply_to_message_id": "msg_test"},
 		"acknowledge":   {"through_sequence": 0},
-		"reply":         {"idempotency_key": "test-reply", "message_id": "msg_test", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello"},
 	}
 	for tool, values := range arguments {
 		for _, meta := range []mcp.Meta{nil, {"threadId": "223e4567-e89b-12d3-a456-426614174000"}} {
@@ -202,9 +210,8 @@ func TestFirstModelToolLazilyAttachesWithTrustedThread(t *testing.T) {
 
 func TestFirstMutatingToolRequiresOnboardingAttach(t *testing.T) {
 	for tool, arguments := range map[string]map[string]any{
-		"send":        {"idempotency_key": "test-send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello"},
+		"send":        {"idempotency_key": "test-send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello", "reply_to_message_id": "msg_test"},
 		"acknowledge": {"through_sequence": 0},
-		"reply":       {"idempotency_key": "test-reply", "message_id": "msg_test", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello"},
 	} {
 		t.Run(tool, func(t *testing.T) {
 			calls := 0

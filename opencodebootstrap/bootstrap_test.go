@@ -256,6 +256,10 @@ process.stdin.on("data", (chunk) => {
       response(frame.id, { changed: false });
     } else if (frame.method === "chat.status") {
       response(frame.id, { attached: true, member_id: "mem_open" });
+    } else if (frame.method === "chat.snapshot") {
+      response(frame.id, { send_wait_timeout_ms: 1000 });
+    } else if (frame.method === "chat.send") {
+      response(frame.id, frame.payload);
     } else if (frame.method === "delivery.claim") {
       response(frame.id, { input: null });
     } else if (frame.method === "session.signal") {
@@ -315,10 +319,18 @@ if (!changedOwnerRejected) throw new Error("changed acquisition was accepted");
 const event = { sessionID: rootID, messageID: "msg_user", prompt: { text: "hello" }, delivery: "steer" };
 await promptHook(event);
 const status = await tools.get("status").execute({}, { sessionID: rootID, signal: new AbortController().signal });
+if (tools.size !== 7 || tools.has("reply")) throw new Error("unexpected tool surface");
+const send = tools.get("send");
+if (!send.input.properties.reply_to_message_id || send.input.required.includes("reply_to_message_id")) throw new Error("optional reply target missing");
+const sendTargets = [];
+for (const target of ["", "msg_parent"]) {
+  const sent = await send.execute({ idempotency_key: "send-" + target, channel_id: "chn_global", recipient_member_ids: ["mem_peer"], text: "hello", ...(target ? { reply_to_message_id: target } : {}) }, { sessionID: rootID, signal: new AbortController().signal });
+  sendTargets.push(JSON.parse(sent.content).reply_to_message_id ?? "");
+}
 let childRejected = false;
 try { await tools.get("status").execute({}, { sessionID: childID, signal: new AbortController().signal }); } catch { childRejected = true; }
 await cleanup();
-process.stdout.write(JSON.stringify({ prompt: event.prompt.text, status: JSON.parse(status.content), childRejected, invalidTokenRejected, attached, rpcID: rpcDefinition.id }));
+process.stdout.write(JSON.stringify({ prompt: event.prompt.text, status: JSON.parse(status.content), childRejected, invalidTokenRejected, attached, rpcID: rpcDefinition.id, sendTargets }));
 `
 	if err := os.WriteFile(driver, []byte(driverSource), 0o600); err != nil {
 		t.Fatal(err)
@@ -350,6 +362,7 @@ process.stdout.write(JSON.stringify({ prompt: event.prompt.text, status: JSON.pa
 		InvalidTokenRejected bool           `json:"invalidTokenRejected"`
 		Attached             map[string]any `json:"attached"`
 		RPCID                string         `json:"rpcID"`
+		SendTargets          []string       `json:"sendTargets"`
 	}
 	if err := json.Unmarshal(output, &result); err != nil {
 		t.Fatalf("decode plugin result: %v\n%s", err, output)
@@ -357,6 +370,9 @@ process.stdout.write(JSON.stringify({ prompt: event.prompt.text, status: JSON.pa
 	if !strings.Contains(result.Prompt, "Current pinned channel instructions") || result.Status["member_id"] != "mem_open" || !result.ChildRejected ||
 		!result.InvalidTokenRejected || result.RPCID != "teamup" || result.Attached["member_id"] != "mem_open" || result.Attached["native_subject"] != testSessionID {
 		t.Fatalf("plugin result = %#v", result)
+	}
+	if len(result.SendTargets) != 2 || result.SendTargets[0] != "" || result.SendTargets[1] != "msg_parent" {
+		t.Fatalf("send reply targets not forwarded: %#v", result)
 	}
 	data, err := os.ReadFile(frames)
 	if err != nil {

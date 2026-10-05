@@ -127,7 +127,7 @@ func runClaudeBYOCLive(t *testing.T, binary, projectPath string, environment []s
 	arguments := append([]string{}, prefix...)
 	arguments = append(arguments,
 		"-p", "--model", "haiku", "--effort", "low", "--permission-mode", "bypassPermissions",
-		"--allowedTools", "mcp__teamup__status,mcp__teamup__room_snapshot,mcp__teamup__inbox,mcp__teamup__acknowledge,mcp__teamup__send,mcp__teamup__reply",
+		"--allowedTools", "mcp__teamup__status,mcp__teamup__room_snapshot,mcp__teamup__inbox,mcp__teamup__acknowledge,mcp__teamup__send",
 		"--output-format", "json", prompt,
 	)
 	command := exec.Command(binary, arguments...)

@@ -265,9 +265,9 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		t.Fatalf("acknowledge failed: err=%v result=%+v", err, acknowledged)
 	}
 	replied, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "reply", Meta: mcp.Meta{"threadId": threadID},
+		Name: "send", Meta: mcp.Meta{"threadId": threadID},
 		Arguments: map[string]any{
-			"idempotency_key": "codex-blackbox-reply", "message_id": sent.Message.ID, "channel_id": channelID,
+			"idempotency_key": "codex-blackbox-reply", "reply_to_message_id": sent.Message.ID, "channel_id": channelID,
 			"recipient_member_ids": []string{ownerID}, "text": "Acknowledged through Teamup.",
 		},
 	})
@@ -275,9 +275,9 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		t.Fatalf("reply failed: err=%v result=%+v", err, replied)
 	}
 	replayedReply, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "reply", Meta: mcp.Meta{"threadId": threadID},
+		Name: "send", Meta: mcp.Meta{"threadId": threadID},
 		Arguments: map[string]any{
-			"idempotency_key": "codex-blackbox-reply", "message_id": sent.Message.ID, "channel_id": channelID,
+			"idempotency_key": "codex-blackbox-reply", "reply_to_message_id": sent.Message.ID, "channel_id": channelID,
 			"recipient_member_ids": []string{ownerID}, "text": "Acknowledged through Teamup.",
 		},
 	})
@@ -291,6 +291,23 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	humanInbox := harness.mustRun(t, projectPath, "chat", "inbox", "--after", "0", "--limit", "10", "--json")
 	if strings.Count(humanInbox, "Acknowledged through Teamup.") != 1 {
 		t.Fatalf("human inbox omitted reply: %s", humanInbox)
+	}
+	if !strings.Contains(humanInbox, `"reply_to_message_id":"`+sent.Message.ID+`"`) {
+		t.Fatalf("reply linkage missing from history: %s", humanInbox)
+	}
+	invalidReply, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "send", Meta: mcp.Meta{"threadId": threadID},
+		Arguments: map[string]any{
+			"idempotency_key": "codex-blackbox-invalid-reply", "reply_to_message_id": "msg_00000000000000000000000000", "channel_id": channelID,
+			"recipient_member_ids": []string{ownerID}, "text": "Must not be stored.",
+		},
+	})
+	if err != nil || invalidReply == nil || !invalidReply.IsError {
+		t.Fatalf("missing reply target accepted: err=%v result=%+v", err, invalidReply)
+	}
+	invalidJSON, _ := json.Marshal(invalidReply)
+	if !bytes.Contains(invalidJSON, []byte("not_found")) {
+		t.Fatalf("core reply error lost: %s", invalidJSON)
 	}
 
 	harness.mustRun(t, projectPath, "server", "down", "--force")

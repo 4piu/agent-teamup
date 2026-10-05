@@ -83,7 +83,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 	}, connector.status)
 	connectorchat.AddTools(server, connectorchat.ToolHandlers{
 		RoomSnapshot: connector.roomSnapshot, History: connector.history, Inbox: connector.inbox,
-		Send: connector.send, Acknowledge: connector.acknowledge, Reply: connector.reply,
+		Send: connector.send, Acknowledge: connector.acknowledge,
 	})
 	return server
 }
@@ -217,24 +217,6 @@ func (connector *Connector) acknowledge(ctx context.Context, request *mcp.CallTo
 		return nil, nil, err
 	}
 	value, err := room.acknowledge(ctx, input.ThroughSequence)
-	decorateUpdates(room, value, err)
-	return nil, value, err
-}
-
-func (connector *Connector) reply(ctx context.Context, request *mcp.CallToolRequest, input replyRequest) (*mcp.CallToolResult, any, error) {
-	room, err := connector.boundChatRoom(request, false)
-	if err != nil {
-		return nil, nil, err
-	}
-	if input.MessageID == "" {
-		return nil, nil, errors.New("message_id is required")
-	}
-	value, err := room.send(ctx, sendRequest{
-		IdempotencyKey: input.IdempotencyKey,
-		ChannelID:      input.ChannelID, RecipientMemberIDs: input.RecipientMemberIDs,
-		Text: input.Text, Format: input.Format, Priority: input.Priority,
-		ReplyToMessageID: input.MessageID,
-	})
 	decorateUpdates(room, value, err)
 	return nil, value, err
 }
