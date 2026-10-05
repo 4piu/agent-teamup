@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -62,6 +63,15 @@ type Connector struct {
 	deliver        context.CancelFunc
 	deliverWG      sync.WaitGroup
 	byoc           bool
+
+	// BYOC only: setup is cancelled by Close before it waits for mu, so an
+	// in-flight bind cannot hold shutdown behind its network setup. A bound
+	// room still lives exactly as long as the connector.
+	setupCtx    context.Context
+	setupCancel context.CancelFunc
+	earlyOnce   sync.Once
+	earlyWG     sync.WaitGroup
+	diagnostics io.Writer
 }
 
 func NewManagedConnector(ctx context.Context, expectedSubject string, factory RoomFactory) (*Connector, error) {
@@ -86,7 +96,7 @@ func NewBYOCConnector(ctx context.Context, expectedSubject string, factory RoomF
 	if err != nil {
 		return nil, err
 	}
-	connector.byoc = true
+	connector.enableBYOC()
 	return connector, nil
 }
 
@@ -98,7 +108,7 @@ func NewBYOCConnectorWithCompatibility(ctx context.Context, expectedSubject stri
 	if err != nil {
 		return nil, err
 	}
-	connector.byoc = true
+	connector.enableBYOC()
 	connector.receiptDriver = driver
 	connector.deliveryMethod = CompatibilityMethodID
 	return connector, nil
@@ -112,10 +122,25 @@ func NewBYOCConnectorWithSessionMessage(ctx context.Context, expectedSubject str
 	if err != nil {
 		return nil, err
 	}
-	connector.byoc = true
+	connector.enableBYOC()
 	connector.receiptDriver = driver
 	connector.deliveryMethod = SessionMessageMethodID
 	return connector, nil
+}
+
+func (connector *Connector) enableBYOC() {
+	connector.byoc = true
+	connector.setupCtx, connector.setupCancel = context.WithCancel(connector.ctx)
+	connector.diagnostics = os.Stderr
+}
+
+// factoryContext is the context a room is built and lives under. Managed
+// connectors keep the manager-owned lifecycle context unchanged.
+func (connector *Connector) factoryContext() context.Context {
+	if connector.setupCtx != nil {
+		return connector.setupCtx
+	}
+	return connector.ctx
 }
 
 func newManagedConnector(ctx context.Context, expectedSubject string, factory RoomFactory, driver NativeDriver) (*Connector, error) {
@@ -143,10 +168,30 @@ func (connector *Connector) NewServer() *mcp.Server {
 		attachDescription = "Attach the Claude-owned session represented by this MCP process to its exact Teamup member. native_subject may be omitted because Claude supplies it out of band."
 		statusDescription = "Attach on first use if necessary, then report this Claude session's Teamup identity and connectivity."
 	}
-	server := mcp.NewServer(&mcp.Implementation{Name: "teamup-claude", Version: AdapterVersion}, &mcp.ServerOptions{
+	options := &mcp.ServerOptions{
 		Instructions: instructions,
 		Capabilities: &mcp.ServerCapabilities{},
-	})
+	}
+	if connector.byoc {
+		// MCP initialization completes at the legacy initialized notification,
+		// or at a successful server/discover for stateless protocol versions,
+		// which have no initialize handshake. Either starts the single early
+		// bind. The pinned session ID is already trusted; nothing from the
+		// request is read, and the room lives under the connector.
+		options.InitializedHandler = func(context.Context, *mcp.InitializedRequest) { connector.startEarlyBind() }
+	}
+	server := mcp.NewServer(&mcp.Implementation{Name: "teamup-claude", Version: AdapterVersion}, options)
+	if connector.byoc {
+		server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+			return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
+				result, err := next(ctx, method, request)
+				if err == nil && method == "server/discover" {
+					connector.startEarlyBind()
+				}
+				return result, err
+			}
+		})
+	}
 	mcp.AddTool(server, &mcp.Tool{Name: "attach", Description: attachDescription}, connector.attach)
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: statusDescription}, connector.status)
 	if connector.byoc {
@@ -200,9 +245,9 @@ func (connector *Connector) attach(_ context.Context, _ *mcp.CallToolRequest, in
 	if err = connector.startDeliveries(room); err != nil {
 		return nil, attachOutput{}, err
 	}
-	connector.mu.Lock()
-	connector.onboarded = true
-	connector.mu.Unlock()
+	if err = connector.commitOnboarding(room); err != nil {
+		return nil, attachOutput{}, err
+	}
 	return nil, attachOutput{
 		Attached: true, MemberID: attachment.MemberID, NativeSubject: attachment.NativeSubject,
 		ChannelIDs: append([]string(nil), attachment.ChannelIDs...), Instructions: append([]connectorchat.Instruction(nil), attachment.Instructions...),
@@ -432,6 +477,9 @@ func (connector *Connector) startDeliveries(room Room) error {
 	if connector.closed {
 		return errors.New("managed Claude connector is closed")
 	}
+	if connector.room != room || connector.stale {
+		return errors.New("Teamup room was detached before native delivery started")
+	}
 	if connector.deliver != nil {
 		return nil
 	}
@@ -511,7 +559,7 @@ func (connector *Connector) bind() (Room, error) {
 	if connector.room != nil {
 		return connector.room, nil
 	}
-	room, err := connector.factory(connector.ctx, connector.expectedSubject)
+	room, err := connector.factory(connector.factoryContext(), connector.expectedSubject)
 	if err != nil {
 		return nil, err
 	}
@@ -566,10 +614,74 @@ func (connector *Connector) onboardBYOC() (Room, error) {
 	if err = connector.startDeliveries(room); err != nil {
 		return nil, err
 	}
-	connector.mu.Lock()
-	connector.onboarded = true
-	connector.mu.Unlock()
+	if err = connector.commitOnboarding(room); err != nil {
+		return nil, err
+	}
 	return room, nil
+}
+
+// commitOnboarding marks room onboarded only while it is still this
+// connector's live room. Close, an early-bind cleanup or a mismatched session
+// check can detach it after delivery setup but before this commit.
+func (connector *Connector) commitOnboarding(room Room) error {
+	connector.mu.Lock()
+	defer connector.mu.Unlock()
+	if connector.closed || connector.stale || connector.room != room {
+		return errors.New("Teamup room was detached before onboarding completed")
+	}
+	connector.onboarded = true
+	return nil
+}
+
+// startEarlyBind makes one asynchronous attempt to bind this BYOC process when
+// MCP initialization completes, so the member is present before first use.
+// Admission shares Close's mu/closed fence: no attempt starts after Close.
+func (connector *Connector) startEarlyBind() {
+	connector.earlyOnce.Do(func() {
+		connector.mu.Lock()
+		if connector.closed || connector.setupCtx == nil || connector.setupCtx.Err() != nil {
+			connector.mu.Unlock()
+			return
+		}
+		connector.earlyWG.Add(1)
+		connector.mu.Unlock()
+		go func() {
+			defer connector.earlyWG.Done()
+			connector.earlyBind()
+		}()
+	})
+}
+
+// earlyBind binds and starts the existing delivery pump without onboarding:
+// the first explicit Teamup tool still acknowledges initial instructions. On
+// failure the first-use path is unchanged; nothing retries in the background.
+func (connector *Connector) earlyBind() {
+	room, err := connector.bind()
+	if err == nil {
+		err = connector.startDeliveries(room)
+		if err != nil {
+			// Do not leave a native route advertised without its pump, but never
+			// close a room an ordinary path has since onboarded or pumped.
+			connector.mu.Lock()
+			detach := connector.room == room && !connector.onboarded && connector.deliver == nil
+			if detach {
+				connector.room = nil
+			}
+			connector.mu.Unlock()
+			if detach {
+				closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+				_ = room.Close(closeCtx)
+				cancel()
+			}
+		}
+	}
+	if err != nil && connector.setupCtx.Err() == nil && connector.diagnostics != nil {
+		message := strings.Join(strings.Fields(err.Error()), " ")
+		if len(message) > 300 {
+			message = message[:300]
+		}
+		_, _ = fmt.Fprintf(connector.diagnostics, "teamup: Claude startup attach failed; Teamup will attach on first use: %s\n", message)
+	}
 }
 
 func (connector *Connector) roomForTool(attachIfMissing bool) (Room, error) {
@@ -597,6 +709,9 @@ func canonicalSubject(value string) (string, error) {
 }
 
 func (connector *Connector) Close(ctx context.Context) error {
+	if connector.setupCancel != nil {
+		connector.setupCancel()
+	}
 	connector.mu.Lock()
 	room := connector.room
 	deliver := connector.deliver
@@ -611,6 +726,7 @@ func (connector *Connector) Close(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() {
 		connector.deliverWG.Wait()
+		connector.earlyWG.Wait()
 		close(done)
 	}()
 	select {

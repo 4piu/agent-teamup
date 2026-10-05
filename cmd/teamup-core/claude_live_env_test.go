@@ -250,4 +250,99 @@ func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
 	if strings.Join(names, " ") != want {
 		t.Fatalf("Teamup MCP tools = %v, want %s; scan=%v stderr=%s", names, want, scanner.Err(), stderr.String())
 	}
+
+	// MCP initialization alone, with no Teamup tool call, makes the member
+	// present and the on-demand server running.
+	waitForLiveRoster(t, harness, projectPath, true, stderr)
+	// An attached connector's heartbeat reattaches after an explicit down,
+	// restarting the on-demand server.
+	harness.mustRun(t, projectPath, "server", "down")
+	waitForLiveRoster(t, harness, projectPath, true, stderr)
+}
+
+// waitForLiveRoster polls, with a bounded deadline, until the server is
+// running and the room has exactly one BYOC agent (or none).
+func waitForLiveRoster(t *testing.T, harness *runtimeHarness, projectPath string, wantAgent bool, stderr *lockedBuffer) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	var last string
+	for time.Now().Before(deadline) {
+		status, statusErr := harness.run(projectPath, nil, "server", "status", "--json")
+		if statusErr == nil && strings.Contains(status, `"state":"running"`) {
+			members, membersErr := harness.run(projectPath, nil, "chat", "members", "--json")
+			channels, channelsErr := harness.run(projectPath, nil, "chat", "channels", "--json")
+			if membersErr == nil && channelsErr == nil {
+				if _, err := decodeLiveRoster([]byte(members), []byte(channels), wantAgent); err == nil {
+					return
+				} else {
+					last = err.Error()
+				}
+			}
+		} else {
+			last = status
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("room did not reach running with agent=%v: %s; connector stderr=%s", wantAgent, last, stderr.String())
+}
+
+// Closing the MCP connection right after initialization must not leave the
+// early bind's logical session behind to hold the on-demand server.
+func TestClaudeEarlyBindCleansUpOnImmediateClose(t *testing.T) {
+	testTeamupManager(t)
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "claude-early-close")
+	harness.deferDown(t, projectPath)
+	installClaudeConnector(t, harness, projectPath)
+	var config struct {
+		MCPServers map[string]struct {
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Env     map[string]string `json:"env"`
+		} `json:"mcpServers"`
+	}
+	data, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
+	if err != nil || json.Unmarshal(data, &config) != nil {
+		t.Fatalf("read installed .mcp.json: %v", err)
+	}
+	server := config.MCPServers["teamup"]
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, server.Command, server.Args...)
+	command.Dir = projectPath
+	command.Env = liveClaudeEnvironment(harness)
+	for key, value := range server.Env {
+		command.Env = append(command.Env, key+"="+value)
+	}
+	command.Env = append(command.Env, "CLAUDE_CODE_SESSION_ID="+uuid.NewString())
+	stderr := &lockedBuffer{}
+	command.Stderr = stderr
+	// Initialize, mark initialized, then end input at once: the connector
+	// shuts down while its early bind may still be in setup.
+	command.Stdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"teamup-test","version":"0"}}}` + "\n" +
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n")
+	command.Stdout = io.Discard
+	if err := command.Run(); err != nil {
+		t.Fatalf("connector did not exit cleanly after input closed: %v; stderr=%s", err, stderr.String())
+	}
+	// A known stopped server, or a running one with no presence demand, means
+	// no logical session was left behind. Anything else, including a failed or
+	// undecodable status, is not evidence of cleanup.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		output, statusErr := harness.run(projectPath, nil, "server", "status", "--json")
+		var status struct {
+			State          string `json:"state"`
+			PresenceDemand *bool  `json:"presence_demand"`
+		}
+		decodeErr := json.Unmarshal([]byte(output), &status)
+		if statusErr == nil && decodeErr == nil &&
+			(status.State == "not_running" || (status.State == "running" && status.PresenceDemand != nil && !*status.PresenceDemand)) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("closed connector cleanup not confirmed: status=%s err=%v decode=%v; stderr=%s", output, statusErr, decodeErr, stderr.String())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }

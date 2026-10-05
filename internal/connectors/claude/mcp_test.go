@@ -142,7 +142,10 @@ func TestBYOCConnectorUsesFencedIdentityAndLazilyOnboards(t *testing.T) {
 		}
 	}
 
-	if mutation := callTool(t, client, "send", sendArguments("before onboarding")); !mutation.IsError || factoryCalls != 0 {
+	// MCP initialization binds the member early; onboarding stays lazy, so a
+	// mutation before the first explicit read-only tool is still rejected.
+	connector.earlyWG.Wait()
+	if mutation := callTool(t, client, "send", sendArguments("before onboarding")); !mutation.IsError || factoryCalls != 1 {
 		t.Fatalf("pre-onboarding mutation = %+v, factory calls = %d", mutation, factoryCalls)
 	}
 	status := callTool(t, client, "status", map[string]any{})
