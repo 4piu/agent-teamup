@@ -1,0 +1,49 @@
+# Live harness test manifest for scripts/live-test.sh: one row per live-gated test.
+# class: supported, or candidate (experimental; selected only with --candidate NAME).
+# tier: smoke = bounded ordinary journey for that harness; extended = routing, controls, relocation, recovery.
+# status: runnable, or excluded:<reason>. Excluded rows are listed by the runner and never run.
+# fault_injection: yes only for real crash/kill/corruption. Owned disposable-conversation cleanup is normal in every row.
+# turns: declared estimate of native model task invocations read from the test body (0 = model-free); not a spend cap.
+# model: model the test pins, or none. A gate KEY= with an empty value is an optional
+# MODEL/EFFORT input: the test default applies unless the caller sets it.
+#harness	class	tier	status	fault_injection	turns	model	module	package	test	gates
+claude	supported	smoke	runnable	no	2	haiku	.	./cmd/teamup-core	TestLiveClaudeBYOCRoundTripAndResume	TEAMUP_RUN_CLAUDE_BYOC_LIVE=1
+claude	supported	smoke	runnable	no	3	haiku	plugins/session-manager	./internal/manager	TestLiveClaudeManagedRoundTrip	TEAMUP_RUN_CLAUDE_MANAGER_LIVE=1
+claude	supported	extended	runnable	no	2	haiku	.	./cmd/teamup-core	TestLiveClaudeNativeSessionMessageDelivery	TEAMUP_RUN_CLAUDE_SESSION_MESSAGE_LIVE=1
+claude	supported	extended	runnable	no	2	haiku	.	./cmd/teamup-core	TestLiveClaudeTmuxCompatibilityDelivery	TEAMUP_RUN_CLAUDE_COMPATIBILITY_LIVE=1
+claude	supported	extended	runnable	no	2	haiku	.	./cmd/teamup-core	TestProbeClaudeDirectCrossSessionSocketReceipt	TEAMUP_RUN_CLAUDE_CROSS_SESSION_PROBE=1
+claude	supported	extended	runnable	no	2	haiku	plugins/session-manager	./internal/claude	TestLiveActiveTurnInput	TEAMUP_RUN_CLAUDE_LIVE=1
+claude	supported	extended	runnable	no	2	haiku	plugins/session-manager	./internal/claude	TestLiveExactResume	TEAMUP_RUN_CLAUDE_LIVE=1
+claude	supported	extended	runnable	no	2	haiku	plugins/session-manager	./internal/claude	TestLiveExactResumeAfterWorkspaceMove	TEAMUP_RUN_CLAUDE_LIVE=1
+claude	supported	extended	runnable	no	1	haiku	plugins/session-manager	./internal/claude	TestLiveInterruptReceipt	TEAMUP_RUN_CLAUDE_LIVE=1
+claude	supported	extended	runnable	no	1	haiku	plugins/session-manager	./internal/claude	TestLiveMCPBinding	TEAMUP_RUN_CLAUDE_LIVE=1
+claude	supported	extended	runnable	no	2	haiku	plugins/session-manager	./internal/claude	TestLiveTwoPromptContinuity	TEAMUP_RUN_CLAUDE_LIVE=1
+claude	supported	extended	runnable	no	0	none	plugins/session-manager	./internal/claude	TestLiveUnauthenticatedResult	TEAMUP_RUN_CLAUDE_LIVE=1
+codex	supported	extended	runnable	no	9	gpt-5.6-luna	plugins/session-manager	./internal/manager	TestLiveCodexManagedExactIdentityRoundTrip	TEAMUP_RUN_CODEX_MANAGER_LIVE=1;TEAMUP_CODEX_MANAGER_MODEL=
+codex	supported	smoke	runnable	no	0	none	plugins/session-manager	./internal/codex	TestLiveCodexUnixWebSocketLaunch	TEAMUP_RUN_CODEX_WEBSOCKET_LIVE=1
+codex	supported	extended	runnable	no	2	gpt-5.6-luna	plugins/session-manager	./internal/codex	TestLiveCodexActiveControls	TEAMUP_RUN_CODEX_ACTIVE_CONTROLS_LIVE=1
+codex	supported	extended	runnable	no	1	gpt-5.6-luna	plugins/session-manager	./internal/codex	TestLiveCodexExternalRequestUserInputRouting	TEAMUP_RUN_CODEX_REQUEST_ROUTING_LIVE=1
+codex	supported	extended	runnable	no	1	gpt-5.6-luna	plugins/session-manager	./internal/codex	TestLiveCodexExternalTUIPermissionOverrideIsolated	TEAMUP_RUN_CODEX_APPROVAL_ROUTING_LIVE=1
+codex	supported	extended	runnable	no	2	gpt-5.6-luna	plugins/session-manager	./internal/codex	TestLiveCodexExternalTUI	TEAMUP_RUN_CODEX_EXTERNAL_TUI_LIVE=1
+codex	supported	extended	runnable	no	1	gpt-5.6-luna	plugins/session-manager	./internal/codex	TestLiveNativeResumeAfterWorkspaceMove	TEAMUP_CODEX_RELOCATION_LIVE=1
+codex	supported	extended	runnable	yes	0	none	plugins/session-manager	./internal/codex	TestLiveCodexManagerCrash	TEAMUP_RUN_CODEX_MANAGER_CRASH_LIVE=1
+codex	supported	extended	runnable	yes	3	gpt-5.6-luna	plugins/session-manager	./internal/manager	TestLiveCodexManagerCrashReacquire	TEAMUP_RUN_CODEX_FULL_CRASH_LIVE=1;TEAMUP_CODEX_FULL_CRASH_MODEL=
+codex	supported	extended	runnable	yes	4	gpt-5.6-luna	.	./cmd/teamup-core	TestLiveCodexAutomaticRecoveryAndGroupedBacklog	TEAMUP_RUN_CODEX_RECOVERY_BACKLOG_LIVE=1
+copilot	supported	smoke	runnable	no	3	gpt-5-mini/low	plugins/session-manager	./internal/manager	TestLiveCopilotCurrentManagedRoundTrip	TEAMUP_RUN_COPILOT_CURRENT_MANAGER_LIVE=1;TEAMUP_COPILOT_LIVE_MODEL=gpt-5-mini;TEAMUP_COPILOT_LIVE_EFFORT=low
+copilot	supported	extended	runnable	no	6	gpt-5-mini/low	plugins/session-manager	./internal/copilotacp	TestLiveCopilotTaskLifecycle	TEAMUP_RUN_COPILOT_TASK_LIVE=1;TEAMUP_COPILOT_LIVE_MODEL=gpt-5-mini;TEAMUP_COPILOT_LIVE_EFFORT=low
+copilot	supported	extended	excluded:test-hardcodes-model-auto	no	4	auto	plugins/session-manager	./internal/copilotbridge	TestLiveCopilotACPHTTPBridgeExactLoad	TEAMUP_RUN_COPILOT_ACP_LIVE=1
+copilot	supported	extended	excluded:test-hardcodes-model-auto	no	2	auto	plugins/session-manager	./internal/copilotbridge	TestLiveCopilotACPExactLoadAfterWorkspaceMove	TEAMUP_RUN_COPILOT_ACP_LIVE=1
+copilot	supported	smoke	excluded:test-hardcodes-model-auto	no	2	auto	plugins/session-manager	./internal/manager	TestLiveCopilotManagedRoundTrip	TEAMUP_RUN_COPILOT_MANAGER_LIVE=1
+opencode	supported	smoke	runnable	no	3	opencode/ling-3.0-flash-fin-free	.	./cmd/teamup-core	TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation	TEAMUP_RUN_OPENCODE_LIVE=1;TEAMUP_OPENCODE_LIVE_MODEL=
+opencode	supported	smoke	runnable	no	0	none	plugins/session-manager	./internal/opencode	TestLiveOwnedServiceLifecycleAndExactSession	TEAMUP_OPENCODE_LIVE=1
+opencode	supported	extended	runnable	no	0	none	.	./cmd/teamup-core	TestLiveOpenCodePersistentNormalPriorityDelivery	TEAMUP_RUN_OPENCODE_NATIVE_LIVE=1
+opencode	supported	extended	runnable	no	0	none	plugins/session-manager	./internal/opencode	TestLiveExactSessionAfterWorkspaceMove	TEAMUP_OPENCODE_LIVE=1
+amp	candidate	smoke	runnable	no	0	none	.	./internal/connectors/amp	TestLivePinnedAmpLoadsProjectPluginModelFree	TEAMUP_RUN_AMP_PLUGIN_LIVE=1
+antigravity	candidate	smoke	runnable	no	0	none	plugins/session-manager	./internal/antigravity	TestLiveAntigravityModelFreeSurface	TEAMUP_RUN_ANTIGRAVITY_LIVE=1
+cursor	candidate	smoke	runnable	no	0	none	plugins/session-manager	./internal/cursoracp	TestLiveCursorACPModelFreeHandshake	TEAMUP_RUN_CURSOR_ACP_LIVE=1
+gemini	candidate	smoke	runnable	no	0	none	plugins/session-manager	./internal/geminiacp	TestLiveGeminiACPModelFreeHandshake	TEAMUP_RUN_GEMINI_ACP_LIVE=1
+grok	candidate	smoke	runnable	no	0	none	plugins/session-manager	./internal/grokacp	TestLiveGrokACPModelFreeHandshake	TEAMUP_RUN_GROK_ACP_LIVE=1
+kimi	candidate	smoke	runnable	no	0	none	plugins/session-manager	./internal/kimiacp	TestLiveKimiACPModelFreeHandshake	TEAMUP_RUN_KIMI_ACP_LIVE=1
+pi	candidate	smoke	runnable	no	0	none	plugins/session-manager	./internal/piextension	TestLivePiExtensionRootIdentityModelFree	TEAMUP_RUN_PI_EXTENSION_LIVE=1
+pi	candidate	smoke	runnable	no	0	none	plugins/session-manager	./internal/pirpc	TestLivePiRPCModelFreeHandshake	TEAMUP_RUN_PI_RPC_LIVE=1
+qwen	candidate	smoke	runnable	no	0	none	plugins/session-manager	./internal/qwenacp	TestLiveQwenACPModelFreeHandshake	TEAMUP_RUN_QWEN_ACP_LIVE=1

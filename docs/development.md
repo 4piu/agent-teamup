@@ -123,6 +123,32 @@ npm run test:browser:real
 The real-room check builds temporary local executables, starts an isolated
 room, and removes it afterward. It needs Playwright's Chromium browser.
 
+### Live harness checks
+
+Live checks drive real harnesses and may spend model turns. Under
+`go test ./...` they skip unless their gate variables are set in your
+environment. Select them with the runner instead, which reads
+`scripts/live-tests.tsv`; always start with `--dry-run`:
+
+```sh
+./scripts/live-test.sh copilot --dry-run
+./scripts/live-test.sh copilot
+./scripts/live-test.sh codex --tier extended --yes --max-turns 25
+./scripts/live-test.sh --candidate qwen
+```
+
+The default tier is `smoke`, a bounded ordinary journey per harness (for
+Codex, only the model-free launch check); `extended` adds routing, controls,
+relocation and recovery checks. Rows that
+kill or crash processes need `--yes`. The turn totals are estimates of native
+task invocations, not an enforced spend limit; selections above
+`--max-turns` (default 8) are refused. A row passes only when its exact test
+reports a pass and its process exits cleanly; a skip or an unmatched test is a
+failure. Model or effort variables a row accepts, such as
+`TEAMUP_COPILOT_LIVE_MODEL` or `TEAMUP_OPENCODE_LIVE_MODEL`, are kept when you
+set them, and the plan shows them. Logs are written privately under
+`build/live/`.
+
 ### Plugin dependency boundary
 
 First-party plugins are separate Go modules. They may import only the root
