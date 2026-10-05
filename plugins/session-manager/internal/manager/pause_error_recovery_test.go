@@ -149,17 +149,13 @@ func TestPauseErrorAfterRestartWaitsForExactProcessAndOwnershipHandback(t *testi
 	}
 	groupAlive.Store(false)
 	owners := manager.owners.(*fakeControlOwnerClient)
-	owners.mu.Lock()
-	owners.releaseErr = errors.New("core handback response lost")
-	owners.mu.Unlock()
+	owners.setReleaseFailure(errors.New("core handback response lost"))
 	manager.reconcilePauses(ctx)
 	failed, _ = state.Get(ctx, created.BindingID)
 	if failed.PauseState != "error" || failed.PendingOwnerRelease == nil {
 		t.Fatalf("unconfirmed handback allowed acquire: %+v", failed)
 	}
-	owners.mu.Lock()
-	owners.releaseErr = nil
-	owners.mu.Unlock()
+	owners.setReleaseFailure(nil)
 	manager.reconcilePauses(ctx)
 	paused, _ := state.Get(ctx, created.BindingID)
 	if paused.PauseState != "paused" || paused.ControllerState != "none" || paused.PendingOwnerRelease != nil ||

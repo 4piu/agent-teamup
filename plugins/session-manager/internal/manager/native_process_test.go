@@ -148,14 +148,14 @@ func TestRestartObservationFailureAndLostHandbackRemainRetryable(t *testing.T) {
 	if err := os.Remove(filepath.Join(manager.processObserver.ProcRoot, "301", "stat")); err != nil {
 		t.Fatal(err)
 	}
-	owners.releaseErr = errors.New("core temporarily unavailable")
+	owners.setReleaseFailure(errors.New("core temporarily unavailable"))
 	manager.reconcileNativeProcesses(ctx)
 	binding, _ = state.Get(ctx, created.BindingID)
 	record, _, _ := state.NativeProcess(ctx, binding.ID)
 	if !record.Exited || binding.PendingOwnerRelease == nil || binding.ControllerState != "unknown" || binding.ControlOwner.ControlMode != "managed" {
 		t.Fatalf("lost handback forgotten: %+v process=%+v", binding, record)
 	}
-	owners.releaseErr = nil
+	owners.setReleaseFailure(nil)
 	manager.reconcileNativeProcesses(ctx)
 	binding, _ = state.Get(ctx, created.BindingID)
 	if binding.PendingOwnerRelease != nil || binding.ControllerState != "none" || binding.ControlOwner.ControlMode != "byoc" {
