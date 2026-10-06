@@ -38,7 +38,7 @@ process.stdin.on("data", (chunk) => {
     else if (frame.kind === "goodbye") process.exit(0);
     else if (frame.method === "bridge.identity") reply(frame.id, { member_id: "mem_open", native_subject: "ses_0123456789abcdefghijklmnop" });
     else if (frame.method === "bridge.ping") reply(frame.id, { ok: true, chat_enabled: true });
-    else if (frame.method === "chat.onboard") reply(frame.id, { member_id: "mem_open", native_subject: "ses_0123456789abcdefghijklmnop", channel_ids: ["chn_global"], instructions: [] });
+    else if (frame.method === "chat.onboard") reply(frame.id, { attached: true, hint: "join hint", attachment: { member_id: "mem_open", native_subject: "ses_0123456789abcdefghijklmnop", channel_ids: ["chn_global"], instructions: [] } });
     else if (frame.method === "chat.instruction_updates") reply(frame.id, { changed: false });
     else if (frame.method === "chat.status") { reply(frame.id, { attached: true }); if (fs.existsSync(process.env.TEAMUP_TEST_EXIT_FLAG)) setTimeout(() => process.exit(0), 5); }
     else if (frame.method === "delivery.claim") {

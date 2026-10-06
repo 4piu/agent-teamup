@@ -8,6 +8,7 @@ const object = (properties, required = []) => ({ type: "object", properties, req
 const integer = { type: "integer", minimum: 0 };
 const history = { after_sequence: integer, at_or_before_sequence: integer, limit: { type: "integer", minimum: 1, maximum: 100 }, channel_id: { type: "string" }, sender_member_id: { type: "string" }, recipient_member_id: { type: "string" }, reply_to_message_id: { type: "string" }, priority: { type: "string", enum: ["normal", "priority"] } };
 const send = { idempotency_key: { type: "string" }, channel_id: { type: "string" }, recipient_member_ids: { type: "array", minItems: 1, items: { type: "string" } }, text: { type: "string" }, format: { type: "string", enum: ["text/plain", "text/markdown"] }, priority: { type: "string", enum: ["normal", "priority"] }, reply_to_message_id: { type: "string" } };
+const join = { idempotency_key: { type: "string", pattern: "^[A-Za-z0-9._~-]{1,128}$" }, session_id: { type: ["string", "null"] } };
 const managerToken = process.env.TEAMUP_OPENCODE_MANAGER_TOKEN;
 
 function boundedError(value) {
@@ -204,8 +205,12 @@ export default {
       async decoratePrompt(event) {
         this.contextTail = this.contextTail.then(async () => {
           if (!this.onboarded) {
-            const attachment = await this.request("chat.onboard", {});
-            event.prompt.text = "Teamup project chat is attached. Recipients and delivery behavior are explicit. Current pinned channel instructions follow.\n" + JSON.stringify(attachment) + "\n\n" + event.prompt.text;
+            const onboard = await this.request("chat.onboard", {});
+            if (onboard?.attached === true) {
+              event.prompt.text = "Teamup project chat is attached. Recipients and delivery behavior are explicit. Current pinned channel instructions follow.\n" + JSON.stringify(onboard.attachment) + "\n\n" + event.prompt.text;
+            } else if (typeof onboard?.hint === "string") {
+              event.prompt.text = onboard.hint + "\n\n" + event.prompt.text;
+            }
             this.onboarded = true;
             return;
           }
@@ -418,12 +423,13 @@ export default {
 
     async function invokeTeamup(method, args, context) {
       const bridge = await ensureBridge(context.sessionID, true);
-      let timeout = 10000;
+      // Attachment setup is bounded at 20 seconds inside the bridge.
+      let timeout = 30000;
       if (method === "send") {
-        const snapshot = await bridge.request("chat.snapshot", {}, context.signal);
-        const budget = snapshot?.send_wait_timeout_ms;
+        const budgetResult = await bridge.request("chat.send_budget", {}, context.signal, 30000);
+        const budget = budgetResult?.send_wait_timeout_ms;
         if (!Number.isSafeInteger(budget) || budget <= 0 || budget > 2147473647) throw new Error("Teamup send wait timeout is unavailable or invalid");
-        timeout = budget + 10000;
+        timeout = budget + 30000;
       }
       const result = await bridge.request("chat." + method, args ?? {}, context.signal, timeout);
       return { content: JSON.stringify(result) };
@@ -457,8 +463,11 @@ export default {
     void observeEvents();
 
     registrations.push(await ctx.session.hook("prompt", async (event) => {
-      const bridge = await ensureBridge(event.sessionID, false);
-      if (bridge) await bridge.decoratePrompt(event);
+      // Teamup context is optional here: it never fails the user's prompt.
+      try {
+        const bridge = await ensureBridge(event.sessionID, false);
+        if (bridge) await bridge.decoratePrompt(event);
+      } catch {}
     }));
 
     if (managerToken) {
@@ -514,7 +523,8 @@ export default {
         name, description, input, options: { namespace: "teamup" },
         execute: (args, context) => invokeTeamup(method, args, context),
       });
-      add("status", "Attach persistently and report the exact Teamup member, channels, instructions, and native delivery capabilities.", object({}));
+      if (!managerToken) add("join", "Join this OpenCode conversation to the Teamup room deliberately, once. Use a new idempotency_key, and reuse it only to retry the same join. session_id is optional and must equal this conversation's ID.", object(join, ["idempotency_key"]));
+      add("status", "Report this conversation's Teamup member, channels, instructions, and native delivery capabilities. An unjoined conversation is told to join.", object({}));
       add("read_instructions", "Read current pinned instructions for this member's assigned Teamup channels.", object({}));
       add("room_snapshot", "Read current Teamup members, channels, cohorts, instructions, presence, and inbox cursor.", object({}));
       add("history", "Read bounded Teamup room history. Channels organize context and are not read boundaries.", object(history));

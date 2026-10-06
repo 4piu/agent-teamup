@@ -328,10 +328,26 @@ type bridgeState struct {
 	assertion     *nativeFinishInput
 	completed     map[string]nativeFinishInput
 	activity      string
+	// settled records native calls whose finish arrived and validated: the
+	// plugin's serial loop sends finish only after the prompt settled.
+	settled map[string]bool
 }
 
 func newBridgeState() *bridgeState {
-	return &bridgeState{generation: uuid.NewString(), completed: map[string]nativeFinishInput{}, activity: "unknown"}
+	return &bridgeState{generation: uuid.NewString(), completed: map[string]nativeFinishInput{}, activity: "unknown", settled: map[string]bool{}}
+}
+
+// nativePending reports a native call that began and has not finished.
+func (state *bridgeState) nativePending() bool {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return state.effectStarted && state.active != nil && !state.settled[state.active.Input.ID]
+}
+
+func (state *bridgeState) settledInput(inputID string) bool {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return state.settled[inputID]
 }
 
 func nativeMessageID(deliveryID string) string {
@@ -344,6 +360,13 @@ func (state *bridgeState) claim(ctx context.Context, room persistentRoom) (map[s
 	defer state.claimMu.Unlock()
 	state.mu.Lock()
 	if state.active != nil && state.active.Session != room.SessionGeneration() {
+		if state.effectStarted && !state.settled[state.active.Input.ID] {
+			// The logical session was replaced while a native call is
+			// unsettled: keep it captured and offer nothing new until its
+			// finish arrives.
+			state.mu.Unlock()
+			return map[string]any{"input": nil}, nil
+		}
 		state.active, state.terminal, state.assertion, state.effectStarted = nil, nil, nil, false
 	}
 	active, terminal, effectStarted := state.active, state.terminal, state.effectStarted
@@ -474,11 +497,15 @@ func (state *bridgeState) finish(ctx context.Context, room persistentRoom, input
 		}
 		return nil
 	}
-	if input.Generation != state.generation || state.active == nil || state.active.Input.ID != input.InputID || state.active.Session != room.SessionGeneration() {
+	// A finish is validated against the captured invocation, not the current
+	// lease: a call started before an in-place session replacement still
+	// settles here.
+	if input.Generation != state.generation || state.active == nil || state.active.Input.ID != input.InputID {
 		state.mu.Unlock()
 		return errors.New("stale OpenCode delivery generation")
 	}
 	claimed, effectStarted := state.active, state.effectStarted
+	staleLease := claimed.Session != room.SessionGeneration()
 	state.mu.Unlock()
 	expectedDelivery := "queue"
 	if claimed.Operation != "queue" {
@@ -530,9 +557,26 @@ func (state *bridgeState) finish(ctx context.Context, room persistentRoom, input
 		assertion.Interrupted = &value
 	}
 	state.assertion = &assertion
+	state.settled[claimed.Input.ID] = true // before core proof, which may fail
 	state.mu.Unlock()
-	return state.recordTerminal(ctx, room, claimed, outcome)
+	err := state.recordTerminal(ctx, room, claimed, outcome)
+	if err != nil && staleLease {
+		// Its proof belonged to the replaced lease. Release the capture so
+		// fresh input can flow; core resolves the old input as unknown.
+		state.mu.Lock()
+		if state.active == claimed {
+			state.active, state.effectStarted, state.terminal, state.assertion = nil, false, nil, nil
+		}
+		state.mu.Unlock()
+		return errors.Join(errStaleProof, err)
+	}
+	return err
 }
+
+// bridgeShutdownTimeout bounds a BYOC bridge's whole shutdown.
+var bridgeShutdownTimeout = bridgeRequestTimeout
+
+var errStaleProof = errors.New("OpenCode native proof belongs to a replaced session")
 
 func (state *bridgeState) recordTerminal(ctx context.Context, room persistentRoom, claimed *claimedDelivery, outcome nativeOutcome) error {
 	proof := connectorchat.FinishInputRequest{ExpectedRevision: claimed.Input.Revision, Outcome: outcome.state, Boundary: "no_input_effect", Reason: &connectorchat.Reason{Code: outcome.code, Summary: outcome.summary}}
@@ -625,7 +669,153 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 		// manager attachment RPC, never sent to Teamup core.
 		return runBridge(ctx, input, output, newManagedPersistentRoom, false)
 	}
-	return runBridge(ctx, input, output, newPersistentRoom, true)
+	return runBYOCBridge(ctx, input, output, true, func(parent context.Context, hello bridgeHello) *byocOwner {
+		return newBYOCOwner(parent, hello.SessionID, func(setup, lifetime context.Context) (ownedRoom, error) {
+			return newBYOCRoom(setup, lifetime, hello.SessionID, hello.ExpectedRoomID)
+		}, func(ctx context.Context, key string) (localroom.JoinResult, error) {
+			return localroom.Enroll(ctx, byocOptions(hello.SessionID, hello.ExpectedRoomID), key)
+		})
+	})
+}
+
+// acceptHello reads and verifies the plugin hello: the bound project root, the
+// launching plugin process and, when required, the installed room pin.
+func acceptHello(ctx context.Context, decoder *bridgeDecoder, requireRoomPin bool) (bridgeHello, string, error) {
+	var first bridgeFrame
+	if err := decoder.decode(&first); err != nil {
+		if ctx.Err() != nil {
+			return bridgeHello{}, "", ctx.Err()
+		}
+		if errors.Is(err, io.EOF) {
+			return bridgeHello{}, "", errors.New("OpenCode bridge closed before hello")
+		}
+		return bridgeHello{}, "", err
+	}
+	if first.Kind != "hello" {
+		return bridgeHello{}, "", errors.New("OpenCode bridge first frame must be hello")
+	}
+	var hello bridgeHello
+	if err := decodePayload(first.Payload, &hello); err != nil {
+		return bridgeHello{}, "", err
+	}
+	workingRoot, err := canonicalDirectory(".")
+	if err != nil {
+		return bridgeHello{}, "", fmt.Errorf("resolve OpenCode bridge working directory: %w", err)
+	}
+	helloRoot, err := canonicalDirectory(hello.ProjectRoot)
+	if err != nil || helloRoot != workingRoot {
+		return bridgeHello{}, "", errors.New("OpenCode bridge project root does not match its working directory")
+	}
+	if hello.PluginPID != os.Getppid() {
+		return bridgeHello{}, "", errors.New("OpenCode bridge launcher does not match the plugin process")
+	}
+	if requireRoomPin {
+		if err := identity.Validate(hello.ExpectedRoomID, "prj"); err != nil {
+			return bridgeHello{}, "", fmt.Errorf("OpenCode plugin has no valid expected Teamup room ID; reinstall the connector: %w", err)
+		}
+		intentCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		err := verifyOpenCodeRoomIntent(intentCtx, workingRoot, hello.ExpectedRoomID)
+		cancel()
+		if err != nil {
+			return bridgeHello{}, "", err
+		}
+	}
+	return hello, workingRoot, nil
+}
+
+func encodeReady(encoder *bridgeEncoder, sessionID string) error {
+	ready, _ := json.Marshal(map[string]any{
+		"adapter_id": AdapterID, "adapter_version": AdapterVersion,
+		"native_subject": sessionID, "chat_enabled": true,
+	})
+	return encoder.encode(bridgeFrame{Version: bridgeProtocolVersion, Kind: "event", Method: "bridge.ready", Payload: ready})
+}
+
+// runBYOCBridge reports ready before any core session; attachment, join and
+// delivery all go through one owner bound to the hello's session.
+func runBYOCBridge(ctx context.Context, input io.Reader, output io.Writer, requireRoomPin bool, newOwner func(context.Context, bridgeHello) *byocOwner) (resultErr error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	stopClose := make(chan struct{})
+	if closer, ok := input.(io.Closer); ok {
+		go func() {
+			select {
+			case <-ctx.Done():
+				_ = closer.Close()
+			case <-stopClose:
+			}
+		}()
+	}
+	defer close(stopClose)
+	decoder, encoder := newBridgeDecoder(input), newBridgeEncoder(output)
+	hello, _, err := acceptHello(ctx, decoder, requireRoomPin)
+	if err != nil {
+		return err
+	}
+	bridgeCtx, cancelBridge := context.WithCancel(ctx)
+	defer cancelBridge()
+	owner := newOwner(bridgeCtx, hello)
+	var handlers sync.WaitGroup
+	// One bounded shutdown owns cancellation, fencing and drain: requests are
+	// cancelled, the owner fences and closes its rooms, and any request still
+	// running past the bound is reported rather than waited for.
+	defer func() {
+		cancelBridge()
+		closeCtx, cancel := context.WithTimeout(context.Background(), bridgeShutdownTimeout)
+		defer cancel()
+		err := owner.Close(closeCtx)
+		finished := make(chan struct{})
+		go func() { handlers.Wait(); close(finished) }()
+		select {
+		case <-finished: // completion first: a spent budget is no failure here
+		default:
+			select {
+			case <-finished:
+			case <-closeCtx.Done():
+				err = errors.Join(err, fmt.Errorf("OpenCode bridge requests did not finish: %w", closeCtx.Err()))
+			}
+		}
+		resultErr = errors.Join(resultErr, err)
+	}()
+	if err := encodeReady(encoder, hello.SessionID); err != nil {
+		return err
+	}
+	owner.start()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var frame bridgeFrame
+		err := decoder.decode(&frame)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch frame.Kind {
+		case "goodbye":
+			return nil
+		case "request":
+			handlers.Add(1)
+			go func(request bridgeFrame) {
+				defer handlers.Done()
+				response := encodeBridgeResult(request, func() (any, error) { return owner.dispatch(bridgeCtx, request.Method, request.Payload) })
+				if err := encoder.encode(response); err != nil {
+					cancelBridge()
+					if closer, ok := input.(io.Closer); ok {
+						_ = closer.Close()
+					}
+				}
+			}(frame)
+		default:
+			return fmt.Errorf("unexpected OpenCode bridge %s frame", frame.Kind)
+		}
+	}
 }
 
 func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory persistentRoomFactory, requireRoomPin bool) error {
@@ -645,41 +835,9 @@ func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory p
 	defer close(stopClose)
 
 	decoder, encoder := newBridgeDecoder(input), newBridgeEncoder(output)
-	var first bridgeFrame
-	if err := decoder.decode(&first); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if errors.Is(err, io.EOF) {
-			return errors.New("OpenCode bridge closed before hello")
-		}
-		return err
-	}
-	if first.Kind != "hello" {
-		return errors.New("OpenCode bridge first frame must be hello")
-	}
-	var hello bridgeHello
-	if err := decodePayload(first.Payload, &hello); err != nil {
-		return err
-	}
-	workingRoot, err := canonicalDirectory(".")
+	hello, _, err := acceptHello(ctx, decoder, requireRoomPin)
 	if err != nil {
-		return fmt.Errorf("resolve OpenCode bridge working directory: %w", err)
-	}
-	helloRoot, err := canonicalDirectory(hello.ProjectRoot)
-	if err != nil || helloRoot != workingRoot {
-		return errors.New("OpenCode bridge project root does not match its working directory")
-	}
-	if hello.PluginPID != os.Getppid() {
-		return errors.New("OpenCode bridge launcher does not match the plugin process")
-	}
-	if requireRoomPin {
-		if err := identity.Validate(hello.ExpectedRoomID, "prj"); err != nil {
-			return fmt.Errorf("OpenCode plugin has no valid expected Teamup room ID; reinstall the connector: %w", err)
-		}
-		if err := verifyOpenCodeRoomIntent(ctx, workingRoot, hello.ExpectedRoomID); err != nil {
-			return err
-		}
+		return err
 	}
 	bridgeCtx, cancelBridge := context.WithCancel(ctx)
 	defer cancelBridge()
@@ -692,11 +850,7 @@ func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory p
 		defer cancel()
 		_ = room.Close(closeCtx)
 	}()
-	ready, _ := json.Marshal(map[string]any{
-		"adapter_id": AdapterID, "adapter_version": AdapterVersion,
-		"native_subject": hello.SessionID, "chat_enabled": true,
-	})
-	if err := encoder.encode(bridgeFrame{Version: bridgeProtocolVersion, Kind: "event", Method: "bridge.ready", Payload: ready}); err != nil {
+	if err := encodeReady(encoder, hello.SessionID); err != nil {
 		return err
 	}
 
@@ -767,8 +921,14 @@ func canonicalDirectory(path string) (string, error) {
 }
 
 func handleBridgeRequest(ctx context.Context, room persistentRoom, state *bridgeState, frame bridgeFrame) bridgeFrame {
+	return encodeBridgeResult(frame, func() (any, error) {
+		return dispatchBridgeRequest(ctx, room, state, frame.Method, frame.Payload)
+	})
+}
+
+func encodeBridgeResult(frame bridgeFrame, dispatch func() (any, error)) bridgeFrame {
 	response := bridgeFrame{Version: bridgeProtocolVersion, Kind: "response", ID: frame.ID}
-	result, err := dispatchBridgeRequest(ctx, room, state, frame.Method, frame.Payload)
+	result, err := dispatch()
 	if err != nil {
 		message := strings.TrimSpace(err.Error())
 		if len(message) > 512 {
@@ -828,12 +988,25 @@ func dispatchBridgeRequest(ctx context.Context, room persistentRoom, state *brid
 		if err := room.EnsureConnected(requestCtx); err != nil {
 			return nil, err
 		}
-		return room.AcknowledgeInitialInstructions(), nil
+		return map[string]any{"attached": true, "hint": managedOnboardHint, "attachment": room.AcknowledgeInitialInstructions()}, nil
 	case "chat.instruction_updates":
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err
 		}
 		return map[string]any{"changed": len(room.TakeInstructionUpdates()) > 0}, nil
+	case "chat.send_budget":
+		if err := requireEmptyPayload(payload); err != nil {
+			return nil, err
+		}
+		snapshot, err := room.Snapshot(requestCtx)
+		if err != nil {
+			return nil, err
+		}
+		budget, ok := snapshot["send_wait_timeout_ms"]
+		if !ok {
+			return nil, errors.New("Teamup send wait timeout is unavailable")
+		}
+		return map[string]any{"send_wait_timeout_ms": budget}, nil
 	case "delivery.claim":
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err

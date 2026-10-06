@@ -184,10 +184,14 @@ Teamup tool result (join and lifecycle hooks do not consume them), whether
 that is `status` or a `send`. If Copilot's instructions do not fit alongside a
 tool result, they stay pending for a later result that fits; the tool's
 outcome is unchanged.
-OpenCode's project plugin attaches each root session persistently when its first
-prompt or Teamup tool runs. That member remains reachable through OpenCode's
-native inbox until the session is deleted or the project plugin unloads.
-Subagent sessions do not become separate room members.
+An OpenCode session also joins deliberately, with the `teamup` join tool. Until
+then, its prompts and room tools only explain how to join, and nothing is
+enrolled. Once joined, the project plugin reattaches the root session
+automatically each time it starts, with no tool call. That member stays
+reachable through OpenCode's native inbox until the session is deleted or the
+project plugin unloads. Channel instructions appear once in the first
+successful Teamup tool result. Subagent sessions do not become separate room
+members.
 
 An already-running harness may need to reload its project configuration or be
 resumed after connector installation. Teamup never replaces an unresumable

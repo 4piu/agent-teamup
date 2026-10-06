@@ -5,6 +5,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,6 +54,20 @@ func TestOpenCodeBootstrapAndPullOnCallRoundTrip(t *testing.T) {
 
 	const firstSubject = "ses_0123456789abcdefghijklmnop"
 	const secondSubject = "ses_zyxwvutsrqponmlkjihgfedcba"
+	// The one-shot path is lookup-only: an unjoined session is refused.
+	unjoined := harness.command(projectPath, nil, "connector", "opencode", "tool", "--session-id", firstSubject, "--method", "status")
+	unjoined.Stdin = strings.NewReader(`{}`)
+	if output, err := unjoined.CombinedOutput(); err == nil || !strings.Contains(string(output), "has not joined") {
+		t.Fatalf("unjoined one-shot status: err=%v output=%s", err, output)
+	}
+	client := newExternalAPIClient(externalStatus(t, harness, projectPath).SocketPath)
+	for i, subject := range []string{firstSubject, secondSubject} {
+		body, _ := json.Marshal(map[string]any{"adapter_id": "teamup.opencode", "adapter_version": "1", "subject_namespace": "opencode",
+			"subject_value": subject, "display_name": "OpenCode " + subject[:8], "idempotency_key": fmt.Sprintf("opencode-join-%d", i)})
+		if code, data := client.request(t, http.MethodPost, "/v1/sessions/agent:join", string(body), "", nil); code != http.StatusOK {
+			t.Fatalf("join %s: status=%d body=%s", subject, code, data)
+		}
+	}
 	firstStatus := runOpenCodeTool(t, harness, projectPath, firstSubject, "status", `{}`)
 	firstMember, _ := firstStatus["member_id"].(string)
 	if firstMember == "" || firstStatus["native_subject"] != firstSubject || firstStatus["attached"] != true {

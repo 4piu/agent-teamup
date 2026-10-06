@@ -251,12 +251,12 @@ process.stdin.on("data", (chunk) => {
     } else if (frame.method === "bridge.identity") {
       response(frame.id, { member_id: "mem_open", native_subject: "ses_0123456789abcdefghijklmnop" });
     } else if (frame.method === "chat.onboard") {
-      response(frame.id, { member_id: "mem_open", native_subject: "ses_0123456789abcdefghijklmnop", channel_ids: ["chn_global"], instructions: [{ channel_id: "chn_global", text: "coordinate", revision: 1 }] });
+      response(frame.id, { attached: true, hint: "join hint", attachment: { member_id: "mem_open", native_subject: "ses_0123456789abcdefghijklmnop", channel_ids: ["chn_global"], instructions: [{ channel_id: "chn_global", text: "coordinate", revision: 1 }] } });
     } else if (frame.method === "chat.instruction_updates") {
       response(frame.id, { changed: false });
     } else if (frame.method === "chat.status") {
       response(frame.id, { attached: true, member_id: "mem_open" });
-    } else if (frame.method === "chat.snapshot") {
+    } else if (frame.method === "chat.send_budget") {
       response(frame.id, { send_wait_timeout_ms: 1000 });
     } else if (frame.method === "chat.send") {
       response(frame.id, frame.payload);
@@ -460,9 +460,12 @@ process.stdin.on("data", (chunk) => {
     if (frame.kind === "hello") write({ version: 1, kind: "event", method: "bridge.ready", payload: { adapter_id: "teamup.opencode", adapter_version: "1", native_subject: frame.payload.session_id, chat_enabled: true } });
     else if (frame.kind === "goodbye") process.exit(0);
     else if (frame.method === "bridge.ping") response(frame.id, { ok: true, chat_enabled: true });
-    else if (frame.method === "chat.onboard") response(frame.id, { member_id: "mem_open", native_subject: "ses_0123456789abcdefghijklmnop", channel_ids: ["chn_global"], instructions: [] });
+    else if (frame.method === "chat.onboard") response(frame.id, { attached: true, hint: "join hint", attachment: { member_id: "mem_open", native_subject: "ses_0123456789abcdefghijklmnop", channel_ids: ["chn_global"], instructions: [] } });
     else if (frame.method === "chat.instruction_updates") response(frame.id, { changed: false });
     else if (frame.method === "chat.status") response(frame.id, { attached: true, member_id: "mem_open" });
+    else if (frame.method === "chat.join") response(frame.id, { outcome: "joined_ready", member_id: "mem_open", enrollment_revision: 1, replayed: false, access: "push", presence_scope: "extension_instance" });
+    else if (frame.method === "chat.send_budget") response(frame.id, { send_wait_timeout_ms: 1000 });
+    else if (frame.method === "chat.send") response(frame.id, { message_id: "msg_sent" });
     else if (frame.method === "delivery.claim") response(frame.id, { input: claims[claim++] ?? null });
     else if (frame.method === "delivery.effect_started") response(frame.id, { accepted: true });
     else if (frame.method === "delivery.finish" && !lostFinish) { lostFinish = true; write({ version: 1, kind: "response", id: frame.id, error: { code: "request_failed", message: "lost completion acknowledgement" } }); }
@@ -507,7 +510,7 @@ function eventStream(signal) { return { async *[Symbol.asyncIterator]() {
 const ctx = {
   location: { directory: root, project: { canonical: root } },
   session: {
-    get: async ({ sessionID: id }) => ({ id, location: { directory: root } }),
+    get: async ({ sessionID: id }) => { if (id === "ses_lookupfails0123456789ab") throw new Error("lookup failed"); return { id, location: { directory: root } }; },
     hook: async (name, callback) => { if (name === "prompt") promptHook = callback; return { dispose: async () => {} }; },
     prompt: async (input) => {
       const event = { sessionID: input.sessionID, messageID: input.id, prompt: { text: input.text }, metadata: input.metadata, delivery: input.delivery };
@@ -528,6 +531,13 @@ const ctx = {
   tool: { transform: async (callback) => { callback({ namespace: () => {}, add: (definition) => tools.set(definition.name, definition) }); return { dispose: async () => {} }; } },
 };
 const cleanup = await plugin.setup(ctx);
+if (!tools.has("join") || tools.get("join").input.required.join() !== "idempotency_key") throw new Error("BYOC join tool missing");
+const failing = { sessionID: "ses_lookupfails0123456789ab", prompt: { text: "keep" } };
+await promptHook(failing); // a Teamup failure never fails the user's prompt
+if (failing.prompt.text !== "keep") throw new Error("failed Teamup context altered the prompt");
+const joined = JSON.parse((await tools.get("join").execute({ idempotency_key: "join-1" }, { sessionID, signal: new AbortController().signal })).content);
+if (joined.outcome !== "joined_ready") throw new Error("join result was not passed through");
+await tools.get("send").execute({ idempotency_key: "s1", channel_id: "chn_global", recipient_member_ids: ["mem_peer"], text: "hi" }, { sessionID, signal: new AbortController().signal });
 await tools.get("status").execute({}, { sessionID, signal: new AbortController().signal });
 const deadline = Date.now() + 4000;
 while (Date.now() < deadline) {
@@ -582,5 +592,10 @@ process.stdout.write(JSON.stringify({ nativeCalls, interruptCalls }));
 		!strings.Contains(string(data), `"outcome":"succeeded","native_message_id":"msg_teamup_steer","delivery":"steer"`) ||
 		!strings.Contains(string(data), `"outcome":"succeeded","native_message_id":"msg_teamup_interrupt","delivery":"steer","interrupted":true`) {
 		t.Fatalf("delivery frames = %s", data)
+	}
+	frameText := string(data)
+	budgetAt, sendAt := strings.Index(frameText, `"method":"chat.send_budget"`), strings.Index(frameText, `"method":"chat.send"`)
+	if !strings.Contains(frameText, `"method":"chat.join","payload":{"idempotency_key":"join-1"}`) || budgetAt < 0 || sendAt < budgetAt || strings.Contains(frameText, `"method":"chat.snapshot"`) {
+		t.Fatalf("join/send frames = %s", frameText)
 	}
 }
