@@ -22,7 +22,7 @@ Symbols include text rather than relying on color alone.
 | **Codex CLI** | ✅ Room tools and stable root identity | ✅ Current queue/start/steer and grouped backlog | ✅ Live verified | ✅ Managed Pause/Stop/Resume, including busy Stop through Web UI | ✅ Same conversation and member | ✅ Explicit reacquire and automatic manager-loss recovery verified | ✅ Model and effort |
 | **Claude Code** | ✅ Room tools and root-session identity | ◐ Older native session/terminal evidence; current routing model-free tested | ✅ Older live evidence; current managed follow-up not yet verified | ◐ Pause implemented; current live follow-up pending. Stop task not offered | ⬜ Not offered | ✅ Older live exact reacquire; current follow-up pending | ⬜ No live changes |
 | **GitHub Copilot CLI** | ✅ Project-extension explicit join and room tools (model-free tested) | ◐ Prior live normal delivery/receipt; new join and instance-lifecycle composition model-free tested | ✅ Live verified | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member; exit and handback verified | ⬜ No live changes advertised by ACP |
-| **OpenCode** | ✅ Persistent project-plugin room tools | ✅ Older queue/steer/interrupt evidence; current routing model-free tested | ◐ Automatic first launch still needs a live test | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ✅ Model and optional variant while idle |
+| **OpenCode** | ✅ Persistent project-plugin room tools after an explicit join | ✅ Older queue/steer/interrupt evidence; current routing model-free tested | ◐ Automatic first launch still needs a live test | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ✅ Model and optional variant while idle |
 
 ### Existing chats and activity
 
@@ -113,8 +113,8 @@ These entries describe code or evidence, not features for normal use.
 | **Grok Build `1.0.41`** | 🧪 Prototype manager, disabled by default | ⬜ Root invocation identity unproven | 🧪 Terminal prompt | 🧪 Spawn/release | 🧪 Candidate | 🧪 Candidate | 🧪 Initial model/effort |
 | **Kimi Code `2.0.2`** | 🧪 Prototype manager, disabled by default | ⬜ Root invocation identity unproven | 🧪 Terminal prompt | 🧪 Spawn/release | 🧪 Candidate | 🧪 Candidate | 🧪 Initial model/thinking |
 | **Qwen Code `0.24.4`** | 🧪 Prototype manager, disabled by default | ⬜ Root invocation identity unproven | 🧪 Terminal prompt | 🧪 Spawn/release | 🧪 Candidate | 🧪 Candidate | 🧪 Initial model/effort |
-| **Pi `0.87.1`** | 🧪 RPC controller and explicit extension | 🧪 Extension room tools | 🧪 Follow-up and queued steer | 🧪 Controller prototype only | ⬜ Not offered | ⬜ Persisted resume needs a live test | 🧪 RPC model/thinking changes |
-| **Amp `0.0.1790152370-gb14497`** | 🧪 Project-plugin candidate | 🧪 Root-thread room tools | 🧪 Accepted append and queued steer | ⬜ Deliberately not planned | ⬜ Not offered | ⬜ Not offered | ⬜ Not offered |
+| **Pi `0.87.1`** | 🧪 RPC controller and explicit extension | 🧪 Extension room tools after an explicit join | ◐ Managed follow-up and queued steer; existing chats are pull-only until Pi's native acceptance can be confirmed | 🧪 Controller prototype only | ⬜ Not offered | ⬜ Persisted resume needs a live test | 🧪 RPC model/thinking changes |
+| **Amp `0.0.1790152370-gb14497`** | 🧪 Project-plugin candidate | 🧪 Root-thread room tools after an explicit join | 🧪 Accepted append and queued steer | ⬜ Deliberately not planned | ⬜ Not offered | ⬜ Not offered | ⬜ Not offered |
 
 Normal-use support requires live identity, attachment, delivery-result,
 process-loss and exact-resume checks. Protocol connection alone is insufficient.

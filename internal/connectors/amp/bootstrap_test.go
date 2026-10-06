@@ -89,7 +89,7 @@ test "$4" = --thread-id
 thread_id="$5"
 test "$6" = --expected-room-id
 test "$7" = prj_00000000000000000000000000
-printf '{"kind":"ready","member_id":"mem_amp_fixture","native_subject":"%s"}\n' "$thread_id"
+printf '{"kind":"ready","native_subject":"%s"}\n' "$thread_id"
 while IFS= read -r frame; do
   case "$frame" in
     *'"kind":"delivery_enable"'*)
@@ -135,8 +135,12 @@ const thread = {
   async appendUserMessage(message, options) { appended.push({ message, options }) },
 }
 await handlers.get("session.start")({ thread: { id: thread.id } }, { thread })
+const notRoot = { id: "T-29941a55-3765-421e-972f-05dc1138c3a3", async parentThreadID() { return thread.id } }
+await handlers.get("session.start")({ thread: { id: notRoot.id } }, { thread: notRoot }) // never throws
+const joined = await tools.get("teamup_join").execute({ idempotency_key: "join-1" }, { thread })
+if (!JSON.parse(joined).attached) throw new Error("join result was not passed through")
 const status = await tools.get("teamup_status").execute({}, { thread })
-if (tools.size !== 7 || tools.has("teamup_reply")) throw new Error("unexpected tool surface")
+if (tools.size !== 8 || tools.has("teamup_reply") || tools.get("teamup_join").inputSchema.required.join() !== "idempotency_key") throw new Error("unexpected tool surface")
 const send = tools.get("teamup_send")
 if (!send.inputSchema.properties.reply_to_message_id || send.inputSchema.required.includes("reply_to_message_id")) throw new Error("optional reply target missing")
 for (const target of ["", "msg_parent"]) {

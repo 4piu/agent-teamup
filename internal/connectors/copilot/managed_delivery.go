@@ -44,6 +44,14 @@ type managedStream struct {
 	encode  func(managedFrame) error
 	nextID  uint64
 	pending map[uint64]chan managedFrame
+	// retained is BYOC-only (nil for managed): each request's input ID, kept
+	// until its matching response arrives even after its caller gave up, so
+	// an unsettled native call keeps blocking the next one.
+	retained map[uint64]string
+	// retainedKind and kinds (methodID to ResponseKind) let a retained call
+	// validate its receipt's shape before settling; BYOC-only.
+	retainedKind map[uint64]string
+	kinds        map[string]string
 }
 
 func (stream *managedStream) write(frame managedFrame) error {
@@ -58,13 +66,26 @@ func (stream *managedStream) execute(ctx context.Context, inputID, text, methodI
 	id := stream.nextID
 	response := make(chan managedFrame, 1)
 	stream.pending[id] = response
+	if stream.retained != nil {
+		stream.retained[id] = inputID
+		if stream.retainedKind == nil {
+			stream.retainedKind = map[uint64]string{}
+		}
+		stream.retainedKind[id] = stream.kinds[methodID]
+	}
 	err := stream.encode(managedFrame{Kind: "delivery_request", ID: id, Method: methodID, InputID: inputID, Text: text})
 	stream.mu.Unlock()
 	if err != nil {
-		stream.remove(id)
+		if stream.retained == nil {
+			stream.remove(id)
+		}
+		// A retained write error is uncertain: the request may have been
+		// delivered, so the call stays outstanding until a valid receipt.
 		return managedFrame{}, err
 	}
-	defer stream.remove(id)
+	if stream.retained == nil {
+		defer stream.remove(id)
+	}
 	select {
 	case result := <-response:
 		return result, nil
@@ -73,9 +94,26 @@ func (stream *managedStream) execute(ctx context.Context, inputID, text, methodI
 	}
 }
 
+// busy reports a retained native call still awaiting its receipt.
+func (stream *managedStream) busy() bool {
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	return len(stream.retained) > 0
+}
+
 func (stream *managedStream) resolve(frame managedFrame) bool {
 	stream.mu.Lock()
 	response := stream.pending[frame.ID]
+	if stream.retained != nil {
+		// Only a matching, well-formed receipt settles a retained call.
+		if want, ok := stream.retained[frame.ID]; !ok || frame.InputID != want || !validNativeReceipt(frame, stream.retainedKind[frame.ID]) {
+			stream.mu.Unlock()
+			return false
+		}
+		delete(stream.pending, frame.ID)
+		delete(stream.retained, frame.ID)
+		delete(stream.retainedKind, frame.ID)
+	}
 	stream.mu.Unlock()
 	if response == nil {
 		return false
@@ -90,7 +128,32 @@ func (stream *managedStream) resolve(frame managedFrame) bool {
 func (stream *managedStream) remove(id uint64) {
 	stream.mu.Lock()
 	delete(stream.pending, id)
+	delete(stream.retained, id)
+	delete(stream.retainedKind, id)
 	stream.mu.Unlock()
+}
+
+// validNativeReceipt accepts exactly the receipt shapes that
+// managedDriverOutcomeForMethod recognizes for a method's response kind; an
+// unknown kind accepts either success shape.
+func validNativeReceipt(frame managedFrame, kind string) bool {
+	switch frame.Outcome {
+	case "succeeded":
+		terminal := frame.StopReason != "" && frame.Code == "" && frame.Summary == ""
+		queued := frame.StopReason == "" && frame.Code == "native_message_queued" && frame.Summary == ""
+		switch kind {
+		case "terminal_prompt":
+			return terminal
+		case "queued":
+			return queued
+		default:
+			return terminal || queued
+		}
+	case "failed", "outcome_unknown":
+		return frame.Code != "" && frame.Summary != "" && frame.StopReason == ""
+	default:
+		return false
+	}
 }
 
 type managedDeliveryStore interface {

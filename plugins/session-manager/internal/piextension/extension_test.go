@@ -108,7 +108,7 @@ const tools = new Map();
 const events = new Map();
 const pi = { registerTool: tool => tools.set(tool.name, tool), on: (name, handler) => events.set(name, handler) };
 extension(pi);
-if (tools.size !== 7 || tools.has("reply")) throw new Error("unexpected tool surface");
+if (tools.size !== 8 || tools.has("reply") || !tools.has("join")) throw new Error("unexpected tool surface");
 const send = tools.get("send");
 if (!send.parameters.properties.reply_to_message_id || send.parameters.required.includes("reply_to_message_id")) throw new Error("optional reply target missing");
 await events.get("session_start")({}, { cwd: process.cwd(), sessionManager: { getSessionId: () => "123e4567-e89b-12d3-a456-426614174000" } });

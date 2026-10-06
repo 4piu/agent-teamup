@@ -21,7 +21,7 @@ type openCodeBridge struct {
 	t      *testing.T
 	stdin  io.WriteCloser
 	lines  chan string
-	done   chan error
+	exited chan struct{} // closed once the child has been reaped
 	serial int
 }
 
@@ -40,7 +40,7 @@ func startOpenCodeBridge(t *testing.T, harness *runtimeHarness, projectPath, ses
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	bridge := &openCodeBridge{t: t, stdin: stdin, lines: make(chan string, 16), done: make(chan error, 1)}
+	bridge := &openCodeBridge{t: t, stdin: stdin, lines: make(chan string, 16), exited: make(chan struct{})}
 	go func() {
 		scanner := bufio.NewScanner(stdout)
 		scanner.Buffer(make([]byte, 64<<10), 1<<20)
@@ -49,11 +49,11 @@ func startOpenCodeBridge(t *testing.T, harness *runtimeHarness, projectPath, ses
 		}
 		close(bridge.lines)
 	}()
-	go func() { bridge.done <- command.Wait() }()
+	go func() { _ = command.Wait(); close(bridge.exited) }()
 	t.Cleanup(func() {
 		_ = stdin.Close()
 		select {
-		case <-bridge.done:
+		case <-bridge.exited:
 		case <-time.After(5 * time.Second):
 			_ = command.Process.Kill()
 		}
@@ -117,7 +117,7 @@ func (bridge *openCodeBridge) call(method, payload string) (map[string]any, stri
 func (bridge *openCodeBridge) close() {
 	bridge.write(`{"version":1,"kind":"goodbye"}`)
 	select {
-	case <-bridge.done:
+	case <-bridge.exited:
 	case <-time.After(15 * time.Second):
 		bridge.t.Fatal("bridge did not exit after goodbye")
 	}

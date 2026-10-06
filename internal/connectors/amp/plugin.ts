@@ -60,7 +60,8 @@ class TeamupConnection {
 		const timer = setTimeout(() => this.readyReject(new Error("Teamup connector readiness timed out")), 10_000)
 		try {
 			const frame = await this.ready
-			if (frame.native_subject !== this.thread.id || typeof frame.member_id !== "string" || frame.member_id.length === 0) {
+			// Ready means the private stream works; a member exists only after join.
+			if (frame.native_subject !== this.thread.id || (frame.member_id !== undefined && typeof frame.member_id !== "string")) {
 				throw new Error("Teamup connector returned mismatched Amp identity evidence")
 			}
 			this.write({ kind: "delivery_enable" })
@@ -215,7 +216,8 @@ export default function teamup(amp: PluginAPI) {
 		})
 	}
 
-	register("status", "Attach this exact root Amp thread and report its Teamup identity and context.", {})
+	register("join", "Join this exact root Amp thread to the Teamup room deliberately, once. Use a new idempotency_key, and reuse it only to retry the same join. session_id is optional and must equal this thread's ID.", { idempotency_key: { type: "string", pattern: "^[A-Za-z0-9._~-]{1,128}$" }, session_id: { type: ["string", "null"] } }, ["idempotency_key"])
+	register("status", "Report this thread's Teamup identity and context. An unjoined thread is told to join.", {})
 	register("read_instructions", "Read current Teamup channel instructions.", {})
 	register("room_snapshot", "Read current Teamup members, channels, instructions, presence, and inbox cursor.", {})
 	register("history", "Read bounded Teamup room history.", { ...page, channel_id: { type: "string" }, sender_member_id: { type: "string" }, recipient_member_id: { type: "string" }, reply_to_message_id: { type: "string" } })
@@ -223,6 +225,7 @@ export default function teamup(amp: PluginAPI) {
 	register("send", "Send a Teamup message with explicit channel and recipients.", sendFields, ["idempotency_key", "channel_id", "recipient_member_ids", "text"])
 	register("acknowledge", "Advance this member's addressed-inbox cursor.", { through_sequence: integer }, ["through_sequence"])
 
-	amp.on("session.start", async (_event, ctx) => { await ensure(ctx.thread) })
+	// Starting the connector never fails the session; tools report problems.
+	amp.on("session.start", async (_event, ctx) => { try { await ensure(ctx.thread) } catch {} })
 	amp.onDispose(async () => { await Promise.allSettled([...connections.values()].map(async (value) => (await value).close())) })
 }

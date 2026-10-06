@@ -60,16 +60,19 @@ func RunManagedHoldMethods(ctx context.Context, input io.Reader, output io.Write
 // harnesses whose stable root identity is not a UUID. The validator is trusted
 // connector code and runs before Teamup attachment or output.
 func RunManagedHoldSubject(ctx context.Context, input io.Reader, output io.Writer, subject string, profile connectorchat.Profile, methods []ManagedMethod, validSubject func(string) bool) error {
-	return runManagedHoldSubject(ctx, input, output, subject, profile, methods, validSubject, "")
+	return runManagedHoldSubject(ctx, input, output, subject, profile, methods, validSubject, "", false)
 }
 
 // RunPinnedHoldSubject gives a BYOC plugin the same persistent hold protocol
 // while checking its installed room intent on initial attach and reconnect.
+// Its native delivery receipt is proven, so a joined BYOC thread gets push.
 func RunPinnedHoldSubject(ctx context.Context, input io.Reader, output io.Writer, subject string, profile connectorchat.Profile, methods []ManagedMethod, validSubject func(string) bool, expectedRoomID string) error {
-	return runManagedHoldSubject(ctx, input, output, subject, profile, methods, validSubject, expectedRoomID)
+	return runManagedHoldSubject(ctx, input, output, subject, profile, methods, validSubject, expectedRoomID, true)
 }
 
-func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Writer, subject string, profile connectorchat.Profile, methods []ManagedMethod, validSubject func(string) bool, expectedRoomID string) error {
+// byocPush enables native delivery for a user-started (BYOC) conversation;
+// it is false where the harness's native acceptance boundary is unproven.
+func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Writer, subject string, profile connectorchat.Profile, methods []ManagedMethod, validSubject func(string) bool, expectedRoomID string, byocPush bool) error {
 	if validSubject == nil || !validSubject(subject) {
 		return errors.New("managed native subject or session ID is invalid")
 	}
@@ -85,6 +88,9 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 	managedContext, err := connectorchat.ManagedContextFromEnvironment(profile.SubjectNamespace, subject)
 	if err != nil {
 		return err
+	}
+	if managedContext == nil {
+		return runBYOCHoldSubject(runCtx, input, output, subject, profile, support, methodIndex, expectedRoomID, byocPush)
 	}
 	room, err := localroom.New(runCtx, localroom.Options{
 		ManagedContext: managedContext,

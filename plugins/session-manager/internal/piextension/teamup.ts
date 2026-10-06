@@ -58,11 +58,12 @@ class TeamupConnection {
 		const timer = setTimeout(() => this.readyReject(new Error("Teamup connector readiness timed out")), 10_000);
 		try {
 			const frame = await this.ready;
-			if (frame.native_subject !== sessionID || typeof frame.member_id !== "string" || frame.member_id.length === 0) {
+			// Ready means the private stream works; a member exists only after join.
+			if (frame.native_subject !== sessionID || (frame.member_id !== undefined && typeof frame.member_id !== "string")) {
 				throw new Error("Teamup connector returned mismatched Pi identity evidence");
 			}
 			this.write({ kind: "delivery_enable" });
-			return frame.member_id;
+			return frame.member_id ?? "";
 		} finally {
 			clearTimeout(timer);
 		}
@@ -215,7 +216,11 @@ export default function teamup(pi: ExtensionAPI) {
 		}));
 	};
 
-	register("status", "Attach this exact Pi session and report its Teamup identity and context.", empty);
+	register("join", "Join this exact Pi session to the Teamup room deliberately, once. Use a new idempotency_key, and reuse it only to retry the same join. session_id is optional and must equal this session's ID.", Type.Object({
+		idempotency_key: Type.String({ pattern: "^[A-Za-z0-9._~-]{1,128}$" }),
+		session_id: Type.Optional(Type.String()),
+	}, { additionalProperties: false }));
+	register("status", "Report this Pi session's Teamup identity and context. An unjoined session is told to join.", empty);
 	register("read_instructions", "Read current Teamup channel instructions.", empty);
 	register("room_snapshot", "Read current Teamup members, channels, cohorts, instructions, presence, and inbox cursor.", empty);
 	register("history", "Read bounded Teamup room history.", Type.Object({ ...page,

@@ -95,16 +95,22 @@ func TestAmpBootstrapAndPresenceBlackBox(t *testing.T) {
 	}()
 	select {
 	case frame := <-ready:
-		if frame["kind"] != "ready" || frame["native_subject"] != threadID || frame["member_id"] == "" {
+		// Ready before any member: the thread has not joined yet.
+		if frame["kind"] != "ready" || frame["native_subject"] != threadID || frame["member_id"] != nil {
 			t.Fatalf("ready=%+v", frame)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Amp connector did not become ready")
 	}
 	// Amp and Pi use the same persistent tool execution stream. A retired
-	// method must return an error without killing presence or routing a send.
-	for index, method := range []string{"reply", "status"} {
-		if err := json.NewEncoder(stdin).Encode(map[string]any{"kind": "tool_request", "id": index + 1, "method": method, "input": map[string]any{}}); err != nil {
+	// method returns an error without killing the stream; an unjoined thread is
+	// told to join, and only an explicit join attaches it.
+	steps := []struct{ method, input string }{
+		{"reply", `{}`}, {"status", `{}`}, {"join", `{"idempotency_key":"amp-join-1"}`}, {"status", `{}`},
+	}
+	for index, step := range steps {
+		method := step.method
+		if err := json.NewEncoder(stdin).Encode(map[string]any{"kind": "tool_request", "id": index + 1, "method": method, "input": json.RawMessage(step.input)}); err != nil {
 			t.Fatal(err)
 		}
 		select {
@@ -112,11 +118,17 @@ func TestAmpBootstrapAndPresenceBlackBox(t *testing.T) {
 			if frame["kind"] != "tool_response" || frame["id"] != float64(index+1) {
 				t.Fatalf("response=%+v", frame)
 			}
+			message, _ := frame["error"].(string)
 			if method == "reply" {
-				message, _ := frame["error"].(string)
 				if !strings.Contains(message, "unsupported") || !strings.Contains(message, "reinstall") {
 					t.Fatalf("retired method=%+v", frame)
 				}
+			} else if index == 1 {
+				if !strings.Contains(message, "has not joined") {
+					t.Fatalf("unjoined status=%+v", frame)
+				}
+			} else if result, _ := frame["result"].(map[string]any); method == "join" && (result["outcome"] != "joined_ready" || result["access"] != "push") {
+				t.Fatalf("join=%+v", frame)
 			} else if frame["error"] != nil || frame["result"] == nil {
 				t.Fatalf("stream did not survive retired method: %+v", frame)
 			}
@@ -158,7 +170,7 @@ func TestAmpBootstrapAndPresenceBlackBox(t *testing.T) {
 		if parentID != "" {
 			input["reply_to_message_id"] = parentID
 		}
-		if err := json.NewEncoder(stdin).Encode(map[string]any{"kind": "tool_request", "id": index + 3, "method": "send", "input": input}); err != nil {
+		if err := json.NewEncoder(stdin).Encode(map[string]any{"kind": "tool_request", "id": index + 5, "method": "send", "input": input}); err != nil {
 			t.Fatal(err)
 		}
 		select {

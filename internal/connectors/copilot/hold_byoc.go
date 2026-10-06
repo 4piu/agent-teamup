@@ -1,0 +1,778 @@
+package copilot
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+)
+
+// C3: the BYOC branch of the shared hold child (Amp and Pi plugins). It
+// reports ready before any core session, joins only explicitly, reattaches an
+// enrolled conversation once at startup, and keeps every native delivery
+// addressed to the one conversation the child was started for.
+
+const (
+	holdSetupBudget  = 20 * time.Second
+	holdRefusalTTL   = 30 * time.Second
+	holdStopRetries  = 5
+	holdCloseTimeout = 10 * time.Second
+)
+
+type holdRoom interface {
+	connectorchat.ToolRoom
+	managedDeliveryStore
+	EnsureConnected(context.Context) error
+	Fenced() <-chan struct{}
+	TerminalCause() error
+}
+
+type holdFactory func(setup, lifetime context.Context) (holdRoom, error)
+
+type holdAttachment struct {
+	room        holdRoom
+	ctx         context.Context // pump lifetime
+	cancel      context.CancelFunc
+	retired     bool // owner.mu
+	pumpStarted bool // owner.mu
+	pump        *managedDeliveryPump
+	pumpDone    chan struct{}
+	operations  sync.WaitGroup
+	stop        chan struct{}
+	watchDone   chan struct{}
+	done        chan struct{}
+	err         error // immutable after done
+	reported    bool  // owner.mu
+}
+
+type holdOwner struct {
+	ctx         context.Context
+	cancel      context.CancelFunc
+	subject     string
+	factory     holdFactory
+	enroll      func(context.Context, string) (localroom.JoinResult, error)
+	stopping    func(error) bool
+	backoff     func(int) time.Duration
+	stream      *managedStream
+	methods     map[string]ManagedMethod
+	displayName string
+	push        bool // native delivery is proven for this harness
+	gate        chan struct{}
+
+	mu              sync.Mutex
+	closed          bool
+	active          *holdAttachment
+	retired         []*holdAttachment
+	refusal         error
+	refusalUntil    time.Time
+	deliveryEnabled bool
+	activity        *managedFrame
+	presentation    holdPresentation
+	operations      sync.WaitGroup
+	drainOnce       sync.Once
+	drained         chan struct{}
+}
+
+func newHoldOwner(parent context.Context, subject string, factory holdFactory, enroll func(context.Context, string) (localroom.JoinResult, error), stream *managedStream, methods map[string]ManagedMethod, displayName string, push bool) *holdOwner {
+	ctx, cancel := context.WithCancel(parent)
+	return &holdOwner{ctx: ctx, cancel: cancel, subject: subject, factory: factory, enroll: enroll,
+		stopping: func(err error) bool { return localroom.APIErrorCode(err) == "server_stopping" },
+		backoff:  func(attempt int) time.Duration { return time.Duration(100<<attempt) * time.Millisecond },
+		stream:   stream, methods: methods, displayName: displayName, push: push,
+		gate: make(chan struct{}, 1), drained: make(chan struct{})}
+}
+
+// newBYOCHoldRoom ties setup cancellation to the room only while it is built;
+// a room completed after its setup ended is closed, never installed.
+func newBYOCHoldRoom(setup, lifetime context.Context, options localroom.Options) (holdRoom, error) {
+	roomCtx, cancel := context.WithCancel(lifetime)
+	stop := context.AfterFunc(setup, cancel)
+	room, err := localroom.New(roomCtx, options)
+	setupEnded := !stop()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if setupEnded {
+		closeCtx, cancelClose := context.WithTimeout(context.Background(), holdCloseTimeout)
+		closeErr := room.Close(closeCtx)
+		cancelClose()
+		cancel()
+		return nil, errors.Join(errors.New("Teamup attachment setup ended before it completed"), closeErr)
+	}
+	return &holdRoomCloser{Room: room, cancel: cancel}, nil
+}
+
+type holdRoomCloser struct {
+	*localroom.Room
+	cancel context.CancelFunc
+}
+
+func (room *holdRoomCloser) Close(ctx context.Context) error {
+	defer room.cancel()
+	return room.Room.Close(ctx)
+}
+
+func holdJoinHint(err error) error {
+	switch {
+	case errors.Is(err, localroom.ErrNotEnrolled):
+		return fmt.Errorf("this conversation has not joined Teamup; call teamup_join with a new idempotency_key: %w", err)
+	case errors.Is(err, localroom.ErrMemberDismissed):
+		return fmt.Errorf("this member was dismissed; only a new explicit join or an operator restore of an earlier opt-in brings it back: %w", err)
+	case errors.Is(err, localroom.ErrManagedOwned):
+		return fmt.Errorf("this conversation is under managed control; BYOC cannot attach it: %w", err)
+	default:
+		return err
+	}
+}
+
+func holdRefusal(err error) bool {
+	return errors.Is(err, localroom.ErrNotEnrolled) || errors.Is(err, localroom.ErrMemberDismissed) || errors.Is(err, localroom.ErrManagedOwned)
+}
+
+func holdFenced(room holdRoom) bool {
+	select {
+	case <-room.Fenced():
+		return true
+	default:
+		return false
+	}
+}
+
+func (o *holdOwner) admit(parent context.Context) (context.Context, func(), error) {
+	o.mu.Lock()
+	if o.closed {
+		o.mu.Unlock()
+		return nil, nil, errors.New("Teamup connector is closed")
+	}
+	o.operations.Add(1)
+	o.mu.Unlock()
+	ctx, cancel := context.WithCancel(parent)
+	stop := context.AfterFunc(o.ctx, cancel)
+	return ctx, func() { stop(); cancel(); o.operations.Done() }, nil
+}
+
+// start makes the one lookup-only startup attempt; it is never retried.
+func (o *holdOwner) start() {
+	ctx, done, err := o.admit(o.ctx)
+	if err != nil {
+		return
+	}
+	go func() {
+		defer done()
+		if a, err := o.borrow(ctx); err == nil {
+			a.operations.Done()
+		}
+	}()
+}
+
+func (o *holdOwner) acquire(ctx context.Context) error {
+	select {
+	case o.gate <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-o.ctx.Done():
+		return o.ctx.Err()
+	}
+}
+
+func (o *holdOwner) borrow(ctx context.Context) (*holdAttachment, error) {
+	setup, cancel := context.WithTimeout(ctx, holdSetupBudget)
+	defer cancel()
+	if err := o.acquire(setup); err != nil {
+		return nil, err
+	}
+	defer func() { <-o.gate }()
+	return o.attachLocked(setup)
+}
+
+func (o *holdOwner) prepare(setup context.Context) (holdRoom, error) {
+	for attempt := 0; ; attempt++ {
+		room, err := o.factory(setup, o.ctx)
+		if err == nil || !o.stopping(err) || attempt == holdStopRetries-1 {
+			return room, err
+		}
+		timer := time.NewTimer(o.backoff(attempt))
+		select {
+		case <-setup.Done():
+			timer.Stop()
+			return nil, setup.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+// attachLocked runs with the setup gate held, never holding mu across setup.
+// A returned attachment carries one operation reference for the caller.
+func (o *holdOwner) attachLocked(setup context.Context) (*holdAttachment, error) {
+	o.mu.Lock()
+	if o.closed || setup.Err() != nil || o.ctx.Err() != nil {
+		o.mu.Unlock()
+		return nil, errors.New("Teamup attachment was cancelled")
+	}
+	if a := o.active; a != nil {
+		if !holdFenced(a.room) {
+			a.operations.Add(1)
+			o.mu.Unlock()
+			return a, nil
+		}
+		o.retireLocked(a)
+	}
+	if o.refusal != nil && time.Now().Before(o.refusalUntil) {
+		err := o.refusal
+		o.mu.Unlock()
+		return nil, err
+	}
+	o.mu.Unlock()
+	room, err := o.prepare(setup)
+	if err != nil {
+		o.mu.Lock()
+		if !o.closed && holdRefusal(err) {
+			o.refusal, o.refusalUntil = holdJoinHint(err), time.Now().Add(holdRefusalTTL)
+		}
+		o.mu.Unlock()
+		return nil, holdJoinHint(err)
+	}
+	ctx, cancel := context.WithCancel(o.ctx)
+	a := &holdAttachment{room: room, ctx: ctx, cancel: cancel, pumpDone: make(chan struct{}),
+		stop: make(chan struct{}), watchDone: make(chan struct{}), done: make(chan struct{})}
+	o.mu.Lock()
+	if o.closed || setup.Err() != nil || o.ctx.Err() != nil || room.Attachment().NativeSubject != o.subject || room.Attachment().MemberID == "" || holdFenced(room) {
+		failure := errors.New("Teamup setup returned a cancelled, mismatched or fenced attachment")
+		if cause := room.TerminalCause(); cause != nil {
+			failure = holdJoinHint(cause)
+		}
+		close(a.watchDone)
+		a.retired = true
+		close(a.stop)
+		o.retired = append(o.retired, a)
+		go o.finishRetirement(a)
+		o.mu.Unlock()
+		return nil, failure
+	}
+	o.active, o.refusal = a, nil
+	o.presentation.capture(room)
+	a.operations.Add(1)
+	o.startPumpLocked(a)
+	go func() {
+		defer close(a.watchDone)
+		select {
+		case <-a.stop:
+		case <-room.Fenced():
+			o.mu.Lock()
+			o.retireLocked(a)
+			o.mu.Unlock()
+		}
+	}()
+	o.mu.Unlock()
+	return a, nil
+}
+
+// startPumpLocked starts native delivery for the current attachment only when
+// the plugin enabled it and this harness's delivery receipt is proven.
+func (o *holdOwner) startPumpLocked(a *holdAttachment) {
+	if !o.push || !o.deliveryEnabled || a.retired || a.pumpStarted || o.active != a || !o.retirementsDoneLocked() {
+		return
+	}
+	a.pumpStarted = true
+	pump := &managedDeliveryPump{room: a.room, store: a.room, stream: o.stream, methods: o.methods, displayName: o.displayName}
+	if o.activity != nil {
+		pump.activity = o.activity.Status
+	}
+	a.pump = pump
+	go func() {
+		defer close(a.pumpDone)
+		ticker := time.NewTicker(managedPollInterval)
+		defer ticker.Stop()
+		for {
+			// One native call at a time across attachments: a call outstanding
+			// from a retired attachment blocks every new one until its receipt.
+			if !o.stream.busy() {
+				_ = pump.executePending(a.ctx)
+			}
+			select {
+			case <-a.ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+}
+
+// retirementsDoneLocked: every retired attachment has stopped its pump,
+// closed its room and drained its operations. A new pump starts only then; a
+// completed cleanup failure is reported, not gating.
+func (o *holdOwner) retirementsDoneLocked() bool {
+	for _, a := range o.retired {
+		select {
+		case <-a.done:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func (o *holdOwner) retireLocked(a *holdAttachment) {
+	if o.active != a {
+		return
+	}
+	o.active = nil
+	a.retired = true
+	o.presentation.capture(a.room)
+	if cause := a.room.TerminalCause(); cause != nil {
+		o.refusal, o.refusalUntil = holdJoinHint(cause), time.Now().Add(holdRefusalTTL)
+	}
+	close(a.stop)
+	o.retired = append(o.retired, a)
+	go o.finishRetirement(a)
+}
+
+// finishRetirement fences and closes the room before waiting for anything;
+// an outstanding native call stays on the stream until its receipt.
+func (o *holdOwner) finishRetirement(a *holdAttachment) {
+	a.cancel()
+	a.err = a.room.Close(context.Background())
+	o.mu.Lock()
+	started := a.pumpStarted
+	if !started {
+		a.pumpStarted = true // a late start can never run now
+	}
+	o.mu.Unlock()
+	if !started {
+		close(a.pumpDone)
+	}
+	<-a.pumpDone
+	a.operations.Wait()
+	<-a.watchDone
+	close(a.done)
+	o.mu.Lock()
+	if o.active != nil {
+		o.startPumpLocked(o.active)
+	}
+	o.mu.Unlock()
+}
+
+func (o *holdOwner) enableDelivery() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.deliveryEnabled = true
+	if o.active != nil {
+		o.startPumpLocked(o.active)
+	}
+}
+
+func (o *holdOwner) observeStatus(ctx context.Context, frame managedFrame) error {
+	o.mu.Lock()
+	copied := frame
+	o.activity = &copied
+	a := o.active
+	var pump *managedDeliveryPump
+	if a != nil && !holdFenced(a.room) {
+		a.operations.Add(1)
+		pump = a.pump
+	} else {
+		a = nil
+	}
+	o.mu.Unlock()
+	if a == nil {
+		return nil
+	}
+	defer a.operations.Done()
+	if pump != nil {
+		// The running pump routes by activity and unblocks a deferral on a
+		// new activity generation.
+		return pump.observeStatus(ctx, frame)
+	}
+	status := localroom.AgentStatus{Status: frame.Status, ObservedAt: frame.ObservedAt}
+	if frame.Code != "" || frame.Summary != "" {
+		status.Reason = &connectorchat.Reason{Code: frame.Code, Summary: frame.Summary}
+	}
+	return a.room.UpdateStatus(ctx, status)
+}
+
+func (o *holdOwner) join(ctx context.Context, raw json.RawMessage) (map[string]any, error) {
+	var input connectorchat.JoinRequest
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		return nil, fmt.Errorf("invalid join input: %w", err)
+	}
+	if err := connectorchat.ValidateJoinKey(input.IdempotencyKey); err != nil {
+		return nil, err
+	}
+	if _, err := connectorchat.VerifySuppliedSubject(o.subject, input.SessionID); err != nil {
+		return nil, err
+	}
+	setup, cancel := context.WithTimeout(ctx, holdSetupBudget)
+	defer cancel()
+	if err := o.acquire(setup); err != nil {
+		return nil, err
+	}
+	defer func() { <-o.gate }()
+	o.mu.Lock()
+	closed := o.closed
+	o.mu.Unlock()
+	if closed {
+		return nil, errors.New("Teamup connector is closed")
+	}
+	joined, err := o.enroll(setup, input.IdempotencyKey)
+	if err != nil {
+		return nil, err
+	}
+	value := map[string]any{"outcome": string(joined.Outcome), "member_id": joined.MemberID,
+		"enrollment_revision": joined.EnrollmentRevision, "replayed": joined.Replayed}
+	switch joined.Outcome {
+	case localroom.JoinEnrolled:
+	case localroom.JoinDismissedSinceJoin, localroom.JoinManagedOwned:
+		return value, nil
+	default:
+		return nil, errors.New("unknown Teamup enrollment outcome")
+	}
+	value["outcome"] = "joined_offline"
+	o.mu.Lock()
+	o.refusal, o.refusalUntil = nil, time.Time{}
+	o.mu.Unlock()
+	a, err := o.attachLocked(setup)
+	if err == nil {
+		defer a.operations.Done()
+		if a.room.Attachment().MemberID != joined.MemberID {
+			err = errors.New("joined member does not match its attachment")
+			o.mu.Lock()
+			o.retireLocked(a)
+			o.mu.Unlock()
+		}
+	}
+	if err == nil {
+		// A cached attachment proves nothing by itself: check it with core.
+		checkCtx, cancelCheck := context.WithTimeout(setup, holdCloseTimeout)
+		err = a.room.EnsureConnected(checkCtx)
+		cancelCheck()
+	}
+	if err == nil {
+		o.mu.Lock()
+		switch {
+		case o.closed || o.active != a || holdFenced(a.room):
+			err = errors.New("the attachment was retired while joining")
+		case o.push && (!o.retirementsDoneLocked() || o.stream.busy()):
+			// Same result as OpenCode and Copilot: enrolled, but push is not
+			// ready until the previous native delivery has finished.
+			err = errors.New("the previous native delivery is still finishing")
+		}
+		o.mu.Unlock()
+	}
+	if err == nil {
+		access := "pull_only"
+		if o.push {
+			access = "push"
+		}
+		value["outcome"], value["access"], value["presence_scope"] = "joined_ready", access, "extension_instance"
+	} else {
+		value["reason"] = err.Error()
+	}
+	o.presentCleanup(value)
+	return value, nil
+}
+
+// holdPresentingRoom leaves instruction presentation to the owner, so a room
+// replacement neither loses nor repeats it.
+type holdPresentingRoom struct{ holdRoom }
+
+func (room holdPresentingRoom) TakeInstructionUpdates() []connectorchat.Instruction { return nil }
+func (room holdPresentingRoom) AcknowledgeInitialInstructions() connectorchat.Attachment {
+	return room.Attachment()
+}
+
+func (o *holdOwner) tool(parent context.Context, method string, raw json.RawMessage) (map[string]any, error) {
+	ctx, done, err := o.admit(parent)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	if method == "join" {
+		return o.join(ctx, raw)
+	}
+	if !connectorchat.ValidOneCallMethod(method) {
+		return nil, connectorchat.ErrUnsupportedToolMethod
+	}
+	a, err := o.borrow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer a.operations.Done()
+	value, err := connectorchat.ExecuteTool(ctx, holdPresentingRoom{a.room}, method, raw)
+	if err != nil {
+		return nil, err
+	}
+	o.mu.Lock()
+	o.presentation.capture(a.room)
+	if method == "status" || method == "read_instructions" {
+		// Consume exactly what this result shows, only if it can be delivered.
+		if shown, ok := value["instructions"].([]connectorchat.Instruction); ok && holdFits(value) {
+			o.presentation.consumeShown(shown)
+		}
+	}
+	if updates := o.presentation.pendingList(); len(updates) > 0 {
+		value["instruction_updates"] = updates
+		if holdFits(value) {
+			o.presentation.consume(updates)
+		} else {
+			delete(value, "instruction_updates")
+		}
+	}
+	o.mu.Unlock()
+	o.presentCleanup(value)
+	return value, nil
+}
+
+func holdFits(value map[string]any) bool {
+	encoded, err := json.Marshal(value)
+	return err == nil && len(encoded) <= connectorchat.MaximumToolInputBytes
+}
+
+func (o *holdOwner) presentCleanup(value map[string]any) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var messages []string
+	var shown []*holdAttachment
+	for _, a := range o.retired {
+		select {
+		case <-a.done:
+			if a.err != nil && !a.reported {
+				messages, shown = append(messages, a.err.Error()), append(shown, a)
+			}
+		default:
+		}
+	}
+	if len(messages) == 0 {
+		return
+	}
+	value["attachment_cleanup"] = messages
+	if !holdFits(value) {
+		delete(value, "attachment_cleanup")
+		return
+	}
+	for _, a := range shown {
+		a.reported = true
+	}
+}
+
+func (o *holdOwner) Close(ctx context.Context) error {
+	o.cancel() // setup cancellation precedes the owner lock
+	o.mu.Lock()
+	o.closed = true
+	if o.active != nil {
+		o.retireLocked(o.active)
+	}
+	o.mu.Unlock()
+	o.drainOnce.Do(func() { go func() { o.operations.Wait(); close(o.drained) }() })
+	if err := holdWait(ctx, o.drained); err != nil {
+		return err
+	}
+	o.mu.Lock()
+	retired := append([]*holdAttachment(nil), o.retired...)
+	o.mu.Unlock()
+	var err error
+	for _, a := range retired {
+		if waitErr := holdWait(ctx, a.done); waitErr != nil {
+			err = errors.Join(err, waitErr)
+			continue
+		}
+		err = errors.Join(err, a.err)
+	}
+	return err
+}
+
+func holdWait(ctx context.Context, done <-chan struct{}) error {
+	select {
+	case <-done:
+		return nil
+	default:
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("Teamup connector work did not finish: %w", ctx.Err())
+	}
+}
+
+func runBYOCHoldSubject(ctx context.Context, input io.Reader, output io.Writer, subject string, profile connectorchat.Profile, support connectorchat.NativeSupport, methods map[string]ManagedMethod, expectedRoomID string, push bool) error {
+	options := localroom.Options{Profile: profile, ExpectedRoomID: expectedRoomID, Subject: subject, NativeSupport: support,
+		InitialStatus: localroom.AgentStatus{Status: "unknown"}}
+	if !push {
+		// Pull-only: advertise no native route this connector will not use.
+		options.NativeSupport = connectorchat.NativeSupport{}
+	}
+	kinds := map[string]string{}
+	for _, method := range methods {
+		kinds[method.MethodID] = method.ResponseKind
+	}
+	stream := &managedStream{pending: make(map[uint64]chan managedFrame), retained: make(map[uint64]string), kinds: kinds}
+	owner := newHoldOwner(ctx, subject, func(setup, lifetime context.Context) (holdRoom, error) {
+		return newBYOCHoldRoom(setup, lifetime, options)
+	}, func(ctx context.Context, key string) (localroom.JoinResult, error) {
+		return localroom.Enroll(ctx, options, key)
+	}, stream, methods, profile.DisplayPrefix, push)
+	return runBYOCHold(ctx, input, output, subject, owner)
+}
+
+// runBYOCHold serves the hold stream for a user-started conversation.
+// holdShutdownTimeout bounds the whole BYOC hold shutdown.
+var holdShutdownTimeout = holdCloseTimeout
+
+func runBYOCHold(parent context.Context, input io.Reader, output io.Writer, subject string, owner *holdOwner) (resultErr error) {
+	ctx, cancelRequests := context.WithCancel(parent)
+	encoder := json.NewEncoder(output)
+	encoder.SetEscapeHTML(false)
+	owner.stream.encode = func(frame managedFrame) error { return encoder.Encode(frame) }
+	var tools sync.WaitGroup
+	// One bounded shutdown owns cancellation, fencing and drain; a request
+	// still running past the bound is reported, not waited for.
+	defer func() {
+		cancelRequests()
+		closeCtx, cancel := context.WithTimeout(context.Background(), holdShutdownTimeout)
+		defer cancel()
+		err := owner.Close(closeCtx)
+		finished := make(chan struct{})
+		go func() { tools.Wait(); close(finished) }()
+		select {
+		case <-finished: // completion first: a spent budget is no failure here
+		default:
+			select {
+			case <-finished:
+			case <-closeCtx.Done():
+				err = errors.Join(err, fmt.Errorf("Teamup hold requests did not finish: %w", closeCtx.Err()))
+			}
+		}
+		resultErr = errors.Join(resultErr, err)
+	}()
+	// Ready means the private stream works; there is no member until join.
+	if err := owner.stream.write(managedFrame{Kind: "ready", NativeSubject: subject}); err != nil {
+		return err
+	}
+	owner.start()
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 32<<10), connectorchat.MaximumToolInputBytes+(64<<10))
+	for scanner.Scan() {
+		var frame managedFrame
+		if json.Unmarshal(scanner.Bytes(), &frame) != nil {
+			return errors.New("invalid Teamup hold frame")
+		}
+		switch frame.Kind {
+		case "delivery_enable":
+			if frame.ID != 0 {
+				return errors.New("invalid Teamup delivery enablement")
+			}
+			owner.enableDelivery()
+		case "native_status":
+			if err := owner.observeStatus(ctx, frame); err != nil {
+				return err
+			}
+		case "tool_request":
+			if frame.ID == 0 || len(frame.Input) == 0 {
+				return errors.New("invalid Teamup tool request")
+			}
+			tools.Add(1)
+			go func(frame managedFrame) {
+				defer tools.Done()
+				reply := managedFrame{Kind: "tool_response", ID: frame.ID}
+				result, err := owner.tool(ctx, frame.Method, frame.Input)
+				if err != nil {
+					reply.Error = strings.TrimSpace(err.Error())
+					if reply.Error == "" || len(reply.Error) > 512 {
+						reply.Error = "Teamup connector tool failed"
+					}
+				} else if reply.Result, err = json.Marshal(result); err != nil {
+					reply.Error = "Teamup connector tool result could not be encoded"
+				}
+				_ = owner.stream.write(reply)
+			}(frame)
+		case "delivery_response":
+			if frame.ID == 0 || (frame.Outcome != "succeeded" && frame.Outcome != "failed" && frame.Outcome != "outcome_unknown") || !owner.stream.resolve(frame) {
+				return errors.New("invalid Teamup delivery response")
+			}
+		default:
+			return errors.New("invalid Teamup hold frame")
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	return io.EOF
+}
+
+// holdPresentation survives attachment replacement: the first capture queues
+// the full settings; later captures queue changes and removals.
+type holdPresentation struct {
+	known   map[string]connectorchat.Instruction
+	pending map[string]connectorchat.Instruction
+}
+
+func (p *holdPresentation) capture(room holdRoom) {
+	if p.known == nil {
+		p.known, p.pending = map[string]connectorchat.Instruction{}, map[string]connectorchat.Instruction{}
+	}
+	current := map[string]connectorchat.Instruction{}
+	for _, value := range room.Attachment().Instructions {
+		current[value.ChannelID] = value
+	}
+	for id, old := range p.known {
+		if _, present := current[id]; !present && !old.Removed {
+			old.Text, old.Removed = "", true
+			p.known[id], p.pending[id] = old, old
+		}
+	}
+	merge := func(value connectorchat.Instruction) {
+		if old, exists := p.known[value.ChannelID]; exists && (value.Revision < old.Revision || old == value) {
+			return
+		}
+		p.known[value.ChannelID], p.pending[value.ChannelID] = value, value
+	}
+	for _, value := range current {
+		merge(value)
+	}
+	for _, value := range room.TakeInstructionUpdates() {
+		merge(value)
+	}
+}
+
+func (p *holdPresentation) pendingList() []connectorchat.Instruction {
+	values := make([]connectorchat.Instruction, 0, len(p.pending))
+	for _, value := range p.pending {
+		values = append(values, value)
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i].ChannelID < values[j].ChannelID })
+	return values
+}
+
+func (p *holdPresentation) consume(shown []connectorchat.Instruction) {
+	for _, value := range shown {
+		if p.pending[value.ChannelID] == value {
+			delete(p.pending, value.ChannelID)
+		}
+	}
+}
+
+func (p *holdPresentation) consumeShown(current []connectorchat.Instruction) {
+	present := map[string]connectorchat.Instruction{}
+	for _, value := range current {
+		present[value.ChannelID] = value
+	}
+	for id, update := range p.pending {
+		value, ok := present[id]
+		if (update.Removed && !ok) || (ok && value == update) {
+			delete(p.pending, id)
+		}
+	}
+}
