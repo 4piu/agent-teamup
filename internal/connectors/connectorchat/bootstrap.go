@@ -10,7 +10,11 @@ type Profile struct {
 	AdapterVersion   string
 	SubjectNamespace string
 	DisplayPrefix    string
-	Description      string
+	// DisplayName overrides the default prefix plus native-ID prefix for
+	// adapters whose existing presentation contract hides native identity.
+	// It never selects or changes the subject.
+	DisplayName string
+	Description string
 }
 
 type BootstrapResponse struct {
@@ -41,10 +45,14 @@ func BootstrapBodyWithManagedContext(profile Profile, subject string, managed *M
 	if profile.AdapterID == "" || profile.AdapterVersion == "" || profile.SubjectNamespace == "" || profile.DisplayPrefix == "" || profile.Description == "" || len(subject) < 8 {
 		return nil, errors.New("complete connector profile and native subject are required")
 	}
+	displayName := profile.DisplayName
+	if displayName == "" {
+		displayName = profile.DisplayPrefix + " " + subject[:8]
+	}
 	body := map[string]any{
 		"adapter_id": profile.AdapterID, "adapter_version": profile.AdapterVersion,
 		"subject_namespace": profile.SubjectNamespace, "subject_value": subject,
-		"display_name": profile.DisplayPrefix + " " + subject[:8],
+		"display_name": displayName,
 		"description":  profile.Description,
 	}
 	if managed != nil {

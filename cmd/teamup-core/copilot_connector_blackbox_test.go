@@ -106,6 +106,87 @@ func TestCopilotConnectorBootstrapCollisionBlackBox(t *testing.T) {
 	}
 }
 
+func TestCopilotBridgeReadyBeforeEnrollmentAndLookupOnlyResumeBlackBox(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping connector process fixture in short mode")
+	}
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "copilot-ready-unenrolled")
+	harness.deferDown(t, projectPath)
+	harness.mustRun(t, projectPath, "connector", "copilot", "install")
+	harness.mustRun(t, projectPath, "server", "up", "-d")
+	const subject = "99999999-9999-4999-8999-999999999999"
+	peer := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, subject)
+	defer peer.close(t)
+	refused := peer.request(t, "chat.status", map[string]any{})
+	if refused.Error == nil || !strings.Contains(refused.Error.Message, "teamup_join") {
+		t.Fatalf("unjoined result: %s %+v", refused.Payload, refused.Error)
+	}
+	for i := 0; i < 3; i++ {
+		for _, method := range []string{"bridge.ping", "chat.onboard", "chat.instruction_updates", "delivery.claim"} {
+			frame := peer.request(t, method, map[string]any{})
+			if frame.Error != nil {
+				t.Fatalf("quiet %s: %+v", method, frame.Error)
+			}
+			if method == "delivery.claim" && !bytes.Contains(frame.Payload, []byte(`"input":null`)) {
+				t.Fatal("unattached poll claimed native input")
+			}
+		}
+		frame := peer.request(t, "session.signal", map[string]any{"kind": "idle"})
+		if frame.Error != nil || !bytes.Contains(frame.Payload, []byte(`"recorded":false`)) {
+			t.Fatalf("unattached signal=%s %+v", frame.Payload, frame.Error)
+		}
+	}
+	var members struct {
+		Members []struct {
+			ID     string `json:"id"`
+			Kind   string `json:"kind"`
+			Status string `json:"status"`
+		} `json:"members"`
+	}
+	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &members); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range members.Members {
+		if m.Kind == "agent" {
+			t.Fatalf("readiness/private calls enrolled a member: %+v", m)
+		}
+	}
+	var state struct {
+		PresenceDemand *bool `json:"presence_demand"`
+	}
+	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "server", "status", "--json")), &state); err != nil || state.PresenceDemand == nil || *state.PresenceDemand {
+		t.Fatalf("unattached demand: %+v %v", state, err)
+	}
+	harness.mustRun(t, projectPath, "server", "down", "--force")
+	for i := 0; i < 3; i++ {
+		peer.request(t, "delivery.claim", map[string]any{})
+		peer.request(t, "chat.instruction_updates", map[string]any{})
+		if status := harness.mustRun(t, projectPath, "server", "status"); statusField(status, "State") != "not_running" {
+			t.Fatalf("unattached poll restarted core: %s", status)
+		}
+	}
+	member := peer.onboard(t)
+	peer.close(t)
+	resumed := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, subject)
+	defer resumed.close(t)
+	// No join or ordinary tool on resume: only operator reads observe startup.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		members.Members = nil
+		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &members); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range members.Members {
+			if m.ID == member && m.Status != "offline" && m.Status != "" {
+				return
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("enrolled startup did not reattach automatically")
+}
+
 func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping connector process fixture in short mode")
@@ -121,7 +202,12 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	secondSubject := "22222222-2222-4222-8222-222222222222"
 	first := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, firstSubject)
 	firstMember := first.onboard(t)
-	assertCopilotBridgeRejected(t, harness.projectBinary(projectPath), projectPath, firstSubject, "member_already_online")
+	conflicting := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, firstSubject)
+	conflict := conflicting.request(t, "chat.status", map[string]any{})
+	if conflict.Error == nil || !strings.Contains(conflict.Error.Message, "member_already_online") {
+		t.Fatalf("duplicate bridge should remain ready but refuse attachment: %s %+v", conflict.Payload, conflict.Error)
+	}
+	conflicting.close(t)
 	second := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, secondSubject)
 	secondMember := second.onboard(t)
 	if firstMember == secondMember {
@@ -492,7 +578,7 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 		"generation": replacedGeneration, "input_id": claimedInputIDs[replacedDelivery],
 		"outcome": "succeeded", "native_message_id": "late-native-receipt",
 	})
-	if late.Error == nil || !strings.Contains(late.Error.Message, "stale Copilot delivery generation") {
+	if late.Error == nil || !strings.Contains(late.Error.Message, "originating Copilot logical session retired") {
 		t.Fatalf("late replacement response=%s error=%+v", late.Payload, late.Error)
 	}
 	freshDelivery := sendDelivery(firstMember, "Prove the replacement generation accepts new work.")
@@ -603,9 +689,9 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 	fakeSDK := strings.Join([]string{
 		"import { existsSync, writeFileSync } from 'node:fs';",
 		"export async function joinSession(options) {",
-		"  if (!Array.isArray(options.tools) || options.tools.length !== 7) throw new Error('missing Teamup tools');",
+		"  if (!Array.isArray(options.tools) || options.tools.length !== 8) throw new Error('missing Teamup tools');",
 		"  const listeners = new Map();",
-		"  return {",
+		"  const session = {",
 		"    sessionId: '" + subject + "',",
 		"    log: async (message) => { console.error(message); },",
 		"    on: (name, callback) => { listeners.set(name, callback); return () => listeners.delete(name); },",
@@ -616,6 +702,17 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 		"      return 'native-composed-1';",
 		"    },",
 		"  };",
+		"  setTimeout(async () => {",
+		"    try {",
+		"      const name = 'teamup_join'; const invocation = { sessionId: session.sessionId, toolName: name, toolCallId: 'fixture_join' };",
+		"      let permission; const deadline = Date.now() + 5000;",
+		"      do { permission = await options.hooks.onPreToolUse({ sessionId: session.sessionId, toolName: name }, invocation); if (permission?.permissionDecision === 'allow') break; await new Promise((resolve) => setTimeout(resolve, 20)); } while (Date.now() < deadline);",
+		"      if (permission?.permissionDecision !== 'allow') throw new Error('join root permit unavailable');",
+		"      const result = await options.tools.find((tool) => tool.name === name).handler({ idempotency_key: 'composed-join' }, invocation);",
+		"      if (JSON.parse(result.textResultForLlm).outcome !== 'joined_ready') throw new Error('fixture join not ready');",
+		"    } catch (error) { console.error(error); process.exitCode = 41; listeners.get('session.shutdown')?.(); }",
+		"  }, 20);",
+		"  return session;",
 		"}",
 	}, "\n") + "\n"
 	if err := os.WriteFile(filepath.Join(moduleDirectory, "extension.mjs"), []byte(fakeSDK), 0o644); err != nil {
@@ -807,7 +904,7 @@ func TestCopilotBridgeBackgroundRecoveryLeavesIntentionalShutdownStoppedBlackBox
 	harness.mustRun(t, projectPath, "server", "up", "-d")
 
 	peer := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, "44444444-4444-4444-8444-444444444444")
-	defer peer.close(t)
+	defer peer.closeWithCleanupError(t, "delete Teamup session: Teamup API transport failed")
 	peer.onboard(t)
 	harness.mustRun(t, projectPath, "server", "down", "--force")
 
@@ -946,24 +1043,30 @@ func (peer *copilotBridgePeer) request(t *testing.T, method string, payload any)
 
 func (peer *copilotBridgePeer) onboard(t *testing.T) string {
 	t.Helper()
-	frame := peer.request(t, "chat.onboard", map[string]any{})
+	// Explicit enrollment is setup, not a read of the ordinary context queue.
+	frame := peer.request(t, "chat.join", map[string]any{"idempotency_key": fmt.Sprintf("fixture-join-%d", time.Now().UnixNano())})
 	if frame.Error != nil {
-		t.Fatalf("onboard failed: %+v", frame.Error)
+		t.Fatalf("join failed: %+v", frame.Error)
 	}
 	var result struct {
 		MemberID      string `json:"member_id"`
 		NativeSubject string `json:"native_subject"`
+		Outcome       string `json:"outcome"`
 	}
 	if err := json.Unmarshal(frame.Payload, &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.MemberID == "" || result.NativeSubject != "" {
-		t.Fatalf("onboard payload = %s", frame.Payload)
+	if result.MemberID == "" || result.NativeSubject != "" || result.Outcome != "joined_ready" {
+		t.Fatalf("join payload = %s", frame.Payload)
 	}
 	return result.MemberID
 }
 
 func (peer *copilotBridgePeer) close(t *testing.T) {
+	peer.closeWithCleanupError(t, "")
+}
+
+func (peer *copilotBridgePeer) closeWithCleanupError(t *testing.T, want string) {
 	t.Helper()
 	if peer.command == nil {
 		return
@@ -974,7 +1077,11 @@ func (peer *copilotBridgePeer) close(t *testing.T) {
 	go func() { done <- peer.command.Wait() }()
 	select {
 	case err := <-done:
-		if err != nil {
+		if want != "" {
+			if err == nil || !strings.Contains(peer.stderr.String(), want) {
+				t.Fatalf("expected retained cleanup error %q: err=%v stderr=%s", want, err, peer.stderr.String())
+			}
+		} else if err != nil {
 			t.Fatalf("bridge close: %v stderr=%s", err, peer.stderr.String())
 		}
 	case <-time.After(5 * time.Second):

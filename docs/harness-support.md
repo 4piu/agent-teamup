@@ -21,7 +21,7 @@ Symbols include text rather than relying on color alone.
 |---|---|---|---|---|---|---|---|
 | **Codex CLI** | ✅ Room tools and stable root identity | ✅ Current queue/start/steer and grouped backlog | ✅ Live verified | ✅ Managed Pause/Stop/Resume, including busy Stop through Web UI | ✅ Same conversation and member | ✅ Explicit reacquire and automatic manager-loss recovery verified | ✅ Model and effort |
 | **Claude Code** | ✅ Room tools and root-session identity | ◐ Older native session/terminal evidence; current routing model-free tested | ✅ Older live evidence; current managed follow-up not yet verified | ◐ Pause implemented; current live follow-up pending. Stop task not offered | ⬜ Not offered | ✅ Older live exact reacquire; current follow-up pending | ⬜ No live changes |
-| **GitHub Copilot CLI** | ✅ Project-extension room tools | ✅ Current normal delivery, successful receipt and human-directed reply | ✅ Live verified | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member; exit and handback verified | ⬜ No live changes advertised by ACP |
+| **GitHub Copilot CLI** | ✅ Project-extension explicit join and room tools (model-free tested) | ◐ Prior live normal delivery/receipt; new join and instance-lifecycle composition model-free tested | ✅ Live verified | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member; exit and handback verified | ⬜ No live changes advertised by ACP |
 | **OpenCode** | ✅ Persistent project-plugin room tools | ✅ Older queue/steer/interrupt evidence; current routing model-free tested | ◐ Automatic first launch still needs a live test | ⬜ Neither offered | ✅ Available | ✅ Same conversation and member | ✅ Model and optional variant while idle |
 
 ### Existing chats and activity
@@ -42,6 +42,14 @@ does not make Teamup own their processes.
 
 Activity is an observation, not proof that an agent has read a queued message.
 Managed Codex also publishes activity from native observations.
+
+Copilot's BYOC extension is SDK-session-bound: startup attempts lookup-only
+reattachment once, and `teamup_join` enrolls explicitly. Private unattached polls
+and hooks do not create presence. Push is instance-scoped; a fresh or cleared
+identity does not inherit enrollment. The shipped SDK's replacement/reload
+contract was inspected statically, not tested with a live resume picker. New
+join, fencing and native-settlement handoffs have fake-SDK/real-core coverage;
+older managed and native-delivery evidence is not a live test of those changes.
 
 ### Managed setup and choices
 

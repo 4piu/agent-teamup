@@ -147,8 +147,11 @@ func TestCopilotDeliveryReplacementGenerationAndServerShutdownFence(t *testing.T
 	if err := state.finish(context.Background(), room, nativeFinishInput{
 		Generation: state.generation, InputID: active.Input.ID,
 		Outcome: "succeeded", NativeMessageID: "late-native-receipt",
-	}); err == nil || !strings.Contains(err.Error(), "stale") {
+	}); err == nil || !strings.Contains(err.Error(), "originating Copilot logical session retired") {
 		t.Fatalf("late replacement-generation result = %v", err)
+	}
+	if state.nativePending() {
+		t.Fatal("settled SDK receipt stayed locally pending after core proof failed")
 	}
 	transport.mu.Lock()
 	transport.pending = false
@@ -387,6 +390,8 @@ func (transport *deliveryTransport) RoundTrip(request *http.Request) (*http.Resp
 			body = string(encoded)
 		}
 	case request.Method == http.MethodPut && request.URL.Path == "/v1/session/agent-status":
+	case request.Method == http.MethodDelete && request.URL.Path == "/v1/session":
+		status, body = http.StatusNoContent, ""
 	default:
 		status = http.StatusNotFound
 		body = `{"error":{"code":"not_found"}}`

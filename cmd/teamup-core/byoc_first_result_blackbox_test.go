@@ -72,6 +72,7 @@ func TestCodexAndCopilotFirstToolPresentsChannelInstructions(t *testing.T) {
 				} else {
 					peer := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, "11111111-1111-4111-8111-111111111111")
 					defer peer.close(t)
+					peer.onboard(t) // explicit join, no prior ordinary read
 					call = func(name string, args map[string]any) []byte {
 						t.Helper()
 						result := peer.request(t, "chat."+name, args)

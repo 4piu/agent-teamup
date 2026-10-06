@@ -132,6 +132,10 @@ func (failure *roomAPIError) APIErrorCode() string { return failure.code }
 func (failure *roomAPIError) APIErrorStatus() int  { return failure.status }
 
 func newCopilotRoom(parent context.Context, projectRoot, subject, expectedRoomID string) (*copilotRoom, error) {
+	return newCopilotRoomWithSetup(parent, parent, projectRoot, subject, expectedRoomID)
+}
+
+func newCopilotRoomWithSetup(parent, setup context.Context, projectRoot, subject, expectedRoomID string) (*copilotRoom, error) {
 	roomCtx, cancel := context.WithCancel(parent)
 	room := &copilotRoom{
 		subject: subject, cancel: cancel, ctx: roomCtx, fenced: make(chan struct{}),
@@ -141,7 +145,7 @@ func newCopilotRoom(parent context.Context, projectRoot, subject, expectedRoomID
 	// model tool argument. Project discovery is anchored to that bound root.
 	room.projectRoot = projectRoot
 	room.expectedRoomID = expectedRoomID
-	if err := room.initialize(roomCtx); err != nil {
+	if err := room.initialize(setup); err != nil {
 		return nil, err
 	}
 	return room, nil
@@ -161,11 +165,11 @@ func (room *copilotRoom) initialize(roomCtx context.Context) error {
 	room.mu.Unlock()
 	go func() {
 		defer room.group.Done()
-		room.heartbeat(roomCtx)
+		room.heartbeat(room.ctx)
 	}()
 	go func() {
 		defer room.group.Done()
-		room.events(roomCtx)
+		room.events(room.ctx)
 	}()
 	return nil
 }
@@ -190,12 +194,11 @@ func bootstrapCopilotSession(parent context.Context, projectRoot, subject, expec
 		},
 	}
 	client := &http.Client{Transport: transport}
-	body, _ := json.Marshal(map[string]string{
-		"adapter_id": AdapterID, "adapter_version": AdapterVersion,
-		"subject_namespace": SubjectNamespace, "subject_value": subject,
-		"display_name": "Copilot worker",
-		"description":  "GitHub Copilot CLI BYOC conversation",
-	})
+	body, err := connectorchat.BootstrapBody(copilotBYOCProfile(), subject)
+	if err != nil {
+		transport.CloseIdleConnections()
+		return nil, bootstrapResponse{}, err
+	}
 	var response bootstrapResponse
 	requestCtx, cancelRequest := context.WithTimeout(parent, roomRequestTimeout)
 	err = roomRequest(requestCtx, client, http.MethodPost, "/v1/sessions/agent", body, "", nil, &response)
@@ -212,6 +215,8 @@ func bootstrapCopilotSession(parent context.Context, projectRoot, subject, expec
 }
 
 func verifyCopilotRoomIntent(ctx context.Context, projectRoot, expectedRoomID string) error {
+	ctx, cancel := context.WithTimeout(ctx, roomRequestTimeout)
+	defer cancel()
 	selected, err := project.Discover(ctx, projectRoot)
 	if err != nil {
 		return fmt.Errorf("discover Copilot Teamup room: %w", err)
@@ -244,7 +249,9 @@ func (room *copilotRoom) establish(ctx context.Context, observedGeneration uint6
 	bootstrap := room.bootstrapSession
 	if bootstrap == nil {
 		bootstrap = func(ctx context.Context) (*http.Client, bootstrapResponse, error) {
-			return bootstrapCopilotSession(ctx, room.projectRoot, room.subject, room.expectedRoomID)
+			return bootstrapCopilotWithStoppingRetry(ctx, func(ctx context.Context) (*http.Client, bootstrapResponse, error) {
+				return bootstrapCopilotSession(ctx, room.projectRoot, room.subject, room.expectedRoomID)
+			})
 		}
 	}
 	client, response, err := bootstrap(ctx)

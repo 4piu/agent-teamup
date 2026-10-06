@@ -287,18 +287,25 @@ func DecodePayload(raw json.RawMessage, target any) error {
 }
 
 type bridgeState struct {
-	mu            sync.Mutex
-	claimMu       sync.Mutex
-	generation    string
-	active        *claimedDelivery
-	effectStarted bool
-	terminal      *nativeDeliveryOutcome
-	completed     map[string]nativeFinishInput
-	assertion     *nativeFinishInput
+	mu             sync.Mutex
+	claimMu        sync.Mutex
+	generation     string
+	active         *claimedDelivery
+	effectStarted  bool
+	terminal       *nativeDeliveryOutcome
+	completed      map[string]nativeFinishInput
+	assertion      *nativeFinishInput
+	locallySettled bool
 }
 
 func newBridgeState() *bridgeState {
 	return &bridgeState{generation: uuid.NewString(), completed: map[string]nativeFinishInput{}}
+}
+
+func (state *bridgeState) nativePending() bool {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return state.effectStarted && !state.locallySettled
 }
 
 type publicAttachment struct {
@@ -318,9 +325,14 @@ func (state *bridgeState) claim(ctx context.Context, room *copilotRoom) (map[str
 	defer state.claimMu.Unlock()
 	state.mu.Lock()
 	if state.active != nil && state.active.Session != room.currentSession().generation {
+		if state.effectStarted && !state.locallySettled {
+			state.mu.Unlock()
+			return map[string]any{"input": nil}, nil
+		}
 		state.active, state.effectStarted, state.terminal = nil, false, nil
 	}
 	if state.active == nil {
+		state.locallySettled = false
 		session := room.currentSession()
 		state.active = &claimedDelivery{Session: session.generation, StartKey: "copilot-backlog-" + uuid.NewString(), Transport: &copilotInputTransport{room: room, session: session}}
 	}
@@ -360,12 +372,14 @@ func (state *bridgeState) beginEffect(room *copilotRoom, generation, deliveryID 
 	if generation != state.generation || state.active == nil || state.active.Input.ID != deliveryID {
 		return errors.New("stale Copilot delivery generation")
 	}
-	if state.active.Session != room.currentSession().generation {
-		state.active, state.effectStarted, state.terminal = nil, false, nil
-		return errors.New("stale Copilot delivery generation")
-	}
 	if state.effectStarted {
 		return errors.New("Copilot native effect was already started")
+	}
+	room.mu.RLock()
+	defer room.mu.RUnlock()
+	if room.closed || state.active.Session != room.session.generation {
+		state.active, state.effectStarted, state.terminal = nil, false, nil
+		return errors.New("stale Copilot delivery generation")
 	}
 	// The extension waits for this acknowledgement before invoking session.send.
 	// Therefore a lost/partial acknowledgement is conservative unknown, while a
@@ -384,11 +398,6 @@ func (state *bridgeState) finish(ctx context.Context, room *copilotRoom, input n
 		return nil
 	}
 	if input.Generation != state.generation || state.active == nil || state.active.Input.ID != input.InputID {
-		state.mu.Unlock()
-		return errors.New("stale Copilot delivery generation")
-	}
-	if state.active.Session != room.currentSession().generation {
-		state.active, state.effectStarted, state.terminal = nil, false, nil
 		state.mu.Unlock()
 		return errors.New("stale Copilot delivery generation")
 	}
@@ -431,6 +440,9 @@ func (state *bridgeState) finish(ctx context.Context, room *copilotRoom, input n
 	state.terminal = &outcome
 	assertion := input
 	state.assertion = &assertion
+	// Finish is emitted by the serial extension only after SDK settlement (or
+	// definite no-effect failure). Core proof may fail independently afterward.
+	state.locallySettled = true
 	state.mu.Unlock()
 	err := state.recordTerminal(ctx, room, claimed, outcome)
 	if err == nil {
@@ -509,7 +521,7 @@ func validNativeMessageID(value string) bool {
 // RunBridge binds the SDK-owned native UUID to one Teamup agent session. The
 // private bridge never accepts project or subject identity from a model-facing
 // tool request.
-func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
+func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -560,14 +572,17 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 	}
 	bridgeCtx, cancelBridge := context.WithCancel(ctx)
 	defer cancelBridge()
-	room, err := newCopilotRoom(bridgeCtx, helloRoot, hello.SessionID, hello.ExpectedRoomID)
+	intentCtx, cancelIntent := context.WithTimeout(bridgeCtx, 2*time.Second)
+	err = verifyCopilotRoomIntent(intentCtx, helloRoot, hello.ExpectedRoomID)
+	cancelIntent()
 	if err != nil {
-		return fmt.Errorf("attach Copilot Teamup room: %w", err)
+		return err
 	}
+	owner := newBridgeOwner(bridgeCtx, hello)
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), roomRequestTimeout)
 		defer cancel()
-		_ = room.Close(closeCtx)
+		resultErr = errors.Join(resultErr, owner.Close(closeCtx))
 	}()
 	ready, _ := json.Marshal(map[string]any{
 		"adapter_id": AdapterID, "adapter_version": AdapterVersion,
@@ -579,8 +594,7 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 		return err
 	}
 
-	state := newBridgeState()
-	defer state.settle(room)
+	owner.start() // at most one lookup-only attempt, after transport readiness
 	var requests sync.WaitGroup
 	defer func() { cancelBridge(); requests.Wait() }()
 	for {
@@ -605,7 +619,7 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 			requests.Add(1)
 			go func(frame Frame) {
 				defer requests.Done()
-				response := handleBridgeRequest(bridgeCtx, room, state, frame)
+				response := encodeBridgeResult(frame, owner.dispatch, bridgeCtx)
 				if encoder.Encode(response) != nil {
 					cancelBridge()
 					if closer, ok := input.(io.Closer); ok {
@@ -620,8 +634,14 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) error {
 }
 
 func handleBridgeRequest(ctx context.Context, room *copilotRoom, state *bridgeState, frame Frame) Frame {
+	return encodeBridgeResult(frame, func(ctx context.Context, method string, payload json.RawMessage) (any, error) {
+		return dispatchBridgeRequest(ctx, room, state, method, payload)
+	}, ctx)
+}
+
+func encodeBridgeResult(frame Frame, dispatch func(context.Context, string, json.RawMessage) (any, error), ctx context.Context) Frame {
 	response := Frame{Version: BridgeProtocolVersion, Kind: "response", ID: frame.ID}
-	result, err := dispatchBridgeRequest(ctx, room, state, frame.Method, frame.Payload)
+	result, err := dispatch(ctx, frame.Method, frame.Payload)
 	if err != nil {
 		message := strings.TrimSpace(err.Error())
 		if len(message) > 512 {

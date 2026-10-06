@@ -162,10 +162,23 @@ call or shutdown cancels that handoff; a failed promotion is reported without
 automatic retry. Each cleanup failure appears once in a successful
 tool result, while shutdown retains the error for reporting.
 
-Copilot attaches the foreground root session
-through its project extension. Each native conversation becomes one stable
-room member and initially belongs to `global`. A joined Claude or Codex chat,
-or an attached Copilot chat, can send straight away, with no read first;
+Copilot's project extension exposes `teamup_join` before attachment. Ask the
+agent to call it with a caller-chosen `idempotency_key`; it detects the SDK-bound
+root session automatically. An optional `session_id` is only an exact
+cross-check, never identity authority. Startup makes one lookup-only reattach
+attempt for an already joined conversation; it never enrolls a fresh chat.
+Unjoined tools show a join hint, while private hooks and inbox polling stay
+quiet and hold no attachment. Reinstall the extension if `teamup_join` is missing.
+Push belongs to this session-bound extension instance; a different conversation
+needs its own instance and join. This lifecycle is documented by the SDK and
+model-free tested, not a new live resume-picker verification. If an old native
+enqueue is still unsettled, join reports `joined_offline`; push resumes after
+settlement on the next poll. An enqueue timeout stops the bridge rather than
+starting another invocation while its promise is unresolved.
+
+Each joined native conversation becomes one stable room member and initially
+belongs to `global`. A joined Claude, Codex or Copilot chat can send straight
+away, with no read first;
 the current channel instructions appear once in its first successful ordinary
 Teamup tool result (join and lifecycle hooks do not consume them), whether
 that is `status` or a `send`. If Copilot's instructions do not fit alongside a

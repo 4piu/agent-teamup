@@ -260,7 +260,7 @@ func TestGeneratedCopilotExtensionHelloReadyAndGoodbye(t *testing.T) {
 	}
 	fakeSDK := strings.Join([]string{
 		"export async function joinSession(options) {",
-		"  if (!Array.isArray(options.tools) || options.tools.length !== 7 || Object.keys(options.hooks ?? {}).length !== 3) {",
+		"  if (!Array.isArray(options.tools) || options.tools.length !== 8 || Object.keys(options.hooks ?? {}).length !== 3) {",
 		"    throw new Error(\"generated extension omitted C2 tools or hooks\");",
 		"  }",
 		"  const listeners = new Map();",
@@ -417,7 +417,7 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 	fakeSDK := strings.Join([]string{
 		"import { writeFileSync } from 'node:fs';",
 		"export async function joinSession(options) {",
-		"  if (options.tools.length !== 7) throw new Error('missing Teamup tools');",
+		"  if (options.tools.length !== 8) throw new Error('missing Teamup tools');",
 		"  if (options.tools.some(tool => tool.name === 'teamup_reply')) throw new Error('retired reply tool advertised');",
 		"  const send = options.tools.find(tool => tool.name === 'teamup_send');",
 		"  if (!send.parameters.properties.reply_to_message_id || send.parameters.required.includes('reply_to_message_id')) throw new Error('optional reply target missing');",
@@ -615,17 +615,15 @@ func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
 		"  } else if (frame.kind === 'request' && frame.method === 'delivery.finish') {",
 		"    const accepted = exact(frame.payload, ['generation', 'input_id', 'outcome', 'native_message_id']) && frame.payload.input_id === 'delivery-1' && frame.payload.outcome === 'succeeded' && frame.payload.native_message_id === 'native-message-1';",
 		"    const preCall = exact(frame.payload, ['generation', 'input_id', 'outcome']) && frame.payload.input_id === 'delivery-2' && frame.payload.outcome === 'failed';",
-		"    const timedOut = exact(frame.payload, ['generation', 'input_id', 'outcome']) && frame.payload.input_id === 'delivery-3' && frame.payload.outcome === 'outcome_unknown';",
-		"    if (frame.payload.generation !== 'generation-1' || (!accepted && !preCall && !timedOut)) process.exit(33);",
+		"    if (frame.payload.generation !== 'generation-1' || (!accepted && !preCall)) { finishes.push(frame.payload); writeFileSync(process.env.TEAMUP_BRIDGE_RESULT, JSON.stringify({ finishes, signals, offered })); process.exit(33); }",
 		"    finishes.push(frame.payload);",
-		"    if (finishes.length === 3) writeFileSync(process.env.TEAMUP_BRIDGE_RESULT, JSON.stringify({ finishes, signals }));",
 		"    respond(frame.id, { recorded: true });",
 		"  } else if (frame.kind === 'request' && frame.method === 'session.signal') {",
 		"    if (frame.payload.kind === 'error') { if (!exact(frame.payload, ['kind', 'error_type']) || frame.payload.error_type !== 'quota') process.exit(34); }",
 		"    else if (!exact(frame.payload, ['kind']) || !['working', 'idle'].includes(frame.payload.kind)) process.exit(35);",
 		"    signals.push(frame.payload); respond(frame.id, { recorded: true });",
 		"  } else if (frame.kind === 'request' && frame.method === 'bridge.ping') respond(frame.id, { ok: true, chat_enabled: true });",
-		"  else if (frame.kind === 'goodbye') process.exit(0);",
+		"  else if (frame.kind === 'goodbye') { writeFileSync(process.env.TEAMUP_BRIDGE_RESULT, JSON.stringify({ finishes, signals, offered })); process.exit(0); }",
 		"  else if (frame.kind === 'request') respond(frame.id, {});",
 		"});",
 	}, "\n") + "\n"
@@ -665,7 +663,7 @@ func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shortNativeTimeout := bytes.Replace(plan.Changes[0].After, []byte(")), 15000);"), []byte(")), 50);"), 1)
+	shortNativeTimeout := bytes.Replace(plan.Changes[0].After, []byte("reject(new Error(\"Copilot enqueue receipt timed out\")); }, 15000);"), []byte("reject(new Error(\"Copilot enqueue receipt timed out\")); }, 50);"), 1)
 	if bytes.Equal(shortNativeTimeout, plan.Changes[0].After) {
 		t.Fatal("could not shorten generated native receipt timeout for the fixture")
 	}
@@ -701,6 +699,7 @@ func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
 	var result struct {
 		Finishes []map[string]any `json:"finishes"`
 		Signals  []map[string]any `json:"signals"`
+		Offered  int              `json:"offered"`
 	}
 	if err := json.Unmarshal(bridgeData, &result); err != nil {
 		t.Fatal(err)
@@ -708,7 +707,7 @@ func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
 	if len(result.Signals) != 3 || result.Signals[0]["kind"] != "working" || result.Signals[1]["error_type"] != "quota" || result.Signals[2]["kind"] != "idle" {
 		t.Fatalf("native signals = %s", bridgeData)
 	}
-	if len(result.Finishes) != 3 || result.Finishes[0]["outcome"] != "succeeded" || result.Finishes[1]["outcome"] != "failed" || result.Finishes[2]["outcome"] != "outcome_unknown" {
+	if result.Offered != 3 || len(result.Finishes) != 2 || result.Finishes[0]["outcome"] != "succeeded" || result.Finishes[1]["outcome"] != "failed" {
 		t.Fatalf("native finishes = %s", bridgeData)
 	}
 }
@@ -836,7 +835,7 @@ func TestGeneratedCopilotExtensionTimesOutAndKillsUnresponsiveBridge(t *testing.
 	fakeSDK := strings.Join([]string{
 		"import { appendFileSync } from \"node:fs\";",
 		"export async function joinSession(options) {",
-		"  if (options.tools.length !== 7) throw new Error(\"C2 tools missing\");",
+		"  if (options.tools.length !== 8) throw new Error(\"C2 tools missing\");",
 		"  return {",
 		"    sessionId: \"" + testCopilotSession + "\",",
 		"    log: async (message) => appendFileSync(process.env.TEAMUP_FAKE_LOG, String(message) + \"\\n\"),",
