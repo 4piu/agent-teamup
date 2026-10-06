@@ -1,0 +1,877 @@
+package codex
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// Only BYOC uses this router. Selection is a delivery policy: the latest
+// verified enrolled caller, not UI focus or evidence that another thread ended.
+// A queue receipt is durable, thread-addressed acceptance, not consumption.
+type pushRoom interface {
+	chatRoom
+	startPush() error
+	Fenced() <-chan struct{}
+	TerminalCause() error
+}
+
+type preparedRoomFactory func(setup, lifetime context.Context, subject string) (pushRoom, error)
+type codexEnrollFunc func(context.Context, string, string) (localroom.JoinResult, error)
+
+type byocRouter struct {
+	ctx          context.Context
+	cancel       context.CancelFunc
+	validate     subjectValidator
+	factory      preparedRoomFactory
+	enroll       codexEnrollFunc
+	mu           sync.Mutex
+	closed       bool
+	slots        map[string]*threadSlot
+	active       *threadAttachment
+	generation   uint64
+	nextCall     uint64
+	selectedCall uint64 // admission order, never supplied by the client
+	retirements  []*codexRetirement
+	promotion    *codexPromotion
+	promotions   []*codexPromotion
+	handoffWait  time.Duration
+	selection    chan struct{} // serializes selection; never router.mu across waits
+	operations   sync.WaitGroup
+	drainOnce    sync.Once
+	drainDone    chan struct{}
+}
+
+type threadSlot struct {
+	subject string
+	gate    chan struct{}
+	cache   instructionCache
+}
+
+type threadAttachment struct {
+	slot       *threadSlot
+	room       pushRoom
+	ctx        context.Context
+	cancel     context.CancelFunc
+	generation uint64
+	retired    bool // router.mu protects ownership and operation admission
+	transient  bool // operation-owned pull-only room; never starts a pump
+	operations sync.WaitGroup
+	watchDone  chan struct{}
+}
+
+type codexRetirement struct {
+	done     chan struct{}
+	err      error // immutable after done
+	reported bool  // router.mu; ordinary presentation is once, Close is stable
+}
+
+type codexPromotion struct {
+	slot     *threadSlot
+	sequence uint64
+	memberID string
+	ctx      context.Context
+	cancel   context.CancelFunc
+	result   *codexRetirement
+}
+
+const codexSelectionGrace = 50 * time.Millisecond
+
+var errCodexRouterClosed = errors.New("Codex connector is closed")
+
+type codexCallSequenceKey struct{}
+
+func newBYOCRouter(ctx context.Context, validate subjectValidator, factory preparedRoomFactory, enroll codexEnrollFunc) *byocRouter {
+	ctx, cancel := context.WithCancel(ctx)
+	return &byocRouter{ctx: ctx, cancel: cancel, validate: validate, factory: factory, enroll: enroll,
+		slots: make(map[string]*threadSlot), selection: make(chan struct{}, 1), handoffWait: time.Second}
+}
+
+// Latest intent advances before acquiring selection deliberately: a caller
+// that needs pull-only fallback still owns eventual promotion. New intent
+// cancels the old promotion, never its already committed foreground effect.
+func (router *byocRouter) selectCallLocked(sequence uint64) {
+	if sequence > router.selectedCall {
+		router.selectedCall = sequence
+		if router.promotion != nil {
+			router.promotion.cancel()
+			router.promotion = nil
+		}
+	}
+}
+
+func waitCodexDone(ctx context.Context, done <-chan struct{}) error {
+	select {
+	case <-done:
+		return nil
+	default:
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func acquireCodex(ctx context.Context, gate chan struct{}) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case gate <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Every admitted operation is registered before Close can begin its drain.
+// The request and router cancel setup before it can wait on slot ownership.
+func (router *byocRouter) begin(ctx context.Context, request *mcp.CallToolRequest) (context.Context, *threadSlot, func(), error) {
+	subject, err := trustedThreadID(request)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if router.validate != nil {
+		if err := router.validate(subject); err != nil {
+			return nil, nil, nil, fmt.Errorf("validate Codex root thread: %w", err)
+		}
+	}
+	router.mu.Lock()
+	if router.closed || router.ctx.Err() != nil {
+		router.mu.Unlock()
+		return nil, nil, nil, errCodexRouterClosed
+	}
+	slot := router.slots[subject]
+	if slot == nil {
+		if len(router.slots) >= 256 {
+			router.mu.Unlock()
+			return nil, nil, nil, errors.New("Codex conversation capacity reached; restart the connector")
+		}
+		slot = &threadSlot{subject: subject, gate: make(chan struct{}, 1)}
+		router.slots[subject] = slot
+	}
+	router.operations.Add(1)
+	router.nextCall++
+	sequence := router.nextCall
+	router.mu.Unlock()
+	opCtx, cancel := context.WithCancel(router.ctx)
+	opCtx = context.WithValue(opCtx, codexCallSequenceKey{}, sequence)
+	stop := context.AfterFunc(ctx, cancel)
+	if ctx.Err() != nil {
+		cancel()
+	}
+	finish := func() { stop(); cancel(); router.operations.Done() }
+	if err := acquireCodex(opCtx, slot.gate); err != nil {
+		finish()
+		return nil, nil, nil, err
+	}
+	return opCtx, slot, func() { <-slot.gate; finish() }, nil
+}
+
+func (router *byocRouter) retireLocked(attachment *threadAttachment) *codexRetirement {
+	attachment.retired = true
+	if router.active == attachment {
+		router.active = nil
+	}
+	router.pruneRetirementsLocked()
+	record := &codexRetirement{done: make(chan struct{})}
+	router.retirements = append(router.retirements, record)
+	go func() {
+		attachment.cancel()
+		// Close permanently fences the room before waiting, and never retries
+		// deletion. Completion includes tools and the watcher, not just pumpDone.
+		record.err = attachment.room.Close(context.Background())
+		attachment.operations.Wait()
+		<-attachment.watchDone
+		attachment.slot.cache.capture(attachment.room)
+		close(record.done)
+	}()
+	return record
+}
+
+func (router *byocRouter) pruneRetirementsLocked() {
+	retained := router.retirements[:0]
+	for _, record := range router.retirements {
+		select {
+		case <-record.done:
+			if record.err == nil {
+				continue
+			}
+		default:
+		}
+		retained = append(retained, record)
+	}
+	router.retirements = retained
+}
+
+// Discarded preparation is also owned until cleanup completes. It can never
+// start a pump; Close still reports its one retained cleanup result.
+func (router *byocRouter) discard(room pushRoom, cancel context.CancelFunc) *codexRetirement {
+	router.mu.Lock()
+	router.pruneRetirementsLocked()
+	record := &codexRetirement{done: make(chan struct{})}
+	router.retirements = append(router.retirements, record)
+	router.mu.Unlock()
+	go func() { cancel(); record.err = room.Close(context.Background()); close(record.done) }()
+	return record
+}
+
+func (router *byocRouter) watch(attachment *threadAttachment) {
+	defer close(attachment.watchDone)
+	select {
+	case <-attachment.ctx.Done():
+	case <-attachment.room.Fenced():
+		router.mu.Lock()
+		if !attachment.retired {
+			router.retireLocked(attachment)
+		}
+		router.mu.Unlock()
+	}
+}
+
+func roomFenceError(room pushRoom) error {
+	select {
+	case <-room.Fenced():
+		if cause := room.TerminalCause(); cause != nil {
+			return enrollmentHint(cause)
+		}
+		return errLocalRoomClosed
+	default:
+		return nil
+	}
+}
+
+func (router *byocRouter) borrow(ctx context.Context, slot *threadSlot, expectedMember string) (*threadAttachment, func(), error) {
+	sequence, _ := ctx.Value(codexCallSequenceKey{}).(uint64)
+	router.mu.Lock()
+	attachment := router.active
+	if attachment != nil && attachment.slot == slot && !attachment.retired {
+		if expectedMember != "" && attachment.room.Attachment().MemberID != expectedMember {
+			router.mu.Unlock()
+			return nil, nil, errors.New("join and reattach returned different members")
+		}
+		if err := roomFenceError(attachment.room); err != nil {
+			router.retireLocked(attachment)
+			router.mu.Unlock()
+			return nil, nil, err
+		}
+		attachment.operations.Add(1)
+		router.selectCallLocked(sequence)
+		router.mu.Unlock()
+		return attachment, attachment.operations.Done, nil
+	}
+	router.mu.Unlock()
+
+	setup, cancelSetup := context.WithTimeout(ctx, codexSetupBudget)
+	defer cancelSetup()
+	lifetime, cancelRoom := context.WithCancel(router.ctx)
+	room, err := router.factory(setup, lifetime, slot.subject)
+	if err != nil {
+		cancelRoom()
+		if room != nil {
+			router.discard(room, cancelRoom)
+		}
+		return nil, nil, enrollmentHint(err)
+	}
+	if room == nil {
+		cancelRoom()
+		return nil, nil, errors.New("Codex room factory returned no room")
+	}
+	installed := false
+	defer func() {
+		if !installed {
+			router.discard(room, cancelRoom)
+		}
+	}()
+	if err := setup.Err(); err != nil {
+		return nil, nil, err
+	}
+	if room.Attachment().NativeSubject != slot.subject {
+		return nil, nil, errors.New("Teamup attachment identity does not match the verified Codex thread")
+	}
+	if room.Attachment().MemberID == "" || (expectedMember != "" && room.Attachment().MemberID != expectedMember) {
+		return nil, nil, errors.New("join and reattach returned different or missing members")
+	}
+	if err := roomFenceError(room); err != nil {
+		return nil, nil, err
+	}
+	// Enrollment permits ordinary access independently of push selection.
+	// Selection contention has a short grace. Once this caller owns handoff,
+	// retirement has a separate real bound. A slower handoff uses pull-only
+	// access now and schedules one router-owned promotion after its cleanup.
+	fallback := func() (*threadAttachment, func(), error) {
+		if err := setup.Err(); err != nil {
+			return nil, nil, err
+		}
+		installed = true // ownership passes to callInSlot, not router.active
+		return &threadAttachment{slot: slot, room: room, ctx: lifetime, cancel: cancelRoom, transient: true}, func() {}, nil
+	}
+	router.mu.Lock()
+	older := sequence < router.selectedCall
+	if !older {
+		router.selectCallLocked(sequence)
+	}
+	router.mu.Unlock()
+	if older {
+		return fallback()
+	}
+	selectionCtx, cancelSelection := context.WithTimeout(setup, codexSelectionGrace)
+	defer cancelSelection()
+	if err := acquireCodex(selectionCtx, router.selection); err != nil {
+		return fallback()
+	}
+	defer func() { <-router.selection }()
+	router.mu.Lock()
+	if router.closed || setup.Err() != nil {
+		router.mu.Unlock()
+		return nil, nil, errCodexRouterClosed
+	}
+	if sequence < router.selectedCall {
+		router.mu.Unlock()
+		return fallback()
+	}
+	if router.active != nil {
+		router.retireLocked(router.active)
+	}
+	records := append([]*codexRetirement(nil), router.retirements...)
+	router.mu.Unlock()
+	handoffCtx, cancelHandoff := context.WithTimeout(setup, router.handoffWait)
+	defer cancelHandoff()
+	for _, record := range records {
+		// Completed cleanup errors are retained for diagnostics/Close but do
+		// not confer native ownership or block future push (owner's A1).
+		if err := waitCodexDone(handoffCtx, record.done); err != nil {
+			return fallback()
+		}
+	}
+	router.mu.Lock()
+	if router.closed || setup.Err() != nil {
+		router.mu.Unlock()
+		return nil, nil, errCodexRouterClosed
+	}
+	if sequence < router.selectedCall {
+		router.mu.Unlock()
+		return fallback()
+	}
+	router.generation++
+	router.selectedCall = sequence
+	attachment = &threadAttachment{slot: slot, room: room, ctx: lifetime, cancel: cancelRoom,
+		generation: router.generation, watchDone: make(chan struct{})}
+	router.active = attachment
+	attachment.operations.Add(1)
+	installed = true
+	router.mu.Unlock()
+	go router.watch(attachment)
+	if err := room.startPush(); err != nil {
+		attachment.operations.Done()
+		router.mu.Lock()
+		if !attachment.retired {
+			router.retireLocked(attachment)
+		}
+		router.mu.Unlock()
+		return nil, nil, err
+	}
+	return attachment, attachment.operations.Done, nil
+}
+
+func (router *byocRouter) call(ctx context.Context, request *mcp.CallToolRequest, effect func(context.Context, pushRoom) (map[string]any, error)) (map[string]any, error) {
+	ctx, slot, finish, err := router.begin(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+	return router.callInSlot(ctx, slot, true, "", effect)
+}
+
+func (router *byocRouter) callInSlot(ctx context.Context, slot *threadSlot, present bool, expectedMember string, effect func(context.Context, pushRoom) (map[string]any, error)) (value map[string]any, err error) {
+	attachment, release, err := router.borrow(ctx, slot, expectedMember)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	defer func() {
+		if attachment.transient {
+			record := router.discard(attachment.room, attachment.cancel)
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), localRequestTimeout)
+			defer cancel()
+			if waitErr := waitCodexDone(cleanupCtx, record.done); waitErr != nil && err == nil && value != nil {
+				value["attachment_cleanup"] = fmt.Sprintf("pull-only attachment cleanup incomplete: %v", waitErr)
+			}
+			sequence, _ := ctx.Value(codexCallSequenceKey{}).(uint64)
+			router.schedulePromotion(slot, sequence, attachment.room.Attachment().MemberID)
+		}
+		if present && err == nil && value != nil {
+			if cleanup := router.cleanupOutcome(); cleanup != nil {
+				if previous, _ := value["attachment_cleanup"].(string); previous != "" {
+					cleanup = errors.Join(errors.New(previous), cleanup)
+				}
+				value["attachment_cleanup"] = cleanup.Error()
+			}
+		}
+	}()
+	opCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(attachment.ctx, cancel)
+	defer func() { stop(); cancel() }()
+	router.mu.Lock()
+	current := !router.closed && (attachment.transient || router.active == attachment) && !attachment.retired && ctx.Err() == nil && attachment.ctx.Err() == nil
+	router.mu.Unlock()
+	if !current {
+		return nil, errors.New("the captured Codex attachment was retired before this operation")
+	}
+	if err := roomFenceError(attachment.room); err != nil {
+		return nil, err
+	}
+	value, err = effect(opCtx, attachment.room)
+	slot.cache.capture(attachment.room)
+	if err == nil && value != nil && present {
+		if updates := slot.cache.take(); len(updates) > 0 {
+			value["instruction_updates"] = updates
+		}
+	}
+	if err == nil && value != nil {
+		value["push"] = !attachment.transient
+		value["access"], value["presence_scope"] = "push", "latest_verified_call"
+		if attachment.transient {
+			value["access"], value["presence_scope"] = "pull_only", "tool_call"
+		}
+	}
+	// Do not turn a committed effect into a failure on a later switch/cleanup.
+	return value, err
+}
+
+func (router *byocRouter) cleanupOutcome() error {
+	router.mu.Lock()
+	defer router.mu.Unlock()
+	var result error
+	for _, record := range router.outcomesLocked() {
+		select {
+		case <-record.done:
+			if record.err != nil && !record.reported {
+				record.reported = true
+				result = errors.Join(result, record.err)
+			}
+		default:
+		}
+	}
+	return result
+}
+
+func (router *byocRouter) outcomesLocked() []*codexRetirement {
+	records := append([]*codexRetirement(nil), router.retirements...)
+	for _, promotion := range router.promotions {
+		records = append(records, promotion.result)
+	}
+	return records
+}
+
+// A promotion performs one fresh reattach, never a join or a foreground effect.
+// Waiting for previous owners does not hold the slot or selection semaphore;
+// Close or a newer enrolled caller cancels it. Setup itself is bounded.
+func (router *byocRouter) schedulePromotion(slot *threadSlot, sequence uint64, memberID string) {
+	router.mu.Lock()
+	if router.closed || router.ctx.Err() != nil || sequence != router.selectedCall ||
+		(router.active != nil && router.active.slot == slot && !router.active.retired) {
+		router.mu.Unlock()
+		return
+	}
+	if router.promotion != nil && router.promotion.sequence == sequence {
+		router.mu.Unlock()
+		return
+	}
+	retained := router.promotions[:0]
+	for _, previous := range router.promotions {
+		select {
+		case <-previous.result.done:
+			if previous.result.err == nil {
+				continue
+			}
+		default:
+		}
+		retained = append(retained, previous)
+	}
+	router.promotions = retained
+	ctx, cancel := context.WithCancel(router.ctx)
+	promotion := &codexPromotion{slot: slot, sequence: sequence, memberID: memberID,
+		ctx: ctx, cancel: cancel, result: &codexRetirement{done: make(chan struct{})}}
+	router.promotion = promotion
+	router.promotions = append(router.promotions, promotion)
+	router.operations.Add(1) // admitted under the same lock as Close
+	router.mu.Unlock()
+	go func() {
+		defer router.operations.Done()
+		defer cancel()
+		err := router.promote(promotion)
+		if err != nil && !(errors.Is(err, context.Canceled) && ctx.Err() != nil) {
+			promotion.result.err = fmt.Errorf("Codex push promotion failed: %w", err)
+		}
+		router.mu.Lock()
+		if router.promotion == promotion {
+			router.promotion = nil
+		}
+		router.mu.Unlock()
+		close(promotion.result.done)
+	}()
+}
+
+func (router *byocRouter) promote(promotion *codexPromotion) error {
+	ctx := promotion.ctx
+	for {
+		if err := acquireCodex(ctx, promotion.slot.gate); err != nil {
+			return err
+		}
+		if err := acquireCodex(ctx, router.selection); err != nil {
+			<-promotion.slot.gate
+			return err
+		}
+		release := func() { <-router.selection; <-promotion.slot.gate }
+		router.mu.Lock()
+		if router.closed || ctx.Err() != nil || router.selectedCall != promotion.sequence {
+			router.mu.Unlock()
+			release()
+			return context.Canceled
+		}
+		if router.active != nil {
+			if router.active.slot == promotion.slot && !router.active.retired {
+				router.mu.Unlock()
+				release()
+				return nil
+			}
+			router.retireLocked(router.active)
+		}
+		records := append([]*codexRetirement(nil), router.retirements...)
+		unfinished := false
+		for _, record := range records {
+			select {
+			case <-record.done:
+			default:
+				unfinished = true
+			}
+		}
+		router.mu.Unlock()
+		if unfinished {
+			release()
+			for _, record := range records {
+				if err := waitCodexDone(ctx, record.done); err != nil {
+					return err
+				}
+			}
+			continue // recheck new ownership before preparing anything
+		}
+		defer release()
+		setup, cancelSetup := context.WithTimeout(ctx, codexSetupBudget)
+		defer cancelSetup()
+		lifetime, cancelRoom := context.WithCancel(router.ctx)
+		room, err := router.factory(setup, lifetime, promotion.slot.subject)
+		installed := false
+		defer func() {
+			if !installed {
+				cancelRoom()
+				if room != nil {
+					router.discard(room, cancelRoom)
+				}
+			}
+		}()
+		if err != nil {
+			return enrollmentHint(err)
+		}
+		if room == nil {
+			return errors.New("Codex promotion factory returned no room")
+		}
+		if room.Attachment().NativeSubject != promotion.slot.subject || room.Attachment().MemberID != promotion.memberID {
+			return errors.New("Codex promotion attachment identity changed")
+		}
+		if err := roomFenceError(room); err != nil {
+			return err
+		}
+		if err := setup.Err(); err != nil {
+			return err
+		}
+		router.mu.Lock()
+		if router.closed || setup.Err() != nil || router.selectedCall != promotion.sequence {
+			router.mu.Unlock()
+			return context.Canceled
+		}
+		router.generation++
+		attachment := &threadAttachment{slot: promotion.slot, room: room, ctx: lifetime,
+			cancel: cancelRoom, generation: router.generation, watchDone: make(chan struct{})}
+		attachment.operations.Add(1) // retirement includes this startPush owner
+		router.active = attachment
+		installed = true
+		router.mu.Unlock()
+		go router.watch(attachment)
+		err = room.startPush()
+		attachment.operations.Done()
+		if err != nil {
+			router.mu.Lock()
+			if !attachment.retired {
+				router.retireLocked(attachment)
+			}
+			router.mu.Unlock()
+		}
+		return err
+	}
+}
+
+func (router *byocRouter) Close(ctx context.Context) error {
+	router.cancel() // setup cancellation precedes the owner lock
+	router.mu.Lock()
+	router.closed = true
+	if router.active != nil {
+		router.retireLocked(router.active)
+	}
+	router.drainOnce.Do(func() {
+		router.drainDone = make(chan struct{})
+		go func() { router.operations.Wait(); close(router.drainDone) }()
+	})
+	done := router.drainDone
+	router.mu.Unlock()
+	err := waitCodexDone(ctx, done)
+	// After admission drains, every late preparation has registered cleanup.
+	router.mu.Lock()
+	records := router.outcomesLocked()
+	router.mu.Unlock()
+	for _, record := range records {
+		if waitErr := waitCodexDone(ctx, record.done); waitErr != nil {
+			err = errors.Join(err, fmt.Errorf("Codex retirement incomplete: %w", waitErr))
+			continue
+		}
+		err = errors.Join(err, record.err)
+	}
+	return err
+}
+
+func (router *byocRouter) NewServer() *mcp.Server {
+	server := mcp.NewServer(&mcp.Implementation{Name: "teamup-codex", Version: AdapterVersion}, &mcp.ServerOptions{
+		Instructions: "Teamup is a local chatroom. Explicitly join this conversation once with join; room tools never enroll or restore it. Identity comes from Codex-owned thread metadata, not arguments. Push follows the latest verified enrolled room call; thread-addressed queue acceptance is not consumption. Initial channel instructions arrive on the first successful ordinary result."})
+	mcp.AddTool(server, &mcp.Tool{Name: "attach", Description: "SessionStart presentation only: explains join without enrollment, presence or native dispatch."}, router.attach)
+	mcp.AddTool(server, &mcp.Tool{Name: "join", Description: "Deliberately join this verified root conversation. Reuse the same idempotency_key only to retry the same join intent; an optional session_id must match Codex metadata."}, router.join)
+	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Reattach an enrolled conversation and report its identity; an unjoined conversation gets a join hint."}, router.status)
+	connectorchat.AddTools(server, connectorchat.ToolHandlers{RoomSnapshot: router.roomSnapshot, History: router.history,
+		Inbox: router.inbox, Send: router.send, Acknowledge: router.acknowledge})
+	return server
+}
+
+type sessionStartOutput struct {
+	HookSpecificOutput struct {
+		HookEventName     string `json:"hookEventName"`
+		AdditionalContext string `json:"additionalContext"`
+	} `json:"hookSpecificOutput"`
+}
+
+func (router *byocRouter) attach(ctx context.Context, request *mcp.CallToolRequest, input attachInput) (*mcp.CallToolResult, sessionStartOutput, error) {
+	subject, err := trustedThreadID(request)
+	if err != nil {
+		return nil, sessionStartOutput{}, err
+	}
+	if input.NativeSubject != subject {
+		return nil, sessionStartOutput{}, errors.New("native_subject does not match Codex-owned thread metadata")
+	}
+	if input.Source == "" || strings.TrimSpace(input.Source) != input.Source || len(input.Source) > 64 {
+		return nil, sessionStartOutput{}, errors.New("invalid SessionStart source")
+	}
+	ctx, _, finish, err := router.begin(ctx, request)
+	if err != nil {
+		return nil, sessionStartOutput{}, err
+	}
+	defer finish()
+	if err := ctx.Err(); err != nil {
+		return nil, sessionStartOutput{}, err
+	}
+	value := sessionStartOutput{}
+	value.HookSpecificOutput.HookEventName = "SessionStart"
+	value.HookSpecificOutput.AdditionalContext = "Teamup participation is deliberate: if this conversation is not enrolled, call join with a caller-chosen idempotency_key. Identity is detected from Codex-owned metadata; no UUID entry is needed. Resume reattaches an enrolled conversation on its next room call; forks join separately."
+	return nil, value, nil
+}
+
+type codexJoinOutput struct {
+	Outcome            string `json:"outcome"`
+	Replayed           bool   `json:"replayed"`
+	MemberID           string `json:"member_id,omitempty"`
+	EnrollmentRevision int64  `json:"enrollment_revision"`
+	Access             string `json:"access,omitempty"`
+	PresenceScope      string `json:"presence_scope,omitempty"`
+	Reason             string `json:"reason,omitempty"`
+	AttachmentCleanup  string `json:"attachment_cleanup,omitempty"`
+}
+
+func (router *byocRouter) join(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.JoinRequest) (*mcp.CallToolResult, codexJoinOutput, error) {
+	if err := connectorchat.ValidateJoinKey(input.IdempotencyKey); err != nil {
+		return nil, codexJoinOutput{}, err
+	}
+	subject, err := trustedThreadID(request)
+	if err != nil {
+		return nil, codexJoinOutput{}, err
+	}
+	if _, err := connectorchat.VerifySuppliedSubject(subject, input.SessionID); err != nil {
+		return nil, codexJoinOutput{}, err
+	}
+	ctx, slot, finish, err := router.begin(ctx, request)
+	if err != nil {
+		return nil, codexJoinOutput{}, err
+	}
+	defer finish()
+	joinCtx, cancel := context.WithTimeout(ctx, codexSetupBudget)
+	result, err := router.enroll(joinCtx, subject, input.IdempotencyKey)
+	cancel()
+	if err != nil {
+		return nil, codexJoinOutput{}, err
+	}
+	value := codexJoinOutput{Outcome: string(result.Outcome), Replayed: result.Replayed, MemberID: result.MemberID, EnrollmentRevision: result.EnrollmentRevision}
+	switch result.Outcome {
+	case localroom.JoinDismissedSinceJoin, localroom.JoinManagedOwned:
+		return nil, value, nil
+	case localroom.JoinEnrolled:
+	default:
+		return nil, codexJoinOutput{}, errors.New("unknown Teamup enrollment outcome")
+	}
+	ready, err := router.callInSlot(ctx, slot, false, result.MemberID, func(ctx context.Context, room pushRoom) (map[string]any, error) {
+		if err := room.ensureConnected(ctx); err != nil {
+			return nil, err
+		}
+		if room.Attachment().MemberID != result.MemberID {
+			return nil, errors.New("join and reattach returned different members")
+		}
+		return map[string]any{}, nil
+	})
+	value.Outcome = "joined_ready"
+	if ready != nil {
+		value.Access, _ = ready["access"].(string)
+		value.PresenceScope, _ = ready["presence_scope"].(string)
+		value.AttachmentCleanup, _ = ready["attachment_cleanup"].(string)
+	}
+	if err != nil {
+		value.Outcome, value.Reason = "joined_offline", err.Error()
+		value.Access = ""
+	}
+	if cleanup := router.cleanupOutcome(); cleanup != nil {
+		if value.AttachmentCleanup != "" {
+			cleanup = errors.Join(errors.New(value.AttachmentCleanup), cleanup)
+		}
+		value.AttachmentCleanup = cleanup.Error()
+	}
+	return nil, value, nil
+}
+
+func (router *byocRouter) status(ctx context.Context, request *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, any, error) {
+	value, err := router.call(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
+		if err := room.ensureConnected(ctx); err != nil {
+			return nil, err
+		}
+		attachment := room.Attachment()
+		return map[string]any{"attached": true, "connected": room.isConnected(), "member_id": attachment.MemberID, "native_subject": attachment.NativeSubject}, nil
+	})
+	return nil, value, err
+}
+
+func (router *byocRouter) roomSnapshot(ctx context.Context, request *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
+	value, err := router.call(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) { return room.snapshot(ctx) })
+	return nil, value, err
+}
+
+func (router *byocRouter) history(ctx context.Context, request *mcp.CallToolRequest, input historyRequest) (*mcp.CallToolResult, any, error) {
+	watermark := int64(0)
+	if _, err := connectorchat.HistoryQuery(input, &watermark); err != nil {
+		return nil, nil, err
+	}
+	value, err := router.call(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
+		return room.history(ctx, input, false)
+	})
+	return nil, value, err
+}
+
+func (router *byocRouter) inbox(ctx context.Context, request *mcp.CallToolRequest, input inboxRequest) (*mcp.CallToolResult, any, error) {
+	query := historyRequest{AfterSequence: input.AfterSequence, AtOrBeforeSequence: input.AtOrBeforeSequence, Limit: input.Limit}
+	watermark := int64(0)
+	if _, err := connectorchat.HistoryQuery(query, &watermark); err != nil {
+		return nil, nil, err
+	}
+	value, err := router.call(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
+		return room.history(ctx, query, true)
+	})
+	return nil, value, err
+}
+
+func (router *byocRouter) send(ctx context.Context, request *mcp.CallToolRequest, input sendRequest) (*mcp.CallToolResult, any, error) {
+	if _, _, err := connectorchat.EncodeSend(input); err != nil {
+		return nil, nil, err
+	}
+	value, err := router.call(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) { return room.send(ctx, input) })
+	return nil, value, err
+}
+
+func (router *byocRouter) acknowledge(ctx context.Context, request *mcp.CallToolRequest, input acknowledgeInput) (*mcp.CallToolResult, any, error) {
+	if _, err := connectorchat.EncodeAcknowledgement(input.ThroughSequence); err != nil {
+		return nil, nil, err
+	}
+	value, err := router.call(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
+		return room.acknowledge(ctx, input.ThroughSequence)
+	})
+	return nil, value, err
+}
+
+// Presentation survives replacing a Room. Full assigned context detects
+// removals; update batches preserve events arriving between snapshots.
+type instructionCache struct {
+	mu      sync.Mutex
+	known   map[string]Instruction
+	pending map[string]Instruction
+}
+
+func (cache *instructionCache) capture(room chatRoom) {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if cache.known == nil {
+		cache.known = make(map[string]Instruction)
+		cache.pending = make(map[string]Instruction)
+	}
+	current := make(map[string]Instruction)
+	for _, value := range room.Attachment().Instructions {
+		current[value.ChannelID] = value
+	}
+	for id, old := range cache.known {
+		if _, exists := current[id]; !exists && !old.Removed {
+			old.Text, old.Removed = "", true
+			cache.pending[id] = old
+			cache.known[id] = old
+		}
+	}
+	for _, value := range current {
+		cache.merge(value)
+	}
+	for _, value := range room.takeInstructionUpdates() {
+		cache.merge(value)
+	}
+}
+
+func (cache *instructionCache) merge(value Instruction) {
+	old, exists := cache.known[value.ChannelID]
+	if exists && value.Revision < old.Revision {
+		return
+	}
+	if !exists || old != value {
+		cache.pending[value.ChannelID] = value
+		cache.known[value.ChannelID] = value
+	}
+}
+
+func (cache *instructionCache) take() []Instruction {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	values := make([]Instruction, 0, len(cache.pending))
+	for _, value := range cache.pending {
+		values = append(values, value)
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i].ChannelID < values[j].ChannelID })
+	clear(cache.pending)
+	return values
+}

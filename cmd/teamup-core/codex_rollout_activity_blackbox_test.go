@@ -59,6 +59,7 @@ func TestCodexBYOCActivityFollowsNativeRolloutBlackBox(t *testing.T) {
 		encoded, _ := json.Marshal(result)
 		t.Fatalf("attach failed: err=%v result=%s", err, encoded)
 	}
+	joinCodexMCP(t, session, threadID, "rollout-join")
 
 	waitStatus := func(want string) {
 		t.Helper()

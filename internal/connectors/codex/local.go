@@ -67,6 +67,8 @@ type localRoom struct {
 	cleanupResult       error
 	drainOnce           sync.Once
 	drainDone           chan struct{}
+	deferPush           bool // router preparation: attach without a native pump
+	pushStarted         bool
 	// Per-room dependency, populated before use. Tests can exercise bootstrap
 	// races without replacing a process-global runtime discovery function.
 	bootstrapSession func(context.Context) (*http.Client, bootstrapResponse, error)
@@ -95,6 +97,27 @@ func newLocalRoom(parent context.Context, subject, codexBinary, expectedRoomID s
 		AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 		DisplayPrefix: "Codex", Description: "Codex BYOC conversation",
 	}, expectedRoomID)
+}
+
+func codexBYOCProfile() connectorchat.Profile {
+	return connectorchat.Profile{AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
+		DisplayPrefix: "Codex", Description: "Codex BYOC conversation"}
+}
+
+// Setup is request-bounded; the resulting room belongs to the router lifetime,
+// not the request that prepared it. No native input can run before startPush.
+func newPreparedRoom(setup, lifetime context.Context, subject, codexBinary, expectedRoomID string) (pushRoom, error) {
+	resolved, err := exec.LookPath(codexBinary)
+	if err != nil {
+		return nil, fmt.Errorf("locate Codex queue executable: %w", err)
+	}
+	roomCtx, cancel := context.WithCancel(lifetime)
+	room := &localRoom{ctx: roomCtx, cancel: cancel, subject: subject, bootstrapProfile: codexBYOCProfile(),
+		codexBinary: resolved, expectedRoomID: expectedRoomID, fenced: make(chan struct{}), deferPush: true}
+	if err := room.initializeWithSetup(setup, roomCtx); err != nil {
+		return nil, err
+	}
+	return room, nil
 }
 
 func newLocalRoomWithManagedDriverAndProfile(parent context.Context, subject, codexBinary string, driver ManagedDriver, profile connectorchat.Profile) (Room, error) {
@@ -130,7 +153,11 @@ func newLocalRoomWithManagedDriverAndProfileAndRoom(parent context.Context, subj
 }
 
 func (room *localRoom) initialize(roomCtx context.Context) error {
-	if err := room.establish(roomCtx, 0, false); err != nil {
+	return room.initializeWithSetup(roomCtx, roomCtx)
+}
+
+func (room *localRoom) initializeWithSetup(setup, roomCtx context.Context) error {
+	if err := room.establish(setup, 0, false); err != nil {
 		room.cancel()
 		return err
 	}
@@ -139,7 +166,7 @@ func (room *localRoom) initialize(roomCtx context.Context) error {
 		room.mu.Unlock()
 		return room.closedErr()
 	}
-	room.group.Add(3)
+	room.group.Add(2)
 	room.mu.Unlock()
 	go func() {
 		defer room.group.Done()
@@ -147,12 +174,30 @@ func (room *localRoom) initialize(roomCtx context.Context) error {
 	}()
 	go func() {
 		defer room.group.Done()
-		room.deliveries(roomCtx)
-	}()
-	go func() {
-		defer room.group.Done()
 		room.events(roomCtx)
 	}()
+	if !room.deferPush {
+		return room.startPush()
+	}
+	return nil
+}
+
+// The same lock admits pump ownership and decides the permanent fence. A late
+// start after Close can never add a worker or resurrect a native input owner.
+func (room *localRoom) startPush() error {
+	room.mu.Lock()
+	if room.closed {
+		room.mu.Unlock()
+		return room.closedErr()
+	}
+	if room.pushStarted {
+		room.mu.Unlock()
+		return nil
+	}
+	room.pushStarted = true
+	room.group.Add(1)
+	room.mu.Unlock()
+	go func() { defer room.group.Done(); room.deliveries(room.ctx) }()
 	return nil
 }
 
@@ -194,8 +239,9 @@ func bootstrapLocalSession(parent context.Context, subject string, profile conne
 		return nil, bootstrapResponse{}, err
 	}
 	if response.SessionHandle == "" || response.Member.ID == "" {
-		transport.CloseIdleConnections()
-		return nil, bootstrapResponse{}, errors.New("incomplete Teamup agent bootstrap response")
+		// A known handle is ours to clean even if the response is malformed.
+		cleanup := (&localRoom{}).closeSession(client, response.SessionHandle)
+		return nil, bootstrapResponse{}, errors.Join(errors.New("incomplete Teamup agent bootstrap response"), cleanup)
 	}
 	return client, response, nil
 }
@@ -219,6 +265,11 @@ func verifyCodexRoomIntent(ctx context.Context, expectedRoomID string) error {
 }
 
 func (room *localRoom) establish(ctx context.Context, observedGeneration uint64, throttle bool) error {
+	if room.deferPush {
+		var cancelBudget context.CancelFunc
+		ctx, cancelBudget = context.WithTimeout(ctx, codexSetupBudget)
+		defer cancelBudget()
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if room.ctx != nil {
@@ -241,6 +292,11 @@ func (room *localRoom) establish(ctx context.Context, observedGeneration uint64,
 	bootstrap := room.bootstrapSession
 	if bootstrap == nil {
 		bootstrap = func(ctx context.Context) (*http.Client, bootstrapResponse, error) {
+			if room.deferPush {
+				return bootstrapWithStoppingRetry(ctx, func(ctx context.Context) (*http.Client, bootstrapResponse, error) {
+					return bootstrapLocalSession(ctx, room.subject, room.bootstrapProfile, room.expectedRoomID, room.managedContext)
+				})
+			}
 			return bootstrapLocalSession(ctx, room.subject, room.bootstrapProfile, room.expectedRoomID, room.managedContext)
 		}
 	}

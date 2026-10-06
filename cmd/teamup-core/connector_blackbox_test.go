@@ -93,6 +93,15 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		encoded, _ := json.Marshal(result)
 		t.Fatalf("real API attach failed: err=%v result=%s", err, encoded)
 	}
+	beforeJoin := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	if strings.Contains(beforeJoin, "Codex "+threadID[:8]) {
+		t.Fatalf("SessionStart enrolled a member: %s", beforeJoin)
+	}
+	unjoined, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{}})
+	if err != nil || !unjoined.IsError {
+		t.Fatalf("unjoined status: %v %+v", err, unjoined)
+	}
+	joinCodexMCP(t, session, threadID, "blackbox-join")
 	membersOutput := harness.mustRun(t, projectPath, "chat", "members", "--json")
 	var membersEnvelope struct {
 		Members []struct {
@@ -190,8 +199,14 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		secondAttachJSON, _ = json.Marshal(secondAttach.StructuredContent)
 	}
 	if err != nil || secondAttach == nil || secondAttach.IsError ||
-		!bytes.Contains(secondAttachJSON, []byte("Review changes before reporting completion.")) {
-		t.Fatalf("second thread did not receive its current instruction: err=%v result=%s", err, secondAttachJSON)
+		!bytes.Contains(secondAttachJSON, []byte("hookSpecificOutput")) {
+		t.Fatalf("second thread hook JSON invalid: err=%v result=%s", err, secondAttachJSON)
+	}
+	joinCodexMCP(t, secondSession, secondThreadID, "second-join")
+	secondStatus, err := secondSession.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Meta: mcp.Meta{"threadId": secondThreadID}, Arguments: map[string]any{}})
+	secondStatusJSON, _ := json.Marshal(secondStatus)
+	if err != nil || secondStatus.IsError || !bytes.Contains(secondStatusJSON, []byte("Review changes before reporting completion.")) {
+		t.Fatalf("second thread lost instructions: %v %s", err, secondStatusJSON)
 	}
 	twoMembers := harness.mustRun(t, projectPath, "chat", "members", "--json")
 	if !strings.Contains(twoMembers, "Codex "+threadID[:8]) || !strings.Contains(twoMembers, "Codex "+secondThreadID[:8]) {
@@ -335,6 +350,26 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	uninstalled := harness.mustRun(t, projectPath, "connector", "codex", "uninstall")
 	if !strings.Contains(uninstalled, "Codex connector uninstalled") {
 		t.Fatalf("uninstall output missing: %s", uninstalled)
+	}
+}
+
+func joinCodexMCP(t *testing.T, client *mcp.ClientSession, subject, key string) {
+	t.Helper()
+	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "join", Meta: mcp.Meta{"threadId": subject}, Arguments: map[string]any{"idempotency_key": key}})
+	if err != nil || result == nil || result.IsError {
+		t.Fatalf("explicit Codex join: %v %+v", err, result)
+	}
+	data, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var value struct {
+		Outcome       string `json:"outcome"`
+		Access        string `json:"access"`
+		PresenceScope string `json:"presence_scope"`
+	}
+	if err := json.Unmarshal(data, &value); err != nil || value.Outcome != "joined_ready" || value.Access != "push" || value.PresenceScope != "latest_verified_call" {
+		t.Fatalf("join not ready: %s %v", data, err)
 	}
 }
 

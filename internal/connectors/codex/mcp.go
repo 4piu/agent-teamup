@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -376,18 +377,21 @@ func RunMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, codexBinary,
 	if err := verifyCodexRoomIntent(ctx, expectedRoomID); err != nil {
 		return err
 	}
-	connector := newValidatedConnector(ctx, validateCodexRootThread, func(ctx context.Context, subject string) (Room, error) {
-		return newLocalRoom(ctx, subject, codexBinary, expectedRoomID)
-	})
+	router := newBYOCRouter(ctx, validateCodexRootThread,
+		func(setup, lifetime context.Context, subject string) (pushRoom, error) {
+			return newPreparedRoom(setup, lifetime, subject, codexBinary, expectedRoomID)
+		}, func(ctx context.Context, subject, key string) (localroom.JoinResult, error) {
+			return enrollCodex(ctx, subject, key, expectedRoomID)
+		})
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), localRequestTimeout)
 		defer cancel()
-		_ = connector.Close(closeCtx)
+		_ = router.Close(closeCtx)
 	}()
 	transport := &mcp.IOTransport{
 		Reader: io.NopCloser(stdin), Writer: nopWriteCloser{stdout}, MaxLineLength: 1 << 20,
 	}
-	return connector.NewServer().Run(ctx, transport)
+	return router.NewServer().Run(ctx, transport)
 }
 
 // RunManagedMCP serves a manager-owned Codex connector with an additional
