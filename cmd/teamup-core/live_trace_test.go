@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -368,4 +369,141 @@ func summarizeOpenCodeEvents(output []byte) string {
 		summary.WriteString(line + "\n")
 	}
 	return summary.String()
+}
+
+// readInputReceiptForDelivery reads, read-only, the finish receipt of the
+// native input that currently carries one delivery. It is private-room
+// evidence; the public delivery view does not retain the native route.
+func readInputReceiptForDelivery(t *testing.T, projectPath, deliveryID string) []byte {
+	t.Helper()
+	database, err := sql.Open("sqlite", "file:"+filepath.Join(projectPath, ".teamup", "data", "room.sqlite3")+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	receipt, err := currentInputReceipt(ctx, database, deliveryID)
+	if err != nil {
+		t.Fatalf("read the input receipt for delivery %s: %v", deliveryID, err)
+	}
+	return receipt
+}
+
+// currentInputReceipt selects the receipt of the delivery's current input,
+// never an earlier input it was handed back from, and requires that input to
+// be associated with the delivery. A missing current input or receipt fails
+// closed.
+func currentInputReceipt(ctx context.Context, database *sql.DB, deliveryID string) ([]byte, error) {
+	var receipt sql.NullString
+	err := database.QueryRowContext(ctx, `SELECT i.receipt_json FROM deliveries d
+		JOIN delivery_inputs i ON i.input_id = d.current_input_id
+		JOIN delivery_input_deliveries a ON a.input_id = i.input_id AND a.delivery_id = d.delivery_id
+		WHERE d.delivery_id = ?`, deliveryID).Scan(&receipt)
+	if err != nil {
+		return nil, err
+	}
+	if !receipt.Valid || receipt.String == "" {
+		return nil, fmt.Errorf("the current input of delivery %s has no receipt", deliveryID)
+	}
+	return []byte(receipt.String), nil
+}
+
+// checkAppliedSteerReceipt accepts only a receipt for an applied native
+// steer: the OpenCode bridge records boundary "steered" (or
+// "interrupted_and_accepted") with an applied priority result only after
+// OpenCode reported inbox.delivered for the exact native message. A queue
+// route, an unknown outcome, or a missing receipt is not steer evidence.
+func checkAppliedSteerReceipt(receipt []byte) error {
+	var decoded struct {
+		Outcome           string  `json:"outcome"`
+		Boundary          string  `json:"boundary"`
+		NativeCorrelation *string `json:"native_correlation"`
+		PriorityResult    *struct {
+			Action  string `json:"action"`
+			Outcome string `json:"outcome"`
+		} `json:"priority_result"`
+	}
+	if len(receipt) == 0 || json.Unmarshal(receipt, &decoded) != nil {
+		return fmt.Errorf("no decodable input receipt: %q", receipt)
+	}
+	steered := decoded.Boundary == "steered" && decoded.PriorityResult != nil && decoded.PriorityResult.Action == "steer"
+	interrupted := decoded.Boundary == "interrupted_and_accepted" && decoded.PriorityResult != nil && decoded.PriorityResult.Action == "interrupt"
+	if decoded.Outcome != "succeeded" || !(steered || interrupted) || decoded.PriorityResult.Outcome != "applied" ||
+		decoded.NativeCorrelation == nil || !strings.HasPrefix(*decoded.NativeCorrelation, "msg_") {
+		return fmt.Errorf("the input receipt is not an applied native steer: %s", receipt)
+	}
+	return nil
+}
+
+// errCreateRejected marks a create the server definitely rejected, so no
+// session can exist. Any other create failure without a session ID is
+// ambiguous.
+var errCreateRejected = errors.New("create definitely rejected")
+
+// createOwnedSession creates one native session and admits it to owned
+// cleanup before any check of it runs, so a failed check never leaks it. A
+// create that fails without a recoverable ID, and is not a definite
+// rejection, may have created a session nobody owns: unknown is called so
+// the caller can keep its evidence instead of claiming a clean teardown.
+func createOwnedSession(create func() (string, error), own func(string), unknown func(error), check func(string) error) (string, error) {
+	id, err := create()
+	if id != "" {
+		own(id)
+	} else if err != nil && !errors.Is(err, errCreateRejected) {
+		unknown(err)
+	}
+	if err != nil {
+		return id, err
+	}
+	return id, check(id)
+}
+
+// checkOpenCodeSessionModel validates one GET /api/session/<id> response.
+func checkOpenCodeSessionModel(status int, body []byte, sessionID, providerID, modelID string) error {
+	var session struct {
+		Data struct {
+			ID    string `json:"id"`
+			Model *struct {
+				ID         string `json:"id"`
+				ProviderID string `json:"providerID"`
+			} `json:"model"`
+		} `json:"data"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &session) != nil || session.Data.ID != sessionID ||
+		session.Data.Model == nil || session.Data.Model.ProviderID != providerID || session.Data.Model.ID != modelID {
+		return fmt.Errorf("OpenCode session %s does not record model %s/%s: status=%d %.2000s", sessionID, providerID, modelID, status, body)
+	}
+	return nil
+}
+
+// checkOpenCodeTurnsModel validates one GET /api/session/<id>/message
+// response: at least one assistant turn, and every one on the pinned model.
+func checkOpenCodeTurnsModel(status int, body []byte, providerID, modelID string) error {
+	var page struct {
+		Data []struct {
+			Type  string `json:"type"`
+			Model *struct {
+				ID         string `json:"id"`
+				ProviderID string `json:"providerID"`
+			} `json:"model"`
+		} `json:"data"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &page) != nil {
+		return fmt.Errorf("read OpenCode session messages: status=%d %.2000s", status, body)
+	}
+	turns := 0
+	for _, message := range page.Data {
+		if message.Type != "assistant" {
+			continue
+		}
+		turns++
+		if message.Model == nil || message.Model.ProviderID != providerID || message.Model.ID != modelID {
+			return fmt.Errorf("an OpenCode turn ran on %+v, not %s/%s: %.2000s", message.Model, providerID, modelID, body)
+		}
+	}
+	if turns == 0 {
+		return fmt.Errorf("OpenCode session recorded no assistant turn: %.2000s", body)
+	}
+	return nil
 }

@@ -3,7 +3,10 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -289,6 +292,158 @@ func TestSummarizeOpenCodeEventsShowsNestedCalls(t *testing.T) {
 	for _, want := range []string{"7 tool_use execute completed [teamup.join:completed]", "[undecodable 8 bytes]", "8 error {\"type\":\"provider.no-route\"}"} {
 		if !strings.Contains(summary, want) {
 			t.Fatalf("summary lacks %q:\n%s", want, summary)
+		}
+	}
+}
+
+// Only a retained receipt for an applied native steer establishes steer
+// application; a queue route for a priority input, an unknown outcome, or a
+// missing receipt cannot.
+func TestAppliedSteerReceiptRejectsQueueRoutes(t *testing.T) {
+	for _, good := range []string{
+		`{"outcome":"succeeded","boundary":"steered","native_correlation":"msg_teamup_1","priority_result":{"action":"steer","outcome":"applied"}}`,
+		`{"outcome":"succeeded","boundary":"interrupted_and_accepted","native_correlation":"msg_teamup_1","priority_result":{"action":"interrupt","outcome":"applied"}}`,
+	} {
+		if err := checkAppliedSteerReceipt([]byte(good)); err != nil {
+			t.Fatalf("applied steer rejected: %v", err)
+		}
+	}
+	for name, bad := range map[string]string{
+		"queued priority":    `{"outcome":"succeeded","boundary":"native_queue","native_correlation":"msg_teamup_1","priority_result":{"action":"none","outcome":"not_attempted"}}`,
+		"steer not applied":  `{"outcome":"succeeded","boundary":"native_queue","native_correlation":"msg_teamup_1","priority_result":{"action":"steer","outcome":"not_applied"}}`,
+		"unknown steer":      `{"outcome":"outcome_unknown","boundary":"unknown","native_correlation":"msg_teamup_1","priority_result":{"action":"steer","outcome":"unknown"}}`,
+		"no correlation":     `{"outcome":"succeeded","boundary":"steered","priority_result":{"action":"steer","outcome":"applied"}}`,
+		"mismatched action":  `{"outcome":"succeeded","boundary":"steered","native_correlation":"msg_teamup_1","priority_result":{"action":"interrupt","outcome":"applied"}}`,
+		"no priority result": `{"outcome":"succeeded","boundary":"steered","native_correlation":"msg_teamup_1"}`,
+		"missing receipt":    ``,
+		"malformed receipt":  `{"outcome":`,
+	} {
+		if err := checkAppliedSteerReceipt([]byte(bad)); err == nil {
+			t.Fatalf("%s established steer application", name)
+		}
+	}
+}
+
+// A created session is admitted to cleanup before its model is checked, so
+// a wrong model, a failed GET, or a create error that still names a session
+// never leaks it; an ambiguous create without an ID reports unknown
+// ownership, while a definite rejection does not.
+func TestCreateOwnedSessionOwnsBeforeChecking(t *testing.T) {
+	for name, outcome := range map[string]struct {
+		createErr, checkErr error
+		id                  string
+	}{
+		"wrong model":          {checkErr: errors.New("model mismatch"), id: "ses_a"},
+		"GET failure":          {checkErr: errors.New("connection refused"), id: "ses_b"},
+		"create error with id": {createErr: errors.New("status 500"), id: "ses_c"},
+	} {
+		var owned []string
+		checked := false
+		_, err := createOwnedSession(func() (string, error) { return outcome.id, outcome.createErr },
+			func(id string) { owned = append(owned, id) },
+			func(error) { t.Fatalf("%s: a create with an ID reported unknown ownership", name) },
+			func(id string) error {
+				if len(owned) != 1 || owned[0] != id {
+					t.Fatalf("%s: checked %s before owning it (owned=%v)", name, id, owned)
+				}
+				checked = true
+				return outcome.checkErr
+			})
+		if err == nil || len(owned) != 1 || owned[0] != outcome.id {
+			t.Fatalf("%s: err=%v owned=%v", name, err, owned)
+		}
+		if outcome.createErr != nil && checked {
+			t.Fatalf("%s: a failed create was checked", name)
+		}
+	}
+	for name, createErr := range map[string]error{
+		"transport uncertainty": errors.New("connection reset"),
+		"success without an ID": errors.New("status=200 body={\"data\":"),
+		"server error":          errors.New("status=503"),
+	} {
+		var unknown []error
+		_, err := createOwnedSession(func() (string, error) { return "", createErr },
+			func(id string) { t.Fatalf("%s: owned %q", name, id) },
+			func(err error) { unknown = append(unknown, err) },
+			func(string) error { t.Fatalf("%s: checked", name); return nil })
+		if err == nil || len(unknown) != 1 {
+			t.Fatalf("%s: ambiguous create not reported: err=%v unknown=%v", name, err, unknown)
+		}
+	}
+	rejected := fmt.Errorf("%w: status=400", errCreateRejected)
+	if _, err := createOwnedSession(func() (string, error) { return "", rejected },
+		func(id string) { t.Fatalf("a rejected create owned %q", id) },
+		func(error) { t.Fatal("a definite rejection reported unknown ownership") },
+		func(string) error { t.Fatal("a rejected create was checked"); return nil }); !errors.Is(err, errCreateRejected) {
+		t.Fatalf("rejected create err = %v", err)
+	}
+}
+
+// The receipt oracle follows the delivery's current input, not an earlier
+// input the delivery was handed back from, and fails closed without one.
+func TestCurrentInputReceiptSelectsTheCurrentInput(t *testing.T) {
+	database, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "room.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	for _, statement := range []string{
+		`CREATE TABLE deliveries (delivery_id TEXT PRIMARY KEY, current_input_id TEXT)`,
+		`CREATE TABLE delivery_inputs (input_id TEXT PRIMARY KEY, receipt_json TEXT)`,
+		`CREATE TABLE delivery_input_deliveries (input_id TEXT, input_index INTEGER, delivery_id TEXT, PRIMARY KEY(input_id,input_index))`,
+		`INSERT INTO delivery_inputs VALUES ('inp_old','{"outcome":"deferred","boundary":"no_input_effect"}'),('inp_new','{"outcome":"succeeded","boundary":"steered"}'),('inp_open',NULL),('inp_other','{"outcome":"succeeded"}')`,
+		// The earlier, handed-back input is associated first.
+		`INSERT INTO delivery_input_deliveries VALUES ('inp_old',1,'del_a'),('inp_new',1,'del_a'),('inp_open',1,'del_b'),('inp_other',1,'del_x')`,
+		`INSERT INTO deliveries VALUES ('del_a','inp_new'),('del_b','inp_open'),('del_c',NULL),('del_d','inp_other')`,
+	} {
+		if _, err := database.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	if receipt, err := currentInputReceipt(ctx, database, "del_a"); err != nil || !strings.Contains(string(receipt), "steered") {
+		t.Fatalf("current receipt = %s, %v", receipt, err)
+	}
+	for name, delivery := range map[string]string{
+		"current input without a receipt": "del_b",
+		"no current input":                "del_c",
+		"current input not associated":    "del_d",
+		"unknown delivery":                "del_z",
+	} {
+		if receipt, err := currentInputReceipt(ctx, database, delivery); err == nil {
+			t.Fatalf("%s returned %s", name, receipt)
+		}
+	}
+}
+
+func TestOpenCodeModelChecksRejectUnsetAndWrongModels(t *testing.T) {
+	if err := checkOpenCodeSessionModel(200, []byte(`{"data":{"id":"ses_a","model":{"id":"big-pickle","providerID":"opencode","variant":"default"}}}`), "ses_a", "opencode", "big-pickle"); err != nil {
+		t.Fatal(err)
+	}
+	for name, response := range map[string]struct {
+		status int
+		body   string
+	}{
+		"unset model":   {200, `{"data":{"id":"ses_a"}}`},
+		"wrong model":   {200, `{"data":{"id":"ses_a","model":{"id":"exo-free","providerID":"opencode"}}}`},
+		"other session": {200, `{"data":{"id":"ses_b","model":{"id":"big-pickle","providerID":"opencode"}}}`},
+		"GET failure":   {500, `{"error":"x"}`},
+	} {
+		if err := checkOpenCodeSessionModel(response.status, []byte(response.body), "ses_a", "opencode", "big-pickle"); err == nil {
+			t.Fatalf("session check accepted %s", name)
+		}
+	}
+	if err := checkOpenCodeTurnsModel(200, []byte(`{"data":[{"type":"user"},{"type":"assistant","model":{"id":"big-pickle","providerID":"opencode"}}]}`), "opencode", "big-pickle"); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"unset assistant model": `{"data":[{"type":"assistant"}]}`,
+		"wrong assistant model": `{"data":[{"type":"assistant","model":{"id":"big-pickle","providerID":"opencode"}},{"type":"assistant","model":{"id":"exo-free","providerID":"opencode"}}]}`,
+		"no assistant turn":     `{"data":[{"type":"user"}]}`,
+		"malformed":             `{"data":`,
+	} {
+		if err := checkOpenCodeTurnsModel(200, []byte(body), "opencode", "big-pickle"); err == nil {
+			t.Fatalf("turn check accepted %s", name)
 		}
 	}
 }

@@ -20,7 +20,7 @@ import (
 
 func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 	if os.Getenv("TEAMUP_RUN_OPENCODE_NATIVE_LIVE") != "1" {
-		t.Skip("set TEAMUP_RUN_OPENCODE_NATIVE_LIVE=1 to run the model-free OpenCode native-delivery gate")
+		t.Skip("set TEAMUP_RUN_OPENCODE_NATIVE_LIVE=1 to run the OpenCode native-delivery gate (free model)")
 	}
 	if testing.Short() {
 		t.Skip("skipping live OpenCode gate in short mode")
@@ -131,17 +131,6 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	var created struct {
-		Data struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if status := api(http.MethodPost, "/api/session", map[string]any{
-		"title": "Teamup model-free native gate", "location": map[string]string{"directory": projectPath},
-	}, &created); status != http.StatusOK || created.Data.ID == "" {
-		t.Fatalf("create OpenCode session status=%d response=%+v", status, created)
-	}
-	sessionID := created.Data.ID
 	ownSession := func(id string) {
 		t.Cleanup(func() {
 			// The body may already have deleted it; anything else is a failed
@@ -151,7 +140,46 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 			}
 		})
 	}
-	ownSession(sessionID)
+	// A delivered input resumes the session, so every session pins the free
+	// test model; OpenCode's own default is not under test control. Cleanup
+	// ownership is taken before the model check, so a failed check never
+	// leaks the session.
+	model := openCodeModelRef(t)
+	createNativeSession := func(title string) string {
+		t.Helper()
+		id, err := createOwnedSession(func() (string, error) {
+			status, body, err := openCodeRequest(client, http.MethodPost, baseURL+"/api/session", password, map[string]any{
+				"title": title, "location": map[string]string{"directory": projectPath}, "model": model,
+			})
+			var created struct {
+				Data struct {
+					ID string `json:"id"`
+				} `json:"data"`
+			}
+			_ = json.Unmarshal(body, &created)
+			if err == nil && status >= 400 && status < 500 {
+				// The server rejected the request; no session was created.
+				return created.Data.ID, fmt.Errorf("%w: status=%d body=%.2000s", errCreateRejected, status, body)
+			}
+			if err != nil || status != http.StatusOK || created.Data.ID == "" {
+				return created.Data.ID, fmt.Errorf("create OpenCode session: status=%d err=%v body=%.2000s", status, err, body)
+			}
+			return created.Data.ID, nil
+		}, ownSession, func(err error) {
+			retainScratchOnCleanupFailure(t, harness, "OpenCode session ownership unknown after an ambiguous create: %v", err)
+		}, func(id string) error {
+			status, body, err := openCodeRequest(client, http.MethodGet, baseURL+"/api/session/"+id, password, nil)
+			if err != nil {
+				return err
+			}
+			return checkOpenCodeSessionModel(status, body, id, model["providerID"], model["id"])
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	sessionID := createNativeSession("Teamup native delivery gate")
 	// Joining is deliberate: enroll this exact session before its plugin
 	// bridge starts, so the bridge's one startup reattach attaches it.
 	joinOpenCodeSession(t, harness, projectPath, sessionID, "opencode-native-first")
@@ -195,18 +223,7 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 			time.Sleep(25 * time.Millisecond)
 		}
 	}
-	var secondCreated struct {
-		Data struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if status := api(http.MethodPost, "/api/session", map[string]any{
-		"title": "Teamup second root isolation gate", "location": map[string]string{"directory": projectPath},
-	}, &secondCreated); status != http.StatusOK || secondCreated.Data.ID == "" {
-		t.Fatalf("create second OpenCode session status=%d response=%+v", status, secondCreated)
-	}
-	secondSessionID := secondCreated.Data.ID
-	ownSession(secondSessionID)
+	secondSessionID := createNativeSession("Teamup second root isolation gate")
 	joinOpenCodeSession(t, harness, projectPath, secondSessionID, "opencode-native-second")
 	if status := api(http.MethodPost, "/api/session/"+secondSessionID+"/prompt", map[string]any{
 		"id": "msg_teamup_native_gate_second", "text": "Attach a second Teamup root without model execution.",
@@ -279,19 +296,31 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 	if strings.Contains(snapshot, `"methods"`) || !strings.Contains(snapshot, `"membership":"active"`) {
 		t.Fatalf("noncanonical OpenCode roster: %s", snapshot)
 	}
+	// Three separate proofs: a validated queue receipt proves admission; for
+	// the priority input, the retained input receipt must show an applied
+	// native steer (the bridge records it only after OpenCode's
+	// inbox.delivered for the exact message), since a bare succeeded delivery
+	// does not reveal the route; an attributed reply proves the model
+	// consumed it.
+	const noTools = " Do not call any tool; reply in one short sentence."
 	for _, deliveryTest := range []struct{ priority, marker string }{
-		{"normal", "OpenCode normal native queue gate."},
-		{"priority", "OpenCode best-effort priority native gate."},
-		{"normal", "OpenCode second normal native queue gate."},
+		{"normal", "OpenCode normal native queue gate." + noTools},
+		{"priority", "OpenCode best-effort priority native gate. Call the Teamup send tool once to reply to this exact message (reply_to_message_id set to its ID) to its sender in the same channel, with text exactly OPENCODE_PRIORITY_CONSUMED and idempotency_key opencode-priority-consumed."},
+		{"normal", "OpenCode second normal native queue gate." + noTools},
 	} {
 		admissionJSON := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
 			"--to", memberID, "--text", deliveryTest.marker, "--priority", deliveryTest.priority, "--json")
 		var admission struct {
+			Message struct {
+				ID             string `json:"id"`
+				SenderMemberID string `json:"sender_member_id"`
+			} `json:"message"`
 			RecipientResults []struct {
 				DeliveryID     *string                           `json:"delivery_id"`
 				Disposition    string                            `json:"disposition"`
 				QueueLocation  *string                           `json:"queue_location"`
 				PriorityResult *struct{ Action, Outcome string } `json:"priority_result"`
+				Reason         *struct{ Code string }            `json:"reason"`
 			} `json:"recipient_results"`
 		}
 		if err := json.Unmarshal([]byte(admissionJSON), &admission); err != nil || len(admission.RecipientResults) != 1 || admission.RecipientResults[0].DeliveryID == nil {
@@ -303,7 +332,12 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 		// succeeded read does not reconstruct the chosen native route.
 		if receipt.Disposition != "awaiting_receipt" {
 			if receipt.Disposition == "queued" {
-				if receipt.QueueLocation == nil || *receipt.QueueLocation != "native" {
+				// A busy member (its model is working on an earlier input)
+				// holds a normal input in Teamup's queue; it must still reach
+				// succeeded below once the member is idle again.
+				heldWhileBusy := receipt.QueueLocation != nil && *receipt.QueueLocation == "teamup" &&
+					receipt.Reason != nil && receipt.Reason.Code == "recipient_busy" && deliveryTest.priority == "normal"
+				if !heldWhileBusy && (receipt.QueueLocation == nil || *receipt.QueueLocation != "native") {
 					t.Fatalf("native queue acceptance not proved: %s", admissionJSON)
 				}
 			} else if receipt.Disposition == "steered" || receipt.Disposition == "interrupted_and_accepted" {
@@ -314,7 +348,9 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 				t.Fatalf("native input not accepted: %s", admissionJSON)
 			}
 		}
-		deadline = time.Now().Add(5 * time.Second)
+		// A queued input succeeds on its receipt; a steer waits for the
+		// running turn's next step boundary, which a free model reaches slowly.
+		deadline = time.Now().Add(3 * time.Minute)
 		for {
 			shown := harness.mustRun(t, projectPath, "chat", "delivery", *receipt.DeliveryID, "--json")
 			if strings.Contains(shown, `"state":"succeeded"`) {
@@ -333,6 +369,29 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 			}
 			time.Sleep(25 * time.Millisecond)
 		}
+		if deliveryTest.priority != "priority" {
+			continue
+		}
+		if err := checkAppliedSteerReceipt(readInputReceiptForDelivery(t, projectPath, *receipt.DeliveryID)); err != nil {
+			t.Fatalf("the priority input's native steer application is not established: %v", err)
+		}
+		deadline = time.Now().Add(4 * time.Minute)
+		for {
+			history := []byte(harness.mustRun(t, projectPath, "chat", "history", "--limit", "100", "--json"))
+			if _, err := findLiveMessage(history, "OPENCODE_PRIORITY_CONSUMED", memberID, channelID, []string{admission.Message.SenderMemberID}, &admission.Message.ID); err == nil {
+				break
+			} else if time.Now().After(deadline) {
+				t.Fatalf("no attributed reply to the priority input %s: %v\nGET message -> %s", admission.Message.ID, err,
+					rawOpenCodeGet(client, baseURL+"/api/session/"+sessionID+"/message", password))
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+	}
+	// Every model turn in the session ran on the pinned model.
+	if status, body, err := openCodeRequest(client, http.MethodGet, baseURL+"/api/session/"+sessionID+"/message", password, nil); err != nil {
+		t.Fatal(err)
+	} else if err := checkOpenCodeTurnsModel(status, body, model["providerID"], model["id"]); err != nil {
+		t.Fatal(err)
 	}
 
 	if status := api(http.MethodDelete, "/api/session/"+sessionID, nil, nil); status != http.StatusNoContent {
@@ -508,21 +567,52 @@ func installOpenCodeConnector(t *testing.T, harness *runtimeHarness, projectPath
 	}
 }
 
+// openCodeRequest performs one bounded OpenCode API request and returns its
+// status and (bounded) body without failing the test.
+func openCodeRequest(client *http.Client, method, url, password string, input any) (int, []byte, error) {
+	var body io.Reader
+	if input != nil {
+		encoded, err := json.Marshal(input)
+		if err != nil {
+			return 0, nil, err
+		}
+		body = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequest(method, url, body)
+	if err != nil {
+		return 0, nil, err
+	}
+	request.SetBasicAuth("opencode", password)
+	if input != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	return response.StatusCode, data, err
+}
+
 // rawOpenCodeGet returns one bounded OpenCode API response for a failure
 // diagnostic; it never fails the test itself.
 func rawOpenCodeGet(client *http.Client, url, password string) string {
-	request, err := http.NewRequest(http.MethodGet, url, nil)
+	status, body, err := openCodeRequest(client, http.MethodGet, url, password, nil)
 	if err != nil {
 		return err.Error()
 	}
-	request.SetBasicAuth("opencode", password)
-	response, err := client.Do(request)
-	if err != nil {
-		return err.Error()
+	return fmt.Sprintf("%d %.16384s", status, body)
+}
+
+// openCodeModelRef is the live model as OpenCode's session model reference.
+func openCodeModelRef(t *testing.T) map[string]string {
+	t.Helper()
+	provider, model, ok := strings.Cut(openCodeLiveModel(), "/")
+	if !ok || provider == "" || model == "" {
+		t.Fatalf("OpenCode live model %q is not provider/model", openCodeLiveModel())
 	}
-	defer response.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(response.Body, 16<<10))
-	return fmt.Sprintf("%d %s", response.StatusCode, body)
+	return map[string]string{"providerID": provider, "id": model}
 }
 
 func openCodeLiveModel() string {
