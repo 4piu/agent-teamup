@@ -10,6 +10,10 @@ const history = { after_sequence: integer, at_or_before_sequence: integer, limit
 const send = { idempotency_key: { type: "string" }, channel_id: { type: "string" }, recipient_member_ids: { type: "array", minItems: 1, items: { type: "string" } }, text: { type: "string" }, format: { type: "string", enum: ["text/plain", "text/markdown"] }, priority: { type: "string", enum: ["normal", "priority"] }, reply_to_message_id: { type: "string" } };
 const join = { idempotency_key: { type: "string", pattern: "^[A-Za-z0-9._~-]{1,128}$" }, session_id: { type: ["string", "null"] } };
 const managerToken = process.env.TEAMUP_OPENCODE_MANAGER_TOKEN;
+// Liveness ceiling for an exact steer receipt that OpenCode never reports
+// promoting; it is not a bound on a normal step.
+const steerDeliveryTimeoutMs = 600000;
+const maxUnconfirmedSteers = 64;
 
 function boundedError(value) {
   return String(value).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, maxErrorBytes);
@@ -55,6 +59,7 @@ export default {
         this.readyState = false;
         this.stopping = false;
         this.nativeInputLedger = new Map();
+        this.unconfirmedSteers = new Set();
         this.onboarded = false;
         this.contextTail = Promise.resolve();
         this.resolveReady = undefined;
@@ -186,13 +191,51 @@ export default {
 
       delivered(nativeMessageID) {
         const waiter = this.waiters.get(nativeMessageID);
-        if (!waiter) return;
-        this.waiters.delete(nativeMessageID);
-        waiter.resolve();
+        if (!waiter) {
+          // A promotion after the deadline settled the input: diagnose that
+          // old ID once; it never settles or affects any other input.
+          if (this.unconfirmedSteers.delete(nativeMessageID)) {
+            console.warn("Teamup: OpenCode promoted steering message " + nativeMessageID + " after its confirmation deadline expired");
+          }
+          return;
+        }
+        waiter.resolve("delivered");
       }
 
+      // One waiter per steering message. Its first settlement (delivered,
+      // deadline, cancellation or bridge stop) is final and clears its timer.
       waitForDelivery(nativeMessageID) {
-        return new Promise((resolve, reject) => this.waiters.set(nativeMessageID, { resolve, reject }));
+        const waiter = { settled: false, timer: undefined };
+        waiter.promise = new Promise((resolve, reject) => {
+          const settle = (finish) => (value) => {
+            if (waiter.settled) return;
+            waiter.settled = true;
+            clearTimeout(waiter.timer);
+            if (this.waiters.get(nativeMessageID) === waiter) this.waiters.delete(nativeMessageID);
+            finish(value);
+          };
+          waiter.resolve = settle(resolve);
+          waiter.reject = settle(reject);
+        });
+        void waiter.promise.catch(() => {});
+        this.waiters.set(nativeMessageID, waiter);
+        return waiter;
+      }
+
+      // Called only after every exact native receipt validated. An already
+      // delivered message wins without arming the deadline.
+      awaitSteer(nativeMessageID, waiter) {
+        if (!waiter.settled) {
+          waiter.timer = setTimeout(() => {
+            if (this.stopping) return;
+            if (!waiter.settled) {
+              this.unconfirmedSteers.add(nativeMessageID);
+              while (this.unconfirmedSteers.size > maxUnconfirmedSteers) this.unconfirmedSteers.delete(this.unconfirmedSteers.values().next().value);
+            }
+            waiter.resolve("deadline");
+          }, steerDeliveryTimeoutMs);
+        }
+        return waiter.promise;
       }
 
       cancelDeliveryWait(nativeMessageID, error) {
@@ -284,11 +327,14 @@ export default {
             }
             interrupted = result.interrupted;
           }
-          if (wait) await wait;
+          let settlement = "delivered";
+          if (wait) settlement = await this.awaitSteer(claimed.native_message_id, wait);
+          // An unconfirmed steer keeps its exact receipt; it is never
+          // reported as a success or rewritten to a generic unknown.
           terminal = {
             generation: claimed.generation,
             input_id: claimed.input_id,
-            outcome: "succeeded",
+            outcome: settlement === "deadline" ? "steer_unconfirmed" : "succeeded",
             native_message_id: claimed.native_message_id,
             delivery: claimed.delivery,
             ...(interrupted === undefined ? {} : { interrupted }),

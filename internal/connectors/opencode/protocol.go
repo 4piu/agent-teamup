@@ -316,6 +316,9 @@ type nativeOutcome struct {
 	nativeMessageID string
 	interrupted     bool
 	hasInterrupted  bool
+	// unconfirmed marks an exact steer receipt whose native promotion was
+	// never observed before the plugin's deadline.
+	unconfirmed bool
 }
 
 type bridgeState struct {
@@ -535,6 +538,24 @@ func (state *bridgeState) finish(ctx context.Context, room persistentRoom, input
 			return errors.New("OpenCode definite failure is unavailable after native effect start")
 		}
 		outcome = nativeOutcome{state: "failed", code: "native_not_started", summary: "The OpenCode prompt operation was not invoked; no native effect occurred."}
+	case "steer_unconfirmed":
+		// OpenCode returned the exact steering receipt (and interrupt
+		// receipt, for a composite), but never reported promoting the
+		// message before the plugin's deadline. The receipt stays as
+		// correlation; promotion and consumption remain unknown.
+		if !effectStarted || claimed.Operation == "queue" || input.NativeMessageID != claimed.NativeMessageID ||
+			input.Delivery != "steer" || !validNativeMessageID(input.NativeMessageID) || (input.Interrupted != nil) != expectsInterrupted {
+			return errors.New("OpenCode unconfirmed steer does not match the active delivery")
+		}
+		outcome = nativeOutcome{state: "outcome_unknown", code: "native_steer_unconfirmed", summary: "OpenCode accepted the exact steering message but did not confirm promoting it before the deadline; it may still be promoted later.", nativeMessageID: input.NativeMessageID, unconfirmed: true}
+		if input.Interrupted != nil {
+			outcome.interrupted, outcome.hasInterrupted = *input.Interrupted, true
+			if *input.Interrupted {
+				outcome.summary = "OpenCode applied the interrupt, but did not confirm promoting the exact steering message before the deadline; it may still be promoted later."
+			} else {
+				outcome.summary = "OpenCode reported no active task to interrupt, and did not confirm promoting the exact steering message before the deadline; it may still be promoted later."
+			}
+		}
 	case "outcome_unknown":
 		if !effectStarted || input.NativeMessageID != "" || input.Delivery != "" || input.Interrupted != nil {
 			return errors.New("OpenCode unknown outcome requires a started effect without a receipt")
@@ -580,7 +601,16 @@ var errStaleProof = errors.New("OpenCode native proof belongs to a replaced sess
 
 func (state *bridgeState) recordTerminal(ctx context.Context, room persistentRoom, claimed *claimedDelivery, outcome nativeOutcome) error {
 	proof := connectorchat.FinishInputRequest{ExpectedRevision: claimed.Input.Revision, Outcome: outcome.state, Boundary: "no_input_effect", Reason: &connectorchat.Reason{Code: outcome.code, Summary: outcome.summary}}
-	if outcome.nativeMessageID != "" {
+	if outcome.unconfirmed {
+		// A proved interruption stays applied; the new message's promotion
+		// is what remains unknown.
+		proof.Boundary = "unknown"
+		proof.NativeCorrelation = &outcome.nativeMessageID
+		proof.PriorityResult = &connectorchat.PriorityResult{Action: "steer", Outcome: "unknown"}
+		if outcome.hasInterrupted && outcome.interrupted {
+			proof.PriorityResult = &connectorchat.PriorityResult{Action: "interrupt", Outcome: "applied"}
+		}
+	} else if outcome.nativeMessageID != "" {
 		proof.Reason = nil
 		proof.NativeCorrelation = &outcome.nativeMessageID
 		proof.Boundary = "native_queue"

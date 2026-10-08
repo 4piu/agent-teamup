@@ -432,3 +432,99 @@ func TestBridgeWholeNativeInputIsNotAnArbitraryToolFrameLimit(t *testing.T) {
 		t.Fatalf("ordinary response bound bypassed=%v", err)
 	}
 }
+
+// An exact steer receipt whose promotion was never observed settles as an
+// unknown outcome that keeps the receipt as correlation, and keeps a proved
+// interruption applied.
+func TestBridgeUnconfirmedSteerKeepsReceiptAndProvedInterrupt(t *testing.T) {
+	yes, no := true, false
+	for name, test := range map[string]struct {
+		operation       string
+		interrupted     *bool
+		action, outcome string
+		summaryFragment string
+	}{
+		"steer":                  {"steer", nil, "steer", "unknown", "did not confirm promoting"},
+		"interrupt applied":      {"interrupt_and_steer", &yes, "interrupt", "applied", "applied the interrupt"},
+		"interrupt with no task": {"interrupt_and_steer", &no, "steer", "unknown", "no active task to interrupt"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := inputRoom("live", "priority", 1)
+			state := newBridgeState()
+			state.activity = "busy"
+			if _, err := state.claim(context.Background(), r); err != nil {
+				t.Fatal(err)
+			}
+			state.active.Operation = test.operation
+			if err := state.beginEffect(r, state.generation, "inp_test"); err != nil {
+				t.Fatal(err)
+			}
+			native := state.active.NativeMessageID
+			proof := nativeFinishInput{Generation: state.generation, InputID: "inp_test", Outcome: "steer_unconfirmed", NativeMessageID: native, Delivery: "steer", Interrupted: test.interrupted}
+			if err := state.finish(context.Background(), r, proof); err != nil {
+				t.Fatal(err)
+			}
+			got := r.finished[0]
+			if got.Outcome != "outcome_unknown" || got.Boundary != "unknown" || got.NativeCorrelation == nil || *got.NativeCorrelation != native ||
+				got.Reason == nil || got.Reason.Code != "native_steer_unconfirmed" || !strings.Contains(got.Reason.Summary, test.summaryFragment) ||
+				got.PriorityResult == nil || got.PriorityResult.Action != test.action || got.PriorityResult.Outcome != test.outcome {
+				t.Fatalf("proof=%+v reason=%+v priority=%+v", got, got.Reason, got.PriorityResult)
+			}
+			// The identical terminal repeats; a conflicting one is rejected.
+			if err := state.finish(context.Background(), r, proof); err != nil {
+				t.Fatalf("identical repeat rejected: %v", err)
+			}
+			conflict := proof
+			conflict.Outcome = "outcome_unknown"
+			conflict.NativeMessageID, conflict.Delivery, conflict.Interrupted = "", "", nil
+			if err := state.finish(context.Background(), r, conflict); err == nil {
+				t.Fatal("a generic unknown replaced the unconfirmed steer")
+			}
+			if test.interrupted != nil {
+				flipped := !*test.interrupted
+				conflict = proof
+				conflict.Interrupted = &flipped
+				if err := state.finish(context.Background(), r, conflict); err == nil {
+					t.Fatal("a conflicting interrupt value was accepted")
+				}
+			}
+			if len(r.finished) != 1 {
+				t.Fatalf("core proofs=%d, want 1", len(r.finished))
+			}
+		})
+	}
+}
+
+func TestBridgeRejectsMismatchedUnconfirmedSteer(t *testing.T) {
+	yes := true
+	for name, mutate := range map[string]func(*bridgeState, *nativeFinishInput){
+		"queue operation":      func(state *bridgeState, _ *nativeFinishInput) { state.active.Operation = "queue" },
+		"mismatched native ID": func(_ *bridgeState, proof *nativeFinishInput) { proof.NativeMessageID = "msg_other" },
+		"queue delivery":       func(_ *bridgeState, proof *nativeFinishInput) { proof.Delivery = "queue" },
+		"extra interrupted":    func(_ *bridgeState, proof *nativeFinishInput) { proof.Interrupted = &yes },
+		"missing interrupted":  func(state *bridgeState, _ *nativeFinishInput) { state.active.Operation = "interrupt_and_steer" },
+		"effect never started": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := inputRoom("live", "priority", 1)
+			state := newBridgeState()
+			state.activity = "busy"
+			if _, err := state.claim(context.Background(), r); err != nil {
+				t.Fatal(err)
+			}
+			state.active.Operation = "steer"
+			if mutate != nil {
+				if err := state.beginEffect(r, state.generation, "inp_test"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			proof := nativeFinishInput{Generation: state.generation, InputID: "inp_test", Outcome: "steer_unconfirmed", NativeMessageID: state.active.NativeMessageID, Delivery: "steer"}
+			if mutate != nil {
+				mutate(state, &proof)
+			}
+			if err := state.finish(context.Background(), r, proof); err == nil || len(r.finished) != 0 {
+				t.Fatalf("accepted: err=%v proofs=%+v", err, r.finished)
+			}
+		})
+	}
+}
