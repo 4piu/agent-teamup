@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +31,7 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "opencode-native-live")
 	harness.deferDown(t, projectPath)
-	harness.mustRun(t, projectPath, "connector", "opencode", "install")
+	installOpenCodeConnector(t, harness, projectPath)
 	harness.mustRun(t, projectPath, "server", "up", "-d")
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -45,7 +46,9 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer logFile.Close()
-	command := exec.Command("opencode", "serve", "--hostname", "127.0.0.1", "--port", fmt.Sprint(port))
+	// Server logs go to the captured file, so a failed gate shows what OpenCode
+	// did with each native input (execution, model routing, inbox delivery).
+	command := exec.Command("opencode", "serve", "--hostname", "127.0.0.1", "--port", fmt.Sprint(port), "--print-logs", "--log-level", "info")
 	command.Dir = projectPath
 	command.Env = replaceEnvironment(harness.env, []string{
 		"PWD=" + projectPath, "OPENCODE_SERVER_PASSWORD=" + password,
@@ -66,7 +69,11 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 			if command.Process != nil {
 				_ = command.Process.Kill()
 			}
-			<-waited
+			select {
+			case <-waited:
+			case <-time.After(10 * time.Second):
+				retainScratchOnCleanupFailure(t, harness, "opencode serve (pid %d) was not reaped after kill", command.Process.Pid)
+			}
 		}
 	})
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
@@ -135,7 +142,19 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 		t.Fatalf("create OpenCode session status=%d response=%+v", status, created)
 	}
 	sessionID := created.Data.ID
-	t.Cleanup(func() { _ = api(http.MethodDelete, "/api/session/"+sessionID, nil, nil) })
+	ownSession := func(id string) {
+		t.Cleanup(func() {
+			// The body may already have deleted it; anything else is a failed
+			// owned cleanup, and the scratch area is kept.
+			if err := ownedDeleteError("OpenCode session "+id, api(http.MethodDelete, "/api/session/"+id, nil, nil)); err != nil {
+				retainScratchOnCleanupFailure(t, harness, "%v", err)
+			}
+		})
+	}
+	ownSession(sessionID)
+	// Joining is deliberate: enroll this exact session before its plugin
+	// bridge starts, so the bridge's one startup reattach attaches it.
+	joinOpenCodeSession(t, harness, projectPath, sessionID, "opencode-native-first")
 	var admitted map[string]any
 	if status := api(http.MethodPost, "/api/session/"+sessionID+"/prompt", map[string]any{
 		"id": "msg_teamup_native_gate_attach", "text": "Attach Teamup without model execution.",
@@ -154,7 +173,9 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 		} `json:"members"`
 	}
 	memberID := ""
-	deadline = time.Now().Add(5 * time.Second)
+	// The bridge reports ready before it attaches; its one startup reattach
+	// then attaches the joined session, so allow for that asynchronous step.
+	deadline = time.Now().Add(15 * time.Second)
 	for memberID == "" {
 		var members memberDocument
 		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &members); err != nil {
@@ -167,7 +188,9 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 		}
 		if memberID == "" {
 			if time.Now().After(deadline) {
-				t.Fatal("persistent OpenCode member did not become online")
+				serveLog, _ := os.ReadFile(logFile.Name())
+				t.Fatalf("persistent OpenCode member did not become online\nmembers=%s\nenrolled=%+v\nopencode serve log tail=%s",
+					harness.mustRun(t, projectPath, "chat", "members", "--json"), readJoinedMembers(t, projectPath, "opencode"), tailBytes(serveLog, 8<<10))
 			}
 			time.Sleep(25 * time.Millisecond)
 		}
@@ -183,6 +206,8 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 		t.Fatalf("create second OpenCode session status=%d response=%+v", status, secondCreated)
 	}
 	secondSessionID := secondCreated.Data.ID
+	ownSession(secondSessionID)
+	joinOpenCodeSession(t, harness, projectPath, secondSessionID, "opencode-native-second")
 	if status := api(http.MethodPost, "/api/session/"+secondSessionID+"/prompt", map[string]any{
 		"id": "msg_teamup_native_gate_second", "text": "Attach a second Teamup root without model execution.",
 		"delivery": "queue", "resume": false,
@@ -296,7 +321,15 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 				break
 			}
 			if strings.Contains(shown, `"state":"failed"`) || strings.Contains(shown, `"state":"outcome_unknown"`) || time.Now().After(deadline) {
-				t.Fatalf("OpenCode %s native input did not succeed: %s", deliveryTest.priority, shown)
+				serveLog, _ := os.ReadFile(logFile.Name())
+				// OpenCode's own view of the session: what its inbox holds,
+				// which messages it recorded, and whether it is executing.
+				native := ""
+				for _, path := range []string{"/api/session/" + sessionID + "/inbox", "/api/session/" + sessionID + "/message", "/api/session/active"} {
+					native += fmt.Sprintf("\nGET %s -> %s", path, rawOpenCodeGet(client, baseURL+path, password))
+				}
+				t.Fatalf("OpenCode %s native input did not succeed: %s\nmembers=%s%s\nopencode serve log tail=%s", deliveryTest.priority, shown,
+					harness.mustRun(t, projectPath, "chat", "members", "--json"), native, tailBytes(serveLog, 24<<10))
 			}
 			time.Sleep(25 * time.Millisecond)
 		}
@@ -340,61 +373,173 @@ func TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "opencode-live")
 	harness.deferDown(t, projectPath)
-	harness.mustRun(t, projectPath, "connector", "opencode", "install")
+	installOpenCodeConnector(t, harness, projectPath)
 	harness.mustRun(t, projectPath, "server", "up", "-d")
-
-	runOpenCodeLivePrompt(t, harness, projectPath, "OPENCODE_LIVE_FIRST", "first-open-code-message")
-	firstSession := newestOpenCodeSession(t, harness, projectPath)
-	if countOpenCodeMembers(t, harness, projectPath) != 1 {
-		t.Fatal("first OpenCode turn did not create exactly one Teamup agent member")
-	}
-	runOpenCodeLiveResume(t, harness, projectPath, firstSession, "OPENCODE_LIVE_RESUME", "resume-open-code-message")
-	if countOpenCodeMembers(t, harness, projectPath) != 1 {
-		t.Fatal("exact OpenCode resume changed Teamup member identity")
-	}
-	runOpenCodeLivePrompt(t, harness, projectPath, "OPENCODE_LIVE_SECOND", "second-open-code-message")
-	if countOpenCodeMembers(t, harness, projectPath) != 2 {
-		t.Fatal("two OpenCode native sessions did not remain isolated")
-	}
-	history := harness.mustRun(t, projectPath, "chat", "history", "--limit", "100", "--json")
-	for _, marker := range []string{"OPENCODE_LIVE_FIRST", "OPENCODE_LIVE_RESUME", "OPENCODE_LIVE_SECOND"} {
-		if !strings.Contains(history, marker) {
-			t.Fatalf("history missing %s: %s", marker, history)
+	// Owned cleanup, registered before any session exists: every session this
+	// test created is deleted on every exit path, and a failed delete fails.
+	created := map[string]bool{}
+	cleanupUnknown := "" // set when a run's sessions could not all be identified
+	t.Cleanup(func() {
+		var steps []func() error
+		for sessionID := range created {
+			sessionID := sessionID
+			steps = append(steps, func() error {
+				output, err := runBounded(30*time.Second, projectPath, replaceEnvironment(harness.env, []string{"PWD=" + projectPath}, "PWD"),
+					"opencode", "session", "delete", "--standalone", sessionID)
+				if err != nil {
+					return fmt.Errorf("delete OpenCode session %s: %v\n%s", sessionID, err, tailBytes(output, 4<<10))
+				}
+				return nil
+			})
 		}
+		errs := runCleanupSteps(steps...)
+		if cleanupUnknown != "" {
+			errs = append(errs, fmt.Errorf("OpenCode session ownership unknown: %s", cleanupUnknown))
+		}
+		if len(errs) > 0 {
+			retainScratchOnCleanupFailure(t, harness, "incomplete OpenCode cleanup: %v", errs)
+		}
+	})
+	run := func(arguments ...string) openCodeTrace {
+		t.Helper()
+		output, runErr := runOpenCodeCommandResult(harness, projectPath, append([]string{"run", "--standalone", "--format", "json", "--model", openCodeLiveModel()}, arguments...)...)
+		// Record every session any decodable line names, for cleanup, before
+		// judging the run; the strict parser below is the only evidence.
+		for _, id := range openCodeSessionsForCleanup([]byte(output)) {
+			created[id] = true
+		}
+		trace, parseErr := parseOpenCodeTrace([]byte(output))
+		if parseErr != nil {
+			cleanupUnknown = parseErr.Error()
+		}
+		if runErr != nil {
+			t.Fatalf("opencode run: %v\nevents:\n%s\noutput tail:\n%s", runErr, summarizeOpenCodeEvents([]byte(output)), tailBytes([]byte(output), 4<<10))
+		}
+		if parseErr != nil {
+			t.Fatalf("INCONCLUSIVE: %v", parseErr)
+		}
+		if len(trace.Sessions) != 1 {
+			t.Fatalf("one OpenCode run reported sessions %v, want exactly one", trace.Sessions)
+		}
+		return trace
+	}
+	roster, err := decodeLiveRoster([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
+		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false)
+	if err != nil {
+		t.Fatalf("disposable room before join: %v", err)
 	}
 
-	for _, sessionID := range listOpenCodeSessions(t, harness, projectPath) {
-		command := exec.Command("opencode", "session", "delete", "--standalone", sessionID)
-		command.Dir = projectPath
-		command.Env = replaceEnvironment(harness.env, []string{"PWD=" + projectPath}, "PWD")
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("delete OpenCode session %s: %v\n%s", sessionID, err, output)
-		}
+	// The model joins deliberately with the teamup join tool, then sends.
+	first := run("First call teamup.join with idempotency_key open-code-live-join. Then use teamup.status and teamup.room_snapshot. Find the human member and the global channel, then call teamup.send once with idempotency_key first-open-code-message and text exactly OPENCODE_LIVE_FIRST. Do not modify project files.")
+	firstSession := first.Sessions[0]
+	if first.teamupCalls("join") != 1 {
+		t.Fatalf("INCONCLUSIVE: the join turn's trace shows %d teamup join calls (tools %v); the trace cannot calibrate a no-rejoin check", first.teamupCalls("join"), first.Tools)
+	}
+	joined := readJoinedMembers(t, projectPath, "opencode")
+	if len(joined) != 1 || joined[0].Subject != firstSession || joined[0].Intents != 1 {
+		t.Fatalf("after the model's join, enrolled OpenCode members = %+v, want one for %s with one join", joined, firstSession)
+	}
+	member := joined[0]
+	history := []byte(harness.mustRun(t, projectPath, "chat", "history", "--limit", "100", "--json"))
+	if _, err := findLiveMessage(history, "OPENCODE_LIVE_FIRST", member.MemberID, roster.globalID, []string{roster.humanID}, nil); err != nil {
+		t.Fatalf("first OpenCode send: %v", err)
+	}
+
+	// A resumed session reattaches as the same member and does not join again.
+	resumed := run("--session", firstSession, "Do not call teamup.join. Use teamup.status and teamup.room_snapshot, then send the human member text exactly OPENCODE_LIVE_RESUME in the global channel with idempotency_key resume-open-code-message. Do not modify project files.")
+	if id := resumed.Sessions[0]; id != firstSession {
+		t.Fatalf("resume ran in session %s, want %s", id, firstSession)
+	}
+	if calls := resumed.teamupCalls("join"); calls != 0 {
+		t.Fatalf("the resumed turn called teamup join %d times: %v", calls, resumed.Tools)
+	}
+	if after := readJoinedMembers(t, projectPath, "opencode"); len(after) != 1 || after[0] != member {
+		t.Fatalf("resume changed the enrolled member or its joins: before=%+v after=%+v", member, after)
+	}
+	history = []byte(harness.mustRun(t, projectPath, "chat", "history", "--limit", "100", "--json"))
+	if _, err := findLiveMessage(history, "OPENCODE_LIVE_RESUME", member.MemberID, roster.globalID, []string{roster.humanID}, nil); err != nil {
+		t.Fatalf("resumed OpenCode send: %v", err)
+	}
+
+	// A second session that never joins stays outside the room; its refused
+	// status call is attributed through the trace.
+	other := run("Call teamup.status once. Do not call teamup.join or any other Teamup tool. Do not modify project files.")
+	if id := other.Sessions[0]; id == firstSession {
+		t.Fatalf("the isolation turn reused the joined session %s", id)
+	}
+	if other.teamupCalls("status") == 0 || other.teamupCalls("join") != 0 {
+		t.Fatalf("the unjoined turn's trace shows tools %v, want a status call and no join", other.Tools)
+	}
+	if after := readJoinedMembers(t, projectPath, "opencode"); len(after) != 1 || after[0] != member {
+		t.Fatalf("an unjoined OpenCode session changed enrollment: %+v", after)
 	}
 }
 
-func runOpenCodeLivePrompt(t *testing.T, harness *runtimeHarness, projectPath, marker, key string) {
+// joinOpenCodeSession records an explicit join for an exact OpenCode session
+// through the core API, without a model turn.
+func joinOpenCodeSession(t *testing.T, harness *runtimeHarness, projectPath, sessionID, key string) {
 	t.Helper()
-	prompt := "Use teamup.status and teamup.room_snapshot. Find the human member and the global channel, then call teamup.send once with idempotency_key " + key + " and text exactly " + marker + ". Do not modify project files."
-	runOpenCodeCommand(t, harness, projectPath, "run", "--standalone", "--model", openCodeLiveModel(), prompt)
+	client := newExternalAPIClient(externalStatus(t, harness, projectPath).SocketPath)
+	body, _ := json.Marshal(map[string]any{"adapter_id": "teamup.opencode", "adapter_version": "1", "subject_namespace": "opencode",
+		"subject_value": sessionID, "display_name": "OpenCode " + sessionID[:8],
+		// The same description the bridge's profile carries: join sets it.
+		"description": "OpenCode persistent project-plugin conversation", "idempotency_key": key})
+	if code, data := client.request(t, http.MethodPost, "/v1/sessions/agent:join", string(body), "", nil); code != http.StatusOK {
+		t.Fatalf("join OpenCode session %s: status=%d body=%s", sessionID, code, data)
+	}
 }
 
-func runOpenCodeLiveResume(t *testing.T, harness *runtimeHarness, projectPath, sessionID, marker, key string) {
+// installOpenCodeConnector installs through the test-owned manager, as a real
+// install does, so the plugin spawns that absolute manager rather than a bare
+// "teamup" the isolated PATH cannot resolve.
+func installOpenCodeConnector(t *testing.T, harness *runtimeHarness, projectPath string) {
 	t.Helper()
-	prompt := "Use teamup.status and teamup.room_snapshot, then send the human member text exactly " + marker + " in the global channel with idempotency_key " + key + ". Do not modify project files."
-	runOpenCodeCommand(t, harness, projectPath, "run", "--standalone", "--session", sessionID, "--model", openCodeLiveModel(), prompt)
+	manager := testTeamupManager(t)
+	if output, err := harness.run(projectPath, []string{"TEAMUP_MANAGER_EXECUTABLE=" + manager}, "connector", "opencode", "install"); err != nil {
+		t.Fatalf("install OpenCode connector: %v\n%s", err, output)
+	}
+	plugin, err := os.ReadFile(filepath.Join(projectPath, ".opencode", "plugins", "teamup.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(manager)
+	if !bytes.Contains(plugin, []byte("const teamupExecutable = "+string(encoded)+";")) {
+		t.Fatalf("installed OpenCode plugin does not spawn the test manager %s", manager)
+	}
+}
+
+// rawOpenCodeGet returns one bounded OpenCode API response for a failure
+// diagnostic; it never fails the test itself.
+func rawOpenCodeGet(client *http.Client, url, password string) string {
+	request, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return err.Error()
+	}
+	request.SetBasicAuth("opencode", password)
+	response, err := client.Do(request)
+	if err != nil {
+		return err.Error()
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(response.Body, 16<<10))
+	return fmt.Sprintf("%d %s", response.StatusCode, body)
 }
 
 func openCodeLiveModel() string {
 	if model := os.Getenv("TEAMUP_OPENCODE_LIVE_MODEL"); model != "" {
 		return model
 	}
-	return "opencode/ling-3.0-flash-fin-free"
+	// A free Zen model that answered a probe on 2026-10-08 (ling-3.1-flash-free
+	// had no provider route that day); free models rotate, so an override
+	// names an exact replacement.
+	return "opencode/big-pickle"
 }
 
-func runOpenCodeCommand(t *testing.T, harness *runtimeHarness, projectPath string, arguments ...string) string {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+// runOpenCodeCommandResult runs one bounded OpenCode command and returns its
+// stdout even on failure, so a caller can record what it created first.
+func runOpenCodeCommandResult(harness *runtimeHarness, projectPath string, arguments ...string) (string, error) {
+	// Free models are slow and retry upstream errors; a run is still bounded.
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	command := exec.CommandContext(ctx, "opencode", arguments...)
 	command.Dir = projectPath
@@ -402,58 +547,11 @@ func runOpenCodeCommand(t *testing.T, harness *runtimeHarness, projectPath strin
 	// process working directory. Keep both values aligned so tests and future
 	// launchers cannot silently attach a native session to the wrong project.
 	command.Env = replaceEnvironment(harness.env, []string{"PWD=" + projectPath}, "PWD")
+	command.WaitDelay = 5 * time.Second
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil {
-		t.Fatalf("opencode %v: %v\nstdout=%s\nstderr=%s", arguments, err, stdout.String(), stderr.String())
+		return stdout.String(), fmt.Errorf("opencode %v: %w; stderr=%s", arguments, err, tailBytes(stderr.Bytes(), 4<<10))
 	}
-	return stdout.String()
-}
-
-func listOpenCodeSessions(t *testing.T, harness *runtimeHarness, projectPath string) []string {
-	t.Helper()
-	output := runOpenCodeCommand(t, harness, projectPath, "session", "list", "--standalone", "--format", "json")
-	var sessions []struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal([]byte(output), &sessions); err != nil {
-		t.Fatalf("decode OpenCode sessions: %v; output=%s", err, output)
-	}
-	result := make([]string, 0, len(sessions))
-	for _, session := range sessions {
-		if strings.HasPrefix(session.ID, "ses_") {
-			result = append(result, session.ID)
-		}
-	}
-	return result
-}
-
-func newestOpenCodeSession(t *testing.T, harness *runtimeHarness, projectPath string) string {
-	t.Helper()
-	sessions := listOpenCodeSessions(t, harness, projectPath)
-	if len(sessions) == 0 {
-		t.Fatal("OpenCode created no native session")
-	}
-	return sessions[0]
-}
-
-func countOpenCodeMembers(t *testing.T, harness *runtimeHarness, projectPath string) int {
-	t.Helper()
-	output := harness.mustRun(t, projectPath, "chat", "members", "--json")
-	var document struct {
-		Members []struct {
-			Kind        string `json:"kind"`
-			Description string `json:"description"`
-		} `json:"members"`
-	}
-	if err := json.Unmarshal([]byte(output), &document); err != nil {
-		t.Fatalf("decode Teamup members: %v; output=%s", err, output)
-	}
-	count := 0
-	for _, member := range document.Members {
-		if member.Kind == "agent" && member.Description == "OpenCode persistent project-plugin conversation" {
-			count++
-		}
-	}
-	return count
+	return stdout.String(), nil
 }

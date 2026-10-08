@@ -274,3 +274,72 @@ func TestRunRefusalsDryRunAndResults(t *testing.T) {
 		t.Fatalf("log write failure hidden: %s", out.String())
 	}
 }
+
+func TestExactTestSelectionNarrowsAndRefusesUnknownNames(t *testing.T) {
+	rows := []row{
+		{Harness: "claude", Class: "supported", Tier: "smoke", Status: "runnable", Test: "TestLiveA"},
+		{Harness: "claude", Class: "supported", Tier: "smoke", Status: "runnable", Test: "TestLiveB"},
+		{Harness: "claude", Class: "supported", Tier: "extended", Status: "runnable", Test: "TestLiveC"},
+	}
+	selected, excluded, err := selectRows(rows, options{Harnesses: []string{"claude"}, Tier: "smoke", Tests: []string{"TestLiveB"}})
+	if err != nil || len(selected) != 1 || selected[0].Test != "TestLiveB" || len(excluded) != 0 {
+		t.Fatalf("exact selection = %+v %+v %v", selected, excluded, err)
+	}
+	for _, name := range []string{"TestLiveMissing", "TestLiveC"} {
+		if _, _, err := selectRows(rows, options{Harnesses: []string{"claude"}, Tier: "smoke", Tests: []string{name}}); err == nil {
+			t.Fatalf("%s outside the selection was accepted", name)
+		}
+	}
+	opts, err := parseOptions([]string{"claude", "--test", "TestLiveA", "--test", "TestLiveB", "--dry-run"})
+	if err != nil || len(opts.Tests) != 2 {
+		t.Fatalf("parse --test = %+v %v", opts, err)
+	}
+}
+
+func TestTrustedDirIsAnExactOptionalInput(t *testing.T) {
+	r := row{Harness: "claude", Gates: []gate{{Key: "TEAMUP_RUN_CLAUDE_SESSION_MESSAGE_LIVE", Value: "1"}, {Key: "TEAMUP_CLAUDE_TRUSTED_DIR", Value: ""}}}
+	env, overrides := rowEnvironment([]string{"TEAMUP_CLAUDE_TRUSTED_DIR=/home/owner/teamup-live-trusted", "TEAMUP_OTHER_SETTING=x"}, r)
+	if !contains(env, "TEAMUP_CLAUDE_TRUSTED_DIR=/home/owner/teamup-live-trusted") || len(overrides) != 1 || overrides[0] != "TEAMUP_CLAUDE_TRUSTED_DIR=/home/owner/teamup-live-trusted" {
+		t.Fatalf("a supplied trusted dir was not preserved: env=%v overrides=%v", env, overrides)
+	}
+	env, overrides = rowEnvironment(nil, r)
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "TEAMUP_CLAUDE_TRUSTED_DIR=") {
+			t.Fatalf("an unset optional input was exported as %q", entry)
+		}
+	}
+	if len(overrides) != 0 {
+		t.Fatalf("overrides without input = %v", overrides)
+	}
+	if isOverridable("TEAMUP_OTHER_SETTING") || isOverridable("TEAMUP_CLAUDE_TRUSTED") {
+		t.Fatal("an arbitrary key became overridable")
+	}
+
+	r.Class, r.Tier, r.Status, r.Test, r.Turns, r.Model, r.Module, r.Package =
+		"supported", "extended", "runnable", "TestLiveBackground", 2, "haiku", ".", "./cmd/teamup-core"
+	dryRun := func(inherited []string) string {
+		var out bytes.Buffer
+		opts := options{Harnesses: []string{"claude"}, Tier: "extended", MaxTurns: 8, DryRun: true, Timeout: time.Minute}
+		if code := run(&out, t.TempDir(), t.TempDir(), []row{r}, opts, inherited, nil); code != 0 {
+			t.Fatalf("dry run code=%d out=%s", code, out.String())
+		}
+		return out.String()
+	}
+	out := dryRun([]string{"PATH=/bin", "TEAMUP_CLAUDE_TRUSTED_DIR=/home/owner/teamup-live-trusted"})
+	if !strings.Contains(out, "model=haiku inputs=TEAMUP_CLAUDE_TRUSTED_DIR=/home/owner/teamup-live-trusted") ||
+		!strings.Contains(out, "TEAMUP_RUN_CLAUDE_SESSION_MESSAGE_LIVE=1 TEAMUP_CLAUDE_TRUSTED_DIR=/home/owner/teamup-live-trusted") {
+		t.Fatalf("dry run with a trusted dir:\n%s", out)
+	}
+	if out := dryRun([]string{"PATH=/bin"}); strings.Contains(out, "TEAMUP_CLAUDE_TRUSTED_DIR") || !strings.Contains(out, "model=haiku\n") {
+		t.Fatalf("dry run without a trusted dir:\n%s", out)
+	}
+}
+
+func contains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}

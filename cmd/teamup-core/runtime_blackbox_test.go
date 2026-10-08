@@ -602,8 +602,14 @@ func newRuntimeHarness(t *testing.T) *runtimeHarness {
 
 func (harness *runtimeHarness) newProject(t *testing.T, name string) string {
 	t.Helper()
-	path := filepath.Join(harness.root, name)
-	if err := os.Mkdir(path, 0o700); err != nil {
+	return harness.newProjectAt(t, filepath.Join(harness.root, name))
+}
+
+// newProjectAt creates a disposable project at an exact path the caller owns,
+// for a harness that must run in a particular (for example, trusted) folder.
+func (harness *runtimeHarness) newProjectAt(t *testing.T, path string) string {
+	t.Helper()
+	if err := claimFreshDir(path); err != nil {
 		t.Fatal(err)
 	}
 	harness.mustRun(t, harness.root, "init", path)
@@ -628,6 +634,15 @@ func (harness *runtimeHarness) newProject(t *testing.T, name string) string {
 		t.Fatal("idempotent init changed project identity")
 	}
 	return path
+}
+
+// claimFreshDir creates path as a new directory, refusing one that already
+// exists, so a test never adopts (and later removes) a folder it did not make.
+func claimFreshDir(path string) error {
+	if err := os.Mkdir(path, 0o700); err != nil {
+		return fmt.Errorf("claim fresh project folder: %w", err)
+	}
+	return nil
 }
 
 func (harness *runtimeHarness) command(directory string, extraEnvironment []string, arguments ...string) *exec.Cmd {

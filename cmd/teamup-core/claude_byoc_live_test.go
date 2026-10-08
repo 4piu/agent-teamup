@@ -50,13 +50,38 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 		t.Fatalf("disposable room before attach: %v", err)
 	}
 
-	first := runClaudeBYOCLive(t, claudeBinary, projectPath, claudeEnvironment, &createdNativeSessionID,
-		"Use Teamup tools to call status, inspect room_snapshot, then send exactly CLAUDE_BYOC_LIVE_REPLY to the Owner in global with idempotency_key claude-byoc-live-reply. After send succeeds, reply exactly CLAUDE_BYOC_LIVE_OK.")
-	if first.SessionID == "" {
-		t.Fatalf("first Claude result has no session ID: %+v", first)
+	// A fresh chat joins deliberately through the installed /teamup-join
+	// command. The model must take session_id from the SessionStart context
+	// line, so the project hooks are loaded.
+	joined := runClaudeBYOCLive(t, claudeBinary, projectPath, claudeEnvironment, &createdNativeSessionID, true, "/teamup-join")
+	if joined.SessionID == "" {
+		t.Fatalf("join result has no session ID: %+v", joined)
 	}
-	createdNativeSessionID = first.SessionID
+	if calls := countTool(joined.Tools, "mcp__teamup__join"); calls != 1 {
+		t.Fatalf("the /teamup-join turn made %d join calls, want exactly 1: %v", calls, joined.Tools)
+	}
+	createdNativeSessionID = joined.SessionID
 	attached := liveRosterAfterAttach(t, harness, projectPath, initial)
+	if members := harness.mustRun(t, projectPath, "chat", "members", "--json"); !strings.Contains(members, `"display_name":"Claude `+joined.SessionID[:8]+`"`) {
+		t.Fatalf("the joined member is not this Claude session %s:\n%s", joined.SessionID, members)
+	}
+
+	joinState := readLiveJoinState(t, projectPath, "claude", joined.SessionID)
+	if joinState.Intents != 1 || joinState.Revision < 1 {
+		t.Fatalf("the /teamup-join model call did not record exactly one join: %+v", joinState)
+	}
+	first := runClaudeBYOCLive(t, claudeBinary, projectPath, claudeEnvironment, &createdNativeSessionID, false,
+		"Use Teamup tools, passing session_id from the latest 'Teamup session_id' line: call status, inspect room_snapshot, then send exactly CLAUDE_BYOC_LIVE_REPLY to the Owner in global with idempotency_key claude-byoc-live-reply. Do not call join. After send succeeds, reply exactly CLAUDE_BYOC_LIVE_OK.",
+		"--resume", joined.SessionID)
+	if calls := countTool(first.Tools, "mcp__teamup__join"); calls != 0 || countTool(first.Tools, "mcp__teamup__send") != 1 {
+		t.Fatalf("resumed send turn tool calls = %v, want one send and no join", first.Tools)
+	}
+	if first.SessionID != joined.SessionID {
+		t.Fatalf("resume changed the native session: joined=%q first=%q", joined.SessionID, first.SessionID)
+	}
+	if again := liveRosterAfterAttach(t, harness, projectPath, initial); again.agentID != attached.agentID {
+		t.Fatalf("a resumed call changed the member: %s -> %s", attached.agentID, again.agentID)
+	}
 	history := []byte(harness.mustRun(t, projectPath, "chat", "history", "--limit", "20", "--json"))
 	if _, err := findLiveMessage(history, "CLAUDE_BYOC_LIVE_REPLY", attached.agentID, attached.globalID, []string{attached.humanID}, nil); err != nil {
 		t.Fatalf("first Claude send: %v\n%s", err, history)
@@ -92,9 +117,12 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 	}
 	requestID := queued.Message.ID
 
-	second := runClaudeBYOCLive(t, claudeBinary, projectPath, claudeEnvironment, &createdNativeSessionID,
-		"Call Teamup status, then read inbox. Find CLAUDE_BYOC_INBOX_REQUEST and acknowledge through its accepted sequence. Then reply to that exact message: call Teamup send in the same channel to its human sender with text exactly CLAUDE_BYOC_RESUME_REPLY, idempotency_key claude-byoc-resume-reply, and reply_to_message_id set to that message's ID. If every tool succeeds and native_subject equals this resumed Claude session, reply exactly CLAUDE_BYOC_RESUME_OK.",
+	second := runClaudeBYOCLive(t, claudeBinary, projectPath, claudeEnvironment, &createdNativeSessionID, false,
+		"Do not call join. Passing session_id from the latest 'Teamup session_id' line, call Teamup status, then read inbox. Find CLAUDE_BYOC_INBOX_REQUEST and acknowledge through its accepted sequence. Then reply to that exact message: call Teamup send in the same channel to its human sender with text exactly CLAUDE_BYOC_RESUME_REPLY, idempotency_key claude-byoc-resume-reply, and reply_to_message_id set to that message's ID. If every tool succeeds and native_subject equals this resumed Claude session, reply exactly CLAUDE_BYOC_RESUME_OK.",
 		"--resume", first.SessionID)
+	if countTool(second.Tools, "mcp__teamup__join") != 0 {
+		t.Fatalf("the resumed inbox turn called join: %v", second.Tools)
+	}
 	if second.SessionID != first.SessionID {
 		t.Fatalf("resume changed the native session: first=%q second=%q", first.SessionID, second.SessionID)
 	}
@@ -105,6 +133,9 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 	history = []byte(harness.mustRun(t, projectPath, "chat", "history", "--limit", "20", "--json"))
 	if _, err := findLiveMessage(history, "CLAUDE_BYOC_RESUME_REPLY", resumed.agentID, resumed.globalID, []string{resumed.humanID}, &requestID); err != nil {
 		t.Fatalf("resumed Claude reply: %v\n%s", err, history)
+	}
+	if after := readLiveJoinState(t, projectPath, "claude", joined.SessionID); after != joinState {
+		t.Fatalf("a resumed phase joined again: before=%+v after=%+v", joinState, after)
 	}
 	if !finalLineIs(second.Result, "CLAUDE_BYOC_RESUME_OK") {
 		t.Fatalf("resumed Claude result does not end with its marker: %q", second.Result)
@@ -150,38 +181,57 @@ func waitForClaudeBYOCOffline(t *testing.T, harness *runtimeHarness, projectPath
 	}
 }
 
-type claudeBYOCLiveResult struct {
-	Result    string `json:"result"`
-	SessionID string `json:"session_id"`
-}
-
-func runClaudeBYOCLive(t *testing.T, binary, projectPath string, environment []string, observedSessionID *string, prompt string, prefix ...string) claudeBYOCLiveResult {
+// runClaudeBYOCLive runs one bounded Claude -p turn and returns its parsed
+// stream: the native tool calls the model made, the result and the session.
+// allowJoin false removes the join tool from the run entirely, so a resumed
+// phase cannot join again by any key.
+func runClaudeBYOCLive(t *testing.T, binary, projectPath string, environment []string, observedSessionID *string, allowJoin bool, prompt string, prefix ...string) claudeStreamRun {
 	t.Helper()
+	allowed := "mcp__teamup__status,mcp__teamup__room_snapshot,mcp__teamup__inbox,mcp__teamup__acknowledge,mcp__teamup__send"
 	arguments := append([]string{}, prefix...)
+	if allowJoin {
+		allowed = "mcp__teamup__join," + allowed
+	} else {
+		arguments = append(arguments, "--disallowedTools", "mcp__teamup__join")
+	}
 	arguments = append(arguments,
 		"-p", "--model", "haiku", "--effort", "low", "--permission-mode", "bypassPermissions",
+		// An enforced per-run spend cap; Claude -p has no turn limit flag.
+		"--max-budget-usd", "0.25",
 		// Load exactly the installed server, independent of the developer's
 		// project approvals; a real user approves it interactively instead.
 		"--strict-mcp-config", "--mcp-config="+filepath.Join(projectPath, ".mcp.json"),
-		"--allowedTools", "mcp__teamup__status,mcp__teamup__room_snapshot,mcp__teamup__inbox,mcp__teamup__acknowledge,mcp__teamup__send",
-		"--output-format", "json", prompt,
+		// Project settings carry the SessionStart hook that tells the model
+		// its session_id, and the /teamup-join command.
+		"--setting-sources", "project",
+		"--allowedTools", allowed,
+		"--output-format", "stream-json", "--verbose", prompt,
 	)
-	command := exec.Command(binary, arguments...)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	command := exec.CommandContext(ctx, binary, arguments...)
 	command.Dir = projectPath
 	command.Env = environment
+	command.WaitDelay = 10 * time.Second
 	output, err := command.CombinedOutput()
-	var result claudeBYOCLiveResult
-	decodeErr := json.Unmarshal(output, &result)
-	if result.SessionID != "" {
-		*observedSessionID = result.SessionID
+	run, parseErr := parseClaudeStream(output)
+	if run.SessionID != "" {
+		*observedSessionID = run.SessionID
 	}
 	if err != nil {
-		t.Fatalf("Claude BYOC live command: %v\n%s", err, output)
+		t.Fatalf("Claude BYOC live command: %v\n%s", err, tailBytes(output, 8<<10))
 	}
-	if decodeErr != nil {
-		t.Fatalf("decode Claude BYOC result: %v\n%s", decodeErr, output)
+	if parseErr != nil {
+		t.Fatalf("decode Claude BYOC stream: %v\n%s", parseErr, tailBytes(output, 8<<10))
 	}
-	return result
+	return run
+}
+
+func tailBytes(data []byte, limit int) []byte {
+	if len(data) > limit {
+		return data[len(data)-limit:]
+	}
+	return data
 }
 
 func replaceEnvironment(base, overrides []string, names ...string) []string {

@@ -184,6 +184,10 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 		t.Fatalf("join = %v %q", joined, message)
 	}
 	memberID, _ := joined["member_id"].(string)
+	joinState := readLiveJoinState(t, projectPath, "opencode", sessionID)
+	if joinState.Intents != 1 || joinState.Revision < 1 {
+		t.Fatalf("join state after one join = %+v", joinState)
+	}
 	status, message := first.call("chat.status", `{}`)
 	if message != "" || status["member_id"] != memberID {
 		t.Fatalf("status after join = %v %q", status, message)
@@ -209,6 +213,9 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 			t.Fatal("a joined session did not reattach at startup")
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+	if after := readLiveJoinState(t, projectPath, "opencode", sessionID); after != joinState {
+		t.Fatalf("the startup reattach joined again: before=%+v after=%+v", joinState, after)
 	}
 	resumed.close()
 

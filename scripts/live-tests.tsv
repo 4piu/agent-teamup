@@ -7,9 +7,9 @@
 # model: model the test pins, or none. A gate KEY= with an empty value is an optional
 # MODEL/EFFORT input: the test default applies unless the caller sets it.
 #harness	class	tier	status	fault_injection	turns	model	module	package	test	gates
-claude	supported	smoke	runnable	no	2	haiku	.	./cmd/teamup-core	TestLiveClaudeBYOCRoundTripAndResume	TEAMUP_RUN_CLAUDE_BYOC_LIVE=1
+claude	supported	smoke	runnable	no	3	haiku	.	./cmd/teamup-core	TestLiveClaudeBYOCRoundTripAndResume	TEAMUP_RUN_CLAUDE_BYOC_LIVE=1
 claude	supported	smoke	runnable	no	3	haiku	plugins/session-manager	./internal/manager	TestLiveClaudeManagedRoundTrip	TEAMUP_RUN_CLAUDE_MANAGER_LIVE=1
-claude	supported	extended	runnable	no	2	haiku	.	./cmd/teamup-core	TestLiveClaudeNativeSessionMessageDelivery	TEAMUP_RUN_CLAUDE_SESSION_MESSAGE_LIVE=1
+claude	supported	extended	runnable	no	2	haiku	.	./cmd/teamup-core	TestLiveClaudeNativeSessionMessageDelivery	TEAMUP_RUN_CLAUDE_SESSION_MESSAGE_LIVE=1;TEAMUP_CLAUDE_TRUSTED_DIR=
 claude	supported	extended	runnable	no	2	haiku	.	./cmd/teamup-core	TestLiveClaudeTmuxCompatibilityDelivery	TEAMUP_RUN_CLAUDE_COMPATIBILITY_LIVE=1
 claude	supported	extended	runnable	no	2	haiku	.	./cmd/teamup-core	TestProbeClaudeDirectCrossSessionSocketReceipt	TEAMUP_RUN_CLAUDE_CROSS_SESSION_PROBE=1
 claude	supported	extended	runnable	no	2	haiku	plugins/session-manager	./internal/claude	TestLiveActiveTurnInput	TEAMUP_RUN_CLAUDE_LIVE=1
@@ -34,7 +34,7 @@ copilot	supported	extended	runnable	no	6	gpt-5-mini/low	plugins/session-manager	
 copilot	supported	extended	excluded:test-hardcodes-model-auto	no	4	auto	plugins/session-manager	./internal/copilotbridge	TestLiveCopilotACPHTTPBridgeExactLoad	TEAMUP_RUN_COPILOT_ACP_LIVE=1
 copilot	supported	extended	excluded:test-hardcodes-model-auto	no	2	auto	plugins/session-manager	./internal/copilotbridge	TestLiveCopilotACPExactLoadAfterWorkspaceMove	TEAMUP_RUN_COPILOT_ACP_LIVE=1
 copilot	supported	smoke	excluded:test-hardcodes-model-auto	no	2	auto	plugins/session-manager	./internal/manager	TestLiveCopilotManagedRoundTrip	TEAMUP_RUN_COPILOT_MANAGER_LIVE=1
-opencode	supported	smoke	runnable	no	3	opencode/ling-3.0-flash-fin-free	.	./cmd/teamup-core	TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation	TEAMUP_RUN_OPENCODE_LIVE=1;TEAMUP_OPENCODE_LIVE_MODEL=
+opencode	supported	smoke	runnable	no	3	opencode/big-pickle	.	./cmd/teamup-core	TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation	TEAMUP_RUN_OPENCODE_LIVE=1;TEAMUP_OPENCODE_LIVE_MODEL=
 opencode	supported	smoke	runnable	no	0	none	plugins/session-manager	./internal/opencode	TestLiveOwnedServiceLifecycleAndExactSession	TEAMUP_OPENCODE_LIVE=1
 opencode	supported	extended	runnable	no	0	none	.	./cmd/teamup-core	TestLiveOpenCodePersistentNormalPriorityDelivery	TEAMUP_RUN_OPENCODE_NATIVE_LIVE=1
 opencode	supported	extended	runnable	no	0	none	plugins/session-manager	./internal/opencode	TestLiveExactSessionAfterWorkspaceMove	TEAMUP_OPENCODE_LIVE=1

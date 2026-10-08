@@ -40,6 +40,8 @@ type options struct {
 	DryRun     bool
 	MaxTurns   int
 	Timeout    time.Duration
+	// Tests, when set, narrows the selection to exactly these test names.
+	Tests []string
 }
 
 // execFunc runs one go test invocation and returns its JSON event stream.
@@ -81,8 +83,9 @@ func parseOptions(args []string) (options, error) {
 	opts := options{Tier: "smoke", MaxTurns: 8, Timeout: 20 * time.Minute}
 	set := flag.NewFlagSet("live-test", flag.ContinueOnError)
 	set.SetOutput(io.Discard)
-	var candidates multiValue
+	var candidates, tests multiValue
 	set.Var(&candidates, "candidate", "experimental harness to include (repeatable)")
+	set.Var(&tests, "test", "run only this exact test name from the selection (repeatable)")
 	set.StringVar(&opts.Tier, "tier", opts.Tier, "smoke or extended (extended includes smoke)")
 	set.BoolVar(&opts.Yes, "yes", false, "allow fault-injection rows")
 	set.BoolVar(&opts.DryRun, "dry-run", false, "print the plan without running")
@@ -100,7 +103,7 @@ func parseOptions(args []string) (options, error) {
 			args = args[1:]
 		}
 	}
-	opts.Harnesses, opts.Candidates = positional, candidates
+	opts.Harnesses, opts.Candidates, opts.Tests = positional, candidates, tests
 	if opts.Tier != "smoke" && opts.Tier != "extended" {
 		return options{}, fmt.Errorf("--tier must be smoke or extended, not %q", opts.Tier)
 	}
@@ -215,6 +218,27 @@ func selectRows(rows []row, opts options) (selected, excluded []row, err error) 
 		}
 		selected = append(selected, r)
 	}
+	if len(opts.Tests) > 0 {
+		// An exact selection never widens: every named test must be a
+		// runnable row of the chosen harnesses and tier.
+		named := map[string]bool{}
+		for _, name := range opts.Tests {
+			named[name] = false
+		}
+		narrowed := selected[:0]
+		for _, r := range selected {
+			if _, ok := named[r.Test]; ok {
+				named[r.Test] = true
+				narrowed = append(narrowed, r)
+			}
+		}
+		for name, found := range named {
+			if !found {
+				return nil, nil, fmt.Errorf("test %q is not a runnable row for the selected harnesses and tier", name)
+			}
+		}
+		selected, excluded = narrowed, nil
+	}
 	return selected, excluded, nil
 }
 
@@ -270,8 +294,15 @@ func optionalInputs(r row) []string {
 	return keys
 }
 
+// callerSuppliedGates are the exact non-model gate keys a caller may supply. Each
+// is listed deliberately; arbitrary environment fields are never preserved.
+var callerSuppliedGates = map[string]bool{
+	// A folder the owner trusted in Claude, for background-session rows.
+	"TEAMUP_CLAUDE_TRUSTED_DIR": true,
+}
+
 func isOverridable(key string) bool {
-	return strings.Contains(key, "MODEL") || strings.Contains(key, "EFFORT")
+	return strings.Contains(key, "MODEL") || strings.Contains(key, "EFFORT") || callerSuppliedGates[key]
 }
 
 func run(out io.Writer, root, logDir string, rows []row, opts options, inherited []string, execute execFunc) int {
@@ -299,11 +330,30 @@ func run(out io.Writer, root, logDir string, rows []row, opts options, inherited
 		if r.FaultInjection {
 			fault = " [fault injection]"
 		}
+		var modelOverrides, inputs []string
+		for _, override := range overrides {
+			if callerSuppliedGates[strings.SplitN(override, "=", 2)[0]] {
+				inputs = append(inputs, override)
+			} else {
+				modelOverrides = append(modelOverrides, override)
+			}
+		}
 		model := r.Model
-		if len(overrides) > 0 {
-			model = strings.Join(overrides, " ") + " (override)"
-		} else if inputs := optionalInputs(r); len(inputs) > 0 {
-			model += " (test default; override with " + strings.Join(inputs, ", ") + ")"
+		if len(modelOverrides) > 0 {
+			model = strings.Join(modelOverrides, " ") + " (override)"
+		} else if keys := optionalInputs(r); len(keys) > 0 {
+			var modelKeys []string
+			for _, key := range keys {
+				if !callerSuppliedGates[key] {
+					modelKeys = append(modelKeys, key)
+				}
+			}
+			if len(modelKeys) > 0 {
+				model += " (test default; override with " + strings.Join(modelKeys, ", ") + ")"
+			}
+		}
+		if len(inputs) > 0 {
+			fault += " inputs=" + strings.Join(inputs, " ")
 		}
 		fmt.Fprintf(out, "  %-10s %-8s turns=%d model=%s%s\n    (cd %s && %s go %s)\n", r.Harness, r.Tier, r.Turns, model, fault,
 			r.Module, strings.Join(gateAssignments(env, r), " "), strings.Join(testArgs(r, opts.Timeout), " "))
