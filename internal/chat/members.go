@@ -148,7 +148,7 @@ func (r *Repository) FindOrCreateAgent(
 	var created bool
 	err := r.withWrite(ctx, func(tx *sql.Tx) error {
 		var err error
-		member, created, err = r.findOrCreateAgentTx(ctx, tx, subject, displayName, description)
+		member, created, err = r.findOrCreateAgentTx(ctx, tx, subject, displayName, description, false)
 		return err
 	})
 	if err == nil {
@@ -157,34 +157,33 @@ func (r *Repository) FindOrCreateAgent(
 	return member, created, err
 }
 
+// findOrCreateAgentTx resolves the subject's live row or creates a new member.
+// A dismissed member is never revived. When the subject has only retired rows,
+// a new member is created only if the caller has already decided that a
+// replacement is allowed (an explicit join with rejoin enabled); otherwise the
+// subject is refused as dismissed.
 func (r *Repository) findOrCreateAgentTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	subject AgentSubject,
 	displayName, description string,
+	allowAfterRetired bool,
 ) (Member, bool, error) {
-	member, err := findAgentBySubjectTx(ctx, tx, subject)
+	member, err := findLiveAgentBySubjectTx(ctx, tx, subject)
 	if err == nil {
-		if member.Membership == MemberDismissed {
-			now := r.now().UnixMicro()
-			if _, err := tx.ExecContext(ctx, "UPDATE members SET status='active',dismissed_at_us=NULL,revision=revision+1,updated_at_us=max(?,updated_at_us) WHERE member_id=? AND status='dismissed'", now, member.ID); err != nil {
-				return Member{}, false, err
-			}
-			if _, err := tx.ExecContext(ctx, "INSERT INTO channel_cohort_members(channel_id,member_id,added_at_us) SELECT channel_id,?,? FROM channels WHERE is_global=1", member.ID, now); err != nil {
-				return Member{}, false, err
-			}
-			member, err = getMemberTx(ctx, tx, member.ID, "")
-			if err != nil {
-				return Member{}, false, err
-			}
-			if err := r.appendEvent(ctx, tx, Actor{}, "member.restored", "member", member.ID, &member.Revision, nil); err != nil {
-				return Member{}, false, err
-			}
-		}
 		return member, false, nil
 	}
 	if !errors.Is(err, ErrNotFound) {
 		return Member{}, false, err
+	}
+	if !allowAfterRetired {
+		retired, err := subjectHasRetiredRowsTx(ctx, tx, subject)
+		if err != nil {
+			return Member{}, false, err
+		}
+		if retired {
+			return Member{}, false, ErrMemberDismissed
+		}
 	}
 	now := r.now()
 	memberID, err := r.generateID("mem")
@@ -403,9 +402,21 @@ func scanMemberRow(row *sql.Row) (Member, error) {
 	return member, err
 }
 
-func findAgentBySubjectTx(ctx context.Context, tx *sql.Tx, subject AgentSubject) (Member, error) {
-	query := memberSelect + ` WHERE a.connector_namespace = ? AND a.connector_subject_value = ?`
+// findLiveAgentBySubjectTx resolves the subject's one non-retired row.
+// Retired rows are history and never match.
+func findLiveAgentBySubjectTx(ctx context.Context, tx *sql.Tx, subject AgentSubject) (Member, error) {
+	query := memberSelect + ` WHERE a.connector_namespace = ? AND a.connector_subject_value = ? AND a.retired_at_us IS NULL`
 	return scanMemberRow(tx.QueryRowContext(ctx, query, subject.Namespace, subject.Value))
+}
+
+func subjectHasRetiredRowsTx(ctx context.Context, tx *sql.Tx, subject AgentSubject) (bool, error) {
+	var retired bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_members
+WHERE connector_namespace = ? AND connector_subject_value = ? AND retired_at_us IS NOT NULL)`,
+		subject.Namespace, subject.Value).Scan(&retired); err != nil {
+		return false, fmt.Errorf("inspect retired subject: %w", err)
+	}
+	return retired, nil
 }
 
 func classifyMemberRevision(ctx context.Context, tx *sql.Tx, memberID string) error {

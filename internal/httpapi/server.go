@@ -239,6 +239,8 @@ func (server *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/members/{member_id}/inbox-cursor", server.authenticatedNoQuery(server.getInboxCursor))
 	mux.HandleFunc("PUT /v1/members/{member_id}/inbox-cursor", server.authenticatedNoQuery(server.putInboxCursor))
 	mux.HandleFunc("GET /v1/project", server.roomReadAuthenticatedNoQuery(server.getProject))
+	mux.HandleFunc("GET /v1/room/settings", server.authenticatedNoQuery(server.getRoomSettings))
+	mux.HandleFunc("PATCH /v1/room/settings", server.authenticatedNoQuery(server.patchRoomSettings))
 	mux.HandleFunc("GET /v1/snapshot", server.roomReadAuthenticatedNoQuery(server.getSnapshot))
 	mux.HandleFunc("GET /v1/plugins", server.authenticatedNoQuery(server.listPlugins))
 	mux.HandleFunc("GET /v1/plugins/{plugin_id}", server.authenticatedNoQuery(server.getPlugin))
@@ -635,11 +637,13 @@ type agentJoinRequest struct {
 	IdempotencyKey   string `json:"idempotency_key"`
 }
 
+// agentJoinResponse carries no member for refused_dismissed: the subject has
+// only retired rows and no member was admitted for this key.
 type agentJoinResponse struct {
-	Outcome            string         `json:"outcome"`
-	Replayed           bool           `json:"replayed"`
-	Member             memberDocument `json:"member"`
-	EnrollmentRevision int64          `json:"enrollment_revision"`
+	Outcome            string          `json:"outcome"`
+	Replayed           bool            `json:"replayed"`
+	Member             *memberDocument `json:"member"`
+	EnrollmentRevision *int64          `json:"enrollment_revision"`
 }
 
 // agentJoinHandler records an explicit BYOC enrollment. It never issues a
@@ -685,10 +689,13 @@ func (server *Server) agentJoinHandler(writer http.ResponseWriter, request *http
 		writeError(writer, mapError(err))
 		return
 	}
-	writeJSON(writer, http.StatusOK, agentJoinResponse{
-		Outcome: string(result.Outcome), Replayed: result.Replayed,
-		Member: memberToDocument(result.Member), EnrollmentRevision: result.EnrollmentRevision,
-	})
+	response := agentJoinResponse{Outcome: string(result.Outcome), Replayed: result.Replayed}
+	if result.Outcome != chat.JoinRefusedDismissed {
+		member := memberToDocument(result.Member)
+		revision := result.EnrollmentRevision
+		response.Member, response.EnrollmentRevision = &member, &revision
+	}
+	writeJSON(writer, http.StatusOK, response)
 }
 
 func (server *Server) heartbeat(writer http.ResponseWriter, request *http.Request) {

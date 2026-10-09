@@ -112,8 +112,15 @@ last_online_at_us = CASE WHEN ? = '' THEN last_online_at_us
 WHERE member_id = ? AND status = 'active'`, now, now, member.CurrentSessionID, now, memberID); err != nil {
 			return fmt.Errorf("dismiss member: %w", err)
 		}
+		// Dismissal is final: the epoch advances and the subject binding is
+		// retired, so the subject's next live row is a different member.
+		if _, err := tx.ExecContext(ctx, "UPDATE members SET authority_epoch = authority_epoch + 1 WHERE member_id = ?", memberID); err != nil {
+			return fmt.Errorf("advance dismissed member epoch: %w", err)
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET current_session_id = NULL,
-byoc_enrollment_revision = byoc_enrollment_revision + 1 WHERE member_id = ?`, memberID); err != nil {
+byoc_enrollment_revision = byoc_enrollment_revision + 1,
+retired_at_us = (SELECT dismissed_at_us FROM members WHERE members.member_id = agent_members.member_id)
+WHERE member_id = ?`, memberID); err != nil {
 			return fmt.Errorf("clear dismissed session fence: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM channel_cohort_members
@@ -148,69 +155,6 @@ WHERE member_id = ? AND channel_id IN (SELECT channel_id FROM channels WHERE sta
 	}
 	r.applyOnlineAfterCommitLocked(ctx, &result.Member)
 	return result, nil
-}
-
-func (r *Repository) RestoreMember(ctx context.Context, actor Actor, memberID string) (Member, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var result Member
-	err := r.withWrite(ctx, func(tx *sql.Tx) error {
-		if err := r.authorizeRoomAdmin(ctx, tx, actor, false); err != nil {
-			return err
-		}
-		member, err := getMemberTx(ctx, tx, memberID, "")
-		if err != nil {
-			return err
-		}
-		if member.Kind != MemberAgent {
-			return ErrForbidden
-		}
-		if member.Membership == MemberActive {
-			result = member
-			return nil
-		}
-		now := r.now().UnixMicro()
-		if _, err := tx.ExecContext(ctx, `UPDATE members SET
-status = 'active', revision = revision + 1, updated_at_us = max(?, updated_at_us), dismissed_at_us = NULL
-WHERE member_id = ? AND status = 'dismissed'`, now, memberID); err != nil {
-			return fmt.Errorf("restore member: %w", err)
-		}
-		// Restoration revives an earlier BYOC opt-in only if one exists; it
-		// never creates one.
-		if _, err := tx.ExecContext(ctx, `UPDATE agent_members SET byoc_enrollment_revision = byoc_enrollment_revision + 1
-WHERE member_id = ? AND byoc_enrolled_at_us IS NOT NULL`, memberID); err != nil {
-			return fmt.Errorf("revive enrollment: %w", err)
-		}
-		var globalID string
-		if err := tx.QueryRowContext(ctx, "SELECT channel_id FROM channels WHERE is_global = 1").Scan(&globalID); err != nil {
-			return fmt.Errorf("find global channel for restoration: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO channel_cohort_members(
-channel_id, member_id, added_at_us, added_by_member_id
-) VALUES(?, ?, ?, ?) ON CONFLICT(channel_id, member_id) DO NOTHING`,
-			globalID, memberID, now, nullableActorMember(actor)); err != nil {
-			return fmt.Errorf("restore global cohort membership: %w", err)
-		}
-		result, err = getMemberTx(ctx, tx, memberID, "")
-		if err != nil {
-			return err
-		}
-		if err := r.appendEvent(ctx, tx, actor, "member.restored", "member", memberID, &result.Revision, nil); err != nil {
-			return err
-		}
-		return r.appendActivity(ctx, tx, actor, "member.restore", "member", memberID)
-	})
-	if err == nil {
-		r.applyOnlineAfterCommitLocked(ctx, &result)
-	}
-	return result, err
-}
-
-func nullableActorMember(actor Actor) any {
-	if actor.MemberID == "" {
-		return nil
-	}
-	return actor.MemberID
 }
 
 func terminalizeDurableSessionByID(ctx context.Context, tx *sql.Tx, sessionID string, now int64, reason string) error {

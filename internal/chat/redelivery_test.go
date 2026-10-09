@@ -140,7 +140,7 @@ func TestRedeliveryRejectsStateScopeAndInactiveMembership(t *testing.T) {
 			t.Fatalf("dismissed=%v", err)
 		}
 	})
-	t.Run("cancelled remains ineligible after same-ID restoration", func(t *testing.T) {
+	t.Run("cancelled remains ineligible after a rejoin", func(t *testing.T) {
 		room := newRoomFixture(t)
 		fixture := newPendingDeliveryFixture(t, room, "cancelled", nil)
 		if _, err := room.repo.DismissMember(room.ctx, room.actor, fixture.agent.Member.ID); err != nil {
@@ -150,11 +150,12 @@ func TestRedeliveryRejectsStateScopeAndInactiveMembership(t *testing.T) {
 		if err != nil || cancelled.State != DeliveryCancelled {
 			t.Fatalf("cancelled=%#v err=%v", cancelled, err)
 		}
-		restored := mustRejoinAgent(t, room, "cancelled", "rejoin-1")
-		if restored.Member.ID != fixture.agent.Member.ID {
-			t.Fatal("restore changed identity")
+		enableDismissedRejoin(t, room)
+		replacement := mustRejoinAgent(t, room, "cancelled", "rejoin-1")
+		if replacement.Member.ID == fixture.agent.Member.ID {
+			t.Fatal("rejoin revived the dismissed member")
 		}
-		request := RedeliveryRequest{IdempotencyKey: "cancelled-key", RecipientMemberID: restored.Member.ID, PredecessorDeliveryID: cancelled.ID, Priority: "normal"}
+		request := RedeliveryRequest{IdempotencyKey: "cancelled-key", RecipientMemberID: replacement.Member.ID, PredecessorDeliveryID: cancelled.ID, Priority: "normal"}
 		if _, err := room.repo.RedeliverDelivery(room.ctx, room.actor, fixture.message.ID, request); !errors.Is(err, ErrDeliveryNotRedeliverable) {
 			t.Fatalf("cancelled restore=%v", err)
 		}

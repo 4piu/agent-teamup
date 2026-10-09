@@ -189,13 +189,13 @@ func TestR8RoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	restored, created, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/r8-limit", Value: "first-000"}, "First 000", "")
-	if err != nil || created || restored.ID != firstWave[0].ID || restored.Membership != MemberActive {
-		t.Fatalf("same-ID restore=%#v created=%t err=%v", restored, created, err)
+	// Dismissal is final: the subject is refused, never revived.
+	if _, _, err := room.repo.FindOrCreateAgent(room.ctx, AgentSubject{Namespace: "fixture/r8-limit", Value: "first-000"}, "First 000", ""); !errors.Is(err, ErrMemberDismissed) {
+		t.Fatalf("dismissed subject = %v", err)
 	}
 	retained, err := room.repo.GetMember(room.ctx, firstWave[0].ID)
-	if err != nil || retained.Membership != MemberActive {
-		t.Fatalf("restored identity = %#v, %v", retained, err)
+	if err != nil || retained.Membership != MemberDismissed {
+		t.Fatalf("retained dismissed identity = %#v, %v", retained, err)
 	}
 	secondWave := make([]Member, 0, agentWaveSize)
 	for index := 0; index < agentWaveSize; index++ {
@@ -208,7 +208,7 @@ func TestR8RoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 		secondWave = append(secondWave, member)
 	}
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM members", 1+2*agentWaveSize)
-	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channel_cohort_members WHERE channel_id = ?", agentWaveSize+1, room.boot.Global.ID)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channel_cohort_members WHERE channel_id = ?", agentWaveSize, room.boot.Global.ID)
 
 	var cohortChannel Channel
 	var archivedChannel Channel
@@ -274,7 +274,8 @@ func TestR8RoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("room fixture snapshot: %d bytes, %s read and encode", len(encoded), time.Since(started))
-	if len(snapshot.Members) != 2+agentWaveSize || len(snapshot.Channels) != 130 {
+	// The human plus the second wave; dismissed first-wave members are never revived.
+	if len(snapshot.Members) != 1+agentWaveSize || len(snapshot.Channels) != 130 {
 		t.Fatalf("snapshot lost active roster entities: %d members, %d channels", len(snapshot.Members), len(snapshot.Channels))
 	}
 	// Dismissal, channel administration, and instruction administration each

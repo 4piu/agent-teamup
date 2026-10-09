@@ -16,9 +16,13 @@ import (
 type JoinOutcome string
 
 const (
-	JoinEnrolled           JoinOutcome = "enrolled"
-	JoinDismissedSinceJoin JoinOutcome = "dismissed_since_join"
-	JoinManagedOwned       JoinOutcome = "managed_owned"
+	JoinEnrolled     JoinOutcome = "enrolled"
+	JoinManagedOwned JoinOutcome = "managed_owned"
+	// JoinDismissed is reported on a replay whose bound member is dismissed.
+	JoinDismissed JoinOutcome = "dismissed"
+	// JoinRefusedDismissed refuses a new key for a subject whose only rows
+	// are retired while the room disallows rejoin. It is kept for the key.
+	JoinRefusedDismissed JoinOutcome = "refused_dismissed"
 )
 
 type JoinRequest struct {
@@ -41,7 +45,9 @@ var joinKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,128}$`)
 
 // EnrollAgent records an explicit BYOC join. It issues no session. A known
 // key (scoped by subject) is only a replay and reports current state; an
-// unseen key is a new join that may create or restore the member. Managed
+// unseen key resolves the subject's live row only. A dismissed member is never
+// revived: when only retired rows remain, the room setting decides between a
+// refusal kept for the key and a new member that inherits nothing. Managed
 // members are refused, and that refusal is retained for the key.
 func (r *Repository) EnrollAgent(ctx context.Context, request JoinRequest) (JoinResult, error) {
 	if err := validateAgentInput(request.Subject, request.DisplayName); err != nil {
@@ -73,6 +79,10 @@ WHERE connector_namespace = ? AND connector_subject_value = ? AND idempotency_ke
 				return ErrIdempotencyConflict
 			}
 			result.Replayed = true
+			if outcome == "refused_dismissed" {
+				result.Outcome = JoinRefusedDismissed
+				return nil
+			}
 			if outcome == "refused_managed" {
 				result.Outcome = JoinManagedOwned
 				if memberID.Valid {
@@ -89,9 +99,25 @@ WHERE connector_namespace = ? AND connector_subject_value = ? AND idempotency_ke
 			return fmt.Errorf("read join intent: %w", err)
 		}
 		now := r.now().UnixMicro()
-		existing, err := findAgentBySubjectTx(ctx, tx, request.Subject)
+		existing, err := findLiveAgentBySubjectTx(ctx, tx, request.Subject)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
+		}
+		if errors.Is(err, ErrNotFound) {
+			retired, err := subjectHasRetiredRowsTx(ctx, tx, request.Subject)
+			if err != nil {
+				return err
+			}
+			if retired {
+				allowed, err := allowDismissedRejoinTx(ctx, tx)
+				if err != nil {
+					return err
+				}
+				if !allowed {
+					result.Outcome = JoinRefusedDismissed
+					return insertJoinIntentTx(ctx, tx, request, fingerprint[:], "refused_dismissed", "", 0, now)
+				}
+			}
 		}
 		if err == nil {
 			if managed, err := isManagedTx(ctx, tx, existing.ID); err != nil {
@@ -104,7 +130,8 @@ WHERE connector_namespace = ? AND connector_subject_value = ? AND idempotency_ke
 				return insertJoinIntentTx(ctx, tx, request, fingerprint[:], "refused_managed", existing.ID, result.EnrollmentRevision, now)
 			}
 		}
-		member, _, err := r.findOrCreateAgentTx(ctx, tx, request.Subject, request.DisplayName, request.Description)
+		// Only retired rows remain only if the room allows rejoin (checked above).
+		member, _, err := r.findOrCreateAgentTx(ctx, tx, request.Subject, request.DisplayName, request.Description, true)
 		if err != nil {
 			return err
 		}
@@ -143,8 +170,13 @@ func (r *Repository) ReattachAgentSession(ctx context.Context, request AgentSess
 		return AgentAttachment{}, fmt.Errorf("%w: managed sessions use IssueAgentSession", ErrInvariant)
 	}
 	return r.issueAgentSession(ctx, request, func(tx *sql.Tx) (Member, error) {
-		member, err := findAgentBySubjectTx(ctx, tx, request.Subject)
+		member, err := findLiveAgentBySubjectTx(ctx, tx, request.Subject)
 		if errors.Is(err, ErrNotFound) {
+			if retired, retiredErr := subjectHasRetiredRowsTx(ctx, tx, request.Subject); retiredErr != nil {
+				return Member{}, retiredErr
+			} else if retired {
+				return Member{}, ErrMemberDismissed
+			}
 			return Member{}, ErrNotEnrolled
 		}
 		if err != nil {
@@ -187,7 +219,7 @@ func isManagedTx(ctx context.Context, tx *sql.Tx, memberID string) (bool, error)
 
 func currentJoinOutcomeTx(ctx context.Context, tx *sql.Tx, member Member) (JoinOutcome, error) {
 	if member.Membership == MemberDismissed {
-		return JoinDismissedSinceJoin, nil
+		return JoinDismissed, nil
 	}
 	managed, err := isManagedTx(ctx, tx, member.ID)
 	if err != nil {

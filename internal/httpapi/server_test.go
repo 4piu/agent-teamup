@@ -640,13 +640,30 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 	if restore.Code != http.StatusNotFound {
 		t.Fatalf("removed restore route=%d %s", restore.Code, restore.Body.String())
 	}
-	// P3 contract change: bootstrap never restores a dismissed member; an
-	// explicit join with a new intent key does, without returning a handle.
+	// Dismissal is final: bootstrap is refused, and an explicit join is
+	// refused until the room allows rejoin, which then admits a new member.
 	matrix := `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"matrix","display_name":"Worker"}`
 	if refused := fixture.request(http.MethodPost, "/v1/sessions/agent", matrix, "", nil); refused.Code != http.StatusConflict || !strings.Contains(refused.Body.String(), "member_dismissed") {
-		t.Fatalf("bootstrap restored a dismissed member=%d %s", refused.Code, refused.Body.String())
+		t.Fatalf("bootstrap revived a dismissed member=%d %s", refused.Code, refused.Body.String())
 	}
-	join := fixture.request(http.MethodPost, "/v1/sessions/agent:join", `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"matrix","display_name":"Worker","idempotency_key":"rejoin-1"}`, "", nil)
+	joinBody := func(key string) string {
+		return `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"matrix","display_name":"Worker","idempotency_key":"` + key + `"}`
+	}
+	refusedJoin := fixture.request(http.MethodPost, "/v1/sessions/agent:join", joinBody("rejoin-1"), "", nil)
+	if refusedJoin.Code != http.StatusOK || refusedJoin.Body.String() != `{"outcome":"refused_dismissed","replayed":false,"member":null,"enrollment_revision":null}`+"\n" {
+		t.Fatalf("join with rejoin off=%d %q", refusedJoin.Code, refusedJoin.Body.String())
+	}
+	settings := fixture.request(http.MethodGet, "/v1/room/settings", "", operator, nil)
+	if settings.Code != http.StatusOK || !strings.Contains(settings.Body.String(), `"allow_dismissed_rejoin":false,"revision":1`) {
+		t.Fatalf("room settings=%d %s", settings.Code, settings.Body.String())
+	}
+	if stale := fixture.request(http.MethodPatch, "/v1/room/settings", `{"expected_revision":7,"allow_dismissed_rejoin":true}`, operator, nil); stale.Code != http.StatusConflict {
+		t.Fatalf("stale settings update=%d %s", stale.Code, stale.Body.String())
+	}
+	if enabled := fixture.request(http.MethodPatch, "/v1/room/settings", `{"expected_revision":1,"allow_dismissed_rejoin":true}`, operator, nil); enabled.Code != http.StatusOK || !strings.Contains(enabled.Body.String(), `"revision":2`) {
+		t.Fatalf("enable rejoin=%d %s", enabled.Code, enabled.Body.String())
+	}
+	join := fixture.request(http.MethodPost, "/v1/sessions/agent:join", joinBody("rejoin-2"), "", nil)
 	if join.Code != http.StatusOK || !strings.Contains(join.Body.String(), `"outcome":"enrolled"`) || strings.Contains(join.Body.String(), "session_handle") {
 		t.Fatalf("explicit join=%d %s", join.Code, join.Body.String())
 	}
@@ -654,9 +671,9 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 	if enrollment.Code != http.StatusCreated {
 		t.Fatalf("reattach after join=%d %s", enrollment.Code, enrollment.Body.String())
 	}
-	var restored agentBootstrapResponse
-	decodeResponse(t, enrollment, &restored)
-	if restored.Member.ID != agent.Member.ID || restored.Member.Membership != "active" {
-		t.Fatalf("restore projection=%#v", restored.Member)
+	var replacement agentBootstrapResponse
+	decodeResponse(t, enrollment, &replacement)
+	if replacement.Member.ID == agent.Member.ID || replacement.Member.Membership != "active" {
+		t.Fatalf("replacement projection=%#v", replacement.Member)
 	}
 }

@@ -232,11 +232,11 @@ NULL, '/fixture/manifest.json', 1, 1, ?, ?, NULL)`, nowUS, nowUS); err != nil {
 	}
 }
 
-func TestDurableSnapshotUsesCanonicalActiveRosterAfterSameIDRestoration(t *testing.T) {
+func TestDurableSnapshotUsesCanonicalActiveRosterAfterDismissalAndRejoin(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "snapshot-roster")
 	mustPublishReadyAgent(t, room, agent)
-	check := func(wantAgent bool) {
+	check := func(memberID string, wantAgent bool) {
 		t.Helper()
 		snapshot, err := room.repo.ReadDurableSnapshot(room.ctx)
 		if err != nil {
@@ -255,20 +255,22 @@ func TestDurableSnapshotUsesCanonicalActiveRosterAfterSameIDRestoration(t *testi
 			if err != nil || !reflect.DeepEqual(member, current) {
 				t.Fatalf("snapshot/get drift: snapshot=%#v current=%#v err=%v", member, current, err)
 			}
-			found = found || member.ID == agent.Member.ID
+			found = found || member.ID == memberID
 		}
 		if found != wantAgent {
 			t.Fatalf("agent visible=%t want=%t", found, wantAgent)
 		}
 	}
-	check(true)
+	check(agent.Member.ID, true)
 	if _, err := room.repo.DismissMember(room.ctx, room.actor, agent.Member.ID); err != nil {
 		t.Fatal(err)
 	}
-	check(false)
-	restored := mustRejoinAgent(t, room, "snapshot-roster", "rejoin-1")
-	if restored.Member.ID != agent.Member.ID {
-		t.Fatal("fresh enrollment changed durable member identity")
+	check(agent.Member.ID, false)
+	enableDismissedRejoin(t, room)
+	replacement := mustRejoinAgent(t, room, "snapshot-roster", "rejoin-1")
+	if replacement.Member.ID == agent.Member.ID {
+		t.Fatal("rejoin revived the dismissed member")
 	}
-	check(true)
+	check(agent.Member.ID, false)
+	check(replacement.Member.ID, true)
 }

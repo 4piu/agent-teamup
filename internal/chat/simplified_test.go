@@ -489,17 +489,23 @@ func TestSimplifiedManagedOwnerSurvivesMCPLoss(t *testing.T) {
 	if _, err := room.repo.DismissMember(room.ctx, room.actor, member.ID); err != nil {
 		t.Fatal(err)
 	}
-	// P3 contract change: no automatic restore; a fresh join key restores.
+	// Dismissal is final: reattach is refused, and a fresh join is refused
+	// until the room allows rejoin, which then creates a new member.
 	if _, err := room.attachAgent(request); !errors.Is(err, ErrMemberDismissed) {
-		t.Fatalf("reattach restored a dismissed member: %v", err)
+		t.Fatalf("reattach revived a dismissed member: %v", err)
 	}
-	join.IdempotencyKey = "restore-join"
-	if joined, err := room.repo.EnrollAgent(room.ctx, join); err != nil || joined.Outcome != JoinEnrolled {
-		t.Fatalf("restore join %#v, %v", joined, err)
+	join.IdempotencyKey = "rejoin-refused"
+	if joined, err := room.repo.EnrollAgent(room.ctx, join); err != nil || joined.Outcome != JoinRefusedDismissed {
+		t.Fatalf("rejoin with rejoin off %#v, %v", joined, err)
 	}
-	restored, err := room.attachAgent(request)
-	if err != nil || restored.Member.ID != member.ID || restored.Member.Membership != MemberActive {
-		t.Fatalf("join restore %#v, %v", restored, err)
+	enableDismissedRejoin(t, room)
+	join.IdempotencyKey = "rejoin-allowed"
+	if joined, err := room.repo.EnrollAgent(room.ctx, join); err != nil || joined.Outcome != JoinEnrolled || joined.Member.ID == member.ID {
+		t.Fatalf("rejoin with rejoin on %#v, %v", joined, err)
+	}
+	replacement, err := room.attachAgent(request)
+	if err != nil || replacement.Member.ID == member.ID || replacement.Member.Membership != MemberActive {
+		t.Fatalf("replacement attach %#v, %v", replacement, err)
 	}
 	if _, err := room.repo.LookupSession(room.ctx, byoc.Issued.Handle); err == nil {
 		t.Fatal("old handle revived")

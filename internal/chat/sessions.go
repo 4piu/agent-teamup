@@ -49,7 +49,7 @@ func (r *Repository) IssueAgentSession(ctx context.Context, request AgentSession
 		return AgentAttachment{}, fmt.Errorf("%w: BYOC sessions are issued only by reattach", ErrInvariant)
 	}
 	return r.issueAgentSession(ctx, request, func(tx *sql.Tx) (Member, error) {
-		member, _, err := r.findOrCreateAgentTx(ctx, tx, request.Subject, request.DisplayName, request.Description)
+		member, _, err := r.findOrCreateAgentTx(ctx, tx, request.Subject, request.DisplayName, request.Description, false)
 		return member, err
 	})
 }

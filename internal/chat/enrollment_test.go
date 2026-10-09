@@ -2,6 +2,11 @@ package chat
 
 import (
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"testing"
 
@@ -192,7 +197,20 @@ func TestJoinIntentReplayAndConcurrency(t *testing.T) {
 	}
 }
 
-func TestJoinReplayAfterDismissalNeverRestores(t *testing.T) {
+// enableDismissedRejoin turns the room's rejoin setting on at its current
+// revision.
+func enableDismissedRejoin(t *testing.T, room *roomFixture) {
+	t.Helper()
+	current, err := room.repo.RoomSettings(room.ctx, room.actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.UpdateRoomSettings(room.ctx, room.actor, current.Revision, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestJoinAfterDismissalNeverRevives(t *testing.T) {
 	room := newRoomFixture(t)
 	j1 := testJoin("replay", "j1")
 	first := mustEnroll(t, room, j1)
@@ -200,14 +218,48 @@ func TestJoinReplayAfterDismissalNeverRestores(t *testing.T) {
 		t.Fatal(err)
 	}
 	replay := mustEnroll(t, room, j1)
-	if replay.Outcome != JoinDismissedSinceJoin || !replay.Replayed || replay.Member.Membership != MemberDismissed {
+	if replay.Outcome != JoinDismissed || !replay.Replayed || replay.Member.Membership != MemberDismissed {
 		t.Fatalf("J1 replay after dismissal = %#v", replay)
 	}
-	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'member.restored'"); got != 0 {
-		t.Fatalf("J1 replay restored the member (%d events)", got)
+
+	// Rejoin off: a new key is refused, and the refusal is kept for that key.
+	j2 := testJoin("replay", "j2")
+	if refused := mustEnroll(t, room, j2); refused.Outcome != JoinRefusedDismissed || refused.Replayed || refused.Member.ID != "" {
+		t.Fatalf("J2 = %#v", refused)
+	}
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM agent_join_intents WHERE idempotency_key = 'j2' AND outcome = 'refused_dismissed' AND member_id IS NULL", 1)
+
+	// Rejoin on: J2 stays refused (its outcome is bound to the key); a new key
+	// J3 creates a new member that inherits nothing.
+	enableDismissedRejoin(t, room)
+	if replayed := mustEnroll(t, room, j2); replayed.Outcome != JoinRefusedDismissed || !replayed.Replayed {
+		t.Fatalf("J2 replay after enabling rejoin = %#v", replayed)
+	}
+	replacement := mustEnroll(t, room, testJoin("replay", "j3"))
+	if replacement.Outcome != JoinEnrolled || replacement.Replayed || replacement.Member.ID == first.Member.ID ||
+		replacement.Member.Membership != MemberActive || replacement.EnrollmentRevision != 1 {
+		t.Fatalf("J3 = %#v", replacement)
+	}
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM members WHERE member_id = ? AND authority_epoch = 1", 1, replacement.Member.ID)
+	if late := mustEnroll(t, room, j1); late.Outcome != JoinDismissed || late.Member.ID != first.Member.ID {
+		t.Fatalf("J1 replay after J3 = %#v", late)
 	}
 
-	// The same replay after a server restart: intent records are durable.
+	// Turning rejoin off again leaves the admitted replacement untouched.
+	if _, err := room.repo.UpdateRoomSettings(room.ctx, room.actor, 2, false); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := room.repo.GetMember(room.ctx, replacement.Member.ID); err != nil || current.Membership != MemberActive {
+		t.Fatalf("replacement after disabling rejoin = %#v, %v", current, err)
+	}
+	if _, err := room.repo.ReattachAgentSession(room.ctx, testAgentRequest("replay")); err != nil {
+		t.Fatalf("replacement reattach after disabling rejoin = %v", err)
+	}
+	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'member.restored'"); got != 0 {
+		t.Fatalf("a member was restored (%d events)", got)
+	}
+
+	// The same replays after a server restart: intent records are durable.
 	if err := room.store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -225,23 +277,11 @@ func TestJoinReplayAfterDismissalNeverRestores(t *testing.T) {
 		t.Fatal(err)
 	}
 	room.store, room.sessions, room.repo = store, sessions, repo
-	if again := mustEnroll(t, room, j1); again.Outcome != JoinDismissedSinceJoin || !again.Replayed {
+	if again := mustEnroll(t, room, j1); again.Outcome != JoinDismissed || !again.Replayed {
 		t.Fatalf("J1 replay after restart = %#v", again)
 	}
-
-	j2 := testJoin("replay", "j2")
-	restored := mustEnroll(t, room, j2)
-	if restored.Outcome != JoinEnrolled || restored.Replayed || restored.Member.Membership != MemberActive || restored.Member.ID != first.Member.ID {
-		t.Fatalf("J2 = %#v", restored)
-	}
-	if got := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'member.restored'"); got != 1 {
-		t.Fatalf("J2 restored events = %d", got)
-	}
-	if late := mustEnroll(t, room, j1); late.Outcome != JoinEnrolled || !late.Replayed {
-		t.Fatalf("J1 replay after J2 = %#v", late)
-	}
-	if late := mustEnroll(t, room, j1); late.EnrollmentRevision != restored.EnrollmentRevision {
-		t.Fatalf("replay changed the enrollment revision: %d != %d", late.EnrollmentRevision, restored.EnrollmentRevision)
+	if again := mustEnroll(t, room, j2); again.Outcome != JoinRefusedDismissed || !again.Replayed {
+		t.Fatalf("J2 replay after restart = %#v", again)
 	}
 }
 
@@ -256,7 +296,7 @@ func TestJoinReportsStateAfterSetupRaces(t *testing.T) {
 		if _, err := room.repo.ReattachAgentSession(room.ctx, testAgentRequest("race-dismiss")); !errors.Is(err, ErrMemberDismissed) {
 			t.Fatalf("setup after dismissal = %v", err)
 		}
-		if state := mustEnroll(t, room, join); state.Outcome != JoinDismissedSinceJoin {
+		if state := mustEnroll(t, room, join); state.Outcome != JoinDismissed {
 			t.Fatalf("reported state = %#v", state)
 		}
 	})
@@ -288,30 +328,13 @@ func TestEnrollmentRevisionTransitions(t *testing.T) {
 	if _, err := room.repo.DismissMember(room.ctx, room.actor, joined.Member.ID); err != nil {
 		t.Fatal(err)
 	}
-	restored, err := room.repo.RestoreMember(room.ctx, room.actor, joined.Member.ID)
-	if err != nil || restored.Membership != MemberActive {
-		t.Fatalf("restore %#v %v", restored, err)
+	assertCountArgs(t, room.store.DB(), "SELECT byoc_enrollment_revision FROM agent_members WHERE member_id = ?", 2, joined.Member.ID)
+	// Dismissal is final: nothing revives the member or its opt-in.
+	if _, err := room.repo.ReattachAgentSession(room.ctx, testAgentRequest("revisions")); !errors.Is(err, ErrMemberDismissed) {
+		t.Fatalf("reattach after dismissal = %v", err)
 	}
-	assertCountArgs(t, room.store.DB(), "SELECT byoc_enrollment_revision FROM agent_members WHERE member_id = ?", 3, joined.Member.ID)
-	// Operator restore revives the earlier opt-in.
-	if _, err := room.repo.ReattachAgentSession(room.ctx, testAgentRequest("revisions")); err != nil {
-		t.Fatalf("reattach after operator restore = %v", err)
-	}
-
-	// Operator restore never invents opt-in.
-	plain, _, err := room.repo.FindOrCreateAgent(room.ctx, testAgentRequest("never-opted").Subject, "Plain", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := room.repo.DismissMember(room.ctx, room.actor, plain.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := room.repo.RestoreMember(room.ctx, room.actor, plain.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := room.repo.ReattachAgentSession(room.ctx, testAgentRequest("never-opted")); !errors.Is(err, ErrNotEnrolled) {
-		t.Fatalf("operator restore invented opt-in: %v", err)
-	}
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM agent_members WHERE member_id = ? AND retired_at_us IS NOT NULL", 1, joined.Member.ID)
+	assertCountArgs(t, room.store.DB(), "SELECT authority_epoch FROM members WHERE member_id = ?", 2, joined.Member.ID)
 }
 
 func TestIssueAgentSessionIsManagedOnly(t *testing.T) {
@@ -398,5 +421,60 @@ func TestMemberEnrolledEventOncePerAppliedIntent(t *testing.T) {
 	}
 	if found != 1 {
 		t.Fatalf("public member.enrolled events = %d", found)
+	}
+}
+
+func TestManagedClaimNeverRevivesARetiredSubject(t *testing.T) {
+	room := newRoomFixture(t)
+	manager := installManagedServiceFixture(t, room)
+	subject := AgentSubject{Namespace: "fixture/local", Value: "retired-claim"}
+	member, _, err := room.repo.FindOrCreateAgent(room.ctx, subject, "Owned", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.DismissMember(room.ctx, room.actor, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	claim := ManagedControlClaimRequest{Subject: subject, DisplayName: "Owned", BindingID: "binding-retired", AcquisitionID: "acquire-1"}
+	for _, rejoin := range []bool{false, true} {
+		if rejoin {
+			enableDismissedRejoin(t, room)
+		}
+		if _, err := room.repo.ClaimManagedControl(room.ctx, manager, claim); !errors.Is(err, ErrMemberDismissed) {
+			t.Fatalf("claim of a retired subject (rejoin %t) = %v", rejoin, err)
+		}
+		assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM agent_members WHERE connector_namespace = ? AND connector_subject_value = ?", 1, subject.Namespace, subject.Value)
+		assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM agent_control_owners WHERE member_id = ?", 0, member.ID)
+	}
+	if current, err := room.repo.GetMember(room.ctx, member.ID); err != nil || current.Membership != MemberDismissed {
+		t.Fatalf("claimed member = %#v, %v", current, err)
+	}
+}
+
+// TestNoRestoreVocabularyRemainsInCore pins the removal of restore, revive and
+// dismissed_since_join from the core packages. The connector surfaces join
+// this scope when their P1 half integrates.
+func TestNoRestoreVocabularyRemainsInCore(t *testing.T) {
+	forbidden := regexp.MustCompile(`RestoreMember|member\.restored|dismissed_since_join|JoinDismissedSinceJoin`)
+	for _, dir := range []string{"../chat", "../httpapi", "../storage", "../cli", "../../protocol"} {
+		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			if strings.HasSuffix(path, "_test.go") || !(strings.HasSuffix(path, ".go") || strings.HasSuffix(path, ".json") || strings.HasSuffix(path, ".sql")) {
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if match := forbidden.Find(data); match != nil {
+				t.Errorf("%s still contains %q", path, match)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

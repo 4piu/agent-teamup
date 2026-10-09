@@ -44,6 +44,9 @@ func TestAuthorityEpochIsInertInP0(t *testing.T) {
 	allowed := map[string]int{
 		"internal/chat/sessions.go":   5, // memberEpochForSessionTx and insertLogicalSession
 		"internal/session/session.go": 7, // IssueRequest, Session, and Issue's validation and copy
+		// P1 W2: dismissal advances the epoch. W3 replaces this guard with the
+		// stale-epoch rejection tests at every session site.
+		"internal/chat/lifecycle.go": 2,
 		// The admission's recorded member_epoch is report-grant scope: returned
 		// to the evidence handler, never compared here.
 		"internal/evidence/evidence.go": 3,

@@ -444,15 +444,16 @@ func TestCoordinatorRoomAdministrationAndOwnerOnlyProfile(t *testing.T) {
 	if _, err := room.attachAgent(testAgentRequest("worker")); !errors.Is(err, ErrMemberDismissed) {
 		t.Fatalf("reattach restored a dismissed member: %v", err)
 	}
-	if attached := mustRejoinAgent(t, room, "worker", "rejoin-1"); attached.Member.ID != worker.Member.ID || attached.Member.Membership != MemberActive {
-		t.Fatalf("explicit join did not restore membership: %#v", attached)
+	// Dismissal is final: with rejoin off, an explicit new join is refused and
+	// the dismissed member stays dismissed and out of every cohort.
+	if refused, err := room.repo.EnrollAgent(room.ctx, testJoin("worker", "rejoin-1")); err != nil || refused.Outcome != JoinRefusedDismissed {
+		t.Fatalf("rejoin after dismissal = %#v, %v", refused, err)
 	}
-	restored, err := room.repo.RestoreMember(room.ctx, coordinatorActor, worker.Member.ID)
-	if err != nil || restored.Membership != MemberActive || restored.ID != worker.Member.ID {
-		t.Fatalf("restore = %#v, %v", restored, err)
+	if current, err := room.repo.GetMember(room.ctx, worker.Member.ID); err != nil || current.Membership != MemberDismissed {
+		t.Fatalf("dismissed member after rejoin attempt = %#v, %v", current, err)
 	}
 	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM channel_cohort_members
-WHERE channel_id = ? AND member_id = ?`, 1, room.boot.Global.ID, worker.Member.ID)
+WHERE channel_id = ? AND member_id = ?`, 0, room.boot.Global.ID, worker.Member.ID)
 	if _, err := room.repo.ArchiveChannel(room.ctx, coordinatorActor, room.boot.Global.ID, room.boot.Global.Revision); !errors.Is(err, ErrGlobalChannel) {
 		t.Fatalf("global archive = %v", err)
 	}

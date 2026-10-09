@@ -84,7 +84,7 @@ func (r *Repository) ClaimManagedControl(ctx context.Context, actor ManagedServi
 		if err := r.authorizeManagedServiceTx(ctx, tx, actor); err != nil {
 			return err
 		}
-		member, err := findAgentBySubjectTx(ctx, tx, request.Subject)
+		member, err := findLiveAgentBySubjectTx(ctx, tx, request.Subject)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
@@ -116,7 +116,7 @@ func (r *Repository) ClaimManagedControl(ctx context.Context, actor ManagedServi
 		if member.CurrentSessionID != "" {
 			return ErrMemberAlreadyOnline
 		}
-		member, _, err = r.findOrCreateAgentTx(ctx, tx, request.Subject, request.DisplayName, request.Description)
+		member, _, err = r.findOrCreateAgentTx(ctx, tx, request.Subject, request.DisplayName, request.Description, false)
 		if err != nil {
 			return err
 		}

@@ -288,14 +288,6 @@ func (api *externalAPI) dismiss(memberID, handle string) {
 	}
 }
 
-func (api *externalAPI) restore(memberID, handle string) {
-	api.t.Helper()
-	status, response := api.request(http.MethodPost, "/v1/members/"+memberID+":restore", nil, handle)
-	if status != http.StatusOK {
-		api.t.Fatalf("restore status=%d response=%#v", status, response)
-	}
-}
-
 func (api *externalAPI) updateInstruction(channelID, text, handle string) {
 	api.t.Helper()
 	status, response := api.request(http.MethodPut, "/v1/channels/"+channelID+"/instructions",
@@ -1063,15 +1055,24 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 	}
 	api.dismiss(alphaID, operator)
 	fixture.request(map[string]any{"request_id": "crash-alpha", "subject": "alpha", "command": "crash"})
-	// P3: reconnect only reattaches, so a dismissed subject is refused; an
-	// explicit join (the fixture's attach) restores the same member.
+	// Dismissal is final: reconnect is refused, and an explicit join (the
+	// fixture's attach) is refused until the room allows rejoin, which then
+	// admits a new member for the same subject.
 	refused := fixture.requestResult(map[string]any{"request_id": "reconnect-dismissed-alpha", "subject": "alpha", "command": "reconnect", "display_name": "Alpha"})
 	if refused.OK == nil || *refused.OK || refused.Error == nil || !strings.Contains(refused.Error.Message, "member_dismissed") {
 		t.Fatalf("reconnect restored a dismissed member: %#v", refused)
 	}
-	restored := fixture.request(map[string]any{"request_id": "restored-alpha", "subject": "alpha", "command": "attach", "display_name": "Alpha"})
-	if memberIDFromAttach(t, restored) != alphaID {
-		t.Fatalf("restored stable subject changed identity: %s", restored.Result)
+	refusedJoin := fixture.requestResult(map[string]any{"request_id": "rejoin-refused-alpha", "subject": "alpha", "command": "attach", "display_name": "Alpha"})
+	if refusedJoin.OK == nil || *refusedJoin.OK || refusedJoin.Error == nil || !strings.Contains(refusedJoin.Error.Message, "refused_dismissed") {
+		t.Fatalf("join with rejoin off: %#v", refusedJoin)
+	}
+	if status, response := api.request(http.MethodPatch, "/v1/room/settings", map[string]any{"expected_revision": 1, "allow_dismissed_rejoin": true}, operator); status != http.StatusOK {
+		t.Fatalf("enable rejoin status=%d response=%#v", status, response)
+	}
+	replacement := fixture.request(map[string]any{"request_id": "rejoin-alpha", "subject": "alpha", "command": "attach", "display_name": "Alpha"})
+	replacementID := memberIDFromAttach(t, replacement)
+	if replacementID == alphaID {
+		t.Fatalf("rejoin revived the dismissed member: %s", replacement.Result)
 	}
 	api.request(http.MethodDelete, "/v1/session", nil, operator)
 
@@ -1087,7 +1088,7 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 	restarted := harness.startFixture(t, project, stateDir)
 	alphaRestart := restarted.request(map[string]any{"request_id": "restart-alpha", "subject": "alpha", "command": "reconnect", "display_name": "Alpha"})
 	bravoRestart := restarted.request(map[string]any{"request_id": "restart-bravo", "subject": "bravo", "command": "reconnect", "display_name": "Bravo"})
-	if memberIDFromAttach(t, alphaRestart) != alphaID || memberIDFromAttach(t, bravoRestart) != bravoID {
+	if memberIDFromAttach(t, alphaRestart) != replacementID || memberIDFromAttach(t, bravoRestart) != bravoID {
 		t.Fatal("restart substituted stable member identity")
 	}
 	snapshot := harness.run(t, project, "chat", "snapshot", "--json")

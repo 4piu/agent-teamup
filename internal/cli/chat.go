@@ -98,7 +98,7 @@ func runChat(args []string, _ Environment, stdin io.Reader, stdout, stderr io.Wr
 
 func parseChat(args []string) (chatOptions, error) {
 	if len(args) == 0 {
-		return chatOptions{}, errors.New("usage: teamup chat members|channels|delete-channel|snapshot|history|inbox|show|acknowledge|send|deliveries|delivery|redeliver|clear-queue|watch")
+		return chatOptions{}, errors.New("usage: teamup chat members|channels|delete-channel|snapshot|history|inbox|show|acknowledge|send|deliveries|delivery|redeliver|clear-queue|settings|watch")
 	}
 	result := chatOptions{command: args[0], values: make(map[string][]string)}
 	positional := make([]string, 0, 1)
@@ -246,6 +246,16 @@ func validateChatOptions(options chatOptions) error {
 		}
 		if key := one(options, "idempotency-key"); key != "" && !validCLIIdempotencyKey(key) {
 			return errors.New("invalid --idempotency-key")
+		}
+	case "settings":
+		if len(options.args) != 0 {
+			return errors.New("usage: teamup chat settings [--allow-dismissed-rejoin on|off] [--json]")
+		}
+		if err := allowed("allow-dismissed-rejoin"); err != nil {
+			return err
+		}
+		if value := one(options, "allow-dismissed-rejoin"); value != "" && value != "on" && value != "off" {
+			return errors.New("--allow-dismissed-rejoin must be on or off")
 		}
 	case "clear-queue":
 		if len(options.args) != 0 {
@@ -532,6 +542,8 @@ func runFiniteChatWithSession(ctx context.Context, client *chatAPIClient, option
 		output, err = client.redeliver(ctx, options, session, stdin)
 	case "clear-queue":
 		output, err = client.clearQueue(ctx, options, session, stdin, stdout)
+	case "settings":
+		output, err = client.roomSettings(ctx, options, session)
 	}
 	if err != nil {
 		return err
@@ -913,6 +925,13 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 			return err
 		}
 		_, err := fmt.Fprintf(writer, "Idempotency key: %v\n", object["idempotency_key"])
+		return err
+	case "settings":
+		rejoin := "off"
+		if allowed, _ := object["allow_dismissed_rejoin"].(bool); allowed {
+			rejoin = "on"
+		}
+		_, err := fmt.Fprintf(writer, "Room settings (revision %v): dismissed conversations may rejoin as new members: %s\n", object["revision"], rejoin)
 		return err
 	case "clear-queue":
 		_, err := fmt.Fprintf(writer, "Cleared %v pending deliveries for %v; excluded %v executing deliveries. History and native-accepted input are preserved.\nIdempotency key: %v\n", object["cancelled_count"], object["member_id"], object["excluded_executing_count"], object["idempotency_key"])
