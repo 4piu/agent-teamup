@@ -4,10 +4,12 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/activity"
+	"github.com/4piu/agent-teamup/internal/storage"
 )
 
 // gatedFixture swaps in an activity gate with 1 ms deadlines.
@@ -174,26 +176,93 @@ func TestInvalidSessionUseCountsButGrantsNothing(t *testing.T) {
 	}
 }
 
-func TestFinalizingRoutesAreNeverAUse(t *testing.T) {
-	fixture, gate := gatedFixture(t)
-	operator, _ := bootstrapOperator(t, fixture, true)
-	before := gate.Snapshot().LastUse
+func drainGate(t *testing.T, gate *activity.Gate) {
+	t.Helper()
 	time.Sleep(2 * time.Millisecond)
-	// No header and an explicit use header: both stay passive here.
-	for _, headers := range []map[string]string{nil, {activity.IntentHeader: activity.IntentUse}} {
-		if response := fixture.request(http.MethodPost, "/v1/session:heartbeat", "", operator, headers); response.Code != http.StatusOK {
-			t.Fatalf("heartbeat: %d %s", response.Code, response.Body)
-		}
-	}
-	if got := gate.Snapshot().LastUse; !got.Equal(before) {
-		t.Fatal("a heartbeat counted as a use")
-	}
 	closing, ok := gate.TryClose()
 	if !ok || !closing.Decide(activity.HoldCounts{}, nil) {
 		t.Fatal("gate did not drain")
 	}
-	if response := fixture.request(http.MethodPost, "/v1/session:heartbeat", "", operator, nil); response.Code == http.StatusServiceUnavailable &&
-		errorCode(t, response) == "not_admitted_draining" {
-		t.Fatal("the gate refused a heartbeat during drain")
+}
+
+// The five drain-finalizing route classes are never a use: with no header or
+// a use header they move no last use, and a drained gate never refuses them.
+// Ordinary authentication and validation still apply, and malformed headers
+// are still rejected.
+func TestFinalizingRoutesAreNeverAUse(t *testing.T) {
+	for _, header := range []map[string]string{nil, {activity.IntentHeader: activity.IntentUse}} {
+		f := newDeliveryAPIFixture(t)
+		gate := activity.New(activity.Config{StartupGrace: time.Millisecond, IdleTimeout: time.Millisecond, Recheck: time.Millisecond})
+		gate.SetReady()
+		f.api.server.gate = gate
+		admitDeliveryMessage(t, f, "finalize")
+		input := startBacklog(t, f, "finalize-input")
+		before := gate.Snapshot().LastUse
+		evidence := time.Now().UTC().Format(time.RFC3339Nano)
+		status := `{"status":"busy","reason":null,"observed_at":"` + evidence + `","native_support":{"start":true,"queue":true,"steer":true,"interrupt":true}}`
+		for _, request := range []struct{ method, path, body string }{
+			{http.MethodPost, "/v1/session:heartbeat", ""},
+			{http.MethodPut, "/v1/session/agent-status", status},
+		} {
+			if response := f.api.request(request.method, request.path, request.body, f.agentHandle, header); response.Code != http.StatusOK {
+				t.Fatalf("%s %s: %d %s", request.method, request.path, response.Code, response.Body)
+			}
+		}
+		if got := gate.Snapshot().LastUse; !got.Equal(before) {
+			t.Fatalf("header=%v: a maintenance request counted as a use", header)
+		}
+		drainGate(t, gate)
+		f.api.repo.BeginDrain()
+		// An ordinary use is still refused by the gate before its handler.
+		started := f.api.request(http.MethodPost, "/v1/messages", messageBody(f, "after-drain"), f.operator,
+			map[string]string{"Idempotency-Key": "after-drain", activity.IntentHeader: activity.IntentUse})
+		if started.Code != http.StatusServiceUnavailable || errorCode(t, started) != "not_admitted_draining" {
+			t.Fatalf("ordinary use during drain: %d %s", started.Code, started.Body)
+		}
+		malformed := f.api.request(http.MethodPost, "/v1/delivery-inputs/"+input.ID+":finish", acceptedInputProof, f.agentHandle,
+			map[string]string{activity.IntentHeader: "Use"})
+		if malformed.Code != http.StatusBadRequest {
+			t.Fatalf("malformed header on finish: %d", malformed.Code)
+		}
+		// The real finish commits during repository drain.
+		finished := f.api.request(http.MethodPost, "/v1/delivery-inputs/"+input.ID+":finish", acceptedInputProof, f.agentHandle, header)
+		if finished.Code != http.StatusOK {
+			t.Fatalf("header=%v: finish during drain: %d %s", header, finished.Code, finished.Body)
+		}
+		if state := queryString(t, f.api.store, "SELECT state FROM delivery_inputs WHERE input_id = ?", input.ID); state != "finished" {
+			t.Fatalf("finish did not commit: state=%s", state)
+		}
+		closed := f.api.request(http.MethodDelete, "/v1/session", "", f.agentHandle, header)
+		if closed.Code == http.StatusServiceUnavailable && errorCode(t, closed) == "not_admitted_draining" {
+			t.Fatalf("header=%v: the gate refused session close", header)
+		}
 	}
+}
+
+func TestCommandReportIsNeverRefusedByTheGate(t *testing.T) {
+	for _, header := range []map[string]string{nil, {activity.IntentHeader: activity.IntentUse}} {
+		fixture, gate := gatedFixture(t)
+		serviceHandle := strings.Repeat("A", 43)
+		fixture.server.serviceCommands = newFixtureServiceCommands(serviceHandle)
+		drainGate(t, gate)
+		report := fixture.request(http.MethodPost, "/v1/service-commands/"+fixtureCommandID+":report-result",
+			`{"outcome":"succeeded","result":{"echoed":"hello"}}`, serviceHandle, header)
+		if report.Code != http.StatusOK {
+			t.Fatalf("header=%v: report during drain: %d %s", header, report.Code, report.Body)
+		}
+		claim := fixture.request(http.MethodPost, "/v1/service-commands:claim", "", serviceHandle,
+			map[string]string{activity.IntentHeader: activity.IntentUse})
+		if claim.Code != http.StatusServiceUnavailable || errorCode(t, claim) != "not_admitted_draining" {
+			t.Fatalf("a claim marked use was not gated: %d %s", claim.Code, claim.Body)
+		}
+	}
+}
+
+func queryString(t *testing.T, store *storage.Store, query string, args ...any) string {
+	t.Helper()
+	var value string
+	if err := store.DB().QueryRow(query, args...).Scan(&value); err != nil {
+		t.Fatal(err)
+	}
+	return value
 }
