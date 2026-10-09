@@ -249,24 +249,6 @@ func (r *Repository) BeginDrain() bool {
 	return first
 }
 
-// AdmitRuntimeHold orders a process-local presence hold against the same
-// mutation gate used by logical-session attachment and drain. The callback
-// must not call back into Repository.
-func (r *Repository) AdmitRuntimeHold(admit func()) error {
-	// Explicit shutdown closes admission before waiting for an in-flight
-	// mutation. Avoid making a control request wait behind that mutation.
-	if r.drainRequested.Load() {
-		return ErrServerStopping
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.drainRequested.Load() || r.draining {
-		return ErrServerStopping
-	}
-	admit()
-	return nil
-}
-
 func (r *Repository) IsDraining() bool {
 	return r.drainRequested.Load()
 }

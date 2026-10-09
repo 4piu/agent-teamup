@@ -40,7 +40,45 @@ type Status struct {
 	LiveDataAvailable bool   `json:"live_data_available"`
 	OnDemand          bool   `json:"on_demand"`
 	ManualHold        bool   `json:"manual_hold"`
-	PresenceDemand    bool   `json:"presence_demand"`
+	// Phase is startup_grace, active or held while the server is running.
+	Phase          string             `json:"phase,omitempty"`
+	LastUseAt      string             `json:"last_use_at,omitempty"`
+	IdleDeadlineAt string             `json:"idle_deadline_at,omitempty"`
+	WorkHolds      *workHoldsDocument `json:"work_holds,omitempty"`
+}
+
+// ErrNotRunning means no ready, verified server was found. Probe never starts
+// one.
+var ErrNotRunning = errors.New("teamup server is not running")
+
+// Probe reports a running, ready and verified server for the project at start,
+// without starting it, taking the lifecycle lock or cleaning stale files. A
+// connector uses it on every passive path.
+func Probe(ctx context.Context, start string) (Status, error) {
+	resolved, err := resolve(ctx, start)
+	if err != nil {
+		return Status{}, err
+	}
+	// cleanStale=false keeps this a read: it never removes files, so it needs
+	// no lock.
+	status, _, err := inspectDescriptorLocked(ctx, resolved, false)
+	if err != nil {
+		return Status{}, fmt.Errorf("%w: %v", ErrNotRunning, err)
+	}
+	if status.State != "running" {
+		return Status{}, fmt.Errorf("%w: server state is %s", ErrNotRunning, status.State)
+	}
+	return status, nil
+}
+
+// DormantProbeInterval reads the project's dormant probe interval. A dormant
+// connector reads it each time it becomes dormant.
+func DormantProbeInterval(start string) (time.Duration, error) {
+	resolved, err := resolve(context.Background(), start)
+	if err != nil {
+		return 0, err
+	}
+	return time.Duration(resolved.config.Settings.DormantProbeIntervalMS) * time.Millisecond, nil
 }
 
 type resolvedProject struct {
@@ -670,8 +708,8 @@ func statusFrom(resolved resolvedProject, descriptor localruntime.Descriptor, he
 		state = "starting"
 	} else if descriptor.State == localruntime.StateStopping || health.State == "stopping" {
 		state = "stopping"
-	} else if !health.ManualHold && !health.PresenceDemand {
-		state = "idle_grace"
+	} else if health.State != "ready" {
+		state = "starting"
 	}
 	return Status{
 		ProjectID:         resolved.project.Binding.ProjectID,
@@ -685,7 +723,10 @@ func statusFrom(resolved resolvedProject, descriptor localruntime.Descriptor, he
 		LiveDataAvailable: true,
 		OnDemand:          resolved.config.OnDemand,
 		ManualHold:        health.ManualHold,
-		PresenceDemand:    health.PresenceDemand,
+		Phase:             health.Phase,
+		LastUseAt:         health.LastUseAt,
+		IdleDeadlineAt:    health.IdleDeadlineAt,
+		WorkHolds:         health.WorkHolds,
 	}
 }
 

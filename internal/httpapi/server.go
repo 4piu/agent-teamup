@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/4piu/agent-teamup/internal/activity"
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/session"
@@ -82,10 +83,13 @@ type Config struct {
 	ServiceCommands       ServiceCommands
 	ChannelDeleteBarrier  chat.ChannelDeleteBarrier
 	Ready                 func() bool
-	OnPresenceChanged     func()
-	SSEKeepalive          time.Duration
-	SSEWriteTimeout       time.Duration
-	MaxSnapshotBytes      int
+	// Gate admits uses. A nil gate admits everything, for tests that build
+	// the API alone.
+	Gate              *activity.Gate
+	OnPresenceChanged func()
+	SSEKeepalive      time.Duration
+	SSEWriteTimeout   time.Duration
+	MaxSnapshotBytes  int
 }
 
 type Server struct {
@@ -97,6 +101,7 @@ type Server struct {
 	serviceCommands       ServiceCommands
 	channelDeleteBarrier  chat.ChannelDeleteBarrier
 	ready                 func() bool
+	gate                  *activity.Gate
 	onPresenceChanged     func()
 	streamContext         context.Context
 	streamCancel          context.CancelFunc
@@ -143,6 +148,7 @@ func New(config Config) (*Server, error) {
 		serviceCommands:       config.ServiceCommands,
 		channelDeleteBarrier:  config.ChannelDeleteBarrier,
 		ready:                 config.Ready, onPresenceChanged: config.OnPresenceChanged,
+		gate:          config.Gate,
 		streamContext: streamContext, streamCancel: streamCancel,
 		streamsIdle:  streamsIdle,
 		sseKeepalive: config.SSEKeepalive, sseWriteTimeout: config.SSEWriteTimeout,
@@ -196,7 +202,10 @@ func (server *Server) endStream() {
 	}
 }
 
-func (server *Server) Register(mux *http.ServeMux) {
+func (server *Server) Register(outer *http.ServeMux) {
+	mux := http.NewServeMux()
+	outer.Handle("/v1/", server.intent(mux))
+	mux.HandleFunc("POST /v1/activity", server.postActivity)
 	mux.HandleFunc("POST /v1/sessions/operator", server.operatorBootstrap)
 	mux.HandleFunc("POST /v1/sessions/agent", server.agentBootstrapHandler)
 	mux.HandleFunc("POST /v1/sessions/agent:join", server.agentJoinHandler)
@@ -275,11 +284,69 @@ func (server *Server) Register(mux *http.ServeMux) {
 		"/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
 		"/v1/services", "/v1/services/{service_id}",
 		"/v1/services/{service_id}/commands", "/v1/service-commands", "/v1/service-commands/{command_id}",
-		"/v1/service-commands:claim",
+		"/v1/service-commands:claim", "/v1/activity",
 	} {
 		mux.HandleFunc(pattern, methodNotAllowed)
 	}
 	mux.HandleFunc("/v1/", apiNotFound)
+}
+
+// intent validates the Teamup-Intent header on every /v1 request and admits a
+// use through the activity gate before routing. The listener only accepts
+// peers with the server's UID, so counting a use that later fails
+// authentication can only delay idle shutdown; it never weakens a hold.
+func (server *Server) intent(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		values := request.Header.Values(activity.IntentHeader)
+		events := request.URL.Path == "/v1/events"
+		intent := activity.IntentUse
+		if events {
+			intent = activity.IntentPassive
+		}
+		switch {
+		case len(values) == 0:
+		case len(values) == 1 && (values[0] == activity.IntentUse || values[0] == activity.IntentPassive):
+			intent = values[0]
+		default:
+			writeIntentError(writer, "Teamup-Intent must be exactly one of use or passive")
+			return
+		}
+		if events && intent == activity.IntentUse {
+			writeIntentError(writer, "the event stream is always passive")
+			return
+		}
+		if request.URL.Path == "/v1/activity" && intent == activity.IntentPassive {
+			writeIntentError(writer, "activity is always a use")
+			return
+		}
+		if intent == activity.IntentUse && server.gate != nil {
+			settle, err := server.gate.AdmitUse(request.Context())
+			if errors.Is(err, activity.ErrDraining) {
+				writeError(writer, apiError{Status: http.StatusServiceUnavailable, Code: "not_admitted_draining", Message: "server is draining; the request was not admitted", Details: map[string]any{}})
+				return
+			}
+			if err != nil {
+				return // The caller went away while admission waited.
+			}
+			defer settle.Done()
+		}
+		next.ServeHTTP(writer, request)
+	})
+}
+
+func writeIntentError(writer http.ResponseWriter, message string) {
+	writeError(writer, apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: message, Details: map[string]any{"field": activity.IntentHeader}})
+}
+
+// postActivity records one use. Its admission already happened in intent. Like
+// session bootstrap, it relies on the listener's same-UID peer check rather
+// than a session, so `teamup server ensure` needs none.
+func (server *Server) postActivity(writer http.ResponseWriter, request *http.Request) {
+	if request.ContentLength != 0 {
+		writeError(writer, apiError{Status: http.StatusBadRequest, Code: "invalid_request", Message: "activity takes no body"})
+		return
+	}
+	writer.WriteHeader(http.StatusNoContent)
 }
 
 func methodNotAllowed(writer http.ResponseWriter, _ *http.Request) {

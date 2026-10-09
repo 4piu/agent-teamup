@@ -15,9 +15,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/activity"
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/localruntime"
@@ -27,7 +29,12 @@ import (
 )
 
 const (
-	DefaultIdleGrace           = 30 * time.Second
+	DefaultIdleGrace = 30 * time.Second
+	// holdReadTimeout bounds the drain check's database read. A slow or
+	// failed read keeps the server up.
+	holdReadTimeout = 5 * time.Second
+	// maxIdleCheckInterval bounds how late an idle check can run.
+	maxIdleCheckInterval       = time.Second
 	DefaultEffectDrain         = 3 * time.Second
 	DefaultChildShutdownBudget = 4 * time.Second
 	defaultStreamDrainWait     = 250 * time.Millisecond
@@ -47,12 +54,23 @@ const (
 )
 
 type healthDocument struct {
-	ProtocolVersion int    `json:"protocol_version"`
-	ProjectID       string `json:"project_id"`
-	InstanceNonce   string `json:"instance_nonce"`
-	State           string `json:"state"`
-	ManualHold      bool   `json:"manual_hold"`
-	PresenceDemand  bool   `json:"presence_demand"`
+	ProtocolVersion int                `json:"protocol_version"`
+	ProjectID       string             `json:"project_id"`
+	InstanceNonce   string             `json:"instance_nonce"`
+	State           string             `json:"state"`
+	ManualHold      bool               `json:"manual_hold"`
+	Phase           string             `json:"phase"`
+	LastUseAt       string             `json:"last_use_at,omitempty"`
+	IdleDeadlineAt  string             `json:"idle_deadline_at,omitempty"`
+	WorkHolds       *workHoldsDocument `json:"work_holds"`
+}
+
+type workHoldsDocument struct {
+	ObservedAt      string `json:"observed_at"`
+	DeliveryInput   int64  `json:"delivery_input"`
+	CommandDispatch int64  `json:"command_dispatch"`
+	ControlOutbox   int64  `json:"control_outbox"`
+	ManagerWork     int64  `json:"manager_work"`
 }
 
 type childServer struct {
@@ -63,16 +81,13 @@ type childServer struct {
 	lockPath       string
 	descriptorPath string
 	idleGrace      time.Duration
+	idleTimeout    time.Duration
 
 	mu                   sync.Mutex
-	manual               bool
-	realDemand           bool
-	fixtureDemand        bool
+	manualAtStart        bool
+	gate                 *activity.Gate
+	fixtureHold          atomic.Bool
 	state                string
-	idle                 *time.Timer
-	idleDeadline         time.Time
-	idleGeneration       uint64
-	idleFire             chan uint64
 	stop                 chan stopRequest
 	repository           *chat.Repository
 	plugins              *plugins.ProjectRepository
@@ -112,9 +127,8 @@ func RunServerChild() error {
 		lockPath:       os.Getenv(childLockEnvironment),
 		descriptorPath: os.Getenv(childDescEnvironment),
 		idleGrace:      idleGrace,
-		manual:         os.Getenv(childManualEnvironment) == "1",
+		manualAtStart:  os.Getenv(childManualEnvironment) == "1",
 		state:          "starting",
-		idleFire:       make(chan uint64, 1),
 		stop:           make(chan stopRequest, 1),
 		effectDrain:    DefaultEffectDrain,
 		shutdownBudget: DefaultChildShutdownBudget,
@@ -169,9 +183,6 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 	}
 	defer listener.Close()
 
-	server.mu.Lock()
-	server.resetIdleLocked()
-	server.mu.Unlock()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", server.health)
 	mux.HandleFunc("GET /health/live", server.healthLive)
@@ -179,7 +190,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 	mux.HandleFunc("POST /control/manual-hold", server.manualHold)
 	mux.HandleFunc("POST /control/shutdown", server.shutdown)
 	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
-		mux.HandleFunc("POST /_test/presence", server.testPresence)
+		mux.HandleFunc("POST /_test/hold", server.testHold)
 	}
 	policy := server.agentBootstrap
 	if policy == nil {
@@ -195,7 +206,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		ServiceAuthentication: server.plugins,
 		ServiceCommands:       server.pluginHost,
 		ChannelDeleteBarrier:  server.pluginHost.PrepareChannelDelete,
-		Ready:                 server.isReady, OnPresenceChanged: server.refreshDemand,
+		Ready:                 server.isReady, Gate: server.gate,
 	})
 	if err != nil {
 		return err
@@ -216,6 +227,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 			return
 		}
 		server.setState("ready")
+		server.gate.SetReady()
 		if server.pluginHost != nil {
 			go server.pluginHost.StartAutomatic(context.Background())
 		}
@@ -224,6 +236,8 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 	defer stopSignals()
 	reaper := time.NewTicker(server.reapInterval)
 	defer reaper.Stop()
+	idleTicker := time.NewTicker(server.idleCheckInterval())
+	defer idleTicker.Stop()
 
 	stopRequest := stopRequest{}
 waitForStop:
@@ -231,13 +245,8 @@ waitForStop:
 		select {
 		case stopRequest = <-server.stop:
 			break waitForStop
-		case generation := <-server.idleFire:
-			idleStop, err := server.beginIdleDrain(generation)
-			if err != nil {
-				server.beginDrain()
-				break waitForStop
-			}
-			if idleStop {
+		case <-idleTicker.C:
+			if server.checkIdle() {
 				break waitForStop
 			}
 		case <-reaper.C:
@@ -254,7 +263,6 @@ waitForStop:
 				server.beginDrain()
 				break waitForStop
 			}
-			server.refreshDemand()
 		case <-signalContext.Done():
 			break waitForStop
 		case err := <-serveResult:
@@ -347,6 +355,9 @@ func (server *childServer) beginDrain() {
 		server.drainStarted = time.Now()
 		server.draining = true
 		server.mu.Unlock()
+		if server.gate != nil {
+			server.gate.BeginDrain()
+		}
 		if server.repository != nil {
 			server.repository.BeginDrain()
 		}
@@ -472,7 +483,18 @@ func (server *childServer) initializeDomain() error {
 	server.pluginHost = pluginHost
 	server.agentBootstrap = projectAgentBootstrapPolicy{plugins: pluginRepository}
 	server.reapInterval = manager.ReapInterval()
-	server.refreshDemand()
+	server.idleTimeout = time.Duration(config.Settings.IdleTimeoutMS) * time.Millisecond
+	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
+		server.idleTimeout = testDurationEnvironment("TEAMUP_TEST_IDLE_TIMEOUT", server.idleTimeout)
+	}
+	server.gate = activity.New(activity.Config{
+		StartupGrace: server.idleGrace,
+		IdleTimeout:  server.idleTimeout,
+		Recheck:      min(15*time.Second, server.idleGrace),
+	})
+	if server.manualAtStart {
+		server.gate.SetManual(true)
+	}
 	return nil
 }
 
@@ -536,10 +558,31 @@ func (server *childServer) health(writer http.ResponseWriter, request *http.Requ
 		ProjectID:       server.projectID,
 		InstanceNonce:   server.nonce,
 		State:           server.state,
-		ManualHold:      server.manual,
-		PresenceDemand:  server.effectiveDemandLocked(),
 	}
 	server.mu.Unlock()
+	if server.gate != nil {
+		snapshot := server.gate.Snapshot()
+		document.ManualHold = snapshot.Manual
+		document.Phase = string(snapshot.Phase)
+		if snapshot.Manual {
+			document.Phase = "held"
+		}
+		if !snapshot.LastUse.IsZero() {
+			document.LastUseAt = snapshot.LastUse.UTC().Format(time.RFC3339Nano)
+		}
+		if !snapshot.Deadline.IsZero() {
+			document.IdleDeadlineAt = snapshot.Deadline.UTC().Format(time.RFC3339Nano)
+		}
+		if observation := snapshot.Observation; observation != nil {
+			document.WorkHolds = &workHoldsDocument{
+				ObservedAt:      observation.ObservedAt.UTC().Format(time.RFC3339Nano),
+				DeliveryInput:   observation.Counts.DeliveryInput,
+				CommandDispatch: observation.Counts.CommandDispatch,
+				ControlOutbox:   observation.Counts.ControlOutbox,
+				ManagerWork:     observation.Counts.ManagerWork,
+			}
+		}
+	}
 	writeJSON(writer, document)
 }
 
@@ -559,27 +602,10 @@ func (server *childServer) healthReady(writer http.ResponseWriter, _ *http.Reque
 }
 
 func (server *childServer) manualHold(writer http.ResponseWriter, request *http.Request) {
-	admit := func() {
-		server.mu.Lock()
-		defer server.mu.Unlock()
-		server.manual = true
-		server.resetIdleLocked()
-	}
-	if server.repository != nil {
-		if err := server.repository.AdmitRuntimeHold(admit); err != nil {
-			http.Error(writer, "server is stopping", http.StatusServiceUnavailable)
-			return
-		}
-	} else {
-		server.mu.Lock()
-		if server.draining {
-			server.mu.Unlock()
-			http.Error(writer, "server is stopping", http.StatusServiceUnavailable)
-			return
-		}
-		server.manual = true
-		server.resetIdleLocked()
-		server.mu.Unlock()
+	server.gate.SetManual(true)
+	if server.gate.Draining() {
+		http.Error(writer, "server is stopping", http.StatusServiceUnavailable)
+		return
 	}
 	server.publishRuntime()
 	writeJSON(writer, map[string]bool{"manual_hold": true})
@@ -595,117 +621,40 @@ func (server *childServer) shutdown(writer http.ResponseWriter, request *http.Re
 	}
 }
 
-func (server *childServer) testPresence(writer http.ResponseWriter, request *http.Request) {
+func (server *childServer) testHold(writer http.ResponseWriter, request *http.Request) {
 	active, err := strconv.ParseBool(request.URL.Query().Get("active"))
 	if err != nil {
 		http.Error(writer, "invalid active value", http.StatusBadRequest)
 		return
 	}
-	admit := func() {
-		server.mu.Lock()
-		defer server.mu.Unlock()
-		server.fixtureDemand = active
-		server.resetIdleLocked()
-	}
-	if server.repository != nil {
-		if err := server.repository.AdmitRuntimeHold(admit); err != nil {
-			http.Error(writer, "server is stopping", http.StatusServiceUnavailable)
-			return
-		}
-	} else {
-		admit()
-	}
-	server.publishRuntime()
-	writeJSON(writer, map[string]bool{"presence_demand": active})
+	server.fixtureHold.Store(active)
+	writeJSON(writer, map[string]bool{"hold": active})
 }
 
-func (server *childServer) resetIdleLocked() {
-	shouldIdle := !server.manual && !server.effectiveDemandLocked()
-	if shouldIdle && server.idle != nil {
-		return // An unchanged absence does not restart its grace period.
-	}
-	if !shouldIdle && server.idle == nil {
-		return
-	}
-	if server.idle != nil {
-		server.idle.Stop()
-		server.idle = nil
-	}
-	server.idleDeadline = time.Time{}
-	server.idleGeneration++
-	// A previous expiry may already have been queued when demand returned.
-	select {
-	case <-server.idleFire:
-	default:
-	}
-	if shouldIdle {
-		generation := server.idleGeneration
-		server.idleDeadline = time.Now().Add(server.idleGrace)
-		server.idle = time.AfterFunc(server.idleGrace, func() {
-			server.mu.Lock()
-			defer server.mu.Unlock()
-			if server.idleExpiryAppliesLocked(generation) {
-				select {
-				case server.idleFire <- generation:
-				default:
-				}
-			}
-		})
-	}
+// idleCheckInterval is a quarter of the shorter deadline, between 10 ms and
+// one second. Each tick is cheap unless the gate closes.
+func (server *childServer) idleCheckInterval() time.Duration {
+	return max(min(server.idleGrace, server.idleTimeout, 4*maxIdleCheckInterval)/4, 10*time.Millisecond)
 }
 
-func (server *childServer) idleExpiryAppliesLocked(generation uint64) bool {
-	return server.idle != nil && generation == server.idleGeneration &&
-		!server.manual && !server.effectiveDemandLocked() &&
-		!time.Now().Before(server.idleDeadline)
-}
-
-func (server *childServer) effectiveDemandLocked() bool {
-	return server.realDemand || server.fixtureDemand
-}
-
-func (server *childServer) refreshDemand() {
-	if server.repository == nil {
-		return
+// checkIdle runs one close-read-decide transition and reports whether it
+// began idle drain.
+func (server *childServer) checkIdle() bool {
+	closing, ok := server.gate.TryClose()
+	if !ok {
+		return false
 	}
-	err := server.repository.RefreshPresenceDemand(context.Background(), func(demand bool) {
-		server.mu.Lock()
-		server.realDemand = demand
-		server.resetIdleLocked()
-		server.mu.Unlock()
-	})
-	if err != nil {
-		server.beginDrain()
-		select {
-		case server.stop <- stopRequest{}:
-		default:
-		}
-		return
+	ctx, cancel := context.WithTimeout(context.Background(), holdReadTimeout)
+	counts, err := storage.ReadWorkHolds(ctx, server.store)
+	cancel()
+	if server.fixtureHold.Load() {
+		counts.Fixture = 1
 	}
-	server.publishRuntime()
-}
-
-func (server *childServer) beginIdleDrain(generation uint64) (bool, error) {
-	if server.repository == nil {
-		return false, errors.New("idle drain requires a chat repository")
+	if !closing.Decide(counts, err) {
+		return false
 	}
-	accepted, err := server.repository.BeginIdleDrain(context.Background(), func() bool {
-		server.mu.Lock()
-		defer server.mu.Unlock()
-		if !server.idleExpiryAppliesLocked(generation) {
-			return false
-		}
-		server.idle = nil
-		server.idleDeadline = time.Time{}
-		return true
-	})
-	if err != nil || !accepted {
-		return accepted, err
-	}
-	// BeginIdleDrain already closed repository mutation admission. Complete the
-	// runtime/plugin state transition after leaving the repository callback.
 	server.beginDrain()
-	return true, nil
+	return true
 }
 
 func (server *childServer) isReady() bool {
@@ -722,8 +671,8 @@ func (server *childServer) setState(state string) {
 	}
 	changed := server.state != state
 	server.state = state
-	idleGraceActive := server.idle != nil
 	server.mu.Unlock()
+	idleGraceActive := server.idleGraceActive()
 	if changed && server.repository != nil && (state == "ready" || state == "stopping") {
 		_ = server.repository.SetLiveRuntime(state, idleGraceActive)
 	}
@@ -735,11 +684,17 @@ func (server *childServer) setState(state string) {
 func (server *childServer) publishRuntime() {
 	server.mu.Lock()
 	state := server.state
-	idleGraceActive := server.idle != nil
 	server.mu.Unlock()
+	idleGraceActive := server.idleGraceActive()
 	if server.repository != nil && (state == "ready" || state == "stopping") {
 		_ = server.repository.SetLiveRuntime(state, idleGraceActive)
 	}
+}
+
+// idleGraceActive reports whether the server can idle out: it has no manual
+// hold.
+func (server *childServer) idleGraceActive() bool {
+	return server.gate != nil && !server.gate.Snapshot().Manual
 }
 
 type verifiedListener struct{ *net.UnixListener }

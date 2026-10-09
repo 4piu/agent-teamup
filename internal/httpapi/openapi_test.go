@@ -101,6 +101,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/service-commands/{command_id}:report-result": {"post"},
 		"/v1/session/service-context":                     {"get"},
 		"/v1/session/agent-status":                        {"put"}, "/v1/events": {"get"},
+		"/v1/activity": {"post"},
 		"/health/live": {"get"}, "/health/ready": {"get"},
 	}
 	if len(document.Paths) != len(expected) {
@@ -201,6 +202,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"delivery_not_latest", "delivery_not_redeliverable", "delivery_already_started",
 		"plugin_unavailable", "plugin_incompatible", "service_unavailable",
 		"rate_limited", "content_too_large", "server_stopping", "internal_error", "storage_unavailable",
+		"not_admitted_draining", "hold_released",
 	} {
 		if !errorCodes[code] {
 			t.Errorf("Error.code enum is missing HTTP literal %s", code)
@@ -212,6 +214,21 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		}
 	}
 	paths := rootObject["paths"].(map[string]any)
+	for path, item := range paths {
+		if !strings.HasPrefix(path, "/v1/") {
+			continue
+		}
+		parameters, _ := item.(map[string]any)["parameters"].([]any)
+		found := false
+		for _, parameter := range parameters {
+			if reference, _ := parameter.(map[string]any)["$ref"].(string); reference == "#/components/parameters/TeamupIntent" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s does not declare the Teamup-Intent header", path)
+		}
+	}
 	for _, endpoint := range []string{"/v1/messages", "/v1/bridge/messages", "/v1/messages/{message_id}/deliveries", "/v1/session/delivery-inputs:start", "/v1/delivery-inputs/{input_id}:finish"} {
 		operation := paths[endpoint].(map[string]any)["post"].(map[string]any)
 		responses := operation["responses"].(map[string]any)

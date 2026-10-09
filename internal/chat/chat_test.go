@@ -295,10 +295,6 @@ func TestExpiredHeartbeatPersistsTerminalFenceWithoutReaper(t *testing.T) {
 	if member.Online || member.CurrentSessionID != "" || member.LastOnlineAt.IsZero() {
 		t.Fatalf("expired heartbeat left durable presence/fence: %#v", member)
 	}
-	demand, err := room.repo.PresenceDemand(room.ctx)
-	if err != nil || demand {
-		t.Fatalf("presence demand after expired heartbeat = %t, %v", demand, err)
-	}
 }
 
 func TestConcurrentAgentAttachHasOneCurrentSession(t *testing.T) {

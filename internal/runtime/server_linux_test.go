@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/activity"
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/session"
@@ -61,81 +62,6 @@ func TestServiceSessionTestDurationsAreGuardedAndValidated(t *testing.T) {
 	}
 }
 
-func TestIdleGraceIsNotExtendedByUnchangedAbsence(t *testing.T) {
-	server := &childServer{idleGrace: 100 * time.Millisecond, idleFire: make(chan uint64, 1)}
-	server.mu.Lock()
-	server.resetIdleLocked()
-	firstTimer, firstDeadline, firstGeneration := server.idle, server.idleDeadline, server.idleGeneration
-	server.mu.Unlock()
-	defer firstTimer.Stop()
-
-	for range 3 {
-		time.Sleep(20 * time.Millisecond) // Model healthy reaper ticks shorter than grace.
-		server.mu.Lock()
-		server.resetIdleLocked()
-		if server.idle != firstTimer || !server.idleDeadline.Equal(firstDeadline) || server.idleGeneration != firstGeneration {
-			server.mu.Unlock()
-			t.Fatal("unchanged absence restarted the idle grace")
-		}
-		server.mu.Unlock()
-	}
-
-	select {
-	case generation := <-server.idleFire:
-		server.mu.Lock()
-		applies := server.idleExpiryAppliesLocked(generation)
-		server.mu.Unlock()
-		if !applies || generation != firstGeneration {
-			t.Fatalf("idle expiry generation %d did not apply to original deadline", generation)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("idle grace did not expire after unchanged absence")
-	}
-}
-
-func TestDemandTransitionCancelsGraceAndOldExpiryCannotStopNewInterval(t *testing.T) {
-	server := &childServer{idleGrace: time.Hour, idleFire: make(chan uint64, 1)}
-	server.mu.Lock()
-	server.resetIdleLocked()
-	oldGeneration, oldDeadline := server.idleGeneration, server.idleDeadline
-	server.idleFire <- oldGeneration // The old timer fired just before demand returned.
-	server.fixtureDemand = true
-	server.resetIdleLocked()
-	if server.idle != nil || !server.idleDeadline.IsZero() || len(server.idleFire) != 0 {
-		server.mu.Unlock()
-		t.Fatal("new demand did not cancel and drain old idle expiry")
-	}
-	server.fixtureDemand = false
-	server.resetIdleLocked()
-	newGeneration, newDeadline, newTimer := server.idleGeneration, server.idleDeadline, server.idle
-	server.mu.Unlock()
-	defer newTimer.Stop()
-	if newGeneration == oldGeneration || !newDeadline.After(oldDeadline) {
-		t.Fatal("new absence did not start a fresh idle grace")
-	}
-	server.mu.Lock()
-	server.idleDeadline = time.Now().Add(-time.Millisecond) // Even after expiry, the old token is invalid.
-	staleApplies := server.idleExpiryAppliesLocked(oldGeneration)
-	currentApplies := server.idleExpiryAppliesLocked(newGeneration)
-	server.mu.Unlock()
-	if staleApplies || !currentApplies {
-		t.Fatalf("expiry identities: stale=%t current=%t", staleApplies, currentApplies)
-	}
-}
-
-func armExpiredIdle(t *testing.T, server *childServer) uint64 {
-	t.Helper()
-	server.mu.Lock()
-	defer server.mu.Unlock()
-	server.resetIdleLocked()
-	if server.idle == nil {
-		t.Fatal("idle timer was not armed")
-	}
-	server.idle.Stop()
-	server.idleDeadline = time.Now().Add(-time.Millisecond)
-	return server.idleGeneration
-}
-
 func newDrainTestServer(t *testing.T) (*childServer, *storage.Store, chat.BootstrapResult, session.Issued) {
 	t.Helper()
 	store, err := storage.Open(runtimeTestProjectID, filepath.Join(t.TempDir(), "state", "room.sqlite3"))
@@ -160,11 +86,13 @@ func newDrainTestServer(t *testing.T) (*childServer, *storage.Store, chat.Bootst
 		t.Fatal(err)
 	}
 	server := &childServer{
-		repository: repository, store: store, state: "ready", idleGrace: time.Second,
-		idleFire: make(chan uint64, 1), stop: make(chan stopRequest, 1),
+		repository: repository, store: store, state: "ready", idleGrace: time.Millisecond,
+		idleTimeout: time.Millisecond, stop: make(chan stopRequest, 1),
 		effectDrain: 25 * time.Millisecond, shutdownBudget: 200 * time.Millisecond,
 	}
-	api, err := httpapi.New(httpapi.Config{Repository: repository, Ready: server.isReady})
+	server.gate = activity.New(activity.Config{StartupGrace: time.Millisecond, IdleTimeout: time.Millisecond, Recheck: time.Millisecond})
+	server.gate.SetReady()
+	api, err := httpapi.New(httpapi.Config{Repository: repository, Ready: server.isReady, Gate: server.gate})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,13 +146,8 @@ func TestBeginDrainIsIdempotentStartsBudgetAtRequestAndFreezesControls(t *testin
 
 	manual := httptest.NewRecorder()
 	server.manualHold(manual, httptest.NewRequest(http.MethodPost, "/control/manual-hold", nil))
-	if manual.Code != http.StatusServiceUnavailable || server.manual {
-		t.Fatalf("manual hold during drain status=%d manual=%t", manual.Code, server.manual)
-	}
-	presence := httptest.NewRecorder()
-	server.testPresence(presence, httptest.NewRequest(http.MethodPost, "/_test/presence?active=true", nil))
-	if presence.Code != http.StatusServiceUnavailable || server.fixtureDemand {
-		t.Fatalf("test presence during drain status=%d presence=%t", presence.Code, server.fixtureDemand)
+	if manual.Code != http.StatusServiceUnavailable {
+		t.Fatalf("manual hold during drain status=%d", manual.Code)
 	}
 
 	if err := blocker.Rollback(); err != nil {
@@ -250,147 +173,99 @@ func TestBeginDrainIsIdempotentStartsBudgetAtRequestAndFreezesControls(t *testin
 	}
 }
 
-func TestIdleExpiryAndFreshAttachmentHaveOneAdmissionOrder(t *testing.T) {
-	t.Run("attachment wins", func(t *testing.T) {
-		server, _, _, operator := newDrainTestServer(t)
-		if _, err := server.repository.CloseSession(context.Background(), operator.Handle); err != nil {
-			t.Fatal(err)
-		}
-		server.refreshDemand()
-		generation := armExpiredIdle(t, server)
-		attached, err := enrollAndAttach(server, chat.AgentSessionRequest{
-			Subject:     chat.AgentSubject{Namespace: "fixture", Value: "idle-attach-winner"},
-			DisplayName: "Idle attach winner", AdapterID: "fixture.local", AdapterVersion: "1",
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Deliberately do not refresh the runtime cache: the irreversible stop
-		// decision must use fresh durable presence under the mutation gate.
-		accepted, err := server.beginIdleDrain(generation)
-		if err != nil || accepted || server.repository.IsDraining() {
-			t.Fatalf("idle drain after attachment accepted=%t draining=%t err=%v", accepted, server.repository.IsDraining(), err)
-		}
-		if _, err := server.repository.Heartbeat(context.Background(), attached.Issued.Handle); err != nil {
-			t.Fatalf("winning attachment was not usable: %v", err)
-		}
-	})
+// waitIdleDeadline lets the test server's 1 ms deadlines pass.
+func waitIdleDeadline() { time.Sleep(5 * time.Millisecond) }
 
-	t.Run("expiry wins", func(t *testing.T) {
-		server, _, _, operator := newDrainTestServer(t)
-		if _, err := server.repository.CloseSession(context.Background(), operator.Handle); err != nil {
-			t.Fatal(err)
-		}
-		server.refreshDemand()
-		generation := armExpiredIdle(t, server)
-		accepted, err := server.beginIdleDrain(generation)
-		if err != nil || !accepted || !server.repository.IsDraining() {
-			t.Fatalf("idle drain accepted=%t draining=%t err=%v", accepted, server.repository.IsDraining(), err)
-		}
-		_, err = enrollAndAttach(server, chat.AgentSessionRequest{
-			Subject:     chat.AgentSubject{Namespace: "fixture", Value: "idle-stop-winner"},
-			DisplayName: "Idle stop loser", AdapterID: "fixture.local", AdapterVersion: "1",
-		})
-		if !errors.Is(err, chat.ErrServerStopping) {
-			t.Fatalf("attachment after idle drain = %v", err)
-		}
-	})
+func TestIdleCheckDrainsUnusedServer(t *testing.T) {
+	server, _, _, _ := newDrainTestServer(t)
+	waitIdleDeadline()
+	if !server.checkIdle() || !server.repository.IsDraining() || !server.gate.Draining() {
+		t.Fatal("an unused server with no holds did not drain")
+	}
+	if _, err := server.gate.AdmitUse(context.Background()); !errors.Is(err, activity.ErrDraining) {
+		t.Fatalf("use after idle drain = %v", err)
+	}
 }
 
-func TestIdleExpiryAndManualHoldHaveOneAdmissionOrder(t *testing.T) {
-	t.Run("hold wins", func(t *testing.T) {
-		server, _, _, operator := newDrainTestServer(t)
-		if _, err := server.repository.CloseSession(context.Background(), operator.Handle); err != nil {
-			t.Fatal(err)
-		}
-		server.refreshDemand()
-		generation := armExpiredIdle(t, server)
-		response := httptest.NewRecorder()
-		server.manualHold(response, httptest.NewRequest(http.MethodPost, "/control/manual-hold", nil))
-		if response.Code != http.StatusOK || !server.manual {
-			t.Fatalf("manual hold response=%d manual=%t", response.Code, server.manual)
-		}
-		accepted, err := server.beginIdleDrain(generation)
-		if err != nil || accepted || server.repository.IsDraining() {
-			t.Fatalf("idle drain after hold accepted=%t draining=%t err=%v", accepted, server.repository.IsDraining(), err)
-		}
+func TestAttachedAgentAloneDoesNotHoldServer(t *testing.T) {
+	server, _, _, _ := newDrainTestServer(t)
+	if _, err := enrollAndAttach(server, chat.AgentSessionRequest{
+		Subject:     chat.AgentSubject{Namespace: "fixture", Value: "attached-idle"},
+		DisplayName: "Attached idle", AdapterID: "fixture.local", AdapterVersion: "1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitIdleDeadline()
+	if !server.checkIdle() {
+		t.Fatal("a live agent lease kept an unused server up")
+	}
+	_, err := enrollAndAttach(server, chat.AgentSessionRequest{
+		Subject:     chat.AgentSubject{Namespace: "fixture", Value: "after-idle"},
+		DisplayName: "After idle", AdapterID: "fixture.local", AdapterVersion: "1",
 	})
-
-	t.Run("expiry wins at barrier", func(t *testing.T) {
-		server, _, _, operator := newDrainTestServer(t)
-		if _, err := server.repository.CloseSession(context.Background(), operator.Handle); err != nil {
-			t.Fatal(err)
-		}
-		server.refreshDemand()
-		entered := make(chan struct{})
-		release := make(chan struct{})
-		stopDone := make(chan error, 1)
-		go func() {
-			accepted, err := server.repository.BeginIdleDrain(context.Background(), func() bool {
-				close(entered)
-				<-release
-				return true
-			})
-			if err == nil && !accepted {
-				err = errors.New("idle drain was not accepted")
-			}
-			stopDone <- err
-		}()
-		<-entered
-		holdDone := make(chan *httptest.ResponseRecorder, 1)
-		go func() {
-			response := httptest.NewRecorder()
-			server.manualHold(response, httptest.NewRequest(http.MethodPost, "/control/manual-hold", nil))
-			holdDone <- response
-		}()
-		close(release)
-		if err := <-stopDone; err != nil {
-			t.Fatal(err)
-		}
-		response := <-holdDone
-		if response.Code != http.StatusServiceUnavailable || server.manual {
-			t.Fatalf("losing manual hold response=%d manual=%t", response.Code, server.manual)
-		}
-	})
+	if !errors.Is(err, chat.ErrServerStopping) {
+		t.Fatalf("attachment after idle drain = %v", err)
+	}
 }
 
-func TestPresenceRefreshCallbacksCannotApplyOutOfOrder(t *testing.T) {
-	server, _, _, operator := newDrainTestServer(t)
-	if _, err := server.repository.CloseSession(context.Background(), operator.Handle); err != nil {
+func TestUnsettledUseAndManualHoldBlockIdle(t *testing.T) {
+	server, _, _, _ := newDrainTestServer(t)
+	settle, err := server.gate.AdmitUse(context.Background())
+	if err != nil {
 		t.Fatal(err)
 	}
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	applied := make(chan bool, 2)
-	firstDone := make(chan error, 1)
-	go func() {
-		firstDone <- server.repository.RefreshPresenceDemand(context.Background(), func(value bool) {
-			close(entered)
-			<-release
-			applied <- value
-		})
-	}()
-	<-entered
-	attachDone := make(chan error, 1)
-	go func() {
-		_, err := enrollAndAttach(server, chat.AgentSessionRequest{
-			Subject:     chat.AgentSubject{Namespace: "fixture", Value: "ordered-refresh"},
-			DisplayName: "Ordered refresh", AdapterID: "fixture.local", AdapterVersion: "1",
-		})
-		attachDone <- err
-	}()
-	close(release)
-	if err := <-firstDone; err != nil {
+	waitIdleDeadline()
+	if server.checkIdle() {
+		t.Fatal("drained during an unsettled use")
+	}
+	settle.Done()
+	response := httptest.NewRecorder()
+	server.manualHold(response, httptest.NewRequest(http.MethodPost, "/control/manual-hold", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("manual hold = %d", response.Code)
+	}
+	waitIdleDeadline()
+	if server.checkIdle() || server.repository.IsDraining() {
+		t.Fatal("drained under a manual hold")
+	}
+}
+
+func TestExecutingInputHoldsServerUntilFinished(t *testing.T) {
+	server, _, boot, operator := newDrainTestServer(t)
+	agent, input, _ := startRuntimeTestDelivery(t, server, boot, operator)
+	waitIdleDeadline()
+	if server.checkIdle() {
+		t.Fatal("drained with an executing delivery input")
+	}
+	observation := server.gate.Snapshot().Observation
+	if observation == nil || observation.Counts.DeliveryInput != 1 {
+		t.Fatalf("observation = %+v", observation)
+	}
+	if _, err := server.repository.FinishDeliveryInput(context.Background(), chat.ActorFromSession(agent.Issued.Session), input.ID,
+		chat.FinishDeliveryInputRequest{ExpectedRevision: input.Revision, Outcome: "succeeded", Boundary: "accepted"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-attachDone; err != nil {
+	waitIdleDeadline()
+	if !server.checkIdle() {
+		t.Fatal("the finished input still held the server")
+	}
+}
+
+func TestFixtureHoldAndReadFailure(t *testing.T) {
+	server, store, _, _ := newDrainTestServer(t)
+	hold := httptest.NewRecorder()
+	server.testHold(hold, httptest.NewRequest(http.MethodPost, "/_test/hold?active=true", nil))
+	waitIdleDeadline()
+	if server.checkIdle() {
+		t.Fatal("drained with the fixture hold")
+	}
+	server.fixtureHold.Store(false)
+	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := server.repository.RefreshPresenceDemand(context.Background(), func(value bool) { applied <- value }); err != nil {
-		t.Fatal(err)
-	}
-	if first, second := <-applied, <-applied; first || !second {
-		t.Fatalf("ordered demand samples = %t, %t; want false, true", first, second)
+	waitIdleDeadline()
+	if server.checkIdle() || server.gate.Draining() {
+		t.Fatal("a failed hold read drained the server")
 	}
 }
 
