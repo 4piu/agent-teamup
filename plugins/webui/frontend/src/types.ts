@@ -12,11 +12,29 @@ export interface Member {
   observed_at: string | null;
   control_mode: "byoc" | "managed" | null;
   revision: number;
+  authority_epoch: number;
   created_at: string;
   updated_at: string;
   dismissed_at?: string;
   last_online_at: string | null;
   profile?: string;
+}
+
+/** A member's one dismissal and the cleanup it owes. Dismissal is final. */
+export interface Dismissal {
+  dismissal_id: string;
+  member_id: string;
+  kind: "dismiss" | "leave" | "legacy";
+  created_at: string;
+  options: {delete_native_session: boolean} | null;
+  cleanup: {state: "pending" | "none" | "not_recorded"};
+}
+
+export interface DismissBody {
+  expected_revision: number;
+  confirm: true;
+  options: {delete_native_session: boolean};
+  idempotency_key: string;
 }
 
 export interface Channel {

@@ -262,7 +262,7 @@ func TestDurableSnapshotUsesCanonicalActiveRosterAfterDismissalAndRejoin(t *test
 		}
 	}
 	check(agent.Member.ID, true)
-	if _, err := room.repo.DismissMember(room.ctx, room.actor, agent.Member.ID); err != nil {
+	if _, err := dismissMember(room, room.actor, agent.Member.ID); err != nil {
 		t.Fatal(err)
 	}
 	check(agent.Member.ID, false)

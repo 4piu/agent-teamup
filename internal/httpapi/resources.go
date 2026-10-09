@@ -94,19 +94,106 @@ func (server *Server) updateMember(writer http.ResponseWriter, request *http.Req
 }
 
 func (server *Server) dismissMember(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
-	if err := requireEmptyBody(request); err != nil {
+	var body struct {
+		ExpectedRevision int64 `json:"expected_revision"`
+		Confirm          bool  `json:"confirm"`
+		Options          *struct {
+			DeleteNativeSession *bool `json:"delete_native_session"`
+		} `json:"options"`
+		IdempotencyKey string `json:"idempotency_key"`
+	}
+	if err := decodeStrictRequired(request, &body, maxRequestBodyBytes, "expected_revision", "confirm", "options", "idempotency_key"); err != nil {
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	value, err := server.repository.DismissMember(request.Context(), actor, request.PathValue("member_id"))
+	if body.Options == nil || body.Options.DeleteNativeSession == nil {
+		writeError(writer, invalidRequest(errors.New("options.delete_native_session is required")))
+		return
+	}
+	outcome, err := server.repository.DismissMember(request.Context(), actor, chat.DismissRequest{
+		MemberID: request.PathValue("member_id"), ExpectedRevision: body.ExpectedRevision, Confirm: body.Confirm,
+		DeleteNativeSession: *body.Options.DeleteNativeSession, IdempotencyKey: body.IdempotencyKey,
+	})
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
 	}
 	server.onPresenceChanged()
+	writeDismissalOutcome(writer, outcome)
+}
+
+func (server *Server) leaveRoom(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+	var body struct {
+		IdempotencyKey string `json:"idempotency_key"`
+	}
+	if err := decodeStrictRequired(request, &body, maxRequestBodyBytes, "idempotency_key"); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	outcome, err := server.repository.LeaveRoom(request.Context(), actor, body.IdempotencyKey)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	server.onPresenceChanged()
+	writeDismissalOutcome(writer, outcome)
+}
+
+// writeDismissalOutcome returns the request's recorded response snapshot,
+// changing only replayed.
+func writeDismissalOutcome(writer http.ResponseWriter, outcome chat.DismissalOutcome) {
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(outcome.Response, &document); err != nil {
+		writeError(writer, apiError{Status: http.StatusInternalServerError, Code: "internal_error", Message: "an internal server error occurred"})
+		return
+	}
+	document["replayed"], _ = json.Marshal(outcome.Replayed)
+	writeJSON(writer, http.StatusOK, document)
+}
+
+type dismissalControlDocument struct {
+	ControlID  string          `json:"control_id"`
+	BindingID  string          `json:"binding_id"`
+	Kind       string          `json:"kind"`
+	CreatedAt  string          `json:"created_at"`
+	ConsumedAt *string         `json:"consumed_at"`
+	Result     json.RawMessage `json:"result"`
+}
+
+func (server *Server) getDismissal(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
+	record, err := server.repository.GetDismissal(request.Context(), request.PathValue("member_id"))
+	if errors.Is(err, chat.ErrNotDismissed) {
+		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "member has no dismissal",
+			Details: map[string]any{"reason": "not_dismissed"}})
+		return
+	}
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	controls := make([]dismissalControlDocument, 0, len(record.Controls))
+	for _, control := range record.Controls {
+		document := dismissalControlDocument{ControlID: control.ControlID, BindingID: control.BindingID, Kind: control.Kind,
+			CreatedAt: formatTime(control.CreatedAt), Result: control.Result}
+		if control.ConsumedAt != nil {
+			consumed := formatTime(*control.ConsumedAt)
+			document.ConsumedAt = &consumed
+		}
+		if document.Result == nil {
+			document.Result = json.RawMessage("null")
+		}
+		controls = append(controls, document)
+	}
+	var options any
+	if record.DeleteNativeSession != nil {
+		options = map[string]bool{"delete_native_session": *record.DeleteNativeSession}
+	}
 	writeJSON(writer, http.StatusOK, map[string]any{
-		"member": memberToDocument(value.Member), "cancelled_deliveries": value.CancelledDeliveries,
-		"outcome_unknown_deliveries": value.UnknownDeliveries,
+		"dismissal_id": record.DismissalID, "member_id": record.MemberID, "kind": record.Kind,
+		"created_at": formatTime(record.CreatedAt), "options": options,
+		"epoch_before": record.EpochBefore, "epoch_after": record.EpochAfter,
+		"delivery_disposition": record.DeliveryDisposition, "notice_disposition": record.NoticeDisposition,
+		"cleanup": map[string]any{"state": record.Cleanup, "controls": controls},
 	})
 }
 

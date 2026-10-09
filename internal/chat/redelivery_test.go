@@ -133,7 +133,7 @@ func TestRedeliveryRejectsStateScopeAndInactiveMembership(t *testing.T) {
 	t.Run("dismissed", func(t *testing.T) {
 		room := newRoomFixture(t)
 		fixture := newFailedDeliveryFixture(t, room, "dismissed")
-		if _, err := room.repo.DismissMember(room.ctx, room.actor, fixture.agent.Member.ID); err != nil {
+		if _, err := dismissMember(room, room.actor, fixture.agent.Member.ID); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := room.repo.RedeliverDelivery(room.ctx, room.actor, fixture.message.ID, redeliveryRequest(fixture, "dismissed-key")); !errors.Is(err, ErrMemberDismissed) {
@@ -143,7 +143,7 @@ func TestRedeliveryRejectsStateScopeAndInactiveMembership(t *testing.T) {
 	t.Run("cancelled remains ineligible after a rejoin", func(t *testing.T) {
 		room := newRoomFixture(t)
 		fixture := newPendingDeliveryFixture(t, room, "cancelled", nil)
-		if _, err := room.repo.DismissMember(room.ctx, room.actor, fixture.agent.Member.ID); err != nil {
+		if _, err := dismissMember(room, room.actor, fixture.agent.Member.ID); err != nil {
 			t.Fatal(err)
 		}
 		cancelled, err := room.repo.GetDelivery(room.ctx, fixture.delivery.ID)

@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import {adminBodies, roomPermissions} from "./admin";
 import type {RoomController} from "./state";
-import type {Channel, Member, RoomView} from "./types";
+import type {Channel, DismissBody, Dismissal, Member, RoomView} from "./types";
 
 export function RoomAdministration({room, controller}: {room: RoomView; controller: RoomController}) {
   const snapshot = room.snapshot;
@@ -111,9 +111,41 @@ function MemberAdministration({member, owner, disabled, perform, controller}: {m
       <label>Description<input disabled={disabled || dismissed} value={description} maxLength={4096} onChange={(event) => setDescription(event.target.value)} /></label>{stale && <div className="notice warning"><p>Member metadata changed while you were editing. Current name: {member.display_name}; current description: {member.description ?? "none"}. Your draft remains.</p><button type="button" onClick={() => { base.current = {revision: member.revision, name: member.display_name, description: member.description ?? ""}; redrawReview((value) => value + 1); }}>Review current member metadata and keep draft</button></div>}<button disabled={disabled || dismissed || stale} type="submit">Update member metadata</button>
     </form>
     {owner && member.kind === "agent" && !dismissed && <button disabled={disabled} type="button" onClick={() => void perform(() => controller.updateMemberProfile(member.id, adminBodies.profile(member, member.profile === "coordinator" ? "worker" : "coordinator")))}>{member.profile === "coordinator" ? "Remove coordinator profile" : "Assign coordinator profile"}</button>}
-    {dismissed ? <p>Fresh enrollment with the same native chat restores this member automatically.</p>
-      : <button className="danger" disabled={disabled} type="button" onClick={() => { if (window.confirm(`Dismiss ${member.display_name} from this room? This does not release or stop any managed native worker.`)) void perform(() => controller.dismissMember(member.id)); }}>Dismiss from room</button>}
+    {dismissed ? <DismissedStatus member={member} controller={controller} />
+      : <DismissControl member={member} disabled={disabled} perform={perform} controller={controller} />}
   </details>;
+}
+
+/**
+ * Final dismissal. The revision and request key are fixed when the dialog
+ * opens, so retrying from the same dialog repeats the identical request and
+ * the room returns the recorded result.
+ */
+function DismissControl({member, disabled, perform, controller}: {member: Member; disabled: boolean; perform: (action: () => Promise<void>) => Promise<boolean>; controller: RoomController}) {
+  const [request, setRequest] = useState<{revision: number; key: string} | null>(null);
+  const [deleteNative, setDeleteNative] = useState(false);
+  if (!request) {
+    return <button className="danger" disabled={disabled} type="button" onClick={() => { setDeleteNative(false); setRequest({revision: member.revision, key: `webui-dismiss-${crypto.randomUUID()}`}); }}>Dismiss from room…</button>;
+  }
+  const body: DismissBody = {expected_revision: request.revision, confirm: true, options: {delete_native_session: deleteNative}, idempotency_key: request.key};
+  return <div className="notice warning" role="dialog" aria-label={`Dismiss ${member.display_name}`}>
+    <p>Dismiss {member.display_name}? Dismissal is final: its sessions end, messages still queued for it are resolved, and its managed worker is queued for cleanup. A dismissed member never returns; if the room allows rejoin, a fresh join creates a new member.</p>
+    <label><input type="checkbox" checked={deleteNative} disabled={disabled} onChange={(event) => setDeleteNative(event.target.checked)} /> Also delete the native session</label>
+    {deleteNative && <p><strong>Deleting the native session cannot be undone.</strong></p>}
+    <button className="danger" disabled={disabled} type="button" onClick={() => void perform(() => controller.dismissMember(member.id, body))}>Dismiss permanently</button>
+    <button disabled={disabled} type="button" onClick={() => setRequest(null)}>Cancel</button>
+  </div>;
+}
+
+function DismissedStatus({member, controller}: {member: Member; controller: RoomController}) {
+  const [record, setRecord] = useState<Dismissal | null>(null);
+  useEffect(() => {
+    let current = true;
+    controller.dismissal(member.id).then((value) => { if (current) setRecord(value); }, () => { if (current) setRecord(null); });
+    return () => { current = false; };
+  }, [controller, member.id, member.revision]);
+  const cleanup = record?.cleanup.state;
+  return <p>Dismissed{cleanup === "pending" ? "; cleaning up its managed worker…" : cleanup === "none" ? "; nothing to clean up." : cleanup === "not_recorded" ? "; dismissed before cleanup was recorded." : "."} A dismissed member never returns.</p>;
 }
 
 function sameIDs(left: string[], right: string[]): boolean {

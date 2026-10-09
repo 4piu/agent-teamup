@@ -32,6 +32,7 @@ Normal queues; priority tries steering first and otherwise best-effort interrupt
 	"deliveries":  {"teamup chat deliveries [--message ID] [--recipient ID] [--state STATE] [--after-creation N] [--limit N] [--json]", "List native-delivery records, optionally filtered by message, recipient, or state."},
 	"delivery":    {"teamup chat delivery DELIVERY [--json]", "Show one native-delivery record."},
 	"redeliver":   {"teamup chat redeliver MESSAGE --recipient ID --predecessor DELIVERY [--priority normal|priority] [--idempotency-key KEY] [--json]", "Create the single allowed successor to a definitely failed delivery. Content and recipient remain unchanged. Native routing is automatic."},
+	"dismiss":     {"teamup chat dismiss MEMBER --yes [--delete-native-session] [--expected-revision N] [--idempotency-key KEY] [--json]", "Finally dismiss an agent member: its sessions end, its deliveries are resolved, and its managed worker is queued for cleanup. A dismissed member never returns; a rejoin, when the room allows it, is a new member. The full command to retry is printed before the request is sent."},
 	"settings":    {"teamup chat settings [--allow-dismissed-rejoin on|off] [--json]", "Show the room settings, or change whether a dismissed conversation may join again. A rejoin always creates a new member that inherits nothing; turning it off never affects members already admitted. Operator only."},
 	"clear-queue": {"teamup chat clear-queue [--recipient ID] [--yes] [--idempotency-key KEY] [--json]", "Discard Teamup-held pending input for one agent, preserving history. Executing and native-accepted input are excluded. In a terminal choose a missing recipient and confirm; non-interactive use requires --recipient and --yes."},
 	"watch":       {"teamup chat watch [--after N] [--json]", "Follow the room's resumable live event stream until interrupted."},
@@ -214,7 +215,7 @@ func commandOrder(group string) []string {
 	case "server":
 		return []string{"status", "ensure", "up", "down", "on-demand"}
 	case "chat":
-		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "acknowledge", "send", "deliveries", "delivery", "redeliver", "clear-queue", "settings", "watch"}
+		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "acknowledge", "send", "deliveries", "delivery", "redeliver", "clear-queue", "dismiss", "settings", "watch"}
 	case "plugin":
 		return []string{"remove", "list", "enable", "configure", "disable", "status", "stop", "restart"}
 	case "service":

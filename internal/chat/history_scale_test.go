@@ -185,7 +185,7 @@ func TestR8RoomEntitiesOutgrowFormerLifetimeCaps(t *testing.T) {
 	}
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM channel_cohort_members WHERE channel_id = ?", agentWaveSize, room.boot.Global.ID)
 	for _, member := range firstWave {
-		if _, err := room.repo.DismissMember(room.ctx, room.actor, member.ID); err != nil {
+		if _, err := dismissMember(room, room.actor, member.ID); err != nil {
 			t.Fatal(err)
 		}
 	}

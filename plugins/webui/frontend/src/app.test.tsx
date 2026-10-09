@@ -29,7 +29,7 @@ describe("room shell", () => {
       live: {members: [], runtime: {state: "ready", idle_grace_active: false}},
       snapshot: {
         project: {project_id: "prj_test"}, send_wait_timeout_ms:20000, through_sequence: 1,
-        members: [{id: "mem_x", kind: "agent", display_name: hostile, membership:"active", status:"unknown", delivery_paused:false, reason:null, observed_at:null, last_online_at:null, control_mode:"byoc", revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
+        members: [{id: "mem_x", kind: "agent", display_name: hostile, membership:"active", authority_epoch:1, status:"unknown", delivery_paused:false, reason:null, observed_at:null, last_online_at:null, control_mode:"byoc", revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
         channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}],
         cohorts: [], instructions: [{channel_id: "chn_global", text: hostile, revision: 1, author_role: "operator", updated_at: "2026-01-01T00:00:00Z"}],
         caller: {role: "operator"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}
@@ -48,7 +48,7 @@ describe("room shell", () => {
 
   it("uses canonical busy-plus-Pause and exact recipient receipts without native pickers", () => {
     const now = "2026-01-01T00:00:00Z";
-    const member = {id:"mem_agent",kind:"agent",display_name:"Worker",membership:"active" as const,status:"busy" as const,
+    const member = {id:"mem_agent",kind:"agent",display_name:"Worker",membership:"active" as const,authority_epoch:1,status:"busy" as const,
       delivery_paused:true,reason:null,observed_at:now,last_online_at:now,control_mode:"byoc" as const,revision:1,created_at:now,updated_at:now};
     for (const [disposition,location,state,label] of [
       ["queued","teamup","pending","Queued in Teamup"],

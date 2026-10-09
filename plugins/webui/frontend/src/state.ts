@@ -1,4 +1,4 @@
-import type {Channel, ClearQueueResult, ConnectionState, DeliveryFence, FenceResult, Delivery, DeliveryPage, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, RedeliveryResponse, RoomSnapshot, RoomView} from "./types";
+import type {Channel, ClearQueueResult, ConnectionState, DeliveryFence, Dismissal, DismissBody, FenceResult, Delivery, DeliveryPage, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, RedeliveryResponse, RoomSnapshot, RoomView} from "./types";
 import {RuntimeController} from "./runtime";
 import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
 export {createBrowserTransport, HTTPError, TransportResponseLostError};
@@ -316,7 +316,8 @@ export class RoomController {
   async updateCohort(channelID: string, body: {expected_revision: number; member_ids: string[]}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}/cohort`, "PUT", body); }
   async updateInstruction(channelID: string, body: {expected_revision: number; text: string}): Promise<void> { await this.roomMutation(`/api/v1/channels/${encodeURIComponent(channelID)}/instructions`, "PUT", body); }
   async updateMember(memberID: string, body: {expected_revision: number; display_name: string; description: string}): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}`, "PATCH", body); }
-  async dismissMember(memberID: string): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}:dismiss`, "POST"); }
+  async dismissMember(memberID: string, body: DismissBody): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}:dismiss`, "POST", body); }
+  async dismissal(memberID: string): Promise<Dismissal> { return this.transport.fetchJSON<Dismissal>(`/api/v1/members/${encodeURIComponent(memberID)}/dismissal`); }
   async updateMemberProfile(memberID: string, body: {expected_revision: number; profile: "worker" | "coordinator"}): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}/profile`, "PUT", body); }
 
   private async roomMutation(path: string, method: string, body?: unknown, idempotencyKey?: string): Promise<void> {

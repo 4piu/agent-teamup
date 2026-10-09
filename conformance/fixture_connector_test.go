@@ -282,8 +282,15 @@ func (api *externalAPI) operator() string {
 
 func (api *externalAPI) dismiss(memberID, handle string) {
 	api.t.Helper()
-	status, response := api.request(http.MethodPost, "/v1/members/"+memberID+":dismiss", nil, handle)
+	status, member := api.request(http.MethodGet, "/v1/members/"+memberID, nil, handle)
 	if status != http.StatusOK {
+		api.t.Fatalf("member status=%d response=%#v", status, member)
+	}
+	status, response := api.request(http.MethodPost, "/v1/members/"+memberID+":dismiss", map[string]any{
+		"expected_revision": member["revision"], "confirm": true,
+		"options": map[string]any{"delete_native_session": false}, "idempotency_key": "conformance-dismiss-" + memberID,
+	}, handle)
+	if status != http.StatusOK || response["result"] != "dismissed" {
 		api.t.Fatalf("dismiss status=%d response=%#v", status, response)
 	}
 }

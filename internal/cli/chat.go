@@ -98,7 +98,7 @@ func runChat(args []string, _ Environment, stdin io.Reader, stdout, stderr io.Wr
 
 func parseChat(args []string) (chatOptions, error) {
 	if len(args) == 0 {
-		return chatOptions{}, errors.New("usage: teamup chat members|channels|delete-channel|snapshot|history|inbox|show|acknowledge|send|deliveries|delivery|redeliver|clear-queue|settings|watch")
+		return chatOptions{}, errors.New("usage: teamup chat members|channels|delete-channel|snapshot|history|inbox|show|acknowledge|send|deliveries|delivery|redeliver|clear-queue|dismiss|settings|watch")
 	}
 	result := chatOptions{command: args[0], values: make(map[string][]string)}
 	positional := make([]string, 0, 1)
@@ -116,7 +116,7 @@ func parseChat(args []string) (chatOptions, error) {
 			continue
 		}
 		name := strings.TrimPrefix(argument, "--")
-		if name == "yes" {
+		if name == "yes" || name == "delete-native-session" {
 			result.values[name] = append(result.values[name], "true")
 			continue
 		}
@@ -243,6 +243,19 @@ func validateChatOptions(options chatOptions) error {
 		}
 		if err := validateChatPriority(options); err != nil {
 			return err
+		}
+		if key := one(options, "idempotency-key"); key != "" && !validCLIIdempotencyKey(key) {
+			return errors.New("invalid --idempotency-key")
+		}
+	case "dismiss":
+		if len(options.args) != 1 {
+			return errors.New("usage: teamup chat dismiss MEMBER --yes [--delete-native-session] [--expected-revision N] [--idempotency-key KEY] [--json]")
+		}
+		if err := allowed("yes", "delete-native-session", "expected-revision", "idempotency-key"); err != nil {
+			return err
+		}
+		if one(options, "yes") == "" {
+			return errors.New("teamup chat dismiss is final and requires --yes")
 		}
 		if key := one(options, "idempotency-key"); key != "" && !validCLIIdempotencyKey(key) {
 			return errors.New("invalid --idempotency-key")
@@ -544,6 +557,13 @@ func runFiniteChatWithSession(ctx context.Context, client *chatAPIClient, option
 		output, err = client.clearQueue(ctx, options, session, stdin, stdout)
 	case "settings":
 		output, err = client.roomSettings(ctx, options, session)
+	case "dismiss":
+		// The retry line goes to stderr in JSON mode so stdout stays one document.
+		var retry io.Writer = stdout
+		if options.json {
+			retry = os.Stderr
+		}
+		output, err = client.dismiss(ctx, options, session, retry)
 	}
 	if err != nil {
 		return err
@@ -925,6 +945,15 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 			return err
 		}
 		_, err := fmt.Fprintf(writer, "Idempotency key: %v\n", object["idempotency_key"])
+		return err
+	case "dismiss":
+		member, _ := object["member"].(map[string]any)
+		cleanup, _ := object["cleanup"].(map[string]any)
+		replayed := ""
+		if value, _ := object["replayed"].(bool); value {
+			replayed = " (replayed: this exact request was already recorded)"
+		}
+		_, err := fmt.Fprintf(writer, "%v: member %v is %v; dismissal %v; cleanup %v%s\n", object["result"], member["id"], member["membership"], object["dismissal_id"], cleanup["state"], replayed)
 		return err
 	case "settings":
 		rejoin := "off"

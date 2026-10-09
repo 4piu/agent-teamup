@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -435,7 +436,7 @@ func TestCoordinatorRoomAdministrationAndOwnerOnlyProfile(t *testing.T) {
 		t.Fatalf("worker administered room: %v", err)
 	}
 
-	dismissed, err := room.repo.DismissMember(room.ctx, coordinatorActor, worker.Member.ID)
+	dismissed, err := dismissMember(room, coordinatorActor, worker.Member.ID)
 	if err != nil || dismissed.Member.Membership != MemberDismissed {
 		t.Fatalf("coordinator dismissal = %#v, %v", dismissed, err)
 	}
@@ -510,24 +511,28 @@ func TestDismissalResolvesDeliveriesAndPreservesHistory(t *testing.T) {
 	pendingID := insertDeliveryFixture(t, room, agent, "pending")
 	executingID := insertDeliveryFixture(t, room, agent, "executing")
 
-	dismissed, err := room.repo.DismissMember(room.ctx, room.actor, agent.Member.ID)
+	dismissed, err := dismissMember(room, room.actor, agent.Member.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dismissed.CancelledDeliveries != 1 || dismissed.UnknownDeliveries != 1 {
-		t.Fatalf("dismissal delivery counts = cancelled %d, unknown %d",
-			dismissed.CancelledDeliveries, dismissed.UnknownDeliveries)
+	if dismissed.Result != DismissalDismissed {
+		t.Fatalf("dismissal = %#v", dismissed)
 	}
+	// Exactly the resolved deliveries are recorded for P2 to map.
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM dismissal_affected_deliveries WHERE dismissal_id = ? AND delivery_id = ? AND p1_outcome = 'cancelled'", 1, dismissed.DismissalID, pendingID)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM dismissal_affected_deliveries WHERE dismissal_id = ? AND delivery_id = ? AND p1_outcome = 'outcome_unknown'", 1, dismissed.DismissalID, executingID)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM dismissal_affected_deliveries WHERE dismissal_id = ?", 2, dismissed.DismissalID)
 	assertString(t, room.store.DB(), "SELECT state FROM deliveries WHERE delivery_id = ?", "cancelled", pendingID)
 	assertString(t, room.store.DB(), "SELECT state FROM deliveries WHERE delivery_id = ?", "outcome_unknown", executingID)
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM messages WHERE message_id IN (SELECT message_id FROM deliveries WHERE delivery_id IN (?, ?))", 2, pendingID, executingID)
 	if _, err := room.sessions.Authenticate(agent.Issued.Handle); !errors.Is(err, session.ErrSessionRevoked) {
 		t.Fatalf("dismissed session authentication = %v", err)
 	}
-	again, err := room.repo.DismissMember(room.ctx, room.actor, agent.Member.ID)
-	if err != nil || again.CancelledDeliveries != 0 || again.UnknownDeliveries != 0 {
-		t.Fatalf("idempotent dismissal = %#v, %v", again, err)
+	again, err := dismissMember(room, room.actor, agent.Member.ID)
+	if err != nil || again.Result != DismissalAlreadyDismissed || again.DismissalID != dismissed.DismissalID {
+		t.Fatalf("second dismissal = %#v, %v", again, err)
 	}
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM dismissal_affected_deliveries WHERE dismissal_id = ?", 2, dismissed.DismissalID)
 }
 
 func TestDurableAuthorizationRejectsExpiredOrWrongInstanceActor(t *testing.T) {
@@ -868,4 +873,20 @@ func insertDeliveryFixture(t *testing.T, room *roomFixture, agent AgentAttachmen
 		simplifiedStart(t, room, agent, "fixture-start-"+state, "live", id)
 	}
 	return id
+}
+
+var dismissKeys int
+
+// dismissMember dismisses at the member's current revision with a fresh key,
+// as the CLI does on a first run.
+func dismissMember(room *roomFixture, actor Actor, memberID string) (DismissalOutcome, error) {
+	member, err := room.repo.GetMember(room.ctx, memberID)
+	if err != nil {
+		return DismissalOutcome{}, err
+	}
+	dismissKeys++
+	return room.repo.DismissMember(room.ctx, actor, DismissRequest{
+		MemberID: memberID, ExpectedRevision: member.Revision, Confirm: true,
+		IdempotencyKey: fmt.Sprintf("test-dismiss-%d", dismissKeys),
+	})
 }

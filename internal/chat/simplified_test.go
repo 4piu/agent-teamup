@@ -486,7 +486,7 @@ func TestSimplifiedManagedOwnerSurvivesMCPLoss(t *testing.T) {
 	if err != nil || byoc.Member.ID != member.ID || byoc.Member.ControlMode != "byoc" {
 		t.Fatalf("handoff %#v, %v", byoc, err)
 	}
-	if _, err := room.repo.DismissMember(room.ctx, room.actor, member.ID); err != nil {
+	if _, err := dismissMember(room, room.actor, member.ID); err != nil {
 		t.Fatal(err)
 	}
 	// Dismissal is final: reattach is refused, and a fresh join is refused

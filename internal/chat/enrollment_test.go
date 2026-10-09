@@ -51,7 +51,7 @@ func TestReattachNeverCreatesOrRestores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := room.repo.DismissMember(room.ctx, room.actor, attached.Member.ID); err != nil {
+	if _, err := dismissMember(room, room.actor, attached.Member.ID); err != nil {
 		t.Fatal(err)
 	}
 	restoredBefore := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'member.restored'")
@@ -214,7 +214,7 @@ func TestJoinAfterDismissalNeverRevives(t *testing.T) {
 	room := newRoomFixture(t)
 	j1 := testJoin("replay", "j1")
 	first := mustEnroll(t, room, j1)
-	if _, err := room.repo.DismissMember(room.ctx, room.actor, first.Member.ID); err != nil {
+	if _, err := dismissMember(room, room.actor, first.Member.ID); err != nil {
 		t.Fatal(err)
 	}
 	replay := mustEnroll(t, room, j1)
@@ -290,7 +290,7 @@ func TestJoinReportsStateAfterSetupRaces(t *testing.T) {
 		room := newRoomFixture(t)
 		join := testJoin("race-dismiss", "j1")
 		joined := mustEnroll(t, room, join)
-		if _, err := room.repo.DismissMember(room.ctx, room.actor, joined.Member.ID); err != nil {
+		if _, err := dismissMember(room, room.actor, joined.Member.ID); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := room.repo.ReattachAgentSession(room.ctx, testAgentRequest("race-dismiss")); !errors.Is(err, ErrMemberDismissed) {
@@ -325,7 +325,7 @@ func TestEnrollmentRevisionTransitions(t *testing.T) {
 	if joined.EnrollmentRevision != 1 {
 		t.Fatalf("join revision = %d", joined.EnrollmentRevision)
 	}
-	if _, err := room.repo.DismissMember(room.ctx, room.actor, joined.Member.ID); err != nil {
+	if _, err := dismissMember(room, room.actor, joined.Member.ID); err != nil {
 		t.Fatal(err)
 	}
 	assertCountArgs(t, room.store.DB(), "SELECT byoc_enrollment_revision FROM agent_members WHERE member_id = ?", 2, joined.Member.ID)
@@ -432,7 +432,7 @@ func TestManagedClaimNeverRevivesARetiredSubject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := room.repo.DismissMember(room.ctx, room.actor, member.ID); err != nil {
+	if _, err := dismissMember(room, room.actor, member.ID); err != nil {
 		t.Fatal(err)
 	}
 	claim := ManagedControlClaimRequest{Subject: subject, DisplayName: "Owned", BindingID: "binding-retired", AcquisitionID: "acquire-1"}
@@ -455,13 +455,15 @@ func TestManagedClaimNeverRevivesARetiredSubject(t *testing.T) {
 // dismissed_since_join from the core packages. The connector surfaces join
 // this scope when their P1 half integrates.
 func TestNoRestoreVocabularyRemainsInCore(t *testing.T) {
-	forbidden := regexp.MustCompile(`RestoreMember|member\.restored|dismissed_since_join|JoinDismissedSinceJoin`)
-	for _, dir := range []string{"../chat", "../httpapi", "../storage", "../cli", "../../protocol"} {
+	forbidden := regexp.MustCompile(`RestoreMember|member\.restored|dismissed_since_join|JoinDismissedSinceJoin|restores this member`)
+	for _, dir := range []string{"../chat", "../httpapi", "../storage", "../cli", "../../protocol", "../../plugins/webui/frontend/src", "../../plugins/webui/assets"} {
 		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || entry.IsDir() {
 				return err
 			}
-			if strings.HasSuffix(path, "_test.go") || !(strings.HasSuffix(path, ".go") || strings.HasSuffix(path, ".json") || strings.HasSuffix(path, ".sql")) {
+			if strings.HasSuffix(path, "_test.go") || strings.Contains(path, ".test.") ||
+				!(strings.HasSuffix(path, ".go") || strings.HasSuffix(path, ".json") || strings.HasSuffix(path, ".sql") ||
+					strings.HasSuffix(path, ".ts") || strings.HasSuffix(path, ".tsx") || strings.HasSuffix(path, ".js")) {
 				return nil
 			}
 			data, err := os.ReadFile(path)

@@ -118,6 +118,8 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusConflict, Code: "not_enrolled", Message: "this agent conversation has not joined the room"}
 	case errors.Is(err, chat.ErrManagedOwned):
 		return apiError{Status: http.StatusConflict, Code: "managed_owned", Message: "agent member is under managed control"}
+	case errors.Is(err, chat.ErrConfirmationRequired):
+		return apiError{Status: http.StatusBadRequest, Code: "confirmation_required", Message: "dismissal requires confirm: true"}
 	case errors.Is(err, chat.ErrBindingConflict):
 		return apiError{Status: http.StatusConflict, Code: "binding_conflict", Message: "binding conflicts with its registration"}
 	case errors.Is(err, chat.ErrBindingNotRegistered):

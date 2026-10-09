@@ -257,13 +257,6 @@ type AgentAttachment struct {
 	Instructions []Instruction
 }
 
-type DismissResult struct {
-	Member              Member
-	CancelledDeliveries int64
-	UnknownDeliveries   int64
-	RevokedSessionID    string
-}
-
 type CohortUpdate struct {
 	Channel   Channel
 	MemberIDs []string

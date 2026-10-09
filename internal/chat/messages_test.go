@@ -108,7 +108,7 @@ func TestInvalidMixedRecipientRejectsWholeAdmission(t *testing.T) {
 	room := newRoomFixture(t)
 	active := mustAttachAgent(t, room, "valid-mixed")
 	inactive := mustAttachAgent(t, room, "dismissed-mixed")
-	if _, err := room.repo.DismissMember(room.ctx, room.actor, inactive.Member.ID); err != nil {
+	if _, err := dismissMember(room, room.actor, inactive.Member.ID); err != nil {
 		t.Fatal(err)
 	}
 	before := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
@@ -338,7 +338,7 @@ func TestIdempotencyCanonicalReplayConflictAndMutableState(t *testing.T) {
 		t.Fatalf("mismatched digest = %v", err)
 	}
 
-	dismissed, err := room.repo.DismissMember(room.ctx, room.actor, agent.Member.ID)
+	dismissed, err := dismissMember(room, room.actor, agent.Member.ID)
 	if err != nil || dismissed.Member.Membership != MemberDismissed {
 		t.Fatalf("dismiss recipient: %#v, %v", dismissed, err)
 	}
@@ -453,7 +453,7 @@ func TestSenderFenceRecipientAndChannelValidation(t *testing.T) {
 
 	recipient := mustAttachAgent(t, room, "dismissed-recipient")
 	mustPublishReadyAgent(t, room, recipient)
-	if _, err := room.repo.DismissMember(room.ctx, room.actor, recipient.Member.ID); err != nil {
+	if _, err := dismissMember(room, room.actor, recipient.Member.ID); err != nil {
 		t.Fatal(err)
 	}
 	request = basicMessageRequest(room, "dismissed-recipient", []string{recipient.Member.ID})

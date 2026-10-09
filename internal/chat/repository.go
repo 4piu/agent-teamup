@@ -43,7 +43,9 @@ type Repository struct {
 	deletingChannels           map[string]struct{}
 	sendWaitTimeout            time.Duration
 	messageReadAfterEnvelope   func()
-	settings                   settings.Settings
+	// cutoffFault fails the dismissal cutoff after a named step; tests only.
+	cutoffFault func(step string) error
+	settings    settings.Settings
 }
 
 func (r *Repository) ProjectID() string              { return r.store.ProjectID() }

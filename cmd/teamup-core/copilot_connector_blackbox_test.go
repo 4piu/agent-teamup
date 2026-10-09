@@ -592,8 +592,16 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 
 	dismissedDelivery := sendDelivery(firstMember, "Exercise actual member dismissal.")
 	dismissedGeneration := claimAndBegin(first, dismissedDelivery)
-	code, dismissalBody := api.request(t, http.MethodPost, "/v1/members/"+firstMember+":dismiss", "", operator, nil)
-	if code != http.StatusOK || !bytes.Contains(dismissalBody, []byte(`"outcome_unknown_deliveries":1`)) {
+	code, memberBody := api.request(t, http.MethodGet, "/v1/members/"+firstMember, "", operator, nil)
+	var current struct {
+		Revision int64 `json:"revision"`
+	}
+	if code != http.StatusOK || json.Unmarshal(memberBody, &current) != nil {
+		t.Fatalf("member status=%d body=%s", code, memberBody)
+	}
+	dismissRequest := fmt.Sprintf(`{"expected_revision":%d,"confirm":true,"options":{"delete_native_session":false},"idempotency_key":"blackbox-dismiss"}`, current.Revision)
+	code, dismissalBody := api.request(t, http.MethodPost, "/v1/members/"+firstMember+":dismiss", dismissRequest, operator, nil)
+	if code != http.StatusOK || !bytes.Contains(dismissalBody, []byte(`"result":"dismissed"`)) {
 		t.Fatalf("dismiss status=%d body=%s", code, dismissalBody)
 	}
 	dismissedShown := harness.mustRun(t, projectPath, "chat", "delivery", dismissedDelivery, "--json")

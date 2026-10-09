@@ -22,7 +22,7 @@ func TestPinnedReconnectNeverAttachesTheReplacement(t *testing.T) {
 	if _, err := room.repo.CloseSession(room.ctx, first.Issued.Handle); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := room.repo.DismissMember(room.ctx, room.actor, first.Member.ID); err != nil {
+	if _, err := dismissMember(room, room.actor, first.Member.ID); err != nil {
 		t.Fatal(err)
 	}
 	enableDismissedRejoin(t, room)

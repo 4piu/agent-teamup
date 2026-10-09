@@ -207,9 +207,11 @@ func (server *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/session:heartbeat", server.heartbeat)
 	mux.HandleFunc("GET /v1/session/service-context", server.getServiceContext)
 	mux.HandleFunc("DELETE /v1/session", server.closeSession)
+	mux.HandleFunc("POST /v1/session:leave", server.authenticatedNoQuery(server.leaveRoom))
 	mux.HandleFunc("POST /v1/evidence", server.postEvidence)
 	mux.HandleFunc("GET /v1/members", server.roomReadAuthenticatedNoQuery(server.listMembers))
 	mux.HandleFunc("GET /v1/members/{member_id}", server.roomReadAuthenticatedNoQuery(server.getMember))
+	mux.HandleFunc("GET /v1/members/{member_id}/dismissal", server.roomReadAuthenticatedNoQuery(server.getDismissal))
 	mux.HandleFunc("PATCH /v1/members/{member_id}", server.authenticatedNoQuery(server.updateMember))
 	// net/http wildcards must occupy a full path segment. The action routers
 	// preserve the public colon-action spelling while parsing that segment.

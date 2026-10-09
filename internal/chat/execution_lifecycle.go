@@ -159,35 +159,45 @@ WHERE delivery_id = ? AND state = 'executing' AND revision = ?`,
 	return ids, r.closeResolvedInputsTx(ctx, tx)
 }
 
+// affectedDelivery is one delivery a dismissal resolved, as P1 resolved it.
+type affectedDelivery struct {
+	id      string
+	outcome string // cancelled | outcome_unknown
+}
+
+// resolveDismissedDeliveries ends every delivery to a dismissed member: queued
+// ones are cancelled and executing ones become outcome_unknown. P2 maps
+// exactly these (recorded per dismissal) to recipient_dismissed.
 func (r *Repository) resolveDismissedDeliveries(
 	ctx context.Context,
 	tx *sql.Tx,
 	memberID string,
 	now int64,
 	actor Actor,
-) (cancelled int64, unknown int64, executionIDs []string, err error) {
+) ([]affectedDelivery, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT delivery_id, revision, state
 FROM deliveries WHERE recipient_member_id = ? AND state IN ('pending', 'executing')
 ORDER BY delivery_id`, memberID)
 	if err != nil {
-		return 0, 0, nil, fmt.Errorf("list dismissed deliveries: %w", err)
+		return nil, fmt.Errorf("list dismissed deliveries: %w", err)
 	}
 	var values []deliveryTransitionRow
 	for rows.Next() {
 		var value deliveryTransitionRow
 		if err := rows.Scan(&value.id, &value.revision, &value.state); err != nil {
 			rows.Close()
-			return 0, 0, nil, fmt.Errorf("scan dismissed delivery: %w", err)
+			return nil, fmt.Errorf("scan dismissed delivery: %w", err)
 		}
 		values = append(values, value)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return 0, 0, nil, fmt.Errorf("iterate dismissed deliveries: %w", err)
+		return nil, fmt.Errorf("iterate dismissed deliveries: %w", err)
 	}
 	if err := rows.Close(); err != nil {
-		return 0, 0, nil, fmt.Errorf("close dismissed deliveries: %w", err)
+		return nil, fmt.Errorf("close dismissed deliveries: %w", err)
 	}
+	affected := make([]affectedDelivery, 0, len(values))
 	for _, value := range values {
 		var state DeliveryState
 		var eventType, summary string
@@ -196,15 +206,12 @@ ORDER BY delivery_id`, memberID)
 			state = DeliveryCancelled
 			eventType = "delivery.cancelled"
 			summary = "recipient was dismissed before execution"
-			cancelled++
 		case DeliveryExecuting:
 			state = DeliveryOutcomeUnknown
 			eventType = "delivery.outcome_unknown"
 			summary = "recipient was dismissed after execution began"
-			unknown++
-			executionIDs = append(executionIDs, value.id)
 		default:
-			return 0, 0, nil, fmt.Errorf("%w: unexpected dismissed delivery state %q", ErrInvariant, value.state)
+			return nil, fmt.Errorf("%w: unexpected dismissed delivery state %q", ErrInvariant, value.state)
 		}
 		updated, err := tx.ExecContext(ctx, `UPDATE deliveries SET
 state = ?, revision = revision + 1,
@@ -214,18 +221,19 @@ terminal_code = 'member_dismissed', terminal_summary = ?
 WHERE delivery_id = ? AND state = ? AND revision = ?`,
 			state, now, now, summary, value.id, value.state, value.revision)
 		if err != nil {
-			return 0, 0, nil, fmt.Errorf("resolve dismissed delivery: %w", err)
+			return nil, fmt.Errorf("resolve dismissed delivery: %w", err)
 		}
 		if err := requireOneRow(updated); err != nil {
-			return 0, 0, nil, err
+			return nil, err
 		}
 		revision := value.revision + 1
 		if err := r.appendEvent(ctx, tx, actor, eventType,
 			"delivery", value.id, &revision, nil); err != nil {
-			return 0, 0, nil, err
+			return nil, err
 		}
+		affected = append(affected, affectedDelivery{id: value.id, outcome: string(state)})
 	}
-	return cancelled, unknown, executionIDs, r.closeResolvedInputsTx(ctx, tx)
+	return affected, r.closeResolvedInputsTx(ctx, tx)
 }
 
 func lifecycleDeliverySummary(code string) (string, bool) {

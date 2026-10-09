@@ -628,13 +628,43 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 	if detach.Code != http.StatusOK {
 		t.Fatalf("detach status=%d body=%s", detach.Code, detach.Body.String())
 	}
-	dismiss := fixture.request(http.MethodPost, "/v1/members/"+agent.Member.ID+":dismiss", "", operator, nil)
+	dismissPath := "/v1/members/" + agent.Member.ID + ":dismiss"
+	dismissBody := func(revision int64, confirm bool, deleteNative bool) string {
+		return fmt.Sprintf(`{"expected_revision":%d,"confirm":%t,"options":{"delete_native_session":%t},"idempotency_key":"dismiss-1"}`, revision, confirm, deleteNative)
+	}
+	if unconfirmed := fixture.request(http.MethodPost, dismissPath, dismissBody(detached.Revision, false, false), operator, nil); unconfirmed.Code != http.StatusBadRequest || !strings.Contains(unconfirmed.Body.String(), "confirmation_required") {
+		t.Fatalf("unconfirmed dismiss=%d %s", unconfirmed.Code, unconfirmed.Body.String())
+	}
+	if stale := fixture.request(http.MethodPost, dismissPath, dismissBody(detached.Revision+5, true, false), operator, nil); stale.Code != http.StatusConflict || !strings.Contains(stale.Body.String(), "revision_conflict") {
+		t.Fatalf("stale dismiss=%d %s", stale.Code, stale.Body.String())
+	}
+	dismiss := fixture.request(http.MethodPost, dismissPath, dismissBody(detached.Revision, true, false), operator, nil)
 	var dismissed struct {
-		Member memberDocument `json:"member"`
+		Result      string         `json:"result"`
+		Replayed    bool           `json:"replayed"`
+		DismissalID string         `json:"dismissal_id"`
+		Member      memberDocument `json:"member"`
+		Cleanup     struct {
+			State string `json:"state"`
+		} `json:"cleanup"`
 	}
 	decodeResponse(t, dismiss, &dismissed)
-	if dismiss.Code != http.StatusOK || dismissed.Member.Membership != "dismissed" {
+	if dismiss.Code != http.StatusOK || dismissed.Result != "dismissed" || dismissed.Replayed || dismissed.Member.Membership != "dismissed" ||
+		dismissed.Member.AuthorityEpoch != 2 || dismissed.Cleanup.State != "none" {
 		t.Fatalf("dismiss status=%d body=%s", dismiss.Code, dismiss.Body.String())
+	}
+	// The exact retry, with its now-stale revision, returns the recorded
+	// snapshot with only replayed changed.
+	retry := fixture.request(http.MethodPost, dismissPath, dismissBody(detached.Revision, true, false), operator, nil)
+	if retry.Code != http.StatusOK || retry.Body.String() != strings.Replace(dismiss.Body.String(), `"replayed":false`, `"replayed":true`, 1) {
+		t.Fatalf("retry=%d\n%s\nfirst\n%s", retry.Code, retry.Body.String(), dismiss.Body.String())
+	}
+	if conflict := fixture.request(http.MethodPost, dismissPath, dismissBody(detached.Revision, true, true), operator, nil); conflict.Code != http.StatusConflict || !strings.Contains(conflict.Body.String(), "idempotency_conflict") {
+		t.Fatalf("conflicting retry=%d %s", conflict.Code, conflict.Body.String())
+	}
+	record := fixture.request(http.MethodGet, "/v1/members/"+agent.Member.ID+"/dismissal", "", operator, nil)
+	if record.Code != http.StatusOK || !strings.Contains(record.Body.String(), `"dismissal_id":"`+dismissed.DismissalID+`"`) || !strings.Contains(record.Body.String(), `"kind":"dismiss"`) {
+		t.Fatalf("dismissal record=%d %s", record.Code, record.Body.String())
 	}
 	restore := fixture.request(http.MethodPost, "/v1/members/"+agent.Member.ID+":restore", "", operator, nil)
 	if restore.Code != http.StatusNotFound {

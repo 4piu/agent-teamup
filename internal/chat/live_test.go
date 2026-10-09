@@ -491,7 +491,7 @@ func TestLiveTerminalCancellationDismissalAndStatusCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _ = room.repo.DrainLive(observer)
-	dismissed, err := room.repo.DismissMember(room.ctx, room.actor, agent.Member.ID)
+	dismissed, err := dismissMember(room, room.actor, agent.Member.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

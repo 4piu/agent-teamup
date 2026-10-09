@@ -84,7 +84,7 @@ class FakeTransport implements RoomTransport {
 const live = (state = "ready"): LiveSnapshot => ({members: [], runtime: {state, idle_grace_active: false}});
 const snapshot = (through: number, liveState = "ready"): RoomSnapshot => ({
   project: {project_id: "prj_test"}, send_wait_timeout_ms:20000, through_sequence: through,
-  members: [{id: "mem_human", kind: "human", display_name: "Boss", membership:"active", status:"online", delivery_paused:false, reason:null, observed_at:null, last_online_at:null, control_mode:null, revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
+  members: [{id: "mem_human", kind: "human", display_name: "Boss", membership:"active", authority_epoch:1, status:"online", delivery_paused:false, reason:null, observed_at:null, last_online_at:null, control_mode:null, revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
   channels: [
     {id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"},
     {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}
@@ -372,7 +372,7 @@ describe("room administration synchronization", () => {
     await invoke(() => controller.updateInstruction("chn_build", {expected_revision: 6, text: "Review first"}));
     await invoke(() => controller.updateInstruction("chn_build", {expected_revision: 7, text: ""}));
     await invoke(() => controller.updateMember("mem_agent", {expected_revision: 7, display_name: "Builder", description: "Implementation"}));
-    await invoke(() => controller.dismissMember("mem_agent"));
+    await invoke(() => controller.dismissMember("mem_agent", {expected_revision: 8, confirm: true, options: {delete_native_session: false}, idempotency_key: "webui-dismiss-1"}));
     await invoke(() => controller.updateMemberProfile("mem_agent", {expected_revision: 8, profile: "coordinator"}));
 
     const mutations = transport.calls.filter((call) => call.init?.method).map((call) => ({
@@ -389,7 +389,7 @@ describe("room administration synchronization", () => {
       {path: "/api/v1/channels/chn_build/instructions", method: "PUT", body: {expected_revision: 6, text: "Review first"}},
       {path: "/api/v1/channels/chn_build/instructions", method: "PUT", body: {expected_revision: 7, text: ""}},
       {path: "/api/v1/members/mem_agent", method: "PATCH", body: {expected_revision: 7, display_name: "Builder", description: "Implementation"}},
-      {path: "/api/v1/members/mem_agent:dismiss", method: "POST", body: undefined},
+      {path: "/api/v1/members/mem_agent:dismiss", method: "POST", body: {expected_revision: 8, confirm: true, options: {delete_native_session: false}, idempotency_key: "webui-dismiss-1"}},
       {path: "/api/v1/members/mem_agent/profile", method: "PUT", body: {expected_revision: 8, profile: "coordinator"}}
     ]);
     const create = transport.calls.find((call) => call.path === "/api/v1/channels" && call.init?.method === "POST");
