@@ -44,6 +44,9 @@ func TestAuthorityEpochIsInertInP0(t *testing.T) {
 	allowed := map[string]int{
 		"internal/chat/sessions.go":   5, // memberEpochForSessionTx and insertLogicalSession
 		"internal/session/session.go": 7, // IssueRequest, Session, and Issue's validation and copy
+		// The admission's recorded member_epoch is report-grant scope: returned
+		// to the evidence handler, never compared here.
+		"internal/evidence/evidence.go": 3,
 	}
 	pattern := regexp.MustCompile(`authority_epoch|member_epoch|MemberEpoch`)
 	root := filepath.Join("..", "..")
