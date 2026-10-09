@@ -234,7 +234,7 @@ func TestCopilotDeliveryLostStartAndFinishResponsesDoNotDuplicateEffect(t *testi
 
 func TestCopilotBackgroundDeliveryClaimDoesNotReattach(t *testing.T) {
 	room := &copilotRoom{
-		attachment: attachment{MemberID: "mem_copilot"},
+		attachment: attachment{MemberID: "mem_00000000000000000000000008", AuthorityEpoch: 1},
 		session: roomSession{
 			client: &http.Client{Transport: failingDeliveryTransport{}}, handle: "stale-handle", generation: 7,
 		},
@@ -250,7 +250,7 @@ func TestCopilotBackgroundDeliveryClaimDoesNotReattach(t *testing.T) {
 
 func TestRenderEnqueueMessageDoesNotDemandReply(t *testing.T) {
 	message := connectorchat.DeliveryMessage{
-		ID: "msg_peer", SenderMemberID: "mem_sender", ChannelID: "chn_global", Priority: "normal", RecipientIDs: []string{"mem_copilot"}, CreatedAt: time.Now().UTC(),
+		ID: "msg_peer", SenderMemberID: "mem_sender", ChannelID: "chn_global", Priority: "normal", RecipientIDs: []string{"mem_00000000000000000000000008"}, CreatedAt: time.Now().UTC(),
 	}
 	message.Content.Format = "text/plain"
 	message.Content.Text = "C4_PEER_REPLY_OK"
@@ -349,7 +349,7 @@ func (transport *deliveryTransport) RoundTrip(request *http.Request) (*http.Resp
 	status, body := http.StatusOK, `{}`
 	switch {
 	case request.Method == http.MethodGet && request.URL.Path == "/v1/deliveries":
-		body = `{"deliveries":[{"id":"del_native","message_id":"msg_native","recipient_member_id":"mem_copilot","priority":"normal","state":"pending","revision":1}]}`
+		body = `{"deliveries":[{"id":"del_native","message_id":"msg_native","recipient_member_id":"mem_00000000000000000000000008","priority":"normal","state":"pending","revision":1}]}`
 	case request.Method == http.MethodPost && request.URL.Path == "/v1/session/delivery-inputs:start":
 		if transport.started && !transport.pending {
 			status = http.StatusNoContent
@@ -362,9 +362,9 @@ func (transport *deliveryTransport) RoundTrip(request *http.Request) (*http.Resp
 			transport.startError = nil
 			return nil, err
 		}
-		body = `{"input":{"id":"inp_native","recipient_member_id":"mem_copilot","kind":"backlog","priority":"normal","state":"executing","revision":1,"delivery_count":1,"created_at":"2026-10-02T12:00:00Z","receipt":null},"idempotency_replayed":false}`
+		body = `{"input":{"id":"inp_native","recipient_member_id":"mem_00000000000000000000000008","kind":"backlog","priority":"normal","state":"executing","revision":1,"delivery_count":1,"created_at":"2026-10-02T12:00:00Z","receipt":null},"idempotency_replayed":false}`
 	case request.Method == http.MethodGet && request.URL.Path == "/v1/delivery-inputs/inp_native/messages":
-		body = `{"input_id":"inp_native","messages":[{"index":1,"delivery_id":"del_native","message":{"id":"msg_native","created_at":"2026-10-02T12:00:00Z","sender_member_id":"mem_sender","channel_id":"chn_global","priority":"normal","recipient_member_ids":["mem_copilot"],"content":{"format":"text/plain","text":"Do the next task."}}}],"next_after_index":null}`
+		body = `{"input_id":"inp_native","messages":[{"index":1,"delivery_id":"del_native","message":{"id":"msg_native","created_at":"2026-10-02T12:00:00Z","sender_member_id":"mem_sender","channel_id":"chn_global","priority":"normal","recipient_member_ids":["mem_00000000000000000000000008"],"content":{"format":"text/plain","text":"Do the next task."}}}],"next_after_index":null}`
 	case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, ":finish"):
 		transport.finishCalls++
 		data, _ := io.ReadAll(request.Body)
@@ -401,7 +401,7 @@ func (transport *deliveryTransport) RoundTrip(request *http.Request) (*http.Resp
 
 func deliveryTestRoom(transport *deliveryTransport) *copilotRoom {
 	return &copilotRoom{
-		attachment: attachment{MemberID: "mem_copilot"},
+		attachment: attachment{MemberID: "mem_00000000000000000000000008", AuthorityEpoch: 1},
 		session:    roomSession{client: &http.Client{Transport: transport}, handle: "test-handle", generation: 1},
 		status:     nativeStatus{availability: "unknown", workState: "unknown", observedAt: time.Now().UTC()},
 	}

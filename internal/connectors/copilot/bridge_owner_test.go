@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
@@ -33,6 +34,7 @@ func ownerRoom(parent context.Context) (*copilotRoom, *instructionTransport, []i
 	r, wire, initial := instructionRoom()
 	r.ctx, r.cancel = context.WithCancel(parent)
 	r.subject, r.attachment.NativeSubject = testCopilotSession, testCopilotSession
+	r.attachment.AuthorityEpoch = 1
 	return r, wire, initial
 }
 
@@ -101,7 +103,7 @@ func TestCopilotBridgeJoinValidatesIdentityAndBypassesRefusal(t *testing.T) {
 	var enrolls atomic.Int32
 	o.enroll = func(context.Context, string) (localroom.JoinResult, error) {
 		enrolls.Add(1)
-		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: "mem_copilot", EnrollmentRevision: 3}, nil
+		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: "mem_00000000000000000000000008", AuthorityEpoch: 1, EnrollmentRevision: 3}, nil
 	}
 	o.factory = func(_, life context.Context) (*copilotRoom, error) { r, _, _ := ownerRoom(life); return r, nil }
 	for _, payload := range []string{
@@ -138,7 +140,7 @@ func TestCopilotBridgeJoinValidatesIdentityAndBypassesRefusal(t *testing.T) {
 }
 
 func TestCopilotBridgeJoinReportsCurrentRefusalsWithoutAttaching(t *testing.T) {
-	for _, outcome := range []localroom.JoinOutcome{localroom.JoinDismissedSinceJoin, localroom.JoinManagedOwned} {
+	for _, outcome := range []localroom.JoinOutcome{localroom.JoinDismissed, localroom.JoinRefusedDismissed, localroom.JoinManagedOwned} {
 		t.Run(string(outcome), func(t *testing.T) {
 			o := ownerFixture(t)
 			o.enroll = func(context.Context, string) (localroom.JoinResult, error) {
@@ -209,7 +211,7 @@ func TestCopilotBridgeCloseCancelsJoinAndPreservesAnAppliedOutcome(t *testing.T)
 		case <-release:
 		}
 		// The transaction committed before its cancellation was observed.
-		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: "mem_copilot"}, nil
+		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: "mem_00000000000000000000000008", AuthorityEpoch: 1}, nil
 	}
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) {
 		t.Error("late join attached")
@@ -361,7 +363,7 @@ func TestCopilotBridgeJoinDoesNotWaitForAnOldSDKInvocation(t *testing.T) {
 	})
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return fresh, nil }
 	o.enroll = func(context.Context, string) (localroom.JoinResult, error) {
-		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: "mem_copilot"}, nil
+		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: "mem_00000000000000000000000008", AuthorityEpoch: 1}, nil
 	}
 	joined := ownerCall(t, o, "chat.join", json.RawMessage(`{"idempotency_key":"J2"}`)).(map[string]any)
 	if joined["outcome"] != "joined_offline" {
@@ -676,7 +678,7 @@ func TestCopilotBridgeAlreadyFencedSetupReturnsAndCachesItsTypedRefusal(t *testi
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { calls.Add(1); return r, nil }
 	for i := 0; i < 2; i++ {
 		_, err := o.dispatch(context.Background(), "chat.status", json.RawMessage(`{}`))
-		if !errors.Is(err, localroom.ErrMemberDismissed) || !strings.Contains(err.Error(), "operator restore") {
+		if !errors.Is(err, localroom.ErrMemberDismissed) || !strings.Contains(err.Error(), connectorchat.DismissedMembershipHint) {
 			t.Fatalf("already fenced setup: %v", err)
 		}
 	}
@@ -834,7 +836,8 @@ func TestCopilotRoomWorkersOutliveTheirSetupRequest(t *testing.T) {
 	})}
 	r.bootstrapSession = func(context.Context) (*http.Client, bootstrapResponse, error) {
 		value := bootstrapResponse{SessionHandle: "new"}
-		value.Member.ID = "mem_copilot"
+		value.Member.ID = "mem_00000000000000000000000008"
+		value.Member.AuthorityEpoch = 1
 		return client, value, nil
 	}
 	t.Cleanup(func() {

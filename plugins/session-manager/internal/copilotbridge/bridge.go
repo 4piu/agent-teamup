@@ -25,6 +25,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -688,10 +689,20 @@ func (bridge *Bridge) registerTools(server *mcp.Server) {
 	addTool[inboxInput](bridge, server, "inbox", "Read messages explicitly addressed to this member.")
 	addTool[sendInput](bridge, server, "send", "Send a Teamup message with explicit channel and recipients.")
 	addTool[acknowledgeInput](bridge, server, "acknowledge", "Advance this member's addressed-inbox cursor.")
+	addTool[connectorchat.LeaveInput](bridge, server, "leave", connectorchat.LeaveDescription)
 }
 
 func addTool[Input any](bridge *Bridge, server *mcp.Server, method, description string) {
 	mcp.AddTool(server, &mcp.Tool{Name: method, Description: description}, func(ctx context.Context, _ *mcp.CallToolRequest, input Input) (*mcp.CallToolResult, any, error) {
+		if method == "leave" {
+			raw, err := json.Marshal(input)
+			if err != nil {
+				return nil, nil, err
+			}
+			if err := connectorchat.ValidateLeavePayload(raw); err != nil {
+				return nil, nil, err
+			}
+		}
 		output, err := bridge.invoke(ctx, method, input)
 		if err != nil {
 			return nil, nil, err

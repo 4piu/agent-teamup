@@ -192,6 +192,7 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("  [\"teamup_inbox\", \"chat.inbox\"],\n")
 	output.WriteString("  [\"teamup_send\", \"chat.send\"],\n")
 	output.WriteString("  [\"teamup_acknowledge\", \"chat.acknowledge\"],\n")
+	output.WriteString("  [\"teamup_leave\", \"chat.leave\"],\n")
 	output.WriteString("]);\n")
 	output.WriteString("const authorizedToolUses = new Map();\n")
 	output.WriteString("let authorizedToolUseCount = 0;\n")
@@ -210,9 +211,11 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("  [\"teamup_inbox\", \"Read messages explicitly addressed to this member; acknowledge after processing.\", objectSchema({ after_sequence: integer, at_or_before_sequence: integer, limit: { type: \"integer\", minimum: 1, maximum: 100 } })],\n")
 	output.WriteString("  [\"teamup_send\", \"Send a Teamup message with explicit channel and recipients. Reuse the idempotency key after an uncertain result.\", objectSchema(sendProperties, [\"idempotency_key\", \"channel_id\", \"recipient_member_ids\", \"text\"])],\n")
 	output.WriteString("  [\"teamup_acknowledge\", \"Advance this member's addressed-inbox cursor through a processed durable sequence.\", objectSchema({ through_sequence: integer }, [\"through_sequence\"])],\n")
+	output.WriteString("  [\"teamup_leave\", \"Permanently leave Teamup as this membership. Lost responses are unconfirmed.\", objectSchema({ idempotency_key: { type: \"string\", pattern: \"^[A-Za-z0-9._~-]{1,128}$\" } }, [\"idempotency_key\"])],\n")
 	output.WriteString("].map(([name, description, parameters]) => ({ name, description, parameters, skipPermission: true, defer: \"never\", handler: (args, invocation) => invokeTeamupTool(name, args, invocation) }));\n\n")
 	output.WriteString("let session;\n")
 	output.WriteString("let bridge;\n")
+	output.WriteString("let membershipPin;\nconst childGeneration = 1; // One child for this extension lifetime.\n")
 	output.WriteString("let closing = false;\n")
 	output.WriteString("let ready = false;\n")
 	output.WriteString("let outputBuffer = Buffer.alloc(0);\n")
@@ -468,6 +471,7 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("    project_root: process.cwd(),\n")
 	output.WriteString("    expected_room_id: expectedTeamupRoomID,\n")
 	output.WriteString("    extension_pid: process.pid,\n")
+	output.WriteString("    child_generation: childGeneration, pinned_member: membershipPin,\n")
 	output.WriteString("  },\n")
 	output.WriteString("});\n\n")
 	output.WriteString("bridge.stdout.on(\"data\", (chunk) => {\n")
@@ -497,6 +501,15 @@ func renderExtensionBody(executable, roomID string) ([]byte, error) {
 	output.WriteString("        resolveBridgeReady();\n")
 	output.WriteString("        startHeartbeat();\n")
 	output.WriteString("        startDeliveryPolling();\n")
+	output.WriteString(`      } else if (ready && hasExactKeys(frame, ["version", "kind", "method", "payload"]) && frame.version === 1 && frame.kind === "event" && frame.method === "bridge.membership") {
+        const value = frame.payload, pin = value?.pinned_member;
+        if (!hasExactKeys(value, ["child_generation", "pinned_member", "fresh_join"]) || value.child_generation !== childGeneration ||
+            typeof value.fresh_join !== "boolean" || !hasExactKeys(pin, ["member_id", "authority_epoch"]) ||
+            typeof pin.member_id !== "string" || !/^mem_[0123456789abcdefghjkmnpqrstvwxyz]{25}[048cgmrw]$/.test(pin.member_id) ||
+            !Number.isSafeInteger(pin.authority_epoch) || pin.authority_epoch < 1) throw new Error("invalid membership evidence");
+        if (membershipPin && (membershipPin.member_id !== pin.member_id || membershipPin.authority_epoch !== pin.authority_epoch) && !value.fresh_join) throw new Error("membership changed without a fresh explicit join");
+        membershipPin = { ...pin };
+`)
 	output.WriteString("      } else if (ready && pendingPingID !== undefined &&\n")
 	output.WriteString("          hasExactKeys(frame, [\"version\", \"kind\", \"id\", \"payload\"]) &&\n")
 	output.WriteString("          frame.version === 1 && frame.kind === \"response\" && frame.id === pendingPingID &&\n")

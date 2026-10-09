@@ -21,22 +21,25 @@ const (
 var errManagedDeliveryMismatch = errors.New("managed native input response ID mismatch")
 
 type managedFrame struct {
-	Kind          string          `json:"kind"`
-	ID            uint64          `json:"id,omitempty"`
-	Method        string          `json:"method,omitempty"`
-	Input         json.RawMessage `json:"input,omitempty"`
-	Result        json.RawMessage `json:"result,omitempty"`
-	Error         string          `json:"error,omitempty"`
-	InputID       string          `json:"input_id,omitempty"`
-	Text          string          `json:"text,omitempty"`
-	Outcome       string          `json:"outcome,omitempty"`
-	Code          string          `json:"code,omitempty"`
-	Summary       string          `json:"summary,omitempty"`
-	StopReason    string          `json:"stop_reason,omitempty"`
-	MemberID      string          `json:"member_id,omitempty"`
-	NativeSubject string          `json:"native_subject,omitempty"`
-	Status        string          `json:"status,omitempty"`
-	ObservedAt    *time.Time      `json:"observed_at,omitempty"`
+	Kind            string                      `json:"kind"`
+	ID              uint64                      `json:"id,omitempty"`
+	Method          string                      `json:"method,omitempty"`
+	Input           json.RawMessage             `json:"input,omitempty"`
+	Result          json.RawMessage             `json:"result,omitempty"`
+	Error           string                      `json:"error,omitempty"`
+	InputID         string                      `json:"input_id,omitempty"`
+	Text            string                      `json:"text,omitempty"`
+	Outcome         string                      `json:"outcome,omitempty"`
+	Code            string                      `json:"code,omitempty"`
+	Summary         string                      `json:"summary,omitempty"`
+	StopReason      string                      `json:"stop_reason,omitempty"`
+	MemberID        string                      `json:"member_id,omitempty"`
+	NativeSubject   string                      `json:"native_subject,omitempty"`
+	PinnedMember    *connectorchat.PinnedMember `json:"pinned_member,omitempty"`
+	ChildGeneration uint64                      `json:"child_generation,omitempty"`
+	FreshJoin       bool                        `json:"fresh_join,omitempty"`
+	Status          string                      `json:"status,omitempty"`
+	ObservedAt      *time.Time                  `json:"observed_at,omitempty"`
 }
 
 type managedStream struct {

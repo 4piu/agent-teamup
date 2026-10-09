@@ -260,9 +260,10 @@ func TestGeneratedCopilotExtensionHelloReadyAndGoodbye(t *testing.T) {
 	}
 	fakeSDK := strings.Join([]string{
 		"export async function joinSession(options) {",
-		"  if (!Array.isArray(options.tools) || options.tools.length !== 8 || Object.keys(options.hooks ?? {}).length !== 3) {",
+		"  if (!Array.isArray(options.tools) || options.tools.length !== 9 || Object.keys(options.hooks ?? {}).length !== 3) {",
 		"    throw new Error(\"generated extension omitted C2 tools or hooks\");",
 		"  }",
+		"  for (const name of ['status','room_snapshot','history','inbox','send','acknowledge','leave']) if (!options.tools.some(tool => tool.name === 'teamup_' + name)) throw new Error('missing common tool ' + name);",
 		"  const listeners = new Map();",
 		"  const session = {",
 		"    sessionId: \"" + testCopilotSession + "\",",
@@ -417,7 +418,7 @@ func TestGeneratedCopilotExtensionRootAuthorizationAndInitialContext(t *testing.
 	fakeSDK := strings.Join([]string{
 		"import { writeFileSync } from 'node:fs';",
 		"export async function joinSession(options) {",
-		"  if (options.tools.length !== 8) throw new Error('missing Teamup tools');",
+		"  if (options.tools.length !== 9) throw new Error('missing Teamup tools');",
 		"  if (options.tools.some(tool => tool.name === 'teamup_reply')) throw new Error('retired reply tool advertised');",
 		"  const send = options.tools.find(tool => tool.name === 'teamup_send');",
 		"  if (!send.parameters.properties.reply_to_message_id || send.parameters.required.includes('reply_to_message_id')) throw new Error('optional reply target missing');",
@@ -835,7 +836,7 @@ func TestGeneratedCopilotExtensionTimesOutAndKillsUnresponsiveBridge(t *testing.
 	fakeSDK := strings.Join([]string{
 		"import { appendFileSync } from \"node:fs\";",
 		"export async function joinSession(options) {",
-		"  if (options.tools.length !== 8) throw new Error(\"C2 tools missing\");",
+		"  if (options.tools.length !== 9) throw new Error(\"C2 tools missing\");",
 		"  return {",
 		"    sessionId: \"" + testCopilotSession + "\",",
 		"    log: async (message) => appendFileSync(process.env.TEAMUP_FAKE_LOG, String(message) + \"\\n\"),",

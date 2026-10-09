@@ -58,10 +58,12 @@ type bridgeError struct {
 }
 
 type bridgeHello struct {
-	SessionID      string `json:"session_id"`
-	ProjectRoot    string `json:"project_root"`
-	PluginPID      int    `json:"plugin_pid"`
-	ExpectedRoomID string `json:"expected_room_id"`
+	SessionID       string                      `json:"session_id"`
+	ProjectRoot     string                      `json:"project_root"`
+	PluginPID       int                         `json:"plugin_pid"`
+	ExpectedRoomID  string                      `json:"expected_room_id"`
+	PinnedMember    *connectorchat.PinnedMember `json:"pinned_member,omitempty"`
+	ChildGeneration uint64                      `json:"child_generation"`
 }
 
 func (frame bridgeFrame) validate() error {
@@ -111,6 +113,14 @@ func (frame bridgeFrame) validate() error {
 }
 
 func (hello bridgeHello) validate() error {
+	if hello.ChildGeneration == 0 || hello.ChildGeneration > 9007199254740991 {
+		return errors.New("OpenCode child_generation must be a positive safe integer")
+	}
+	if hello.PinnedMember != nil {
+		if err := hello.PinnedMember.Validate(); err != nil {
+			return err
+		}
+	}
 	if !sessionIDPattern.MatchString(hello.SessionID) {
 		return errors.New("OpenCode session_id is invalid")
 	}
@@ -785,7 +795,19 @@ func runBYOCBridge(ctx context.Context, input io.Reader, output io.Writer, requi
 	}
 	bridgeCtx, cancelBridge := context.WithCancel(ctx)
 	defer cancelBridge()
+	pins, err := connectorchat.NewPinOwner(hello.PinnedMember)
+	if err != nil {
+		return err
+	}
+	bridgeCtx = connectorchat.WithPinOwner(bridgeCtx, pins)
 	owner := newOwner(bridgeCtx, hello)
+	owner.onPin = func(pin connectorchat.PinnedMember, fresh bool) error {
+		payload, err := json.Marshal(map[string]any{"child_generation": hello.ChildGeneration, "pinned_member": pin, "fresh_join": fresh})
+		if err != nil {
+			return err
+		}
+		return encoder.encode(bridgeFrame{Version: bridgeProtocolVersion, Kind: "event", Method: "bridge.membership", Payload: payload})
+	}
 	var handlers sync.WaitGroup
 	// One bounded shutdown owns cancellation, fencing and drain: requests are
 	// cancelled, the owner fences and closes its rooms, and any request still
@@ -868,6 +890,9 @@ func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory p
 	hello, _, err := acceptHello(ctx, decoder, requireRoomPin)
 	if err != nil {
 		return err
+	}
+	if hello.PinnedMember != nil {
+		return errors.New("managed OpenCode bridge cannot carry a BYOC membership pin")
 	}
 	bridgeCtx, cancelBridge := context.WithCancel(ctx)
 	defer cancelBridge()
@@ -1008,8 +1033,9 @@ func dispatchBridgeRequest(ctx context.Context, room persistentRoom, state *brid
 			return nil, errors.New("OpenCode Teamup attachment identity is unavailable")
 		}
 		return map[string]any{
-			"member_id":      attachment.MemberID,
-			"native_subject": attachment.NativeSubject,
+			"member_id":       attachment.MemberID,
+			"authority_epoch": attachment.AuthorityEpoch,
+			"native_subject":  attachment.NativeSubject,
 		}, nil
 	case "chat.onboard":
 		if err := requireEmptyPayload(payload); err != nil {

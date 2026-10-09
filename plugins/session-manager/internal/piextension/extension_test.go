@@ -90,12 +90,17 @@ export const Type = {
 	fake := filepath.Join(root, "teamup-fixture")
 	bridge := "#!" + node + `
 const readline = require("node:readline");
+const fs = require("node:fs");
 const sessionID = process.argv[6];
 process.stdout.write(JSON.stringify({ kind: "ready", member_id: "mem_pi", native_subject: sessionID }) + "\n");
 readline.createInterface({ input: process.stdin }).on("line", line => {
   const frame = JSON.parse(line);
-  if (frame.kind === "tool_request") process.stdout.write(JSON.stringify({ kind: "tool_response", id: frame.id, result: frame.input }) + "\n");
-  else if (frame.kind !== "delivery_enable") process.exit(2);
+	if (frame.kind === "hello") {
+	  fs.appendFileSync(process.env.TEAMUP_TEST_HELLOS, JSON.stringify(frame)+"\n");
+	  process.stdout.write(JSON.stringify({kind:"membership",child_generation:frame.child_generation,pinned_member:frame.pinned_member??{member_id:"mem_00000000000000000000000000",authority_epoch:3}})+"\n");
+	}
+  else if (frame.kind === "tool_request") process.stdout.write(JSON.stringify({ kind: "tool_response", id: frame.id, result: frame.input }) + "\n");
+  else if (frame.kind !== "delivery_enable" && frame.kind !== "hello") process.exit(2);
 });
 `
 	if err := os.WriteFile(fake, []byte(bridge), 0o700); err != nil {
@@ -103,12 +108,14 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
 	}
 	driver := filepath.Join(root, "driver.mjs")
 	source := `import { pathToFileURL } from "node:url";
+import fs from "node:fs";
 const extension = (await import(pathToFileURL(process.argv[2]))).default;
 const tools = new Map();
 const events = new Map();
 const pi = { registerTool: tool => tools.set(tool.name, tool), on: (name, handler) => events.set(name, handler) };
 extension(pi);
-if (tools.size !== 8 || tools.has("reply") || !tools.has("join")) throw new Error("unexpected tool surface");
+if (tools.size !== 9 || tools.has("reply") || !tools.has("join")) throw new Error("unexpected tool surface");
+for (const name of ["status", "room_snapshot", "history", "inbox", "send", "acknowledge", "leave"]) if (!tools.has(name)) throw new Error("missing common tool " + name);
 const send = tools.get("send");
 if (!send.parameters.properties.reply_to_message_id || send.parameters.required.includes("reply_to_message_id")) throw new Error("optional reply target missing");
 await events.get("session_start")({}, { cwd: process.cwd(), sessionManager: { getSessionId: () => "123e4567-e89b-12d3-a456-426614174000" } });
@@ -118,6 +125,15 @@ try {
     if ((result.details.reply_to_message_id ?? "") !== target) throw new Error("reply target not forwarded");
   }
 } finally { await events.get("session_shutdown")(); }
+// The same extension owner survives session shutdown/start and A -> B -> A.
+const start = id => events.get("session_start")({}, {cwd:process.cwd(),sessionManager:{getSessionId:()=>id}});
+const a="123e4567-e89b-12d3-a456-426614174000", b="123e4567-e89b-12d3-a456-426614174004";
+await start(b); await tools.get("status").execute("status-b",{}); await events.get("session_shutdown")();
+await start(a); await tools.get("status").execute("status-a",{}); await events.get("session_shutdown")();
+const hellos=fs.readFileSync(process.env.TEAMUP_TEST_HELLOS,"utf8").trim().split("\n").map(JSON.parse);
+if(hellos.length!==3 || hellos[0].pinned_member!==undefined || hellos[1].pinned_member!==undefined ||
+   hellos[2].pinned_member.member_id!=="mem_00000000000000000000000000" || hellos[2].pinned_member.authority_epoch!==3 ||
+   hellos[2].child_generation!==2) throw new Error("Pi host lost pin across replacement or subject switch: "+JSON.stringify(hellos));
 process.stdout.write("forwarded both targets");
 `
 	if err := os.WriteFile(driver, []byte(source), 0o600); err != nil {
@@ -127,7 +143,7 @@ process.stdout.write("forwarded both targets");
 	defer cancel()
 	command := exec.CommandContext(ctx, bun, driver, extension)
 	command.Dir = root
-	command.Env = append(os.Environ(), "TEAMUP_PI_TEAMUP_BINARY="+fake)
+	command.Env = append(os.Environ(), "TEAMUP_PI_TEAMUP_BINARY="+fake, "TEAMUP_TEST_HELLOS="+filepath.Join(root, "hellos.jsonl"))
 	if output, err := command.CombinedOutput(); err != nil || !strings.Contains(string(output), "forwarded both targets") {
 		t.Fatalf("Pi fixture: %v\n%s", err, output)
 	}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
@@ -22,7 +23,7 @@ func enrollmentHint(err error) error {
 	case errors.Is(err, localroom.ErrNotEnrolled):
 		return fmt.Errorf("this Codex conversation has not joined Teamup; call join with a caller-chosen idempotency_key: %w", err)
 	case errors.Is(err, localroom.ErrMemberDismissed):
-		return fmt.Errorf("this member was dismissed; only a new explicit join or operator restore of an earlier opt-in can restore it: %w", err)
+		return fmt.Errorf("%s: %w", connectorchat.DismissedMembershipHint, err)
 	case errors.Is(err, localroom.ErrManagedOwned):
 		return fmt.Errorf("this conversation is currently managed; BYOC cannot attach it: %w", err)
 	default:

@@ -54,6 +54,8 @@ type threadSlot struct {
 	subject string
 	gate    chan struct{}
 	cache   instructionCache
+	pins    *connectorchat.PinOwner
+	refusal error // router.mu; permanent for the pinned incarnation
 }
 
 type threadAttachment struct {
@@ -158,6 +160,7 @@ func (router *byocRouter) begin(ctx context.Context, request *mcp.CallToolReques
 			return nil, nil, nil, errors.New("Codex conversation capacity reached; restart the connector")
 		}
 		slot = &threadSlot{subject: subject, gate: make(chan struct{}, 1)}
+		slot.pins, _ = connectorchat.NewPinOwner(nil)
 		router.slots[subject] = slot
 	}
 	router.operations.Add(1)
@@ -179,6 +182,8 @@ func (router *byocRouter) begin(ctx context.Context, request *mcp.CallToolReques
 }
 
 func (router *byocRouter) retireLocked(attachment *threadAttachment) *codexRetirement {
+	a := attachment.room.Attachment()
+	router.rememberRefusalLocked(attachment.slot, &connectorchat.PinnedMember{MemberID: a.MemberID, AuthorityEpoch: a.AuthorityEpoch}, attachment.room.TerminalCause())
 	attachment.retired = true
 	if router.active == attachment {
 		router.active = nil
@@ -251,7 +256,39 @@ func roomFenceError(room pushRoom) error {
 	}
 }
 
+// A late old-room fence cannot poison a freshly joined incarnation. Pins are
+// leaf-lock state; all refusal accesses are serialized by router.mu.
+func (router *byocRouter) rememberRefusalLocked(slot *threadSlot, pin *connectorchat.PinnedMember, err error) {
+	if !errors.Is(err, localroom.ErrMemberDismissed) && !errors.Is(err, connectorchat.ErrPinConflict) {
+		return
+	}
+	current := slot.pins.Pin()
+	if (current == nil) != (pin == nil) || (current != nil && *current != *pin) {
+		return
+	}
+	slot.refusal = enrollmentHint(err)
+}
+
+func (router *byocRouter) rememberRefusal(slot *threadSlot, pin *connectorchat.PinnedMember, err error) {
+	router.mu.Lock()
+	defer router.mu.Unlock()
+	router.rememberRefusalLocked(slot, pin, err)
+}
+
 func (router *byocRouter) borrow(ctx context.Context, slot *threadSlot, expectedMember string) (*threadAttachment, func(), error) {
+	router.mu.Lock()
+	refusal := slot.refusal
+	router.mu.Unlock()
+	if refusal != nil {
+		return nil, nil, refusal
+	}
+	pin := slot.pins.Pin()
+	a, release, err := router.prepareAndBorrow(ctx, slot, expectedMember)
+	router.rememberRefusal(slot, pin, err)
+	return a, release, err
+}
+
+func (router *byocRouter) prepareAndBorrow(ctx context.Context, slot *threadSlot, expectedMember string) (*threadAttachment, func(), error) {
 	sequence, _ := ctx.Value(codexCallSequenceKey{}).(uint64)
 	router.mu.Lock()
 	attachment := router.active
@@ -275,6 +312,7 @@ func (router *byocRouter) borrow(ctx context.Context, slot *threadSlot, expected
 	setup, cancelSetup := context.WithTimeout(ctx, codexSetupBudget)
 	defer cancelSetup()
 	lifetime, cancelRoom := context.WithCancel(router.ctx)
+	lifetime = connectorchat.WithPinOwner(lifetime, slot.pins)
 	room, err := router.factory(setup, lifetime, slot.subject)
 	if err != nil {
 		cancelRoom()
@@ -301,6 +339,9 @@ func (router *byocRouter) borrow(ctx context.Context, slot *threadSlot, expected
 	}
 	if room.Attachment().MemberID == "" || (expectedMember != "" && room.Attachment().MemberID != expectedMember) {
 		return nil, nil, errors.New("join and reattach returned different or missing members")
+	}
+	if err := observeRouterPin(lifetime, room); err != nil {
+		return nil, nil, err
 	}
 	if err := roomFenceError(room); err != nil {
 		return nil, nil, err
@@ -400,6 +441,10 @@ func (router *byocRouter) callInSlot(ctx context.Context, slot *threadSlot, pres
 	}
 	defer release()
 	defer func() {
+		a := attachment.room.Attachment()
+		pin := &connectorchat.PinnedMember{MemberID: a.MemberID, AuthorityEpoch: a.AuthorityEpoch}
+		router.rememberRefusal(slot, pin, err)
+		router.rememberRefusal(slot, pin, attachment.room.TerminalCause())
 		if attachment.transient {
 			record := router.discard(attachment.room, attachment.cancel)
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), localRequestTimeout)
@@ -479,7 +524,7 @@ func (router *byocRouter) outcomesLocked() []*codexRetirement {
 // Close or a newer enrolled caller cancels it. Setup itself is bounded.
 func (router *byocRouter) schedulePromotion(slot *threadSlot, sequence uint64, memberID string) {
 	router.mu.Lock()
-	if router.closed || router.ctx.Err() != nil || sequence != router.selectedCall ||
+	if router.closed || router.ctx.Err() != nil || slot.refusal != nil || sequence != router.selectedCall ||
 		(router.active != nil && router.active.slot == slot && !router.active.retired) {
 		router.mu.Unlock()
 		return
@@ -523,7 +568,9 @@ func (router *byocRouter) schedulePromotion(slot *threadSlot, sequence uint64, m
 	}()
 }
 
-func (router *byocRouter) promote(promotion *codexPromotion) error {
+func (router *byocRouter) promote(promotion *codexPromotion) (resultErr error) {
+	pin := promotion.slot.pins.Pin()
+	defer func() { router.rememberRefusal(promotion.slot, pin, resultErr) }()
 	ctx := promotion.ctx
 	for {
 		if err := acquireCodex(ctx, promotion.slot.gate); err != nil {
@@ -539,6 +586,12 @@ func (router *byocRouter) promote(promotion *codexPromotion) error {
 			router.mu.Unlock()
 			release()
 			return context.Canceled
+		}
+		if promotion.slot.refusal != nil {
+			err := promotion.slot.refusal
+			router.mu.Unlock()
+			release()
+			return err
 		}
 		if router.active != nil {
 			if router.active.slot == promotion.slot && !router.active.retired {
@@ -571,6 +624,7 @@ func (router *byocRouter) promote(promotion *codexPromotion) error {
 		setup, cancelSetup := context.WithTimeout(ctx, codexSetupBudget)
 		defer cancelSetup()
 		lifetime, cancelRoom := context.WithCancel(router.ctx)
+		lifetime = connectorchat.WithPinOwner(lifetime, promotion.slot.pins)
 		room, err := router.factory(setup, lifetime, promotion.slot.subject)
 		installed := false
 		defer func() {
@@ -589,6 +643,9 @@ func (router *byocRouter) promote(promotion *codexPromotion) error {
 		}
 		if room.Attachment().NativeSubject != promotion.slot.subject || room.Attachment().MemberID != promotion.memberID {
 			return errors.New("Codex promotion attachment identity changed")
+		}
+		if err := observeRouterPin(lifetime, room); err != nil {
+			return err
 		}
 		if err := roomFenceError(room); err != nil {
 			return err
@@ -657,7 +714,7 @@ func (router *byocRouter) NewServer() *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{Name: "join", Description: "Deliberately join this verified root conversation. Reuse the same idempotency_key only to retry the same join intent; an optional session_id must match Codex metadata."}, router.join)
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Reattach an enrolled conversation and report its identity; an unjoined conversation gets a join hint."}, router.status)
 	connectorchat.AddTools(server, connectorchat.ToolHandlers{RoomSnapshot: router.roomSnapshot, History: router.history,
-		Inbox: router.inbox, Send: router.send, Acknowledge: router.acknowledge})
+		Inbox: router.inbox, Send: router.send, Acknowledge: router.acknowledge, Leave: router.leave})
 	return server
 }
 
@@ -697,6 +754,7 @@ type codexJoinOutput struct {
 	Outcome            string `json:"outcome"`
 	Replayed           bool   `json:"replayed"`
 	MemberID           string `json:"member_id,omitempty"`
+	AuthorityEpoch     int64  `json:"authority_epoch,omitempty"`
 	EnrollmentRevision int64  `json:"enrollment_revision"`
 	Access             string `json:"access,omitempty"`
 	PresenceScope      string `json:"presence_scope,omitempty"`
@@ -726,19 +784,34 @@ func (router *byocRouter) join(ctx context.Context, request *mcp.CallToolRequest
 	if err != nil {
 		return nil, codexJoinOutput{}, err
 	}
-	value := codexJoinOutput{Outcome: string(result.Outcome), Replayed: result.Replayed, MemberID: result.MemberID, EnrollmentRevision: result.EnrollmentRevision}
+	value := codexJoinOutput{Outcome: string(result.Outcome), Replayed: result.Replayed, MemberID: result.MemberID, AuthorityEpoch: result.AuthorityEpoch, EnrollmentRevision: result.EnrollmentRevision}
 	switch result.Outcome {
-	case localroom.JoinDismissedSinceJoin, localroom.JoinManagedOwned:
+	case localroom.JoinDismissed, localroom.JoinRefusedDismissed, localroom.JoinManagedOwned:
 		return nil, value, nil
 	case localroom.JoinEnrolled:
 	default:
 		return nil, codexJoinOutput{}, errors.New("unknown Teamup enrollment outcome")
 	}
+	changed, err := slot.pins.ApplyJoin(connectorchat.PinnedMember{MemberID: result.MemberID, AuthorityEpoch: result.AuthorityEpoch}, result.Replayed)
+	if err != nil {
+		router.rememberRefusal(slot, slot.pins.Pin(), err)
+		return nil, value, err
+	}
+	router.mu.Lock()
+	if changed {
+		if router.active != nil && router.active.slot == slot {
+			router.retireLocked(router.active)
+		}
+	}
+	if !result.Replayed {
+		slot.refusal = nil
+	}
+	router.mu.Unlock()
 	ready, err := router.callInSlot(ctx, slot, false, result.MemberID, func(ctx context.Context, room pushRoom) (map[string]any, error) {
 		if err := room.ensureConnected(ctx); err != nil {
 			return nil, err
 		}
-		if room.Attachment().MemberID != result.MemberID {
+		if room.Attachment().MemberID != result.MemberID || room.Attachment().AuthorityEpoch != result.AuthorityEpoch {
 			return nil, errors.New("join and reattach returned different members")
 		}
 		return map[string]any{}, nil
@@ -768,7 +841,7 @@ func (router *byocRouter) status(ctx context.Context, request *mcp.CallToolReque
 			return nil, err
 		}
 		attachment := room.Attachment()
-		return map[string]any{"attached": true, "connected": room.isConnected(), "member_id": attachment.MemberID, "native_subject": attachment.NativeSubject}, nil
+		return map[string]any{"attached": true, "connected": room.isConnected(), "member_id": attachment.MemberID, "authority_epoch": attachment.AuthorityEpoch, "native_subject": attachment.NativeSubject}, nil
 	})
 	return nil, value, err
 }
@@ -823,6 +896,7 @@ func (router *byocRouter) acknowledge(ctx context.Context, request *mcp.CallTool
 // removals; update batches preserve events arriving between snapshots.
 type instructionCache struct {
 	mu      sync.Mutex
+	pin     connectorchat.PinnedMember
 	known   map[string]Instruction
 	pending map[string]Instruction
 }
@@ -830,6 +904,12 @@ type instructionCache struct {
 func (cache *instructionCache) capture(room chatRoom) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
+	attachment := room.Attachment()
+	pin := connectorchat.PinnedMember{MemberID: attachment.MemberID, AuthorityEpoch: attachment.AuthorityEpoch}
+	if cache.pin != pin {
+		cache.known, cache.pending = nil, nil
+		cache.pin = pin
+	}
 	if cache.known == nil {
 		cache.known = make(map[string]Instruction)
 		cache.pending = make(map[string]Instruction)
@@ -851,6 +931,11 @@ func (cache *instructionCache) capture(room chatRoom) {
 	for _, value := range room.takeInstructionUpdates() {
 		cache.merge(value)
 	}
+}
+
+func observeRouterPin(ctx context.Context, room pushRoom) error {
+	attachment := room.Attachment()
+	return connectorchat.ObservePinnedAttachment(ctx, connectorchat.PinnedMember{MemberID: attachment.MemberID, AuthorityEpoch: attachment.AuthorityEpoch})
 }
 
 func (cache *instructionCache) merge(value Instruction) {

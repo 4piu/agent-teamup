@@ -130,7 +130,7 @@ func (wire *Wire) Client(role string) *http.Client {
 		if !configured {
 			reply = Reply{Status: 200, Body: `{}`}
 			if request.Method == "POST" && request.URL.Path == "/v1/sessions/agent" {
-				reply.Body = `{"session_handle":"ses_new","member":{"id":"mem_test"},"channel_ids":[],"instructions":[]}`
+				reply.Body = `{"session_handle":"ses_new","member":{"id":"mem_test","authority_epoch":1},"channel_ids":[],"instructions":[]}`
 			}
 		}
 		if reply.Gate != nil {
@@ -306,7 +306,7 @@ func RunLifetime(t *testing.T, factory Factory, sentinels Sentinels) {
 		t.Run(name, func(t *testing.T) {
 			fixture := makeFixture(t, factory, !initial)
 			gate := fixture.wire.Gate()
-			fixture.wire.Set("new", "POST", "/v1/sessions/agent", Reply{Status: 200, Body: `{"session_handle":"ses_new","member":{"id":"mem_test"}}`, Gate: gate})
+			fixture.wire.Set("new", "POST", "/v1/sessions/agent", Reply{Status: 200, Body: `{"session_handle":"ses_new","member":{"id":"mem_test","authority_epoch":1}}`, Gate: gate})
 			result := fixture.async(func() error {
 				if initial {
 					_, err := fixture.Initialize(context.Background())
@@ -341,7 +341,7 @@ func RunLifetime(t *testing.T, factory Factory, sentinels Sentinels) {
 	t.Run("failed_late_cleanup", func(t *testing.T) {
 		fixture := makeFixture(t, factory, true)
 		gate := fixture.wire.Gate()
-		fixture.wire.Set("new", "POST", "/v1/sessions/agent", Reply{Status: 200, Body: `{"session_handle":"ses_new","member":{"id":"mem_test"}}`, Gate: gate})
+		fixture.wire.Set("new", "POST", "/v1/sessions/agent", Reply{Status: 200, Body: `{"session_handle":"ses_new","member":{"id":"mem_test","authority_epoch":1}}`, Gate: gate})
 		failure := errors.New("late cleanup failure")
 		fixture.wire.Set("new", "DELETE", "/v1/session", Reply{Err: failure})
 		result := fixture.async(func() error { return fixture.Establish(context.Background()) })

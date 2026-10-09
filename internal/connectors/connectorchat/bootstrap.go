@@ -20,7 +20,8 @@ type Profile struct {
 type BootstrapResponse struct {
 	SessionHandle string `json:"session_handle"`
 	Member        struct {
-		ID string `json:"id"`
+		ID             string `json:"id"`
+		AuthorityEpoch int64  `json:"authority_epoch"`
 	} `json:"member"`
 	ChannelIDs   []string      `json:"channel_ids"`
 	Instructions []Instruction `json:"instructions"`
@@ -42,6 +43,20 @@ func BootstrapBody(profile Profile, subject string) ([]byte, error) {
 }
 
 func BootstrapBodyWithManagedContext(profile Profile, subject string, managed *ManagedContext) ([]byte, error) {
+	return BootstrapBodyWithAuthority(profile, subject, managed, nil)
+}
+
+// BootstrapBodyWithAuthority keeps managed ownership separate from a BYOC
+// membership pin. A pin validates an exact incarnation; it never enrolls one.
+func BootstrapBodyWithAuthority(profile Profile, subject string, managed *ManagedContext, pin *PinnedMember) ([]byte, error) {
+	if managed != nil && pin != nil {
+		return nil, errors.New("managed ownership and a pinned BYOC membership are exclusive")
+	}
+	if pin != nil {
+		if err := pin.Validate(); err != nil {
+			return nil, err
+		}
+	}
 	if profile.AdapterID == "" || profile.AdapterVersion == "" || profile.SubjectNamespace == "" || profile.DisplayPrefix == "" || profile.Description == "" || len(subject) < 8 {
 		return nil, errors.New("complete connector profile and native subject are required")
 	}
@@ -60,6 +75,9 @@ func BootstrapBodyWithManagedContext(profile Profile, subject string, managed *M
 			return nil, err
 		}
 		body["managed_owner"] = map[string]any{"binding_id": managed.Owner.BindingID, "acquisition_id": managed.Owner.AcquisitionID, "revision": managed.Owner.Revision}
+	}
+	if pin != nil {
+		body["pinned_member"] = *pin
 	}
 	return json.Marshal(body)
 }

@@ -10,10 +10,29 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
 func (room *localRoom) snapshot(ctx context.Context) (map[string]any, error) {
 	return room.getObject(ctx, "/v1/snapshot")
+}
+
+func (room *localRoom) Leave(ctx context.Context, input connectorchat.LeaveInput) (map[string]any, error) {
+	if err := room.closedErr(); err != nil {
+		return nil, err
+	}
+	current := room.currentSession()
+	if current.client == nil || current.handle == "" {
+		return nil, errors.New("Teamup agent session is disconnected")
+	}
+	ctx, cancel := context.WithTimeout(ctx, localRequestTimeout)
+	defer cancel()
+	a := room.Attachment()
+	return connectorchat.LeaveOnce(ctx, connectorchat.PinnedMember{MemberID: a.MemberID, AuthorityEpoch: a.AuthorityEpoch}, input,
+		func(ctx context.Context, body []byte, target *map[string]any) error {
+			return localRequest(ctx, current.client, http.MethodPost, "/v1/session:leave", body, current.handle, target)
+		},
+		func() { room.markFenced(localroom.ErrMemberDismissed) })
 }
 
 func (room *localRoom) history(ctx context.Context, input historyRequest, inbox bool) (map[string]any, error) {

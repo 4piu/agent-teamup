@@ -34,7 +34,8 @@ func TestUnjoinedConversationGetsHintAndQuietHooks(t *testing.T) {
 	if n := factory.count(); n != 1 {
 		t.Fatalf("server asked %d times within the refusal window, want 1", n)
 	}
-	// After the window the server is asked again (an operator may restore).
+	// After the window the server is asked again (the conversation may have
+	// explicitly joined through another connector instance).
 	connector.mu.Lock()
 	connector.refusalUntil = time.Now().Add(-time.Second)
 	connector.mu.Unlock()
@@ -50,7 +51,7 @@ func TestDismissedAndManagedRefusalsAreExplained(t *testing.T) {
 	for _, test := range []struct {
 		cause error
 		text  string
-	}{{localroom.ErrMemberDismissed, "was dismissed"}, {localroom.ErrManagedOwned, "under managed control"}} {
+	}{{localroom.ErrMemberDismissed, connectorchat.DismissedMembershipHint}, {localroom.ErrManagedOwned, "under managed control"}} {
 		factory := &countingFactory{err: test.cause}
 		connector, err := NewBYOCConnector(context.Background(), testSessionID, factory.build)
 		if err != nil {
@@ -190,21 +191,27 @@ func TestPullOnlyRoomIsRetiredWhenItFencesItself(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if _, _, err := connector.send(context.Background(), nil, connectorchat.SendRequest{IdempotencyKey: "k", ChannelID: "chn", RecipientMemberIDs: []string{"mem"}, Text: "x"}); !errors.Is(err, localroom.ErrMemberDismissed) || !strings.Contains(err.Error(), "operator restores") {
+	if _, _, err := connector.send(context.Background(), nil, connectorchat.SendRequest{IdempotencyKey: "k", ChannelID: "chn", RecipientMemberIDs: []string{"mem"}, Text: "x"}); !errors.Is(err, localroom.ErrMemberDismissed) || !strings.Contains(err.Error(), connectorchat.DismissedMembershipHint) {
 		t.Fatalf("use after the fence = %v", err)
 	}
 	if n := factory.count(); n != 1 {
 		t.Fatalf("server asked %d times during the refusal window", n)
 	}
-	// Recovery after the window, e.g. an operator restored the member.
+	// Dismissal is permanent for this incarnation, even after an old TTL.
 	factory.mu.Lock()
 	factory.room = newFencingPullRoom()
 	factory.mu.Unlock()
 	connector.mu.Lock()
-	connector.refusalUntil = time.Now().Add(-time.Second)
+	permanent := connector.refusalUntil.IsZero()
 	connector.mu.Unlock()
-	if _, err := connector.readyBYOC(); err != nil {
-		t.Fatalf("recovery after the refusal window = %v", err)
+	if !permanent {
+		t.Fatal("dismissal refusal has an expiring TTL")
+	}
+	if _, err := connector.readyBYOC(); !errors.Is(err, localroom.ErrMemberDismissed) {
+		t.Fatalf("dismissal after the refusal window = %v", err)
+	}
+	if n := factory.count(); n != 1 {
+		t.Fatalf("dismissed incarnation reattached %d times", n)
 	}
 }
 

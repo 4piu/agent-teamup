@@ -48,7 +48,9 @@ func enrollmentRefusal(err error) (error, bool) {
 	case errors.Is(err, localroom.ErrNotEnrolled):
 		return fmt.Errorf("this Claude conversation has not joined the Teamup room; call the Teamup join tool with your session_id and a new idempotency_key (or use /teamup-join) (%w)", err), true
 	case errors.Is(err, localroom.ErrMemberDismissed):
-		return fmt.Errorf("this Claude conversation's Teamup member was dismissed; it can return when an operator restores it or through an explicit join (%w)", err), true
+		return fmt.Errorf("%s (%w)", connectorchat.DismissedMembershipHint, err), true
+	case errors.Is(err, connectorchat.ErrPinConflict):
+		return err, true
 	case errors.Is(err, localroom.ErrManagedOwned):
 		return fmt.Errorf("this Claude conversation's Teamup member is under managed control; BYOC tools cannot use it (%w)", err), true
 	}
@@ -221,7 +223,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 	}
 	connectorchat.AddTools(server, connectorchat.ToolHandlers{
 		RoomSnapshot: connector.roomSnapshot, History: connector.history, Inbox: connector.inbox,
-		Send: connector.send, Acknowledge: connector.acknowledge,
+		Send: connector.send, Acknowledge: connector.acknowledge, Leave: connector.leave,
 	})
 	return server
 }
@@ -231,11 +233,12 @@ type attachInput struct {
 }
 
 type attachOutput struct {
-	Attached      bool                        `json:"attached"`
-	MemberID      string                      `json:"member_id"`
-	NativeSubject string                      `json:"native_subject"`
-	ChannelIDs    []string                    `json:"channel_ids"`
-	Instructions  []connectorchat.Instruction `json:"instructions"`
+	Attached       bool                        `json:"attached"`
+	MemberID       string                      `json:"member_id"`
+	AuthorityEpoch int64                       `json:"authority_epoch"`
+	NativeSubject  string                      `json:"native_subject"`
+	ChannelIDs     []string                    `json:"channel_ids"`
+	Instructions   []connectorchat.Instruction `json:"instructions"`
 }
 
 func (connector *Connector) attach(_ context.Context, _ *mcp.CallToolRequest, input attachInput) (*mcp.CallToolResult, attachOutput, error) {
@@ -281,7 +284,7 @@ func (connector *Connector) attach(_ context.Context, _ *mcp.CallToolRequest, in
 		return nil, attachOutput{}, errors.New("Teamup room was detached before it could be used")
 	}
 	return nil, attachOutput{
-		Attached: true, MemberID: attachment.MemberID, NativeSubject: attachment.NativeSubject,
+		Attached: true, MemberID: attachment.MemberID, AuthorityEpoch: attachment.AuthorityEpoch, NativeSubject: attachment.NativeSubject,
 		ChannelIDs: append([]string(nil), attachment.ChannelIDs...), Instructions: append([]connectorchat.Instruction(nil), attachment.Instructions...),
 	}, nil
 }
@@ -291,6 +294,7 @@ type statusOutput struct {
 	Attached           bool                        `json:"attached"`
 	Connected          bool                        `json:"connected"`
 	MemberID           string                      `json:"member_id,omitempty"`
+	AuthorityEpoch     int64                       `json:"authority_epoch,omitempty"`
 	NativeSubject      string                      `json:"native_subject,omitempty"`
 	Member             map[string]any              `json:"member,omitempty"`
 	InstructionUpdates []connectorchat.Instruction `json:"instruction_updates,omitempty"`
@@ -326,6 +330,7 @@ func (connector *Connector) status(ctx context.Context, _ *mcp.CallToolRequest, 
 		Attached:           true,
 		Connected:          room.Connected(),
 		MemberID:           attachment.MemberID,
+		AuthorityEpoch:     attachment.AuthorityEpoch,
 		NativeSubject:      attachment.NativeSubject,
 		Member:             member,
 		InstructionUpdates: room.TakeInstructionUpdates(),
@@ -627,12 +632,16 @@ func (connector *Connector) bind() (Room, error) {
 		}
 		return connector.room, nil
 	}
-	if connector.refusal != nil && time.Now().Before(connector.refusalUntil) {
+	if connector.refusal != nil && (connector.refusalUntil.IsZero() || time.Now().Before(connector.refusalUntil)) {
 		return nil, connector.refusal
 	}
-	room, err := connector.factory(connector.factoryContext(), connector.expectedSubject)
+	roomCtx := connectorchat.RefreshPinContext(connector.factoryContext())
+	room, err := connector.factory(roomCtx, connector.expectedSubject)
 	if explained, refused := enrollmentRefusal(err); refused {
 		connector.refusal, connector.refusalUntil = explained, time.Now().Add(refusalTTL)
+		if errors.Is(err, localroom.ErrMemberDismissed) || errors.Is(err, connectorchat.ErrPinConflict) {
+			connector.refusalUntil = time.Time{}
+		}
 		return nil, explained
 	}
 	if err != nil {
@@ -648,6 +657,12 @@ func (connector *Connector) bind() (Room, error) {
 		defer cancel()
 		_ = room.Close(closeCtx)
 		return nil, errors.New("Teamup room returned mismatched Claude identity")
+	}
+	if err := connectorchat.ObservePinnedAttachment(roomCtx, connectorchat.PinnedMember{MemberID: attachment.MemberID, AuthorityEpoch: attachment.AuthorityEpoch}); err != nil {
+		connector.refusal, connector.refusalUntil = err, time.Time{}
+		closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		defer cancel()
+		return nil, errors.Join(err, room.Close(closeCtx))
 	}
 	connector.room = room
 	connector.watchFence(room)
@@ -703,6 +718,9 @@ func (connector *Connector) detachFencedLocked(room Room, cause error) (context.
 	}
 	if refused {
 		connector.refusal, connector.refusalUntil = explained, time.Now().Add(refusalTTL)
+		if errors.Is(cause, localroom.ErrMemberDismissed) || errors.Is(cause, connectorchat.ErrPinConflict) {
+			connector.refusalUntil = time.Time{}
+		}
 	}
 	deliver := connector.deliver
 	connector.room = nil

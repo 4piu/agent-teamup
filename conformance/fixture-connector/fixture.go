@@ -17,6 +17,7 @@ type fixture struct {
 	output   *controlWriter
 	mu       sync.Mutex
 	subjects map[string]*fixtureSubject
+	pins     map[string]membershipPin // Host-lifetime state: never evicted by reconnect or detach.
 }
 
 var errTerminate = errors.New("fixture terminated")
@@ -161,15 +162,28 @@ func (fixture *fixture) attach(command controlCommand, existing *fixtureSubject)
 	if command.Command == "attach" {
 		joinKey = "fixture-" + command.RequestID
 	}
-	subject, err := attachSubject(context.Background(), fixture.client, fixture.ledger, fixture.output,
-		command.Subject, command.DisplayName, joinKey)
+	fixture.mu.Lock()
+	var pin *membershipPin
+	if value, ok := fixture.pins[command.Subject]; ok {
+		pin = &value
+	}
+	fixture.mu.Unlock()
+	subject, err := attachSubjectPinned(context.Background(), fixture.client, fixture.ledger, fixture.output,
+		command.Subject, command.DisplayName, joinKey, pin, func(value membershipPin) {
+			fixture.mu.Lock()
+			defer fixture.mu.Unlock()
+			if fixture.pins == nil {
+				fixture.pins = make(map[string]membershipPin)
+			}
+			fixture.pins[command.Subject] = value
+		})
 	if err != nil {
 		return nil, err
 	}
 	fixture.mu.Lock()
 	fixture.subjects[command.Subject] = subject
 	fixture.mu.Unlock()
-	return map[string]any{"member_id": subject.memberID, "channel_ids": subject.channelIDs,
+	return map[string]any{"member_id": subject.memberID, "authority_epoch": subject.memberEpoch, "channel_ids": subject.channelIDs,
 		"instructions": subject.instructions}, nil
 }
 

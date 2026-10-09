@@ -17,7 +17,7 @@ func copilotLifetimeRoom(t *testing.T, wire *roomtest.Wire, attached bool) *copi
 	const testCopilotSessionID = "123e4567-e89b-12d3-a456-426614174000"
 	room := &copilotRoom{ctx: ctx, cancel: cancel, subject: testCopilotSessionID, fenced: make(chan struct{})}
 	if attached {
-		room.attachment = attachment{MemberID: "mem_test", NativeSubject: testCopilotSessionID}
+		room.attachment = attachment{MemberID: "mem_test", AuthorityEpoch: 1, NativeSubject: testCopilotSessionID}
 		room.session = roomSession{client: wire.Client("old"), handle: "ses_old", generation: 1}
 		room.connected = true
 	}

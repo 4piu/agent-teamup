@@ -29,7 +29,7 @@ type ownerRoom struct {
 }
 
 func newOwnerRoom(member string, instructions []connectorchat.Instruction) *ownerRoom {
-	room := &persistentFakeRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: member, NativeSubject: testSessionID,
+	room := &persistentFakeRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: member, AuthorityEpoch: 1, NativeSubject: testSessionID,
 		ChannelIDs: []string{"chn_global"}, Instructions: instructions}}, generation: 1}
 	return &ownerRoom{persistentFakeRoom: room, fence: make(chan struct{})}
 }
@@ -115,7 +115,7 @@ func (f *ownerFixture) build(setup, _ context.Context) (ownedRoom, error) {
 	if !f.enrolled {
 		return nil, fmt.Errorf("bootstrap: %w", localroom.ErrNotEnrolled)
 	}
-	room := newOwnerRoom("mem_open", append([]connectorchat.Instruction(nil), f.instructions...))
+	room := newOwnerRoom("mem_00000000000000000000000004", append([]connectorchat.Instruction(nil), f.instructions...))
 	if f.nextRoom != nil {
 		room = f.nextRoom()
 	}
@@ -130,7 +130,7 @@ func (f *ownerFixture) enroll(_ context.Context, key string) (localroom.JoinResu
 	if f.outcome == localroom.JoinEnrolled {
 		f.enrolled = true
 	}
-	return localroom.JoinResult{Outcome: f.outcome, MemberID: "mem_open", EnrollmentRevision: 1}, nil
+	return localroom.JoinResult{Outcome: f.outcome, MemberID: "mem_00000000000000000000000004", AuthorityEpoch: 1, EnrollmentRevision: 1}, nil
 }
 
 func (f *ownerFixture) buildCount() int {
@@ -213,7 +213,7 @@ func TestOwnerUnjoinedIsQuietUntilExplicitJoin(t *testing.T) {
 		t.Fatalf("refusal not cached: builds=%d", fixture.buildCount())
 	}
 	value := mustJoin(t, owner, "j1")
-	if value["outcome"] != "joined_ready" || value["access"] != "push" || value["presence_scope"] != "extension_instance" || value["member_id"] != "mem_open" {
+	if value["outcome"] != "joined_ready" || value["access"] != "push" || value["presence_scope"] != "extension_instance" || value["member_id"] != "mem_00000000000000000000000004" {
 		t.Fatalf("join = %v", value)
 	}
 	if _, err := ownerCall(t, owner, "chat.send", sendPayload); err != nil {
@@ -266,7 +266,7 @@ func TestOwnerJoinValidatesInputBeforeEnrollment(t *testing.T) {
 }
 
 func TestOwnerJoinReportsRefusedOutcomesWithoutAttaching(t *testing.T) {
-	for _, outcome := range []localroom.JoinOutcome{localroom.JoinDismissedSinceJoin, localroom.JoinManagedOwned} {
+	for _, outcome := range []localroom.JoinOutcome{localroom.JoinDismissed, localroom.JoinRefusedDismissed, localroom.JoinManagedOwned} {
 		owner, fixture := newOwnerFixture(t, false)
 		fixture.outcome = outcome
 		value := mustJoin(t, owner, "j1")
@@ -567,7 +567,7 @@ func TestBYOCBridgeIsReadyBeforeAttachment(t *testing.T) {
 		})
 		_ = outputWriter.Close()
 	}()
-	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"plugin_pid":%d}}`, testSessionID, root, os.Getppid())
+	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"plugin_pid":%d,"child_generation":1}}`, testSessionID, root, os.Getppid())
 	go func() { _, _ = io.WriteString(inputWriter, hello+"\n") }()
 	decoder := newBridgeDecoder(outputReader)
 	frames := make(chan bridgeFrame, 1)
@@ -690,7 +690,7 @@ func (r *changingSnapshotRoom) Snapshot(context.Context) (map[string]any, error)
 // that arrived during the call stays pending.
 func TestOwnerExplicitReadKeepsUnshownRevision(t *testing.T) {
 	owner, _ := newOwnerFixture(t, true)
-	room := &changingSnapshotRoom{newOwnerRoom("mem_open", initialInstructions)}
+	room := &changingSnapshotRoom{newOwnerRoom("mem_00000000000000000000000004", initialInstructions)}
 	owner.factory = func(context.Context, context.Context) (ownedRoom, error) { return room, nil }
 	value, err := ownerCall(t, owner, "chat.status", `{}`)
 	if err != nil {
@@ -806,7 +806,7 @@ func TestBYOCBridgeShutdownIsBoundedWithAHeldRequest(t *testing.T) {
 			})
 		})
 	}()
-	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"plugin_pid":%d}}`, testSessionID, root, os.Getppid())
+	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"plugin_pid":%d,"child_generation":1}}`, testSessionID, root, os.Getppid())
 	join := `{"version":1,"kind":"request","id":"join","method":"chat.join","payload":{"idempotency_key":"j1"}}`
 	go func() { _, _ = io.WriteString(inputWriter, hello+"\n"+join+"\n") }()
 	select {

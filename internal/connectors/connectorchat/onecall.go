@@ -114,6 +114,8 @@ func validateOneCallInput(method string, raw []byte) error {
 		target = &SendRequest{}
 	case "acknowledge":
 		target = &AcknowledgeInput{}
+	case "leave":
+		return ValidateLeavePayload(raw)
 	default:
 		return ErrUnsupportedToolMethod
 	}
@@ -141,7 +143,7 @@ func executeOneCall(ctx context.Context, callRoom ToolRoom, method string, raw [
 			}
 		}
 		return map[string]any{
-			"attached": true, "connected": callRoom.Connected(), "member_id": attachment.MemberID,
+			"attached": true, "connected": callRoom.Connected(), "member_id": attachment.MemberID, "authority_epoch": attachment.AuthorityEpoch,
 			"member":         member,
 			"native_subject": attachment.NativeSubject, "channel_ids": attachment.ChannelIDs,
 			"instructions": attachment.Instructions,
@@ -151,7 +153,7 @@ func executeOneCall(ctx context.Context, callRoom ToolRoom, method string, raw [
 			return nil, err
 		}
 		attachment := callRoom.AcknowledgeInitialInstructions()
-		return map[string]any{"member_id": attachment.MemberID, "instructions": attachment.Instructions}, nil
+		return map[string]any{"member_id": attachment.MemberID, "authority_epoch": attachment.AuthorityEpoch, "instructions": attachment.Instructions}, nil
 	case "room_snapshot":
 		if err := decodeOneCallInput(raw, &EmptyInput{}); err != nil {
 			return nil, err
@@ -183,6 +185,12 @@ func executeOneCall(ctx context.Context, callRoom ToolRoom, method string, raw [
 			return nil, err
 		}
 		return callRoom.Acknowledge(ctx, request.ThroughSequence)
+	case "leave":
+		var input LeaveInput
+		if err := decodeOneCallInput(raw, &input); err != nil {
+			return nil, err
+		}
+		return ExecuteLeave(ctx, callRoom, input)
 	default:
 		return nil, ErrUnsupportedToolMethod
 	}
@@ -203,7 +211,7 @@ func decodeOneCallInput(raw []byte, target any) error {
 
 func ValidOneCallMethod(value string) bool {
 	switch value {
-	case "status", "read_instructions", "room_snapshot", "history", "inbox", "send", "acknowledge":
+	case "status", "read_instructions", "room_snapshot", "history", "inbox", "send", "acknowledge", "leave":
 		return true
 	default:
 		return false

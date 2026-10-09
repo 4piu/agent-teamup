@@ -1,0 +1,20 @@
+package claude
+
+import (
+	"context"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func (connector *Connector) leave(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.LeaveInput) (*mcp.CallToolResult, any, error) {
+	if err := connectorchat.ValidateJoinKey(input.IdempotencyKey); err != nil {
+		return nil, nil, err
+	}
+	room, err := connector.roomForTool()
+	if err != nil {
+		return nil, nil, err
+	}
+	value, err := connectorchat.ExecuteLeave(ctx, room, input)
+	return nil, value, err
+}

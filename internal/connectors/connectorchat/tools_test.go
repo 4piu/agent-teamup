@@ -29,6 +29,9 @@ func TestChatToolListHasSingleSendWithOptionalReplyTarget(t *testing.T) {
 		Acknowledge: func(context.Context, *mcp.CallToolRequest, AcknowledgeInput) (*mcp.CallToolResult, any, error) {
 			return nil, nil, nil
 		},
+		Leave: func(context.Context, *mcp.CallToolRequest, LeaveInput) (*mcp.CallToolResult, any, error) {
+			return nil, nil, nil
+		},
 	})
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -47,7 +50,7 @@ func TestChatToolListHasSingleSendWithOptionalReplyTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := map[string]bool{"room_snapshot": true, "history": true, "inbox": true, "send": true, "acknowledge": true}
+	expected := map[string]bool{"room_snapshot": true, "history": true, "inbox": true, "send": true, "acknowledge": true, "leave": true}
 	if len(listed.Tools) != len(expected) {
 		t.Fatalf("tool count = %d", len(listed.Tools))
 	}

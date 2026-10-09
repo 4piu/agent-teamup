@@ -2,6 +2,7 @@ package copilot
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -67,6 +68,8 @@ type holdOwner struct {
 	displayName string
 	push        bool // native delivery is proven for this harness
 	gate        chan struct{}
+	pins        *connectorchat.PinOwner
+	onPin       func(connectorchat.PinnedMember, bool) error
 
 	mu              sync.Mutex
 	closed          bool
@@ -84,7 +87,9 @@ type holdOwner struct {
 
 func newHoldOwner(parent context.Context, subject string, factory holdFactory, enroll func(context.Context, string) (localroom.JoinResult, error), stream *managedStream, methods map[string]ManagedMethod, displayName string, push bool) *holdOwner {
 	ctx, cancel := context.WithCancel(parent)
+	pins, _ := connectorchat.NewPinOwner(connectorchat.PinnedMemberFromContext(parent))
 	return &holdOwner{ctx: ctx, cancel: cancel, subject: subject, factory: factory, enroll: enroll,
+		pins:     pins,
 		stopping: func(err error) bool { return localroom.APIErrorCode(err) == "server_stopping" },
 		backoff:  func(attempt int) time.Duration { return time.Duration(100<<attempt) * time.Millisecond },
 		stream:   stream, methods: methods, displayName: displayName, push: push,
@@ -127,7 +132,7 @@ func holdJoinHint(err error) error {
 	case errors.Is(err, localroom.ErrNotEnrolled):
 		return fmt.Errorf("this conversation has not joined Teamup; call teamup_join with a new idempotency_key: %w", err)
 	case errors.Is(err, localroom.ErrMemberDismissed):
-		return fmt.Errorf("this member was dismissed; only a new explicit join or an operator restore of an earlier opt-in brings it back: %w", err)
+		return fmt.Errorf("%s: %w", connectorchat.DismissedMembershipHint, err)
 	case errors.Is(err, localroom.ErrManagedOwned):
 		return fmt.Errorf("this conversation is under managed control; BYOC cannot attach it: %w", err)
 	default:
@@ -198,7 +203,25 @@ func (o *holdOwner) borrow(ctx context.Context) (*holdAttachment, error) {
 
 func (o *holdOwner) prepare(setup context.Context) (holdRoom, error) {
 	for attempt := 0; ; attempt++ {
-		room, err := o.factory(setup, o.ctx)
+		lifetime := connectorchat.WithPinOwner(o.ctx, o.pins)
+		room, err := o.factory(setup, lifetime)
+		if err == nil && room != nil {
+			value := room.Attachment()
+			if value.NativeSubject != o.subject {
+				err = errors.New("Teamup setup returned a mismatched native subject")
+			} else {
+				err = connectorchat.ObservePinnedAttachment(lifetime, connectorchat.PinnedMember{MemberID: value.MemberID, AuthorityEpoch: value.AuthorityEpoch})
+				if err == nil && o.onPin != nil {
+					err = o.onPin(connectorchat.PinnedMember{MemberID: value.MemberID, AuthorityEpoch: value.AuthorityEpoch}, false)
+				}
+			}
+			if err != nil {
+				closeCtx, cancel := context.WithTimeout(context.Background(), holdCloseTimeout)
+				err = errors.Join(err, room.Close(closeCtx))
+				cancel()
+				room = nil
+			}
+		}
 		if err == nil || !o.stopping(err) || attempt == holdStopRetries-1 {
 			return room, err
 		}
@@ -228,7 +251,7 @@ func (o *holdOwner) attachLocked(setup context.Context) (*holdAttachment, error)
 		}
 		o.retireLocked(a)
 	}
-	if o.refusal != nil && time.Now().Before(o.refusalUntil) {
+	if o.refusal != nil && (o.refusalUntil.IsZero() || time.Now().Before(o.refusalUntil)) {
 		err := o.refusal
 		o.mu.Unlock()
 		return nil, err
@@ -237,8 +260,11 @@ func (o *holdOwner) attachLocked(setup context.Context) (*holdAttachment, error)
 	room, err := o.prepare(setup)
 	if err != nil {
 		o.mu.Lock()
-		if !o.closed && holdRefusal(err) {
+		if !o.closed && (holdRefusal(err) || errors.Is(err, connectorchat.ErrPinConflict)) {
 			o.refusal, o.refusalUntil = holdJoinHint(err), time.Now().Add(holdRefusalTTL)
+			if errors.Is(err, localroom.ErrMemberDismissed) || errors.Is(err, connectorchat.ErrPinConflict) {
+				o.refusalUntil = time.Time{}
+			}
 		}
 		o.mu.Unlock()
 		return nil, holdJoinHint(err)
@@ -332,6 +358,9 @@ func (o *holdOwner) retireLocked(a *holdAttachment) {
 	o.presentation.capture(a.room)
 	if cause := a.room.TerminalCause(); cause != nil {
 		o.refusal, o.refusalUntil = holdJoinHint(cause), time.Now().Add(holdRefusalTTL)
+		if errors.Is(cause, localroom.ErrMemberDismissed) {
+			o.refusalUntil = time.Time{}
+		}
 	}
 	close(a.stop)
 	o.retired = append(o.retired, a)
@@ -431,22 +460,40 @@ func (o *holdOwner) join(ctx context.Context, raw json.RawMessage) (map[string]a
 		return nil, err
 	}
 	value := map[string]any{"outcome": string(joined.Outcome), "member_id": joined.MemberID,
-		"enrollment_revision": joined.EnrollmentRevision, "replayed": joined.Replayed}
+		"authority_epoch": joined.AuthorityEpoch, "enrollment_revision": joined.EnrollmentRevision, "replayed": joined.Replayed}
 	switch joined.Outcome {
 	case localroom.JoinEnrolled:
-	case localroom.JoinDismissedSinceJoin, localroom.JoinManagedOwned:
+	case localroom.JoinDismissed, localroom.JoinRefusedDismissed, localroom.JoinManagedOwned:
 		return value, nil
 	default:
 		return nil, errors.New("unknown Teamup enrollment outcome")
 	}
 	value["outcome"] = "joined_offline"
+	changed, err := o.pins.ApplyJoin(connectorchat.PinnedMember{MemberID: joined.MemberID, AuthorityEpoch: joined.AuthorityEpoch}, joined.Replayed)
+	if err != nil {
+		return nil, err
+	}
 	o.mu.Lock()
-	o.refusal, o.refusalUntil = nil, time.Time{}
+	if changed {
+		if o.active != nil {
+			o.retireLocked(o.active)
+		}
+		o.presentation = holdPresentation{}
+	}
+	if !joined.Replayed {
+		o.refusal, o.refusalUntil = nil, time.Time{}
+	}
 	o.mu.Unlock()
+	if pin := o.pins.Pin(); pin != nil && o.onPin != nil {
+		if err := o.onPin(*pin, !joined.Replayed); err != nil {
+			o.cancel()
+			return nil, err
+		}
+	}
 	a, err := o.attachLocked(setup)
 	if err == nil {
 		defer a.operations.Done()
-		if a.room.Attachment().MemberID != joined.MemberID {
+		if got := a.room.Attachment(); got.MemberID != joined.MemberID || got.AuthorityEpoch != joined.AuthorityEpoch {
 			err = errors.New("joined member does not match its attachment")
 			o.mu.Lock()
 			o.retireLocked(a)
@@ -504,6 +551,11 @@ func (o *holdOwner) tool(parent context.Context, method string, raw json.RawMess
 	}
 	if !connectorchat.ValidOneCallMethod(method) {
 		return nil, connectorchat.ErrUnsupportedToolMethod
+	}
+	if method == "leave" {
+		if err := connectorchat.ValidateLeavePayload(raw); err != nil {
+			return nil, err
+		}
 	}
 	a, err := o.borrow(ctx)
 	if err != nil {
@@ -608,6 +660,15 @@ func holdWait(ctx context.Context, done <-chan struct{}) error {
 }
 
 func runBYOCHoldSubject(ctx context.Context, input io.Reader, output io.Writer, subject string, profile connectorchat.Profile, support connectorchat.NativeSupport, methods map[string]ManagedMethod, expectedRoomID string, push bool) error {
+	reader, hello, err := readHoldHello(ctx, input, subject)
+	if err != nil {
+		return err
+	}
+	pins, err := connectorchat.NewPinOwner(hello.PinnedMember)
+	if err != nil {
+		return err
+	}
+	ctx = connectorchat.WithPinOwner(ctx, pins)
 	options := localroom.Options{Profile: profile, ExpectedRoomID: expectedRoomID, Subject: subject, NativeSupport: support,
 		InitialStatus: localroom.AgentStatus{Status: "unknown"}}
 	if !push {
@@ -624,7 +685,51 @@ func runBYOCHoldSubject(ctx context.Context, input io.Reader, output io.Writer, 
 	}, func(ctx context.Context, key string) (localroom.JoinResult, error) {
 		return localroom.Enroll(ctx, options, key)
 	}, stream, methods, profile.DisplayPrefix, push)
-	return runBYOCHold(ctx, input, output, subject, owner)
+	owner.onPin = func(pin connectorchat.PinnedMember, fresh bool) error {
+		return stream.write(managedFrame{Kind: "membership", ChildGeneration: hello.ChildGeneration, PinnedMember: &pin, FreshJoin: fresh})
+	}
+	return runBYOCHold(ctx, reader, output, subject, owner)
+}
+
+// The host, not a replaceable hold child, owns the membership incarnation.
+// Read exactly one bounded hello before starting any room lookup or effect.
+type holdHello struct {
+	Kind            string                      `json:"kind"`
+	NativeSubject   string                      `json:"native_subject"`
+	ChildGeneration uint64                      `json:"child_generation"`
+	PinnedMember    *connectorchat.PinnedMember `json:"pinned_member,omitempty"`
+}
+
+func readHoldHello(ctx context.Context, input io.Reader, subject string) (*bufio.Reader, holdHello, error) {
+	stop := func() bool { return true }
+	if closer, ok := input.(io.Closer); ok {
+		stop = context.AfterFunc(ctx, func() { _ = closer.Close() })
+	}
+	defer stop()
+	reader := bufio.NewReaderSize(input, 4096)
+	line, err := reader.ReadSlice('\n')
+	if err != nil {
+		return nil, holdHello{}, fmt.Errorf("read Teamup hold hello: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(line))
+	decoder.DisallowUnknownFields()
+	var hello holdHello
+	if err := decoder.Decode(&hello); err != nil {
+		return nil, hello, err
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return nil, hello, errors.New("invalid Teamup hold hello trailing data")
+	}
+	if hello.Kind != "hello" || hello.NativeSubject != subject || hello.ChildGeneration == 0 || hello.ChildGeneration > 9007199254740991 {
+		return nil, hello, errors.New("invalid Teamup hold host identity or generation")
+	}
+	if hello.PinnedMember != nil {
+		if err := hello.PinnedMember.Validate(); err != nil {
+			return nil, hello, err
+		}
+	}
+	return reader, hello, nil
 }
 
 // runBYOCHold serves the hold stream for a user-started conversation.

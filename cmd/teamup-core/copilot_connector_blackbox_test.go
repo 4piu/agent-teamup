@@ -964,7 +964,7 @@ func assertCopilotBridgeRejected(t *testing.T, binary, projectPath, subject, wan
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"extension_pid":%d,"expected_room_id":%q}}`+"\n", subject, projectPath, os.Getpid(), selected.Binding.ProjectID)
+	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"extension_pid":%d,"expected_room_id":%q,"child_generation":1}}`+"\n", subject, projectPath, os.Getpid(), selected.Binding.ProjectID)
 	if _, err := io.WriteString(stdin, hello); err != nil {
 		t.Fatal(err)
 	}
@@ -995,7 +995,7 @@ func startCopilotBridgePeer(t *testing.T, binary, projectPath, subject string) *
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"extension_pid":%d,"expected_room_id":%q}}`+"\n", subject, projectPath, os.Getpid(), selected.Binding.ProjectID)
+	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"extension_pid":%d,"expected_room_id":%q,"child_generation":1}}`+"\n", subject, projectPath, os.Getpid(), selected.Binding.ProjectID)
 	if _, err := io.WriteString(stdin, hello); err != nil {
 		t.Fatal(err)
 	}

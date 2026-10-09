@@ -70,6 +70,10 @@ func TestAmpBootstrapAndPresenceBlackBox(t *testing.T) {
 	if err = command.Start(); err != nil {
 		t.Fatal(err)
 	}
+	hello, _ := json.Marshal(map[string]any{"kind": "hello", "native_subject": threadID, "child_generation": 1})
+	if _, err := stdin.Write(append(hello, '\n')); err != nil {
+		t.Fatal(err)
+	}
 	stopped := false
 	t.Cleanup(func() {
 		if !stopped {

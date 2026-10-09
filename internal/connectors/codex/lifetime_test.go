@@ -16,7 +16,7 @@ func codexLifetimeRoom(t *testing.T, wire *roomtest.Wire, attached bool) *localR
 	ctx, cancel := context.WithCancel(context.Background())
 	room := &localRoom{ctx: ctx, cancel: cancel, subject: testThreadID, fenced: make(chan struct{})}
 	if attached {
-		room.attachment = Attachment{MemberID: "mem_test", NativeSubject: testThreadID}
+		room.attachment = Attachment{MemberID: "mem_test", AuthorityEpoch: 1, NativeSubject: testThreadID}
 		room.session = roomSession{client: wire.Client("old"), handle: "ses_old", generation: 1}
 		room.connected = true
 	}

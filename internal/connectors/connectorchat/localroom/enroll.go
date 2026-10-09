@@ -14,9 +14,10 @@ import (
 type JoinOutcome string
 
 const (
-	JoinEnrolled           JoinOutcome = "enrolled"
-	JoinDismissedSinceJoin JoinOutcome = "dismissed_since_join"
-	JoinManagedOwned       JoinOutcome = "managed_owned"
+	JoinEnrolled         JoinOutcome = "enrolled"
+	JoinDismissed        JoinOutcome = "dismissed"
+	JoinRefusedDismissed JoinOutcome = "refused_dismissed"
+	JoinManagedOwned     JoinOutcome = "managed_owned"
 )
 
 // JoinResult reports an explicit join. It carries no session or handle.
@@ -24,6 +25,7 @@ type JoinResult struct {
 	Outcome            JoinOutcome
 	Replayed           bool
 	MemberID           string
+	AuthorityEpoch     int64
 	EnrollmentRevision int64
 }
 
@@ -68,12 +70,10 @@ func Enroll(ctx context.Context, options Options, key string) (JoinResult, error
 	}
 	defer client.CloseIdleConnections()
 	var response struct {
-		Outcome  JoinOutcome `json:"outcome"`
-		Replayed bool        `json:"replayed"`
-		Member   struct {
-			ID string `json:"id"`
-		} `json:"member"`
-		EnrollmentRevision int64 `json:"enrollment_revision"`
+		Outcome            JoinOutcome     `json:"outcome"`
+		Replayed           *bool           `json:"replayed"`
+		Member             json.RawMessage `json:"member"`
+		EnrollmentRevision json.RawMessage `json:"enrollment_revision"`
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, options.RequestTimeout)
 	err = request(requestCtx, client, http.MethodPost, "/v1/sessions/agent:join", body, "", nil, &response)
@@ -82,13 +82,32 @@ func Enroll(ctx context.Context, options Options, key string) (JoinResult, error
 		return JoinResult{}, err
 	}
 	switch response.Outcome {
-	case JoinEnrolled, JoinDismissedSinceJoin, JoinManagedOwned:
+	case JoinEnrolled, JoinDismissed, JoinRefusedDismissed, JoinManagedOwned:
 	default:
 		return JoinResult{}, errors.New("Teamup join returned an unknown outcome")
 	}
-	if response.Member.ID == "" && response.Outcome != JoinManagedOwned {
+	if response.Replayed == nil || len(response.Member) == 0 || len(response.EnrollmentRevision) == 0 {
 		return JoinResult{}, errors.New("incomplete Teamup join response")
 	}
-	return JoinResult{Outcome: response.Outcome, Replayed: response.Replayed,
-		MemberID: response.Member.ID, EnrollmentRevision: response.EnrollmentRevision}, nil
+	var member *struct {
+		ID             string `json:"id"`
+		AuthorityEpoch int64  `json:"authority_epoch"`
+	}
+	var revision *int64
+	if json.Unmarshal(response.Member, &member) != nil || json.Unmarshal(response.EnrollmentRevision, &revision) != nil {
+		return JoinResult{}, errors.New("invalid Teamup join response")
+	}
+	result := JoinResult{Outcome: response.Outcome, Replayed: *response.Replayed}
+	if response.Outcome == JoinRefusedDismissed {
+		if member != nil || revision != nil {
+			return JoinResult{}, errors.New("refused Teamup join returned an incarnation")
+		}
+		return result, nil
+	}
+	if member == nil || member.ID == "" || member.AuthorityEpoch < 1 || revision == nil || *revision < 0 {
+		return JoinResult{}, errors.New("incomplete Teamup join incarnation")
+	}
+	result.MemberID, result.EnrollmentRevision = member.ID, *revision
+	result.AuthorityEpoch = member.AuthorityEpoch
+	return result, nil
 }

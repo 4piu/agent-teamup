@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -86,9 +87,10 @@ func TestEveryChatToolRequiresTheBoundTrustedThread(t *testing.T) {
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 7 {
+	if listErr != nil || len(listed.Tools) != 8 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
+	connectortest.AssertToolSurface(t, listed.Tools, "attach")
 	for _, tool := range listed.Tools {
 		if tool.Name == "reply" {
 			t.Fatal("retired reply tool advertised")

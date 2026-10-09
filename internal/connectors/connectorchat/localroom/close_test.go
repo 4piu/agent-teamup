@@ -103,6 +103,7 @@ func TestPreFenceCommitIsDeletedByClose(t *testing.T) {
 	replacement := &recordingClient{}
 	response := connectorchat.BootstrapResponse{SessionHandle: "ses_new"}
 	response.Member.ID = "mem_test"
+	response.Member.AuthorityEpoch = 1
 	if err := room.commitSession(replacement.client(), response, connectorchat.ContextSnapshot{}, room.currentSession()); err != nil {
 		t.Fatal(err)
 	}

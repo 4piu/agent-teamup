@@ -55,6 +55,8 @@ type byocOwner struct {
 	stopping func(error) bool
 	backoff  func(int) time.Duration
 	gate     chan struct{} // serializes setup and join, never effects
+	pins     *connectorchat.PinOwner
+	onPin    func(connectorchat.PinnedMember, bool) error
 
 	mu           sync.Mutex
 	closed       bool
@@ -71,7 +73,9 @@ type byocOwner struct {
 
 func newBYOCOwner(parent context.Context, subject string, factory byocRoomFactory, enroll func(context.Context, string) (localroom.JoinResult, error)) *byocOwner {
 	ctx, cancel := context.WithCancel(parent)
+	pins, _ := connectorchat.NewPinOwner(connectorchat.PinnedMemberFromContext(parent))
 	return &byocOwner{ctx: ctx, cancel: cancel, subject: subject, factory: factory, enroll: enroll,
+		pins:     pins,
 		stopping: func(err error) bool { return localroom.APIErrorCode(err) == "server_stopping" },
 		backoff:  func(attempt int) time.Duration { return time.Duration(100<<attempt) * time.Millisecond },
 		gate:     make(chan struct{}, 1), activity: "unknown", drained: make(chan struct{})}
@@ -128,7 +132,7 @@ func joinHint(err error) error {
 	case errors.Is(err, localroom.ErrNotEnrolled):
 		return fmt.Errorf("this OpenCode conversation has not joined Teamup; call the teamup join tool with a new idempotency_key: %w", err)
 	case errors.Is(err, localroom.ErrMemberDismissed):
-		return fmt.Errorf("this member was dismissed; only a new explicit join or an operator restore of an earlier opt-in brings it back: %w", err)
+		return fmt.Errorf("%s: %w", connectorchat.DismissedMembershipHint, err)
 	case errors.Is(err, localroom.ErrManagedOwned):
 		return fmt.Errorf("this conversation is under managed control; BYOC cannot attach it: %w", err)
 	default:
@@ -197,7 +201,25 @@ func roomFenced(room ownedRoom) bool {
 // which wrote nothing. Every attempt shares the one setup budget.
 func (o *byocOwner) prepare(setup context.Context) (ownedRoom, error) {
 	for attempt := 0; ; attempt++ {
-		room, err := o.factory(setup, o.ctx)
+		lifetime := connectorchat.WithPinOwner(o.ctx, o.pins)
+		room, err := o.factory(setup, lifetime)
+		if err == nil && room != nil {
+			value := room.Attachment()
+			if value.NativeSubject != o.subject {
+				err = errors.New("OpenCode setup returned a mismatched native subject")
+			} else {
+				err = connectorchat.ObservePinnedAttachment(lifetime, connectorchat.PinnedMember{MemberID: value.MemberID, AuthorityEpoch: value.AuthorityEpoch})
+				if err == nil && o.onPin != nil {
+					err = o.onPin(connectorchat.PinnedMember{MemberID: value.MemberID, AuthorityEpoch: value.AuthorityEpoch}, false)
+				}
+			}
+			if err != nil {
+				closeCtx, cancel := context.WithTimeout(context.Background(), bridgeRequestTimeout)
+				err = errors.Join(err, room.Close(closeCtx))
+				cancel()
+				room = nil
+			}
+		}
 		if err == nil || !o.stopping(err) || attempt == stoppingRetries-1 {
 			return room, err
 		}
@@ -227,7 +249,7 @@ func (o *byocOwner) attachLocked(setup context.Context) (*byocAttachment, error)
 		}
 		o.retireLocked(a)
 	}
-	if o.refusal != nil && time.Now().Before(o.refusalUntil) {
+	if o.refusal != nil && (o.refusalUntil.IsZero() || time.Now().Before(o.refusalUntil)) {
 		err := o.refusal
 		o.mu.Unlock()
 		return nil, err
@@ -236,8 +258,11 @@ func (o *byocOwner) attachLocked(setup context.Context) (*byocAttachment, error)
 	room, err := o.prepare(setup)
 	if err != nil {
 		o.mu.Lock()
-		if !o.closed && isEnrollmentRefusal(err) {
+		if !o.closed && (isEnrollmentRefusal(err) || errors.Is(err, connectorchat.ErrPinConflict)) {
 			o.refusal, o.refusalUntil = joinHint(err), time.Now().Add(byocRefusalTTL)
+			if errors.Is(err, localroom.ErrMemberDismissed) || errors.Is(err, connectorchat.ErrPinConflict) {
+				o.refusalUntil = time.Time{}
+			}
 		}
 		o.mu.Unlock()
 		return nil, joinHint(err)
@@ -284,6 +309,9 @@ func (o *byocOwner) retireLocked(a *byocAttachment) {
 	o.presentation.capture(a.room)
 	if cause := a.room.TerminalCause(); cause != nil {
 		o.refusal, o.refusalUntil = joinHint(cause), time.Now().Add(byocRefusalTTL)
+		if errors.Is(cause, localroom.ErrMemberDismissed) {
+			o.refusalUntil = time.Time{}
+		}
 	}
 	close(a.stop)
 	o.retired = append(o.retired, a)
@@ -347,22 +375,40 @@ func (o *byocOwner) join(ctx context.Context, payload json.RawMessage) (map[stri
 		return nil, err
 	}
 	value := map[string]any{"outcome": string(joined.Outcome), "member_id": joined.MemberID,
-		"enrollment_revision": joined.EnrollmentRevision, "replayed": joined.Replayed}
+		"authority_epoch": joined.AuthorityEpoch, "enrollment_revision": joined.EnrollmentRevision, "replayed": joined.Replayed}
 	switch joined.Outcome {
 	case localroom.JoinEnrolled:
-	case localroom.JoinDismissedSinceJoin, localroom.JoinManagedOwned:
+	case localroom.JoinDismissed, localroom.JoinRefusedDismissed, localroom.JoinManagedOwned:
 		return value, nil
 	default:
 		return nil, errors.New("unknown Teamup enrollment outcome")
 	}
 	value["outcome"] = "joined_offline"
+	changed, err := o.pins.ApplyJoin(connectorchat.PinnedMember{MemberID: joined.MemberID, AuthorityEpoch: joined.AuthorityEpoch}, joined.Replayed)
+	if err != nil {
+		return nil, err
+	}
 	o.mu.Lock()
-	o.refusal, o.refusalUntil = nil, time.Time{}
+	if changed {
+		if o.active != nil {
+			o.retireLocked(o.active)
+		}
+		o.presentation = instructionPresentation{}
+	}
+	if !joined.Replayed {
+		o.refusal, o.refusalUntil = nil, time.Time{}
+	}
 	o.mu.Unlock()
+	if pin := o.pins.Pin(); pin != nil && o.onPin != nil {
+		if err := o.onPin(*pin, !joined.Replayed); err != nil {
+			o.cancel()
+			return nil, err
+		}
+	}
 	a, err := o.attachLocked(setup)
 	if err == nil {
 		defer a.operations.Done()
-		if a.room.Attachment().MemberID != joined.MemberID {
+		if got := a.room.Attachment(); got.MemberID != joined.MemberID || got.AuthorityEpoch != joined.AuthorityEpoch {
 			err = errors.New("joined OpenCode member does not match its attachment")
 			o.mu.Lock()
 			o.retireLocked(a)
@@ -561,6 +607,11 @@ func (o *byocOwner) dispatch(parent context.Context, method string, payload json
 	if !ok || !connectorchat.ValidOneCallMethod(toolMethod) {
 		return nil, connectorchat.ErrUnsupportedToolMethod
 	}
+	if toolMethod == "leave" {
+		if err := connectorchat.ValidateLeavePayload(payload); err != nil {
+			return nil, err
+		}
+	}
 	a, err := o.borrow(ctx)
 	if err != nil {
 		return nil, err
@@ -621,6 +672,10 @@ func (o *byocOwner) sendBudget(ctx context.Context) (any, error) {
 // presentingRoom leaves instruction presentation to the owner, so an
 // attachment replacement neither loses nor repeats it.
 type presentingRoom struct{ ownedRoom }
+
+func (room presentingRoom) Leave(ctx context.Context, input connectorchat.LeaveInput) (map[string]any, error) {
+	return connectorchat.ExecuteLeave(ctx, room.ownedRoom, input)
+}
 
 func (room presentingRoom) TakeInstructionUpdates() []connectorchat.Instruction { return nil }
 func (room presentingRoom) AcknowledgeInitialInstructions() connectorchat.Attachment {

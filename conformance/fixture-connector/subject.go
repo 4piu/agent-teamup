@@ -29,6 +29,7 @@ type pausedGate struct {
 
 type fixtureSubject struct {
 	name, displayName, handle, memberID string
+	memberEpoch                         int64
 	client                              *publicClient
 	ledger                              *effectLedger
 	output                              *controlWriter
@@ -61,15 +62,27 @@ type instructionDocument struct {
 }
 
 func attachSubject(parent context.Context, client *publicClient, ledger *effectLedger, output *controlWriter, name, displayName, joinKey string) (*fixtureSubject, error) {
-	body, _ := json.Marshal(map[string]any{"adapter_id": "fixture.local", "adapter_version": "1",
-		"subject_namespace": "fixture", "subject_value": name, "display_name": displayName})
+	return attachSubjectPinned(parent, client, ledger, output, name, displayName, joinKey, nil, func(membershipPin) {})
+}
+
+type membershipPin struct {
+	MemberID       string `json:"member_id"`
+	AuthorityEpoch int64  `json:"authority_epoch"`
+}
+
+func attachSubjectPinned(parent context.Context, client *publicClient, ledger *effectLedger, output *controlWriter, name, displayName, joinKey string, pin *membershipPin, remember func(membershipPin)) (*fixtureSubject, error) {
 	// An explicit join (enrollment only), then the reattach-only bootstrap.
 	if joinKey != "" {
 		joinBody, _ := json.Marshal(map[string]any{"adapter_id": "fixture.local", "adapter_version": "1",
 			"subject_namespace": "fixture", "subject_value": name, "display_name": displayName,
 			"idempotency_key": joinKey})
 		var joined struct {
-			Outcome string `json:"outcome"`
+			Outcome  string `json:"outcome"`
+			Replayed bool   `json:"replayed"`
+			Member   struct {
+				ID             string `json:"id"`
+				AuthorityEpoch int64  `json:"authority_epoch"`
+			} `json:"member"`
 		}
 		if err := client.request(parent, http.MethodPost, "/v1/sessions/agent:join", joinBody, "", &joined); err != nil {
 			return nil, err
@@ -77,11 +90,28 @@ func attachSubject(parent context.Context, client *publicClient, ledger *effectL
 		if joined.Outcome != "enrolled" {
 			return nil, fmt.Errorf("agent join outcome %q", joined.Outcome)
 		}
+		selected := membershipPin{MemberID: joined.Member.ID, AuthorityEpoch: joined.Member.AuthorityEpoch}
+		if selected.MemberID == "" || selected.AuthorityEpoch < 1 {
+			return nil, errors.New("incomplete fixture join identity")
+		}
+		if joined.Replayed && pin != nil && *pin != selected {
+			return nil, errors.New("replayed join cannot replace fixture membership pin")
+		}
+		if !joined.Replayed {
+			pin = &selected
+			remember(selected)
+		}
 	}
+	request := map[string]any{"adapter_id": "fixture.local", "adapter_version": "1", "subject_namespace": "fixture", "subject_value": name, "display_name": displayName}
+	if pin != nil {
+		request["pinned_member"] = *pin
+	}
+	body, _ := json.Marshal(request)
 	var response struct {
 		SessionHandle string `json:"session_handle"`
 		Member        struct {
-			ID string `json:"id"`
+			ID             string `json:"id"`
+			AuthorityEpoch int64  `json:"authority_epoch"`
 		} `json:"member"`
 		ChannelIDs   []string              `json:"channel_ids"`
 		Instructions []instructionDocument `json:"instructions"`
@@ -89,12 +119,18 @@ func attachSubject(parent context.Context, client *publicClient, ledger *effectL
 	if err := client.request(parent, http.MethodPost, "/v1/sessions/agent", body, "", &response); err != nil {
 		return nil, err
 	}
-	if response.SessionHandle == "" || response.Member.ID == "" {
+	if response.SessionHandle == "" || response.Member.ID == "" || response.Member.AuthorityEpoch < 1 {
 		return nil, errors.New("incomplete agent bootstrap response")
 	}
+	selected := membershipPin{MemberID: response.Member.ID, AuthorityEpoch: response.Member.AuthorityEpoch}
+	if pin != nil && *pin != selected {
+		_ = client.request(parent, http.MethodDelete, "/v1/session", nil, response.SessionHandle, nil)
+		return nil, errors.New("fixture bootstrap returned a different membership incarnation")
+	}
+	remember(selected)
 	ctx, cancel := context.WithCancel(parent)
 	subject := &fixtureSubject{name: name, displayName: displayName, handle: response.SessionHandle,
-		memberID: response.Member.ID, client: client, ledger: ledger, output: output, ctx: ctx, cancel: cancel,
+		memberID: response.Member.ID, memberEpoch: response.Member.AuthorityEpoch, client: client, ledger: ledger, output: output, ctx: ctx, cancel: cancel,
 		wake: make(chan struct{}, 1), done: make(chan struct{}), gates: make(map[string]*pausedGate),
 		available: true, activeTurn: true, owners: make(map[string]*inputOwner), finishMode: "normal", startMode: "normal", nativeOutcome: "succeeded", retryDeferred: true,
 		channelIDs: append([]string(nil), response.ChannelIDs...), instructions: append([]instructionDocument(nil), response.Instructions...)}

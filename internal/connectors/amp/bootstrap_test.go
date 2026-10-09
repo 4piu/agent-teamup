@@ -92,6 +92,7 @@ test "$7" = prj_00000000000000000000000000
 printf '{"kind":"ready","native_subject":"%s"}\n' "$thread_id"
 while IFS= read -r frame; do
   case "$frame" in
+    *'"kind":"hello"'*) ;;
     *'"kind":"delivery_enable"'*)
 	  printf '{"kind":"delivery_request","id":40,"method":"amp/append-message","input_id":"inp_append","text":"append fixture"}\n'
       printf '{"kind":"delivery_request","id":41,"method":"amp/steer-queued","input_id":"inp_fixture","text":"steer fixture"}\n'
@@ -140,7 +141,8 @@ await handlers.get("session.start")({ thread: { id: notRoot.id } }, { thread: no
 const joined = await tools.get("teamup_join").execute({ idempotency_key: "join-1" }, { thread })
 if (!JSON.parse(joined).attached) throw new Error("join result was not passed through")
 const status = await tools.get("teamup_status").execute({}, { thread })
-if (tools.size !== 8 || tools.has("teamup_reply") || tools.get("teamup_join").inputSchema.required.join() !== "idempotency_key") throw new Error("unexpected tool surface")
+if (tools.size !== 9 || tools.has("teamup_reply") || tools.get("teamup_join").inputSchema.required.join() !== "idempotency_key") throw new Error("unexpected tool surface")
+for (const name of ["status", "room_snapshot", "history", "inbox", "send", "acknowledge", "leave"]) if (!tools.has("teamup_" + name)) throw new Error("missing common tool " + name)
 const send = tools.get("teamup_send")
 if (!send.inputSchema.properties.reply_to_message_id || send.inputSchema.required.includes("reply_to_message_id")) throw new Error("optional reply target missing")
 for (const target of ["", "msg_parent"]) {
@@ -164,6 +166,9 @@ process.stdout.write(JSON.stringify({ status: JSON.parse(status), appended, chil
 	command.Env = append(os.Environ(), "TEAMUP_TEST_TOOL_FRAMES="+framesPath)
 	output, err := command.Output()
 	if err != nil {
+		if exit, ok := err.(*exec.ExitError); ok {
+			t.Fatalf("plugin fixture: %v\n%s", err, exit.Stderr)
+		}
 		t.Fatalf("plugin fixture: %v", err)
 	}
 	var result struct {

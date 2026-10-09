@@ -35,7 +35,7 @@ type holdFakeRoom struct {
 }
 
 func newHoldFakeRoom(inputID string) *holdFakeRoom {
-	room := &holdFakeRoom{member: "mem_amp", fence: make(chan struct{}), generation: 1,
+	room := &holdFakeRoom{member: "mem_0000000000000000000000000c", fence: make(chan struct{}), generation: 1,
 		instructions: []connectorchat.Instruction{{ChannelID: "chn_global", Text: "coordinate", Revision: 1}}}
 	if inputID != "" {
 		room.pendingInput = &connectorchat.DeliveryInput{ID: inputID, Kind: "live", Priority: "normal", State: "executing", Revision: 2, DeliveryCount: 1}
@@ -46,7 +46,7 @@ func newHoldFakeRoom(inputID string) *holdFakeRoom {
 func (r *holdFakeRoom) Attachment() connectorchat.Attachment {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return connectorchat.Attachment{MemberID: r.member, NativeSubject: holdSubject, ChannelIDs: []string{"chn_global"},
+	return connectorchat.Attachment{MemberID: r.member, AuthorityEpoch: 1, NativeSubject: holdSubject, ChannelIDs: []string{"chn_global"},
 		Instructions: append([]connectorchat.Instruction(nil), r.instructions...)}
 }
 func (r *holdFakeRoom) AcknowledgeInitialInstructions() connectorchat.Attachment {
@@ -127,7 +127,7 @@ func (r *holdFakeRoom) StartInput(context.Context, string, connectorchat.StartIn
 }
 func (r *holdFakeRoom) InputMessages(_ context.Context, id string, _ int64, _ int) (connectorchat.InputMessagePage, error) {
 	message := connectorchat.DeliveryMessage{ID: "msg_1", SenderMemberID: "mem_sender", ChannelID: "chn_global", Priority: "normal",
-		RecipientIDs: []string{"mem_amp"}, CreatedAt: time.Date(2026, 10, 6, 0, 0, 0, 0, time.UTC)}
+		RecipientIDs: []string{"mem_0000000000000000000000000c"}, CreatedAt: time.Date(2026, 10, 6, 0, 0, 0, 0, time.UTC)}
 	message.Content.Format, message.Content.Text = "text/plain", "hello "+id
 	return connectorchat.InputMessagePage{InputID: id, Messages: []connectorchat.InputMessage{{Index: 1, DeliveryID: "del_" + id, Message: message}}}, nil
 }
@@ -192,7 +192,7 @@ func (f *holdFixture) enroll(context.Context, string) (localroom.JoinResult, err
 	defer f.mu.Unlock()
 	f.enrolls++
 	f.enrolled = true
-	return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: "mem_amp", EnrollmentRevision: 1}, nil
+	return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: "mem_0000000000000000000000000c", AuthorityEpoch: 1, EnrollmentRevision: 1}, nil
 }
 
 func (f *holdFixture) room(i int) *holdFakeRoom {
@@ -210,6 +210,23 @@ func (f *holdFixture) buildCount() int {
 func holdTool(t *testing.T, owner *holdOwner, method, input string) (map[string]any, error) {
 	t.Helper()
 	return owner.tool(context.Background(), method, json.RawMessage(input))
+}
+
+func TestHoldJoinFinalDismissalOutcomesNeverAttach(t *testing.T) {
+	for _, push := range []bool{true, false} {
+		for _, outcome := range []localroom.JoinOutcome{localroom.JoinDismissed, localroom.JoinRefusedDismissed, localroom.JoinManagedOwned} {
+			t.Run(fmt.Sprintf("push=%t/%s", push, outcome), func(t *testing.T) {
+				owner, fixture := newHoldFixture(t, false, push)
+				owner.enroll = func(context.Context, string) (localroom.JoinResult, error) {
+					return localroom.JoinResult{Outcome: outcome}, nil
+				}
+				result, err := holdTool(t, owner, "join", `{"idempotency_key":"refused"}`)
+				if err != nil || result["outcome"] != string(outcome) || fixture.buildCount() != 0 {
+					t.Fatalf("refused join attached: result=%v builds=%d err=%v", result, fixture.buildCount(), err)
+				}
+			})
+		}
+	}
 }
 
 func nextDelivery(t *testing.T, frames chan managedFrame, within time.Duration) (managedFrame, bool) {

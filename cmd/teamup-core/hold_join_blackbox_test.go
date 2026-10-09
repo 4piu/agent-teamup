@@ -61,6 +61,16 @@ func startHold(t *testing.T, harness *runtimeHarness, projectPath string, argume
 			_ = command.Process.Kill()
 		}
 	})
+	var subject string
+	for i, argument := range arguments {
+		if (argument == "--thread-id" || argument == "--session-id") && i+1 < len(arguments) {
+			subject = arguments[i+1]
+		}
+	}
+	hello, _ := json.Marshal(map[string]any{"kind": "hello", "native_subject": subject, "child_generation": 1})
+	if _, err := stdin.Write(append(hello, '\n')); err != nil {
+		t.Fatal(err)
+	}
 	return hold, hold.next()
 }
 

@@ -60,10 +60,12 @@ type FrameError struct {
 // from joinSession(), never from a model tool argument or tool-handler
 // invocation identity.
 type Hello struct {
-	SessionID      string `json:"session_id"`
-	ProjectRoot    string `json:"project_root"`
-	ExtensionPID   int    `json:"extension_pid"`
-	ExpectedRoomID string `json:"expected_room_id"`
+	SessionID       string                      `json:"session_id"`
+	ProjectRoot     string                      `json:"project_root"`
+	ExtensionPID    int                         `json:"extension_pid"`
+	ExpectedRoomID  string                      `json:"expected_room_id"`
+	PinnedMember    *connectorchat.PinnedMember `json:"pinned_member,omitempty"`
+	ChildGeneration uint64                      `json:"child_generation"`
 }
 
 func NewFrame(kind string) Frame {
@@ -123,6 +125,14 @@ func (frame Frame) Validate() error {
 }
 
 func (hello Hello) Validate() error {
+	if hello.ChildGeneration == 0 || hello.ChildGeneration > 9007199254740991 {
+		return errors.New("Copilot child_generation must be a positive safe integer")
+	}
+	if hello.PinnedMember != nil {
+		if err := hello.PinnedMember.Validate(); err != nil {
+			return err
+		}
+	}
 	canonical, err := canonicalSessionID(hello.SessionID)
 	if err != nil || canonical != hello.SessionID {
 		return errors.New("Copilot session_id must be a canonical UUID")
@@ -309,14 +319,15 @@ func (state *bridgeState) nativePending() bool {
 }
 
 type publicAttachment struct {
-	MemberID     string        `json:"member_id"`
-	ChannelIDs   []string      `json:"channel_ids"`
-	Instructions []instruction `json:"instructions"`
+	MemberID       string        `json:"member_id"`
+	AuthorityEpoch int64         `json:"authority_epoch"`
+	ChannelIDs     []string      `json:"channel_ids"`
+	Instructions   []instruction `json:"instructions"`
 }
 
 func modelAttachment(value attachment) publicAttachment {
 	return publicAttachment{
-		MemberID: value.MemberID, ChannelIDs: value.ChannelIDs, Instructions: value.Instructions,
+		MemberID: value.MemberID, AuthorityEpoch: value.AuthorityEpoch, ChannelIDs: value.ChannelIDs, Instructions: value.Instructions,
 	}
 }
 
@@ -578,7 +589,19 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 	if err != nil {
 		return err
 	}
+	pins, err := connectorchat.NewPinOwner(hello.PinnedMember)
+	if err != nil {
+		return err
+	}
+	bridgeCtx = connectorchat.WithPinOwner(bridgeCtx, pins)
 	owner := newBridgeOwner(bridgeCtx, hello)
+	owner.onPin = func(pin connectorchat.PinnedMember, fresh bool) error {
+		payload, err := json.Marshal(map[string]any{"child_generation": hello.ChildGeneration, "pinned_member": pin, "fresh_join": fresh})
+		if err != nil {
+			return err
+		}
+		return encoder.Encode(Frame{Version: BridgeProtocolVersion, Kind: "event", Method: "bridge.membership", Payload: payload})
+	}
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), roomRequestTimeout)
 		defer cancel()
@@ -792,6 +815,12 @@ func dispatchBridgeOperation(ctx context.Context, room *copilotRoom, state *brid
 			return nil, err
 		}
 		return room.acknowledge(requestCtx, input.ThroughSequence)
+	case "chat.leave":
+		var input connectorchat.LeaveInput
+		if err := DecodePayload(payload, &input); err != nil {
+			return nil, err
+		}
+		return room.Leave(requestCtx, input)
 	case "delivery.claim":
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err

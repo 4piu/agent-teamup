@@ -10,6 +10,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -133,9 +134,10 @@ func TestBYOCConnectorUsesFencedIdentityWithoutReadGate(t *testing.T) {
 	}
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 9 {
+	if listErr != nil || len(listed.Tools) != 10 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
+	connectortest.AssertToolSurface(t, listed.Tools, "attach", "session_check", "session_event")
 	for _, tool := range listed.Tools {
 		if tool.Name == "reply" {
 			t.Fatal("retired reply tool advertised")
@@ -315,9 +317,10 @@ func TestManagedConnectorRequiresExactAttachBeforeRoomTools(t *testing.T) {
 	}
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 7 {
+	if listErr != nil || len(listed.Tools) != 8 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
+	connectortest.AssertToolSurface(t, listed.Tools, "attach")
 	for _, tool := range listed.Tools {
 		if tool.Name == "reply" {
 			t.Fatal("retired reply tool advertised")

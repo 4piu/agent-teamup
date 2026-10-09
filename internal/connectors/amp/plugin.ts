@@ -23,7 +23,12 @@ type Frame = {
 	summary?: string
 	member_id?: string
 	native_subject?: string
+	child_generation?: number
+	pinned_member?: { member_id: string; authority_epoch: number }
+	fresh_join?: boolean
 }
+
+type MembershipOwner = { generation: number; pin?: { member_id: string; authority_epoch: number } }
 
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void }
 
@@ -40,9 +45,13 @@ class TeamupConnection {
 	private readyReject!: (error: Error) => void
 	private readonly ready: Promise<Frame>
 	private closed = false
+	private readonly generation: number
+	private readonly membership: MembershipOwner
 
-	constructor(thread: PluginThread) {
+	constructor(thread: PluginThread, membership: MembershipOwner) {
 		this.thread = thread
+		this.membership = membership
+		this.generation = ++membership.generation
 		this.ready = new Promise<Frame>((resolve, reject) => {
 			this.readyResolve = resolve
 			this.readyReject = reject
@@ -54,7 +63,10 @@ class TeamupConnection {
 		this.child.stderr.on("data", (chunk: Buffer) => { this.stderr = (this.stderr + chunk.toString("utf8")).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 512) })
 		this.child.once("error", (error) => this.fail(error))
 		this.child.once("exit", (code, signal) => this.fail(new Error(this.stderr.includes("connector belongs to Teamup room") ? this.stderr : `Teamup connector stopped (${code ?? signal ?? "unknown"})`)))
+		this.write({ kind: "hello", native_subject: thread.id, child_generation: this.generation, pinned_member: membership.pin })
 	}
+
+	get isClosed(): boolean { return this.closed }
 
 	async start(): Promise<void> {
 		const timer = setTimeout(() => this.readyReject(new Error("Teamup connector readiness timed out")), 10_000)
@@ -113,6 +125,18 @@ class TeamupConnection {
 	}
 
 	private handle(frame: Frame): void {
+		if (frame.kind === "membership") {
+			if (this.membership.generation !== this.generation) return
+			const pin = frame.pinned_member
+			if (frame.child_generation !== this.generation || !pin || typeof pin.member_id !== "string" ||
+				!/^mem_[0123456789abcdefghjkmnpqrstvwxyz]{25}[048cgmrw]$/.test(pin.member_id) ||
+				!Number.isSafeInteger(pin.authority_epoch) || pin.authority_epoch < 1 ||
+				(frame.fresh_join !== undefined && typeof frame.fresh_join !== "boolean")) return this.fail(new Error("Invalid Teamup membership evidence"))
+			const old = this.membership.pin
+			if (old && (old.member_id !== pin.member_id || old.authority_epoch !== pin.authority_epoch) && frame.fresh_join !== true) return this.fail(new Error("Teamup membership changed without a fresh explicit join"))
+			this.membership.pin = { ...pin }
+			return
+		}
 		if (frame.kind === "ready") {
 			if (this.readySeen) return this.fail(new Error("Teamup connector returned duplicate readiness"))
 			this.readySeen = true
@@ -189,13 +213,20 @@ const sendFields = {
 
 export default function teamup(amp: PluginAPI) {
 	const connections = new Map<string, Promise<TeamupConnection>>()
+	const memberships = new Map<string, MembershipOwner>()
 
 	const ensure = async (thread: PluginThread): Promise<TeamupConnection> => {
 		if (!threadIDPattern.test(thread.id) || await thread.parentThreadID() !== null) throw new Error("Teamup tools are available only to exact root Amp threads")
 		let current = connections.get(thread.id)
+		if (current && (await current).isClosed) {
+			if (connections.get(thread.id) === current) connections.delete(thread.id)
+			return ensure(thread)
+		}
 		if (!current) {
+			let membership = memberships.get(thread.id)
+			if (!membership) { membership = { generation: 0 }; memberships.set(thread.id, membership) }
 			current = (async () => {
-				const connection = new TeamupConnection(thread)
+				const connection = new TeamupConnection(thread, membership!)
 				try { await connection.start(); return connection }
 				catch (error) { await connection.close(); throw error }
 			})()
@@ -224,6 +255,7 @@ export default function teamup(amp: PluginAPI) {
 	register("inbox", "Read messages explicitly addressed to this member.", page)
 	register("send", "Send a Teamup message with explicit channel and recipients.", sendFields, ["idempotency_key", "channel_id", "recipient_member_ids", "text"])
 	register("acknowledge", "Advance this member's addressed-inbox cursor.", { through_sequence: integer }, ["through_sequence"])
+	register("leave", "Permanently leave Teamup as this membership. Lost responses are unconfirmed.", { idempotency_key: { type: "string", pattern: "^[A-Za-z0-9._~-]{1,128}$" } }, ["idempotency_key"])
 
 	// Starting the connector never fails the session; tools report problems.
 	amp.on("session.start", async (_event, ctx) => { try { await ensure(ctx.thread) } catch {} })

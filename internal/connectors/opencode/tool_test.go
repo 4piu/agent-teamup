@@ -42,9 +42,17 @@ func (room *fakeRoom) Close(context.Context) error {
 	return nil
 }
 
+func TestReadInstructionsKeepsAuthorityEpoch(t *testing.T) {
+	r := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_00000000000000000000000004", AuthorityEpoch: 7}}
+	value, err := connectorchat.ExecuteTool(context.Background(), r, "read_instructions", []byte(`{}`))
+	if err != nil || value["authority_epoch"] != int64(7) {
+		t.Fatalf("instructions=%+v err=%v", value, err)
+	}
+}
+
 func TestRunToolUsesExactSessionAndClosesRoom(t *testing.T) {
 	callRoom := &fakeRoom{attachment: connectorchat.Attachment{
-		MemberID: "mem_open", NativeSubject: testSessionID, ChannelIDs: []string{"chn_global"},
+		MemberID: "mem_00000000000000000000000004", NativeSubject: testSessionID, ChannelIDs: []string{"chn_global"},
 		Instructions: []connectorchat.Instruction{{ChannelID: "chn_global", Text: "coordinate", Revision: 1}},
 	}}
 	var factorySubject string
@@ -63,7 +71,7 @@ func TestRunToolUsesExactSessionAndClosesRoom(t *testing.T) {
 	if err := json.Unmarshal(output.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result["member_id"] != "mem_open" || result["native_subject"] != testSessionID || result["attached"] != true {
+	if result["member_id"] != "mem_00000000000000000000000004" || result["native_subject"] != testSessionID || result["attached"] != true {
 		t.Fatalf("status = %#v", result)
 	}
 }
@@ -97,7 +105,7 @@ func TestRunToolValidatesIdentityMethodAndInputBeforeRoom(t *testing.T) {
 func TestRunToolForwardsOptionalReplyTarget(t *testing.T) {
 	for _, target := range []string{"", "msg_parent"} {
 		t.Run("target="+target, func(t *testing.T) {
-			callRoom := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_open", NativeSubject: testSessionID}}
+			callRoom := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_00000000000000000000000004", NativeSubject: testSessionID}}
 			input := `{"idempotency_key":"idem-1","channel_id":"chn_global","recipient_member_ids":["mem_owner"],"text":"hello"}`
 			if target != "" {
 				input = `{"idempotency_key":"idem-1","reply_to_message_id":"msg_parent","channel_id":"chn_global","recipient_member_ids":["mem_owner"],"text":"hello"}`

@@ -45,6 +45,7 @@ type localRoom struct {
 	pendingInstructions []Instruction
 	managedDriver       ManagedDriver
 	managedContext      *connectorchat.ManagedContext
+	pinnedMember        *connectorchat.PinnedMember
 	expectedRoomID      string
 	inputOwner          connectorchat.InputOwner
 	deliveryMu          sync.Mutex
@@ -113,7 +114,8 @@ func newPreparedRoom(setup, lifetime context.Context, subject, codexBinary, expe
 	}
 	roomCtx, cancel := context.WithCancel(lifetime)
 	room := &localRoom{ctx: roomCtx, cancel: cancel, subject: subject, bootstrapProfile: codexBYOCProfile(),
-		codexBinary: resolved, expectedRoomID: expectedRoomID, fenced: make(chan struct{}), deferPush: true}
+		codexBinary: resolved, expectedRoomID: expectedRoomID, fenced: make(chan struct{}), deferPush: true,
+		pinnedMember: connectorchat.PinnedMemberFromContext(lifetime)}
 	if err := room.initializeWithSetup(setup, roomCtx); err != nil {
 		return nil, err
 	}
@@ -131,6 +133,9 @@ func newLocalRoomWithManagedDriverAndProfileAndRoom(parent context.Context, subj
 	}
 	roomCtx, cancel := context.WithCancel(parent)
 	room := &localRoom{subject: subject, bootstrapProfile: profile, codexBinary: resolvedCodex, cancel: cancel, ctx: roomCtx, fenced: make(chan struct{}), managedDriver: driver, expectedRoomID: expectedRoomID}
+	if driver == nil {
+		room.pinnedMember = connectorchat.PinnedMemberFromContext(parent)
+	}
 	if driver != nil {
 		contextDriver, ok := driver.(interface {
 			ManagedBootstrapContext(context.Context) (connectorchat.ManagedContext, error)
@@ -201,7 +206,7 @@ func (room *localRoom) startPush() error {
 	return nil
 }
 
-func bootstrapLocalSession(parent context.Context, subject string, profile connectorchat.Profile, expectedRoomID string, managed *connectorchat.ManagedContext) (*http.Client, bootstrapResponse, error) {
+func bootstrapLocalSession(parent context.Context, subject string, profile connectorchat.Profile, expectedRoomID string, managed *connectorchat.ManagedContext, pin *connectorchat.PinnedMember) (*http.Client, bootstrapResponse, error) {
 	if err := verifyCodexRoomIntent(parent, expectedRoomID); err != nil {
 		return nil, bootstrapResponse{}, err
 	}
@@ -221,7 +226,7 @@ func bootstrapLocalSession(parent context.Context, subject string, profile conne
 		},
 	}
 	client := &http.Client{Transport: transport}
-	body, err := connectorchat.BootstrapBodyWithManagedContext(profile, subject, managed)
+	body, err := connectorchat.BootstrapBodyWithAuthority(profile, subject, managed, pin)
 	if err != nil {
 		transport.CloseIdleConnections()
 		return nil, bootstrapResponse{}, err
@@ -238,7 +243,7 @@ func bootstrapLocalSession(parent context.Context, subject string, profile conne
 		transport.CloseIdleConnections()
 		return nil, bootstrapResponse{}, err
 	}
-	if response.SessionHandle == "" || response.Member.ID == "" {
+	if response.SessionHandle == "" || response.Member.ID == "" || response.Member.AuthorityEpoch < 1 {
 		// A known handle is ours to clean even if the response is malformed.
 		cleanup := (&localRoom{}).closeSession(client, response.SessionHandle)
 		return nil, bootstrapResponse{}, errors.Join(errors.New("incomplete Teamup agent bootstrap response"), cleanup)
@@ -291,16 +296,29 @@ func (room *localRoom) establish(ctx context.Context, observedGeneration uint64,
 
 	bootstrap := room.bootstrapSession
 	if bootstrap == nil {
+		room.mu.RLock()
+		pin := room.pinnedMember
+		room.mu.RUnlock()
 		bootstrap = func(ctx context.Context) (*http.Client, bootstrapResponse, error) {
 			if room.deferPush {
 				return bootstrapWithStoppingRetry(ctx, func(ctx context.Context) (*http.Client, bootstrapResponse, error) {
-					return bootstrapLocalSession(ctx, room.subject, room.bootstrapProfile, room.expectedRoomID, room.managedContext)
+					return bootstrapLocalSession(ctx, room.subject, room.bootstrapProfile, room.expectedRoomID, room.managedContext, pin)
 				})
 			}
-			return bootstrapLocalSession(ctx, room.subject, room.bootstrapProfile, room.expectedRoomID, room.managedContext)
+			return bootstrapLocalSession(ctx, room.subject, room.bootstrapProfile, room.expectedRoomID, room.managedContext, pin)
 		}
 	}
 	client, response, err := bootstrap(ctx)
+	if err == nil {
+		room.mu.RLock()
+		pin := room.pinnedMember
+		room.mu.RUnlock()
+		if response.Member.AuthorityEpoch < 1 {
+			err = errors.New("incomplete Teamup agent bootstrap response")
+		} else if pin != nil && (pin.MemberID != response.Member.ID || pin.AuthorityEpoch != response.Member.AuthorityEpoch) {
+			err = connectorchat.ErrPinConflict
+		}
+	}
 	if cause := localroom.AttachmentTerminalCause(err); cause != nil {
 		room.markFenced(cause) // still serialized by reconnectMu
 		return room.closedErr()
@@ -336,7 +354,7 @@ func (room *localRoom) commitSession(client *http.Client, response bootstrapResp
 		room.mu.Unlock()
 		return errors.Join(room.closedErr(), room.closeSession(client, response.SessionHandle))
 	}
-	if room.attachment.MemberID != "" && room.attachment.MemberID != response.Member.ID {
+	if room.attachment.MemberID != "" && (room.attachment.MemberID != response.Member.ID || room.attachment.AuthorityEpoch != response.Member.AuthorityEpoch) {
 		room.mu.Unlock()
 		closeCtx, cancelClose := context.WithTimeout(context.Background(), localRequestTimeout)
 		_ = localRequest(closeCtx, client, http.MethodDelete, "/v1/session", nil, response.SessionHandle, nil)
@@ -344,6 +362,18 @@ func (room *localRoom) commitSession(client *http.Client, response bootstrapResp
 		client.CloseIdleConnections()
 		room.noteReconnectFailure()
 		return errors.New("Teamup reattachment returned a different member for the pinned Codex thread")
+	}
+	if room.managedContext == nil {
+		pin := connectorchat.PinnedMember{MemberID: response.Member.ID, AuthorityEpoch: response.Member.AuthorityEpoch}
+		if room.pinnedMember != nil && *room.pinnedMember != pin {
+			room.mu.Unlock()
+			return errors.Join(connectorchat.ErrPinConflict, room.closeSession(client, response.SessionHandle))
+		}
+		if err := connectorchat.ObservePinnedAttachment(room.ctx, pin); err != nil {
+			room.mu.Unlock()
+			return errors.Join(err, room.closeSession(client, response.SessionHandle))
+		}
+		room.pinnedMember = &pin
 	}
 	oldClient := room.session.client
 	channels, instructions := connectorchat.AssignedContext(snapshot, response.Member.ID)
@@ -357,7 +387,7 @@ func (room *localRoom) commitSession(client *http.Client, response bootstrapResp
 		room.recordInstructionChangesLocked(instructions)
 	}
 	room.attachment = Attachment{
-		MemberID: response.Member.ID, NativeSubject: room.subject,
+		MemberID: response.Member.ID, AuthorityEpoch: response.Member.AuthorityEpoch, NativeSubject: room.subject,
 		ChannelIDs: channels, Instructions: instructions,
 	}
 	if !room.cursorSet {

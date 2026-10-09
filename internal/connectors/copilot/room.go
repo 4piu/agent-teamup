@@ -40,10 +40,11 @@ type instruction struct {
 }
 
 type attachment struct {
-	MemberID      string        `json:"member_id"`
-	NativeSubject string        `json:"native_subject"`
-	ChannelIDs    []string      `json:"channel_ids"`
-	Instructions  []instruction `json:"instructions"`
+	MemberID       string        `json:"member_id"`
+	AuthorityEpoch int64         `json:"authority_epoch"`
+	NativeSubject  string        `json:"native_subject"`
+	ChannelIDs     []string      `json:"channel_ids"`
+	Instructions   []instruction `json:"instructions"`
 }
 
 type roomSession struct {
@@ -59,6 +60,7 @@ type copilotRoom struct {
 	subject             string
 	projectRoot         string
 	expectedRoomID      string
+	pinnedMember        *connectorchat.PinnedMember
 	cancel              context.CancelFunc
 	group               sync.WaitGroup
 	reconnectMu         sync.Mutex
@@ -94,7 +96,8 @@ type nativeStatus struct {
 type bootstrapResponse struct {
 	SessionHandle string `json:"session_handle"`
 	Member        struct {
-		ID string `json:"id"`
+		ID             string `json:"id"`
+		AuthorityEpoch int64  `json:"authority_epoch"`
 	} `json:"member"`
 	ChannelIDs   []string      `json:"channel_ids"`
 	Instructions []instruction `json:"instructions"`
@@ -139,7 +142,8 @@ func newCopilotRoomWithSetup(parent, setup context.Context, projectRoot, subject
 	roomCtx, cancel := context.WithCancel(parent)
 	room := &copilotRoom{
 		subject: subject, cancel: cancel, ctx: roomCtx, fenced: make(chan struct{}),
-		status: nativeStatus{availability: "unknown", workState: "unknown", observedAt: time.Now().UTC()},
+		pinnedMember: connectorchat.PinnedMemberFromContext(parent),
+		status:       nativeStatus{availability: "unknown", workState: "unknown", observedAt: time.Now().UTC()},
 	}
 	// The extension-owned hello selects both values. Neither is accepted from a
 	// model tool argument. Project discovery is anchored to that bound root.
@@ -174,7 +178,7 @@ func (room *copilotRoom) initialize(roomCtx context.Context) error {
 	return nil
 }
 
-func bootstrapCopilotSession(parent context.Context, projectRoot, subject, expectedRoomID string) (*http.Client, bootstrapResponse, error) {
+func bootstrapCopilotSession(parent context.Context, projectRoot, subject, expectedRoomID string, pin *connectorchat.PinnedMember) (*http.Client, bootstrapResponse, error) {
 	if err := verifyCopilotRoomIntent(parent, projectRoot, expectedRoomID); err != nil {
 		return nil, bootstrapResponse{}, err
 	}
@@ -194,7 +198,7 @@ func bootstrapCopilotSession(parent context.Context, projectRoot, subject, expec
 		},
 	}
 	client := &http.Client{Transport: transport}
-	body, err := connectorchat.BootstrapBody(copilotBYOCProfile(), subject)
+	body, err := connectorchat.BootstrapBodyWithAuthority(copilotBYOCProfile(), subject, nil, pin)
 	if err != nil {
 		transport.CloseIdleConnections()
 		return nil, bootstrapResponse{}, err
@@ -207,9 +211,8 @@ func bootstrapCopilotSession(parent context.Context, projectRoot, subject, expec
 		transport.CloseIdleConnections()
 		return nil, bootstrapResponse{}, err
 	}
-	if response.SessionHandle == "" || response.Member.ID == "" {
-		transport.CloseIdleConnections()
-		return nil, bootstrapResponse{}, errors.New("incomplete Teamup agent bootstrap response")
+	if response.SessionHandle == "" || response.Member.ID == "" || response.Member.AuthorityEpoch < 1 {
+		return nil, bootstrapResponse{}, errors.Join(errors.New("incomplete Teamup agent bootstrap response"), (&copilotRoom{}).closeSession(client, response.SessionHandle))
 	}
 	return client, response, nil
 }
@@ -248,13 +251,26 @@ func (room *copilotRoom) establish(ctx context.Context, observedGeneration uint6
 	}
 	bootstrap := room.bootstrapSession
 	if bootstrap == nil {
+		room.mu.RLock()
+		pin := room.pinnedMember
+		room.mu.RUnlock()
 		bootstrap = func(ctx context.Context) (*http.Client, bootstrapResponse, error) {
 			return bootstrapCopilotWithStoppingRetry(ctx, func(ctx context.Context) (*http.Client, bootstrapResponse, error) {
-				return bootstrapCopilotSession(ctx, room.projectRoot, room.subject, room.expectedRoomID)
+				return bootstrapCopilotSession(ctx, room.projectRoot, room.subject, room.expectedRoomID, pin)
 			})
 		}
 	}
 	client, response, err := bootstrap(ctx)
+	if err == nil {
+		room.mu.RLock()
+		pin := room.pinnedMember
+		room.mu.RUnlock()
+		if response.Member.AuthorityEpoch < 1 {
+			err = errors.New("incomplete Teamup agent bootstrap response")
+		} else if pin != nil && (pin.MemberID != response.Member.ID || pin.AuthorityEpoch != response.Member.AuthorityEpoch) {
+			err = connectorchat.ErrPinConflict
+		}
+	}
 	if cause := localroom.AttachmentTerminalCause(err); cause != nil {
 		room.markFenced(cause) // decide while reconnectMu is still held
 		return room.closedErr()
@@ -290,7 +306,7 @@ func (room *copilotRoom) commitSession(client *http.Client, response bootstrapRe
 		room.mu.Unlock()
 		return errors.Join(room.closedErr(), room.closeSession(client, response.SessionHandle))
 	}
-	if room.attachment.MemberID != "" && room.attachment.MemberID != response.Member.ID {
+	if room.attachment.MemberID != "" && (room.attachment.MemberID != response.Member.ID || room.attachment.AuthorityEpoch != response.Member.AuthorityEpoch) {
 		room.mu.Unlock()
 		closeCtx, cancel := context.WithTimeout(context.Background(), roomRequestTimeout)
 		_ = roomRequest(closeCtx, client, http.MethodDelete, "/v1/session", nil, response.SessionHandle, nil, nil)
@@ -299,6 +315,12 @@ func (room *copilotRoom) commitSession(client *http.Client, response bootstrapRe
 		room.noteReconnectFailure()
 		return errors.New("Teamup reattachment returned a different member for the pinned Copilot session")
 	}
+	pin := connectorchat.PinnedMember{MemberID: response.Member.ID, AuthorityEpoch: response.Member.AuthorityEpoch}
+	if err := connectorchat.ObservePinnedAttachment(room.ctx, pin); err != nil {
+		room.mu.Unlock()
+		return errors.Join(err, room.closeSession(client, response.SessionHandle))
+	}
+	room.pinnedMember = &pin
 	oldClient := room.session.client
 	channels, instructions := assignedContext(snapshot, response.Member.ID)
 	if len(channels) == 0 && len(response.ChannelIDs) > 0 {
@@ -310,7 +332,7 @@ func (room *copilotRoom) commitSession(client *http.Client, response bootstrapRe
 	} else {
 		room.pendingInstructions = append(room.pendingInstructions, instructions...)
 	}
-	room.attachment = attachment{MemberID: response.Member.ID, NativeSubject: room.subject, ChannelIDs: channels, Instructions: instructions}
+	room.attachment = attachment{MemberID: response.Member.ID, AuthorityEpoch: response.Member.AuthorityEpoch, NativeSubject: room.subject, ChannelIDs: channels, Instructions: instructions}
 	if !room.cursorSet {
 		room.eventCursor, room.cursorSet = snapshot.ThroughSequence, true
 	}

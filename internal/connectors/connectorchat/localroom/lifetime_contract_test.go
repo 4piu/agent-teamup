@@ -23,7 +23,7 @@ func sharedLifetimeFixture(t *testing.T, wire *roomtest.Wire, attached bool) roo
 		return wire.Client("new"), nil
 	}
 	if attached {
-		room.attachment = connectorchat.Attachment{MemberID: "mem_test", NativeSubject: options.Subject}
+		room.attachment = connectorchat.Attachment{MemberID: "mem_test", AuthorityEpoch: 1, NativeSubject: options.Subject}
 		room.session = session{client: wire.Client("old"), handle: "ses_old", generation: 1}
 		room.connected = true
 	}

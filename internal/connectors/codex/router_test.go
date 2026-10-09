@@ -1,7 +1,9 @@
 package codex
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"reflect"
@@ -12,10 +14,21 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
+	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const secondRouterThread = "223e4567-e89b-12d3-a456-426614174000"
+
+func codexRouterMember(subject string) string {
+	sum := sha256.Sum256([]byte(subject))
+	id, err := identity.GenerateFrom("mem", bytes.NewReader(sum[:]))
+	if err != nil {
+		panic(err)
+	}
+	return id
+}
 
 type routerTestRoom struct {
 	fakeRoom
@@ -34,7 +47,7 @@ type routerTestRoom struct {
 }
 
 func newRouterTestRoom(subject string) *routerTestRoom {
-	return &routerTestRoom{fakeRoom: fakeRoom{attachment: Attachment{NativeSubject: subject, MemberID: "mem_" + subject}}, fenced: make(chan struct{}), pushStarted: make(chan struct{}, 1)}
+	return &routerTestRoom{fakeRoom: fakeRoom{attachment: Attachment{AuthorityEpoch: 1, NativeSubject: subject, MemberID: codexRouterMember(subject)}}, fenced: make(chan struct{}), pushStarted: make(chan struct{}, 1)}
 }
 func (room *routerTestRoom) startPush() error {
 	room.pushMu.Lock()
@@ -504,7 +517,7 @@ func TestRouterHookIsPresentationOnlyAndJoinIsExplicit(t *testing.T) {
 	}, func(context.Context, string, string) (localroom.JoinResult, error) {
 		joins++
 		enrolled = true
-		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: room.attachment.MemberID, EnrollmentRevision: 1}, nil
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: room.attachment.MemberID, EnrollmentRevision: 1}, nil
 	})
 	routerTestCleanup(t, router)
 	client := connectRouterMCP(t, router)
@@ -678,7 +691,7 @@ func TestRouterCompletedCleanupFailureDoesNotGateNewPush(t *testing.T) {
 		}
 	}
 	router.enroll = func(context.Context, string, string) (localroom.JoinResult, error) {
-		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: b.Attachment().MemberID}, nil
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: b.Attachment().MemberID}, nil
 	}
 	_, joined, err := router.join(context.Background(), routerRequest(secondRouterThread), connectorchat.JoinRequest{IdempotencyKey: "repeat"})
 	if err != nil || joined.AttachmentCleanup != "" {
@@ -706,7 +719,7 @@ func TestRouterDelayedCleanupIsReportedOnceByJoin(t *testing.T) {
 		}
 		return b2, nil
 	}, func(context.Context, string, string) (localroom.JoinResult, error) {
-		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: b.Attachment().MemberID}, nil
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: b.Attachment().MemberID}, nil
 	})
 	routerTestCleanup(t, router)
 	t.Cleanup(func() {
@@ -763,7 +776,7 @@ func TestRouterPullOnlyJoinAndSendKeepTheirOutcomeDespiteCleanupFailure(t *testi
 		}
 		return b2, nil
 	}, func(context.Context, string, string) (localroom.JoinResult, error) {
-		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: b.Attachment().MemberID}, nil
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: b.Attachment().MemberID}, nil
 	})
 	routerTestCleanup(t, router)
 	t.Cleanup(func() {
@@ -916,7 +929,7 @@ func TestRouterCloseCancelsJoinAndPreservesCommittedEnrollment(t *testing.T) {
 		case <-ctx.Done():
 		case <-release:
 		}
-		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: "mem", EnrollmentRevision: 1}, nil
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: codexRouterMember(testThreadID), EnrollmentRevision: 1}, nil
 	})
 	routerTestCleanup(t, router)
 	t.Cleanup(func() { close(release) })
@@ -934,7 +947,7 @@ func TestRouterCloseCancelsJoinAndPreservesCommittedEnrollment(t *testing.T) {
 	if err := router.Close(closeCtx); err != nil {
 		t.Fatal(err)
 	}
-	if value := routerAwait(t, done); value.Outcome != "joined_offline" || value.MemberID != "mem" {
+	if value := routerAwait(t, done); value.Outcome != "joined_offline" || value.MemberID != codexRouterMember(testThreadID) {
 		t.Fatalf("committed join misreported: %+v", value)
 	}
 	if _, _, err := router.join(context.Background(), routerRequest(testThreadID), connectorchat.JoinRequest{IdempotencyKey: "other"}); !errors.Is(err, errCodexRouterClosed) {
@@ -1119,7 +1132,7 @@ func TestRouterTerminalFenceStopsAttachmentAndIsNotReused(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if _, _, err := router.status(context.Background(), routerRequest(testThreadID), statusInput{}); !errors.Is(err, localroom.ErrMemberDismissed) || !strings.Contains(err.Error(), "operator restore") {
+	if _, _, err := router.status(context.Background(), routerRequest(testThreadID), statusInput{}); !errors.Is(err, localroom.ErrMemberDismissed) || !strings.Contains(err.Error(), connectorchat.DismissedMembershipHint) {
 		t.Fatalf("terminal cause/hint lost: %v", err)
 	}
 	if err := router.Close(context.Background()); err != nil {
@@ -1131,7 +1144,7 @@ func TestRouterTerminalFenceStopsAttachmentAndIsNotReused(t *testing.T) {
 }
 
 func TestRouterJoinRefusalNeverAttachesAndFirstAckHasContext(t *testing.T) {
-	for _, outcome := range []localroom.JoinOutcome{localroom.JoinDismissedSinceJoin, localroom.JoinManagedOwned} {
+	for _, outcome := range []localroom.JoinOutcome{localroom.JoinDismissed, localroom.JoinRefusedDismissed, localroom.JoinManagedOwned} {
 		t.Run(string(outcome), func(t *testing.T) {
 			factories := 0
 			router := newBYOCRouter(context.Background(), nil, func(context.Context, context.Context, string) (pushRoom, error) {
@@ -1151,7 +1164,7 @@ func TestRouterJoinRefusalNeverAttachesAndFirstAckHasContext(t *testing.T) {
 	initial := []Instruction{{ChannelID: "chn", Text: "first ack", Revision: 1}}
 	a.attachment.Instructions, a.updates = initial, initial
 	router := newBYOCRouter(context.Background(), nil, func(context.Context, context.Context, string) (pushRoom, error) { return a, nil }, func(context.Context, string, string) (localroom.JoinResult, error) {
-		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: a.attachment.MemberID}, nil
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: a.attachment.MemberID}, nil
 	})
 	routerTestCleanup(t, router)
 	if _, _, err := router.join(context.Background(), routerRequest(testThreadID), connectorchat.JoinRequest{IdempotencyKey: "join"}); err != nil {
@@ -1171,7 +1184,7 @@ func TestRouterWrongJoinMemberCannotSelectOrPush(t *testing.T) {
 		}
 		return b, nil
 	}, func(context.Context, string, string) (localroom.JoinResult, error) {
-		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: "mem_wrong", EnrollmentRevision: 1}, nil
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: codexRouterMember("wrong"), EnrollmentRevision: 1}, nil
 	})
 	routerTestCleanup(t, router)
 	if _, _, err := router.status(context.Background(), routerRequest(testThreadID), statusInput{}); err != nil {
@@ -1195,7 +1208,7 @@ func TestRouterWrongJoinMemberCannotSelectOrPush(t *testing.T) {
 func TestRouterJoinSchemaAndNullSubjectCrossCheck(t *testing.T) {
 	a := newRouterTestRoom(testThreadID)
 	router := newBYOCRouter(context.Background(), nil, func(context.Context, context.Context, string) (pushRoom, error) { return a, nil }, func(context.Context, string, string) (localroom.JoinResult, error) {
-		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: a.attachment.MemberID}, nil
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: a.attachment.MemberID}, nil
 	})
 	routerTestCleanup(t, router)
 	client := connectRouterMCP(t, router)
@@ -1203,6 +1216,7 @@ func TestRouterJoinSchemaAndNullSubjectCrossCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	connectortest.AssertToolSurface(t, list.Tools, "attach", "join")
 	for _, tool := range list.Tools {
 		schema := tool.InputSchema.(map[string]any)
 		properties, _ := schema["properties"].(map[string]any) // empty-input tools omit properties

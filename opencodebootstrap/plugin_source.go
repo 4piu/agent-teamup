@@ -40,6 +40,9 @@ export default {
     const projectRoot = ctx.location.project.canonical;
 
     const bridges = new Map();
+	// Host-owned state survives every ensureBridge child replacement.
+	const memberships = new Map();
+	const childGenerations = new Map();
 	const managedContexts = new Map();
     const drainingSessions = new Set();
     const nativeDeliveries = new Map();
@@ -52,6 +55,8 @@ export default {
     class Bridge {
       constructor(sessionID) {
         this.sessionID = sessionID;
+		this.generation = (childGenerations.get(sessionID) ?? 0) + 1;
+		childGenerations.set(sessionID, this.generation);
         this.pending = new Map();
         this.waiters = new Map();
         this.sequence = 0;
@@ -88,7 +93,8 @@ export default {
         this.write({
           version: 1,
           kind: "hello",
-          payload: { session_id: sessionID, project_root: projectRoot, plugin_pid: process.pid, expected_room_id: expectedTeamupRoomID },
+          payload: { session_id: sessionID, project_root: projectRoot, plugin_pid: process.pid, expected_room_id: expectedTeamupRoomID,
+			child_generation: this.generation, ...(managerToken ? {} : { pinned_member: memberships.get(sessionID) }) },
         });
       }
 
@@ -161,6 +167,25 @@ export default {
             this.deliveryTimer.unref();
             continue;
           }
+		  if (this.readyState && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
+			  frame.version === 1 && frame.kind === "event" && frame.method === "bridge.membership") {
+			const value = frame.payload;
+			if (!hasExactKeys(value, ["child_generation", "pinned_member", "fresh_join"]) ||
+				!Number.isSafeInteger(value.child_generation) || value.child_generation !== this.generation ||
+				typeof value.fresh_join !== "boolean" || !hasExactKeys(value.pinned_member, ["member_id", "authority_epoch"]) ||
+				!/^mem_[0123456789abcdefghjkmnpqrstvwxyz]{25}[048cgmrw]$/.test(value.pinned_member.member_id) ||
+				!Number.isSafeInteger(value.pinned_member.authority_epoch) || value.pinned_member.authority_epoch < 1 || managerToken) {
+			  this.stop(new Error("Teamup connector sent invalid membership evidence")); return;
+			}
+			// Old children cannot undo a fresh explicit join in the current child.
+			if (childGenerations.get(this.sessionID) !== this.generation) continue;
+			const old = memberships.get(this.sessionID), pin = value.pinned_member;
+			if (old && (old.member_id !== pin.member_id || old.authority_epoch !== pin.authority_epoch) && !value.fresh_join) {
+			  this.stop(new Error("Teamup membership changed without a fresh explicit join")); return;
+			}
+			memberships.set(this.sessionID, { ...pin });
+			continue;
+		  }
           if (this.readyState && frame?.version === 1 && frame?.kind === "response" && typeof frame.id === "string" && this.pending.has(frame.id)) {
             const pending = this.pending.get(frame.id);
             this.pending.delete(frame.id);
@@ -577,6 +602,7 @@ export default {
       add("inbox", "Read messages explicitly addressed to this member; acknowledge after processing.", object({ after_sequence: integer, at_or_before_sequence: integer, limit: { type: "integer", minimum: 1, maximum: 100 } }));
       add("send", "Send a Teamup message with explicit channel and recipients. Reuse idempotency_key after an uncertain result.", object(send, ["idempotency_key", "channel_id", "recipient_member_ids", "text"]));
       add("acknowledge", "Advance this member's addressed-inbox cursor through a processed durable sequence.", object({ through_sequence: integer }, ["through_sequence"]));
+	  add("leave", "Permanently leave Teamup as this membership. Lost responses are unconfirmed.", object({ idempotency_key: { type: "string", pattern: "^[A-Za-z0-9._~-]{1,128}$" } }, ["idempotency_key"]));
     }));
 
     return async () => {

@@ -23,7 +23,7 @@ func copilotEnrollmentHint(err error) error {
 	case errors.Is(err, localroom.ErrNotEnrolled):
 		return fmt.Errorf("this Copilot conversation has not joined Teamup; call teamup_join with a caller-chosen idempotency_key (reinstall the extension if that tool is missing): %w", err)
 	case errors.Is(err, localroom.ErrMemberDismissed):
-		return fmt.Errorf("this member was dismissed; use a new explicit teamup_join intent or an operator restore of earlier opt-in: %w", err)
+		return fmt.Errorf("%s: %w", connectorchat.DismissedMembershipHint, err)
 	case errors.Is(err, localroom.ErrManagedOwned):
 		return fmt.Errorf("this conversation is service-managed; BYOC cannot take it over: %w", err)
 	default:

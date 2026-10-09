@@ -24,9 +24,13 @@ type ToolHandlers struct {
 	Inbox        func(context.Context, *mcp.CallToolRequest, InboxRequest) (*mcp.CallToolResult, any, error)
 	Send         func(context.Context, *mcp.CallToolRequest, SendRequest) (*mcp.CallToolResult, any, error)
 	Acknowledge  func(context.Context, *mcp.CallToolRequest, AcknowledgeInput) (*mcp.CallToolResult, any, error)
+	Leave        func(context.Context, *mcp.CallToolRequest, LeaveInput) (*mcp.CallToolResult, any, error)
 }
 
 func AddTools(server *mcp.Server, handlers ToolHandlers) {
+	if handlers.Leave != nil {
+		mcp.AddTool(server, &mcp.Tool{Name: "leave", Description: LeaveDescription}, handlers.Leave)
+	}
 	mcp.AddTool(server, &mcp.Tool{Name: "room_snapshot", Description: "List current Teamup members, channels, channel cohorts and instructions, presence, and this caller's inbox cursor."}, handlers.RoomSnapshot)
 	mcp.AddTool(server, &mcp.Tool{Name: "history", Description: "Read bounded Teamup room history. All members may read all channels; channel organizes role and topic context."}, handlers.History)
 	mcp.AddTool(server, &mcp.Tool{Name: "inbox", Description: "Read messages explicitly addressed to this Teamup member. Use acknowledge after processing them."}, handlers.Inbox)

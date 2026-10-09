@@ -27,7 +27,7 @@ func (transport *instructionTransport) RoundTrip(request *http.Request) (*http.R
 	var value any = map[string]any{}
 	switch {
 	case request.Method == http.MethodGet && request.URL.Path == "/v1/snapshot":
-		value = map[string]any{"through_sequence": 1, "send_wait_timeout_ms": 1000, "cohorts": []map[string]any{{"channel_id": "chn_global", "member_ids": []string{"mem_copilot"}}}, "instructions": transport.instructions}
+		value = map[string]any{"through_sequence": 1, "send_wait_timeout_ms": 1000, "cohorts": []map[string]any{{"channel_id": "chn_global", "member_ids": []string{"mem_00000000000000000000000008"}}}, "instructions": transport.instructions}
 	case request.Method == http.MethodPost && request.URL.Path == "/v1/messages":
 		if transport.failSend {
 			status, value = http.StatusBadRequest, map[string]any{"error": map[string]string{"code": "test_failure"}}
@@ -37,7 +37,7 @@ func (transport *instructionTransport) RoundTrip(request *http.Request) (*http.R
 				value.(map[string]any)["padding"] = transport.sendPadding
 			}
 		}
-	case request.Method == http.MethodPut && request.URL.Path == "/v1/members/mem_copilot/inbox-cursor":
+	case request.Method == http.MethodPut && request.URL.Path == "/v1/members/mem_00000000000000000000000008/inbox-cursor":
 		value = map[string]int{"through_sequence": 0}
 	case request.Method == http.MethodDelete && request.URL.Path == "/v1/session":
 		status = http.StatusNoContent
@@ -56,7 +56,7 @@ func instructionRoom() (*copilotRoom, *instructionTransport, []instruction) {
 	initial := []instruction{{ChannelID: "chn_global", Text: "Use exact evidence.", Revision: 1}}
 	transport := &instructionTransport{instructions: append([]instruction(nil), initial...)}
 	room := &copilotRoom{
-		attachment:          attachment{MemberID: "mem_copilot", ChannelIDs: []string{"chn_global"}, Instructions: append([]instruction(nil), initial...)},
+		attachment:          attachment{MemberID: "mem_00000000000000000000000008", ChannelIDs: []string{"chn_global"}, Instructions: append([]instruction(nil), initial...)},
 		pendingInstructions: append([]instruction(nil), initial...),
 		session:             roomSession{client: &http.Client{Transport: transport}, handle: "fixture-handle", generation: 1},
 		cancel:              func() {},

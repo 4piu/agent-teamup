@@ -16,6 +16,24 @@ func (room *Room) Snapshot(ctx context.Context) (map[string]any, error) {
 	return room.getObject(ctx, "/v1/snapshot")
 }
 
+func (room *Room) Leave(ctx context.Context, input connectorchat.LeaveInput) (map[string]any, error) {
+	if err := room.closedErr(); err != nil {
+		return nil, err
+	}
+	current := room.currentSession()
+	if current.client == nil || current.handle == "" {
+		return nil, errors.New("Teamup agent session is disconnected")
+	}
+	ctx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
+	defer cancel()
+	a := room.Attachment()
+	return connectorchat.LeaveOnce(ctx, connectorchat.PinnedMember{MemberID: a.MemberID, AuthorityEpoch: a.AuthorityEpoch}, input,
+		func(ctx context.Context, body []byte, target *map[string]any) error {
+			return request(ctx, current.client, http.MethodPost, "/v1/session:leave", body, current.handle, nil, target)
+		},
+		func() { room.markFenced(ErrMemberDismissed) })
+}
+
 func (room *Room) History(ctx context.Context, input connectorchat.HistoryRequest, inbox bool) (map[string]any, error) {
 	var watermark *int64
 	if input.AfterSequence == nil && input.AtOrBeforeSequence == nil {

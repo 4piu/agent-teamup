@@ -24,7 +24,7 @@ func TestRetiredReplyReturnsReinstallErrorWithoutRoomUse(t *testing.T) {
 }
 
 func TestBridgeFrameRoundTrip(t *testing.T) {
-	hello, err := json.Marshal(Hello{
+	hello, err := json.Marshal(Hello{ChildGeneration: 1,
 		SessionID: testCopilotSession, ProjectRoot: "/tmp/teamup-project", ExtensionPID: 42,
 		ExpectedRoomID: "prj_00000000000000000000000000",
 	})
@@ -184,7 +184,7 @@ func TestDecodePayloadIsStrict(t *testing.T) {
 func TestRunBridgeRejectsHelloProjectMismatch(t *testing.T) {
 	var input bytes.Buffer
 	inputEncoder := NewEncoder(&input)
-	helloPayload, _ := json.Marshal(Hello{
+	helloPayload, _ := json.Marshal(Hello{ChildGeneration: 1,
 		SessionID: testCopilotSession, ProjectRoot: "/tmp/teamup-project", ExtensionPID: 42,
 		ExpectedRoomID: "prj_00000000000000000000000000",
 	})
@@ -210,7 +210,7 @@ func TestRunBridgeRejectsNonParentLauncher(t *testing.T) {
 		t.Fatal(err)
 	}
 	var input bytes.Buffer
-	payload, _ := json.Marshal(Hello{
+	payload, _ := json.Marshal(Hello{ChildGeneration: 1,
 		SessionID: testCopilotSession, ProjectRoot: root, ExtensionPID: os.Getppid() + 1,
 		ExpectedRoomID: "prj_00000000000000000000000000",
 	})
@@ -248,7 +248,7 @@ func TestRunBridgeRejectsIdentityConflictAndUnexpectedFrames(t *testing.T) {
 }
 
 func TestRunBridgeEOFAndCancellation(t *testing.T) {
-	helloPayload, _ := json.Marshal(Hello{
+	helloPayload, _ := json.Marshal(Hello{ChildGeneration: 1,
 		SessionID: testCopilotSession, ProjectRoot: "/tmp/teamup-project", ExtensionPID: 42,
 		ExpectedRoomID: "prj_00000000000000000000000000",
 	})

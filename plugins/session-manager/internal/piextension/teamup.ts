@@ -21,7 +21,12 @@ type Frame = {
 	summary?: string;
 	member_id?: string;
 	native_subject?: string;
+	child_generation?: number;
+	pinned_member?: { member_id: string; authority_epoch: number };
+	fresh_join?: boolean;
 };
+
+type MembershipOwner = { generation: number; pin?: { member_id: string; authority_epoch: number } };
 
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void };
 
@@ -36,8 +41,10 @@ class TeamupConnection {
 	private readonly ready: Promise<Frame>;
 	private readySeen = false;
 	private closed = false;
+	private readonly generation: number;
 
-	constructor(private readonly pi: ExtensionAPI, executable: string, cwd: string, sessionID: string) {
+	constructor(private readonly pi: ExtensionAPI, executable: string, cwd: string, sessionID: string, private readonly membership: MembershipOwner) {
+		this.generation = ++membership.generation;
 		this.ready = new Promise<Frame>((resolve, reject) => {
 			this.readyResolve = resolve;
 			this.readyReject = reject;
@@ -52,6 +59,7 @@ class TeamupConnection {
 		this.child.stderr.resume();
 		this.child.once("error", (error) => this.fail(error));
 		this.child.once("exit", (code, signal) => this.fail(new Error(`Teamup connector stopped (${code ?? signal ?? "unknown"})`)));
+		this.write({ kind: "hello", native_subject: sessionID, child_generation: this.generation, pinned_member: membership.pin });
 	}
 
 	async start(sessionID: string): Promise<string> {
@@ -116,6 +124,18 @@ class TeamupConnection {
 	}
 
 	private handle(frame: Frame): void {
+		if (frame.kind === "membership") {
+			if (this.membership.generation !== this.generation) return;
+			const pin = frame.pinned_member;
+			if (frame.child_generation !== this.generation || !pin || typeof pin.member_id !== "string" ||
+				!/^mem_[0123456789abcdefghjkmnpqrstvwxyz]{25}[048cgmrw]$/.test(pin.member_id) ||
+				!Number.isSafeInteger(pin.authority_epoch) || pin.authority_epoch < 1 ||
+				(frame.fresh_join !== undefined && typeof frame.fresh_join !== "boolean")) return this.fail(new Error("Invalid Teamup membership evidence"));
+			const old = this.membership.pin;
+			if (old && (old.member_id !== pin.member_id || old.authority_epoch !== pin.authority_epoch) && frame.fresh_join !== true) return this.fail(new Error("Teamup membership changed without a fresh explicit join"));
+			this.membership.pin = { ...pin };
+			return;
+		}
 		if (frame.kind === "ready") {
 			if (this.readySeen) return this.fail(new Error("Teamup connector returned duplicate readiness"));
 			this.readySeen = true;
@@ -200,6 +220,7 @@ const sendFields = {
 
 export default function teamup(pi: ExtensionAPI) {
 	let connection: TeamupConnection | undefined;
+	const memberships = new Map<string, MembershipOwner>();
 
 	const register = (name: string, description: string, parameters: TSchema) => {
 		pi.registerTool(defineTool({
@@ -230,13 +251,16 @@ export default function teamup(pi: ExtensionAPI) {
 	register("inbox", "Read messages explicitly addressed to this member.", Type.Object(page, { additionalProperties: false }));
 	register("send", "Send a normal or priority Teamup message with explicit channel and recipients.", Type.Object(sendFields, { additionalProperties: false }));
 	register("acknowledge", "Advance this member's addressed-inbox cursor.", Type.Object({ through_sequence: Type.Integer({ minimum: 0 }) }, { additionalProperties: false }));
+	register("leave", "Permanently leave Teamup as this membership. Lost responses are unconfirmed.", Type.Object({idempotency_key:Type.String({pattern:"^[A-Za-z0-9._~-]{1,128}$"})}, {additionalProperties:false}));
 
 	pi.on("session_start", async (_event, ctx) => {
 		if (connection) await connection.close();
 		const sessionID = ctx.sessionManager.getSessionId();
 		const executable = process.env.TEAMUP_PI_TEAMUP_BINARY ?? "";
 		if (!SESSION_ID.test(sessionID) || !path.isAbsolute(executable)) throw new Error("Teamup Pi extension requires an exact session ID and absolute Teamup executable");
-		const next = new TeamupConnection(pi, executable, ctx.cwd, sessionID);
+		let membership = memberships.get(sessionID);
+		if (!membership) { membership = { generation: 0 }; memberships.set(sessionID, membership); }
+		const next = new TeamupConnection(pi, executable, ctx.cwd, sessionID, membership);
 		await next.start(sessionID);
 		connection = next;
 	});

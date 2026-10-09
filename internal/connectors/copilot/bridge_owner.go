@@ -19,6 +19,8 @@ type bridgeOwner struct {
 	ctx                 context.Context
 	cancel              context.CancelFunc
 	hello               Hello
+	pins                *connectorchat.PinOwner
+	onPin               func(connectorchat.PinnedMember, bool) error
 	gate                chan struct{}
 	closed              bool
 	active              *bridgeAttachment
@@ -49,7 +51,8 @@ type bridgeAttachment struct {
 
 func newBridgeOwner(parent context.Context, hello Hello) *bridgeOwner {
 	ctx, cancel := context.WithCancel(parent)
-	o := &bridgeOwner{ctx: ctx, cancel: cancel, hello: hello, gate: make(chan struct{}, 1), drained: make(chan struct{})}
+	pins, _ := connectorchat.NewPinOwner(connectorchat.PinnedMemberFromContext(parent))
+	o := &bridgeOwner{ctx: ctx, cancel: cancel, hello: hello, pins: pins, gate: make(chan struct{}, 1), drained: make(chan struct{})}
 	o.factory = func(setup, lifetime context.Context) (*copilotRoom, error) {
 		return newCopilotRoomWithSetup(lifetime, setup, hello.ProjectRoot, hello.SessionID, hello.ExpectedRoomID)
 	}
@@ -124,21 +127,36 @@ func (o *bridgeOwner) attachLocked(ctx context.Context) (*bridgeAttachment, erro
 		}
 		o.retireLocked(a)
 	}
-	if o.refusal != nil && time.Now().Before(o.refusalUntil) {
+	if o.refusal != nil && (o.refusalUntil.IsZero() || time.Now().Before(o.refusalUntil)) {
 		err := o.refusal
 		o.mu.Unlock()
 		return nil, err
 	}
 	o.mu.Unlock()
-	room, err := o.factory(ctx, o.ctx)
+	lifetime := connectorchat.WithPinOwner(o.ctx, o.pins)
+	room, err := o.factory(ctx, lifetime)
+	if err == nil && room != nil {
+		value := room.Attachment()
+		if value.NativeSubject != o.hello.SessionID {
+			err = errors.New("Copilot setup returned a mismatched native subject")
+		} else {
+			err = connectorchat.ObservePinnedAttachment(lifetime, connectorchat.PinnedMember{MemberID: value.MemberID, AuthorityEpoch: value.AuthorityEpoch})
+			if err == nil && o.onPin != nil {
+				err = o.onPin(connectorchat.PinnedMember{MemberID: value.MemberID, AuthorityEpoch: value.AuthorityEpoch}, false)
+			}
+		}
+	}
 	if err != nil {
 		if room != nil {
 			err = errors.Join(err, room.Close(context.Background()))
 		}
 		o.mu.Lock()
-		if !o.closed && isEnrollmentRefusal(err) {
+		if !o.closed && (isEnrollmentRefusal(err) || errors.Is(err, connectorchat.ErrPinConflict)) {
 			o.refusal = copilotEnrollmentHint(err)
 			o.refusalUntil = time.Now().Add(30 * time.Second)
+			if errors.Is(err, localroom.ErrMemberDismissed) || errors.Is(err, connectorchat.ErrPinConflict) {
+				o.refusalUntil = time.Time{}
+			}
 		}
 		o.mu.Unlock()
 		return nil, copilotEnrollmentHint(err)
@@ -197,6 +215,9 @@ func (o *bridgeOwner) retireLocked(a *bridgeAttachment) {
 	if cause := a.room.TerminalCause(); cause != nil {
 		o.refusal = copilotEnrollmentHint(cause)
 		o.refusalUntil = time.Now().Add(30 * time.Second)
+		if errors.Is(cause, localroom.ErrMemberDismissed) {
+			o.refusalUntil = time.Time{}
+		}
 	}
 	close(a.stop)
 	o.retired = append(o.retired, a)
@@ -246,19 +267,38 @@ func (o *bridgeOwner) join(ctx context.Context, payload json.RawMessage) (any, e
 	if err != nil {
 		return nil, err
 	}
-	value := map[string]any{"outcome": string(joined.Outcome), "member_id": joined.MemberID, "enrollment_revision": joined.EnrollmentRevision, "replayed": joined.Replayed}
+	value := map[string]any{"outcome": string(joined.Outcome), "member_id": joined.MemberID, "authority_epoch": joined.AuthorityEpoch, "enrollment_revision": joined.EnrollmentRevision, "replayed": joined.Replayed}
 	if joined.Outcome != localroom.JoinEnrolled {
 		return value, nil
 	}
 	value["outcome"] = "joined_offline"
+	changed, err := o.pins.ApplyJoin(connectorchat.PinnedMember{MemberID: joined.MemberID, AuthorityEpoch: joined.AuthorityEpoch}, joined.Replayed)
+	if err != nil {
+		return nil, err
+	}
 	o.mu.Lock()
-	o.refusal = nil
-	o.refusalUntil = time.Time{}
+	if changed {
+		if o.active != nil {
+			o.retireLocked(o.active)
+		}
+		o.currentInstructions, o.pendingInstructions = nil, nil
+		o.instructionsSeen, o.instructionsChanged = false, false
+	}
+	if !joined.Replayed {
+		o.refusal = nil
+		o.refusalUntil = time.Time{}
+	}
 	o.mu.Unlock()
+	if pin := o.pins.Pin(); pin != nil && o.onPin != nil {
+		if err := o.onPin(*pin, !joined.Replayed); err != nil {
+			o.cancel()
+			return nil, err
+		}
+	}
 	a, err := o.attachLocked(setup)
 	if err == nil {
 		defer a.operations.Done()
-		if a.room.Attachment().MemberID != joined.MemberID {
+		if got := a.room.Attachment(); got.MemberID != joined.MemberID || got.AuthorityEpoch != joined.AuthorityEpoch {
 			err = errors.New("joined Copilot member does not match its attachment")
 			o.mu.Lock()
 			o.retireLocked(a)
@@ -419,9 +459,14 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 		return dispatchBridgeOperation(ctx, a.room, a.state, method, payload)
 	}
 	switch method {
-	case "chat.status", "chat.instructions", "chat.snapshot", "chat.history", "chat.inbox", "chat.send_budget", "chat.send", "chat.acknowledge":
+	case "chat.status", "chat.instructions", "chat.snapshot", "chat.history", "chat.inbox", "chat.send_budget", "chat.send", "chat.acknowledge", "chat.leave":
 	default:
 		return nil, connectorchat.ErrUnsupportedToolMethod
+	}
+	if method == "chat.leave" {
+		if err := connectorchat.ValidateLeavePayload(payload); err != nil {
+			return nil, err
+		}
 	}
 	a, err := o.borrow(ctx)
 	if err != nil {

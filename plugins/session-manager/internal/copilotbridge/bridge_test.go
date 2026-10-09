@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -53,9 +54,10 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	}
 	defer session.Close()
 	listed, err := session.ListTools(context.Background(), nil)
-	if err != nil || len(listed.Tools) != 7 {
+	if err != nil || len(listed.Tools) != 8 {
 		t.Fatalf("listed tools=%+v err=%v", listed, err)
 	}
+	connectortest.AssertToolSurface(t, listed.Tools, "read_instructions")
 	for _, tool := range listed.Tools {
 		if tool.Name == "reply" {
 			t.Fatal("removed reply tool is listed")
@@ -124,11 +126,18 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 			t.Fatalf("send result=%+v err=%v", result, err)
 		}
 	}
+	for _, key := range []string{"", "leave-exact-key"} {
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "leave", Arguments: map[string]any{"idempotency_key": key}})
+		if err != nil || result == nil || result.IsError != (key == "") {
+			t.Fatalf("leave %q: %+v %v", key, result, err)
+		}
+	}
 	data, err := os.ReadFile(frames)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var targets []string
+	leaves := 0
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 		var frame streamFrame
 		if json.Unmarshal([]byte(line), &frame) != nil {
@@ -141,9 +150,18 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 			}
 			targets = append(targets, input.ReplyToMessageID)
 		}
+		if frame.Method == "leave" {
+			leaves++
+			if string(frame.Input) != `{"idempotency_key":"leave-exact-key"}` {
+				t.Fatalf("leave input=%s", frame.Input)
+			}
+		}
 	}
 	if len(targets) != 2 || targets[0] != "" || targets[1] != "msg_parent" {
 		t.Fatalf("forwarded targets=%v", targets)
+	}
+	if leaves != 1 {
+		t.Fatalf("leave forwarded %d times", leaves)
 	}
 	removed, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "reply", Arguments: map[string]any{}})
 	if err == nil && (removed == nil || !removed.IsError) {

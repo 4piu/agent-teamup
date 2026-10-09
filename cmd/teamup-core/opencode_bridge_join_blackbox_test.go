@@ -63,7 +63,7 @@ func startOpenCodeBridge(t *testing.T, harness *runtimeHarness, projectPath, ses
 		t.Fatal(err)
 	}
 	hello, _ := json.Marshal(map[string]any{"version": 1, "kind": "hello", "payload": map[string]any{
-		"session_id": sessionID, "project_root": root, "plugin_pid": os.Getpid(), "expected_room_id": roomID}})
+		"session_id": sessionID, "project_root": root, "plugin_pid": os.Getpid(), "expected_room_id": roomID, "child_generation": 1}})
 	bridge.write(string(hello))
 	ready := bridge.next()
 	if !strings.Contains(ready, `"bridge.ready"`) {

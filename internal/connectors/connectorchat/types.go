@@ -9,6 +9,7 @@ import "time"
 // Activity, room membership, delivery Pause, and controller mode are independent.
 type Member struct {
 	ID             string     `json:"id"`
+	AuthorityEpoch int64      `json:"authority_epoch"`
 	Kind           string     `json:"kind"`
 	DisplayName    string     `json:"display_name"`
 	Membership     string     `json:"membership"`
@@ -21,10 +22,11 @@ type Member struct {
 }
 
 type Attachment struct {
-	MemberID      string        `json:"member_id"`
-	NativeSubject string        `json:"native_subject"`
-	ChannelIDs    []string      `json:"channel_ids"`
-	Instructions  []Instruction `json:"instructions"`
+	AuthorityEpoch int64         `json:"authority_epoch"`
+	MemberID       string        `json:"member_id"`
+	NativeSubject  string        `json:"native_subject"`
+	ChannelIDs     []string      `json:"channel_ids"`
+	Instructions   []Instruction `json:"instructions"`
 }
 
 type Instruction struct {

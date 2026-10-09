@@ -80,12 +80,12 @@ func (r *persistentFakeRoom) UpdateStatus(_ context.Context, status localroom.Ag
 }
 
 func inputRoom(kind, priority string, count int) *persistentFakeRoom {
-	r := &persistentFakeRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_open", NativeSubject: testSessionID}}, generation: 1}
+	r := &persistentFakeRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_00000000000000000000000004", AuthorityEpoch: 1, NativeSubject: testSessionID}}, generation: 1}
 	r.started.Input = &connectorchat.DeliveryInput{ID: "inp_test", Kind: kind, Priority: priority, State: "executing", Revision: 2, DeliveryCount: count}
 	for i := 0; i < count; i++ {
 		delivery := connectorchat.DeliveryDocument{ID: fmt.Sprintf("del_%d", i+1), Priority: priority, State: "pending", Revision: 1}
 		r.pending = append(r.pending, delivery)
-		message := connectorchat.DeliveryMessage{ID: fmt.Sprintf("msg_%d", i+1), SenderMemberID: "mem_sender", ChannelID: "chn_global", Priority: priority, RecipientIDs: []string{"mem_open"}, CreatedAt: time.Date(2026, 10, 2, 0, 0, i, 0, time.UTC)}
+		message := connectorchat.DeliveryMessage{ID: fmt.Sprintf("msg_%d", i+1), SenderMemberID: "mem_sender", ChannelID: "chn_global", Priority: priority, RecipientIDs: []string{"mem_00000000000000000000000004"}, CreatedAt: time.Date(2026, 10, 2, 0, 0, i, 0, time.UTC)}
 		message.Content.Format, message.Content.Text = "text/plain", fmt.Sprintf("original message %d", i+1)
 		r.items = append(r.items, connectorchat.InputMessage{Index: int64(i + 1), DeliveryID: delivery.ID, Message: message})
 	}
@@ -97,9 +97,9 @@ func TestRunBridgeBindsExactPluginIdentityAndServesPersistentTools(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"plugin_pid":%d}}`, testSessionID, root, os.Getppid())
+	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"plugin_pid":%d,"child_generation":1}}`, testSessionID, root, os.Getppid())
 	input := strings.NewReader(hello + "\n" + `{"version":1,"kind":"request","id":"identity","method":"bridge.identity","payload":{}}` + "\n" + `{"version":1,"kind":"request","id":"status","method":"chat.status","payload":{}}` + "\n" + `{"version":1,"kind":"goodbye"}` + "\n")
-	r := &persistentFakeRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_open", NativeSubject: testSessionID}}}
+	r := &persistentFakeRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_00000000000000000000000004", AuthorityEpoch: 7, NativeSubject: testSessionID}}}
 	var out bytes.Buffer
 	err = runBridge(context.Background(), input, &out, func(_ context.Context, subject, _ string) (persistentRoom, error) {
 		if subject != testSessionID {
@@ -133,8 +133,11 @@ func TestRunBridgeBindsExactPluginIdentityAndServesPersistentTools(t *testing.T)
 		}
 		results[frame.ID] = result
 	}
-	if results["identity"]["native_subject"] != testSessionID || results["status"]["member_id"] != "mem_open" {
+	if results["identity"]["native_subject"] != testSessionID || results["status"]["member_id"] != "mem_00000000000000000000000004" {
 		t.Fatalf("results=%+v", results)
+	}
+	if results["identity"]["authority_epoch"] != float64(r.attachment.AuthorityEpoch) {
+		t.Fatalf("identity lost epoch: %+v", results["identity"])
 	}
 	if _, exists := results["status"]["delivery_methods"]; exists {
 		t.Fatal("sender-facing native selector leaked")
@@ -146,7 +149,7 @@ func TestRunBridgeRejectsWrongLauncher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"plugin_pid":%d}}`, testSessionID, root, os.Getppid()+1)
+	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"plugin_pid":%d,"child_generation":1}}`, testSessionID, root, os.Getppid()+1)
 	err = runBridge(context.Background(), strings.NewReader(hello+"\n"), io.Discard, func(context.Context, string, string) (persistentRoom, error) {
 		t.Fatal("factory called")
 		return nil, nil

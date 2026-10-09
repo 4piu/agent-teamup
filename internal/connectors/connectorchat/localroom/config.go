@@ -23,6 +23,7 @@ type Options struct {
 	Profile           connectorchat.Profile
 	Subject           string
 	ManagedContext    *connectorchat.ManagedContext
+	PinnedMember      *connectorchat.PinnedMember
 	ExpectedRoomID    string
 	NativeSupport     connectorchat.NativeSupport
 	InitialStatus     AgentStatus
@@ -54,12 +55,16 @@ func (status AgentStatus) validate() error {
 	return nil
 }
 func (options *Options) normalize() error {
+	if options.PinnedMember != nil {
+		pin := *options.PinnedMember
+		options.PinnedMember = &pin
+	}
 	if options.ExpectedRoomID != "" {
 		if err := identity.Validate(options.ExpectedRoomID, "prj"); err != nil {
 			return errors.New("invalid expected Teamup room ID")
 		}
 	}
-	if _, err := connectorchat.BootstrapBody(options.Profile, options.Subject); err != nil {
+	if _, err := connectorchat.BootstrapBodyWithAuthority(options.Profile, options.Subject, options.ManagedContext, options.PinnedMember); err != nil {
 		return err
 	}
 	if options.InitialStatus.Status == "" {

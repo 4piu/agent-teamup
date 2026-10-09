@@ -177,7 +177,7 @@ func TestOrdinaryCallFencesOnTerminalReattach(t *testing.T) {
 
 func TestEnrollPostsOneJoinAndReturnsNoSession(t *testing.T) {
 	server := &fakeServer{answer: func(*http.Request, string) (*http.Response, error) {
-		return responseWith(http.StatusOK, `{"outcome":"enrolled","replayed":false,"member":{"id":"mem_joined"},"enrollment_revision":1}`), nil
+		return responseWith(http.StatusOK, `{"outcome":"enrolled","replayed":false,"member":{"authority_epoch":1,"id":"mem_joined"},"enrollment_revision":1}`), nil
 	}}
 	useConnect(t, func(context.Context, Options) (*http.Client, error) { return server.client(), nil })
 	result, err := Enroll(context.Background(), testOptions(), "join-1")
@@ -197,14 +197,14 @@ func TestEnrollPostsOneJoinAndReturnsNoSession(t *testing.T) {
 }
 
 func TestEnrollReportsOutcomesAndRejectsBadInput(t *testing.T) {
-	answer := `{"outcome":"dismissed_since_join","replayed":true,"member":{"id":"mem_joined"},"enrollment_revision":2}`
+	answer := `{"outcome":"dismissed","replayed":true,"member":{"authority_epoch":1,"id":"mem_joined"},"enrollment_revision":2}`
 	server := &fakeServer{answer: func(*http.Request, string) (*http.Response, error) { return responseWith(http.StatusOK, answer), nil }}
 	connects := 0
 	useConnect(t, func(context.Context, Options) (*http.Client, error) { connects++; return server.client(), nil })
-	if result, err := Enroll(context.Background(), testOptions(), "join-1"); err != nil || result.Outcome != JoinDismissedSinceJoin || !result.Replayed {
+	if result, err := Enroll(context.Background(), testOptions(), "join-1"); err != nil || result.Outcome != JoinDismissed || !result.Replayed {
 		t.Fatalf("replay = %#v, %v", result, err)
 	}
-	answer = `{"outcome":"surprise","replayed":false,"member":{"id":"mem_joined"},"enrollment_revision":2}`
+	answer = `{"outcome":"surprise","replayed":false,"member":{"authority_epoch":1,"id":"mem_joined"},"enrollment_revision":2}`
 	if _, err := Enroll(context.Background(), testOptions(), "join-2"); err == nil {
 		t.Fatal("unknown outcome accepted")
 	}
@@ -228,6 +228,43 @@ func TestEnrollReportsOutcomesAndRejectsBadInput(t *testing.T) {
 	server.answer = func(*http.Request, string) (*http.Response, error) { return conflict("forbidden") }
 	if _, err := Enroll(context.Background(), testOptions(), "join-5"); APIErrorCode(err) != "forbidden" {
 		t.Fatalf("refused join = %v", err)
+	}
+}
+
+func TestEnrollFinalDismissalWireIsStrictAndNeverAttaches(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		outcome    JoinOutcome
+		valid      bool
+	}{
+		{"dismissed", `{"outcome":"dismissed","replayed":true,"member":{"authority_epoch":1,"id":"mem_old"},"enrollment_revision":2}`, JoinDismissed, true},
+		{"refused", `{"outcome":"refused_dismissed","replayed":false,"member":null,"enrollment_revision":null}`, JoinRefusedDismissed, true},
+		{"managed", `{"outcome":"managed_owned","replayed":false,"member":{"authority_epoch":1,"id":"mem_managed"},"enrollment_revision":0}`, JoinManagedOwned, true},
+		{"old_alias", `{"outcome":"dismissed_since_join","replayed":true,"member":{"authority_epoch":1,"id":"mem_old"},"enrollment_revision":2}`, "", false},
+		{"refused_with_member", `{"outcome":"refused_dismissed","replayed":false,"member":{"authority_epoch":1,"id":"mem_old"},"enrollment_revision":null}`, "", false},
+		{"refused_with_revision", `{"outcome":"refused_dismissed","replayed":false,"member":null,"enrollment_revision":1}`, "", false},
+		{"missing_member", `{"outcome":"refused_dismissed","replayed":false,"enrollment_revision":null}`, "", false},
+		{"missing_revision", `{"outcome":"refused_dismissed","replayed":false,"member":null}`, "", false},
+		{"missing_replayed", `{"outcome":"refused_dismissed","member":null,"enrollment_revision":null}`, "", false},
+		{"dismissed_without_member", `{"outcome":"dismissed","replayed":true,"member":null,"enrollment_revision":2}`, "", false},
+		{"enrolled_without_revision", `{"outcome":"enrolled","replayed":false,"member":{"authority_epoch":1,"id":"mem_new"},"enrollment_revision":null}`, "", false},
+		{"managed_without_member", `{"outcome":"managed_owned","replayed":false,"member":null,"enrollment_revision":0}`, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := &fakeServer{answer: func(*http.Request, string) (*http.Response, error) { return responseWith(http.StatusOK, tc.body), nil }}
+			useConnect(t, func(context.Context, Options) (*http.Client, error) { return server.client(), nil })
+			result, err := Enroll(context.Background(), testOptions(), "join-final")
+			if tc.valid {
+				if err != nil || result.Outcome != tc.outcome {
+					t.Fatalf("join=%+v err=%v", result, err)
+				}
+			} else if err == nil {
+				t.Fatalf("invalid wire accepted: %s", tc.body)
+			}
+			if seen := server.seen(); len(seen) != 1 || seen[0] != "POST /v1/sessions/agent:join " {
+				t.Fatalf("join performed attachment work: %v", seen)
+			}
+		})
 	}
 }
 
@@ -529,7 +566,7 @@ func TestOrdinaryCallReportsLateBootstrapDeletionFailure(t *testing.T) {
 	replacement := &fakeServer{answer: func(request *http.Request, _ string) (*http.Response, error) {
 		switch {
 		case request.Method == http.MethodPost && request.URL.Path == "/v1/sessions/agent":
-			return responseWith(http.StatusCreated, `{"session_handle":"ses_late","member":{"id":"mem_test"},"channel_ids":[],"instructions":[]}`), nil
+			return responseWith(http.StatusCreated, `{"session_handle":"ses_late","member":{"authority_epoch":1,"id":"mem_test"},"channel_ids":[],"instructions":[]}`), nil
 		case request.Method == http.MethodGet && request.URL.Path == "/v1/snapshot":
 			close(snapshotEntered)
 			<-releaseSnapshot

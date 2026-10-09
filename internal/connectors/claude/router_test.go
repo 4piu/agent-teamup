@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,10 +14,21 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
+	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const routerOtherSession = "223e4567-e89b-12d3-a456-426614174001"
+
+func claudeRouterMember(subject string) string {
+	sum := sha256.Sum256([]byte(subject))
+	id, err := identity.GenerateFrom("mem", bytes.NewReader(sum[:]))
+	if err != nil {
+		panic(err)
+	}
+	return id
+}
 
 // routerFixture serves rooms per subject; unenrolled subjects get not_enrolled.
 type routerFixture struct {
@@ -57,7 +69,7 @@ func (fixture *routerFixture) build(_ context.Context, subject string) (Room, er
 	if !fixture.enrolled[subject] {
 		return nil, fmt.Errorf("bootstrap: %w", localroom.ErrNotEnrolled)
 	}
-	room := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_" + subject[:8], NativeSubject: subject}, connected: true}
+	room := &fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}
 	fixture.rooms[subject] = append(fixture.rooms[subject], room)
 	return room, nil
 }
@@ -75,7 +87,7 @@ func (fixture *routerFixture) enroll(ctx context.Context, subject, key string) (
 	defer fixture.mu.Unlock()
 	fixture.enrolls = append(fixture.enrolls, subject+"/"+key)
 	fixture.enrolled[subject] = true
-	return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: "mem_" + subject[:8], EnrollmentRevision: 1}, nil
+	return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: claudeRouterMember(subject), EnrollmentRevision: 1}, nil
 }
 
 func (fixture *routerFixture) state(subject string) (builds int, rooms []*fakeRoom) {
@@ -305,20 +317,43 @@ func TestRouterClosedRefusesJoinBeforeEnrollment(t *testing.T) {
 	}
 }
 
+func TestRouterFinalDismissalJoinOutcomesNeverAttach(t *testing.T) {
+	for _, outcome := range []localroom.JoinOutcome{localroom.JoinDismissed, localroom.JoinRefusedDismissed, localroom.JoinManagedOwned} {
+		t.Run(string(outcome), func(t *testing.T) {
+			router, fixture := newRouterFixture(t)
+			router.enroll = func(context.Context, string, string) (localroom.JoinResult, error) {
+				return localroom.JoinResult{Outcome: outcome}, nil
+			}
+			_, result, err := router.join(context.Background(), nil, claudeJoinInput{SessionID: testSessionID, IdempotencyKey: "refused"})
+			builds, _ := fixture.state(testSessionID)
+			if err != nil || result.Outcome != string(outcome) || builds != 0 {
+				t.Fatalf("refused join attached: result=%+v builds=%d err=%v", result, builds, err)
+			}
+		})
+	}
+}
+
 // Close cancels an in-flight enrollment and waits for it.
 func TestRouterCloseCancelsAnInFlightJoin(t *testing.T) {
 	router, fixture := newRouterFixture(t)
 	entered := make(chan struct{})
+	cancelled := make(chan struct{})
+	enrollmentExited := make(chan struct{})
 	// release frees the enrollment on every exit, independently of the
 	// cancellation under test, so a broken cancel fails an assertion below
 	// rather than hanging cleanup.
 	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
 	fixture.mu.Lock()
 	fixture.enrollFn = func(ctx context.Context, _ string) error {
+		defer close(enrollmentExited)
 		close(entered)
 		select {
 		case <-ctx.Done():
+			close(cancelled)
+			<-release // Cancellation alone is deliberately not completion.
 			return ctx.Err()
 		case <-release:
 			return errors.New("released by test cleanup")
@@ -335,18 +370,44 @@ func TestRouterCloseCancelsAnInFlightJoin(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("join did not reach enrollment")
 	}
-	closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := router.Close(closeCtx); err != nil {
-		t.Fatalf("close = %v", err)
+	closed := make(chan error, 1)
+	go func() { closed <- router.Close(closeCtx) }()
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not cancel enrollment")
 	}
+	select {
+	case err := <-closed:
+		t.Fatalf("Close returned with enrollment still held: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	unblock()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("close = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not finish after enrollment was released")
+	}
+	select {
+	case <-enrollmentExited:
+	default:
+		t.Fatal("Close returned before enrollment completed")
+	}
+	// Router's WaitGroup finishes inside join. The caller's subsequent send
+	// has no happens-before relationship with Close returning, so wait for it
+	// boundedly instead of assuming the scheduler has already run the caller.
 	select {
 	case err := <-result:
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("cancelled join = %v", err)
 		}
-	default:
-		t.Fatal("Close returned before the in-flight join finished")
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled join caller did not return")
 	}
 	if fixture.enrollCount() != 0 {
 		t.Fatal("a cancelled enrollment was recorded")
@@ -370,7 +431,7 @@ func TestRouterPushFollowsTheCurrentConversationWithoutOverlap(t *testing.T) {
 			return nil, err
 		}
 		return NewBYOCConnectorWithSessionMessage(ctx, subject, func(context.Context, string) (Room, error) {
-			return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_" + subject[:8], NativeSubject: subject}, connected: true}, store: deliveryFixture()}, nil
+			return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, store: deliveryFixture()}, nil
 		}, driver)
 	})
 	pushCount := func(subject string) int {
@@ -453,6 +514,7 @@ func TestRouterToolsOverMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	connectortest.AssertToolSurface(t, tools.Tools, "join", "session_check", "session_event")
 	for _, tool := range tools.Tools {
 		if tool.Name == "session_check" || tool.Name == "session_event" {
 			continue
@@ -502,7 +564,7 @@ func TestRouterCloseWaitsForARetiredDrainingPump(t *testing.T) {
 			return nil, err
 		}
 		return NewBYOCConnectorWithSessionMessage(ctx, subject, func(context.Context, string) (Room, error) {
-			return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_" + subject[:8], NativeSubject: subject}, connected: true}, store: deliveryFixture()}, nil
+			return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, store: deliveryFixture()}, nil
 		}, driver)
 	})
 	connector, err := router.resolve(testSessionID)
@@ -628,7 +690,7 @@ func pushRouter(t *testing.T, router *Router, submitter TerminalSubmitter, roomF
 }
 
 func newDeliveryRoom(subject string) *deliveryRoom {
-	return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_" + subject[:8], NativeSubject: subject}, connected: true}, store: deliveryFixture()}
+	return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, store: deliveryFixture()}
 }
 
 func eventually(t *testing.T, what string, check func() bool) {

@@ -25,6 +25,8 @@ var (
 
 const maxSuppliedSubjectBytes = 128
 
+const DismissedMembershipHint = "this membership ended permanently; a fresh explicit join creates a new member only if the room allows dismissed conversations to rejoin"
+
 var joinKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,128}$`)
 
 // ValidateJoinKey checks a join intent key with the same pattern as core

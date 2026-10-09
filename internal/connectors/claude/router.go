@@ -46,7 +46,8 @@ type Router struct {
 	mu      sync.Mutex
 	closed  bool
 	current string
-	active  *Connector // the current conversation's attachment, if any
+	active  *Connector                         // the current conversation's attachment, if any
+	pins    map[string]*connectorchat.PinOwner // survives A → B → A and child teardown; never evict pins in-process
 	// retirements the router has started; a new native pump never starts
 	// while any is unfinished. Completed ones are dropped unless cleanup
 	// failed, so Close keeps reporting that failure.
@@ -114,7 +115,7 @@ func NewRouter(ctx context.Context, startupSubject string, factory RoomFactory, 
 		return nil, errors.New("startup Claude session ID must be a canonical UUID")
 	}
 	routerCtx, cancel := context.WithCancel(ctx)
-	return &Router{ctx: routerCtx, cancel: cancel, factory: factory, enroll: enroll, current: startupSubject,
+	return &Router{ctx: routerCtx, cancel: cancel, factory: factory, enroll: enroll, current: startupSubject, pins: make(map[string]*connectorchat.PinOwner),
 		stopping:    func(err error) bool { return localroom.APIErrorCode(err) == "server_stopping" },
 		joinBackoff: func(attempt int) time.Duration { return time.Duration(attempt+1) * 250 * time.Millisecond }}, nil
 }
@@ -187,14 +188,20 @@ func (router *Router) resolve(sessionID string) (*Connector, error) {
 		return router.active, nil
 	}
 	var connector *Connector
+	owner := router.pins[subject]
+	if owner == nil {
+		owner, _ = connectorchat.NewPinOwner(nil)
+		router.pins[subject] = owner
+	}
+	childCtx := connectorchat.WithPinOwner(router.ctx, owner)
 	unfinished := router.pruneRetirementsLocked()
 	if router.push != nil {
 		if unfinished {
 			return nil, errDeliveryStopping
 		}
-		connector, err = router.push(router.ctx, subject)
+		connector, err = router.push(childCtx, subject)
 	} else {
-		connector, err = NewBYOCConnector(router.ctx, subject, router.factory)
+		connector, err = NewBYOCConnector(childCtx, subject, router.factory)
 	}
 	if err != nil {
 		return nil, err
@@ -267,6 +274,11 @@ type sessionAcknowledgeInput struct {
 	connectorchat.AcknowledgeInput
 }
 
+type sessionLeaveInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest Teamup session_id context line"`
+	connectorchat.LeaveInput
+}
+
 // claudeJoinInput is the join input with session_id required, since Claude
 // does not supply conversation identity per call (#41836).
 type claudeJoinInput struct {
@@ -278,6 +290,7 @@ type joinOutput struct {
 	Outcome            string `json:"outcome"`
 	Replayed           bool   `json:"replayed"`
 	MemberID           string `json:"member_id,omitempty"`
+	AuthorityEpoch     int64  `json:"authority_epoch,omitempty"`
 	EnrollmentRevision int64  `json:"enrollment_revision,omitempty"`
 	Reason             string `json:"reason,omitempty"`
 }
@@ -286,6 +299,17 @@ func (router *Router) NewServer() *mcp.Server {
 	instructions := "Teamup is a local chatroom. Pass session_id on every Teamup tool call: use the value from the latest 'Teamup session_id' line in your context, or run `echo $CLAUDE_CODE_SESSION_ID`. A conversation must join once (join tool, or /teamup-join) before using the room. Current channel instructions arrive with your first Teamup tool result. Recipients and channel are explicit; messages have normal or priority intent."
 	server := mcp.NewServer(&mcp.Implementation{Name: "teamup-claude", Version: AdapterVersion}, &mcp.ServerOptions{Instructions: instructions, Capabilities: &mcp.ServerCapabilities{}})
 	mcp.AddTool(server, &mcp.Tool{Name: "join", Description: "Join this Claude conversation to the Teamup room once. session_id is your Claude session ID; idempotency_key is a new key for this join (reuse it only to retry the same join)."}, router.join)
+	mcp.AddTool(server, &mcp.Tool{Name: "leave", Description: connectorchat.LeaveDescription},
+		func(ctx context.Context, request *mcp.CallToolRequest, input sessionLeaveInput) (*mcp.CallToolResult, any, error) {
+			if err := connectorchat.ValidateJoinKey(input.IdempotencyKey); err != nil {
+				return nil, nil, err
+			}
+			connector, err := router.resolve(input.SessionID)
+			if err != nil {
+				return nil, nil, err
+			}
+			return connector.leave(ctx, request, input.LeaveInput)
+		})
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Report this Claude conversation's Teamup membership and connectivity."},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionInput) (*mcp.CallToolResult, statusOutput, error) {
 			connector, err := router.resolve(input.SessionID)
@@ -385,16 +409,40 @@ func (router *Router) join(ctx context.Context, _ *mcp.CallToolRequest, input cl
 	if err != nil {
 		return nil, joinOutput{}, err
 	}
-	output := joinOutput{Outcome: string(result.Outcome), Replayed: result.Replayed, MemberID: result.MemberID, EnrollmentRevision: result.EnrollmentRevision}
+	output := joinOutput{Outcome: string(result.Outcome), Replayed: result.Replayed, MemberID: result.MemberID, AuthorityEpoch: result.AuthorityEpoch, EnrollmentRevision: result.EnrollmentRevision}
 	if result.Outcome != localroom.JoinEnrolled {
 		return nil, output, nil
+	}
+	router.mu.Lock()
+	owner := router.pins[subject]
+	if owner == nil {
+		owner, _ = connectorchat.NewPinOwner(nil)
+		router.pins[subject] = owner
+	}
+	changed, pinErr := owner.ApplyJoin(connectorchat.PinnedMember{MemberID: result.MemberID, AuthorityEpoch: result.AuthorityEpoch}, result.Replayed)
+	var retired *retirement
+	if pinErr == nil && changed && subject == router.current && router.active != nil {
+		retired = router.retireLocked(router.active)
+		router.active = nil
+	}
+	router.mu.Unlock()
+	if pinErr != nil {
+		return nil, output, pinErr
+	}
+	if retired != nil {
+		if err := retired.wait(enrollCtx); err != nil {
+			output.Outcome, output.Reason = "joined_offline", err.Error()
+			return nil, output, nil
+		}
 	}
 	connector, err := router.resolve(subject)
 	if err != nil {
 		output.Outcome, output.Reason = "joined_offline", err.Error()
 		return nil, output, nil
 	}
-	connector.clearRefusal()
+	if !result.Replayed {
+		connector.clearRefusal()
+	}
 	if _, err := connector.readyBYOC(); err != nil {
 		output.Outcome, output.Reason = "joined_offline", err.Error()
 		return nil, output, nil

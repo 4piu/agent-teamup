@@ -90,7 +90,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 	}, connector.status)
 	connectorchat.AddTools(server, connectorchat.ToolHandlers{
 		RoomSnapshot: connector.roomSnapshot, History: connector.history, Inbox: connector.inbox,
-		Send: connector.send, Acknowledge: connector.acknowledge,
+		Send: connector.send, Acknowledge: connector.acknowledge, Leave: connector.leave,
 	})
 	return server
 }
@@ -101,11 +101,12 @@ type attachInput struct {
 }
 
 type attachOutput struct {
-	Attached      bool          `json:"attached"`
-	MemberID      string        `json:"member_id"`
-	NativeSubject string        `json:"native_subject"`
-	ChannelIDs    []string      `json:"channel_ids"`
-	Instructions  []Instruction `json:"instructions"`
+	Attached       bool          `json:"attached"`
+	MemberID       string        `json:"member_id"`
+	AuthorityEpoch int64         `json:"authority_epoch"`
+	NativeSubject  string        `json:"native_subject"`
+	ChannelIDs     []string      `json:"channel_ids"`
+	Instructions   []Instruction `json:"instructions"`
 }
 
 func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolRequest, input attachInput) (*mcp.CallToolResult, attachOutput, error) {
@@ -134,7 +135,7 @@ func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolReq
 	}
 	connector.markOnboarded()
 	return nil, attachOutput{
-		Attached: true, MemberID: attachment.MemberID, NativeSubject: attachment.NativeSubject,
+		Attached: true, MemberID: attachment.MemberID, AuthorityEpoch: attachment.AuthorityEpoch, NativeSubject: attachment.NativeSubject,
 		ChannelIDs:   append([]string(nil), attachment.ChannelIDs...),
 		Instructions: append([]Instruction(nil), attachment.Instructions...),
 	}, nil
@@ -146,6 +147,7 @@ type statusOutput struct {
 	Attached           bool          `json:"attached"`
 	Connected          bool          `json:"connected"`
 	MemberID           string        `json:"member_id,omitempty"`
+	AuthorityEpoch     int64         `json:"authority_epoch,omitempty"`
 	NativeSubject      string        `json:"native_subject,omitempty"`
 	InstructionUpdates []Instruction `json:"instruction_updates,omitempty"`
 }
@@ -168,7 +170,7 @@ func (connector *Connector) status(ctx context.Context, request *mcp.CallToolReq
 	updates := takeUpdates(room)
 	connector.markOnboarded()
 	return nil, statusOutput{
-		Attached: true, Connected: connected, MemberID: attachment.MemberID, NativeSubject: attachment.NativeSubject,
+		Attached: true, Connected: connected, MemberID: attachment.MemberID, AuthorityEpoch: attachment.AuthorityEpoch, NativeSubject: attachment.NativeSubject,
 		InstructionUpdates: updates,
 	}, nil
 }
