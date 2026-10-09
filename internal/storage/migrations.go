@@ -215,6 +215,7 @@ type rebuildFaults struct {
 	afterSQL  func()                                          // after the migration SQL, before the FK check
 	commit    func(ctx context.Context, conn *sql.Conn) error // replaces COMMIT
 	restoreFK func() error                                    // fails the FK restore
+	readBack  func() error                                    // fails the ambiguous-commit readback
 }
 
 type rebuildOutcome int
@@ -333,9 +334,15 @@ func finishRebuild(conn *sql.Conn, m migration, outcome rebuildOutcome, faults *
 	}
 	if outcome == rebuildCommitAmbiguous && len(errs) == 0 {
 		var recorded int
-		err := conn.QueryRowContext(ctx,
-			"SELECT count(*) FROM schema_migrations WHERE migration_number = ? AND checksum_sha256 = ?",
-			m.number, m.checksum[:]).Scan(&recorded)
+		var err error
+		if faults != nil && faults.readBack != nil {
+			err = faults.readBack()
+		}
+		if err == nil {
+			err = conn.QueryRowContext(ctx,
+				"SELECT count(*) FROM schema_migrations WHERE migration_number = ? AND checksum_sha256 = ?",
+				m.number, m.checksum[:]).Scan(&recorded)
+		}
 		switch {
 		case err != nil:
 			errs = append(errs, fmt.Errorf("cleanup: read commit outcome: %w", err))

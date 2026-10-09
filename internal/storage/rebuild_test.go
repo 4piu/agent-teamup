@@ -322,3 +322,35 @@ func assertRebuildCommittedOnce(t *testing.T, db *sql.DB) {
 	assertSingleInt(t, db, "SELECT count(*) FROM rb_runs", 1)
 	assertSingleInt(t, db, "SELECT count(*) FROM rb_child JOIN rb_parent ON rb_parent.id = rb_child.parent_id", 2)
 }
+
+// 1d, unreadable: a COMMIT error whose outcome cannot be read back is
+// reported as unknown, the connection is discarded, and reopen converges.
+func TestRebuildMigrationUnreadableCommitOutcomeIsUnknown(t *testing.T) {
+	base, withRebuild := rebuildFS(t, rebuildSQL("1"))
+	store, path := openRebuildFixture(t, base)
+	db := store.DB()
+	assertSingleInt(t, db, "SELECT 1", 1) // leave one idle connection in the pool
+	openBefore := db.Stats().OpenConnections
+
+	commitErr := errors.New("injected commit error")
+	readErr := errors.New("injected readback failure")
+	err := applyMigrations(context.Background(), db, withRebuild, time.Now, nil, &rebuildFaults{
+		commit:   func(context.Context, *sql.Conn) error { return commitErr },
+		readBack: func() error { return readErr },
+	})
+	if !errors.Is(err, ErrMigrationOutcomeUnknown) || !errors.Is(err, commitErr) || !errors.Is(err, readErr) {
+		t.Fatalf("applyMigrations error = %v, want an unknown outcome with both causes", err)
+	}
+	if got := db.Stats().OpenConnections; got != openBefore-1 {
+		t.Fatalf("open connections = %d, want %d: the connection was not discarded", got, openBefore-1)
+	}
+	assertPoolClean(t, db)
+	_ = store.Close()
+
+	store, err = OpenWithOptions(testProjectA, path, Options{Migrations: withRebuild})
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer store.Close()
+	assertRebuildCommittedOnce(t, store.DB())
+}

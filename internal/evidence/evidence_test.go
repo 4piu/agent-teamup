@@ -177,7 +177,7 @@ func TestResolveRejectsAndNeverCrossesAdmissions(t *testing.T) {
 	}
 
 	// Scope columns are immutable; progress columns are not.
-	for _, column := range append([]string{"invocation_id"}, ScopeColumns...) {
+	for _, column := range append([]string{"invocation_id"}, ScopeColumns()...) {
 		value := any("changed")
 		if column == "member_epoch" || column == "generation" {
 			value = 99
@@ -188,6 +188,11 @@ func TestResolveRejectsAndNeverCrossesAdmissions(t *testing.T) {
 		}
 	}
 	mustExec(t, db, "UPDATE invocations SET state = 'submitted' WHERE invocation_id = ?", sharedID)
+	columns := ScopeColumns()
+	columns[0] = "state"
+	if ScopeColumns()[0] != "member_id" {
+		t.Fatal("ScopeColumns exposes the package's slice")
+	}
 	if again, err := Resolve(ctx, db, invocationSecret, KindInvocation); err != nil || again.Scope != invocationGrant.Scope {
 		t.Fatalf("after a progress update = %+v, %v", again, err)
 	}

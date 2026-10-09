@@ -49,9 +49,12 @@ var sources = map[Kind]admissionSource{
 	KindCreator:    {table: "cleanup_creators", idColumn: "creator_id"},
 }
 
-// ScopeColumns are the columns every admission table carries and never
+// scopeColumns are the columns every admission table carries and never
 // changes after insert. Progress and evidence columns are not scope.
-var ScopeColumns = []string{"member_id", "member_epoch", "generation", "correlation"}
+var scopeColumns = []string{"member_id", "member_epoch", "generation", "correlation"}
+
+// ScopeColumns returns a copy of the admission scope column names.
+func ScopeColumns() []string { return append([]string(nil), scopeColumns...) }
 
 var (
 	// ErrUnauthenticated covers an unknown, retired or mismatched grant and a
@@ -233,7 +236,7 @@ WHERE admission_table = ? AND admission_id = ? AND retired_at_us IS NULL`, now.U
 
 func readScope(ctx context.Context, q Querier, source admissionSource, admissionID string) (Scope, error) {
 	// Table and column names come only from the fixed sources map.
-	query := "SELECT " + strings.Join(ScopeColumns, ", ") + " FROM " + source.table + " WHERE " + source.idColumn + " = ?"
+	query := "SELECT " + strings.Join(scopeColumns, ", ") + " FROM " + source.table + " WHERE " + source.idColumn + " = ?"
 	var scope Scope
 	err := q.QueryRowContext(ctx, query, admissionID).Scan(&scope.MemberID, &scope.MemberEpoch, &scope.Generation, &scope.Correlation)
 	switch {
@@ -256,7 +259,7 @@ func ScopeGuardTriggerSQL(kind Kind) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("unknown report grant kind %q", kind)
 	}
-	columns := append([]string{source.idColumn}, ScopeColumns...)
+	columns := append([]string{source.idColumn}, scopeColumns...)
 	changed := make([]string, len(columns))
 	for i, column := range columns {
 		changed[i] = "NEW." + column + " IS NOT OLD." + column
