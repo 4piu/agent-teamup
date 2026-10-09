@@ -95,6 +95,7 @@ type Session struct {
 	LastRenewedAt    time.Time
 	ExpiresAt        time.Time
 	ClosedAt         time.Time
+	MemberEpoch      int64
 }
 
 // Issued is returned exactly once by Issue. Manager state retains no Handle
@@ -114,6 +115,10 @@ type IssueRequest struct {
 	Role            Role
 	ActingMemberID  string
 	ActingServiceID string
+	// MemberEpoch is the acting member's authority epoch when an agent
+	// session is issued. It is recorded only; nothing authorizes against it
+	// until P1.
+	MemberEpoch int64
 }
 
 type record struct {
@@ -225,6 +230,9 @@ func (m *Manager) Issue(request IssueRequest) (Issued, error) {
 	default:
 		return Issued{}, errors.New("session role must be operator, agent, or service")
 	}
+	if (request.Role == RoleAgent) != (request.MemberEpoch >= 1) || request.MemberEpoch < 0 {
+		return Issued{}, errors.New("an agent session, and only an agent session, records a member epoch of at least 1")
+	}
 	if request.Role == RoleAgent || request.ActingMemberID != "" {
 		if err := identity.Validate(request.ActingMemberID, "mem"); err != nil {
 			return Issued{}, errors.New("acting member ID must be a valid mem ID")
@@ -261,6 +269,7 @@ func (m *Manager) Issue(request IssueRequest) (Issued, error) {
 			IssuedAt:         now,
 			LastRenewedAt:    now,
 			ExpiresAt:        now.Add(m.leaseDuration),
+			MemberEpoch:      request.MemberEpoch,
 		}
 		m.byDigest[digest] = &record{session: snapshot}
 		m.byID[id] = digest

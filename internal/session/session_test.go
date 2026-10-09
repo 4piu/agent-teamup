@@ -66,9 +66,12 @@ func TestIssueIsDeterministicAndManagerStoresOnlyDigest(t *testing.T) {
 	idRaw := make([]byte, 16)
 	manager := newTestManager(t, "instance-a", clock, bytes.NewReader(append(handleRaw, idRaw...)))
 
-	issued, err := manager.Issue(IssueRequest{Role: RoleAgent, ActingMemberID: testActingMember})
+	issued, err := manager.Issue(IssueRequest{Role: RoleAgent, ActingMemberID: testActingMember, MemberEpoch: 3})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if issued.Session.MemberEpoch != 3 {
+		t.Fatalf("member epoch = %d, want 3", issued.Session.MemberEpoch)
 	}
 	wantHandle := base64.RawURLEncoding.EncodeToString(handleRaw)
 	if got := issued.Handle.Value(); got != wantHandle {
@@ -367,11 +370,17 @@ func TestConfigurationAndInputValidation(t *testing.T) {
 	if _, err := manager.Lookup(Credential{value: "secret"}); !errors.Is(err, ErrInvalidAuthorization) {
 		t.Fatalf("malformed credential = %v", err)
 	}
-	if _, err := manager.Issue(IssueRequest{Role: RoleAgent}); err == nil {
+	if _, err := manager.Issue(IssueRequest{Role: RoleAgent, MemberEpoch: 1}); err == nil {
 		t.Fatal("accepted agent without acting member")
 	}
-	if _, err := manager.Issue(IssueRequest{Role: RoleAgent, ActingMemberID: "invalid"}); err == nil {
+	if _, err := manager.Issue(IssueRequest{Role: RoleAgent, ActingMemberID: "invalid", MemberEpoch: 1}); err == nil {
 		t.Fatal("accepted invalid agent acting member")
+	}
+	if _, err := manager.Issue(IssueRequest{Role: RoleAgent, ActingMemberID: testActingMember}); err == nil {
+		t.Fatal("accepted an agent session without a member epoch")
+	}
+	if _, err := manager.Issue(IssueRequest{Role: RoleService, ActingServiceID: serviceID, MemberEpoch: 1}); err == nil {
+		t.Fatal("accepted a member epoch on a service session")
 	}
 	if _, err := manager.Issue(IssueRequest{Role: RoleOperator, ActingMemberID: "invalid"}); err == nil {
 		t.Fatal("accepted invalid operator acting member")
@@ -401,6 +410,7 @@ func mustIssue(t *testing.T, manager *Manager, role Role) Issued {
 	request := IssueRequest{Role: role}
 	if role == RoleAgent {
 		request.ActingMemberID = testActingMember
+		request.MemberEpoch = 1
 	}
 	issued, err := manager.Issue(request)
 	if err != nil {

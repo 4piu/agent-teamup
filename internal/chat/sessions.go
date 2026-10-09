@@ -81,7 +81,11 @@ func (r *Repository) issueAgentSession(ctx context.Context, request AgentSession
 		if err := r.authorizeControlAttachmentTx(ctx, tx, member.ID, request.ManagedOwner); err != nil {
 			return err
 		}
-		issued, err = r.sessions.Issue(session.IssueRequest{Role: session.RoleAgent, ActingMemberID: member.ID})
+		epoch, err := memberEpochForSessionTx(ctx, tx, member.ID)
+		if err != nil {
+			return err
+		}
+		issued, err = r.sessions.Issue(session.IssueRequest{Role: session.RoleAgent, ActingMemberID: member.ID, MemberEpoch: epoch})
 		if err != nil {
 			return err
 		}
@@ -118,10 +122,24 @@ WHERE member_id = ? AND current_session_id IS NULL`, issued.Session.ID, member.I
 	return attachment, nil
 }
 
+// memberEpochForSessionTx reads the epoch an agent session records when it is
+// issued. P0 only records it; P1 adds the authorization checks.
+func memberEpochForSessionTx(ctx context.Context, tx *sql.Tx, memberID string) (int64, error) {
+	var epoch int64
+	if err := tx.QueryRowContext(ctx, "SELECT authority_epoch FROM members WHERE member_id = ?", memberID).Scan(&epoch); err != nil {
+		return 0, fmt.Errorf("read member authority epoch: %w", err)
+	}
+	return epoch, nil
+}
+
 func insertLogicalSession(ctx context.Context, tx *sql.Tx, snapshot session.Session, adapterID, adapterVersion string) error {
 	var memberID any
 	if snapshot.ActingMemberID != "" {
 		memberID = snapshot.ActingMemberID
+	}
+	var memberEpoch any
+	if snapshot.MemberEpoch != 0 {
+		memberEpoch = snapshot.MemberEpoch
 	}
 	var adapterIDValue, adapterVersionValue any
 	if adapterID != "" {
@@ -129,11 +147,11 @@ func insertLogicalSession(ctx context.Context, tx *sql.Tx, snapshot session.Sess
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO logical_sessions(
 session_id, server_instance_id, role, acting_member_id, adapter_id, adapter_version,
-status, issued_at_us, last_renewed_at_us, expires_at_us
-) VALUES(?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+status, issued_at_us, last_renewed_at_us, expires_at_us, member_epoch
+) VALUES(?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
 		snapshot.ID, snapshot.ServerInstanceID, snapshot.Role, memberID,
 		adapterIDValue, adapterVersionValue, snapshot.IssuedAt.UnixMicro(),
-		snapshot.LastRenewedAt.UnixMicro(), snapshot.ExpiresAt.UnixMicro(),
+		snapshot.LastRenewedAt.UnixMicro(), snapshot.ExpiresAt.UnixMicro(), memberEpoch,
 	)
 	if err != nil {
 		return fmt.Errorf("insert logical session: %w", err)

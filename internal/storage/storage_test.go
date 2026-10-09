@@ -73,8 +73,8 @@ func TestOpenFreshReopenAndSettings(t *testing.T) {
 	if err := reopened.DB().QueryRow("SELECT count(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 8 {
-		t.Fatalf("migration count = %d, want 8", count)
+	if count != 9 {
+		t.Fatalf("migration count = %d, want 9", count)
 	}
 }
 
@@ -604,8 +604,8 @@ func TestBrokenMigrationRetainsUsablePreMigrationBackup(t *testing.T) {
 }
 
 func TestInjectedMigrationEngineUpgradesPriorSchemaPrefixes(t *testing.T) {
-	for prefix := 1; prefix < 8; prefix++ {
-		t.Run(fmt.Sprintf("v%d_to_v8", prefix), func(t *testing.T) {
+	for prefix := 1; prefix < 9; prefix++ {
+		t.Run(fmt.Sprintf("v%d_to_v9", prefix), func(t *testing.T) {
 			path := privateDBPath(t)
 			oldStore, err := OpenWithOptions(testProjectA, path, Options{Migrations: migrationPrefixFS(t, prefix)})
 			if err != nil {
@@ -624,7 +624,7 @@ channel_id, name, is_global, status, created_at_us, updated_at_us
 				t.Fatal(err)
 			}
 			defer current.Close()
-			assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 8)
+			assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 9)
 			assertSingleText(t, current.DB(), "PRAGMA integrity_check", "ok")
 			assertSingleInt(t, current.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
 			assertSingleText(t, current.DB(), "SELECT display_name FROM members WHERE member_id = '"+testMemberA+"'", "compatibility-worker")
@@ -1319,7 +1319,7 @@ VALUES(?, ?, 'binding', 'acquisition', 1)`, owner.id, owner.mode)
 		t.Fatal(err)
 	}
 	defer current.Close()
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 8)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 9)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM agent_members WHERE byoc_enrolled_at_us IS NOT NULL", 1)
 	// The backfilled value is a surrogate (the member's creation time).
 	assertSingleInt(t, current.DB(), "SELECT byoc_enrolled_at_us FROM agent_members WHERE member_id = '"+active+"'", 42)
@@ -1334,4 +1334,30 @@ VALUES(?, ?, 'binding', 'acquisition', 1)`, owner.id, owner.mode)
 	defer backup.Close()
 	assertSingleInt(t, backup, "SELECT count(*) FROM schema_migrations", 7)
 	assertSingleText(t, backup, "PRAGMA integrity_check", "ok")
+}
+
+func TestEpochMigrationDefaultsExistingRows(t *testing.T) {
+	path := privateDBPath(t)
+	oldStore, err := OpenWithOptions(testProjectA, path, Options{Migrations: migrationPrefixFS(t, 8)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, oldStore.DB(), `INSERT INTO members(member_id, kind, display_name, status, created_at_us, updated_at_us, revision)
+VALUES(?, 'agent', 'Epoch fixture', 'active', 1, 1, 1)`, testMemberA)
+	mustExec(t, oldStore.DB(), `INSERT INTO logical_sessions(session_id, server_instance_id, role, acting_member_id, adapter_id, adapter_version,
+status, issued_at_us, last_renewed_at_us, expires_at_us) VALUES('ses_00000000000000000000000000', 'instance', 'agent', ?, 'adapter', '1',
+'active', 1, 1, 1)`, testMemberA)
+	if err := oldStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	current, err := OpenWithOptions(testProjectA, path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer current.Close()
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM members WHERE authority_epoch <> 1", 0)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM members WHERE authority_epoch = 1", 1)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM logical_sessions WHERE member_epoch IS NOT NULL", 0)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM report_grants", 0)
 }
