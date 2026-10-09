@@ -243,7 +243,8 @@ func (client *Client) SendBridgeMessageJSON(ctx context.Context, key string, bod
 	}
 	var result MessageAdmission
 	status, err := client.do(ctx, http.MethodPost, "/v1/bridge/messages", body,
-		map[string]string{"Idempotency-Key": key}, &result, true)
+		// Ingress on behalf of an external human is a use of the room.
+		map[string]string{"Idempotency-Key": key, intentHeader: intentUse}, &result, true)
 	if err != nil {
 		return MessageAdmission{}, err
 	}
@@ -261,7 +262,7 @@ func (client *Client) StreamEvents(ctx context.Context, afterSequence int64, con
 		return errors.New("initialized client, non-negative cursor, and event consumer are required")
 	}
 	path := "/v1/events?after_sequence=" + strconv.FormatInt(afterSequence, 10)
-	request, err := localapi.NewRequest(ctx, client.document.SessionHandle, http.MethodGet, path, nil, map[string]string{"Accept": "text/event-stream"})
+	request, err := localapi.NewRequest(ctx, client.document.SessionHandle, http.MethodGet, path, nil, map[string]string{"Accept": "text/event-stream", intentHeader: intentPassive})
 	if err != nil {
 		return err
 	}
@@ -363,7 +364,7 @@ func (client *Client) do(ctx context.Context, method, path string, body []byte, 
 		requestCtx, cancel = context.WithTimeout(ctx, requestTimeout)
 		defer cancel()
 	}
-	request, err := localapi.NewRequest(requestCtx, client.document.SessionHandle, method, path, body, headers)
+	request, err := localapi.NewRequest(requestCtx, client.document.SessionHandle, method, path, body, withIntent(headers, intentPassive))
 	if err != nil {
 		return 0, err
 	}
@@ -420,4 +421,22 @@ func readBounded(reader io.Reader, maximum int64) ([]byte, error) {
 		return nil, errors.New("Teamup API response exceeds size limit")
 	}
 	return data, nil
+}
+
+// The intent header; these literals mirror internal/activity in the core.
+// Only bridge ingress is a use; publish, catch-up, reads, reports and the
+// event stream are passive.
+const (
+	intentHeader  = "Teamup-Intent"
+	intentUse     = "use"
+	intentPassive = "passive"
+)
+
+// withIntent returns headers with the given intent unless one is set.
+func withIntent(headers map[string]string, intent string) map[string]string {
+	result := map[string]string{intentHeader: intent}
+	for name, value := range headers {
+		result[name] = value
+	}
+	return result
 }

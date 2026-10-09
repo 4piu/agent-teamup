@@ -49,6 +49,9 @@ func TestClientHealthSnapshotBridgeSendAndSSE(t *testing.T) {
 		if request.Header.Get("Authorization") != "TeamupSession service-secret" {
 			t.Error("health request authority mismatch")
 		}
+		if got := request.Header.Values(intentHeader); len(got) != 1 || got[0] != intentPassive {
+			t.Errorf("health intent = %v", got)
+		}
 		var body struct {
 			Ready      bool  `json:"ready"`
 			Operations []any `json:"operations"`
@@ -63,11 +66,17 @@ func TestClientHealthSnapshotBridgeSendAndSSE(t *testing.T) {
 		_, _ = writer.Write([]byte(`{"ready":true}`))
 	})
 	mux.HandleFunc("GET /v1/snapshot", func(writer http.ResponseWriter, request *http.Request) {
+		if got := request.Header.Values(intentHeader); len(got) != 1 || got[0] != intentPassive {
+			t.Errorf("snapshot intent = %v", got)
+		}
 		_, _ = writer.Write([]byte(`{"project":{"project_id":"prj_00000000000000000000000000"},"through_sequence":4,"members":[],"channels":[],"cohorts":[],"instructions":[],"caller":{"role":"service","service_id":"svc_00000000000000000000000000"},"live":{"members":[],"runtime":{"state":"running","idle_grace_active":false}}}`))
 	})
 	mux.HandleFunc("POST /v1/bridge/messages", func(writer http.ResponseWriter, request *http.Request) {
 		if request.Header.Get("Idempotency-Key") != "discord-interaction.1" {
 			t.Error("missing idempotency key")
+		}
+		if got := request.Header.Values(intentHeader); len(got) != 1 || got[0] != intentUse {
+			t.Errorf("bridge ingress intent = %v", got)
 		}
 		writer.WriteHeader(http.StatusCreated)
 		_, _ = writer.Write([]byte(`{"message":{"id":"msg_one","accepted_sequence":5,"sender_member_id":"mem_human","channel_id":"chn_global","recipient_member_ids":["mem_agent"],"content":{"format":"text/plain","text":"hello"},"importance":"normal","created_at":"2026-09-21T00:00:00Z","source":{"kind":"bridge"}},"initial_deliveries":[],"idempotency_replayed":false}`))
@@ -75,6 +84,9 @@ func TestClientHealthSnapshotBridgeSendAndSSE(t *testing.T) {
 	mux.HandleFunc("GET /v1/events", func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Query().Get("after_sequence") != "4" || request.Header.Get("Accept") != "text/event-stream" {
 			t.Error("invalid event request")
+		}
+		if got := request.Header.Values(intentHeader); len(got) != 1 || got[0] != intentPassive {
+			t.Errorf("event stream intent = %v", got)
 		}
 		writer.Header().Set("Content-Type", "text/event-stream")
 		_, _ = writer.Write([]byte("event: live.snapshot\ndata: {\"members\":[]}\n\nid: 5\nevent: durable.event\ndata: {\"sequence\":5}\n\n"))
