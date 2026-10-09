@@ -39,6 +39,8 @@ type Options struct {
 	// RequireCurrentFormat prevents a production executable from silently
 	// upgrading pre-C6 room state. Custom migration tests may leave this false.
 	RequireCurrentFormat bool
+
+	rebuildFaults *rebuildFaults
 }
 
 // Store is a project-bound SQLite database. All transactions begun through
@@ -131,7 +133,7 @@ func OpenWithOptions(projectID, path string, opts Options) (*Store, error) {
 			return nil
 		}
 	}
-	if err := applyMigrations(ctx, db, migrationFS, now, beforeMigration); err != nil {
+	if err := applyMigrations(ctx, db, migrationFS, now, beforeMigration, opts.rebuildFaults); err != nil {
 		return cleanup(err)
 	}
 	if err := store.bindProject(ctx, now().UTC().UnixMicro()); err != nil {
