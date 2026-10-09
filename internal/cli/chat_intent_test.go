@@ -2,11 +2,15 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
+
+	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
 // chatIntentServer records the Teamup-Intent of each request on a unix socket.
@@ -91,5 +95,45 @@ func TestChatBootstrapRetriesTheGateRefusal(t *testing.T) {
 	client.close()
 	if acquisitions != 2 || refused.calls != 1 || ready.calls != 1 || session.Handle != "new-handle" {
 		t.Fatalf("acquisitions=%d refused=%d ready=%d", acquisitions, refused.calls, ready.calls)
+	}
+}
+
+func TestWatchReconnectWaitsThroughAbsenceAfterRejectedSession(t *testing.T) {
+	ready := &sequenceTransport{steps: []transportStep{{
+		status: http.StatusCreated,
+		body:   `{"session_handle":"fresh","session":{"expires_at":"2030-01-01T00:00:00Z"}}`,
+	}}}
+	probes := 0
+	client, session, err := reconnectWatch(context.Background(), true, func(context.Context) (*chatAPIClient, error) {
+		probes++
+		if probes <= 3 {
+			return nil, fmt.Errorf("the project server is not running: %w", runtimecore.ErrNotRunning)
+		}
+		return &chatAPIClient{http: &http.Client{Transport: ready}, intent: chatIntentPassive}, nil
+	})
+	if err != nil || client == nil || session == nil || session.Handle != "fresh" || probes != 4 || ready.calls != 1 {
+		t.Fatalf("reconnect: err=%v probes=%d calls=%d session=%v", err, probes, ready.calls, session)
+	}
+	client.close()
+
+	// An ambiguous bootstrap (transport failure after the request was sent)
+	// is returned, not replayed.
+	transport := &recordingTransport{}
+	acquisitions := 0
+	_, _, err = reconnectWatch(context.Background(), true, func(context.Context) (*chatAPIClient, error) {
+		acquisitions++
+		return &chatAPIClient{http: &http.Client{Transport: transport}, intent: chatIntentPassive}, nil
+	})
+	if !errors.Is(err, errLocalAPITransport) || acquisitions != 1 || transport.calls != 1 {
+		t.Fatalf("ambiguous bootstrap: err=%v acquisitions=%d calls=%d", err, acquisitions, transport.calls)
+	}
+
+	// A cancelled watch stops waiting.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := reconnectWatch(ctx, true, func(context.Context) (*chatAPIClient, error) {
+		return nil, runtimecore.ErrNotRunning
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled reconnect = %v", err)
 	}
 }

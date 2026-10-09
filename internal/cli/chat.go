@@ -374,7 +374,8 @@ func ensureChatClient(ctx context.Context) (*chatAPIClient, error) {
 func probeChatClient(ctx context.Context) (*chatAPIClient, error) {
 	status, err := runtimecore.Probe(ctx, "")
 	if err != nil {
-		return nil, errors.New("the project server is not running")
+		// Keep ErrNotRunning visible: the watch waits on it.
+		return nil, fmt.Errorf("the project server is not running: %w", err)
 	}
 	return newChatAPIClient(status.SocketPath, chatIntentPassive), nil
 }
@@ -1207,25 +1208,37 @@ func runChatWatch(ctx context.Context, options chatOptions, stdout io.Writer) er
 		if !waitWatchRetry(ctx) {
 			return ctx.Err()
 		}
-		// Automatic reconnects are passive: they wait for a running server
-		// and never start one.
-		if unauthenticated {
-			var replacement chatSession
-			client, replacement, err = bootstrapChatClient(ctx, true, probeChatClient)
-			if err != nil {
-				return err
-			}
-			session = replacement
-			continue
+		var replacement *chatSession
+		client, replacement, err = reconnectWatch(ctx, unauthenticated, probeChatClient)
+		if err != nil {
+			return err
 		}
-		for {
-			client, err = probeChatClient(ctx)
+		if replacement != nil {
+			session = *replacement
+		}
+	}
+}
+
+// reconnectWatch is the watch's passive reconnect: it waits for a running
+// server and never starts one. When the old session was rejected it also
+// bootstraps a fresh one, passively. While the server is definitely absent
+// (ErrNotRunning) it keeps waiting. An ambiguous bootstrap failure is
+// returned, never replayed.
+func reconnectWatch(ctx context.Context, unauthenticated bool, acquire func(context.Context) (*chatAPIClient, error)) (*chatAPIClient, *chatSession, error) {
+	for {
+		if unauthenticated {
+			client, session, err := bootstrapChatClient(ctx, true, acquire)
 			if err == nil {
-				break
+				return client, &session, nil
 			}
-			if !waitWatchRetry(ctx) {
-				return ctx.Err()
+			if !errors.Is(err, runtimecore.ErrNotRunning) {
+				return nil, nil, err
 			}
+		} else if client, err := acquire(ctx); err == nil {
+			return client, nil, nil
+		}
+		if !waitWatchRetry(ctx) {
+			return nil, nil, ctx.Err()
 		}
 	}
 }
