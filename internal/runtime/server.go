@@ -427,6 +427,7 @@ func (server *childServer) initializeDomain() error {
 	}
 	repository, err := chat.New(context.Background(), store, manager, chat.Config{
 		SendWaitTimeout: time.Duration(config.SendWaitTimeoutMS) * time.Millisecond,
+		Settings:        config.Settings,
 	})
 	if err != nil {
 		_ = store.Close()
@@ -452,6 +453,7 @@ func (server *childServer) initializeDomain() error {
 	pluginRepository, err := plugins.NewProjectRepository(store, registry, manager.ServerInstanceID(), plugins.ProjectRepositoryConfig{
 		OnDurableEventCommitted: repository.NotifyDurableEventCommitted,
 		ServiceSessionManager:   serviceSessions,
+		Settings:                config.Settings,
 	})
 	if err != nil {
 		_ = store.Close()

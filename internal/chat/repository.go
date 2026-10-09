@@ -14,6 +14,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
 )
 
@@ -42,10 +43,14 @@ type Repository struct {
 	deletingChannels           map[string]struct{}
 	sendWaitTimeout            time.Duration
 	messageReadAfterEnvelope   func()
+	settings                   settings.Settings
 }
 
 func (r *Repository) ProjectID() string              { return r.store.ProjectID() }
 func (r *Repository) SendWaitTimeout() time.Duration { return r.sendWaitTimeout }
+
+// Settings returns a copy of the validated, currently inert project policy.
+func (r *Repository) Settings() settings.Settings { return r.settings }
 
 // NotifyDurableEventCommitted wakes event-stream readers after another
 // repository has atomically committed a row to the shared durable event log.
@@ -56,6 +61,10 @@ func (r *Repository) NotifyDurableEventCommitted() { r.live.notifyDurable() }
 func New(ctx context.Context, store *storage.Store, sessions *session.Manager, config Config) (*Repository, error) {
 	if store == nil || sessions == nil {
 		return nil, errors.New("chat store and session manager are required")
+	}
+	selected, err := settings.Resolve(config.Settings)
+	if err != nil {
+		return nil, err
 	}
 	if config.Clock == nil {
 		config.Clock = systemClock{}
@@ -97,6 +106,7 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 		executionChanged: make(chan struct{}, 1),
 		deletingChannels: make(map[string]struct{}),
 		sendWaitTimeout:  config.SendWaitTimeout,
+		settings:         selected,
 	}
 	if err := repository.reconcileStartup(ctx); err != nil {
 		return nil, err

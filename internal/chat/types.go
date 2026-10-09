@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 var (
@@ -52,6 +53,9 @@ type Config struct {
 	RateLimits      RateLimits
 	Live            LiveConfig
 	SendWaitTimeout time.Duration
+	// Settings is copied and stored inertly until its owning implementation phases.
+	// Nil selects project defaults; an explicit set must be fully valid.
+	Settings *settings.Settings
 }
 
 const (

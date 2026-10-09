@@ -14,6 +14,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
@@ -179,8 +180,12 @@ func TestRuntimeDomainAdmitsUnlistedBYOCAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := &childServer{projectRoot: selected.Root, projectID: selected.Binding.ProjectID, nonce: "runtime-config-test", socketPath: paths.SocketPath, lockPath: paths.LifecycleLock, descriptorPath: paths.DescriptorPath}
+	selectedSettings := settings.Defaults()
+	selectedSettings.OperationQueueCapacity = 4
+	selectedSettings.JobsRunningPerOwner = 23
 	if err := writeConfig(filepath.Join(paths.ConfigDir, "config.json"), projectConfig{
 		FormatVersion: configFormatVersion, OnDemand: true, SendWaitTimeoutMS: 31000,
+		Settings: &selectedSettings,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -190,6 +195,9 @@ func TestRuntimeDomainAdmitsUnlistedBYOCAdapter(t *testing.T) {
 	t.Cleanup(func() { _ = server.repository.ShutdownSessions(context.Background()); _ = server.store.Close() })
 	if got := server.repository.SendWaitTimeout(); got != 31*time.Second {
 		t.Fatalf("repository send wait = %s, want project setting 31s", got)
+	}
+	if server.repository.Settings() != selectedSettings || server.plugins.Settings() != selectedSettings {
+		t.Fatalf("project settings did not reach both repositories: chat=%+v plugins=%+v", server.repository.Settings(), server.plugins.Settings())
 	}
 	request := httpapi.AgentBootstrapRequest{AdapterID: "teamup.codex", AdapterVersion: "1", SubjectNamespace: "codex", SubjectValue: "thread-one"}
 	if err := server.agentBootstrap.AuthorizeAgentBootstrap(context.Background(), request); err != nil {

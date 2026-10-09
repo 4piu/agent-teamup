@@ -15,6 +15,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
 )
 
@@ -36,6 +37,8 @@ type ProjectRepositoryConfig struct {
 	Entropy                 io.Reader
 	OnDurableEventCommitted func()
 	ServiceSessionManager   *session.Manager
+	// Settings is copied and stored inertly. Nil selects project defaults.
+	Settings *settings.Settings
 }
 
 // EnableRequest is the complete owner-selected project configuration. Revision
@@ -77,7 +80,11 @@ type ProjectRepository struct {
 
 	mu       sync.Mutex
 	draining bool
+	settings settings.Settings
 }
+
+// Settings returns a copy of the validated, currently inert project policy.
+func (repository *ProjectRepository) Settings() settings.Settings { return repository.settings }
 
 func NewProjectRepository(
 	store *storage.Store,
@@ -90,6 +97,10 @@ func NewProjectRepository(
 	}
 	if serverInstanceID == "" {
 		return nil, errors.New("plugin project server instance ID is required")
+	}
+	selected, err := settings.Resolve(config.Settings)
+	if err != nil {
+		return nil, err
 	}
 	if config.Now == nil {
 		config.Now = time.Now
@@ -113,6 +124,7 @@ func NewProjectRepository(
 		serviceSessions: config.ServiceSessionManager, serviceTerminals: make(map[string]struct{}),
 		serviceTerminalCodes: make(map[string]string),
 		servicePins:          make(map[string]servicePin),
+		settings:             selected,
 	}
 	if err := repository.reconcileServiceSessions(context.Background()); err != nil {
 		return nil, err

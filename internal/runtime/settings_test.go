@@ -1,0 +1,185 @@
+//go:build linux
+
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/4piu/agent-teamup/internal/settings"
+)
+
+func TestProjectSettingsDefaultsRoundTripAndOnDemandPreservation(t *testing.T) {
+	selected, err := Init(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(selected.Root, ".teamup", "config.json")
+	config, err := readConfig(path)
+	if err != nil || config.Settings == nil || *config.Settings != settings.Defaults() {
+		t.Fatalf("defaults=%+v err=%v", config.Settings, err)
+	}
+	// Every field differs from its default, so a lost decoder/writer case is
+	// observable rather than hidden by defaulting on the next read.
+	chosen := settings.Settings{
+		WatchInlineObservationMS: 6000, WatchDecisionDeadlineMS: 40000,
+		JobsRunningPerOwner: 50, JobsRunningPerRoom: 500, NoticeBudgetPerOwner: 100,
+		JobRetentionHours: 800, RecoveryBackoffMinMS: 6000, RecoveryBackoffMaxMS: 400000,
+		SteerPromotionObservationMS: 700000, OperationQueueCapacity: 9,
+	}
+	config.Settings = &chosen
+	config.explicitSettings = nil // This programmatic write explicitly selects the full set.
+	if err := writeConfig(path, config); err != nil {
+		t.Fatal(err)
+	}
+	for _, on := range []bool{false, true} {
+		if _, err := SetOnDemand(context.Background(), selected.Root, on); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readConfig(path)
+		if err != nil || got.OnDemand != on || *got.Settings != chosen {
+			t.Fatalf("round trip=%+v err=%v", got, err)
+		}
+	}
+	if err := os.WriteFile(path, []byte(`{"format_version":1,"on_demand":false}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old, err := readConfig(path)
+	if err != nil || *old.Settings != settings.Defaults() || old.OnDemand {
+		t.Fatalf("old config=%+v err=%v", old, err)
+	}
+	// Programmatic callers predating settings may omit the optional pointer.
+	if err := writeConfig(path, projectConfig{FormatVersion: 1, SendWaitTimeoutMS: 20000}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readConfig(path)
+	if err != nil || *got.Settings != settings.Defaults() {
+		t.Fatalf("omitted settings=%+v err=%v", got, err)
+	}
+}
+
+func TestOnDemandRewriteKeepsOnlyExplicitKnobs(t *testing.T) {
+	for _, tc := range []struct {
+		name, knob string
+		want       int64
+	}{
+		{"absent", "", 5000},
+		{"explicit_default", `,"watch_inline_observation_ms":5000`, 5000},
+		{"explicit_nondefault", `,"watch_inline_observation_ms":6000`, 6000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			selected, err := Init(context.Background(), t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(selected.Root, ".teamup", "config.json")
+			if err := os.WriteFile(path, []byte(`{"format_version":1,"on_demand":true}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.knob != "" {
+				if err := os.WriteFile(path, []byte(`{"format_version":1,"on_demand":true`+tc.knob+`}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, enabled := range []bool{false, true} {
+				if _, err := SetOnDemand(context.Background(), selected.Root, enabled); err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var fields map[string]json.RawMessage
+				if err := json.Unmarshal(data, &fields); err != nil {
+					t.Fatal(err)
+				}
+				knobs := 0
+				for name := range fields {
+					if settingField(&settings.Settings{}, name) != nil {
+						knobs++
+					}
+				}
+				wantKnobs := 0
+				if tc.knob != "" {
+					wantKnobs = 1
+				}
+				if knobs != wantKnobs {
+					t.Fatalf("rewrite froze defaults or lost explicit knob: %s", data)
+				}
+				if wantKnobs == 1 && fields["watch_inline_observation_ms"] == nil {
+					t.Fatalf("explicit knob lost: %s", data)
+				}
+				config, err := readConfig(path)
+				want := settings.Defaults()
+				want.WatchInlineObservationMS = tc.want
+				if err != nil || config.Settings == nil || *config.Settings != want {
+					t.Fatalf("resolved settings=%+v err=%v", config.Settings, err)
+				}
+			}
+		})
+	}
+}
+
+func TestProjectSettingsStrictDecodeAndWriteValidation(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.json")
+	encoded, err := json.Marshal(settings.Defaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]int64
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	checkRejected := func(t *testing.T, contents string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readConfig(path); err == nil {
+			t.Fatalf("invalid config accepted: %s", contents)
+		}
+		actual, err := os.ReadFile(path)
+		if err != nil || string(actual) != contents {
+			t.Fatalf("invalid config rewritten: %v", err)
+		}
+	}
+	for name, defaultValue := range fields {
+		t.Run(name, func(t *testing.T) {
+			for _, value := range []string{"null", "0", "-1", "true", `"1"`, "1.5", "1e4", "9223372036854775808"} {
+				checkRejected(t, `{"format_version":1,"on_demand":true,"`+name+`":`+value+`}`)
+			}
+			v, _ := json.Marshal(defaultValue)
+			checkRejected(t, `{"format_version":1,"on_demand":true,"`+name+`":`+string(v)+`,"`+name+`":`+string(v)+`}`)
+		})
+	}
+	for _, fragment := range []string{
+		`"watch_inline_observation_ms":35000`,
+		`"jobs_running_per_owner":1001`,
+		`"recovery_backoff_min_ms":300001`,
+		`"member_epoch":1`,
+	} {
+		checkRejected(t, `{"format_version":1,"on_demand":true,`+fragment+`}`)
+	}
+	explicit := settings.Defaults()
+	explicit.OperationQueueCapacity = 0
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = writeConfig(path, projectConfig{FormatVersion: 1, SendWaitTimeoutMS: 20000, Settings: &explicit})
+	if err == nil || !strings.Contains(err.Error(), "operation_queue_capacity") {
+		t.Fatalf("invalid settings written: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(before) != string(after) {
+		t.Fatalf("failed write changed config: %v", err)
+	}
+}

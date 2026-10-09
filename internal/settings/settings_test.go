@@ -1,0 +1,89 @@
+package settings
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestDefaultsAndResolveAreExplicitAndCopied(t *testing.T) {
+	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 600000, 8}
+	got, err := Resolve(nil)
+	if err != nil || got != want || Defaults() != want {
+		t.Fatalf("defaults=%+v err=%v", got, err)
+	}
+	selected := want
+	selected.OperationQueueCapacity = 3
+	got, err = Resolve(&selected)
+	if err != nil || got != selected {
+		t.Fatalf("explicit=%+v err=%v", got, err)
+	}
+	selected.OperationQueueCapacity = 4
+	if got.OperationQueueCapacity != 3 {
+		t.Fatal("resolved settings alias caller memory")
+	}
+	if _, err := Resolve(&Settings{}); err == nil {
+		t.Fatal("explicit zero settings defaulted silently")
+	}
+}
+
+func TestEverySettingRangeAndCrossRule(t *testing.T) {
+	for _, tc := range []struct {
+		field, name string
+		min, max    int64
+	}{
+		{"WatchInlineObservationMS", "watch_inline_observation_ms", 100, 60000},
+		{"WatchDecisionDeadlineMS", "watch_decision_deadline_ms", 1100, 600000},
+		{"JobsRunningPerOwner", "jobs_running_per_owner", 1, 10000},
+		{"JobsRunningPerRoom", "jobs_running_per_room", 1, 100000},
+		{"NoticeBudgetPerOwner", "notice_budget_per_owner", 2, 100000},
+		{"JobRetentionHours", "job_retention_hours", 1, 87600},
+		{"RecoveryBackoffMinMS", "recovery_backoff_min_ms", 100, 3600000},
+		{"RecoveryBackoffMaxMS", "recovery_backoff_max_ms", 100, 3600000},
+		{"SteerPromotionObservationMS", "steer_promotion_observation_ms", 1000, 86400000},
+		{"OperationQueueCapacity", "operation_queue_capacity", 1, 1000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, value := range []int64{tc.min - 1, tc.min, tc.max, tc.max + 1} {
+				s := Defaults()
+				// Select compatible other fields so this tests the named range.
+				s.WatchInlineObservationMS = 100
+				s.WatchDecisionDeadlineMS = 600000
+				s.JobsRunningPerOwner = 1
+				s.JobsRunningPerRoom = 100000
+				s.RecoveryBackoffMinMS = 100
+				s.RecoveryBackoffMaxMS = 3600000
+				reflect.ValueOf(&s).Elem().FieldByName(tc.field).SetInt(value)
+				err := s.Validate()
+				valid := value >= tc.min && value <= tc.max
+				if valid && err != nil {
+					t.Fatalf("boundary %d: %v", value, err)
+				}
+				if !valid && (err == nil || !strings.Contains(err.Error(), tc.name)) {
+					t.Fatalf("invalid %d: %v", value, err)
+				}
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*Settings)
+	}{
+		{"watch_decision_deadline_ms", func(s *Settings) { s.WatchDecisionDeadlineMS = s.WatchInlineObservationMS + 999 }},
+		{"jobs_running_per_room", func(s *Settings) { s.JobsRunningPerRoom = s.JobsRunningPerOwner - 1 }},
+		{"recovery_backoff_min_ms", func(s *Settings) { s.RecoveryBackoffMinMS = s.RecoveryBackoffMaxMS + 1 }},
+	} {
+		s := Defaults()
+		tc.change(&s)
+		if err := s.Validate(); err == nil || !strings.Contains(err.Error(), tc.name) {
+			t.Fatalf("cross rule %s: %v", tc.name, err)
+		}
+	}
+	s := Defaults()
+	s.WatchDecisionDeadlineMS = s.WatchInlineObservationMS + 1000
+	s.JobsRunningPerRoom = s.JobsRunningPerOwner
+	s.RecoveryBackoffMaxMS = s.RecoveryBackoffMinMS
+	if err := s.Validate(); err != nil {
+		t.Fatalf("equality boundaries: %v", err)
+	}
+}

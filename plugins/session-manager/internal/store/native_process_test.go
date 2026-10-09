@@ -51,7 +51,7 @@ func TestNativeProcessReopenedPersistenceAndPrivateProjection(t *testing.T) {
 	reopen()
 	assertNativeProcess(t, state, want)
 	var version int
-	if err := state.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 9 {
+	if err := state.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 10 {
 		t.Fatalf("schema version=%d err=%v", version, err)
 	}
 	if err := state.MarkNativeProcessExited(ctx, binding.ID, want.AcquisitionID); err != nil {

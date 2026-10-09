@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -246,21 +245,14 @@ func Open(ctx context.Context, path, projectID string) (*Store, error) {
 	if err := prepareDatabaseFile(path); err != nil {
 		return nil, err
 	}
-	dsn := (&url.URL{Scheme: "file", Path: path}).String()
-	db, err := sql.Open("sqlite", dsn)
+	if err := preflightManager(ctx, path, projectID); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", managerDSN(path, false))
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	var existingVersion int
-	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&existingVersion); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if existingVersion != 0 && existingVersion != 9 {
-		db.Close()
-		return nil, errors.New("state database schema is incompatible with this manager")
-	}
 	if _, err = db.ExecContext(ctx, `PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000`); err != nil {
 		db.Close()
 		return nil, err
@@ -309,90 +301,6 @@ func prepareDatabaseFile(path string) error {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
-
-func (s *Store) migrate(ctx context.Context) error {
-	const schema = `
-CREATE TABLE IF NOT EXISTS manager_meta (singleton INTEGER PRIMARY KEY CHECK(singleton=1), project_id TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS bindings (
- id TEXT PRIMARY KEY, origin_command_id TEXT NOT NULL UNIQUE, profile_id TEXT NOT NULL, adapter_id TEXT NOT NULL,
- adapter_version TEXT NOT NULL, subject_namespace TEXT NOT NULL, native_locator TEXT, member_id TEXT,
- profile_snapshot BLOB NOT NULL, revision INTEGER NOT NULL CHECK(revision>0),
-	 control_owner BLOB, pending_control_claim BLOB, pending_owner_release BLOB,
-	 desired_running INTEGER NOT NULL DEFAULT 0 CHECK(desired_running IN (0,1)),
-	 desired_source_acquisition_id TEXT, recovery_attempt_consumed INTEGER NOT NULL DEFAULT 0 CHECK(recovery_attempt_consumed IN (0,1)),
-	 service_id TEXT, enablement_revision INTEGER NOT NULL DEFAULT 0, intentional_stop_count INTEGER NOT NULL DEFAULT 0,
- pause_state TEXT NOT NULL DEFAULT 'none', pause_command_id TEXT, pause_token TEXT,
- pause_fence_expected_revision INTEGER NOT NULL DEFAULT -1, pause_fence_revision INTEGER NOT NULL DEFAULT 0,
- binding_state TEXT NOT NULL, conversation_state TEXT NOT NULL, controller_state TEXT NOT NULL,
- turn_state TEXT NOT NULL, attachment_state TEXT NOT NULL, availability_code TEXT NOT NULL,
- availability_observed_at TEXT, availability_retry_at TEXT, availability_summary TEXT,
- effective_model TEXT, effective_reasoning_effort TEXT, effective_sandbox TEXT,
- effective_account_context TEXT, effective_settings_observed_at TEXT,
-	 requested_model TEXT, requested_reasoning_effort TEXT, requested_sandbox TEXT,
-	 requested_account_context TEXT,
- active_command_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- last_acquired_at TEXT,last_released_at TEXT,last_online_at TEXT,last_failure_at TEXT,
- last_failure_code TEXT,last_failure_summary TEXT);
-CREATE UNIQUE INDEX IF NOT EXISTS bindings_native_identity ON bindings(adapter_id,subject_namespace,native_locator) WHERE native_locator IS NOT NULL;
-CREATE TABLE IF NOT EXISTS journals (
- command_id TEXT PRIMARY KEY, input_digest TEXT NOT NULL, operation TEXT NOT NULL, binding_id TEXT NOT NULL REFERENCES bindings(id),
- target_revision INTEGER NOT NULL, phase TEXT NOT NULL, correlation_key TEXT, terminal TEXT NOT NULL DEFAULT '', result BLOB,
- failure_code TEXT NOT NULL DEFAULT '', failure_summary TEXT NOT NULL DEFAULT '', resulting_revision INTEGER NOT NULL DEFAULT 0,
-	 report_pending INTEGER NOT NULL DEFAULT 0 CHECK(report_pending IN (0,1)),
-	 origin TEXT NOT NULL DEFAULT 'core_command' CHECK(origin IN ('core_command','manager_recovery')),
-	 source_acquisition_id TEXT, service_id TEXT, enablement_revision INTEGER NOT NULL DEFAULT 0,
-	 intentional_stop_count INTEGER NOT NULL DEFAULT 0, has_service_context INTEGER NOT NULL DEFAULT 0 CHECK(has_service_context IN (0,1)),
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS native_processes (
- binding_id TEXT PRIMARY KEY REFERENCES bindings(id), command_id TEXT NOT NULL REFERENCES journals(command_id),
- acquisition_id TEXT NOT NULL, identity BLOB NOT NULL, exited INTEGER NOT NULL DEFAULT 0 CHECK(exited IN (0,1)));
-CREATE INDEX IF NOT EXISTS bindings_created ON bindings(created_at,id);`
-	var version int
-	if err := s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
-		return err
-	}
-	if version != 0 && version != 9 {
-		return errors.New("state database schema is incompatible with this manager")
-	}
-	if version == 0 {
-		var tables int
-		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`).Scan(&tables); err != nil {
-			return err
-		}
-		if tables != 0 {
-			return errors.New("unversioned state database is not empty")
-		}
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, schema); err != nil {
-		return err
-	}
-	if version == 0 {
-		if _, err := tx.ExecContext(ctx, `PRAGMA user_version=9`); err != nil {
-			return err
-		}
-	}
-	var existing string
-	err = tx.QueryRowContext(ctx, `SELECT project_id FROM manager_meta WHERE singleton=1`).Scan(&existing)
-	if errors.Is(err, sql.ErrNoRows) {
-		_, err = tx.ExecContext(ctx, `INSERT INTO manager_meta(singleton,project_id) VALUES(1,?)`, s.projectID)
-		if err != nil {
-			return err
-		}
-		return tx.Commit()
-	}
-	if err != nil {
-		return err
-	}
-	if existing != s.projectID {
-		return errors.New("state database belongs to another project")
-	}
-	return tx.Commit()
-}
 
 func (s *Store) CreateSpawn(ctx context.Context, request SpawnRequest) (Binding, Journal, bool, error) {
 	if err := validateCommand(request.CommandID, request.InputDigest); err != nil {

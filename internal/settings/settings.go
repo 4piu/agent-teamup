@@ -1,0 +1,71 @@
+// Package settings defines project policy independently of the runtime and
+// repositories. These P0 values are validated and transported, but are not yet
+// consumed by jobs, recovery or delivery.
+package settings
+
+import "fmt"
+
+type Settings struct {
+	WatchInlineObservationMS    int64 `json:"watch_inline_observation_ms"`
+	WatchDecisionDeadlineMS     int64 `json:"watch_decision_deadline_ms"`
+	JobsRunningPerOwner         int64 `json:"jobs_running_per_owner"`
+	JobsRunningPerRoom          int64 `json:"jobs_running_per_room"`
+	NoticeBudgetPerOwner        int64 `json:"notice_budget_per_owner"`
+	JobRetentionHours           int64 `json:"job_retention_hours"`
+	RecoveryBackoffMinMS        int64 `json:"recovery_backoff_min_ms"`
+	RecoveryBackoffMaxMS        int64 `json:"recovery_backoff_max_ms"`
+	SteerPromotionObservationMS int64 `json:"steer_promotion_observation_ms"`
+	OperationQueueCapacity      int64 `json:"operation_queue_capacity"`
+}
+
+func Defaults() Settings {
+	return Settings{
+		WatchInlineObservationMS: 5000, WatchDecisionDeadlineMS: 35000,
+		JobsRunningPerOwner: 100, JobsRunningPerRoom: 1000,
+		NoticeBudgetPerOwner: 200, JobRetentionHours: 720,
+		RecoveryBackoffMinMS: 5000, RecoveryBackoffMaxMS: 300000,
+		SteerPromotionObservationMS: 600000, OperationQueueCapacity: 8,
+	}
+}
+
+// Resolve copies an explicit set or selects defaults. Only nil selects defaults;
+// explicit zeroes are errors and cannot silently turn into project policy.
+func Resolve(selected *Settings) (Settings, error) {
+	value := Defaults()
+	if selected != nil {
+		value = *selected
+	}
+	return value, value.Validate()
+}
+
+func (s Settings) Validate() error {
+	for _, field := range []struct {
+		name            string
+		value, min, max int64
+	}{
+		{"watch_inline_observation_ms", s.WatchInlineObservationMS, 100, 60000},
+		{"watch_decision_deadline_ms", s.WatchDecisionDeadlineMS, 1100, 600000},
+		{"jobs_running_per_owner", s.JobsRunningPerOwner, 1, 10000},
+		{"jobs_running_per_room", s.JobsRunningPerRoom, 1, 100000},
+		{"notice_budget_per_owner", s.NoticeBudgetPerOwner, 2, 100000},
+		{"job_retention_hours", s.JobRetentionHours, 1, 87600},
+		{"recovery_backoff_min_ms", s.RecoveryBackoffMinMS, 100, 3600000},
+		{"recovery_backoff_max_ms", s.RecoveryBackoffMaxMS, 100, 3600000},
+		{"steer_promotion_observation_ms", s.SteerPromotionObservationMS, 1000, 86400000},
+		{"operation_queue_capacity", s.OperationQueueCapacity, 1, 1000},
+	} {
+		if field.value < field.min || field.value > field.max {
+			return fmt.Errorf("%s must be between %d and %d", field.name, field.min, field.max)
+		}
+	}
+	if s.WatchDecisionDeadlineMS < s.WatchInlineObservationMS+1000 {
+		return fmt.Errorf("watch_decision_deadline_ms must be at least watch_inline_observation_ms + 1000")
+	}
+	if s.JobsRunningPerRoom < s.JobsRunningPerOwner {
+		return fmt.Errorf("jobs_running_per_room must be at least jobs_running_per_owner")
+	}
+	if s.RecoveryBackoffMinMS > s.RecoveryBackoffMaxMS {
+		return fmt.Errorf("recovery_backoff_min_ms must not exceed recovery_backoff_max_ms")
+	}
+	return nil
+}

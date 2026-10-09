@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 const (
@@ -25,10 +27,15 @@ type projectConfig struct {
 	FormatVersion     int   `json:"format_version"`
 	OnDemand          bool  `json:"on_demand"`
 	SendWaitTimeoutMS int64 `json:"send_wait_timeout_ms"`
+	*settings.Settings
+	// A non-nil set records file presence independently of resolved defaults.
+	// Nil with explicit Settings means a programmatic full-set selection.
+	explicitSettings map[string]bool
 }
 
 func readConfig(path string) (projectConfig, error) {
-	config := projectConfig{FormatVersion: configFormatVersion, OnDemand: true, SendWaitTimeoutMS: defaultSendWaitTimeoutMS}
+	defaults := settings.Defaults()
+	config := projectConfig{FormatVersion: configFormatVersion, OnDemand: true, SendWaitTimeoutMS: defaultSendWaitTimeoutMS, Settings: &defaults, explicitSettings: map[string]bool{}}
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, syscall.ENOENT) {
 		return config, nil
@@ -58,7 +65,7 @@ func readConfig(path string) (projectConfig, error) {
 		return projectConfig{}, errors.New("project config must be an object")
 	}
 	seen := map[string]bool{}
-	config = projectConfig{SendWaitTimeoutMS: defaultSendWaitTimeoutMS}
+	config = projectConfig{SendWaitTimeoutMS: defaultSendWaitTimeoutMS, Settings: &defaults, explicitSettings: map[string]bool{}}
 	for decoder.More() {
 		token, err := decoder.Token()
 		if err != nil {
@@ -84,7 +91,19 @@ func readConfig(path string) (projectConfig, error) {
 				config.SendWaitTimeoutMS = *milliseconds
 			}
 		default:
-			return projectConfig{}, fmt.Errorf("unknown project config field %q", name)
+			target := settingField(config.Settings, name)
+			if target == nil {
+				return projectConfig{}, fmt.Errorf("unknown project config field %q", name)
+			}
+			config.explicitSettings[name] = true
+			var value *int64
+			err = decoder.Decode(&value)
+			if err == nil {
+				if value == nil {
+					return projectConfig{}, fmt.Errorf("%s must be an integer", name)
+				}
+				*target = *value
+			}
 		}
 		if err != nil {
 			return projectConfig{}, err
@@ -103,7 +122,39 @@ func readConfig(path string) (projectConfig, error) {
 	if err := validateSendWaitTimeout(config.SendWaitTimeoutMS); err != nil {
 		return projectConfig{}, err
 	}
+	if err := config.Settings.Validate(); err != nil {
+		return projectConfig{}, err
+	}
 	return config, nil
+}
+
+// Keep the strict decoder's field allowlist explicit; these are project policy,
+// not permission to configure identity, fencing or native protocol limits.
+func settingField(s *settings.Settings, name string) *int64 {
+	switch name {
+	case "watch_inline_observation_ms":
+		return &s.WatchInlineObservationMS
+	case "watch_decision_deadline_ms":
+		return &s.WatchDecisionDeadlineMS
+	case "jobs_running_per_owner":
+		return &s.JobsRunningPerOwner
+	case "jobs_running_per_room":
+		return &s.JobsRunningPerRoom
+	case "notice_budget_per_owner":
+		return &s.NoticeBudgetPerOwner
+	case "job_retention_hours":
+		return &s.JobRetentionHours
+	case "recovery_backoff_min_ms":
+		return &s.RecoveryBackoffMinMS
+	case "recovery_backoff_max_ms":
+		return &s.RecoveryBackoffMaxMS
+	case "steer_promotion_observation_ms":
+		return &s.SteerPromotionObservationMS
+	case "operation_queue_capacity":
+		return &s.OperationQueueCapacity
+	default:
+		return nil
+	}
 }
 
 func validateSendWaitTimeout(milliseconds int64) error {
@@ -120,10 +171,38 @@ func writeConfig(path string, config projectConfig) error {
 	if err := validateSendWaitTimeout(config.SendWaitTimeoutMS); err != nil {
 		return err
 	}
+	selected, err := settings.Resolve(config.Settings)
+	if err != nil {
+		return err
+	}
 	if err := ensurePrivateTree(filepath.Dir(path)); err != nil {
 		return err
 	}
-	data, err := json.Marshal(config)
+	document := map[string]any{
+		"format_version":       config.FormatVersion,
+		"on_demand":            config.OnDemand,
+		"send_wait_timeout_ms": config.SendWaitTimeoutMS,
+	}
+	// Do not freeze resolved defaults into an old file when changing an
+	// unrelated preference. An explicit value equal to today's default is
+	// still an override and must survive.
+	allExplicit := config.Settings != nil && config.explicitSettings == nil
+	if allExplicit || len(config.explicitSettings) != 0 {
+		encoded, err := json.Marshal(selected)
+		if err != nil {
+			return err
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(encoded, &fields); err != nil {
+			return err
+		}
+		for name, value := range fields {
+			if allExplicit || config.explicitSettings[name] {
+				document[name] = value
+			}
+		}
+	}
+	data, err := json.Marshal(document)
 	if err != nil {
 		return err
 	}
