@@ -24,7 +24,8 @@ JOIN members m ON m.member_id = s.acting_member_id
 LEFT JOIN agent_members a ON a.member_id = m.member_id
 WHERE s.server_instance_id = ? AND s.status = 'active' AND s.expires_at_us > ?
   AND m.status = 'active' AND s.acting_member_id IS NOT NULL
-  AND ((s.role = 'operator') OR (s.role = 'agent' AND a.current_session_id = s.session_id))`,
+  AND ((s.role = 'operator') OR (s.role = 'agent' AND a.current_session_id = s.session_id
+       AND s.member_epoch = m.authority_epoch))`,
 		r.sessions.ServerInstanceID(), now.UnixMicro())
 	if err != nil {
 		return nil, fmt.Errorf("read live member sessions: %w", err)
@@ -194,10 +195,12 @@ FROM logical_sessions WHERE session_id = ? AND server_instance_id = ?`,
 	}
 	var current sql.NullString
 	var memberStatus string
-	err = r.store.DB().QueryRowContext(ctx, `SELECT a.current_session_id, m.status
+	var epochCurrent bool
+	err = r.store.DB().QueryRowContext(ctx, `SELECT a.current_session_id, m.status,
+  coalesce(m.authority_epoch = (SELECT member_epoch FROM logical_sessions WHERE session_id = ?), 0)
 FROM agent_members a JOIN members m ON m.member_id = a.member_id WHERE a.member_id = ?`,
-		snapshot.ActingMemberID).Scan(&current, &memberStatus)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (memberStatus != string(MemberActive) || current.String != snapshot.ID) {
+		snapshot.ID, snapshot.ActingMemberID).Scan(&current, &memberStatus, &epochCurrent)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (memberStatus != string(MemberActive) || current.String != snapshot.ID || !epochCurrent) {
 		return ErrSessionFence
 	}
 	if err != nil {

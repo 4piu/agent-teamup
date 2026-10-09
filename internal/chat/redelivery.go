@@ -247,12 +247,16 @@ WHERE session_id = ? AND server_instance_id = ? AND expires_at_us > ?`,
 	if actor.Role != session.RoleAgent || actor.MemberID == "" {
 		return redeliveryActor{}, ErrForbidden
 	}
-	var active, current bool
-	err = tx.QueryRowContext(ctx, `SELECT m.status = 'active', a.current_session_id = ?
+	var active, current, epochCurrent bool
+	err = tx.QueryRowContext(ctx, `SELECT m.status = 'active', a.current_session_id = ?,
+  coalesce(m.authority_epoch = (SELECT member_epoch FROM logical_sessions WHERE session_id = ?), 0)
 FROM members m JOIN agent_members a ON a.member_id = m.member_id
-WHERE m.member_id = ?`, actor.SessionID, actor.MemberID).Scan(&active, &current)
+WHERE m.member_id = ?`, actor.SessionID, actor.SessionID, actor.MemberID).Scan(&active, &current, &epochCurrent)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (!active || !current) {
 		return redeliveryActor{}, ErrSessionFence
+	}
+	if err == nil && !epochCurrent {
+		return redeliveryActor{}, ErrMemberDismissed
 	}
 	if err != nil {
 		return redeliveryActor{}, fmt.Errorf("authorize redelivery member fence: %w", err)

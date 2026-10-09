@@ -414,9 +414,11 @@ WHERE session_id = ? AND server_instance_id = ? AND expires_at_us > ?`,
 	}
 	var profile, memberStatus string
 	var currentSession sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT a.profile, a.current_session_id, m.status
+	var epochCurrent bool
+	err = tx.QueryRowContext(ctx, `SELECT a.profile, a.current_session_id, m.status,
+  coalesce(m.authority_epoch = (SELECT member_epoch FROM logical_sessions WHERE session_id = ?), 0)
 FROM agent_members a JOIN members m ON m.member_id = a.member_id
-WHERE a.member_id = ?`, actor.MemberID).Scan(&profile, &currentSession, &memberStatus)
+WHERE a.member_id = ?`, actor.SessionID, actor.MemberID).Scan(&profile, &currentSession, &memberStatus, &epochCurrent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrForbidden
 	}
@@ -425,6 +427,9 @@ WHERE a.member_id = ?`, actor.MemberID).Scan(&profile, &currentSession, &memberS
 	}
 	if profile != string(ProfileCoordinator) || memberStatus != string(MemberActive) || currentSession.String != actor.SessionID {
 		return ErrForbidden
+	}
+	if !epochCurrent {
+		return ErrMemberDismissed
 	}
 	return nil
 }

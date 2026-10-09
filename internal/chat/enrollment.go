@@ -163,13 +163,17 @@ WHERE member_id = ?`, now, member.ID); err != nil {
 	return result, nil
 }
 
-// ReattachAgentSession is the only BYOC session path. It looks the subject up
-// and never creates or restores a member.
+// ReattachAgentSession is the only BYOC session path. It never creates or
+// restores a member. A reconnect with a pin resolves exactly that member and
+// epoch; only a genuinely new connector (no pin) looks the subject's live row up.
 func (r *Repository) ReattachAgentSession(ctx context.Context, request AgentSessionRequest) (AgentAttachment, error) {
 	if request.ManagedOwner != nil {
 		return AgentAttachment{}, fmt.Errorf("%w: managed sessions use IssueAgentSession", ErrInvariant)
 	}
 	return r.issueAgentSession(ctx, request, func(tx *sql.Tx) (Member, error) {
+		if request.PinnedMember != nil {
+			return resolvePinnedMemberTx(ctx, tx, request.Subject, *request.PinnedMember)
+		}
 		member, err := findLiveAgentBySubjectTx(ctx, tx, request.Subject)
 		if errors.Is(err, ErrNotFound) {
 			if retired, retiredErr := subjectHasRetiredRowsTx(ctx, tx, request.Subject); retiredErr != nil {
@@ -199,6 +203,38 @@ func (r *Repository) ReattachAgentSession(ctx context.Context, request AgentSess
 		}
 		return member, nil
 	})
+}
+
+// resolvePinnedMemberTx validates a reconnect's pinned incarnation before any
+// lease is issued. A dismissed member, or one whose epoch has advanced, is
+// refused even if a live replacement now exists for the same subject.
+func resolvePinnedMemberTx(ctx context.Context, tx *sql.Tx, subject AgentSubject, pin PinnedMember) (Member, error) {
+	member, err := getMemberTx(ctx, tx, pin.MemberID, "")
+	if errors.Is(err, ErrNotFound) {
+		return Member{}, ErrMemberDismissed
+	}
+	if err != nil {
+		return Member{}, err
+	}
+	if member.Kind != MemberAgent || member.ConnectorNamespace != subject.Namespace || member.ConnectorSubjectValue != subject.Value {
+		return Member{}, fmt.Errorf("%w: the pinned member does not belong to this conversation", ErrInvalidRequest)
+	}
+	if member.Membership != MemberActive || member.AuthorityEpoch != pin.AuthorityEpoch {
+		return Member{}, ErrMemberDismissed
+	}
+	if managed, err := isManagedTx(ctx, tx, member.ID); err != nil {
+		return Member{}, err
+	} else if managed {
+		return Member{}, ErrManagedOwned
+	}
+	var enrolledAt sql.NullInt64
+	if err := tx.QueryRowContext(ctx, "SELECT byoc_enrolled_at_us FROM agent_members WHERE member_id = ?", member.ID).Scan(&enrolledAt); err != nil {
+		return Member{}, fmt.Errorf("read enrollment: %w", err)
+	}
+	if !enrolledAt.Valid {
+		return Member{}, ErrNotEnrolled
+	}
+	return member, nil
 }
 
 func joinFingerprint(request JoinRequest) ([sha256.Size]byte, error) {

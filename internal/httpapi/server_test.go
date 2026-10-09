@@ -677,3 +677,33 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 		t.Fatalf("replacement projection=%#v", replacement.Member)
 	}
 }
+
+func TestBootstrapPinIsValidatedAndExclusiveWithManagedOwner(t *testing.T) {
+	fixture := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
+	body := `{"adapter_id":"fixture.local","adapter_version":"1","subject_namespace":"fixture","subject_value":"pin","display_name":"Worker"`
+	join := fixture.request(http.MethodPost, "/v1/sessions/agent:join", body+`,"idempotency_key":"j1"}`, "", nil)
+	var joined struct {
+		Member memberDocument `json:"member"`
+	}
+	decodeResponse(t, join, &joined)
+	if join.Code != http.StatusOK || joined.Member.AuthorityEpoch != 1 {
+		t.Fatalf("join=%d %s", join.Code, join.Body.String())
+	}
+	pin := fmt.Sprintf(`,"pinned_member":{"member_id":%q,"authority_epoch":%%d}`, joined.Member.ID)
+	both := fixture.request(http.MethodPost, "/v1/sessions/agent", body+fmt.Sprintf(pin, 1)+`,"managed_owner":{"binding_id":"b","acquisition_id":"a","revision":1}}`, "", nil)
+	if both.Code != http.StatusBadRequest {
+		t.Fatalf("pin with managed owner=%d %s", both.Code, both.Body.String())
+	}
+	if invalid := fixture.request(http.MethodPost, "/v1/sessions/agent", body+fmt.Sprintf(pin, 0)+`}`, "", nil); invalid.Code != http.StatusBadRequest {
+		t.Fatalf("zero epoch pin=%d %s", invalid.Code, invalid.Body.String())
+	}
+	if stale := fixture.request(http.MethodPost, "/v1/sessions/agent", body+fmt.Sprintf(pin, 2)+`}`, "", nil); stale.Code != http.StatusConflict || !strings.Contains(stale.Body.String(), "member_dismissed") {
+		t.Fatalf("stale pin=%d %s", stale.Code, stale.Body.String())
+	}
+	attached := fixture.request(http.MethodPost, "/v1/sessions/agent", body+fmt.Sprintf(pin, 1)+`}`, "", nil)
+	var response agentBootstrapResponse
+	decodeResponse(t, attached, &response)
+	if attached.Code != http.StatusCreated || response.Member.ID != joined.Member.ID || response.Member.AuthorityEpoch != 1 {
+		t.Fatalf("pinned bootstrap=%d %s", attached.Code, attached.Body.String())
+	}
+}

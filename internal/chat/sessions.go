@@ -190,7 +190,8 @@ WHERE session_id = ? AND server_instance_id = ? AND status = 'active'`
 		if snapshot.Role == session.RoleAgent {
 			query += ` AND EXISTS (
 SELECT 1 FROM agent_members a JOIN members m ON m.member_id = a.member_id
-WHERE a.member_id = ? AND a.current_session_id = logical_sessions.session_id AND m.status = 'active')`
+WHERE a.member_id = ? AND a.current_session_id = logical_sessions.session_id AND m.status = 'active'
+  AND m.authority_epoch = logical_sessions.member_epoch)`
 			args = append(args, snapshot.ActingMemberID)
 		}
 		updated, err := tx.ExecContext(ctx, query, args...)

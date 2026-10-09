@@ -496,6 +496,14 @@ type AgentBootstrapRequest struct {
 	DisplayName      string                 `json:"display_name"`
 	Description      string                 `json:"description,omitempty"`
 	ManagedOwner     *ManagedBootstrapOwner `json:"managed_owner,omitempty"`
+	// PinnedMember is a BYOC reconnect's pinned incarnation. It is never sent
+	// together with ManagedOwner.
+	PinnedMember *PinnedMember `json:"pinned_member,omitempty"`
+}
+
+type PinnedMember struct {
+	MemberID       string `json:"member_id"`
+	AuthorityEpoch int64  `json:"authority_epoch"`
 }
 
 type ManagedBootstrapOwner struct {
@@ -582,6 +590,18 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 		writeError(writer, invalidRequest(errors.New("invalid agent bootstrap metadata")))
 		return
 	}
+	var pinned *chat.PinnedMember
+	if body.PinnedMember != nil {
+		if body.ManagedOwner != nil {
+			writeError(writer, invalidRequest(errors.New("pinned_member and managed_owner are exclusive")))
+			return
+		}
+		if identity.Validate(body.PinnedMember.MemberID, "mem") != nil || body.PinnedMember.AuthorityEpoch < 1 {
+			writeError(writer, invalidRequest(errors.New("invalid pinned_member")))
+			return
+		}
+		pinned = &chat.PinnedMember{MemberID: body.PinnedMember.MemberID, AuthorityEpoch: body.PinnedMember.AuthorityEpoch}
+	}
 	var managedOwner *chat.ManagedServiceActor
 	if body.ManagedOwner != nil {
 		actor, _, ok := server.managedFenceActor(writer, request)
@@ -598,7 +618,7 @@ func (server *Server) agentBootstrapHandler(writer http.ResponseWriter, request 
 			Subject:     chat.AgentSubject{Namespace: body.SubjectNamespace, Value: body.SubjectValue},
 			DisplayName: body.DisplayName, Description: body.Description,
 			AdapterID: body.AdapterID, AdapterVersion: body.AdapterVersion,
-			ManagedOwner: managedOwner,
+			ManagedOwner: managedOwner, PinnedMember: pinned,
 		}
 		if managedOwner == nil {
 			// BYOC bootstrap only reattaches an enrolled member; it never enrolls.

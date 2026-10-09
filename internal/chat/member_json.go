@@ -37,9 +37,10 @@ func (member Member) MarshalJSON() ([]byte, error) {
 		ControlMode    any          `json:"control_mode"`
 		Profile        any          `json:"profile,omitempty"`
 		Revision       int64        `json:"revision"`
+		AuthorityEpoch int64        `json:"authority_epoch"`
 		CreatedAt      time.Time    `json:"created_at"`
 		UpdatedAt      time.Time    `json:"updated_at"`
 		DismissedAt    *time.Time   `json:"dismissed_at,omitempty"`
-	}{member.ID, member.Kind, member.DisplayName, member.Description, member.Membership, member.Status, member.DeliveryPaused, member.Reason, observed, lastOnline, control, profile, member.Revision, member.CreatedAt.UTC(), member.UpdatedAt.UTC(), dismissed})
+	}{member.ID, member.Kind, member.DisplayName, member.Description, member.Membership, member.Status, member.DeliveryPaused, member.Reason, observed, lastOnline, control, profile, member.Revision, member.AuthorityEpoch, member.CreatedAt.UTC(), member.UpdatedAt.UTC(), dismissed})
 }
 func (member LiveMember) MarshalJSON() ([]byte, error) { return json.Marshal(member.Member) }

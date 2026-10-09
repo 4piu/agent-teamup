@@ -163,17 +163,20 @@ const (
 )
 
 type Member struct {
-	ID                    string
-	Kind                  MemberKind
-	DisplayName           string
-	Description           string
-	Membership            MemberStatus
-	Status                string
-	DeliveryPaused        bool
-	Reason                *Reason
-	ObservedAt            *time.Time
-	ControlMode           string
-	Revision              int64
+	ID             string
+	Kind           MemberKind
+	DisplayName    string
+	Description    string
+	Membership     MemberStatus
+	Status         string
+	DeliveryPaused bool
+	Reason         *Reason
+	ObservedAt     *time.Time
+	ControlMode    string
+	Revision       int64
+	// AuthorityEpoch identifies the member's incarnation of authority. It
+	// advances only at dismissal, which is final.
+	AuthorityEpoch        int64
 	CreatedAt             time.Time
 	UpdatedAt             time.Time
 	DismissedAt           time.Time
@@ -229,8 +232,17 @@ type AgentSubject struct {
 	Value     string
 }
 
+// PinnedMember is the member incarnation a BYOC connector is bound to. A
+// reconnect presents it so the server validates exactly that member and epoch
+// before issuing any lease.
+type PinnedMember struct {
+	MemberID       string
+	AuthorityEpoch int64
+}
+
 type AgentSessionRequest struct {
 	ManagedOwner   *ManagedServiceActor
+	PinnedMember   *PinnedMember
 	Subject        AgentSubject
 	DisplayName    string
 	Description    string

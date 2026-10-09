@@ -23,6 +23,7 @@ JOIN agent_members a ON a.member_id = m.member_id
 WHERE s.session_id = ? AND s.server_instance_id = ? AND s.role = 'agent'
   AND s.acting_member_id = ? AND s.status = 'active' AND s.expires_at_us > ?
   AND m.status = 'active' AND a.current_session_id = s.session_id
+  AND s.member_epoch = m.authority_epoch
 )`, snapshot.ID, r.sessions.ServerInstanceID(), snapshot.ActingMemberID,
 		r.now().UnixMicro()).Scan(&valid)
 	if err != nil {

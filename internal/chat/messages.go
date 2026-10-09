@@ -524,10 +524,11 @@ func (r *Repository) authorizeMessageSender(ctx context.Context, tx *sql.Tx, act
 		return Member{}, ErrForbidden
 	}
 	var role, memberID, status string
-	err := tx.QueryRowContext(ctx, `SELECT role, acting_member_id, status
+	var sessionEpoch sql.NullInt64
+	err := tx.QueryRowContext(ctx, `SELECT role, acting_member_id, status, member_epoch
 FROM logical_sessions
 WHERE session_id = ? AND server_instance_id = ? AND expires_at_us > ?`,
-		actor.SessionID, r.sessions.ServerInstanceID(), r.now().UnixMicro()).Scan(&role, &memberID, &status)
+		actor.SessionID, r.sessions.ServerInstanceID(), r.now().UnixMicro()).Scan(&role, &memberID, &status, &sessionEpoch)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && status != "active" {
 		return Member{}, ErrForbidden
 	}
@@ -549,6 +550,9 @@ WHERE session_id = ? AND server_instance_id = ? AND expires_at_us > ?`,
 	}
 	if actor.Role != session.RoleAgent || member.Kind != MemberAgent || member.CurrentSessionID != actor.SessionID {
 		return Member{}, ErrSessionFence
+	}
+	if !sessionEpoch.Valid || sessionEpoch.Int64 != member.AuthorityEpoch {
+		return Member{}, ErrMemberDismissed
 	}
 	return member, nil
 }
