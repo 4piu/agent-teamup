@@ -375,7 +375,10 @@ func (client *Client) do(ctx context.Context, method, path string, body []byte, 
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	request, err := localapi.NewRequest(requestCtx, client.document.SessionHandle, method, path, body, nil)
+	// Every manager request is passive: it never starts the server or keeps
+	// it up. Work holds are the manager's only lifetime signal.
+	request, err := localapi.NewRequest(requestCtx, client.document.SessionHandle, method, path, body,
+		map[string]string{intentHeader: intentPassive})
 	if err != nil {
 		return 0, err
 	}
