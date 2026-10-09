@@ -7,7 +7,7 @@ import (
 )
 
 func TestDefaultsAndResolveAreExplicitAndCopied(t *testing.T) {
-	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 600000, 8}
+	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 600000, 8, 600000, 2000}
 	got, err := Resolve(nil)
 	if err != nil || got != want || Defaults() != want {
 		t.Fatalf("defaults=%+v err=%v", got, err)
@@ -42,6 +42,8 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 		{"RecoveryBackoffMaxMS", "recovery_backoff_max_ms", 100, 3600000},
 		{"SteerPromotionObservationMS", "steer_promotion_observation_ms", 1000, 86400000},
 		{"OperationQueueCapacity", "operation_queue_capacity", 1, 1000},
+		{"IdleTimeoutMS", "idle_timeout_ms", 10000, 86400000},
+		{"DormantProbeIntervalMS", "dormant_probe_interval_ms", 250, 60000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, value := range []int64{tc.min - 1, tc.min, tc.max, tc.max + 1} {

@@ -152,6 +152,10 @@ func settingField(s *settings.Settings, name string) *int64 {
 		return &s.SteerPromotionObservationMS
 	case "operation_queue_capacity":
 		return &s.OperationQueueCapacity
+	case "idle_timeout_ms":
+		return &s.IdleTimeoutMS
+	case "dormant_probe_interval_ms":
+		return &s.DormantProbeIntervalMS
 	default:
 		return nil
 	}

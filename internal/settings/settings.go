@@ -16,6 +16,12 @@ type Settings struct {
 	RecoveryBackoffMaxMS        int64 `json:"recovery_backoff_max_ms"`
 	SteerPromotionObservationMS int64 `json:"steer_promotion_observation_ms"`
 	OperationQueueCapacity      int64 `json:"operation_queue_capacity"`
+	// IdleTimeoutMS is how long a server with no use stays up. The server
+	// reads it when it starts.
+	IdleTimeoutMS int64 `json:"idle_timeout_ms"`
+	// DormantProbeIntervalMS is how often a dormant connector looks for the
+	// server. Connectors read it each time they become dormant.
+	DormantProbeIntervalMS int64 `json:"dormant_probe_interval_ms"`
 }
 
 func Defaults() Settings {
@@ -25,6 +31,7 @@ func Defaults() Settings {
 		NoticeBudgetPerOwner: 200, JobRetentionHours: 720,
 		RecoveryBackoffMinMS: 5000, RecoveryBackoffMaxMS: 300000,
 		SteerPromotionObservationMS: 600000, OperationQueueCapacity: 8,
+		IdleTimeoutMS: 600000, DormantProbeIntervalMS: 2000,
 	}
 }
 
@@ -53,6 +60,8 @@ func (s Settings) Validate() error {
 		{"recovery_backoff_max_ms", s.RecoveryBackoffMaxMS, 100, 3600000},
 		{"steer_promotion_observation_ms", s.SteerPromotionObservationMS, 1000, 86400000},
 		{"operation_queue_capacity", s.OperationQueueCapacity, 1, 1000},
+		{"idle_timeout_ms", s.IdleTimeoutMS, 10000, 86400000},
+		{"dormant_probe_interval_ms", s.DormantProbeIntervalMS, 250, 60000},
 	} {
 		if field.value < field.min || field.value > field.max {
 			return fmt.Errorf("%s must be between %d and %d", field.name, field.min, field.max)
