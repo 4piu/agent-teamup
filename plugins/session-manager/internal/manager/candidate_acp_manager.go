@@ -137,7 +137,7 @@ func (manager *NativeManager) spawnCandidateACP(ctx context.Context, request Spa
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
-func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request EnrollRequest, profile config.Profile, runtime CandidateACPRuntime) service.Outcome {
+func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request EnrollRequest, profile config.Profile, runtime CandidateACPRuntime) (outcome service.Outcome) {
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	cleanup := acpStartupCleanup{acquisition: &acquisition, descriptor: runtime.Descriptor()}
 	profile.Model, profile.ReasoningEffort = "", ""
@@ -147,6 +147,13 @@ func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request En
 		return cleanup.finish(ctx, func() service.Outcome {
 			return failure("setup_required", fmt.Sprintf("the %s and Teamup executables could not be resolved", descriptor.Label))
 		})
+	}
+	if !acp.ValidSessionID(request.Input.NativeConversationID) {
+		return failure("context_mismatch", "the exact ACP conversation ID is invalid")
+	}
+	defer func() { outcome = acquisition.settleReservation(ctx, outcome) }()
+	if err = acquisition.beginReservation(ctx, store.BindingReservationRequest{CommandID: request.CommandID, InputDigest: request.InputDigest, Operation: "worker.enroll", ProfileID: request.Input.ProfileID, AdapterID: descriptor.AdapterID, SubjectNamespace: descriptor.SubjectNamespace, NativeLocator: request.Input.NativeConversationID}); err != nil {
+		return storeFailure(err)
 	}
 	controller, capabilities, err := manager.launchCandidateACP(ctx, &acquisition, profile, runtime)
 	cleanup.controller = controller
@@ -172,6 +179,7 @@ func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request En
 	}
 	requested := requestedCandidateACPSettings(profile)
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
+		ReservedBindingID: acquisition.reservation.reservation.BindingID, ReservationAttempt: acquisition.reservation.attempt,
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: descriptor.AdapterID, AdapterVersion: managedAdapterVersion, SubjectNamespace: descriptor.SubjectNamespace,
 		ProfileSnapshot: snapshot, NativeLocator: session.ID, RequestedSettings: requested, ServiceContext: manager.currentStoreServiceContext(),
@@ -447,12 +455,26 @@ func (manager *NativeManager) releaseCandidateACP(ctx context.Context, request M
 }
 
 func (manager *NativeManager) launchCandidateACP(ctx context.Context, acquisition *nativeAcquisition, profile config.Profile, runtime CandidateACPRuntime) (CopilotController, acp.Capabilities, error) {
+	if err := acquisition.ensureAuthority(ctx); err != nil {
+		return nil, acp.Capabilities{}, err
+	}
+	if err := acquisition.beforeLaunch(ctx, false); err != nil {
+		return nil, acp.Capabilities{}, err
+	}
 	descriptor := runtime.Descriptor()
 	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
-	controller, err := runtime.Launch(launchCtx, profile)
+	controller, err := runtime.Launch(launchCtx, acquisition.authority, profile)
+	acquisition.launchError = err
 	cancelLaunch()
+	if controller == nil {
+		_ = acquisition.finishLaunchAttempt()
+	}
 	if controller != nil {
-		if captureErr := acquisition.captureProcess(controller); captureErr != nil {
+		captureErr := acquisition.captureProcess(controller)
+		if captureErr == nil && acquisition.bindingID != "" {
+			captureErr = acquisition.recordProcess(ctx, acquisition.bindingID, controller)
+		}
+		if captureErr != nil {
 			return controller, acp.Capabilities{}, captureErr
 		}
 	}

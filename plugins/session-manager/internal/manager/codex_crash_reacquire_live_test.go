@@ -297,10 +297,8 @@ func TestCodexFullCrashOwnerHelper(t *testing.T) {
 		if prepareErr != nil {
 			t.Fatalf("managed spawn=%+v; direct prepare error=%v", spawnOutcome, prepareErr)
 		}
-		probe, launchErr := runtime.Launch(ctx, profile)
-		if launchErr == nil {
-			_ = probe.Close(context.Background())
-		}
+		_, finish, launchErr := launchCatalogProbe(ctx, manager, profile, runtime.LaunchProbe)
+		finish()
 		t.Fatalf("managed spawn=%+v; direct launch error=%v", spawnOutcome, launchErr)
 	}
 	managed := successfulProjection(t, spawnOutcome)

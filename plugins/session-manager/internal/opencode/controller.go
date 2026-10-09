@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"io"
 	"net/http"
@@ -142,7 +143,10 @@ type startupLine struct {
 
 // Launch starts an owned stdio-lifetime OpenCode server. OpenCode chooses an
 // ephemeral loopback port and reports it as one bounded JSON startup record.
-func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
+func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchErr error) {
+	started := false
+	var processIdentity nativeprocess.Identity
+	defer func() { launchErr = nativeprocess.WrapLaunchError(launchErr, started, processIdentity) }()
 	if options.Executable == "" || !filepath.IsAbs(options.Executable) || filepath.Clean(options.Executable) != options.Executable {
 		return nil, errors.New("canonical absolute OpenCode executable is required")
 	}
@@ -197,6 +201,8 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
+	started = true
+	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.Process.Pid)
 	go func() { _, _ = io.Copy(controller.stderr, stderr) }()
 	startup := make(chan startupResult, 1)
 	readDone := make(chan struct{})

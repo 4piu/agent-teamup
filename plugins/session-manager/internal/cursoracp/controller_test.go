@@ -26,7 +26,7 @@ func TestControllerLifecycleSettingsAndBlockingRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	if capabilities.ProtocolVersion != 1 || !capabilities.LoadSession || !capabilities.ImagePrompt ||
-		!capabilities.ListSessions || capabilities.CloseSession || controller.Version() != PinnedVersion {
+		!capabilities.ListSessions || capabilities.CloseSession || controller.Version() != "" {
 		t.Fatalf("capabilities = %#v", capabilities)
 	}
 	if err = controller.Authenticate(testCursorContext(t)); err != nil {
@@ -134,6 +134,9 @@ func TestCursorControllerHelper(t *testing.T) {
 	}
 	last := os.Args[len(os.Args)-1]
 	if last == "--version" {
+		if marker := os.Getenv("TEAMUP_CURSOR_VERSION_MARKER"); marker != "" {
+			_ = os.WriteFile(marker, []byte("version subprocess ran"), 0600)
+		}
 		_, _ = os.Stdout.WriteString(PinnedVersion + "\n")
 		os.Exit(0)
 	}
@@ -220,6 +223,18 @@ func TestCursorControllerHelper(t *testing.T) {
 		}
 	}
 	os.Exit(0)
+}
+
+func TestWorkerLaunchDoesNotStartAVersionProbe(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "version-probe")
+	t.Setenv("TEAMUP_CURSOR_VERSION_MARKER", marker)
+	controller := launchCursorFixture(t, "normal")
+	if _, err := controller.Initialize(testCursorContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("worker launch started a separate version process: %v", err)
+	}
 }
 
 func writeCursorResult(writer *json.Encoder, id int64, result any) {

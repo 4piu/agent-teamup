@@ -23,6 +23,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -206,7 +207,7 @@ func (r *acpExperimentRuntime) OpenBridge(ctx context.Context, p config.Profile)
 	}
 	return r.bridge, nil
 }
-func (r *acpExperimentRuntime) Launch(ctx context.Context, p config.Profile) (CopilotController, error) {
+func (r *acpExperimentRuntime) Launch(ctx context.Context, authority RegisteredBinding, p config.Profile) (CopilotController, error) {
 	// Use the production default grace. A race-instrumented Go subprocess
 	// deliberately waits one second in os.Exit; a shorter fixture-only grace
 	// would test SIGTERM escalation rather than these context boundaries.
@@ -261,6 +262,7 @@ func newACPContextExperimentUnstarted(t *testing.T, holdPrompt, holdClose, delay
 	}
 	runtime := &acpExperimentRuntime{broker: broker, executable: path, holdPrompt: holdPrompt, holdClose: holdClose, delayFaultDone: delayFaultDone}
 	manager.copilotRuntime = runtime
+	manager.processObserver = nativeprocess.LocalObserver()
 	f := &acpExperimentFixture{manager: manager, state: state, owners: manager.owners.(*fakeControlOwnerClient), runtime: runtime, broker: broker}
 	t.Cleanup(func() {
 		// Release test-only barriers before real forced cleanup. No helper or

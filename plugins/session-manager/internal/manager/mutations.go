@@ -20,6 +20,9 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	if replay || journal.Terminal != "" {
 		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
 	}
+	if err = acquisition.registerBinding(ctx, binding.ID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
 	profile, _, err := decodeProfileSnapshot(binding.ProfileSnapshot)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored worker profile is invalid")
@@ -32,11 +35,26 @@ func (manager *NativeManager) acquire(ctx context.Context, request MutationReque
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the pinned worker executables are unavailable")
 	}
+	if err = acquisition.beforeLaunch(ctx, false); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
 	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
-	controller, err := manager.runtime.Launch(launchCtx, profile)
+	controller, err := manager.runtime.Launch(launchCtx, acquisition.authority, profile)
+	acquisition.launchError = err
 	cancelLaunch()
+	if controller != nil {
+		if captureErr := acquisition.recordProcess(ctx, binding.ID, controller); captureErr != nil {
+			_ = acquisition.close(controller)
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", captureErr.Error())
+		}
+	}
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "Codex App Server could not be started")
+		if controller != nil {
+			_ = acquisition.close(controller)
+		} else {
+			_ = acquisition.finishLaunchAttempt()
+		}
+		return acquisition.finishLaunchFailure(ctx, "Codex App Server could not be started")
 	}
 	retained := false
 	defer func() {

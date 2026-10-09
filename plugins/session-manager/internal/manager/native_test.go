@@ -31,6 +31,7 @@ const (
 )
 
 type fakeNativeController struct {
+	fakeProcess
 	mu                sync.Mutex
 	profile           config.Profile
 	threadID          string
@@ -409,6 +410,7 @@ func (controller *fakeNativeController) Close(ctx context.Context) error {
 		return closeErr
 	}
 	controller.exitOnce.Do(func() { close(done) })
+	controller.processClosed()
 	if afterClose != nil {
 		afterClose()
 	}
@@ -478,6 +480,7 @@ func (evidence *fakeEvidence) Drain(ctx context.Context) (codexproxy.DrainResult
 func (evidence *fakeEvidence) Close() error { return nil }
 
 type fakeRuntime struct {
+	onLaunch         func(any)
 	mu               sync.Mutex
 	controllers      []*fakeNativeController
 	lifecycles       []*fakeEvidence
@@ -512,7 +515,8 @@ func (plane *fakeControlPlane) Close() error { plane.closed = true; return nil }
 func (runtime *fakeRuntime) Prepare(profile config.Profile) (config.Profile, error) {
 	return profile, nil
 }
-func (runtime *fakeRuntime) Launch(context.Context, config.Profile) (CodexController, error) {
+
+func (runtime *fakeRuntime) Launch(context.Context, RegisteredBinding, config.Profile) (CodexController, error) {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
 	controller := &fakeNativeController{}
@@ -525,7 +529,18 @@ func (runtime *fakeRuntime) Launch(context.Context, config.Profile) (CodexContro
 		runtime.controllers = append(runtime.controllers, controller)
 	}
 	runtime.launched++
+	if runtime.onLaunch != nil {
+		runtime.onLaunch(controller)
+	}
 	return controller, nil
+}
+
+func (r *fakeRuntime) LaunchProbe(ctx context.Context, p config.Profile) (CodexCatalogProbe, error) {
+	c, err := r.Launch(ctx, testRegisteredBinding(), p)
+	if c == nil {
+		return nil, err
+	}
+	return &codexCatalogProbe{c}, err
 }
 func (runtime *fakeRuntime) OpenControl(binding string) (CodexControlPlane, error) {
 	member := runtime.member
@@ -901,8 +916,8 @@ func TestEnrollUncertainResumeRetainsIdentityAndDoesNotRetry(t *testing.T) {
 
 	other := EnrollRequest{CommandID: "cmd_4123456789abcdefghjkmnpqrs", InputDigest: testDigest("enroll-uncertain-conflict"), Input: operations.EnrollInput{HarnessID: "codex", ProfileID: "default", NativeConversationID: reference}}
 	conflict := manager.Enroll(context.Background(), other)
-	if conflict.Terminal != "failed" || conflict.Code != "context_mismatch" || runtime.launched != 2 || runtime.controllers[1].resumeCalls != 0 {
-		t.Fatalf("conflicting enrollment=%+v launches=%d controller=%+v", conflict, runtime.launched, runtime.controllers[1])
+	if conflict.Terminal != "failed" || conflict.Code != "context_mismatch" || runtime.launched != 1 {
+		t.Fatalf("conflicting enrollment=%+v launches=%d", conflict, runtime.launched)
 	}
 }
 
@@ -1285,9 +1300,8 @@ func TestRestartReconciliationNeverPromptsAndUsesRecordedEvidence(t *testing.T) 
 		t.Fatalf("restart reconciliation launches=%d controller=%+v", runtime.launched, runtime.controllers[1])
 	}
 	released, err := state.Get(context.Background(), managed.BindingID)
-	// This in-process controller supplies no durable process-exit record.
-	// Restart cannot infer native absence from ownership handback alone.
-	if err != nil || released.ControllerState != "unknown" || released.TurnState != "unknown" {
+	// The fake's exact process record proves exit independently of handback.
+	if err != nil || released.ControllerState != "none" || released.TurnState != "idle" {
 		t.Fatalf("released=%+v err=%v", released, err)
 	}
 	failed, err := state.GetByOrigin(context.Background(), "cmd_4123456789abcdefghjkmnpqrs")
@@ -1388,6 +1402,8 @@ func nativeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeRunt
 		t.Fatal(err)
 	}
 	manager.SetControlOwnerClient(newFakeControlOwnerClient())
+	manager.processObserver = processObserverFixture(t)
+	runtime.onLaunch = fakeProcessLauncher(t, manager)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()

@@ -18,6 +18,7 @@ import (
 )
 
 type fakeManagedClaudeController struct {
+	fakeProcess
 	sessionID   string
 	submits     int
 	commandID   string
@@ -60,6 +61,9 @@ func (controller *fakeManagedClaudeController) SessionID() string     { return c
 func (controller *fakeManagedClaudeController) Done() <-chan struct{} { return controller.done }
 func (controller *fakeManagedClaudeController) Close(context.Context) error {
 	controller.closed++
+	if controller.closeErr == nil {
+		controller.processClosed()
+	}
 	controller.exitOnce.Do(func() { close(controller.done) })
 	return controller.closeErr
 }
@@ -115,6 +119,7 @@ func (evidence *fakeClaudeEvidence) Drain(context.Context) (codexproxy.DrainResu
 func (evidence *fakeClaudeEvidence) Close() error { return nil }
 
 type fakeClaudeRuntime struct {
+	onLaunch       func(any)
 	prepared       int
 	opened         int
 	launchedNew    int
@@ -154,19 +159,25 @@ func (runtime *fakeClaudeRuntime) ProxyConfig(_ config.Profile, bindingID, sessi
 	runtime.mcpConfig = `{"mcpServers":{"teamup":{"command":"/fixture"}}}`
 	return runtime.mcpConfig, nil
 }
-func (runtime *fakeClaudeRuntime) LaunchNew(_ context.Context, _ config.Profile, sessionID, mcpConfig string) (ClaudeController, error) {
+func (runtime *fakeClaudeRuntime) LaunchNew(_ context.Context, _ RegisteredBinding, _ config.Profile, sessionID, mcpConfig string) (ClaudeController, error) {
 	runtime.launchedNew++
 	if sessionID != runtime.sessionID || mcpConfig != runtime.mcpConfig {
 		return nil, context.Canceled
 	}
 	controller := &fakeManagedClaudeController{sessionID: sessionID, done: make(chan struct{}), submitErr: runtime.nextSubmitErr, resultErr: runtime.nextResultErr}
+	if runtime.onLaunch != nil {
+		runtime.onLaunch(controller)
+	}
 	runtime.nextSubmitErr, runtime.nextResultErr = nil, nil
 	runtime.launches = append(runtime.launches, controller)
 	return controller, nil
 }
-func (runtime *fakeClaudeRuntime) LaunchResume(context.Context, config.Profile, string, string) (ClaudeController, error) {
+func (runtime *fakeClaudeRuntime) LaunchResume(context.Context, RegisteredBinding, config.Profile, string, string) (ClaudeController, error) {
 	runtime.launchedResume++
 	controller := &fakeManagedClaudeController{sessionID: runtime.sessionID, done: make(chan struct{}), submitErr: runtime.nextSubmitErr, resultErr: runtime.nextResultErr}
+	if runtime.onLaunch != nil {
+		runtime.onLaunch(controller)
+	}
 	runtime.nextSubmitErr, runtime.nextResultErr = nil, nil
 	runtime.launches = append(runtime.launches, controller)
 	return controller, nil
@@ -198,6 +209,8 @@ func TestClaudeManagerSpawnsExactSessionAndRetainsControl(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager.SetControlOwnerClient(newFakeControlOwnerClient())
+	manager.processObserver = processObserverFixture(t)
+	claudeRuntime.onLaunch = fakeProcessLauncher(t, manager)
 	request := SpawnRequest{
 		CommandID: testCommand, InputDigest: testDigest("claude-spawn"),
 		Input: operations.SpawnInput{HarnessID: "claude", ProfileID: "claude"},
@@ -411,6 +424,8 @@ func claudeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeClau
 		t.Fatal(err)
 	}
 	manager.SetControlOwnerClient(newFakeControlOwnerClient())
+	manager.processObserver = processObserverFixture(t)
+	runtime.onLaunch = fakeProcessLauncher(t, manager)
 	return manager, state, runtime
 }
 

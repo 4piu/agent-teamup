@@ -12,6 +12,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
 type diagnosticCopilotRuntime struct {
@@ -25,17 +26,21 @@ func (runtime *diagnosticCopilotRuntime) Prepare(profile config.Profile) (config
 	return profile, runtime.prepareErr
 }
 
-func (runtime *diagnosticCopilotRuntime) Launch(ctx context.Context, profile config.Profile) (CopilotController, error) {
+func (runtime *diagnosticCopilotRuntime) Launch(ctx context.Context, authority RegisteredBinding, profile config.Profile) (CopilotController, error) {
 	if runtime.launchErr != nil {
 		return nil, runtime.launchErr
 	}
-	controller, err := runtime.fakeCopilotRuntime.Launch(ctx, profile)
+	controller, err := runtime.fakeCopilotRuntime.Launch(ctx, authority, profile)
 	return &diagnosticCopilotController{CopilotController: controller, initializeErr: runtime.initializeErr}, err
 }
 
 type diagnosticCopilotController struct {
 	CopilotController
 	initializeErr error
+}
+
+func (c *diagnosticCopilotController) ProcessID() int {
+	return c.CopilotController.(interface{ ProcessID() int }).ProcessID()
 }
 
 func (controller *diagnosticCopilotController) Initialize(ctx context.Context) (acp.Capabilities, error) {
@@ -48,7 +53,7 @@ func (controller *diagnosticCopilotController) Initialize(ctx context.Context) (
 func TestCopilotLaunchPreservesCauseAndFailureStep(t *testing.T) {
 	for _, step := range []string{"start", "initialize"} {
 		t.Run(step, func(t *testing.T) {
-			manager, _, runtime := copilotManagerFixture(t)
+			manager, state, runtime := copilotManagerFixture(t)
 			cause := errors.New("fixture native failure")
 			diagnostic := &diagnosticCopilotRuntime{fakeCopilotRuntime: runtime}
 			if step == "start" {
@@ -57,7 +62,16 @@ func TestCopilotLaunchPreservesCauseAndFailureStep(t *testing.T) {
 				diagnostic.initializeErr = cause
 			}
 			manager.copilotRuntime = diagnostic
-			controller, _, err := manager.launchCopilot(context.Background(), &nativeAcquisition{manager: manager}, manager.config.Profiles["copilot"])
+			profile := manager.config.Profiles["copilot"]
+			snapshot, err := encodeProfileSnapshot(profile, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			binding, _, _, err := state.CreateSpawn(context.Background(), store.SpawnRequest{CommandID: testCommand, InputDigest: testDigest("diagnostic-launch"), ProfileID: "copilot", AdapterID: profile.Adapter, AdapterVersion: managedAdapterVersion, SubjectNamespace: "copilot", ProfileSnapshot: snapshot})
+			if err != nil {
+				t.Fatal(err)
+			}
+			controller, _, err := manager.launchCopilot(context.Background(), &nativeAcquisition{manager: manager, commandID: testCommand, bindingID: binding.ID}, profile)
 			if controller != nil {
 				defer controller.Close(context.Background())
 			}
@@ -87,7 +101,11 @@ func TestCopilotSpawnSurfacesPrepareLaunchAndInitializeCauses(t *testing.T) {
 				CommandID: testCommand, InputDigest: testDigest("diagnostic-" + step),
 				Input: operations.SpawnInput{HarnessID: "copilot", ProfileID: "copilot"},
 			})
-			if outcome.Terminal != "failed" || !strings.Contains(outcome.Summary, cause.Error()) {
+			wantTerminal := "failed"
+			if step == "launch" {
+				wantTerminal = "outcome_unknown"
+			}
+			if outcome.Terminal != wantTerminal || !strings.Contains(outcome.Summary, cause.Error()) {
 				t.Fatalf("startup cause lost: %+v", outcome)
 			}
 			for _, bridge := range runtime.bridges {

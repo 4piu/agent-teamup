@@ -24,8 +24,8 @@ type processTestRuntime struct {
 	commandID string
 }
 
-func (runtime processTestRuntime) Launch(ctx context.Context, profile config.Profile) (CodexController, error) {
-	controller, err := runtime.CodexRuntime.Launch(ctx, profile)
+func (runtime processTestRuntime) Launch(ctx context.Context, authority RegisteredBinding, profile config.Profile) (CodexController, error) {
+	controller, err := runtime.CodexRuntime.Launch(ctx, authority, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -170,8 +170,8 @@ type processClaudeRuntime struct {
 type processClaudeController struct{ ClaudeController }
 
 func (*processClaudeController) ProcessID() int { return 301 }
-func (runtime *processClaudeRuntime) LaunchNew(ctx context.Context, profile config.Profile, sessionID, config string) (ClaudeController, error) {
-	controller, err := runtime.ClaudeRuntime.LaunchNew(ctx, profile, sessionID, config)
+func (runtime *processClaudeRuntime) LaunchNew(ctx context.Context, authority RegisteredBinding, profile config.Profile, sessionID, config string) (ClaudeController, error) {
+	controller, err := runtime.ClaudeRuntime.LaunchNew(ctx, authority, profile, sessionID, config)
 	if err != nil {
 		return nil, err
 	}

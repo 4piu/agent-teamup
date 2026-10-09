@@ -21,6 +21,11 @@ type ControlOwnerClient interface {
 // nativeAcquisition holds this physical acquisition's correlation. It is never
 // reconstructed from a binding after a newer control has been retained.
 type nativeAcquisition struct {
+	authority            RegisteredBinding
+	reservation          *reservationLaunch
+	launchAttempt        *store.WorkerLaunchAttempt
+	launchOwner          store.ReservationAttempt
+	launchError          error
 	manager              *NativeManager
 	commandID, bindingID string
 	owner                *store.ControlRelease
@@ -55,7 +60,8 @@ func (acquisition *nativeAcquisition) close(controller nativeControllerLifecycle
 	return acquisition.closeWithHandback(controller, true)
 }
 
-func (acquisition *nativeAcquisition) closeWithHandback(controller nativeControllerLifecycle, handback bool) error {
+func (acquisition *nativeAcquisition) closeWithHandback(controller nativeControllerLifecycle, handback bool) (result error) {
+	defer func() { result = errors.Join(result, acquisition.finishLaunchAttempt()) }()
 	ctx, cancel := context.WithTimeout(context.Background(), releaseStepTimeout)
 	defer cancel()
 	if acquisition.bindingID != "" {
@@ -102,9 +108,17 @@ func (acquisition *nativeAcquisition) closeWithHandback(controller nativeControl
 
 func (manager *NativeManager) SetControlOwnerClient(client ControlOwnerClient) {
 	manager.owners = client
+	if registration, ok := client.(BindingRegistrationClient); ok {
+		manager.registrationClient = registration
+	}
 }
 
 func (manager *NativeManager) finishOwnershipError(ctx context.Context, commandID string, err error) service.Outcome {
+	var registration *registrationFailure
+	if errors.As(err, &registration) {
+		outcome := registrationOutcome(registration)
+		return manager.finishFailure(ctx, commandID, outcome.Terminal, outcome.Code, outcome.Summary)
+	}
 	terminal := "outcome_unknown"
 	var response *teamup.ResponseError
 	if errors.As(err, &response) && response.Status >= 400 && response.Status < 500 {
@@ -173,6 +187,13 @@ func (manager *NativeManager) claimControl(ctx context.Context, commandID, bindi
 	}
 	owner := storeOwner(*result.Owner)
 	release := &store.ControlRelease{MemberID: result.MemberID, Owner: owner}
+	registration, err := manager.store.BindingRegistration(ctx, binding.ID)
+	if err != nil || result.MemberEpoch == nil {
+		return teamup.ManagedContext{}, release, errors.Join(errors.New("claimed membership epoch was not recorded"), err)
+	}
+	if err = manager.store.RecordBindingRegistration(ctx, binding.ID, registration.Origin, result.MemberID, *result.MemberEpoch); err != nil {
+		return teamup.ManagedContext{}, release, err
+	}
 	if _, err := manager.store.RecordControlOwner(ctx, binding.ID, acquisitionID, result.MemberID, owner); err != nil {
 		return teamup.ManagedContext{}, release, err
 	}
@@ -219,6 +240,19 @@ func (manager *NativeManager) ownershipBeforeNativeLaunch(bindingID, commandID s
 
 func (manager *NativeManager) releaseControlAfterNoWriter(ctx context.Context, bindingID, commandID string, captured *store.ControlRelease) {
 	if captured != nil {
+		binding, err := manager.store.Get(ctx, bindingID)
+		if err != nil {
+			return
+		}
+		if claim := binding.PendingControlClaim; claim != nil && claim.AcquisitionID == captured.Owner.AcquisitionID {
+			// A core claim may have succeeded while its local link/owner write
+			// failed. Keep that exact replay obligation, including the proof
+			// that its writer stopped, before attempting the handback.
+			if manager.store.MarkControlClaimNativeExited(ctx, bindingID, claim.AcquisitionID) == nil {
+				manager.reconcileControlCleanup(ctx)
+			}
+			return
+		}
 		if manager.store.PrepareControlRelease(ctx, *captured) == nil {
 			manager.reconcileControlRelease(ctx, *captured)
 		}
@@ -252,45 +286,69 @@ func (manager *NativeManager) reconcileControlCleanup(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if release := binding.PendingOwnerRelease; release != nil {
-			manager.reconcileControlRelease(ctx, *release)
+		manager.reconcileBindingControlCleanup(ctx, binding)
+	}
+}
+
+func (manager *NativeManager) reconcileBindingControlCleanup(ctx context.Context, binding store.Binding) {
+	if manager.owners == nil {
+		return
+	}
+	if release := binding.PendingOwnerRelease; release != nil {
+		manager.reconcileControlRelease(ctx, *release)
+	}
+	claim := binding.PendingControlClaim
+	if claim == nil || !claim.NativeExited {
+		return
+	}
+	current, err := manager.owners.ClaimControlOwner(ctx, teamup.ClaimControlOwnerRequest{
+		SubjectNamespace: claim.SubjectNamespace, SubjectValue: claim.SubjectValue, DisplayName: claim.DisplayName,
+		Description: claim.Description, BindingID: claim.BindingID, AcquisitionID: claim.AcquisitionID, ExpectedRevision: claim.ExpectedRevision,
+	})
+	if err != nil {
+		link, linkErr := manager.store.BindingRegistration(ctx, binding.ID)
+		if linkErr != nil || link.MemberID == "" {
+			// Subject lookup can see a replacement incarnation. Without
+			// the original link it cannot discharge this exact replay.
+			return
 		}
-		claim := binding.PendingControlClaim
-		if claim == nil || !claim.NativeExited {
-			continue
+		// A matching released tuple or a later revision closes the delayed
+		// claim window. Mere absence, timeouts and busy presence do not.
+		inspected, inspectErr := manager.owners.InspectControlOwner(ctx, claim.SubjectNamespace, claim.SubjectValue)
+		if inspectErr == nil && inspected.Owner != nil && (inspected.Owner.Revision > claim.ExpectedRevision+1 ||
+			(inspected.Owner.Revision == claim.ExpectedRevision+1 && (inspected.Owner.ControlMode == "byoc" || inspected.Owner.AcquisitionID != claim.AcquisitionID))) {
+			_ = manager.store.ForgetControlClaim(ctx, binding.ID, claim.AcquisitionID)
 		}
-		current, err := manager.owners.ClaimControlOwner(ctx, teamup.ClaimControlOwnerRequest{
-			SubjectNamespace: claim.SubjectNamespace, SubjectValue: claim.SubjectValue, DisplayName: claim.DisplayName,
-			Description: claim.Description, BindingID: claim.BindingID, AcquisitionID: claim.AcquisitionID, ExpectedRevision: claim.ExpectedRevision,
-		})
-		if err != nil {
-			// A matching released tuple or a later revision closes the delayed
-			// claim window. Mere absence, timeouts and busy presence do not.
-			inspected, inspectErr := manager.owners.InspectControlOwner(ctx, claim.SubjectNamespace, claim.SubjectValue)
-			if inspectErr == nil && inspected.Owner != nil && (inspected.Owner.Revision > claim.ExpectedRevision+1 ||
-				(inspected.Owner.Revision == claim.ExpectedRevision+1 && (inspected.Owner.ControlMode == "byoc" || inspected.Owner.AcquisitionID != claim.AcquisitionID))) {
-				_ = manager.store.ForgetControlClaim(ctx, binding.ID, claim.AcquisitionID)
-			}
-			continue
+		return
+	}
+	if current.Owner == nil {
+		return
+	}
+	owner := current.Owner
+	if owner.BindingID == claim.BindingID && owner.AcquisitionID == claim.AcquisitionID && owner.Revision == claim.ExpectedRevision+1 {
+		// This is the exact claim's replay, never an incarnation selected by
+		// subject. Repair its local link before clearing the durable claim.
+		registration, linkErr := manager.store.BindingRegistration(ctx, binding.ID)
+		if linkErr != nil || current.MemberEpoch == nil {
+			return
 		}
-		if current.Owner == nil {
-			continue
+		if linkErr = manager.store.RecordBindingRegistration(ctx, binding.ID, registration.Origin, current.MemberID, *current.MemberEpoch); linkErr != nil {
+			return
 		}
-		owner := current.Owner
-		if owner.BindingID == claim.BindingID && owner.AcquisitionID == claim.AcquisitionID && owner.Revision == claim.ExpectedRevision+1 {
-			if owner.ControlMode == "byoc" {
-				_ = manager.store.ForgetControlClaim(ctx, binding.ID, claim.AcquisitionID)
-				continue
-			}
-			captured := store.ControlRelease{MemberID: current.MemberID, Owner: storeOwner(*owner)}
-			if _, err := manager.store.RecordControlOwner(ctx, binding.ID, claim.AcquisitionID, current.MemberID, captured.Owner); err != nil {
-				continue
-			}
-			if manager.store.PrepareControlRelease(ctx, captured) == nil {
-				manager.reconcileControlRelease(ctx, captured)
-			}
-		} else if owner.Revision > claim.ExpectedRevision {
-			// The original expected revision can no longer commit a delayed claim.
+		if owner.ControlMode == "byoc" {
+			_ = manager.store.ForgetControlClaim(ctx, binding.ID, claim.AcquisitionID)
+			return
+		}
+		captured := store.ControlRelease{MemberID: current.MemberID, Owner: storeOwner(*owner)}
+		if _, err := manager.store.RecordControlOwner(ctx, binding.ID, claim.AcquisitionID, current.MemberID, captured.Owner); err != nil {
+			return
+		}
+		if manager.store.PrepareControlRelease(ctx, captured) == nil {
+			manager.reconcileControlRelease(ctx, captured)
+		}
+	} else if owner.Revision > claim.ExpectedRevision {
+		// The original expected revision can no longer commit a delayed claim.
+		if link, err := manager.store.BindingRegistration(ctx, binding.ID); err == nil && link.MemberID != "" {
 			_ = manager.store.ForgetControlClaim(ctx, binding.ID, claim.AcquisitionID)
 		}
 	}

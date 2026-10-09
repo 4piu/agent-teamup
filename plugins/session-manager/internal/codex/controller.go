@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"io"
 	"os"
 	"os/exec"
@@ -104,7 +105,10 @@ func (c *Controller) ProcessID() int {
 	return c.cmd.Process.Pid
 }
 
-func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
+func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchErr error) {
+	started := false
+	var processIdentity nativeprocess.Identity
+	defer func() { launchErr = nativeprocess.WrapLaunchError(launchErr, started, processIdentity) }()
 	if options.Executable == "" || (options.Directory != "" && !filepath.IsAbs(options.Directory)) {
 		return nil, errors.New("executable and absolute launch directory are required")
 	}
@@ -141,6 +145,8 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
+	started = true
+	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.Process.Pid)
 	go func() { _, _ = io.Copy(controller.stderr, stderr) }()
 	go controller.readLoop()
 	go func() {

@@ -37,6 +37,13 @@ func (cleanup *acpStartupCleanup) finish(ctx context.Context, finish func() serv
 			return cleanup.failed(ctx, "bridge shutdown", err)
 		}
 	}
+	if cleanup.controller == nil && cleanup.acquisition.launchAttempt != nil && cleanup.acquisition.launchAttempt.State == "unresolved" {
+		summary := "the attempted native launch returned no owned handle; cleanup remains unresolved"
+		if cleanup.acquisition.launchError != nil {
+			summary += "; " + copilotFailureSummary(cleanup.descriptor.Label+" launch", cleanup.acquisition.launchError)
+		}
+		return cleanup.acquisition.manager.finishFailure(ctx, cleanup.acquisition.commandID, "outcome_unknown", "state_unknown", summary)
+	}
 	outcome := finish()
 	if cleanup.controller != nil && cleanup.acquisition.bindingID != "" {
 		// A rejected enrollment frees its provisional identity only after its

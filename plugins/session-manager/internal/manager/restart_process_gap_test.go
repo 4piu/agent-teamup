@@ -139,6 +139,7 @@ func TestRestartMissingProcessSafelyReleasedBYOCRemainsSettled(t *testing.T) {
 	if err != nil || before.ControllerState != "none" || before.TurnState != "idle" || before.ControlOwner == nil || before.ControlOwner.ControlMode != "byoc" {
 		t.Fatalf("released baseline=%+v err=%v", before, err)
 	}
+	eraseFixtureProcessRecord(t, manager, before.ID)
 	if _, found, err := state.NativeProcess(ctx, before.ID); err != nil || found {
 		t.Fatalf("in-process fixture unexpectedly has process evidence: found=%t err=%v", found, err)
 	}

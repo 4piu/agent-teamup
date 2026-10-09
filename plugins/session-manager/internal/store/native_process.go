@@ -20,6 +20,17 @@ type NativeProcessRecord struct {
 // RecordNativeProcess must precede native effects and is bound to the active
 // acquisition reservation. It never overwrites an unexited earlier writer.
 func (s *Store) RecordNativeProcess(ctx context.Context, bindingID, commandID string, identity nativeprocess.Identity) error {
+	return s.recordNativeProcess(ctx, bindingID, commandID, identity, "", ReservationAttempt{})
+}
+
+func (s *Store) TransferWorkerLaunch(ctx context.Context, attemptID string, owner ReservationAttempt, bindingID, commandID string, identity nativeprocess.Identity) error {
+	if attemptID == "" {
+		return ErrPhase
+	}
+	return s.recordNativeProcess(ctx, bindingID, commandID, identity, attemptID, owner)
+}
+
+func (s *Store) recordNativeProcess(ctx context.Context, bindingID, commandID string, identity nativeprocess.Identity, attemptID string, owner ReservationAttempt) error {
 	if !identity.Valid() {
 		return errors.New("invalid native process identity")
 	}
@@ -54,6 +65,12 @@ func (s *Store) RecordNativeProcess(ctx context.Context, bindingID, commandID st
 				return ErrCommandConflict
 			}
 			// Exact replay must not clear a previously verified exit.
+			if attemptID != "" {
+				if err := transferWorkerLaunchTx(ctx, tx, attemptID, owner, bindingID, commandID, identity); err != nil {
+					return err
+				}
+				return tx.Commit()
+			}
 			return nil
 		}
 		if !previous.Exited {
@@ -67,6 +84,11 @@ func (s *Store) RecordNativeProcess(ctx context.Context, bindingID, commandID st
 	if _, err := tx.ExecContext(ctx, `INSERT INTO native_processes(binding_id,command_id,acquisition_id,identity,exited) VALUES(?,?,?,?,0)
 ON CONFLICT(binding_id) DO UPDATE SET command_id=excluded.command_id,acquisition_id=excluded.acquisition_id,identity=excluded.identity,exited=0`, bindingID, commandID, acquisitionID, encoded); err != nil {
 		return err
+	}
+	if attemptID != "" {
+		if err := transferWorkerLaunchTx(ctx, tx, attemptID, owner, bindingID, commandID, identity); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

@@ -69,7 +69,8 @@ type CodexControlPlane interface {
 // request-local control IPC. Tests replace it without importing Teamup core.
 type CodexRuntime interface {
 	Prepare(config.Profile) (config.Profile, error)
-	Launch(context.Context, config.Profile) (CodexController, error)
+	Launch(context.Context, RegisteredBinding, config.Profile) (CodexController, error)
+	LaunchProbe(context.Context, config.Profile) (CodexCatalogProbe, error)
 	OpenControl(string) (CodexControlPlane, error)
 	ProxyConfig(config.Profile, string, string, string) (map[string]any, error)
 }
@@ -114,8 +115,8 @@ type ClaudeRuntime interface {
 	Prepare(config.Profile) (config.Profile, error)
 	OpenControl(string, string) (ClaudeControlPlane, error)
 	ProxyConfig(config.Profile, string, string, string, string) (string, error)
-	LaunchNew(context.Context, config.Profile, string, string) (ClaudeController, error)
-	LaunchResume(context.Context, config.Profile, string, string) (ClaudeController, error)
+	LaunchNew(context.Context, RegisteredBinding, config.Profile, string, string) (ClaudeController, error)
+	LaunchResume(context.Context, RegisteredBinding, config.Profile, string, string) (ClaudeController, error)
 }
 
 type CopilotController interface {
@@ -143,7 +144,7 @@ type CopilotBridge interface {
 type CopilotRuntime interface {
 	Prepare(config.Profile) (config.Profile, error)
 	OpenBridge(context.Context, config.Profile) (CopilotBridge, error)
-	Launch(context.Context, config.Profile) (CopilotController, error)
+	Launch(context.Context, RegisteredBinding, config.Profile) (CopilotController, error)
 }
 
 // CursorController is kept separate from CopilotController even though both
@@ -167,7 +168,7 @@ type CursorController interface {
 type CursorRuntime interface {
 	Prepare(config.Profile) (config.Profile, error)
 	OpenBridge(context.Context, config.Profile) (CopilotBridge, error)
-	Launch(context.Context, config.Profile) (CursorController, error)
+	Launch(context.Context, RegisteredBinding, config.Profile) (CursorController, error)
 }
 
 // CandidateACPDescriptor is fixed by Teamup rather than supplied by project
@@ -186,7 +187,7 @@ type CandidateACPRuntime interface {
 	Descriptor() CandidateACPDescriptor
 	Prepare(config.Profile) (config.Profile, error)
 	OpenBridge(context.Context, config.Profile) (CopilotBridge, error)
-	Launch(context.Context, config.Profile) (CopilotController, error)
+	Launch(context.Context, RegisteredBinding, config.Profile) (CopilotController, error)
 	Authenticate(context.Context, CopilotController, acp.Capabilities, config.Profile) error
 	Configure(context.Context, CopilotController, CopilotBridge, config.Profile, acp.Session) (acp.Session, error)
 }
@@ -206,7 +207,8 @@ type OpenCodeController interface {
 
 type OpenCodeRuntime interface {
 	Prepare(config.Profile) (config.Profile, error)
-	Launch(context.Context, config.Profile) (OpenCodeController, error)
+	Launch(context.Context, RegisteredBinding, config.Profile) (OpenCodeController, error)
+	LaunchProbe(context.Context, config.Profile) (OpenCodeCatalogProbe, error)
 }
 
 type ServiceContextClient interface {
@@ -214,35 +216,41 @@ type ServiceContextClient interface {
 }
 
 type NativeManager struct {
-	store             *store.Store
-	owners            ControlOwnerClient
-	processObserver   nativeprocess.Observer
-	fences            PauseFenceClient
-	config            config.Document
-	runtime           CodexRuntime
-	claudeRuntime     ClaudeRuntime
-	copilotRuntime    CopilotRuntime
-	cursorRuntime     CursorRuntime
-	candidateRuntimes map[string]CandidateACPRuntime
-	openCodeRuntime   OpenCodeRuntime
-	serviceContexts   ServiceContextClient
-	serviceContext    teamup.ServiceContext
-	hasServiceContext bool
-	mu                sync.Mutex
-	serviceMu         sync.RWMutex
-	recoveryMu        sync.Mutex
-	recoveryWait      sync.WaitGroup
-	recoveryInFlight  map[string]bool
-	pauseActions      map[string]*pauseActionLock
-	pauseWait         sync.WaitGroup
-	pauseInFlight     map[string]bool
-	controls          map[string]*managedControl
-	claudeControls    map[string]*managedClaudeControl
-	copilotControls   map[string]*managedCopilotControl
-	cursorControls    map[string]*managedCursorControl
-	candidateControls map[string]*managedCandidateACPControl
-	openCodeControls  map[string]*managedOpenCodeControl
-	pauseDrained      map[string]bool
+	registrationClient BindingRegistrationClient
+	launchLifetime     *launchLifetime
+	commandFlightMu    sync.Mutex
+	commandFlights     map[string]*commandFlight
+	restartOnce        sync.Once
+	restartErr         error
+	store              *store.Store
+	owners             ControlOwnerClient
+	processObserver    nativeprocess.Observer
+	fences             PauseFenceClient
+	config             config.Document
+	runtime            CodexRuntime
+	claudeRuntime      ClaudeRuntime
+	copilotRuntime     CopilotRuntime
+	cursorRuntime      CursorRuntime
+	candidateRuntimes  map[string]CandidateACPRuntime
+	openCodeRuntime    OpenCodeRuntime
+	serviceContexts    ServiceContextClient
+	serviceContext     teamup.ServiceContext
+	hasServiceContext  bool
+	mu                 sync.Mutex
+	serviceMu          sync.RWMutex
+	recoveryMu         sync.Mutex
+	recoveryWait       sync.WaitGroup
+	recoveryInFlight   map[string]bool
+	pauseActions       map[string]*pauseActionLock
+	pauseWait          sync.WaitGroup
+	pauseInFlight      map[string]bool
+	controls           map[string]*managedControl
+	claudeControls     map[string]*managedClaudeControl
+	copilotControls    map[string]*managedCopilotControl
+	cursorControls     map[string]*managedCursorControl
+	candidateControls  map[string]*managedCandidateACPControl
+	openCodeControls   map[string]*managedOpenCodeControl
+	pauseDrained       map[string]bool
 }
 
 type managedControl struct {
@@ -343,6 +351,7 @@ func NewAllHarnessManagerWithCandidates(state *store.Store, document config.Docu
 		candidateRuntimes[descriptor.AdapterID] = candidate
 	}
 	return &NativeManager{
+		launchLifetime:  &launchLifetime{},
 		processObserver: nativeprocess.LocalObserver(),
 		store:           state, config: document, runtime: runtime, claudeRuntime: claudeRuntime, copilotRuntime: copilotRuntime, cursorRuntime: cursorRuntime, openCodeRuntime: openCodeRuntime,
 		candidateRuntimes: candidateRuntimes,
@@ -358,7 +367,8 @@ func validCandidateACPDescriptor(value CandidateACPDescriptor) bool {
 	return ok && value == want
 }
 
-func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) service.Outcome {
+func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) (outcome service.Outcome) {
+	defer manager.singleCommand(request.CommandID)()
 	if manager.owners == nil {
 		return failure("setup_required", "the native ownership service client is unavailable")
 	}
@@ -410,18 +420,27 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 	if err != nil {
 		return failure("setup_required", "the worker executables could not be resolved")
 	}
-	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
-	controller, err := manager.runtime.Launch(launchCtx, profile)
-	cancelLaunch()
-	if err != nil {
-		return failure("provider_unavailable", "Codex App Server could not be started")
+	defer func() { outcome = acquisition.settleReservation(ctx, outcome) }()
+	if err = acquisition.beginReservation(ctx, store.BindingReservationRequest{CommandID: request.CommandID, InputDigest: request.InputDigest, Operation: "worker.spawn", ProfileID: request.Input.ProfileID, AdapterID: codex.AdapterID, SubjectNamespace: codexSubjectNamespace}); err != nil {
+		return storeFailure(err)
 	}
+	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
+	controller, err := manager.runtime.Launch(launchCtx, acquisition.authority, profile)
+	acquisition.launchError = err
+	cancelLaunch()
+	launchErr := err
 	retained := false
 	defer func() {
-		if !retained {
+		if !retained && controller != nil {
 			acquisition.close(controller)
 		}
 	}()
+	if err = acquisition.captureProcess(controller); err != nil {
+		return failure("process_observation_failed", err.Error())
+	}
+	if launchErr != nil || controller == nil {
+		return failure("provider_unavailable", "Codex App Server could not be started")
+	}
 	if profile.ReasoningEffort == "" {
 		catalogCtx, cancelCatalog := boundedContext(ctx, configurationStepTimeout)
 		models, catalogErr := controller.ListModels(catalogCtx)
@@ -453,6 +472,7 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 		return failure("internal_error", "the worker profile could not be recorded")
 	}
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
+		ReservedBindingID: acquisition.reservation.reservation.BindingID, ReservationAttempt: acquisition.reservation.attempt,
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: codex.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: codexSubjectNamespace, ProfileSnapshot: snapshot,
@@ -549,6 +569,7 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) s
 }
 
 func (manager *NativeManager) Mutate(ctx context.Context, request MutationRequest) service.Outcome {
+	defer manager.singleCommand(request.CommandID)()
 	if request.Operation == "controller.acquire" && manager.owners == nil {
 		return failure("setup_required", "the native ownership service client is unavailable")
 	}
@@ -915,6 +936,14 @@ func classifyNativeEffect(err error) (string, string, string) {
 }
 
 func storeFailure(err error) service.Outcome {
+	var replay *reservationReplay
+	if errors.As(err, &replay) {
+		return replay.outcome
+	}
+	var registration *registrationFailure
+	if errors.As(err, &registration) {
+		return registrationOutcome(registration)
+	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return failure("binding_not_found", "the requested binding does not exist")

@@ -38,6 +38,8 @@ func TestReleasedCodexBindingReacquiresFromCurrentRoomAfterMove(t *testing.T) {
 				t.Fatal(err)
 			}
 			firstManager.SetControlOwnerClient(newFakeControlOwnerClient())
+			firstManager.processObserver = processObserverFixture(t)
+			firstRuntime.onLaunch = fakeProcessLauncher(t, firstManager)
 			created := successfulProjection(t, firstManager.Spawn(context.Background(), SpawnRequest{
 				CommandID: "cmd_relocation_spawn", InputDigest: testDigest(move + "-spawn"),
 				Input: operations.SpawnInput{HarnessID: "codex", ProfileID: "default"},
@@ -78,6 +80,8 @@ func TestReleasedCodexBindingReacquiresFromCurrentRoomAfterMove(t *testing.T) {
 				t.Fatal(err)
 			}
 			secondManager.SetControlOwnerClient(firstManager.owners)
+			secondManager.processObserver = processObserverFixture(t)
+			secondRuntime.onLaunch = fakeProcessLauncher(t, secondManager)
 			defer secondManager.CloseOwned(context.Background())
 			if err := secondManager.ReconcileRestart(context.Background()); err != nil {
 				t.Fatal(err)

@@ -11,6 +11,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
 // LocalCopilotRuntime owns one isolated ACP process and one credentialed
@@ -53,14 +54,17 @@ func (runtime *LocalCopilotRuntime) OpenBridge(ctx context.Context, profile conf
 	})
 }
 
-func (runtime *LocalCopilotRuntime) Launch(ctx context.Context, profile config.Profile) (CopilotController, error) {
+func (runtime *LocalCopilotRuntime) Launch(ctx context.Context, authority RegisteredBinding, profile config.Profile) (CopilotController, error) {
+	if err := authority.validate(runtime); err != nil {
+		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
+	}
 	arguments, err := copilotArguments(profile)
 	if err != nil {
-		return nil, err
+		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
 	}
 	if runtime.logDirectory != "" {
 		if !filepath.IsAbs(runtime.logDirectory) || filepath.Clean(runtime.logDirectory) != runtime.logDirectory {
-			return nil, errors.New("canonical Copilot log directory is required")
+			return nil, nativeprocess.WrapLaunchError(errors.New("canonical Copilot log directory is required"), false, nativeprocess.Identity{})
 		}
 		arguments = append(arguments, "--log-level", "debug", "--log-dir", runtime.logDirectory)
 	}

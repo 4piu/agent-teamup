@@ -29,7 +29,7 @@ func TestControlOwnerWireRetainsExactClaimAndReleaseAuthority(t *testing.T) {
 			if request.URL.Path != "/v1/managed/control-owners:inspect" || len(body) != 2 || body["subject_namespace"] != "codex" || body["subject_value"] != "exact-thread" {
 				t.Fatalf("inspect: %s %+v", request.URL.Path, body)
 			}
-			return response(http.StatusOK, `{"member_id":"","owner":null}`), nil
+			return response(http.StatusOK, `{"member_id":"","member_epoch":null,"owner":null}`), nil
 		case 2, 3:
 			if request.URL.Path != "/v1/managed/control-owners:claim" || len(body) != 7 || body["binding_id"] != owner.BindingID || body["acquisition_id"] != owner.AcquisitionID || body["expected_revision"] != float64(2) || body["description"] != nil {
 				t.Fatalf("claim changed immutable acquisition: %s %+v", request.URL.Path, body)
@@ -42,7 +42,8 @@ func TestControlOwnerWireRetainsExactClaimAndReleaseAuthority(t *testing.T) {
 		default:
 			t.Fatal("unexpected owner request")
 		}
-		encoded, err := json.Marshal(ControlOwnerResult{MemberID: "mem_exact", Owner: &owner})
+		epoch := int64(4)
+		encoded, err := json.Marshal(ControlOwnerResult{MemberID: "mem_exact", MemberEpoch: &epoch, Owner: &owner})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -70,10 +71,31 @@ func TestControlClaimRejectsDifferentReturnedAcquisition(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &Client{document: document, http: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		encoded, _ := json.Marshal(ControlOwnerResult{MemberID: "mem_exact", Owner: &ControlOwner{ControlMode: "managed", ServiceID: document.ServiceID, EnablementRevision: 1, BindingID: "bnd_exact", AcquisitionID: "cmd_newer/3", Revision: 2}})
+		epoch := int64(1)
+		encoded, _ := json.Marshal(ControlOwnerResult{MemberID: "mem_exact", MemberEpoch: &epoch, Owner: &ControlOwner{ControlMode: "managed", ServiceID: document.ServiceID, EnablementRevision: 1, BindingID: "bnd_exact", AcquisitionID: "cmd_newer/3", Revision: 2}})
 		return response(http.StatusOK, string(encoded)), nil
 	})}}
 	if _, err := client.ClaimControlOwner(context.Background(), ClaimControlOwnerRequest{SubjectNamespace: "codex", SubjectValue: "exact-thread", DisplayName: "Codex", BindingID: "bnd_exact", AcquisitionID: "cmd_original/2", ExpectedRevision: 1}); err == nil {
 		t.Fatal("accepted another acquisition's ownership receipt")
+	}
+}
+
+func TestControlOwnerResponseRequiresTheExactNullableEpoch(t *testing.T) {
+	document, err := DecodeBootstrap(strings.NewReader(validBootstrap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{
+		`{"member_id":"mem_exact","owner":null}`,
+		`{"member_id":"mem_exact","member_epoch":null,"owner":null}`,
+		`{"member_id":"mem_exact","member_epoch":0,"owner":null}`,
+		`{"member_id":"mem_exact","member_epoch":-1,"owner":null}`,
+		`{"member_id":"","member_epoch":1,"owner":null}`,
+		`{"member_id":"mem_exact","member_epoch":"1","owner":null}`,
+	} {
+		client := &Client{document: document, http: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return response(http.StatusOK, body), nil })}}
+		if _, err := client.InspectControlOwner(context.Background(), "codex", "exact-thread"); err == nil {
+			t.Fatalf("accepted invalid incarnation: %s", body)
+		}
 	}
 }

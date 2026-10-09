@@ -39,6 +39,9 @@ func (manager *NativeManager) spawnClaude(ctx context.Context, request SpawnRequ
 	if replay {
 		return manager.replayBinding(binding, journal, request.InputDigest, "worker.spawn", "")
 	}
+	if err = acquisition.registerBinding(ctx, binding.ID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
 
 	sessionID := uuid.New().String()
 	plane, err := manager.claudeRuntime.OpenControl(binding.ID, sessionID)
@@ -58,11 +61,26 @@ func (manager *NativeManager) spawnClaude(ctx context.Context, request SpawnRequ
 	if err = manager.store.Advance(ctx, request.CommandID, "reserved", "thread_start_requested"); err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Claude creation boundary could not be recorded")
 	}
+	if err = acquisition.beforeLaunch(ctx, false); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
 	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
-	controller, err := manager.claudeRuntime.LaunchNew(launchCtx, profile, sessionID, mcpConfig)
+	controller, err := manager.claudeRuntime.LaunchNew(launchCtx, acquisition.authority, profile, sessionID, mcpConfig)
+	acquisition.launchError = err
 	cancelLaunch()
+	if controller != nil {
+		if captureErr := acquisition.recordProcess(ctx, binding.ID, controller); captureErr != nil {
+			_ = acquisition.close(controller)
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", captureErr.Error())
+		}
+	}
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "Claude stream controller could not be started")
+		if controller != nil {
+			_ = acquisition.close(controller)
+		} else {
+			_ = acquisition.finishLaunchAttempt()
+		}
+		return acquisition.finishLaunchFailure(ctx, "Claude stream could not be started")
 	}
 	controllerRetained := false
 	defer func() {
@@ -236,6 +254,9 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 	if replay || journal.Terminal != "" {
 		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
 	}
+	if err = acquisition.registerBinding(ctx, binding.ID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
 	profile, err := decodeClaudeProfileSnapshot(binding.ProfileSnapshot)
 	if err != nil || binding.AdapterID != claude.AdapterID || binding.SubjectNamespace != claude.SubjectNamespace {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored Claude worker profile is invalid")
@@ -270,11 +291,27 @@ func (manager *NativeManager) acquireClaude(ctx context.Context, request Mutatio
 		return manager.finishFailure(ctx, request.CommandID, "failed", "internal_error", "the Claude resume boundary could not be recorded")
 	}
 	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
+	if err = acquisition.beforeLaunch(ctx, false); err != nil {
+		cancelLaunch()
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
 	launchAttempted = true
-	controller, err := manager.claudeRuntime.LaunchResume(launchCtx, profile, binding.NativeLocator, mcpConfig)
+	controller, err := manager.claudeRuntime.LaunchResume(launchCtx, acquisition.authority, profile, binding.NativeLocator, mcpConfig)
+	acquisition.launchError = err
 	cancelLaunch()
+	if controller != nil {
+		if captureErr := acquisition.recordProcess(ctx, binding.ID, controller); captureErr != nil {
+			_ = acquisition.close(controller)
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", captureErr.Error())
+		}
+	}
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", "the exact Claude resume and native controller termination could not be confirmed")
+		if controller != nil {
+			_ = acquisition.close(controller)
+		} else {
+			_ = acquisition.finishLaunchAttempt()
+		}
+		return acquisition.finishLaunchFailure(ctx, "the exact Claude stream could not be resumed")
 	}
 	controllerRetained := false
 	defer func() {

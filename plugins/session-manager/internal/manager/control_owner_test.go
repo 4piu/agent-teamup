@@ -15,20 +15,69 @@ import (
 )
 
 type fakeControlOwnerClient struct {
-	mu            sync.Mutex
-	owners        map[string]teamup.ControlOwnerResult
-	claimErr      error
-	releaseErr    error
-	claimCalls    int
-	releaseCalls  int
-	claimRequests []teamup.ClaimControlOwnerRequest
-	beforeClaim   func(teamup.ClaimControlOwnerRequest)
-	claimNoCommit bool
+	registrations        map[string]teamup.BindingRegistrationResult
+	initialRegistrations map[string]teamup.BindingRegistrationResult
+	mu                   sync.Mutex
+	owners               map[string]teamup.ControlOwnerResult
+	claimErr             error
+	releaseErr           error
+	claimCalls           int
+	releaseCalls         int
+	claimRequests        []teamup.ClaimControlOwnerRequest
+	beforeClaim          func(teamup.ClaimControlOwnerRequest)
+	claimNoCommit        bool
 }
 
 func newFakeControlOwnerClient() *fakeControlOwnerClient {
-	return &fakeControlOwnerClient{owners: make(map[string]teamup.ControlOwnerResult)}
+	return &fakeControlOwnerClient{owners: make(map[string]teamup.ControlOwnerResult), registrations: make(map[string]teamup.BindingRegistrationResult), initialRegistrations: make(map[string]teamup.BindingRegistrationResult)}
 }
+
+func (client *fakeControlOwnerClient) RegisterBinding(_ context.Context, request teamup.BindingRegistration) (teamup.BindingRegistrationResult, error) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	r, found := client.registrations[request.BindingID]
+	if request.Mode == "new" {
+		if found {
+			r = client.initialRegistrations[request.BindingID]
+			r.Replayed = true
+			return r, nil
+		}
+		r = teamup.BindingRegistrationResult{BindingID: request.BindingID, Origin: request.Origin}
+		if request.Subject != nil {
+			current := client.owners[ownerSubject(request.Subject.Namespace, request.Subject.Value)]
+			if current.MemberID != "" {
+				epoch := int64(1)
+				if current.MemberEpoch != nil {
+					epoch = *current.MemberEpoch
+				}
+				r.Linked = true
+				member := current.MemberID
+				r.MemberID = &member
+				r.MemberEpoch = &epoch
+			}
+		}
+		client.registrations[request.BindingID] = r
+		client.initialRegistrations[request.BindingID] = r
+		return r, nil
+	}
+	if !found {
+		if !request.AllowLegacyAdoption {
+			return r, &teamup.ResponseError{Status: 409, Code: "binding_not_registered"}
+		}
+		r = teamup.BindingRegistrationResult{BindingID: request.BindingID, Origin: "legacy", MemberID: request.MemberID, MemberEpoch: request.ExpectedMemberEpoch, Linked: request.MemberID != nil}
+		if r.Linked && r.MemberEpoch == nil {
+			epoch := int64(1)
+			r.MemberEpoch = &epoch
+		}
+		client.registrations[request.BindingID] = r
+	}
+	if !sameMember(request.MemberID, r.MemberID) {
+		return r, &teamup.ResponseError{Status: 409, Code: "binding_conflict"}
+	}
+	return r, nil
+}
+
+func sameMember(a, b *string) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }
 
 func (client *fakeControlOwnerClient) setReleaseFailure(err error) {
 	client.mu.Lock()
@@ -95,7 +144,13 @@ func (client *fakeControlOwnerClient) ClaimControlOwner(_ context.Context, reque
 		member = nativeMember2
 	}
 	owner := teamup.ControlOwner{ControlMode: "managed", ServiceID: "svc_00000000000000000000000000", EnablementRevision: 1, BindingID: request.BindingID, AcquisitionID: request.AcquisitionID, Revision: revision + 1}
-	current = teamup.ControlOwnerResult{MemberID: member, Owner: &owner}
+	epoch := int64(1)
+	current = teamup.ControlOwnerResult{MemberID: member, MemberEpoch: &epoch, Owner: &owner}
+	registration := client.registrations[request.BindingID]
+	registration.Linked = true
+	registration.MemberID = &member
+	registration.MemberEpoch = &epoch
+	client.registrations[request.BindingID] = registration
 	client.owners[key] = current
 	return current, client.claimErr
 }
@@ -314,7 +369,7 @@ func TestControlOwnerFakeSynchronizesFailureChangesWithCallbacks(t *testing.T) {
 
 type uncertainClaudeResumeRuntime struct{ *fakeClaudeRuntime }
 
-func (runtime *uncertainClaudeResumeRuntime) LaunchResume(context.Context, config.Profile, string, string) (ClaudeController, error) {
+func (runtime *uncertainClaudeResumeRuntime) LaunchResume(context.Context, RegisteredBinding, config.Profile, string, string) (ClaudeController, error) {
 	runtime.launchedResume++
 	return nil, errors.New("launch receipt lost; process outcome unavailable")
 }

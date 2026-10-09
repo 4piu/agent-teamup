@@ -14,6 +14,7 @@ import (
 )
 
 type fakeCandidateACPRuntime struct {
+	onLaunch      func(any)
 	descriptor    CandidateACPDescriptor
 	controllers   []*fakeCopilotController
 	bridges       []*fakeCopilotBridge
@@ -39,13 +40,16 @@ func (runtime *fakeCandidateACPRuntime) OpenBridge(context.Context, config.Profi
 	runtime.bridges = append(runtime.bridges, bridge)
 	return bridge, nil
 }
-func (runtime *fakeCandidateACPRuntime) Launch(context.Context, config.Profile) (CopilotController, error) {
+func (runtime *fakeCandidateACPRuntime) Launch(context.Context, RegisteredBinding, config.Profile) (CopilotController, error) {
 	sessionID := copilotFixtureSession
 	if len(runtime.controllers) > 0 {
 		sessionID = copilotFixtureSessionTwo
 	}
 	controller := &fakeCopilotController{sessionID: sessionID, done: make(chan struct{})}
 	runtime.controllers = append(runtime.controllers, controller)
+	if runtime.onLaunch != nil {
+		runtime.onLaunch(controller)
+	}
 	return controller, nil
 }
 func (runtime *fakeCandidateACPRuntime) Authenticate(context.Context, CopilotController, acp.Capabilities, config.Profile) error {
@@ -205,6 +209,8 @@ func candidateACPManagerFixture(t *testing.T, adapter string, enabled bool) (*Na
 		t.Fatal(err)
 	}
 	manager.SetControlOwnerClient(newFakeControlOwnerClient())
+	manager.processObserver = processObserverFixture(t)
+	runtime.onLaunch = fakeProcessLauncher(t, manager)
 	return manager, state, runtime
 }
 

@@ -217,11 +217,11 @@ func TestLocalRuntimeSelectsAttachableCodexLauncherOnlyWhenOptedIn(t *testing.T)
 		Adapter: config.CodexAdapterID, SupportedVersion: config.CodexPinnedVersion,
 		Workspace: directory, CodexBinary: codexExecutable,
 	}
-	if _, err = runtime.Launch(context.Background(), profile); !errors.Is(err, launchResult) || stdioCalled != 1 || unixCalled != 0 {
+	if _, err = runtime.Launch(context.Background(), testRegisteredBinding(runtime), profile); !errors.Is(err, launchResult) || stdioCalled != 1 || unixCalled != 0 {
 		t.Fatalf("default launch err=%v stdio=%d unix=%d", err, stdioCalled, unixCalled)
 	}
 	profile.AllowExternalClients = true
-	if _, err = runtime.Launch(context.Background(), profile); !errors.Is(err, launchResult) || stdioCalled != 1 || unixCalled != 1 {
+	if _, err = runtime.Launch(context.Background(), testRegisteredBinding(runtime), profile); !errors.Is(err, launchResult) || stdioCalled != 1 || unixCalled != 1 {
 		t.Fatalf("attachable launch err=%v stdio=%d unix=%d", err, stdioCalled, unixCalled)
 	}
 }

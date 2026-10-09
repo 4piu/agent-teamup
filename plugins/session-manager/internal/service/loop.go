@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"sync"
 	"time"
 
@@ -45,6 +46,14 @@ type PendingReport struct {
 type ReportStore interface {
 	ListPendingReports(context.Context, int) ([]PendingReport, error)
 	MarkReportSettled(context.Context, string) error
+}
+
+// ReservationReportStore is deliberately separate from ordinary journal
+// reports: an uncertain launch is not a proved refinement, whereas a definite
+// failed reservation can refine the core's uncertain command outcome.
+type ReservationReportStore interface {
+	ListPendingReservationReports(context.Context, int) ([]PendingReport, error)
+	MarkReservationReportSettled(context.Context, string) error
 }
 
 type Outcome struct {
@@ -97,6 +106,11 @@ func Run(ctx context.Context, client Client, handler Handler, reports ReportStor
 	}()
 	if err := recoverPendingReports(runCtx, client, reports); err != nil {
 		return err
+	}
+	if reservations, ok := reports.(ReservationReportStore); ok {
+		if err := recoverPendingReservationReports(runCtx, client, reservations); err != nil {
+			return err
+		}
 	}
 	type completed struct {
 		commandID string
@@ -193,6 +207,69 @@ func reportAndSettle(ctx context.Context, client Client, reports ReportStore, co
 		return fmt.Errorf("mark service command %s report settled: %w", commandID, err)
 	}
 	return nil
+}
+
+func recoverPendingReservationReports(ctx context.Context, client Client, reports ReservationReportStore) error {
+	for {
+		pending, err := reports.ListPendingReservationReports(ctx, 1000)
+		if err != nil {
+			return fmt.Errorf("read pre-journal reports: %w", err)
+		}
+		if len(pending) == 0 {
+			return nil
+		}
+		for _, item := range pending {
+			if item.CommandID == "" || (item.Outcome.Terminal != "failed" && item.Outcome.Terminal != "outcome_unknown") || item.Outcome.Result != nil || item.Outcome.Code == "" || item.Outcome.Summary == "" {
+				return errors.New("invalid pre-journal terminal report")
+			}
+			if err := reportReservation(ctx, client, item); err != nil {
+				return err
+			}
+			if err := reports.MarkReservationReportSettled(ctx, item.CommandID); err != nil {
+				return fmt.Errorf("settle pre-journal report: %w", err)
+			}
+		}
+	}
+}
+
+type commandInspector interface {
+	InspectCommand(context.Context, string) (teamup.Command, error)
+}
+
+func reportReservation(ctx context.Context, client Client, item PendingReport) error {
+	if item.Outcome.Terminal != "outcome_unknown" {
+		return report(ctx, client, item.CommandID, item.Outcome)
+	}
+	inspector, ok := client.(commandInspector)
+	if !ok {
+		return errors.New("pre-journal uncertainty requires exact command observation")
+	}
+	current, err := inspector.InspectCommand(ctx, item.CommandID)
+	if err != nil {
+		return err
+	}
+	if current.ID != item.CommandID {
+		return errors.New("pre-journal report observed a different command")
+	}
+	if current.State == "outcome_unknown" {
+		return nil
+	}
+	if current.State != "dispatched" {
+		return errors.New("pre-journal uncertainty conflicts with the core command outcome")
+	}
+	err = report(ctx, client, item.CommandID, item.Outcome)
+	// The dispatch session may have been lost between observation and report.
+	// Only a fresh observation of the same command's uncertainty covers that
+	// exact conflict. Other terminal results and transport errors stay visible.
+	var conflict *teamup.ResponseError
+	if errors.As(err, &conflict) && conflict.Status == http.StatusConflict && conflict.Code == "resource_conflict" {
+		observed, observeErr := inspector.InspectCommand(ctx, item.CommandID)
+		if observeErr == nil && observed.ID == item.CommandID && observed.State == "outcome_unknown" {
+			return nil
+		}
+		return errors.Join(err, observeErr)
+	}
+	return err
 }
 
 func heartbeat(ctx context.Context, client Client, interval time.Duration, cancel context.CancelCauseFunc) {

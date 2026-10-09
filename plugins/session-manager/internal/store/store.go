@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -147,7 +148,9 @@ func formatOptionalTime(v *time.Time) *string {
 }
 
 type SpawnRequest struct {
+	ReservationAttempt                                                             ReservationAttempt
 	CommandID, InputDigest, ProfileID, AdapterID, AdapterVersion, SubjectNamespace string
+	ReservedBindingID                                                              string
 	ProfileSnapshot                                                                json.RawMessage
 	ServiceContext                                                                 *ServiceContext
 }
@@ -157,7 +160,9 @@ type SpawnRequest struct {
 // context have been adopted. The exact locator is projected only through
 // authorized manager operations; it is an identity, not an authentication secret.
 type EnrollRequest struct {
+	ReservationAttempt                                                             ReservationAttempt
 	CommandID, InputDigest, ProfileID, AdapterID, AdapterVersion, SubjectNamespace string
+	ReservedBindingID                                                              string
 	ProfileSnapshot                                                                json.RawMessage
 	NativeLocator                                                                  string
 	RequestedSettings                                                              Settings
@@ -215,8 +220,12 @@ type ControllerAbsenceEvidence string
 const EvidenceOwnedProcessAbsent ControllerAbsenceEvidence = "owned_process_absent"
 
 type Store struct {
-	db        *sql.DB
-	projectID string
+	db                       *sql.DB
+	projectID                string
+	reservationRecoveryOnce  sync.Once
+	reservationRecoveryErr   error
+	workerLaunchRecoveryOnce sync.Once
+	workerLaunchRecoveryErr  error
 	// Optional test barrier after a terminal receipt commits and before its
 	// transaction snapshot is returned to the caller.
 	afterReceiptCommit func(string)
@@ -328,12 +337,15 @@ func (s *Store) CreateSpawn(ctx context.Context, request SpawnRequest) (Binding,
 			return Binding{}, journal, false, ErrCommandConflict
 		}
 		binding, err := getBindingTx(ctx, tx, journal.BindingID)
-		if err == nil && binding.OriginCommandID != request.CommandID {
+		if err == nil && (binding.OriginCommandID != request.CommandID || (request.ReservedBindingID != "" && request.ReservedBindingID != binding.ID)) {
 			return Binding{}, journal, false, ErrCommandConflict
 		}
 		return binding, journal, true, err
 	}
-	id, err := newBindingID()
+	id, reservation, err := bindingIDForCreateTx(ctx, tx, request.ReservedBindingID, request.ReservationAttempt, BindingReservationRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, Operation: "worker.spawn",
+		ProfileID: request.ProfileID, AdapterID: request.AdapterID, SubjectNamespace: request.SubjectNamespace,
+	})
 	if err != nil {
 		return Binding{}, Journal{}, false, err
 	}
@@ -346,6 +358,12 @@ func (s *Store) CreateSpawn(ctx context.Context, request SpawnRequest) (Binding,
 	serviceID, enablementRevision, intentionalStopCount, hasContext := serviceContextValues(request.ServiceContext)
 	_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,origin,service_id,enablement_revision,intentional_stop_count,has_service_context,created_at,updated_at) VALUES(?,?, 'worker.spawn',?,0,'reserved','core_command',?,?,?,?,?,?)`, request.CommandID, request.InputDigest, id, serviceID, enablementRevision, intentionalStopCount, hasContext, stamp, stamp)
 	if err != nil {
+		return Binding{}, Journal{}, false, err
+	}
+	if err := insertBindingRegistrationTx(ctx, tx, id, "spawn", reservation); err != nil {
+		return Binding{}, Journal{}, false, err
+	}
+	if err := consumeReservationTx(ctx, tx, reservation); err != nil {
 		return Binding{}, Journal{}, false, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -389,9 +407,15 @@ func (s *Store) CreateEnroll(ctx context.Context, request EnrollRequest) (Bindin
 			!(journal.Terminal == "failed" && binding.NativeLocator == "" && enrollMatchesBindingWithoutLocator(request, binding)) {
 			return Binding{}, journal, false, ErrCommandConflict
 		}
+		if request.ReservedBindingID != "" && request.ReservedBindingID != binding.ID {
+			return Binding{}, journal, false, ErrCommandConflict
+		}
 		return binding, journal, true, nil
 	}
-	id, err := newBindingID()
+	id, reservation, err := bindingIDForCreateTx(ctx, tx, request.ReservedBindingID, request.ReservationAttempt, BindingReservationRequest{
+		CommandID: request.CommandID, InputDigest: request.InputDigest, Operation: "worker.enroll",
+		ProfileID: request.ProfileID, AdapterID: request.AdapterID, SubjectNamespace: request.SubjectNamespace, NativeLocator: request.NativeLocator,
+	})
 	if err != nil {
 		return Binding{}, Journal{}, false, err
 	}
@@ -407,6 +431,12 @@ func (s *Store) CreateEnroll(ctx context.Context, request EnrollRequest) (Bindin
 	serviceID, enablementRevision, intentionalStopCount, hasContext := serviceContextValues(request.ServiceContext)
 	_, err = tx.ExecContext(ctx, `INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,origin,service_id,enablement_revision,intentional_stop_count,has_service_context,created_at,updated_at) VALUES(?,?, 'worker.enroll',?,0,'reserved','core_command',?,?,?,?,?,?)`, request.CommandID, request.InputDigest, id, serviceID, enablementRevision, intentionalStopCount, hasContext, stamp, stamp)
 	if err != nil {
+		return Binding{}, Journal{}, false, err
+	}
+	if err := insertBindingRegistrationTx(ctx, tx, id, "enroll", reservation); err != nil {
+		return Binding{}, Journal{}, false, err
+	}
+	if err := consumeReservationTx(ctx, tx, reservation); err != nil {
 		return Binding{}, Journal{}, false, err
 	}
 	if err = tx.Commit(); err != nil {

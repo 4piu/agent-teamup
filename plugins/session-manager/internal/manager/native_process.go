@@ -20,6 +20,13 @@ func (acquisition *nativeAcquisition) recordProcess(ctx context.Context, binding
 	}
 	persistCtx, cancel := persistenceContext(ctx)
 	defer cancel()
+	if acquisition.launchAttempt != nil && acquisition.launchAttempt.Purpose == "worker" {
+		err := acquisition.manager.store.TransferWorkerLaunch(persistCtx, acquisition.launchAttempt.ID, acquisition.launchOwner, bindingID, acquisition.commandID, identity)
+		if err == nil {
+			acquisition.launchAttempt.State = "transferred"
+		}
+		return err
+	}
 	return acquisition.manager.store.RecordNativeProcess(persistCtx, bindingID, acquisition.commandID, identity)
 }
 
@@ -41,6 +48,24 @@ func (acquisition *nativeAcquisition) captureProcess(controller any) error {
 	acquisition.exit.processIdentity = identity
 	if err != nil {
 		acquisition.exit.processCaptureError = fmt.Errorf("capture native controller process: %w", err)
+	}
+	if err == nil && acquisition.reservation != nil {
+		ctx, cancel := persistenceContext(context.Background())
+		err = acquisition.manager.store.RecordReservationProcess(ctx, acquisition.commandID, acquisition.reservation.attempt, identity)
+		cancel()
+		if err != nil {
+			acquisition.exit.processCaptureError = err
+		}
+	}
+	if err == nil && acquisition.launchAttempt != nil {
+		ctx, cancel := persistenceContext(context.Background())
+		err = acquisition.manager.store.RecordWorkerLaunchProcess(ctx, acquisition.launchAttempt.ID, acquisition.launchOwner, identity)
+		cancel()
+		if err != nil {
+			acquisition.exit.processCaptureError = err
+		} else {
+			acquisition.launchAttempt.ProcessEvidence = &identity
+		}
 	}
 	return acquisition.exit.processCaptureError
 }

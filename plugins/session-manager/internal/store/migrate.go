@@ -10,7 +10,7 @@ import (
 	"sync"
 )
 
-const managerSchemaVersion = 10
+const managerSchemaVersion = 11
 
 // schemaV9 is the last pre-migrator schema, retained for exact validation and
 // fresh creation. No IF NOT EXISTS statements can silently repair a bad store.
@@ -55,6 +55,62 @@ const upgradeV10 = `ALTER TABLE bindings ADD COLUMN local_epoch INTEGER NOT NULL
 ALTER TABLE journals ADD COLUMN captured_epochs BLOB;
 ALTER TABLE journals ADD COLUMN op_epoch INTEGER NOT NULL DEFAULT 0;`
 
+const upgradeV11 = `CREATE TABLE binding_reservations (
+ binding_id TEXT PRIMARY KEY, command_id TEXT NOT NULL UNIQUE, input_digest TEXT NOT NULL,
+ operation TEXT NOT NULL CHECK(operation IN ('worker.spawn','worker.enroll')),
+ profile_id TEXT NOT NULL, adapter_id TEXT NOT NULL, subject_namespace TEXT NOT NULL,
+ native_locator TEXT,
+ state TEXT NOT NULL CHECK(state IN ('reserved','registered','launch_attempted','consumed','failed','launch_unresolved')),
+ registered_member_id TEXT, registered_member_epoch INTEGER,
+ attempt_started_at TEXT, attempt_hash TEXT, process_evidence BLOB,
+ no_process_started INTEGER NOT NULL DEFAULT 0 CHECK(no_process_started IN (0,1)),
+ terminal_code TEXT NOT NULL DEFAULT '', terminal_summary TEXT NOT NULL DEFAULT '',
+ report_pending INTEGER NOT NULL DEFAULT 0 CHECK(report_pending IN (0,1)),
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ CHECK((registered_member_id IS NULL) = (registered_member_epoch IS NULL)),
+ CHECK(registered_member_epoch IS NULL OR registered_member_epoch >= 1),
+ CHECK(operation != 'worker.spawn' OR registered_member_id IS NULL),
+ CHECK(state != 'consumed' OR process_evidence IS NOT NULL),
+ CHECK(no_process_started = 0 OR (state='failed' AND process_evidence IS NULL)),
+ CHECK(report_pending = 0 OR state IN ('failed','launch_unresolved')),
+ CHECK((operation = 'worker.enroll') = (native_locator IS NOT NULL)),
+ CHECK((attempt_started_at IS NULL) = (attempt_hash IS NULL)),
+ CHECK(attempt_hash IS NULL OR length(attempt_hash) = 64),
+ CHECK(state NOT IN ('launch_attempted','consumed','launch_unresolved') OR attempt_started_at IS NOT NULL));
+CREATE UNIQUE INDEX binding_reservations_native_identity
+ ON binding_reservations(adapter_id,subject_namespace,native_locator)
+ WHERE native_locator IS NOT NULL AND state IN ('reserved','registered','launch_attempted','launch_unresolved');
+CREATE TABLE probe_attempts (
+ probe_id TEXT PRIMARY KEY, adapter_id TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('attempted','closed','unresolved')),
+ process_evidence BLOB, started_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ no_process_started INTEGER NOT NULL DEFAULT 0 CHECK(no_process_started IN (0,1)),
+ CHECK(no_process_started = 0 OR (state='closed' AND process_evidence IS NULL)),
+CHECK(state != 'closed' OR process_evidence IS NOT NULL OR no_process_started=1));
+CREATE TABLE worker_launch_attempts (
+ attempt_id TEXT PRIMARY KEY, binding_id TEXT NOT NULL REFERENCES bindings(id),
+ command_id TEXT NOT NULL REFERENCES journals(command_id),
+ purpose TEXT NOT NULL CHECK(purpose IN ('worker','inspection')),
+ owner_hash TEXT NOT NULL CHECK(length(owner_hash)=64),
+ state TEXT NOT NULL CHECK(state IN ('attempted','transferred','closed','unresolved')),
+ process_evidence BLOB, started_at TEXT NOT NULL,
+ no_process_started INTEGER NOT NULL DEFAULT 0 CHECK(no_process_started IN (0,1)),
+ CHECK(no_process_started = 0 OR (state='closed' AND process_evidence IS NULL)),
+ CHECK(state != 'transferred' OR process_evidence IS NOT NULL),
+ CHECK(state != 'closed' OR process_evidence IS NOT NULL OR no_process_started=1));
+CREATE UNIQUE INDEX worker_launch_attempts_inflight ON worker_launch_attempts(binding_id)
+ WHERE state IN ('attempted','unresolved');
+CREATE TABLE binding_registrations (
+ binding_id TEXT PRIMARY KEY REFERENCES bindings(id),
+ origin TEXT NOT NULL CHECK(origin IN ('spawn','enroll','legacy')),
+ registered INTEGER NOT NULL CHECK(registered IN (0,1)),
+ member_id TEXT, member_epoch INTEGER,
+ CHECK(member_epoch IS NULL OR member_epoch >= 1),
+ CHECK(member_epoch IS NULL OR member_id IS NOT NULL),
+ CHECK(origin = 'legacy' OR (member_id IS NULL) = (member_epoch IS NULL)));
+INSERT INTO binding_registrations(binding_id,origin,registered,member_id)
+ SELECT id,'legacy',0,member_id FROM bindings;`
+
 type migrationQuery interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -92,7 +148,14 @@ var canonicalManagerSchemas = sync.OnceValues(func() (map[int][]schemaObject, er
 		return nil, err
 	}
 	v10, err := managerSchemaObjects(ctx, db)
-	return map[int][]schemaObject{9: v9, 10: v10}, err
+	if err != nil {
+		return nil, err
+	}
+	if _, err = db.ExecContext(ctx, upgradeV11); err != nil {
+		return nil, err
+	}
+	v11, err := managerSchemaObjects(ctx, db)
+	return map[int][]schemaObject{9: v9, 10: v10, 11: v11}, err
 })
 
 func managerSchemaObjects(ctx context.Context, q migrationQuery) ([]schemaObject, error) {
@@ -169,7 +232,7 @@ func validateManagerStore(ctx context.Context, q migrationQuery, projectID strin
 	if err := q.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return 0, err
 	}
-	if version != 0 && version != 9 && version != managerSchemaVersion {
+	if version != 0 && version != 9 && version != 10 && version != managerSchemaVersion {
 		return 0, errors.New("state database schema is incompatible with this manager")
 	}
 	rows, err := q.QueryContext(ctx, `PRAGMA integrity_check`)
@@ -240,6 +303,9 @@ type managerMigration struct {
 func managerMigrations() []managerMigration {
 	return []managerMigration{{9, 10, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, upgradeV10)
+		return err
+	}}, {10, 11, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, upgradeV11)
 		return err
 	}}}
 }

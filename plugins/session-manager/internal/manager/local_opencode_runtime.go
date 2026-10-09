@@ -11,6 +11,7 @@ import (
 
 	teamupopencode "github.com/4piu/agent-teamup/opencodebootstrap"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	managedopencode "github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 )
 
@@ -62,11 +63,30 @@ func (runtime *LocalOpenCodeRuntime) Prepare(profile config.Profile) (config.Pro
 	return profile, nil
 }
 
-func (runtime *LocalOpenCodeRuntime) Launch(ctx context.Context, profile config.Profile) (OpenCodeController, error) {
-	return managedopencode.Launch(ctx, managedopencode.LaunchOptions{
+func (runtime *LocalOpenCodeRuntime) Launch(ctx context.Context, authority RegisteredBinding, profile config.Profile) (OpenCodeController, error) {
+	if err := authority.validate(runtime); err != nil {
+		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
+	}
+	return runtime.launch(ctx, profile)
+}
+
+func (runtime *LocalOpenCodeRuntime) LaunchProbe(ctx context.Context, profile config.Profile) (OpenCodeCatalogProbe, error) {
+	controller, err := runtime.launch(ctx, profile)
+	if controller == nil {
+		return nil, err
+	}
+	return &openCodeCatalogProbe{controller}, err
+}
+
+func (runtime *LocalOpenCodeRuntime) launch(ctx context.Context, profile config.Profile) (OpenCodeController, error) {
+	controller, err := managedopencode.Launch(ctx, managedopencode.LaunchOptions{
 		Executable: profile.OpenCodeBinary, Directory: profile.Workspace,
 		Environment: append([]string(nil), runtime.environment...), CloseGrace: runtime.closeGrace,
 	})
+	if controller == nil {
+		return nil, err
+	}
+	return controller, err
 }
 
 func openCodeModel(profile config.Profile) (*managedopencode.ModelRef, error) {

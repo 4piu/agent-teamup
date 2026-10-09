@@ -12,6 +12,18 @@ import (
 // briefly resume an exact recorded conversation to read durable evidence, but
 // never sends input, restores a worker online, or creates a conversation.
 func (manager *NativeManager) ReconcileRestart(ctx context.Context) error {
+	manager.restartOnce.Do(func() {
+		manager.launchLifetime.ended.Store(true)
+		manager.launchLifetime = &launchLifetime{}
+		manager.restartErr = manager.reconcileRestart(ctx)
+	})
+	return manager.restartErr
+}
+
+func (manager *NativeManager) reconcileRestart(ctx context.Context) error {
+	if err := manager.reconcileLaunchAttempts(ctx); err != nil {
+		return err
+	}
 	manager.reconcileControlCleanup(ctx)
 	affected, err := manager.store.BeginRestartReconciliation(ctx)
 	if err != nil {
@@ -110,6 +122,15 @@ func (manager *NativeManager) ReconcileRestart(ctx context.Context) error {
 }
 
 func (manager *NativeManager) restartDisposition(ctx context.Context, journal store.Journal, binding store.Binding) (store.Evidence, store.Patch) {
+	if attempts, err := manager.store.ListWorkerLaunchAttempts(ctx); err != nil {
+		return store.EvidenceUnknown, restartFailurePatch("state_unknown", "the prior launch evidence could not be read")
+	} else {
+		for _, a := range attempts {
+			if a.BindingID == binding.ID {
+				return store.EvidenceUnknown, restartFailurePatch("state_unknown", "a prior launched process remains an unresolved cleanup obligation")
+			}
+		}
+	}
 	if journal.Operation == "controller.release" {
 		return store.EvidenceUnknown, restartFailurePatch("state_unknown", "the manager restarted without verified native controller termination")
 	}
@@ -151,7 +172,14 @@ func (manager *NativeManager) restartDisposition(ctx context.Context, journal st
 	return manager.reconcileAttachedCreation(ctx, journal, binding)
 }
 
-func (manager *NativeManager) reconcileAttachedCreation(ctx context.Context, journal store.Journal, binding store.Binding) (store.Evidence, store.Patch) {
+func (manager *NativeManager) reconcileAttachedCreation(ctx context.Context, journal store.Journal, binding store.Binding) (evidence store.Evidence, patch store.Patch) {
+	acquisition := nativeAcquisition{manager: manager, commandID: journal.CommandID, bindingID: binding.ID}
+	if err := acquisition.registerBinding(ctx, binding.ID); err != nil {
+		return store.EvidenceUnknown, restartFailurePatch("state_unknown", "the binding registration could not be confirmed for inspection")
+	}
+	if previous, found, err := manager.store.NativeProcess(ctx, binding.ID); err != nil || found && !previous.Exited {
+		return store.EvidenceUnknown, restartFailurePatch("state_unknown", "the previous native submitter has not been proved absent")
+	}
 	profile, _, err := decodeProfileSnapshot(binding.ProfileSnapshot)
 	if err != nil {
 		return store.EvidenceUnknown, restartFailurePatch("context_mismatch", "the stored worker profile cannot reconcile the partial worker creation")
@@ -163,16 +191,32 @@ func (manager *NativeManager) reconcileAttachedCreation(ctx context.Context, jou
 		return store.EvidenceUnknown, restartFailurePatch("setup_required", "the pinned worker executables are unavailable for reconciliation")
 	}
 	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
-	controller, err := manager.runtime.Launch(launchCtx, profile)
+	if err = acquisition.beforeLaunch(ctx, true); err != nil {
+		cancelLaunch()
+		return store.EvidenceUnknown, restartFailurePatch("state_unknown", "the inspection process attempt could not be recorded")
+	}
+	controller, err := manager.runtime.Launch(launchCtx, acquisition.authority, profile)
+	acquisition.launchError = err
 	cancelLaunch()
-	if err != nil {
+	defer func() {
+		var closeErr error
+		if controller != nil {
+			closeCtx, cancelClose := boundedContext(context.Background(), releaseStepTimeout)
+			closeErr = manager.closeCapturedNative(closeCtx, controller, nil, &acquisition.exit)
+			cancelClose()
+		}
+		if finishErr := acquisition.finishLaunchAttempt(); closeErr != nil || finishErr != nil {
+			evidence, patch = store.EvidenceUnknown, restartFailurePatch("state_unknown", "the exact inspection process termination could not be recorded")
+		}
+	}()
+	if controller != nil {
+		if captureErr := acquisition.captureProcess(controller); captureErr != nil {
+			return store.EvidenceUnknown, restartFailurePatch("state_unknown", "the inspection process identity could not be captured")
+		}
+	}
+	if err != nil || controller == nil {
 		return store.EvidenceUnknown, restartFailurePatch("provider_unavailable", "Codex App Server could not inspect the partial worker creation")
 	}
-	defer func() {
-		closeCtx, cancelClose := boundedContext(context.Background(), releaseStepTimeout)
-		_ = controller.Close(closeCtx)
-		cancelClose()
-	}()
 	preflightCtx, cancelPreflight := boundedContext(ctx, controllerStartupTimeout)
 	preflight, err := controller.Preflight(preflightCtx, preflightOptions(profile))
 	cancelPreflight()

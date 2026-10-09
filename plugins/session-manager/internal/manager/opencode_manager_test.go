@@ -18,6 +18,7 @@ import (
 const openCodeFixtureSession = "ses_0123456789abcdefghijklmnop"
 
 type fakeOpenCodeController struct {
+	fakeProcess
 	done              chan struct{}
 	closeOnce         sync.Once
 	memberID          string
@@ -118,6 +119,7 @@ func (controller *fakeOpenCodeController) Close(context.Context) error {
 		controller.releaseEvents = append(controller.releaseEvents, "close")
 		close(controller.done)
 	})
+	controller.processClosed()
 	return nil
 }
 func (controller *fakeOpenCodeController) session(sessionID string) managedopencode.Session {
@@ -136,6 +138,7 @@ func (controller *fakeOpenCodeController) session(sessionID string) managedopenc
 }
 
 type fakeOpenCodeRuntime struct {
+	onLaunch             func(any)
 	controllers          []*fakeOpenCodeController
 	nextMember           string
 	createErr            error
@@ -153,7 +156,8 @@ type fakeOpenCodeRuntime struct {
 func (runtime *fakeOpenCodeRuntime) Prepare(profile config.Profile) (config.Profile, error) {
 	return profile, nil
 }
-func (runtime *fakeOpenCodeRuntime) Launch(_ context.Context, profile config.Profile) (OpenCodeController, error) {
+
+func (runtime *fakeOpenCodeRuntime) Launch(_ context.Context, authority RegisteredBinding, profile config.Profile) (OpenCodeController, error) {
 	member := runtime.nextMember
 	if member == "" {
 		member = nativeMember
@@ -169,7 +173,18 @@ func (runtime *fakeOpenCodeRuntime) Launch(_ context.Context, profile config.Pro
 	runtime.nextObservedModel = nil
 	runtime.nextSessionDirectory = ""
 	runtime.controllers = append(runtime.controllers, controller)
+	if runtime.onLaunch != nil {
+		runtime.onLaunch(controller)
+	}
 	return controller, nil
+}
+
+func (r *fakeOpenCodeRuntime) LaunchProbe(ctx context.Context, p config.Profile) (OpenCodeCatalogProbe, error) {
+	c, err := r.Launch(ctx, testRegisteredBinding(), p)
+	if c == nil {
+		return nil, err
+	}
+	return &openCodeCatalogProbe{c}, err
 }
 
 func TestOpenCodeSpawnReleaseAndExactAcquire(t *testing.T) {
@@ -540,6 +555,8 @@ func openCodeManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeOp
 		t.Fatal(err)
 	}
 	manager.SetControlOwnerClient(newFakeControlOwnerClient())
+	manager.processObserver = processObserverFixture(t)
+	runtime.onLaunch = fakeProcessLauncher(t, manager)
 	return manager, state, runtime
 }
 

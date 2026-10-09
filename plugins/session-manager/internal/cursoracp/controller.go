@@ -61,13 +61,10 @@ func (controller *Controller) ProcessID() int {
 	return controller.inner.ProcessID()
 }
 
-// Launch verifies the exact Cursor executable before opening its ACP process.
+// Launch opens exactly one ACP process. Executable-version discovery belongs
+// to the separate read-only Probe, not this worker's owned launch attempt.
 // Authentication and session effects remain explicit subsequent operations.
 func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
-	version, _ := executableVersion(ctx, ProbeOptions{
-		Executable: options.Executable, ArgumentPrefix: options.ArgumentPrefix,
-		Directory: options.Directory, Environment: options.Environment, Timeout: 10 * time.Second,
-	})
 	inner, err := acp.Launch(ctx, acp.LaunchOptions{
 		Executable: options.Executable,
 		Args:       append(append([]string(nil), options.ArgumentPrefix...), "acp"),
@@ -78,7 +75,7 @@ func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Controller{inner: inner, version: version}, nil
+	return &Controller{inner: inner}, nil
 }
 
 func (controller *Controller) Initialize(ctx context.Context) (Capabilities, error) {
@@ -168,6 +165,8 @@ func (controller *Controller) ListSessions(ctx context.Context, cwd string) ([]S
 	return result, nil
 }
 
+// Version is empty on worker controllers: only an explicit Probe observes
+// executable-version metadata, without adding another creator to a launch.
 func (controller *Controller) Version() string { return controller.version }
 func (controller *Controller) Idle() bool      { return controller.inner.Idle() }
 func (controller *Controller) WaitIdle(ctx context.Context) error {

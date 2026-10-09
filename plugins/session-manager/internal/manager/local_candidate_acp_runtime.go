@@ -12,6 +12,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/grokacp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/kimiacp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/qwenacp"
 )
 
@@ -95,10 +96,13 @@ func (runtime *LocalCandidateACPRuntime) OpenBridge(ctx context.Context, profile
 	})
 }
 
-func (runtime *LocalCandidateACPRuntime) Launch(ctx context.Context, profile config.Profile) (CopilotController, error) {
+func (runtime *LocalCandidateACPRuntime) Launch(ctx context.Context, authority RegisteredBinding, profile config.Profile) (CopilotController, error) {
+	if err := authority.validate(runtime); err != nil {
+		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
+	}
 	if profile.Adapter != runtime.descriptor.AdapterID ||
 		profile.Model == "" || profile.ReasoningEffort == "" || profile.Sandbox != "danger-full-access" || profile.ApprovalPolicy != "never" {
-		return nil, errors.New("complete full-access candidate ACP profile is required")
+		return nil, nativeprocess.WrapLaunchError(errors.New("complete full-access candidate ACP profile is required"), false, nativeprocess.Identity{})
 	}
 	var controller CopilotController
 	var err error
@@ -120,7 +124,7 @@ func (runtime *LocalCandidateACPRuntime) Launch(ctx context.Context, profile con
 			Environment: append([]string(nil), runtime.environment...), Model: profile.Model, CloseGrace: runtime.closeGrace,
 		})
 	default:
-		return nil, errors.New("unrecognized candidate ACP profile")
+		return nil, nativeprocess.WrapLaunchError(errors.New("unrecognized candidate ACP profile"), false, nativeprocess.Identity{})
 	}
 	if err != nil {
 		return nil, err

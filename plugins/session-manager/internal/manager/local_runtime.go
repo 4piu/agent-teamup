@@ -13,6 +13,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexdriver"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/google/uuid"
 )
@@ -73,9 +74,24 @@ func (runtime *LocalCodexRuntime) Prepare(profile config.Profile) (config.Profil
 	return profile, nil
 }
 
-func (runtime *LocalCodexRuntime) Launch(ctx context.Context, profile config.Profile) (CodexController, error) {
+func (runtime *LocalCodexRuntime) Launch(ctx context.Context, authority RegisteredBinding, profile config.Profile) (CodexController, error) {
+	if err := authority.validate(runtime); err != nil {
+		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
+	}
+	return runtime.launch(ctx, profile)
+}
+
+func (runtime *LocalCodexRuntime) LaunchProbe(ctx context.Context, profile config.Profile) (CodexCatalogProbe, error) {
+	controller, err := runtime.launch(ctx, profile)
+	if controller == nil {
+		return nil, err
+	}
+	return &codexCatalogProbe{controller}, err
+}
+
+func (runtime *LocalCodexRuntime) launch(ctx context.Context, profile config.Profile) (CodexController, error) {
 	if !filepath.IsAbs(profile.CodexBinary) || filepath.Clean(profile.CodexBinary) != profile.CodexBinary {
-		return nil, errors.New("prepared Codex executable is required")
+		return nil, nativeprocess.WrapLaunchError(errors.New("prepared Codex executable is required"), false, nativeprocess.Identity{})
 	}
 	options := codex.LaunchOptions{
 		Executable:      profile.CodexBinary,
@@ -86,10 +102,17 @@ func (runtime *LocalCodexRuntime) Launch(ctx context.Context, profile config.Pro
 		ConnectTimeout:  runtime.connectTimeout,
 		CloseGrace:      runtime.closeGrace,
 	}
+	var controller *codex.Controller
+	var err error
 	if profile.AllowExternalClients {
-		return runtime.launchUnix(ctx, options)
+		controller, err = runtime.launchUnix(ctx, options)
+	} else {
+		controller, err = runtime.launchStdio(ctx, options)
 	}
-	return runtime.launchStdio(ctx, options)
+	if controller == nil {
+		return nil, err
+	}
+	return controller, err
 }
 
 func (runtime *LocalCodexRuntime) PublishAttach(profile config.Profile, bindingID string, controller CodexController) error {

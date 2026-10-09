@@ -21,6 +21,18 @@ type fakeClient struct {
 	reportErr        error
 	settleErr        error
 	failPublishAfter int
+	observedCommand  *teamup.Command
+	inspectErr       error
+}
+
+func (client *fakeClient) InspectCommand(_ context.Context, commandID string) (teamup.Command, error) {
+	if client.inspectErr != nil {
+		return teamup.Command{}, client.inspectErr
+	}
+	if client.observedCommand != nil {
+		return *client.observedCommand, nil
+	}
+	return teamup.Command{ID: commandID, State: "dispatched"}, nil
 }
 
 func TestPublishedCatalogMatchesCurrentManagerOperations(t *testing.T) {
@@ -334,5 +346,90 @@ func TestPendingReportRejectsUnknownWithoutSending(t *testing.T) {
 	}
 	if len(client.reports) != 0 || len(client.settled) != 0 {
 		t.Fatalf("uncertain terminal was sent: reports=%v settled=%v", client.reports, client.settled)
+	}
+}
+
+type reservationReports struct{ *fakeClient }
+
+func (r reservationReports) ListPendingReservationReports(ctx context.Context, limit int) ([]PendingReport, error) {
+	return r.ListPendingReports(ctx, limit)
+}
+
+func (r reservationReports) MarkReservationReportSettled(ctx context.Context, commandID string) error {
+	return r.MarkReportSettled(ctx, commandID)
+}
+
+func TestPreJournalReportsRecoverUncertaintyWithoutNativeReplay(t *testing.T) {
+	for _, terminal := range []string{"failed", "outcome_unknown"} {
+		client := &fakeClient{pending: []PendingReport{{CommandID: "cmd_prejournal", Outcome: Outcome{Terminal: terminal, Code: "launch_interrupted", Summary: "fixture"}}}}
+		if err := recoverPendingReservationReports(context.Background(), client, reservationReports{client}); err != nil {
+			t.Fatal(err)
+		}
+		if len(client.reports) != 1 || len(client.settled) != 1 || len(client.pending) != 0 {
+			t.Fatalf("report not settled exactly once: %+v", client)
+		}
+		if err := recoverPendingReservationReports(context.Background(), client, reservationReports{client}); err != nil {
+			t.Fatal(err)
+		}
+		if len(client.reports) != 1 {
+			t.Fatal("settled report replayed")
+		}
+	}
+}
+
+func TestPreJournalReportFailureKeepsItsDurableObligation(t *testing.T) {
+	transport := errors.New("lost report response")
+	client := &fakeClient{reportErr: transport, pending: []PendingReport{{CommandID: "cmd_prejournal", Outcome: Outcome{Terminal: "outcome_unknown", Code: "launch_interrupted", Summary: "fixture"}}}}
+	if err := recoverPendingReservationReports(context.Background(), client, reservationReports{client}); !errors.Is(err, transport) {
+		t.Fatalf("report error=%v", err)
+	}
+	if len(client.pending) != 1 || len(client.settled) != 0 {
+		t.Fatal("uncertain report was forgotten")
+	}
+}
+
+func TestPreJournalUncertaintyNeverRefinesAnExistingCoreOutcome(t *testing.T) {
+	for _, state := range []string{"outcome_unknown", "succeeded", "failed", "cancelled", "accepted"} {
+		client := &fakeClient{observedCommand: &teamup.Command{ID: "cmd_prejournal", State: state}, pending: []PendingReport{{CommandID: "cmd_prejournal", Outcome: Outcome{Terminal: "outcome_unknown", Code: "state_unknown", Summary: "fixture"}}}}
+		err := recoverPendingReservationReports(context.Background(), client, reservationReports{client})
+		if len(client.reports) != 0 {
+			t.Fatalf("sent unknown over %s: %v", state, client.reports)
+		}
+		if state == "outcome_unknown" {
+			if err != nil || len(client.settled) != 1 {
+				t.Fatalf("existing uncertainty not covered: %v", err)
+			}
+		} else if err == nil || len(client.settled) != 0 {
+			t.Fatalf("conflict %s hidden: %v", state, err)
+		}
+	}
+}
+
+type changingCommandClient struct {
+	*fakeClient
+	states []string
+}
+
+func (client *changingCommandClient) InspectCommand(_ context.Context, commandID string) (teamup.Command, error) {
+	state := client.states[0]
+	client.states = client.states[1:]
+	return teamup.Command{ID: commandID, State: state}, nil
+}
+
+func TestPreJournalSessionLossBetweenObservationAndReport(t *testing.T) {
+	for _, after := range []string{"outcome_unknown", "succeeded", "failed"} {
+		fake := &fakeClient{reportErr: &teamup.ResponseError{Status: 409, Code: "resource_conflict"}, pending: []PendingReport{{CommandID: "cmd_prejournal", Outcome: Outcome{Terminal: "outcome_unknown", Code: "state_unknown", Summary: "fixture"}}}}
+		client := &changingCommandClient{fakeClient: fake, states: []string{"dispatched", after}}
+		err := recoverPendingReservationReports(context.Background(), client, reservationReports{fake})
+		if len(fake.reports) != 1 || len(client.states) != 0 {
+			t.Fatalf("did not verify the reporting race: reports=%v states=%v", fake.reports, client.states)
+		}
+		if after == "outcome_unknown" {
+			if err != nil || len(fake.settled) != 1 {
+				t.Fatalf("core uncertainty not covered: %v", err)
+			}
+		} else if err == nil || len(fake.settled) != 0 {
+			t.Fatalf("different core outcome hidden: %v", err)
+		}
 	}
 }

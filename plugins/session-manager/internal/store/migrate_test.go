@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 )
 
 // Frozen from 79c4902, independently of the current creator/migration schema.
@@ -50,6 +51,44 @@ CREATE TABLE IF NOT EXISTS native_processes (
  acquisition_id TEXT NOT NULL, identity BLOB NOT NULL, exited INTEGER NOT NULL DEFAULT 0 CHECK(exited IN (0,1)));
 CREATE INDEX IF NOT EXISTS bindings_created ON bindings(created_at,id);`
 
+// Frozen from the integrated P0 tree (a8add26), not upgradeV10.
+const releasedUpgradeV10 = `ALTER TABLE bindings ADD COLUMN local_epoch INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE journals ADD COLUMN captured_epochs BLOB;
+ALTER TABLE journals ADD COLUMN op_epoch INTEGER NOT NULL DEFAULT 0;`
+
+func TestManagerMigrationV10ToV11ConvergesWithFresh(t *testing.T) {
+	ctx := context.Background()
+	path, old := legacyManager(t)
+	binding, journal := legacyEnroll(t, old, "cmd_v10", "v10-native-thread")
+	if _, err := old.db.Exec(releasedUpgradeV10 + ` PRAGMA user_version=10;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := Open(ctx, path, testProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.Close()
+	got, err := upgraded.Get(ctx, binding.ID)
+	if err != nil || !reflect.DeepEqual(binding, got) {
+		t.Fatalf("v10 binding changed: %+v err=%v", got, err)
+	}
+	gotJournal, found, err := upgraded.Journal(ctx, journal.CommandID)
+	if err != nil || !found || !reflect.DeepEqual(journal, gotJournal) {
+		t.Fatalf("v10 journal changed: %+v err=%v", gotJournal, err)
+	}
+	actual, err := managerSchemaObjects(ctx, upgraded.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := managerSchemaObjects(ctx, testStore(t, testProjectID).db)
+	if err != nil || !reflect.DeepEqual(want, actual) {
+		t.Fatalf("v10 upgrade/fresh schema differs: %v", err)
+	}
+}
+
 func legacyManager(t *testing.T) (string, *Store) {
 	t.Helper()
 	dir := t.TempDir()
@@ -80,13 +119,36 @@ func legacyManager(t *testing.T) (string, *Store) {
 	return path, s
 }
 
-func TestManagerMigrationPreservesV9AndConvergesWithFresh(t *testing.T) {
-	ctx := context.Background()
-	path, old := legacyManager(t)
-	binding, journal, _, err := old.CreateEnroll(ctx, enroll("cmd_legacy", "legacy-native-thread"))
+// Seed through the released columns, not today's creation path (which owns
+// reservation tables absent from this deliberately old database).
+func legacyEnroll(t *testing.T, state *Store, command, locator string) (Binding, Journal) {
+	t.Helper()
+	r := enroll(command, locator)
+	stamp := time.Now().UTC().Format(time.RFC3339Nano)
+	id := "bnd_legacy_fixture"
+	_, err := state.db.Exec(`INSERT INTO bindings(id,origin_command_id,profile_id,adapter_id,adapter_version,subject_namespace,native_locator,profile_snapshot,requested_model,requested_reasoning_effort,requested_sandbox,revision,binding_state,conversation_state,controller_state,turn_state,attachment_state,availability_code,availability_observed_at,active_command_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,'creating','unknown','starting','unknown','pending','unverified',?,?,?,?)`, id, r.CommandID, r.ProfileID, r.AdapterID, r.AdapterVersion, r.SubjectNamespace, r.NativeLocator, []byte(r.ProfileSnapshot), *r.RequestedSettings.Model, *r.RequestedSettings.ReasoningEffort, *r.RequestedSettings.Sandbox, stamp, r.CommandID, stamp, stamp)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = state.db.Exec(`INSERT INTO journals(command_id,input_digest,operation,binding_id,target_revision,phase,created_at,updated_at) VALUES(?,?,'worker.enroll',?,0,'reserved',?,?)`, r.CommandID, r.InputDigest, id, stamp, stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := state.Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, found, err := state.Journal(context.Background(), r.CommandID)
+	if err != nil || !found {
+		t.Fatalf("legacy journal found=%v err=%v", found, err)
+	}
+	return b, j
+}
+
+func TestManagerMigrationPreservesV9AndConvergesWithFresh(t *testing.T) {
+	ctx := context.Background()
+	path, old := legacyManager(t)
+	binding, journal := legacyEnroll(t, old, "cmd_legacy", "legacy-native-thread")
 	identity := nativeIdentity(12345)
 	if err := old.RecordNativeProcess(ctx, binding.ID, journal.CommandID, identity); err != nil {
 		t.Fatal(err)
@@ -114,7 +176,7 @@ func TestManagerMigrationPreservesV9AndConvergesWithFresh(t *testing.T) {
 	assertNativeProcess(t, upgraded, NativeProcessRecord{BindingID: binding.ID, CommandID: journal.CommandID, AcquisitionID: AcquisitionID(journal), Identity: identity})
 	var version, local, operation int
 	var captured []byte
-	if err := upgraded.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 10 {
+	if err := upgraded.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != managerSchemaVersion {
 		t.Fatalf("version=%d err=%v", version, err)
 	}
 	if err := upgraded.db.QueryRow(`SELECT local_epoch FROM bindings WHERE id=?`, binding.ID).Scan(&local); err != nil || local != 0 {
@@ -155,12 +217,13 @@ func TestManagerPreflightRejectsWithoutChangingDatabase(t *testing.T) {
 		truncate  bool
 	}{
 		{"older", `PRAGMA user_version=8`, false},
-		{"newer", `PRAGMA user_version=11`, false},
+		{"newer", `PRAGMA user_version=12`, false},
 		{"nonempty_zero", `PRAGMA user_version=0`, false},
 		{"nonempty_zero_near_reserved", `DROP TABLE native_processes; DROP TABLE journals; DROP TABLE bindings; DROP TABLE manager_meta; CREATE TABLE sqliteXhidden(x); PRAGMA user_version=0`, false},
 		{"wrong_project", `UPDATE manager_meta SET project_id='prj_another'`, false},
 		{"spoofed_v9", `DROP TABLE native_processes`, false},
 		{"spoofed_v10", `PRAGMA user_version=10`, false},
+		{"spoofed_v11", `PRAGMA user_version=11`, false},
 		{"extra_object", `CREATE TABLE surprise(x)`, false},
 		{"near_reserved_object", `CREATE TABLE sqliteXhidden(x)`, false},
 		{"foreign_key", `INSERT INTO native_processes VALUES('missing','missing','missing',X'7B7D',0)`, false},
@@ -204,10 +267,7 @@ func TestManagerPreflightRejectsWithoutChangingDatabase(t *testing.T) {
 func TestManagerMigrationFailureRollsBackAndRevalidates(t *testing.T) {
 	ctx := context.Background()
 	_, old := legacyManager(t)
-	binding, _, _, err := old.CreateEnroll(ctx, enroll("cmd_rollback", "rollback-native-thread"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	binding, _ := legacyEnroll(t, old, "cmd_rollback", "rollback-native-thread")
 	before, err := managerSchemaObjects(ctx, old.db)
 	if err != nil {
 		t.Fatal(err)

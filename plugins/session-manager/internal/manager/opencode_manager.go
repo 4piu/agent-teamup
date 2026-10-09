@@ -12,7 +12,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
-func (manager *NativeManager) enrollOpenCode(ctx context.Context, request EnrollRequest, profile config.Profile) service.Outcome {
+func (manager *NativeManager) enrollOpenCode(ctx context.Context, request EnrollRequest, profile config.Profile) (outcome service.Outcome) {
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	if !managedopencode.ValidSessionID(request.Input.NativeConversationID) {
 		return failure("context_mismatch", "the exact OpenCode conversation ID is invalid")
@@ -21,18 +21,27 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 	if err != nil {
 		return failure("setup_required", "the pinned OpenCode executable and Teamup project plugin are required")
 	}
-	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
-	controller, err := manager.openCodeRuntime.Launch(launchCtx, profile)
-	cancelLaunch()
-	if err != nil {
-		return failure("provider_unavailable", "the owned OpenCode service could not be started")
+	defer func() { outcome = acquisition.settleReservation(ctx, outcome) }()
+	if err = acquisition.beginReservation(ctx, store.BindingReservationRequest{CommandID: request.CommandID, InputDigest: request.InputDigest, Operation: "worker.enroll", ProfileID: request.Input.ProfileID, AdapterID: managedopencode.AdapterID, SubjectNamespace: managedopencode.SubjectNamespace, NativeLocator: request.Input.NativeConversationID}); err != nil {
+		return storeFailure(err)
 	}
+	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
+	controller, err := manager.openCodeRuntime.Launch(launchCtx, acquisition.authority, profile)
+	acquisition.launchError = err
+	cancelLaunch()
+	launchErr := err
 	retained := false
 	defer func() {
-		if !retained {
+		if !retained && controller != nil {
 			acquisition.close(controller)
 		}
 	}()
+	if err = acquisition.captureProcess(controller); err != nil {
+		return failure("process_observation_failed", err.Error())
+	}
+	if launchErr != nil || controller == nil {
+		return failure("provider_unavailable", "the owned OpenCode service could not be started")
+	}
 	resolveCtx, cancelResolve := boundedContext(ctx, controllerStartupTimeout)
 	session, err := controller.GetSession(resolveCtx, request.Input.NativeConversationID)
 	cancelResolve()
@@ -57,6 +66,7 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 	}
 	requested := requestedOpenCodeSettings(profile)
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
+		ReservedBindingID: acquisition.reservation.reservation.BindingID, ReservationAttempt: acquisition.reservation.attempt,
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: managedopencode.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: managedopencode.SubjectNamespace,
@@ -115,7 +125,7 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
-func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRequest, profile config.Profile) service.Outcome {
+func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRequest, profile config.Profile) (outcome service.Outcome) {
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	profile, err := manager.openCodeRuntime.Prepare(profile)
 	if err != nil {
@@ -125,19 +135,28 @@ func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRe
 	if err != nil {
 		return failure("setup_required", "the OpenCode model profile is invalid")
 	}
-	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
-	controller, err := manager.openCodeRuntime.Launch(launchCtx, profile)
-	cancelLaunch()
-	if err != nil {
-		return failure("provider_unavailable", "the owned OpenCode service could not be started")
+	defer func() { outcome = acquisition.settleReservation(ctx, outcome) }()
+	if err = acquisition.beginReservation(ctx, store.BindingReservationRequest{CommandID: request.CommandID, InputDigest: request.InputDigest, Operation: "worker.spawn", ProfileID: request.Input.ProfileID, AdapterID: managedopencode.AdapterID, SubjectNamespace: managedopencode.SubjectNamespace}); err != nil {
+		return storeFailure(err)
 	}
+	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
+	controller, err := manager.openCodeRuntime.Launch(launchCtx, acquisition.authority, profile)
+	acquisition.launchError = err
+	cancelLaunch()
+	launchErr := err
 	retained := false
 	defer func() {
-		if !retained {
+		if !retained && controller != nil {
 			acquisition.close(controller)
 		}
 	}()
 	catalogCtx, cancelCatalog := boundedContext(ctx, configurationStepTimeout)
+	if err = acquisition.captureProcess(controller); err != nil {
+		return failure("process_observation_failed", err.Error())
+	}
+	if launchErr != nil || controller == nil {
+		return failure("provider_unavailable", "the owned OpenCode service could not be started")
+	}
 	models, catalogErr := controller.ListModels(catalogCtx)
 	cancelCatalog()
 	if catalogErr != nil {
@@ -152,6 +171,7 @@ func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRe
 		return failure("internal_error", "the OpenCode worker profile could not be recorded")
 	}
 	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
+		ReservedBindingID: acquisition.reservation.reservation.BindingID, ReservationAttempt: acquisition.reservation.attempt,
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: managedopencode.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: managedopencode.SubjectNamespace, ProfileSnapshot: snapshot,
@@ -244,6 +264,9 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 	if replay || journal.Terminal != "" {
 		return manager.replayBinding(binding, journal, request.InputDigest, request.Operation, request.Input.BindingID)
 	}
+	if err = acquisition.registerBinding(ctx, binding.ID); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
 	profile, err := decodeOpenCodeProfileSnapshot(binding.ProfileSnapshot)
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "context_mismatch", "the stored OpenCode worker profile is invalid")
@@ -254,11 +277,26 @@ func (manager *NativeManager) acquireOpenCode(ctx context.Context, request Mutat
 	if err != nil {
 		return manager.finishFailure(ctx, request.CommandID, "failed", "setup_required", "the pinned OpenCode executable and Teamup project plugin are unavailable")
 	}
+	if err = acquisition.beforeLaunch(ctx, false); err != nil {
+		return manager.finishOwnershipError(ctx, request.CommandID, err)
+	}
 	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
-	controller, err := manager.openCodeRuntime.Launch(launchCtx, profile)
+	controller, err := manager.openCodeRuntime.Launch(launchCtx, acquisition.authority, profile)
+	acquisition.launchError = err
 	cancelLaunch()
+	if controller != nil {
+		if captureErr := acquisition.recordProcess(ctx, binding.ID, controller); captureErr != nil {
+			_ = acquisition.close(controller)
+			return manager.finishFailure(ctx, request.CommandID, "outcome_unknown", "state_unknown", captureErr.Error())
+		}
+	}
 	if err != nil {
-		return manager.finishFailure(ctx, request.CommandID, "failed", "provider_unavailable", "the owned OpenCode service could not be started")
+		if controller != nil {
+			_ = acquisition.close(controller)
+		} else {
+			_ = acquisition.finishLaunchAttempt()
+		}
+		return acquisition.finishLaunchFailure(ctx, "the owned OpenCode service could not be started")
 	}
 	retained := false
 	defer func() {

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
 func TestLocalACPRuntimeLaunchFailureReturnsNilController(t *testing.T) {
@@ -27,18 +28,23 @@ func TestLocalACPRuntimeLaunchFailureReturnsNilController(t *testing.T) {
 			var err error
 			switch adapter {
 			case config.CopilotAdapterID:
-				controller, err = NewLocalCopilotRuntime([]string{}).Launch(context.Background(), profile)
+				runtime := NewLocalCopilotRuntime([]string{})
+				controller, err = runtime.Launch(context.Background(), testRegisteredBinding(runtime), profile)
 			case config.CursorAdapterID:
-				controller, err = NewLocalCursorRuntime([]string{}).Launch(context.Background(), profile)
+				runtime := NewLocalCursorRuntime([]string{})
+				controller, err = runtime.Launch(context.Background(), testRegisteredBinding(runtime), profile)
 			default:
 				runtime, runtimeErr := NewLocalCandidateACPRuntime(adapter, []string{})
 				if runtimeErr != nil {
 					t.Fatal(runtimeErr)
 				}
-				controller, err = runtime.Launch(context.Background(), profile)
+				controller, err = runtime.Launch(context.Background(), testRegisteredBinding(runtime), profile)
 			}
 			if err == nil {
 				t.Fatal("missing executable launch succeeded")
+			}
+			if !nativeprocess.NeverStarted(err) {
+				t.Fatalf("exec failure lost its no-start proof: %v", err)
 			}
 			// A typed nil would pass the manager's non-nil ownership checks and
 			// incorrectly enter cleanup despite having launched no process.

@@ -17,6 +17,7 @@ const cursorFixtureSession = "55555555-5555-4555-8555-555555555555"
 const cursorFixtureSessionTwo = "66666666-6666-4666-8666-666666666666"
 
 type fakeCursorController struct {
+	fakeProcess
 	sessionID       string
 	done            chan struct{}
 	closeOnce       sync.Once
@@ -92,6 +93,7 @@ func (controller *fakeCursorController) Done() <-chan struct{}    { return contr
 func (controller *fakeCursorController) Faulted() <-chan struct{} { return nil }
 func (controller *fakeCursorController) Close(context.Context) error {
 	controller.closeOnce.Do(func() { close(controller.done) })
+	controller.processClosed()
 	return nil
 }
 func (controller *fakeCursorController) session() cursoracp.Session {
@@ -102,6 +104,7 @@ func (controller *fakeCursorController) session() cursoracp.Session {
 }
 
 type fakeCursorRuntime struct {
+	onLaunch    func(any)
 	controllers []*fakeCursorController
 	bridges     []*fakeCopilotBridge
 	nextMember  string
@@ -120,13 +123,16 @@ func (runtime *fakeCursorRuntime) OpenBridge(context.Context, config.Profile) (C
 	runtime.bridges = append(runtime.bridges, bridge)
 	return bridge, nil
 }
-func (runtime *fakeCursorRuntime) Launch(context.Context, config.Profile) (CursorController, error) {
+func (runtime *fakeCursorRuntime) Launch(context.Context, RegisteredBinding, config.Profile) (CursorController, error) {
 	sessionID := cursorFixtureSession
 	if len(runtime.controllers) > 0 {
 		sessionID = cursorFixtureSessionTwo
 	}
 	controller := &fakeCursorController{sessionID: sessionID, done: make(chan struct{})}
 	runtime.controllers = append(runtime.controllers, controller)
+	if runtime.onLaunch != nil {
+		runtime.onLaunch(controller)
+	}
 	return controller, nil
 }
 
@@ -207,6 +213,8 @@ func cursorManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeCurs
 		t.Fatal(err)
 	}
 	manager.SetControlOwnerClient(newFakeControlOwnerClient())
+	manager.processObserver = processObserverFixture(t)
+	runtime.onLaunch = fakeProcessLauncher(t, manager)
 	return manager, state, runtime
 }
 

@@ -38,8 +38,8 @@ type readyACPFailureRuntime struct {
 	pid        int
 }
 
-func (r *readyACPFailureRuntime) Launch(ctx context.Context, profile config.Profile) (CopilotController, error) {
-	controller, err := r.CopilotRuntime.Launch(ctx, profile)
+func (r *readyACPFailureRuntime) Launch(ctx context.Context, authority RegisteredBinding, profile config.Profile) (CopilotController, error) {
+	controller, err := r.CopilotRuntime.Launch(ctx, authority, profile)
 	if err != nil {
 		return nil, err
 	}

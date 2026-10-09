@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
 const (
@@ -102,7 +103,7 @@ func Probe(ctx context.Context, options ProbeOptions) (Observation, error) {
 
 func Launch(ctx context.Context, options LaunchOptions) (*Controller, error) {
 	if !validChoice(options.Model) || !validChoice(options.ReasoningEffort) {
-		return nil, errors.New("Grok model and effort must be bounded exact values")
+		return nil, nativeprocess.WrapLaunchError(errors.New("Grok model and effort must be bounded exact values"), false, nativeprocess.Identity{})
 	}
 	args := append([]string(nil), options.ArgumentPrefix...)
 	args = append(args, "agent", "--always-approve", "--no-leader")

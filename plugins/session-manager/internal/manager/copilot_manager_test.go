@@ -20,6 +20,7 @@ const copilotFixtureSession = "33333333-3333-4333-8333-333333333333"
 const copilotFixtureSessionTwo = "44444444-4444-4444-8444-444444444444"
 
 type fakeCopilotController struct {
+	fakeProcess
 	sessionID       string
 	done            chan struct{}
 	closeOnce       sync.Once
@@ -87,6 +88,7 @@ func (controller *fakeCopilotController) Done() <-chan struct{}    { return cont
 func (controller *fakeCopilotController) Faulted() <-chan struct{} { return nil }
 func (controller *fakeCopilotController) Close(context.Context) error {
 	controller.closeOnce.Do(func() { close(controller.done) })
+	controller.processClosed()
 	return nil
 }
 
@@ -132,6 +134,7 @@ func (bridge *fakeCopilotBridge) Close(context.Context) error {
 }
 
 type fakeCopilotRuntime struct {
+	onLaunch    func(any)
 	controllers []*fakeCopilotController
 	bridges     []*fakeCopilotBridge
 	nextMember  string
@@ -142,6 +145,7 @@ type fakeCopilotRuntime struct {
 func (runtime *fakeCopilotRuntime) Prepare(profile config.Profile) (config.Profile, error) {
 	return profile, nil
 }
+
 func (runtime *fakeCopilotRuntime) OpenBridge(context.Context, config.Profile) (CopilotBridge, error) {
 	member := runtime.nextMember
 	if member == "" {
@@ -152,13 +156,16 @@ func (runtime *fakeCopilotRuntime) OpenBridge(context.Context, config.Profile) (
 	runtime.bridges = append(runtime.bridges, bridge)
 	return bridge, nil
 }
-func (runtime *fakeCopilotRuntime) Launch(context.Context, config.Profile) (CopilotController, error) {
+func (runtime *fakeCopilotRuntime) Launch(context.Context, RegisteredBinding, config.Profile) (CopilotController, error) {
 	sessionID := copilotFixtureSession
 	if len(runtime.controllers) > 0 {
 		sessionID = copilotFixtureSessionTwo
 	}
 	controller := &fakeCopilotController{sessionID: sessionID, done: make(chan struct{}), resolveErr: runtime.resolveErr, loadErr: runtime.loadErr}
 	runtime.controllers = append(runtime.controllers, controller)
+	if runtime.onLaunch != nil {
+		runtime.onLaunch(controller)
+	}
 	return controller, nil
 }
 
@@ -353,6 +360,8 @@ func copilotManagerFixture(t *testing.T) (*NativeManager, *store.Store, *fakeCop
 		t.Fatal(err)
 	}
 	manager.SetControlOwnerClient(newFakeControlOwnerClient())
+	manager.processObserver = processObserverFixture(t)
+	runtime.onLaunch = fakeProcessLauncher(t, manager)
 	return manager, state, runtime
 }
 

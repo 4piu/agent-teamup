@@ -9,6 +9,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotbridge"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/cursoracp"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
 // LocalCursorRuntime owns one exact-version Cursor ACP child and one private
@@ -59,10 +60,13 @@ func (runtime *LocalCursorRuntime) OpenBridge(ctx context.Context, profile confi
 	})
 }
 
-func (runtime *LocalCursorRuntime) Launch(ctx context.Context, profile config.Profile) (CursorController, error) {
+func (runtime *LocalCursorRuntime) Launch(ctx context.Context, authority RegisteredBinding, profile config.Profile) (CursorController, error) {
+	if err := authority.validate(runtime); err != nil {
+		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
+	}
 	arguments, err := cursorArguments(profile)
 	if err != nil {
-		return nil, err
+		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
 	}
 	controller, err := cursoracp.Launch(ctx, cursoracp.LaunchOptions{
 		Executable: profile.CursorBinary, ArgumentPrefix: arguments, Directory: profile.Workspace,

@@ -103,8 +103,9 @@ type ControlOwner struct {
 }
 
 type ControlOwnerResult struct {
-	MemberID string        `json:"member_id"`
-	Owner    *ControlOwner `json:"owner"`
+	MemberID    string        `json:"member_id"`
+	MemberEpoch *int64        `json:"member_epoch"`
+	Owner       *ControlOwner `json:"owner"`
 }
 
 // ManagedContext is transient private connector bootstrap authority. It is
@@ -175,10 +176,20 @@ func (client *Client) ReleaseControlOwner(ctx context.Context, memberID string, 
 }
 
 func (client *Client) controlOwnerRequest(ctx context.Context, action string, body []byte) (ControlOwnerResult, error) {
-	var result ControlOwnerResult
-	if err := client.request(ctx, http.MethodPost, "/v1/managed/control-owners:"+action, body, http.StatusOK, &result); err != nil {
+	var wire struct {
+		MemberID    string          `json:"member_id"`
+		MemberEpoch json.RawMessage `json:"member_epoch"`
+		Owner       *ControlOwner   `json:"owner"`
+	}
+	if err := client.request(ctx, http.MethodPost, "/v1/managed/control-owners:"+action, body, http.StatusOK, &wire); err != nil {
 		return ControlOwnerResult{}, err
 	}
+	var epoch *int64
+	if len(wire.MemberEpoch) == 0 || json.Unmarshal(wire.MemberEpoch, &epoch) != nil ||
+		(wire.MemberID == "") != (epoch == nil) || (epoch != nil && *epoch < 1) {
+		return ControlOwnerResult{}, errors.New("Teamup returned an invalid member epoch")
+	}
+	result := ControlOwnerResult{MemberID: wire.MemberID, MemberEpoch: epoch, Owner: wire.Owner}
 	if result.Owner != nil && (result.MemberID == "" || (result.Owner.ControlMode != "managed" && result.Owner.ControlMode != "byoc") ||
 		result.Owner.ServiceID == "" || result.Owner.EnablementRevision < 1 || result.Owner.BindingID == "" || result.Owner.AcquisitionID == "" || result.Owner.Revision < 1) {
 		return ControlOwnerResult{}, errors.New("Teamup returned an invalid native control owner")

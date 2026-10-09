@@ -131,7 +131,7 @@ func (manager *NativeManager) spawnCursor(ctx context.Context, request SpawnRequ
 	return service.Outcome{Terminal: "succeeded", Result: done.Projection()}
 }
 
-func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRequest, profile config.Profile) service.Outcome {
+func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRequest, profile config.Profile) (outcome service.Outcome) {
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	cleanup := acpStartupCleanup{acquisition: &acquisition, descriptor: CandidateACPDescriptor{AdapterID: config.CursorAdapterID, Label: "Cursor"}}
 	profile.Model, profile.ReasoningEffort = "", ""
@@ -140,6 +140,13 @@ func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRe
 		return cleanup.finish(ctx, func() service.Outcome {
 			return failure("setup_required", "the Cursor and Teamup executables could not be resolved")
 		})
+	}
+	if !acp.ValidSessionID(request.Input.NativeConversationID) {
+		return failure("context_mismatch", "the exact Cursor conversation ID is invalid")
+	}
+	defer func() { outcome = acquisition.settleReservation(ctx, outcome) }()
+	if err = acquisition.beginReservation(ctx, store.BindingReservationRequest{CommandID: request.CommandID, InputDigest: request.InputDigest, Operation: "worker.enroll", ProfileID: request.Input.ProfileID, AdapterID: cursoracp.AdapterID, SubjectNamespace: cursoracp.SubjectNamespace, NativeLocator: request.Input.NativeConversationID}); err != nil {
+		return storeFailure(err)
 	}
 	controller, capabilities, err := manager.launchCursor(ctx, &acquisition, profile)
 	cleanup.controller = controller
@@ -165,6 +172,7 @@ func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRe
 	}
 	requested := requestedCursorSettings(profile)
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
+		ReservedBindingID: acquisition.reservation.reservation.BindingID, ReservationAttempt: acquisition.reservation.attempt,
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: cursoracp.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: cursoracp.SubjectNamespace,
@@ -430,11 +438,25 @@ func (manager *NativeManager) releaseCursor(ctx context.Context, request Mutatio
 }
 
 func (manager *NativeManager) launchCursor(ctx context.Context, acquisition *nativeAcquisition, profile config.Profile) (CursorController, cursoracp.Capabilities, error) {
+	if err := acquisition.ensureAuthority(ctx); err != nil {
+		return nil, cursoracp.Capabilities{}, err
+	}
+	if err := acquisition.beforeLaunch(ctx, false); err != nil {
+		return nil, cursoracp.Capabilities{}, err
+	}
 	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
-	controller, err := manager.cursorRuntime.Launch(launchCtx, profile)
+	controller, err := manager.cursorRuntime.Launch(launchCtx, acquisition.authority, profile)
+	acquisition.launchError = err
 	cancelLaunch()
+	if controller == nil {
+		_ = acquisition.finishLaunchAttempt()
+	}
 	if controller != nil {
-		if captureErr := acquisition.captureProcess(controller); captureErr != nil {
+		captureErr := acquisition.captureProcess(controller)
+		if captureErr == nil && acquisition.bindingID != "" {
+			captureErr = acquisition.recordProcess(ctx, acquisition.bindingID, controller)
+		}
+		if captureErr != nil {
 			return controller, cursoracp.Capabilities{}, captureErr
 		}
 	}

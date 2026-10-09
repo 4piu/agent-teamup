@@ -58,6 +58,28 @@ func (reports durableReports) MarkReportSettled(ctx context.Context, commandID s
 	return reports.state.MarkReportSettled(ctx, commandID)
 }
 
+func (reports durableReports) ListPendingReservationReports(ctx context.Context, limit int) ([]service.PendingReport, error) {
+	reservations, err := reports.state.ListPendingReservationReports(ctx, limit)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]service.PendingReport, 0, len(reservations))
+	for _, r := range reservations {
+		terminal := "failed"
+		if r.State == "launch_unresolved" {
+			terminal = "outcome_unknown"
+		}
+		result = append(result, service.PendingReport{CommandID: r.CommandID, Outcome: service.Outcome{
+			Terminal: terminal, Code: r.TerminalCode, Summary: r.TerminalSummary,
+		}})
+	}
+	return result, nil
+}
+
+func (reports durableReports) MarkReservationReportSettled(ctx context.Context, commandID string) error {
+	return reports.state.MarkReservationReportSettled(ctx, commandID)
+}
+
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv environment, getwd workingDirectory, runService serviceRunner) int {
 	if len(args) == 0 {
 		if runService == nil {

@@ -15,7 +15,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 )
 
-func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollRequest, profile config.Profile) service.Outcome {
+func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollRequest, profile config.Profile) (outcome service.Outcome) {
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	cleanup := acpStartupCleanup{acquisition: &acquisition, descriptor: CandidateACPDescriptor{AdapterID: config.CopilotAdapterID, Label: "Copilot"}}
 	profile.Model, profile.ReasoningEffort = "", ""
@@ -24,6 +24,13 @@ func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollR
 		return cleanup.finish(ctx, func() service.Outcome {
 			return failure("setup_required", copilotFailureSummary("prepare Copilot worker", err))
 		})
+	}
+	if !acp.ValidSessionID(request.Input.NativeConversationID) {
+		return failure("context_mismatch", "the exact Copilot conversation ID is invalid")
+	}
+	defer func() { outcome = acquisition.settleReservation(ctx, outcome) }()
+	if err = acquisition.beginReservation(ctx, store.BindingReservationRequest{CommandID: request.CommandID, InputDigest: request.InputDigest, Operation: "worker.enroll", ProfileID: request.Input.ProfileID, AdapterID: acp.AdapterID, SubjectNamespace: acp.SubjectNamespace, NativeLocator: request.Input.NativeConversationID}); err != nil {
+		return storeFailure(err)
 	}
 	controller, capabilities, err := manager.launchCopilot(ctx, &acquisition, profile)
 	cleanup.controller = controller
@@ -51,6 +58,7 @@ func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollR
 	}
 	requested := requestedCopilotSettings(profile)
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
+		ReservedBindingID: acquisition.reservation.reservation.BindingID, ReservationAttempt: acquisition.reservation.attempt,
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: acp.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: acp.SubjectNamespace,
@@ -441,11 +449,25 @@ func (manager *NativeManager) finishACPDrainFailure(ctx context.Context, command
 }
 
 func (manager *NativeManager) launchCopilot(ctx context.Context, acquisition *nativeAcquisition, profile config.Profile) (CopilotController, acp.Capabilities, error) {
+	if err := acquisition.ensureAuthority(ctx); err != nil {
+		return nil, acp.Capabilities{}, err
+	}
+	if err := acquisition.beforeLaunch(ctx, false); err != nil {
+		return nil, acp.Capabilities{}, err
+	}
 	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
-	controller, err := manager.copilotRuntime.Launch(launchCtx, profile)
+	controller, err := manager.copilotRuntime.Launch(launchCtx, acquisition.authority, profile)
+	acquisition.launchError = err
 	cancelLaunch()
+	if controller == nil {
+		_ = acquisition.finishLaunchAttempt()
+	}
 	if controller != nil {
-		if captureErr := acquisition.captureProcess(controller); captureErr != nil {
+		captureErr := acquisition.captureProcess(controller)
+		if captureErr == nil && acquisition.bindingID != "" {
+			captureErr = acquisition.recordProcess(ctx, acquisition.bindingID, controller)
+		}
+		if captureErr != nil {
 			return controller, acp.Capabilities{}, captureErr
 		}
 	}

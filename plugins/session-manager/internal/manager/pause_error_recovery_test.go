@@ -171,6 +171,7 @@ func TestPauseErrorWithoutControllerOrProcessProofRemainsFenced(t *testing.T) {
 	delete(manager.controls, created.BindingID)
 	manager.mu.Unlock()
 	_ = controller.Close(ctx)
+	eraseFixtureProcessRecord(t, manager, created.BindingID)
 	if err := manager.ReconcileRestart(ctx); err != nil {
 		t.Fatal(err)
 	}

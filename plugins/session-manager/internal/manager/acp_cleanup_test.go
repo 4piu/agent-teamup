@@ -31,6 +31,10 @@ type startupCleanupCopilotController struct {
 	fault *startupCleanupFault
 }
 
+func (c *startupCleanupCopilotController) ProcessID() int {
+	return c.CopilotController.(interface{ ProcessID() int }).ProcessID()
+}
+
 func (controller *startupCleanupCopilotController) Initialize(ctx context.Context) (acp.Capabilities, error) {
 	if controller.fault.initializeCheck != nil {
 		controller.fault.initializeCheck()
@@ -65,6 +69,10 @@ func (*startupCleanupProcessController) ProcessID() int { return 301 }
 type startupCleanupCursorController struct {
 	CursorController
 	fault *startupCleanupFault
+}
+
+func (c *startupCleanupCursorController) ProcessID() int {
+	return c.CursorController.(interface{ ProcessID() int }).ProcessID()
 }
 
 func (controller *startupCleanupCursorController) Initialize(ctx context.Context) (cursoracp.Capabilities, error) {
@@ -114,11 +122,11 @@ type startupCleanupCopilotRuntime struct {
 	fault *startupCleanupFault
 }
 
-func (runtime *startupCleanupCopilotRuntime) Launch(ctx context.Context, profile config.Profile) (CopilotController, error) {
+func (runtime *startupCleanupCopilotRuntime) Launch(ctx context.Context, authority RegisteredBinding, profile config.Profile) (CopilotController, error) {
 	if runtime.fault.launchFailure {
 		return nil, errors.New("fixture launch failed")
 	}
-	controller, err := runtime.CopilotRuntime.Launch(ctx, profile)
+	controller, err := runtime.CopilotRuntime.Launch(ctx, authority, profile)
 	wrapped := &startupCleanupCopilotController{controller, runtime.fault}
 	var result CopilotController = wrapped
 	if runtime.fault.process {
@@ -138,8 +146,8 @@ type startupCleanupCursorRuntime struct {
 	fault *startupCleanupFault
 }
 
-func (runtime *startupCleanupCursorRuntime) Launch(ctx context.Context, profile config.Profile) (CursorController, error) {
-	controller, err := runtime.CursorRuntime.Launch(ctx, profile)
+func (runtime *startupCleanupCursorRuntime) Launch(ctx context.Context, authority RegisteredBinding, profile config.Profile) (CursorController, error) {
+	controller, err := runtime.CursorRuntime.Launch(ctx, authority, profile)
 	wrapped := &startupCleanupCursorController{controller, runtime.fault}
 	var result CursorController = wrapped
 	if runtime.fault.process {
@@ -159,8 +167,8 @@ type startupCleanupCandidateRuntime struct {
 	fault *startupCleanupFault
 }
 
-func (runtime *startupCleanupCandidateRuntime) Launch(ctx context.Context, profile config.Profile) (CopilotController, error) {
-	controller, err := runtime.CandidateACPRuntime.Launch(ctx, profile)
+func (runtime *startupCleanupCandidateRuntime) Launch(ctx context.Context, authority RegisteredBinding, profile config.Profile) (CopilotController, error) {
+	controller, err := runtime.CandidateACPRuntime.Launch(ctx, authority, profile)
 	wrapped := &startupCleanupCopilotController{controller, runtime.fault}
 	var result CopilotController = wrapped
 	if runtime.fault.process {
@@ -236,6 +244,27 @@ func TestACPStartupFailedCloseRetainsExactHandlesAndUnknownReceipt(t *testing.T)
 					outcome = manager.Mutate(ctx, MutationRequest{CommandID: testCommand, InputDigest: testDigest("startup-acquire"), Operation: "controller.acquire", Input: operations.MutationInput{BindingID: released.BindingID, ExpectedRevision: released.Revision}})
 				}
 				journal, found, err := state.Journal(ctx, testCommand)
+				if operation == "enroll" && !found {
+					reservation, exists, reserveErr := state.BindingReservation(ctx, testCommand)
+					if err != nil || found || reserveErr != nil || !exists || reservation.State != "launch_unresolved" || reservation.TerminalSummary != outcome.Summary || !reservation.ReportPending {
+						t.Fatalf("pre-journal cleanup: %+v journal=%+v err=%v", reservation, journal, errors.Join(err, reserveErr))
+					}
+					retained, controller, bridge := startupCleanupRetained(manager, testCommand)
+					if retained == nil || controller != fault.controller || bridge != fault.bridge {
+						t.Fatal("pre-journal handles lost")
+					}
+					if err := manager.CloseOwned(ctx); err == nil {
+						t.Fatal("failed cleanup claimed success")
+					}
+					fault.nativeFailure.Store(false)
+					if err := manager.CloseOwned(ctx); err != nil {
+						t.Fatal(err)
+					}
+					if manager.owners.(*fakeControlOwnerClient).releaseCount() != 0 {
+						t.Fatal("pre-journal cleanup released a nonexistent owner")
+					}
+					return
+				}
 				if outcome.Terminal != "outcome_unknown" || outcome.Code != "state_unknown" || !strings.Contains(outcome.Summary, "native close refused") || len(outcome.Summary) > 1024 || err != nil || !found || journal.Terminal != outcome.Terminal || journal.FailureSummary != outcome.Summary {
 					t.Fatalf("cleanup receipt=%+v journal=%+v found=%t err=%v", outcome, journal, found, err)
 				}
@@ -463,7 +492,15 @@ func TestACPLaunchCapturesExactProcessBeforeInitializeAndReusesIdentity(t *testi
 				writeControllerStat(t, manager.processObserver, 901)
 			}
 			profile := manager.config.Profiles[profileID]
-			var err error
+			snapshot, err := encodeProfileSnapshot(profile, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			binding, _, _, err := state.CreateSpawn(ctx, store.SpawnRequest{CommandID: testCommand, InputDigest: testDigest("capture-reuse"), ProfileID: profileID, AdapterID: profile.Adapter, AdapterVersion: managedAdapterVersion, SubjectNamespace: harness, ProfileSnapshot: snapshot})
+			if err != nil {
+				t.Fatal(err)
+			}
+			acquisition.bindingID = binding.ID
 			switch harness {
 			case "copilot":
 				_, _, err = manager.launchCopilot(ctx, &acquisition, profile)
@@ -472,14 +509,6 @@ func TestACPLaunchCapturesExactProcessBeforeInitializeAndReusesIdentity(t *testi
 			default:
 				_, _, err = manager.launchCandidateACP(ctx, &acquisition, profile, manager.candidateRuntimes[config.GrokAdapterID])
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			snapshot, err := encodeProfileSnapshot(profile, "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			binding, _, _, err := state.CreateSpawn(ctx, store.SpawnRequest{CommandID: testCommand, InputDigest: testDigest("capture-reuse"), ProfileID: profileID, AdapterID: profile.Adapter, AdapterVersion: managedAdapterVersion, SubjectNamespace: harness, ProfileSnapshot: snapshot})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -12,6 +12,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudedriver"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexproxy"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
@@ -57,21 +58,35 @@ func (runtime *LocalClaudeRuntime) Prepare(profile config.Profile) (config.Profi
 	return profile, nil
 }
 
-func (runtime *LocalClaudeRuntime) LaunchNew(ctx context.Context, profile config.Profile, sessionID, mcpConfig string) (ClaudeController, error) {
-	return runtime.launch(ctx, profile, sessionID, false, mcpConfig)
+func (runtime *LocalClaudeRuntime) LaunchNew(ctx context.Context, authority RegisteredBinding, profile config.Profile, sessionID, mcpConfig string) (ClaudeController, error) {
+	if err := authority.validate(runtime); err != nil {
+		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
+	}
+	controller, err := runtime.launch(ctx, profile, sessionID, false, mcpConfig)
+	if controller == nil {
+		return nil, err
+	}
+	return controller, err
 }
 
-func (runtime *LocalClaudeRuntime) LaunchResume(ctx context.Context, profile config.Profile, sessionID, mcpConfig string) (ClaudeController, error) {
-	return runtime.launch(ctx, profile, sessionID, true, mcpConfig)
+func (runtime *LocalClaudeRuntime) LaunchResume(ctx context.Context, authority RegisteredBinding, profile config.Profile, sessionID, mcpConfig string) (ClaudeController, error) {
+	if err := authority.validate(runtime); err != nil {
+		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
+	}
+	controller, err := runtime.launch(ctx, profile, sessionID, true, mcpConfig)
+	if controller == nil {
+		return nil, err
+	}
+	return controller, err
 }
 
 func (runtime *LocalClaudeRuntime) launch(ctx context.Context, profile config.Profile, sessionID string, resume bool, mcpConfig string) (*claude.Controller, error) {
 	if profile.ClaudeBinary == "" {
-		return nil, errors.New("prepared Claude executable is required")
+		return nil, nativeprocess.WrapLaunchError(errors.New("prepared Claude executable is required"), false, nativeprocess.Identity{})
 	}
 	arguments, err := claudeArguments(profile, sessionID, resume, mcpConfig)
 	if err != nil {
-		return nil, err
+		return nil, nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
 	}
 	return claude.Launch(ctx, claude.LaunchOptions{
 		Executable: profile.ClaudeBinary, Args: arguments, Directory: profile.Workspace,

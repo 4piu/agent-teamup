@@ -76,13 +76,13 @@ func (manager *NativeManager) observeCodexSpawnOptions(ctx context.Context, entr
 	prepared := config.Profile{Adapter: config.CodexAdapterID, SupportedVersion: version, Workspace: manager.config.Workspace, CodexBinary: resolved}
 	probeCtx, cancel := boundedContext(ctx, controllerStartupTimeout)
 	defer cancel()
-	controller, err := manager.runtime.Launch(probeCtx, prepared)
+	controller, finish, err := launchCatalogProbe(probeCtx, manager, prepared, manager.runtime.LaunchProbe)
+	defer finish()
 	if err != nil {
 		entry.AvailabilityCode = "provider_unavailable"
 		entry.Reason = textPointer("the Codex App Server could not be started")
 		return
 	}
-	defer controller.Close(context.Background())
 	models, err := controller.ListModels(probeCtx)
 	if err != nil {
 		entry.AvailabilityCode = "provider_unavailable"
@@ -149,13 +149,13 @@ func (manager *NativeManager) observeOpenCodeSpawnOptions(ctx context.Context, e
 	profile := config.Profile{Adapter: config.OpenCodeAdapterID, Workspace: manager.config.Workspace, OpenCodeBinary: executable}
 	probeCtx, cancel := boundedContext(ctx, controllerStartupTimeout)
 	defer cancel()
-	controller, err := manager.openCodeRuntime.Launch(probeCtx, profile)
+	controller, finish, err := launchCatalogProbe(probeCtx, manager, profile, manager.openCodeRuntime.LaunchProbe)
+	defer finish()
 	if err != nil {
 		entry.AvailabilityCode = "provider_unavailable"
 		entry.Reason = textPointer("the OpenCode service could not be started")
 		return
 	}
-	defer controller.Close(context.Background())
 	models, err := controller.ListModels(probeCtx)
 	if err != nil {
 		entry.AvailabilityCode = "provider_unavailable"

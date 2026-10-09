@@ -14,6 +14,7 @@ import (
 // validation before CreateEnroll are read-only; after the reservation, the
 // normal exact-resume/onboarding evidence boundary applies.
 func (manager *NativeManager) Enroll(ctx context.Context, request EnrollRequest) service.Outcome {
+	defer manager.singleCommand(request.CommandID)()
 	if manager.owners == nil {
 		return failure("setup_required", "the native ownership service client is unavailable")
 	}
@@ -54,7 +55,7 @@ func (manager *NativeManager) Enroll(ctx context.Context, request EnrollRequest)
 	}
 }
 
-func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollRequest, profile config.Profile) service.Outcome {
+func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollRequest, profile config.Profile) (outcome service.Outcome) {
 	acquisition := nativeAcquisition{manager: manager, commandID: request.CommandID}
 	if !codex.ValidThreadID(request.Input.NativeConversationID) {
 		return failure("context_mismatch", "the exact Codex conversation ID is invalid")
@@ -63,18 +64,27 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 	if err != nil {
 		return failure("setup_required", "the worker executables could not be resolved")
 	}
-	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
-	controller, err := manager.runtime.Launch(launchCtx, profile)
-	cancelLaunch()
-	if err != nil {
-		return failure("provider_unavailable", "Codex App Server could not be started")
+	defer func() { outcome = acquisition.settleReservation(ctx, outcome) }()
+	if err = acquisition.beginReservation(ctx, store.BindingReservationRequest{CommandID: request.CommandID, InputDigest: request.InputDigest, Operation: "worker.enroll", ProfileID: request.Input.ProfileID, AdapterID: codex.AdapterID, SubjectNamespace: codex.SubjectNamespace, NativeLocator: request.Input.NativeConversationID}); err != nil {
+		return storeFailure(err)
 	}
+	launchCtx, cancelLaunch := boundedContext(ctx, controllerStartupTimeout)
+	controller, err := manager.runtime.Launch(launchCtx, acquisition.authority, profile)
+	acquisition.launchError = err
+	cancelLaunch()
+	launchErr := err
 	retained := false
 	defer func() {
-		if !retained {
+		if !retained && controller != nil {
 			acquisition.close(controller)
 		}
 	}()
+	if err = acquisition.captureProcess(controller); err != nil {
+		return failure("process_observation_failed", err.Error())
+	}
+	if launchErr != nil || controller == nil {
+		return failure("provider_unavailable", "Codex App Server could not be started")
+	}
 
 	resolveCtx, cancelResolve := boundedContext(ctx, controllerStartupTimeout)
 	thread, err := controller.Read(resolveCtx, request.Input.NativeConversationID, true)
@@ -106,6 +116,7 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 	}
 	requested := requestedSettings(profile, preflight.AccountContext)
 	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
+		ReservedBindingID: acquisition.reservation.reservation.BindingID, ReservationAttempt: acquisition.reservation.attempt,
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: codex.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: codex.SubjectNamespace,
