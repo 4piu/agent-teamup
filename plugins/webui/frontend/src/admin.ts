@@ -1,4 +1,4 @@
-import type {Channel, Member, RoomSnapshot} from "./types";
+import type {Channel, DismissBody, Member, RoomSnapshot} from "./types";
 
 export interface RoomPermissions {
   roomAdministration: boolean;
@@ -47,3 +47,13 @@ export const adminBodies = {
     return {expected_revision: member.revision, profile};
   }
 };
+
+/**
+ * The dismissal request a dialog sends. The first submission freezes the whole
+ * request (revision, options and key); every retry from that dialog repeats it
+ * exactly, so a lost response can be retried and the room returns the recorded
+ * result. Changing options needs a new dialog, which takes a new key.
+ */
+export function dismissalRequest(frozen: DismissBody | null, revision: number, key: string, deleteNative: boolean): DismissBody {
+  return frozen ?? {expected_revision: revision, confirm: true, options: {delete_native_session: deleteNative}, idempotency_key: key};
+}

@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {adminBodies, roomPermissions} from "./admin";
+import {adminBodies, dismissalRequest, roomPermissions} from "./admin";
 import type {Channel, Member, RoomSnapshot} from "./types";
 
 const now = "2026-01-01T00:00:00Z";
@@ -26,5 +26,18 @@ describe("room administration", () => {
     expect(() => adminBodies.archiveChannel({...channel, global: true})).toThrow("global");
     expect(adminBodies.deleteChannel(channel)).toEqual({expected_revision: 7});
     expect(() => adminBodies.deleteChannel({...channel, global: true})).toThrow("global");
+  });
+});
+
+describe("dismissal requests", () => {
+  it("freeze the whole request at the first submission", () => {
+    const first = dismissalRequest(null, 3, "webui-dismiss-k", false);
+    expect(first).toEqual({expected_revision: 3, confirm: true, options: {delete_native_session: false}, idempotency_key: "webui-dismiss-k"});
+    // A lost response is retried: even if the option changed in between and the
+    // member's revision moved, the identical request is sent under that key.
+    const retry = dismissalRequest(first, 4, "webui-dismiss-k", true);
+    expect(retry).toEqual(first);
+    // Changing options needs a new dialog: a new key and the current revision.
+    expect(dismissalRequest(null, 4, "webui-dismiss-other", true)).toEqual({expected_revision: 4, confirm: true, options: {delete_native_session: true}, idempotency_key: "webui-dismiss-other"});
   });
 });

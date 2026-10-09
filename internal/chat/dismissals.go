@@ -501,7 +501,6 @@ FROM control_outbox WHERE dismissal_id = ? ORDER BY control_id`, record.Dismissa
 		return DismissalRecord{}, fmt.Errorf("read dismissal controls: %w", err)
 	}
 	defer rows.Close()
-	pending := false
 	for rows.Next() {
 		var control ControlRecord
 		var created int64
@@ -514,8 +513,6 @@ FROM control_outbox WHERE dismissal_id = ? ORDER BY control_id`, record.Dismissa
 		if consumed.Valid {
 			at := fromUnixMicro(consumed.Int64)
 			control.ConsumedAt = &at
-		} else {
-			pending = true
 		}
 		if result.Valid {
 			control.Result = json.RawMessage(result.String)
@@ -525,10 +522,13 @@ FROM control_outbox WHERE dismissal_id = ? ORDER BY control_id`, record.Dismissa
 	if err := rows.Err(); err != nil {
 		return DismissalRecord{}, fmt.Errorf("read dismissal controls: %w", err)
 	}
+	// A consumed control means the manager holds the obligation durably, not
+	// that cleanup was proved. Until P3 records a proved disposition, any
+	// remove control keeps cleanup pending; none means no control was owed.
 	switch {
 	case record.Kind == "legacy":
 		record.Cleanup = CleanupNotRecorded
-	case pending:
+	case len(record.Controls) > 0:
 		record.Cleanup = CleanupPending
 	default:
 		record.Cleanup = CleanupNone

@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from "react";
-import {adminBodies, roomPermissions} from "./admin";
+import {adminBodies, dismissalRequest, roomPermissions} from "./admin";
 import type {RoomController} from "./state";
 import type {Channel, DismissBody, Dismissal, Member, RoomView} from "./types";
 
@@ -124,16 +124,22 @@ function MemberAdministration({member, owner, disabled, perform, controller}: {m
 function DismissControl({member, disabled, perform, controller}: {member: Member; disabled: boolean; perform: (action: () => Promise<void>) => Promise<boolean>; controller: RoomController}) {
   const [request, setRequest] = useState<{revision: number; key: string} | null>(null);
   const [deleteNative, setDeleteNative] = useState(false);
+  const [submitted, setSubmitted] = useState<DismissBody | null>(null);
   if (!request) {
-    return <button className="danger" disabled={disabled} type="button" onClick={() => { setDeleteNative(false); setRequest({revision: member.revision, key: `webui-dismiss-${crypto.randomUUID()}`}); }}>Dismiss from room…</button>;
+    return <button className="danger" disabled={disabled} type="button" onClick={() => { setDeleteNative(false); setSubmitted(null); setRequest({revision: member.revision, key: `webui-dismiss-${crypto.randomUUID()}`}); }}>Dismiss from room…</button>;
   }
-  const body: DismissBody = {expected_revision: request.revision, confirm: true, options: {delete_native_session: deleteNative}, idempotency_key: request.key};
+  const submit = () => {
+    const body = dismissalRequest(submitted, request.revision, request.key, deleteNative);
+    setSubmitted(body);
+    void perform(() => controller.dismissMember(member.id, body));
+  };
   return <div className="notice warning" role="dialog" aria-label={`Dismiss ${member.display_name}`}>
     <p>Dismiss {member.display_name}? Dismissal is final: its sessions end, messages still queued for it are resolved, and its managed worker is queued for cleanup. A dismissed member never returns; if the room allows rejoin, a fresh join creates a new member.</p>
-    <label><input type="checkbox" checked={deleteNative} disabled={disabled} onChange={(event) => setDeleteNative(event.target.checked)} /> Also delete the native session</label>
-    {deleteNative && <p><strong>Deleting the native session cannot be undone.</strong></p>}
-    <button className="danger" disabled={disabled} type="button" onClick={() => void perform(() => controller.dismissMember(member.id, body))}>Dismiss permanently</button>
-    <button disabled={disabled} type="button" onClick={() => setRequest(null)}>Cancel</button>
+    <label><input type="checkbox" checked={submitted ? submitted.options.delete_native_session : deleteNative} disabled={disabled || submitted !== null} onChange={(event) => setDeleteNative(event.target.checked)} /> Also delete the native session</label>
+    {(submitted ? submitted.options.delete_native_session : deleteNative) && <p><strong>Deleting the native session cannot be undone.</strong></p>}
+    {submitted && <p>Retrying repeats this exact request. To change the options, cancel and start a new dismissal.</p>}
+    <button className="danger" disabled={disabled} type="button" onClick={submit}>{submitted ? "Retry dismissal" : "Dismiss permanently"}</button>
+    <button disabled={disabled} type="button" onClick={() => { setSubmitted(null); setRequest(null); }}>Cancel</button>
   </div>;
 }
 
