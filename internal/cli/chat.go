@@ -45,7 +45,18 @@ type chatOptions struct {
 type chatAPIClient struct {
 	http        *http.Client
 	sendTimeout time.Duration
+	// intent is sent as Teamup-Intent on every request: use for a human's
+	// finite command or a watch's first connection, passive for a watch's
+	// automatic reconnects.
+	intent string
 }
+
+// The intent header; these literals mirror internal/activity.
+const (
+	chatIntentHeader  = "Teamup-Intent"
+	chatIntentUse     = "use"
+	chatIntentPassive = "passive"
+)
 
 type chatSession struct {
 	Handle    string
@@ -349,18 +360,33 @@ func hasJSONFlag(args []string) bool {
 	return false
 }
 
+// ensureChatClient may start the server: a human's command is a use.
 func ensureChatClient(ctx context.Context) (*chatAPIClient, error) {
 	status, err := runtimecore.Ensure(ctx, "")
 	if err != nil {
 		return nil, errors.New("could not activate the project server")
 	}
+	return newChatAPIClient(status.SocketPath, chatIntentUse), nil
+}
+
+// probeChatClient finds a running server without starting it, for a watch's
+// automatic reconnect, which is passive.
+func probeChatClient(ctx context.Context) (*chatAPIClient, error) {
+	status, err := runtimecore.Probe(ctx, "")
+	if err != nil {
+		return nil, errors.New("the project server is not running")
+	}
+	return newChatAPIClient(status.SocketPath, chatIntentPassive), nil
+}
+
+func newChatAPIClient(socketPath, intent string) *chatAPIClient {
 	transport := &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return localruntime.DialVerified(ctx, status.SocketPath)
+			return localruntime.DialVerified(ctx, socketPath)
 		},
 	}
-	return &chatAPIClient{http: &http.Client{Transport: transport}}, nil
+	return &chatAPIClient{http: &http.Client{Transport: transport}, intent: intent}
 }
 
 func (client *chatAPIClient) close() { client.http.CloseIdleConnections() }
@@ -389,6 +415,11 @@ func (client *chatAPIClient) request(ctx context.Context, method, path string, b
 	if handle != "" {
 		request.Header.Set("Authorization", chatAuthorizationScheme+" "+handle)
 	}
+	intent := client.intent
+	if intent == "" {
+		intent = chatIntentUse
+	}
+	request.Header.Set(chatIntentHeader, intent)
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}
@@ -471,8 +502,11 @@ func bootstrapChatClient(ctx context.Context, attached bool, acquire func(contex
 			return client, session, nil
 		}
 		client.close()
+		// Both refusals prove no session was issued: server_stopping from the
+		// repository fence, and not_admitted_draining from the activity gate.
 		var apiErr *cliAPIError
-		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusServiceUnavailable || apiErr.Code != "server_stopping" {
+		if !errors.As(err, &apiErr) || apiErr.Status != http.StatusServiceUnavailable ||
+			apiErr.Code != "server_stopping" && apiErr.Code != "not_admitted_draining" {
 			return nil, chatSession{}, err
 		}
 		select {
@@ -1173,9 +1207,11 @@ func runChatWatch(ctx context.Context, options chatOptions, stdout io.Writer) er
 		if !waitWatchRetry(ctx) {
 			return ctx.Err()
 		}
+		// Automatic reconnects are passive: they wait for a running server
+		// and never start one.
 		if unauthenticated {
 			var replacement chatSession
-			client, replacement, err = bootstrapChatClient(ctx, true, ensureChatClient)
+			client, replacement, err = bootstrapChatClient(ctx, true, probeChatClient)
 			if err != nil {
 				return err
 			}
@@ -1183,7 +1219,7 @@ func runChatWatch(ctx context.Context, options chatOptions, stdout io.Writer) er
 			continue
 		}
 		for {
-			client, err = ensureChatClient(ctx)
+			client, err = probeChatClient(ctx)
 			if err == nil {
 				break
 			}
@@ -1201,6 +1237,7 @@ func watchConnection(ctx context.Context, client *chatAPIClient, session *chatSe
 	}
 	request.Header.Set("Authorization", chatAuthorizationScheme+" "+session.Handle)
 	request.Header.Set("Accept", "text/event-stream")
+	request.Header.Set(chatIntentHeader, chatIntentPassive)
 	request.Header.Set("Last-Event-ID", *cursor)
 	response, err := client.http.Do(request)
 	if err != nil {
@@ -1263,7 +1300,8 @@ func heartbeatDelay(expires time.Time) time.Duration {
 }
 
 func (client *chatAPIClient) heartbeat(ctx context.Context, handle string) (time.Time, error) {
-	data, _, err := client.request(ctx, http.MethodPost, "/v1/session:heartbeat", nil, handle, nil)
+	data, _, err := client.request(ctx, http.MethodPost, "/v1/session:heartbeat", nil, handle,
+		map[string]string{chatIntentHeader: chatIntentPassive})
 	if err != nil {
 		return time.Time{}, err
 	}

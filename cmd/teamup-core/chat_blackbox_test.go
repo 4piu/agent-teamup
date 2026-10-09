@@ -191,8 +191,12 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	assertCLIOutputRedacted(t, firstSnapshot)
 
 	harness.mustRun(t, project, "server", "down")
-	secondSnapshot := waitForWatchEvent(t, lines, "live.snapshot", "")
-	assertCLIOutputRedacted(t, secondSnapshot)
+	// S1: the watch's reconnect is passive. It waits for a server and never
+	// starts one, so the room stays down until the next use.
+	time.Sleep(600 * time.Millisecond)
+	if state := statusField(harness.mustRun(t, project, "server", "status"), "State"); state != "not_running" {
+		t.Fatalf("a passive watch reconnect restarted the server: state=%s", state)
+	}
 	afterRestart := harness.mustRun(t, project, "chat", "send", "--channel", channels.Channels[0].ID,
 		"--to", members.Members[0].ID, "--text", "after restart", "--json")
 	var restartedSend struct {
@@ -203,6 +207,9 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	if err := json.Unmarshal([]byte(afterRestart), &restartedSend); err != nil {
 		t.Fatal(err)
 	}
+	// The send started the server; the watch reattaches passively.
+	secondSnapshot := waitForWatchEvent(t, lines, "live.snapshot", "")
+	assertCLIOutputRedacted(t, secondSnapshot)
 	durable := waitForWatchEvent(t, lines, "durable.event", restartedSend.Message.ID)
 	assertCLIOutputRedacted(t, durable)
 
