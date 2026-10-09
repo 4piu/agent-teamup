@@ -142,9 +142,12 @@ agent to call `join` with a caller-chosen `idempotency_key` once per root
 conversation. Its native thread identity is detected on each call; an optional
 join `session_id` is only a cross-check, so no UUID entry is needed. SessionStart
 only supplies guidance: it never joins or holds presence. Ordinary tools
-reattach enrolled threads but never create or restore membership. Forks must
-join separately. A dismissed thread needs a new explicit join or an operator
-restore of an earlier opt-in.
+reattach enrolled threads but never create membership. Forks must join
+separately. Dismissal is final: a dismissed thread is never restored, and a new
+explicit join creates a new member only if the room setting
+`allow_dismissed_rejoin` is on (default off; otherwise the join returns
+`refused_dismissed`). Change it with `teamup chat settings
+--allow-dismissed-rejoin on|off`.
 
 Codex push follows the latest verified enrolled room call. The previous
 attachment and pump retire fully before the next pump starts; unjoined calls
