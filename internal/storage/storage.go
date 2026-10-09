@@ -240,8 +240,14 @@ WHERE type = 'table' AND name NOT GLOB 'sqlite_*'
 	}
 	for _, name := range names {
 		identifier := `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+		query := "SELECT EXISTS(SELECT 1 FROM main." + identifier + " LIMIT 1)"
+		if name == "room_settings" {
+			// The default policy row is created at binding; only a changed
+			// policy is application data.
+			query = "SELECT EXISTS(SELECT 1 FROM room_settings WHERE revision > 1)"
+		}
 		var populated int
-		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main."+identifier+" LIMIT 1)").Scan(&populated); err != nil {
+		if err := db.QueryRowContext(ctx, query).Scan(&populated); err != nil {
 			return false, fmt.Errorf("inspect unbound application table %q: %w", name, err)
 		}
 		if populated != 0 {
@@ -275,8 +281,31 @@ func (s *Store) bindProject(ctx context.Context, createdAtUS int64) error {
 	case existing != s.projectID:
 		return fmt.Errorf("%w: have %q, requested %q", ErrWrongProject, existing, s.projectID)
 	}
+	if err := ensureRoomSettingsTx(ctx, tx); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit project binding: %w", err)
+	}
+	return nil
+}
+
+// ensureRoomSettingsTx creates the default room policy row for a bound
+// project. Stores built from injected migration sets may lack the table.
+func ensureRoomSettingsTx(ctx context.Context, tx *sql.Tx) error {
+	var tables int
+	if err := tx.QueryRowContext(ctx,
+		"SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'room_settings'",
+	).Scan(&tables); err != nil {
+		return fmt.Errorf("inspect room settings: %w", err)
+	}
+	if tables == 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO room_settings(singleton, allow_dismissed_rejoin, revision, updated_at_us)
+SELECT 1, 0, 1, created_at_us FROM project_metadata
+WHERE singleton = 1 AND NOT EXISTS (SELECT 1 FROM room_settings)`); err != nil {
+		return fmt.Errorf("create room settings: %w", err)
 	}
 	return nil
 }

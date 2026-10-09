@@ -169,12 +169,67 @@ func readAppliedMigrations(ctx context.Context, db *sql.DB) (map[int]appliedMigr
 	return result, nil
 }
 
+// ErrMigrationPrecondition reports existing data that a migration must not
+// resolve silently. Nothing is migrated; the data needs an explicit decision.
+var ErrMigrationPrecondition = errors.New("migration precondition failed")
+
+type migrationQueryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// migrationPreconditions validate data before a migration's SQL runs, inside
+// its transaction, and name what they reject.
+var migrationPreconditions = map[string]func(context.Context, migrationQueryer) error{
+	"0010_membership.sql": rejectDuplicateLegacyBindings,
+}
+
+func checkMigrationPrecondition(ctx context.Context, q migrationQueryer, m migration) error {
+	check := migrationPreconditions[m.name]
+	if check == nil {
+		return nil
+	}
+	if err := check(ctx, q); err != nil {
+		return fmt.Errorf("migration %d: %w", m.number, err)
+	}
+	return nil
+}
+
+// rejectDuplicateLegacyBindings refuses a store where one manager binding ID
+// is recorded for more than one member: a binding links to one member only,
+// and picking a row would be a guess.
+func rejectDuplicateLegacyBindings(ctx context.Context, q migrationQueryer) error {
+	rows, err := q.QueryContext(ctx, `SELECT owner_binding_id, group_concat(member_id, ',')
+FROM agent_control_owners GROUP BY owner_binding_id HAVING count(*) > 1 ORDER BY owner_binding_id`)
+	if err != nil {
+		return fmt.Errorf("check legacy bindings: %w", err)
+	}
+	defer rows.Close()
+	var conflicts []string
+	for rows.Next() {
+		var bindingID, members string
+		if err := rows.Scan(&bindingID, &members); err != nil {
+			return fmt.Errorf("check legacy bindings: %w", err)
+		}
+		conflicts = append(conflicts, fmt.Sprintf("binding %q is owned by members %s", bindingID, members))
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("check legacy bindings: %w", err)
+	}
+	if len(conflicts) > 0 {
+		return fmt.Errorf("%w: %s", ErrMigrationPrecondition, strings.Join(conflicts, "; "))
+	}
+	return nil
+}
+
 func applyMigration(ctx context.Context, db *sql.DB, m migration, now func() time.Time) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin migration %d: %w", m.number, err)
 	}
 	defer tx.Rollback() //nolint:errcheck -- commit below makes rollback harmless.
+	if err := checkMigrationPrecondition(ctx, tx, m); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, string(m.contents)); err != nil {
 		return fmt.Errorf("apply migration %d: %w", m.number, err)
 	}
@@ -268,6 +323,9 @@ func runRebuild(ctx context.Context, conn *sql.Conn, m migration, now func() tim
 	}
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return rebuildOpen, fmt.Errorf("migration: begin: %w", err)
+	}
+	if err := checkMigrationPrecondition(ctx, conn, m); err != nil {
+		return rebuildOpen, fmt.Errorf("migration: %w", err)
 	}
 	if _, err := conn.ExecContext(ctx, string(m.contents)); err != nil {
 		return rebuildOpen, fmt.Errorf("migration: apply: %w", err)
