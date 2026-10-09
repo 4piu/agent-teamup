@@ -17,6 +17,7 @@ type ManagedControlOwner struct {
 	AcquisitionID      string `json:"acquisition_id"`
 	Revision           int64  `json:"revision"`
 }
+
 // ManagedControlResult names the member and, with it, the member's current
 // authority epoch. At a successful claim that epoch is the one the binding
 // captured, which the manager records for its next exact confirmation.
@@ -38,6 +39,7 @@ func (result *ManagedControlResult) setMemberEpochTx(ctx context.Context, tx *sq
 	result.MemberEpoch = &epoch
 	return nil
 }
+
 type ManagedControlClaimRequest struct {
 	Subject                                            AgentSubject
 	DisplayName, Description, BindingID, AcquisitionID string

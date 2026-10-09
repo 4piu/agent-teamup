@@ -452,11 +452,12 @@ func TestManagedClaimNeverRevivesARetiredSubject(t *testing.T) {
 }
 
 // TestNoRestoreVocabularyRemainsInCore pins the removal of restore, revive and
-// dismissed_since_join from the core packages. The connector surfaces join
-// this scope when their P1 half integrates.
+// dismissed_since_join from the core, the Web UI and every connector surface.
 func TestNoRestoreVocabularyRemainsInCore(t *testing.T) {
 	forbidden := regexp.MustCompile(`RestoreMember|member\.restored|dismissed_since_join|JoinDismissedSinceJoin|restores this member`)
-	for _, dir := range []string{"../chat", "../httpapi", "../storage", "../cli", "../../protocol", "../../plugins/webui/frontend/src", "../../plugins/webui/assets"} {
+	for _, dir := range []string{"../chat", "../httpapi", "../storage", "../cli", "../../protocol", "../../plugins/webui/frontend/src", "../../plugins/webui/assets",
+		"../connectors", "../../opencodebootstrap", "../../conformance/fixture-connector",
+		"../../plugins/session-manager/internal/piextension", "../../plugins/session-manager/internal/copilotbridge"} {
 		err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || entry.IsDir() {
 				return err
