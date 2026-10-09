@@ -48,12 +48,22 @@ type BindingRegistrationResult struct {
 }
 
 type workerBinding struct {
-	ServiceID   sql.NullString
-	Origin      string
-	CommandID   sql.NullString
-	Subject     *AgentSubject
-	MemberID    string
-	MemberEpoch int64
+	ServiceID            sql.NullString
+	Origin               string
+	CommandID            sql.NullString
+	Subject              *AgentSubject
+	MemberID             string
+	MemberEpoch          int64
+	LinkedAtRegistration bool
+}
+
+// registrationSnapshot is the original new-mode response: the link as it was
+// at registration, never the link a later claim added.
+func (binding workerBinding) registrationSnapshot(bindingID string) BindingRegistrationResult {
+	if !binding.LinkedAtRegistration {
+		return BindingRegistrationResult{BindingID: bindingID, Origin: binding.Origin, Replayed: true}
+	}
+	return binding.result(bindingID, true)
 }
 
 func (binding workerBinding) result(bindingID string, replayed bool) BindingRegistrationResult {
@@ -67,9 +77,9 @@ func loadWorkerBindingTx(ctx context.Context, tx *sql.Tx, bindingID string) (wor
 	var binding workerBinding
 	var namespace, value, memberID sql.NullString
 	var epoch sql.NullInt64
-	err := tx.QueryRowContext(ctx, `SELECT service_id, origin, command_id, subject_namespace, subject_value, member_id, member_epoch
-FROM worker_bindings WHERE binding_id = ?`, bindingID).Scan(
-		&binding.ServiceID, &binding.Origin, &binding.CommandID, &namespace, &value, &memberID, &epoch)
+	err := tx.QueryRowContext(ctx, `SELECT service_id, origin, command_id, subject_namespace, subject_value, member_id, member_epoch,
+linked_at_registration FROM worker_bindings WHERE binding_id = ?`, bindingID).Scan(
+		&binding.ServiceID, &binding.Origin, &binding.CommandID, &namespace, &value, &memberID, &epoch, &binding.LinkedAtRegistration)
 	if errors.Is(err, sql.ErrNoRows) {
 		return workerBinding{}, ErrBindingNotRegistered
 	}
@@ -131,7 +141,7 @@ func (r *Repository) RegisterWorkerBinding(ctx context.Context, actor ManagedSer
 				if existing.Origin != request.Origin || existing.CommandID.String != request.CommandID || !sameSubject(existing.Subject, request.Subject) {
 					return ErrIdempotencyConflict
 				}
-				result = existing.result(request.BindingID, true)
+				result = existing.registrationSnapshot(request.BindingID)
 				return nil
 			}
 			result, err = r.insertNewWorkerBindingTx(ctx, tx, actor, request)
@@ -171,6 +181,7 @@ func (r *Repository) insertNewWorkerBindingTx(ctx context.Context, tx *sql.Tx, a
 	result := BindingRegistrationResult{BindingID: request.BindingID, Origin: request.Origin}
 	var namespace, value, memberID any
 	var epoch, linkedAt any
+	linkedAtRegistration := false
 	if request.Subject != nil {
 		namespace, value = request.Subject.Namespace, request.Subject.Value
 		member, err := findLiveAgentBySubjectTx(ctx, tx, *request.Subject)
@@ -178,6 +189,7 @@ func (r *Repository) insertNewWorkerBindingTx(ctx context.Context, tx *sql.Tx, a
 		case err == nil:
 			result.Linked, result.MemberID, result.MemberEpoch = true, member.ID, member.AuthorityEpoch
 			memberID, epoch, linkedAt = member.ID, member.AuthorityEpoch, now
+			linkedAtRegistration = true
 		case !errors.Is(err, ErrNotFound):
 			return BindingRegistrationResult{}, err
 		default:
@@ -190,10 +202,10 @@ func (r *Repository) insertNewWorkerBindingTx(ctx context.Context, tx *sql.Tx, a
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO worker_bindings(
 binding_id, service_id, plugin_id, enablement_revision_registered, origin, command_id,
-subject_namespace, subject_value, registered_at_us, member_id, member_epoch, linked_at_us
-) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+subject_namespace, subject_value, registered_at_us, member_id, member_epoch, linked_at_us, linked_at_registration
+) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		request.BindingID, actor.ServiceID, actor.PluginID, actor.EnablementRevision, request.Origin, request.CommandID,
-		namespace, value, now, memberID, epoch, linkedAt); err != nil {
+		namespace, value, now, memberID, epoch, linkedAt, linkedAtRegistration); err != nil {
 		return BindingRegistrationResult{}, fmt.Errorf("register worker binding: %w", err)
 	}
 	return result, nil

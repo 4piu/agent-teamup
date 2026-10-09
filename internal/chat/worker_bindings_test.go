@@ -93,6 +93,11 @@ VALUES('binding-former', ?, 'teamup.session-manager', 1, 'spawn', 'cmd-former', 
 	if err != nil {
 		t.Fatalf("claim after restart = %v", err)
 	}
+	// A new-mode replay still returns the original unlinked snapshot after the
+	// claim linked the binding; confirm reports the current link.
+	if replay, err := registerNew(room, restarted, "binding-a", "spawn", "cmd-a", nil); err != nil || replay.Linked || replay.MemberID != "" || !replay.Replayed {
+		t.Fatalf("new replay after claim = %#v, %v", replay, err)
+	}
 	linked, err := confirmBinding(room, restarted, "binding-a", claimed.MemberID)
 	if err != nil || !linked.Linked || linked.MemberID != claimed.MemberID || linked.MemberEpoch != 1 {
 		t.Fatalf("confirm linked = %#v, %v", linked, err)
@@ -124,7 +129,7 @@ func TestEnrollLinksAtRegistrationAndClaimNeverResolvesTheReplacement(t *testing
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM agent_control_owners", 0)
 
 	// M1 is dismissed before the claim, and J2 admits M2 for the same subject.
-	if _, err := room.repo.DismissMember(room.ctx, room.actor, m1.ID); err != nil {
+	if _, err := dismissMember(room, room.actor, m1.ID); err != nil {
 		t.Fatal(err)
 	}
 	enableDismissedRejoin(t, room)
@@ -148,7 +153,7 @@ func TestEnrollLinksAtRegistrationAndClaimNeverResolvesTheReplacement(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := room.repo.DismissMember(room.ctx, room.actor, retired.ID); err != nil {
+	if _, err := dismissMember(room, room.actor, retired.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := registerNew(room, manager, "binding-retired", "enroll", "cmd-retired", &retiredSubject); !errors.Is(err, ErrMemberDismissed) {

@@ -136,6 +136,11 @@ CREATE TABLE worker_bindings (
     member_id                      TEXT    REFERENCES agent_members(member_id) ON DELETE RESTRICT,
     member_epoch                   INTEGER CHECK (member_epoch IS NULL OR member_epoch >= 1),
     linked_at_us                   INTEGER CHECK (linked_at_us IS NULL OR linked_at_us >= 0),
+    -- Whether the binding was linked when it was registered. A new-mode
+    -- replay reports this original snapshot; a later claim links the row
+    -- without changing it. A link, once made, never changes.
+    linked_at_registration         INTEGER NOT NULL DEFAULT 0 CHECK (linked_at_registration IN (0, 1)),
+    CHECK (linked_at_registration = 0 OR member_id IS NOT NULL),
     CHECK ((member_id IS NULL) = (member_epoch IS NULL)),
     CHECK (linked_at_us IS NULL OR member_id IS NOT NULL),
     CHECK ((subject_namespace IS NULL) = (subject_value IS NULL)),
