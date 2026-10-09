@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"strings"
 )
@@ -84,9 +85,36 @@ func (r *Repository) ClaimManagedControl(ctx context.Context, actor ManagedServi
 		if err := r.authorizeManagedServiceTx(ctx, tx, actor); err != nil {
 			return err
 		}
-		member, err := findLiveAgentBySubjectTx(ctx, tx, request.Subject)
-		if err != nil && !errors.Is(err, ErrNotFound) {
+		// The binding must be registered by this service before any claim. A
+		// linked binding claims exactly its member; it never looks the subject
+		// up again, and the supplied conversation must be that member's.
+		binding, err := loadWorkerBindingTx(ctx, tx, request.BindingID)
+		if err != nil {
 			return err
+		}
+		if binding.ServiceID.String != actor.ServiceID {
+			return ErrBindingConflict
+		}
+		if binding.Subject != nil && *binding.Subject != request.Subject {
+			return ErrBindingConflict
+		}
+		var member Member
+		if binding.MemberID != "" {
+			member, err = getMemberTx(ctx, tx, binding.MemberID, "")
+			if err != nil {
+				return err
+			}
+			if member.ConnectorNamespace != request.Subject.Namespace || member.ConnectorSubjectValue != request.Subject.Value {
+				return ErrBindingConflict
+			}
+			if err := requireCurrentIncarnationTx(ctx, tx, binding.MemberID, binding.MemberEpoch); err != nil {
+				return err
+			}
+		} else {
+			member, err = findLiveAgentBySubjectTx(ctx, tx, request.Subject)
+			if err != nil && !errors.Is(err, ErrNotFound) {
+				return err
+			}
 		}
 		result.MemberID = member.ID
 		current, err := loadManagedControlTx(ctx, tx, member.ID)
@@ -116,9 +144,21 @@ func (r *Repository) ClaimManagedControl(ctx context.Context, actor ManagedServi
 		if member.CurrentSessionID != "" {
 			return ErrMemberAlreadyOnline
 		}
-		member, _, err = r.findOrCreateAgentTx(ctx, tx, request.Subject, request.DisplayName, request.Description, false)
-		if err != nil {
-			return err
+		if binding.MemberID == "" {
+			member, _, err = r.findOrCreateAgentTx(ctx, tx, request.Subject, request.DisplayName, request.Description, false)
+			if err != nil {
+				return err
+			}
+			linked, err := tx.ExecContext(ctx, `UPDATE worker_bindings SET member_id = ?, member_epoch = ?, linked_at_us = ?
+WHERE binding_id = ? AND member_id IS NULL`, member.ID, member.AuthorityEpoch, r.now().UnixMicro(), request.BindingID)
+			if err != nil {
+				return fmt.Errorf("link worker binding: %w", err)
+			}
+			if count, err := linked.RowsAffected(); err != nil {
+				return err
+			} else if count != 1 {
+				return ErrBindingConflict
+			}
 		}
 		result.MemberID = member.ID
 		owner := ManagedControlOwner{ControlMode: "managed", ServiceID: actor.ServiceID, EnablementRevision: actor.EnablementRevision, BindingID: request.BindingID, AcquisitionID: request.AcquisitionID, Revision: revision + 1}
@@ -193,5 +233,13 @@ func (r *Repository) authorizeControlAttachmentTx(ctx context.Context, tx *sql.T
 	if current == nil || current.ControlMode != "managed" || current.ServiceID != owner.ServiceID || current.EnablementRevision != owner.EnablementRevision || current.BindingID != owner.BindingID || current.AcquisitionID != owner.AcquisitionID || current.Revision != owner.OwnershipRevision {
 		return ErrSessionFence
 	}
-	return nil
+	// The owning binding's captured incarnation must still be current.
+	binding, err := loadWorkerBindingTx(ctx, tx, owner.BindingID)
+	if err != nil {
+		return err
+	}
+	if binding.MemberID != memberID {
+		return ErrBindingConflict
+	}
+	return requireCurrentIncarnationTx(ctx, tx, memberID, binding.MemberEpoch)
 }

@@ -321,3 +321,15 @@ func TestManagedFenceAndStartCommitOrder(t *testing.T) {
 		}
 	}
 }
+
+// claimRegistered registers the claim's binding as a spawn (idempotently, as
+// the manager does before any launch) and then claims it.
+func claimRegistered(t *testing.T, room *roomFixture, actor ManagedServiceActor, request ManagedControlClaimRequest) (ManagedControlResult, error) {
+	t.Helper()
+	if _, err := room.repo.RegisterWorkerBinding(room.ctx, actor, BindingRegistrationRequest{
+		Mode: BindingRegisterNew, BindingID: request.BindingID, Origin: "spawn", CommandID: "cmd-" + request.BindingID,
+	}); err != nil {
+		return ManagedControlResult{}, err
+	}
+	return room.repo.ClaimManagedControl(room.ctx, actor, request)
+}

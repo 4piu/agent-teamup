@@ -446,7 +446,7 @@ func TestSimplifiedManagedOwnerSurvivesMCPLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	claimRequest := ManagedControlClaimRequest{Subject: AgentSubject{Namespace: "fixture/local", Value: "owned"}, DisplayName: "Owned", BindingID: "binding-1", AcquisitionID: "acquire-1"}
-	claim, err := room.repo.ClaimManagedControl(room.ctx, manager, claimRequest)
+	claim, err := claimRegistered(t, room, manager, claimRequest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +520,7 @@ func TestManagedControlReleaseOlderClaimByCurrentGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	claimRequest := ManagedControlClaimRequest{Subject: AgentSubject{Namespace: "fixture/local", Value: "generation-owner"}, DisplayName: "Owned", BindingID: "binding-1", AcquisitionID: "acquire-1"}
-	claim, err := room.repo.ClaimManagedControl(room.ctx, old, claimRequest)
+	claim, err := claimRegistered(t, room, old, claimRequest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -545,7 +545,7 @@ func TestManagedControlReleaseOlderClaimByCurrentGeneration(t *testing.T) {
 		t.Fatalf("stale manager release = %v", err)
 	}
 	claimRequest.AcquisitionID = "acquire-2"
-	if _, err := room.repo.ClaimManagedControl(room.ctx, current, claimRequest); !errors.Is(err, ErrConflict) {
+	if _, err := claimRegistered(t, room, current, claimRequest); !errors.Is(err, ErrConflict) {
 		t.Fatalf("new generation took over without verified release = %v", err)
 	}
 	for i := 0; i < 2; i++ {
@@ -554,7 +554,7 @@ func TestManagedControlReleaseOlderClaimByCurrentGeneration(t *testing.T) {
 		}
 	}
 	claimRequest.ExpectedRevision = claim.Owner.Revision
-	if _, err := room.repo.ClaimManagedControl(room.ctx, current, claimRequest); err != nil {
+	if _, err := claimRegistered(t, room, current, claimRequest); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := room.repo.ReleaseManagedControl(room.ctx, old, releaseRequest); !errors.Is(err, ErrBridgeServiceFence) {

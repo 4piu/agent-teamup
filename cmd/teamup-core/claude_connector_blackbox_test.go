@@ -980,6 +980,12 @@ func armClaudeManagedFixture(t *testing.T, harness *runtimeHarness, projectPath 
 				continue
 			}
 			api := newExternalAPIClient(bootstrap.SocketPath)
+			// The fixture plays the manager: register the binding before claiming it.
+			registration, _ := json.Marshal(map[string]any{"mode": "new", "binding_id": bindingID, "origin": "spawn", "command_id": "cmd_fixture_acquisition"})
+			if code, data := api.request(t, http.MethodPost, "/v1/managed/bindings:register", string(registration), bootstrap.SessionHandle, nil); code != http.StatusOK {
+				armed <- fmt.Errorf("binding registration status=%d body=%s", code, data)
+				continue
+			}
 			body, _ := json.Marshal(map[string]any{"subject_namespace": "claude", "subject_value": subject, "display_name": "Claude " + subject[:8], "description": nil, "binding_id": bindingID, "acquisition_id": "cmd_fixture_acquisition/1", "expected_revision": 0})
 			code, data := api.request(t, http.MethodPost, "/v1/managed/control-owners:claim", string(body), bootstrap.SessionHandle, nil)
 			if code != http.StatusOK {

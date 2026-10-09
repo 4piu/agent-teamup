@@ -1,10 +1,12 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 
 	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/identity"
 )
 
 func (server *Server) inspectManagedControl(writer http.ResponseWriter, request *http.Request) {
@@ -84,4 +86,70 @@ func (server *Server) releaseManagedControl(writer http.ResponseWriter, request 
 		return
 	}
 	writeJSON(writer, http.StatusOK, result)
+}
+
+type bindingRegistrationDocument struct {
+	BindingID   string  `json:"binding_id"`
+	Origin      string  `json:"origin"`
+	Linked      bool    `json:"linked"`
+	MemberID    *string `json:"member_id"`
+	MemberEpoch *int64  `json:"member_epoch"`
+	Replayed    bool    `json:"replayed"`
+}
+
+// registerWorkerBinding records a manager binding before any worker-effect
+// launch (mode new) or confirms one before a launch on an existing binding
+// (mode confirm). Only the session-manager service may call it.
+func (server *Server) registerWorkerBinding(writer http.ResponseWriter, request *http.Request) {
+	writer.Header().Set("Cache-Control", "no-store")
+	actor, _, ok := server.managedFenceActor(writer, request)
+	if !ok {
+		return
+	}
+	var body struct {
+		Mode      string `json:"mode"`
+		BindingID string `json:"binding_id"`
+		Origin    string `json:"origin"`
+		CommandID string `json:"command_id"`
+		Subject   *struct {
+			Namespace string `json:"namespace"`
+			Value     string `json:"value"`
+		} `json:"subject"`
+		MemberID json.RawMessage `json:"member_id"`
+	}
+	if err := decodeStrict(request, &body); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	registration := chat.BindingRegistrationRequest{Mode: body.Mode, BindingID: body.BindingID, Origin: body.Origin, CommandID: body.CommandID}
+	if body.Subject != nil {
+		registration.Subject = &chat.AgentSubject{Namespace: body.Subject.Namespace, Value: body.Subject.Value}
+	}
+	switch body.Mode {
+	case chat.BindingRegisterNew:
+		if body.MemberID != nil {
+			writeError(writer, invalidRequest(errors.New("member_id is not accepted by a new registration")))
+			return
+		}
+	case chat.BindingRegisterConfirm:
+		var memberID *string
+		if body.MemberID == nil || json.Unmarshal(body.MemberID, &memberID) != nil ||
+			memberID != nil && identity.Validate(*memberID, "mem") != nil {
+			writeError(writer, invalidRequest(errors.New("confirm requires member_id: a member ID or null")))
+			return
+		}
+		if memberID != nil {
+			registration.MemberID = *memberID
+		}
+	}
+	result, err := server.repository.RegisterWorkerBinding(request.Context(), actor, registration)
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	document := bindingRegistrationDocument{BindingID: result.BindingID, Origin: result.Origin, Linked: result.Linked, Replayed: result.Replayed}
+	if result.Linked {
+		document.MemberID, document.MemberEpoch = &result.MemberID, &result.MemberEpoch
+	}
+	writeJSON(writer, http.StatusOK, document)
 }

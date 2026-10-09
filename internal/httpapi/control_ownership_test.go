@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/chat"
@@ -18,9 +19,31 @@ func TestManagedOwnerHTTPIndependentAttachmentAndExactRelease(t *testing.T) {
 	auth.pluginID = "teamup.session-manager"
 	claimBody := map[string]any{"subject_namespace": "codex", "subject_value": "native-owner-http", "display_name": "Owned", "binding_id": "binding-1", "acquisition_id": "acquire-1/1", "expected_revision": 0}
 	encoded, _ := json.Marshal(claimBody)
+	unregistered := f.request(http.MethodPost, "/v1/managed/control-owners:claim", string(encoded), handle, nil)
+	if unregistered.Code != http.StatusConflict || !strings.Contains(unregistered.Body.String(), "binding_not_registered") {
+		t.Fatalf("unregistered claim %d %s", unregistered.Code, unregistered.Body.String())
+	}
+	register := `{"mode":"new","binding_id":"binding-1","origin":"spawn","command_id":"cmd-1"}`
+	registered := f.request(http.MethodPost, "/v1/managed/bindings:register", register, handle, nil)
+	if registered.Code != http.StatusOK || registered.Body.String() != `{"binding_id":"binding-1","origin":"spawn","linked":false,"member_id":null,"member_epoch":null,"replayed":false}`+"\n" {
+		t.Fatalf("register %d %q", registered.Code, registered.Body.String())
+	}
+	if replayed := f.request(http.MethodPost, "/v1/managed/bindings:register", register, handle, nil); replayed.Code != http.StatusOK || !strings.Contains(replayed.Body.String(), `"replayed":true`) {
+		t.Fatalf("register replay %d %s", replayed.Code, replayed.Body.String())
+	}
+	if conflict := f.request(http.MethodPost, "/v1/managed/bindings:register", `{"mode":"new","binding_id":"binding-1","origin":"spawn","command_id":"cmd-2"}`, handle, nil); conflict.Code != http.StatusConflict || !strings.Contains(conflict.Body.String(), "idempotency_conflict") {
+		t.Fatalf("register conflict %d %s", conflict.Code, conflict.Body.String())
+	}
+	if invalid := f.request(http.MethodPost, "/v1/managed/bindings:register", `{"mode":"new","binding_id":"binding-2","origin":"spawn","command_id":"cmd-3","subject":{"namespace":"codex","value":"x"}}`, handle, nil); invalid.Code != http.StatusBadRequest {
+		t.Fatalf("spawn with subject %d %s", invalid.Code, invalid.Body.String())
+	}
 	response := f.request(http.MethodPost, "/v1/managed/control-owners:claim", string(encoded), handle, nil)
 	if response.Code != http.StatusOK {
 		t.Fatalf("claim %d %s", response.Code, response.Body.String())
+	}
+	// The claim linked the binding: a confirm that still names it unlinked conflicts.
+	if stale := f.request(http.MethodPost, "/v1/managed/bindings:register", `{"mode":"confirm","binding_id":"binding-1","member_id":null}`, handle, nil); stale.Code != http.StatusConflict || !strings.Contains(stale.Body.String(), "binding_conflict") {
+		t.Fatalf("stale confirm %d %s", stale.Code, stale.Body.String())
 	}
 	var claim chat.ManagedControlResult
 	decodeResponse(t, response, &claim)

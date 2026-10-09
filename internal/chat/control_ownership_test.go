@@ -14,11 +14,11 @@ func TestManagedControlAcquisitionReplayCannotCrossNewOwner(t *testing.T) {
 		t.Fatalf("inspect %#v %v", before, err)
 	}
 	request := ManagedControlClaimRequest{Subject: subject, DisplayName: "Owned", BindingID: "binding-1", AcquisitionID: "acquire-1/1"}
-	first, err := room.repo.ClaimManagedControl(room.ctx, manager, request)
+	first, err := claimRegistered(t, room, manager, request)
 	if err != nil || first.Owner.Revision != 1 {
 		t.Fatalf("claim %#v %v", first, err)
 	}
-	replay, err := room.repo.ClaimManagedControl(room.ctx, manager, request)
+	replay, err := claimRegistered(t, room, manager, request)
 	if err != nil || replay.MemberID != first.MemberID || *replay.Owner != *first.Owner {
 		t.Fatalf("replay %#v %v", replay, err)
 	}
@@ -41,12 +41,12 @@ func TestManagedControlAcquisitionReplayCannotCrossNewOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := room.repo.ClaimManagedControl(room.ctx, manager, request); !errors.Is(err, ErrStaleRevision) {
+	if _, err := claimRegistered(t, room, manager, request); !errors.Is(err, ErrStaleRevision) {
 		t.Fatalf("released claim revived: %v", err)
 	}
 	request.AcquisitionID = "acquire-2/2"
 	request.ExpectedRevision = 1
-	second, err := room.repo.ClaimManagedControl(room.ctx, manager, request)
+	second, err := claimRegistered(t, room, manager, request)
 	if err != nil || second.MemberID != first.MemberID || second.Owner.Revision != 2 {
 		t.Fatalf("new claim %#v %v", second, err)
 	}
@@ -68,7 +68,7 @@ func TestManagedControlClaimRaceHasOneWinner(t *testing.T) {
 	errorsCh := make(chan error, 2)
 	for _, id := range []string{"acquire-A", "acquire-B"} {
 		go func(id string) {
-			_, err := room.repo.ClaimManagedControl(room.ctx, manager, ManagedControlClaimRequest{Subject: AgentSubject{Namespace: "codex", Value: "one-writer"}, DisplayName: "Owned", BindingID: "binding", AcquisitionID: id})
+			_, err := claimRegistered(t, room, manager, ManagedControlClaimRequest{Subject: AgentSubject{Namespace: "codex", Value: "one-writer"}, DisplayName: "Owned", BindingID: "binding", AcquisitionID: id})
 			errorsCh <- err
 		}(id)
 	}

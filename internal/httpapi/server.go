@@ -203,6 +203,7 @@ func (server *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/managed/control-owners:inspect", server.inspectManagedControl)
 	mux.HandleFunc("POST /v1/managed/control-owners:claim", server.claimManagedControl)
 	mux.HandleFunc("POST /v1/managed/control-owners:release", server.releaseManagedControl)
+	mux.HandleFunc("POST /v1/managed/bindings:register", server.registerWorkerBinding)
 	mux.HandleFunc("POST /v1/session:heartbeat", server.heartbeat)
 	mux.HandleFunc("GET /v1/session/service-context", server.getServiceContext)
 	mux.HandleFunc("DELETE /v1/session", server.closeSession)
