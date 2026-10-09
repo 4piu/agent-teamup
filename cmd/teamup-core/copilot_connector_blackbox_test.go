@@ -697,7 +697,8 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 	fakeSDK := strings.Join([]string{
 		"import { existsSync, writeFileSync } from 'node:fs';",
 		"export async function joinSession(options) {",
-		"  if (!Array.isArray(options.tools) || options.tools.length !== 8) throw new Error('missing Teamup tools');",
+		"  const expectedTools = ['teamup_join', 'teamup_status', 'teamup_read_instructions', 'teamup_room_snapshot', 'teamup_history', 'teamup_inbox', 'teamup_send', 'teamup_acknowledge', 'teamup_leave'].sort();",
+		"  if (!Array.isArray(options.tools) || JSON.stringify(options.tools.map((tool) => tool.name).sort()) !== JSON.stringify(expectedTools)) throw new Error('missing or unexpected Teamup tools');",
 		"  const listeners = new Map();",
 		"  const session = {",
 		"    sessionId: '" + subject + "',",
@@ -927,12 +928,13 @@ func TestCopilotBridgeBackgroundRecoveryLeavesIntentionalShutdownStoppedBlackBox
 }
 
 type copilotBridgePeer struct {
-	command *exec.Cmd
-	stdin   io.WriteCloser
-	stdout  io.ReadCloser
-	reader  *bufio.Reader
-	stderr  bytes.Buffer
-	nextID  int
+	command     *exec.Cmd
+	stdin       io.WriteCloser
+	stdout      io.ReadCloser
+	reader      *bufio.Reader
+	stderr      bytes.Buffer
+	nextID      int
+	memberships []json.RawMessage
 }
 
 type copilotBridgeFrame struct {
@@ -1042,11 +1044,7 @@ func (peer *copilotBridgePeer) request(t *testing.T, method string, payload any)
 	if _, err := io.WriteString(peer.stdin, line); err != nil {
 		t.Fatal(err)
 	}
-	frame := peer.read(t)
-	if frame.Kind != "response" || frame.ID != id {
-		t.Fatalf("response = %+v, want id %s", frame, id)
-	}
-	return frame
+	return readBlackBoxBridgeResponse(t, func() copilotBridgeFrame { return peer.read(t) }, id, &peer.memberships)
 }
 
 func (peer *copilotBridgePeer) onboard(t *testing.T) string {
@@ -1066,6 +1064,9 @@ func (peer *copilotBridgePeer) onboard(t *testing.T) string {
 	}
 	if result.MemberID == "" || result.NativeSubject != "" || result.Outcome != "joined_ready" {
 		t.Fatalf("join payload = %s", frame.Payload)
+	}
+	if len(peer.memberships) == 0 {
+		t.Fatal("explicit join emitted no membership event")
 	}
 	return result.MemberID
 }

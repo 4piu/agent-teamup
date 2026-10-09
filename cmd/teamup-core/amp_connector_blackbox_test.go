@@ -106,6 +106,35 @@ func TestAmpBootstrapAndPresenceBlackBox(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Amp connector did not become ready")
 	}
+	var memberships []json.RawMessage
+	awaitResponse := func(id int) map[string]any {
+		t.Helper()
+		deadline := time.NewTimer(5 * time.Second)
+		defer deadline.Stop()
+		for {
+			select {
+			case frame := <-ready:
+				if frame["kind"] == "membership" {
+					payload, err := json.Marshal(frame)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := checkBlackBoxMembership(payload, false); err != nil {
+						t.Fatal(err)
+					}
+					memberships = append(memberships, payload)
+					continue
+				}
+				if frame["kind"] != "tool_response" || frame["id"] != float64(id) {
+					t.Fatalf("response=%+v, want id %d", frame, id)
+				}
+				return frame
+			case <-deadline.C:
+				t.Fatalf("no response for id %d", id)
+				return nil
+			}
+		}
+	}
 	// Amp and Pi use the same persistent tool execution stream. A retired
 	// method returns an error without killing the stream; an unjoined thread is
 	// told to join, and only an explicit join attaches it.
@@ -117,28 +146,24 @@ func TestAmpBootstrapAndPresenceBlackBox(t *testing.T) {
 		if err := json.NewEncoder(stdin).Encode(map[string]any{"kind": "tool_request", "id": index + 1, "method": method, "input": json.RawMessage(step.input)}); err != nil {
 			t.Fatal(err)
 		}
-		select {
-		case frame := <-ready:
-			if frame["kind"] != "tool_response" || frame["id"] != float64(index+1) {
-				t.Fatalf("response=%+v", frame)
+		frame := awaitResponse(index + 1)
+		message, _ := frame["error"].(string)
+		if method == "reply" {
+			if !strings.Contains(message, "unsupported") || !strings.Contains(message, "reinstall") {
+				t.Fatalf("retired method=%+v", frame)
 			}
-			message, _ := frame["error"].(string)
-			if method == "reply" {
-				if !strings.Contains(message, "unsupported") || !strings.Contains(message, "reinstall") {
-					t.Fatalf("retired method=%+v", frame)
-				}
-			} else if index == 1 {
-				if !strings.Contains(message, "has not joined") {
-					t.Fatalf("unjoined status=%+v", frame)
-				}
-			} else if result, _ := frame["result"].(map[string]any); method == "join" && (result["outcome"] != "joined_ready" || result["access"] != "push") {
-				t.Fatalf("join=%+v", frame)
-			} else if frame["error"] != nil || frame["result"] == nil {
-				t.Fatalf("stream did not survive retired method: %+v", frame)
+		} else if index == 1 {
+			if !strings.Contains(message, "has not joined") {
+				t.Fatalf("unjoined status=%+v", frame)
 			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("no response for %s", method)
+		} else if result, _ := frame["result"].(map[string]any); method == "join" && (result["outcome"] != "joined_ready" || result["access"] != "push") {
+			t.Fatalf("join=%+v", frame)
+		} else if frame["error"] != nil || frame["result"] == nil {
+			t.Fatalf("stream did not survive retired method: %+v", frame)
 		}
+	}
+	if len(memberships) == 0 {
+		t.Fatal("explicit join emitted no membership event")
 	}
 	// Use the current snapshot to retain explicit recipients and channel.
 	var snapshot struct {
@@ -177,20 +202,16 @@ func TestAmpBootstrapAndPresenceBlackBox(t *testing.T) {
 		if err := json.NewEncoder(stdin).Encode(map[string]any{"kind": "tool_request", "id": index + 5, "method": "send", "input": input}); err != nil {
 			t.Fatal(err)
 		}
-		select {
-		case frame := <-ready:
-			result, _ := frame["result"].(map[string]any)
-			message, _ := result["message"].(map[string]any)
-			if frame["kind"] != "tool_response" || frame["error"] != nil || message["id"] == nil {
-				t.Fatalf("send response=%+v", frame)
-			}
-			if parentID != "" && message["reply_to_message_id"] != parentID {
-				t.Fatalf("reply target lost in stream: %+v", frame)
-			}
-			parentID, _ = message["id"].(string)
-		case <-time.After(5 * time.Second):
-			t.Fatal("no send response")
+		frame := awaitResponse(index + 5)
+		result, _ := frame["result"].(map[string]any)
+		message, _ := result["message"].(map[string]any)
+		if frame["kind"] != "tool_response" || frame["error"] != nil || message["id"] == nil {
+			t.Fatalf("send response=%+v", frame)
 		}
+		if parentID != "" && message["reply_to_message_id"] != parentID {
+			t.Fatalf("reply target lost in stream: %+v", frame)
+		}
+		parentID, _ = message["id"].(string)
 	}
 	_ = stdin.Close()
 	_ = command.Process.Signal(os.Interrupt)

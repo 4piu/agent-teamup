@@ -18,11 +18,12 @@ import (
 // openCodeBridge drives the real `connector opencode bridge` process the way
 // the generated plugin does: this test process is the plugin parent.
 type openCodeBridge struct {
-	t      *testing.T
-	stdin  io.WriteCloser
-	lines  chan string
-	exited chan struct{} // closed once the child has been reaped
-	serial int
+	t           *testing.T
+	stdin       io.WriteCloser
+	lines       chan string
+	exited      chan struct{} // closed once the child has been reaped
+	serial      int
+	memberships []json.RawMessage
 }
 
 func startOpenCodeBridge(t *testing.T, harness *runtimeHarness, projectPath, sessionID, roomID string) *openCodeBridge {
@@ -98,20 +99,21 @@ func (bridge *openCodeBridge) call(method, payload string) (map[string]any, stri
 	bridge.serial++
 	id := fmt.Sprintf("r%d", bridge.serial)
 	bridge.write(fmt.Sprintf(`{"version":1,"kind":"request","id":%q,"method":%q,"payload":%s}`, id, method, payload))
-	var frame struct {
-		ID      string         `json:"id"`
-		Payload map[string]any `json:"payload"`
-		Error   *struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal([]byte(bridge.next()), &frame); err != nil || frame.ID != id {
-		bridge.t.Fatalf("response for %s: %+v, %v", method, frame, err)
-	}
+	frame := readBlackBoxBridgeResponse(bridge.t, func() copilotBridgeFrame {
+		var frame copilotBridgeFrame
+		if err := json.Unmarshal([]byte(bridge.next()), &frame); err != nil {
+			bridge.t.Fatalf("decode frame for %s: %v", method, err)
+		}
+		return frame
+	}, id, &bridge.memberships)
 	if frame.Error != nil {
 		return nil, frame.Error.Message
 	}
-	return frame.Payload, ""
+	var result map[string]any
+	if err := json.Unmarshal(frame.Payload, &result); err != nil {
+		bridge.t.Fatalf("decode payload for %s: %v", method, err)
+	}
+	return result, ""
 }
 
 func (bridge *openCodeBridge) close() {
@@ -184,6 +186,9 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 		t.Fatalf("join = %v %q", joined, message)
 	}
 	memberID, _ := joined["member_id"].(string)
+	if len(first.memberships) == 0 {
+		t.Fatal("explicit join emitted no membership event")
+	}
 	joinState := readLiveJoinState(t, projectPath, "opencode", sessionID)
 	if joinState.Intents != 1 || joinState.Revision < 1 {
 		t.Fatalf("join state after one join = %+v", joinState)
