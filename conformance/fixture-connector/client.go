@@ -26,7 +26,29 @@ type runtimeDiscovery struct {
 	LiveDataAvailable bool   `json:"live_data_available"`
 	OnDemand          bool   `json:"on_demand"`
 	ManualHold        bool   `json:"manual_hold"`
-	PresenceDemand    bool   `json:"presence_demand"`
+	// S1: the idle fields are always present, as explicit nulls when
+	// unavailable.
+	Phase          *string          `json:"phase"`
+	LastUseAt      *string          `json:"last_use_at"`
+	IdleDeadlineAt *string          `json:"idle_deadline_at"`
+	WorkHolds      *json.RawMessage `json:"work_holds"`
+}
+
+// The intent header. Every fixture request is passive unless it models a
+// model-facing tool call (join, bootstrap, send), which is a use.
+const (
+	intentHeader  = "Teamup-Intent"
+	intentUse     = "use"
+	intentPassive = "passive"
+)
+
+// useHeaders marks a request as a use, keeping any other headers.
+func useHeaders(extra map[string]string) map[string]string {
+	headers := map[string]string{intentHeader: intentUse}
+	for name, value := range extra {
+		headers[name] = value
+	}
+	return headers
 }
 
 type publicClient struct {
@@ -48,7 +70,7 @@ func discoverRuntime(teamup, project string) (runtimeDiscovery, error) {
 	if err := decoder.Decode(&value); err != nil || ensureJSONEOF(decoder) != nil {
 		return runtimeDiscovery{}, errors.New("invalid teamup server discovery")
 	}
-	if value.ProjectID == "" || value.State != "running" && value.State != "idle_grace" ||
+	if value.ProjectID == "" || value.State != "running" || value.Phase == nil ||
 		value.Compatibility != "compatible" || !value.Reachable || !value.LiveDataAvailable ||
 		value.SocketPath != fmt.Sprintf("@teamup-v1-u%d-%s", os.Geteuid(), value.ProjectID) {
 		return runtimeDiscovery{}, fmt.Errorf("incomplete teamup server discovery (project=%t state=%q socket=%t)",
@@ -88,6 +110,7 @@ func (client *publicClient) requestHeaders(ctx context.Context, method, path str
 	if handle != "" {
 		request.Header.Set("Authorization", "TeamupSession "+handle)
 	}
+	request.Header.Set(intentHeader, intentPassive)
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}

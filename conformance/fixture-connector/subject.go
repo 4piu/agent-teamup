@@ -84,7 +84,7 @@ func attachSubjectPinned(parent context.Context, client *publicClient, ledger *e
 				AuthorityEpoch int64  `json:"authority_epoch"`
 			} `json:"member"`
 		}
-		if err := client.request(parent, http.MethodPost, "/v1/sessions/agent:join", joinBody, "", &joined); err != nil {
+		if err := client.requestHeaders(parent, http.MethodPost, "/v1/sessions/agent:join", joinBody, "", useHeaders(nil), &joined); err != nil {
 			return nil, err
 		}
 		if joined.Outcome != "enrolled" {
@@ -116,7 +116,7 @@ func attachSubjectPinned(parent context.Context, client *publicClient, ledger *e
 		ChannelIDs   []string              `json:"channel_ids"`
 		Instructions []instructionDocument `json:"instructions"`
 	}
-	if err := client.request(parent, http.MethodPost, "/v1/sessions/agent", body, "", &response); err != nil {
+	if err := client.requestHeaders(parent, http.MethodPost, "/v1/sessions/agent", body, "", useHeaders(nil), &response); err != nil {
 		return nil, err
 	}
 	if response.SessionHandle == "" || response.Member.ID == "" || response.Member.AuthorityEpoch < 1 {
@@ -735,7 +735,7 @@ func (subject *fixtureSubject) sendMessage(idempotencyKey, channelID, recipientI
 	var snapshot struct {
 		SendWaitTimeoutMS int64 `json:"send_wait_timeout_ms"`
 	}
-	if err := subject.client.request(subject.ctx, http.MethodGet, "/v1/snapshot", nil, subject.handle, &snapshot); err != nil {
+	if err := subject.client.requestHeaders(subject.ctx, http.MethodGet, "/v1/snapshot", nil, subject.handle, useHeaders(nil), &snapshot); err != nil {
 		return nil, err
 	}
 	if snapshot.SendWaitTimeoutMS <= 0 || snapshot.SendWaitTimeoutMS > int64((time.Duration(1<<63-1)-5*time.Second)/time.Millisecond) {
@@ -748,7 +748,7 @@ func (subject *fixtureSubject) sendMessage(idempotencyKey, channelID, recipientI
 		"priority": "normal", "content": map[string]any{"format": "text/plain", "text": text}})
 	var response map[string]any
 	if err := clientCopy.requestHeaders(subject.ctx, http.MethodPost, "/v1/messages", body, subject.handle,
-		map[string]string{"Idempotency-Key": idempotencyKey}, &response); err != nil {
+		useHeaders(map[string]string{"Idempotency-Key": idempotencyKey}), &response); err != nil {
 		return nil, err
 	}
 	return response, nil
@@ -761,6 +761,7 @@ func (client *publicClient) writeRequestWithoutResponse(ctx context.Context, met
 	request.Host = "teamup.local"
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "TeamupSession "+handle)
+	request.Header.Set(intentHeader, intentPassive)
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}
