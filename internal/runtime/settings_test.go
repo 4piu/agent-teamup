@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/settings"
 )
@@ -182,5 +183,53 @@ func TestProjectSettingsStrictDecodeAndWriteValidation(t *testing.T) {
 	after, err := os.ReadFile(path)
 	if err != nil || string(before) != string(after) {
 		t.Fatalf("failed write changed config: %v", err)
+	}
+}
+
+func TestDurationSettersWriteOnlyTheirKeyAndValidate(t *testing.T) {
+	selected, err := Init(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(selected.Root, ".teamup", "config.json")
+	if got, err := DormantProbeInterval(selected.Root); err != nil || got != 2*time.Second {
+		t.Fatalf("default probe interval = %v, %v", got, err)
+	}
+	if _, err := SetIdleTimeout(context.Background(), selected.Root, 15*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetDormantProbeInterval(context.Background(), selected.Root, 500*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields["idle_timeout_ms"] != float64(900000) || fields["dormant_probe_interval_ms"] != float64(500) {
+		t.Fatalf("written config = %s", data)
+	}
+	if _, ok := fields["jobs_running_per_owner"]; ok {
+		t.Fatalf("a duration setter froze an unrelated default: %s", data)
+	}
+	if got, err := DormantProbeInterval(selected.Root); err != nil || got != 500*time.Millisecond {
+		t.Fatalf("probe interval = %v, %v", got, err)
+	}
+	for _, bad := range []time.Duration{time.Second, 25 * time.Hour} {
+		if _, err := SetIdleTimeout(context.Background(), selected.Root, bad); err == nil {
+			t.Fatalf("idle timeout %s accepted", bad)
+		}
+	}
+	if _, err := SetDormantProbeInterval(context.Background(), selected.Root, 1500*time.Microsecond); err == nil {
+		t.Fatal("a sub-millisecond probe interval was accepted")
+	}
+	if err := os.WriteFile(path, []byte(`{"format_version":1,"on_demand":true,"dormant_probe_interval_ms":5}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DormantProbeInterval(selected.Root); err == nil {
+		t.Fatal("an invalid configured interval silently defaulted")
 	}
 }

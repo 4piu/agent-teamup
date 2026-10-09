@@ -39,11 +39,13 @@ Normal queues; priority tries steering first and otherwise best-effort interrupt
 }
 
 var serverHelp = map[string]helpCommand{
-	"status":    {"teamup server status [--json]", "Inspect project server state without starting it."},
-	"ensure":    {"teamup server ensure [--json]", "Reuse or demand-start the project server according to its on-demand setting."},
-	"up":        {"teamup server up [-d]", "Start the server with a runtime-only manual hold. Use -d to detach."},
-	"down":      {"teamup server down [--force]", "Stop the current server without changing its persisted on-demand setting."},
-	"on-demand": {"teamup server on-demand on|off", "Change whether trusted local clients may start a stopped project server."},
+	"status":         {"teamup server status [--json]", "Inspect project server state without starting it."},
+	"ensure":         {"teamup server ensure [--json]", "Reuse or demand-start the project server according to its on-demand setting, and record one use."},
+	"up":             {"teamup server up [-d]", "Start the server with a runtime-only manual hold. Use -d to detach."},
+	"down":           {"teamup server down [--force]", "Stop the current server without changing its persisted on-demand setting."},
+	"on-demand":      {"teamup server on-demand on|off", "Change whether trusted local clients may start a stopped project server."},
+	"idle-timeout":   {"teamup server idle-timeout [<duration>]", "Show or set how long an unused server stays up. Applies when the server next starts."},
+	"probe-interval": {"teamup server probe-interval [<duration>]", "Show or set how often a dormant connector looks for the server."},
 }
 
 var pluginHelp = map[string]helpCommand{
@@ -213,7 +215,7 @@ func resolveCommandGroupHelp(name, description string, commands map[string]helpC
 func commandOrder(group string) []string {
 	switch group {
 	case "server":
-		return []string{"status", "ensure", "up", "down", "on-demand"}
+		return []string{"status", "ensure", "up", "down", "on-demand", "idle-timeout", "probe-interval"}
 	case "chat":
 		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "acknowledge", "send", "deliveries", "delivery", "redeliver", "clear-queue", "dismiss", "settings", "watch"}
 	case "plugin":

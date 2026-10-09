@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
 	teamupamp "github.com/4piu/agent-teamup/internal/connectors/amp"
@@ -646,7 +647,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 
 func runServer(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		return usageError(stderr, "usage: teamup server status|ensure|up|down|on-demand")
+		return usageError(stderr, "usage: teamup server status|ensure|up|down|on-demand|idle-timeout|probe-interval")
 	}
 	ctx := context.Background()
 	switch args[0] {
@@ -668,7 +669,8 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		if len(args) > 2 || len(args) == 2 && !jsonOutput {
 			return usageError(stderr, "usage: teamup server ensure [--json]")
 		}
-		status, err := runtimecore.Ensure(ctx, "")
+		// One explicit use, so the server leaves its startup grace.
+		status, err := runtimecore.EnsureUse(ctx, "")
 		if err != nil {
 			return commandError(stderr, "ensure server", err)
 		}
@@ -700,6 +702,11 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 			return commandError(stderr, "stop server", err)
 		}
 		writeServerStatus(stdout, stderr, status, false)
+		if status.OnDemand {
+			_, _ = io.WriteString(stdout, "On-demand is on: the next Teamup use starts it again; `teamup server on-demand off` keeps it stopped.\n")
+		} else {
+			_, _ = io.WriteString(stdout, "On-demand is off: only `teamup server up` starts it.\n")
+		}
 		return ExitOK
 	case "on-demand":
 		if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
@@ -711,9 +718,49 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		}
 		_, _ = fmt.Fprintf(stdout, "On-demand activation: %s (project %s)\n", args[1], status.ProjectID)
 		return ExitOK
+	case "idle-timeout", "probe-interval":
+		return runServerDurationSetting(ctx, args, stdout, stderr)
 	default:
 		return usageError(stderr, "unknown server command %q", args[0])
 	}
+}
+
+// runServerDurationSetting shows or sets idle-timeout or probe-interval.
+func runServerDurationSetting(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) > 2 {
+		return usageError(stderr, "usage: teamup server %s [<duration>]", args[0])
+	}
+	idle := args[0] == "idle-timeout"
+	if len(args) == 1 {
+		selected, err := runtimecore.ProjectSettings(ctx, "")
+		if err != nil {
+			return commandError(stderr, "read server settings", err)
+		}
+		value := selected.DormantProbeIntervalMS
+		if idle {
+			value = selected.IdleTimeoutMS
+		}
+		_, _ = fmt.Fprintf(stdout, "%s: %s\n", args[0], time.Duration(value)*time.Millisecond)
+		return ExitOK
+	}
+	value, err := time.ParseDuration(args[1])
+	if err != nil {
+		return usageError(stderr, "invalid duration %q", args[1])
+	}
+	if idle {
+		_, err = runtimecore.SetIdleTimeout(ctx, "", value)
+	} else {
+		_, err = runtimecore.SetDormantProbeInterval(ctx, "", value)
+	}
+	if err != nil {
+		return commandError(stderr, "set "+args[0], err)
+	}
+	if idle {
+		_, _ = fmt.Fprintf(stdout, "idle-timeout: %s (applies when the server next starts)\n", value)
+	} else {
+		_, _ = fmt.Fprintf(stdout, "probe-interval: %s (applies when a connector next goes dormant)\n", value)
+	}
+	return ExitOK
 }
 
 func writeServerStatus(writer, stderr io.Writer, status runtimecore.Status, jsonOutput bool) bool {
@@ -736,6 +783,19 @@ func writeServerStatus(writer, stderr io.Writer, status runtimecore.Status, json
 			_, _ = fmt.Fprintf(writer, "Manual hold: %t\n", status.ManualHold)
 		} else {
 			_, _ = io.WriteString(writer, "Manual hold: unknown\n")
+		}
+		if status.Phase != "" {
+			_, _ = fmt.Fprintf(writer, "Phase: %s\n", status.Phase)
+		}
+		if status.LastUseAt != "" {
+			_, _ = fmt.Fprintf(writer, "Last use: %s\n", status.LastUseAt)
+		}
+		if status.IdleDeadlineAt != "" {
+			_, _ = fmt.Fprintf(writer, "Idle deadline: %s\n", status.IdleDeadlineAt)
+		}
+		if holds := status.WorkHolds; holds != nil {
+			_, _ = fmt.Fprintf(writer, "Work holds (observed %s): delivery inputs %d, commands %d, controls %d, manager %d\n",
+				holds.ObservedAt, holds.DeliveryInput, holds.CommandDispatch, holds.ControlOutbox, holds.ManagerWork)
 		}
 	}
 	return true
