@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/activity"
 	"io"
 	"path/filepath"
 	"sync"
@@ -39,6 +40,9 @@ type ProjectRepositoryConfig struct {
 	ServiceSessionManager   *session.Manager
 	// Settings is copied and stored inertly. Nil selects project defaults.
 	Settings *settings.Settings
+	// Gate admits hold creators (command claims and work holds). Nil admits
+	// everything, for tests that build the repository alone.
+	Gate *activity.Gate
 }
 
 // EnableRequest is the complete owner-selected project configuration. Revision
@@ -81,6 +85,7 @@ type ProjectRepository struct {
 	mu       sync.Mutex
 	draining bool
 	settings settings.Settings
+	gate     *activity.Gate
 }
 
 // Settings returns a copy of the validated, currently inert project policy.
@@ -125,6 +130,7 @@ func NewProjectRepository(
 		serviceTerminalCodes: make(map[string]string),
 		servicePins:          make(map[string]servicePin),
 		settings:             selected,
+		gate:                 config.Gate,
 	}
 	if err := repository.reconcileServiceSessions(context.Background()); err != nil {
 		return nil, err

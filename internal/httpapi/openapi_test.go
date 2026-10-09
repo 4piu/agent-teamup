@@ -101,8 +101,10 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/service-commands/{command_id}:report-result": {"post"},
 		"/v1/session/service-context":                     {"get"},
 		"/v1/session/agent-status":                        {"put"}, "/v1/events": {"get"},
-		"/v1/activity": {"post"},
-		"/health/live": {"get"}, "/health/ready": {"get"},
+		"/v1/activity":                                   {"post"},
+		"/v1/services/{service_id}/work-holds":           {"get"},
+		"/v1/services/{service_id}/work-holds/{hold_id}": {"put", "delete"},
+		"/health/live":                                   {"get"}, "/health/ready": {"get"},
 	}
 	if len(document.Paths) != len(expected) {
 		t.Fatalf("artifact path count=%d want=%d", len(document.Paths), len(expected))
@@ -147,7 +149,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"PublishedOperation", "ServiceOperation", "ServicePublicationRequest", "ServicePublication", "ServiceContext", "ServiceView",
 		"ServiceCommand", "ServiceCommandSubmitRequest", "ServiceCommandResponse",
 		"ServiceCommandAdmissionResponse", "ServiceCommandPage",
-		"ManagedDeliveryFence", "ManagedFenceResponse",
+		"ManagedDeliveryFence", "ManagedFenceResponse", "WorkHold", "WorkHoldPage",
 	} {
 		schema, ok := schemas[name].(map[string]any)
 		if !ok || schema["additionalProperties"] != false {

@@ -144,3 +144,32 @@ func TestUseWaitsForCloseDecision(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A syntactically valid use attempt counts once the gate admits it, even if it
+// then fails authentication. A passive attempt, a rejected header and a gate
+// refusal never count. None of them gains room access.
+func TestInvalidSessionUseCountsButGrantsNothing(t *testing.T) {
+	fixture, gate := gatedFixture(t)
+	bogus := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	if response := fixture.request(http.MethodGet, "/v1/members", "", bogus,
+		map[string]string{activity.IntentHeader: activity.IntentPassive}); response.Code != http.StatusUnauthorized {
+		t.Fatalf("passive invalid session: %d %s", response.Code, response.Body)
+	}
+	if !gate.Snapshot().LastUse.IsZero() {
+		t.Fatal("a passive attempt counted as a use")
+	}
+	if response := fixture.request(http.MethodGet, "/v1/members", "", bogus,
+		map[string]string{activity.IntentHeader: "bogus"}); response.Code != http.StatusBadRequest {
+		t.Fatalf("bad header: %d", response.Code)
+	}
+	if !gate.Snapshot().LastUse.IsZero() {
+		t.Fatal("a rejected header counted as a use")
+	}
+	if response := fixture.request(http.MethodGet, "/v1/members", "", bogus,
+		map[string]string{activity.IntentHeader: activity.IntentUse}); response.Code != http.StatusUnauthorized {
+		t.Fatalf("use invalid session: %d %s", response.Code, response.Body)
+	}
+	if gate.Snapshot().LastUse.IsZero() {
+		t.Fatal("an admitted use attempt did not count")
+	}
+}

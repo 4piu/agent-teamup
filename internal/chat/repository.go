@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/activity"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -46,6 +47,7 @@ type Repository struct {
 	// cutoffFault fails the dismissal cutoff after a named step; tests only.
 	cutoffFault func(step string) error
 	settings    settings.Settings
+	gate        *activity.Gate
 }
 
 func (r *Repository) ProjectID() string              { return r.store.ProjectID() }
@@ -109,6 +111,7 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 		deletingChannels: make(map[string]struct{}),
 		sendWaitTimeout:  config.SendWaitTimeout,
 		settings:         selected,
+		gate:             config.Gate,
 	}
 	if err := repository.reconcileStartup(ctx); err != nil {
 		return nil, err
@@ -247,6 +250,23 @@ func (r *Repository) BeginDrain() bool {
 		r.notifyExecutionChanged()
 	}
 	return first
+}
+
+// reserveHold admits a creator of a durable hold through the activity gate. It
+// must be called before taking r.mu, and done must run after the creator's
+// transaction commits or rolls back, so an idle check can never miss it.
+func (r *Repository) reserveHold(ctx context.Context) (done func(), err error) {
+	if r.gate == nil {
+		return func() {}, nil
+	}
+	reservation, err := r.gate.Reserve(ctx)
+	if errors.Is(err, activity.ErrDraining) {
+		return nil, ErrServerStopping
+	}
+	if err != nil {
+		return nil, err
+	}
+	return reservation.Done, nil
 }
 
 func (r *Repository) IsDraining() bool {

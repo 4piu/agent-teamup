@@ -96,6 +96,12 @@ func (r *Repository) DismissMember(ctx context.Context, actor Actor, request Dis
 	if request.ExpectedRevision < 1 {
 		return DismissalOutcome{}, fmt.Errorf("%w: expected_revision must be at least 1", ErrInvalidRequest)
 	}
+	// A dismissal may insert remove controls, which are durable holds.
+	releaseHold, holdErr := r.reserveHold(ctx)
+	if holdErr != nil {
+		return DismissalOutcome{}, holdErr
+	}
+	defer releaseHold()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var outcome DismissalOutcome
@@ -154,6 +160,11 @@ func (r *Repository) LeaveRoom(ctx context.Context, actor Actor, idempotencyKey 
 	if actor.Role != session.RoleAgent {
 		return DismissalOutcome{}, ErrForbidden
 	}
+	releaseHold, holdErr := r.reserveHold(ctx)
+	if holdErr != nil {
+		return DismissalOutcome{}, holdErr
+	}
+	defer releaseHold()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var outcome DismissalOutcome

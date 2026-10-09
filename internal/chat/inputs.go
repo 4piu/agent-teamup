@@ -68,6 +68,12 @@ func (r *Repository) StartDeliveryInput(ctx context.Context, actor Actor, reques
 	default:
 		return StartDeliveryInputResult{}, ErrInvalidRequest
 	}
+	// An executing input is a durable hold.
+	releaseHold, err := r.reserveHold(ctx)
+	if err != nil {
+		return StartDeliveryInputResult{}, err
+	}
+	defer releaseHold()
 	canonical, err := json.Marshal(request)
 	if err != nil {
 		return StartDeliveryInputResult{}, err

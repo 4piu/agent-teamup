@@ -86,6 +86,7 @@ type Config struct {
 	// Gate admits uses. A nil gate admits everything, for tests that build
 	// the API alone.
 	Gate              *activity.Gate
+	WorkHolds         WorkHolds
 	OnPresenceChanged func()
 	SSEKeepalive      time.Duration
 	SSEWriteTimeout   time.Duration
@@ -102,6 +103,7 @@ type Server struct {
 	channelDeleteBarrier  chat.ChannelDeleteBarrier
 	ready                 func() bool
 	gate                  *activity.Gate
+	workHolds             WorkHolds
 	onPresenceChanged     func()
 	streamContext         context.Context
 	streamCancel          context.CancelFunc
@@ -149,6 +151,7 @@ func New(config Config) (*Server, error) {
 		channelDeleteBarrier:  config.ChannelDeleteBarrier,
 		ready:                 config.Ready, onPresenceChanged: config.OnPresenceChanged,
 		gate:          config.Gate,
+		workHolds:     config.WorkHolds,
 		streamContext: streamContext, streamCancel: streamCancel,
 		streamsIdle:  streamsIdle,
 		sseKeepalive: config.SSEKeepalive, sseWriteTimeout: config.SSEWriteTimeout,
@@ -202,10 +205,17 @@ func (server *Server) endStream() {
 	}
 }
 
+// Register mounts the API under /v1/. It must only be served behind the
+// verified local listener, which admits peers with the server's UID: session
+// bootstrap and POST /v1/activity rely on that check, and a use is counted
+// before authentication. Standalone httptest fixtures do not establish it.
 func (server *Server) Register(outer *http.ServeMux) {
 	mux := http.NewServeMux()
 	outer.Handle("/v1/", server.intent(mux))
 	mux.HandleFunc("POST /v1/activity", server.postActivity)
+	mux.HandleFunc("PUT /v1/services/{service_id}/work-holds/{hold_id}", server.putWorkHold)
+	mux.HandleFunc("DELETE /v1/services/{service_id}/work-holds/{hold_id}", server.deleteWorkHold)
+	mux.HandleFunc("GET /v1/services/{service_id}/work-holds", server.listWorkHolds)
 	mux.HandleFunc("POST /v1/sessions/operator", server.operatorBootstrap)
 	mux.HandleFunc("POST /v1/sessions/agent", server.agentBootstrapHandler)
 	mux.HandleFunc("POST /v1/sessions/agent:join", server.agentJoinHandler)
@@ -285,6 +295,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/services", "/v1/services/{service_id}",
 		"/v1/services/{service_id}/commands", "/v1/service-commands", "/v1/service-commands/{command_id}",
 		"/v1/service-commands:claim", "/v1/activity",
+		"/v1/services/{service_id}/work-holds", "/v1/services/{service_id}/work-holds/{hold_id}",
 	} {
 		mux.HandleFunc(pattern, methodNotAllowed)
 	}

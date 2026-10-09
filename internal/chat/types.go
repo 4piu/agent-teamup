@@ -4,6 +4,7 @@ package chat
 import (
 	"encoding/json"
 	"errors"
+	"github.com/4piu/agent-teamup/internal/activity"
 	"io"
 	"time"
 
@@ -56,6 +57,9 @@ type Config struct {
 	// Settings is copied and stored inertly until its owning implementation phases.
 	// Nil selects project defaults; an explicit set must be fully valid.
 	Settings *settings.Settings
+	// Gate admits hold creators. Nil admits everything, for tests that build
+	// the repository alone.
+	Gate *activity.Gate
 }
 
 const (

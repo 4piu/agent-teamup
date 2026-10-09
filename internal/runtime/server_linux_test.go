@@ -251,6 +251,24 @@ func TestExecutingInputHoldsServerUntilFinished(t *testing.T) {
 	}
 }
 
+func TestOpenManagerHoldKeepsServerUp(t *testing.T) {
+	server, store, _, _ := newDrainTestServer(t)
+	if _, err := store.DB().Exec(`INSERT INTO service_work_holds(service_id, hold_id, created_at_us) VALUES('svc', 'res:cmd_open', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	waitIdleDeadline()
+	if server.checkIdle() {
+		t.Fatal("drained with an open manager hold")
+	}
+	if _, err := store.DB().Exec(`UPDATE service_work_holds SET released_at_us = 2`); err != nil {
+		t.Fatal(err)
+	}
+	waitIdleDeadline()
+	if !server.checkIdle() {
+		t.Fatal("a released manager hold kept the server up")
+	}
+}
+
 func TestFixtureHoldAndReadFailure(t *testing.T) {
 	server, store, _, _ := newDrainTestServer(t)
 	hold := httptest.NewRecorder()

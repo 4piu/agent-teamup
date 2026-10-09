@@ -206,7 +206,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		ServiceAuthentication: server.plugins,
 		ServiceCommands:       server.pluginHost,
 		ChannelDeleteBarrier:  server.pluginHost.PrepareChannelDelete,
-		Ready:                 server.isReady, Gate: server.gate,
+		Ready:                 server.isReady, Gate: server.gate, WorkHolds: server.plugins,
 	})
 	if err != nil {
 		return err
@@ -431,6 +431,20 @@ func (server *childServer) initializeDomain() error {
 	if err != nil {
 		return fmt.Errorf("open project chat database: %w", err)
 	}
+	// The gate exists before any repository, because every hold creator
+	// reserves through it.
+	server.idleTimeout = time.Duration(config.Settings.IdleTimeoutMS) * time.Millisecond
+	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
+		server.idleTimeout = testDurationEnvironment("TEAMUP_TEST_IDLE_TIMEOUT", server.idleTimeout)
+	}
+	server.gate = activity.New(activity.Config{
+		StartupGrace: server.idleGrace,
+		IdleTimeout:  server.idleTimeout,
+		Recheck:      min(15*time.Second, server.idleGrace),
+	})
+	if server.manualAtStart {
+		server.gate.SetManual(true)
+	}
 	manager, err := session.NewManager(server.nonce, session.Config{})
 	if err != nil {
 		_ = store.Close()
@@ -439,6 +453,7 @@ func (server *childServer) initializeDomain() error {
 	repository, err := chat.New(context.Background(), store, manager, chat.Config{
 		SendWaitTimeout: time.Duration(config.SendWaitTimeoutMS) * time.Millisecond,
 		Settings:        config.Settings,
+		Gate:            server.gate,
 	})
 	if err != nil {
 		_ = store.Close()
@@ -465,6 +480,7 @@ func (server *childServer) initializeDomain() error {
 		OnDurableEventCommitted: repository.NotifyDurableEventCommitted,
 		ServiceSessionManager:   serviceSessions,
 		Settings:                config.Settings,
+		Gate:                    server.gate,
 	})
 	if err != nil {
 		_ = store.Close()
@@ -483,18 +499,6 @@ func (server *childServer) initializeDomain() error {
 	server.pluginHost = pluginHost
 	server.agentBootstrap = projectAgentBootstrapPolicy{plugins: pluginRepository}
 	server.reapInterval = manager.ReapInterval()
-	server.idleTimeout = time.Duration(config.Settings.IdleTimeoutMS) * time.Millisecond
-	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") == "1" {
-		server.idleTimeout = testDurationEnvironment("TEAMUP_TEST_IDLE_TIMEOUT", server.idleTimeout)
-	}
-	server.gate = activity.New(activity.Config{
-		StartupGrace: server.idleGrace,
-		IdleTimeout:  server.idleTimeout,
-		Recheck:      min(15*time.Second, server.idleGrace),
-	})
-	if server.manualAtStart {
-		server.gate.SetManual(true)
-	}
 	return nil
 }
 
