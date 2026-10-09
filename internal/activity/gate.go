@@ -215,6 +215,12 @@ func (gate *Gate) admit(ctx context.Context, use bool) error {
 			}
 			continue
 		}
+		// Cancellation wins over admission, including after a wake: a caller
+		// that gave up is never counted.
+		if err := ctx.Err(); err != nil {
+			gate.mu.Unlock()
+			return err
+		}
 		if use {
 			gate.inflight++
 			gate.lastUse = gate.config.Now()

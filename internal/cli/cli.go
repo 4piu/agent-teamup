@@ -671,7 +671,10 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		}
 		// One explicit use, so the server leaves its startup grace.
 		status, err := runtimecore.EnsureUse(ctx, "")
-		if err != nil {
+		if errors.Is(err, runtimecore.ErrUseStatusUnavailable) {
+			// The use was recorded; only the status after it is unknown.
+			_, _ = fmt.Fprintf(stderr, "teamup: ensure server: %v\n", err)
+		} else if err != nil {
 			return commandError(stderr, "ensure server", err)
 		}
 		if !writeServerStatus(stdout, stderr, status, jsonOutput) {
@@ -784,14 +787,14 @@ func writeServerStatus(writer, stderr io.Writer, status runtimecore.Status, json
 		} else {
 			_, _ = io.WriteString(writer, "Manual hold: unknown\n")
 		}
-		if status.Phase != "" {
-			_, _ = fmt.Fprintf(writer, "Phase: %s\n", status.Phase)
+		if status.Phase != nil {
+			_, _ = fmt.Fprintf(writer, "Phase: %s\n", *status.Phase)
 		}
-		if status.LastUseAt != "" {
-			_, _ = fmt.Fprintf(writer, "Last use: %s\n", status.LastUseAt)
+		if status.LastUseAt != nil {
+			_, _ = fmt.Fprintf(writer, "Last use: %s\n", *status.LastUseAt)
 		}
-		if status.IdleDeadlineAt != "" {
-			_, _ = fmt.Fprintf(writer, "Idle deadline: %s\n", status.IdleDeadlineAt)
+		if status.IdleDeadlineAt != nil {
+			_, _ = fmt.Fprintf(writer, "Idle deadline: %s\n", *status.IdleDeadlineAt)
 		}
 		if holds := status.WorkHolds; holds != nil {
 			_, _ = fmt.Fprintf(writer, "Work holds (observed %s): delivery inputs %d, commands %d, controls %d, manager %d\n",

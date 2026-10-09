@@ -3,6 +3,8 @@ package storage
 import (
 	"context"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/activity"
 )
 
 func TestReadWorkHoldsCountsEveryKindInOneRead(t *testing.T) {
@@ -12,12 +14,39 @@ func TestReadWorkHoldsCountsEveryKindInOneRead(t *testing.T) {
 	if err != nil || counts.Total() != 0 {
 		t.Fatalf("empty counts=%+v err=%v", counts, err)
 	}
-	mustExec(t, store.DB(), `INSERT INTO service_work_holds(service_id, hold_id, created_at_us) VALUES('svc', 'acq:`+
-		`0000000000000000000000000000000000000000000000000000000000000000', 1)`)
-	mustExec(t, store.DB(), `INSERT INTO service_work_holds(service_id, hold_id, created_at_us, released_at_us) VALUES('svc', 'res:cmd_released', 1, 2)`)
+	// One open row of each kind, plus one settled row of each that must not
+	// count. Foreign keys are off on this one connection only, so the rows
+	// need no parents; every CHECK still applies.
+	conn, err := store.DB().Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for _, statement := range []string{
+		`PRAGMA foreign_keys = OFF`,
+		`INSERT INTO delivery_inputs(input_id, recipient_member_id, owner_session_id, kind, priority, state, delivery_count, pause_generation, created_at_us)
+VALUES('inp_open', 'mem_x', 'ses_x', 'backlog', 'normal', 'executing', 1, 0, 1),
+      ('inp_done', 'mem_y', 'ses_x', 'backlog', 'normal', 'finished', 1, 0, 1)`,
+		`INSERT INTO plugin_service_commands(command_id, service_id, service_session_id, operation_id, operation_version, operation_destructive,
+arguments_json, result_schema_json, requester_role, requester_scope, idempotency_key, request_digest_sha256, state, created_at_us, updated_at_us, dispatched_at_us)
+VALUES('cmd_0000000000000000000000000a', 'svc', 'ses_s', 'echo', 1, 0, '{}', '{}', 'operator', 'operator', 'k1', zeroblob(32), 'dispatched', 1, 1, 1),
+      ('cmd_0000000000000000000000000b', 'svc', 'ses_s', 'echo', 1, 0, '{}', '{}', 'operator', 'operator', 'k2', zeroblob(32), 'accepted', 1, 1, NULL)`,
+		`INSERT INTO control_outbox(control_id, target_kind, binding_id, member_id, member_epoch_captured, kind, options_json, dismissal_id, created_at_us, consumed_at_us)
+VALUES('ctl_00000000000000000000000000', 'binding', 'b1', 'mem_x', 1, 'remove', '{}', 'dis_1', 1, NULL),
+      ('ctl_00000000000000000000000001', 'binding', 'b2', 'mem_x', 1, 'remove', '{}', 'dis_1', 1, 2)`,
+		`INSERT INTO service_work_holds(service_id, hold_id, created_at_us, released_at_us)
+VALUES('svc', 'acq:0000000000000000000000000000000000000000000000000000000000000000', 1, NULL),
+      ('svc', 'res:cmd_released', 1, 2)`,
+		`PRAGMA foreign_keys = ON`,
+	} {
+		if _, err := conn.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
 	counts, err = ReadWorkHolds(ctx, store)
-	if err != nil || counts.ManagerWork != 1 || counts.Total() != 1 {
-		t.Fatalf("counts=%+v err=%v", counts, err)
+	want := activity.HoldCounts{DeliveryInput: 1, CommandDispatch: 1, ControlOutbox: 1, ManagerWork: 1}
+	if err != nil || counts != want {
+		t.Fatalf("counts=%+v err=%v, want %+v", counts, err, want)
 	}
 }
 

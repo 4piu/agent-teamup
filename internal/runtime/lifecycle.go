@@ -40,11 +40,13 @@ type Status struct {
 	LiveDataAvailable bool   `json:"live_data_available"`
 	OnDemand          bool   `json:"on_demand"`
 	ManualHold        bool   `json:"manual_hold"`
-	// Phase is startup_grace, active or held while the server is running.
-	Phase          string             `json:"phase,omitempty"`
-	LastUseAt      string             `json:"last_use_at,omitempty"`
-	IdleDeadlineAt string             `json:"idle_deadline_at,omitempty"`
-	WorkHolds      *workHoldsDocument `json:"work_holds,omitempty"`
+	// Phase is startup_grace, active or held while the server is running,
+	// and null otherwise. Unavailable timestamps and a missing hold
+	// observation are explicit nulls.
+	Phase          *string            `json:"phase"`
+	LastUseAt      *string            `json:"last_use_at"`
+	IdleDeadlineAt *string            `json:"idle_deadline_at"`
+	WorkHolds      *workHoldsDocument `json:"work_holds"`
 }
 
 // ErrNotRunning means no ready, verified server was found. Probe never starts

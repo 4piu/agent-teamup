@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -64,12 +65,17 @@ func TestServiceSessionTestDurationsAreGuardedAndValidated(t *testing.T) {
 
 func newDrainTestServer(t *testing.T) (*childServer, *storage.Store, chat.BootstrapResult, session.Issued) {
 	t.Helper()
+	return newDrainTestServerWithSessions(t, session.Config{})
+}
+
+func newDrainTestServerWithSessions(t *testing.T, sessionConfig session.Config) (*childServer, *storage.Store, chat.BootstrapResult, session.Issued) {
+	t.Helper()
 	store, err := storage.Open(runtimeTestProjectID, filepath.Join(t.TempDir(), "state", "room.sqlite3"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	manager, err := session.NewManager("runtime-drain-test", session.Config{})
+	manager, err := session.NewManager("runtime-drain-test", sessionConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,4 +395,93 @@ func enrollAndAttach(server *childServer, request chat.AgentSessionRequest) (cha
 		return chat.AgentAttachment{}, err
 	}
 	return server.repository.ReattachAgentSession(context.Background(), request)
+}
+
+func healthJSON(t *testing.T, server *childServer) map[string]json.RawMessage {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	server.health(recorder, httptest.NewRequest(http.MethodGet, "/health", nil))
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(recorder.Body.Bytes(), &fields); err != nil {
+		t.Fatal(err)
+	}
+	return fields
+}
+
+// The idle fields are always present, as explicit nulls when unavailable.
+func TestHealthIdleFieldsAreExplicitNulls(t *testing.T) {
+	server, _, _, _ := newDrainTestServer(t)
+	server.gate = activity.New(activity.Config{StartupGrace: time.Hour, IdleTimeout: time.Hour})
+	server.gate.SetReady()
+	expect := func(fields map[string]json.RawMessage, name, want string) {
+		t.Helper()
+		got, ok := fields[name]
+		if !ok {
+			t.Fatalf("%s is missing", name)
+		}
+		if want == "set" {
+			if string(got) == "null" {
+				t.Fatalf("%s is null", name)
+			}
+			return
+		}
+		if string(got) != want {
+			t.Fatalf("%s = %s, want %s", name, got, want)
+		}
+	}
+	startup := healthJSON(t, server)
+	expect(startup, "phase", `"startup_grace"`)
+	expect(startup, "last_use_at", "null")
+	expect(startup, "idle_deadline_at", "set")
+	expect(startup, "work_holds", "null")
+
+	settle, err := server.gate.AdmitUse(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	settle.Done()
+	active := healthJSON(t, server)
+	expect(active, "phase", `"active"`)
+	expect(active, "last_use_at", "set")
+
+	server.gate.SetManual(true)
+	held := healthJSON(t, server)
+	expect(held, "phase", `"held"`)
+	expect(held, "idle_deadline_at", "null")
+
+	unavailable, err := json.Marshal(Status{State: "not_running"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(unavailable, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"phase", "last_use_at", "idle_deadline_at", "work_holds"} {
+		expect(fields, name, "null")
+	}
+}
+
+// A lapsed lease is not a release boundary: the executing input holds the
+// server until reconciliation commits its terminal transition.
+func TestExecutingInputHoldsPastLeaseExpiryUntilReconciled(t *testing.T) {
+	server, store, boot, operator := newDrainTestServerWithSessions(t, session.Config{
+		LeaseDuration: 150 * time.Millisecond, HeartbeatRecommendation: 50 * time.Millisecond, ReapInterval: time.Hour,
+	})
+	startRuntimeTestDelivery(t, server, boot, operator)
+	time.Sleep(200 * time.Millisecond) // Every lease lapses; the reaper has not run.
+	if server.checkIdle() {
+		t.Fatal("an expired but unreconciled executing input did not hold the server")
+	}
+	if _, err := server.repository.ReapExpiredSessions(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var executing int
+	if err := store.DB().QueryRow(`SELECT count(*) FROM delivery_inputs WHERE state = 'executing'`).Scan(&executing); err != nil {
+		t.Fatal(err)
+	}
+	waitIdleDeadline()
+	if executing != 0 || !server.checkIdle() {
+		t.Fatalf("after reconciliation: executing=%d draining=%t", executing, server.gate.Draining())
+	}
 }

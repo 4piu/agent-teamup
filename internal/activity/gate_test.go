@@ -361,3 +361,40 @@ func TestConcurrentAdmissionAndClose(t *testing.T) {
 		t.Fatalf("leaked state: inflight=%d reserved=%d mode=%d", gate.inflight, gate.reserved, gate.mode)
 	}
 }
+
+func TestCancelledContextIsNeverAdmitted(t *testing.T) {
+	gate, c := newGate(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := gate.AdmitUse(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("pre-cancelled use = %v", err)
+	}
+	if _, err := gate.Reserve(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("pre-cancelled reservation = %v", err)
+	}
+	snapshot := gate.Snapshot()
+	if snapshot.Phase != PhaseStartupGrace || !snapshot.LastUse.IsZero() {
+		t.Fatalf("a cancelled admission changed state: %+v", snapshot)
+	}
+	// Cancel while closing, then reopen: the woken caller must not be admitted.
+	c.advance(time.Minute)
+	closing, _ := gate.TryClose()
+	waitCtx, waitCancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := gate.Reserve(waitCtx)
+		done <- err
+	}()
+	time.Sleep(10 * time.Millisecond)
+	waitCancel()
+	closing.Decide(HoldCounts{ManagerWork: 1}, nil)
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel+reopen = %v", err)
+	}
+	gate.mu.Lock()
+	inflight, reserved := gate.inflight, gate.reserved
+	gate.mu.Unlock()
+	if inflight != 0 || reserved != 0 {
+		t.Fatalf("counts after cancellation: inflight=%d reserved=%d", inflight, reserved)
+	}
+}

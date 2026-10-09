@@ -59,9 +59,9 @@ type healthDocument struct {
 	InstanceNonce   string             `json:"instance_nonce"`
 	State           string             `json:"state"`
 	ManualHold      bool               `json:"manual_hold"`
-	Phase           string             `json:"phase"`
-	LastUseAt       string             `json:"last_use_at,omitempty"`
-	IdleDeadlineAt  string             `json:"idle_deadline_at,omitempty"`
+	Phase           *string            `json:"phase"`
+	LastUseAt       *string            `json:"last_use_at"`
+	IdleDeadlineAt  *string            `json:"idle_deadline_at"`
 	WorkHolds       *workHoldsDocument `json:"work_holds"`
 }
 
@@ -567,16 +567,13 @@ func (server *childServer) health(writer http.ResponseWriter, request *http.Requ
 	if server.gate != nil {
 		snapshot := server.gate.Snapshot()
 		document.ManualHold = snapshot.Manual
-		document.Phase = string(snapshot.Phase)
+		phase := string(snapshot.Phase)
 		if snapshot.Manual {
-			document.Phase = "held"
+			phase = "held"
 		}
-		if !snapshot.LastUse.IsZero() {
-			document.LastUseAt = snapshot.LastUse.UTC().Format(time.RFC3339Nano)
-		}
-		if !snapshot.Deadline.IsZero() {
-			document.IdleDeadlineAt = snapshot.Deadline.UTC().Format(time.RFC3339Nano)
-		}
+		document.Phase = &phase
+		document.LastUseAt = formatOptionalTime(snapshot.LastUse)
+		document.IdleDeadlineAt = formatOptionalTime(snapshot.Deadline)
 		if observation := snapshot.Observation; observation != nil {
 			document.WorkHolds = &workHoldsDocument{
 				ObservedAt:      observation.ObservedAt.UTC().Format(time.RFC3339Nano),
@@ -693,6 +690,14 @@ func (server *childServer) publishRuntime() {
 	if server.repository != nil && (state == "ready" || state == "stopping") {
 		_ = server.repository.SetLiveRuntime(state, idleGraceActive)
 	}
+}
+
+func formatOptionalTime(value time.Time) *string {
+	if value.IsZero() {
+		return nil
+	}
+	formatted := value.UTC().Format(time.RFC3339Nano)
+	return &formatted
 }
 
 // idleGraceActive reports whether the server can idle out: it has no manual

@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/activity"
+	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/storage"
 )
 
 // TestWorkHoldAcquisitionIDFixture pins the shared canonical encoding of an
@@ -17,6 +20,10 @@ import (
 func TestWorkHoldAcquisitionIDFixture(t *testing.T) {
 	sum := sha256.Sum256([]byte("cmd_process_acquire/7"))
 	id := "acq:" + hex.EncodeToString(sum[:])
+	// The shared literal both sides test against.
+	if id != "acq:4c7ffd43e53058fe6b6ddd56f1da8cdec0098eb51f25c84f430a1d9dc6f405e1" {
+		t.Fatalf("canonical acquisition id = %s", id)
+	}
 	if !workHoldIDPattern.MatchString(id) {
 		t.Fatalf("canonical acquisition id %s does not match", id)
 	}
@@ -166,5 +173,34 @@ func TestHoldCreatorWaitsWhileClosing(t *testing.T) {
 	closing.Decide(activity.HoldCounts{ManagerWork: 1}, nil)
 	if err := <-done; err != nil {
 		t.Fatalf("PUT after reopen = %v", err)
+	}
+}
+
+// A lapsed service lease is not a release boundary: the dispatched command
+// holds until reconciliation commits its terminal state.
+func TestDispatchedCommandHoldsPastLeaseExpiryUntilReconciled(t *testing.T) {
+	fixture, host, bootstrap := newServiceCommandFixture(t)
+	ctx := context.Background()
+	if _, err := host.SubmitServiceCommand(ctx, fixture.actor, bootstrap.ServiceID, SubmitServiceCommandRequest{
+		OperationID: "echo", OperationVersion: 1, Arguments: json.RawMessage(`{"value":"held"}`), IdempotencyKey: "held",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := fixture.repository.ClaimServiceCommand(ctx, bootstrap.Issued.Handle); err != nil || claimed == nil {
+		t.Fatalf("claim = %#v, %v", claimed, err)
+	}
+	counts, err := storage.ReadWorkHolds(ctx, fixture.store)
+	if err != nil || counts.CommandDispatch != 1 {
+		t.Fatalf("dispatched counts = %+v, %v", counts, err)
+	}
+	fixture.now = fixture.now.Add(session.DefaultLeaseDuration + time.Second)
+	if counts, err = storage.ReadWorkHolds(ctx, fixture.store); err != nil || counts.CommandDispatch != 1 {
+		t.Fatalf("an expired, unreconciled dispatch was released: %+v, %v", counts, err)
+	}
+	if err := fixture.repository.ReapExpiredServiceSessions(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if counts, err = storage.ReadWorkHolds(ctx, fixture.store); err != nil || counts.CommandDispatch != 0 {
+		t.Fatalf("reconciled dispatch still held: %+v, %v", counts, err)
 	}
 }
