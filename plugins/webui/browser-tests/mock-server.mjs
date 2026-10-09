@@ -18,6 +18,17 @@ const baselineSnapshot = {
   caller: {role: "operator", member_id: "human_self"}, live
 };
 let snapshot = structuredClone(baselineSnapshot);
+// coreDown models the room having stopped behind the Web UI proxy (S1): every
+// API request fails as the proxy reports it, and open streams end.
+let coreDown = false;
+function stopCore(runtimeState) {
+  coreDown = true;
+  for (const response of roomStreams) {
+    if (runtimeState) response.end(`event: live.runtime\ndata: ${JSON.stringify({state: runtimeState, idle_grace_active: true})}\n\n`);
+    else response.destroy();
+  }
+  roomStreams.clear();
+}
 let lastMessage;
 let deliveries = [];
 let loseNextMessageResponse = false;
@@ -72,10 +83,13 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
     publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; deliveries = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
-    loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map();
+    loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false;
     return json(response, {ok: true});
   }
   if (url.pathname === "/test/reject-next-channel-create" && request.method === "POST") { rejectNextChannelCreate = true; return json(response, {ok: true}); }
+  if (url.pathname === "/test/core-down" && request.method === "POST") { stopCore(); return json(response, {ok: true}); }
+  if (url.pathname === "/test/core-stopping" && request.method === "POST") { stopCore("stopping"); return json(response, {ok: true}); }
+  if (url.pathname === "/test/core-up" && request.method === "POST") { coreDown = false; return json(response, {ok: true}); }
   if (!url.pathname.startsWith(`${prefix}/`)) { response.writeHead(404, securityHeaders); return response.end(); }
   const path = `/${url.pathname.slice(prefix.length + 1)}`;
   if (request.method === "GET" && path === "/") return asset(response, "index.html", "text/html; charset=utf-8");
@@ -84,6 +98,9 @@ createServer(async (request, response) => {
   if (request.method === "POST" && path === "/bootstrap") return json(response, {csrf_token: "browser-test-csrf"});
   if (request.method === "GET" && path === "/browser-session") return json(response, {csrf_token: "browser-test-csrf"});
   if (request.method === "GET" && path === "/browser-presence") return events(request, response, "browser.presence", {});
+  if (coreDown && path.startsWith("/api/")) {
+    return json(response, {error: {code: "upstream_unavailable", message: "The project room did not return a response."}}, 502, {"X-Teamup-Proxy-Admission": "not-sent"});
+  }
   if (request.method === "GET" && path === "/api/v1/snapshot") return json(response, snapshot);
   if (request.method === "GET" && path === "/api/v1/messages") return json(response, {messages: [], has_more: false});
   if (request.method === "GET" && path === "/api/v1/deliveries") return json(response, {

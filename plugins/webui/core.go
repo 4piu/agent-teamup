@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -150,8 +151,9 @@ func (client *coreClient) close(ctx context.Context) error {
 	request.Header.Set(intentHeader, intentPassive)
 	response, err := client.httpClient.Do(request)
 	if err != nil {
-		// A room that stopped (it idles out while the tab is unused) took the
-		// session with it: there is nothing left to close.
+		// No listener at the core's endpoint: the room is unavailable there
+		// (it idles out while the tab is unused), and the session cannot be
+		// closed through it. That is a clean exit, not a failure.
 		if coreGone(err) {
 			return nil
 		}
@@ -232,9 +234,13 @@ func (client *coreClient) heartbeatLoop(ctx context.Context, interval time.Durat
 	}
 }
 
-// coreGone reports a dial failure: no server is listening, so nothing the
-// request named can exist there any more.
+// coreGone reports a dial failure that verifies no listener at the core's
+// Unix endpoint: the socket is absent or refuses connections. Cancellation,
+// timeouts, permission and resource errors are not proof and stay errors.
 func coreGone(err error) bool {
 	var dial *net.OpError
-	return errors.As(err, &dial) && dial.Op == "dial"
+	if !errors.As(err, &dial) || dial.Op != "dial" {
+		return false
+	}
+	return errors.Is(dial.Err, syscall.ECONNREFUSED) || errors.Is(dial.Err, syscall.ENOENT)
 }

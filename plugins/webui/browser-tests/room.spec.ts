@@ -440,3 +440,23 @@ test("late send receipt stays in its original channel and preserves a newer draf
   await expect(page.getByRole("textbox",{name:"Plain-text message"})).toHaveValue("Newer unsent draft");
   await expect(page.getByRole("article",{name:"Message from Local Boss"}).getByText("Original delayed send")).toHaveCount(0);
 });
+
+test("a stopped room shows the disconnected banner and reconnects when it returns", async ({page, request}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
+  await loadRoom(page);
+  await request.post("http://127.0.0.1:4179/test/core-down");
+  const banner = page.getByRole("status").filter({hasText: "Disconnected; the room may be stopped."});
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText("teamup server up");
+  await expect(page.getByText("The room stopped.")).toHaveCount(0);
+  await request.post("http://127.0.0.1:4179/test/core-up");
+  await expect(page.locator('.connection[data-state="connected"]')).toBeVisible({timeout: 15_000});
+  await expect(banner).toHaveCount(0);
+});
+
+test("an observed stop says the room stopped", async ({page, request}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
+  await loadRoom(page);
+  await request.post("http://127.0.0.1:4179/test/core-stopping");
+  await expect(page.getByRole("status").filter({hasText: "The room stopped."})).toBeVisible();
+});

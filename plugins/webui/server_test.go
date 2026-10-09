@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -888,5 +890,38 @@ func TestCoreClientIntentAndGoneServerClose(t *testing.T) {
 	_ = os.Remove(fixture.socketPath)
 	if err := client.close(ctx); err != nil {
 		t.Fatalf("close after the room stopped = %v", err)
+	}
+}
+
+func TestCoreGoneOnlyForVerifiedAbsence(t *testing.T) {
+	dial := func(err error) error { return &net.OpError{Op: "dial", Net: "unix", Err: err} }
+	for name, err := range map[string]error{
+		"refused": dial(syscall.ECONNREFUSED),
+		"absent":  dial(&os.SyscallError{Syscall: "connect", Err: syscall.ENOENT}),
+	} {
+		if !coreGone(err) {
+			t.Errorf("%s was not treated as absence", name)
+		}
+	}
+	for name, err := range map[string]error{
+		"permission": dial(syscall.EACCES),
+		"timeout":    dial(context.DeadlineExceeded),
+		"cancelled":  dial(context.Canceled),
+		"resources":  dial(syscall.EMFILE),
+		"read":       &net.OpError{Op: "read", Net: "unix", Err: syscall.ECONNREFUSED},
+		"plain":      errors.New("refused"),
+	} {
+		if coreGone(err) {
+			t.Errorf("%s was treated as proof of absence", name)
+		}
+	}
+	// close keeps a non-absence dial failure as an error.
+	client := newCoreClient("unused")
+	client.handle = testCoreHandle
+	client.httpClient.Transport = &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		return nil, dial(syscall.EACCES)
+	}}
+	if err := client.close(context.Background()); err == nil {
+		t.Fatal("a permission failure on close was treated as a clean close")
 	}
 }
