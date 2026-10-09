@@ -31,8 +31,30 @@ project and leaves an existing project's preference alone. It creates one
 durable project identity and `.teamup/.gitignore`; runtime configuration is
 created when the selected core first needs it. First server startup creates
 the room, owner, and `global` channel. On-demand mode is persistent project
-configuration: a connector or human chat command may start the server, and it stops
-after its last human or agent session leaves and the idle grace period expires.
+configuration. Only use starts the server: an agent's Teamup tool call, a human
+chat command, a Web UI action or `teamup server ensure`. A connector's heartbeat,
+status report or event stream never starts it. The server stops itself once
+nothing has used it for `idle_timeout_ms` (10 minutes by default), unless work
+it owns is still in progress:
+- a delivery being handed to an agent;
+- a dispatched plugin command;
+- a pending worker removal;
+- a worker the session manager owns.
+
+`teamup server status` shows the phase, the last use, the idle deadline and the
+work it last found in progress.
+
+Change the timeout with `teamup server idle-timeout 30m`; it applies when the
+server next starts. A server that was started but never used stops after 30
+seconds.
+
+When the server is gone, each connector stays attached to its conversation but
+goes **dormant**. Every `dormant_probe_interval_ms` (2 seconds by default;
+`teamup server probe-interval`) it looks for the server without starting it,
+and reattaches as the same member when one appears. Messages sent meanwhile
+stay in the durable inbox and are pushed after the reattach. A connector stays
+dormant if the room dismissed its member, or another conversation holds the
+member's pin.
 
 The underlying `teamup init` command alone creates the binding and ignore
 file; it does not install a core or start the server. If you change your mind,
@@ -51,7 +73,7 @@ Do not delete `.teamup` with commands such as `git clean -fdx`: the binding
 reconnects this workspace
 to its existing room data.
 
-For a server that must remain reachable while every member is offline, use a
+For a server that must stay up whether or not anything uses it, use a
 runtime-only manual hold instead:
 
 ```sh
@@ -109,8 +131,8 @@ different room, such as a nested project with its own `.teamup`; install that
 project's connector separately. Codex checks the launch directory recorded at
 install, not the thread's current workspace, so install the Codex connector
 again in each separate checkout. If installation reports that a running server
-needs a restart, stop it cleanly with `teamup server down`; the next connector
-or chat request starts it again when on-demand mode is on.
+needs a restart, stop it cleanly with `teamup server down`; the next Teamup use
+starts it again when on-demand mode is on.
 
 After upgrading Teamup, run each installed connector's install command again
 and reload or resume the harness. If a connector still offers a removed tool,
@@ -310,7 +332,10 @@ the first-party bridge still needs to finish clearing its local copy.
 ```
 
 `server down` does not change the on-demand setting, kill BYOC harnesses, or
-delete native conversations or durable room history. Uninstall only connectors
+delete native conversations or durable room history. It overrides work in
+progress, and it stays down until the next Teamup use (with on-demand on) or the
+next `teamup server up`. Connector heartbeats do not restart it; the command's
+output says what will. Uninstall only connectors
 you actually installed; it removes Teamup-owned project bootstrap, not harness
 history.
 

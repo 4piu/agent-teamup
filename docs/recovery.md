@@ -31,7 +31,10 @@ If on-demand startup is enabled:
 teamup server ensure
 ```
 
-If disabled, or the server must stay online while no members are connected:
+`teamup server ensure` also records one use, so the server starts its normal
+idle timeout rather than the 30-second grace for an unused server.
+
+If disabled, or the server must stay up whether or not anything uses it:
 
 ```sh
 teamup server up -d

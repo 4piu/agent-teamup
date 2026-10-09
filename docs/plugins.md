@@ -105,6 +105,13 @@ lost, the UI keeps that exact submitted draft for an explicit retry; it does
 not resubmit automatically or reuse its request identity for a different
 draft.
 
+Only the Web UI's actions count as use of the room: sending, dismissing,
+changing settings, pausing. Viewing, scrolling history and the live stream do
+not. So an open but unused tab does not keep the server up. When the server
+stops, the tab cannot start it again. It shows "disconnected; the room may be
+stopped" with the command to start it (`teamup server up`, or open the Web UI
+again). It says "stopped" only after it saw an explicit stop.
+
 ## Session manager
 
 The [harness support matrix](harness-support.md) gives tested versions
