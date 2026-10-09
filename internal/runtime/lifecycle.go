@@ -862,8 +862,8 @@ func selectedIdleGrace() time.Duration {
 	return DefaultIdleGrace
 }
 
-// SetFixturePresence changes the test-only presence demand signal.
-func SetFixturePresence(ctx context.Context, start string, active bool) error {
+// SetFixtureHold sets or clears the test-only work hold.
+func SetFixtureHold(ctx context.Context, start string, active bool) error {
 	resolved, err := resolve(ctx, start)
 	if err != nil {
 		return err
@@ -876,7 +876,7 @@ func SetFixturePresence(ctx context.Context, start string, active bool) error {
 	if descriptor == nil {
 		return errors.New("server is not running")
 	}
-	return postControl(ctx, descriptor.SocketPath, "/_test/presence?active="+boolWord(active), false)
+	return postControl(ctx, descriptor.SocketPath, "/_test/hold?active="+boolWord(active), false)
 }
 
 func inspectDescriptorLockedWithoutLock(ctx context.Context, resolved resolvedProject) (Status, *localruntime.Descriptor, error) {

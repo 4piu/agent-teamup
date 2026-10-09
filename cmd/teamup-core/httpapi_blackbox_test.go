@@ -51,6 +51,28 @@ func (client *externalAPIClient) joinAndBootstrap(t *testing.T, body string) (in
 	return client.request(t, http.MethodPost, "/v1/sessions/agent", body, "", nil)
 }
 
+// tryRequest is request without failing the test on a transport error, for
+// requests that may race a server shutting down.
+func (client *externalAPIClient) tryRequest(method, path, body, handle string, headers map[string]string) (int, error) {
+	request, err := http.NewRequest(method, "http://teamup.local"+path, strings.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	if handle != "" {
+		request.Header.Set("Authorization", "TeamupSession "+handle)
+	}
+	for name, value := range headers {
+		request.Header.Set(name, value)
+	}
+	response, err := client.http.Do(request)
+	if err != nil {
+		return 0, err
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, response.Body)
+	return response.StatusCode, nil
+}
+
 func (client *externalAPIClient) request(t *testing.T, method, path, body, handle string, headers map[string]string) (int, []byte) {
 	t.Helper()
 	request, err := http.NewRequest(method, "http://teamup.local"+path, strings.NewReader(body))
@@ -79,13 +101,15 @@ func (client *externalAPIClient) request(t *testing.T, method, path, body, handl
 }
 
 type externalRuntimeStatus struct {
-	ProjectID      string `json:"project_id"`
-	State          string `json:"state"`
-	PID            int    `json:"pid"`
-	SocketPath     string `json:"socket_path"`
-	OnDemand       bool   `json:"on_demand"`
-	ManualHold     bool   `json:"manual_hold"`
+	ProjectID  string `json:"project_id"`
+	State      string `json:"state"`
+	PID        int    `json:"pid"`
+	SocketPath string `json:"socket_path"`
+	OnDemand   bool   `json:"on_demand"`
+	ManualHold bool   `json:"manual_hold"`
+	// PresenceDemand was removed from status in S1; it always decodes false.
 	PresenceDemand bool   `json:"presence_demand"`
+	Phase          string `json:"phase"`
 }
 
 func externalStatus(t *testing.T, harness *runtimeHarness, project string) externalRuntimeStatus {
@@ -333,16 +357,20 @@ func TestHTTPAPIExternalBlackBox(t *testing.T) {
 	}
 	demandClient := newExternalAPIClient(demandStatus.SocketPath)
 	demandHandle, _ := externalOperator(t, demandClient, true)
-	time.Sleep(3 * 200 * time.Millisecond)
-	stillRunning := externalStatus(t, harness, onDemand)
-	if !stillRunning.PresenceDemand {
-		t.Fatalf("attached session did not hold presence demand: %#v", stillRunning)
+	// S1: an attached session is presence, not use. While it stays open and
+	// only heartbeats, the server still idles out after the idle timeout.
+	passive := map[string]string{"Teamup-Intent": "passive"}
+	stopped := false
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if output, err := harness.run(onDemand, nil, "server", "status"); err == nil && statusField(output, "State") == "not_running" {
+			stopped = true
+			break
+		}
+		_, _ = demandClient.tryRequest(http.MethodPost, "/v1/session:heartbeat", "", demandHandle, passive)
 	}
-	code, _ = demandClient.request(t, http.MethodDelete, "/v1/session", "", demandHandle, nil)
-	if code != http.StatusNoContent {
-		t.Fatalf("close demand session status=%d", code)
+	if !stopped {
+		t.Fatal("an attached, heartbeating session kept an unused server up")
 	}
-	waitForState(t, harness, onDemand, "not_running")
 }
 
 func externalReadSSE(t *testing.T, reader *bufio.Reader) string {

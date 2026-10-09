@@ -314,6 +314,7 @@ func (server *Server) intent(next http.Handler) http.Handler {
 		if events {
 			intent = activity.IntentPassive
 		}
+		finalizing := drainFinalizingRoute(request)
 		switch {
 		case len(values) == 0:
 		case len(values) == 1 && (values[0] == activity.IntentUse || values[0] == activity.IntentPassive):
@@ -330,7 +331,7 @@ func (server *Server) intent(next http.Handler) http.Handler {
 			writeIntentError(writer, "activity is always a use")
 			return
 		}
-		if intent == activity.IntentUse && server.gate != nil {
+		if intent == activity.IntentUse && server.gate != nil && !finalizing {
 			settle, err := server.gate.AdmitUse(request.Context())
 			if errors.Is(err, activity.ErrDraining) {
 				writeError(writer, apiError{Status: http.StatusServiceUnavailable, Code: "not_admitted_draining", Message: "server is draining; the request was not admitted", Details: map[string]any{}})
@@ -343,6 +344,26 @@ func (server *Server) intent(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(writer, request)
 	})
+}
+
+// drainFinalizingRoute reports the routes that settle or maintain existing
+// work, which the repository still serves during drain: heartbeats, status
+// reports, session close, delivery-input finish and command result reports.
+// They are never a use, whatever the header says, so the gate never refuses
+// them and they never keep the server up.
+func drainFinalizingRoute(request *http.Request) bool {
+	path := request.URL.Path
+	switch request.Method {
+	case http.MethodPost:
+		return path == "/v1/session:heartbeat" ||
+			(strings.HasPrefix(path, "/v1/delivery-inputs/") && strings.HasSuffix(path, ":finish")) ||
+			(strings.HasPrefix(path, "/v1/service-commands/") && strings.HasSuffix(path, ":report-result"))
+	case http.MethodPut:
+		return path == "/v1/session/agent-status"
+	case http.MethodDelete:
+		return path == "/v1/session"
+	}
+	return false
 }
 
 func writeIntentError(writer http.ResponseWriter, message string) {

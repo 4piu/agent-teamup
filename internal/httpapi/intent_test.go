@@ -173,3 +173,27 @@ func TestInvalidSessionUseCountsButGrantsNothing(t *testing.T) {
 		t.Fatal("an admitted use attempt did not count")
 	}
 }
+
+func TestFinalizingRoutesAreNeverAUse(t *testing.T) {
+	fixture, gate := gatedFixture(t)
+	operator, _ := bootstrapOperator(t, fixture, true)
+	before := gate.Snapshot().LastUse
+	time.Sleep(2 * time.Millisecond)
+	// No header and an explicit use header: both stay passive here.
+	for _, headers := range []map[string]string{nil, {activity.IntentHeader: activity.IntentUse}} {
+		if response := fixture.request(http.MethodPost, "/v1/session:heartbeat", "", operator, headers); response.Code != http.StatusOK {
+			t.Fatalf("heartbeat: %d %s", response.Code, response.Body)
+		}
+	}
+	if got := gate.Snapshot().LastUse; !got.Equal(before) {
+		t.Fatal("a heartbeat counted as a use")
+	}
+	closing, ok := gate.TryClose()
+	if !ok || !closing.Decide(activity.HoldCounts{}, nil) {
+		t.Fatal("gate did not drain")
+	}
+	if response := fixture.request(http.MethodPost, "/v1/session:heartbeat", "", operator, nil); response.Code == http.StatusServiceUnavailable &&
+		errorCode(t, response) == "not_admitted_draining" {
+		t.Fatal("the gate refused a heartbeat during drain")
+	}
+}

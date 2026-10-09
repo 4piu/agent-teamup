@@ -781,8 +781,13 @@ func TestR6ProjectPluginEnablementCheckpoint(t *testing.T) {
 		t.Fatalf("fixture did not receive its explicit config path: data=%q err=%v", data, err)
 	}
 	runtimeStatus := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
-	if runtimeStatus["presence_demand"] != false {
-		t.Fatalf("service process created room presence demand: %#v", runtimeStatus)
+	// S1: presence no longer exists as server demand. A running service holds
+	// the server only through explicit work holds, and it has none here.
+	if _, ok := runtimeStatus["presence_demand"]; ok || runtimeStatus["manual_hold"] != false {
+		t.Fatalf("service process changed server demand: %#v", runtimeStatus)
+	}
+	if holds, ok := runtimeStatus["work_holds"].(map[string]any); ok && holds["manager_work"] != float64(0) {
+		t.Fatalf("service process left a work hold: %#v", runtimeStatus)
 	}
 
 	operationsResult := decodeObject(t, harness.run(t, project, "service", "operations", "fixture.service", "--json"))

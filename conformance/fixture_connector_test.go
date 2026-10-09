@@ -56,6 +56,7 @@ func newConformanceHarness(t *testing.T) *conformanceHarness {
 		// conformance client never calls /_test or hidden CLI commands.
 		"TEAMUP_ENABLE_TEST_COMMANDS=1",
 		"TEAMUP_TEST_IDLE_GRACE=2s",
+		"TEAMUP_TEST_IDLE_TIMEOUT=2s",
 		"TEAMUP_TEST_EFFECT_DRAIN=500ms",
 		"TEAMUP_TEST_SHUTDOWN_BUDGET=1200ms",
 	)

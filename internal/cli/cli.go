@@ -835,11 +835,11 @@ func runTestCommand(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stdout, args[1])
 		return ExitOK
 	}
-	if len(args) == 2 && args[0] == "presence" && (args[1] == "on" || args[1] == "off") {
-		if err := runtimecore.SetFixturePresence(context.Background(), "", args[1] == "on"); err != nil {
-			return commandError(stderr, "set fixture presence", err)
+	if len(args) == 2 && args[0] == "hold" && (args[1] == "on" || args[1] == "off") {
+		if err := runtimecore.SetFixtureHold(context.Background(), "", args[1] == "on"); err != nil {
+			return commandError(stderr, "set fixture hold", err)
 		}
-		_, _ = fmt.Fprintf(stdout, "Fixture presence: %s\n", args[1])
+		_, _ = fmt.Fprintf(stdout, "Fixture hold: %s\n", args[1])
 		return ExitOK
 	}
 	return usageError(stderr, "invalid test command")

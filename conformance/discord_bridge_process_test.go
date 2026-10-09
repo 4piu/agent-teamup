@@ -534,7 +534,7 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 		t.Fatalf("Discord bridge created human presence status=%d member=%#v", status, member)
 	}
 	runtimeStatus := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
-	if runtimeStatus["presence_demand"] != false || runtimeStatus["manual_hold"] != true {
+	if _, ok := runtimeStatus["presence_demand"]; ok || runtimeStatus["manual_hold"] != true {
 		t.Fatalf("Discord bridge created idle demand: %#v", runtimeStatus)
 	}
 
@@ -957,6 +957,7 @@ func TestR7DDiscordBridgeOnDemandDoesNotHoldServer(t *testing.T) {
 	}
 	harness := newConformanceHarness(t)
 	harness.env = replaceEnvironment(harness.env, "TEAMUP_TEST_IDLE_GRACE=1200ms")
+	harness.env = replaceEnvironment(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=1200ms")
 	project := harness.project(t, "discord-on-demand")
 	pluginDirectory := filepath.Join(harness.root, "discord-on-demand-plugin")
 	activeConfig := filepath.Join(project, ".teamup", "plugin-config", "teamup.discord-bridge", "active")
@@ -1002,7 +1003,7 @@ func TestR7DDiscordBridgeOnDemandDoesNotHoldServer(t *testing.T) {
 	waitServiceAvailability(t, api, operator, serviceID, "ready")
 
 	status := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
-	if status["manual_hold"] != false || status["presence_demand"] != false || status["state"] != "idle_grace" {
+	if status["manual_hold"] != false || status["state"] != "running" || status["phase"] == "held" {
 		t.Fatalf("on-demand bridge unexpectedly held server: %#v", status)
 	}
 	deadline := time.Now().Add(5 * time.Second)

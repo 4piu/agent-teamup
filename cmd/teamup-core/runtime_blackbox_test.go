@@ -340,13 +340,13 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	}
 	harness.mustRun(t, onDemand, "server", "on-demand", "on")
 	harness.mustRun(t, onDemand, "server", "ensure")
-	harness.mustRun(t, onDemand, "__test", "presence", "on")
+	harness.mustRun(t, onDemand, "__test", "hold", "on")
 	time.Sleep(350 * time.Millisecond)
-	presentStatus := harness.mustRun(t, onDemand, "server", "status")
-	if statusField(presentStatus, "State") == "not_running" {
-		t.Fatal("presence did not cancel idle shutdown")
+	heldStatus := harness.mustRun(t, onDemand, "server", "status")
+	if statusField(heldStatus, "State") == "not_running" {
+		t.Fatal("a work hold did not keep the server up")
 	}
-	harness.mustRun(t, onDemand, "__test", "presence", "off")
+	harness.mustRun(t, onDemand, "__test", "hold", "off")
 	waitForState(t, harness, onDemand, "not_running")
 
 	foreground := harness.newProject(t, "foreground")
@@ -429,16 +429,16 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 		timerRace := harness.newProject(t, fmt.Sprintf("timer-race-%d", attempt))
 		// Leave enough scheduling margin for race-instrumented subprocesses. The
 		// second wait still crosses the configured idle deadline, proving that a
-		// presence update cancels (or makes harmless) the old timer event.
+		// hold found by the drain check keeps the server up.
 		if output, err := harness.run(timerRace, []string{"TEAMUP_TEST_IDLE_GRACE=300ms"}, "server", "ensure"); err != nil {
 			t.Fatalf("start timer-race server: %v\n%s", err, output)
 		}
 		time.Sleep(150 * time.Millisecond)
-		harness.mustRun(t, timerRace, "__test", "presence", "on")
+		harness.mustRun(t, timerRace, "__test", "hold", "on")
 		time.Sleep(200 * time.Millisecond)
 		status := harness.mustRun(t, timerRace, "server", "status")
 		if statusField(status, "State") == "not_running" {
-			t.Fatal("queued idle event beat newly active presence")
+			t.Fatal("idle drain beat a work hold")
 		}
 		harness.mustRun(t, timerRace, "server", "down")
 	}
@@ -590,6 +590,7 @@ func newRuntimeHarness(t *testing.T) *runtimeHarness {
 		"XDG_RUNTIME_DIR="+runtimeDirectory,
 		"TEAMUP_ENABLE_TEST_COMMANDS=1",
 		"TEAMUP_TEST_IDLE_GRACE=200ms",
+		"TEAMUP_TEST_IDLE_TIMEOUT=200ms",
 	)
 	for _, value := range env {
 		parts := strings.SplitN(value, "=", 2)
