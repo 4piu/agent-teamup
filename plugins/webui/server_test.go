@@ -37,6 +37,14 @@ type coreFixture struct {
 	dropNextMessageResponse atomic.Bool
 	messageMu               sync.Mutex
 	messageBodies           map[string]string
+	intentMu                sync.Mutex
+	intents                 []string // "METHOD path intent", in arrival order
+}
+
+func (fixture *coreFixture) recordedIntents() []string {
+	fixture.intentMu.Lock()
+	defer fixture.intentMu.Unlock()
+	return append([]string(nil), fixture.intents...)
 }
 
 func newCoreFixture(t *testing.T) *coreFixture {
@@ -57,6 +65,9 @@ func newCoreFixture(t *testing.T) *coreFixture {
 }
 
 func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Request) {
+	fixture.intentMu.Lock()
+	fixture.intents = append(fixture.intents, request.Method+" "+request.URL.Path+" "+strings.Join(request.Header.Values(intentHeader), ","))
+	fixture.intentMu.Unlock()
 	switch {
 	case request.Method == http.MethodPost && request.URL.Path == "/v1/sessions/operator":
 		data, _ := io.ReadAll(request.Body)
@@ -148,7 +159,7 @@ func TestCoreClientRebootstrapsAfterProcessLocalSessionRejection(t *testing.T) {
 	}
 
 	fixture.rejectAuth.Store(true)
-	response, err := client.authorizedRequest(ctx, http.MethodGet, "/v1/snapshot", nil, nil)
+	response, err := client.authorizedRequest(ctx, http.MethodGet, "/v1/snapshot", nil, nil, intentPassive)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +169,7 @@ func TestCoreClientRebootstrapsAfterProcessLocalSessionRejection(t *testing.T) {
 	}
 
 	fixture.rejectAuth.Store(false)
-	response, err = client.authorizedRequest(ctx, http.MethodGet, "/v1/snapshot", nil, nil)
+	response, err = client.authorizedRequest(ctx, http.MethodGet, "/v1/snapshot", nil, nil, intentPassive)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -831,5 +842,51 @@ func TestMainPackageBuildInputsRemainCredentialFree(t *testing.T) {
 		if bytes.Contains(data, []byte(private)) {
 			t.Fatalf("browser asset contains private term %q", private)
 		}
+	}
+}
+
+func TestCoreClientIntentAndGoneServerClose(t *testing.T) {
+	fixture := newCoreFixture(t)
+	client := newCoreClient(fixture.socketPath)
+	client.httpClient.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", fixture.socketPath)
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := client.bootstrapOperator(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.heartbeat(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// A passive read after a 401 bootstraps again as passive.
+	fixture.rejectAuth.Store(true)
+	response, err := client.authorizedRequest(ctx, http.MethodGet, "/v1/snapshot", nil, nil, intentPassive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	fixture.rejectAuth.Store(false)
+	response, err = client.authorizedRequest(ctx, http.MethodGet, "/v1/snapshot", nil, nil, intentPassive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	want := []string{
+		"POST /v1/sessions/operator use",
+		"POST /v1/session:heartbeat passive",
+		"GET /v1/snapshot passive",
+		"POST /v1/sessions/operator passive",
+		"GET /v1/snapshot passive",
+	}
+	if got := fixture.recordedIntents(); strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("intents =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	// The room stops while the tab is open: closing finds nothing to close.
+	_ = fixture.server.Close()
+	_ = fixture.listener.Close()
+	_ = os.Remove(fixture.socketPath)
+	if err := client.close(ctx); err != nil {
+		t.Fatalf("close after the room stopped = %v", err)
 	}
 }

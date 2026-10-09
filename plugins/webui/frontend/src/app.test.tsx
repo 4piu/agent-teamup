@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {App} from "./app";
+import {App, disconnectedNotice} from "./app";
 import {RoomAdministration} from "./admin-ui";
 import type {RoomController} from "./state";
 import type {RoomView} from "./types";
@@ -81,5 +81,18 @@ describe("room shell", () => {
       expect(markup).not.toContain("Importance");
       expect(markup).not.toContain("inbox history only");
     }
+  });
+
+  it("says the room may be stopped, and stopped only after an explicit stop", () => {
+    const base: RoomView = {connection: "connected", messages: [], deliveries: {}, hasMore: false, loadingOlder: false};
+    expect(disconnectedNotice(base)).toBeUndefined();
+    expect(disconnectedNotice({...base, connection: "reconnecting"})).toBeUndefined();
+    const lost = disconnectedNotice({...base, connection: "disconnected"});
+    expect(lost).toContain("Disconnected; the room may be stopped.");
+    expect(lost).toContain("teamup server up");
+    const ready = {members: [], runtime: {state: "ready", idle_grace_active: true}};
+    expect(disconnectedNotice({...base, connection: "disconnected", live: ready})).toContain("may be stopped");
+    const stopping = {members: [], runtime: {state: "stopping", idle_grace_active: true}};
+    expect(disconnectedNotice({...base, connection: "disconnected", live: stopping})).toMatch(/^The room stopped\./);
   });
 });

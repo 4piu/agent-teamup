@@ -13,6 +13,16 @@ import (
 	"time"
 )
 
+// The intent header; these literals mirror internal/activity in the core. A
+// human action (opening the Web UI, a browser write) is a use. Viewing,
+// polling, the event stream and the heartbeat are passive, so an open but
+// unused tab never keeps the room up.
+const (
+	intentHeader  = "Teamup-Intent"
+	intentUse     = "use"
+	intentPassive = "passive"
+)
+
 const (
 	teamupAuthorizationScheme = "TeamupSession"
 	maximumCoreResponseBytes  = 8 << 20
@@ -67,13 +77,17 @@ func (client *coreClient) observeSnapshot(data []byte) {
 	client.sendWait = time.Duration(snapshot.SendWaitMilliseconds) * time.Millisecond
 }
 
+// bootstrapOperator opens the session when a human launches the Web UI, which
+// is a use.
 func (client *coreClient) bootstrapOperator(ctx context.Context) error {
 	client.mu.Lock()
 	defer client.mu.Unlock()
-	return client.bootstrapOperatorLocked(ctx)
+	return client.bootstrapOperatorLocked(ctx, intentUse)
 }
 
-func (client *coreClient) bootstrapOperatorLocked(ctx context.Context) error {
+// bootstrapOperatorLocked inherits the intent of the request that needs the
+// session, so a passive read never bootstraps as a use.
+func (client *coreClient) bootstrapOperatorLocked(ctx context.Context, intent string) error {
 	if client.closed {
 		return errors.New("Teamup operator client is closed")
 	}
@@ -85,6 +99,7 @@ func (client *coreClient) bootstrapOperatorLocked(ctx context.Context) error {
 		return err
 	}
 	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set(intentHeader, intent)
 	response, err := client.httpClient.Do(request)
 	if err != nil {
 		return fmt.Errorf("open Teamup operator session: %w", err)
@@ -106,7 +121,7 @@ func (client *coreClient) bootstrapOperatorLocked(ctx context.Context) error {
 }
 
 func (client *coreClient) heartbeat(ctx context.Context) error {
-	response, err := client.authorizedRequest(ctx, http.MethodPost, "/v1/session:heartbeat", nil, nil)
+	response, err := client.authorizedRequest(ctx, http.MethodPost, "/v1/session:heartbeat", nil, nil, intentPassive)
 	if err != nil {
 		return err
 	}
@@ -132,8 +147,14 @@ func (client *coreClient) close(ctx context.Context) error {
 		return err
 	}
 	request.Header.Set("Authorization", teamupAuthorizationScheme+" "+handle)
+	request.Header.Set(intentHeader, intentPassive)
 	response, err := client.httpClient.Do(request)
 	if err != nil {
+		// A room that stopped (it idles out while the tab is unused) took the
+		// session with it: there is nothing left to close.
+		if coreGone(err) {
+			return nil
+		}
 		return err
 	}
 	defer response.Body.Close()
@@ -144,8 +165,8 @@ func (client *coreClient) close(ctx context.Context) error {
 	return nil
 }
 
-func (client *coreClient) authorizedRequest(ctx context.Context, method, path string, body io.Reader, headers http.Header) (*http.Response, error) {
-	handle, err := client.operatorHandle(ctx)
+func (client *coreClient) authorizedRequest(ctx context.Context, method, path string, body io.Reader, headers http.Header, intent string) (*http.Response, error) {
+	handle, err := client.operatorHandle(ctx, intent)
 	if err != nil {
 		return nil, &coreRequestError{cause: err}
 	}
@@ -154,6 +175,7 @@ func (client *coreClient) authorizedRequest(ctx context.Context, method, path st
 		return nil, &coreRequestError{cause: err}
 	}
 	request.Header.Set("Authorization", teamupAuthorizationScheme+" "+handle)
+	request.Header.Set(intentHeader, intent)
 	for key, values := range headers {
 		for _, value := range values {
 			request.Header.Add(key, value)
@@ -173,14 +195,14 @@ func (client *coreClient) authorizedRequest(ctx context.Context, method, path st
 	return response, nil
 }
 
-func (client *coreClient) operatorHandle(ctx context.Context) (string, error) {
+func (client *coreClient) operatorHandle(ctx context.Context, intent string) (string, error) {
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	if client.closed {
 		return "", errors.New("Teamup operator client is closed")
 	}
 	if client.handle == "" {
-		if err := client.bootstrapOperatorLocked(ctx); err != nil {
+		if err := client.bootstrapOperatorLocked(ctx, intent); err != nil {
 			return "", err
 		}
 	}
@@ -208,4 +230,11 @@ func (client *coreClient) heartbeatLoop(ctx context.Context, interval time.Durat
 			cancel()
 		}
 	}
+}
+
+// coreGone reports a dial failure: no server is listening, so nothing the
+// request named can exist there any more.
+func coreGone(err error) bool {
+	var dial *net.OpError
+	return errors.As(err, &dial) && dial.Op == "dial"
 }

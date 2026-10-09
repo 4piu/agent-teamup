@@ -352,7 +352,13 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 		upstreamContext, cancel = context.WithTimeout(upstreamContext, launcher.core.sendRequestBudget())
 		defer cancel()
 	}
-	response, err := launcher.core.authorizedRequest(upstreamContext, request.Method, upstreamPath, request.Body, headers)
+	// A browser read, the poll and the event stream are passive; a write is a
+	// human action and a use.
+	intent := intentUse
+	if request.Method == http.MethodGet || request.Method == http.MethodHead {
+		intent = intentPassive
+	}
+	response, err := launcher.core.authorizedRequest(upstreamContext, request.Method, upstreamPath, request.Body, headers, intent)
 	if err != nil {
 		var requestError *coreRequestError
 		outcome := "unknown"

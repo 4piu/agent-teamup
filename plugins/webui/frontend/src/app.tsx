@@ -135,6 +135,7 @@ export function App({controller}: AppProps) {
     </nav>
 
     <main className="conversation" id="main-content">
+      {disconnectedNotice(room) && <div className="notice warning" role="status">{disconnectedNotice(room)}</div>}
       {room.error && <div className="notice error" role="alert"><strong>Connection issue</strong><span>{room.error}</span></div>}
       {Object.entries(room.messageSubmissions ?? {}).filter(([channelID]) => channelID !== selected?.id).map(([channelID,pending]) =>
         <div key={channelID} className="notice warning" role="status"><p>Original send in # {snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? channelID}: {pending.message}</p>
@@ -367,6 +368,18 @@ function MemberControls({member,room,controller}: {member:Member;room:RoomView;c
     {result && <p role="status">Cleared {result.cancelled_count}: {result.cancelled_delivery_ids.join(", ") || "none"}. Excluded executing: {result.excluded_executing_count}. Native-accepted input is excluded.{result.idempotency_replayed ? " Original clear replayed." : ""}</p>}
     {error && <p role="alert">{error}</p>}
   </details>;
+}
+
+const reopenHint = "Start it with `teamup server up`, or open the Web UI again.";
+
+// disconnectedNotice explains a lost connection. An unused room stops itself,
+// and an open tab cannot start it again. A closed stream or a failed proxy does
+// not prove the room stopped, so "stopped" is said only after an explicit stop
+// was observed on the live runtime.
+export function disconnectedNotice(room: RoomView): string | undefined {
+  if (room.connection !== "disconnected") return undefined;
+  if (room.live?.runtime.state === "stopping") return `The room stopped. ${reopenHint}`;
+  return `Disconnected; the room may be stopped. ${reopenHint}`;
 }
 
 function connectionLabel(state: RoomView["connection"]): string {

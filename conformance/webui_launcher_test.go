@@ -273,6 +273,23 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		t.Fatalf("decode second snapshot: %v body=%s", err, secondSnapshotBody)
 	}
 	presence := openWebUIPresence(t, secondClient, secondBase, secondOrigin)
+
+	// S1 D2: the room stops while this tab is open (here by an explicit down;
+	// an unused room idles out the same way). Browser reads then fail through
+	// the proxy, which is the disconnected path the page shows, and neither
+	// those reads nor the launcher's passive heartbeat start the room again.
+	harness.run(t, project, "server", "down")
+	stoppedRead := webUIRequest(t, secondClient, http.MethodGet, secondBase+"/api/v1/snapshot", "", nil, nil)
+	stoppedBody := readWebUIBody(t, stoppedRead)
+	if stoppedRead.StatusCode != http.StatusBadGateway || !bytes.Contains(stoppedBody, []byte("upstream_unavailable")) {
+		t.Fatalf("read against a stopped room status=%d body=%s", stoppedRead.StatusCode, stoppedBody)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if stopped := decodeObject(t, harness.run(t, project, "server", "status", "--json")); stopped["state"] != "not_running" {
+		t.Fatalf("an open Web UI restarted the stopped room: %#v", stopped)
+	}
+
+	// The launcher still exits cleanly: the session went away with the room.
 	if err := terminated.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
