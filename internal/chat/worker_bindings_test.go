@@ -213,3 +213,40 @@ func TestManagedAttachmentRequiresTheBindingsCurrentIncarnation(t *testing.T) {
 		t.Fatalf("attach under a stale binding incarnation = %v", err)
 	}
 }
+
+// The claim reports the epoch the binding captured, so the manager can confirm
+// that exact incarnation later; inspect resolves only the live row.
+func TestControlOwnerResultsCarryTheMemberEpoch(t *testing.T) {
+	room := newRoomFixture(t)
+	manager := installManagedServiceFixture(t, room)
+	subject := AgentSubject{Namespace: "codex", Value: "epoch-thread"}
+	if _, err := registerNew(room, manager, "binding-epoch", "spawn", "cmd-epoch", nil); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := room.repo.ClaimManagedControl(room.ctx, manager, ManagedControlClaimRequest{Subject: subject, DisplayName: "Worker", BindingID: "binding-epoch", AcquisitionID: "acquire-1"})
+	if err != nil || claim.MemberEpoch == nil || *claim.MemberEpoch != 1 {
+		t.Fatalf("claim = %#v, %v", claim, err)
+	}
+	confirmed, err := confirmBinding(room, manager, "binding-epoch", claim.MemberID)
+	if err != nil || confirmed.MemberEpoch != *claim.MemberEpoch {
+		t.Fatalf("confirm after claim = %#v, %v", confirmed, err)
+	}
+	released, err := room.repo.ReleaseManagedControl(room.ctx, manager, ManagedControlReleaseRequest{MemberID: claim.MemberID, Owner: *claim.Owner})
+	if err != nil || released.MemberEpoch == nil || *released.MemberEpoch != 1 {
+		t.Fatalf("release = %#v, %v", released, err)
+	}
+	if missing, err := room.repo.InspectManagedControl(room.ctx, manager, AgentSubject{Namespace: "codex", Value: "nobody"}); err != nil || missing.MemberID != "" || missing.MemberEpoch != nil {
+		t.Fatalf("inspect of an unknown subject = %#v, %v", missing, err)
+	}
+
+	// After a dismissal and a rejoin, inspect sees the live replacement only.
+	if _, err := dismissMember(room, room.actor, claim.MemberID); err != nil {
+		t.Fatal(err)
+	}
+	enableDismissedRejoin(t, room)
+	replacement := mustEnroll(t, room, JoinRequest{Subject: subject, DisplayName: "Worker", AdapterID: "fixture", AdapterVersion: "1", IdempotencyKey: "rejoin"})
+	inspected, err := room.repo.InspectManagedControl(room.ctx, manager, subject)
+	if err != nil || inspected.MemberID != replacement.Member.ID || inspected.MemberEpoch == nil || *inspected.MemberEpoch != 1 || inspected.Owner != nil {
+		t.Fatalf("inspect after rejoin = %#v, %v", inspected, err)
+	}
+}

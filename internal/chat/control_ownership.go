@@ -17,9 +17,26 @@ type ManagedControlOwner struct {
 	AcquisitionID      string `json:"acquisition_id"`
 	Revision           int64  `json:"revision"`
 }
+// ManagedControlResult names the member and, with it, the member's current
+// authority epoch. At a successful claim that epoch is the one the binding
+// captured, which the manager records for its next exact confirmation.
 type ManagedControlResult struct {
-	MemberID string               `json:"member_id"`
-	Owner    *ManagedControlOwner `json:"owner"`
+	MemberID    string               `json:"member_id"`
+	MemberEpoch *int64               `json:"member_epoch"`
+	Owner       *ManagedControlOwner `json:"owner"`
+}
+
+func (result *ManagedControlResult) setMemberEpochTx(ctx context.Context, tx *sql.Tx) error {
+	if result.MemberID == "" {
+		result.MemberEpoch = nil
+		return nil
+	}
+	var epoch int64
+	if err := tx.QueryRowContext(ctx, "SELECT authority_epoch FROM members WHERE member_id = ?", result.MemberID).Scan(&epoch); err != nil {
+		return fmt.Errorf("read member epoch: %w", err)
+	}
+	result.MemberEpoch = &epoch
+	return nil
 }
 type ManagedControlClaimRequest struct {
 	Subject                                            AgentSubject
@@ -56,15 +73,18 @@ func (r *Repository) InspectManagedControl(ctx context.Context, actor ManagedSer
 		if err := r.authorizeManagedServiceTx(ctx, tx, actor); err != nil {
 			return err
 		}
-		err := tx.QueryRowContext(ctx, "SELECT member_id FROM agent_members WHERE connector_namespace=? AND connector_subject_value=?", subject.Namespace, subject.Value).Scan(&result.MemberID)
+		// Only the subject's live row: retired rows are history.
+		err := tx.QueryRowContext(ctx, "SELECT member_id FROM agent_members WHERE connector_namespace=? AND connector_subject_value=? AND retired_at_us IS NULL", subject.Namespace, subject.Value).Scan(&result.MemberID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		result.Owner, err = loadManagedControlTx(ctx, tx, result.MemberID)
-		return err
+		if result.Owner, err = loadManagedControlTx(ctx, tx, result.MemberID); err != nil {
+			return err
+		}
+		return result.setMemberEpochTx(ctx, tx)
 	})
 	return result, err
 }
@@ -130,7 +150,7 @@ func (r *Repository) ClaimManagedControl(ctx context.Context, actor ManagedServi
 						return ErrMemberDismissed
 					}
 					result.Owner = current
-					return nil
+					return result.setMemberEpochTx(ctx, tx)
 				}
 				return ErrStaleRevision
 			}
@@ -164,7 +184,10 @@ WHERE binding_id = ? AND member_id IS NULL`, member.ID, member.AuthorityEpoch, r
 		owner := ManagedControlOwner{ControlMode: "managed", ServiceID: actor.ServiceID, EnablementRevision: actor.EnablementRevision, BindingID: request.BindingID, AcquisitionID: request.AcquisitionID, Revision: revision + 1}
 		_, err = tx.ExecContext(ctx, `INSERT INTO agent_control_owners(member_id,control_mode,owner_service_id,owner_enablement_revision,owner_binding_id,owner_acquisition_id,ownership_revision) VALUES(?,'managed',?,?,?,?,?) ON CONFLICT(member_id) DO UPDATE SET control_mode='managed',owner_service_id=excluded.owner_service_id,owner_enablement_revision=excluded.owner_enablement_revision,owner_binding_id=excluded.owner_binding_id,owner_acquisition_id=excluded.owner_acquisition_id,ownership_revision=excluded.ownership_revision`, member.ID, owner.ServiceID, owner.EnablementRevision, owner.BindingID, owner.AcquisitionID, owner.Revision)
 		result.Owner = &owner
-		return err
+		if err != nil {
+			return err
+		}
+		return result.setMemberEpochTx(ctx, tx)
 	})
 	if err == nil {
 		r.syncLiveMemberAfterCommitLocked(ctx, result.MemberID, true)
@@ -206,7 +229,7 @@ func (r *Repository) ReleaseManagedControl(ctx context.Context, actor ManagedSer
 		}
 		current.ControlMode = "byoc"
 		result.Owner = current
-		return nil
+		return result.setMemberEpochTx(ctx, tx)
 	})
 	if err == nil {
 		r.syncLiveMemberAfterCommitLocked(ctx, result.MemberID, true)

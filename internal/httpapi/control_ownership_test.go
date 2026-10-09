@@ -38,7 +38,7 @@ func TestManagedOwnerHTTPIndependentAttachmentAndExactRelease(t *testing.T) {
 		t.Fatalf("spawn with subject %d %s", invalid.Code, invalid.Body.String())
 	}
 	response := f.request(http.MethodPost, "/v1/managed/control-owners:claim", string(encoded), handle, nil)
-	if response.Code != http.StatusOK {
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"member_epoch":1`) {
 		t.Fatalf("claim %d %s", response.Code, response.Body.String())
 	}
 	// The claim linked the binding: a confirm that still names it unlinked conflicts.
