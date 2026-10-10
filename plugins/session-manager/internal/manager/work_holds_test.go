@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
@@ -183,8 +184,17 @@ func TestSweepReleasesOnlyProvenSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	referenced := acquisitionHoldID(store.AcquisitionID(journal)) // active journal
-	keep := []string{launchHoldID(open.ID), probeHoldID(probe.ID), referenced, "launch:wla_unknown", "res:cmd_unknown", "other:thing"}
-	release := []string{launchHoldID(closed.ID), acquisitionHoldID("cmd_gone/3")}
+	finished, finishedJournal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_sweep_finished"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.Complete(ctx, finishedJournal.CommandID, "failed", store.Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = finished
+	unknown := acquisitionHoldID("cmd_gone/3") // no local journal produced it
+	keep := []string{launchHoldID(open.ID), probeHoldID(probe.ID), referenced, unknown, "launch:wla_unknown", "res:cmd_unknown", "other:thing"}
+	release := []string{launchHoldID(closed.ID), acquisitionHoldID(store.AcquisitionID(finishedJournal))}
 	for _, id := range append(append([]string(nil), keep...), release...) {
 		holds.open[id] = true
 	}
@@ -286,3 +296,75 @@ func TestProbeRefusedWithoutHold(t *testing.T) {
 
 // The production client wires in through SetControlOwnerClient's assertion.
 var _ WorkHoldClient = (*teamup.Client)(nil)
+
+// Recovery never runs without the hold of a still-referenced acquisition: a
+// released hold is not authority, so restore fails.
+func TestRestoreFailsOnReleasedReferencedAcquisition(t *testing.T) {
+	manager, state, holds := holdsTestManager(t)
+	ctx := context.Background()
+	_, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_tombstoned"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	holds.released[acquisitionHoldID(store.AcquisitionID(journal))] = true
+	if err := manager.restoreWorkHolds(ctx); !errors.Is(err, teamup.ErrHoldReleased) {
+		t.Fatalf("restore with a released referenced acquisition = %v", err)
+	}
+}
+
+// An unknown acquisition stays held on an empty store.
+func TestSweepKeepsUnknownAcquisitionOnEmptyStore(t *testing.T) {
+	manager, _, holds := holdsTestManager(t)
+	unknown := acquisitionHoldID("cmd_never_here/1")
+	holds.open[unknown] = true
+	if err := manager.sweepWorkHolds(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !holds.isOpen(unknown) {
+		t.Fatal("an acquisition with no local source was released")
+	}
+}
+
+// The same holds for a live native process and a managed owner, after the
+// journal itself has finished.
+func TestRestoreFailsOnReleasedLiveProcessOrOwner(t *testing.T) {
+	for _, reference := range []string{"process", "owner"} {
+		t.Run(reference, func(t *testing.T) {
+			manager, state, holds := holdsTestManager(t)
+			ctx := context.Background()
+			binding, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_ref_"+reference))
+			if err != nil {
+				t.Fatal(err)
+			}
+			acquisition := store.AcquisitionID(journal)
+			switch reference {
+			case "process":
+				identity := nativeprocess.Identity{PID: 4242, GroupID: 4242, StartTicks: 912345, BootID: "fixture-boot-identity"}
+				if err := state.RecordNativeProcess(ctx, binding.ID, journal.CommandID, identity); err != nil {
+					t.Fatal(err)
+				}
+			case "owner":
+				claim := store.ControlClaim{CommandID: journal.CommandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: "Worker",
+					BindingID: binding.ID, AcquisitionID: acquisition, ExpectedRevision: binding.Revision}
+				if _, err := state.PrepareControlClaim(ctx, claim); err != nil {
+					t.Fatal(err)
+				}
+				owner := store.ControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: binding.ID, AcquisitionID: acquisition, Revision: binding.Revision + 1}
+				if _, err := state.RecordControlOwner(ctx, binding.ID, acquisition, "mem_00000000000000000000000004", owner); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := state.Complete(ctx, journal.CommandID, "failed", store.Patch{}); err != nil {
+				t.Fatal(err)
+			}
+			referenced, err := state.ReferencedAcquisitionIDs(ctx)
+			if err != nil || !referenced[acquisition] {
+				t.Fatalf("the %s does not reference its acquisition: %v %v", reference, referenced, err)
+			}
+			holds.released[acquisitionHoldID(acquisition)] = true
+			if err := manager.restoreWorkHolds(ctx); !errors.Is(err, teamup.ErrHoldReleased) {
+				t.Fatalf("restore with a released %s acquisition = %v", reference, err)
+			}
+		})
+	}
+}

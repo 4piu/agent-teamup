@@ -142,13 +142,21 @@ func (manager *NativeManager) sweepWorkHolds(ctx context.Context) error {
 		manager.holds.mu.Unlock()
 		return err
 	}
-	referencedHolds := make(map[string]bool, len(referenced))
+	recognized, err := manager.store.RecognizedAcquisitionIDs(ctx)
+	if err != nil {
+		manager.holds.mu.Unlock()
+		return err
+	}
+	acquisitions := acquisitionHolds{recognized: map[string]bool{}, referenced: map[string]bool{}}
+	for acquisition := range recognized {
+		acquisitions.recognized[acquisitionHoldID(acquisition)] = true
+	}
 	for acquisition := range referenced {
-		referencedHolds[acquisitionHoldID(acquisition)] = true
+		acquisitions.referenced[acquisitionHoldID(acquisition)] = true
 	}
 	var settled []string
 	for _, hold := range open {
-		done, err := manager.holdSettled(ctx, hold.HoldID, referencedHolds)
+		done, err := manager.holdSettled(ctx, hold.HoldID, acquisitions)
 		if err != nil {
 			manager.holds.mu.Unlock()
 			return err
@@ -167,9 +175,15 @@ func (manager *NativeManager) sweepWorkHolds(ctx context.Context) error {
 	return releaseErr
 }
 
+// acquisitionHolds maps acquisition hold IDs to their local evidence.
+type acquisitionHolds struct {
+	recognized map[string]bool // some journal produced this acquisition
+	referenced map[string]bool // something still refers to it
+}
+
 // holdSettled reads the episode's own store record. Only a proven settlement
 // or a completed transfer releases; a missing record never does.
-func (manager *NativeManager) holdSettled(ctx context.Context, holdID string, referencedAcquisitions map[string]bool) (bool, error) {
+func (manager *NativeManager) holdSettled(ctx context.Context, holdID string, acquisitions acquisitionHolds) (bool, error) {
 	switch {
 	case strings.HasPrefix(holdID, holdPrefixReservation):
 		reservation, found, err := manager.store.BindingReservation(ctx, strings.TrimPrefix(holdID, holdPrefixReservation))
@@ -192,9 +206,11 @@ func (manager *NativeManager) holdSettled(ctx context.Context, holdID string, re
 		}
 		return attempt.State == "closed" || attempt.State == "transferred", nil
 	case strings.HasPrefix(holdID, holdPrefixAcquisition):
-		// No store reference remains: no live process, no pending claim or
-		// release, no managed owner, no active journal.
-		return !referencedAcquisitions[holdID], nil
+		// Settled only when a local journal produced this acquisition and no
+		// store reference remains: no live process, no pending claim or
+		// release, no managed owner, no active journal. An acquisition no
+		// journal produced is unknown here and stays held.
+		return acquisitions.recognized[holdID] && !acquisitions.referenced[holdID], nil
 	}
 	return false, nil
 }
@@ -237,7 +253,9 @@ func (manager *NativeManager) restoreWorkHolds(ctx context.Context) error {
 		return err
 	}
 	for acquisition := range referenced {
-		if err := manager.openHold(ctx, acquisitionHoldID(acquisition)); err != nil && !errors.Is(err, teamup.ErrHoldReleased) {
+		// A still-referenced acquisition needs its hold. A released hold is
+		// not authority: recovery stops rather than run without one.
+		if err := manager.openHold(ctx, acquisitionHoldID(acquisition)); err != nil {
 			return err
 		}
 	}

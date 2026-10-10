@@ -143,3 +143,23 @@ WHERE control_owner IS NOT NULL OR pending_control_claim IS NOT NULL OR pending_
 	}
 	return referenced, nil
 }
+
+// RecognizedAcquisitionIDs returns the acquisition of every journal this
+// store has ever recorded. Journals are never deleted, so an acquisition
+// outside this set has no local source and is unknown here.
+func (s *Store) RecognizedAcquisitionIDs(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT command_id,target_revision FROM journals`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	recognized := map[string]bool{}
+	for rows.Next() {
+		var journal Journal
+		if err := rows.Scan(&journal.CommandID, &journal.TargetRevision); err != nil {
+			return nil, err
+		}
+		recognized[AcquisitionID(journal)] = true
+	}
+	return recognized, rows.Err()
+}
