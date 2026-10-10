@@ -217,7 +217,6 @@ func TestCodexTransientAttachmentChurnHasNoDurableMessageNoiseBlackBox(t *testin
 			t.Fatalf("presence churn made durable noise: before=%v after=%v", baseline, got)
 		}
 	}
-	if externalStatus(t, harness, projectPath).PresenceDemand {
-		t.Fatal("transient attachments retained demand")
-	}
+	// S1: a lease is presence, not demand; the member checks above already
+	// show the transient attachments left no session behind.
 }

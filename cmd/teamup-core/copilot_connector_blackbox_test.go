@@ -152,12 +152,6 @@ func TestCopilotBridgeReadyBeforeEnrollmentAndLookupOnlyResumeBlackBox(t *testin
 			t.Fatalf("readiness/private calls enrolled a member: %+v", m)
 		}
 	}
-	var state struct {
-		PresenceDemand *bool `json:"presence_demand"`
-	}
-	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "server", "status", "--json")), &state); err != nil || state.PresenceDemand == nil || *state.PresenceDemand {
-		t.Fatalf("unattached demand: %+v %v", state, err)
-	}
 	harness.mustRun(t, projectPath, "server", "down", "--force")
 	for i := 0; i < 3; i++ {
 		peer.request(t, "delivery.claim", map[string]any{})

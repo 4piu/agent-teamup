@@ -21,6 +21,10 @@ func TestCodexBYOCActivityFollowsNativeRolloutBlackBox(t *testing.T) {
 		t.Skip("skipping connector process fixture in short mode")
 	}
 	harness := newRuntimeHarness(t)
+	// S1: an attached connector no longer keeps an unused server up, so this
+	// activity test needs a server that stays up while it watches the roster.
+	harness.env = append(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=30s")
+	t.Setenv("TEAMUP_TEST_IDLE_TIMEOUT", "30s")
 	projectPath := harness.newProject(t, "codex-rollout-activity")
 	harness.deferDown(t, projectPath)
 

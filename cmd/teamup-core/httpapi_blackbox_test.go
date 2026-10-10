@@ -101,15 +101,13 @@ func (client *externalAPIClient) request(t *testing.T, method, path, body, handl
 }
 
 type externalRuntimeStatus struct {
-	ProjectID  string `json:"project_id"`
-	State      string `json:"state"`
-	PID        int    `json:"pid"`
-	SocketPath string `json:"socket_path"`
-	OnDemand   bool   `json:"on_demand"`
-	ManualHold bool   `json:"manual_hold"`
-	// PresenceDemand was removed from status in S1; it always decodes false.
-	PresenceDemand bool   `json:"presence_demand"`
-	Phase          string `json:"phase"`
+	ProjectID  string  `json:"project_id"`
+	State      string  `json:"state"`
+	PID        int     `json:"pid"`
+	SocketPath string  `json:"socket_path"`
+	OnDemand   bool    `json:"on_demand"`
+	ManualHold bool    `json:"manual_hold"`
+	Phase      *string `json:"phase"`
 }
 
 func externalStatus(t *testing.T, harness *runtimeHarness, project string) externalRuntimeStatus {

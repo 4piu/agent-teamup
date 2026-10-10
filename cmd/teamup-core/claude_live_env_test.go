@@ -290,9 +290,18 @@ func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
 		t.Fatalf("join = %s", joined)
 	}
 	waitForLiveRoster(t, harness, projectPath, true, stderr)
-	// An attached connector's heartbeat reattaches after an explicit down,
-	// restarting the on-demand server.
+	// S1: after an explicit down, an attached connector's background traffic
+	// (heartbeat, events, status) never restarts the server; it waits dormant.
 	harness.mustRun(t, projectPath, "server", "down")
+	time.Sleep(1500 * time.Millisecond)
+	if status := harness.mustRun(t, projectPath, "server", "status"); statusField(status, "State") != "not_running" {
+		t.Fatalf("background connector traffic restarted the server: %s; stderr=%s", status, stderr.String())
+	}
+	// A tool call is a use: it starts the server and the member reattaches.
+	write(fmt.Sprintf(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"status","arguments":{"session_id":%q}}}`, liveSessionID))
+	if status := await(5); strings.Contains(status, `"isError":true`) {
+		t.Fatalf("status after down = %s", status)
+	}
 	waitForLiveRoster(t, harness, projectPath, true, stderr)
 }
 
@@ -361,19 +370,20 @@ func TestClaudeEarlyBindCleansUpOnImmediateClose(t *testing.T) {
 	if err := command.Run(); err != nil {
 		t.Fatalf("connector did not exit cleanly after input closed: %v; stderr=%s", err, stderr.String())
 	}
-	// A known stopped server, or a running one with no presence demand, means
-	// no logical session was left behind. Anything else, including a failed or
-	// undecodable status, is not evidence of cleanup.
+	// A known stopped server, or a running one whose agents are all offline,
+	// means no logical session was left behind. Anything else, including a
+	// failed or undecodable status, is not evidence of cleanup.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		output, statusErr := harness.run(projectPath, nil, "server", "status", "--json")
 		var status struct {
-			State          string `json:"state"`
-			PresenceDemand *bool  `json:"presence_demand"`
+			State string `json:"state"`
 		}
 		decodeErr := json.Unmarshal([]byte(output), &status)
-		if statusErr == nil && decodeErr == nil &&
-			(status.State == "not_running" || (status.State == "running" && status.PresenceDemand != nil && !*status.PresenceDemand)) {
+		if statusErr == nil && decodeErr == nil && status.State == "not_running" {
+			return
+		}
+		if statusErr == nil && decodeErr == nil && status.State == "running" && noAgentOnline(harness, projectPath) {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -616,13 +626,6 @@ func TestClaudeConversationSwitchLeavesNoZombieMember(t *testing.T) {
 		if agents != 1 {
 			return false, members
 		}
-		status, err := harness.run(projectPath, nil, "server", "status", "--json")
-		var server struct {
-			PresenceDemand *bool `json:"presence_demand"`
-		}
-		if err != nil || json.Unmarshal([]byte(status), &server) != nil || server.PresenceDemand == nil || *server.PresenceDemand {
-			return false, members + " status=" + status
-		}
 		return true, members
 	}
 	deadline := time.Now().Add(10 * time.Second)
@@ -643,4 +646,28 @@ func TestClaudeConversationSwitchLeavesNoZombieMember(t *testing.T) {
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
+}
+
+// noAgentOnline reports whether every agent member is offline, read through
+// the CLI against an already running server.
+func noAgentOnline(harness *runtimeHarness, projectPath string) bool {
+	output, err := harness.run(projectPath, nil, "chat", "members", "--json")
+	if err != nil {
+		return false
+	}
+	var page struct {
+		Members []struct {
+			Kind   string `json:"kind"`
+			Status string `json:"status"`
+		} `json:"members"`
+	}
+	if json.Unmarshal([]byte(output), &page) != nil {
+		return false
+	}
+	for _, member := range page.Members {
+		if member.Kind == "agent" && member.Status != "offline" {
+			return false
+		}
+	}
+	return true
 }
