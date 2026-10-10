@@ -732,6 +732,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		fixture.waitGate("pause", "alpha", "before_native_effect", deliveryID)
 		fixture.request(map[string]any{"request_id": "crash", "subject": "alpha", "command": "crash"})
 		harness.run(t, project, "server", "down", "--force")
+		harness.run(t, project, "server", "ensure") // startup recovery; reading never starts the server
 		delivery := waitDeliveryState(t, harness, project, deliveryID, "outcome_unknown")
 		if deliveryReasonCode(delivery) != "server_shutdown" {
 			t.Fatalf("delivery=%#v", delivery)
@@ -754,6 +755,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		}
 		fixture.kill()
 		harness.run(t, project, "server", "down", "--force")
+		harness.run(t, project, "server", "ensure") // startup recovery; reading never starts the server
 		restarted := harness.startFixture(t, project, stateDir)
 		delivery := waitDeliveryState(t, harness, project, deliveryID, "outcome_unknown")
 		if deliveryReasonCode(delivery) != "server_shutdown" {
@@ -778,6 +780,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		if current["state"] == "executing" {
 			harness.run(t, project, "server", "down", "--force")
 		}
+		harness.run(t, project, "server", "ensure") // startup recovery; reading never starts the server
 		restarted := harness.startFixture(t, project, stateDir)
 		delivery := waitDeliveryState(t, harness, project, deliveryID, "succeeded", "outcome_unknown")
 		if state := delivery["state"]; state != "succeeded" && state != "outcome_unknown" {
@@ -860,6 +863,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		if result.err != nil {
 			t.Fatalf("server down: %v %s", result.err, result.data)
 		}
+		harness.run(t, project, "server", "ensure") // reading never starts the server
 		delivery := waitDeliveryState(t, harness, project, deliveryID, "succeeded")
 		if len(ledgerRecords(t, fixture, "alpha")) != 1 || delivery["state"] != "succeeded" {
 			t.Fatalf("delivery=%#v", delivery)
@@ -874,6 +878,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
 		fixture.waitGate("pause", "alpha", "before_native_effect", deliveryID)
 		harness.run(t, project, "server", "down", "--force")
+		harness.run(t, project, "server", "ensure") // startup recovery; reading never starts the server
 		delivery := waitDeliveryState(t, harness, project, deliveryID, "outcome_unknown")
 		if deliveryReasonCode(delivery) != "server_shutdown" || len(ledgerRecords(t, fixture, "alpha")) != 0 {
 			t.Fatalf("delivery=%#v", delivery)
@@ -903,6 +908,7 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 		if err := process.Kill(); err != nil {
 			t.Fatalf("hard kill core pid %d: %v", pid, err)
 		}
+		harness.run(t, project, "server", "ensure") // reading never starts the server
 		delivery := waitDeliveryState(t, harness, project, deliveryID, "outcome_unknown")
 		if deliveryReasonCode(delivery) != "server_restart" || len(ledgerRecords(t, fixture, "alpha")) != 0 {
 			t.Fatalf("delivery=%#v", delivery)

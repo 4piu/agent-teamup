@@ -93,6 +93,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		encoded, _ := json.Marshal(result)
 		t.Fatalf("real API attach failed: err=%v result=%s", err, encoded)
 	}
+	harness.mustRun(t, projectPath, "server", "ensure") // reading never starts the server
 	beforeJoin := harness.mustRun(t, projectPath, "chat", "members", "--json")
 	if strings.Contains(beforeJoin, "Codex "+threadID[:8]) {
 		t.Fatalf("SessionStart enrolled a member: %s", beforeJoin)

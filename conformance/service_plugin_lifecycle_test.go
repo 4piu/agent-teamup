@@ -101,6 +101,7 @@ func TestR6InstalledBundleIsIndependentOfSource(t *testing.T) {
 	project := harness.project(t, "bundle-project")
 	harness.installBundle(t, project, manifestPath)
 
+	harness.run(t, project, "server", "ensure") // reading never starts the server
 	initial := decodeObject(t, harness.run(t, project, "plugin", "status", "fixture.service", "--json"))
 	initialPlugin, _ := initial["plugin"].(map[string]any)
 	if initialPlugin["state"] != "registered" || initialPlugin["observed_version"] != "1.0.0" {
@@ -688,6 +689,7 @@ func TestR6BundleInstallCheckpoint(t *testing.T) {
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("installation executed fixture: %v", err)
 	}
+	harness.run(t, project, "server", "ensure") // reading never starts the server
 	installed := decodeObject(t, harness.run(t, project, "plugin", "status", "fixture.service", "--json"))
 	plugin, _ := installed["plugin"].(map[string]any)
 	installedManifest, _ := plugin["manifest_path"].(string)

@@ -373,12 +373,24 @@ func ensureChatClient(ctx context.Context) (*chatAPIClient, error) {
 // automatic reconnect, which is passive.
 func probeChatClient(ctx context.Context) (*chatAPIClient, error) {
 	status, err := runtimecore.Probe(ctx, "")
+	if errors.Is(err, runtimecore.ErrNotRunning) {
+		return nil, serverNotRunningError{}
+	}
 	if err != nil {
-		// Keep ErrNotRunning visible: the watch waits on it.
-		return nil, fmt.Errorf("the project server is not running: %w", err)
+		return nil, fmt.Errorf("could not reach the project server: %w", err)
 	}
 	return newChatAPIClient(status.SocketPath, chatIntentPassive), nil
 }
+
+// serverNotRunningError is what a read reports on a stopped server. It keeps
+// ErrNotRunning visible to errors.Is: the watch waits on it.
+type serverNotRunningError struct{}
+
+func (serverNotRunningError) Error() string {
+	return "the project server is not running; reading never starts it (run teamup server ensure)"
+}
+
+func (serverNotRunningError) Unwrap() error { return runtimecore.ErrNotRunning }
 
 func newChatAPIClient(socketPath, intent string) *chatAPIClient {
 	transport := &http.Transport{

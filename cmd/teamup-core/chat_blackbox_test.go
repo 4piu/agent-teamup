@@ -34,6 +34,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		t.Fatalf("usage exit=%v stdout=%q stderr=%q", err, usageStdout.String(), usageStderr.String())
 	}
 
+	harness.mustRun(t, project, "server", "ensure") // reading never starts the server
 	membersOutput := harness.mustRun(t, project, "chat", "members", "--json")
 	var members struct {
 		Members []struct {

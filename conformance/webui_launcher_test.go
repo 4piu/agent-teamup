@@ -214,6 +214,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		t.Fatalf("Web UI did not exit after final-tab grace: %s", commandOutput.String())
 	}
 
+	harness.run(t, project, "server", "ensure") // reading never starts the server
 	members := decodeObject(t, harness.run(t, project, "chat", "members", "--json"))
 	memberValues, _ := members["members"].([]any)
 	for _, value := range memberValues {
@@ -304,6 +305,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	}
 	_ = presence.Close()
 	waitTCPRefused(t, secondURL.Host)
+	harness.run(t, project, "server", "ensure") // reading never starts the server
 	members = decodeObject(t, harness.run(t, project, "chat", "members", "--json"))
 	memberValues, _ = members["members"].([]any)
 	for _, value := range memberValues {
