@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
 // Adapter exposes private room operations only to these shared assertions.
@@ -29,6 +31,15 @@ type Adapter struct {
 	BootstrapDone func() <-chan struct{}
 	HoldLock      func() func()
 	Worker        func() <-chan struct{}
+	// Recovery operations expose the same private lifetime machinery, not a
+	// replacement implementation in the fixture.
+	Generation        func() uint64
+	EstablishObserved func(context.Context, uint64) error
+	SetPin            func(connectorchat.PinnedMember)
+	Pin               func() connectorchat.PinnedMember
+	Incarnation       func() connectorchat.PinnedMember
+	StartDormant      func() <-chan struct{}
+	RetryScheduled    func() bool
 }
 
 type Factory func(t *testing.T, wire *Wire, attached bool) Adapter
@@ -64,6 +75,46 @@ type Wire struct {
 	counts        map[string]int
 	gates         []*Gate
 	bootstrapDone <-chan struct{}
+	discovery     Reply
+	discoveries   []string
+	requests      []Request
+}
+
+type Request struct {
+	Role, Method, Path, Intent, Body string
+}
+
+// Discover is the fake runtime boundary. It records the propagated intent;
+// real Probe-vs-Ensure selection remains covered by each adapter's discovery
+// test. A gate can model a late probe independently of cancellation.
+func (wire *Wire) Discover(ctx context.Context) error {
+	wire.RecordBootstrapContext(ctx)
+	wire.mu.Lock()
+	wire.discoveries = append(wire.discoveries, connectorchat.IntentOf(ctx))
+	reply := wire.discovery
+	wire.mu.Unlock()
+	if reply.Gate != nil {
+		reply.Gate.wait()
+	}
+	return reply.Err
+}
+
+func (wire *Wire) SetDiscovery(reply Reply) {
+	wire.mu.Lock()
+	defer wire.mu.Unlock()
+	wire.discovery = reply
+}
+
+func (wire *Wire) Discoveries() []string {
+	wire.mu.Lock()
+	defer wire.mu.Unlock()
+	return append([]string(nil), wire.discoveries...)
+}
+
+func (wire *Wire) Requests() []Request {
+	wire.mu.Lock()
+	defer wire.mu.Unlock()
+	return append([]Request(nil), wire.requests...)
 }
 
 // RecordBootstrapContext captures the actual setup context supplied to the
@@ -122,9 +173,18 @@ func (function roundTripFunc) RoundTrip(request *http.Request) (*http.Response, 
 }
 func (wire *Wire) Client(role string) *http.Client {
 	return &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		var body []byte
+		if request.Body != nil {
+			var err error
+			body, err = io.ReadAll(request.Body)
+			if err != nil {
+				return nil, err
+			}
+		}
 		wire.mu.Lock()
 		k := key(role, request.Method, request.URL.Path)
 		wire.counts[k]++
+		wire.requests = append(wire.requests, Request{Role: role, Method: request.Method, Path: request.URL.Path, Intent: request.Header.Get(connectorchat.IntentHeader), Body: string(body)})
 		reply, configured := wire.replies[k]
 		wire.mu.Unlock()
 		if !configured {
