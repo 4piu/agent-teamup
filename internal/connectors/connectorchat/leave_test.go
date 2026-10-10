@@ -5,6 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -63,5 +67,24 @@ func TestInvalidLeaveNeverCallsTransport(t *testing.T) {
 	_, err := LeaveOnce(context.Background(), PinnedMember{MemberID: "mem_00000000000000000000000000", AuthorityEpoch: 1}, LeaveInput{}, func(context.Context, []byte, *map[string]any) error { called = true; return nil }, func() {})
 	if err == nil || called {
 		t.Fatalf("err=%v called=%v", err, called)
+	}
+}
+
+// The managed Copilot bridge, in the session-manager plugin, cannot import
+// this package, so it keeps its own copy of the leave contract. This guards
+// the copy against drift by reading the plugin source as text.
+func TestManagedBridgeLeaveContractMatchesCore(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "plugins", "session-manager", "internal", "copilotbridge", "bridge.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		strconv.Quote(LeaveDescription),
+		"`" + joinKeyPattern.String() + "`",
+		strconv.Quote(ErrInvalidJoinKey.Error()),
+	} {
+		if !strings.Contains(string(source), want) {
+			t.Errorf("the managed bridge's leave contract no longer contains %s", want)
+		}
 	}
 }

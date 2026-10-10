@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -57,7 +56,7 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 	if err != nil || len(listed.Tools) != 8 {
 		t.Fatalf("listed tools=%+v err=%v", listed, err)
 	}
-	connectortest.AssertToolSurface(t, listed.Tools, "read_instructions")
+	assertToolSurface(t, listed.Tools, "status", "read_instructions", "room_snapshot", "history", "inbox", "send", "acknowledge", "leave")
 	for _, tool := range listed.Tools {
 		if tool.Name == "reply" {
 			t.Fatal("removed reply tool is listed")
@@ -426,3 +425,23 @@ fi
 
 var _ http.RoundTripper = authTransport{}
 var _ io.Writer = (*boundedBuffer)(nil)
+
+// assertToolSurface checks the exact Teamup tool set, with no extra or
+// duplicate tool. It mirrors the core connector surface check, which a plugin
+// test cannot import.
+func assertToolSurface(t *testing.T, tools []*mcp.Tool, names ...string) {
+	t.Helper()
+	want := map[string]bool{}
+	for _, name := range names {
+		want[name] = true
+	}
+	for _, tool := range tools {
+		if !want[tool.Name] {
+			t.Fatalf("undeclared or duplicate Teamup tool %q", tool.Name)
+		}
+		delete(want, tool.Name)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing Teamup tools: %v", want)
+	}
+}

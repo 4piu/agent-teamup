@@ -20,12 +20,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -116,6 +116,21 @@ type Bridge struct {
 }
 
 type emptyInput struct{}
+
+// leaveInput, leaveDescription and leaveKeyPattern mirror the core connector
+// contract for leave. The plugin cannot import core internals; the core
+// re-validates the forwarded input on its one-call path.
+type leaveInput struct {
+	IdempotencyKey string `json:"idempotency_key" jsonschema:"a new key for this irreversible leave request; reuse only for the identical request"`
+}
+
+const leaveDescription = "Permanently leave Teamup as this membership. History remains; ordinary room access ends immediately. Use a new idempotency_key. A lost response leaves the request outcome unconfirmed."
+
+var (
+	leaveKeyPattern    = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,128}$`)
+	errInvalidLeaveKey = errors.New("idempotency_key must be 1-128 of A-Z a-z 0-9 . _ ~ -")
+)
+
 type historyInput struct {
 	AfterSequence      *int64 `json:"after_sequence,omitempty"`
 	AtOrBeforeSequence *int64 `json:"at_or_before_sequence,omitempty"`
@@ -689,19 +704,13 @@ func (bridge *Bridge) registerTools(server *mcp.Server) {
 	addTool[inboxInput](bridge, server, "inbox", "Read messages explicitly addressed to this member.")
 	addTool[sendInput](bridge, server, "send", "Send a Teamup message with explicit channel and recipients.")
 	addTool[acknowledgeInput](bridge, server, "acknowledge", "Advance this member's addressed-inbox cursor.")
-	addTool[connectorchat.LeaveInput](bridge, server, "leave", connectorchat.LeaveDescription)
+	addTool[leaveInput](bridge, server, "leave", leaveDescription)
 }
 
 func addTool[Input any](bridge *Bridge, server *mcp.Server, method, description string) {
 	mcp.AddTool(server, &mcp.Tool{Name: method, Description: description}, func(ctx context.Context, _ *mcp.CallToolRequest, input Input) (*mcp.CallToolResult, any, error) {
-		if method == "leave" {
-			raw, err := json.Marshal(input)
-			if err != nil {
-				return nil, nil, err
-			}
-			if err := connectorchat.ValidateLeavePayload(raw); err != nil {
-				return nil, nil, err
-			}
+		if leave, ok := any(input).(leaveInput); ok && !leaveKeyPattern.MatchString(leave.IdempotencyKey) {
+			return nil, nil, errInvalidLeaveKey
 		}
 		output, err := bridge.invoke(ctx, method, input)
 		if err != nil {
