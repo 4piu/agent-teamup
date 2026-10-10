@@ -321,3 +321,26 @@ func TestPassiveDrainingRefusalNeverEnsures(t *testing.T) {
 		t.Fatal("unexpected fence")
 	}
 }
+
+// connect picks Probe for passive work and Ensure only for a use.
+func TestConnectProbesForPassiveAndEnsuresForUse(t *testing.T) {
+	var probes, ensures int
+	originalProbe, originalEnsure := probeRuntime, ensureRuntime
+	t.Cleanup(func() { probeRuntime, ensureRuntime = originalProbe, originalEnsure })
+	probeRuntime = func(context.Context, string) (runtimecore.Status, error) {
+		probes++
+		return runtimecore.Status{}, runtimecore.ErrNotRunning
+	}
+	ensureRuntime = func(context.Context, string) (runtimecore.Status, error) {
+		ensures++
+		return runtimecore.Status{}, errors.New("stop here")
+	}
+	options := testOptions()
+	_ = options.normalize()
+	if _, err := connect(connectorchat.Passive(context.Background()), options); !errors.Is(err, runtimecore.ErrNotRunning) || probes != 1 || ensures != 0 {
+		t.Fatalf("passive connect: err=%v probes=%d ensures=%d", err, probes, ensures)
+	}
+	if _, err := connect(context.Background(), options); err == nil || probes != 1 || ensures != 1 {
+		t.Fatalf("use connect: err=%v probes=%d ensures=%d", err, probes, ensures)
+	}
+}

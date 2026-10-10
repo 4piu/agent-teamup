@@ -333,6 +333,13 @@ func (room *Room) bootstrap(parent context.Context) (*http.Client, connectorchat
 // runtime discovery.
 var connectRoom = connect
 
+// probeRuntime and ensureRuntime are the two discovery modes connect picks
+// between; tests replace them to observe the choice.
+var (
+	probeRuntime  = runtimecore.Probe
+	ensureRuntime = runtimecore.Ensure
+)
+
 // connect verifies the expected room, finds the local server (Ensure for a
 // use, Probe for passive work), and returns a client bound to its verified
 // socket. Each phase is bounded by RequestTimeout.
@@ -357,9 +364,9 @@ func connect(parent context.Context, options Options) (*http.Client, error) {
 	var status runtimecore.Status
 	var err error
 	if connectorchat.IsPassive(parent) {
-		status, err = runtimecore.Probe(discoverCtx, "")
+		status, err = probeRuntime(discoverCtx, "")
 	} else {
-		status, err = runtimecore.Ensure(discoverCtx, "")
+		status, err = ensureRuntime(discoverCtx, "")
 	}
 	cancelDiscover()
 	if err != nil {
