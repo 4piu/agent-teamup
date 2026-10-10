@@ -146,6 +146,9 @@ func TestPreparedCodexConstructorOutlivesSetupAndWaitsForPromotion(t *testing.T)
 	}
 	room := prepared.(*localRoom)
 	t.Cleanup(func() { _ = room.Close(context.Background()) })
+	if room.pushStarted {
+		t.Fatal("prepared constructor admitted native work before promotion")
+	}
 	cancel()
 	if _, err := room.snapshot(context.Background()); err != nil {
 		t.Fatalf("prepared room died with setup: %v", err)
