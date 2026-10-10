@@ -368,3 +368,40 @@ func TestRestoreFailsOnReleasedLiveProcessOrOwner(t *testing.T) {
 		})
 	}
 }
+
+type acceptRegistration struct{ calls int }
+
+func (c *acceptRegistration) RegisterBinding(context.Context, teamup.BindingRegistration) (teamup.BindingRegistrationResult, error) {
+	c.calls++
+	return teamup.BindingRegistrationResult{}, nil
+}
+
+// A reservation whose hold cannot be opened records no attempt: it stays
+// registered, outside the unsettled inventory, and the error is returned.
+func TestReservationRefusedWithoutHold(t *testing.T) {
+	manager, state, holds := holdsTestManager(t)
+	ctx := context.Background()
+	registration := &acceptRegistration{}
+	manager.SetBindingRegistrationClient(registration)
+	for index, failure := range []error{errors.New("core unavailable"), teamup.ErrHoldReleased} {
+		command := []string{"cmd_res_refused_a", "cmd_res_refused_b"}[index]
+		holds.failOpen = failure
+		acquisition := &nativeAcquisition{manager: manager, commandID: command}
+		err := acquisition.beginReservation(ctx, store.BindingReservationRequest{CommandID: command, InputDigest: testDigest(command),
+			Operation: "worker.spawn", ProfileID: "default", AdapterID: config.CodexAdapterID, SubjectNamespace: "codex"})
+		if !errors.Is(err, failure) {
+			t.Fatalf("beginReservation = %v, want %v", err, failure)
+		}
+		reservation, found, readErr := state.BindingReservation(ctx, command)
+		if readErr != nil || !found || reservation.State != "registered" || reservation.AttemptStartedAt != nil {
+			t.Fatalf("refused reservation = %+v found=%v err=%v", reservation, found, readErr)
+		}
+	}
+	if registration.calls != 4 {
+		t.Fatalf("registration calls = %d, want new and confirm for each", registration.calls)
+	}
+	unsettled, err := state.ListUnsettledReservations(ctx)
+	if err != nil || len(unsettled) != 0 {
+		t.Fatalf("refused reservations entered the unsettled inventory: %+v %v", unsettled, err)
+	}
+}
