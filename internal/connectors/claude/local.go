@@ -18,7 +18,9 @@ func managedBootstrapProfile() connectorchat.Profile {
 	return connectorchat.Profile{AdapterID: ManagedAdapterID, AdapterVersion: ManagedAdapterVersion, SubjectNamespace: SubjectNamespace, DisplayPrefix: "Claude", Description: "Claude managed conversation"}
 }
 func NewManagedLocalRoom(parent context.Context, subject string, managed connectorchat.ManagedContext) (Room, error) {
-	return localroom.New(parent, localroom.Options{Profile: managedBootstrapProfile(), Subject: subject, ManagedContext: &managed, NativeSupport: connectorchat.NativeSupport{Queue: true}})
+	// A managed worker's startup attachment is not a use.
+	return localroom.New(parent, localroom.Options{Profile: managedBootstrapProfile(), Subject: subject, ManagedContext: &managed,
+		NativeSupport: connectorchat.NativeSupport{Queue: true}, PassiveStartup: true})
 }
 
 // NewBYOCLocalRoom retains addressed messages without claiming native input.

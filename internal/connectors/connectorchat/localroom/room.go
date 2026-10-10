@@ -87,7 +87,11 @@ func New(parent context.Context, options Options) (*Room, error) {
 }
 
 func (room *Room) initialize(roomCtx context.Context) error {
-	if err := room.establish(roomCtx, 0, false); err != nil {
+	setup := roomCtx
+	if room.options.PassiveStartup || connectorchat.IsPassive(roomCtx) {
+		setup = connectorchat.Passive(roomCtx)
+	}
+	if err := room.establish(setup, 0, false); err != nil {
 		room.cancel()
 		return err
 	}

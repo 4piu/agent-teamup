@@ -155,7 +155,12 @@ func newLocalRoomWithManagedDriverAndProfileAndRoom(parent context.Context, subj
 		}
 		room.managedContext = &value
 	}
-	if err := room.initialize(roomCtx); err != nil {
+	setup := roomCtx
+	if driver != nil {
+		// A managed worker's startup attachment is not a use.
+		setup = connectorchat.Passive(roomCtx)
+	}
+	if err := room.initializeWithSetup(setup, roomCtx); err != nil {
 		return nil, err
 	}
 	return room, nil

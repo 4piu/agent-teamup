@@ -94,6 +94,8 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 	}
 	room, err := localroom.New(runCtx, localroom.Options{
 		ManagedContext: managedContext,
+		// A managed worker's startup attachment is not a use.
+		PassiveStartup: true,
 		Profile:        profile,
 		ExpectedRoomID: expectedRoomID,
 		Subject:        subject, NativeSupport: support,
