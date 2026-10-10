@@ -153,7 +153,12 @@ func (o *byocOwner) admit(parent context.Context) (context.Context, func(), erro
 	return ctx, func() { stop(); cancel(); o.operations.Done() }, nil
 }
 
-// start makes the one lookup-only startup attempt; it is never retried.
+// startProbeInterval paces the startup wait; tests shorten it.
+var startProbeInterval = localroom.DormantProbeInterval
+
+// start attaches passively at startup and never starts the server. While the
+// room is down it keeps waiting, admitted like any operation so Close waits
+// for it; a refusal (which only an explicit join changes) ends the wait.
 func (o *byocOwner) start() {
 	ctx, done, err := o.admit(o.ctx)
 	if err != nil {
@@ -161,9 +166,15 @@ func (o *byocOwner) start() {
 	}
 	go func() {
 		defer done()
-		if a, err := o.borrow(ctx); err == nil {
-			a.operations.Done()
-		}
+		_ = connectorchat.AttachWhenRunning(ctx, func(ctx context.Context) error {
+			a, err := o.borrow(ctx)
+			if err == nil {
+				a.operations.Done()
+			}
+			return err
+		}, func(err error) bool {
+			return isEnrollmentRefusal(err) || errors.Is(err, connectorchat.ErrPinConflict)
+		}, startProbeInterval)
 	}()
 }
 

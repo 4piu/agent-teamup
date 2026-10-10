@@ -166,6 +166,12 @@ func (room *Room) probeInterval() time.Duration {
 	if room.options.DormantProbeInterval > 0 {
 		return room.options.DormantProbeInterval
 	}
+	return DormantProbeInterval()
+}
+
+// DormantProbeInterval reads the project's dormant_probe_interval_ms. An
+// unreadable setting falls back to the default rather than stopping a wait.
+func DormantProbeInterval() time.Duration {
 	if interval, err := runtimecore.DormantProbeInterval(""); err == nil && interval > 0 {
 		return interval
 	}

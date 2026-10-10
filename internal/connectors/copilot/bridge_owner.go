@@ -76,6 +76,9 @@ func (o *bridgeOwner) admit(parent context.Context) (context.Context, func(), er
 	return ctx, func() { stop(); cancel(); o.operations.Done() }, nil
 }
 
+// start attaches passively at startup and never starts the server. While the
+// room is down it keeps waiting, admitted like any operation so Close waits
+// for it; a refusal (which only an explicit join changes) ends the wait.
 func (o *bridgeOwner) start() {
 	ctx, done, err := o.admit(o.ctx)
 	if err != nil {
@@ -83,10 +86,15 @@ func (o *bridgeOwner) start() {
 	}
 	go func() {
 		defer done()
-		a, err := o.borrow(ctx)
-		if err == nil {
-			a.operations.Done()
-		}
+		_ = connectorchat.AttachWhenRunning(ctx, func(ctx context.Context) error {
+			a, err := o.borrow(ctx)
+			if err == nil {
+				a.operations.Done()
+			}
+			return err
+		}, func(err error) bool {
+			return isEnrollmentRefusal(err) || errors.Is(err, connectorchat.ErrPinConflict)
+		}, startProbeInterval)
 	}()
 }
 

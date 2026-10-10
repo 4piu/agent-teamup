@@ -221,7 +221,8 @@ func TestOwnerUnjoinedIsQuietUntilExplicitJoin(t *testing.T) {
 	}
 }
 
-func TestOwnerStartupMakesOneLookupAttempt(t *testing.T) {
+// A refused startup lookup is not retried; an enrolled one attaches once.
+func TestOwnerStartupNeverRetriesARefusal(t *testing.T) {
 	unjoined, fixture := newOwnerFixture(t, false)
 	unjoined.start()
 	waitFor(t, "the startup lookup", func() bool { return fixture.buildCount() == 1 })
