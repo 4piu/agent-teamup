@@ -25,10 +25,8 @@ type reattachFixture struct {
 
 func newReattachRouter(t *testing.T, enrolled ...string) (*Router, *reattachFixture) {
 	t.Helper()
-	original := reattachInterval
-	reattachInterval = func() time.Duration { return 5 * time.Millisecond }
-	t.Cleanup(func() { reattachInterval = original })
 	router, base := newRouterFixture(t, enrolled...)
+	router.reattachInterval = func() time.Duration { return 5 * time.Millisecond }
 	fixture := &reattachFixture{routerFixture: base, downFor: map[string]int{}}
 	router.factory = fixture.build
 	return router, fixture
@@ -184,8 +182,8 @@ func TestRouterReattachIsNotLostWhenTheConversationReturnsAsItsLoopEnds(t *testi
 	fixture.downFor[testSessionID] = 1 << 30
 	fixture.mu.Unlock()
 	var once sync.Once
-	original := reattachEnded
-	reattachEnded = func(subject string) {
+	switchedBack := make(chan struct{})
+	router.reattachEnded = func(subject string) {
 		if subject != testSessionID {
 			return
 		}
@@ -196,13 +194,13 @@ func TestRouterReattachIsNotLostWhenTheConversationReturnsAsItsLoopEnds(t *testi
 			if _, _, err := router.sessionCheck(context.Background(), nil, sessionCheckInput{NativeSubject: testSessionID}); err != nil {
 				t.Errorf("switch back: %v", err)
 			}
+			close(switchedBack)
 		})
 	}
-	t.Cleanup(func() { reattachEnded = original })
 	router.reattach(testSessionID)
 	eventually(t, "a waiting reattach", func() bool { builds, _ := fixture.state(testSessionID); return builds >= 2 })
 	switchTo(t, router, routerOtherSession)
-	eventually(t, "A reattached after switching back", func() bool { return activeSubject(router) == testSessionID })
+	waitReattachSettled(t, router, switchedBack)
 }
 
 // pendingRefusal is a not_enrolled refusal whose classification blocks once,
@@ -266,8 +264,8 @@ func TestRouterReattachActivationOutranksAnOldRefusal(t *testing.T) {
 func TestRouterReattachRerunsAfterASuccessThatASwitchRetired(t *testing.T) {
 	router, _ := newReattachRouter(t, testSessionID, routerOtherSession)
 	var once sync.Once
-	original := reattachAttached
-	reattachAttached = func(subject string) {
+	switched := make(chan struct{})
+	router.reattachAttached = func(subject string) {
 		if subject != testSessionID {
 			return
 		}
@@ -277,9 +275,29 @@ func TestRouterReattachRerunsAfterASuccessThatASwitchRetired(t *testing.T) {
 					t.Errorf("switch to %s: %v", next, err)
 				}
 			}
+			close(switched)
 		})
 	}
-	t.Cleanup(func() { reattachAttached = original })
 	router.reattach(testSessionID)
-	eventually(t, "A attached after the retiring switch", func() bool { return activeSubject(router) == testSessionID })
+	waitReattachSettled(t, router, switched)
+}
+
+// waitReattachSettled waits for the test's switch-back to have happened, then
+// for every reattach loop to end, and only then checks that A is attached:
+// the initial attachment, made before the switch, cannot satisfy it.
+func waitReattachSettled(t *testing.T, router *Router, switched <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-switched:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the switch back never happened")
+	}
+	eventually(t, "every reattach loop ended", func() bool {
+		router.mu.Lock()
+		defer router.mu.Unlock()
+		return len(router.reattaching) == 0
+	})
+	if activeSubject(router) != testSessionID {
+		t.Fatalf("A is not attached after the switch back; active=%q", activeSubject(router))
+	}
 }

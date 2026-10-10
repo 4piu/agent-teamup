@@ -59,6 +59,13 @@ type Router struct {
 	reattaches    sync.WaitGroup
 	reattachOnce  sync.Once
 	reattachesEnd chan struct{} // closes once every reattach admitted before Close has ended
+	// reattachInterval paces a reattach while the server is down. Tests set
+	// it, and the two hooks, before any reattach starts: reattachAttached runs
+	// after an attempt attached but before the loop decides to end, and
+	// reattachEnded after a loop has ended.
+	reattachInterval func() time.Duration
+	reattachAttached func(string)
+	reattachEnded    func(string)
 	// joinsDone closes once every join admitted before Close has finished;
 	// Close admits no further join, so it is created once and shared.
 	joinsOnce sync.Once
@@ -122,7 +129,8 @@ func NewRouter(ctx context.Context, startupSubject string, factory RoomFactory, 
 	}
 	routerCtx, cancel := context.WithCancel(ctx)
 	return &Router{ctx: routerCtx, cancel: cancel, factory: factory, enroll: enroll, current: startupSubject, pins: make(map[string]*connectorchat.PinOwner),
-		reattaching: make(map[string]*reattachState),
+		reattaching: make(map[string]*reattachState), reattachInterval: localroom.DormantProbeInterval,
+		reattachAttached: func(string) {}, reattachEnded: func(string) {},
 		stopping:    func(err error) bool { return localroom.APIErrorCode(err) == "server_stopping" },
 		joinBackoff: func(attempt int) time.Duration { return time.Duration(attempt+1) * 250 * time.Millisecond }}, nil
 }
@@ -217,18 +225,6 @@ func (router *Router) resolve(sessionID string) (*Connector, error) {
 	return connector, nil
 }
 
-// reattachInterval paces a background reattach while the server is down;
-// tests shorten it.
-var reattachInterval = localroom.DormantProbeInterval
-
-// reattachEnded runs after a reattach loop has ended, and reattachAttached
-// after an attempt attached but before the loop decides to end; tests use
-// them to act at those exact points.
-var (
-	reattachEnded    = func(string) {}
-	reattachAttached = func(string) {}
-)
-
 // reattachState is one running reattach loop. rerun records an activation
 // that arrived while the loop was running.
 type reattachState struct{ rerun bool }
@@ -270,14 +266,14 @@ func (router *Router) reattach(subject string) {
 				_, err = connector.readyBYOCPassive()
 			}
 			if err == nil {
-				reattachAttached(subject)
+				router.reattachAttached(subject)
 			}
 			if err == nil && !router.finishReattach(subject, state) {
 				return errReattachAgain
 			}
 			return err
-		}, func(err error) bool { return router.reattachFinal(subject, state, err) }, reattachInterval)
-		reattachEnded(subject)
+		}, func(err error) bool { return router.reattachFinal(subject, state, err) }, router.reattachInterval)
+		router.reattachEnded(subject)
 	}()
 }
 
