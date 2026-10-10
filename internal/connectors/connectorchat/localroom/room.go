@@ -154,6 +154,15 @@ func (room *Room) StartWorker(worker func(context.Context)) error {
 	return nil
 }
 
+// IsCurrentSession reports, in one step under the room lock, whether the room
+// is open and still on session generation. Adapters use it to admit a native
+// effect only on the session that claimed the input.
+func (room *Room) IsCurrentSession(generation uint64) bool {
+	room.mu.RLock()
+	defer room.mu.RUnlock()
+	return !room.closed && room.session.generation == generation
+}
+
 // wakeDormant hands a lost background connection to the dormant loop.
 func (room *Room) wakeDormant() {
 	select {

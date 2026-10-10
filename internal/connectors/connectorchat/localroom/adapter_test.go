@@ -164,3 +164,43 @@ func TestDeliveryStateIsSelfMemberOnlyAndPassive(t *testing.T) {
 		t.Fatalf("nil worker error = %v", err)
 	}
 }
+
+// RefreshContext follows the caller's intent and records instruction changes
+// for this member like an event-driven refresh.
+func TestRefreshContextFollowsIntentAndRecordsChanges(t *testing.T) {
+	var intents []string
+	room := testRoom(&http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method != http.MethodGet || request.URL.Path != "/v1/snapshot" {
+			t.Errorf("refresh request: %s %s", request.Method, request.URL.Path)
+		}
+		intents = append(intents, request.Header.Get(connectorchat.IntentHeader))
+		return responseWith(http.StatusOK, `{"through_sequence":3,"members":[],"channels":[],"cohorts":[{"channel_id":"chn_a","member_ids":["mem_test"]}],"instructions":[{"channel_id":"chn_a","revision":2,"text":"new"}]}`), nil
+	})})
+	for _, ctx := range []context.Context{context.Background(), connectorchat.Passive(context.Background())} {
+		if err := room.RefreshContext(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(intents) != 2 || intents[0] != connectorchat.IntentUse || intents[1] != connectorchat.IntentPassive {
+		t.Fatalf("refresh intents = %v", intents)
+	}
+	attachment := room.Attachment()
+	if len(attachment.ChannelIDs) != 1 || attachment.ChannelIDs[0] != "chn_a" || len(attachment.Instructions) != 1 || attachment.Instructions[0].Text != "new" {
+		t.Fatalf("attachment after refresh = %+v", attachment)
+	}
+	if updates := room.TakeInstructionUpdates(); len(updates) != 1 || updates[0].Revision != 2 {
+		t.Fatalf("recorded updates = %+v", updates)
+	}
+}
+
+// IsCurrentSession is false once the room is closed or on another session.
+func TestIsCurrentSession(t *testing.T) {
+	room := testRoom(&http.Client{})
+	if !room.IsCurrentSession(1) || room.IsCurrentSession(2) {
+		t.Fatal("generation check")
+	}
+	room.markFenced(nil)
+	if room.IsCurrentSession(1) {
+		t.Fatal("a closed room is still current")
+	}
+}

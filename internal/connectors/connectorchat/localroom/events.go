@@ -172,15 +172,33 @@ func (room *Room) refreshContext(ctx context.Context, source session) error {
 	if err := request(ctx, source.client, http.MethodGet, "/v1/snapshot", nil, source.handle, nil, &snapshot); err != nil {
 		return err
 	}
+	room.applyContext(snapshot, source.generation)
+	return nil
+}
+
+// RefreshContext rereads this member's channels and instructions with the
+// caller's intent: a use may reattach, passive work never does. Changes are
+// recorded exactly as an event-driven refresh records them.
+func (room *Room) RefreshContext(ctx context.Context) error {
+	var snapshot connectorchat.ContextSnapshot
+	if err := room.do(ctx, http.MethodGet, "/v1/snapshot", nil, nil, &snapshot); err != nil {
+		return err
+	}
+	room.applyContext(snapshot, room.SessionGeneration())
+	return nil
+}
+
+// applyContext records a snapshot read on session generation, unless the room
+// has since moved to another session.
+func (room *Room) applyContext(snapshot connectorchat.ContextSnapshot, generation uint64) {
 	attachment := room.Attachment()
 	channels, instructions := connectorchat.AssignedContext(snapshot, attachment.MemberID)
 	room.mu.Lock()
 	defer room.mu.Unlock()
-	if room.session.generation != source.generation {
-		return nil
+	if room.session.generation != generation {
+		return
 	}
 	room.recordInstructionChangesLocked(instructions)
 	room.attachment.ChannelIDs = channels
 	room.attachment.Instructions = instructions
-	return nil
 }
