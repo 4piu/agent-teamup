@@ -12,7 +12,9 @@ import (
 )
 
 // A response the server did send, but which is oversized or not valid JSON,
-// is a definite failure: reattaching would only fetch it again.
+// is a non-reconnectable response error: reattaching would only fetch it
+// again. It is not proof that a write failed to commit; a POST whose response
+// is unusable may still have taken effect, so it never counts as a receipt.
 const maximumResponseBody = 24 << 20
 
 var (
