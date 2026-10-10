@@ -590,10 +590,11 @@ func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
 	root := t.TempDir()
 	bridgeResult := filepath.Join(root, "bridge-result.json")
 	sdkResult := filepath.Join(root, "sdk-result.json")
+	phasePath := filepath.Join(root, "fixture-phase")
 	fakeTeamup := filepath.Join(root, "teamup")
 	bridge := strings.Join([]string{
 		"#!" + node,
-		"const { writeFileSync } = require('node:fs');",
+		"const { writeFileSync, existsSync } = require('node:fs');",
 		"const readline = require('node:readline');",
 		"const rl = readline.createInterface({ input: process.stdin });",
 		"let subject = ''; let offered = 0; const signals = []; const finishes = [];",
@@ -606,6 +607,11 @@ func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
 		"    process.stdout.write(JSON.stringify({ version: 1, kind: 'event', method: 'bridge.ready', payload: { adapter_id: 'teamup.copilot', adapter_version: '1', native_subject: subject, chat_enabled: true } }) + '\\n');",
 		"  } else if (frame.kind === 'request' && frame.method === 'delivery.claim') {",
 		"    if (!exact(frame.payload, [])) process.exit(31);",
+		// Receiving a claim proves bridge.ready was processed. Never emit SDK
+		// signals on a timer measured from joinSession: they may arrive before
+		// the child starts, when production intentionally discards them.
+		"    if (signals.length < 3) { writeFileSync(process.env.TEAMUP_FIXTURE_PHASE, 'ready'); respond(frame.id, { input: null }); return; }",
+		"    if (offered === 2 && !existsSync(process.env.TEAMUP_FIXTURE_PHASE + '.timeout-ready')) { writeFileSync(process.env.TEAMUP_FIXTURE_PHASE, 'timeout_setup'); respond(frame.id, { input: null }); return; }",
 		"    if (offered === 0) { offered++; respond(frame.id, { input: { generation: 'generation-1', input_id: 'delivery-1', prompt: '[Teamup message msg-1]\\n\\nDo the work.' } }); }",
 		"    else if (offered === 1) { offered++; respond(frame.id, { input: { generation: 'generation-1', input_id: 'delivery-2', prompt: '[Teamup message msg-2]\\n\\nProve no call.' } }); }",
 		"    else if (offered === 2) { offered++; respond(frame.id, { input: { generation: 'generation-1', input_id: 'delivery-3', prompt: '[Teamup message msg-3]\\n\\nExercise timeout.' } }); }",
@@ -640,7 +646,7 @@ func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
 		t.Fatal(err)
 	}
 	fakeSDK := strings.Join([]string{
-		"import { writeFileSync } from 'node:fs';",
+		"import { writeFileSync, readFileSync, existsSync } from 'node:fs';",
 		"export async function joinSession(options) {",
 		"  const listeners = new Map();",
 		"  const session = {",
@@ -648,12 +654,22 @@ func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
 		"    send: async (input) => { writeFileSync(process.env.TEAMUP_SDK_RESULT, JSON.stringify(input)); session.send = undefined; return 'native-message-1'; },",
 		"    on: (name, callback) => { listeners.set(name, callback); return () => listeners.delete(name); },",
 		"  };",
-		"  setTimeout(() => listeners.get('assistant.turn_start')?.({ type: 'assistant.turn_start', data: {} }), 40);",
-		"  setTimeout(() => listeners.get('assistant.turn_start')?.({ type: 'assistant.turn_start', agentId: 'subagent-1', data: {} }), 50);",
-		"  setTimeout(() => listeners.get('session.error')?.({ type: 'session.error', data: { errorType: 'quota', message: 'private provider text' } }), 60);",
-		"  setTimeout(() => listeners.get('session.idle')?.({ type: 'session.idle', data: {} }), 80);",
-		"  setTimeout(() => { session.send = async () => new Promise(() => {}); }, 600);",
-		"  setTimeout(() => listeners.get('session.shutdown')?.(), 1100);",
+		"  let signaled = false;",
+		"  const phases = setInterval(() => {",
+		"    if (!existsSync(process.env.TEAMUP_FIXTURE_PHASE)) return;",
+		"    const phase = readFileSync(process.env.TEAMUP_FIXTURE_PHASE, 'utf8');",
+		"    if (phase === 'ready' && !signaled && listeners.has('session.shutdown')) {",
+		"      signaled = true;",
+		"      listeners.get('assistant.turn_start')?.({ type: 'assistant.turn_start', data: {} });",
+		"      listeners.get('assistant.turn_start')?.({ type: 'assistant.turn_start', agentId: 'subagent-1', data: {} });",
+		"      listeners.get('session.error')?.({ type: 'session.error', data: { errorType: 'quota', message: 'private provider text' } });",
+		"      listeners.get('session.idle')?.({ type: 'session.idle', data: {} });",
+		"    } else if (phase === 'timeout_setup') {",
+		"      session.send = async () => new Promise(() => {});",
+		"      writeFileSync(process.env.TEAMUP_FIXTURE_PHASE + '.timeout-ready', 'ready');",
+		"      clearInterval(phases);",
+		"    }",
+		"  }, 10);",
 		"  return session;",
 		"}",
 	}, "\n") + "\n"
@@ -676,7 +692,7 @@ func TestGeneratedCopilotExtensionNativeEnqueueAndStatusSignals(t *testing.T) {
 	defer cancel()
 	command := exec.CommandContext(ctx, node, plan.Changes[0].Path)
 	command.Dir = root
-	command.Env = append(os.Environ(), "TEAMUP_BRIDGE_RESULT="+bridgeResult, "TEAMUP_SDK_RESULT="+sdkResult)
+	command.Env = append(os.Environ(), "TEAMUP_BRIDGE_RESULT="+bridgeResult, "TEAMUP_SDK_RESULT="+sdkResult, "TEAMUP_FIXTURE_PHASE="+phasePath)
 	var output bytes.Buffer
 	command.Stdout, command.Stderr = &output, &output
 	if err := command.Run(); err != nil {
