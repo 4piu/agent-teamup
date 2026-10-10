@@ -61,6 +61,9 @@ func TestCodexSharedRoomPreservesInstructionsAndDeferredPush(t *testing.T) {
 	wire.Set("room", "POST", "/v1/sessions/agent", roomtest.Reply{Status: 201,
 		Body: `{"session_handle":"ses_new","member":{"id":"` + codexFixtureMember + `","authority_epoch":4},"channel_ids":["chn_global"],"instructions":[{"channel_id":"chn_global","revision":2,"text":"exact context"}]}`})
 	room := testSharedCodexRoom(t, wire, nil)
+	if room.pushStarted {
+		t.Fatal("preparation admitted native work before promotion")
+	}
 	if room.SessionGeneration() != 1 || room.Attachment().AuthorityEpoch != 4 || len(room.Attachment().Instructions) != 1 {
 		t.Fatalf("shared attachment = %+v", room.Attachment())
 	}
