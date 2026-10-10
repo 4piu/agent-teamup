@@ -740,7 +740,7 @@ func TestManagedClaudeServerShutdownDuringNativeExecutionBecomesUnknown(t *testi
 	driver.releaseBlockedRequest()
 	_ = session.Close()
 	closed = true
-	harness.mustRun(t, projectPath, "server", "ensure") // reading never starts the server
+	harness.mustRun(t, projectPath, "server", "up", "-d") // hold the server: reads never start it or extend its 200ms test idle timeout
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		output := harness.mustRun(t, projectPath, "chat", "deliveries", "--recipient", memberID, "--state", "outcome_unknown", "--json")

@@ -34,7 +34,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		t.Fatalf("usage exit=%v stdout=%q stderr=%q", err, usageStdout.String(), usageStderr.String())
 	}
 
-	harness.mustRun(t, project, "server", "ensure") // reading never starts the server
+	harness.mustRun(t, project, "server", "up", "-d") // hold the server: reads never start it or extend its 200ms test idle timeout
 	membersOutput := harness.mustRun(t, project, "chat", "members", "--json")
 	var members struct {
 		Members []struct {

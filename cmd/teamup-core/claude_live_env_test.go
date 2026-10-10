@@ -257,7 +257,7 @@ func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
 
 	// P1b containment: MCP initialization alone enrolls nothing. Listing the
 	// room through the CLI must show no agent member.
-	harness.mustRun(t, projectPath, "server", "ensure") // reading never starts the server
+	harness.mustRun(t, projectPath, "server", "up", "-d") // hold the server: reads never start it or extend its 200ms test idle timeout
 	if _, err := decodeLiveRoster(
 		[]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
 		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false); err != nil {
@@ -403,7 +403,7 @@ func TestClaudeFirstSendPresentsChannelInstructions(t *testing.T) {
 	projectPath := harness.newProject(t, "claude-first-send")
 	harness.deferDown(t, projectPath)
 	installClaudeConnector(t, harness, projectPath)
-	harness.mustRun(t, projectPath, "server", "ensure") // reading never starts the server
+	harness.mustRun(t, projectPath, "server", "up", "-d") // hold the server: reads never start it or extend its 200ms test idle timeout
 	roster, err := decodeLiveRoster(
 		[]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
 		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false)
@@ -827,7 +827,7 @@ func TestClaudeStartupReattachNeverEnrolls(t *testing.T) {
 	harness.mustRun(t, projectPath, "server", "ensure")
 	process := startClaudeMCP(t, harness, projectPath, uuid.NewString())
 	time.Sleep(3 * time.Second)
-	harness.mustRun(t, projectPath, "server", "ensure") // reading never starts the server
+	harness.mustRun(t, projectPath, "server", "up", "-d") // hold the server: reads never start it or extend its 200ms test idle timeout
 	if _, err := decodeLiveRoster(
 		[]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
 		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false); err != nil {
