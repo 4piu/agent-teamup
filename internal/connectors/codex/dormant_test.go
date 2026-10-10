@@ -150,3 +150,48 @@ func TestCodexPassiveLossGoesDormantAndReattaches(t *testing.T) {
 		t.Fatalf("attachment = %+v", room.Attachment())
 	}
 }
+
+// A tool call while dormant is a use: failed passive probes never pace it, so
+// it starts the server instead of waiting out a retry delay.
+func TestCodexUseWhileDormantStartsTheServer(t *testing.T) {
+	core := &codexFakeCore{running: true}
+	ctx, cancel := context.WithCancel(context.Background())
+	room := &localRoom{ctx: ctx, cancel: cancel, subject: testThreadID, fenced: make(chan struct{}),
+		dormantWake: make(chan struct{}, 1), dormantProbeInterval: 10 * time.Millisecond}
+	room.attachment = Attachment{MemberID: codexDormantMember, AuthorityEpoch: 1, NativeSubject: testThreadID}
+	room.session = roomSession{client: core.client(), handle: "ses_old", generation: 1}
+	room.connected = true
+	room.bootstrapSession = func(ctx context.Context) (*http.Client, bootstrapResponse, error) {
+		if !connectorchat.IsPassive(ctx) {
+			core.mu.Lock()
+			core.running = true // a use starts the server
+			core.mu.Unlock()
+		}
+		return core.bootstrap(ctx)
+	}
+	room.group.Add(1)
+	go func() { defer room.group.Done(); room.dormant(ctx) }()
+	t.Cleanup(func() {
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer closeCancel()
+		_ = room.Close(closeCtx)
+	})
+	core.mu.Lock()
+	core.running = false
+	core.mu.Unlock()
+	_ = room.request(connectorchat.Passive(context.Background()), http.MethodPost, "/v1/session:heartbeat", nil, nil, nil)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		core.mu.Lock()
+		attempts := len(core.passive)
+		core.mu.Unlock()
+		if attempts >= 4 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the dormant loop did not keep probing")
+		}
+	}
+	if err := room.request(context.Background(), http.MethodGet, "/v1/snapshot", nil, nil, nil); err != nil {
+		t.Fatalf("a use while dormant failed: %v", err)
+	}
+}
