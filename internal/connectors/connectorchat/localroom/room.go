@@ -223,6 +223,11 @@ func dormantProbeInterval(root string) time.Duration {
 }
 
 func (room *Room) establish(ctx context.Context, observedGeneration uint64, throttle bool) error {
+	if room.options.BootstrapStoppingRetry {
+		var cancelBudget context.CancelFunc
+		ctx, cancelBudget = context.WithTimeout(ctx, bootstrapSetupBudget)
+		defer cancelBudget()
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if room.ctx != nil {
@@ -345,6 +350,13 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 }
 
 func (room *Room) bootstrap(parent context.Context) (*http.Client, connectorchat.BootstrapResponse, error) {
+	if room.options.BootstrapStoppingRetry {
+		return bootstrapWithStoppingRetry(parent, room.bootstrapOnce)
+	}
+	return room.bootstrapOnce(parent)
+}
+
+func (room *Room) bootstrapOnce(parent context.Context) (*http.Client, connectorchat.BootstrapResponse, error) {
 	connect := room.connectSession
 	if connect == nil {
 		connect = connectRoom
