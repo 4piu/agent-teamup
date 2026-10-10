@@ -83,6 +83,10 @@ type copilotRoom struct {
 	drainOnce           sync.Once
 	drainDone           chan struct{}
 	bootstrapSession    func(context.Context) (*http.Client, bootstrapResponse, error)
+	// dormantWake starts the dormant loop after background contact is lost.
+	dormantWake chan struct{}
+	// dormantProbeInterval overrides the project setting, for tests.
+	dormantProbeInterval time.Duration
 }
 
 type nativeStatus struct {
@@ -165,7 +169,10 @@ func (room *copilotRoom) initialize(roomCtx context.Context) error {
 		room.mu.Unlock()
 		return room.closedErr()
 	}
-	room.group.Add(2)
+	if room.dormantWake == nil {
+		room.dormantWake = make(chan struct{}, 1)
+	}
+	room.group.Add(3)
 	room.mu.Unlock()
 	go func() {
 		defer room.group.Done()
@@ -175,16 +182,90 @@ func (room *copilotRoom) initialize(roomCtx context.Context) error {
 		defer room.group.Done()
 		room.events(room.ctx)
 	}()
+	go func() {
+		defer room.group.Done()
+		room.dormant(room.ctx)
+	}()
 	return nil
 }
+
+// wakeDormant hands a lost background connection to the dormant loop.
+func (room *copilotRoom) wakeDormant() {
+	if room.dormantWake == nil {
+		return
+	}
+	select {
+	case room.dormantWake <- struct{}{}:
+	default:
+	}
+}
+
+// dormant waits for a running server after background contact was lost, and
+// never starts one. Each attempt is a passive establish that commits through
+// the same closed, generation, member, epoch and pin checks as any reattach.
+func (room *copilotRoom) dormant(ctx context.Context) {
+	ctx = connectorchat.Passive(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-room.dormantWake:
+		}
+		for !room.isConnected() {
+			if room.closedErr() != nil {
+				return
+			}
+			current := room.currentSession()
+			attemptCtx, cancel := context.WithTimeout(ctx, roomRequestTimeout)
+			err := room.establish(attemptCtx, current.generation, false)
+			cancel()
+			if errors.Is(err, errCopilotRoomClosed) {
+				_ = room.finishFence()
+				return
+			}
+			if room.isConnected() {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(room.probeInterval()):
+			}
+		}
+	}
+}
+
+func (room *copilotRoom) probeInterval() time.Duration {
+	if room.dormantProbeInterval > 0 {
+		return room.dormantProbeInterval
+	}
+	if interval, err := runtimecore.DormantProbeInterval(room.projectRoot); err == nil && interval > 0 {
+		return interval
+	}
+	return 2 * time.Second
+}
+
+// probeRuntime and ensureRuntime are the two discovery modes; tests replace
+// them to observe the choice.
+var (
+	probeRuntime  = runtimecore.Probe
+	ensureRuntime = runtimecore.Ensure
+)
 
 func bootstrapCopilotSession(parent context.Context, projectRoot, subject, expectedRoomID string, pin *connectorchat.PinnedMember) (*http.Client, bootstrapResponse, error) {
 	if err := verifyCopilotRoomIntent(parent, projectRoot, expectedRoomID); err != nil {
 		return nil, bootstrapResponse{}, err
 	}
-	ensureCtx, cancelEnsure := context.WithTimeout(parent, roomRequestTimeout)
-	status, err := runtimecore.Ensure(ensureCtx, projectRoot)
-	cancelEnsure()
+	// A use may start the server; passive work only finds a running one.
+	discoverCtx, cancelDiscover := context.WithTimeout(parent, roomRequestTimeout)
+	var status runtimecore.Status
+	var err error
+	if connectorchat.IsPassive(parent) {
+		status, err = probeRuntime(discoverCtx, projectRoot)
+	} else {
+		status, err = ensureRuntime(discoverCtx, projectRoot)
+	}
+	cancelDiscover()
 	if err != nil {
 		return nil, bootstrapResponse{}, err
 	}
@@ -395,6 +476,7 @@ func (room *copilotRoom) noteReconnectFailure() {
 }
 
 func (room *copilotRoom) heartbeat(ctx context.Context) {
+	ctx = connectorchat.Passive(ctx)
 	ticker := time.NewTicker(roomHeartbeat)
 	defer ticker.Stop()
 	for {
@@ -521,6 +603,12 @@ func (room *copilotRoom) request(ctx context.Context, method, path string, body 
 		return err
 	}
 	room.setConnected(false)
+	// Background work never reattaches inline: the dormant loop waits for a
+	// running server.
+	if connectorchat.IsPassive(ctx) {
+		room.wakeDormant()
+		return err
+	}
 	if reconnectErr := room.establish(ctx, session.generation, true); reconnectErr != nil {
 		if errors.Is(reconnectErr, errCopilotRoomClosed) {
 			cleanup := room.finishFence()
@@ -537,10 +625,11 @@ func (room *copilotRoom) request(ctx context.Context, method, path string, body 
 	return err
 }
 
-// requestAttached never starts or reattaches a server. Background liveness and
-// event work use it so an intentional server shutdown remains stopped until a
-// foreground tool request explicitly needs the room again.
+// requestAttached is background work: it never starts the server or
+// reattaches inline. A lost connection goes to the dormant loop, which waits
+// for a running server, so an intentional shutdown stays stopped.
 func (room *copilotRoom) requestAttached(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) error {
+	ctx = connectorchat.Passive(ctx)
 	if err := room.closedErr(); err != nil {
 		return err
 	}
@@ -560,6 +649,7 @@ func (room *copilotRoom) requestAttached(ctx context.Context, method, path strin
 		return err
 	}
 	room.setConnected(false)
+	room.wakeDormant()
 	return err
 }
 
@@ -585,6 +675,12 @@ func (room *copilotRoom) setConnected(value bool) {
 	room.mu.Unlock()
 }
 
+func (room *copilotRoom) isConnected() bool {
+	room.mu.RLock()
+	defer room.mu.RUnlock()
+	return room.connected
+}
+
 func (room *copilotRoom) isClosed() bool {
 	room.mu.RLock()
 	defer room.mu.RUnlock()
@@ -602,6 +698,7 @@ func roomRequest(ctx context.Context, client *http.Client, method, path string, 
 	if handle != "" {
 		request.Header.Set("Authorization", "TeamupSession "+handle)
 	}
+	request.Header.Set(connectorchat.IntentHeader, connectorchat.IntentOf(ctx))
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}
@@ -949,14 +1046,16 @@ func interfaceInt64(value any) (int64, bool) {
 type serverEvent struct{ id, kind, data string }
 
 func (room *copilotRoom) events(ctx context.Context) {
+	ctx = connectorchat.Passive(ctx)
 	for ctx.Err() == nil {
 		session := room.currentSession()
 		err := room.watchEvents(ctx, session)
 		if ctx.Err() != nil {
 			return
 		}
-		if err != nil {
+		if err != nil && !room.isClosed() {
 			room.setConnected(false)
+			room.wakeDormant()
 		}
 		select {
 		case <-ctx.Done():
@@ -976,6 +1075,7 @@ func (room *copilotRoom) watchEvents(ctx context.Context, session roomSession) e
 	}
 	request.Header.Set("Authorization", "TeamupSession "+session.handle)
 	request.Header.Set("Accept", "text/event-stream")
+	request.Header.Set(connectorchat.IntentHeader, connectorchat.IntentPassive)
 	response, err := session.client.Do(request)
 	if err != nil {
 		return err

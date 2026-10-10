@@ -742,6 +742,9 @@ func dispatchBridgeOperation(ctx context.Context, room *copilotRoom, state *brid
 		requestCtx, cancel = context.WithTimeout(ctx, roomRequestTimeout)
 	}
 	defer cancel()
+	if passiveBridgeOperation(method) {
+		requestCtx = connectorchat.Passive(requestCtx)
+	}
 	switch method {
 	case "bridge.ping":
 		if err := requireEmptyPayload(payload); err != nil {
@@ -867,4 +870,15 @@ func dispatchBridgeOperation(ctx context.Context, room *copilotRoom, state *brid
 func requireEmptyPayload(payload json.RawMessage) error {
 	var input struct{}
 	return DecodePayload(payload, &input)
+}
+
+// passiveBridgeOperation reports the extension's background operations: the
+// SessionStart onboarding, the delivery poll and its effects, and session
+// signals. They never start the server; a lost connection goes dormant.
+func passiveBridgeOperation(method string) bool {
+	switch method {
+	case "chat.onboard", "delivery.claim", "delivery.effect_started", "delivery.finish", "session.signal":
+		return true
+	}
+	return false
 }
