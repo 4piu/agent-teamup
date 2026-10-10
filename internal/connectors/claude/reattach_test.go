@@ -113,6 +113,12 @@ func TestRouterReattachNeverJoinsAndStopsOnRefusal(t *testing.T) {
 	if builds, _ := fixture.state(testSessionID); builds != 1 || fixture.enrollCount() != 0 || activeSubject(router) != "" {
 		t.Fatalf("refused reattach: builds=%d enrolls=%d active=%q", builds, fixture.enrollCount(), activeSubject(router))
 	}
+	router.mu.Lock()
+	running := router.reattaching[testSessionID]
+	router.mu.Unlock()
+	if running {
+		t.Fatal("a refused reattach kept running")
+	}
 	assertAllPassive(t, fixture)
 }
 
