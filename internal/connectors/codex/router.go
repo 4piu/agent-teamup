@@ -738,7 +738,7 @@ func (router *byocRouter) attach(ctx context.Context, request *mcp.CallToolReque
 	if input.Source == "" || strings.TrimSpace(input.Source) != input.Source || len(input.Source) > 64 {
 		return nil, sessionStartOutput{}, errors.New("invalid SessionStart source")
 	}
-	ctx, _, finish, err := router.begin(ctx, request)
+	ctx, slot, finish, err := router.begin(ctx, request)
 	if err != nil {
 		return nil, sessionStartOutput{}, err
 	}
@@ -746,9 +746,17 @@ func (router *byocRouter) attach(ctx context.Context, request *mcp.CallToolReque
 	if err := ctx.Err(); err != nil {
 		return nil, sessionStartOutput{}, err
 	}
+	// The user is working in this verified thread, so an enrolled thread
+	// becomes available again now, not on its first room call. The lookup is
+	// passive: it never joins and never starts the server. It presents
+	// nothing, so instructions stay for the first room-tool result. A thread
+	// that is not joined, or a server that is down, is left to that call.
+	_, _ = router.callInSlot(connectorchat.Passive(ctx), slot, false, "", func(context.Context, pushRoom) (map[string]any, error) {
+		return map[string]any{}, nil
+	})
 	value := sessionStartOutput{}
 	value.HookSpecificOutput.HookEventName = "SessionStart"
-	value.HookSpecificOutput.AdditionalContext = "Teamup participation is deliberate: if this conversation is not enrolled, call join with a caller-chosen idempotency_key. Identity is detected from Codex-owned metadata; no UUID entry is needed. Resume reattaches an enrolled conversation on its next room call; forks join separately."
+	value.HookSpecificOutput.AdditionalContext = "Teamup participation is deliberate: if this conversation is not enrolled, call join with a caller-chosen idempotency_key. Identity is detected from Codex-owned metadata; no UUID entry is needed. An enrolled conversation is reattached automatically; forks join separately."
 	return nil, value, nil
 }
 

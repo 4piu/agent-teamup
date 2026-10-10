@@ -534,8 +534,10 @@ func TestRouterHookIsPresentationOnlyAndJoinIsExplicit(t *testing.T) {
 		}
 		return result
 	}
+	// The hook looks the unjoined thread up once and neither enrolls nor
+	// attaches it.
 	hook := call("attach", map[string]any{"native_subject": testThreadID, "source": "startup"})
-	if hook.IsError || factories != 0 || joins != 0 || router.active != nil {
+	if hook.IsError || factories != 1 || joins != 0 || router.active != nil {
 		t.Fatalf("hook attached/enrolled: %+v factories=%d joins=%d", hook, factories, joins)
 	}
 	value, ok := hook.StructuredContent.(map[string]any)
@@ -1290,5 +1292,42 @@ func TestRouterLateOlderSetupCannotDisplaceNewerSelectedThread(t *testing.T) {
 	}
 	if a.closed != 1 {
 		t.Fatalf("discarded old setup cleanup=%d", a.closed)
+	}
+}
+
+// The SessionStart hook reattaches an enrolled thread with push, passively,
+// and presents nothing: instructions stay for the first room-tool result.
+func TestRouterHookReattachesAnEnrolledThreadPassively(t *testing.T) {
+	room := newRouterTestRoom(testThreadID)
+	initial := []Instruction{{ChannelID: "chn_global", Text: "precise", Revision: 1}}
+	room.attachment.Instructions, room.updates = initial, initial
+	var passive []bool
+	router := newBYOCRouter(context.Background(), nil, func(setup context.Context, _ context.Context, _ string) (pushRoom, error) {
+		passive = append(passive, connectorchat.IsPassive(setup))
+		return room, nil
+	}, func(context.Context, string, string) (localroom.JoinResult, error) {
+		t.Fatal("the hook joined")
+		return localroom.JoinResult{}, nil
+	})
+	routerTestCleanup(t, router)
+	client := connectRouterMCP(t, router)
+	call := func(name string, args map[string]any) *mcp.CallToolResult {
+		result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Meta: mcp.Meta{threadIDMetaKey: testThreadID}, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if hook := call("attach", map[string]any{"native_subject": testThreadID, "source": "resume"}); hook.IsError {
+		t.Fatalf("hook=%+v", hook)
+	}
+	router.mu.Lock()
+	active := router.active
+	router.mu.Unlock()
+	if active == nil || active.room != room || room.pushCount() != 1 || len(passive) != 1 || !passive[0] {
+		t.Fatalf("hook reattach: active=%v pushes=%d passive=%v", active != nil, room.pushCount(), passive)
+	}
+	if updates := instructionUpdates(t, call("status", map[string]any{})); !reflect.DeepEqual(updates, initial) {
+		t.Fatalf("the hook consumed instructions: first status updates=%+v", updates)
 	}
 }
