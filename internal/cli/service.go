@@ -149,7 +149,13 @@ func validateServiceInput(input json.RawMessage) error {
 }
 
 func runServiceWithClient(ctx context.Context, options serviceOptions, stdin io.Reader, stdout, stderr io.Writer) error {
-	client, err := ensureChatClient(ctx)
+	// Listing operations only reads: it never starts the server or counts as
+	// use. Invoking one is a use.
+	acquire := ensureChatClient
+	if options.command == "operations" {
+		acquire = probeChatClient
+	}
+	client, err := acquire(ctx)
 	if err != nil {
 		return err
 	}

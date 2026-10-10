@@ -175,7 +175,12 @@ func pluginDisableConfirmed(args []string, stdin io.Reader, stdout, stderr io.Wr
 }
 
 func runProjectPluginCommand(ctx context.Context, operation, pluginID string, jsonOutput bool, stdout, stderr io.Writer) int {
-	client, err := ensureChatClient(ctx)
+	// A status report only reads: it never starts the server or counts as use.
+	acquire := ensureChatClient
+	if operation == "status" {
+		acquire = probeChatClient
+	}
+	client, err := acquire(ctx)
 	if err != nil {
 		if operation == "status" {
 			return pluginRuntimeError(stderr, jsonOutput, "server_unavailable", "plugin status is unavailable because the project server cannot be reached", operation+" plugin", fmt.Errorf("server unavailable; plugin pin and process state were not verified: %w", err))

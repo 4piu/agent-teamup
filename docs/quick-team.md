@@ -32,8 +32,12 @@ durable project identity and `.teamup/.gitignore`; runtime configuration is
 created when the selected core first needs it. First server startup creates
 the room, owner, and `global` channel. On-demand mode is persistent project
 configuration. Only use starts the server: an agent's Teamup tool call, a human
-chat command, a Web UI action or `teamup server ensure`. A connector's heartbeat,
-status report or event stream never starts it. The server stops itself once
+chat command that changes the room (such as `send`, `acknowledge` or `dismiss`),
+a Web UI action or `teamup server ensure`. A connector's heartbeat, status report
+or event stream never starts it, and neither does reading the room. `teamup chat
+members`, `channels`, `snapshot`, `history`, `inbox`, `show`, `deliveries` and
+`settings` without a change report that the server is not running, and they do
+not keep an idle server up. The server stops itself once
 nothing has used it for `idle_timeout_ms` (10 minutes by default), unless work
 it owns is still in progress:
 - a delivery being handed to an agent;

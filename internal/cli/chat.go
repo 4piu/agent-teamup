@@ -523,9 +523,26 @@ func (client *chatAPIClient) closeSession(ctx context.Context, session chatSessi
 	return err
 }
 
+// readOnlyChat reports whether a command only reads the room. Reading is not
+// activity: it never starts the server and never extends its idle time, so a
+// polling loop cannot keep an unused room alive.
+func readOnlyChat(options chatOptions) bool {
+	switch options.command {
+	case "members", "channels", "snapshot", "history", "inbox", "show", "deliveries", "delivery":
+		return true
+	case "settings":
+		return one(options, "allow-dismissed-rejoin") == ""
+	}
+	return false
+}
+
 func runFiniteChat(ctx context.Context, options chatOptions, stdin io.Reader, stdout io.Writer) error {
 	attached := options.command == "inbox" || options.command == "acknowledge" || options.command == "send"
-	client, session, err := bootstrapChatClient(ctx, attached, ensureChatClient)
+	acquire := ensureChatClient
+	if readOnlyChat(options) {
+		acquire = probeChatClient
+	}
+	client, session, err := bootstrapChatClient(ctx, attached, acquire)
 	if err != nil {
 		return err
 	}
@@ -1153,7 +1170,17 @@ type sseEvent struct {
 
 func runChatWatch(ctx context.Context, options chatOptions, stdout io.Writer) error {
 	cursor := one(options, "after")
-	client, session, err := bootstrapChatClient(ctx, true, ensureChatClient)
+	// Watching only reads: it never starts the server or counts as use. With
+	// no server running it waits for one, as it does after a disconnect.
+	client, session, err := bootstrapChatClient(ctx, true, probeChatClient)
+	if errors.Is(err, runtimecore.ErrNotRunning) {
+		_, _ = fmt.Fprintln(os.Stderr, "teamup: the project server is not running; waiting for it to start")
+		var replacement *chatSession
+		client, replacement, err = reconnectWatch(ctx, true, probeChatClient)
+		if err == nil {
+			session = *replacement
+		}
+	}
 	if err != nil {
 		return err
 	}

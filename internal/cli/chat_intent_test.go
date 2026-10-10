@@ -137,3 +137,21 @@ func TestWatchReconnectWaitsThroughAbsenceAfterRejectedSession(t *testing.T) {
 		t.Fatalf("cancelled reconnect = %v", err)
 	}
 }
+
+// Reading the room is never activity; only commands that change it are uses.
+func TestReadOnlyChatCommandsArePassive(t *testing.T) {
+	for _, command := range []string{"members", "channels", "snapshot", "history", "inbox", "show", "deliveries", "delivery", "settings"} {
+		if !readOnlyChat(chatOptions{command: command}) {
+			t.Errorf("%s is a use", command)
+		}
+	}
+	for _, command := range []string{"send", "acknowledge", "delete-channel", "redeliver", "clear-queue", "dismiss"} {
+		if readOnlyChat(chatOptions{command: command}) {
+			t.Errorf("%s is passive", command)
+		}
+	}
+	change := chatOptions{command: "settings", values: map[string][]string{"allow-dismissed-rejoin": {"on"}}}
+	if readOnlyChat(change) {
+		t.Error("a settings change is passive")
+	}
+}

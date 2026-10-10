@@ -763,3 +763,32 @@ func waitForDescriptorState(t *testing.T, path string, want localruntime.Runtime
 	}
 	t.Fatalf("descriptor did not reach state %s", want)
 }
+
+// Reading the room or a status report is never activity: on a stopped
+// on-demand server these commands report that it is not running and leave it
+// stopped. A change to the room is a use and starts it.
+func TestReadOnlyCommandsNeverStartTheServer(t *testing.T) {
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "read-only-passive")
+	harness.deferDown(t, projectPath)
+	harness.mustRun(t, projectPath, "server", "on-demand", "on")
+	harness.mustRun(t, projectPath, "server", "ensure")
+	harness.mustRun(t, projectPath, "server", "down")
+	for _, command := range [][]string{
+		{"chat", "members"}, {"chat", "channels"}, {"chat", "snapshot"}, {"chat", "history"},
+		{"chat", "inbox"}, {"chat", "deliveries"}, {"chat", "settings"},
+		{"plugin", "status", "teamup.session-manager"}, {"service", "operations", "teamup.session-manager"},
+	} {
+		output, err := harness.run(projectPath, nil, command...)
+		if err == nil {
+			t.Fatalf("%v succeeded on a stopped server: %s", command, output)
+		}
+		if state := statusField(harness.mustRun(t, projectPath, "server", "status"), "State"); state != "not_running" {
+			t.Fatalf("%v started the server (state %s): %s", command, state, output)
+		}
+	}
+	harness.mustRun(t, projectPath, "chat", "settings", "--allow-dismissed-rejoin", "off")
+	if state := statusField(harness.mustRun(t, projectPath, "server", "status"), "State"); state != "running" {
+		t.Fatalf("a settings change did not start the server: state %s", state)
+	}
+}
