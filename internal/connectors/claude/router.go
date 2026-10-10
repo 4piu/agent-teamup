@@ -53,6 +53,12 @@ type Router struct {
 	// failed, so Close keeps reporting that failure.
 	retirements []*retirement
 	joins       sync.WaitGroup
+	// reattaching holds each subject with a running background reattach;
+	// reattaches tracks them so Close waits for them.
+	reattaching   map[string]bool
+	reattaches    sync.WaitGroup
+	reattachOnce  sync.Once
+	reattachesEnd chan struct{} // closes once every reattach admitted before Close has ended
 	// joinsDone closes once every join admitted before Close has finished;
 	// Close admits no further join, so it is created once and shared.
 	joinsOnce sync.Once
@@ -116,6 +122,7 @@ func NewRouter(ctx context.Context, startupSubject string, factory RoomFactory, 
 	}
 	routerCtx, cancel := context.WithCancel(ctx)
 	return &Router{ctx: routerCtx, cancel: cancel, factory: factory, enroll: enroll, current: startupSubject, pins: make(map[string]*connectorchat.PinOwner),
+		reattaching: make(map[string]bool),
 		stopping:    func(err error) bool { return localroom.APIErrorCode(err) == "server_stopping" },
 		joinBackoff: func(attempt int) time.Duration { return time.Duration(attempt+1) * 250 * time.Millisecond }}, nil
 }
@@ -208,6 +215,62 @@ func (router *Router) resolve(sessionID string) (*Connector, error) {
 	}
 	router.active = connector
 	return connector, nil
+}
+
+// reattachInterval paces a background reattach while the server is down;
+// tests shorten it.
+var reattachInterval = localroom.DormantProbeInterval
+
+// reattach makes subject's joined member available again without a room call,
+// when this process starts and after Claude switches conversations. It is
+// lookup-only and passive: it never joins and never starts the server, and it
+// waits while the server is down. It stops for good once subject is no longer
+// current, the router closes, or the room refuses the conversation (not
+// joined, dismissed, pin conflict, managed): only an explicit join or a later
+// switch changes those.
+func (router *Router) reattach(subject string) {
+	router.mu.Lock()
+	if router.closed || router.current != subject || router.reattaching[subject] {
+		router.mu.Unlock()
+		return
+	}
+	router.reattaching[subject] = true
+	router.reattaches.Add(1)
+	router.mu.Unlock()
+	go func() {
+		defer router.reattaches.Done()
+		defer func() {
+			router.mu.Lock()
+			delete(router.reattaching, subject)
+			router.mu.Unlock()
+		}()
+		_ = connectorchat.AttachWhenRunning(router.ctx, func(context.Context) error {
+			connector, err := router.resolve(subject)
+			if err != nil {
+				return err
+			}
+			_, err = connector.readyBYOCPassive()
+			return err
+		}, func(err error) bool { return router.reattachFinal(subject, err) }, reattachInterval)
+	}()
+}
+
+func (router *Router) reattachFinal(subject string, err error) bool {
+	if errors.Is(err, errRouterClosed) {
+		return true
+	}
+	if _, refused := enrollmentRefusal(err); refused {
+		return true
+	}
+	router.mu.Lock()
+	defer router.mu.Unlock()
+	return router.closed || router.current != subject
+}
+
+func (router *Router) currentSubject() string {
+	router.mu.Lock()
+	defer router.mu.Unlock()
+	return router.current
 }
 
 // switchTo records that Claude now shows subject and retires the previous
@@ -462,6 +525,7 @@ func (router *Router) sessionCheck(ctx context.Context, request *mcp.CallToolReq
 	if err := router.switchTo(ctx, subject); err != nil {
 		return nil, sessionCheckOutput{}, fmt.Errorf("taking the previous Claude conversation offline was incomplete: %w", err)
 	}
+	router.reattach(subject)
 	return nil, sessionCheckOutput{Matched: true, NativeSubject: subject}, nil
 }
 
@@ -506,6 +570,19 @@ func (router *Router) Close(ctx context.Context) error {
 	for _, record := range records {
 		errs = append(errs, record.wait(ctx))
 	}
+	router.reattachOnce.Do(func() {
+		router.reattachesEnd = make(chan struct{})
+		go func() { router.reattaches.Wait(); close(router.reattachesEnd) }()
+	})
+	select {
+	case <-router.reattachesEnd:
+	default:
+		select {
+		case <-router.reattachesEnd:
+		case <-ctx.Done():
+			errs = append(errs, fmt.Errorf("Teamup reattach did not stop: %w", ctx.Err()))
+		}
+	}
 	router.joinsOnce.Do(func() {
 		router.joinsDone = make(chan struct{})
 		go func() { router.joins.Wait(); close(router.joinsDone) }()
@@ -529,5 +606,9 @@ func (router *Router) Run(ctx context.Context, input io.Reader, output io.Writer
 		_ = router.Close(closeCtx)
 	}()
 	transport := &mcp.IOTransport{Reader: io.NopCloser(input), Writer: nopWriteCloser{output}, MaxLineLength: -1}
+	// The startup conversation is known from Claude's environment, so its
+	// joined member comes back when this process starts. Not on MCP
+	// initialization: the modern protocol has no initialized notification.
+	router.reattach(router.currentSubject())
 	return router.NewServer().Run(ctx, transport)
 }

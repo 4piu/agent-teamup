@@ -704,12 +704,6 @@ func eventually(t *testing.T, what string, check func() bool) {
 	}
 }
 
-func (router *Router) currentSubject() string {
-	router.mu.Lock()
-	defer router.mu.Unlock()
-	return router.current
-}
-
 // A retirement blocks the next push connector from the moment it is recorded,
 // before the old connector is even fenced: here the old attachment is still
 // inside its setup when the switch arrives.

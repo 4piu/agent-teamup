@@ -671,3 +671,163 @@ func noAgentOnline(harness *runtimeHarness, projectPath string) bool {
 	}
 	return true
 }
+
+// claudeMCPProcess is one installed Teamup MCP process for a Claude session.
+type claudeMCPProcess struct {
+	t       *testing.T
+	command *exec.Cmd
+	stdin   io.WriteCloser
+	scanner *bufio.Scanner
+	stderr  *lockedBuffer
+	cancel  context.CancelFunc
+}
+
+func startClaudeMCP(t *testing.T, harness *runtimeHarness, projectPath, sessionID string) *claudeMCPProcess {
+	t.Helper()
+	var config struct {
+		MCPServers map[string]struct {
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Env     map[string]string `json:"env"`
+		} `json:"mcpServers"`
+	}
+	data, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
+	if err != nil || json.Unmarshal(data, &config) != nil {
+		t.Fatalf("read installed .mcp.json: %v", err)
+	}
+	server := config.MCPServers["teamup"]
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	command := exec.CommandContext(ctx, server.Command, server.Args...)
+	command.Dir = projectPath
+	command.Env = liveClaudeEnvironment(harness)
+	for key, value := range server.Env {
+		command.Env = append(command.Env, key+"="+value)
+	}
+	command.Env = append(command.Env, "CLAUDE_CODE_SESSION_ID="+sessionID)
+	process := &claudeMCPProcess{t: t, command: command, stderr: &lockedBuffer{}, cancel: cancel}
+	command.Stderr = process.stderr
+	if process.stdin, err = command.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(process.stop)
+	process.scanner = bufio.NewScanner(stdout)
+	process.scanner.Buffer(make([]byte, 1<<20), 1<<20)
+	return process
+}
+
+func (process *claudeMCPProcess) call(id int, message string) string {
+	process.t.Helper()
+	if _, err := io.WriteString(process.stdin, message+"\n"); err != nil {
+		process.t.Fatalf("write MCP message: %v; stderr=%s", err, process.stderr.String())
+	}
+	for process.scanner.Scan() {
+		var response struct {
+			ID int `json:"id"`
+		}
+		if json.Unmarshal(process.scanner.Bytes(), &response) == nil && response.ID == id {
+			return process.scanner.Text()
+		}
+	}
+	process.t.Fatalf("no response %d; stderr=%s", id, process.stderr.String())
+	return ""
+}
+
+// stop closes stdin, as Claude does on exit, and kills the process only if it
+// has not exited on its own.
+func (process *claudeMCPProcess) stop() {
+	_ = process.stdin.Close()
+	done := make(chan struct{})
+	go func() { _ = process.command.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		process.cancel()
+		<-done
+	}
+	process.cancel()
+}
+
+// agentOnline reports whether some agent member is present (not offline).
+func agentOnline(harness *runtimeHarness, projectPath string) bool {
+	output, err := harness.run(projectPath, nil, "chat", "members", "--json")
+	if err != nil {
+		return false
+	}
+	var page struct {
+		Members []struct {
+			Kind   string `json:"kind"`
+			Status string `json:"status"`
+		} `json:"members"`
+	}
+	if json.Unmarshal([]byte(output), &page) != nil {
+		return false
+	}
+	for _, member := range page.Members {
+		if member.Kind == "agent" && member.Status != "offline" {
+			return true
+		}
+	}
+	return false
+}
+
+func waitUntil(t *testing.T, what string, check func() bool, stderr *lockedBuffer) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if check() {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("%s never happened; connector stderr=%s", what, stderr.String())
+}
+
+// A joined conversation whose MCP process restarts is back online with no
+// Teamup tool call: the new process reattaches the startup conversation from
+// Claude's environment, looking only for the running server.
+func TestClaudeRestartedConnectorReattachesWithoutAToolCall(t *testing.T) {
+	testTeamupManager(t)
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "claude-restart-reattach")
+	harness.deferDown(t, projectPath)
+	installClaudeConnector(t, harness, projectPath)
+	sessionID := uuid.NewString()
+
+	first := startClaudeMCP(t, harness, projectPath, sessionID)
+	first.call(1, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"teamup-test","version":"0"}}}`)
+	if joined := first.call(2, fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"join","arguments":{"session_id":%q,"idempotency_key":"restart-join"}}}`, sessionID)); strings.Contains(joined, `"isError":true`) {
+		t.Fatalf("join = %s", joined)
+	}
+	waitUntil(t, "joined member online", func() bool { return agentOnline(harness, projectPath) }, first.stderr)
+	first.stop()
+	waitUntil(t, "member offline after the process exits", func() bool { return noAgentOnline(harness, projectPath) }, first.stderr)
+
+	// The restarted process gets no tool call, not even initialize.
+	second := startClaudeMCP(t, harness, projectPath, sessionID)
+	waitUntil(t, "restarted member online without a tool call", func() bool { return agentOnline(harness, projectPath) }, second.stderr)
+}
+
+// A conversation that never joined stays out of the room when its MCP process
+// starts; the startup reattach never enrolls it.
+func TestClaudeStartupReattachNeverEnrolls(t *testing.T) {
+	testTeamupManager(t)
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "claude-startup-no-enroll")
+	harness.deferDown(t, projectPath)
+	installClaudeConnector(t, harness, projectPath)
+	harness.mustRun(t, projectPath, "server", "ensure")
+	process := startClaudeMCP(t, harness, projectPath, uuid.NewString())
+	time.Sleep(3 * time.Second)
+	if _, err := decodeLiveRoster(
+		[]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
+		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false); err != nil {
+		t.Fatalf("startup enrolled an unjoined conversation: %v; stderr=%s", err, process.stderr.String())
+	}
+}

@@ -611,6 +611,12 @@ func (connector *Connector) acknowledge(ctx context.Context, _ *mcp.CallToolRequ
 }
 
 func (connector *Connector) bind() (Room, error) {
+	return connector.bindIntent(false)
+}
+
+// bindIntent binds like bind. A passive bind only finds a running server and
+// never starts one: it is the background reattach, not a use.
+func (connector *Connector) bindIntent(passive bool) (Room, error) {
 	connector.mu.Lock()
 	defer connector.mu.Unlock()
 	if connector.closed {
@@ -636,6 +642,9 @@ func (connector *Connector) bind() (Room, error) {
 		return nil, connector.refusal
 	}
 	roomCtx := connectorchat.RefreshPinContext(connector.factoryContext())
+	if passive {
+		roomCtx = connectorchat.Passive(roomCtx)
+	}
 	room, err := connector.factory(roomCtx, connector.expectedSubject)
 	if explained, refused := enrollmentRefusal(err); refused {
 		connector.refusal, connector.refusalUntil = explained, time.Now().Add(refusalTTL)
@@ -818,7 +827,18 @@ func (connector *Connector) onboardedRoom() (Room, error) {
 // initial instructions: they stay queued, so the first successful room-tool
 // result presents them through decorate.
 func (connector *Connector) readyBYOC() (Room, error) {
-	room, err := connector.bind()
+	return connector.readyBYOCIntent(false)
+}
+
+// readyBYOCPassive makes the joined member available without a room call. It
+// never starts the server and never enrolls: an unjoined conversation is
+// refused with ErrNotEnrolled.
+func (connector *Connector) readyBYOCPassive() (Room, error) {
+	return connector.readyBYOCIntent(true)
+}
+
+func (connector *Connector) readyBYOCIntent(passive bool) (Room, error) {
+	room, err := connector.bindIntent(passive)
 	if err != nil {
 		return nil, err
 	}
