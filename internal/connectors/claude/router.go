@@ -55,7 +55,7 @@ type Router struct {
 	joins       sync.WaitGroup
 	// reattaching holds each subject with a running background reattach;
 	// reattaches tracks them so Close waits for them.
-	reattaching   map[string]bool
+	reattaching   map[string]*reattachState
 	reattaches    sync.WaitGroup
 	reattachOnce  sync.Once
 	reattachesEnd chan struct{} // closes once every reattach admitted before Close has ended
@@ -122,7 +122,7 @@ func NewRouter(ctx context.Context, startupSubject string, factory RoomFactory, 
 	}
 	routerCtx, cancel := context.WithCancel(ctx)
 	return &Router{ctx: routerCtx, cancel: cancel, factory: factory, enroll: enroll, current: startupSubject, pins: make(map[string]*connectorchat.PinOwner),
-		reattaching: make(map[string]bool),
+		reattaching: make(map[string]*reattachState),
 		stopping:    func(err error) bool { return localroom.APIErrorCode(err) == "server_stopping" },
 		joinBackoff: func(attempt int) time.Duration { return time.Duration(attempt+1) * 250 * time.Millisecond }}, nil
 }
@@ -221,50 +221,94 @@ func (router *Router) resolve(sessionID string) (*Connector, error) {
 // tests shorten it.
 var reattachInterval = localroom.DormantProbeInterval
 
+// reattachEnded runs after a reattach loop has ended; tests use it to act at
+// that exact point.
+var reattachEnded = func(string) {}
+
+// reattachState is one running reattach loop. rerun records an activation
+// that arrived while the loop was running.
+type reattachState struct{ rerun bool }
+
+// errReattachAgain makes a loop that succeeded try once more, because the
+// conversation was activated again while it ran.
+var errReattachAgain = errors.New("the conversation was activated again during its reattach")
+
 // reattach makes subject's joined member available again without a room call,
 // when this process starts and after Claude switches conversations. It is
 // lookup-only and passive: it never joins and never starts the server, and it
 // waits while the server is down. It stops for good once subject is no longer
 // current, the router closes, or the room refuses the conversation (not
 // joined, dismissed, pin conflict, managed): only an explicit join or a later
-// switch changes those.
+// switch changes those. A loop's decision to end and its removal from
+// reattaching happen under one lock, so an activation is never lost: it either
+// reruns the running loop or starts a new one.
 func (router *Router) reattach(subject string) {
 	router.mu.Lock()
-	if router.closed || router.current != subject || router.reattaching[subject] {
+	if router.closed || router.current != subject {
 		router.mu.Unlock()
 		return
 	}
-	router.reattaching[subject] = true
+	if state := router.reattaching[subject]; state != nil {
+		state.rerun = true
+		router.mu.Unlock()
+		return
+	}
+	state := &reattachState{}
+	router.reattaching[subject] = state
 	router.reattaches.Add(1)
 	router.mu.Unlock()
 	go func() {
 		defer router.reattaches.Done()
-		defer func() {
-			router.mu.Lock()
-			delete(router.reattaching, subject)
-			router.mu.Unlock()
-		}()
+		defer router.endReattach(subject, state) // the router closed
 		_ = connectorchat.AttachWhenRunning(router.ctx, func(context.Context) error {
 			connector, err := router.resolve(subject)
-			if err != nil {
-				return err
+			if err == nil {
+				_, err = connector.readyBYOCPassive()
 			}
-			_, err = connector.readyBYOCPassive()
+			if err == nil && !router.finishReattach(subject, state) {
+				return errReattachAgain
+			}
 			return err
-		}, func(err error) bool { return router.reattachFinal(subject, err) }, reattachInterval)
+		}, func(err error) bool { return router.reattachFinal(subject, state, err) }, reattachInterval)
+		reattachEnded(subject)
 	}()
 }
 
-func (router *Router) reattachFinal(subject string, err error) bool {
-	if errors.Is(err, errRouterClosed) {
-		return true
-	}
-	if _, refused := enrollmentRefusal(err); refused {
-		return true
-	}
+// finishReattach ends a successful loop unless the conversation was activated
+// again while it ran.
+func (router *Router) finishReattach(subject string, state *reattachState) bool {
 	router.mu.Lock()
 	defer router.mu.Unlock()
-	return router.closed || router.current != subject
+	if state.rerun && !router.closed && router.current == subject {
+		state.rerun = false
+		return false
+	}
+	router.endReattachLocked(subject, state)
+	return true
+}
+
+// reattachFinal decides, and on a final error ends, the loop in one step.
+func (router *Router) reattachFinal(subject string, state *reattachState, err error) bool {
+	_, refused := enrollmentRefusal(err)
+	router.mu.Lock()
+	defer router.mu.Unlock()
+	if errors.Is(err, errRouterClosed) || refused || router.closed || router.current != subject {
+		router.endReattachLocked(subject, state)
+		return true
+	}
+	return false
+}
+
+func (router *Router) endReattach(subject string, state *reattachState) {
+	router.mu.Lock()
+	defer router.mu.Unlock()
+	router.endReattachLocked(subject, state)
+}
+
+func (router *Router) endReattachLocked(subject string, state *reattachState) {
+	if router.reattaching[subject] == state {
+		delete(router.reattaching, subject)
+	}
 }
 
 func (router *Router) currentSubject() string {

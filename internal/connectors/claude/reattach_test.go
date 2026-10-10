@@ -114,7 +114,7 @@ func TestRouterReattachNeverJoinsAndStopsOnRefusal(t *testing.T) {
 		t.Fatalf("refused reattach: builds=%d enrolls=%d active=%q", builds, fixture.enrollCount(), activeSubject(router))
 	}
 	router.mu.Lock()
-	running := router.reattaching[testSessionID]
+	running := router.reattaching[testSessionID] != nil
 	router.mu.Unlock()
 	if running {
 		t.Fatal("a refused reattach kept running")
@@ -171,4 +171,34 @@ func TestRouterCloseStopsAWaitingReattach(t *testing.T) {
 	if err := router.Close(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatalf("close = %v", err)
 	}
+}
+
+// An activation that arrives exactly as the previous loop ends is not lost:
+// switching away ends A's loop, and switching straight back to A at that
+// moment reattaches A.
+func TestRouterReattachIsNotLostWhenTheConversationReturnsAsItsLoopEnds(t *testing.T) {
+	router, fixture := newReattachRouter(t, testSessionID, routerOtherSession)
+	fixture.mu.Lock()
+	fixture.downFor[testSessionID] = 1 << 30
+	fixture.mu.Unlock()
+	var once sync.Once
+	original := reattachEnded
+	reattachEnded = func(subject string) {
+		if subject != testSessionID {
+			return
+		}
+		once.Do(func() {
+			fixture.mu.Lock()
+			fixture.downFor[testSessionID] = 0
+			fixture.mu.Unlock()
+			if _, _, err := router.sessionCheck(context.Background(), nil, sessionCheckInput{NativeSubject: testSessionID}); err != nil {
+				t.Errorf("switch back: %v", err)
+			}
+		})
+	}
+	t.Cleanup(func() { reattachEnded = original })
+	router.reattach(testSessionID)
+	eventually(t, "a waiting reattach", func() bool { builds, _ := fixture.state(testSessionID); return builds >= 2 })
+	switchTo(t, router, routerOtherSession)
+	eventually(t, "A reattached after switching back", func() bool { return activeSubject(router) == testSessionID })
 }
