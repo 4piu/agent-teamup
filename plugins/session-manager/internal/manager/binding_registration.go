@@ -233,13 +233,27 @@ func (a *nativeAcquisition) beforeLaunch(ctx context.Context, inspection bool) e
 		return err
 	}
 	a.launchAttempt, a.launchOwner = &attempt, owner
+	// The hold is launch authority. Without it no process starts, so the
+	// attempt closes now with never-started proof.
+	if holdErr := a.manager.openHold(ctx, launchHoldID(attempt.ID)); holdErr != nil {
+		persist, cancel := persistenceContext(context.Background())
+		defer cancel()
+		if finishErr := a.manager.store.FinishWorkerLaunchNotStarted(persist, attempt.ID, owner, notStartedBecause(holdErr)); finishErr == nil {
+			a.launchAttempt.State = "closed"
+		} else {
+			holdErr = errors.Join(holdErr, finishErr)
+		}
+		a.manager.sweepQuietly()
+		return holdErr
+	}
 	return nil
 }
 
-func (a *nativeAcquisition) finishLaunchAttempt() error {
+func (a *nativeAcquisition) finishLaunchAttempt() (result error) {
 	if a.launchAttempt == nil || a.launchAttempt.State != "attempted" {
 		return nil
 	}
+	defer a.manager.sweepQuietly()
 	if err := a.captureFailedLaunch(); err != nil {
 		return err
 	}
@@ -326,6 +340,11 @@ func (a *nativeAcquisition) beginReservation(ctx context.Context, request store.
 		return &registrationFailure{err}
 	}
 	a.authority = m.launchAuthority(r.BindingID, r.AdapterID)
+	// The hold is launch authority: without it nothing starts, and the
+	// unattempted reservation settles as failed.
+	if err := m.openHold(ctx, reservationHoldID(r.CommandID)); err != nil {
+		return err
+	}
 	persist, cancel := persistenceContext(ctx)
 	defer cancel()
 	a.reservation.attempt, err = m.store.AttemptReservation(persist, r.CommandID)
@@ -338,6 +357,7 @@ func (a *nativeAcquisition) settleReservation(ctx context.Context, outcome servi
 	if a.reservation == nil {
 		return outcome
 	}
+	defer a.manager.sweepQuietly()
 	persist, cancel := persistenceContext(ctx)
 	defer cancel()
 	r, found, err := a.manager.store.BindingReservation(persist, a.commandID)

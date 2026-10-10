@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
@@ -20,14 +21,31 @@ func (acquisition *nativeAcquisition) recordProcess(ctx context.Context, binding
 	}
 	persistCtx, cancel := persistenceContext(ctx)
 	defer cancel()
-	if acquisition.launchAttempt != nil && acquisition.launchAttempt.Purpose == "worker" {
-		err := acquisition.manager.store.TransferWorkerLaunch(persistCtx, acquisition.launchAttempt.ID, acquisition.launchOwner, bindingID, acquisition.commandID, identity)
-		if err == nil {
-			acquisition.launchAttempt.State = "transferred"
-		}
+	// The process row is the acquisition's first durable reference, so the
+	// acquisition hold is opened first, under the sweep lock.
+	journal, found, err := acquisition.manager.store.Journal(persistCtx, acquisition.commandID)
+	if err != nil {
 		return err
 	}
-	return acquisition.manager.store.RecordNativeProcess(persistCtx, bindingID, acquisition.commandID, identity)
+	if !found {
+		return errors.New("the acquisition journal is missing")
+	}
+	transferred := false
+	err = acquisition.manager.transferToAcquisition(persistCtx, store.AcquisitionID(journal), func() error {
+		if acquisition.launchAttempt != nil && acquisition.launchAttempt.Purpose == "worker" {
+			err := acquisition.manager.store.TransferWorkerLaunch(persistCtx, acquisition.launchAttempt.ID, acquisition.launchOwner, bindingID, acquisition.commandID, identity)
+			if err == nil {
+				acquisition.launchAttempt.State = "transferred"
+				transferred = true
+			}
+			return err
+		}
+		return acquisition.manager.store.RecordNativeProcess(persistCtx, bindingID, acquisition.commandID, identity)
+	})
+	if transferred {
+		acquisition.manager.sweepQuietly() // the launch hold is now released
+	}
+	return err
 }
 
 // captureProcess retains exact process identity before protocol setup, including
@@ -73,6 +91,7 @@ func (acquisition *nativeAcquisition) captureProcess(controller any) error {
 // reconcileNativeProcesses observes prior acquisitions; it never stops a
 // process, replays native input or infers the result of an interrupted turn.
 func (manager *NativeManager) reconcileNativeProcesses(ctx context.Context) {
+	defer manager.sweepQuietly()
 	var after string
 	for {
 		bindings, next, err := manager.store.List(ctx, after, 100)

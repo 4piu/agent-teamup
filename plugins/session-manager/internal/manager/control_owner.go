@@ -111,6 +111,9 @@ func (manager *NativeManager) SetControlOwnerClient(client ControlOwnerClient) {
 	if registration, ok := client.(BindingRegistrationClient); ok {
 		manager.registrationClient = registration
 	}
+	if holds, ok := client.(WorkHoldClient); ok {
+		manager.holds = &workHolds{client: holds}
+	}
 }
 
 func (manager *NativeManager) finishOwnershipError(ctx context.Context, commandID string, err error) service.Outcome {
@@ -203,6 +206,8 @@ func (manager *NativeManager) claimControl(ctx context.Context, commandID, bindi
 // ownershipAfterVerifiedExit never substitutes whatever owner is current at
 // cleanup time. Pending claim uncertainty also survives a native process exit.
 func (manager *NativeManager) ownershipAfterVerifiedExit(bindingID, commandID string, captured *store.ControlRelease) {
+	// An acquisition may end here; release its hold once nothing refers to it.
+	defer manager.sweepQuietly()
 	ctx, cancel := context.WithTimeout(context.Background(), releaseStepTimeout)
 	defer cancel()
 	record, recorded, readErr := manager.store.NativeProcess(ctx, bindingID)
@@ -239,6 +244,8 @@ func (manager *NativeManager) ownershipBeforeNativeLaunch(bindingID, commandID s
 }
 
 func (manager *NativeManager) releaseControlAfterNoWriter(ctx context.Context, bindingID, commandID string, captured *store.ControlRelease) {
+	// An acquisition may end here; release its hold once nothing refers to it.
+	defer manager.sweepQuietly()
 	if captured != nil {
 		binding, err := manager.store.Get(ctx, bindingID)
 		if err != nil {
@@ -266,6 +273,8 @@ func (manager *NativeManager) releaseControlAfterNoWriter(ctx context.Context, b
 }
 
 func (manager *NativeManager) reconcileControlRelease(ctx context.Context, release store.ControlRelease) {
+	// An acquisition may end here; release its hold once nothing refers to it.
+	defer manager.sweepQuietly()
 	if manager.owners == nil {
 		return
 	}
@@ -291,6 +300,8 @@ func (manager *NativeManager) reconcileControlCleanup(ctx context.Context) {
 }
 
 func (manager *NativeManager) reconcileBindingControlCleanup(ctx context.Context, binding store.Binding) {
+	// An acquisition may end here; release its hold once nothing refers to it.
+	defer manager.sweepQuietly()
 	if manager.owners == nil {
 		return
 	}

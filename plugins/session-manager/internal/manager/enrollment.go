@@ -115,7 +115,7 @@ func (manager *NativeManager) enrollCodex(ctx context.Context, request EnrollReq
 		return failure("internal_error", "the adopted worker profile could not be recorded")
 	}
 	requested := requestedSettings(profile, preflight.AccountContext)
-	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
+	binding, journal, replay, err := manager.createEnroll(ctx, store.EnrollRequest{
 		ReservedBindingID: acquisition.reservation.reservation.BindingID, ReservationAttempt: acquisition.reservation.attempt,
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: codex.AdapterID, AdapterVersion: managedAdapterVersion,

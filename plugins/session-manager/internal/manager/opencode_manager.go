@@ -65,7 +65,7 @@ func (manager *NativeManager) enrollOpenCode(ctx context.Context, request Enroll
 		return failure("internal_error", "the adopted OpenCode worker profile could not be recorded")
 	}
 	requested := requestedOpenCodeSettings(profile)
-	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
+	binding, journal, replay, err := manager.createEnroll(ctx, store.EnrollRequest{
 		ReservedBindingID: acquisition.reservation.reservation.BindingID, ReservationAttempt: acquisition.reservation.attempt,
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: managedopencode.AdapterID, AdapterVersion: managedAdapterVersion,
@@ -170,7 +170,7 @@ func (manager *NativeManager) spawnOpenCode(ctx context.Context, request SpawnRe
 	if err != nil {
 		return failure("internal_error", "the OpenCode worker profile could not be recorded")
 	}
-	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
+	binding, journal, replay, err := manager.createSpawn(ctx, store.SpawnRequest{
 		ReservedBindingID: acquisition.reservation.reservation.BindingID, ReservationAttempt: acquisition.reservation.attempt,
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: managedopencode.AdapterID, AdapterVersion: managedAdapterVersion,

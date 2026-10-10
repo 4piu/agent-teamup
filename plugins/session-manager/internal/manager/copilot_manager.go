@@ -57,7 +57,7 @@ func (manager *NativeManager) enrollCopilot(ctx context.Context, request EnrollR
 		})
 	}
 	requested := requestedCopilotSettings(profile)
-	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
+	binding, journal, replay, err := manager.createEnroll(ctx, store.EnrollRequest{
 		ReservedBindingID: acquisition.reservation.reservation.BindingID, ReservationAttempt: acquisition.reservation.attempt,
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: acp.AdapterID, AdapterVersion: managedAdapterVersion,
@@ -163,7 +163,7 @@ func (manager *NativeManager) spawnCopilot(ctx context.Context, request SpawnReq
 			return failure("internal_error", "the Copilot worker profile could not be recorded")
 		})
 	}
-	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
+	binding, journal, replay, err := manager.createSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: acp.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: acp.SubjectNamespace, ProfileSnapshot: snapshot,

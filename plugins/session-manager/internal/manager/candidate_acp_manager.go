@@ -30,7 +30,7 @@ func (manager *NativeManager) spawnCandidateACP(ctx context.Context, request Spa
 			return failure("internal_error", fmt.Sprintf("the %s worker profile could not be recorded", descriptor.Label))
 		})
 	}
-	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
+	binding, journal, replay, err := manager.createSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: descriptor.AdapterID, AdapterVersion: managedAdapterVersion, SubjectNamespace: descriptor.SubjectNamespace,
 		ProfileSnapshot: snapshot, ServiceContext: manager.currentStoreServiceContext(),
@@ -178,7 +178,7 @@ func (manager *NativeManager) enrollCandidateACP(ctx context.Context, request En
 		})
 	}
 	requested := requestedCandidateACPSettings(profile)
-	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
+	binding, journal, replay, err := manager.createEnroll(ctx, store.EnrollRequest{
 		ReservedBindingID: acquisition.reservation.reservation.BindingID, ReservationAttempt: acquisition.reservation.attempt,
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: descriptor.AdapterID, AdapterVersion: managedAdapterVersion, SubjectNamespace: descriptor.SubjectNamespace,

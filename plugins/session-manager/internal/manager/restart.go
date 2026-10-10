@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codex"
@@ -21,8 +22,16 @@ func (manager *NativeManager) ReconcileRestart(ctx context.Context) error {
 }
 
 func (manager *NativeManager) reconcileRestart(ctx context.Context) error {
+	// Work holds come first, before any effect: re-open the hold of every
+	// unsettled episode, then release what recovery proves settled.
+	if err := manager.restoreWorkHolds(ctx); err != nil {
+		return fmt.Errorf("restore work holds: %w", err)
+	}
 	if err := manager.reconcileLaunchAttempts(ctx); err != nil {
 		return err
+	}
+	if err := manager.sweepWorkHolds(ctx); err != nil {
+		return fmt.Errorf("reconcile work holds: %w", err)
 	}
 	manager.reconcileControlCleanup(ctx)
 	affected, err := manager.store.BeginRestartReconciliation(ctx)
@@ -118,6 +127,9 @@ func (manager *NativeManager) reconcileRestart(ctx context.Context) error {
 		}
 	}
 	manager.reconcileNativeProcesses(ctx)
+	if err := manager.sweepWorkHolds(ctx); err != nil {
+		return fmt.Errorf("reconcile work holds: %w", err)
+	}
 	return nil
 }
 

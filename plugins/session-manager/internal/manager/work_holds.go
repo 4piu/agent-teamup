@@ -1,0 +1,257 @@
+package manager
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
+)
+
+// WorkHoldClient records the manager's ownership episodes in the core. An
+// open hold keeps an otherwise idle server up while this manager may own a
+// native process; the core never decides when one ends.
+type WorkHoldClient interface {
+	OpenWorkHold(context.Context, string) (teamup.WorkHold, bool, error)
+	ReleaseWorkHold(context.Context, string) (teamup.WorkHold, error)
+	ListOpenWorkHolds(context.Context) ([]teamup.WorkHold, error)
+}
+
+// workHolds serializes acquisition transfers against the release sweep, so a
+// sweep never sees an acquisition hold between its PUT and the store commit
+// that first refers to it.
+type workHolds struct {
+	mu     sync.Mutex
+	client WorkHoldClient
+}
+
+const (
+	holdPrefixReservation = "res:"
+	holdPrefixProbe       = "probe:"
+	holdPrefixLaunch      = "launch:"
+	holdPrefixAcquisition = "acq:"
+)
+
+func reservationHoldID(commandID string) string { return holdPrefixReservation + commandID }
+func probeHoldID(probeID string) string         { return holdPrefixProbe + probeID }
+func launchHoldID(attemptID string) string      { return holdPrefixLaunch + attemptID }
+
+// acquisitionHoldID is the canonical wire form: an acquisition ID contains a
+// '/', so it is hashed.
+func acquisitionHoldID(acquisitionID string) string {
+	sum := sha256.Sum256([]byte(acquisitionID))
+	return holdPrefixAcquisition + hex.EncodeToString(sum[:])
+}
+
+func (manager *NativeManager) holdClient() WorkHoldClient {
+	if manager.holds == nil {
+		return nil
+	}
+	return manager.holds.client
+}
+
+// openHold opens one episode's hold. Only a 2xx is launch authority; a
+// released hold or any failure refuses the effect. Without a client (unit
+// tests that build no core) there is nothing to hold.
+func (manager *NativeManager) openHold(ctx context.Context, holdID string) error {
+	client := manager.holdClient()
+	if client == nil {
+		return nil
+	}
+	if _, _, err := client.OpenWorkHold(ctx, holdID); err != nil {
+		return fmt.Errorf("open work hold %s: %w", holdID, err)
+	}
+	return nil
+}
+
+// transferToAcquisition opens the successor acquisition's hold and commits
+// the store transfer under the sweep lock: the hold always exists before the
+// first store reference to the acquisition.
+func (manager *NativeManager) transferToAcquisition(ctx context.Context, acquisitionID string, commit func() error) error {
+	if manager.holds == nil || manager.holds.client == nil {
+		return commit()
+	}
+	manager.holds.mu.Lock()
+	defer manager.holds.mu.Unlock()
+	if err := manager.openHold(ctx, acquisitionHoldID(acquisitionID)); err != nil {
+		return err
+	}
+	return commit()
+}
+
+// createSpawn and createEnroll consume a reservation into its first
+// acquisition, so the acquisition's hold is opened first.
+func (manager *NativeManager) createSpawn(ctx context.Context, request store.SpawnRequest) (binding store.Binding, journal store.Journal, replay bool, err error) {
+	commit := func() error {
+		binding, journal, replay, err = manager.store.CreateSpawn(ctx, request)
+		return err
+	}
+	if request.ReservedBindingID == "" {
+		_ = commit()
+		return
+	}
+	acquisition := store.AcquisitionID(store.Journal{CommandID: request.CommandID})
+	if holdErr := manager.transferToAcquisition(ctx, acquisition, commit); holdErr != nil && err == nil {
+		err = holdErr
+	}
+	return
+}
+
+func (manager *NativeManager) createEnroll(ctx context.Context, request store.EnrollRequest) (binding store.Binding, journal store.Journal, replay bool, err error) {
+	commit := func() error {
+		binding, journal, replay, err = manager.store.CreateEnroll(ctx, request)
+		return err
+	}
+	if request.ReservedBindingID == "" {
+		_ = commit()
+		return
+	}
+	acquisition := store.AcquisitionID(store.Journal{CommandID: request.CommandID})
+	if holdErr := manager.transferToAcquisition(ctx, acquisition, commit); holdErr != nil && err == nil {
+		err = holdErr
+	}
+	return
+}
+
+// notStartedBecause marks a launch refused before any process start.
+func notStartedBecause(err error) error {
+	return nativeprocess.WrapLaunchError(err, false, nativeprocess.Identity{})
+}
+
+// sweepWorkHolds releases every open hold whose episode the store proves
+// settled, and keeps everything else, including holds with no recognizable
+// local record. It runs after settlements, during recovery and at startup.
+func (manager *NativeManager) sweepWorkHolds(ctx context.Context) error {
+	if manager.holds == nil || manager.holds.client == nil {
+		return nil
+	}
+	manager.holds.mu.Lock()
+	open, err := manager.holds.client.ListOpenWorkHolds(ctx)
+	if err != nil {
+		manager.holds.mu.Unlock()
+		return err
+	}
+	referenced, err := manager.store.ReferencedAcquisitionIDs(ctx)
+	if err != nil {
+		manager.holds.mu.Unlock()
+		return err
+	}
+	referencedHolds := make(map[string]bool, len(referenced))
+	for acquisition := range referenced {
+		referencedHolds[acquisitionHoldID(acquisition)] = true
+	}
+	var settled []string
+	for _, hold := range open {
+		done, err := manager.holdSettled(ctx, hold.HoldID, referencedHolds)
+		if err != nil {
+			manager.holds.mu.Unlock()
+			return err
+		}
+		if done {
+			settled = append(settled, hold.HoldID)
+		}
+	}
+	manager.holds.mu.Unlock()
+	var releaseErr error
+	for _, holdID := range settled {
+		if _, err := manager.holds.client.ReleaseWorkHold(ctx, holdID); err != nil {
+			releaseErr = errors.Join(releaseErr, fmt.Errorf("release work hold %s: %w", holdID, err))
+		}
+	}
+	return releaseErr
+}
+
+// holdSettled reads the episode's own store record. Only a proven settlement
+// or a completed transfer releases; a missing record never does.
+func (manager *NativeManager) holdSettled(ctx context.Context, holdID string, referencedAcquisitions map[string]bool) (bool, error) {
+	switch {
+	case strings.HasPrefix(holdID, holdPrefixReservation):
+		reservation, found, err := manager.store.BindingReservation(ctx, strings.TrimPrefix(holdID, holdPrefixReservation))
+		if err != nil || !found {
+			return false, err
+		}
+		// failed is reached only by a never-started or verified-absent
+		// outcome; consumed transferred to an acquisition held first.
+		return reservation.State == "failed" || reservation.State == "consumed", nil
+	case strings.HasPrefix(holdID, holdPrefixProbe):
+		probe, err := manager.store.ProbeAttempt(ctx, strings.TrimPrefix(holdID, holdPrefixProbe))
+		if err != nil {
+			return false, nil // An unknown probe stays held.
+		}
+		return probe.State == "closed", nil
+	case strings.HasPrefix(holdID, holdPrefixLaunch):
+		attempt, found, err := manager.store.WorkerLaunchAttempt(ctx, strings.TrimPrefix(holdID, holdPrefixLaunch))
+		if err != nil || !found {
+			return false, err
+		}
+		return attempt.State == "closed" || attempt.State == "transferred", nil
+	case strings.HasPrefix(holdID, holdPrefixAcquisition):
+		// No store reference remains: no live process, no pending claim or
+		// release, no managed owner, no active journal.
+		return !referencedAcquisitions[holdID], nil
+	}
+	return false, nil
+}
+
+// restoreWorkHolds re-opens the hold of every unsettled episode before any
+// effect at startup. It covers a crash between a write-ahead row and its PUT.
+func (manager *NativeManager) restoreWorkHolds(ctx context.Context) error {
+	if manager.holdClient() == nil {
+		return nil
+	}
+	reservations, err := manager.store.ListUnsettledReservations(ctx)
+	if err != nil {
+		return err
+	}
+	for _, reservation := range reservations {
+		if err := manager.openHold(ctx, reservationHoldID(reservation.CommandID)); err != nil {
+			return err
+		}
+	}
+	probes, err := manager.store.ListUnsettledProbes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, probe := range probes {
+		if err := manager.openHold(ctx, probeHoldID(probe.ID)); err != nil {
+			return err
+		}
+	}
+	attempts, err := manager.store.ListWorkerLaunchAttempts(ctx)
+	if err != nil {
+		return err
+	}
+	for _, attempt := range attempts {
+		if err := manager.openHold(ctx, launchHoldID(attempt.ID)); err != nil {
+			return err
+		}
+	}
+	referenced, err := manager.store.ReferencedAcquisitionIDs(ctx)
+	if err != nil {
+		return err
+	}
+	for acquisition := range referenced {
+		if err := manager.openHold(ctx, acquisitionHoldID(acquisition)); err != nil && !errors.Is(err, teamup.ErrHoldReleased) {
+			return err
+		}
+	}
+	return nil
+}
+
+// sweepQuietly is for settlement sites, whose own result must not change.
+// A failed sweep leaves holds open, which only delays the idle shutdown; the
+// next sweep retries.
+func (manager *NativeManager) sweepQuietly() {
+	if manager.holdClient() == nil {
+		return
+	}
+	ctx, cancel := persistenceContext(context.Background())
+	defer cancel()
+	_ = manager.sweepWorkHolds(ctx)
+}

@@ -27,7 +27,7 @@ func (manager *NativeManager) spawnClaude(ctx context.Context, request SpawnRequ
 	if err != nil {
 		return failure("internal_error", "the worker profile could not be recorded")
 	}
-	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
+	binding, journal, replay, err := manager.createSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: claude.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: claude.SubjectNamespace, ProfileSnapshot: snapshot,

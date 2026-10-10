@@ -216,6 +216,8 @@ type ServiceContextClient interface {
 }
 
 type NativeManager struct {
+	// holds is the work-hold coordinator; nil without a core client.
+	holds              *workHolds
 	registrationClient BindingRegistrationClient
 	launchLifetime     *launchLifetime
 	commandFlightMu    sync.Mutex
@@ -471,7 +473,7 @@ func (manager *NativeManager) Spawn(ctx context.Context, request SpawnRequest) (
 	if err != nil {
 		return failure("internal_error", "the worker profile could not be recorded")
 	}
-	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
+	binding, journal, replay, err := manager.createSpawn(ctx, store.SpawnRequest{
 		ReservedBindingID: acquisition.reservation.reservation.BindingID, ReservationAttempt: acquisition.reservation.attempt,
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: codex.AdapterID, AdapterVersion: managedAdapterVersion,

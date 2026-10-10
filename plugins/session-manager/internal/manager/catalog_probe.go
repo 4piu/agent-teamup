@@ -56,10 +56,19 @@ func launchCatalogProbe[T catalogProbeLifecycle](ctx context.Context, m *NativeM
 	if err != nil {
 		return controller, func() {}, err
 	}
+	// The hold is launch authority: without it the probe never starts.
+	if holdErr := m.openHold(ctx, probeHoldID(probe.ID)); holdErr != nil {
+		persist, cancel := persistenceContext(context.Background())
+		_ = m.store.FinishProbeNotStarted(persist, probe.ID, notStartedBecause(holdErr))
+		cancel()
+		m.sweepQuietly()
+		return controller, func() {}, holdErr
+	}
 	var observed bool
 	var failureIdentity *nativeprocess.Identity
 	var launchErr error
 	finish = func() {
+		defer m.sweepQuietly()
 		persist, cancel := persistenceContext(context.Background())
 		defer cancel()
 		if !observed && nativeprocess.NeverStarted(launchErr) {

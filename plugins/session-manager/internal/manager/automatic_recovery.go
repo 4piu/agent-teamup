@@ -110,6 +110,8 @@ func (manager *NativeManager) RunRecoveryReconciler(ctx context.Context) {
 }
 
 func (manager *NativeManager) runRecoveryPass(ctx context.Context) {
+	// Claim and release repair completes asynchronously; sweep each pass.
+	defer manager.sweepQuietly()
 	if ctx.Err() != nil {
 		return
 	}

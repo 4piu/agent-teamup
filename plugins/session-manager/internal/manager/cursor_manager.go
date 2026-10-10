@@ -30,7 +30,7 @@ func (manager *NativeManager) spawnCursor(ctx context.Context, request SpawnRequ
 			return failure("internal_error", "the Cursor worker profile could not be recorded")
 		})
 	}
-	binding, journal, replay, err := manager.store.CreateSpawn(ctx, store.SpawnRequest{
+	binding, journal, replay, err := manager.createSpawn(ctx, store.SpawnRequest{
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: cursoracp.AdapterID, AdapterVersion: managedAdapterVersion,
 		SubjectNamespace: cursoracp.SubjectNamespace, ProfileSnapshot: snapshot,
@@ -171,7 +171,7 @@ func (manager *NativeManager) enrollCursor(ctx context.Context, request EnrollRe
 		})
 	}
 	requested := requestedCursorSettings(profile)
-	binding, journal, replay, err := manager.store.CreateEnroll(ctx, store.EnrollRequest{
+	binding, journal, replay, err := manager.createEnroll(ctx, store.EnrollRequest{
 		ReservedBindingID: acquisition.reservation.reservation.BindingID, ReservationAttempt: acquisition.reservation.attempt,
 		CommandID: request.CommandID, InputDigest: request.InputDigest, ProfileID: request.Input.ProfileID,
 		AdapterID: cursoracp.AdapterID, AdapterVersion: managedAdapterVersion,
