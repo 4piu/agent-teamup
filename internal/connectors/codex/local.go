@@ -371,7 +371,12 @@ func (room *localRoom) establish(ctx context.Context, observedGeneration uint64,
 		if closedErr := room.closedErr(); closedErr != nil {
 			return errors.Join(closedErr, err)
 		}
-		room.noteReconnectFailure()
+		// Only a failed use paces later uses. A passive probe fails every
+		// interval while the server is down; counting it would refuse every
+		// tool call, so a use could never start the server.
+		if !connectorchat.IsPassive(ctx) {
+			room.noteReconnectFailure()
+		}
 		return err
 	}
 

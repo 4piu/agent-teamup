@@ -344,3 +344,19 @@ func TestConnectProbesForPassiveAndEnsuresForUse(t *testing.T) {
 		t.Fatalf("use connect: err=%v probes=%d ensures=%d", err, probes, ensures)
 	}
 }
+
+// A tool call while dormant is a use: it starts the server at once. Failed
+// passive probes never pace it, so it is not refused with a retry delay.
+func TestUseWhileDormantStartsTheServer(t *testing.T) {
+	core := newFakeCore(t)
+	room := newDormantRoom(t, core)
+	_, ensuresAtStart, _, _ := core.counts()
+	core.setRunning(false)
+	waitDormant(t, "repeated failed probes", func() bool { probes, _, _, _ := core.counts(); return probes >= 4 })
+	if _, err := room.Snapshot(context.Background()); err != nil {
+		t.Fatalf("a use while dormant failed: %v", err)
+	}
+	if _, ensures, _, _ := core.counts(); ensures != ensuresAtStart+1 || !room.Connected() {
+		t.Fatalf("use while dormant: ensures=%d (start %d) connected=%v", ensures, ensuresAtStart, room.Connected())
+	}
+}
