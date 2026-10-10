@@ -9,7 +9,7 @@ import (
 	"regexp"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
-	"github.com/4piu/agent-teamup/internal/connectors/copilot"
+	"github.com/4piu/agent-teamup/internal/connectors/hold"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/project"
 )
@@ -23,7 +23,7 @@ const (
 
 var threadIDPattern = regexp.MustCompile(`^T-[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
-var deliveryMethods = []copilot.ManagedMethod{
+var deliveryMethods = []hold.ManagedMethod{
 	{MethodID: "amp/append-message", DisplayLabel: "Queue Amp message", SuccessBoundary: "Amp accepted the message into the exact thread.", ResponseKind: "queued", NativeAction: "queue"},
 	{MethodID: "amp/steer-queued", DisplayLabel: "Prefer Amp steering message", SuccessBoundary: "Amp accepted the message with native steer preference; receiver execution is not yet claimed.", ResponseKind: "queued", NativeAction: "steer"},
 }
@@ -44,7 +44,7 @@ func RunHold(ctx context.Context, input io.Reader, output io.Writer, threadID, e
 	if err := verifyAmpRoomIntent(ctx, workingDirectory, expectedRoomID); err != nil {
 		return err
 	}
-	return copilot.RunPinnedHoldSubject(ctx, input, output, threadID, connectorchat.Profile{
+	return hold.RunPinnedHoldSubject(ctx, input, output, threadID, connectorchat.Profile{
 		AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 		DisplayPrefix: "Amp", Description: "Amp project-plugin thread",
 	}, deliveryMethods, ValidThreadID, expectedRoomID)

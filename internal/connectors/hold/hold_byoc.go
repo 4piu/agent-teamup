@@ -1,4 +1,4 @@
-package copilot
+package hold
 
 import (
 	"bufio"
@@ -547,6 +547,10 @@ func (o *holdOwner) join(ctx context.Context, raw json.RawMessage) (map[string]a
 // holdPresentingRoom leaves instruction presentation to the owner, so a room
 // replacement neither loses nor repeats it.
 type holdPresentingRoom struct{ holdRoom }
+
+func (room holdPresentingRoom) Leave(ctx context.Context, input connectorchat.LeaveInput) (map[string]any, error) {
+	return connectorchat.ExecuteLeave(ctx, room.holdRoom, input)
+}
 
 func (room holdPresentingRoom) TakeInstructionUpdates() []connectorchat.Instruction { return nil }
 func (room holdPresentingRoom) AcknowledgeInitialInstructions() connectorchat.Attachment {

@@ -1,4 +1,4 @@
-package copilot
+package hold
 
 import (
 	"bufio"
@@ -11,22 +11,12 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/google/uuid"
 )
 
 // RunManagedHold keeps the exact managed Copilot member present, executes
 // bounded tool calls, and relays terminal ACP-prompt deliveries over one
 // private multiplexed stdio stream.
-func RunManagedHold(ctx context.Context, input io.Reader, output io.Writer, sessionID string) error {
-	return RunManagedHoldProfile(ctx, input, output, sessionID, managedBootstrapProfile(), PromptMethodID)
-}
-
-func managedBootstrapProfile() connectorchat.Profile {
-	return connectorchat.Profile{
-		AdapterID: "copilot-acp", AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
-		DisplayPrefix: "Copilot", Description: "GitHub Copilot CLI managed ACP conversation",
-	}
-}
-
 // RunManagedHoldProfile provides harness-neutral managed ACP presence and
 // prompt delivery. The entrypoint supplies immutable identity metadata and one
 // exact method; neither is accepted from the model or private stream.
@@ -51,7 +41,7 @@ type ManagedMethod struct {
 // as Pi that distinguish queued follow-up from queued steering.
 func RunManagedHoldMethods(ctx context.Context, input io.Reader, output io.Writer, sessionID string, profile connectorchat.Profile, methods []ManagedMethod) error {
 	return RunManagedHoldSubject(ctx, input, output, sessionID, profile, methods, func(value string) bool {
-		canonical, err := canonicalSessionID(value)
+		canonical, err := canonicalUUID(value)
 		return err == nil && canonical == value
 	})
 }
@@ -173,4 +163,13 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 		return err
 	}
 	return io.EOF
+}
+
+// canonicalUUID returns the canonical text form of a UUID session ID.
+func canonicalUUID(value string) (string, error) {
+	parsed, err := uuid.Parse(value)
+	if err != nil {
+		return "", err
+	}
+	return parsed.String(), nil
 }

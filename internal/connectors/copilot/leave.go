@@ -26,7 +26,3 @@ func (room *copilotRoom) Leave(ctx context.Context, input connectorchat.LeaveInp
 		},
 		func() { room.markFenced(localroom.ErrMemberDismissed) })
 }
-
-func (room holdPresentingRoom) Leave(ctx context.Context, input connectorchat.LeaveInput) (map[string]any, error) {
-	return connectorchat.ExecuteLeave(ctx, room.holdRoom, input)
-}

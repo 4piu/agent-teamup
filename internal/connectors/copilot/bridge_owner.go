@@ -49,6 +49,9 @@ type bridgeAttachment struct {
 	reported   bool  // owner.mu
 }
 
+// startProbeInterval paces the bridge owner's startup wait; tests shorten it.
+var startProbeInterval = localroom.DormantProbeInterval
+
 func newBridgeOwner(parent context.Context, hello Hello) *bridgeOwner {
 	ctx, cancel := context.WithCancel(parent)
 	pins, _ := connectorchat.NewPinOwner(connectorchat.PinnedMemberFromContext(parent))

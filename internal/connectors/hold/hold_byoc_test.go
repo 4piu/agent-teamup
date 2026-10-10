@@ -1,4 +1,4 @@
-package copilot
+package hold
 
 import (
 	"context"
@@ -657,5 +657,19 @@ func TestHoldStatusReachesTheRunningPump(t *testing.T) {
 	pump.mu.Unlock()
 	if activity != "busy" {
 		t.Fatalf("pump activity = %q", activity)
+	}
+}
+
+func TestHoldRejectsInvalidLeaveBeforeAttaching(t *testing.T) {
+	hold, f := newHoldFixture(t, false, false)
+	for _, raw := range []string{`{}`, `null`, `{"idempotency_key":""}`, `{"idempotency_key":"leave","extra":true}`, `{"idempotency_key":"leave"} {}`} {
+		if _, err := hold.tool(context.Background(), "leave", []byte(raw)); err == nil {
+			t.Fatalf("hold accepted %s", raw)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.builds != 0 {
+		t.Fatalf("invalid leave built %d hold rooms", f.builds)
 	}
 }

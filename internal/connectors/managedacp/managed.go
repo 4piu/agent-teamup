@@ -9,7 +9,7 @@ import (
 	"io"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
-	"github.com/4piu/agent-teamup/internal/connectors/copilot"
+	"github.com/4piu/agent-teamup/internal/connectors/hold"
 )
 
 type Profile struct {
@@ -19,7 +19,7 @@ type Profile struct {
 	AdapterVersion   string
 	SubjectNamespace string
 	PromptMethodID   string
-	Methods          []copilot.ManagedMethod
+	Methods          []hold.ManagedMethod
 	Description      string
 }
 
@@ -48,7 +48,7 @@ var profiles = map[string]Profile{
 		Name: "pi", DisplayName: "Pi", AdapterID: "teamup.pi", AdapterVersion: "1",
 		SubjectNamespace: "pi",
 		Description:      "Pi managed RPC conversation",
-		Methods: []copilot.ManagedMethod{
+		Methods: []hold.ManagedMethod{
 			{MethodID: "pi/follow-up", DisplayLabel: "Queue Pi follow-up", SuccessBoundary: "Pi accepted the message into its native follow-up queue.", ResponseKind: "queued", NativeAction: "queue"},
 			{MethodID: "pi/steer-queued", DisplayLabel: "Queue Pi steering message", SuccessBoundary: "Pi accepted the message into its native steering queue; receiver execution is not yet claimed.", ResponseKind: "queued", NativeAction: "steer"},
 		},
@@ -71,7 +71,7 @@ func RunManagedHold(ctx context.Context, input io.Reader, output io.Writer, name
 		Description: profile.Description,
 	}
 	if len(profile.Methods) != 0 {
-		return copilot.RunManagedHoldMethods(ctx, input, output, sessionID, chatProfile, profile.Methods)
+		return hold.RunManagedHoldMethods(ctx, input, output, sessionID, chatProfile, profile.Methods)
 	}
-	return copilot.RunManagedHoldProfile(ctx, input, output, sessionID, chatProfile, profile.PromptMethodID)
+	return hold.RunManagedHoldProfile(ctx, input, output, sessionID, chatProfile, profile.PromptMethodID)
 }

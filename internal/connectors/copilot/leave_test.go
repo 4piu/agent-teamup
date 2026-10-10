@@ -47,24 +47,15 @@ func TestCopilotLeaveUsesOneRawRequest(t *testing.T) {
 	}
 }
 
-func TestPersistentOwnersRejectInvalidLeaveBeforeAttaching(t *testing.T) {
+func TestBridgeOwnerRejectsInvalidLeaveBeforeAttaching(t *testing.T) {
 	bridge := ownerFixture(t)
 	bridge.factory = func(context.Context, context.Context) (*copilotRoom, error) {
 		t.Error("invalid leave attached bridge")
 		return nil, errors.New("unexpected attachment")
 	}
-	hold, f := newHoldFixture(t, false, false)
 	for _, raw := range []string{`{}`, `null`, `{"idempotency_key":""}`, `{"idempotency_key":"leave","extra":true}`, `{"idempotency_key":"leave"} {}`} {
 		if _, err := bridge.dispatch(context.Background(), "chat.leave", []byte(raw)); err == nil {
 			t.Fatalf("bridge accepted %s", raw)
 		}
-		if _, err := hold.tool(context.Background(), "leave", []byte(raw)); err == nil {
-			t.Fatalf("hold accepted %s", raw)
-		}
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.builds != 0 {
-		t.Fatalf("invalid leave built %d hold rooms", f.builds)
 	}
 }

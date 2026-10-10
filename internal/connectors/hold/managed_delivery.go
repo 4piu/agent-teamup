@@ -1,4 +1,4 @@
-package copilot
+package hold
 
 import (
 	"context"
@@ -13,7 +13,6 @@ import (
 )
 
 const (
-	PromptMethodID       = "copilot/execute-prompt"
 	managedPollInterval  = 250 * time.Millisecond
 	managedDeliveryLimit = 100
 )
