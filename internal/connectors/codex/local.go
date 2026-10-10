@@ -55,10 +55,14 @@ func newLocalRoom(parent context.Context, subject, codexBinary, expectedRoomID s
 // Setup is request-bounded; the resulting room belongs to the router lifetime,
 // not the request that prepared it. No native input can run before startPush.
 func newPreparedRoom(setup, lifetime context.Context, subject, codexBinary, expectedRoomID string) (pushRoom, error) {
-	return newCodexRoom(lifetime, setup, codexBinary, nil, localroom.Options{
+	room, err := newCodexRoom(lifetime, setup, codexBinary, nil, localroom.Options{
 		Profile: codexBYOCProfile(), Subject: subject, ExpectedRoomID: expectedRoomID,
 		BootstrapStoppingRetry: true,
 	}, true)
+	if err != nil {
+		return nil, err
+	}
+	return room, nil
 }
 
 func newLocalRoomWithManagedDriverAndProfile(parent context.Context, subject, codexBinary string, driver ManagedDriver, profile connectorchat.Profile) (Room, error) {
@@ -66,9 +70,13 @@ func newLocalRoomWithManagedDriverAndProfile(parent context.Context, subject, co
 }
 
 func newLocalRoomWithManagedDriverAndProfileAndRoom(parent context.Context, subject, codexBinary string, driver ManagedDriver, profile connectorchat.Profile, expectedRoomID string) (Room, error) {
-	return newCodexRoom(parent, parent, codexBinary, driver, localroom.Options{
+	room, err := newCodexRoom(parent, parent, codexBinary, driver, localroom.Options{
 		Profile: profile, Subject: subject, ExpectedRoomID: expectedRoomID,
 	}, false)
+	if err != nil {
+		return nil, err
+	}
+	return room, nil
 }
 
 func newCodexRoom(lifetime, setup context.Context, codexBinary string, driver ManagedDriver, options localroom.Options, deferPush bool) (*localRoom, error) {

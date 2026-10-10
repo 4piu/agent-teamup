@@ -43,6 +43,13 @@ func TestManagedCodexConstructorStartsPassively(t *testing.T) {
 	if !errors.Is(err, runtimecore.ErrNotRunning) {
 		t.Fatalf("managed startup did not Probe: %v", err)
 	}
+	if room != nil {
+		t.Fatal("failed managed constructor returned a typed-nil room interface")
+	}
+	prepared, err := newPreparedRoom(connectorchat.Passive(context.Background()), context.Background(), subject, "true", "")
+	if !errors.Is(err, runtimecore.ErrNotRunning) || prepared != nil {
+		t.Fatalf("failed prepared constructor: room=%#v err=%v", prepared, err)
+	}
 	room, err = newLocalRoom(context.Background(), subject, "true", "")
 	if err == nil {
 		_ = room.Close(context.Background())
@@ -50,5 +57,8 @@ func TestManagedCodexConstructorStartsPassively(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "inspect project executable directory") {
 		t.Fatalf("BYOC startup did not Ensure: %v", err)
+	}
+	if room != nil {
+		t.Fatal("failed BYOC constructor returned a typed-nil room interface")
 	}
 }
