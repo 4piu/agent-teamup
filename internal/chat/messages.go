@@ -16,11 +16,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/session"
 )
 
 const (
-	maxMessageContentBytes = 64 << 10
+	// maxMessageContentBytes is the largest max_message_bytes a configuration
+	// may set; the configured limit itself is checked after replay lookup.
+	maxMessageContentBytes = 1 << 20
 	maxMessageRecipients   = 128
 	maxSelectorProvenance  = 16 << 10
 	maxCorrelationIDBytes  = 256
@@ -155,6 +158,9 @@ func (r *Repository) SendBridgeMessage(ctx context.Context, bridge BridgeMessage
 
 func (r *Repository) admitMessageTx(ctx context.Context, tx *sql.Tx, prepared preparedMessageRequest, admission messageAdmission) (SendMessageResult, error) {
 	request := prepared.request
+	if err := r.checkMessageSize(request.ContentText, prepared.recipients); err != nil {
+		return SendMessageResult{}, err
+	}
 	var channelStatus string
 	if err := tx.QueryRowContext(ctx, "SELECT status FROM channels WHERE channel_id = ?", request.ChannelID).Scan(&channelStatus); errors.Is(err, sql.ErrNoRows) {
 		return SendMessageResult{}, ErrNotFound
@@ -348,6 +354,9 @@ func prepareMessageRequest(request SendMessageRequest) (preparedMessageRequest, 
 		seen[recipientID] = struct{}{}
 	}
 	sort.Strings(recipients)
+	// Size is checked against the configured limits after an exact replay
+	// lookup, so lowering a limit never breaks a valid replay. The fixed
+	// ceiling only bounds work before that lookup.
 	if !utf8.ValidString(request.ContentText) || len(request.ContentText) == 0 || len(request.ContentText) > maxMessageContentBytes {
 		return preparedMessageRequest{}, errors.New("message content is empty, invalid, or too large")
 	}
@@ -730,4 +739,40 @@ affected_entity_type, affected_entity_id, operation, idempotency_key, correlatio
 	}
 	r.wroteEvent = true
 	return sequence, nil
+}
+
+// ErrMessageTooLarge names the configured limit a new message exceeds.
+type ErrMessageTooLarge struct {
+	Setting string
+	Limit   int64
+	Size    int64
+}
+
+func (e *ErrMessageTooLarge) Error() string {
+	return fmt.Sprintf("message is %d bytes, over %s (%d); shorten it or split it into several messages", e.Size, e.Setting, e.Limit)
+}
+
+func (e *ErrMessageTooLarge) Unwrap() error { return ErrInvalidRequest }
+
+// checkMessageSize applies the configured limits to a new message: its text
+// in UTF-8 bytes against max_message_bytes, and its encoded text and
+// recipient list, plus the fixed envelope reserve, against
+// max_tool_result_bytes, so one message always fits one result.
+func (r *Repository) checkMessageSize(text string, recipients []string) error {
+	if size := int64(len(text)); size > r.settings.MaxMessageBytes {
+		return &ErrMessageTooLarge{Setting: "max_message_bytes", Limit: r.settings.MaxMessageBytes, Size: size}
+	}
+	encodedText, err := json.Marshal(text)
+	if err != nil {
+		return err
+	}
+	encodedRecipients, err := json.Marshal(recipients)
+	if err != nil {
+		return err
+	}
+	encoded := int64(len(encodedText)+len(encodedRecipients)) + settings.ToolResultReserveBytes
+	if encoded > r.settings.MaxToolResultBytes {
+		return &ErrMessageTooLarge{Setting: "max_tool_result_bytes", Limit: r.settings.MaxToolResultBytes, Size: encoded}
+	}
+	return nil
 }

@@ -22,7 +22,17 @@ type Settings struct {
 	// DormantProbeIntervalMS is how often a dormant connector looks for the
 	// server. Connectors read it each time they become dormant.
 	DormantProbeIntervalMS int64 `json:"dormant_probe_interval_ms"`
+	// MaxMessageBytes bounds one new message's text, in UTF-8 bytes. A send
+	// over it fails with an error naming the limit.
+	MaxMessageBytes int64 `json:"max_message_bytes"`
+	// MaxToolResultBytes bounds every model-facing result; reads page by it
+	// and a new message must fit one result as encoded.
+	MaxToolResultBytes int64 `json:"max_tool_result_bytes"`
 }
+
+// ToolResultReserveBytes is the room a result keeps beside one maximal
+// message for its envelope; max_tool_result_bytes must allow it.
+const ToolResultReserveBytes = 4096
 
 func Defaults() Settings {
 	return Settings{
@@ -32,6 +42,7 @@ func Defaults() Settings {
 		RecoveryBackoffMinMS: 5000, RecoveryBackoffMaxMS: 300000,
 		SteerPromotionObservationMS: 600000, OperationQueueCapacity: 8,
 		IdleTimeoutMS: 600000, DormantProbeIntervalMS: 2000,
+		MaxMessageBytes: 16384, MaxToolResultBytes: 65536,
 	}
 }
 
@@ -62,6 +73,8 @@ func (s Settings) Validate() error {
 		{"operation_queue_capacity", s.OperationQueueCapacity, 1, 1000},
 		{"idle_timeout_ms", s.IdleTimeoutMS, 10000, 86400000},
 		{"dormant_probe_interval_ms", s.DormantProbeIntervalMS, 250, 60000},
+		{"max_message_bytes", s.MaxMessageBytes, 1024, 1 << 20},
+		{"max_tool_result_bytes", s.MaxToolResultBytes, 8192, 16 << 20},
 	} {
 		if field.value < field.min || field.value > field.max {
 			return fmt.Errorf("%s must be between %d and %d", field.name, field.min, field.max)
@@ -72,6 +85,9 @@ func (s Settings) Validate() error {
 	}
 	if s.JobsRunningPerRoom < s.JobsRunningPerOwner {
 		return fmt.Errorf("jobs_running_per_room must be at least jobs_running_per_owner")
+	}
+	if s.MaxToolResultBytes < s.MaxMessageBytes+ToolResultReserveBytes {
+		return fmt.Errorf("max_tool_result_bytes must be at least max_message_bytes + %d", ToolResultReserveBytes)
 	}
 	if s.RecoveryBackoffMinMS > s.RecoveryBackoffMaxMS {
 		return fmt.Errorf("recovery_backoff_min_ms must not exceed recovery_backoff_max_ms")

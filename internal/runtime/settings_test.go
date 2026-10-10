@@ -32,6 +32,7 @@ func TestProjectSettingsDefaultsRoundTripAndOnDemandPreservation(t *testing.T) {
 		JobRetentionHours: 800, RecoveryBackoffMinMS: 6000, RecoveryBackoffMaxMS: 400000,
 		SteerPromotionObservationMS: 700000, OperationQueueCapacity: 9,
 		IdleTimeoutMS: 900000, DormantProbeIntervalMS: 3000,
+		MaxMessageBytes: 20000, MaxToolResultBytes: 70000,
 	}
 	config.Settings = &chosen
 	config.explicitSettings = nil // This programmatic write explicitly selects the full set.

@@ -156,6 +156,10 @@ func settingField(s *settings.Settings, name string) *int64 {
 		return &s.IdleTimeoutMS
 	case "dormant_probe_interval_ms":
 		return &s.DormantProbeIntervalMS
+	case "max_message_bytes":
+		return &s.MaxMessageBytes
+	case "max_tool_result_bytes":
+		return &s.MaxToolResultBytes
 	default:
 		return nil
 	}

@@ -7,7 +7,7 @@ import (
 )
 
 func TestDefaultsAndResolveAreExplicitAndCopied(t *testing.T) {
-	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 600000, 8, 600000, 2000}
+	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 600000, 8, 600000, 2000, 16384, 65536}
 	got, err := Resolve(nil)
 	if err != nil || got != want || Defaults() != want {
 		t.Fatalf("defaults=%+v err=%v", got, err)
@@ -44,6 +44,8 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 		{"OperationQueueCapacity", "operation_queue_capacity", 1, 1000},
 		{"IdleTimeoutMS", "idle_timeout_ms", 10000, 86400000},
 		{"DormantProbeIntervalMS", "dormant_probe_interval_ms", 250, 60000},
+		{"MaxMessageBytes", "max_message_bytes", 1024, 1 << 20},
+		{"MaxToolResultBytes", "max_tool_result_bytes", 8192, 16 << 20},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, value := range []int64{tc.min - 1, tc.min, tc.max, tc.max + 1} {
@@ -55,6 +57,8 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 				s.JobsRunningPerRoom = 100000
 				s.RecoveryBackoffMinMS = 100
 				s.RecoveryBackoffMaxMS = 3600000
+				s.MaxMessageBytes = 1024
+				s.MaxToolResultBytes = 16 << 20
 				reflect.ValueOf(&s).Elem().FieldByName(tc.field).SetInt(value)
 				err := s.Validate()
 				valid := value >= tc.min && value <= tc.max
@@ -74,6 +78,7 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 		{"watch_decision_deadline_ms", func(s *Settings) { s.WatchDecisionDeadlineMS = s.WatchInlineObservationMS + 999 }},
 		{"jobs_running_per_room", func(s *Settings) { s.JobsRunningPerRoom = s.JobsRunningPerOwner - 1 }},
 		{"recovery_backoff_min_ms", func(s *Settings) { s.RecoveryBackoffMinMS = s.RecoveryBackoffMaxMS + 1 }},
+		{"max_tool_result_bytes", func(s *Settings) { s.MaxToolResultBytes = s.MaxMessageBytes + ToolResultReserveBytes - 1 }},
 	} {
 		s := Defaults()
 		tc.change(&s)
@@ -85,6 +90,7 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 	s.WatchDecisionDeadlineMS = s.WatchInlineObservationMS + 1000
 	s.JobsRunningPerRoom = s.JobsRunningPerOwner
 	s.RecoveryBackoffMaxMS = s.RecoveryBackoffMinMS
+	s.MaxToolResultBytes = s.MaxMessageBytes + ToolResultReserveBytes
 	if err := s.Validate(); err != nil {
 		t.Fatalf("equality boundaries: %v", err)
 	}
