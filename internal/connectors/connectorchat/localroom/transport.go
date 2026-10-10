@@ -11,6 +11,15 @@ import (
 	"net/http"
 )
 
+// A response the server did send, but which is oversized or not valid JSON,
+// is a definite failure: reattaching would only fetch it again.
+const maximumResponseBody = 24 << 20
+
+var (
+	errResponseTooLarge = errors.New("Teamup API response exceeds 24 MiB")
+	errResponseInvalid  = errors.New("Teamup API returned invalid JSON")
+)
+
 // transportError keeps a failed exchange's cause (a local socket path, for
 // example) out of the message a model may read; errors.Is still sees it.
 type transportError struct{ cause error }
@@ -62,9 +71,12 @@ func request(ctx context.Context, client *http.Client, method, path string, body
 		return &transportError{cause: err}
 	}
 	defer response.Body.Close()
-	data, err := io.ReadAll(response.Body)
+	data, err := io.ReadAll(io.LimitReader(response.Body, maximumResponseBody+1))
 	if err != nil {
 		return &transportError{cause: err}
+	}
+	if len(data) > maximumResponseBody {
+		return errResponseTooLarge
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		var envelope struct {
@@ -82,11 +94,11 @@ func request(ctx context.Context, client *http.Client, method, path string, body
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	if err = decoder.Decode(target); err != nil {
-		return err
+		return fmt.Errorf("%w: %v", errResponseInvalid, err)
 	}
 	var trailing any
 	if err = decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return errors.New("Teamup API returned trailing JSON data")
+		return fmt.Errorf("%w: trailing data", errResponseInvalid)
 	}
 	return nil
 }
@@ -130,6 +142,9 @@ func isUnauthorized(err error) bool {
 
 func reconnectable(err error) bool {
 	if errors.Is(err, errClosed) || errors.Is(err, ErrNotEnrolled) || errors.Is(err, ErrMemberDismissed) || errors.Is(err, ErrManagedOwned) {
+		return false
+	}
+	if errors.Is(err, errResponseTooLarge) || errors.Is(err, errResponseInvalid) {
 		return false
 	}
 	var failure *apiError
