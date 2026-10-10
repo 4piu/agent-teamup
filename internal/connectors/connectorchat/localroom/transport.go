@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"io"
 	"net/http"
 )
@@ -44,6 +45,8 @@ func request(ctx context.Context, client *http.Client, method, path string, body
 	if handle != "" {
 		httpRequest.Header.Set("Authorization", "TeamupSession "+handle)
 	}
+	// The intent travels with the context: background work is passive.
+	httpRequest.Header.Set(connectorchat.IntentHeader, connectorchat.IntentOf(ctx))
 	for name, value := range headers {
 		httpRequest.Header.Set(name, value)
 	}

@@ -53,6 +53,8 @@ type Room struct {
 	// Optional per-instance connection dependency for contract fixtures;
 	// existing tests using connectRoom remain supported.
 	connectSession func(context.Context, Options) (*http.Client, error)
+	// dormantWake starts the dormant loop after background contact is lost.
+	dormantWake chan struct{}
 }
 
 var errClosed = errors.New("Teamup room is closed")
@@ -74,7 +76,8 @@ func New(parent context.Context, options Options) (*Room, error) {
 		return nil, err
 	}
 	roomCtx, cancel := context.WithCancel(parent)
-	room := &Room{options: options, ctx: roomCtx, cancel: cancel, status: options.InitialStatus, sendWait: defaultSendWait, fenced: make(chan struct{})}
+	room := &Room{options: options, ctx: roomCtx, cancel: cancel, status: options.InitialStatus, sendWait: defaultSendWait,
+		fenced: make(chan struct{}), dormantWake: make(chan struct{}, 1)}
 	if err := room.initialize(roomCtx); err != nil {
 		// A terminal outcome (not enrolled, dismissed, managed) is returned
 		// typed; no Room exists, so recovery is a new explicit join and New.
@@ -93,17 +96,80 @@ func (room *Room) initialize(roomCtx context.Context) error {
 		room.mu.Unlock()
 		return room.closedErr()
 	}
-	room.group.Add(2)
+	room.group.Add(3)
 	room.mu.Unlock()
+	background := connectorchat.Passive(roomCtx)
 	go func() {
 		defer room.group.Done()
-		room.heartbeat(roomCtx)
+		room.heartbeat(background)
 	}()
 	go func() {
 		defer room.group.Done()
-		room.events(roomCtx)
+		room.events(background)
+	}()
+	go func() {
+		defer room.group.Done()
+		room.dormant(background)
 	}()
 	return nil
+}
+
+// wakeDormant hands a lost background connection to the dormant loop.
+func (room *Room) wakeDormant() {
+	select {
+	case room.dormantWake <- struct{}{}:
+	default:
+	}
+}
+
+// dormant waits for a running server after background contact was lost, and
+// never starts one. Each attempt is a passive establish: Probe, then bootstrap,
+// then commitSession with its closed, generation, member, epoch and pin
+// checks. A use (a tool call) may reattach first; the loop then finds the room
+// connected and waits again. A terminal outcome fences the room for good.
+func (room *Room) dormant(ctx context.Context) {
+	ctx = connectorchat.Passive(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-room.dormantWake:
+		}
+		for !room.Connected() {
+			if room.closedErr() != nil {
+				return
+			}
+			current := room.currentSession()
+			attemptCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
+			err := room.establish(attemptCtx, current.generation, false)
+			cancel()
+			if errors.Is(err, errClosed) {
+				_ = room.finishFence()
+				return
+			}
+			if room.Connected() {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(room.probeInterval()):
+			}
+		}
+	}
+}
+
+// probeInterval reads the project's dormant probe interval each time the room
+// waits, so a changed setting applies without a restart. An unreadable setting
+// falls back to the default rather than stopping the wait.
+func (room *Room) probeInterval() time.Duration {
+	if room.options.DormantProbeInterval > 0 {
+		return room.options.DormantProbeInterval
+	}
+	if interval, err := runtimecore.DormantProbeInterval(""); err == nil && interval > 0 {
+		return interval
+	}
+	return defaultDormantProbeInterval
 }
 
 func (room *Room) establish(ctx context.Context, observedGeneration uint64, throttle bool) error {
@@ -267,8 +333,9 @@ func (room *Room) bootstrap(parent context.Context) (*http.Client, connectorchat
 // runtime discovery.
 var connectRoom = connect
 
-// connect verifies the expected room, ensures the local server, and returns a
-// client bound to its verified socket. Each phase is bounded by RequestTimeout.
+// connect verifies the expected room, finds the local server (Ensure for a
+// use, Probe for passive work), and returns a client bound to its verified
+// socket. Each phase is bounded by RequestTimeout.
 func connect(parent context.Context, options Options) (*http.Client, error) {
 	if options.ExpectedRoomID != "" {
 		cwd, err := os.Getwd()
@@ -285,9 +352,16 @@ func connect(parent context.Context, options Options) (*http.Client, error) {
 			return nil, fmt.Errorf("connector is installed for Teamup room %s, but this directory belongs to room %s; reinstall the connector for this room", options.ExpectedRoomID, selected.Binding.ProjectID)
 		}
 	}
-	ensureCtx, cancelEnsure := context.WithTimeout(parent, options.RequestTimeout)
-	status, err := runtimecore.Ensure(ensureCtx, "")
-	cancelEnsure()
+	// A use may start the server; passive work only finds a running one.
+	discoverCtx, cancelDiscover := context.WithTimeout(parent, options.RequestTimeout)
+	var status runtimecore.Status
+	var err error
+	if connectorchat.IsPassive(parent) {
+		status, err = runtimecore.Probe(discoverCtx, "")
+	} else {
+		status, err = runtimecore.Ensure(discoverCtx, "")
+	}
+	cancelDiscover()
 	if err != nil {
 		return nil, err
 	}
@@ -324,7 +398,8 @@ func (room *Room) UpdateStatus(ctx context.Context, status AgentStatus) error {
 	room.mu.Lock()
 	room.status = status
 	room.mu.Unlock()
-	return room.do(ctx, http.MethodPut, "/v1/session/agent-status", room.statusBody(), nil, nil)
+	// A status report is background work, whoever triggers it.
+	return room.do(connectorchat.Passive(ctx), http.MethodPut, "/v1/session/agent-status", room.statusBody(), nil, nil)
 }
 
 func (room *Room) Attachment() connectorchat.Attachment {
@@ -420,6 +495,7 @@ func (room *Room) noteReconnectFailure() {
 }
 
 func (room *Room) heartbeat(ctx context.Context) {
+	ctx = connectorchat.Passive(ctx)
 	ticker := time.NewTicker(room.options.HeartbeatInterval)
 	defer ticker.Stop()
 	for {
@@ -462,6 +538,12 @@ func (room *Room) do(ctx context.Context, method, path string, body []byte, head
 		return err
 	}
 	room.setConnected(false)
+	// Background work never reattaches inline: it hands the room to the
+	// dormant loop, which waits for a running server.
+	if connectorchat.IsPassive(ctx) {
+		room.wakeDormant()
+		return err
+	}
 	if reconnectErr := room.establish(ctx, current.generation, true); reconnectErr != nil {
 		// establish has released reconnectMu here. A terminal outcome fences
 		// the room permanently without draining its loops: this may run on

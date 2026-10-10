@@ -18,7 +18,8 @@ func (room *Room) PendingDeliveries(ctx context.Context, memberID string, limit 
 	var page struct {
 		Deliveries []connectorchat.DeliveryDocument `json:"deliveries"`
 	}
-	if err := room.do(ctx, http.MethodGet, path, nil, nil, &page); err != nil {
+	// A pending-delivery scan is background work, whoever polls it.
+	if err := room.do(connectorchat.Passive(ctx), http.MethodGet, path, nil, nil, &page); err != nil {
 		return nil, err
 	}
 	return page.Deliveries, nil

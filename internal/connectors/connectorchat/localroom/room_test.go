@@ -200,12 +200,13 @@ func testRoom(client *http.Client) *Room {
 	options := testOptions()
 	_ = options.normalize()
 	return &Room{
-		attachment: connectorchat.Attachment{MemberID: "mem_test", AuthorityEpoch: 1, NativeSubject: options.Subject},
-		session:    session{client: client, handle: "ses_test", generation: 1},
-		options:    options,
-		status:     options.InitialStatus,
-		connected:  true,
-		fenced:     make(chan struct{}),
+		attachment:  connectorchat.Attachment{MemberID: "mem_test", AuthorityEpoch: 1, NativeSubject: options.Subject},
+		session:     session{client: client, handle: "ses_test", generation: 1},
+		options:     options,
+		status:      options.InitialStatus,
+		connected:   true,
+		fenced:      make(chan struct{}),
+		dormantWake: make(chan struct{}, 1),
 	}
 }
 

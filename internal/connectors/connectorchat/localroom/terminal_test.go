@@ -104,10 +104,16 @@ func TestReconnectWorkerFencesOnTerminalOutcomeWithoutSelfWait(t *testing.T) {
 	room.options.HeartbeatInterval = time.Second
 	ctx, cancel := context.WithCancel(context.Background())
 	room.cancel = cancel
-	room.group.Add(1)
+	// S1: the heartbeat is passive, so it hands the lost session to the
+	// dormant loop, whose passive reattach meets the terminal outcome.
+	room.group.Add(2)
 	go func() {
 		defer room.group.Done()
 		room.heartbeat(ctx)
+	}()
+	go func() {
+		defer room.group.Done()
+		room.dormant(ctx)
 	}()
 	select {
 	case <-room.Fenced():
@@ -329,10 +335,14 @@ func TestWorkerTerminalCleanupFailureIsReportedByClose(t *testing.T) {
 	room.options.HeartbeatInterval = time.Second
 	ctx, cancel := context.WithCancel(context.Background())
 	room.cancel = cancel
-	room.group.Add(1)
+	room.group.Add(2)
 	go func() {
 		defer room.group.Done()
 		room.heartbeat(ctx) // ignores its do result
+	}()
+	go func() {
+		defer room.group.Done()
+		room.dormant(ctx) // the passive reattach meets the terminal outcome
 	}()
 	select {
 	case <-room.Fenced():

@@ -15,8 +15,11 @@ const (
 	maximumHeartbeat        = 5 * time.Minute
 	defaultReconnectFloor   = 250 * time.Millisecond
 	defaultReconnectCeiling = 5 * time.Second
-	defaultSendWait         = 20 * time.Second
-	sendTransportMargin     = 5 * time.Second
+	// defaultDormantProbeInterval mirrors the core's dormant_probe_interval_ms
+	// default.
+	defaultDormantProbeInterval = 2 * time.Second
+	defaultSendWait             = 20 * time.Second
+	sendTransportMargin         = 5 * time.Second
 )
 
 type Options struct {
@@ -29,6 +32,10 @@ type Options struct {
 	InitialStatus     AgentStatus
 	RequestTimeout    time.Duration
 	HeartbeatInterval time.Duration
+	// DormantProbeInterval overrides the project's dormant_probe_interval_ms,
+	// for tests. Zero reads the project setting each time the room goes
+	// dormant.
+	DormantProbeInterval time.Duration
 }
 
 // AgentStatus retains the time of actual native evidence. Heartbeats do not

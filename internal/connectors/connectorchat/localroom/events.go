@@ -22,6 +22,7 @@ type serverEvent struct {
 }
 
 func (room *Room) events(ctx context.Context) {
+	ctx = connectorchat.Passive(ctx)
 	for ctx.Err() == nil {
 		current := room.currentSession()
 		err := room.watchEvents(ctx, current)
@@ -30,6 +31,8 @@ func (room *Room) events(ctx context.Context) {
 		}
 		if err != nil {
 			room.setConnected(false)
+			// ctx is passive: a failed probe hands the room to the dormant
+			// loop rather than reattaching here.
 			probeCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
 			_ = room.EnsureConnected(probeCtx)
 			cancel()
@@ -53,6 +56,7 @@ func (room *Room) watchEvents(ctx context.Context, current session) error {
 	}
 	request.Header.Set("Authorization", "TeamupSession "+current.handle)
 	request.Header.Set("Accept", "text/event-stream")
+	request.Header.Set(connectorchat.IntentHeader, connectorchat.IntentPassive)
 	response, err := current.client.Do(request)
 	if err != nil {
 		return err
