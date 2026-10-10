@@ -1331,3 +1331,61 @@ func TestRouterHookReattachesAnEnrolledThreadPassively(t *testing.T) {
 		t.Fatalf("the hook consumed instructions: first status updates=%+v", updates)
 	}
 }
+
+// Compaction can run inside an older ongoing turn: it never takes push from
+// the thread of a newer room call, and it never reattaches on its own.
+func TestRouterCompactNeverReattachesOrDisplaces(t *testing.T) {
+	var buildMu sync.Mutex
+	builds := map[string]int{}
+	router := newBYOCRouter(context.Background(), nil, func(_ context.Context, _ context.Context, subject string) (pushRoom, error) {
+		buildMu.Lock()
+		builds[subject]++
+		buildMu.Unlock()
+		return newRouterTestRoom(subject), nil
+	}, nil)
+	routerTestCleanup(t, router)
+	activeThread := func() string {
+		router.mu.Lock()
+		defer router.mu.Unlock()
+		if router.active == nil {
+			return ""
+		}
+		return router.active.slot.subject
+	}
+	compact := func(subject string) {
+		t.Helper()
+		if _, _, err := router.attach(context.Background(), routerRequest(subject), attachInput{NativeSubject: subject, Source: "compact"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// compact(A) with nothing attached does not attach A.
+	compact(testThreadID)
+	if activeThread() != "" || builds[testThreadID] != 0 {
+		t.Fatalf("compact attached: active=%q builds=%v", activeThread(), builds)
+	}
+	// A, then B: a late compact(A) leaves B selected.
+	if _, _, err := router.status(context.Background(), routerRequest(testThreadID), statusInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := router.status(context.Background(), routerRequest(secondRouterThread), statusInput{}); err != nil {
+		t.Fatal(err)
+	}
+	compact(testThreadID)
+	if activeThread() != secondRouterThread {
+		t.Fatalf("background compact displaced the newer thread: active=%q", activeThread())
+	}
+	// compact(B) while B is active changes nothing.
+	compact(secondRouterThread)
+	if activeThread() != secondRouterThread || builds[secondRouterThread] != 1 {
+		t.Fatalf("compact of the active thread: active=%q builds=%v", activeThread(), builds)
+	}
+	// An activation source does select: resume(A) takes push.
+	if _, _, err := router.attach(context.Background(), routerRequest(testThreadID), attachInput{NativeSubject: testThreadID, Source: "resume"}); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); activeThread() != testThreadID; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("resume did not select A: active=%q", activeThread())
+		}
+	}
+}

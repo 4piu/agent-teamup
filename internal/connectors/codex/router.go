@@ -711,8 +711,8 @@ func (router *byocRouter) Close(ctx context.Context) error {
 
 func (router *byocRouter) NewServer() *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "teamup-codex", Version: AdapterVersion}, &mcp.ServerOptions{
-		Instructions: "Teamup is a local chatroom. Explicitly join this conversation once with join; room tools never enroll or restore it. Identity comes from Codex-owned thread metadata, not arguments. Push follows the latest verified enrolled room call; thread-addressed queue acceptance is not consumption. Initial channel instructions arrive on the first successful ordinary result."})
-	mcp.AddTool(server, &mcp.Tool{Name: "attach", Description: "SessionStart presentation only: explains join without enrollment, presence or native dispatch."}, router.attach)
+		Instructions: "Teamup is a local chatroom. Explicitly join this conversation once with join; room tools never enroll or restore it. Identity comes from Codex-owned thread metadata, not arguments. Push follows the latest verified enrolled room call or start/resume/clear SessionStart hook, ordered by arrival; thread-addressed queue acceptance is not consumption. Initial channel instructions arrive on the first successful ordinary result."})
+	mcp.AddTool(server, &mcp.Tool{Name: "attach", Description: "SessionStart hook entry: explains join, and on start, resume or clear makes a best-effort passive reattach of an enrolled thread. It never enrolls, and compaction never reattaches."}, router.attach)
 	mcp.AddTool(server, &mcp.Tool{Name: "join", Description: "Deliberately join this verified root conversation. Reuse the same idempotency_key only to retry the same join intent; an optional session_id must match Codex metadata."}, router.join)
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Reattach an enrolled conversation and report its identity; an unjoined conversation gets a join hint."}, router.status)
 	connectorchat.AddTools(server, connectorchat.ToolHandlers{RoomSnapshot: router.roomSnapshot, History: router.history,
@@ -746,18 +746,34 @@ func (router *byocRouter) attach(ctx context.Context, request *mcp.CallToolReque
 	if err := ctx.Err(); err != nil {
 		return nil, sessionStartOutput{}, err
 	}
-	// The user is working in this verified thread, so an enrolled thread
-	// becomes available again now, not on its first room call. The lookup is
-	// passive: it never joins and never starts the server. It presents
-	// nothing, so instructions stay for the first room-tool result. A thread
-	// that is not joined, or a server that is down, is left to that call.
-	_, _ = router.callInSlot(connectorchat.Passive(ctx), slot, false, "", func(context.Context, pushRoom) (map[string]any, error) {
-		return map[string]any{}, nil
-	})
+	// A start, resume or clear is the user activating this verified thread,
+	// so an enrolled thread becomes available again now, not on its first
+	// room call. Compaction can run inside an older ongoing turn, so it is
+	// not an activation and must never take push from another thread. The
+	// lookup is passive: it never joins and never starts the server. It
+	// presents nothing, so instructions stay for the first room-tool result.
+	// A thread that is not joined, or a server that is down, is left to that
+	// call. Selection follows hook arrival; Codex supplies no activation
+	// order, so a delayed hook is ordered by when it arrives.
+	if reattachingSource(input.Source) {
+		_, _ = router.callInSlot(connectorchat.Passive(ctx), slot, false, "", func(context.Context, pushRoom) (map[string]any, error) {
+			return map[string]any{}, nil
+		})
+	}
 	value := sessionStartOutput{}
 	value.HookSpecificOutput.HookEventName = "SessionStart"
-	value.HookSpecificOutput.AdditionalContext = "Teamup participation is deliberate: if this conversation is not enrolled, call join with a caller-chosen idempotency_key. Identity is detected from Codex-owned metadata; no UUID entry is needed. An enrolled conversation is reattached automatically; forks join separately."
+	value.HookSpecificOutput.AdditionalContext = "Teamup participation is deliberate: if this conversation is not enrolled, call join with a caller-chosen idempotency_key. Identity is detected from Codex-owned metadata; no UUID entry is needed. An enrolled conversation gets a best-effort passive reattach when it starts or resumes; its room calls are the fallback. Forks join separately."
 	return nil, value, nil
+}
+
+// reattachingSource reports whether a SessionStart source is a user
+// activation of the thread.
+func reattachingSource(source string) bool {
+	switch source {
+	case "startup", "resume", "clear":
+		return true
+	}
+	return false
 }
 
 type codexJoinOutput struct {
