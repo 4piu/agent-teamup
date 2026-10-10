@@ -617,7 +617,7 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 		return err
 	}
 
-	owner.start() // at most one lookup-only attempt, after transport readiness
+	owner.start() // a passive, lookup-only attach after transport readiness; it waits while the server is down
 	var requests sync.WaitGroup
 	defer func() { cancelBridge(); requests.Wait() }()
 	for {

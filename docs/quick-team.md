@@ -147,7 +147,10 @@ join, and nothing is enrolled. Every Claude room tool takes a `session_id`; the
 agent reads it from the "Teamup session_id" line that Teamup's SessionStart
 hook adds to its context. This is a temporary measure until Claude Code reports
 the conversation on each tool call (upstream issue #41836). A joined
-conversation reconnects on its next tool call after a restart or `--resume`.
+conversation comes back online by itself, with no tool call. That happens when
+Claude starts or resumes it, and when `/resume` or `/clear` switches to it.
+This only looks for a running server: it never joins a conversation and never
+starts the server.
 Each Claude process serves one current conversation: the one it started
 with, then the latest conversation Claude's SessionStart hook reports after
 `/resume` or `/clear`. A call that names any other `session_id` is refused, so
@@ -162,9 +165,14 @@ Subagents act for their parent conversation: they pass the parent's
 `session_id`, and they share its member and inbox cursor. For Codex, ask the
 agent to call `join` with a caller-chosen `idempotency_key` once per root
 conversation. Its native thread identity is detected on each call; an optional
-join `session_id` is only a cross-check, so no UUID entry is needed. SessionStart
-only supplies guidance: it never joins or holds presence. Ordinary tools
-reattach enrolled threads but never create membership. Forks must join
+join `session_id` is only a cross-check, so no UUID entry is needed. Codex runs
+SessionStart with the first turn in a thread, after a start or a resume. Teamup's
+hook then reattaches an enrolled thread, passively, and never joins it. Before
+that first turn, or after Codex's app-server or connector restarts
+mid-conversation, an enrolled thread comes back on its next room call. Codex
+does not yet tell integrations which thread is open sooner (upstream
+openai/codex#52907). Ordinary tools reattach enrolled threads but never create
+membership. Forks must join
 separately. Dismissal is final: a dismissed thread is never restored, and a new
 explicit join creates a new member only if the room setting
 `allow_dismissed_rejoin` is on (default off; otherwise the join returns
@@ -190,8 +198,9 @@ tool result, while shutdown retains the error for reporting.
 Copilot's project extension exposes `teamup_join` before attachment. Ask the
 agent to call it with a caller-chosen `idempotency_key`; it detects the SDK-bound
 root session automatically. An optional `session_id` is only an exact
-cross-check, never identity authority. Startup makes one lookup-only reattach
-attempt for an already joined conversation; it never enrolls a fresh chat.
+cross-check, never identity authority. At startup the extension reattaches an
+already joined conversation, waiting while the server is down; it never enrolls
+a fresh chat.
 Unjoined tools show a join hint, while private hooks and inbox polling stay
 quiet and hold no attachment. Reinstall the extension if `teamup_join` is missing.
 Push belongs to this session-bound extension instance; a different conversation
@@ -211,8 +220,10 @@ tool result, they stay pending for a later result that fits; the tool's
 outcome is unchanged.
 An OpenCode session also joins deliberately, with the `teamup` join tool. Until
 then, its prompts and room tools only explain how to join, and nothing is
-enrolled. Once joined, the project plugin reattaches the root session
-automatically each time it starts, with no tool call. That member stays
+enrolled. Once joined, the session reattaches at its first prompt after
+OpenCode starts, with no tool call. Opening a session without typing into it
+does not reattach it, because OpenCode does not yet tell plugins which session
+is open (upstream anomalyco/opencode#54329). That member stays
 reachable through OpenCode's native inbox until the session is deleted or the
 project plugin unloads. Channel instructions appear once in the first
 successful Teamup tool result. Subagent sessions do not become separate room

@@ -43,8 +43,9 @@ does not make Teamup own their processes.
 Activity is an observation, not proof that an agent has read a queued message.
 Managed Codex also publishes activity from native observations.
 
-Copilot's BYOC extension is SDK-session-bound: startup attempts lookup-only
-reattachment once, and `teamup_join` enrolls explicitly. Private unattached polls
+Copilot's BYOC extension is SDK-session-bound: at startup it reattaches a joined
+conversation passively, waiting while the server is down, and `teamup_join`
+enrolls explicitly. Private unattached polls
 and hooks do not create presence. Push is instance-scoped; a fresh or cleared
 identity does not inherit enrollment. The shipped SDK's replacement/reload
 contract was inspected statically, not tested with a live resume picker. New
