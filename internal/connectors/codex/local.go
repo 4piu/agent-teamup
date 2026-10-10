@@ -68,8 +68,12 @@ type localRoom struct {
 	cleanupResult       error
 	drainOnce           sync.Once
 	drainDone           chan struct{}
-	deferPush           bool // router preparation: attach without a native pump
-	pushStarted         bool
+	// dormantWake starts the dormant loop after background contact is lost.
+	dormantWake chan struct{}
+	// dormantProbeInterval overrides the project setting, for tests.
+	dormantProbeInterval time.Duration
+	deferPush            bool // router preparation: attach without a native pump
+	pushStarted          bool
 	// Per-room dependency, populated before use. Tests can exercise bootstrap
 	// races without replacing a process-global runtime discovery function.
 	bootstrapSession func(context.Context) (*http.Client, bootstrapResponse, error)
@@ -171,7 +175,10 @@ func (room *localRoom) initializeWithSetup(setup, roomCtx context.Context) error
 		room.mu.Unlock()
 		return room.closedErr()
 	}
-	room.group.Add(2)
+	if room.dormantWake == nil {
+		room.dormantWake = make(chan struct{}, 1)
+	}
+	room.group.Add(3)
 	room.mu.Unlock()
 	go func() {
 		defer room.group.Done()
@@ -180,6 +187,10 @@ func (room *localRoom) initializeWithSetup(setup, roomCtx context.Context) error
 	go func() {
 		defer room.group.Done()
 		room.events(roomCtx)
+	}()
+	go func() {
+		defer room.group.Done()
+		room.dormant(roomCtx)
 	}()
 	if !room.deferPush {
 		return room.startPush()
@@ -206,13 +217,27 @@ func (room *localRoom) startPush() error {
 	return nil
 }
 
+// probeRuntime and ensureRuntime are the two discovery modes; tests replace
+// them to observe the choice.
+var (
+	probeRuntime  = runtimecore.Probe
+	ensureRuntime = runtimecore.Ensure
+)
+
 func bootstrapLocalSession(parent context.Context, subject string, profile connectorchat.Profile, expectedRoomID string, managed *connectorchat.ManagedContext, pin *connectorchat.PinnedMember) (*http.Client, bootstrapResponse, error) {
 	if err := verifyCodexRoomIntent(parent, expectedRoomID); err != nil {
 		return nil, bootstrapResponse{}, err
 	}
-	ensureCtx, cancelEnsure := context.WithTimeout(parent, localRequestTimeout)
-	status, err := runtimecore.Ensure(ensureCtx, "")
-	cancelEnsure()
+	// A use may start the server; passive work only finds a running one.
+	discoverCtx, cancelDiscover := context.WithTimeout(parent, localRequestTimeout)
+	var status runtimecore.Status
+	var err error
+	if connectorchat.IsPassive(parent) {
+		status, err = probeRuntime(discoverCtx, "")
+	} else {
+		status, err = ensureRuntime(discoverCtx, "")
+	}
+	cancelDiscover()
 	if err != nil {
 		return nil, bootstrapResponse{}, err
 	}
@@ -492,6 +517,7 @@ func (room *localRoom) noteReconnectFailure() {
 }
 
 func (room *localRoom) heartbeat(ctx context.Context) {
+	ctx = connectorchat.Passive(ctx)
 	ticker := time.NewTicker(heartbeatInterval)
 	defer ticker.Stop()
 	for {
@@ -559,6 +585,12 @@ func (room *localRoom) request(ctx context.Context, method, path string, body []
 		return err
 	}
 	room.setConnected(false)
+	// Background work never reattaches inline: the dormant loop waits for a
+	// running server.
+	if connectorchat.IsPassive(ctx) {
+		room.wakeDormant()
+		return err
+	}
 	if reconnectErr := room.establish(ctx, session.generation, true); reconnectErr != nil {
 		if errors.Is(reconnectErr, errLocalRoomClosed) {
 			cleanup := room.finishFence()
@@ -577,6 +609,62 @@ func (room *localRoom) request(ctx context.Context, method, path string, body []
 		room.setConnected(false)
 	}
 	return err
+}
+
+// wakeDormant hands a lost background connection to the dormant loop.
+func (room *localRoom) wakeDormant() {
+	if room.dormantWake == nil {
+		return
+	}
+	select {
+	case room.dormantWake <- struct{}{}:
+	default:
+	}
+}
+
+// dormant waits for a running server after background contact was lost, and
+// never starts one. Each attempt is a passive establish that commits through
+// the same closed, generation, member, epoch and pin checks as any reattach.
+func (room *localRoom) dormant(ctx context.Context) {
+	ctx = connectorchat.Passive(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-room.dormantWake:
+		}
+		for !room.isConnected() {
+			if room.closedErr() != nil {
+				return
+			}
+			current := room.currentSession()
+			attemptCtx, cancel := context.WithTimeout(ctx, localRequestTimeout)
+			err := room.establish(attemptCtx, current.generation, false)
+			cancel()
+			if errors.Is(err, errLocalRoomClosed) {
+				_ = room.finishFence()
+				return
+			}
+			if room.isConnected() {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(room.probeInterval()):
+			}
+		}
+	}
+}
+
+func (room *localRoom) probeInterval() time.Duration {
+	if room.dormantProbeInterval > 0 {
+		return room.dormantProbeInterval
+	}
+	if interval, err := runtimecore.DormantProbeInterval(""); err == nil && interval > 0 {
+		return interval
+	}
+	return 2 * time.Second
 }
 
 func reconnectableLocalError(err error) bool {
@@ -605,6 +693,7 @@ func localRequestHeaders(ctx context.Context, client *http.Client, method, path 
 	if handle != "" {
 		request.Header.Set("Authorization", "TeamupSession "+handle)
 	}
+	request.Header.Set(connectorchat.IntentHeader, connectorchat.IntentOf(ctx))
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}

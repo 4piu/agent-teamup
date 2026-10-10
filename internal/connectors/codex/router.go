@@ -621,7 +621,9 @@ func (router *byocRouter) promote(promotion *codexPromotion) (resultErr error) {
 			continue // recheck new ownership before preparing anything
 		}
 		defer release()
-		setup, cancelSetup := context.WithTimeout(ctx, codexSetupBudget)
+		// A promotion follows a tool call, but is not itself a use: it only
+		// finds a running server and never starts one after a down.
+		setup, cancelSetup := context.WithTimeout(connectorchat.Passive(ctx), codexSetupBudget)
 		defer cancelSetup()
 		lifetime, cancelRoom := context.WithCancel(router.ctx)
 		lifetime = connectorchat.WithPinOwner(lifetime, promotion.slot.pins)

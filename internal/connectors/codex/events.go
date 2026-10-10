@@ -24,6 +24,7 @@ type serverEvent struct {
 }
 
 func (room *localRoom) events(ctx context.Context) {
+	ctx = connectorchat.Passive(ctx)
 	for ctx.Err() == nil {
 		session := room.currentSession()
 		err := room.watchEvents(ctx, session)
@@ -55,6 +56,7 @@ func (room *localRoom) watchEvents(ctx context.Context, session roomSession) err
 	}
 	request.Header.Set("Authorization", "TeamupSession "+session.handle)
 	request.Header.Set("Accept", "text/event-stream")
+	request.Header.Set(connectorchat.IntentHeader, connectorchat.IntentPassive)
 	response, err := session.client.Do(request)
 	if err != nil {
 		return err

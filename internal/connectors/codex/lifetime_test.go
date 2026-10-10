@@ -67,8 +67,12 @@ func TestCodexDeliveryWorkerStopsOnTerminalReattach(t *testing.T) {
 	wire.Set("old", "GET", "/v1/deliveries", roomtest.Unauthorized())
 	wire.Set("new", "POST", "/v1/sessions/agent", roomtest.Refusal("member_dismissed"))
 	done := make(chan struct{})
-	room.group.Add(1)
+	// S1: the delivery loop is passive, so the dormant loop performs the
+	// reattach that meets the terminal outcome.
+	room.dormantWake = make(chan struct{}, 1)
+	room.group.Add(2)
 	go func() { defer room.group.Done(); defer close(done); room.deliveries(room.ctx) }()
+	go func() { defer room.group.Done(); room.dormant(room.ctx) }()
 	t.Cleanup(func() {
 		wire.ReleaseAll()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

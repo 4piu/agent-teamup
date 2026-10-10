@@ -113,13 +113,15 @@ func TestRouterPromotesPullOnlyCallerWithoutAnotherCall(t *testing.T) {
 	a, b, promoted := newRouterTestRoom(testThreadID), newRouterTestRoom(secondRouterThread), newRouterTestRoom(secondRouterThread)
 	a.closeRelease = make(chan struct{})
 	factoryCalls := 0 // B's gate serializes its foreground and promotion factories
-	router := newBYOCRouter(context.Background(), nil, func(_ context.Context, _ context.Context, subject string) (pushRoom, error) {
+	var passiveCalls []bool
+	router := newBYOCRouter(context.Background(), nil, func(setup context.Context, _ context.Context, subject string) (pushRoom, error) {
 		if subject == unjoined {
 			return nil, localroom.ErrNotEnrolled
 		}
 		if subject == testThreadID {
 			return a, nil
 		}
+		passiveCalls = append(passiveCalls, connectorchat.IsPassive(setup))
 		factoryCalls++
 		if factoryCalls == 1 {
 			return b, nil
@@ -168,6 +170,10 @@ func TestRouterPromotesPullOnlyCallerWithoutAnotherCall(t *testing.T) {
 	}
 	if promoted.sendCalls != 0 || b.sendCalls != 1 {
 		t.Fatal("promotion repeated the committed foreground effect")
+	}
+	// S1: the foreground call is a use; the promotion only probes.
+	if len(passiveCalls) != 2 || passiveCalls[0] || !passiveCalls[1] {
+		t.Fatalf("factory intents (passive?) = %v, want [false true]", passiveCalls)
 	}
 }
 

@@ -36,6 +36,8 @@ type nativeActivity struct {
 }
 
 func (room *localRoom) deliveries(ctx context.Context) {
+	// The delivery loop is background work: it never starts the server.
+	ctx = connectorchat.Passive(ctx)
 	ticker := time.NewTicker(deliveryPollInterval)
 	defer ticker.Stop()
 	for {
