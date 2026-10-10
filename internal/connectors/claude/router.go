@@ -221,9 +221,13 @@ func (router *Router) resolve(sessionID string) (*Connector, error) {
 // tests shorten it.
 var reattachInterval = localroom.DormantProbeInterval
 
-// reattachEnded runs after a reattach loop has ended; tests use it to act at
-// that exact point.
-var reattachEnded = func(string) {}
+// reattachEnded runs after a reattach loop has ended, and reattachAttached
+// after an attempt attached but before the loop decides to end; tests use
+// them to act at those exact points.
+var (
+	reattachEnded    = func(string) {}
+	reattachAttached = func(string) {}
+)
 
 // reattachState is one running reattach loop. rerun records an activation
 // that arrived while the loop was running.
@@ -265,6 +269,9 @@ func (router *Router) reattach(subject string) {
 			if err == nil {
 				_, err = connector.readyBYOCPassive()
 			}
+			if err == nil {
+				reattachAttached(subject)
+			}
 			if err == nil && !router.finishReattach(subject, state) {
 				return errReattachAgain
 			}
@@ -287,12 +294,23 @@ func (router *Router) finishReattach(subject string, state *reattachState) bool 
 	return true
 }
 
-// reattachFinal decides, and on a final error ends, the loop in one step.
+// reattachFinal decides, and on a final error ends, the loop in one step. An
+// activation that arrived during the failed attempt outranks that attempt's
+// refusal: the loop tries once more with the current connector, and only a
+// refusal from that fresh attempt ends it.
 func (router *Router) reattachFinal(subject string, state *reattachState, err error) bool {
 	_, refused := enrollmentRefusal(err)
 	router.mu.Lock()
 	defer router.mu.Unlock()
-	if errors.Is(err, errRouterClosed) || refused || router.closed || router.current != subject {
+	if errors.Is(err, errRouterClosed) || router.closed {
+		router.endReattachLocked(subject, state)
+		return true
+	}
+	if state.rerun && router.current == subject {
+		state.rerun = false
+		return false
+	}
+	if refused || router.current != subject {
 		router.endReattachLocked(subject, state)
 		return true
 	}

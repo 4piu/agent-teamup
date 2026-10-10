@@ -5,10 +5,12 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 )
 
@@ -201,4 +203,83 @@ func TestRouterReattachIsNotLostWhenTheConversationReturnsAsItsLoopEnds(t *testi
 	eventually(t, "a waiting reattach", func() bool { builds, _ := fixture.state(testSessionID); return builds >= 2 })
 	switchTo(t, router, routerOtherSession)
 	eventually(t, "A reattached after switching back", func() bool { return activeSubject(router) == testSessionID })
+}
+
+// pendingRefusal is a not_enrolled refusal whose classification blocks once,
+// so a test can activate the conversation again while the old attempt's
+// refusal is still being decided.
+type pendingRefusal struct {
+	calls            atomic.Int32
+	entered, release chan struct{}
+}
+
+func (refusal *pendingRefusal) Error() string { return "old attachment refused" }
+
+func (refusal *pendingRefusal) Is(target error) bool {
+	if target != localroom.ErrNotEnrolled {
+		return false
+	}
+	if refusal.calls.Add(1) == 2 {
+		close(refusal.entered)
+		<-refusal.release
+	}
+	return true
+}
+
+// An activation that arrives while an old attempt's refusal is still being
+// decided outranks that refusal: the loop retries with the current connector
+// instead of ending. (Review regression by Codex.)
+func TestRouterReattachActivationOutranksAnOldRefusal(t *testing.T) {
+	router, fixture := newReattachRouter(t, testSessionID, routerOtherSession)
+	refusal := &pendingRefusal{entered: make(chan struct{}), release: make(chan struct{})}
+	var released sync.Once
+	t.Cleanup(func() { released.Do(func() { close(refusal.release) }) })
+	var first atomic.Bool
+	router.factory = func(ctx context.Context, subject string) (Room, error) {
+		if subject == testSessionID && first.CompareAndSwap(false, true) {
+			return nil, refusal
+		}
+		return fixture.build(ctx, subject)
+	}
+	router.reattach(testSessionID)
+	select {
+	case <-refusal.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the old refusal was never classified")
+	}
+	switchTo(t, router, routerOtherSession)
+	switchTo(t, router, testSessionID)
+	released.Do(func() { close(refusal.release) })
+	eventually(t, "the old loop ended", func() bool {
+		router.mu.Lock()
+		defer router.mu.Unlock()
+		return router.reattaching[testSessionID] == nil
+	})
+	if activeSubject(router) != testSessionID {
+		t.Fatalf("the switch back was discarded with the old refusal; active=%q", activeSubject(router))
+	}
+}
+
+// An activation that arrives after an attempt attached, but before the loop
+// ends, makes the loop run again: the attachment it made was retired by the
+// switch, and the conversation must not stay offline.
+func TestRouterReattachRerunsAfterASuccessThatASwitchRetired(t *testing.T) {
+	router, _ := newReattachRouter(t, testSessionID, routerOtherSession)
+	var once sync.Once
+	original := reattachAttached
+	reattachAttached = func(subject string) {
+		if subject != testSessionID {
+			return
+		}
+		once.Do(func() {
+			for _, next := range []string{routerOtherSession, testSessionID} {
+				if _, _, err := router.sessionCheck(context.Background(), nil, sessionCheckInput{NativeSubject: next}); err != nil {
+					t.Errorf("switch to %s: %v", next, err)
+				}
+			}
+		})
+	}
+	t.Cleanup(func() { reattachAttached = original })
+	router.reattach(testSessionID)
+	eventually(t, "A attached after the retiring switch", func() bool { return activeSubject(router) == testSessionID })
 }
