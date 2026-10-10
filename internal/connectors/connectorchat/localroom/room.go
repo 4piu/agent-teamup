@@ -337,7 +337,9 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 		instructions = append([]connectorchat.Instruction(nil), response.Instructions...)
 	}
 	if room.attachment.MemberID == "" {
-		room.pendingInstructions = append(room.pendingInstructions, instructions...)
+		for _, instruction := range instructions {
+			room.queueInstructionLocked(instruction)
+		}
 	} else {
 		room.recordInstructionChangesLocked(instructions)
 	}
@@ -563,15 +565,28 @@ func (room *Room) recordInstructionChangesLocked(current []connectorchat.Instruc
 	for _, instruction := range current {
 		currentChannels[instruction.ChannelID] = true
 		if old, ok := previous[instruction.ChannelID]; !ok || old.Revision != instruction.Revision {
-			room.pendingInstructions = append(room.pendingInstructions, instruction)
+			room.queueInstructionLocked(instruction)
 		}
 	}
 	for _, instruction := range room.attachment.Instructions {
 		if !currentChannels[instruction.ChannelID] {
 			instruction.Text, instruction.Removed = "", true
-			room.pendingInstructions = append(room.pendingInstructions, instruction)
+			room.queueInstructionLocked(instruction)
 		}
 	}
+}
+
+// queueInstructionLocked keeps one unread update per channel: the latest
+// replaces an older one (a removal included), so unread storage is bounded
+// by the channel count however many revisions arrive between reads.
+func (room *Room) queueInstructionLocked(update connectorchat.Instruction) {
+	for index, pending := range room.pendingInstructions {
+		if pending.ChannelID == update.ChannelID {
+			room.pendingInstructions[index] = update
+			return
+		}
+	}
+	room.pendingInstructions = append(room.pendingInstructions, update)
 }
 
 func (room *Room) noteReconnectFailure() {

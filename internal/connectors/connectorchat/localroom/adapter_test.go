@@ -275,3 +275,27 @@ func TestRefreshContextAppliesTheRetryingSessionResponse(t *testing.T) {
 		t.Fatalf("the replacement session's response was dropped: calls=%d instructions=%+v", calls, got)
 	}
 }
+
+// Unread updates are coalesced on arrival, before any adapter reads them.
+func TestInstructionUpdatesCoalescePerChannelOnArrival(t *testing.T) {
+	room := testRoom(&http.Client{})
+	room.mu.Lock()
+	room.attachment.Instructions = []connectorchat.Instruction{{ChannelID: "chn_a", Revision: 1, Text: "first"}, {ChannelID: "chn_b", Revision: 1, Text: "b"}}
+	for revision := int64(2); revision <= 30; revision++ {
+		current := []connectorchat.Instruction{{ChannelID: "chn_a", Revision: revision, Text: "latest"}, {ChannelID: "chn_b", Revision: 1, Text: "b"}}
+		room.recordInstructionChangesLocked(current)
+		room.attachment.Instructions = current
+	}
+	if len(room.pendingInstructions) != 1 || room.pendingInstructions[0].Revision != 30 {
+		room.mu.Unlock()
+		t.Fatalf("29 unread revisions were retained: %+v", room.pendingInstructions)
+	}
+	room.recordInstructionChangesLocked([]connectorchat.Instruction{{ChannelID: "chn_a", Revision: 30, Text: "latest"}})
+	room.attachment.Instructions = []connectorchat.Instruction{{ChannelID: "chn_a", Revision: 30, Text: "latest"}}
+	room.recordInstructionChangesLocked(nil)
+	room.mu.Unlock()
+	updates := room.TakeInstructionUpdates()
+	if len(updates) != 2 || updates[0].ChannelID != "chn_a" || !updates[0].Removed || updates[1].ChannelID != "chn_b" || !updates[1].Removed {
+		t.Fatalf("unread updates were not one per channel: %+v", updates)
+	}
+}
