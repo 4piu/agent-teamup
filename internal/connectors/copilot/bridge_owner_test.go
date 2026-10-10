@@ -30,12 +30,12 @@ func ownerFixture(t *testing.T) *bridgeOwner {
 	return o
 }
 
-func ownerRoom(parent context.Context) (*copilotRoom, *instructionTransport, []instruction) {
-	r, wire, initial := instructionRoom()
-	r.ctx, r.cancel = context.WithCancel(parent)
-	r.subject, r.attachment.NativeSubject = testCopilotSession, testCopilotSession
-	r.attachment.AuthorityEpoch = 1
-	return r, wire, initial
+func ownerRoom(t *testing.T, parent context.Context) (*copilotRoom, *instructionTransport, []instruction) {
+	t.Helper()
+	initial := []instruction{{ChannelID: "chn_global", Text: "Use exact evidence.", Revision: 1}}
+	transport := &instructionTransport{instructions: append([]instruction(nil), initial...)}
+	room := newTransportRoomWithLifetime(t, parent, transport, sharedRoomOptions{instructions: initial})
+	return room, transport, initial
 }
 
 func ownerCall(t *testing.T, o *bridgeOwner, method string, payload json.RawMessage) any {
@@ -105,7 +105,7 @@ func TestCopilotBridgeJoinValidatesIdentityAndBypassesRefusal(t *testing.T) {
 		enrolls.Add(1)
 		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: "mem_00000000000000000000000008", AuthorityEpoch: 1, EnrollmentRevision: 3}, nil
 	}
-	o.factory = func(_, life context.Context) (*copilotRoom, error) { r, _, _ := ownerRoom(life); return r, nil }
+	o.factory = func(_, life context.Context) (*copilotRoom, error) { r, _, _ := ownerRoom(t, life); return r, nil }
 	for _, payload := range []string{
 		`{"idempotency_key":"bad key"}`,
 		`{"idempotency_key":"J1","session_id":"other"}`,
@@ -168,13 +168,13 @@ func TestCopilotBridgeCloseCancelsActualSetupAndOwnsALateRoom(t *testing.T) {
 			close(release)
 		}
 	})
-	var late *copilotRoom
+	// A live room the cancelled setup deliberately returns late.
+	late, _, _ := ownerRoom(t, context.Background())
 	o.factory = func(setup, life context.Context) (*copilotRoom, error) {
 		close(entered)
 		<-setup.Done()
 		close(cancelled)
-		<-release // deliberately returns a handle after cancellation
-		late, _, _ = ownerRoom(life)
+		<-release
 		return late, nil
 	}
 	o.start()
@@ -191,7 +191,7 @@ func TestCopilotBridgeCloseCancelsActualSetupAndOwnsALateRoom(t *testing.T) {
 	if err := o.Close(ctx2); err != nil {
 		t.Fatal(err)
 	}
-	if late == nil || !late.isClosed() {
+	if !roomFenced(late) {
 		t.Fatal("late handle was not fenced and cleaned")
 	}
 	if _, err := o.dispatch(context.Background(), "chat.join", json.RawMessage(`{"idempotency_key":"after-close"}`)); err == nil {
@@ -240,7 +240,7 @@ func TestCopilotBridgeReplacementKeepsInstructionsIndependentOfRoom(t *testing.T
 	o := ownerFixture(t)
 	var rooms []*copilotRoom
 	o.factory = func(_, life context.Context) (*copilotRoom, error) {
-		r, _, _ := ownerRoom(life)
+		r, _, _ := ownerRoom(t, life)
 		rooms = append(rooms, r)
 		return r, nil
 	}
@@ -248,7 +248,7 @@ func TestCopilotBridgeReplacementKeepsInstructionsIndependentOfRoom(t *testing.T
 	if len(decodedInstructionUpdates(t, first)) != 1 {
 		t.Fatal("initial context absent")
 	}
-	rooms[0].markFenced(localroom.ErrMemberDismissed)
+	dismissRoom(t, rooms[0])
 	o.mu.Lock()
 	a := o.active
 	if a != nil {
@@ -287,7 +287,7 @@ func TestCopilotBridgeOwnerPresentationRetainsContextOnFailuresAndOverflow(t *te
 	for _, first := range []string{"chat.status", "chat.send", "chat.acknowledge"} {
 		t.Run(first, func(t *testing.T) {
 			o := ownerFixture(t)
-			r, wire, initial := ownerRoom(o.ctx)
+			r, wire, initial := ownerRoom(t, o.ctx)
 			o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
 			wire.failSend = true
 			if _, err := o.dispatch(context.Background(), "chat.send", instructionPayload("chat.send")); err == nil {
@@ -325,9 +325,7 @@ func TestCopilotBridgeOwnerPresentationRetainsContextOnFailuresAndOverflow(t *te
 func TestCopilotBridgeJoinDoesNotWaitForAnOldSDKInvocation(t *testing.T) {
 	o := ownerFixture(t)
 	oldWire := &deliveryTransport{finishStatus: http.StatusServiceUnavailable}
-	old := deliveryTestRoom(oldWire)
-	old.ctx, old.cancel = context.WithCancel(o.ctx)
-	old.subject, old.attachment.NativeSubject = testCopilotSession, testCopilotSession
+	old := newTransportRoomWithLifetime(t, o.ctx, oldWire, sharedRoomOptions{})
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return old, nil }
 	ownerCall(t, o, "delivery.claim", json.RawMessage(`{}`)) // unattached: quiet
 	a, err := o.borrow(context.Background())
@@ -342,7 +340,7 @@ func TestCopilotBridgeJoinDoesNotWaitForAnOldSDKInvocation(t *testing.T) {
 	input := a.state.active.Input.ID
 	begin, _ := json.Marshal(map[string]any{"generation": a.state.generation, "input_id": input})
 	ownerCall(t, o, "delivery.effect_started", begin)
-	old.markFenced(localroom.ErrMemberDismissed)
+	dismissRoom(t, old)
 	o.mu.Lock()
 	if o.active == a {
 		o.retireLocked(a)
@@ -353,14 +351,14 @@ func TestCopilotBridgeJoinDoesNotWaitForAnOldSDKInvocation(t *testing.T) {
 	if err := a.state.beginEffect(old, a.state.generation, input); err == nil || !a.state.nativePending() {
 		t.Fatal("late start erased native drain")
 	}
-	fresh, freshContext, _ := ownerRoom(o.ctx)
+	fresh, freshContext, _ := ownerRoom(t, o.ctx)
 	freshNative := &deliveryTransport{}
-	fresh.session.client.Transport = ownerRoundTrip(func(req *http.Request) (*http.Response, error) {
+	setRoomTransport(t, fresh, ownerRoundTrip(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Path == "/v1/deliveries" || strings.Contains(req.URL.Path, "delivery-inputs") {
 			return freshNative.RoundTrip(req)
 		}
 		return freshContext.RoundTrip(req)
-	})
+	}))
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return fresh, nil }
 	o.enroll = func(context.Context, string) (localroom.JoinResult, error) {
 		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: "mem_00000000000000000000000008", AuthorityEpoch: 1}, nil
@@ -393,16 +391,15 @@ func TestCopilotBridgeJoinDoesNotWaitForAnOldSDKInvocation(t *testing.T) {
 	oldWire.mu.Lock()
 	calls := oldWire.finishCalls
 	oldWire.mu.Unlock()
-	if calls != 1 {
+	// The dismissed room sends no proof at all; nothing is replayed.
+	if calls != 0 {
 		t.Fatalf("proof writes=%d; native effect must not replay", calls)
 	}
 }
 
 func TestCopilotBridgeLeaseReplacementWithholdsPushUntilSDKSettlement(t *testing.T) {
 	o := ownerFixture(t)
-	r := deliveryTestRoom(&deliveryTransport{})
-	r.ctx, r.cancel = context.WithCancel(o.ctx)
-	r.subject, r.attachment.NativeSubject = testCopilotSession, testCopilotSession
+	r := newTransportRoomWithLifetime(t, o.ctx, &deliveryTransport{}, sharedRoomOptions{})
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
 	a, err := o.borrow(context.Background())
 	if err != nil {
@@ -414,9 +411,7 @@ func TestCopilotBridgeLeaseReplacementWithholdsPushUntilSDKSettlement(t *testing
 	if err := a.state.beginEffect(r, a.state.generation, input); err != nil {
 		t.Fatal(err)
 	}
-	r.mu.Lock()
-	r.session.generation++
-	r.mu.Unlock()
+	replaceSession(t, r)
 	o.mu.Lock()
 	ready := o.nativeReadyLocked()
 	o.mu.Unlock()
@@ -435,62 +430,16 @@ func TestCopilotBridgeLeaseReplacementWithholdsPushUntilSDKSettlement(t *testing
 	}
 }
 
-func TestCopilotStoppingBootstrapRetryIsDefiniteBoundedAndCancellable(t *testing.T) {
-	for _, test := range []struct {
-		name     string
-		err      error
-		handle   string
-		attempts int
-	}{
-		{"stopping", &roomAPIError{status: 503, code: "server_stopping"}, "", 5},
-		{"uncertain", errors.New("connection reset"), "", 1},
-		{"terminal", localroom.ErrNotEnrolled, "", 1},
-		{"handle", &roomAPIError{status: 503, code: "server_stopping"}, "handle", 1},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			n := 0
-			_, _, err := bootstrapCopilotWithStoppingRetry(context.Background(), func(context.Context) (*http.Client, bootstrapResponse, error) {
-				n++
-				return nil, bootstrapResponse{SessionHandle: test.handle}, test.err
-			})
-			if !errors.Is(err, test.err) || n != test.attempts {
-				t.Fatalf("attempts=%d error=%v", n, err)
-			}
-		})
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	n := 0
-	_, _, err := bootstrapCopilotWithStoppingRetry(ctx, func(context.Context) (*http.Client, bootstrapResponse, error) {
-		n++
-		cancel()
-		return nil, bootstrapResponse{}, &roomAPIError{status: 503, code: "server_stopping"}
-	})
-	if !errors.Is(err, context.Canceled) || n != 1 {
-		t.Fatalf("cancelled retry: %d %v", n, err)
-	}
-	n = 0
-	_, _, err = bootstrapCopilotWithStoppingRetry(context.Background(), func(context.Context) (*http.Client, bootstrapResponse, error) {
-		n++
-		if n == 1 {
-			return nil, bootstrapResponse{}, &roomAPIError{status: 503, code: "server_stopping"}
-		}
-		return nil, bootstrapResponse{SessionHandle: "new"}, nil
-	})
-	if err != nil || n != 2 {
-		t.Fatal(fmt.Sprint("stopping then success: ", n, " ", err))
-	}
-}
-
 type ownerRoundTrip func(*http.Request) (*http.Response, error)
 
 func (fn ownerRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
 
 func TestCopilotBridgeConcurrentCloseRetainsCleanupAndReportsItOnce(t *testing.T) {
 	o := newBridgeOwner(context.Background(), Hello{SessionID: testCopilotSession})
-	r, wire, _ := ownerRoom(o.ctx)
+	r, wire, _ := ownerRoom(t, o.ctx)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var deletes atomic.Int32
-	r.session.client.Transport = ownerRoundTrip(func(req *http.Request) (*http.Response, error) {
+	setRoomTransport(t, r, ownerRoundTrip(func(req *http.Request) (*http.Response, error) {
 		if req.Method != http.MethodDelete {
 			return wire.RoundTrip(req)
 		}
@@ -498,7 +447,7 @@ func TestCopilotBridgeConcurrentCloseRetainsCleanupAndReportsItOnce(t *testing.T
 		close(entered)
 		<-release
 		return &http.Response{StatusCode: 503, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":{"code":"cleanup_failed"}}`))}, nil
-	})
+	}))
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
 	ownerCall(t, o, "chat.status", json.RawMessage(`{}`))
 	results := make(chan error, 2)
@@ -552,9 +501,12 @@ func TestCopilotBridgeConcurrentCloseRetainsCleanupAndReportsItOnce(t *testing.T
 	}
 }
 
-func TestCopilotBridgeCommittedSendSurvivesFenceAndCleanup(t *testing.T) {
+// Close cancels the operations it admitted, so a send still waiting for its
+// response ends with a cancellation (its idempotency key makes a retry safe),
+// and its late end cannot resurrect the fenced attachment.
+func TestCopilotBridgeCloseCancelsAnInFlightSendWithoutResurrection(t *testing.T) {
 	o := ownerFixture(t)
-	r, wire, _ := ownerRoom(o.ctx)
+	r, wire, _ := ownerRoom(t, o.ctx)
 	entered, release := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() {
 		select {
@@ -563,14 +515,14 @@ func TestCopilotBridgeCommittedSendSurvivesFenceAndCleanup(t *testing.T) {
 			close(release)
 		}
 	})
-	r.session.client.Transport = ownerRoundTrip(func(req *http.Request) (*http.Response, error) {
+	setRoomTransport(t, r, ownerRoundTrip(func(req *http.Request) (*http.Response, error) {
 		response, err := wire.RoundTrip(req)
 		if req.Method == http.MethodPost && req.URL.Path == "/v1/messages" {
 			close(entered)
 			<-release
 		}
 		return response, err
-	})
+	}))
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
 	done := make(chan struct{})
 	var result any
@@ -580,18 +532,17 @@ func TestCopilotBridgeCommittedSendSurvivesFenceAndCleanup(t *testing.T) {
 		result, sendErr = o.dispatch(context.Background(), "chat.send", instructionPayload("chat.send"))
 	}()
 	ownerAwait(t, entered)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if err := o.Close(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("in-flight send Close: %v", err)
+	if err := o.Close(ctx); err != nil {
+		t.Fatalf("Close with an in-flight send: %v", err)
 	}
-	close(release)
 	ownerAwait(t, done)
-	if sendErr != nil || result.(map[string]any)["message"] == nil {
-		t.Fatalf("committed send outcome changed: %#v %v", result, sendErr)
+	if value, _ := result.(map[string]any); !errors.Is(sendErr, context.Canceled) || value != nil {
+		t.Fatalf("in-flight send outcome: %#v %v", result, sendErr)
 	}
-	if !r.isClosed() || r.connectedForTest() {
-		t.Fatal("late success resurrected attachment")
+	if !roomFenced(r) || r.Connected() {
+		t.Fatal("late send end resurrected attachment")
 	}
 }
 
@@ -614,7 +565,7 @@ func TestCopilotBridgeStartupAndForegroundShareOneAttachment(t *testing.T) {
 		case <-setup.Done():
 			return nil, setup.Err()
 		}
-		r, _, _ := ownerRoom(life)
+		r, _, _ := ownerRoom(t, life)
 		return r, nil
 	}
 	o.start()
@@ -634,27 +585,27 @@ func TestCopilotBridgeStartupAndForegroundShareOneAttachment(t *testing.T) {
 
 func TestCopilotBridgeLifetimeWatcherRetiresOnlyItsCurrentRoom(t *testing.T) {
 	o := ownerFixture(t)
-	old, wire, _ := ownerRoom(o.ctx)
+	old, wire, _ := ownerRoom(t, o.ctx)
 	var deletes atomic.Int32
-	old.session.client.Transport = ownerRoundTrip(func(req *http.Request) (*http.Response, error) {
+	setRoomTransport(t, old, ownerRoundTrip(func(req *http.Request) (*http.Response, error) {
 		if req.Method == http.MethodDelete {
 			deletes.Add(1)
 		}
 		return wire.RoundTrip(req)
-	})
+	}))
 	var calls atomic.Int32
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { calls.Add(1); return old, nil }
 	ownerCall(t, o, "chat.status", json.RawMessage(`{}`))
 	o.mu.Lock()
 	previous := o.active
 	o.mu.Unlock()
-	old.markFenced(localroom.ErrMemberDismissed)
+	dismissRoom(t, old)
 	ownerAwait(t, previous.done) // only the lifetime watcher can retire it here
 	_, err := o.dispatch(context.Background(), "chat.status", json.RawMessage(`{}`))
 	if !errors.Is(err, localroom.ErrMemberDismissed) || calls.Load() != 1 {
 		t.Fatalf("fenced attachment reused: %v calls=%d", err, calls.Load())
 	}
-	fresh, _, _ := ownerRoom(o.ctx)
+	fresh, _, _ := ownerRoom(t, o.ctx)
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return fresh, nil }
 	o.mu.Lock()
 	o.refusalUntil = time.Now().Add(-time.Second)
@@ -665,15 +616,15 @@ func TestCopilotBridgeLifetimeWatcherRetiresOnlyItsCurrentRoom(t *testing.T) {
 	o.retireLocked(previous)
 	unchanged := o.active == current && o.refusal == nil
 	o.mu.Unlock()
-	if !unchanged || fresh.isClosed() || deletes.Load() != 1 {
+	if !unchanged || roomFenced(fresh) || deletes.Load() != 1 {
 		t.Fatal("late old watcher took replacement ownership or repeated cleanup")
 	}
 }
 
 func TestCopilotBridgeAlreadyFencedSetupReturnsAndCachesItsTypedRefusal(t *testing.T) {
 	o := ownerFixture(t)
-	r, _, _ := ownerRoom(o.ctx)
-	r.markFenced(localroom.ErrMemberDismissed)
+	r, _, _ := ownerRoom(t, o.ctx)
+	dismissRoom(t, r)
 	var calls atomic.Int32
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { calls.Add(1); return r, nil }
 	for i := 0; i < 2; i++ {
@@ -692,9 +643,8 @@ func TestCopilotBridgeAlreadyFencedSetupReturnsAndCachesItsTypedRefusal(t *testi
 
 func TestCopilotBridgeExplicitInstructionReadIsSizeSafeAndConsumesOnlyOnSuccess(t *testing.T) {
 	o := ownerFixture(t)
-	r, wire, initial := ownerRoom(o.ctx)
+	r, wire, initial := ownerRoom(t, o.ctx)
 	large := []instruction{{ChannelID: "chn_global", Revision: 2, Text: strings.Repeat("x", MaxBridgePayloadBytes)}}
-	r.attachment.Instructions = large
 	wire.instructions = large
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
 	_, err := o.dispatch(context.Background(), "chat.instructions", json.RawMessage(`{}`))
@@ -717,7 +667,7 @@ func TestCopilotBridgeExplicitInstructionReadIsSizeSafeAndConsumesOnlyOnSuccess(
 
 func TestCopilotBridgeCommittedSendOverflowKeepsOwnerContextForTheNextResult(t *testing.T) {
 	o := ownerFixture(t)
-	r, wire, initial := ownerRoom(o.ctx)
+	r, wire, initial := ownerRoom(t, o.ctx)
 	wire.sendPadding = strings.Repeat("p", MaxBridgePayloadBytes-80)
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
 	value := ownerCall(t, o, "chat.send", instructionPayload("chat.send"))
@@ -755,9 +705,7 @@ func TestCopilotBridgeOlderExplicitReadCannotConsumeANewerInstruction(t *testing
 func TestCopilotBridgeCloseBoundsItsWaitForOwnedNativeSettlement(t *testing.T) {
 	o := ownerFixture(t)
 	wire := &deliveryTransport{}
-	r := deliveryTestRoom(wire)
-	r.ctx, r.cancel = context.WithCancel(o.ctx)
-	r.subject, r.attachment.NativeSubject = testCopilotSession, testCopilotSession
+	r := newTransportRoomWithLifetime(t, o.ctx, wire, sharedRoomOptions{})
 	entered, release := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() {
 		select {
@@ -766,13 +714,13 @@ func TestCopilotBridgeCloseBoundsItsWaitForOwnedNativeSettlement(t *testing.T) {
 			close(release)
 		}
 	})
-	r.session.client.Transport = ownerRoundTrip(func(req *http.Request) (*http.Response, error) {
+	setRoomTransport(t, r, ownerRoundTrip(func(req *http.Request) (*http.Response, error) {
 		if strings.HasSuffix(req.URL.Path, ":finish") {
 			close(entered)
 			<-release
 		}
 		return wire.RoundTrip(req)
-	})
+	}))
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
 	a, err := o.borrow(context.Background())
 	if err != nil {
@@ -814,56 +762,14 @@ func TestCopilotBridgeCloseBoundsItsWaitForOwnedNativeSettlement(t *testing.T) {
 	}
 }
 
-func TestCopilotRoomWorkersOutliveTheirSetupRequest(t *testing.T) {
-	life, cancelLife := context.WithCancel(context.Background())
-	setup, cancelSetup := context.WithCancel(context.Background())
-	r, wire, _ := ownerRoom(life)
-	r.session = roomSession{}
-	entered := make(chan context.Context, 1)
-	client := &http.Client{Transport: ownerRoundTrip(func(req *http.Request) (*http.Response, error) {
-		if req.URL.Path == "/v1/session/agent-status" {
-			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{}`))}, nil
-		}
-		if req.URL.Path == "/v1/events" {
-			select {
-			case entered <- req.Context():
-			default:
-			}
-			<-req.Context().Done()
-			return nil, req.Context().Err()
-		}
-		return wire.RoundTrip(req)
-	})}
-	r.bootstrapSession = func(context.Context) (*http.Client, bootstrapResponse, error) {
-		value := bootstrapResponse{SessionHandle: "new"}
-		value.Member.ID = "mem_00000000000000000000000008"
-		value.Member.AuthorityEpoch = 1
-		return client, value, nil
-	}
-	t.Cleanup(func() {
-		cancelSetup()
-		cancelLife()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := r.Close(ctx); err != nil {
-			t.Errorf("worker cleanup: %v", err)
-		}
-	})
-	if err := r.initialize(setup); err != nil {
-		t.Fatal(err)
-	}
-	var worker context.Context
-	select {
-	case worker = <-entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("event worker did not start")
-	}
+func TestCopilotRoomOutlivesItsSetupRequest(t *testing.T) {
+	setup, cancelSetup := context.WithCancel(connectorchat.Passive(context.Background()))
+	r := newTransportRoom(t, &instructionTransport{}, sharedRoomOptions{setup: setup})
 	cancelSetup()
-	select {
-	case <-worker.Done():
-		t.Fatal("successful Room worker used the ended setup context")
-	case <-time.After(30 * time.Millisecond):
+	if _, err := r.snapshot(context.Background()); err != nil || roomFenced(r) {
+		t.Fatalf("the ended setup request retired the room: %v", err)
 	}
-	cancelLife()
-	ownerAwait(t, worker.Done())
+	if fixtureOf(t, r).bootstrapCount() != 1 {
+		t.Fatal("the ended setup request forced a reattachment")
+	}
 }

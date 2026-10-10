@@ -52,15 +52,11 @@ func (transport *instructionTransport) RoundTrip(request *http.Request) (*http.R
 	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(data)))}, nil
 }
 
-func instructionRoom() (*copilotRoom, *instructionTransport, []instruction) {
+func instructionRoom(t *testing.T) (*copilotRoom, *instructionTransport, []instruction) {
+	t.Helper()
 	initial := []instruction{{ChannelID: "chn_global", Text: "Use exact evidence.", Revision: 1}}
 	transport := &instructionTransport{instructions: append([]instruction(nil), initial...)}
-	room := &copilotRoom{
-		attachment:          attachment{MemberID: "mem_00000000000000000000000008", ChannelIDs: []string{"chn_global"}, Instructions: append([]instruction(nil), initial...)},
-		pendingInstructions: append([]instruction(nil), initial...),
-		session:             roomSession{client: &http.Client{Transport: transport}, handle: "fixture-handle", generation: 1},
-		cancel:              func() {},
-	}
+	room := newTransportRoom(t, transport, sharedRoomOptions{instructions: initial})
 	return room, transport, initial
 }
 
@@ -93,7 +89,7 @@ func decodedInstructionUpdates(t *testing.T, value any) []instruction {
 func TestCopilotFirstResultPresentsInstructionsWithoutPriorRead(t *testing.T) {
 	for _, first := range []string{"chat.status", "chat.send", "chat.acknowledge"} {
 		t.Run(first, func(t *testing.T) {
-			room, transport, initial := instructionRoom()
+			room, transport, initial := instructionRoom(t)
 			state := newBridgeState()
 			// Hook onboarding and the extension's hidden budget call are not
 			// ordinary tool results and must leave context pending.
@@ -127,7 +123,7 @@ func TestCopilotFirstResultPresentsInstructionsWithoutPriorRead(t *testing.T) {
 }
 
 func TestCopilotInstructionChangesAndRemovalArePresentedOnce(t *testing.T) {
-	room, transport, _ := instructionRoom()
+	room, transport, _ := instructionRoom(t)
 	room.presentPendingInstructions(map[string]any{})
 	state := newBridgeState()
 	for _, current := range [][]instruction{
@@ -156,7 +152,7 @@ func TestCopilotInstructionChangesAndRemovalArePresentedOnce(t *testing.T) {
 }
 
 func TestCopilotExplicitInstructionReadPresentsCurrentContext(t *testing.T) {
-	room, _, initial := instructionRoom()
+	room, _, initial := instructionRoom(t)
 	state := newBridgeState()
 	for range 2 {
 		value, err := dispatchBridgeRequest(context.Background(), room, state, "chat.instructions", json.RawMessage(`{}`))
@@ -174,7 +170,7 @@ func TestCopilotExplicitInstructionReadPresentsCurrentContext(t *testing.T) {
 }
 
 func TestCopilotConcurrentResultsConsumeOneInstructionBatch(t *testing.T) {
-	room, _, initial := instructionRoom()
+	room, _, initial := instructionRoom(t)
 	state := newBridgeState()
 	start := make(chan struct{})
 	results := make(chan Frame, 2)
@@ -212,7 +208,7 @@ func TestCopilotConcurrentResultsConsumeOneInstructionBatch(t *testing.T) {
 }
 
 func TestCopilotClosedRoomRejectsFirstSendWithoutReattachment(t *testing.T) {
-	room, transport, _ := instructionRoom()
+	room, transport, _ := instructionRoom(t)
 	if err := room.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +228,7 @@ func TestCopilotClosedRoomRejectsFirstSendWithoutReattachment(t *testing.T) {
 }
 
 func TestCopilotResponseConstructionFailureKeepsInstructionsPending(t *testing.T) {
-	room, transport, initial := instructionRoom()
+	room, transport, initial := instructionRoom(t)
 	large := []instruction{{ChannelID: "chn_global", Text: strings.Repeat("x", MaxBridgePayloadBytes), Revision: 2}}
 	transport.instructions = large
 	for _, method := range []string{"chat.status", "chat.instructions"} {
@@ -244,9 +240,7 @@ func TestCopilotResponseConstructionFailureKeepsInstructionsPending(t *testing.T
 		} else if frame.Error != nil || strings.Contains(string(frame.Payload), "instruction_updates") {
 			t.Fatalf("optional context changed status outcome: %+v", frame)
 		}
-		room.mu.RLock()
-		pending := append([]instruction(nil), room.pendingInstructions...)
-		room.mu.RUnlock()
+		pending := pendingInstructionsOf(room)
 		if !reflect.DeepEqual(pending, large) {
 			t.Fatalf("oversized %s consumed pending context", method)
 		}
@@ -266,7 +260,7 @@ func TestCopilotResponseConstructionFailureKeepsInstructionsPending(t *testing.T
 }
 
 func TestCopilotContextOverflowDoesNotChangeCommittedSendOutcome(t *testing.T) {
-	room, transport, initial := instructionRoom()
+	room, transport, initial := instructionRoom(t)
 	// The operation result fits on its own, but not with the context batch.
 	base := map[string]any{"message": map[string]string{"id": "msg_sent"}, "padding": "", "idempotency_key": "first-send"}
 	encoded, err := json.Marshal(base)
@@ -285,9 +279,7 @@ func TestCopilotContextOverflowDoesNotChangeCommittedSendOutcome(t *testing.T) {
 	if value["message"] == nil || value["idempotency_key"] != "first-send" || value["instruction_updates"] != nil {
 		t.Fatalf("operation receipt changed: keys=%v", value["idempotency_key"])
 	}
-	room.mu.RLock()
-	pending := append([]instruction(nil), room.pendingInstructions...)
-	room.mu.RUnlock()
+	pending := pendingInstructionsOf(room)
 	if !reflect.DeepEqual(pending, initial) {
 		t.Fatalf("context lost: %+v", pending)
 	}
@@ -300,5 +292,39 @@ func TestCopilotContextOverflowDoesNotChangeCommittedSendOutcome(t *testing.T) {
 	}
 	if got := decodedInstructionUpdates(t, value); !reflect.DeepEqual(got, initial) {
 		t.Fatalf("successor context=%+v", got)
+	}
+}
+
+func TestCopilotWithheldInstructionUpdateCoalescesWithANewerChange(t *testing.T) {
+	room, transport, _ := instructionRoom(t)
+	room.takeInstructionUpdate()
+	room.mu.Lock()
+	room.pendingInstructions = nil
+	room.mu.Unlock()
+	transport.mu.Lock()
+	transport.instructions = []instruction{{ChannelID: "chn_global", Text: strings.Repeat("x", MaxBridgePayloadBytes), Revision: 2}}
+	transport.mu.Unlock()
+	if err := room.refreshContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	withheld := map[string]any{"accepted": true}
+	room.presentPendingInstructions(withheld)
+	if withheld["instruction_updates"] != nil || len(pendingInstructionsOf(room)) != 1 {
+		t.Fatal("an oversized update was presented or dropped")
+	}
+	newer := []instruction{{ChannelID: "chn_global", Text: "newer", Revision: 3}}
+	transport.mu.Lock()
+	transport.instructions = newer
+	transport.mu.Unlock()
+	if err := room.refreshContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	presented := map[string]any{"accepted": true}
+	room.presentPendingInstructions(presented)
+	if got := decodedInstructionUpdates(t, presented); !reflect.DeepEqual(got, newer) {
+		t.Fatalf("withheld update did not coalesce with the newer one: %+v", got)
+	}
+	if len(pendingInstructionsOf(room)) != 0 {
+		t.Fatal("presented update stayed pending")
 	}
 }

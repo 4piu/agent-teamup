@@ -572,7 +572,7 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 		"generation": replacedGeneration, "input_id": claimedInputIDs[replacedDelivery],
 		"outcome": "succeeded", "native_message_id": "late-native-receipt",
 	})
-	if late.Error == nil || !strings.Contains(late.Error.Message, "originating Copilot logical session retired") {
+	if late.Error == nil || !strings.Contains(late.Error.Message, "must not be repeated") {
 		t.Fatalf("late replacement response=%s error=%+v", late.Payload, late.Error)
 	}
 	freshDelivery := sendDelivery(firstMember, "Prove the replacement generation accepts new work.")

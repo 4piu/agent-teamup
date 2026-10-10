@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
@@ -15,26 +16,29 @@ import (
 func TestCopilotLeaveUsesOneRawRequest(t *testing.T) {
 	for _, lost := range []bool{false, true} {
 		t.Run(map[bool]string{false: "receipt", true: "lost"}[lost], func(t *testing.T) {
+			var mu sync.Mutex
 			calls := 0
-			room, _, _ := instructionRoom()
-			room.attachment.MemberID, room.attachment.AuthorityEpoch = "mem_00000000000000000000000000", 1
-			room.session.client = &http.Client{Transport: ownerRoundTrip(func(r *http.Request) (*http.Response, error) {
+			room := newTransportRoom(t, &instructionTransport{}, sharedRoomOptions{memberID: "mem_00000000000000000000000000"})
+			setRoomTransport(t, room, ownerRoundTrip(func(r *http.Request) (*http.Response, error) {
+				if r.Method != "POST" || r.URL.Path != "/v1/session:leave" {
+					return (&instructionTransport{}).RoundTrip(r)
+				}
+				mu.Lock()
 				calls++
-				if r.Method != "POST" || r.URL.Path != "/v1/session:leave" || r.Header.Get("Authorization") != "TeamupSession fixture-handle" {
-					t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+				mu.Unlock()
+				if r.Header.Get("Authorization") != "TeamupSession fixture-handle" {
+					t.Errorf("leave used session %q", r.Header.Get("Authorization"))
 				}
 				if lost {
 					return nil, io.ErrUnexpectedEOF
 				}
 				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"result":"dismissed","dismissal_id":"dsm_test","member":{"id":"mem_00000000000000000000000000","authority_epoch":2,"membership":"dismissed"},"cleanup":{"state":"none"}}`))}, nil
-			})}
-			room.bootstrapSession = func(context.Context) (*http.Client, bootstrapResponse, error) {
-				t.Fatal("leave reconnected")
-				return nil, bootstrapResponse{}, nil
-			}
+			}))
 			_, err := room.Leave(context.Background(), connectorchat.LeaveInput{IdempotencyKey: "leave"})
-			if calls != 1 {
-				t.Fatalf("calls=%d", calls)
+			mu.Lock()
+			defer mu.Unlock()
+			if calls != 1 || fixtureOf(t, room).bootstrapCount() != 1 {
+				t.Fatalf("leave requests=%d bootstraps=%d", calls, fixtureOf(t, room).bootstrapCount())
 			}
 			if lost {
 				if !errors.Is(err, connectorchat.ErrLeaveUnconfirmed) || room.closedErr() != nil {

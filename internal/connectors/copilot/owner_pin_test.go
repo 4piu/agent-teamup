@@ -12,7 +12,7 @@ import (
 
 func TestCopilotOwnerReplacementKeepsPinUntilFreshJoin(t *testing.T) {
 	o := ownerFixture(t)
-	first, _, _ := ownerRoom(o.ctx)
+	first, _, _ := ownerRoom(t, o.ctx)
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return first, nil }
 	a, err := o.borrow(context.Background())
 	if err != nil {
@@ -20,7 +20,7 @@ func TestCopilotOwnerReplacementKeepsPinUntilFreshJoin(t *testing.T) {
 	}
 	a.operations.Done()
 	old := *o.pins.Pin()
-	first.markFenced(nil)
+	first.Fence()
 	o.mu.Lock()
 	o.retireLocked(a)
 	o.mu.Unlock()
@@ -32,9 +32,7 @@ func TestCopilotOwnerReplacementKeepsPinUntilFreshJoin(t *testing.T) {
 		if pin := connectorchat.PinnedMemberFromContext(life); pin == nil || *pin != *o.pins.Pin() {
 			t.Fatal("replacement lost inherited pin")
 		}
-		r, _, _ := ownerRoom(life)
-		r.attachment.MemberID = fresh.MemberID
-		return r, nil
+		return buildTransportRoom(t, &instructionTransport{}, sharedRoomOptions{lifetime: life, memberID: fresh.MemberID})
 	}
 	if _, err := o.borrow(context.Background()); !errors.Is(err, connectorchat.ErrPinConflict) {
 		t.Fatalf("replacement adopted M2: %v", err)

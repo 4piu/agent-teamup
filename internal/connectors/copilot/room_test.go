@@ -14,42 +14,19 @@ import (
 	"time"
 )
 
-func TestReconnectableRoomErrorClassification(t *testing.T) {
-	for name, test := range map[string]struct {
-		err  error
-		want bool
-	}{
-		"transport":          {err: errors.New("broken pipe"), want: true},
-		"unauthorized":       {err: &roomAPIError{status: http.StatusUnauthorized}, want: true},
-		"server unavailable": {err: &roomAPIError{status: http.StatusServiceUnavailable}, want: true},
-		"bad request":        {err: &roomAPIError{status: http.StatusBadRequest}, want: false},
-		"oversized response": {err: errRoomResponseTooLarge, want: false},
-		"invalid response":   {err: errors.Join(errors.New("decode response"), errRoomResponseInvalid), want: false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if got := reconnectableRoomError(test.err); got != test.want {
-				t.Fatalf("reconnectableRoomError(%v) = %t, want %t", test.err, got, test.want)
-			}
-		})
-	}
-}
-
-func TestRoomTransportErrorDoesNotExposePrivateCause(t *testing.T) {
-	cause := errors.New("dial unix /private/project/socket: refused")
-	failure := &roomTransportError{cause: cause}
-	if failure.Error() != "Teamup API transport failed" {
-		t.Fatalf("transport error = %q", failure.Error())
-	}
-	if !errors.Is(failure, cause) {
-		t.Fatal("transport error did not retain its internal cause")
-	}
-}
-
 func TestInstructionUpdatesCoalesceToChangedMarker(t *testing.T) {
-	room := &copilotRoom{attachment: attachment{Instructions: []instruction{{ChannelID: "channel-1", Text: "old", Revision: 1}}}}
-	for revision := int64(2); revision < 10_000; revision++ {
-		room.recordInstructionChangesLocked([]instruction{{ChannelID: "channel-1", Text: "replacement", Revision: revision}})
-		room.attachment.Instructions = []instruction{{ChannelID: "channel-1", Text: "replacement", Revision: revision}}
+	room, transport, _ := instructionRoom(t)
+	room.takeInstructionUpdate() // the initial context
+	room.mu.Lock()
+	room.pendingInstructions = nil
+	room.mu.Unlock()
+	for revision := int64(2); revision <= 50; revision++ {
+		transport.mu.Lock()
+		transport.instructions = []instruction{{ChannelID: "chn_global", Text: "replacement", Revision: revision}}
+		transport.mu.Unlock()
+		if err := room.refreshContext(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if !room.takeInstructionUpdate() {
 		t.Fatal("instruction revisions did not set the changed marker")
@@ -57,12 +34,20 @@ func TestInstructionUpdatesCoalesceToChangedMarker(t *testing.T) {
 	if room.takeInstructionUpdate() {
 		t.Fatal("instruction changed marker was not consumed")
 	}
-	if len(room.pendingInstructions) != 1 || room.pendingInstructions[0].Revision != 9999 {
-		t.Fatalf("unread revisions were not coalesced to current settings: %+v", room.pendingInstructions)
+	if pending := pendingInstructionsOf(room); len(pending) != 1 || pending[0].Revision != 50 {
+		t.Fatalf("unread revisions were not coalesced to current settings: %+v", pending)
 	}
-	room.recordInstructionChangesLocked(nil)
+	transport.mu.Lock()
+	transport.instructions = nil
+	transport.mu.Unlock()
+	if err := room.refreshContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if !room.takeInstructionUpdate() {
-		t.Fatal("cohort removal did not set the changed marker")
+		t.Fatal("instruction removal did not set the changed marker")
+	}
+	if pending := pendingInstructionsOf(room); len(pending) != 1 || !pending[0].Removed {
+		t.Fatalf("removal did not replace the pending revision: %+v", pending)
 	}
 }
 
@@ -86,7 +71,7 @@ func TestCopilotNativeDeliveryBoundaries(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			transport := &deliveryTransport{finishStatus: test.finishStatus}
-			room := deliveryTestRoom(transport)
+			room := deliveryTestRoom(t, transport)
 			state := newBridgeState()
 			claimed, err := state.claim(context.Background(), room)
 			if err != nil || claimed["input"] == nil {
@@ -128,7 +113,7 @@ func TestCopilotNativeDeliveryBoundaries(t *testing.T) {
 
 func TestCopilotDeliveryReplacementGenerationAndServerShutdownFence(t *testing.T) {
 	transport := &deliveryTransport{finishStatus: http.StatusServiceUnavailable}
-	room := deliveryTestRoom(transport)
+	room := deliveryTestRoom(t, transport)
 	state := newBridgeState()
 	if _, err := state.claim(context.Background(), room); err != nil {
 		t.Fatal(err)
@@ -141,13 +126,11 @@ func TestCopilotDeliveryReplacementGenerationAndServerShutdownFence(t *testing.T
 	if state.active == nil {
 		t.Fatal("transient shutdown response incorrectly proved a terminal delivery")
 	}
-	room.mu.Lock()
-	room.session.generation++
-	room.mu.Unlock()
+	replaceSession(t, room)
 	if err := state.finish(context.Background(), room, nativeFinishInput{
 		Generation: state.generation, InputID: active.Input.ID,
 		Outcome: "succeeded", NativeMessageID: "late-native-receipt",
-	}); err == nil || !strings.Contains(err.Error(), "originating Copilot logical session retired") {
+	}); err == nil || !strings.Contains(err.Error(), "must not be repeated") {
 		t.Fatalf("late replacement-generation result = %v", err)
 	}
 	if state.nativePending() {
@@ -164,15 +147,13 @@ func TestCopilotDeliveryReplacementGenerationAndServerShutdownFence(t *testing.T
 	}
 
 	preEffectTransport := &deliveryTransport{}
-	preEffectRoom := deliveryTestRoom(preEffectTransport)
+	preEffectRoom := deliveryTestRoom(t, preEffectTransport)
 	preEffectState := newBridgeState()
 	if _, err := preEffectState.claim(context.Background(), preEffectRoom); err != nil {
 		t.Fatal(err)
 	}
 	preEffectActive := preEffectState.active
-	preEffectRoom.mu.Lock()
-	preEffectRoom.session.generation++
-	preEffectRoom.mu.Unlock()
+	replaceSession(t, preEffectRoom)
 	if err := preEffectState.beginEffect(preEffectRoom, preEffectState.generation, preEffectActive.Input.ID); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("replacement session entered native effect: %v", err)
 	}
@@ -184,7 +165,7 @@ func TestCopilotDeliveryReplacementGenerationAndServerShutdownFence(t *testing.T
 func TestCopilotDeliveryLostStartAndFinishResponsesDoNotDuplicateEffect(t *testing.T) {
 	t.Run("lost start response recovers exact input before native effect", func(t *testing.T) {
 		transport := &deliveryTransport{startError: errors.New("lost start response")}
-		room := deliveryTestRoom(transport)
+		room := deliveryTestRoom(t, transport)
 		state := newBridgeState()
 		if _, err := state.claim(context.Background(), room); err == nil {
 			t.Fatal("lost start response was reported as a successful native claim")
@@ -204,7 +185,7 @@ func TestCopilotDeliveryLostStartAndFinishResponsesDoNotDuplicateEffect(t *testi
 
 	t.Run("lost finish response retries terminal record only", func(t *testing.T) {
 		transport := &deliveryTransport{finishFailures: 1}
-		room := deliveryTestRoom(transport)
+		room := deliveryTestRoom(t, transport)
 		state := newBridgeState()
 		if _, err := state.claim(context.Background(), room); err != nil {
 			t.Fatal(err)
@@ -233,18 +214,14 @@ func TestCopilotDeliveryLostStartAndFinishResponsesDoNotDuplicateEffect(t *testi
 }
 
 func TestCopilotBackgroundDeliveryClaimDoesNotReattach(t *testing.T) {
-	room := &copilotRoom{
-		attachment: attachment{MemberID: "mem_00000000000000000000000008", AuthorityEpoch: 1},
-		session: roomSession{
-			client: &http.Client{Transport: failingDeliveryTransport{}}, handle: "stale-handle", generation: 7,
-		},
-		projectRoot: "/must-not-be-ensured-by-background-delivery",
+	room := deliveryTestRoom(t, &deliveryTransport{})
+	generation := room.SessionGeneration()
+	setRoomTransport(t, room, failingDeliveryTransport{})
+	if _, err := newBridgeState().claim(context.Background(), room); err == nil {
+		t.Fatal("background claim hid a transport failure")
 	}
-	if _, err := newBridgeState().claim(context.Background(), room); err == nil || err.Error() != "Teamup API transport failed" {
-		t.Fatalf("background claim error = %v", err)
-	}
-	if generation := room.currentSession().generation; generation != 7 {
-		t.Fatalf("background claim replaced logical session generation: %d", generation)
+	if room.SessionGeneration() != generation || fixtureOf(t, room).bootstrapCount() != 1 {
+		t.Fatalf("background claim reattached: generation %d -> %d", generation, room.SessionGeneration())
 	}
 }
 
@@ -267,23 +244,24 @@ func TestRenderEnqueueMessageDoesNotDemandReply(t *testing.T) {
 
 func TestCopilotStatusMethodAndReactiveFreshness(t *testing.T) {
 	transport := &deliveryTransport{}
-	room := deliveryTestRoom(transport)
+	room := deliveryTestRoom(t, transport)
 	at := time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)
-	room.status = nativeStatus{availability: "available", workState: "working", observedAt: at}
-	var fresh map[string]any
-	if err := json.Unmarshal(room.agentStatusBody(at.Add(time.Second)), &fresh); err != nil {
+	if err := room.observeNativeSignal(context.Background(), "working", "", time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
+	fresh := fixtureOf(t, room).lastStatus(t)
 	support := fresh["native_support"].(map[string]any)
 	if support["queue"] != true || support["steer"] != false || fresh["status"] != "busy" || fresh["methods"] != nil {
 		t.Fatalf("fresh status = %#v", fresh)
 	}
-	var stale map[string]any
-	if err := json.Unmarshal(room.agentStatusBody(at.Add(roomStatusFreshness)), &stale); err != nil {
-		t.Fatal(err)
+	room.mu.Lock()
+	room.status = nativeStatus{availability: "available", workState: "working", observedAt: at}
+	room.mu.Unlock()
+	if busy := room.agentStatus(at.Add(time.Second)); busy.Status != "busy" || busy.ObservedAt == nil || !busy.ObservedAt.Equal(at) {
+		t.Fatalf("fresh observation = %+v", busy)
 	}
-	if stale["status"] != "unknown" || stale["observed_at"] != nil {
-		t.Fatalf("stale status = %#v", stale)
+	if stale := room.agentStatus(at.Add(roomStatusFreshness)); stale.Status != "unknown" || stale.ObservedAt != nil {
+		t.Fatalf("stale status = %+v", stale)
 	}
 	for _, mapping := range []struct{ errorType, reason string }{
 		{errorType: "authentication", reason: "authentication_required"},
@@ -295,31 +273,31 @@ func TestCopilotStatusMethodAndReactiveFreshness(t *testing.T) {
 		if err := room.observeNativeSignal(context.Background(), "error", errorType, at.Add(2*time.Second)); err != nil {
 			t.Fatal(err)
 		}
-		room.mu.RLock()
+		room.mu.Lock()
 		got := room.status.reasonCode
-		room.mu.RUnlock()
+		room.mu.Unlock()
 		if got != reason {
 			t.Fatalf("%s reason = %q, want %q", errorType, got, reason)
 		}
 	}
-	room.mu.RLock()
+	room.mu.Lock()
 	errorEvidence := room.status.observedAt
-	room.mu.RUnlock()
+	room.mu.Unlock()
 	if err := room.observeNativeSignal(context.Background(), "idle", "", at.Add(3*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	room.mu.RLock()
+	room.mu.Lock()
 	retained := room.status
-	room.mu.RUnlock()
+	room.mu.Unlock()
 	if retained.availability != "unavailable" || retained.reasonCode != "rate_limited" || retained.workState != "idle" || !retained.observedAt.Equal(errorEvidence) {
 		t.Fatalf("idle cleared unavailable evidence: %+v", retained)
 	}
 	if err := room.observeNativeSignal(context.Background(), "working", "", at.Add(4*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	room.mu.RLock()
+	room.mu.Lock()
 	recovered := room.status
-	room.mu.RUnlock()
+	room.mu.Unlock()
 	if recovered.availability != "available" || recovered.reasonCode != "" || recovered.workState != "working" {
 		t.Fatalf("healthy turn did not clear unavailable evidence: %+v", recovered)
 	}
@@ -399,10 +377,114 @@ func (transport *deliveryTransport) RoundTrip(request *http.Request) (*http.Resp
 	return &http.Response{StatusCode: status, Body: io.NopCloser(bytes.NewBufferString(body)), Header: make(http.Header)}, nil
 }
 
-func deliveryTestRoom(transport *deliveryTransport) *copilotRoom {
-	return &copilotRoom{
-		attachment: attachment{MemberID: "mem_00000000000000000000000008", AuthorityEpoch: 1},
-		session:    roomSession{client: &http.Client{Transport: transport}, handle: "test-handle", generation: 1},
-		status:     nativeStatus{availability: "unknown", workState: "unknown", observedAt: time.Now().UTC()},
+func deliveryTestRoom(t *testing.T, transport *deliveryTransport) *copilotRoom {
+	t.Helper()
+	return newTransportRoom(t, transport, sharedRoomOptions{})
+}
+
+// observeExpiring records a busy observation that expires after ttl and
+// wakes the decay worker, as a signal would. A real signal cannot be
+// backdated: an observation older than the current one is ignored.
+func observeExpiring(room *copilotRoom, ttl time.Duration) {
+	room.mu.Lock()
+	room.status = nativeStatus{availability: "available", workState: "working", observedAt: time.Now().UTC().Add(ttl - roomStatusFreshness)}
+	room.mu.Unlock()
+	select {
+	case room.statusWake <- struct{}{}:
+	default:
+	}
+}
+
+// waitStatus waits until the room has published a status of want.
+func waitStatus(t *testing.T, room *copilotRoom, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for fixtureOf(t, room).lastStatus(t)["status"] != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("status %q was not published: last %#v", want, fixtureOf(t, room).lastStatus(t))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestCopilotStatusDecayIsKeptAcrossAFailedPublishAndReattach(t *testing.T) {
+	transport := &deliveryTransport{}
+	room := deliveryTestRoom(t, transport)
+	observeExpiring(room, 300*time.Millisecond)
+	if err := room.UpdateStatus(context.Background(), room.agentStatus(time.Now().UTC())); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus(t, room, "busy")
+	// The observation expires while the server is unreachable.
+	setRoomTransport(t, room, ownerRoundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/v1/session/agent-status" {
+			return nil, errors.New("server unreachable")
+		}
+		return transport.RoundTrip(r)
+	}))
+	waitStatus(t, room, "unknown")
+	// The server returns; the dormant loop reattaches and republishes.
+	fixture := fixtureOf(t, room)
+	setRoomTransport(t, room, transport)
+	published := fixture.statusCount()
+	waitFor(t, "reattachment", func() bool { return room.Connected() && fixture.statusCount() > published })
+	if last := fixture.lastStatus(t); last["status"] != "unknown" {
+		t.Fatalf("reattach republished an expired observation: %#v", last)
+	}
+}
+
+func TestCopilotFreshSignalIsPublishedAfterARacingDecay(t *testing.T) {
+	transport := &deliveryTransport{}
+	room := deliveryTestRoom(t, transport)
+	decaying, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	t.Cleanup(func() { once.Do(func() { close(release) }) })
+	setRoomTransport(t, room, ownerRoundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/v1/session/agent-status" {
+			body, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(body), `"status":"unknown"`) {
+				select {
+				case <-decaying:
+				default:
+					close(decaying)
+				}
+				<-release
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		return transport.RoundTrip(r)
+	}))
+	observeExpiring(room, 50*time.Millisecond)
+	select {
+	case <-decaying:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the observation did not decay")
+	}
+	signalled := make(chan error, 1)
+	go func() { signalled <- room.observeNativeSignal(context.Background(), "working", "", time.Now().UTC()) }()
+	select {
+	case err := <-signalled:
+		t.Fatalf("a fresh signal published while the decay was publishing: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	once.Do(func() { close(release) })
+	if err := <-signalled; err != nil {
+		t.Fatal(err)
+	}
+	if last := fixtureOf(t, room).lastStatus(t); last["status"] != "busy" {
+		t.Fatalf("the decay overwrote the fresh signal: %#v", last)
+	}
+}
+
+func TestCopilotBackgroundOperationsArePassive(t *testing.T) {
+	for _, method := range []string{"chat.onboard", "delivery.claim", "delivery.effect_started", "delivery.finish", "session.signal"} {
+		if !passiveBridgeOperation(method) {
+			t.Errorf("%s is not passive", method)
+		}
+	}
+	for _, method := range []string{"chat.status", "chat.send", "chat.history", "chat.inbox", "chat.acknowledge", "chat.instructions", "chat.send_budget", "chat.leave"} {
+		if passiveBridgeOperation(method) {
+			t.Errorf("tool %s is passive", method)
+		}
 	}
 }

@@ -1,10 +1,8 @@
 package copilot
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
@@ -28,32 +26,5 @@ func copilotEnrollmentHint(err error) error {
 		return fmt.Errorf("this conversation is service-managed; BYOC cannot take it over: %w", err)
 	default:
 		return err
-	}
-}
-
-// Retry only a definite bootstrap refusal, never a handle-bearing response,
-// uncertain request, join, status/snapshot phase or native effect.
-func bootstrapCopilotWithStoppingRetry(parent context.Context, attempt func(context.Context) (*http.Client, bootstrapResponse, error)) (*http.Client, bootstrapResponse, error) {
-	ctx, cancel := context.WithTimeout(parent, bridgeSetupTimeout)
-	defer cancel()
-	for n := 0; ; n++ {
-		if err := ctx.Err(); err != nil {
-			return nil, bootstrapResponse{}, err
-		}
-		client, value, err := attempt(ctx)
-		var failure *roomAPIError
-		if err == nil || n == 4 || !errors.As(err, &failure) || failure.status != http.StatusServiceUnavailable || failure.code != "server_stopping" || value.SessionHandle != "" {
-			return client, value, err
-		}
-		if client != nil {
-			client.CloseIdleConnections()
-		}
-		timer := time.NewTimer(time.Duration(1<<n) * 100 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, bootstrapResponse{}, ctx.Err()
-		case <-timer.C:
-		}
 	}
 }

@@ -65,7 +65,7 @@ func TestCopilotSharedConnectorConformance(t *testing.T) {
 		connectortest.RunDeliveryOutcomeContract(t, func(t *testing.T, scenario connectortest.DeliveryScenario) connectortest.DeliveryResult {
 			t.Helper()
 			transport := &deliveryTransport{}
-			room := deliveryTestRoom(transport)
+			room := deliveryTestRoom(t, transport)
 			state := newBridgeState()
 			claimed, err := state.claim(context.Background(), room)
 			if err != nil || claimed["input"] == nil {

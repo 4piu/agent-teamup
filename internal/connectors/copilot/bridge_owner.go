@@ -222,7 +222,7 @@ func (o *bridgeOwner) retireLocked(a *bridgeAttachment) {
 	}
 	o.syncInstructionsLocked(a.room.Attachment().Instructions)
 	o.active = nil
-	a.room.markFenced(nil)
+	a.room.Fence()
 	if cause := a.room.TerminalCause(); cause != nil {
 		o.refusal = copilotEnrollmentHint(cause)
 		o.refusalUntil = time.Now().Add(30 * time.Second)
@@ -341,7 +341,7 @@ func (o *bridgeOwner) join(ctx context.Context, payload json.RawMessage) (any, e
 func (o *bridgeOwner) nativeReadyLocked() bool {
 	if a := o.active; a != nil {
 		a.state.mu.Lock()
-		oldPending := a.state.effectStarted && !a.state.locallySettled && a.state.active != nil && a.state.active.Session != a.room.currentSession().generation
+		oldPending := a.state.effectStarted && !a.state.locallySettled && a.state.active != nil && a.state.active.Session != a.room.SessionGeneration()
 		a.state.mu.Unlock()
 		if oldPending {
 			return false

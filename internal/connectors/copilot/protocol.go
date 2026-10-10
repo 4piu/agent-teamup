@@ -335,7 +335,7 @@ func (state *bridgeState) claim(ctx context.Context, room *copilotRoom) (map[str
 	state.claimMu.Lock()
 	defer state.claimMu.Unlock()
 	state.mu.Lock()
-	if state.active != nil && state.active.Session != room.currentSession().generation {
+	if state.active != nil && state.active.Session != room.SessionGeneration() {
 		if state.effectStarted && !state.locallySettled {
 			state.mu.Unlock()
 			return map[string]any{"input": nil}, nil
@@ -344,8 +344,7 @@ func (state *bridgeState) claim(ctx context.Context, room *copilotRoom) (map[str
 	}
 	if state.active == nil {
 		state.locallySettled = false
-		session := room.currentSession()
-		state.active = &claimedDelivery{Session: session.generation, StartKey: "copilot-backlog-" + uuid.NewString(), Transport: &copilotInputTransport{room: room, session: session}}
+		state.active = &claimedDelivery{Session: room.SessionGeneration(), StartKey: "copilot-backlog-" + uuid.NewString(), Transport: room.inputTransport()}
 	}
 	claimed, terminal, effectStarted := state.active, state.terminal, state.effectStarted
 	state.mu.Unlock()
@@ -386,9 +385,7 @@ func (state *bridgeState) beginEffect(room *copilotRoom, generation, deliveryID 
 	if state.effectStarted {
 		return errors.New("Copilot native effect was already started")
 	}
-	room.mu.RLock()
-	defer room.mu.RUnlock()
-	if room.closed || state.active.Session != room.session.generation {
+	if !room.IsCurrentSession(state.active.Session) {
 		state.active, state.effectStarted, state.terminal = nil, false, nil
 		return errors.New("stale Copilot delivery generation")
 	}
@@ -480,8 +477,11 @@ func (state *bridgeState) recordTerminal(ctx context.Context, room *copilotRoom,
 }
 
 func terminalDeliveryOwnershipError(err error) bool {
-	var apiError *roomAPIError
-	return errors.As(err, &apiError) && (apiError.status == 401 || apiError.code == "stale_session" || apiError.code == "member_dismissed" || apiError.code == "input_consumed")
+	var apiError interface {
+		APIErrorCode() string
+		APIErrorStatus() int
+	}
+	return errors.As(err, &apiError) && (apiError.APIErrorStatus() == 401 || apiError.APIErrorCode() == "stale_session" || apiError.APIErrorCode() == "member_dismissed" || apiError.APIErrorCode() == "input_consumed")
 }
 
 func (state *bridgeState) clearActive(deliveryID string) {
@@ -713,6 +713,7 @@ func dispatchBridgeRequest(ctx context.Context, room *copilotRoom, state *bridge
 func (room *copilotRoom) presentPendingInstructions(value map[string]any) {
 	room.mu.Lock()
 	defer room.mu.Unlock()
+	room.collectInstructionUpdatesLocked()
 	if len(room.pendingInstructions) == 0 {
 		return
 	}
