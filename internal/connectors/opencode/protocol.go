@@ -1041,7 +1041,8 @@ func dispatchBridgeRequest(ctx context.Context, room persistentRoom, state *brid
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err
 		}
-		if err := room.EnsureConnected(requestCtx); err != nil {
+		// Onboarding runs from the SessionStart hook: background work.
+		if err := room.EnsureConnected(connectorchat.Passive(requestCtx)); err != nil {
 			return nil, err
 		}
 		return map[string]any{"attached": true, "hint": managedOnboardHint, "attachment": room.AcknowledgeInitialInstructions()}, nil
@@ -1067,7 +1068,8 @@ func dispatchBridgeRequest(ctx context.Context, room persistentRoom, state *brid
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err
 		}
-		return state.claim(requestCtx, room)
+		// The plugin's delivery poll is background work.
+		return state.claim(connectorchat.Passive(requestCtx), room)
 	case "delivery.effect_started":
 		var input struct {
 			Generation string `json:"generation"`
@@ -1085,7 +1087,7 @@ func dispatchBridgeRequest(ctx context.Context, room persistentRoom, state *brid
 		if err := decodePayload(payload, &input); err != nil {
 			return nil, err
 		}
-		if err := state.finish(requestCtx, room, input); err != nil {
+		if err := state.finish(connectorchat.Passive(requestCtx), room, input); err != nil {
 			return nil, err
 		}
 		return map[string]any{"recorded": true}, nil

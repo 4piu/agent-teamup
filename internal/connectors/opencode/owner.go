@@ -590,13 +590,14 @@ func (o *byocOwner) dispatch(parent context.Context, method string, payload json
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err
 		}
-		return o.deliveryClaim(requestCtx)
+		// The plugin's delivery poll and signals are background work.
+		return o.deliveryClaim(connectorchat.Passive(requestCtx))
 	case "delivery.effect_started":
 		return o.deliveryEffectStarted(payload)
 	case "delivery.finish":
-		return o.deliveryFinish(requestCtx, payload)
+		return o.deliveryFinish(connectorchat.Passive(requestCtx), payload)
 	case "session.signal":
-		return o.signal(requestCtx, payload)
+		return o.signal(connectorchat.Passive(requestCtx), payload)
 	case "chat.send_budget":
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err

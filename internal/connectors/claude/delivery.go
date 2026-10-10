@@ -62,6 +62,8 @@ func newDeliveryPump(room Room, store DeliveryStore, driver NativeDriver, route 
 	return &DeliveryPump{room: room, store: store, driver: driver, route: route, outcome: classify}, nil
 }
 func (pump *DeliveryPump) Run(ctx context.Context) {
+	// The delivery pump is background work: it never starts the server.
+	ctx = connectorchat.Passive(ctx)
 	ticker := time.NewTicker(deliveryPollInterval)
 	defer ticker.Stop()
 	for {

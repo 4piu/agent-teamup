@@ -199,6 +199,8 @@ func (pump *managedDeliveryPump) observeStatus(ctx context.Context, frame manage
 }
 
 func (pump *managedDeliveryPump) run(ctx context.Context) {
+	// The delivery pump is background work: it never starts the server.
+	ctx = connectorchat.Passive(ctx)
 	ticker := time.NewTicker(managedPollInterval)
 	defer ticker.Stop()
 	for {
