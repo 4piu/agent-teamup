@@ -154,6 +154,11 @@ func (room *Room) StartWorker(worker func(context.Context)) error {
 	return nil
 }
 
+// Fence permanently invalidates the room at once, without I/O or waiting, so
+// an owner can retire it while holding its own lock. Close still performs
+// the session cleanup and drain.
+func (room *Room) Fence() { room.markFenced(nil) }
+
 // IsCurrentSession reports, in one step under the room lock, whether the room
 // is open and still on session generation. Adapters use it to admit a native
 // effect only on the session that claimed the input.
@@ -602,34 +607,42 @@ func (room *Room) heartbeat(ctx context.Context) {
 }
 
 func (room *Room) do(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) error {
+	_, err := room.doOnSession(ctx, method, path, body, headers, target)
+	return err
+}
+
+// doOnSession is do, also reporting the generation of the session whose
+// response it returns, so a caller can tell an old session's late response
+// from one that followed a reattach.
+func (room *Room) doOnSession(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) (uint64, error) {
 	if err := room.closedErr(); err != nil {
-		return err
+		return 0, err
 	}
 	current := room.currentSession()
 	if current.client == nil || current.handle == "" {
-		return errors.New("Teamup agent session is disconnected")
+		return 0, errors.New("Teamup agent session is disconnected")
 	}
 	err := request(ctx, current.client, method, path, body, current.handle, headers, target)
 	if err == nil {
 		room.setConnected(true)
-		return nil
+		return current.generation, nil
 	}
 	if !reconnectable(err) {
 		var apiFailure *apiError
 		if errors.As(err, &apiFailure) {
 			room.setConnected(true)
 		}
-		return err
+		return current.generation, err
 	}
 	if ctx.Err() != nil {
-		return err
+		return current.generation, err
 	}
 	room.setConnected(false)
 	// Background work never reattaches inline: it hands the room to the
 	// dormant loop, which waits for a running server.
 	if connectorchat.IsPassive(ctx) {
 		room.wakeDormant()
-		return err
+		return current.generation, err
 	}
 	if reconnectErr := room.establish(ctx, current.generation, true); reconnectErr != nil {
 		// establish has released reconnectMu here. A terminal outcome fences
@@ -638,13 +651,13 @@ func (room *Room) do(ctx context.Context, method, path string, body []byte, head
 		if errors.Is(reconnectErr, errClosed) {
 			cleanup := room.finishFence()
 			// reconnectErr may carry a late-bootstrap deletion failure.
-			return errors.Join(room.closedErr(), fmt.Errorf("request failed before reattach: %v", err), reconnectErr, cleanup)
+			return current.generation, errors.Join(room.closedErr(), fmt.Errorf("request failed before reattach: %v", err), reconnectErr, cleanup)
 		}
-		return fmt.Errorf("%w; reattach failed: %v", err, reconnectErr)
+		return current.generation, fmt.Errorf("%w; reattach failed: %v", err, reconnectErr)
 	}
 	replacement := room.currentSession()
 	if replacement.generation == current.generation {
-		return err
+		return current.generation, err
 	}
 	err = request(ctx, replacement.client, method, path, body, replacement.handle, headers, target)
 	if err == nil || !reconnectable(err) {
@@ -652,7 +665,7 @@ func (room *Room) do(ctx context.Context, method, path string, body []byte, head
 	} else {
 		room.setConnected(false)
 	}
-	return err
+	return replacement.generation, err
 }
 
 // closeSession deletes a session under its own bounded context and reports

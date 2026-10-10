@@ -181,21 +181,22 @@ func (room *Room) refreshContext(ctx context.Context, source session) error {
 // recorded exactly as an event-driven refresh records them.
 func (room *Room) RefreshContext(ctx context.Context) error {
 	var snapshot connectorchat.ContextSnapshot
-	if err := room.do(ctx, http.MethodGet, "/v1/snapshot", nil, nil, &snapshot); err != nil {
+	generation, err := room.doOnSession(ctx, http.MethodGet, "/v1/snapshot", nil, nil, &snapshot)
+	if err != nil {
 		return err
 	}
-	room.applyContext(snapshot, room.SessionGeneration())
+	room.applyContext(snapshot, generation)
 	return nil
 }
 
 // applyContext records a snapshot read on session generation, unless the room
-// has since moved to another session.
+// has since closed or moved to another session.
 func (room *Room) applyContext(snapshot connectorchat.ContextSnapshot, generation uint64) {
 	attachment := room.Attachment()
 	channels, instructions := connectorchat.AssignedContext(snapshot, attachment.MemberID)
 	room.mu.Lock()
 	defer room.mu.Unlock()
-	if room.session.generation != generation {
+	if room.closed || room.session.generation != generation {
 		return
 	}
 	room.recordInstructionChangesLocked(instructions)

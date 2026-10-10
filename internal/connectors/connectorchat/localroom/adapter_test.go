@@ -199,8 +199,50 @@ func TestIsCurrentSession(t *testing.T) {
 	if !room.IsCurrentSession(1) || room.IsCurrentSession(2) {
 		t.Fatal("generation check")
 	}
-	room.markFenced(nil)
+	room.Fence()
 	if room.IsCurrentSession(1) {
-		t.Fatal("a closed room is still current")
+		t.Fatal("a fenced room is still current")
+	}
+	select {
+	case <-room.Fenced():
+	default:
+		t.Fatal("Fence did not signal Fenced")
+	}
+}
+
+// A response from an old session that overlaps a reattach never overwrites
+// the replacement session's context. (Review regression by Codex.)
+func TestRefreshContextRejectsAnOldSessionResponse(t *testing.T) {
+	var room *Room
+	room = testRoom(&http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		room.mu.Lock()
+		room.session.generation++
+		room.session.handle = "ses_replacement"
+		room.attachment.Instructions = []connectorchat.Instruction{{ChannelID: "chn_a", Revision: 9, Text: "current"}}
+		room.mu.Unlock()
+		return responseWith(http.StatusOK, `{"cohorts":[{"channel_id":"chn_a","member_ids":["mem_test"]}],"instructions":[{"channel_id":"chn_a","revision":2,"text":"old"}]}`), nil
+	})})
+	if err := room.RefreshContext(connectorchat.Passive(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+	if got := room.Attachment().Instructions; len(got) != 1 || got[0].Text != "current" {
+		t.Fatalf("an old-session response overwrote the replacement: %+v", got)
+	}
+	if updates := room.TakeInstructionUpdates(); len(updates) != 0 {
+		t.Fatalf("an old response queued updates: %+v", updates)
+	}
+}
+
+// A response that lands after the room was fenced changes nothing.
+// (Review regression by Codex.)
+func TestRefreshContextCannotMutateAfterFence(t *testing.T) {
+	var room *Room
+	room = testRoom(&http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		room.Fence()
+		return responseWith(http.StatusOK, `{"cohorts":[{"channel_id":"chn_a","member_ids":["mem_test"]}],"instructions":[{"channel_id":"chn_a","revision":2,"text":"late"}]}`), nil
+	})})
+	_ = room.RefreshContext(connectorchat.Passive(context.Background()))
+	if updates := room.TakeInstructionUpdates(); len(updates) != 0 {
+		t.Fatalf("a response after the fence queued updates: %+v", updates)
 	}
 }
