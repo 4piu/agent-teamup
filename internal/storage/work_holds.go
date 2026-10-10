@@ -18,11 +18,10 @@ func ReadWorkHolds(ctx context.Context, store *Store) (activity.HoldCounts, erro
 	}
 	defer tx.Rollback() //nolint:errcheck -- read-only transaction.
 	err = tx.QueryRowContext(ctx, `SELECT
-  (SELECT count(*) FROM delivery_inputs WHERE state = 'executing'),
   (SELECT count(*) FROM plugin_service_commands WHERE state = 'dispatched'),
   (SELECT count(*) FROM control_outbox WHERE consumed_at_us IS NULL),
   (SELECT count(*) FROM service_work_holds WHERE released_at_us IS NULL)`).Scan(
-		&counts.DeliveryInput, &counts.CommandDispatch, &counts.ControlOutbox, &counts.ManagerWork)
+		&counts.CommandDispatch, &counts.ControlOutbox, &counts.ManagerWork)
 	if err != nil {
 		return activity.HoldCounts{}, fmt.Errorf("read work holds: %w", err)
 	}

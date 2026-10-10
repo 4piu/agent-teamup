@@ -24,9 +24,6 @@ func TestReadWorkHoldsCountsEveryKindInOneRead(t *testing.T) {
 	defer conn.Close()
 	for _, statement := range []string{
 		`PRAGMA foreign_keys = OFF`,
-		`INSERT INTO delivery_inputs(input_id, recipient_member_id, owner_session_id, kind, priority, state, delivery_count, pause_generation, created_at_us)
-VALUES('inp_open', 'mem_x', 'ses_x', 'backlog', 'normal', 'executing', 1, 0, 1),
-      ('inp_done', 'mem_y', 'ses_x', 'backlog', 'normal', 'finished', 1, 0, 1)`,
 		`INSERT INTO plugin_service_commands(command_id, service_id, service_session_id, operation_id, operation_version, operation_destructive,
 arguments_json, result_schema_json, requester_role, requester_scope, idempotency_key, request_digest_sha256, state, created_at_us, updated_at_us, dispatched_at_us)
 VALUES('cmd_0000000000000000000000000a', 'svc', 'ses_s', 'echo', 1, 0, '{}', '{}', 'operator', 'operator', 'k1', zeroblob(32), 'dispatched', 1, 1, 1),
@@ -44,7 +41,7 @@ VALUES('svc', 'acq:0000000000000000000000000000000000000000000000000000000000000
 		}
 	}
 	counts, err = ReadWorkHolds(ctx, store)
-	want := activity.HoldCounts{DeliveryInput: 1, CommandDispatch: 1, ControlOutbox: 1, ManagerWork: 1}
+	want := activity.HoldCounts{CommandDispatch: 1, ControlOutbox: 1, ManagerWork: 1}
 	if err != nil || counts != want {
 		t.Fatalf("counts=%+v err=%v, want %+v", counts, err, want)
 	}

@@ -129,7 +129,7 @@ func TestHoldFoundReopensAndRechecksLater(t *testing.T) {
 	gate, c := newGate(t)
 	c.advance(time.Minute)
 	closing, _ := gate.TryClose()
-	if closing.Decide(HoldCounts{DeliveryInput: 1}, nil) {
+	if closing.Decide(HoldCounts{CommandDispatch: 1}, nil) {
 		t.Fatal("drained with a hold")
 	}
 	use(t, gate) // admission is open again
@@ -137,7 +137,7 @@ func TestHoldFoundReopensAndRechecksLater(t *testing.T) {
 	if _, ok := gate.TryClose(); !ok {
 		t.Fatal("did not close again")
 	}
-	if obs := gate.Snapshot().Observation; obs == nil || obs.Counts.DeliveryInput != 1 {
+	if obs := gate.Snapshot().Observation; obs == nil || obs.Counts.CommandDispatch != 1 {
 		t.Fatalf("observation = %+v", obs)
 	}
 }
@@ -259,7 +259,7 @@ func TestDownDuringCloseWins(t *testing.T) {
 	c.advance(time.Minute)
 	closing, _ := gate.TryClose()
 	gate.BeginDrain()
-	if closing.Decide(HoldCounts{DeliveryInput: 3}, nil) {
+	if closing.Decide(HoldCounts{CommandDispatch: 3}, nil) {
 		t.Fatal("stale decision reported drain")
 	}
 	if !gate.Draining() {

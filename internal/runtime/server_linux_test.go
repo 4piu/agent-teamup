@@ -236,27 +236,6 @@ func TestUnsettledUseAndManualHoldBlockIdle(t *testing.T) {
 	}
 }
 
-func TestExecutingInputHoldsServerUntilFinished(t *testing.T) {
-	server, _, boot, operator := newDrainTestServer(t)
-	agent, input, _ := startRuntimeTestDelivery(t, server, boot, operator)
-	waitIdleDeadline()
-	if server.checkIdle() {
-		t.Fatal("drained with an executing delivery input")
-	}
-	observation := server.gate.Snapshot().Observation
-	if observation == nil || observation.Counts.DeliveryInput != 1 {
-		t.Fatalf("observation = %+v", observation)
-	}
-	if _, err := server.repository.FinishDeliveryInput(context.Background(), chat.ActorFromSession(agent.Issued.Session), input.ID,
-		chat.FinishDeliveryInputRequest{ExpectedRevision: input.Revision, Outcome: "succeeded", Boundary: "accepted"}); err != nil {
-		t.Fatal(err)
-	}
-	waitIdleDeadline()
-	if !server.checkIdle() {
-		t.Fatal("the finished input still held the server")
-	}
-}
-
 func TestOpenManagerHoldKeepsServerUp(t *testing.T) {
 	server, store, _, _ := newDrainTestServer(t)
 	if _, err := store.DB().Exec(`INSERT INTO service_work_holds(service_id, hold_id, created_at_us) VALUES('svc', 'res:cmd_open', 1)`); err != nil {

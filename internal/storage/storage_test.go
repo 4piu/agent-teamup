@@ -73,8 +73,8 @@ func TestOpenFreshReopenAndSettings(t *testing.T) {
 	if err := reopened.DB().QueryRow("SELECT count(*) FROM schema_migrations").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 11 {
-		t.Fatalf("migration count = %d, want 11", count)
+	if count != 12 {
+		t.Fatalf("migration count = %d, want 12", count)
 	}
 }
 
@@ -624,7 +624,7 @@ channel_id, name, is_global, status, created_at_us, updated_at_us
 				t.Fatal(err)
 			}
 			defer current.Close()
-			assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 11)
+			assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 12)
 			assertSingleText(t, current.DB(), "PRAGMA integrity_check", "ok")
 			assertSingleInt(t, current.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
 			assertSingleText(t, current.DB(), "SELECT display_name FROM members WHERE member_id = '"+testMemberA+"'", "compatibility-worker")
@@ -725,7 +725,8 @@ state, created_at_us, updated_at_us
 		t.Fatal(err)
 	}
 
-	upgraded := openMigrationTestStore(t, testProjectA, path)
+	// Migration 0012 drops the table again, so stop at 0002.
+	upgraded := openTestStoreWithMigrations(t, path, migrationPrefixFS(t, 2))
 	rows, err := upgraded.DB().Query(`SELECT sequence, delivery_id
 FROM delivery_creation_sequences ORDER BY sequence`)
 	if err != nil {
@@ -962,28 +963,25 @@ VALUES(?, ?)`, testMessageA, testMemberA)
 	expectConstraint(t, db, `INSERT INTO message_recipients(message_id, recipient_member_id)
 VALUES(?, ?)`, testMessageA, testMemberA)
 
-	mustExec(t, db, `INSERT INTO deliveries(
-delivery_id, message_id, recipient_member_id, priority,
-state, created_at_us, updated_at_us
-) VALUES(?, ?, ?, 'normal', 'pending', 1, 1)`, testDeliveryA, testMessageA, testMemberA)
-	expectConstraint(t, db, `INSERT INTO deliveries(
-delivery_id, message_id, recipient_member_id, priority,
-state, created_at_us, updated_at_us
-) VALUES(?, ?, ?, 'normal', 'pending', 1, 1)`, deliveryB, testMessageA, testMemberA)
-	mustExec(t, db, `UPDATE deliveries SET
-state = 'failed', revision = 2, updated_at_us = 2, terminal_at_us = 2,
-terminal_code = 'unavailable', terminal_summary = 'no effect'
-WHERE delivery_id = ?`, testDeliveryA)
-	mustExec(t, db, `INSERT INTO deliveries(
-delivery_id, message_id, recipient_member_id, predecessor_delivery_id,
-priority, state, created_at_us, updated_at_us
-) VALUES(?, ?, ?, ?, 'normal', 'pending', 3, 3)`,
-		deliveryC, testMessageA, testMemberA, testDeliveryA)
-	expectConstraint(t, db, `INSERT INTO deliveries(
-delivery_id, message_id, recipient_member_id, predecessor_delivery_id,
-priority, state, created_at_us, updated_at_us
-) VALUES(?, ?, ?, ?, 'normal', 'pending', 3, 3)`,
-		deliveryD, testMessageA, testMemberA, testDeliveryA)
+	mustExec(t, db, `INSERT INTO mailbox_entries(
+message_id, recipient_member_id, channel_id, sequence, priority, state
+) VALUES(?, ?, ?, 1, 'normal', 'unread')`, testMessageA, testMemberA, testChannelA)
+	expectConstraint(t, db, `INSERT INTO mailbox_entries(
+message_id, recipient_member_id, channel_id, sequence, priority, state
+) VALUES(?, ?, ?, 1, 'normal', 'unread')`, testMessageA, testMemberA, testChannelA)
+	expectConstraint(t, db, `INSERT OR REPLACE INTO mailbox_entries(
+message_id, recipient_member_id, channel_id, sequence, priority, state
+) VALUES(?, ?, ?, 1, 'normal', 'unread')`, testMessageA, testMemberA, testChannelA)
+	// An entry needs a matching message recipient.
+	expectConstraint(t, db, `INSERT INTO mailbox_entries(
+message_id, recipient_member_id, channel_id, sequence, priority, state
+) VALUES(?, ?, ?, 1, 'normal', 'unread')`, testMessageA, humanA, testChannelA)
+	expectConstraint(t, db, `DELETE FROM mailbox_entries WHERE message_id = ?`, testMessageA)
+	expectConstraint(t, db, `UPDATE mailbox_entries SET sequence = 2 WHERE message_id = ?`, testMessageA)
+	expectConstraint(t, db, `UPDATE mailbox_entries SET state = 'acknowledged' WHERE message_id = ?`, testMessageA)
+	mustExec(t, db, `UPDATE mailbox_entries SET state = 'acknowledged', acknowledged_at_us = 2 WHERE message_id = ?`, testMessageA)
+	expectConstraint(t, db, `UPDATE mailbox_entries SET state = 'closed', acknowledged_at_us = NULL,
+closed_reason = 'channel_deleted', closed_at_us = 3 WHERE message_id = ?`, testMessageA)
 
 	digest := make([]byte, 32)
 	mustExec(t, db, `INSERT INTO idempotency_records(
@@ -1319,7 +1317,7 @@ VALUES(?, ?, ?, 'acquisition', 1)`, owner.id, owner.mode, "binding-"+owner.id)
 		t.Fatal(err)
 	}
 	defer current.Close()
-	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 11)
+	assertSingleInt(t, current.DB(), "SELECT count(*) FROM schema_migrations", 12)
 	assertSingleInt(t, current.DB(), "SELECT count(*) FROM agent_members WHERE byoc_enrolled_at_us IS NOT NULL", 1)
 	// The backfilled value is a surrogate (the member's creation time).
 	assertSingleInt(t, current.DB(), "SELECT byoc_enrolled_at_us FROM agent_members WHERE member_id = '"+active+"'", 42)

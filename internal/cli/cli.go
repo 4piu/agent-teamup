@@ -797,8 +797,8 @@ func writeServerStatus(writer, stderr io.Writer, status runtimecore.Status, json
 			_, _ = fmt.Fprintf(writer, "Idle deadline: %s\n", *status.IdleDeadlineAt)
 		}
 		if holds := status.WorkHolds; holds != nil {
-			_, _ = fmt.Fprintf(writer, "Work holds (observed %s): delivery inputs %d, commands %d, controls %d, manager %d\n",
-				holds.ObservedAt, holds.DeliveryInput, holds.CommandDispatch, holds.ControlOutbox, holds.ManagerWork)
+			_, _ = fmt.Fprintf(writer, "Work holds (observed %s): commands %d, controls %d, manager %d\n",
+				holds.ObservedAt, holds.CommandDispatch, holds.ControlOutbox, holds.ManagerWork)
 		}
 	}
 	return true
