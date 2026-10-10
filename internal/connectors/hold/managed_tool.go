@@ -14,9 +14,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// RunManagedHold keeps the exact managed Copilot member present, executes
-// bounded tool calls, and relays terminal ACP-prompt deliveries over one
-// private multiplexed stdio stream.
 // RunManagedHoldProfile provides harness-neutral managed ACP presence and
 // prompt delivery. The entrypoint supplies immutable identity metadata and one
 // exact method; neither is accepted from the model or private stream.
