@@ -11,6 +11,13 @@ import (
 	"net/http"
 )
 
+// transportError keeps a failed exchange's cause (a local socket path, for
+// example) out of the message a model may read; errors.Is still sees it.
+type transportError struct{ cause error }
+
+func (failure *transportError) Error() string { return "Teamup API transport failed" }
+func (failure *transportError) Unwrap() error { return failure.cause }
+
 type apiError struct {
 	status  int
 	code    string
@@ -52,12 +59,12 @@ func request(ctx context.Context, client *http.Client, method, path string, body
 	}
 	response, err := client.Do(httpRequest)
 	if err != nil {
-		return err
+		return &transportError{cause: err}
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(response.Body)
 	if err != nil {
-		return err
+		return &transportError{cause: err}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		var envelope struct {

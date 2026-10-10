@@ -246,3 +246,32 @@ func TestRefreshContextCannotMutateAfterFence(t *testing.T) {
 		t.Fatalf("a response after the fence queued updates: %+v", updates)
 	}
 }
+
+// The positive control for the generation check: a request that raced a
+// session replacement is retried on the replacement, and that response is
+// current, so it applies.
+func TestRefreshContextAppliesTheRetryingSessionResponse(t *testing.T) {
+	var room *Room
+	calls := 0
+	room = testRoom(&http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			room.mu.Lock()
+			room.session.generation++
+			room.session.handle = "ses_replacement"
+			room.mu.Unlock()
+			return responseWith(http.StatusUnauthorized, `{"error":{"code":"unauthorized"}}`), nil
+		}
+		if got := request.Header.Get("Authorization"); got != "TeamupSession ses_replacement" {
+			t.Errorf("retry used session %q", got)
+		}
+		return responseWith(http.StatusOK, `{"cohorts":[{"channel_id":"chn_a","member_ids":["mem_test"]}],"instructions":[{"channel_id":"chn_a","revision":9,"text":"replacement"}]}`), nil
+	})})
+	if err := room.RefreshContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := room.Attachment().Instructions
+	if calls != 2 || len(got) != 1 || got[0].Text != "replacement" {
+		t.Fatalf("the replacement session's response was dropped: calls=%d instructions=%+v", calls, got)
+	}
+}

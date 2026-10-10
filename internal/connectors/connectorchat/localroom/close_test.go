@@ -128,7 +128,7 @@ func TestCloseReportsFailedDeleteAndStuckDrain(t *testing.T) {
 	defer cancel()
 	started := time.Now()
 	err := room.Close(ctx)
-	if err == nil || !strings.Contains(err.Error(), "server gone") || !strings.Contains(err.Error(), "loops did not stop") {
+	if !errors.Is(err, recorder.deleteErr) || !strings.Contains(err.Error(), "loops did not stop") {
 		t.Fatalf("close error = %v, want both failures", err)
 	}
 	// Bounded by the cleanup allowance plus the caller's drain bound.
@@ -149,7 +149,7 @@ func TestLateBootstrapDeleteFailureIsReported(t *testing.T) {
 	}
 	late := &recordingClient{deleteErr: errors.New("server unreachable")}
 	err := room.commitSession(late.client(), connectorchat.BootstrapResponse{SessionHandle: "ses_late"}, connectorchat.ContextSnapshot{}, room.currentSession())
-	if !errors.Is(err, errClosed) || !strings.Contains(err.Error(), "delete late Teamup session") || !strings.Contains(err.Error(), "server unreachable") {
+	if !errors.Is(err, errClosed) || !strings.Contains(err.Error(), "delete late Teamup session") || !errors.Is(err, late.deleteErr) {
 		t.Fatalf("late delete failure = %v", err)
 	}
 	if reconnectable(err) {
