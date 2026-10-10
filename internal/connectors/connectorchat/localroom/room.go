@@ -66,19 +66,26 @@ type session struct {
 }
 
 func New(parent context.Context, options Options) (*Room, error) {
-	if parent == nil {
-		return nil, errors.New("local room context is required")
+	return NewWithSetup(parent, parent, options)
+}
+
+// NewWithSetup bounds the initial attachment by setup while the room and its
+// workers belong to lifetime. Cancelling setup after success does not retire
+// the room. Later calls carry their own use/passive intent.
+func NewWithSetup(lifetime, setup context.Context, options Options) (*Room, error) {
+	if lifetime == nil || setup == nil {
+		return nil, errors.New("local room lifetime and setup contexts are required")
 	}
 	if options.PinnedMember == nil && options.ManagedContext == nil {
-		options.PinnedMember = connectorchat.PinnedMemberFromContext(parent)
+		options.PinnedMember = connectorchat.PinnedMemberFromContext(lifetime)
 	}
 	if err := options.normalize(); err != nil {
 		return nil, err
 	}
-	roomCtx, cancel := context.WithCancel(parent)
+	roomCtx, cancel := context.WithCancel(lifetime)
 	room := &Room{options: options, ctx: roomCtx, cancel: cancel, status: options.InitialStatus, sendWait: defaultSendWait,
 		fenced: make(chan struct{}), dormantWake: make(chan struct{}, 1)}
-	if err := room.initialize(roomCtx); err != nil {
+	if err := room.initializeWithSetup(setup, roomCtx); err != nil {
 		// A terminal outcome (not enrolled, dismissed, managed) is returned
 		// typed; no Room exists, so recovery is a new explicit join and New.
 		return nil, err
@@ -87,9 +94,12 @@ func New(parent context.Context, options Options) (*Room, error) {
 }
 
 func (room *Room) initialize(roomCtx context.Context) error {
-	setup := roomCtx
-	if room.options.PassiveStartup || connectorchat.IsPassive(roomCtx) {
-		setup = connectorchat.Passive(roomCtx)
+	return room.initializeWithSetup(roomCtx, roomCtx)
+}
+
+func (room *Room) initializeWithSetup(setup, roomCtx context.Context) error {
+	if room.options.PassiveStartup {
+		setup = connectorchat.Passive(setup)
 	}
 	if err := room.establish(setup, 0, false); err != nil {
 		room.cancel()
@@ -114,6 +124,32 @@ func (room *Room) initialize(roomCtx context.Context) error {
 	go func() {
 		defer room.group.Done()
 		room.dormant(background)
+	}()
+	return nil
+}
+
+// StartWorker admits one adapter-owned background worker under the same lock
+// that fences the room. The callback runs without room locks, receives passive
+// room-lifetime cancellation, and is joined by Close. It must return when its
+// context ends. Adapters retain responsibility for idempotent worker admission.
+func (room *Room) StartWorker(worker func(context.Context)) error {
+	if worker == nil {
+		return errors.New("local room worker is required")
+	}
+	room.mu.Lock()
+	if room.closed {
+		room.mu.Unlock()
+		return room.closedErr()
+	}
+	if err := room.ctx.Err(); err != nil {
+		room.mu.Unlock()
+		return err
+	}
+	room.group.Add(1)
+	room.mu.Unlock()
+	go func() {
+		defer room.group.Done()
+		worker(connectorchat.Passive(room.ctx))
 	}()
 	return nil
 }
@@ -170,13 +206,17 @@ func (room *Room) probeInterval() time.Duration {
 	if room.options.DormantProbeInterval > 0 {
 		return room.options.DormantProbeInterval
 	}
-	return DormantProbeInterval()
+	return dormantProbeInterval(room.options.ProjectRoot)
 }
 
 // DormantProbeInterval reads the project's dormant_probe_interval_ms. An
 // unreadable setting falls back to the default rather than stopping a wait.
 func DormantProbeInterval() time.Duration {
-	if interval, err := runtimecore.DormantProbeInterval(""); err == nil && interval > 0 {
+	return dormantProbeInterval("")
+}
+
+func dormantProbeInterval(root string) time.Duration {
+	if interval, err := runtimecore.DormantProbeInterval(root); err == nil && interval > 0 {
 		return interval
 	}
 	return defaultDormantProbeInterval
@@ -360,12 +400,16 @@ var (
 // socket. Each phase is bounded by RequestTimeout.
 func connect(parent context.Context, options Options) (*http.Client, error) {
 	if options.ExpectedRoomID != "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return nil, err
+		root := options.ProjectRoot
+		if root == "" {
+			var err error
+			root, err = os.Getwd()
+			if err != nil {
+				return nil, err
+			}
 		}
 		discoverCtx, cancel := context.WithTimeout(parent, options.RequestTimeout)
-		selected, err := project.Discover(discoverCtx, cwd)
+		selected, err := project.Discover(discoverCtx, root)
 		cancel()
 		if err != nil {
 			return nil, err
@@ -379,9 +423,9 @@ func connect(parent context.Context, options Options) (*http.Client, error) {
 	var status runtimecore.Status
 	var err error
 	if connectorchat.IsPassive(parent) {
-		status, err = probeRuntime(discoverCtx, "")
+		status, err = probeRuntime(discoverCtx, options.ProjectRoot)
 	} else {
-		status, err = ensureRuntime(discoverCtx, "")
+		status, err = ensureRuntime(discoverCtx, options.ProjectRoot)
 	}
 	cancelDiscover()
 	if err != nil {

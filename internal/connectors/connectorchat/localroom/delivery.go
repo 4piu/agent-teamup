@@ -10,6 +10,21 @@ import (
 	"strconv"
 )
 
+// DeliveryState is the attached member's admission state used by native pumps
+// to decide whether to request backlog input. It is not execution authority.
+type DeliveryState struct {
+	Status         string `json:"status"`
+	DeliveryPaused bool   `json:"delivery_paused"`
+}
+
+// DeliveryState reads only this room's member and never starts the server.
+func (room *Room) DeliveryState(ctx context.Context) (DeliveryState, error) {
+	var state DeliveryState
+	err := room.do(connectorchat.Passive(ctx), http.MethodGet,
+		"/v1/members/"+url.PathEscape(room.Attachment().MemberID), nil, nil, &state)
+	return state, err
+}
+
 func (room *Room) PendingDeliveries(ctx context.Context, memberID string, limit int) ([]connectorchat.DeliveryDocument, error) {
 	if memberID == "" || memberID != room.Attachment().MemberID || limit < 1 || limit > 100 {
 		return nil, errors.New("invalid local room delivery query")

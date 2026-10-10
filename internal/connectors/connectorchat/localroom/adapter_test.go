@@ -1,0 +1,166 @@
+package localroom
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
+)
+
+func TestSetupCancellationDoesNotCancelRoomLifetime(t *testing.T) {
+	core := newFakeCore(t)
+	useConnect(t, core.connect)
+	setup, cancel := context.WithCancel(connectorchat.Passive(context.Background()))
+	room, err := NewWithSetup(context.Background(), setup, testOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = room.Close(context.Background()) })
+	cancel()
+	if _, err := room.Snapshot(context.Background()); err != nil {
+		t.Fatalf("setup cancellation retired the room: %v", err)
+	}
+	probes, ensures, _, _ := core.counts()
+	if probes != 1 || ensures != 0 {
+		t.Fatalf("setup intent: probes=%d ensures=%d", probes, ensures)
+	}
+}
+
+func TestSetupAndLifetimeCancellationBothStopInitialAttachment(t *testing.T) {
+	for _, cancelWhich := range []string{"setup", "lifetime"} {
+		t.Run(cancelWhich, func(t *testing.T) {
+			lifetime, cancelLifetime := context.WithCancel(context.Background())
+			setup, cancelSetup := context.WithCancel(context.Background())
+			defer cancelLifetime()
+			defer cancelSetup()
+			entered := make(chan struct{})
+			useConnect(t, func(ctx context.Context, _ Options) (*http.Client, error) {
+				close(entered)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})
+			result := make(chan error, 1)
+			go func() {
+				_, err := NewWithSetup(lifetime, setup, testOptions())
+				result <- err
+			}()
+			<-entered
+			if cancelWhich == "setup" {
+				cancelSetup()
+			} else {
+				cancelLifetime()
+			}
+			select {
+			case err := <-result:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("initial attachment error = %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("initial attachment ignored cancellation")
+			}
+		})
+	}
+}
+
+func TestStartWorkerIsPassiveOutsideLocksAndJoinedByClose(t *testing.T) {
+	core := newFakeCore(t)
+	useConnect(t, core.connect)
+	room, err := New(context.Background(), testOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(func() { unblock(); _ = room.Close(context.Background()) })
+	if err := room.StartWorker(func(ctx context.Context) {
+		// These take the room mutex; admission must not hold it around us.
+		_ = room.Attachment()
+		_ = room.SessionGeneration()
+		if !connectorchat.IsPassive(ctx) {
+			t.Error("adapter worker was not passive")
+		}
+		close(entered)
+		<-ctx.Done()
+		close(cancelled)
+		<-release
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	bounded, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := room.Close(bounded); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Close did not wait for the worker: %v", err)
+	}
+	<-cancelled
+	if err := room.StartWorker(func(context.Context) { t.Error("late worker ran") }); !errors.Is(err, errClosed) {
+		t.Fatalf("worker admitted after fence: %v", err)
+	}
+	unblock()
+	if err := room.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProjectRootIsUsedForEveryDiscoveryAndDormantRead(t *testing.T) {
+	root := t.TempDir()
+	selected, err := runtimecore.Init(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := testOptions()
+	options.ProjectRoot, options.ExpectedRoomID = root, selected.Binding.ProjectID
+	if err := options.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	oldProbe, oldEnsure := probeRuntime, ensureRuntime
+	t.Cleanup(func() { probeRuntime, ensureRuntime = oldProbe, oldEnsure })
+	sentinel := errors.New("discovery reached")
+	discover := func(ctx context.Context, start string) (runtimecore.Status, error) {
+		if start != root {
+			t.Errorf("discovery root = %q, want %q", start, root)
+		}
+		return runtimecore.Status{}, sentinel
+	}
+	probeRuntime, ensureRuntime = discover, discover
+	// The cwd is deliberately not the selected project.
+	t.Chdir(t.TempDir())
+	for _, ctx := range []context.Context{context.Background(), connectorchat.Passive(context.Background())} {
+		if _, err := connect(ctx, options); !errors.Is(err, sentinel) {
+			t.Fatalf("expected-room check used cwd instead of ProjectRoot: %v", err)
+		}
+	}
+	room := &Room{options: options}
+	for _, interval := range []time.Duration{350 * time.Millisecond, 750 * time.Millisecond} {
+		if _, err := runtimecore.SetDormantProbeInterval(context.Background(), root, interval); err != nil {
+			t.Fatal(err)
+		}
+		if got := room.probeInterval(); got != interval {
+			t.Fatalf("probe interval = %s, want reread %s", got, interval)
+		}
+	}
+}
+
+func TestDeliveryStateIsSelfMemberOnlyAndPassive(t *testing.T) {
+	room := testRoom(&http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method != http.MethodGet || request.URL.Path != "/v1/members/mem_test" ||
+			request.Header.Get(connectorchat.IntentHeader) != connectorchat.IntentPassive {
+			t.Errorf("delivery state request: %s %s, intent=%q", request.Method, request.URL.Path, request.Header.Get(connectorchat.IntentHeader))
+		}
+		return responseWith(http.StatusOK, `{"status":"idle","delivery_paused":true}`), nil
+	})})
+	state, err := room.DeliveryState(context.Background())
+	if err != nil || state.Status != "idle" || !state.DeliveryPaused {
+		t.Fatalf("state=%+v err=%v", state, err)
+	}
+	if err := room.StartWorker(nil); err == nil || !strings.Contains(err.Error(), "required") {
+		t.Fatalf("nil worker error = %v", err)
+	}
+}

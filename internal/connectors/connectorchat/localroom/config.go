@@ -23,6 +23,9 @@ const (
 )
 
 type Options struct {
+	// ProjectRoot binds discovery and dormant configuration reads to the
+	// adapter's project. Empty preserves discovery from the current directory.
+	ProjectRoot       string
 	Profile           connectorchat.Profile
 	Subject           string
 	ManagedContext    *connectorchat.ManagedContext
