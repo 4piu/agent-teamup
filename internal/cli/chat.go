@@ -46,8 +46,8 @@ type chatAPIClient struct {
 	http        *http.Client
 	sendTimeout time.Duration
 	// intent is sent as Teamup-Intent on every request: use for a human's
-	// finite command or a watch's first connection, passive for a watch's
-	// automatic reconnects.
+	// command that changes the room, passive for reads, status reports and
+	// every watch connection.
 	intent string
 }
 
