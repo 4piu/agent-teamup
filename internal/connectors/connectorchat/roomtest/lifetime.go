@@ -82,6 +82,7 @@ type Wire struct {
 
 type Request struct {
 	Role, Method, Path, Intent, Body string
+	Authorization, IdempotencyKey    string
 }
 
 // Discover is the fake runtime boundary. It records the propagated intent;
@@ -184,7 +185,8 @@ func (wire *Wire) Client(role string) *http.Client {
 		wire.mu.Lock()
 		k := key(role, request.Method, request.URL.Path)
 		wire.counts[k]++
-		wire.requests = append(wire.requests, Request{Role: role, Method: request.Method, Path: request.URL.Path, Intent: request.Header.Get(connectorchat.IntentHeader), Body: string(body)})
+		wire.requests = append(wire.requests, Request{Role: role, Method: request.Method, Path: request.URL.Path, Intent: request.Header.Get(connectorchat.IntentHeader), Body: string(body),
+			Authorization: request.Header.Get("Authorization"), IdempotencyKey: request.Header.Get("Idempotency-Key")})
 		reply, configured := wire.replies[k]
 		wire.mu.Unlock()
 		if !configured {

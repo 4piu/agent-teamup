@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/roomtest"
 	"net"
 	"os"
 	"path/filepath"
@@ -178,19 +180,26 @@ func TestManagedDriverClientFaultBoundaries(t *testing.T) {
 }
 
 func TestManagedStatusPublishesOnlyCanonicalSupport(t *testing.T) {
-	room := &localRoom{managedDriver: fakeManagedDriver{}}
+	wire := roomtest.NewWire()
+	_ = testSharedCodexRoom(t, wire, fakeManagedDriver{})
+	var published string
+	for _, request := range wire.Requests() {
+		if request.Path == "/v1/session/agent-status" {
+			published = request.Body
+		}
+	}
 	var status struct {
 		Status        string                                        `json:"status"`
 		NativeSupport struct{ Start, Queue, Steer, Interrupt bool } `json:"native_support"`
 	}
-	if err := json.Unmarshal(room.agentStatusBody(), &status); err != nil {
+	if err := json.Unmarshal([]byte(published), &status); err != nil {
 		t.Fatal(err)
 	}
 	if status.Status != "unknown" || !status.NativeSupport.Start || !status.NativeSupport.Steer || status.NativeSupport.Queue || status.NativeSupport.Interrupt {
 		t.Fatalf("status=%+v", status)
 	}
 	var fields map[string]any
-	_ = json.Unmarshal(room.agentStatusBody(), &fields)
+	_ = json.Unmarshal([]byte(published), &fields)
 	for _, legacy := range []string{"methods", "availability", "work_state"} {
 		if _, present := fields[legacy]; present {
 			t.Fatalf("legacy field %s published", legacy)
@@ -205,4 +214,10 @@ type fakeManagedDriver struct {
 
 func (driver fakeManagedDriver) Execute(context.Context, string, string, string) (ManagedDriverResponse, error) {
 	return driver.response, driver.err
+}
+
+func (driver fakeManagedDriver) ManagedBootstrapContext(context.Context) (connectorchat.ManagedContext, error) {
+	return connectorchat.ManagedContext{SessionHandle: "ses_managed", SubjectNamespace: SubjectNamespace, SubjectValue: testThreadID,
+		Owner: connectorchat.ManagedControlOwner{ControlMode: "managed", ServiceID: "svc_fixture", EnablementRevision: 1,
+			BindingID: testBindingID, AcquisitionID: "cmd_fixture/1", Revision: 1}}, nil
 }

@@ -10,5 +10,3 @@ type sendRequest = connectorchat.SendRequest
 type emptyInput = connectorchat.EmptyInput
 type inboxRequest = connectorchat.InboxRequest
 type acknowledgeInput = connectorchat.AcknowledgeInput
-type bootstrapResponse = connectorchat.BootstrapResponse
-type contextSnapshot = connectorchat.ContextSnapshot

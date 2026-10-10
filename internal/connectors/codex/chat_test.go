@@ -2,26 +2,17 @@ package codex
 
 import (
 	"context"
-	"errors"
-	"io"
-	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/roomtest"
 )
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (function roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
-	return function(request)
-}
-
 func TestSendRejectsNullSuccessWithoutPanic(t *testing.T) {
-	room := testHTTPRoom(func(request *http.Request) (*http.Response, error) {
-		if request.Header.Get("Idempotency-Key") != "stable-operation" {
-			t.Fatalf("idempotency key = %q", request.Header.Get("Idempotency-Key"))
-		}
-		return &http.Response{StatusCode: http.StatusCreated, Body: io.NopCloser(strings.NewReader("null\n")), Header: make(http.Header)}, nil
-	})
+	wire := roomtest.NewWire()
+	wire.Set("room", "POST", "/v1/messages", roomtest.Reply{Status: 201, Body: "null\n"})
+	room := testSharedCodexRoom(t, wire, nil)
 	_, err := room.send(context.Background(), sendRequest{
 		IdempotencyKey: "stable-operation", ChannelID: "chn_global",
 		RecipientMemberIDs: []string{"mem_other"}, Text: "hello",
@@ -29,30 +20,22 @@ func TestSendRejectsNullSuccessWithoutPanic(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "empty message response") {
 		t.Fatalf("null success error = %v", err)
 	}
+	for _, request := range wire.Requests() {
+		if request.Path == "/v1/messages" && request.IdempotencyKey != "stable-operation" {
+			t.Fatalf("idempotency key = %q", request.IdempotencyKey)
+		}
+	}
 }
-
 func TestSendDoesNotRetryApplicationFailure(t *testing.T) {
-	calls := 0
-	room := testHTTPRoom(func(*http.Request) (*http.Response, error) {
-		calls++
-		return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"invalid_request"}}`)), Header: make(http.Header)}, nil
-	})
+	wire := roomtest.NewWire()
+	wire.Set("room", "POST", "/v1/messages", roomtest.Reply{Status: 400, Body: `{"error":{"code":"invalid_request"}}`})
+	room := testSharedCodexRoom(t, wire, nil)
 	_, err := room.send(context.Background(), sendRequest{
 		IdempotencyKey: "stable-operation", ChannelID: "chn_global",
 		RecipientMemberIDs: []string{"mem_other"}, Text: "hello",
 	})
-	var apiError *localAPIError
-	if !errors.As(err, &apiError) || calls != 1 {
+	calls := wire.Count("room", "POST", "/v1/messages")
+	if localroom.APIErrorCode(err) != "invalid_request" || calls != 1 {
 		t.Fatalf("application failure = %v, calls = %d", err, calls)
-	}
-}
-
-func testHTTPRoom(roundTrip roundTripFunc) *localRoom {
-	return &localRoom{
-		attachment: Attachment{MemberID: "mem_test", NativeSubject: testThreadID},
-		session: roomSession{
-			client: &http.Client{Transport: roundTrip}, handle: "session", generation: 1,
-		},
-		connected: true,
 	}
 }

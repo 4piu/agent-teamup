@@ -3,11 +3,8 @@ package codex
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/url"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -15,6 +12,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/google/uuid"
 )
 
@@ -26,14 +24,9 @@ const (
 const SteerSuccessBoundary = "Codex atomically accepted the exact Teamup message for the manager-owned active turn identified by expectedTurnId; turn completion is not implied."
 const StartTurnSuccessBoundary = "Codex accepted a new turn with the exact Teamup message on the manager-owned thread; task completion is not implied."
 
-type deliveryDocument = connectorchat.DeliveryDocument
 type messageDocument = connectorchat.DeliveryMessage
 
-type nativeActivity struct {
-	Status     string
-	Reason     *connectorchat.Reason
-	ObservedAt *time.Time
-}
+type nativeActivity = localroom.AgentStatus
 
 func (room *localRoom) deliveries(ctx context.Context) {
 	// The delivery loop is background work: it never starts the server.
@@ -55,10 +48,10 @@ func (room *localRoom) deliveries(ctx context.Context) {
 func (room *localRoom) executePending(ctx context.Context) error {
 	room.deliveryMu.Lock()
 	defer room.deliveryMu.Unlock()
-	session := room.currentSession()
-	if room.inputGeneration != session.generation {
+	generation := room.SessionGeneration()
+	if room.inputGeneration != generation {
 		room.inputOwner = connectorchat.InputOwner{}
-		room.inputGeneration = session.generation
+		room.inputGeneration = generation
 		room.backlogObservation = ""
 		room.inputKey = ""
 		room.lastStatusRefresh = time.Time{}
@@ -67,32 +60,29 @@ func (room *localRoom) executePending(ctx context.Context) error {
 		return room.executeOwnedInput(ctx)
 	}
 	room.refreshNativeActivity(ctx)
-	var page struct {
-		Deliveries []deliveryDocument `json:"deliveries"`
-	}
 	requestCtx, cancel := context.WithTimeout(ctx, localRequestTimeout)
-	err := room.request(requestCtx, http.MethodGet, "/v1/deliveries?recipient_member_id="+url.QueryEscape(room.Attachment().MemberID)+"&state=pending&limit=100", nil, nil, &page)
+	deliveries, err := room.PendingDeliveries(requestCtx, room.Attachment().MemberID, 100)
 	cancel()
-	if err != nil || len(page.Deliveries) == 0 {
+	if err != nil || len(deliveries) == 0 {
 		return err
 	}
-	if room.currentSession().generation != room.inputGeneration {
+	if room.SessionGeneration() != room.inputGeneration {
 		return nil
 	}
 	// Live admission is authoritative; sender-visible DTOs need no dispatch mode.
-	for _, delivery := range page.Deliveries {
+	for _, delivery := range deliveries {
 		room.inputKey = "live-" + delivery.ID + "-" + strconv.FormatInt(delivery.Revision, 10)
 		room.inputStart = connectorchat.StartInputRequest{Kind: "live", DeliveryID: delivery.ID, ExpectedRevision: delivery.Revision}
-		room.inputTransport = &codexInputTransport{room: room, session: room.currentSession()}
+		room.inputTransport = boundedInputTransport{room.InputTransport()}
 		err = room.executeOwnedInput(ctx)
 		if err == nil {
 			return nil
 		}
-		var failure *localAPIError
-		if !errors.As(err, &failure) {
+		code := localroom.APIErrorCode(err)
+		if code == "" {
 			return err
 		}
-		switch failure.code {
+		switch code {
 		case "input_not_ready", "revision_conflict", "delivery_already_started":
 			// Retained input can be gathered below at a safe native boundary.
 		case "input_busy", "recipient_paused", "channel_busy":
@@ -101,16 +91,13 @@ func (room *localRoom) executePending(ctx context.Context) error {
 			return err
 		}
 	}
-	var member struct {
-		Status         string `json:"status"`
-		DeliveryPaused bool   `json:"delivery_paused"`
-	}
-	if err := room.request(ctx, http.MethodGet, "/v1/members/"+url.PathEscape(room.Attachment().MemberID), nil, nil, &member); err != nil {
+	member, err := room.DeliveryState(ctx)
+	if err != nil {
 		return err
 	}
 	var observation strings.Builder
-	fmt.Fprintf(&observation, "%d:%s:%t", room.currentSession().generation, member.Status, member.DeliveryPaused)
-	for _, delivery := range page.Deliveries {
+	fmt.Fprintf(&observation, "%d:%s:%t", room.SessionGeneration(), member.Status, member.DeliveryPaused)
+	for _, delivery := range deliveries {
 		fmt.Fprintf(&observation, ":%s", delivery.ID)
 	}
 	if room.backlogObservation == observation.String() {
@@ -123,7 +110,7 @@ func (room *localRoom) executePending(ctx context.Context) error {
 	}
 	key := "backlog-" + uuid.NewString()
 	room.inputKey, room.inputStart = key, connectorchat.StartInputRequest{Kind: "backlog"}
-	room.inputTransport = &codexInputTransport{room: room, session: room.currentSession()}
+	room.inputTransport = boundedInputTransport{room.InputTransport()}
 	return room.executeOwnedInput(ctx)
 }
 
@@ -158,11 +145,8 @@ func (room *localRoom) refreshNativeActivity(ctx context.Context) {
 			status.Status, status.ObservedAt = response.Status, &observed
 		}
 	}
-	room.mu.Lock()
-	room.status = status
-	room.mu.Unlock()
 	publishCtx, cancel := context.WithTimeout(ctx, localRequestTimeout)
-	_ = room.request(publishCtx, http.MethodPut, "/v1/session/agent-status", room.agentStatusBody(), nil, nil)
+	_ = room.UpdateStatus(publishCtx, status)
 	cancel()
 }
 
@@ -177,11 +161,8 @@ func (room *localRoom) refreshRolloutActivity(ctx context.Context) {
 	if !changed {
 		return
 	}
-	room.mu.Lock()
-	room.status = status
-	room.mu.Unlock()
 	publishCtx, cancel := context.WithTimeout(ctx, localRequestTimeout)
-	_ = room.request(publishCtx, http.MethodPut, "/v1/session/agent-status", room.agentStatusBody(), nil, nil)
+	_ = room.UpdateStatus(publishCtx, status)
 	cancel()
 }
 
@@ -233,41 +214,24 @@ func inputNoEffect(outcome, code, summary string) connectorchat.FinishInputReque
 	return connectorchat.FinishInputRequest{Outcome: outcome, Boundary: "no_input_effect", Reason: &connectorchat.Reason{Code: code, Summary: summary}}
 }
 
-type codexInputTransport struct {
-	room    *localRoom
-	session roomSession
-}
+// The shared transport owns generation-pinned credentials. Codex retains its
+// existing per-operation native input deadline, without a second HTTP engine.
+type boundedInputTransport struct{ connectorchat.InputTransport }
 
-func (transport *codexInputTransport) request(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) error {
-	if transport.room.currentSession().generation != transport.session.generation {
-		return errors.New("Codex input session retired; old native input cannot be repeated")
-	}
-	requestCtx, cancel := context.WithTimeout(ctx, localRequestTimeout)
+func (transport boundedInputTransport) StartInput(ctx context.Context, key string, input connectorchat.StartInputRequest) (connectorchat.StartedInput, error) {
+	ctx, cancel := context.WithTimeout(ctx, localRequestTimeout)
 	defer cancel()
-	return localRequestHeaders(requestCtx, transport.session.client, method, path, body, transport.session.handle, headers, target)
+	return transport.InputTransport.StartInput(ctx, key, input)
 }
-func (transport *codexInputTransport) StartInput(ctx context.Context, key string, start connectorchat.StartInputRequest) (connectorchat.StartedInput, error) {
-	body, err := json.Marshal(start)
-	if err != nil {
-		return connectorchat.StartedInput{}, err
-	}
-	var response connectorchat.StartedInput
-	err = transport.request(ctx, http.MethodPost, "/v1/session/delivery-inputs:start", body, map[string]string{"Idempotency-Key": key}, &response)
-	return response, err
+func (transport boundedInputTransport) InputMessages(ctx context.Context, id string, after int64, limit int) (connectorchat.InputMessagePage, error) {
+	ctx, cancel := context.WithTimeout(ctx, localRequestTimeout)
+	defer cancel()
+	return transport.InputTransport.InputMessages(ctx, id, after, limit)
 }
-func (transport *codexInputTransport) InputMessages(ctx context.Context, id string, after int64, limit int) (connectorchat.InputMessagePage, error) {
-	var response connectorchat.InputMessagePage
-	err := transport.request(ctx, http.MethodGet, "/v1/delivery-inputs/"+url.PathEscape(id)+"/messages?after_index="+strconv.FormatInt(after, 10)+"&limit="+strconv.Itoa(limit), nil, nil, &response)
-	return response, err
-}
-func (transport *codexInputTransport) FinishInput(ctx context.Context, id string, proof connectorchat.FinishInputRequest) (connectorchat.FinishedInput, error) {
-	body, err := json.Marshal(proof)
-	if err != nil {
-		return connectorchat.FinishedInput{}, err
-	}
-	var response connectorchat.FinishedInput
-	err = transport.request(ctx, http.MethodPost, "/v1/delivery-inputs/"+url.PathEscape(id)+":finish", body, nil, &response)
-	return response, err
+func (transport boundedInputTransport) FinishInput(ctx context.Context, id string, input connectorchat.FinishInputRequest) (connectorchat.FinishedInput, error) {
+	ctx, cancel := context.WithTimeout(ctx, localRequestTimeout)
+	defer cancel()
+	return transport.InputTransport.FinishInput(ctx, id, input)
 }
 
 type nativeQueueOutcome struct {
