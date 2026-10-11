@@ -42,6 +42,9 @@ type Room struct {
 	// runtime is the cached runtime items, republished with every status
 	// PUT at their original observation times.
 	runtime connectorchat.RuntimePatch
+	// runtimeVersion counts cache changes, so a rejected update restores the
+	// previous cache only when no later update replaced it.
+	runtimeVersion uint64
 	// closed is permanent: once set by Close or a terminal attachment outcome,
 	// no request reattaches and no late bootstrap may commit a session.
 	closed   bool

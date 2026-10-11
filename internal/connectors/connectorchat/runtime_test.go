@@ -1,6 +1,7 @@
 package connectorchat
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -72,5 +73,17 @@ func TestRuntimeCloneIsDeep(t *testing.T) {
 	patch.Limits[0].UsedPercent = 50
 	if clone.Model.ID != "gpt-x" || *clone.Model.Effort != "high" || clone.Limits[0].UsedPercent != 1 {
 		t.Fatalf("clone shares state: %+v %+v", clone.Model, clone.Limits)
+	}
+}
+
+func TestRuntimeRefusesNonFiniteNumbers(t *testing.T) {
+	for name, patch := range map[string]RuntimePatch{
+		"NaN percent": {Limits: []RuntimeLimitWindow{weeklyWindow("primary", math.NaN(), runtimeAt)}},
+		"NaN cost":    {SessionCost: &RuntimeSessionCost{USD: math.NaN(), ObservedAt: runtimeAt, Source: "s"}},
+		"infinite":    {SessionCost: &RuntimeSessionCost{USD: math.Inf(1), ObservedAt: runtimeAt, Source: "s"}},
+	} {
+		if patch.Validate() == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

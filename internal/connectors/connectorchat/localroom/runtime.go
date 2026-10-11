@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"time"
 
@@ -45,7 +46,9 @@ func maxActivityBytes() int {
 // room's cache (strictly later observations replace cached ones) and, when
 // anything changed, publishes activity and the whole cache. A validation
 // error or ErrRuntimeBudget leaves the cache unchanged. Once accepted, items
-// stay cached even if the publication fails, so heartbeats retry them.
+// stay cached if the publication fails in transport, so heartbeats retry
+// them; a definite server rejection (such as an observation too far in the
+// future) restores the previous cache, unless a later update replaced it.
 func (room *Room) UpdateRuntime(ctx context.Context, patch connectorchat.RuntimePatch) error {
 	if err := patch.Validate(); err != nil {
 		return err
@@ -62,7 +65,26 @@ func (room *Room) UpdateRuntime(ctx context.Context, patch connectorchat.Runtime
 		room.mu.Unlock()
 		return errors.Join(ErrRuntimeBudget, err)
 	}
+	previous := room.runtime
 	room.runtime = merged
+	room.runtimeVersion++
+	version := room.runtimeVersion
 	room.mu.Unlock()
-	return room.putStatus(connectorchat.Passive(ctx))
+	err = room.putStatus(connectorchat.Passive(ctx))
+	if definiteRejection(err) {
+		room.mu.Lock()
+		if room.runtimeVersion == version {
+			room.runtime = previous
+			room.runtimeVersion++
+		}
+		room.mu.Unlock()
+	}
+	return err
+}
+
+// definiteRejection reports a server refusal of the request itself, which a
+// retry of the same body cannot change.
+func definiteRejection(err error) bool {
+	var failure *apiError
+	return errors.As(err, &failure) && (failure.status == http.StatusBadRequest || failure.status == http.StatusRequestEntityTooLarge)
 }

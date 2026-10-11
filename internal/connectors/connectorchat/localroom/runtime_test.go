@@ -139,3 +139,99 @@ func TestUpdateRuntimeKeepsItemsWhenThePublicationFails(t *testing.T) {
 		t.Fatal("an invalid item was accepted")
 	}
 }
+
+// A definite server rejection restores the previous cache, so a rejected
+// future observation cannot suppress later valid ones.
+func TestRejectedRuntimeRestoresThePreviousCache(t *testing.T) {
+	now := time.Now().UTC()
+	calls := 0
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		calls++
+		body, _ := io.ReadAll(request.Body)
+		var document struct {
+			Runtime connectorchat.RuntimePatch `json:"runtime"`
+		}
+		_ = json.Unmarshal(body, &document)
+		if document.Runtime.Model != nil && document.Runtime.Model.ObservedAt.After(now.Add(time.Minute)) {
+			return responseWith(http.StatusBadRequest, `{"error":{"code":"invalid_request","message":"observation is too far in the future"}}`), nil
+		}
+		return responseWith(http.StatusOK, `{}`), nil
+	})}
+	room := testRoom(client)
+	if err := room.UpdateRuntime(context.Background(), connectorchat.RuntimePatch{Model: runtimeModel("rejected-future", now.Add(24*time.Hour))}); err == nil {
+		t.Fatal("a rejected publication returned no error")
+	}
+	if strings.Contains(string(room.statusBody()), "rejected-future") {
+		t.Fatal("a rejected observation stayed cached")
+	}
+	if err := room.UpdateRuntime(context.Background(), connectorchat.RuntimePatch{Model: runtimeModel("valid-current", now)}); err != nil || calls != 2 ||
+		!strings.Contains(string(room.statusBody()), "valid-current") {
+		t.Fatalf("a valid observation after a rejection: err=%v calls=%d body=%s", err, calls, room.statusBody())
+	}
+}
+
+// A later update accepted while a rejected publication is in flight is not
+// undone by that rejection.
+func TestRejectionKeepsAConcurrentLaterUpdate(t *testing.T) {
+	release := make(chan struct{})
+	first := true
+	var mu sync.Mutex
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		mu.Lock()
+		reject := first
+		first = false
+		mu.Unlock()
+		if reject {
+			<-release
+			return responseWith(http.StatusBadRequest, `{"error":{"code":"invalid_request","message":"rejected"}}`), nil
+		}
+		return responseWith(http.StatusOK, `{}`), nil
+	})}
+	room := testRoom(client)
+	done := make(chan error, 1)
+	go func() {
+		done <- room.UpdateRuntime(context.Background(), connectorchat.RuntimePatch{Model: runtimeModel("rejected", runtimeObserved)})
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(string(room.statusBody()), "rejected") {
+		time.Sleep(5 * time.Millisecond)
+	}
+	// The later update is cached before the first publication's response.
+	later := connectorchat.RuntimePatch{Branch: &connectorchat.RuntimeBranch{Name: "main", ObservedAt: runtimeObserved, Source: "codex.rollout.session_meta"}}
+	go func() { _ = room.UpdateRuntime(context.Background(), later) }()
+	for time.Now().Before(deadline) && !strings.Contains(string(room.statusBody()), `"main"`) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(release)
+	if err := <-done; err == nil {
+		t.Fatal("the rejected publication returned no error")
+	}
+	if !strings.Contains(string(room.statusBody()), `"main"`) {
+		t.Fatalf("a rejection undid a later update: %s", room.statusBody())
+	}
+}
+
+// The reserved activity covers the largest status this room's own validation
+// accepts; a change to those limits must change the reserve too.
+func TestActivityReserveMatchesValidation(t *testing.T) {
+	retry := time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.FixedZone("", -(23*3600+59*60)))
+	largest := AgentStatus{Status: "unavailable", ObservedAt: &retry, Reason: &connectorchat.Reason{
+		Code: strings.Repeat("x", 64), Summary: strings.Repeat("\x01", 1024), RetryAt: &retry}}
+	if err := largest.validate(); err != nil {
+		t.Fatalf("the reserve's largest activity is no longer valid: %v", err)
+	}
+	for name, status := range map[string]AgentStatus{
+		"longer code":    {Status: "unavailable", Reason: &connectorchat.Reason{Code: strings.Repeat("x", 65), Summary: "s"}},
+		"longer summary": {Status: "unavailable", Reason: &connectorchat.Reason{Code: "x", Summary: strings.Repeat("\x01", 1025)}},
+	} {
+		if status.validate() == nil {
+			t.Errorf("%s is now valid, so the activity reserve undercounts", name)
+		}
+	}
+	room := testRoom(&http.Client{})
+	room.status = largest
+	room.options.NativeSupport = connectorchat.NativeSupport{Start: true, Queue: true, Steer: true, Interrupt: true}
+	if body := room.statusBody(); len(body) > maxActivityBytes() {
+		t.Fatalf("largest activity body %d exceeds the reserve %d", len(body), maxActivityBytes())
+	}
+}

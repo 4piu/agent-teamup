@@ -3,6 +3,7 @@ package connectorchat
 import (
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"time"
 	"unicode/utf8"
@@ -120,6 +121,9 @@ func runtimeOptionalText(value *string, limit int) bool {
 	return value == nil || runtimeText(*value, limit)
 }
 
+// runtimeNumber refuses NaN and infinities, which JSON cannot encode.
+func runtimeNumber(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
+
 func runtimeObservation(at time.Time, source string) bool {
 	return !at.IsZero() && runtimeText(source, 128) && runtimeSourcePattern.MatchString(source)
 }
@@ -144,7 +148,7 @@ func (patch RuntimePatch) Validate() error {
 	for _, item := range patch.Limits {
 		key := [2]string{item.BucketID, item.Slot}
 		if seen[key] || !runtimeText(item.BucketID, 128) || !runtimeOptionalText(item.BucketLabel, 256) || !runtimeText(item.Slot, 64) ||
-			item.WindowMinutes < 1 || item.Kind != LimitKind(item.WindowMinutes) || item.UsedPercent < 0 || item.UsedPercent > 100 ||
+			item.WindowMinutes < 1 || item.Kind != LimitKind(item.WindowMinutes) || !runtimeNumber(item.UsedPercent) || item.UsedPercent < 0 || item.UsedPercent > 100 ||
 			!runtimeObservation(item.ObservedAt, item.Source) {
 			return invalid("limit window")
 		}
@@ -156,7 +160,7 @@ func (patch RuntimePatch) Validate() error {
 	if item := patch.Credits; item != nil && (!runtimeOptionalText(item.Balance, 64) || !runtimeObservation(item.ObservedAt, item.Source)) {
 		return invalid("credits")
 	}
-	if item := patch.SessionCost; item != nil && (item.USD < 0 || !runtimeObservation(item.ObservedAt, item.Source)) {
+	if item := patch.SessionCost; item != nil && (!runtimeNumber(item.USD) || item.USD < 0 || !runtimeObservation(item.ObservedAt, item.Source)) {
 		return invalid("session cost")
 	}
 	if item := patch.Cwd; item != nil && (!runtimeText(item.Path, 4096) || !runtimeObservation(item.ObservedAt, item.Source)) {
