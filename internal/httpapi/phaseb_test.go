@@ -49,6 +49,9 @@ func TestPhaseBProjectSnapshotAndAgentStatus(t *testing.T) {
 		t.Fatalf("status=%d body=%s", status.Code, status.Body.String())
 	}
 	assertContractSchema(t, "/components/schemas/CurrentAgentStatus", status.Body.Bytes())
+	if bytes.Contains(status.Body.Bytes(), []byte(`"fresh_until"`)) {
+		t.Fatalf("agent status still carries an expiry: %s", status.Body.String())
+	}
 	operatorStatus := fixture.request(http.MethodPut, "/v1/session/agent-status", statusBody, operator, nil)
 	if operatorStatus.Code != http.StatusForbidden {
 		t.Fatalf("operator status=%d body=%s", operatorStatus.Code, operatorStatus.Body.String())
