@@ -346,19 +346,21 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	if request.URL.RawQuery != "" {
 		upstreamPath += "?" + request.URL.RawQuery
 	}
-	upstreamContext := request.Context()
-	if request.Method == http.MethodPost && corePath == "/v1/messages" {
-		var cancel context.CancelFunc
-		upstreamContext, cancel = context.WithTimeout(upstreamContext, launcher.core.sendRequestBudget())
-		defer cancel()
-	}
-	// A browser read, the poll and the event stream are passive; a write is a
-	// human action and a use.
+	// A browser read, the poll, the event stream and the acknowledgment of
+	// presented mail are passive; any other write is a human action and a use.
+	// An explicit acknowledge button records its use through /v1/activity
+	// first.
 	intent := intentUse
-	if request.Method == http.MethodGet || request.Method == http.MethodHead {
+	if request.Method == http.MethodGet || request.Method == http.MethodHead || passiveBrowserWrite(request.Method, corePath) {
 		intent = intentPassive
 	}
-	response, err := launcher.core.authorizedRequest(upstreamContext, request.Method, upstreamPath, request.Body, headers, intent)
+	// A bodiless request stays bodiless upstream: the core refuses any body on
+	// /v1/activity, and a wrapped empty body would be sent chunked.
+	var body io.Reader = request.Body
+	if request.ContentLength == 0 {
+		body = nil
+	}
+	response, err := launcher.core.authorizedRequest(request.Context(), request.Method, upstreamPath, body, headers, intent)
 	if err != nil {
 		var requestError *coreRequestError
 		outcome := "unknown"
@@ -374,18 +376,6 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 		return
 	}
 	defer response.Body.Close()
-	if request.Method == http.MethodGet && corePath == "/v1/snapshot" && response.StatusCode == http.StatusOK {
-		data, readErr := io.ReadAll(io.LimitReader(response.Body, maximumCoreResponseBytes+1))
-		if readErr != nil || len(data) > maximumCoreResponseBytes {
-			http.Error(writer, "The room snapshot response was incomplete.", http.StatusBadGateway)
-			return
-		}
-		launcher.core.observeSnapshot(data)
-		copySafeResponseHeaders(writer.Header(), response.Header)
-		writer.WriteHeader(response.StatusCode)
-		_, _ = writer.Write(data)
-		return
-	}
 	copySafeResponseHeaders(writer.Header(), response.Header)
 	writer.WriteHeader(response.StatusCode)
 	if isSSE && response.StatusCode == http.StatusOK && strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
@@ -530,6 +520,13 @@ func (launcher *launcher) shutdown() error {
 	return errors.Join(shutdownErr, closeErr)
 }
 
+// passiveBrowserWrite reports the browser writes that are not a use: the
+// mailbox acknowledgment, which the core also treats as a drain finalizer.
+func passiveBrowserWrite(method, route string) bool {
+	return method == http.MethodPost && strings.HasPrefix(route, "/v1/members/") && strings.HasSuffix(route, "/inbox:acknowledge") &&
+		strings.Count(route, "/") == 4
+}
+
 func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 	if rawPath != "" || !strings.HasPrefix(route, "/v1/") || path.Clean(route) != route || strings.Contains(route, "//") {
 		return false, false
@@ -546,11 +543,12 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 			return len(segments) == 1, len(segments) == 1
 		case "members":
 			return false, len(segments) == 1 || len(segments) == 2 ||
-				(len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "inbox-cursor" || segments[2] == "delivery-fence" || segments[2] == "dismissal"))
+				(len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "delivery-fence" || segments[2] == "dismissal")) ||
+				(len(segments) == 4 && ((segments[2] == "inbox" && segments[3] == "summary") || (segments[2] == "notices" && segments[3] != "")))
 		case "channels":
 			return false, len(segments) == 1 || len(segments) == 2 ||
 				(len(segments) == 3 && (segments[2] == "cohort" || segments[2] == "instructions"))
-		case "messages", "deliveries", "plugins", "services", "service-commands":
+		case "messages", "plugins", "services", "service-commands":
 			return false, len(segments) == 1 || len(segments) == 2
 		}
 	}
@@ -558,21 +556,18 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 		return false, len(segments) == 2 && (segments[0] == "members" || segments[0] == "channels")
 	}
 	if method == http.MethodPut {
-		return false, (len(segments) == 3 && segments[0] == "members" && (segments[2] == "profile" || segments[2] == "inbox-cursor")) ||
+		return false, (len(segments) == 3 && segments[0] == "members" && segments[2] == "profile") ||
 			(len(segments) == 3 && segments[0] == "channels" && (segments[2] == "cohort" || segments[2] == "instructions")) ||
 			(len(segments) == 3 && segments[0] == "plugins" && segments[2] == "enablement")
 	}
 	if method == http.MethodPost {
-		if len(segments) == 1 && (segments[0] == "channels" || segments[0] == "messages") {
-			return false, true
-		}
-		if len(segments) == 3 && segments[0] == "messages" && segments[2] == "deliveries" {
+		if len(segments) == 1 && (segments[0] == "channels" || segments[0] == "messages" || segments[0] == "activity") {
 			return false, true
 		}
 		if len(segments) == 3 && segments[0] == "services" && segments[2] == "commands" {
 			return false, true
 		}
-		if len(segments) == 3 && segments[0] == "members" && segments[2] == "queue:clear" {
+		if len(segments) == 3 && segments[0] == "members" && segments[2] == "inbox:acknowledge" {
 			return false, true
 		}
 		if len(segments) == 2 {

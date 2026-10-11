@@ -12,7 +12,7 @@ const members = [
 ];
 const live = {members: structuredClone(members), runtime: {state: "ready", idle_grace_active: false}};
 const baselineSnapshot = {
-  project: {project_id: "prj_browser_test"}, send_wait_timeout_ms:20000, through_sequence: 0, members,
+  project: {project_id: "prj_browser_test"}, through_sequence: 0, members,
   channels: [{id: "chn_global", name: "global", description: "Room-wide coordination", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
   cohorts: [], instructions: [{channel_id: "chn_global", text: "Coordinate clearly.", revision: 1, author_role: "operator", author_member_id: "human_self", updated_at: now}],
   caller: {role: "operator", member_id: "human_self"}, live
@@ -30,7 +30,12 @@ function stopCore(runtimeState) {
   roomStreams.clear();
 }
 let lastMessage;
-let deliveries = [];
+// The human's mailbox: channel history, the unread inbox page, and the
+// acknowledgments and activity uses the browser sent.
+let history = [];
+let inbox = emptyInbox();
+let mailboxCalls = [];
+function emptyInbox() { return {messages: [], notices: [], has_more: false, next_after_sequence: 0, unread_total: 0, unread_priority: 0, unread_notices: 0}; }
 let loseNextMessageResponse = false;
 let messageAdmissions = 0;
 let messageAttempts = [];
@@ -80,9 +85,11 @@ createServer(async (request, response) => {
   if (url.pathname === "/test/lose-next-message-response" && request.method === "POST") { loseNextMessageResponse = true; return json(response, {ok: true}); }
   if (url.pathname === "/test/last-channel-create") return json(response, lastChannelCreate ?? null);
   if (url.pathname === "/test/snapshot" && request.method === "GET") return json(response, snapshot);
+  if (url.pathname === "/test/mailbox" && request.method === "POST") { ({history, inbox} = await body(request)); return json(response, {ok: true}); }
+  if (url.pathname === "/test/mailbox-calls") return json(response, mailboxCalls);
   if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request)); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
-    publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; deliveries = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
+    publishSnapshot(structuredClone(baselineSnapshot)); lastMessage = undefined; history = []; inbox = emptyInbox(); mailboxCalls = []; lastChannelCreate = undefined; rejectNextChannelCreate = false;
     loseNextMessageResponse = false; messageAdmissions = 0; messageAttempts = []; messagesByKey = new Map(); coreDown = false;
     return json(response, {ok: true});
   }
@@ -102,13 +109,22 @@ createServer(async (request, response) => {
     return json(response, {error: {code: "upstream_unavailable", message: "The project room did not return a response."}}, 502, {"X-Teamup-Proxy-Admission": "not-sent"});
   }
   if (request.method === "GET" && path === "/api/v1/snapshot") return json(response, snapshot);
-  if (request.method === "GET" && path === "/api/v1/messages") return json(response, {messages: [], has_more: false});
-  if (request.method === "GET" && path === "/api/v1/deliveries") return json(response, {
-    deliveries:deliveries.filter(d=>(!url.searchParams.has("message_id") || d.message_id===url.searchParams.get("message_id")) &&
-      (!url.searchParams.has("recipient_member_id") || d.recipient_member_id===url.searchParams.get("recipient_member_id")) &&
-      (!url.searchParams.has("state") || d.state===url.searchParams.get("state"))),
-    through_creation_sequence:deliveries.length,next_after_creation_sequence:null
-  });
+  if (request.method === "GET" && path === "/api/v1/messages") return json(response, {messages: history.filter((message) => message.channel_id === url.searchParams.get("channel_id")), has_more: false});
+  if (request.method === "GET" && path.startsWith("/api/v1/messages/")) {
+    const message = history.find((item) => item.id === path.slice("/api/v1/messages/".length));
+    return message ? json(response, message) : json(response, {error: {code: "not_found"}}, 404);
+  }
+  if (request.method === "GET" && path === "/api/v1/members/human_self/inbox") return json(response, inbox);
+  if (request.method === "POST" && path === "/api/v1/members/human_self/inbox:acknowledge") {
+    const {ids} = await body(request);
+    mailboxCalls.push({path, ids});
+    inbox = {...inbox, notices: inbox.notices.filter((notice) => !ids.includes(notice.id)), messages: inbox.messages.filter((message) => !ids.includes(message.id))};
+    return json(response, {items: ids.map((id) => ({id, state: "acknowledged", acknowledged_at: now}))});
+  }
+  if (request.method === "POST" && path === "/api/v1/activity") {
+    mailboxCalls.push({path});
+    response.writeHead(204, securityHeaders); return response.end();
+  }
   if (request.method === "GET" && path === "/api/v1/events") {
     events(request, response, "live.snapshot", snapshot.live);
     roomStreams.add(response);
@@ -129,16 +145,9 @@ createServer(async (request, response) => {
       loseNextMessageResponse = false;
       return json(response, {error: {code: "upstream_unavailable"}}, 502, {"X-Teamup-Proxy-Admission": "unknown"});
     }
-    const message = {id: "msg_browser", accepted_sequence: 1, sender_member_id: "human_self", ...input, created_at: now};
-    const recipient_results=input.recipient_member_ids.map(id=>{
-      const recipient=snapshot.members.find(m=>m.id===id);
-      if(recipient?.kind!=="agent") return {recipient_member_id:id,delivery_id:null,disposition:"inbox",queue_location:null,priority_result:null,recipient,reason:null};
-      const deliveryID="del_"+id;
-      const reason={code:recipient.delivery_paused?"delivery_paused":"recipient_"+recipient.status,summary:recipient.reason?.summary ?? "Input queued in Teamup",retry_at:null};
-      if(!deliveries.some(d=>d.id===deliveryID)) deliveries.push({id:deliveryID,creation_sequence:deliveries.length+1,message_id:message.id,recipient_member_id:id,priority:input.priority,state:"pending",revision:1,reason,created_at:now,updated_at:now});
-      return {recipient_member_id:id,delivery_id:deliveryID,disposition:"queued",queue_location:"teamup",priority_result:null,recipient,reason};
-    });
-    return json(response, {message,recipient_results,idempotency_replayed:Boolean(previous)},201);
+    const message = {id: "msg_browser", accepted_sequence: 1, sender_member_id: "human_self", ...input, created_at: now,
+      read_state: input.recipient_member_ids.map((member_id) => ({member_id, state: "unread"}))};
+    return json(response, {message, idempotency_replayed: Boolean(previous)}, 201);
   }
   if (request.method === "POST" && path === "/api/v1/channels") {
     const input = await body(request);

@@ -3,14 +3,14 @@ import {describe, expect, it} from "vitest";
 import {App, disconnectedNotice} from "./app";
 import {RoomAdministration} from "./admin-ui";
 import type {RoomController} from "./state";
-import type {RoomView} from "./types";
+import type {Message, RoomView} from "./types";
 
 describe("room shell", () => {
   it("offers an ordinary empty instruction update and names the original uncertain channel", () => {
     const now = "2026-01-01T00:00:00Z";
-    const state: RoomView = {connection: "connected", messages: [], deliveries: {}, hasMore: false, loadingOlder: false,
+    const state: RoomView = {connection: "connected", messages: [], hasMore: false, loadingOlder: false,
       channelCreation: {state: "uncertain", name: "Original channel", description: "Original description", message: "Retry the original request."},
-      snapshot: {project: {project_id: "prj_test"}, send_wait_timeout_ms: 20000, through_sequence: 1, members: [],
+      snapshot: {project: {project_id: "prj_test"}, through_sequence: 1, members: [],
         channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
         instructions: [], cohorts: [], caller: {role: "operator"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}}};
     const markup = renderToStaticMarkup(<RoomAdministration room={state} controller={{} as RoomController} />);
@@ -28,14 +28,16 @@ describe("room shell", () => {
       connection: "connected", selectedChannelID: "chn_global", hasMore: false, loadingOlder: false,
       live: {members: [], runtime: {state: "ready", idle_grace_active: false}},
       snapshot: {
-        project: {project_id: "prj_test"}, send_wait_timeout_ms:20000, through_sequence: 1,
+        project: {project_id: "prj_test"}, through_sequence: 1,
         members: [{id: "mem_x", kind: "agent", display_name: hostile, membership:"active", authority_epoch:1, status:"unknown", delivery_paused:false, reason:null, observed_at:null, last_online_at:null, control_mode:"byoc", revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
         channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}],
         cohorts: [], instructions: [{channel_id: "chn_global", text: hostile, revision: 1, author_role: "operator", updated_at: "2026-01-01T00:00:00Z"}],
         caller: {role: "operator"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}
       },
-      messages: [{id: "msg_x", accepted_sequence: 1, sender_member_id: "mem_x", channel_id: "chn_global", recipient_member_ids: ["mem_x"], content: {format: "text/markdown", text: hostile}, priority: "normal", created_at: "2026-01-01T00:00:00Z"}],
-      deliveries: {msg_x: [{id: "del_x", creation_sequence: 1, message_id: "msg_x", recipient_member_id: "mem_x", priority:"normal", reason:{code:"native_uncertain",summary:hostile,retry_at:null}, state: "outcome_unknown", revision: 2, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:01Z"}]}
+      messages: [{id: "msg_x", accepted_sequence: 1, sender_member_id: "mem_x", channel_id: "chn_global", recipient_member_ids: ["mem_x"], content: {format: "text/markdown", text: hostile}, priority: "normal", created_at: "2026-01-01T00:00:00Z",
+        read_state: [{member_id: "mem_x", state: "acknowledged", acknowledged_at: "2026-01-01T00:00:01Z"}]}],
+      inbox: {unreadTotal: 1, unreadPriority: 0, unreadNotices: 1, byChannel: {}, notices: [{id: "ntc_x", sequence: 2, kind: "delivery_closed", created_at: "2026-01-01T00:00:00Z", state: "unread",
+        body: {message_id: "msg_y", channel_id: "chn_gone", channel_name: hostile, recipient_member_id: "mem_x", recipient_label: hostile, closed_reason: "channel_deleted", excerpt: hostile, excerpt_of_bytes: 60}}]}
     };
     const controller = {current: () => state, subscribe: () => () => undefined} as unknown as RoomController;
     const markup = renderToStaticMarkup(<App controller={controller} />);
@@ -43,48 +45,46 @@ describe("room shell", () => {
     expect(markup).not.toContain("<script>");
     expect(markup).not.toContain("<img src=x");
     expect(markup).toContain("Pinned channel instruction");
-    expect(markup).toContain("Outcome unknown");
+    expect(markup).toContain('aria-label="Read by &lt;img');
+    expect(markup).toContain("was not read: channel deleted.");
   });
 
-  it("uses canonical busy-plus-Pause and exact recipient receipts without native pickers", () => {
+  it("shows readers and closed entries, nothing for unread or untracked, and no old delivery UI", () => {
     const now = "2026-01-01T00:00:00Z";
-    const member = {id:"mem_agent",kind:"agent",display_name:"Worker",membership:"active" as const,authority_epoch:1,status:"busy" as const,
-      delivery_paused:true,reason:null,observed_at:now,last_online_at:now,control_mode:"byoc" as const,revision:1,created_at:now,updated_at:now};
-    for (const [disposition,location,state,label] of [
-      ["queued","teamup","pending","Queued in Teamup"],
-      ["queued","native","succeeded","Queued in harness"],
-      ["awaiting_receipt",null,"executing","Awaiting receipt"],
-      ["steered",null,"succeeded","Steered"],
-      ["interrupted",null,"succeeded","Interrupted and delivered"],
-      ["outcome_unknown",null,"outcome_unknown","Outcome unknown"]
-    ] as const) {
-      const stateView:RoomView = {connection:"connected",selectedChannelID:"chn_global",hasMore:false,loadingOlder:false,
-        snapshot:{project:{project_id:"prj_test"},send_wait_timeout_ms:20000,through_sequence:1,members:[member],
-          channels:[{id:"chn_global",name:"global",global:true,status:"active",revision:1,created_at:now,updated_at:now}],
-          cohorts:[],instructions:[],caller:{role:"operator"},live:{members:[member],runtime:{state:"ready",idle_grace_active:false}}},
-        messages:[{id:"msg_1",accepted_sequence:1,sender_member_id:"mem_agent",channel_id:"chn_global",recipient_member_ids:["mem_agent"],
-          priority:"priority",content:{format:"text/plain",text:"Keep original"},created_at:now}],
-        deliveries:{msg_1:[{id:"del_1",creation_sequence:1,message_id:"msg_1",recipient_member_id:"mem_agent",priority:"priority",state,revision:1,reason:null,created_at:now,updated_at:now}]},
-        recipientResults:{msg_1:[{recipient_member_id:"mem_agent",delivery_id:"del_1",disposition,queue_location:location,
-          priority_result:disposition === "steered" ? {action:"steer",outcome:"applied",reason:null} : null,recipient:member,
-          reason:{code:"native_receipt",summary:"Specific action reason",retry_at:null}}]}
-      };
-      const controller={current:()=>stateView,subscribe:()=>()=>undefined} as unknown as RoomController;
-      const markup=renderToStaticMarkup(<App controller={controller}/>);
-      expect(markup).toContain("Busy");
-      expect(markup).toContain("Delivery paused");
-      expect(markup).toContain("BYOC");
-      expect(markup).toContain(label);
-      expect(markup).toContain("Specific action reason");
-      if (disposition === "steered") expect(markup).toContain("Priority action: steer · applied");
-      expect(markup).not.toContain("Delivery method");
-      expect(markup).not.toContain("Importance");
-      expect(markup).not.toContain("inbox history only");
-    }
+    const person = (id: string, name: string, kind = "agent") => ({id, kind, display_name: name, membership: "active" as const, authority_epoch: 1, status: "busy" as const,
+      delivery_paused: true, reason: null, observed_at: now, last_online_at: now, control_mode: kind === "agent" ? "byoc" as const : null, revision: 1, created_at: now, updated_at: now});
+    const members = [person("mem_owner", "Owner", "human"), person("mem_ada", "Ada"), person("mem_bob", "Bob"), person("mem_cyd", "Cyd"), person("mem_dee", "Dee")];
+    const message = (id: string, sequence: number, read_state: Message["read_state"]): Message => ({id, accepted_sequence: sequence, sender_member_id: "mem_owner", channel_id: "chn_global",
+      recipient_member_ids: ["mem_ada", "mem_bob", "mem_cyd", "mem_dee"], priority: "normal", content: {format: "text/plain", text: `text ${id}`}, created_at: now, read_state});
+    const view: RoomView = {connection: "connected", selectedChannelID: "chn_global", hasMore: false, loadingOlder: false,
+      snapshot: {project: {project_id: "prj_test"}, through_sequence: 3, members,
+        channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: now, updated_at: now}],
+        cohorts: [], instructions: [], caller: {role: "operator", member_id: "mem_owner"}, live: {members, runtime: {state: "ready", idle_grace_active: false}}},
+      inbox: {unreadTotal: 3, unreadPriority: 0, unreadNotices: 0, byChannel: {chn_global: 3}, notices: []},
+      messages: [
+        message("msg_group", 1, [{member_id: "mem_ada", state: "acknowledged", acknowledged_at: now}, {member_id: "mem_bob", state: "unread"},
+          {member_id: "mem_cyd", state: "closed", closed_reason: "recipient_dismissed", closed_at: now}, {member_id: "mem_dee", state: "acknowledged", acknowledged_at: now}]),
+        message("msg_untracked", 2, null),
+        message("msg_unread", 3, [{member_id: "mem_ada", state: "unread"}, {member_id: "mem_bob", state: "unread"}, {member_id: "mem_cyd", state: "unread"}, {member_id: "mem_dee", state: "unread"}])
+      ]};
+    const controller = {current: () => view, subscribe: () => () => undefined} as unknown as RoomController;
+    const markup = renderToStaticMarkup(<App controller={controller} />);
+    expect(markup.match(/aria-label="Read state"/g)).toHaveLength(1);
+    expect(markup).toContain('aria-label="Read by Ada"');
+    expect(markup).toContain('aria-label="Read by Dee"');
+    expect(markup).not.toContain('aria-label="Read by Bob"');
+    expect(markup).toContain("⚠ Cyd: recipient dismissed");
+    expect(markup).toContain("3 unread");
+    expect(markup).toContain('aria-label="3 unread"');
+    expect(markup).toContain("Busy");
+    expect(markup).toContain("Delivery paused");
+    expect(markup).toContain("Resume room delivery");
+    for (const removed of ["Redeliver", "Clear pending queue", "Recipient actions", "Queued in Teamup", "Queued in harness", "Awaiting receipt", "Steered",
+      "Outcome unknown", "Inbox committed", "Native input accepted", "Waiting for message action receipts"]) expect(markup).not.toContain(removed);
   });
 
   it("says the room may be stopped, and stopped only after an explicit stop", () => {
-    const base: RoomView = {connection: "connected", messages: [], deliveries: {}, hasMore: false, loadingOlder: false};
+    const base: RoomView = {connection: "connected", messages: [], hasMore: false, loadingOlder: false};
     expect(disconnectedNotice(base)).toBeUndefined();
     expect(disconnectedNotice({...base, connection: "reconnecting"})).toBeUndefined();
     const lost = disconnectedNotice({...base, connection: "disconnected"});

@@ -1,7 +1,7 @@
 import {useEffect, useMemo, useRef, useState} from "react";
-import {canRedeliver, createMessageRequest, deliveryMeanings, latestDeliveries, dispositionLabel, memberCondition, replyRecipients} from "./composition";
-import type {Delivery, Member, RecipientResult, Message, MessageCreateRequest, RoomSnapshot, RoomView} from "./types";
-import {TransportResponseLostError, type RoomController} from "./state";
+import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients} from "./composition";
+import type {Member, Message, MessageCreateRequest, Notice, RoomView} from "./types";
+import type {RoomController} from "./state";
 import {roomPermissions} from "./admin";
 import {RoomAdministration} from "./admin-ui";
 import {RuntimePanel} from "./runtime-ui";
@@ -38,6 +38,9 @@ export function App({controller}: AppProps) {
 	useFocusTrap(adminOpen, adminPanelRef);
 	useFocusTrap(runtimeOpen, runtimePanelRef);
   useEffect(() => controller.subscribe(setRoom), [controller]);
+  const visible = useDocumentVisible();
+  // Acknowledge on presentation (M9): what this view rendered while visible.
+  useEffect(() => { if (visible) void controller.acknowledgePresented(room.messages.map((message) => message.id)); }, [controller, room.messages, visible]);
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -107,6 +110,7 @@ export function App({controller}: AppProps) {
         <h1>Teamup</h1>
         {snapshot?.project.project_id && <small className="project-id">Project {snapshot.project.project_id}</small>}
       </div>
+      {room.inbox && <span className="unread-total" role="status">{unreadLabel(room.inbox.unreadTotal)}</span>}
       <div className="connection" data-state={room.connection} role="status" aria-live="polite">
         <span aria-hidden="true" className="status-dot" />
         <span>{connectionLabel(room.connection)}</span>
@@ -127,7 +131,8 @@ export function App({controller}: AppProps) {
         {channels.map((channel) => <li key={channel.id}>
           <button className="channel-button" data-current={channel.id === selected?.id} aria-current={channel.id === selected?.id ? "page" : undefined}
             onClick={() => { draftVersion.current++; void controller.selectChannel(channel.id); setChannelsOpen(false); }}>
-            <span>{channel.global ? "# global" : `# ${channel.name}`}</span>
+            <span>{channel.global ? "# global" : `# ${channel.name}`}
+              {(room.inbox?.byChannel[channel.id] ?? 0) > 0 && <span className="unread-badge" aria-label={`${room.inbox?.byChannel[channel.id]} unread`}>{room.inbox?.byChannel[channel.id]}</span>}</span>
             {channel.description && <small>{channel.description}</small>}
           </button>
         </li>)}
@@ -143,7 +148,7 @@ export function App({controller}: AppProps) {
             try { await controller.retryUncertainMessage(channelID); } catch (cause) { setComposeError(cause instanceof Error ? cause.message : "Exact retry failed."); }
           }}>Retry exact request in original channel</button>}
         </div>)}
-      {room.deliveryNotice && room.messages.some((message) => message.id === room.deliveryNoticeMessageID) && <div className="notice" role="status">{room.deliveryNotice}</div>}
+      {(room.inbox?.notices.length ?? 0) > 0 && <NoticePanel notices={room.inbox!.notices} room={room} controller={controller} />}
       {instruction && <section className="instruction" aria-labelledby="instruction-heading">
         <div><p className="eyebrow">Pinned channel instruction</p><h2 id="instruction-heading">Current instruction</h2></div>
         <p>{instruction.text}</p>
@@ -174,8 +179,7 @@ export function App({controller}: AppProps) {
                   <button type="button" disabled={composeLocked} onClick={() => prepareReply(message, false)}>Reply</button>
                   <button type="button" disabled={composeLocked} onClick={() => prepareReply(message, true)}>Reply all</button>
                 </div>
-                <DeliveryRows message={message} deliveries={room.deliveries[message.id] ?? []} snapshot={snapshot!} room={room}
-                  memberByID={memberByID} controller={controller} />
+                <ReadReceipts message={message} memberByID={memberByID} />
               </article>
             </li>)}</ol>}
       </section>
@@ -281,91 +285,61 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 	}, [active, panel]);
 }
 
-function DeliveryRows({message, deliveries, snapshot, room, memberByID, controller}: {
-  message: Message; deliveries: Delivery[]; snapshot: RoomSnapshot; room: RoomView;
-  memberByID: Map<string, Member>; controller: RoomController;
-}) {
-  const latest = latestDeliveries(deliveries);
-  const results = room.recipientResults?.[message.id] ?? [];
-  return <section className="deliveries" aria-label="Recipient action results">
-    <h3>Recipient actions</h3>
-    <ul>{message.recipient_member_ids.filter((id) => memberByID.get(id)?.kind === "human").map((id) =>
-      <li key={id}>{memberName(memberByID,id)} · Inbox committed (not read or acknowledged)</li>)}
-    {results.filter((item) => item.delivery_id && !latest.some((row) => row.id === item.delivery_id)).map((item) =>
-      <li key={item.delivery_id}>{memberName(memberByID,item.recipient_member_id)} · {dispositionLabel(item)}
-        {item.reason && <p>{item.reason.summary} ({item.reason.code})</p>}</li>)}
-    {latest.map((delivery) => <DeliveryRow key={delivery.id} message={message} delivery={delivery} deliveries={deliveries}
-      result={results.find((item) => item.delivery_id === delivery.id)} snapshot={snapshot} room={room} memberByID={memberByID} controller={controller} />)}</ul>
+function useDocumentVisible(): boolean {
+  const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState === "visible");
+  useEffect(() => {
+    const update = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, []);
+  return visible;
+}
+
+// ReadReceipts shows who read a message (avatars) and which entries closed
+// unread (⚠ with the reason). Unread recipients and untracked messages show nothing.
+export function ReadReceipts({message, memberByID}: {message: Message; memberByID: Map<string, Member>}) {
+  const {readers, closed} = readReceipts(message);
+  if (readers.length === 0 && closed.length === 0) return null;
+  return <div className="read-state" aria-label="Read state">
+    {readers.map((entry) => {
+      const name = memberName(memberByID, entry.member_id);
+      return <span key={entry.member_id} className="avatar reader" title={`Read by ${name}${entry.acknowledged_at ? ` · ${formatTime(entry.acknowledged_at)}` : ""}`} aria-label={`Read by ${name}`}>{initialsOf(name)}</span>;
+    })}
+    {closed.map((entry) => <span key={entry.member_id} className="read-closed">⚠ {memberName(memberByID, entry.member_id)}: {closedReasonLabel(entry.closed_reason)}</span>)}
+  </div>;
+}
+
+function NoticePanel({notices, room, controller}: {notices: Notice[]; room: RoomView; controller: RoomController}) {
+  const [error, setError] = useState<string>();
+  return <section className="notices" aria-labelledby="notices-heading">
+    <h2 id="notices-heading">Notices</h2>
+    {error && <p role="alert">{error}</p>}
+    <ul>{notices.map((notice) => <li key={notice.id}>
+      <p>⚠ Your message in # {notice.body.channel_name} to {notice.body.recipient_label} was not read: {closedReasonLabel(notice.body.closed_reason)}.</p>
+      <blockquote>{notice.body.excerpt}</blockquote>
+      <button type="button" disabled={Boolean(room.noticeActions?.[notice.id])} onClick={async () => {
+        setError(undefined);
+        try { await controller.dismissNotice(notice.id); } catch (cause) { setError(cause instanceof Error ? cause.message : "Dismiss failed."); }
+      }}>{room.noticeActions?.[notice.id] ?? "Dismiss"}</button>
+    </li>)}</ul>
   </section>;
 }
-function DeliveryRow({message, delivery, deliveries, result, snapshot, room, memberByID, controller}: {
-  message: Message; delivery: Delivery; deliveries: Delivery[]; result?: RecipientResult; snapshot: RoomSnapshot; room: RoomView;
-  memberByID: Map<string, Member>; controller: RoomController;
-}) {
-  const [open,setOpen] = useState(false);
-  const [priority,setPriority] = useState<"normal"|"priority">("normal");
-  const [error,setError] = useState<string>();
-  const submission = room.redeliverySubmissions?.[delivery.id];
-  const expectedState = result?.disposition === "queued" ? result.queue_location === "native" ? "succeeded" : "pending"
-    : result?.disposition === "awaiting_receipt" ? "executing"
-    : ["accepted","steered","interrupted"].includes(result?.disposition ?? "") ? "succeeded" : result?.disposition;
-  const currentResult = delivery.state === expectedState ? result : undefined;
-  const meaning = deliveryMeanings[delivery.state];
-  const reason = currentResult?.reason ?? delivery.reason;
-  const eligible = canRedeliver(message,delivery,deliveries,snapshot);
-  const perform = async (retry: boolean) => {
-    setError(undefined);
-    try { if (retry) await controller.retryRedelivery(delivery.id); else await controller.redeliver(message,delivery,priority); setOpen(false); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Redelivery failed."); }
-  };
-  return <li className="delivery-row">
-    <div><strong>{memberName(memberByID,delivery.recipient_member_id)}</strong><span className={`delivery-state state-${delivery.state}`}>{currentResult ? dispositionLabel(currentResult) : meaning.label}</span></div>
-    <p>{meaning.meaning}</p>
-    {reason && <p>{reason.summary} ({reason.code}){reason.retry_at ? ` · Retry after ${formatTime(reason.retry_at)}` : ""}</p>}
-    {currentResult?.priority_result && <p>Priority action: {currentResult.priority_result.action} · {currentResult.priority_result.outcome}
-      {currentResult.priority_result.reason ? ` · ${currentResult.priority_result.reason.summary}` : ""}</p>}
-    <details><summary>Delivery details</summary><dl><dt>Delivery</dt><dd>{delivery.id}</dd><dt>State</dt><dd>{delivery.state}</dd>
-      <dt>Priority</dt><dd>{delivery.priority}</dd>{delivery.predecessor_delivery_id && <><dt>Predecessor</dt><dd>{delivery.predecessor_delivery_id}</dd></>}</dl></details>
-    {eligible && !open && !submission && <button type="button" onClick={() => setOpen(true)}>Redeliver</button>}
-    {(open || submission) && <div className="redelivery" role="group" aria-label={`Redeliver to ${memberName(memberByID,delivery.recipient_member_id)}`}>
-      <p>Failed predecessor {delivery.id}. Recipient and original content are fixed.</p>
-      <label>Redelivery priority<select disabled={Boolean(submission)} value={priority} onChange={(event) => setPriority(event.target.value as "normal"|"priority")}>
-        <option value="normal">Normal</option><option value="priority">Priority</option></select></label>
-      {error && <p role="alert">{error}</p>}
-      {submission && <p role="status">{submission.message}</p>}
-      {submission?.state === "uncertain" && <button type="button" onClick={() => void perform(true)}>Retry exact redelivery</button>}
-      <div className="message-actions"><button type="button" onClick={() => setOpen(false)}>Close</button>
-        {!submission && <button type="button" disabled={!eligible} onClick={() => void perform(false)}>Submit redelivery</button>}
-      </div>
-    </div>}
-  </li>;
-}
+
 function MemberControls({member,room,controller}: {member:Member;room:RoomView;controller:RoomController}) {
   const [error,setError] = useState<string>();
-  const [previewing,setPreviewing] = useState(false);
   const action = room.memberActions?.[member.id];
-  const result = room.clearResults?.[member.id];
   const perform = async (operation: () => Promise<unknown>) => {
     setError(undefined); try { await operation(); } catch (cause) { setError(cause instanceof Error ? cause.message : "Member action failed."); }
   };
   return <details><summary>Delivery controls</summary>
-    <p>Pause cancels current pending input; later sends queue in Teamup. It does not stop native work. Clear preserves history and excludes executing or native-accepted input.</p>
-    {member.control_mode === "byoc" ? <button type="button" disabled={Boolean(action) || previewing} onClick={() => {
-      if (!member.delivery_paused && !window.confirm(`Pause room delivery for ${member.display_name}? Current pending input is cancelled; later messages queue in Teamup. Executing native work is not stopped, and room history is preserved.`)) return;
+    <p>Pause stops wake-ups; messages stay unread in the member's mailbox. It does not stop native work.</p>
+    {member.control_mode === "byoc" ? <button type="button" disabled={Boolean(action)} onClick={() => {
+      if (!member.delivery_paused && !window.confirm(`Pause room delivery for ${member.display_name}? It is not woken for new messages, which stay unread in its mailbox. Executing native work is not stopped, and room history is preserved.`)) return;
       void perform(() => controller.setBYOCPause(member.id,!member.delivery_paused));
     }}>
       {member.delivery_paused ? "Resume room delivery" : "Pause room delivery"}</button> : <p>Managed Pause/Resume uses Runtime / Workers orchestration.</p>}
-    <button type="button" disabled={Boolean(action) || previewing} onClick={async () => {
-      setPreviewing(true);
-      await perform(async () => {
-        const pending = await controller.pendingQueue(member.id);
-        if (window.confirm(`Clear pending queue for ${member.display_name}? Currently ${pending.length} pending: ${pending.map((item) => item.id).join(", ") || "none"}. The committed result may differ if execution starts or messages arrive. History is preserved; executing/native-accepted input is excluded.`)) await controller.clearQueue(member.id);
-      });
-      setPreviewing(false);
-    }}>Clear pending queue</button>
     {action && <p role="status">{action.message}</p>}
     {action?.state === "uncertain" && <button type="button" onClick={() => void perform(() => controller.retryMemberAction(member.id))}>Retry exact member action</button>}
-    {result && <p role="status">Cleared {result.cancelled_count}: {result.cancelled_delivery_ids.join(", ") || "none"}. Excluded executing: {result.excluded_executing_count}. Native-accepted input is excluded.{result.idempotency_replayed ? " Original clear replayed." : ""}</p>}
     {error && <p role="alert">{error}</p>}
   </details>;
 }
@@ -392,7 +366,9 @@ function connectionLabel(state: RoomView["connection"]): string {
 }
 
 function memberName(members: Map<string, Member>, id: string): string { return members.get(id)?.display_name ?? id; }
-function initials(member: Member): string { return member.display_name.trim().slice(0, 2).toUpperCase() || "?"; }
+function initials(member: Member): string { return initialsOf(member.display_name); }
+function initialsOf(name: string): string { return name.trim().slice(0, 2).toUpperCase() || "?"; }
+function unreadLabel(count: number): string { return count === 1 ? "1 unread" : `${count} unread`; }
 function humanize(value: string): string { return value.replaceAll("_", " ").replace(/^./, (character) => character.toUpperCase()); }
 function formatTime(value?: string): string {
   if (!value) return "unknown time";

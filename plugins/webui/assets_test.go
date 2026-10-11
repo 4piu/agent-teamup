@@ -33,9 +33,15 @@ func TestEmbeddedRoomShellBuild(t *testing.T) {
 	if bytes.Contains(index, []byte("<script>")) || bytes.Contains(index, []byte("javascript:")) {
 		t.Fatalf("index contains inline executable content: %s", index)
 	}
-	for _, endpoint := range [][]byte{[]byte("/browser-presence"), []byte("/api/v1/snapshot"), []byte("/api/v1/messages?"), []byte("/api/v1/deliveries?"), []byte("/api/v1/events?"), []byte("/api/v1/plugins"), []byte("/api/v1/services"), []byte("/api/v1/service-commands"), []byte("Idempotency-Key")} {
+	for _, endpoint := range [][]byte{[]byte("/browser-presence"), []byte("/api/v1/snapshot"), []byte("/api/v1/messages?"), []byte("/inbox?"), []byte("/inbox:acknowledge"), []byte("/api/v1/activity"), []byte("/api/v1/events?"), []byte("/api/v1/plugins"), []byte("/api/v1/services"), []byte("/api/v1/service-commands"), []byte("Idempotency-Key")} {
 		if !bytes.Contains(script, endpoint) {
 			t.Fatalf("room shell omitted endpoint %q", endpoint)
+		}
+	}
+	// The mailbox replaced per-delivery state; none of its routes or controls remain.
+	for _, removed := range [][]byte{[]byte("/api/v1/deliveries"), []byte("queue:clear"), []byte("inbox-cursor"), []byte("Redeliver"), []byte("send_wait_timeout_ms")} {
+		if bytes.Contains(script, removed) {
+			t.Fatalf("room shell still contains removed delivery feature %q", removed)
 		}
 	}
 	// React's own renderer contains a dangerouslySetInnerHTML implementation;

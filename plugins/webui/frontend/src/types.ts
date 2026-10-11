@@ -59,7 +59,6 @@ export interface Instruction {
 }
 
 export interface Reason { code: string; summary: string; retry_at: string | null }
-export interface PriorityResult { action: "none" | "steer" | "interrupt"; outcome: "not_attempted" | "applied" | "not_applied" | "unknown"; reason: Reason | null }
 export type LiveMember = Member;
 
 export interface LiveSnapshot {
@@ -69,14 +68,13 @@ export interface LiveSnapshot {
 
 export interface RoomSnapshot {
   project: {project_id: string};
-  send_wait_timeout_ms: number;
   through_sequence: number;
   members: Member[];
   channels: Channel[];
   cohorts: Array<{channel_id: string; member_ids: string[]}>;
   instructions: Instruction[];
   enabled_services?: Array<{service_id: string; plugin_id: string; revision: number}>;
-  caller: {role: string; member_id?: string; inbox_cursor?: number};
+  caller: {role: string; member_id?: string};
   live: LiveSnapshot;
 }
 
@@ -187,36 +185,13 @@ export interface Message {
   priority: "normal" | "priority";
   reply_to_message_id?: string | null;
   created_at: string;
+  read_state?: ReadState[] | null;
 }
 
 export interface MessagePage {
   messages: Message[];
   has_more: boolean;
   next_at_or_before_sequence?: number | null;
-}
-
-export type DeliveryState = "pending" | "executing" | "succeeded" | "failed" | "outcome_unknown" | "cancelled";
-
-export interface Delivery {
-  id: string;
-  creation_sequence: number;
-  message_id: string;
-  recipient_member_id: string;
-  predecessor_delivery_id?: string;
-  priority: "normal" | "priority";
-  state: DeliveryState;
-  revision: number;
-  created_at: string;
-  updated_at: string;
-  started_at?: string;
-  terminal_at?: string;
-  reason: Reason | null;
-}
-
-export interface DeliveryPage {
-  deliveries: Delivery[];
-  through_creation_sequence: number;
-  next_after_creation_sequence?: number | null;
 }
 
 export interface MessageCreateRequest {
@@ -228,25 +203,8 @@ export interface MessageCreateRequest {
   selector_provenance: Record<string, unknown> | null;
 }
 
-export interface RecipientResult {
-  recipient_member_id: string;
-  delivery_id: string | null;
-  disposition: "inbox" | "queued" | "accepted" | "steered" | "interrupted" | "failed" | "cancelled" | "awaiting_receipt" | "outcome_unknown";
-  queue_location: "teamup" | "native" | null;
-  priority_result: PriorityResult | null;
-  recipient: Member;
-  reason: Reason | null;
-}
 export interface MessageAdmissionResponse {
   message: Message;
-  recipient_results: RecipientResult[];
-  idempotency_replayed: boolean;
-}
-export interface ClearQueueResult {
-  member_id: string;
-  cancelled_delivery_ids: string[];
-  cancelled_count: number;
-  excluded_executing_count: number;
   idempotency_replayed: boolean;
 }
 export interface DeliveryFence {
@@ -255,10 +213,46 @@ export interface DeliveryFence {
   revision: number;
   operation_token?: string;
 }
-export interface FenceResult { fence: DeliveryFence; cancelled_deliveries: number; replayed: boolean }
-export interface RedeliveryResponse {
-  delivery: Delivery;
-  idempotency_replayed: boolean;
+export interface FenceResult { fence: DeliveryFence; replayed: boolean }
+
+export type ClosedReason = "recipient_dismissed" | "channel_deleted";
+/** One recipient's read state. The message's list is null before read tracking began ("not tracked"). */
+export interface ReadState {
+  member_id: string;
+  state: "unread" | "acknowledged" | "closed";
+  acknowledged_at?: string;
+  closed_reason?: ClosedReason;
+  closed_at?: string;
+}
+export interface Notice {
+  id: string;
+  sequence: number;
+  kind: "delivery_closed";
+  created_at: string;
+  state: "unread" | "acknowledged";
+  acknowledged_at?: string;
+  body: {message_id: string; channel_id: string; channel_name: string; recipient_member_id: string; recipient_label: string;
+    closed_reason: ClosedReason; excerpt: string; excerpt_of_bytes: number};
+}
+export interface InboxPage {
+  messages: Message[];
+  notices: Notice[];
+  has_more: boolean;
+  next_after_sequence: number;
+  unread_total: number;
+  unread_priority: number;
+  unread_notices: number;
+}
+export interface AcknowledgeResponse {
+  items: Array<{id: string; state: "acknowledged" | "closed" | "not_found"; acknowledged_at?: string; closed_reason?: ClosedReason}>;
+}
+/** The human's own unread mailbox: totals, per-channel message counts, and unread notices. */
+export interface InboxView {
+  unreadTotal: number;
+  unreadPriority: number;
+  unreadNotices: number;
+  byChannel: Record<string, number>;
+  notices: Notice[];
 }
 
 export interface RoomView {
@@ -268,17 +262,13 @@ export interface RoomView {
   live?: LiveSnapshot;
   selectedChannelID?: string;
   messages: Message[];
-  deliveries: Record<string, Delivery[]>;
-  recipientResults?: Record<string, RecipientResult[]>;
-  redeliverySubmissions?: Record<string, {state: "sending" | "uncertain"; message: string}>;
+  inbox?: InboxView;
+  noticeActions?: Record<string, string>;
   memberActions?: Record<string, {state: "sending" | "uncertain"; message: string}>;
   channelCreation?: {state: "sending" | "uncertain"; name: string; description?: string; message: string};
-  clearResults?: Record<string, ClearQueueResult>;
   olderCursor?: number;
   hasMore: boolean;
   loadingOlder: boolean;
   submission?: {state: "sending" | "uncertain"; message: string};
   messageSubmissions?: Record<string, {state: "sending" | "uncertain"; message: string}>;
-  deliveryNotice?: string;
-  deliveryNoticeMessageID?: string;
 }

@@ -5,7 +5,7 @@ import {request as unixRequest} from "node:http";
 import {tmpdir} from "node:os";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import type {Delivery, Member, MessageAdmissionResponse, RoomSnapshot} from "../frontend/src/types";
+import type {AcknowledgeResponse, Member, MessageAdmissionResponse, RoomSnapshot} from "../frontend/src/types";
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repositoryRoot = resolve(pluginRoot, "../..");
@@ -57,11 +57,17 @@ function coreCall<T = Record<string, unknown>>(roomID: string, method: string, p
   });
 }
 
+// An agent attach is an explicit join (enrollment only), then the
+// reattach-only bootstrap.
+async function joinAgent(roomID: string, subject: string, displayName: string) {
+  const identity = {adapter_id: "fixture.local", adapter_version: "1", subject_namespace: "fixture", subject_value: subject, display_name: displayName};
+  const joined = await coreCall<{outcome: string}>(roomID, "POST", "/v1/sessions/agent:join", {...identity, idempotency_key: `join-${subject}`});
+  if (joined.status !== 200 || joined.body.outcome !== "enrolled") throw new Error(`agent join failed: ${JSON.stringify(joined)}`);
+  return coreCall<{session_handle: string; member: Member}>(roomID, "POST", "/v1/sessions/agent", identity);
+}
+
 async function attachDisposableAgent(roomID: string): Promise<void> {
-  const created = await coreCall<{session_handle: string; member: Member}>(roomID, "POST", "/v1/sessions/agent", {
-    adapter_id: "fixture.local", adapter_version: "1", subject_namespace: "fixture",
-    subject_value: "real-webui-retry", display_name: "Disposable Worker"
-  });
+  const created = await joinAgent(roomID, "real-webui-retry", "Disposable Worker");
   if (created.status !== 201 || typeof created.body.session_handle !== "string") {
     throw new Error(`disposable agent bootstrap failed: ${JSON.stringify(created)}`);
   }
@@ -121,7 +127,7 @@ test.afterAll(async () => {
   if (artifacts && artifacts.startsWith(join(tmpdir(), "teamup-real-webui-"))) rmSync(artifacts, {recursive: true, force: true});
 });
 
-test("real core preserves exact browser admission and canonical queue/priority receipts", async ({page}) => {
+test("real core preserves exact browser admission and shows live read state", async ({page}) => {
   await page.goto(launchURL);
   await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
   await page.getByRole("checkbox", {name: /Disposable Worker/}).check();
@@ -155,14 +161,12 @@ test("real core preserves exact browser admission and canonical queue/priority r
   const afterRetry = JSON.parse(teamup("chat", "history", "--limit", "100", "--json")) as {messages: Array<{content: {text: string}}>};
   expect(afterRetry.messages.filter((message) => message.content.text === text)).toHaveLength(1);
   const originalArticle = page.getByRole("article", {name: /Message from/}).filter({hasText: text});
-  await expect(originalArticle.getByText("Queued in Teamup", {exact: true})).toBeVisible();
+  // The recipient has not acknowledged it: unread shows nothing.
+  await expect(originalArticle.locator(".read-state")).toHaveCount(0);
   await page.unroute("**/api/v1/messages");
 
-  // This is a protocol receipt fixture, not evidence of native harness support.
-  const created = await coreCall<{session_handle: string; member: Member}>(roomID, "POST", "/v1/sessions/agent", {
-    adapter_id: "fixture.local", adapter_version: "1", subject_namespace: "fixture",
-    subject_value: "real-webui-priority", display_name: "Protocol Worker"
-  });
+  // This is a protocol fixture for an agent's acknowledgment, not evidence of native harness support.
+  const created = await joinAgent(roomID, "real-webui-priority", "Protocol Worker");
   expect(created.status).toBe(201);
   const handle = created.body.session_handle;
   const memberID = created.body.member.id;
@@ -190,67 +194,27 @@ test("real core preserves exact browser admission and canonical queue/priority r
     for (const field of ["online", "work_state", "agent_status", "delivery_methods", "native_support"]) expect(member).not.toHaveProperty(field);
 
     await page.getByRole("checkbox", {name: /Protocol Worker/}).check();
-    const normalText = "Busy normal input stays durably queued";
-    await page.getByRole("textbox", {name: "Plain-text message"}).fill(normalText);
-    const normalResponse = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/api/v1/messages"));
+    const readText = "Read state updates live after the agent acknowledges";
+    await page.getByRole("textbox", {name: "Plain-text message"}).fill(readText);
+    const sendResponse = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/api/v1/messages"));
     await page.getByRole("button", {name: "Send message"}).click();
-    const queuedResponse = await normalResponse;
-    expect(queuedResponse.status()).toBe(201);
-    const queued = await queuedResponse.json() as MessageAdmissionResponse;
-    expect(queued.message.priority).toBe("normal");
-    expect(queued.recipient_results).toHaveLength(1);
-    expect(queued.recipient_results[0]).toMatchObject({recipient_member_id: memberID, disposition: "queued", queue_location: "teamup", priority_result: null});
-    const retained = await coreCall<Delivery>(roomID, "GET", `/v1/deliveries/${queued.recipient_results[0].delivery_id}`, undefined, handle);
-    expect(retained.status).toBe(200);
-    expect(retained.body).toMatchObject({message_id: queued.message.id, priority: "normal", state: "pending"});
-    const normalArticle = page.getByRole("article", {name: /Message from/}).filter({hasText: normalText});
-    await expect(normalArticle.getByText("Queued in Teamup", {exact: true})).toBeVisible();
-
-    await page.getByRole("checkbox", {name: /Protocol Worker/}).check();
-    await page.getByRole("combobox", {name: "Priority", exact: true}).selectOption("priority");
-    const priorityText = "Exact priority receipt is shown as steered";
-    await page.getByRole("textbox", {name: "Plain-text message"}).fill(priorityText);
-    const priorityResponse = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/api/v1/messages"));
-    await page.getByRole("button", {name: "Send message"}).click();
-    let priorityDelivery: Delivery | undefined;
-    // Native submission permission comes only after durable input start. This
-    // barrier observes admission; it does not guess arrival from a sleep.
-    await expect.poll(async () => {
-      const pageResult = await coreCall<{deliveries: Delivery[]}>(roomID, "GET", `/v1/deliveries?recipient_member_id=${memberID}&state=pending`, undefined, handle);
-      expect(pageResult.status).toBe(200);
-      priorityDelivery = pageResult.body.deliveries.find(value => value.priority === "priority");
-      return Boolean(priorityDelivery);
-    }).toBe(true);
-    const started = await coreCall<{input: {id: string; revision: number; delivery_count: number}}>(roomID, "POST", "/v1/session/delivery-inputs:start", {
-      kind: "live", delivery_id: priorityDelivery!.id, expected_revision: priorityDelivery!.revision
-    }, handle, {"Idempotency-Key": "webui-priority-input"});
-    expect(started.status).toBe(200);
-    expect(started.body.input.delivery_count).toBe(1);
-    const input = started.body.input;
-    const inputPage = await coreCall<{messages: Array<{delivery_id: string; message: MessageAdmissionResponse["message"]}>}>(roomID, "GET", `/v1/delivery-inputs/${input.id}/messages`, undefined, handle);
-    expect(inputPage.status).toBe(200);
-    expect(inputPage.body.messages).toHaveLength(1);
-    expect(inputPage.body.messages[0]).toMatchObject({delivery_id: priorityDelivery!.id, message: {content: {text: priorityText}, priority: "priority"}});
-    const proof = {expected_revision: input.revision, outcome: "succeeded", boundary: "steered", reason: null,
-      priority_result: {action: "steer", outcome: "applied", reason: null}, native_correlation: "webui-protocol-fixture"};
-    const finished = await coreCall(roomID, "POST", `/v1/delivery-inputs/${input.id}:finish`, proof, handle);
-    expect(finished.status).toBe(200);
-    const replayedFinish = await coreCall(roomID, "POST", `/v1/delivery-inputs/${input.id}:finish`, proof, handle);
-    expect(replayedFinish.status).toBe(200);
-    expect(replayedFinish.body.idempotency_replayed).toBe(true);
-    expect(replayedFinish.body.input).toEqual(finished.body.input);
-    const steeredResponse = await priorityResponse;
-    expect(steeredResponse.status()).toBe(201);
-    const steered = await steeredResponse.json() as MessageAdmissionResponse;
-    expect(steered.recipient_results).toHaveLength(1);
-    expect(steered.recipient_results[0]).toMatchObject({recipient_member_id: memberID, disposition: "steered", queue_location: null,
-      priority_result: {action: "steer", outcome: "applied", reason: null}});
-    expect(inputPage.body.messages[0].message).toEqual(steered.message);
-    const priorityArticle = page.getByRole("article", {name: /Message from/}).filter({hasText: priorityText});
-    await expect(priorityArticle.getByText("Steered", {exact: true})).toBeVisible();
-    await expect(priorityArticle.getByText("Priority action: steer · applied", {exact: true})).toBeVisible();
-    const stillRetained = await coreCall<Delivery>(roomID, "GET", `/v1/deliveries/${retained.body.id}`, undefined, handle);
-    expect(stillRetained.body.state).toBe("pending");
+    const admittedResponse = await sendResponse;
+    expect(admittedResponse.status()).toBe(201);
+    const admitted = await admittedResponse.json() as MessageAdmissionResponse;
+    expect(admitted).not.toHaveProperty("recipient_results");
+    expect(admitted.message.read_state).toEqual([{member_id: memberID, state: "unread"}]);
+    const readArticle = page.getByRole("article", {name: /Message from/}).filter({hasText: readText});
+    await expect(readArticle).toBeVisible();
+    await expect(readArticle.getByLabel("Read by Protocol Worker")).toHaveCount(0);
+    const acknowledged = await coreCall<AcknowledgeResponse>(roomID, "POST", `/v1/members/${memberID}/inbox:acknowledge`, {ids: [admitted.message.id]}, handle);
+    expect(acknowledged.status).toBe(200);
+    expect(acknowledged.body.items).toMatchObject([{id: admitted.message.id, state: "acknowledged"}]);
+    // The envelope-only durable event makes the view re-read the message.
+    await expect(readArticle.getByLabel("Read by Protocol Worker")).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
+    await expect(page.getByRole("article", {name: /Message from/}).filter({hasText: readText}).getByLabel("Read by Protocol Worker")).toBeVisible();
+    for (const removed of ["Queued in Teamup", "Steered", "Redeliver", "Clear pending queue"]) await expect(page.getByText(removed)).toHaveCount(0);
   } finally {
     const closed = await coreCall(roomID, "DELETE", "/v1/session", undefined, handle);
     expect(closed.status).toBe(204);

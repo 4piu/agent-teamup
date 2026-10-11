@@ -1,5 +1,5 @@
 import {compileSchema, draft2020, type JsonSchema} from "json-schema-library";
-import type {Delivery, DeliveryState, Member, Message, MessageCreateRequest, RecipientResult, RoomSnapshot} from "./types";
+import type {ClosedReason, Member, Message, MessageCreateRequest, ReadState, RoomSnapshot} from "./types";
 
 export interface ServiceSchema { label: string; schema: Record<string, unknown>; maximum_bytes: number }
 export interface ArgumentValidation { value?: Record<string, unknown>; errors: string[] }
@@ -70,33 +70,17 @@ export function replyRecipients(message: Message, snapshot: RoomSnapshot, replyA
 export function memberCondition(member: Member): string {
   return [member.status, member.delivery_paused ? "delivery paused" : "", member.reason?.summary ?? ""].filter(Boolean).join(" · ");
 }
-export const deliveryMeanings: Record<DeliveryState, {label: string; meaning: string}> = {
-  pending: {label: "Queued in Teamup", meaning: "Pending input retained in Teamup; not native acceptance."},
-  executing: {label: "Awaiting receipt", meaning: "Native input is unresolved; do not resend."},
-  succeeded: {label: "Native input accepted", meaning: "Input acceptance is not task completion, read, or reply."},
-  failed: {label: "Failed", meaning: "Definite failure with no input effect."},
-  outcome_unknown: {label: "Outcome unknown", meaning: "An effect may have occurred; do not retry automatically."},
-  cancelled: {label: "Cancelled", meaning: "Cancelled before native input execution began."}
-};
-export function dispositionLabel(result: RecipientResult): string {
-  if (result.disposition === "queued") return result.queue_location === "native" ? "Queued in harness" : "Queued in Teamup";
-  return {inbox: "Inbox committed", accepted: "Accepted", steered: "Steered", interrupted: "Interrupted and delivered",
-    failed: "Failed", cancelled: "Cancelled", awaiting_receipt: "Awaiting receipt", outcome_unknown: "Outcome unknown"}[result.disposition];
+// readReceipts is what a message shows of its read state: the recipients who
+// acknowledged it and the entries that closed unread. Unread recipients and
+// untracked (pre-cutover, null) messages show nothing.
+export function readReceipts(message: Message): {readers: ReadState[]; closed: ReadState[]} {
+  const states = Array.isArray(message.read_state) ? message.read_state : [];
+  return {readers: states.filter((item) => item.state === "acknowledged"), closed: states.filter((item) => item.state === "closed")};
 }
-export function latestDeliveries(deliveries: Delivery[]): Delivery[] {
-  const latest = new Map<string, Delivery>();
-  for (const delivery of deliveries) {
-    const current = latest.get(delivery.recipient_member_id);
-    if (!current || delivery.creation_sequence > current.creation_sequence) latest.set(delivery.recipient_member_id, delivery);
-  }
-  return [...latest.values()].sort((left, right) => left.creation_sequence - right.creation_sequence);
+export function closedReasonLabel(reason?: ClosedReason): string {
+  return reason === "recipient_dismissed" ? "recipient dismissed" : reason === "channel_deleted" ? "channel deleted" : "closed";
 }
-
-export function canRedeliver(message: Message, delivery: Delivery, deliveries: Delivery[], snapshot: RoomSnapshot): boolean {
-  const channel = snapshot.channels.find((item) => item.id === message.channel_id);
-  const recipient = snapshot.members.find((item) => item.id === delivery.recipient_member_id);
-  if (delivery.state !== "failed" || !channel || channel.status !== "active" || channel.archived_at || recipient?.membership !== "active") return false;
-  const latest = latestDeliveries(deliveries).find((item) => item.recipient_member_id === delivery.recipient_member_id);
-  if (latest?.id !== delivery.id) return false;
-  return snapshot.caller.role === "operator" || snapshot.caller.member_id === message.sender_member_id;
+// unreadFor reports whether the member's own entry on the message is unread.
+export function unreadFor(message: Message, memberID?: string): boolean {
+  return Boolean(memberID) && Array.isArray(message.read_state) && message.read_state.some((item) => item.member_id === memberID && item.state === "unread");
 }

@@ -44,6 +44,7 @@ export function createBrowserTransport(session: BrowserSession): RoomTransport {
         }
         throw new HTTPError(response.status, document);
       }
+      if (response.status === 204) return undefined as T;
       try { return await response.json() as T; }
       catch (error) { throw new TransportResponseLostError(error); }
     },

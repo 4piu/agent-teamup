@@ -331,42 +331,41 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   await expect(page.getByRole("button",{name:"Send message"})).toBeEnabled();
   await page.getByRole("button",{name:"Send message"}).click();
   const article=page.getByRole("article",{name:"Message from Local Boss"});
-  await expect(article.getByText("Queued in Teamup",{exact:true})).toHaveCount(3);
+  await expect(article.getByText("Retain all queued recipients")).toBeVisible();
+  // Unread recipients show nothing; the old per-delivery labels and actions are gone.
+  await expect(article.locator(".read-state")).toHaveCount(0);
+  for(const removed of ["Queued in Teamup","Recipient actions","Redeliver","Outcome unknown"]) await expect(page.getByText(removed)).toHaveCount(0);
   const body=await(await request.get("http://127.0.0.1:4179/test/last-message")).json();
   expect(body.priority).toBe("priority");
   expect(Object.keys(body).sort()).toEqual(["channel_id","content","priority","recipient_member_ids","reply_to_message_id","selector_provenance"]);
 });
 
-test("clear confirmation and uncertain exact replay preserve later arrivals",async({page,request},testInfo)=>{
-  test.skip(testInfo.project.name!=="desktop","desktop control flow");
-  const original=await(await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+test("read avatars, unread badge, presentation acknowledgment and an explicit notice dismiss",async({page,request},testInfo)=>{
+  test.skip(testInfo.project.name!=="desktop","desktop mailbox flow");
   const now="2026-09-21T12:00:00Z";
-  const agent={id:"agent_queue",kind:"agent",display_name:"Queue worker",membership:"active",status:"busy",delivery_paused:false,reason:null,observed_at:now,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now};
-  const members=[...original.members,agent];
-  await request.post("http://127.0.0.1:4179/test/snapshot",{data:{...original,members,live:{...original.live,members}}});
-  let retained=["del_old"];const attempts:Array<{key:string|undefined;body:string|null}>=[];
-  await page.route("**/api/v1/deliveries?**",async route=>{
-    if(new URL(route.request().url()).searchParams.get("recipient_member_id")!=="agent_queue") return route.continue();
-    return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({deliveries:retained.map((id,index)=>({id,creation_sequence:index+1,message_id:"msg_old",recipient_member_id:"agent_queue",priority:"normal",state:"pending",revision:1,reason:null,created_at:now,updated_at:now})),through_creation_sequence:2,next_after_creation_sequence:null})});
-  });
-  await page.route("**/api/v1/members/agent_queue/queue:clear",async route=>{
-    attempts.push({key:route.request().headers()["idempotency-key"],body:route.request().postData()});
-    if(attempts.length===1){retained=["del_later"];return route.fulfill({status:502,headers:{"Content-Type":"application/json","X-Teamup-Proxy-Admission":"unknown"},body:JSON.stringify({error:{code:"upstream_unavailable"}})});}
-    return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({member_id:"agent_queue",cancelled_delivery_ids:["del_old"],cancelled_count:1,excluded_executing_count:2,idempotency_replayed:true})});
-  });
+  const message=(id:string,sequence:number,read_state:unknown)=>({id,accepted_sequence:sequence,sender_member_id:"human_peer",channel_id:"chn_global",
+    recipient_member_ids:["human_self","human_peer"],content:{format:"text/plain",text:`Body ${id}`},priority:"normal",created_at:now,read_state});
+  const unread=message("msg_unread",2,[{member_id:"human_self",state:"unread"},{member_id:"human_peer",state:"acknowledged",acknowledged_at:now}]);
+  const notice={id:"ntc_browser",sequence:3,kind:"delivery_closed",created_at:now,state:"unread",body:{message_id:"msg_lost",channel_id:"chn_old",channel_name:"old",
+    recipient_member_id:"human_peer",recipient_label:"Remote Boss",closed_reason:"channel_deleted",excerpt:"Lost words",excerpt_of_bytes:10}};
+  await request.post("http://127.0.0.1:4179/test/mailbox",{data:{
+    history:[message("msg_untracked",1,null),unread],
+    inbox:{messages:[unread],notices:[notice],has_more:false,next_after_sequence:3,unread_total:2,unread_priority:0,unread_notices:1}}});
   await loadRoom(page);
-  const person=page.locator(".person").filter({hasText:"Queue worker"});
-  await person.getByText("Delivery controls",{exact:true}).click();
-  page.once("dialog",dialog=>{expect(dialog.message()).toContain("1 pending: del_old");expect(dialog.message()).toContain("executing/native-accepted input is excluded");void dialog.accept();});
-  await person.getByRole("button",{name:"Clear pending queue"}).click();
-  await expect(person.getByRole("button",{name:"Retry exact member action"})).toBeVisible();
-  // Reopen the panel; the controller, not the panel callback, owns the retry.
-  await person.getByText("Delivery controls",{exact:true}).click();
-  await person.getByText("Delivery controls",{exact:true}).click();
-  await person.getByRole("button",{name:"Retry exact member action"}).click();
-  await expect(person.getByText(/Cleared 1: del_old. Excluded executing: 2/)).toBeVisible();
-  expect(attempts).toHaveLength(2);expect(attempts[1]).toEqual(attempts[0]);expect(attempts[0].body).toBe("{}");
-  expect(retained).toEqual(["del_later"]);
+  await expect(page.getByLabel("Read by Remote Boss")).toHaveCount(1);
+  await expect(page.getByText("2 unread",{exact:true})).toBeVisible();
+  await expect.poll(async()=>(await(await request.get("http://127.0.0.1:4179/test/mailbox-calls")).json()))
+    .toEqual([{path:"/api/v1/members/human_self/inbox:acknowledge",ids:["msg_unread"]}]);
+  await expect(page.getByLabel("Read by Local Boss")).toHaveCount(1);
+  const notices=page.getByRole("region",{name:"Notices"});
+  await expect(notices.getByText("Your message in # old to Remote Boss was not read: channel deleted.")).toBeVisible();
+  await expect(notices.getByText("Lost words")).toBeVisible();
+  await notices.getByRole("button",{name:"Dismiss"}).click();
+  await expect(notices).toHaveCount(0);
+  const calls=await(await request.get("http://127.0.0.1:4179/test/mailbox-calls")).json();
+  expect(calls.slice(1)).toEqual([{path:"/api/v1/activity"},{path:"/api/v1/members/human_self/inbox:acknowledge",ids:["ntc_browser"]}]);
+  await expect(page.getByRole("button",{name:"Clear pending queue"})).toHaveCount(0);
+  await expectAccessible(page);
 });
 
 test("BYOC Pause/Resume uses generalized fence and leaves native Stop separate",async({page,request},testInfo)=>{
@@ -389,12 +388,12 @@ test("BYOC Pause/Resume uses generalized fence and leaves native Stop separate",
     const updatedMembers=[...original.members,changed];
     current={...current,members:updatedMembers,live:{...current.live,members:updatedMembers}};
     await request.post("http://127.0.0.1:4179/test/snapshot",{data:current});
-    return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({fence,cancelled_deliveries:paused?1:0,replayed:false})});
+    return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({fence,replayed:false})});
   });
   await loadRoom(page);
   const person=page.locator(".person").filter({hasText:"BYOC worker"});
   await person.getByText("Delivery controls",{exact:true}).click();
-  page.once("dialog",dialog=>{expect(dialog.message()).toContain("Current pending input is cancelled");void dialog.accept();});
+  page.once("dialog",dialog=>{expect(dialog.message()).toContain("stay unread in its mailbox");void dialog.accept();});
   await person.getByRole("button",{name:"Pause room delivery"}).click();
   await expect(person.getByText("Busy · Delivery paused",{exact:true})).toBeVisible();
   await person.getByRole("button",{name:"Resume room delivery"}).click();
@@ -421,7 +420,7 @@ test("late send receipt stays in its original channel and preserves a newer draf
     if(input.channel_id==="chn_global"){entered=true;await barrier;}
     return route.fulfill({status:201,contentType:"application/json",body:JSON.stringify({
       message:{id:input.channel_id==="chn_global"?"msg_original":"msg_newview",accepted_sequence:2,sender_member_id:"human_self",...input,created_at:now},
-      recipient_results:[{recipient_member_id:"human_peer",delivery_id:null,disposition:"inbox",queue_location:null,priority_result:null,recipient:original.members[1],reason:null}],idempotency_replayed:false
+      idempotency_replayed:false
     })});
   });
   await loadRoom(page);

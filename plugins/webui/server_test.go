@@ -102,7 +102,7 @@ func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Req
 			return
 		}
 		writer.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(writer, `{"through_sequence":7,"send_wait_timeout_ms":37000,"project":{"display_name":"safe"}}`)
+		_, _ = io.WriteString(writer, `{"through_sequence":7,"project":{"display_name":"safe"}}`)
 	case request.Method == http.MethodPost && request.URL.Path == "/v1/messages":
 		if !fixture.authorized(request) || request.Header.Get("Idempotency-Key") != "idem-1" {
 			http.Error(writer, "bad request", http.StatusBadRequest)
@@ -734,10 +734,21 @@ func TestBrowserRouteAllowlist(t *testing.T) {
 		want   bool
 	}{
 		{http.MethodGet, "/v1/messages", true},
-		{http.MethodGet, "/v1/deliveries/del_1", true},
+		{http.MethodGet, "/v1/messages/msg_1", true},
+		{http.MethodGet, "/v1/deliveries", false},
+		{http.MethodGet, "/v1/deliveries/del_1", false},
 		{http.MethodGet, "/v1/events", true},
 		{http.MethodPost, "/v1/messages", true},
-		{http.MethodPost, "/v1/messages/msg_1/deliveries", true},
+		{http.MethodPost, "/v1/messages/msg_1/deliveries", false},
+		{http.MethodGet, "/v1/members/mem_1/inbox", true},
+		{http.MethodGet, "/v1/members/mem_1/inbox/summary", true},
+		{http.MethodGet, "/v1/members/mem_1/notices/ntc_1", true},
+		{http.MethodGet, "/v1/members/mem_1/notices", false},
+		{http.MethodGet, "/v1/members/mem_1/inbox/other", false},
+		{http.MethodPost, "/v1/members/mem_1/inbox:acknowledge", true},
+		{http.MethodPost, "/v1/activity", true},
+		{http.MethodGet, "/v1/members/mem_1/inbox-cursor", false},
+		{http.MethodPut, "/v1/members/mem_1/inbox-cursor", false},
 		{http.MethodPost, "/v1/services/svc_1/commands", true},
 		{http.MethodGet, "/v1/plugins", true},
 		{http.MethodPut, "/v1/plugins/teamup.session-manager/enablement", true},
@@ -751,7 +762,7 @@ func TestBrowserRouteAllowlist(t *testing.T) {
 		{http.MethodPost, "/v1/members/mem_1:fence-deliveries", true},
 		{http.MethodPost, "/v1/members/mem_1:release-deliveries", true},
 		{http.MethodPost, "/v1/members/mem_1:recover-deliveries", true},
-		{http.MethodPost, "/v1/members/mem_1/queue:clear", true},
+		{http.MethodPost, "/v1/members/mem_1/queue:clear", false},
 		{http.MethodPost, "/v1/managed/members/mem_1:fence-deliveries", false},
 		{http.MethodPost, "/v1/session/delivery-inputs:start", false},
 		{http.MethodPost, "/v1/delivery-inputs/inp_1:finish", false},
@@ -776,50 +787,65 @@ func (transport budgetTransport) RoundTrip(request *http.Request) (*http.Respons
 	return transport(request)
 }
 
-func TestSendProxyBudgetUsesSnapshotPlusMarginWithoutChangingOtherCommands(t *testing.T) {
-	var calls int
+// Sends return at admission, so no browser request carries a send budget.
+// Reads and the acknowledgment of presented mail are passive; other writes,
+// including the explicit /v1/activity use, are a use. A bodiless request stays
+// bodiless upstream.
+func TestProxyIntentAndNoSendBudget(t *testing.T) {
+	type observed struct {
+		intent   string
+		body     string
+		bodiless bool
+	}
+	seen := map[string]observed{}
 	core := newCoreClient("unused")
 	core.handle = testCoreHandle
 	core.httpClient.Transport = budgetTransport(func(request *http.Request) (*http.Response, error) {
-		calls++
-		deadline, bounded := request.Context().Deadline()
-		if request.Method == http.MethodPost && request.URL.Path == "/v1/messages" {
-			remaining := time.Until(deadline)
-			if !bounded || remaining > 42*time.Second || remaining < 41*time.Second {
-				t.Fatalf("send deadline = %v bounded=%t; want snapshot 37s + 5s margin", remaining, bounded)
-			}
-			body, _ := io.ReadAll(request.Body)
-			if string(body) != `{"priority":"priority"}` || request.Header.Get("Idempotency-Key") != "exact-original-key" {
-				t.Fatal("proxy changed retry body or key")
-			}
-		} else if bounded {
-			t.Fatalf("unrelated command/read gained a send deadline: %s", request.URL.Path)
+		if _, bounded := request.Context().Deadline(); bounded {
+			t.Fatalf("%s %s gained a deadline", request.Method, request.URL.Path)
 		}
-		data := `{"ok":true}`
-		if request.URL.Path == "/v1/snapshot" {
-			data = `{"send_wait_timeout_ms":37000}`
+		var body []byte
+		if request.Body != nil {
+			body, _ = io.ReadAll(request.Body)
 		}
-		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(data))}, nil
+		seen[request.Method+" "+request.URL.Path] = observed{request.Header.Get(intentHeader), string(body), request.Body == nil}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"ok":true}`))}, nil
 	})
 	instance := &launcher{core: core, origin: "http://127.0.0.1:12345", browserCookieName: "test-cookie", browserCookie: "cookie", csrfToken: "csrf", bootstrapUsed: true}
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodGet, "/api/v1/snapshot", ""},
+		{http.MethodGet, "/api/v1/members/mem_1/inbox", ""},
+		{http.MethodGet, "/api/v1/messages/msg_1", ""},
 		{http.MethodPost, "/api/v1/messages", `{"priority":"priority"}`},
-		{http.MethodPost, "/api/v1/channels", `{"name":"design"}`},
+		{http.MethodPost, "/api/v1/members/mem_1/inbox:acknowledge", `{"ids":["ntc_1"]}`},
+		{http.MethodPost, "/api/v1/activity", ""},
 	} {
-		request := httptest.NewRequest(tc.method, instance.origin+tc.path, strings.NewReader(tc.body))
+		var body io.Reader
+		if tc.body != "" {
+			body = strings.NewReader(tc.body)
+		}
+		request := httptest.NewRequest(tc.method, instance.origin+tc.path, body)
 		request.AddCookie(&http.Cookie{Name: "test-cookie", Value: "cookie"})
 		request.Header.Set("Origin", instance.origin)
 		request.Header.Set("X-Teamup-CSRF", "csrf")
-		request.Header.Set("Idempotency-Key", "exact-original-key")
 		recorder := httptest.NewRecorder()
 		instance.proxyAPI(recorder, request, tc.path)
 		if recorder.Code != http.StatusOK {
 			t.Fatalf("%s = %d %s", tc.path, recorder.Code, recorder.Body.String())
 		}
 	}
-	if calls != 3 || core.sendRequestBudget() != 42*time.Second {
-		t.Fatalf("calls=%d budget=%v", calls, core.sendRequestBudget())
+	want := map[string]observed{
+		"GET /v1/snapshot":                         {intent: intentPassive, bodiless: true},
+		"GET /v1/members/mem_1/inbox":              {intent: intentPassive, bodiless: true},
+		"GET /v1/messages/msg_1":                   {intent: intentPassive, bodiless: true},
+		"POST /v1/messages":                        {intent: intentUse, body: `{"priority":"priority"}`},
+		"POST /v1/members/mem_1/inbox:acknowledge": {intent: intentPassive, body: `{"ids":["ntc_1"]}`},
+		"POST /v1/activity":                        {intent: intentUse, bodiless: true},
+	}
+	for key, expected := range want {
+		if got, ok := seen[key]; !ok || got != expected {
+			t.Errorf("%s = %+v (seen %t), want %+v", key, got, ok, expected)
+		}
 	}
 }
 

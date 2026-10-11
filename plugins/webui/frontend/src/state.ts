@@ -1,10 +1,13 @@
-import type {Channel, ClearQueueResult, ConnectionState, DeliveryFence, Dismissal, DismissBody, FenceResult, Delivery, DeliveryPage, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, RedeliveryResponse, RoomSnapshot, RoomView} from "./types";
+import type {AcknowledgeResponse, Channel, ConnectionState, DeliveryFence, Dismissal, DismissBody, FenceResult, InboxPage, InboxView, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, RoomSnapshot, RoomView} from "./types";
+import {unreadFor} from "./composition";
 import {RuntimeController} from "./runtime";
 import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
 export {createBrowserTransport, HTTPError, TransportResponseLostError};
 export type {BrowserSession, EventSourceLike, RoomTransport};
 
 const historyPageSize = 40;
+const inboxPageSize = 100;
+const acknowledgeBatchSize = 100;
 const reconnectMaximumMilliseconds = 10_000;
 
 export async function establishBrowserSession(): Promise<BrowserSession> {
@@ -69,7 +72,7 @@ function parseEvent<T>(event: MessageEvent<string>): T {
 }
 
 export class RoomController {
-  private state: RoomView = {connection: "connecting", messages: [], deliveries: {}, hasMore: false, loadingOlder: false};
+  private state: RoomView = {connection: "connecting", messages: [], hasMore: false, loadingOlder: false};
   private readonly listeners = new Set<(state: RoomView) => void>();
   private source?: EventSourceLike;
   private generation = 0;
@@ -78,10 +81,17 @@ export class RoomController {
   private retry = 0;
   private retryTimer?: number;
   private refetchTimer?: number;
+  private readStateTimer?: number;
+  private readonly readStatePending = new Set<string>();
+  // Entries this view already acknowledged on presentation since the last
+  // resynchronization. A failed acknowledgment is not retried until the next
+  // resynchronization reads the authoritative state again.
+  private readonly presentedAcknowledgments = new Set<string>();
+  private inboxReading = false;
+  private inboxStale = false;
   private channelRequest = 0;
   private readonly pendingMessages = new Map<string, {request: MessageCreateRequest; idempotencyKey: string; state: "sending" | "uncertain"}>();
-  private readonly pendingRedeliveries = new Map<string, {messageID: string; body: string; key: string}>();
-  private readonly pendingMemberActions = new Map<string, {path: string; body: string; key?: string; kind: "clear" | "fence"}>();
+  private readonly pendingMemberActions = new Map<string, {path: string; body: string}>();
   private readonly preparingMembers = new Set<string>();
   private pendingChannelCreation?: {body: string; key: string; request: {name: string; description?: string}};
 
@@ -107,6 +117,7 @@ export class RoomController {
     this.source?.close();
     if (this.retryTimer !== undefined) this.transport.cancelLater(this.retryTimer);
     if (this.refetchTimer !== undefined) this.transport.cancelLater(this.refetchTimer);
+    if (this.readStateTimer !== undefined) this.transport.cancelLater(this.readStateTimer);
     this.runtime.stop();
   }
 
@@ -117,9 +128,8 @@ export class RoomController {
     this.patch({selectedChannelID: channelID, submission: this.messageSubmission(channelID), messages: [], hasMore: false, olderCursor: undefined, loadingOlder: true, error: undefined});
     try {
       const page = await this.fetchHistory(channelID, this.state.snapshot.through_sequence);
-      const deliveries = await this.fetchDeliveriesForMessages(page.messages);
       if (request !== this.channelRequest || this.stopped) return;
-      this.patch({...historyState(page), deliveries});
+      this.patch(historyState(page));
     } catch (error) {
       if (request !== this.channelRequest || this.stopped) return;
       this.patch({loadingOlder: false, error: describeError(error)});
@@ -133,9 +143,8 @@ export class RoomController {
     this.patch({loadingOlder: true});
     try {
       const page = await this.fetchHistory(selectedChannelID, olderCursor);
-      const deliveries = await this.fetchDeliveriesForMessages(page.messages);
       if (request !== this.channelRequest || this.state.selectedChannelID !== selectedChannelID || this.stopped) return;
-      this.patch({...historyState(page), messages: mergeMessages(this.state.messages, page.messages), deliveries: {...this.state.deliveries, ...deliveries}});
+      this.patch({...historyState(page), messages: mergeMessages(this.state.messages, page.messages)});
     } catch (error) {
       if (request !== this.channelRequest || this.state.selectedChannelID !== selectedChannelID || this.stopped) return;
       this.patch({loadingOlder: false, error: describeError(error)});
@@ -163,73 +172,6 @@ export class RoomController {
     this.patch({submission: undefined});
   }
 
-  async redeliver(message: Message, predecessor: Delivery, priority: "normal" | "priority"): Promise<{delivery: Delivery; raced: boolean}> {
-    if (this.pendingRedeliveries.has(predecessor.id)) throw new Error("Resolve the existing exact redelivery request first.");
-    const pending = {messageID: message.id, body: JSON.stringify({recipient_member_id: predecessor.recipient_member_id,
-      predecessor_delivery_id: predecessor.id, priority}), key: crypto.randomUUID()};
-    this.pendingRedeliveries.set(predecessor.id, pending);
-    return this.performRedelivery(predecessor.id, pending);
-  }
-  async retryRedelivery(predecessorID: string): Promise<{delivery: Delivery; raced: boolean}> {
-    const pending = this.pendingRedeliveries.get(predecessorID);
-    if (!pending || this.state.redeliverySubmissions?.[predecessorID]?.state !== "uncertain") throw new Error("No uncertain redelivery to retry.");
-    return this.performRedelivery(predecessorID, pending);
-  }
-  private async performRedelivery(predecessorID: string, pending: {messageID: string; body: string; key: string}): Promise<{delivery: Delivery; raced: boolean}> {
-    this.patch({redeliverySubmissions: {...this.state.redeliverySubmissions, [predecessorID]: {state:"sending",message:"Submitting redelivery…"}}});
-    try {
-      const response = await this.transport.fetchJSON<RedeliveryResponse>(`/api/v1/messages/${encodeURIComponent(pending.messageID)}/deliveries`, {
-        method:"POST", headers:{"Content-Type":"application/json","Idempotency-Key":pending.key}, body:pending.body
-      });
-      this.mergeDelivery(response.delivery);
-      this.patch({deliveryNotice:"Redelivery admitted.",deliveryNoticeMessageID:pending.messageID});
-      return {delivery:response.delivery,raced:false};
-    } catch (error) {
-      if (error instanceof TransportResponseLostError) {
-        this.patch({redeliverySubmissions:{...this.state.redeliverySubmissions,[predecessorID]:{state:"uncertain",message:"The redelivery may have been admitted. Retry only the exact request."}}});
-      } else if (error instanceof HTTPError && error.status === 409) {
-        const latestID = errorLatestDeliveryID(error.document);
-        if (latestID) {
-          const latest = await this.transport.fetchJSON<Delivery>(`/api/v1/deliveries/${encodeURIComponent(latestID)}`);
-          this.mergeDelivery(latest);
-          this.patch({deliveryNotice:"Another request already created the latest delivery; showing it now.",deliveryNoticeMessageID:pending.messageID});
-          return {delivery:latest,raced:true};
-        }
-        await this.refreshDeliveries(pending.messageID);
-      }
-      throw error;
-    } finally {
-      if (this.state.redeliverySubmissions?.[predecessorID]?.state !== "uncertain") {
-        this.pendingRedeliveries.delete(predecessorID);
-        const submissions = {...this.state.redeliverySubmissions}; delete submissions[predecessorID];
-        this.patch({redeliverySubmissions:submissions});
-      }
-    }
-  }
-
-  async pendingQueue(memberID: string): Promise<Delivery[]> {
-    return this.fetchMemberDeliveries(memberID, "pending");
-  }
-  private async fetchMemberDeliveries(memberID: string, state: string): Promise<Delivery[]> {
-    const rows: Delivery[] = [];
-    let after = 0;
-    do {
-      const query = new URLSearchParams({recipient_member_id:memberID,state,limit:"100"});
-      if (after) query.set("after_creation_sequence",String(after));
-      const page = await this.transport.fetchJSON<DeliveryPage>(`/api/v1/deliveries?${query}`);
-      rows.push(...page.deliveries);
-      const next = page.next_after_creation_sequence ?? 0;
-      if (next && next <= after) throw new Error("Invalid queue cursor.");
-      after = next;
-    } while (after);
-    return rows;
-  }
-  async clearQueue(memberID: string): Promise<ClearQueueResult> {
-    if (this.pendingMemberActions.has(memberID) || this.preparingMembers.has(memberID)) throw new Error("Resolve the existing member action first.");
-    const pending = {path:`/api/v1/members/${encodeURIComponent(memberID)}/queue:clear`,body:"{}",key:crypto.randomUUID(),kind:"clear" as const};
-    this.pendingMemberActions.set(memberID,pending);
-    return this.performMemberAction(memberID,pending) as Promise<ClearQueueResult>;
-  }
   async setBYOCPause(memberID: string, paused: boolean): Promise<FenceResult> {
     const member = this.state.live?.members.find((item) => item.id === memberID) ?? this.state.snapshot?.members.find((item) => item.id === memberID);
     if (this.state.snapshot?.caller.role !== "operator" || member?.control_mode !== "byoc") throw new Error("Only operator BYOC delivery controls use this action.");
@@ -239,9 +181,9 @@ export class RoomController {
     try {
       const fence = await this.transport.fetchJSON<DeliveryFence>(`/api/v1/members/${encodeURIComponent(memberID)}/delivery-fence`);
       const pending = {path:`/api/v1/members/${encodeURIComponent(memberID)}:${paused ? "fence" : "release"}-deliveries`,
-        body:JSON.stringify({expected_revision:fence.revision,operation_token:paused ? crypto.randomUUID() : fence.operation_token}),kind:"fence" as const};
+        body:JSON.stringify({expected_revision:fence.revision,operation_token:paused ? crypto.randomUUID() : fence.operation_token})};
       this.pendingMemberActions.set(memberID,pending);
-      return await this.performMemberAction(memberID,pending) as FenceResult;
+      return await this.performMemberAction(memberID,pending);
     } finally {
       this.preparingMembers.delete(memberID);
       if (!this.pendingMemberActions.has(memberID)) {
@@ -249,20 +191,17 @@ export class RoomController {
       }
     }
   }
-  async retryMemberAction(memberID: string): Promise<ClearQueueResult | FenceResult> {
+  async retryMemberAction(memberID: string): Promise<FenceResult> {
     const pending = this.pendingMemberActions.get(memberID);
     if (!pending || this.state.memberActions?.[memberID]?.state !== "uncertain") throw new Error("No uncertain member action to retry.");
     return this.performMemberAction(memberID,pending);
   }
-  private async performMemberAction(memberID: string, pending: {path:string;body:string;key?:string;kind:"clear"|"fence"}): Promise<ClearQueueResult | FenceResult> {
+  private async performMemberAction(memberID: string, pending: {path:string;body:string}): Promise<FenceResult> {
     this.patch({memberActions:{...this.state.memberActions,[memberID]:{state:"sending",message:"Applying member action…"}}});
     try {
-      const response = await this.transport.fetchJSON<ClearQueueResult | FenceResult>(pending.path,{method:"POST",
-        headers:{"Content-Type":"application/json",...(pending.key ? {"Idempotency-Key":pending.key} : {})},body:pending.body});
-      if (pending.kind === "clear") this.patch({clearResults:{...this.state.clearResults,[memberID]:response as ClearQueueResult}});
-      return response;
+      return await this.transport.fetchJSON<FenceResult>(pending.path,{method:"POST",headers:{"Content-Type":"application/json"},body:pending.body});
     } catch (error) {
-      if (error instanceof TransportResponseLostError) this.patch({memberActions:{...this.state.memberActions,[memberID]:{state:"uncertain",message:"Response lost. Retry only this exact action; a new clear could erase later arrivals."}}});
+      if (error instanceof TransportResponseLostError) this.patch({memberActions:{...this.state.memberActions,[memberID]:{state:"uncertain",message:"Response lost. Retry only this exact action."}}});
       throw error;
     } finally {
       if (this.state.memberActions?.[memberID]?.state !== "uncertain") {
@@ -272,12 +211,6 @@ export class RoomController {
       // The action result is definitive before any presentation refresh.
       void this.resynchronize("reconnecting");
     }
-  }
-
-  async refreshDeliveries(messageID: string): Promise<Delivery[]> {
-    const deliveries = await this.fetchDeliveries(messageID);
-    this.patch({deliveries: {...this.state.deliveries, [messageID]: deliveries}, deliveryNotice: "Delivery state refreshed.", deliveryNoticeMessageID:messageID});
-    return deliveries;
   }
 
   async createChannel(body: {name: string; description?: string}): Promise<void> {
@@ -337,6 +270,13 @@ export class RoomController {
       this.transport.cancelLater(this.refetchTimer);
       this.refetchTimer = undefined;
     }
+    // The fresh history carries current read state; the reopened stream
+    // replays any later change.
+    if (this.readStateTimer !== undefined) {
+      this.transport.cancelLater(this.readStateTimer);
+      this.readStateTimer = undefined;
+    }
+    this.readStatePending.clear();
     const generation = ++this.generation;
     this.source?.close();
     this.source = undefined;
@@ -344,14 +284,12 @@ export class RoomController {
     this.patch({connection, error: undefined});
     try {
       const snapshot = await this.transport.fetchJSON<RoomSnapshot>("/api/v1/snapshot");
-      if (!validLiveSnapshot(snapshot.live) || !Array.isArray(snapshot.members) || !snapshot.members.every(validLiveMember) ||
-        !Number.isSafeInteger(snapshot.send_wait_timeout_ms) || snapshot.send_wait_timeout_ms <= 0) throw new Error("The room snapshot uses an unsupported member or send-budget contract.");
+      if (!validLiveSnapshot(snapshot.live) || !Array.isArray(snapshot.members) || !snapshot.members.every(validLiveMember)) throw new Error("The room snapshot uses an unsupported member contract.");
       if (generation !== this.generation || this.stopped) return;
       const selectedChannelID = initialChannel(snapshot, this.state.selectedChannelID);
       const page = selectedChannelID
         ? await this.fetchHistory(selectedChannelID, snapshot.through_sequence)
         : {messages: [], has_more: false} satisfies MessagePage;
-      const deliveries = await this.fetchDeliveriesForMessages(page.messages);
       if (generation !== this.generation || this.stopped) return;
       if (channelRequest !== this.channelRequest) {
         // A user selection made while history was in flight owns the visible
@@ -361,8 +299,10 @@ export class RoomController {
         return;
       }
       this.durableCursor = snapshot.through_sequence;
-      this.patch({snapshot, live: snapshot.live, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page), deliveries});
+      this.presentedAcknowledgments.clear();
+      this.patch({snapshot, live: snapshot.live, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...historyState(page)});
       this.openEvents(generation, snapshot.through_sequence);
+      void this.refreshInbox();
     } catch (error) {
       if (generation !== this.generation || this.stopped) return;
       this.patch({connection: "disconnected", error: describeError(error)});
@@ -377,26 +317,6 @@ export class RoomController {
       limit: String(historyPageSize)
     });
     return await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
-  }
-
-  private async fetchDeliveriesForMessages(messages: Message[]): Promise<Record<string, Delivery[]>> {
-    const entries = await Promise.all(messages.map(async (message) => [message.id, await this.fetchDeliveries(message.id)] as const));
-    return Object.fromEntries(entries);
-  }
-
-  private async fetchDeliveries(messageID: string): Promise<Delivery[]> {
-    const deliveries: Delivery[] = [];
-    let after = 0;
-    do {
-      const query = new URLSearchParams({message_id: messageID, limit: "100"});
-      if (after > 0) query.set("after_creation_sequence", String(after));
-      const page = await this.transport.fetchJSON<DeliveryPage>(`/api/v1/deliveries?${query}`);
-      deliveries.push(...page.deliveries);
-      const next = page.next_after_creation_sequence ?? 0;
-      if (next > 0 && next <= after) throw new Error("Teamup returned an invalid delivery cursor.");
-      after = next;
-    } while (after > 0);
-    return deliveries.sort((left, right) => left.creation_sequence - right.creation_sequence);
   }
 
   private async performMessageSubmission(pending: {request: MessageCreateRequest; idempotencyKey: string}): Promise<MessageAdmissionResponse> {
@@ -424,28 +344,14 @@ export class RoomController {
     // never turn that successful mutation into an apparently failed send.
     this.pendingMessages.delete(channelID);
     const messages = this.state.selectedChannelID === channelID ? mergeMessages(this.state.messages,[response.message]) : this.state.messages;
-    this.patch({messages, submission:this.messageSubmission(this.state.selectedChannelID),
-      recipientResults:{...this.state.recipientResults,[response.message.id]:response.recipient_results}});
-    void this.fetchDeliveries(response.message.id).then((deliveries) => {
-      this.patch({deliveries: {...this.state.deliveries, [response.message.id]: deliveries}});
-    }).catch(() => {
-      // A durable invalidation/reconnect will refresh these rows. The caller
-      // may safely clear its draft because admission itself was confirmed.
-    });
+    this.patch({messages, submission:this.messageSubmission(this.state.selectedChannelID)});
     return response;
   }
 
   private messageSubmission(channelID?: string): RoomView["submission"] {
     const pending = this.pendingMessages.get(channelID ?? "");
-    return pending ? {state:pending.state,message:pending.state === "sending" ? "Waiting for message action receipts, not task completion…" :
+    return pending ? {state:pending.state,message:pending.state === "sending" ? "Sending the message…" :
       "The message may have been admitted. Retry only this exact request with its existing key. Sending again may duplicate."} : undefined;
-  }
-
-  private mergeDelivery(delivery: Delivery): void {
-    const current = this.state.deliveries[delivery.message_id] ?? [];
-    const merged = [...current.filter((item) => item.id !== delivery.id), delivery]
-      .sort((left, right) => left.creation_sequence - right.creation_sequence);
-    this.patch({deliveries: {...this.state.deliveries, [delivery.message_id]: merged}});
   }
 
   private openEvents(generation: number, cursor: number): void {
@@ -498,13 +404,17 @@ export class RoomController {
     source.addEventListener("durable.event", (event) => {
       if (!current() || !requireSnapshotFirst("durable.event")) return;
       try {
-        const document = parseEvent<{sequence: number}>(event);
+        const document = parseEvent<{sequence: number; event_type?: string; resource_type?: string; resource_id?: string}>(event);
         if (!Number.isSafeInteger(document.sequence) || document.sequence < this.durableCursor) throw new Error();
         // The durable stream is at-least-once. An equal sequence is the last
         // event observed again and has no new invalidation to apply.
         if (document.sequence === this.durableCursor) return;
         this.durableCursor = document.sequence;
-        this.scheduleAuthoritativeRefetch(generation);
+        // A read-state change names only its message; that
+        // message alone is read again, not the whole room.
+        if (document.event_type === "message.read_state.updated" && document.resource_type === "message" &&
+          typeof document.resource_id === "string" && document.resource_id.length > 0) this.scheduleReadStateRefetch(generation, document.resource_id);
+        else this.scheduleAuthoritativeRefetch(generation);
       } catch { this.recoverStream(generation, "The room sent an invalid durable event."); }
     });
     source.addEventListener("durable.cursor", (event) => {
@@ -548,6 +458,129 @@ export class RoomController {
     }, 50);
   }
 
+  private scheduleReadStateRefetch(generation: number, messageID: string): void {
+    this.readStatePending.add(messageID);
+    if (this.readStateTimer !== undefined || this.stopped) return;
+    this.readStateTimer = this.transport.later(() => {
+      this.readStateTimer = undefined;
+      if (generation !== this.generation || this.stopped) return;
+      const messageIDs = [...this.readStatePending];
+      this.readStatePending.clear();
+      for (const id of messageIDs) void this.refetchReadState(generation, id);
+    }, 50);
+  }
+
+  private async refetchReadState(generation: number, messageID: string): Promise<void> {
+    let message: Message | undefined;
+    try {
+      message = await this.transport.fetchJSON<Message>(`/api/v1/messages/${encodeURIComponent(messageID)}`);
+      if (typeof message !== "object" || message === null || message.id !== messageID) return;
+    } catch (error) {
+      // 404: the message was purged with its channel, so it is gone and is
+      // never read again. Any other failure waits for the next event or
+      // resynchronization; neither path retries on its own.
+      if (!(error instanceof HTTPError && error.status === 404)) return;
+    }
+    if (generation !== this.generation || this.stopped) return;
+    const found = message;
+    this.patch({messages: found ? this.state.messages.map((item) => item.id === messageID ? found : item) : this.state.messages.filter((item) => item.id !== messageID)});
+    const memberID = this.state.snapshot?.caller.member_id;
+    if (!found || (memberID && found.recipient_member_ids.includes(memberID))) void this.refreshInbox();
+  }
+
+  /** Reads the human's unread mailbox (passive). Overlapping calls coalesce into one more read. */
+  async refreshInbox(): Promise<void> {
+    const memberID = this.state.snapshot?.caller.member_id;
+    if (!memberID || this.stopped) return;
+    if (this.inboxReading) { this.inboxStale = true; return; }
+    this.inboxReading = true;
+    try {
+      do {
+        this.inboxStale = false;
+        const inbox = await this.readInbox(memberID);
+        if (this.stopped) return;
+        this.patch({inbox});
+      } while (this.inboxStale);
+    } catch {
+      // Badges are presentation; the next event or resynchronization reads again.
+    } finally { this.inboxReading = false; }
+  }
+
+  private async readInbox(memberID: string): Promise<InboxView> {
+    const inbox: InboxView = {unreadTotal: 0, unreadPriority: 0, unreadNotices: 0, byChannel: {}, notices: []};
+    let after = 0;
+    for (;;) {
+      const query = new URLSearchParams({after_sequence: String(after), limit: String(inboxPageSize)});
+      const page = await this.transport.fetchJSON<InboxPage>(`/api/v1/members/${encodeURIComponent(memberID)}/inbox?${query}`);
+      for (const message of page.messages) inbox.byChannel[message.channel_id] = (inbox.byChannel[message.channel_id] ?? 0) + 1;
+      inbox.notices.push(...page.notices);
+      inbox.unreadTotal = page.unread_total; inbox.unreadPriority = page.unread_priority; inbox.unreadNotices = page.unread_notices;
+      if (!page.has_more) return inbox;
+      if (!Number.isSafeInteger(page.next_after_sequence) || page.next_after_sequence <= after) throw new Error("Teamup returned an invalid inbox cursor.");
+      after = page.next_after_sequence;
+    }
+  }
+
+  /**
+   * Humans acknowledge on presentation (M9): the view passes the messages it
+   * rendered while the document was visible. Only the human's unread entries
+   * among the loaded messages of the open channel are acknowledged, so a
+   * message never paged in is never acknowledged. The request is passive.
+   */
+  async acknowledgePresented(messageIDs: string[]): Promise<void> {
+    const memberID = this.state.snapshot?.caller.member_id;
+    if (!memberID) return;
+    const loaded = new Map(this.state.messages.map((message) => [message.id, message]));
+    const ids = [...new Set(messageIDs)].filter((id) => {
+      const message = loaded.get(id);
+      return message !== undefined && message.channel_id === this.state.selectedChannelID && unreadFor(message, memberID) && !this.presentedAcknowledgments.has(id);
+    });
+    for (const id of ids) this.presentedAcknowledgments.add(id);
+    for (let index = 0; index < ids.length; index += acknowledgeBatchSize) {
+      try { await this.acknowledge(memberID, ids.slice(index, index + acknowledgeBatchSize)); }
+      catch { /* The entries stay unread; the next resynchronization presents them again. */ }
+    }
+  }
+
+  /**
+   * Dismissing a notice is an explicit human action: it records one
+   * use, then sends the passive acknowledgment. A refused use (the room may be
+   * draining) does not block the acknowledgment, which the room accepts as a
+   * finalizer.
+   */
+  async dismissNotice(noticeID: string): Promise<void> {
+    const memberID = this.state.snapshot?.caller.member_id;
+    if (!memberID) throw new Error("Only a human member can dismiss notices.");
+    if (this.state.noticeActions?.[noticeID]) return;
+    this.patch({noticeActions: {...this.state.noticeActions, [noticeID]: "Dismissing…"}});
+    try {
+      try { await this.transport.fetchJSON<void>("/api/v1/activity", {method: "POST"}); }
+      catch { /* see above */ }
+      await this.acknowledge(memberID, [noticeID]);
+    } finally {
+      const actions = {...this.state.noticeActions}; delete actions[noticeID];
+      this.patch({noticeActions: actions});
+    }
+  }
+
+  private async acknowledge(memberID: string, ids: string[]): Promise<AcknowledgeResponse> {
+    const response = await this.transport.fetchJSON<AcknowledgeResponse>(`/api/v1/members/${encodeURIComponent(memberID)}/inbox:acknowledge`, {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ids})
+    });
+    const items = new Map((Array.isArray(response?.items) ? response.items : []).map((item) => [item.id, item]));
+    const messages = this.state.messages.map((message) => {
+      const item = items.get(message.id);
+      if (!item || item.state === "not_found" || !Array.isArray(message.read_state)) return message;
+      return {...message, read_state: message.read_state.map((entry) => entry.member_id !== memberID ? entry : item.state === "acknowledged"
+        ? {member_id: memberID, state: "acknowledged" as const, acknowledged_at: item.acknowledged_at}
+        : {...entry, state: "closed" as const, closed_reason: item.closed_reason ?? entry.closed_reason})};
+    });
+    const inbox = this.state.inbox && {...this.state.inbox, notices: this.state.inbox.notices.filter((notice) => !items.has(notice.id))};
+    this.patch({messages, inbox});
+    void this.refreshInbox();
+    return response;
+  }
+
   private patch(patch: Partial<RoomView>): void {
     this.state = {...this.state, ...patch};
     this.state.submission = this.messageSubmission(this.state.selectedChannelID);
@@ -567,14 +600,4 @@ function historyState(page: MessagePage): Pick<RoomView, "messages" | "hasMore" 
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : "The project room is unavailable.";
-}
-
-function errorLatestDeliveryID(document: unknown): string | undefined {
-  if (typeof document !== "object" || document === null) return undefined;
-  const error = (document as {error?: unknown}).error;
-  if (typeof error !== "object" || error === null) return undefined;
-  const details = (error as {details?: unknown}).details;
-  if (typeof details !== "object" || details === null) return undefined;
-  const id = (details as {latest_delivery_id?: unknown}).latest_delivery_id;
-  return typeof id === "string" && id.length > 0 ? id : undefined;
 }

@@ -1,6 +1,7 @@
 import {describe, expect, it, vi} from "vitest";
+import {readReceipts} from "./composition";
 import {createBrowserTransport, HTTPError, RoomController, TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./state";
-import type {Delivery, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, RoomSnapshot} from "./types";
+import type {AcknowledgeResponse, InboxPage, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, RoomSnapshot} from "./types";
 
 class FakeSource implements EventSourceLike {
   onopen: (() => void) | null = null;
@@ -25,10 +26,14 @@ class FakeTransport implements RoomTransport {
   readonly timers: Array<{callback: () => void; cancelled: boolean; delay: number}> = [];
   responses: unknown[] = [];
   messageResponses: unknown[] = [];
-  redeliveryResponses: unknown[] = [];
   channelResponses: unknown[] = [];
-  deliveryPageResponses: unknown[] = [];
-  deliveriesByID = new Map<string, Delivery>();
+  // Mailbox routes answer from their own queues so the room's ordered
+  // snapshot/history responses stay as written. Empty queues fall back to an
+  // empty inbox, an all-acknowledged response and a recorded use.
+  inboxResponses: unknown[] = [];
+  messageReads = new Map<string, unknown[]>();
+  acknowledgeResponses: unknown[] = [];
+  activityResponses: unknown[] = [];
   async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
     this.requests.push(path);
     this.calls.push({path, init});
@@ -37,29 +42,26 @@ class FakeTransport implements RoomTransport {
       if (value instanceof Error) throw value;
       return value as T;
     }
-    if (path.startsWith("/api/v1/deliveries?") && (init?.method ?? "GET") === "GET") {
-      if (this.deliveryPageResponses.length > 0) {
-        const value = this.deliveryPageResponses.shift();
-        if (value instanceof Error) throw value;
-        return value as T;
-      }
-      return {deliveries: [], through_creation_sequence: 0, next_after_creation_sequence: null} as T;
+    const next = (queue: unknown[], fallback: () => unknown): T => {
+      const value = queue.length > 0 ? queue.shift() : fallback();
+      if (value instanceof Error) throw value;
+      return value as T;
+    };
+    if (/^\/api\/v1\/members\/[^/]+\/inbox\?/.test(path)) return next(this.inboxResponses, () => inbox());
+    if (/^\/api\/v1\/members\/[^/]+\/inbox:acknowledge$/.test(path)) {
+      return next(this.acknowledgeResponses, () => ({items: (JSON.parse(String(init?.body)) as {ids: string[]}).ids.map((id) => ({id, state: "acknowledged", acknowledged_at: "2026-01-01T00:00:09Z"}))}));
+    }
+    if (path === "/api/v1/activity") return next(this.activityResponses, () => undefined);
+    const messageRead = /^\/api\/v1\/messages\/([^/?]+)$/.exec(path);
+    if (messageRead && (init?.method ?? "GET") === "GET") {
+      const queue = this.messageReads.get(decodeURIComponent(messageRead[1]));
+      if (!queue || queue.length === 0) throw new Error("unexpected message read");
+      return next(queue, () => undefined);
     }
     if (path === "/api/v1/messages" && init?.method === "POST") {
       if (this.messageResponses.length === 0) throw new Error("unexpected message mutation");
       const value = this.messageResponses.shift();
       if (value instanceof Error) throw value;
-      return value as T;
-    }
-    if (/^\/api\/v1\/messages\/[^/]+\/deliveries$/.test(path) && init?.method === "POST") {
-      if (this.redeliveryResponses.length === 0) throw new Error("unexpected redelivery mutation");
-      const value = this.redeliveryResponses.shift();
-      if (value instanceof Error) throw value;
-      return value as T;
-    }
-    if (path.startsWith("/api/v1/deliveries/") && !path.includes(":")) {
-      const value = this.deliveriesByID.get(path.slice("/api/v1/deliveries/".length));
-      if (!value) throw new Error("unexpected delivery lookup");
       return value as T;
     }
     if (this.responses.length === 0) throw new Error("unexpected fetch");
@@ -83,7 +85,7 @@ class FakeTransport implements RoomTransport {
 
 const live = (state = "ready"): LiveSnapshot => ({members: [], runtime: {state, idle_grace_active: false}});
 const snapshot = (through: number, liveState = "ready"): RoomSnapshot => ({
-  project: {project_id: "prj_test"}, send_wait_timeout_ms:20000, through_sequence: through,
+  project: {project_id: "prj_test"}, through_sequence: through,
   members: [{id: "mem_human", kind: "human", display_name: "Boss", membership:"active", authority_epoch:1, status:"online", delivery_paused:false, reason:null, observed_at:null, last_online_at:null, control_mode:null, revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
   channels: [
     {id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"},
@@ -94,6 +96,7 @@ const page = (sequence: number, hasMore = false, next?: number): MessagePage => 
   messages: [{id: `msg_${sequence}`, accepted_sequence: sequence, sender_member_id: "mem_human", channel_id: "chn_global", recipient_member_ids: [], content: {format: "text/plain", text: String(sequence)}, priority: "normal", created_at: "2026-01-01T00:00:00Z"}],
   has_more: hasMore, next_at_or_before_sequence: next
 });
+const inbox = (patch: Partial<InboxPage> = {}): InboxPage => ({messages: [], notices: [], has_more: false, next_after_sequence: 0, unread_total: 0, unread_priority: 0, unread_notices: 0, ...patch});
 const settle = async () => { for (let index = 0; index < 12; index++) await Promise.resolve(); };
 
 function deferred<T>() {
@@ -112,8 +115,8 @@ describe("RoomController synchronization", () => {
     expect(transport.requests).toEqual([
       "/api/v1/snapshot",
       "/api/v1/messages?channel_id=chn_global&at_or_before_sequence=9&limit=40",
-      "/api/v1/deliveries?message_id=msg_8&limit=100",
-      "/api/v1/events?after_sequence=9"
+      "/api/v1/events?after_sequence=9",
+      "/api/v1/members/mem_human/inbox?after_sequence=0&limit=100"
     ]);
     expect(controller.current().connection).toBe("connecting");
     transport.sources[0].onopen?.();
@@ -264,7 +267,7 @@ describe("message admission", () => {
   };
   const admitted = (): MessageAdmissionResponse => ({
     message: {id: "msg_new", accepted_sequence: 3, sender_member_id: "mem_human", channel_id: "chn_global", recipient_member_ids: ["mem_human", "mem_agent"], content: {format: "text/plain", text: "mixed recipients"}, priority: "priority", created_at: "2026-01-01T00:00:00Z"},
-    recipient_results: [], idempotency_replayed: false
+    idempotency_replayed: false
   });
 
   it("posts one mixed-recipient body with a fresh idempotency key", async () => {
@@ -409,35 +412,6 @@ describe("room administration synchronization", () => {
   });
 });
 
-describe("redelivery", () => {
-  it("resolves a 409 race to the server-named latest successor", async () => {
-    const predecessor: Delivery = {id: "del_failed", creation_sequence: 1, message_id: "msg_1", recipient_member_id: "mem_agent", priority:"normal", reason:null, state: "failed", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"};
-    const successor: Delivery = {...predecessor, id: "del_successor", creation_sequence: 2, predecessor_delivery_id: predecessor.id, state: "pending"};
-    const message: Message = {id: "msg_1", accepted_sequence: 1, sender_member_id: "mem_human", channel_id: "chn_global", recipient_member_ids: ["mem_agent"], content: {format: "text/plain", text: "work"}, priority: "normal", created_at: "2026-01-01T00:00:00Z"};
-    const transport = new FakeTransport();
-    transport.redeliveryResponses = [new HTTPError(409, {error: {code: "delivery_not_latest", message: "lost race", details: {latest_delivery_id: successor.id}}})];
-    transport.deliveriesByID.set(successor.id, successor);
-    const controller = new RoomController(transport);
-    const result = await controller.redeliver(message, predecessor, "normal");
-    expect(result).toEqual({delivery: successor, raced: true});
-    expect(controller.current().deliveries.msg_1).toEqual([successor]);
-    expect(controller.current().deliveryNotice).toContain("already created");
-  });
-
-  it("never automatically resubmits after response loss and supports an authoritative refresh", async () => {
-    const predecessor: Delivery = {id: "del_failed", creation_sequence: 1, message_id: "msg_1", recipient_member_id: "mem_agent", priority:"normal", reason:null, state: "failed", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"};
-    const message: Message = {id: "msg_1", accepted_sequence: 1, sender_member_id: "mem_human", channel_id: "chn_global", recipient_member_ids: ["mem_agent"], content: {format: "text/plain", text: "work"}, priority: "normal", created_at: "2026-01-01T00:00:00Z"};
-    const transport = new FakeTransport();
-    transport.redeliveryResponses = [new TransportResponseLostError()];
-    transport.deliveryPageResponses = [{deliveries: [predecessor], through_creation_sequence: 1, next_after_creation_sequence: null}];
-    const controller = new RoomController(transport);
-    await expect(controller.redeliver(message, predecessor, "normal")).rejects.toBeInstanceOf(TransportResponseLostError);
-    expect(transport.calls.filter((item) => item.init?.method === "POST")).toHaveLength(1);
-    expect(await controller.refreshDeliveries(message.id)).toEqual([predecessor]);
-    expect(transport.calls.filter((item) => item.init?.method === "POST")).toHaveLength(1);
-  });
-});
-
 describe("browser transport", () => {
   it("retains CSRF only in memory and injects it only for mutations", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(`{"ok":true}`, {
@@ -501,7 +475,7 @@ describe("canonical member updates and view-scoped submission",()=>{
     const transport=new FakeTransport();transport.responses=[snapshot(2),page(1),{messages:[],has_more:false}];
     const pending=deferred<MessageAdmissionResponse>();
     const request:MessageCreateRequest={channel_id:"chn_global",recipient_member_ids:["mem_agent"],priority:"normal",content:{format:"text/plain",text:"old view"},reply_to_message_id:null,selector_provenance:null};
-    const response:MessageAdmissionResponse={message:{id:"msg_oldview",accepted_sequence:3,sender_member_id:"mem_human",channel_id:"chn_global",recipient_member_ids:["mem_agent"],priority:"normal",content:request.content,created_at:"2026-01-01T00:00:00Z"},recipient_results:[],idempotency_replayed:false};
+    const response:MessageAdmissionResponse={message:{id:"msg_oldview",accepted_sequence:3,sender_member_id:"mem_human",channel_id:"chn_global",recipient_member_ids:["mem_agent"],priority:"normal",content:request.content,created_at:"2026-01-01T00:00:00Z"},idempotency_replayed:false};
     transport.messageResponses=[pending.promise,{...response,message:{...response.message,id:"msg_newview",channel_id:"chn_build"}}];
     const controller=new RoomController(transport);await controller.start();
     const original=controller.submitMessage(request);
@@ -512,7 +486,6 @@ describe("canonical member updates and view-scoped submission",()=>{
     pending.resolve(response);await original;
     expect(controller.current().selectedChannelID).toBe("chn_build");
     expect(controller.current().messages.map(m=>m.id)).toEqual(["msg_newview"]);
-    expect(controller.current().recipientResults?.msg_oldview).toEqual([]);
     transport.responses.push({messages:[],has_more:false});
     await controller.selectChannel("chn_global");
     expect(controller.current().submission).toBeUndefined();
@@ -520,7 +493,7 @@ describe("canonical member updates and view-scoped submission",()=>{
   it("retains an uncertain original key/body across navigation and reconnect",async()=>{
     const transport=new FakeTransport();transport.responses=[snapshot(2),page(1),{messages:[],has_more:false},{messages:[],has_more:false}];
     const request:MessageCreateRequest={channel_id:"chn_global",recipient_member_ids:["mem_agent"],priority:"priority",content:{format:"text/plain",text:"retained"},reply_to_message_id:null,selector_provenance:null};
-    transport.messageResponses=[new TransportResponseLostError(),{message:{id:"msg_exact",accepted_sequence:3,sender_member_id:"mem_human",channel_id:"chn_global",recipient_member_ids:["mem_agent"],priority:"priority",content:request.content,created_at:"2026-01-01T00:00:00Z"},recipient_results:[],idempotency_replayed:true}];
+    transport.messageResponses=[new TransportResponseLostError(),{message:{id:"msg_exact",accepted_sequence:3,sender_member_id:"mem_human",channel_id:"chn_global",recipient_member_ids:["mem_agent"],priority:"priority",content:request.content,created_at:"2026-01-01T00:00:00Z"},idempotency_replayed:true}];
     const controller=new RoomController(transport);await controller.start();
     await expect(controller.submitMessage(request)).rejects.toBeInstanceOf(TransportResponseLostError);
     await controller.selectChannel("chn_build");
@@ -536,7 +509,7 @@ describe("canonical member updates and view-scoped submission",()=>{
     const transport=new FakeTransport();transport.responses=[snapshot(2),page(1),{messages:[],has_more:false}];
     const pending=deferred<MessageAdmissionResponse>();
     const request:MessageCreateRequest={channel_id:"chn_global",recipient_member_ids:["mem_agent"],priority:"normal",content:{format:"text/plain",text:"late loss"},reply_to_message_id:null,selector_provenance:null};
-    const response:MessageAdmissionResponse={message:{id:"msg_lateloss",accepted_sequence:3,sender_member_id:"mem_human",channel_id:"chn_global",recipient_member_ids:["mem_agent"],priority:"normal",content:request.content,created_at:"2026-01-01T00:00:00Z"},recipient_results:[],idempotency_replayed:true};
+    const response:MessageAdmissionResponse={message:{id:"msg_lateloss",accepted_sequence:3,sender_member_id:"mem_human",channel_id:"chn_global",recipient_member_ids:["mem_agent"],priority:"normal",content:request.content,created_at:"2026-01-01T00:00:00Z"},idempotency_replayed:true};
     transport.messageResponses=[pending.promise,response];
     const controller=new RoomController(transport);await controller.start();
     const original=controller.submitMessage(request);
@@ -553,55 +526,13 @@ describe("canonical member updates and view-scoped submission",()=>{
     expect(posts[1].init?.body).toBe(posts[0].init?.body);
     expect(new Headers(posts[1].init?.headers).get("Idempotency-Key")).toBe(new Headers(posts[0].init?.headers).get("Idempotency-Key"));
   });
-  it("does not hold confirmed admission behind a later presentation read",async()=>{
-    const transport=new FakeTransport();transport.responses=[snapshot(2),page(1)];
-    const controller=new RoomController(transport);await controller.start();
-    const presentation=deferred<unknown>();
-    transport.deliveryPageResponses=[presentation.promise];
-    const request:MessageCreateRequest={channel_id:"chn_global",recipient_member_ids:["mem_agent"],priority:"normal",content:{format:"text/plain",text:"confirmed"},reply_to_message_id:null,selector_provenance:null};
-    transport.messageResponses=[{message:{id:"msg_confirmed",accepted_sequence:3,sender_member_id:"mem_human",channel_id:"chn_global",recipient_member_ids:["mem_agent"],priority:"normal",content:request.content,created_at:"2026-01-01T00:00:00Z"},recipient_results:[],idempotency_replayed:false}];
-    const result=await controller.submitMessage(request);
-    expect(result.message.id).toBe("msg_confirmed");
-    expect(controller.current().submission).toBeUndefined();
-    presentation.resolve({deliveries:[],through_creation_sequence:0,next_after_creation_sequence:null});
-    await settle();
-  });
 });
 
-describe("retained exact redelivery and queue actions",()=>{
-  it("retries an uncertain redelivery with the original priority body/key",async()=>{
-    const delivery:Delivery={id:"del_old",creation_sequence:1,message_id:"msg_1",recipient_member_id:"mem_agent",priority:"normal",reason:null,state:"failed",revision:1,created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-01T00:00:00Z"};
-    const message:Message={id:"msg_1",accepted_sequence:1,sender_member_id:"mem_human",channel_id:"chn_global",recipient_member_ids:["mem_agent"],priority:"normal",content:{format:"text/plain",text:"work"},created_at:"2026-01-01T00:00:00Z"};
-    const transport=new FakeTransport();transport.redeliveryResponses=[new TransportResponseLostError(),{delivery:{...delivery,id:"del_new",priority:"priority",state:"pending"},idempotency_replayed:true}];
-    const controller=new RoomController(transport);
-    await expect(controller.redeliver(message,delivery,"priority")).rejects.toBeInstanceOf(TransportResponseLostError);
-    expect(controller.current().redeliverySubmissions?.del_old?.state).toBe("uncertain");
-    await expect(controller.redeliver(message,delivery,"normal")).rejects.toThrow("exact redelivery");
-    await controller.retryRedelivery(delivery.id);
-    const posts=transport.calls.filter(c=>c.init?.method==="POST");
-    expect(posts).toHaveLength(2);expect(posts[1].init?.body).toBe(posts[0].init?.body);
-    expect(JSON.parse(String(posts[0].init?.body))).toEqual({recipient_member_id:"mem_agent",predecessor_delivery_id:"del_old",priority:"priority"});
-    expect(new Headers(posts[1].init?.headers).get("Idempotency-Key")).toBe(new Headers(posts[0].init?.headers).get("Idempotency-Key"));
-  });
-  it("preserves the original clear selection across response loss and new arrivals",async()=>{
-    const transport=new FakeTransport();
-    const result={member_id:"mem_agent",cancelled_delivery_ids:["del_old"],cancelled_count:1,excluded_executing_count:2,idempotency_replayed:true};
-    transport.responses=[new TransportResponseLostError(),snapshot(2),page(1),result,snapshot(3),page(2)];
-    const controller=new RoomController(transport);
-    await expect(controller.clearQueue("mem_agent")).rejects.toBeInstanceOf(TransportResponseLostError);
-    await settle();
-    expect(controller.current().memberActions?.mem_agent?.state).toBe("uncertain");
-    await expect(controller.clearQueue("mem_agent")).rejects.toThrow("existing member action");
-    expect(await controller.retryMemberAction("mem_agent")).toEqual(result);
-    const posts=transport.calls.filter(c=>c.init?.method==="POST");
-    expect(posts).toHaveLength(2);expect(posts[1].init?.body).toBe("{}");expect(posts[1].init?.body).toBe(posts[0].init?.body);
-    expect(new Headers(posts[1].init?.headers).get("Idempotency-Key")).toBe(new Headers(posts[0].init?.headers).get("Idempotency-Key"));
-    expect(controller.current().clearResults?.mem_agent).toEqual(result);
-  });
+describe("managed-worker delivery fence",()=>{
   it("uses BYOC fence revision/token and never routes managed Pause through raw core fences",async()=>{
     const transport=new FakeTransport();
     const room=snapshot(2);room.members.push({...room.members[0],id:"mem_agent",kind:"agent",status:"busy",delivery_paused:false,control_mode:"byoc"});
-    transport.responses=[room,page(1),{member_id:"mem_agent",state:"released",revision:3},{fence:{member_id:"mem_agent",state:"fenced",revision:4,operation_token:"new-pause"},cancelled_deliveries:1,replayed:false},room,page(1)];
+    transport.responses=[room,page(1),{member_id:"mem_agent",state:"released",revision:3},{fence:{member_id:"mem_agent",state:"fenced",revision:4,operation_token:"new-pause"},replayed:false},room,page(1)];
     const controller=new RoomController(transport);await controller.start();
     await controller.setBYOCPause("mem_agent",true);
     const post=transport.calls.find(c=>c.path.endsWith(":fence-deliveries"))!;
@@ -611,5 +542,117 @@ describe("retained exact redelivery and queue actions",()=>{
     controller.current().snapshot!.members[1].control_mode="managed";
     await expect(controller.setBYOCPause("mem_agent",false)).rejects.toThrow("operator BYOC");
     expect(transport.calls.filter(c=>c.init?.method==="POST")).toHaveLength(1);
+  });
+});
+
+describe("mailbox read state, badges and presentation acknowledgment",()=>{
+  const at="2026-01-01T00:00:00Z";
+  const tracked=(id:string,sequence:number,states:Array<[string,"unread"|"acknowledged"|"closed"]>,channel="chn_global"):Message=>({id,accepted_sequence:sequence,sender_member_id:"mem_agent",channel_id:channel,
+    recipient_member_ids:states.map(([member])=>member),content:{format:"text/plain",text:id},priority:"normal",created_at:at,
+    read_state:states.map(([member_id,state])=>state==="acknowledged"?{member_id,state,acknowledged_at:at}:state==="closed"?{member_id,state,closed_reason:"recipient_dismissed" as const,closed_at:at}:{member_id,state})});
+  const history=(...messages:Message[]):MessagePage=>({messages,has_more:false});
+  const readUpdate=(sequence:number,id:string)=>({sequence,event_type:"message.read_state.updated",committed_at:at,actor_role:"agent",resource_type:"message",resource_id:id});
+  const readers=(controller:RoomController,id:string)=>readReceipts(controller.current().messages.find(m=>m.id===id)!).readers.map(item=>item.member_id);
+  const posts=(transport:FakeTransport,suffix:string)=>transport.calls.filter(c=>c.init?.method==="POST"&&c.path.endsWith(suffix));
+
+  it("updates the displayed readers after re-fetching the message an acknowledgment event names, coalescing a burst",async()=>{
+    const transport=new FakeTransport();
+    transport.responses=[snapshot(2),history(tracked("msg_1",2,[["mem_agent","unread"],["mem_peer","unread"]]))];
+    transport.messageReads.set("msg_1",[tracked("msg_1",2,[["mem_agent","acknowledged"],["mem_peer","acknowledged"]])]);
+    const controller=new RoomController(transport);await controller.start();
+    const source=transport.sources[0];source.emit("live.snapshot",live());
+    expect(readers(controller,"msg_1")).toEqual([]);
+    source.emit("durable.event",readUpdate(3,"msg_1"));
+    source.emit("durable.event",readUpdate(4,"msg_1"));
+    expect(transport.timers).toHaveLength(1);
+    transport.runTimer(0);await settle();
+    expect(transport.requests.filter(r=>r==="/api/v1/messages/msg_1")).toHaveLength(1);
+    expect(transport.requests.filter(r=>r==="/api/v1/snapshot")).toHaveLength(1);
+    expect(readers(controller,"msg_1")).toEqual(["mem_agent","mem_peer"]);
+  });
+
+  it("shows the current read state after a reconnect",async()=>{
+    const transport=new FakeTransport();
+    transport.responses=[snapshot(2),history(tracked("msg_1",2,[["mem_agent","unread"],["mem_peer","unread"]])),
+      snapshot(5),history(tracked("msg_1",2,[["mem_agent","acknowledged"],["mem_peer","closed"]]))];
+    const controller=new RoomController(transport);await controller.start();
+    transport.sources[0].emit("live.snapshot",live());
+    transport.sources[0].onerror?.();
+    transport.runTimer(0);await settle();
+    expect(transport.requests).toContain("/api/v1/events?after_sequence=5");
+    expect(readers(controller,"msg_1")).toEqual(["mem_agent"]);
+    expect(readReceipts(controller.current().messages[0]).closed.map(item=>item.member_id)).toEqual(["mem_peer"]);
+  });
+
+  it("treats a message purged before its re-fetch as gone and never retries it",async()=>{
+    const transport=new FakeTransport();
+    transport.responses=[snapshot(2),history(tracked("msg_gone",1,[["mem_agent","unread"]]),tracked("msg_kept",2,[["mem_agent","unread"]]))];
+    transport.messageReads.set("msg_gone",[new HTTPError(404,{error:{code:"not_found",message:"resource was not found",details:{}}})]);
+    const controller=new RoomController(transport);await controller.start();
+    transport.sources[0].emit("live.snapshot",live());
+    transport.sources[0].emit("durable.event",readUpdate(3,"msg_gone"));
+    transport.runTimer(0);await settle();await settle();
+    expect(controller.current().messages.map(m=>m.id)).toEqual(["msg_kept"]);
+    expect(controller.current().connection).toBe("connected");
+    expect(transport.requests.filter(r=>r==="/api/v1/messages/msg_gone")).toHaveLength(1);
+    expect(transport.timers).toHaveLength(1);
+    expect(transport.requests.filter(r=>r==="/api/v1/snapshot")).toHaveLength(1);
+  });
+
+  it("shows unread badges from the human's inbox and lists its notices",async()=>{
+    const transport=new FakeTransport();
+    const notice={id:"ntc_1",sequence:4,kind:"delivery_closed" as const,created_at:at,state:"unread" as const,body:{message_id:"msg_x",channel_id:"chn_old",channel_name:"old",
+      recipient_member_id:"mem_agent",recipient_label:"Worker",closed_reason:"channel_deleted" as const,excerpt:"hello",excerpt_of_bytes:5}};
+    transport.responses=[snapshot(5),history()];
+    transport.inboxResponses=[inbox({messages:[tracked("msg_2",2,[["mem_human","unread"]]),tracked("msg_3",3,[["mem_human","unread"]],"chn_build")],has_more:true,next_after_sequence:3,unread_total:4,unread_notices:1}),
+      inbox({messages:[tracked("msg_5",5,[["mem_human","unread"]],"chn_build")],notices:[notice],next_after_sequence:5,unread_total:4,unread_notices:1})];
+    const controller=new RoomController(transport);await controller.start();await settle();
+    expect(transport.requests.filter(r=>r.includes("/inbox?"))).toEqual(["/api/v1/members/mem_human/inbox?after_sequence=0&limit=100","/api/v1/members/mem_human/inbox?after_sequence=3&limit=100"]);
+    expect(controller.current().inbox).toEqual({unreadTotal:4,unreadPriority:0,unreadNotices:1,byChannel:{chn_global:1,chn_build:2},notices:[notice]});
+  });
+
+  it("acknowledges only presented unread entries of the open channel, in batches of at most 100, without recording a use",async()=>{
+    const transport=new FakeTransport();
+    const loaded=Array.from({length:150},(_,index)=>tracked(`msg_${index+10}`,index+10,[["mem_human","unread"],["mem_agent","unread"]]));
+    transport.responses=[snapshot(200),{messages:[tracked("msg_read",1,[["mem_human","acknowledged"]]),tracked("msg_other",2,[["mem_agent","unread"]]),{...tracked("msg_old",3,[["mem_human","unread"]]),read_state:null},...loaded],has_more:true,next_at_or_before_sequence:0}];
+    const controller=new RoomController(transport);await controller.start();
+    await controller.acknowledgePresented(["msg_10","msg_paged_out","msg_read","msg_other","msg_old"]);
+    expect(posts(transport,"/inbox:acknowledge").map(c=>JSON.parse(String(c.init?.body)))).toEqual([{ids:["msg_10"]}]);
+    expect(posts(transport,"/inbox:acknowledge")[0].path).toBe("/api/v1/members/mem_human/inbox:acknowledge");
+    expect(readers(controller,"msg_10")).toEqual(["mem_human"]);
+    await controller.acknowledgePresented(controller.current().messages.map(m=>m.id));
+    const batches=posts(transport,"/inbox:acknowledge").slice(1).map(c=>(JSON.parse(String(c.init?.body)) as {ids:string[]}).ids);
+    expect(batches.map(ids=>ids.length)).toEqual([100,49]);
+    expect(batches.flat()).toEqual(loaded.slice(1).map(m=>m.id));
+    await controller.acknowledgePresented(controller.current().messages.map(m=>m.id));
+    expect(posts(transport,"/inbox:acknowledge")).toHaveLength(3);
+    expect(posts(transport,"/activity")).toHaveLength(0);
+  });
+
+  it("never acknowledges a message of another channel or one that was not loaded",async()=>{
+    const transport=new FakeTransport();
+    transport.responses=[snapshot(3),history(tracked("msg_1",1,[["mem_human","unread"]]))];
+    transport.inboxResponses=[inbox({messages:[tracked("msg_1",1,[["mem_human","unread"]]),tracked("msg_2",2,[["mem_human","unread"]],"chn_build")],unread_total:2})];
+    const controller=new RoomController(transport);await controller.start();await settle();
+    await controller.acknowledgePresented(["msg_2"]);
+    expect(posts(transport,"/inbox:acknowledge")).toHaveLength(0);
+  });
+
+  it("dismisses a notice by recording one use, then acknowledging passively, even when the use is refused",async()=>{
+    const transport=new FakeTransport();
+    const notice=(id:string)=>({id,sequence:4,kind:"delivery_closed" as const,created_at:at,state:"unread" as const,body:{message_id:"msg_x",channel_id:"chn_old",channel_name:"old",
+      recipient_member_id:"mem_agent",recipient_label:"Worker",closed_reason:"recipient_dismissed" as const,excerpt:"hi",excerpt_of_bytes:2}});
+    transport.responses=[snapshot(5),history()];
+    transport.inboxResponses=[inbox({notices:[notice("ntc_1"),notice("ntc_2")],unread_total:2,unread_notices:2}),inbox({notices:[notice("ntc_2")],unread_total:1,unread_notices:1})];
+    transport.activityResponses=[undefined,new HTTPError(503,{error:{code:"not_admitted_draining",message:"draining",details:{}}})];
+    const controller=new RoomController(transport);await controller.start();await settle();
+    await controller.dismissNotice("ntc_1");
+    const mutations=transport.calls.filter(c=>c.init?.method==="POST").map(c=>[c.path,c.init?.body]);
+    expect(mutations).toEqual([["/api/v1/activity",undefined],["/api/v1/members/mem_human/inbox:acknowledge",JSON.stringify({ids:["ntc_1"]})]]);
+    await settle();
+    expect(controller.current().inbox?.notices.map(n=>n.id)).toEqual(["ntc_2"]);
+    await controller.dismissNotice("ntc_2");
+    expect(transport.calls.filter(c=>c.init?.method==="POST").map(c=>c.path).slice(2)).toEqual(["/api/v1/activity","/api/v1/members/mem_human/inbox:acknowledge"]);
+    expect(controller.current().noticeActions).toEqual({});
   });
 });

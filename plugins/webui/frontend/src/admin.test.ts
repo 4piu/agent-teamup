@@ -7,7 +7,7 @@ const owner: Member = {id: "mem_owner", kind: "human", display_name: "Owner", me
 const coordinator: Member = {id: "mem_coord", kind: "agent", display_name: "Coordinator", membership:"active", authority_epoch:1, status:"idle", delivery_paused:false, reason:null, observed_at:now, last_online_at:now, control_mode:"byoc", profile: "coordinator", revision: 3, created_at: now, updated_at: now};
 const worker: Member = {...coordinator, id: "mem_worker", display_name: "Worker", profile: "worker"};
 const channel: Channel = {id: "chn_build", name: "build", description: "old", global: false, status: "active", revision: 7, created_at: now, updated_at: now};
-const snapshot = (caller: RoomSnapshot["caller"]): RoomSnapshot => ({project: {project_id: "prj_test"}, send_wait_timeout_ms:20000, through_sequence: 1, members: [owner, coordinator, worker], channels: [channel], cohorts: [], instructions: [], caller, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}});
+const snapshot = (caller: RoomSnapshot["caller"]): RoomSnapshot => ({project: {project_id: "prj_test"}, through_sequence: 1, members: [owner, coordinator, worker], channels: [channel], cohorts: [], instructions: [], caller, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}});
 
 describe("room administration", () => {
   it("keeps coordinator authority room-only and owner authority explicit", () => {
