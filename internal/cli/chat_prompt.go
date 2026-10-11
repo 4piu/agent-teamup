@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 )
 
 func requireChatInputs(options chatOptions) error {
@@ -35,20 +34,6 @@ func defaultPriority(options chatOptions) string {
 		return value
 	}
 	return "normal"
-}
-
-func (client *chatAPIClient) resolveSendTimeout(ctx context.Context, handle string) error {
-	snapshot, err := client.getObject(ctx, "/v1/snapshot", handle)
-	if err != nil {
-		return err
-	}
-	budget, ok := numberInt64(snapshot["send_wait_timeout_ms"])
-	// Converting an invalid or overflowing duration must not shorten the server's budget.
-	if !ok || budget <= 0 || budget > int64((time.Duration(1<<63-1)-chatRequestTimeout)/time.Millisecond) {
-		return errors.New("local API snapshot has an invalid send_wait_timeout_ms")
-	}
-	client.sendTimeout = time.Duration(budget)*time.Millisecond + chatRequestTimeout
-	return nil
 }
 
 func (client *chatAPIClient) prepareChat(ctx context.Context, options *chatOptions, session chatSession, input io.Reader, output io.Writer, interactive bool) error {

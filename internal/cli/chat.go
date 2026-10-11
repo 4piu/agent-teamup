@@ -32,8 +32,7 @@ type chatOptions struct {
 }
 
 type chatAPIClient struct {
-	http        *http.Client
-	sendTimeout time.Duration
+	http *http.Client
 	// intent is sent as Teamup-Intent on every request: use for a human's
 	// command that changes the room, passive for reads, status reports and
 	// every watch connection.

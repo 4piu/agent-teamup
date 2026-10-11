@@ -260,9 +260,6 @@ func (client *chatAPIClient) acknowledge(ctx context.Context, messageID string, 
 }
 
 func (client *chatAPIClient) send(ctx context.Context, options chatOptions, session chatSession, stdin io.Reader) (map[string]any, error) {
-	if err := client.resolveSendTimeout(ctx, session.Handle); err != nil {
-		return nil, err
-	}
 	text, err := readSendText(options, stdin)
 	if err != nil {
 		return nil, err

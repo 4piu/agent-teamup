@@ -433,9 +433,6 @@ type recordingTransport struct {
 }
 
 func (transport *recordingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	if request.Method == http.MethodGet && request.URL.Path == "/v1/snapshot" {
-		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"send_wait_timeout_ms":20000}`))}, nil
-	}
 	transport.calls++
 	transport.keys = append(transport.keys, request.Header.Get("Idempotency-Key"))
 	body, _ := io.ReadAll(request.Body)

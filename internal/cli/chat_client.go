@@ -64,14 +64,9 @@ func (client *chatAPIClient) request(ctx context.Context, method, path string, b
 	requestCtx := ctx
 	var cancel context.CancelFunc
 	if method != http.MethodGet || path != "/v1/events" && !strings.HasPrefix(path, "/v1/events?") {
-		timeout := chatRequestTimeout
-		if method == http.MethodPost && path == "/v1/messages" {
-			if client.sendTimeout <= 0 {
-				return nil, nil, errors.New("send timeout has not been resolved from the room snapshot")
-			}
-			timeout = client.sendTimeout
-		}
-		requestCtx, cancel = context.WithTimeout(ctx, timeout)
+		// Send returns at admission (P2 mailbox), so it shares the ordinary
+		// request bound.
+		requestCtx, cancel = context.WithTimeout(ctx, chatRequestTimeout)
 		defer cancel()
 	}
 	request, err := http.NewRequestWithContext(requestCtx, method, "http://teamup.local"+path, bytes.NewReader(body))

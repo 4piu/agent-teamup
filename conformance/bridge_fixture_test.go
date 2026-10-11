@@ -226,7 +226,7 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 		for _, path := range []string{
 			"/v1/project", "/v1/snapshot", "/v1/members", "/v1/members/" + humanID,
 			"/v1/channels", "/v1/channels/" + channelID, "/v1/channels/" + channelID + "/cohort",
-			"/v1/channels/" + channelID + "/instructions", "/v1/messages", "/v1/deliveries",
+			"/v1/channels/" + channelID + "/instructions", "/v1/messages",
 		} {
 			got := all.request(externalWireRequest{Method: http.MethodGet, Path: path}).Status
 			if got != http.StatusOK && !(strings.HasSuffix(path, "/instructions") && got == http.StatusNotFound) {

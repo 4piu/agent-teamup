@@ -21,7 +21,7 @@ func chatTestResponse(body string) *http.Response {
 	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}
 }
 
-func TestSendUsesEffectiveRoomBudgetAndOriginalReplayBody(t *testing.T) {
+func TestSendUsesRequestBoundAndOriginalReplayBody(t *testing.T) {
 	options, err := parseChat([]string{"send", "--channel", "chn_x", "--to", "mem_x", "--to", "mem_h", "--text", "Hello", "--priority", "priority", "--idempotency-key", "original-key"})
 	if err != nil {
 		t.Fatal(err)
@@ -30,11 +30,11 @@ func TestSendUsesEffectiveRoomBudgetAndOriginalReplayBody(t *testing.T) {
 	var original []byte
 	client := &chatAPIClient{http: &http.Client{Transport: chatTestTransport(func(request *http.Request) (*http.Response, error) {
 		if request.URL.Path == "/v1/snapshot" {
-			return chatTestResponse(`{"send_wait_timeout_ms":45000}`), nil
+			t.Error("send read the snapshot for a removed send budget")
 		}
 		requests++
 		deadline, ok := request.Context().Deadline()
-		if !ok || time.Until(deadline) < 54*time.Second || time.Until(deadline) > 55*time.Second {
+		if !ok || time.Until(deadline) < chatRequestTimeout-time.Second || time.Until(deadline) > chatRequestTimeout {
 			t.Errorf("send deadline=%s", time.Until(deadline))
 		}
 		if request.Header.Get("Idempotency-Key") != "original-key" {
@@ -63,27 +63,9 @@ func TestSendUsesEffectiveRoomBudgetAndOriginalReplayBody(t *testing.T) {
 	}
 }
 
-func TestSendRejectsMissingInvalidOrOverflowingBudgetBeforeAdmission(t *testing.T) {
-	for _, snapshot := range []string{`{}`, `{"send_wait_timeout_ms":0}`, `{"send_wait_timeout_ms":-1}`, `{"send_wait_timeout_ms":1.5}`, `{"send_wait_timeout_ms":9223372036854775807}`} {
-		client := &chatAPIClient{http: &http.Client{Transport: chatTestTransport(func(request *http.Request) (*http.Response, error) {
-			if request.Method != http.MethodGet {
-				t.Error("invalid budget admitted a message")
-			}
-			return chatTestResponse(snapshot), nil
-		})}}
-		options, _ := parseChat([]string{"send", "--channel", "chn_x", "--to", "mem_x", "--text", "hello"})
-		if _, err := client.send(context.Background(), options, chatSession{Handle: "private"}, strings.NewReader("")); err == nil {
-			t.Errorf("accepted budget %s", snapshot)
-		}
-	}
-}
-
 func TestLostSendResponsePreservesGeneratedKeyForHumanRecovery(t *testing.T) {
 	var key string
 	client := &chatAPIClient{http: &http.Client{Transport: chatTestTransport(func(request *http.Request) (*http.Response, error) {
-		if request.URL.Path == "/v1/snapshot" {
-			return chatTestResponse(`{"send_wait_timeout_ms":20000}`), nil
-		}
 		if key != "" && key != request.Header.Get("Idempotency-Key") {
 			t.Error("retry changed generated key")
 		}
