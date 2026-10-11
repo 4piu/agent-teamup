@@ -226,3 +226,77 @@ func TestOldStreamCannotAdvanceNewSessionCursor(t *testing.T) {
 		t.Fatal("old stream advanced replacement session cursor")
 	}
 }
+
+// waiting needs a reason and a real observation time, like a dated
+// unavailable state.
+func TestWaitingStatusValidation(t *testing.T) {
+	observed := time.Date(2026, 10, 11, 18, 0, 0, 0, time.UTC)
+	reason := &connectorchat.Reason{Code: "permission_required", Summary: "Waiting for approval."}
+	if err := (AgentStatus{Status: "waiting", Reason: reason, ObservedAt: &observed}).validate(); err != nil {
+		t.Fatalf("valid waiting refused: %v", err)
+	}
+	zero := time.Time{}
+	for name, status := range map[string]AgentStatus{
+		"no reason": {Status: "waiting", ObservedAt: &observed},
+		"no time":   {Status: "waiting", Reason: reason},
+		"zero time": {Status: "waiting", Reason: reason, ObservedAt: &zero},
+	} {
+		if status.validate() == nil {
+			t.Errorf("%s: waiting accepted", name)
+		}
+	}
+}
+
+// Status PUTs never overlap, and a queued PUT carries the newest status, so a
+// heartbeat body built earlier cannot arrive after a newer update.
+func TestStatusPublicationsAreSerialized(t *testing.T) {
+	var mu sync.Mutex
+	inFlight, maxInFlight := 0, 0
+	var bodies []string
+	release := make(chan struct{})
+	entered := make(chan struct{}, 4)
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		body, _ := io.ReadAll(request.Body)
+		mu.Lock()
+		inFlight++
+		if inFlight > maxInFlight {
+			maxInFlight = inFlight
+		}
+		bodies = append(bodies, string(body))
+		mu.Unlock()
+		entered <- struct{}{}
+		<-release
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+		return responseWith(http.StatusOK, `{}`), nil
+	})}
+	room := testRoom(client)
+	first := time.Date(2026, 10, 11, 18, 0, 0, 0, time.UTC)
+	second := first.Add(time.Second)
+	done := make(chan error, 2)
+	go func() {
+		done <- room.UpdateStatus(context.Background(), AgentStatus{Status: "busy", ObservedAt: &first})
+	}()
+	<-entered
+	go func() {
+		done <- room.UpdateStatus(context.Background(), AgentStatus{Status: "idle", ObservedAt: &second})
+	}()
+	// The second update waits for the first PUT instead of overlapping it.
+	select {
+	case <-entered:
+		t.Fatal("two status PUTs were in flight at once")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	for i := 0; i < 2; i++ {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if maxInFlight != 1 || len(bodies) != 2 || !strings.Contains(bodies[1], `"idle"`) {
+		t.Fatalf("max in flight=%d bodies=%v", maxInFlight, bodies)
+	}
+}

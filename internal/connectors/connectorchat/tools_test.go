@@ -103,10 +103,13 @@ func TestUnsupportedToolFailsBeforeAttachment(t *testing.T) {
 	}
 }
 
-// Models read a member's observed_at as the time of its last observation,
-// never as a duration in the state.
+// Models read presence and activity separately, and a member's observed_at as
+// the time of its last observation, never as a duration in the state.
 func TestRoomSnapshotDescriptionExplainsObservedAt(t *testing.T) {
-	if !strings.Contains(MailboxToolDescription("room_snapshot"), "observed_at is when that was observed, not how long it has lasted") {
+	description := MailboxToolDescription("room_snapshot")
+	if !strings.Contains(description, "presence says whether it is connected") ||
+		!strings.Contains(description, "observed_at when that was observed (not how long it has lasted)") ||
+		!strings.Contains(description, "historical marking an earlier session's observation") {
 		t.Fatalf("room_snapshot description: %s", MailboxToolDescription("room_snapshot"))
 	}
 }

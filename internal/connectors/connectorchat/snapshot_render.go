@@ -155,7 +155,7 @@ func snapshotUnits(snapshot map[string]any, cursor *SnapshotCursor) ([]snapshotU
 		if cursor != nil && (cursor.Kind == "channel" || id <= cursor.AfterID) {
 			continue
 		}
-		document := snapshotFields(member, []string{"id", "kind", "display_name", "description", "membership", "status", "delivery_paused", "reason", "observed_at", "last_online_at", "control_mode", "profile", "revision", "authority_epoch", "created_at", "updated_at", "dismissed_at"})
+		document := snapshotFields(member, []string{"id", "kind", "display_name", "description", "membership", "presence", "activity", "delivery_paused", "last_online_at", "control_mode", "profile", "revision", "authority_epoch", "created_at", "updated_at", "dismissed_at"})
 		units = append(units, snapshotUnit{kind: "member", id: id, document: document})
 	}
 	previous = ""

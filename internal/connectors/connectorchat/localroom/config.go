@@ -57,14 +57,16 @@ type AgentStatus struct {
 }
 
 func (status AgentStatus) validate() error {
-	if status.Status != "idle" && status.Status != "busy" && status.Status != "unavailable" && status.Status != "unknown" {
+	switch status.Status {
+	case "idle", "busy", "waiting", "unavailable", "unknown":
+	default:
 		return errors.New("invalid native activity status")
 	}
-	if (status.Status == "idle" || status.Status == "busy") && (status.ObservedAt == nil || status.ObservedAt.IsZero()) {
-		return errors.New("idle/busy requires native observation time")
+	if (status.Status == "idle" || status.Status == "busy" || status.Status == "waiting") && (status.ObservedAt == nil || status.ObservedAt.IsZero()) {
+		return errors.New("idle, busy and waiting require a native observation time")
 	}
-	if status.Status == "unavailable" && (status.Reason == nil || status.Reason.Code == "" || status.Reason.Summary == "") {
-		return errors.New("unavailable requires a specific native reason")
+	if (status.Status == "waiting" || status.Status == "unavailable") && (status.Reason == nil || status.Reason.Code == "" || status.Reason.Summary == "") {
+		return errors.New("waiting and unavailable require a specific native reason")
 	}
 	if status.Reason != nil && (len(status.Reason.Code) > 64 || len(status.Reason.Summary) > 1024) {
 		return errors.New("native reason is too large")

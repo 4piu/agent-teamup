@@ -30,8 +30,8 @@ func snapshotTestDocument() map[string]any {
 	return map[string]any{
 		"through_sequence": 10,
 		"members": []any{
-			map[string]any{"id": m2, "display_name": "Other", "status": "busy", "channels": []string{"must not duplicate cohorts"}},
-			map[string]any{"id": m1, "display_name": "Me", "status": "idle", "delivery_paused": true},
+			map[string]any{"id": m2, "display_name": "Other", "presence": "online", "activity": map[string]any{"status": "busy", "historical": false}, "channels": []string{"must not duplicate cohorts"}},
+			map[string]any{"id": m1, "display_name": "Me", "presence": "offline", "activity": map[string]any{"status": "idle", "historical": true}, "delivery_paused": true},
 		},
 		"channels": []any{
 			map[string]any{"id": c2, "name": "second", "description": "description two", "status": "archived"},
@@ -69,8 +69,11 @@ func TestRenderSnapshotMembersThenChannelsAndInstructionReferences(t *testing.T)
 	if snapshotID(document.Members[0]) != snapshotTestID("mem", 1) || snapshotID(document.Members[1]) != snapshotTestID("mem", 2) || snapshotID(document.Channels[0]) != snapshotTestID("chn", 1) || snapshotID(document.Channels[1]) != snapshotTestID("chn", 2) {
 		t.Fatalf("wrong projection order: %+v", document)
 	}
-	if document.Members[0]["delivery_paused"] != true || document.Members[1]["status"] != "busy" || document.Members[1]["channels"] != nil {
-		t.Fatalf("lost status or duplicated cohorts: %+v", document.Members)
+	activity, _ := document.Members[1]["activity"].(map[string]any)
+	previous, _ := document.Members[0]["activity"].(map[string]any)
+	if document.Members[0]["delivery_paused"] != true || document.Members[0]["presence"] != "offline" || previous["historical"] != true ||
+		document.Members[1]["presence"] != "online" || activity["status"] != "busy" || document.Members[1]["channels"] != nil {
+		t.Fatalf("lost presence, activity or duplicated cohorts: %+v", document.Members)
 	}
 	ref := document.Channels[0]["instruction"].(map[string]any)
 	if ref["revision"] != float64(4) || ref["full_bytes"] != float64(len("INSTRUCTION_BODY_NOT_IN_SNAPSHOT")) || strings.Contains(result.Text, "INSTRUCTION_BODY_NOT_IN_SNAPSHOT") {

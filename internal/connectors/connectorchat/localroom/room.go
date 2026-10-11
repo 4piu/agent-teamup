@@ -21,13 +21,17 @@ import (
 )
 
 type Room struct {
-	mu                  sync.RWMutex
-	attachment          connectorchat.Attachment
-	session             session
-	options             Options
-	cancel              context.CancelFunc
-	group               sync.WaitGroup
-	reconnectMu         sync.Mutex
+	mu          sync.RWMutex
+	attachment  connectorchat.Attachment
+	session     session
+	options     Options
+	cancel      context.CancelFunc
+	group       sync.WaitGroup
+	reconnectMu sync.Mutex
+	// statusMu keeps one status PUT in flight per Room. Each PUT builds its
+	// body under the lock, so it carries the newest stored status and a
+	// session's publications reach the server in order.
+	statusMu            sync.Mutex
 	nextRetry           time.Time
 	retryDelay          time.Duration
 	connected           bool
@@ -496,7 +500,14 @@ func (room *Room) UpdateStatus(ctx context.Context, status AgentStatus) error {
 	room.status = status
 	room.mu.Unlock()
 	// A status report is background work, whoever triggers it.
-	return room.do(connectorchat.Passive(ctx), http.MethodPut, "/v1/session/agent-status", room.statusBody(), nil, nil)
+	return room.putStatus(connectorchat.Passive(ctx))
+}
+
+// putStatus sends the newest stored status, one PUT at a time.
+func (room *Room) putStatus(ctx context.Context) error {
+	room.statusMu.Lock()
+	defer room.statusMu.Unlock()
+	return room.do(ctx, http.MethodPut, "/v1/session/agent-status", room.statusBody(), nil, nil)
 }
 
 func (room *Room) Attachment() connectorchat.Attachment {
@@ -616,7 +627,7 @@ func (room *Room) heartbeat(ctx context.Context) {
 			requestCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
 			err := room.do(requestCtx, http.MethodPost, "/v1/session:heartbeat", nil, nil, nil)
 			if err == nil {
-				err = room.do(requestCtx, http.MethodPut, "/v1/session/agent-status", room.statusBody(), nil, nil)
+				err = room.putStatus(requestCtx)
 			}
 			cancel()
 			_ = err

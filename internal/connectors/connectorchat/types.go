@@ -8,17 +8,26 @@ import "time"
 // Member is the ordinary roster projection shared by the API and agent tools.
 // Activity, room membership, delivery Pause, and controller mode are independent.
 type Member struct {
-	ID             string     `json:"id"`
-	AuthorityEpoch int64      `json:"authority_epoch"`
-	Kind           string     `json:"kind"`
-	DisplayName    string     `json:"display_name"`
-	Membership     string     `json:"membership"`
-	Status         string     `json:"status"`
-	DeliveryPaused bool       `json:"delivery_paused"`
-	Reason         *Reason    `json:"reason"`
-	ObservedAt     *time.Time `json:"observed_at"`
-	LastOnlineAt   *time.Time `json:"last_online_at"`
-	ControlMode    *string    `json:"control_mode"`
+	ID             string          `json:"id"`
+	AuthorityEpoch int64           `json:"authority_epoch"`
+	Kind           string          `json:"kind"`
+	DisplayName    string          `json:"display_name"`
+	Membership     string          `json:"membership"`
+	Presence       string          `json:"presence"`
+	Activity       *MemberActivity `json:"activity"`
+	DeliveryPaused bool            `json:"delivery_paused"`
+	LastOnlineAt   *time.Time      `json:"last_online_at"`
+	ControlMode    *string         `json:"control_mode"`
+}
+
+// MemberActivity is an agent's last observed state. Historical marks the last
+// observation of an earlier session, shown while the member is offline or its
+// new session has not published yet.
+type MemberActivity struct {
+	Status     string     `json:"status"`
+	Reason     *Reason    `json:"reason"`
+	ObservedAt *time.Time `json:"observed_at"`
+	Historical bool       `json:"historical"`
 }
 
 type Attachment struct {
