@@ -106,8 +106,9 @@ export interface RuntimePart {
 export function runtimeParts(runtime: Member["runtime"]): RuntimePart[] {
   if (!runtime) return [];
   const parts: RuntimePart[] = [];
+  // A historical item is the last observation, not the current session's.
   const item = (text: string, value: {observed_at: string; source: string; historical: boolean}, resets_at?: string | null) =>
-    parts.push({text, resets_at, observed_at: value.observed_at, source: value.source, historical: value.historical});
+    parts.push({text: value.historical ? `last ${text}` : text, resets_at, observed_at: value.observed_at, source: value.source, historical: value.historical});
   if (runtime.model) item([runtime.model.id, runtime.model.effort].filter(Boolean).join(" "), runtime.model);
   if (runtime.context) {
     const {used_tokens, window_tokens} = runtime.context;
@@ -119,4 +120,44 @@ export function runtimeParts(runtime: Member["runtime"]): RuntimePart[] {
   }
   if (runtime.branch) item(`branch ${runtime.branch.name}`, runtime.branch);
   return parts;
+}
+
+/** One row of an agent's full runtime detail. */
+export interface RuntimeDetail {
+  label: string;
+  value: string;
+  observed_at: string;
+  source: string;
+  historical: boolean;
+}
+
+/**
+ * runtimeDetails lists every retained runtime item with its value, time,
+ * source and historical flag, including the items the compact line omits.
+ * Each limit window names its bucket and slot, so equal kinds stay distinct.
+ */
+export function runtimeDetails(runtime: Member["runtime"]): RuntimeDetail[] {
+  if (!runtime) return [];
+  const rows: RuntimeDetail[] = [];
+  const row = (label: string, value: string, item: {observed_at: string; source: string; historical: boolean}) =>
+    rows.push({label, value, observed_at: item.observed_at, source: item.source, historical: item.historical});
+  if (runtime.harness) row("Harness", [runtime.harness.id, runtime.harness.version].filter(Boolean).join(" "), runtime.harness);
+  if (runtime.model) row("Model", [runtime.model.id, runtime.model.effort].filter(Boolean).join(" "), runtime.model);
+  if (runtime.context) row("Context", runtime.context.window_tokens === null ? `${runtime.context.used_tokens} tokens` :
+    `${runtime.context.used_tokens} of ${runtime.context.window_tokens} tokens`, runtime.context);
+  for (const window of runtime.limits) {
+    const bucket = window.bucket_label ? `${window.bucket_label} (${window.bucket_id})` : window.bucket_id;
+    row("Limit", `${bucket} ${window.slot}: ${window.kind.replace("_", " ")}, ${window.window_minutes} min, ${window.used_percent}% used` +
+      (window.resets_at ? `, resets ${window.resets_at}` : ""), window);
+  }
+  if (runtime.plan) row("Plan", runtime.plan.name, runtime.plan);
+  if (runtime.credits) {
+    const {balance, has_credits, unlimited} = runtime.credits;
+    row("Credits", [balance !== null ? `balance ${balance}` : "", has_credits === null ? "" : has_credits ? "has credits" : "no credits",
+      unlimited ? "unlimited" : ""].filter(Boolean).join(", ") || "reported", runtime.credits);
+  }
+  if (runtime.session_cost) row("Session cost", `$${runtime.session_cost.usd.toFixed(2)}`, runtime.session_cost);
+  if (runtime.cwd) row("Working directory", runtime.cwd.path, runtime.cwd);
+  if (runtime.branch) row("Branch", runtime.branch.name, runtime.branch);
+  return rows;
 }

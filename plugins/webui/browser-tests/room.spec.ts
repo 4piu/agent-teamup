@@ -346,6 +346,8 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   await expect(runtime).toContainText("context 40%");
   await expect(runtime).toContainText("weekly 87%");
   await expect(runtime).toContainText("branch main");
+  await busy.getByText("Runtime details",{exact:true}).click();
+  await expect(busy.locator(".runtime-details")).toContainText("codex primary: weekly, 10080 min, 87% used");
   await expect(roster.getByText(/Quota exhausted/)).toBeVisible();
   // An offline member shows presence, its retained last state and when it was last online.
   const offline=roster.locator(".person").filter({hasText:"Offline worker"});

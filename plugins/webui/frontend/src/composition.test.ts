@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients, unreadFor, validateServiceObject, runtimeParts} from "./composition";
+import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients, unreadFor, validateServiceObject, runtimeDetails, runtimeParts} from "./composition";
 import type {Member, Message, RoomSnapshot} from "./types";
 const now = "2026-01-01T00:00:00Z";
 const member = (id:string,kind:"human"|"agent",display:string,membership:Member["membership"]="active"):Member => ({
@@ -91,7 +91,7 @@ describe("runtime line", () => {
       ],
       branch: {...item, name: "main"},
     });
-    expect(parts.map((part) => part.text)).toEqual(["gpt-x high", "context 40%", "weekly 87%", "5h 12%", "branch main"]);
+    expect(parts.map((part) => part.text)).toEqual(["gpt-x high", "context 40%", "weekly 87%", "last 5h 12%", "branch main"]);
     expect(parts[2].resets_at).toBe(at);
     expect(parts[3].historical).toBe(true);
     expect(runtimeParts(null)).toEqual([]);
@@ -100,5 +100,23 @@ describe("runtime line", () => {
     const parts = runtimeParts({harness: null, model: null, plan: null, credits: null, session_cost: null, cwd: null, branch: null, limits: [],
       context: {observed_at: "2026-10-11T23:00:00Z", source: "s", historical: false, used_tokens: 5000, window_tokens: null}});
     expect(parts.map((part) => part.text)).toEqual(["context 5000 tokens"]);
+  });
+});
+
+describe("runtime details", () => {
+  const at = "2026-10-11T23:00:00Z";
+  const item = {observed_at: at, source: "codex.rollout.token_count", historical: false};
+  const empty = {harness: null, model: null, context: null, plan: null, credits: null, session_cost: null, cwd: null, branch: null, limits: []};
+  it("names each bucket and slot, so two weekly buckets stay distinct", () => {
+    const rows = runtimeDetails({...empty, limits: [
+      {...item, bucket_id: "codex", bucket_label: "Codex", slot: "primary", kind: "weekly", window_minutes: 10080, used_percent: 87, resets_at: null},
+      {...item, bucket_id: "team", bucket_label: null, slot: "primary", kind: "weekly", window_minutes: 10080, used_percent: 20, resets_at: null},
+    ]});
+    expect(rows.map((row) => row.value)).toEqual(["Codex (codex) primary: weekly, 10080 min, 87% used", "team primary: weekly, 10080 min, 20% used"]);
+  });
+  it("lists items the compact line omits, so harness- or cwd-only members still have details", () => {
+    const runtime = {...empty, harness: {...item, id: "codex", version: "0.162.1"}, cwd: {...item, historical: true, path: "/work"}};
+    expect(runtimeParts(runtime)).toEqual([]);
+    expect(runtimeDetails(runtime).map((row) => [row.label, row.value, row.historical])).toEqual([["Harness", "codex 0.162.1", false], ["Working directory", "/work", true]]);
   });
 });

@@ -118,6 +118,9 @@ button:focus-visible, [tabindex]:focus-visible { outline: .2rem solid #2b78d0; o
 .presence { display: flex !important; align-items: center; gap: .35rem; }
 .presence i { display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; background: #9ba29e; }
 .presence i[data-online="true"] { background: #16845d; }
+.runtime [data-historical="true"], .runtime-details [data-historical="true"] { opacity: .65; font-style: italic; }
+.runtime-details summary { cursor: pointer; font-size: .8rem; }
+.runtime-details ul { margin: .25rem 0 0; padding-left: 1rem; font-size: .8rem; }
 .empty { color: var(--muted); font-size: .9rem; }
 .conversation-empty { border: 1px dashed var(--line); border-radius: .75rem; padding: 2rem; text-align: center; }
 .drawer-close, .drawer-scrim { display: none; }
