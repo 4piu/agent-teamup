@@ -71,7 +71,7 @@ func TestMailboxClientAgainstCoreAcknowledgesIDsAndFinalizesDuringDrain(t *testi
 		t.Helper()
 		result, err := room.Send(ctx, connectorchat.SendRequest{
 			IdempotencyKey: key, ChannelID: channels[0].ID,
-			RecipientMemberIDs: []string{room.Attachment().MemberID}, Text: key, Priority: priority,
+			RecipientMemberIDs: []string{room.Attachment().MemberID}, Text: key + strings.Repeat(" content", 80), Priority: priority,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -94,6 +94,39 @@ func TestMailboxClientAgainstCoreAcknowledgesIDsAndFinalizesDuringDrain(t *testi
 	rendered, err := connectorchat.ExecuteMailboxEntryTool(ctx, room, "inbox", []byte(`{}`), presentation)
 	if err != nil || !strings.Contains(rendered.Text, normal) || !strings.Contains(rendered.Text, priority) {
 		t.Fatalf("model-facing mailbox = %+v, %v", rendered, err)
+	}
+	// Default history reads the newest window, presented ascending. When the
+	// byte budget retains only its newest message, the continuation must still
+	// reach the older unpresented one. Neither read acknowledges either entry.
+	historyQuery := connectorchat.HistoryRequest{Limit: 2}
+	historyDocument, err := room.History(ctx, historyQuery, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	historyMessages := historyDocument["messages"].([]any)
+	if len(historyMessages) != 2 {
+		t.Fatalf("history messages = %+v", historyMessages)
+	}
+	oneHistory, err := connectorchat.RenderHistoryPage(connectorchat.HistoryPage{
+		Messages: []map[string]any{historyMessages[1].(map[string]any)}, HasMore: true,
+	}, historyQuery, presentation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	historyPresentation := presentation
+	historyPresentation.MaxBytes = oneHistory.EncodedBytes
+	historyResult, err := connectorchat.ExecuteMailboxHistoryTool(ctx, room, []byte(`{"limit":2}`), historyPresentation)
+	if err != nil || len(historyResult.PresentedIDs) != 1 || historyResult.PresentedIDs[0] != priority || historyResult.HistoryContinuation == nil || !historyResult.HasMore {
+		t.Fatalf("bounded history = %+v, %v", historyResult, err)
+	}
+	continuation, _ := json.Marshal(historyResult.HistoryContinuation)
+	olderHistory, err := connectorchat.ExecuteMailboxHistoryTool(ctx, room, continuation, presentation)
+	if err != nil || len(olderHistory.PresentedIDs) != 1 || olderHistory.PresentedIDs[0] != normal || olderHistory.HasMore {
+		t.Fatalf("history skipped its withheld message: %+v, %v", olderHistory, err)
+	}
+	unchanged, err := room.MailboxSummary(ctx)
+	if err != nil || unchanged.UnreadTotal != 2 || unchanged.UnreadPriority != 1 {
+		t.Fatalf("history changed read state: %+v, %v", unchanged, err)
 	}
 	first, err := room.Mailbox(ctx, connectorchat.MailboxRequest{Limit: 1})
 	if err != nil || len(first.Messages) != 1 || first.Messages[0]["id"] != normal || !first.HasMore || first.UnreadTotal != 2 || first.UnreadPriority != 1 {

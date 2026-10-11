@@ -26,12 +26,13 @@ type MailboxPresentation struct {
 // presented to the model: it already carries the continuation and read hints.
 // PresentedIDs is not an acknowledgment and must never be used as one.
 type RenderedMailbox struct {
-	Text              string
-	NextAfterSequence int64
-	HasMore           bool
-	PresentedIDs      []string
-	Oversized         bool
-	EncodedBytes      int
+	Text                string
+	NextAfterSequence   int64
+	HasMore             bool
+	PresentedIDs        []string
+	Oversized           bool
+	EncodedBytes        int
+	HistoryContinuation *HistoryRequest
 }
 
 type renderedEntry struct {
@@ -200,6 +201,10 @@ func decodeRenderDocument(document map[string]any, target any) error {
 }
 
 func renderMailboxPrefix(entries []renderedEntry, query MailboxRequest, p MailboxPresentation, full, more, oversized bool) (RenderedMailbox, error) {
+	return renderMessagePrefix(entries, query, p, full, more, oversized, nil)
+}
+
+func renderMessagePrefix(entries []renderedEntry, query MailboxRequest, p MailboxPresentation, full, more, oversized bool, history *HistoryRequest) (RenderedMailbox, error) {
 	result := RenderedMailbox{NextAfterSequence: query.AfterSequence, HasMore: more, PresentedIDs: []string{}, Oversized: oversized}
 	labels, ids := mailboxLabels(entries, p)
 	var text strings.Builder
@@ -285,16 +290,42 @@ func renderMailboxPrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 		result.PresentedIDs = append(result.PresentedIDs, entry.id)
 	}
 	if len(entries) == 0 {
-		text.WriteString("No unread entries in this page.\n")
+		if history != nil {
+			text.WriteString("No messages in this history page.\n")
+		} else {
+			text.WriteString("No unread entries in this page.\n")
+		}
 	}
-	if more {
+	if history != nil {
+		if more && len(entries) > 0 {
+			next := *history
+			if history.AfterSequence != nil {
+				value := entries[len(entries)-1].sequence
+				next.AfterSequence = &value
+				next.AtOrBeforeSequence = nil
+			} else {
+				value := entries[0].sequence - 1
+				next.AtOrBeforeSequence = &value
+				next.AfterSequence = nil
+			}
+			result.HistoryContinuation = &next
+			encoded, err := encodeHistoryContinuation(next)
+			if err != nil {
+				return RenderedMailbox{}, err
+			}
+			fmt.Fprintf(&text, "More history: call history with %s.\n", encoded)
+		}
+		text.WriteString("History reads never acknowledge inbox entries.")
+	} else if more {
 		fmt.Fprintf(&text, "More unread: call inbox with after_sequence=%d", result.NextAfterSequence)
 		if query.ChannelID != "" {
 			fmt.Fprintf(&text, ", channel_id=%s", query.ChannelID)
 		}
 		text.WriteString(".\n")
 	}
-	text.WriteString("Acknowledge only the IDs you have handled.")
+	if history == nil {
+		text.WriteString("Acknowledge only the IDs you have handled.")
+	}
 	result.Text = text.String()
 	var err error
 	result.EncodedBytes, err = p.EncodedSize(result.Text)
