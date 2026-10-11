@@ -395,6 +395,9 @@ func (r *Repository) AcknowledgeInbox(ctx context.Context, actor Actor, memberID
 		}
 		return nil
 	})
+	if err == nil {
+		r.settleWakeIfReadLocked(ctx, memberID)
+	}
 	return items, err
 }
 

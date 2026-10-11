@@ -286,3 +286,45 @@ func TestCommittedWakeSurvivesCanceledCaller(t *testing.T) {
 		t.Fatalf("wake after canceled caller = %#v", got)
 	}
 }
+
+// An acknowledgment that leaves nothing unread ends the outstanding wake-up:
+// a connector may have dropped its stale hint, and the agent then has no
+// reason to list its inbox. A partial acknowledgment keeps it.
+func TestAcknowledgingEverythingSettlesTheOutstandingWake(t *testing.T) {
+	room := newWakeRoom(t, time.Minute)
+	actor := ActorFromSession(room.agent.Issued.Session)
+	first := room.send(t, "settle-1", "normal")
+	second := room.send(t, "settle-2", "normal")
+	if got := room.wakes(t); len(got) != 1 {
+		t.Fatalf("wakes = %#v", got)
+	}
+	if _, err := room.repo.AcknowledgeInbox(room.ctx, actor, room.agent.Member.ID, []string{first.Message.ID}); err != nil {
+		t.Fatal(err)
+	}
+	room.send(t, "settle-3", "normal")
+	if got := room.wakes(t); len(got) != 0 {
+		t.Fatalf("a partial acknowledgment ended the outstanding wake-up: %#v", got)
+	}
+	room.send(t, "settle-4", "normal")
+	ids := []string{second.Message.ID}
+	page, err := room.repo.ListInbox(room.ctx, room.agent.Member.ID, InboxFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range page.Messages {
+		ids = append(ids, message.ID)
+	}
+	if _, err := room.repo.AcknowledgeInbox(room.ctx, actor, room.agent.Member.ID, ids); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing is unread and no inbox list followed: the next admission wakes.
+	room.send(t, "settle-5", "normal")
+	if got := room.wakes(t); len(got) != 1 || got[0].UnreadTotal != 1 {
+		t.Fatalf("wake after everything was acknowledged = %#v", got)
+	}
+	// The settled reminder does not fire a stale wake-up either.
+	room.scheduler.fireAll()
+	if got := room.wakes(t); len(got) > 1 {
+		t.Fatalf("reminder after settle = %#v", got)
+	}
+}

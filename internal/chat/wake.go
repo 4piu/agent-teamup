@@ -114,6 +114,32 @@ func (r *Repository) NoteInboxRead(memberID, sessionID string) {
 	}
 }
 
+// settleWakeIfReadLocked ends a member's outstanding wake-ups once nothing is
+// unread. A connector may drop a held hint whose mail was acknowledged before
+// it could be submitted, and the agent then has no reason to list its inbox;
+// without this, the outstanding flag would suppress the next normal wake-up
+// until the reminder.
+//
+// Decision: settle on zero unread after an acknowledgment. Serves: the next
+// admission always wakes an agent that has handled everything. Evidence: on
+// 2026-10-11 a Codex BYOC agent missed three normal messages after its
+// connector correctly dropped a stale reminder hint. Alternatives: connectors
+// report dropped hints (a receipt channel the content-free design avoids), or
+// stop dropping stale hints (the stale-notification bug). Cost: one summary
+// read per acknowledgment.
+func (r *Repository) settleWakeIfReadLocked(ctx context.Context, memberID string) {
+	state := r.wakes[memberID]
+	if state == nil || (!state.normal && !state.priority && state.reminder == nil) {
+		return
+	}
+	summary, ok := r.wakeSummaryLocked(ctx, memberID)
+	if !ok || summary.Counts.UnreadTotal != 0 {
+		return
+	}
+	state.normal, state.priority = false, false
+	r.stopReminderLocked(state)
+}
+
 func (r *Repository) wakeSummaryLocked(ctx context.Context, memberID string) (InboxSummary, bool) {
 	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
