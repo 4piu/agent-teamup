@@ -79,7 +79,9 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 	if err != nil || !bytes.Contains(firstSettings, []byte(`"tool": "session_check"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"tool": "session_event"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"UserPromptSubmit"`)) ||
-		!bytes.Contains(firstSettings, []byte(`"prompt": "${prompt}"`)) ||
+		// Wake-ups need no receipt, so the prompt hook no longer passes the
+		// submitted prompt; its result adds the unread summary instead.
+		bytes.Contains(firstSettings, []byte(`${prompt}`)) ||
 		!bytes.Contains(firstSettings, []byte(`"StopFailure"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"PreToolUse"`)) ||
 		!bytes.Contains(firstSettings, []byte(`"native_subject": "${session_id}"`)) {
@@ -175,6 +177,9 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	projectPath := harness.newProject(t, "claude-byoc-connector")
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "claude", "install")
+	// Hold the server: the mailbox checks below are reads, and reads never
+	// start it or extend its short test idle timeout.
+	harness.mustRun(t, projectPath, "server", "up", "-d")
 	selected, err := project.Discover(context.Background(), projectPath)
 	if err != nil {
 		t.Fatal(err)
@@ -253,17 +258,22 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	if memberID == "" || channelID == "" {
 		t.Fatalf("missing BYOC member/channel: members=%s channels=%s", membersOutput, channelsOutput)
 	}
-	sent := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
-		"--text", "pull-only instruction", "--priority", "normal", "--json")
-	if !strings.Contains(sent, `"disposition":"queued"`) || !strings.Contains(sent, `"queue_location":"teamup"`) {
-		t.Fatalf("pull-only send did not retain the message in Teamup: %s", sent)
-	}
+	// Without a native route the message waits in the recipient's mailbox; the
+	// prompt hook is how the conversation learns of it.
+	sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
+		"--text", "pull-only instruction", "--priority", "normal", "--json"), memberID)
+	summary := blackboxUnreadSummary(t, harness, projectPath, sent.Message.SenderMemberID)
+	assertClaudePromptContext(t, session, sessionID, summary)
 	inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "inbox", Arguments: map[string]any{"session_id": sessionID, "after_sequence": 0, "limit": 10},
 	})
 	inboxJSON, _ := json.Marshal(inbox.StructuredContent)
 	if err != nil || inbox.IsError || !strings.Contains(string(inboxJSON), "pull-only instruction") {
-		t.Fatalf("pull-only inbox = %s, %v", inboxJSON, err)
+		t.Fatalf("pull-only inbox = %s %s, %v", inboxJSON, claudeToolText(inbox), err)
+	}
+	// Reading is not acknowledging.
+	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
+		t.Fatalf("pull-only read state after inbox read = %q", state)
 	}
 
 	wrongCommand := harness.command(projectPath, []string{
@@ -277,7 +287,7 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	}
 }
 
-func TestClaudeBYOCConnectorUsesNativeSessionSocketAndExactHookReceipt(t *testing.T) {
+func TestClaudeBYOCConnectorUsesNativeSessionSocketForWakeUps(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping Claude native-session process fixture in short mode")
 	}
@@ -285,6 +295,9 @@ func TestClaudeBYOCConnectorUsesNativeSessionSocketAndExactHookReceipt(t *testin
 	projectPath := harness.newProject(t, "claude-native-session-connector")
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "claude", "install")
+	// Hold the server: the mailbox checks below are reads, and reads never
+	// start it or extend its short test idle timeout.
+	harness.mustRun(t, projectPath, "server", "up", "-d")
 	selected, err := project.Discover(context.Background(), projectPath)
 	if err != nil {
 		t.Fatal(err)
@@ -296,42 +309,38 @@ func TestClaudeBYOCConnectorUsesNativeSessionSocketAndExactHookReceipt(t *testin
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
-	prompts := make(chan string, 1)
-	serverDone := make(chan error, 1)
+	// Every wake-up is one connection carrying the auth frame and one user
+	// message. Accept all of them so a repeated submission is observable.
+	prompts := make(chan string, 8)
+	socketErrors := make(chan error, 8)
 	go func() {
-		connection, acceptErr := listener.AcceptUnix()
-		if acceptErr != nil {
-			serverDone <- acceptErr
-			return
+		for {
+			connection, acceptErr := listener.AcceptUnix()
+			if acceptErr != nil {
+				return
+			}
+			scanner := bufio.NewScanner(connection)
+			var auth map[string]any
+			if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &auth) != nil || auth["type"] != "auth" || auth["token"] != "fixture-token" {
+				socketErrors <- errors.New("invalid Claude socket auth frame")
+				_ = connection.Close()
+				continue
+			}
+			var frame struct {
+				Type    string `json:"type"`
+				Message struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"message"`
+			}
+			if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &frame) != nil || frame.Type != "user" || frame.Message.Role != "user" || frame.Message.Content == "" {
+				socketErrors <- errors.New("invalid Claude socket message frame")
+				_ = connection.Close()
+				continue
+			}
+			prompts <- frame.Message.Content
+			_ = connection.Close()
 		}
-		defer connection.Close()
-		scanner := bufio.NewScanner(connection)
-		if !scanner.Scan() {
-			serverDone <- scanner.Err()
-			return
-		}
-		var auth map[string]any
-		if decodeErr := json.Unmarshal(scanner.Bytes(), &auth); decodeErr != nil || auth["type"] != "auth" || auth["token"] != "fixture-token" {
-			serverDone <- errors.New("invalid Claude socket auth frame")
-			return
-		}
-		if !scanner.Scan() {
-			serverDone <- scanner.Err()
-			return
-		}
-		var frame struct {
-			Type    string `json:"type"`
-			Message struct {
-				Role    string `json:"role"`
-				Content string `json:"content"`
-			} `json:"message"`
-		}
-		if decodeErr := json.Unmarshal(scanner.Bytes(), &frame); decodeErr != nil || frame.Type != "user" || frame.Message.Role != "user" || frame.Message.Content == "" {
-			serverDone <- errors.New("invalid Claude socket message frame")
-			return
-		}
-		prompts <- frame.Message.Content
-		serverDone <- nil
 	}()
 
 	const sessionID = "323e4567-e89b-12d3-a456-426614174000"
@@ -360,52 +369,84 @@ func TestClaudeBYOCConnectorUsesNativeSessionSocketAndExactHookReceipt(t *testin
 	}
 	memberID := blackboxMemberID(t, harness, projectPath, "Claude "+sessionID[:8])
 	channelID := blackboxChannelID(t, harness, projectPath, "global")
-	// Native submission and its root hook are concurrent in Claude. Supply the
-	// exact hook receipt while the blocking send is waiting for that boundary.
-	type sendResult struct {
-		output string
-		err    error
-	}
-	sendDone := make(chan sendResult, 1)
-	go func() {
-		output, runErr := harness.run(projectPath, nil, "chat", "send", "--channel", channelID, "--to", memberID,
-			"--text", "native process fixture", "--priority", "normal", "--json")
-		sendDone <- sendResult{output: output, err: runErr}
-	}()
-	var prompt string
+
+	// The send returns at admission; nothing waits for Claude.
+	sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
+		"--text", "native process fixture", "--priority", "normal", "--json"), memberID)
+	summary := blackboxUnreadSummary(t, harness, projectPath, sent.Message.SenderMemberID)
 	select {
-	case prompt = <-prompts:
-	case <-time.After(3 * time.Second):
+	case prompt := <-prompts:
+		if prompt != summary || strings.Contains(prompt, "native process fixture") {
+			t.Fatalf("native wake-up = %q, want content-free summary %q", prompt, summary)
+		}
+	case socketErr := <-socketErrors:
+		t.Fatal(socketErr)
+	case <-time.After(5 * time.Second):
 		t.Fatal("Claude connector did not write the native session socket")
 	}
-	if err = <-serverDone; err != nil {
-		t.Fatal(err)
+	assertNoClaudeSocketWake(t, prompts, socketErrors)
+	// A wake-up reads nothing: the message stays unread until the agent
+	// acknowledges it.
+	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
+		t.Fatalf("read state after wake-up = %q", state)
 	}
-	receipt, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "session_event", Arguments: map[string]any{
-		"native_subject": sessionID, "event": "user_prompt_submit", "prompt": prompt,
-	}})
-	if err != nil || receipt.IsError {
-		t.Fatalf("native hook receipt = %+v, %v", receipt, err)
+	// Claude's prompt hook for the submitted wake-up adds the same summary.
+	assertClaudePromptContext(t, session, sessionID, summary)
+
+	inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "inbox", Arguments: map[string]any{"session_id": sessionID, "after_sequence": 0, "limit": 10},
+	})
+	inboxJSON, _ := json.Marshal(inbox.StructuredContent)
+	if err != nil || inbox.IsError || !strings.Contains(string(inboxJSON), "native process fixture") {
+		t.Fatalf("inbox = %s %s, %v", inboxJSON, claudeToolText(inbox), err)
 	}
+	// Reading is not acknowledging, and a read starts no further wake-up.
+	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
+		t.Fatalf("read state after inbox read = %q", state)
+	}
+	assertNoClaudeSocketWake(t, prompts, socketErrors)
+}
+
+// assertNoClaudeSocketWake fails if the native socket receives another
+// submission within a short settling window.
+func assertNoClaudeSocketWake(t *testing.T, prompts <-chan string, socketErrors <-chan error) {
+	t.Helper()
 	select {
-	case sent := <-sendDone:
-		if sent.err != nil || !strings.Contains(sent.output, `"disposition":"queued"`) || !strings.Contains(sent.output, `"queue_location":"native"`) ||
-			!strings.Contains(prompt, "native process fixture") {
-			t.Fatalf("exact native hook did not complete the original admission: %s, %v", sent.output, sent.err)
-		}
-	case <-time.After(5 * time.Second):
-		deliveries, _ := harness.run(projectPath, nil, "chat", "deliveries", "--recipient", memberID, "--json")
-		t.Fatalf("blocking send did not observe the exact native hook receipt; deliveries=%s", deliveries)
+	case prompt := <-prompts:
+		t.Fatalf("unexpected repeated native wake-up %q", prompt)
+	case socketErr := <-socketErrors:
+		t.Fatal(socketErr)
+	case <-time.After(300 * time.Millisecond):
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		deliveries, runErr := harness.run(projectPath, nil, "chat", "deliveries", "--recipient", memberID, "--state", "succeeded", "--json")
-		if runErr == nil && strings.Contains(deliveries, `"state":"succeeded"`) {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
+}
+
+// assertClaudePromptContext runs the UserPromptSubmit hook and checks the
+// unread summary it adds as context; an empty want means no context at all.
+func assertClaudePromptContext(t *testing.T, session *mcp.ClientSession, sessionID, want string) {
+	t.Helper()
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "session_event", Arguments: map[string]any{
+		"native_subject": sessionID, "event": "user_prompt_submit",
+	}})
+	if err != nil || result.IsError {
+		t.Fatalf("prompt hook = %+v %s, %v", result, claudeToolText(result), err)
 	}
-	t.Fatal("native session-message delivery did not reach succeeded")
+	text := claudeToolText(result)
+	if want == "" {
+		if strings.Contains(text, "additionalContext") {
+			t.Fatalf("prompt hook added context with nothing unread: %s", text)
+		}
+		return
+	}
+	var output struct {
+		HookSpecificOutput struct {
+			HookEventName     string `json:"hookEventName"`
+			AdditionalContext string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(text), &output); err != nil || output.HookSpecificOutput.HookEventName != "UserPromptSubmit" ||
+		output.HookSpecificOutput.AdditionalContext != want {
+		t.Fatalf("prompt hook context = %s, want %q (%v)", text, want, err)
+	}
 }
 
 // claudeJoinSession joins a Claude BYOC conversation through its join tool.
@@ -433,7 +474,7 @@ func claudeToolText(result *mcp.CallToolResult) string {
 	return strings.Join(parts, "\n")
 }
 
-func TestManagedClaudeConnectorDeliveryBlackBox(t *testing.T) {
+func TestManagedClaudeConnectorWakeUpBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping managed Claude connector process fixture in short mode")
 	}
@@ -447,6 +488,9 @@ func TestManagedClaudeConnectorDeliveryBlackBox(t *testing.T) {
 	)
 	driver := newClaudeDriverFixture(t)
 	rearmed := armClaudeManagedFixture(t, harness, projectPath, driver, sessionID, bindingID)
+	// Hold the server: the mailbox checks below are reads, and reads never
+	// start it or extend its short test idle timeout.
+	harness.mustRun(t, projectPath, "server", "up", "-d")
 	command := harness.command(projectPath, nil, "connector", "claude", "mcp",
 		"--session-id", sessionID, "--binding-id", bindingID, "--driver-socket", driver.path)
 	client := mcp.NewClient(&mcp.Implementation{Name: "claude-managed-blackbox", Version: "1"}, nil)
@@ -469,102 +513,19 @@ func TestManagedClaudeConnectorDeliveryBlackBox(t *testing.T) {
 	if err != nil || status.IsError || !strings.Contains(string(statusJSON), `"control_mode":"managed"`) || strings.Contains(string(statusJSON), `"delivery_method"`) {
 		t.Fatalf("status = %s, %v", statusJSON, err)
 	}
-
-	membersOutput := harness.mustRun(t, projectPath, "chat", "members", "--json")
-	var members struct {
-		Members []struct {
-			ID          string `json:"id"`
-			DisplayName string `json:"display_name"`
-		} `json:"members"`
-	}
-	if err = json.Unmarshal([]byte(membersOutput), &members); err != nil {
-		t.Fatal(err)
-	}
-	memberID := ""
-	for _, member := range members.Members {
-		if member.DisplayName == "Claude "+sessionID[:8] {
-			memberID = member.ID
-		}
-	}
-	if memberID == "" {
-		t.Fatalf("Claude member not found: %s", membersOutput)
-	}
-	channelsOutput := harness.mustRun(t, projectPath, "chat", "channels", "--json")
-	var channels struct {
-		Channels []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"channels"`
-	}
-	if err = json.Unmarshal([]byte(channelsOutput), &channels); err != nil {
-		t.Fatal(err)
-	}
-	channelID := ""
-	for _, channel := range channels.Channels {
-		if channel.Name == "global" {
-			channelID = channel.ID
-		}
-	}
-	if channelID == "" {
-		t.Fatalf("global channel not found: %s", channelsOutput)
-	}
+	memberID := blackboxMemberID(t, harness, projectPath, "Claude "+sessionID[:8])
+	channelID := blackboxChannelID(t, harness, projectPath, "global")
 
 	sendArgs := []string{"chat", "send", "--channel", channelID, "--to", memberID,
 		"--text", "Perform the managed Claude fixture task.", "--priority", "normal",
 		"--idempotency-key", "managed-claude-native-input", "--json"}
-	sentJSON := harness.mustRun(t, projectPath, sendArgs...)
-	var sent struct {
-		Message struct {
-			ID string `json:"id"`
-		} `json:"message"`
-		Recipients []struct {
-			MemberID      string `json:"recipient_member_id"`
-			DeliveryID    string `json:"delivery_id"`
-			Disposition   string `json:"disposition"`
-			QueueLocation string `json:"queue_location"`
-		} `json:"recipient_results"`
-	}
-	if err = json.Unmarshal([]byte(sentJSON), &sent); err != nil || sent.Message.ID == "" || len(sent.Recipients) != 1 ||
-		sent.Recipients[0].MemberID != memberID || sent.Recipients[0].DeliveryID == "" ||
-		sent.Recipients[0].Disposition != "queued" || sent.Recipients[0].QueueLocation != "native" {
-		t.Fatalf("managed Claude native receipt was not reflected in admission: %s, %v", sentJSON, err)
-	}
-	select {
-	case request := <-driver.requests:
-		if request.BindingID != bindingID || request.NativeSessionID != sessionID || request.InputID == "" ||
-			request.CommandUUID == "" || !strings.Contains(request.Text, "Perform the managed Claude fixture task.") ||
-			!strings.Contains(request.Text, "[Teamup message "+sent.Message.ID+"]") || strings.Count(request.Text, "[Teamup message ") != 1 {
-			t.Fatalf("driver request = %+v", request)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("connector did not invoke private Claude driver")
-	}
-
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		deliveries := harness.mustRun(t, projectPath, "chat", "deliveries", "--recipient", memberID, "--state", "succeeded", "--json")
-		var envelope struct {
-			Deliveries []json.RawMessage `json:"deliveries"`
-		}
-		if err = json.Unmarshal([]byte(deliveries), &envelope); err != nil {
-			t.Fatal(err)
-		}
-		if len(envelope.Deliveries) == 1 {
-			var delivery struct {
-				ID          string `json:"id"`
-				MessageID   string `json:"message_id"`
-				RecipientID string `json:"recipient_member_id"`
-			}
-			if err = json.Unmarshal(envelope.Deliveries[0], &delivery); err != nil || delivery.ID != sent.Recipients[0].DeliveryID ||
-				delivery.MessageID != sent.Message.ID || delivery.RecipientID != memberID {
-				t.Fatalf("native receipt committed a different delivery: %s, %v", envelope.Deliveries[0], err)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("Claude delivery did not succeed: %s", deliveries)
-		}
-		time.Sleep(25 * time.Millisecond)
+	sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, sendArgs...), memberID)
+	summary := blackboxUnreadSummary(t, harness, projectPath, sent.Message.SenderMemberID)
+	// The managed route starts a turn with the content-free summary; the
+	// driver's success only ends that native call.
+	first := expectClaudeDriverWake(t, driver, bindingID, sessionID, summary)
+	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
+		t.Fatalf("read state after managed wake-up = %q", state)
 	}
 
 	// This fake native driver deliberately survives the server. This cut tests
@@ -620,15 +581,47 @@ func TestManagedClaudeConnectorDeliveryBlackBox(t *testing.T) {
 	if !strings.Contains(membersAfterRestart, memberID) || strings.Count(membersAfterRestart, "Claude "+sessionID[:8]) != 1 {
 		t.Fatalf("same Claude session did not recover as one stable member: %s", membersAfterRestart)
 	}
-	replayed := harness.mustRun(t, projectPath, sendArgs...)
-	if !strings.Contains(replayed, `"idempotency_replayed":true`) || !strings.Contains(replayed, sent.Message.ID) ||
-		!strings.Contains(replayed, sent.Recipients[0].DeliveryID) || !strings.Contains(replayed, `"queue_location":"native"`) {
-		t.Fatalf("restart lost the committed original native admission: %s", replayed)
+	// The mail survived the restart unread, so the fresh attachment is woken
+	// again with a fresh native input.
+	if again := expectClaudeDriverWake(t, driver, bindingID, sessionID, summary); again.InputID == first.InputID {
+		t.Fatalf("restart wake-up reused native input %s", again.InputID)
 	}
+	replayed := harness.mustRun(t, projectPath, sendArgs...)
+	if !strings.Contains(replayed, `"idempotency_replayed":true`) || !strings.Contains(replayed, sent.Message.ID) {
+		t.Fatalf("restart lost the committed original admission: %s", replayed)
+	}
+
+	// An idempotent replay admits nothing new, so it wakes nobody; the
+	// message is still waiting in the mailbox for the agent to read.
 	select {
 	case duplicate := <-driver.requests:
-		t.Fatalf("native input was repeated after committed receipt/restart replay: %+v", duplicate)
+		t.Fatalf("managed Claude was woken again by an idempotent replay: %+v", duplicate)
 	case <-time.After(300 * time.Millisecond):
+	}
+	inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "inbox", Arguments: map[string]any{"after_sequence": 0, "limit": 10}})
+	inboxJSON, _ := json.Marshal(inbox.StructuredContent)
+	if err != nil || inbox.IsError || !strings.Contains(string(inboxJSON), "Perform the managed Claude fixture task.") {
+		t.Fatalf("managed inbox = %s %s, %v", inboxJSON, claudeToolText(inbox), err)
+	}
+	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
+		t.Fatalf("read state after restart and inbox read = %q", state)
+	}
+}
+
+// expectClaudeDriverWake waits for one private driver request and checks it
+// is a wake-up: a fresh input carrying only the unread summary.
+func expectClaudeDriverWake(t *testing.T, driver *claudeDriverFixture, bindingID, sessionID, summary string) claudeDriverRequest {
+	t.Helper()
+	select {
+	case request := <-driver.requests:
+		if request.BindingID != bindingID || request.NativeSessionID != sessionID || !strings.HasPrefix(request.InputID, "inp_") ||
+			request.CommandUUID == "" || request.Text != summary {
+			t.Fatalf("driver request = %+v, want wake-up %q", request, summary)
+		}
+		return request
+	case <-time.After(5 * time.Second):
+		t.Fatal("connector did not invoke private Claude driver")
+		return claudeDriverRequest{}
 	}
 }
 
@@ -637,11 +630,11 @@ func TestManagedClaudeConnectorDriverFailureBlackBox(t *testing.T) {
 		t.Skip("skipping managed Claude connector process fixture in short mode")
 	}
 	for _, test := range []struct {
-		name, mode, state, code string
-		closeBeforeSend         bool
+		name, mode      string
+		closeBeforeSend bool
 	}{
-		{name: "driver absent before request", state: "pending", code: "native_not_executed", closeBeforeSend: true},
-		{name: "response lost after request", mode: "drop_after_request", state: "outcome_unknown", code: "native_result_unknown"},
+		{name: "driver absent before request", closeBeforeSend: true},
+		{name: "response lost after request", mode: "drop_after_request"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			harness := newRuntimeHarness(t)
@@ -653,6 +646,7 @@ func TestManagedClaudeConnectorDriverFailureBlackBox(t *testing.T) {
 			)
 			driver := newClaudeDriverFixtureMode(t, test.mode)
 			armClaudeManagedFixture(t, harness, projectPath, driver, sessionID, bindingID)
+			harness.mustRun(t, projectPath, "server", "up", "-d") // hold the server for the read-state checks
 			command := harness.command(projectPath, nil, "connector", "claude", "mcp",
 				"--session-id", sessionID, "--binding-id", bindingID, "--driver-socket", driver.path)
 			client := mcp.NewClient(&mcp.Implementation{Name: "claude-failure-blackbox", Version: "1"}, nil)
@@ -675,83 +669,107 @@ func TestManagedClaudeConnectorDriverFailureBlackBox(t *testing.T) {
 			if test.closeBeforeSend {
 				driver.close()
 			}
-			harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
-				"--text", "Exercise the private driver failure boundary.", "--priority", "normal", "--json")
-			deadline := time.Now().Add(5 * time.Second)
-			for {
-				output := harness.mustRun(t, projectPath, "chat", "deliveries", "--recipient", memberID, "--state", test.state, "--json")
-				if strings.Contains(output, `"code":"`+test.code+`"`) {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("delivery did not reach %s/%s: %s", test.state, test.code, output)
-				}
-				time.Sleep(25 * time.Millisecond)
+			sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
+				"--text", "Exercise the private driver failure boundary.", "--priority", "normal", "--json"), memberID)
+			if test.closeBeforeSend {
+				time.Sleep(300 * time.Millisecond)
+			} else {
+				expectClaudeDriverWake(t, driver, bindingID, sessionID, blackboxUnreadSummary(t, harness, projectPath, sent.Message.SenderMemberID))
+			}
+			// A failed wake-up loses nothing: the message stays unread in the
+			// mailbox and the agent can still read it.
+			if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
+				t.Fatalf("read state after driver failure = %q", state)
+			}
+			inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "inbox", Arguments: map[string]any{"after_sequence": 0, "limit": 10}})
+			inboxJSON, _ := json.Marshal(inbox.StructuredContent)
+			if err != nil || inbox.IsError || !strings.Contains(string(inboxJSON), "Exercise the private driver failure boundary.") {
+				t.Fatalf("inbox after driver failure = %s %s, %v", inboxJSON, claudeToolText(inbox), err)
 			}
 		})
 	}
 }
 
-func TestManagedClaudeServerShutdownDuringNativeExecutionBecomesUnknown(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping managed Claude connector process fixture in short mode")
+// blackboxAdmission is what a send returns in the mailbox model: the admitted
+// message with one read state per recipient, and no per-recipient delivery.
+type blackboxAdmission struct {
+	Message struct {
+		ID               string `json:"id"`
+		AcceptedSequence int64  `json:"accepted_sequence"`
+		SenderMemberID   string `json:"sender_member_id"`
+		ReadState        []struct {
+			MemberID string `json:"member_id"`
+			State    string `json:"state"`
+		} `json:"read_state"`
+	} `json:"message"`
+}
+
+// decodeBlackboxAdmission checks a send returned at admission with the single
+// recipient unread.
+func decodeBlackboxAdmission(t *testing.T, output, recipientID string) blackboxAdmission {
+	t.Helper()
+	var admission blackboxAdmission
+	if err := json.Unmarshal([]byte(output), &admission); err != nil || admission.Message.ID == "" ||
+		admission.Message.AcceptedSequence < 1 || admission.Message.SenderMemberID == "" ||
+		len(admission.Message.ReadState) != 1 || admission.Message.ReadState[0].MemberID != recipientID ||
+		admission.Message.ReadState[0].State != "unread" ||
+		strings.Contains(output, `"recipient_results"`) || strings.Contains(output, `"delivery_id"`) {
+		t.Fatalf("admission = %s, %v", output, err)
 	}
-	harness := newRuntimeHarness(t)
-	harness.env = append(harness.env, "TEAMUP_TEST_EFFECT_DRAIN=100ms", "TEAMUP_TEST_SHUTDOWN_BUDGET=1s")
-	projectPath := harness.newProject(t, "claude-connector-exit")
-	harness.deferDown(t, projectPath)
-	const (
-		sessionID = "123e4567-e89b-12d3-a456-426614174000"
-		bindingID = "bnd_0123456789abcdef0123456789abcdef"
-	)
-	driver := newClaudeDriverFixtureMode(t, "block_after_request")
-	armClaudeManagedFixture(t, harness, projectPath, driver, sessionID, bindingID)
-	command := harness.command(projectPath, nil, "connector", "claude", "mcp",
-		"--session-id", sessionID, "--binding-id", bindingID, "--driver-socket", driver.path)
-	client := mcp.NewClient(&mcp.Implementation{Name: "claude-exit-blackbox", Version: "1"}, nil)
-	connectCtx, cancelConnect := context.WithTimeout(context.Background(), 10*time.Second)
-	session, err := client.Connect(connectCtx, &mcp.CommandTransport{Command: command}, nil)
-	cancelConnect()
-	if err != nil {
+	return admission
+}
+
+// blackboxReadState returns one recipient's mailbox state for a message.
+func blackboxReadState(t *testing.T, harness *runtimeHarness, projectPath, messageID, memberID string) string {
+	t.Helper()
+	output := harness.mustRun(t, projectPath, "chat", "show", messageID, "--json")
+	type readState struct {
+		MemberID string `json:"member_id"`
+		State    string `json:"state"`
+	}
+	var shown struct {
+		ReadState []readState `json:"read_state"`
+		Message   *struct {
+			ReadState []readState `json:"read_state"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(output), &shown); err != nil {
+		t.Fatalf("show %s: %v; output=%s", messageID, err, output)
+	}
+	states := shown.ReadState
+	if shown.Message != nil {
+		states = shown.Message.ReadState
+	}
+	for _, state := range states {
+		if state.MemberID == memberID {
+			return state.State
+		}
+	}
+	t.Fatalf("message %s has no read state for %s: %s", messageID, memberID, output)
+	return ""
+}
+
+// blackboxUnreadSummary is the wake-up line for one unread message from the
+// given sender, as connectorchat.FormatMailboxSummary renders it.
+func blackboxUnreadSummary(t *testing.T, harness *runtimeHarness, projectPath, senderID string) string {
+	t.Helper()
+	output := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	var page struct {
+		Members []struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+		} `json:"members"`
+	}
+	if err := json.Unmarshal([]byte(output), &page); err != nil {
 		t.Fatal(err)
 	}
-	closed := false
-	t.Cleanup(func() {
-		if !closed {
-			_ = session.Close()
+	for _, member := range page.Members {
+		if member.ID == senderID {
+			return "Teamup: 1 unread; from " + member.DisplayName + ". Read inbox."
 		}
-	})
-	attached, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "attach", Arguments: map[string]any{"native_subject": sessionID},
-	})
-	if err != nil || attached.IsError {
-		t.Fatalf("attach=%+v err=%v", attached, err)
 	}
-	memberID := blackboxMemberID(t, harness, projectPath, "Claude "+sessionID[:8])
-	channelID := blackboxChannelID(t, harness, projectPath, "global")
-	harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
-		"--text", "Hold the native execution boundary.", "--priority", "normal", "--json")
-	select {
-	case <-driver.requests:
-	case <-time.After(5 * time.Second):
-		t.Fatal("connector did not cross the private driver request boundary")
-	}
-	harness.mustRun(t, projectPath, "server", "down", "--force")
-	driver.releaseBlockedRequest()
-	_ = session.Close()
-	closed = true
-	harness.mustRun(t, projectPath, "server", "up", "-d") // hold the server: reads never start it or extend its 200ms test idle timeout
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		output := harness.mustRun(t, projectPath, "chat", "deliveries", "--recipient", memberID, "--state", "outcome_unknown", "--json")
-		if strings.Contains(output, `"code":"server_shutdown"`) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("server shutdown did not reconcile execution: %s", output)
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+	t.Fatalf("sender %s not found: %s", senderID, output)
+	return ""
 }
 
 func blackboxMemberID(t *testing.T, harness *runtimeHarness, projectPath, displayName string) string {
@@ -813,8 +831,6 @@ type claudeDriverFixture struct {
 	done      chan struct{}
 	once      sync.Once
 	mode      string
-	release   chan struct{}
-	relOnce   sync.Once
 	contextMu sync.RWMutex
 	managed   *connectorchat.ManagedContext
 }
@@ -843,7 +859,7 @@ func newClaudeDriverFixtureMode(t *testing.T, mode string) *claudeDriverFixture 
 	}
 	fixture := &claudeDriverFixture{
 		path: path, listener: listener, requests: make(chan claudeDriverRequest, 8),
-		done: make(chan struct{}), mode: mode, release: make(chan struct{}),
+		done: make(chan struct{}), mode: mode,
 	}
 	go fixture.serve()
 	t.Cleanup(func() {
@@ -879,9 +895,6 @@ func (fixture *claudeDriverFixture) serve() {
 			if fixture.mode == "drop_after_request" {
 				_ = connection.Close()
 				continue
-			}
-			if fixture.mode == "block_after_request" {
-				<-fixture.release
 			}
 			response := map[string]any{
 				"version": request.Version, "input_id": request.InputID, "command_uuid": request.CommandUUID,
@@ -1026,12 +1039,7 @@ func armClaudeManagedFixture(t *testing.T, harness *runtimeHarness, projectPath 
 
 func (fixture *claudeDriverFixture) close() {
 	fixture.once.Do(func() {
-		fixture.releaseBlockedRequest()
 		_ = fixture.listener.Close()
 		<-fixture.done
 	})
-}
-
-func (fixture *claudeDriverFixture) releaseBlockedRequest() {
-	fixture.relOnce.Do(func() { close(fixture.release) })
 }
