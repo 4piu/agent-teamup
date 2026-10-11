@@ -1,0 +1,77 @@
+package localroom
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/identity"
+)
+
+// Mailbox reads unread entries without acknowledging them. Unlike history,
+// its default is oldest-first and needs no snapshot watermark. It follows the
+// caller's intent; foreground tools use their ordinary acquisition path.
+func (room *Room) Mailbox(ctx context.Context, input connectorchat.MailboxRequest) (connectorchat.MailboxPage, error) {
+	var page connectorchat.MailboxPage
+	query, err := connectorchat.MailboxQuery(input)
+	if err != nil {
+		return page, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
+	defer cancel()
+	err = room.do(ctx, http.MethodGet, room.mailboxPath()+"/inbox?"+query, nil, nil, &page)
+	return page, err
+}
+
+// MailboxSummary is a background observation for hooks and status rendering.
+// An explicitly invoked status tool still acquires its room as a foreground
+// use before making this passive request.
+func (room *Room) MailboxSummary(ctx context.Context) (connectorchat.MailboxSummary, error) {
+	var summary connectorchat.MailboxSummary
+	ctx, cancel := context.WithTimeout(connectorchat.Passive(ctx), room.options.RequestTimeout)
+	defer cancel()
+	err := room.do(ctx, http.MethodGet, room.mailboxPath()+"/inbox/summary", nil, nil, &summary)
+	return summary, err
+}
+
+// AcknowledgeEntries settles only the supplied message and notice IDs. This
+// POST is always a passive drain finalizer, even for an agent tool. The caller
+// registers any foreground use separately, before invoking this method.
+func (room *Room) AcknowledgeEntries(ctx context.Context, ids []string) (connectorchat.MailboxAcknowledgment, error) {
+	var result connectorchat.MailboxAcknowledgment
+	body, err := connectorchat.EncodeMailboxAcknowledgment(ids)
+	if err != nil {
+		return result, err
+	}
+	ctx, cancel := context.WithTimeout(connectorchat.Passive(ctx), room.options.RequestTimeout)
+	defer cancel()
+	err = room.do(ctx, http.MethodPost, room.mailboxPath()+"/inbox:acknowledge", body, nil, &result)
+	return result, err
+}
+
+// Message reads a whole message by ID, including its current per-recipient
+// read state. Model-facing excerpts are a separate projection.
+func (room *Room) Message(ctx context.Context, id string) (map[string]any, error) {
+	if err := identity.Validate(id, "msg"); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
+	defer cancel()
+	return room.getObject(ctx, "/v1/messages/"+url.PathEscape(id))
+}
+
+// Notice reads a whole private notice from this member's mailbox, including
+// after acknowledgment or deletion of the message it describes.
+func (room *Room) Notice(ctx context.Context, id string) (map[string]any, error) {
+	if err := identity.Validate(id, "ntc"); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
+	defer cancel()
+	return room.getObject(ctx, room.mailboxPath()+"/notices/"+url.PathEscape(id))
+}
+
+func (room *Room) mailboxPath() string {
+	return "/v1/members/" + url.PathEscape(room.Attachment().MemberID)
+}
