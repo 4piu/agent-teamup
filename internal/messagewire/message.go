@@ -74,17 +74,29 @@ func SendReceiptBytes(message Message, key string) (int64, error) {
 	return int64(len(encoded) + maximumEnvelopeBytes), nil
 }
 
+// MCPEmptyTextResultBytes declares the empty result for the longest first-party
+// MCP implementation, teamup-copilot-managed v1, on the newer protocol.
+// Keeping it separate lets SDK drift tests check this wrapper independently
+// of a larger bridge envelope that might otherwise hide an underestimate.
+func MCPEmptyTextResultBytes() int {
+	wrapper := map[string]any{"content": []any{map[string]any{"type": "text", "text": ""}}, "_meta": map[string]any{"io.modelcontextprotocol/serverInfo": map[string]any{"name": "teamup-copilot-managed", "version": "1"}}, "resultType": "complete"}
+	encoded, err := json.Marshal(wrapper)
+	if err != nil {
+		panic(err)
+	} // fixed, JSON-encodable declaration
+	return len(encoded)
+}
+
 // The longest first-party MCP implementation is teamup-copilot-managed, v1.
 // The other encodings are bridge frames (128 ASCII ID bytes), hold frames
 // (uint64 IDs), and a one-call JSON string. Model-result budgets exclude the
 // JSON-RPC request-ID envelope. Tests pin these declarations to real encoders.
 var maximumEnvelopeBytes = func() int {
 	wrappers := []any{
-		map[string]any{"content": []any{map[string]any{"type": "text", "text": ""}}, "_meta": map[string]any{"serverInfo": map[string]any{"name": "teamup-copilot-managed", "version": "1"}}, "resultType": "complete"},
 		map[string]any{"version": 1, "kind": "response", "id": strings.Repeat("x", 128), "payload": ""},
 		map[string]any{"kind": "tool_response", "id": uint64(math.MaxUint64), "result": ""},
 	}
-	maximum := 1 // newline on a one-call JSON string
+	maximum := MCPEmptyTextResultBytes() - 2 + 1 // replace empty text; include newline
 	for _, wrapper := range wrappers {
 		encoded, err := json.Marshal(wrapper)
 		if err != nil {

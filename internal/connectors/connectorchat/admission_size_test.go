@@ -8,6 +8,17 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+func TestAdmissionMCPWrapperDeclarationBoundsActualSDKWrapper(t *testing.T) {
+	request := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Meta: mcp.Meta{mcp.MetaKeyProtocolVersion: "2026-07-28"}}}
+	actual, err := MailboxMCPTextSizer(request, mcp.Implementation{Name: "teamup-copilot-managed", Version: "1"})("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if declared := messagewire.MCPEmptyTextResultBytes(); declared < actual {
+		t.Fatalf("MCP wrapper declaration = %d bytes, actual SDK wrapper = %d", declared, actual)
+	}
+}
+
 func TestAdmissionReceiptBoundIncludesActualMCPEncoding(t *testing.T) {
 	for _, text := range []string{strings.Repeat("<&>", 3000), strings.Repeat("\"\\\x01é\u2028\u2029", 500)} {
 		message := messagewire.Message{ID: "msg_" + strings.Repeat("0", 26), Content: messagewire.Content{Format: "text/plain", Text: text}, RecipientMemberIDs: []string{}, ReadState: []messagewire.ReadState{}}
