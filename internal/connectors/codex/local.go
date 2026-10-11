@@ -34,6 +34,7 @@ type localRoom struct {
 	lastStatusRefresh time.Time
 	nativeActivity    nativeActivity
 	rollout           *rolloutObserver
+	runtimeWarned     bool
 }
 
 var errLocalRoomClosed = errors.New("Codex room is closed")

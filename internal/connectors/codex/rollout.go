@@ -28,7 +28,11 @@ var rolloutLifecycleTypes = [][]byte{[]byte(`"task_started"`), []byte(`"task_com
 // bounded tail once, then follows appended bytes. Routing uses raw evidence;
 // display retains the last observation, including a historical root start.
 type rolloutObserver struct {
-	locate func() (string, error)
+	locate         func() (string, error)
+	publishRuntime func(connectorchat.RuntimePatch) error
+	runtimeError   func(error)
+	headerRead     int64
+	headerInfo     os.FileInfo
 
 	path     string
 	info     os.FileInfo
@@ -109,6 +113,9 @@ func (observer *rolloutObserver) observe() nativeActivity {
 		return unknownActivity()
 	}
 	if observer.info == nil || !os.SameFile(observer.info, info) || info.Size() < observer.offset {
+		if observer.info != nil && info.Size() < observer.offset {
+			observer.headerInfo = nil
+		}
 		observer.reset()
 		observer.info = info
 		return observer.startup(info.Size())
@@ -130,6 +137,7 @@ func (observer *rolloutObserver) reset() {
 // history is not evidence of idleness, because a long turn's start can precede
 // the window.
 func (observer *rolloutObserver) startup(size int64) nativeActivity {
+	observer.readRuntimeHeader()
 	start := size - rolloutTailWindow
 	if start < 0 {
 		start = 0
@@ -232,6 +240,7 @@ func (observer *rolloutObserver) consume(size int64) (*rolloutRecord, error) {
 			if skipped {
 				continue
 			}
+			observer.emitRuntime(line)
 			record, err := parseRolloutLifecycle(line)
 			if err != nil {
 				observer.skippedLifecycle = true // Lost evidence, not a fatal read.
@@ -360,6 +369,29 @@ func parseRolloutLifecycle(line []byte) (*rolloutRecord, error) {
 		return nil, nil
 	}
 	var record rolloutRecord
+	// Inspect only the envelope before decoding lifecycle-specific fields.
+	// An unrelated telemetry payload may use those names with other types;
+	// that is not loss of lifecycle evidence.
+	var envelope struct {
+		Type    string `json:"type"`
+		Payload struct {
+			Type string `json:"type"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(line, &envelope); err == nil {
+		if envelope.Type != "event_msg" {
+			return nil, nil
+		}
+		switch envelope.Payload.Type {
+		case "task_started", "task_complete", "turn_aborted":
+		default:
+			return nil, nil
+		}
+	} else if kind := rolloutPayloadPrefix(line); kind != "" && kind != "task_started" && kind != "task_complete" && kind != "turn_aborted" {
+		// Even if a later telemetry value is corrupt, its already-decoded
+		// envelope identifies it as unrelated to lifecycle evidence.
+		return nil, nil
+	}
 	if err := json.Unmarshal(line, &record); err != nil {
 		return nil, errors.New("Codex rollout candidate lifecycle line is not valid JSON")
 	}
@@ -378,6 +410,50 @@ func parseRolloutLifecycle(line []byte) (*rolloutRecord, error) {
 		return nil, errors.New("Codex rollout lifecycle record has an invalid timestamp")
 	}
 	return &record, nil
+}
+
+// rolloutPayloadPrefix reads only enough JSON to recognize a payload's type.
+// It never repairs a lifecycle record: those still require the complete,
+// validated document. Unknown/corrupt prefixes remain ambiguous and fail closed.
+func rolloutPayloadPrefix(line []byte) string {
+	decoder := json.NewDecoder(bytes.NewReader(line))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return ""
+	}
+	for decoder.More() {
+		name, err := decoder.Token()
+		if err != nil {
+			return ""
+		}
+		if name == "payload" {
+			if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+				return ""
+			}
+			for decoder.More() {
+				key, err := decoder.Token()
+				if err != nil {
+					return ""
+				}
+				if key == "type" {
+					var kind string
+					if decoder.Decode(&kind) == nil {
+						return kind
+					}
+					return ""
+				}
+				var discard json.RawMessage
+				if decoder.Decode(&discard) != nil {
+					return ""
+				}
+			}
+			return ""
+		}
+		var discard json.RawMessage
+		if decoder.Decode(&discard) != nil {
+			return ""
+		}
+	}
+	return ""
 }
 
 func recordTime(record *rolloutRecord) *time.Time {

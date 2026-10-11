@@ -222,6 +222,12 @@ func (room *localRoom) refreshRolloutActivity(ctx context.Context) {
 	if room.rollout == nil {
 		room.rollout = newRolloutObserver(room.subject)
 	}
+	// One request budget bounds the entire telemetry scan. Even after a
+	// transport failure localroom retains accepted observations for heartbeat.
+	runtimeCtx, cancelRuntime := context.WithTimeout(connectorchat.Passive(ctx), localRequestTimeout)
+	defer cancelRuntime()
+	room.rollout.publishRuntime = func(patch connectorchat.RuntimePatch) error { return room.UpdateRuntime(runtimeCtx, patch) }
+	room.rollout.runtimeError = room.reportRuntimeError
 	status, changed := room.rollout.poll(time.Now())
 	room.nativeActivity = status
 	if !changed {
