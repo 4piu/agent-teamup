@@ -3,11 +3,8 @@
 package conformance
 
 import (
-	"encoding/json"
-	"fmt"
 	"net/http"
 	"path/filepath"
-	"reflect"
 	"testing"
 	"time"
 )
@@ -44,20 +41,6 @@ func (room *simplifiedFixtureRoom) publish(id string) {
 	room.fixture.request(map[string]any{"request_id": id, "subject": "alpha", "command": "publish_status", "status": "idle",
 		"native_support": map[string]any{"start": true, "queue": true, "steer": true, "interrupt": true}})
 }
-func (room *simplifiedFixtureRoom) gate(id, name, delivery string) {
-	value := map[string]any{"request_id": id, "subject": "alpha", "command": "pause", "gate": name}
-	if delivery != "" {
-		value["delivery_id"] = delivery
-	}
-	room.fixture.request(value)
-}
-func (room *simplifiedFixtureRoom) release(id, name, delivery string) {
-	value := map[string]any{"request_id": id, "subject": "alpha", "command": "release", "gate": name}
-	if delivery != "" {
-		value["delivery_id"] = delivery
-	}
-	room.fixture.request(value)
-}
 func (room *simplifiedFixtureRoom) send(key, text string) map[string]any {
 	status, response := room.api.requestHeaders(http.MethodPost, "/v1/messages", map[string]any{"channel_id": room.channel,
 		"recipient_member_ids": []string{room.member}, "priority": "normal", "content": map[string]any{"format": "text/plain", "text": text}},
@@ -67,6 +50,10 @@ func (room *simplifiedFixtureRoom) send(key, text string) map[string]any {
 	}
 	return response
 }
+
+// simplifiedResult reads the delivery-era recipient result. It is retained
+// only for bridge_fixture_test.go (owned elsewhere); mailbox sends carry no
+// recipient results.
 func simplifiedResult(t *testing.T, response map[string]any) map[string]any {
 	t.Helper()
 	values, ok := response["recipient_results"].([]any)
@@ -75,64 +62,13 @@ func simplifiedResult(t *testing.T, response map[string]any) map[string]any {
 	}
 	return values[0].(map[string]any)
 }
-func (room *simplifiedFixtureRoom) delivery(id, state string) map[string]any {
+func (room *simplifiedFixtureRoom) message(id string) map[string]any {
 	room.api.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		status, value := room.api.request(http.MethodGet, "/v1/deliveries/"+id, nil, room.handle)
-		if status != http.StatusOK {
-			room.api.t.Fatalf("delivery: %d %#v", status, value)
-		}
-		if value["state"] == state {
-			return value
-		}
-		time.Sleep(10 * time.Millisecond)
+	status, value := room.api.request(http.MethodGet, "/v1/messages/"+id, nil, room.handle)
+	if status != http.StatusOK {
+		room.api.t.Fatalf("message: %d %#v", status, value)
 	}
-	room.api.t.Fatalf("delivery %s did not become %s", id, state)
-	return nil
-}
-func (room *simplifiedFixtureRoom) records() []any {
-	return ledgerRecords(room.api.t, room.fixture, "alpha")
-}
-func (room *simplifiedFixtureRoom) nativeMessages(inputID string) []any {
-	var messages []any
-	after := 0
-	for {
-		response := room.fixture.request(map[string]any{"request_id": fmt.Sprintf("native-page-%d", after), "subject": "alpha",
-			"command": "ledger_messages", "input_id": inputID, "after_index": after, "limit": 2})
-		value := decodeObject(room.api.t, response.Result)
-		messages = append(messages, value["messages"].([]any)...)
-		if value["next_after_index"] == nil {
-			return messages
-		}
-		index, err := value["next_after_index"].(json.Number).Int64()
-		if err != nil || int(index) <= after {
-			room.api.t.Fatalf("invalid native observation page: %#v", value)
-		}
-		after = int(index)
-	}
-}
-func (room *simplifiedFixtureRoom) waitFinished() map[string]any {
-	t := room.api.t
-	t.Helper()
-	deadline := time.NewTimer(5 * time.Second)
-	defer deadline.Stop()
-	for {
-		room.fixture.mu.Lock()
-		for i, event := range room.fixture.events {
-			if event.Event == "input_finished" {
-				room.fixture.events = append(room.fixture.events[:i], room.fixture.events[i+1:]...)
-				room.fixture.mu.Unlock()
-				return decodeObject(t, event.Result)
-			}
-		}
-		room.fixture.mu.Unlock()
-		select {
-		case <-room.fixture.wake:
-		case <-deadline.C:
-			t.Fatal("input finish observation timed out")
-		}
-	}
+	return value
 }
 func (room *simplifiedFixtureRoom) offline() {
 	room.fixture.request(map[string]any{"request_id": "close", "subject": "alpha", "command": "close"})
@@ -158,204 +94,95 @@ func (room *simplifiedFixtureRoom) currentFence() map[string]any {
 	return result["fence"].(map[string]any)
 }
 
+// TestSimplifiedMessagingExternalOrderedCuts maps to diagrams C (paused and
+// offline recipients) and J (lost send reply).
+//
+// Retired delivery-era subtests (the guarantees they pinned no longer exist):
+//   - "deadline before start retains backlog": no send wait or backlog input.
+//   - "deadline then late receipt and lost replies": no receipts; the lost
+//     send reply part is kept below.
+//   - "backlog pages exclude later arrival": no input snapshots or pages.
+//   - "old handback replay cannot touch newer input": no inputs or handbacks.
+//   - "pause resume supersedes old no-effect handback": replaced by the
+//     pause subtest; a fence now suppresses wake-ups and cancels nothing.
+//   - "clear replay preserves subsequent arrivals", "clear excludes executing
+//     input": the queue:clear route is gone.
 func TestSimplifiedMessagingExternalOrderedCuts(t *testing.T) {
 	if testing.Short() {
 		t.Skip("external public connector fixture")
 	}
 	harness := newConformanceHarness(t)
-	t.Run("deadline before start retains backlog", func(t *testing.T) {
-		room := newSimplifiedFixtureRoom(t, harness, "simplified-unstarted")
-		room.gate("hold-start", "before_start", "")
-		room.publish("ready")
-		sent := room.send("unstarted", "retained before start")
-		result := simplifiedResult(t, sent)
-		id := result["delivery_id"].(string)
-		room.fixture.waitGate("hold-start", "alpha", "before_start", id)
-		if result["disposition"] != "queued" || result["queue_location"] != "teamup" {
-			t.Fatalf("unstarted deadline: %#v", result)
-		}
-		room.delivery(id, "pending")
-		if records := room.records(); len(records) != 0 {
-			t.Fatalf("native effect before start: %#v", records)
-		}
-		room.release("allow-backlog", "before_start", "")
-		room.delivery(id, "succeeded")
-		finished := room.waitFinished()
-		if finished["input"].(map[string]any)["kind"] != "backlog" {
-			t.Fatalf("unstarted timeout bypassed retained backlog: %#v", finished)
-		}
-	})
-	t.Run("deadline then late receipt and lost replies", func(t *testing.T) {
-		room := newSimplifiedFixtureRoom(t, harness, "simplified-late")
-		room.gate("hold-finish", "before_finish", "")
-		room.fixture.request(map[string]any{"request_id": "lose-replies", "subject": "alpha", "command": "set_native",
-			"start_mode": "drop_response_retry", "finish_mode": "drop_response_retry"})
-		room.publish("ready")
-		sent := room.send("late", "late acceptance")
-		result := simplifiedResult(t, sent)
-		id := result["delivery_id"].(string)
-		room.fixture.waitGate("hold-finish", "alpha", "before_finish", id)
-		if result["disposition"] != "awaiting_receipt" {
-			t.Fatalf("deadline result: %#v", result)
-		}
-		room.delivery(id, "executing")
-		room.release("release-finish", "before_finish", "")
-		room.delivery(id, "succeeded")
-		finished := room.waitFinished()
-		if finished["idempotency_replayed"] != true {
-			t.Fatalf("lost finish response did not replay: %#v", finished)
-		}
-		replayed := room.send("late", "late acceptance")
-		if replayed["idempotency_replayed"] != true || simplifiedResult(t, replayed)["disposition"] != "accepted" {
-			t.Fatalf("late send replay: %#v", replayed)
-		}
-		records := room.records()
-		if len(records) != 1 || len(records[0].(map[string]any)["delivery_ids"].([]any)) != 1 {
-			t.Fatalf("duplicate native input: %#v", records)
-		}
-	})
-	t.Run("backlog pages exclude later arrival", func(t *testing.T) {
-		room := newSimplifiedFixtureRoom(t, harness, "simplified-pages")
-		room.offline()
-		var ids []string
-		var originals []any
-		for i := 0; i < 5; i++ {
-			sent := room.send(fmt.Sprintf("old-%d", i), fmt.Sprintf("original-%d", i))
-			ids = append(ids, simplifiedResult(t, sent)["delivery_id"].(string))
-			originals = append(originals, sent["message"])
-		}
-		room.reconnect()
-		room.gate("all-pages", "after_all_pages", "")
-		room.gate("hold-next", "before_start", "")
-		room.publish("ready")
-		room.fixture.waitGate("hold-next", "alpha", "before_start", ids[0])
-		room.release("start-snapshot", "before_start", "")
-		room.fixture.waitGate("all-pages", "alpha", "after_all_pages", ids[0])
-		if records := room.records(); len(records) != 0 {
-			t.Fatalf("native submission preceded complete pages: %#v", records)
-		}
-		later := room.send("later", "later arrival")
-		laterID := simplifiedResult(t, later)["delivery_id"].(string)
-		room.gate("hold-later", "before_start", laterID)
-		room.release("submit-snapshot", "after_all_pages", "")
-		room.waitFinished()
-		room.fixture.waitGate("hold-later", "alpha", "before_start", laterID)
-		records := room.records()
-		if len(records) != 1 {
-			t.Fatalf("native batch count: %#v", records)
-		}
-		record := records[0].(map[string]any)
-		recordIDs := record["delivery_ids"].([]any)
-		if len(recordIDs) != len(ids) {
-			t.Fatalf("incomplete snapshot: %#v", record)
-		}
-		messages := room.nativeMessages(record["input_id"].(string))
-		for i, id := range ids {
-			if recordIDs[i] != id || !reflect.DeepEqual(messages[i].(map[string]any)["message"], originals[i]) {
-				t.Fatalf("original envelope/order changed at %d: %#v", i, messages[i])
-			}
-			room.delivery(id, "succeeded")
-		}
-		room.delivery(laterID, "pending")
-		room.release("allow-later", "before_start", laterID)
-		room.delivery(laterID, "succeeded")
-	})
-	t.Run("old handback replay cannot touch newer input", func(t *testing.T) {
-		room := newSimplifiedFixtureRoom(t, harness, "simplified-handback")
-		room.fixture.request(map[string]any{"request_id": "defer", "subject": "alpha", "command": "set_native", "native_outcome": "deferred"})
-		room.publish("ready")
-		sent := room.send("handback", "deferred original")
-		id := simplifiedResult(t, sent)["delivery_id"].(string)
-		old := room.waitFinished()
-		oldInput := old["input"].(map[string]any)
-		room.delivery(id, "pending")
-		room.gate("new-start", "after_start_commit", id)
-		room.fixture.request(map[string]any{"request_id": "succeed", "subject": "alpha", "command": "set_native", "native_outcome": "succeeded"})
-		room.publish("new-ready")
-		room.fixture.waitGate("new-start", "alpha", "after_start_commit", id)
-		replay := room.fixture.request(map[string]any{"request_id": "old-finish", "subject": "alpha", "command": "replay_finish", "input_id": oldInput["id"]})
-		value := decodeObject(t, replay.Result)
-		if value["idempotency_replayed"] != true || !reflect.DeepEqual(value["input"], oldInput) {
-			t.Fatalf("old immutable receipt changed: %#v", value)
-		}
-		room.delivery(id, "executing")
-		room.release("new-effect", "after_start_commit", id)
-		room.delivery(id, "succeeded")
-		if records := room.records(); len(records) != 1 {
-			t.Fatalf("handback caused duplicate effect: %#v", records)
-		}
-	})
-	t.Run("pause resume supersedes old no-effect handback", func(t *testing.T) {
+	t.Run("pause fence gates wakes without cancelling unread mail", func(t *testing.T) {
 		room := newSimplifiedFixtureRoom(t, harness, "simplified-pause")
-		room.fixture.request(map[string]any{"request_id": "defer", "subject": "alpha", "command": "set_native", "native_outcome": "deferred", "finish_mode": "drop_response_retry"})
-		room.gate("hold-old", "before_finish", "")
 		room.publish("ready")
-		old := room.send("old", "old no-effect")
-		oldID := simplifiedResult(t, old)["delivery_id"].(string)
-		room.fixture.waitGate("hold-old", "alpha", "before_finish", oldID)
-		fence := room.currentFence()
-		paused := room.fence("fence-deliveries", fence["revision"], "pause-cut")
-		later := room.send("new", "new after pause")
-		laterID := simplifiedResult(t, later)["delivery_id"].(string)
+		paused := room.fence("fence-deliveries", room.currentFence()["revision"], "pause-cut")
+		first := stringField(t, admittedMessage(t, room.send("paused-1", "first while paused"), room.member), "id")
+		second := stringField(t, admittedMessage(t, room.send("paused-2", "second while paused"), room.member), "id")
 		room.fence("release-deliveries", paused["revision"], "pause-cut")
-		room.gate("hold-new", "before_start", laterID)
-		room.fixture.request(map[string]any{"request_id": "succeed", "subject": "alpha", "command": "set_native", "native_outcome": "succeeded"})
-		room.release("finish-old", "before_finish", "")
-		finished := room.waitFinished()
-		if finished["idempotency_replayed"] != true || finished["input"].(map[string]any)["receipt"].(map[string]any)["outcome"] != "failed" {
-			t.Fatalf("lost transformed handback replay: %#v", finished)
+		// The release's reset is the first submission: in stream order, no
+		// admission wake-up preceded it while the fence held.
+		assertWake(t, waitWakes(t, room.fixture, "alpha", 1)[0], "normal", "reset", "start", 2, 0)
+		messages := inboxMessages(t, room.fixture.readInbox("alpha"))
+		if len(messages) != 2 || messages[0]["id"] != first || messages[1]["id"] != second ||
+			messages[0]["content"].(map[string]any)["text"] != "first while paused" {
+			t.Fatalf("inbox after release=%#v", messages)
 		}
-		failed := room.delivery(oldID, "failed")
-		if failed["reason"] == nil {
-			t.Fatalf("superseded handback omitted reason: %#v", failed)
+		for _, id := range []string{first, second} {
+			if state := readState(t, room.message(id), room.member); state["state"] != "unread" {
+				t.Fatalf("pause or read changed entry %s: %#v", id, state)
+			}
 		}
-		room.delivery(laterID, "pending")
-		if records := room.records(); len(records) != 0 {
-			t.Fatalf("no-effect handback recorded native effect: %#v", records)
-		}
-		room.fixture.waitGate("hold-new", "alpha", "before_start", laterID)
-		room.release("allow-new", "before_start", laterID)
-		room.delivery(laterID, "succeeded")
 	})
-	t.Run("clear replay preserves subsequent arrivals", func(t *testing.T) {
-		room := newSimplifiedFixtureRoom(t, harness, "simplified-clear")
-		room.offline()
-		old := room.send("old", "old pending")
-		oldID := simplifiedResult(t, old)["delivery_id"].(string)
-		path := "/v1/members/" + room.member + "/queue:clear"
-		status, cleared := room.api.requestHeaders(http.MethodPost, path, map[string]any{}, room.handle, map[string]string{"Idempotency-Key": "clear-cut"})
-		if status != http.StatusOK {
-			t.Fatalf("queue clear: %d %#v", status, cleared)
-		}
-		later := room.send("later", "new pending")
-		laterID := simplifiedResult(t, later)["delivery_id"].(string)
-		status, replay := room.api.requestHeaders(http.MethodPost, path, map[string]any{}, room.handle, map[string]string{"Idempotency-Key": "clear-cut"})
-		if status != http.StatusOK || replay["idempotency_replayed"] != true ||
-			!reflect.DeepEqual(replay["cancelled_delivery_ids"], cleared["cancelled_delivery_ids"]) {
-			t.Fatalf("clear replay: %d %#v", status, replay)
-		}
-		room.delivery(oldID, "cancelled")
-		room.delivery(laterID, "pending")
-	})
-	t.Run("clear excludes executing input", func(t *testing.T) {
-		room := newSimplifiedFixtureRoom(t, harness, "simplified-clear-executing")
-		room.gate("hold-input", "after_start_commit", "")
+	t.Run("offline recipient keeps unread mail and is woken on reattach", func(t *testing.T) {
+		room := newSimplifiedFixtureRoom(t, harness, "simplified-offline")
 		room.publish("ready")
-		sent := room.send("executing", "native ownership already admitted")
-		id := simplifiedResult(t, sent)["delivery_id"].(string)
-		room.fixture.waitGate("hold-input", "alpha", "after_start_commit", id)
-		later := room.send("pending", "pending behind current input")
-		laterID := simplifiedResult(t, later)["delivery_id"].(string)
-		status, cleared := room.api.requestHeaders(http.MethodPost, "/v1/members/"+room.member+"/queue:clear", map[string]any{}, room.handle, map[string]string{"Idempotency-Key": "clear-executing"})
-		if status != http.StatusOK || cleared["excluded_executing_count"] != json.Number("1") || cleared["cancelled_count"] != json.Number("1") {
-			t.Fatalf("clear/start result: %d %#v", status, cleared)
-		}
-		room.delivery(id, "executing")
-		room.delivery(laterID, "cancelled")
-		room.release("finish-owned", "after_start_commit", "")
-		room.delivery(id, "succeeded")
-		if records := room.records(); len(records) != 1 {
-			t.Fatalf("clear retracted or duplicated native ownership: %#v", records)
+		room.offline()
+		id := stringField(t, admittedMessage(t, room.send("offline-1", "sent while offline"), room.member), "id")
+		room.reconnect()
+		room.publish("ready-again")
+		assertWake(t, waitWakes(t, room.fixture, "alpha", 1)[0], "normal", "reset", "start", 1, 0)
+		if ids := inboxIDs(t, room.fixture.readInbox("alpha")); len(ids) != 1 || ids[0] != id {
+			t.Fatalf("inbox after reattach=%v", ids)
 		}
 	})
+	t.Run("lost send reply replays the same message exactly", func(t *testing.T) {
+		room := newSimplifiedFixtureRoom(t, harness, "simplified-lost-send")
+		room.publish("ready")
+		status, human := room.api.request(http.MethodGet, "/v1/snapshot", nil, room.handle)
+		caller, _ := human["caller"].(map[string]any)
+		humanID, _ := caller["member_id"].(string)
+		if status != http.StatusOK || humanID == "" {
+			t.Fatalf("attached human: %d %#v", status, human)
+		}
+		send := map[string]any{"channel_id": room.channel, "recipient_member_id": humanID, "text": "lost reply", "idempotency_key": "lost-send"}
+		lost := decodeObject(t, room.fixture.do("alpha", "send_message", mergeFields(send, map[string]any{"lose_response": true})).Result)
+		if lost["response_lost"] != true {
+			t.Fatalf("lost send=%#v", lost)
+		}
+		replay := decodeObject(t, room.fixture.do("alpha", "send_message", send).Result)
+		message, _ := replay["message"].(map[string]any)
+		id, _ := message["id"].(string)
+		if replay["idempotency_replayed"] != true || id == "" || readState(t, message, humanID)["state"] != "unread" {
+			t.Fatalf("replayed send=%#v", replay)
+		}
+		status, page := room.api.request(http.MethodGet, "/v1/messages?sender_member_id="+room.member, nil, room.handle)
+		if messages, _ := page["messages"].([]any); status != http.StatusOK || len(messages) != 1 || messages[0].(map[string]any)["id"] != id {
+			t.Fatalf("sender history after replay=%d %#v", status, page)
+		}
+		status, inbox := room.api.request(http.MethodGet, "/v1/members/"+humanID+"/inbox", nil, room.handle)
+		if ids := inboxIDs(t, inbox); status != http.StatusOK || len(ids) != 1 || ids[0] != id {
+			t.Fatalf("human inbox after replay=%d %#v", status, inbox)
+		}
+	})
+}
+
+func mergeFields(base, extra map[string]any) map[string]any {
+	merged := make(map[string]any, len(base)+len(extra))
+	for key, value := range base {
+		merged[key] = value
+	}
+	for key, value := range extra {
+		merged[key] = value
+	}
+	return merged
 }

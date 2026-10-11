@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDiscoverRuntimeAcceptsOnlyHealthyStableDocuments(t *testing.T) {
@@ -81,5 +82,37 @@ func TestRequestsCarryExplicitIntent(t *testing.T) {
 	}
 	if got := <-seen; len(got) != 1 || got[0] != intentUse {
 		t.Fatalf("tool intent = %v", got)
+	}
+}
+
+func TestLostResponseModeCompletesRequestAndDropsReply(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handled := make(chan string, 1)
+	server := &http.Server{Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		// The reply is written only after the request context is still live,
+		// proving the client did not hang up before the server finished.
+		select {
+		case <-request.Context().Done():
+			handled <- "cancelled"
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+		handled <- request.Method + " " + request.URL.Path + " " + request.Header.Get("Idempotency-Key") + " " + request.Header.Get(intentHeader)
+		writer.WriteHeader(http.StatusCreated)
+		_, _ = writer.Write([]byte(`{"message":{"id":"msg_x"}}`))
+	})}
+	go func() { _ = server.Serve(listener) }()
+	defer server.Close()
+	client := newPublicClient(runtimeDiscovery{ProjectID: "prj_x", SocketPath: socket})
+	if err := client.requestDiscardingResponse(context.Background(), http.MethodPost, "/v1/messages", []byte(`{}`), "h",
+		useHeaders(map[string]string{"Idempotency-Key": "k"})); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-handled; got != "POST /v1/messages k use" {
+		t.Fatalf("server observed %q", got)
 	}
 }

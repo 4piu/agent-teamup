@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"sync"
 )
 
@@ -60,80 +59,42 @@ func (fixture *fixture) handle(command controlCommand) error {
 	fixture.mu.Unlock()
 	var result any
 	var err error
+	if subject == nil && command.Command != "attach" && command.Command != "reconnect" && command.Command != "ledger" {
+		return fixture.respondError(command, "command_failed", "subject is not attached")
+	}
 	switch command.Command {
 	case "attach", "reconnect":
 		result, err = fixture.attach(command, subject)
 	case "publish_status":
-		if subject == nil {
-			err = errors.New("subject is not attached")
-		} else {
-			result, err = subject.publish(command.Status, *command.NativeSupport, command.Reason)
-		}
+		result, err = subject.publish(command.Status, *command.NativeSupport, command.Reason, command.WakeMode)
 	case "pause":
-		if subject == nil {
-			err = errors.New("subject is not attached")
-		} else {
-			err = subject.pause(command.RequestID, command.Gate, command.DeliveryID)
-			result = map[string]any{"gate": command.Gate, "delivery_id": command.DeliveryID}
-		}
+		err = subject.pause(command.RequestID, command.Gate)
+		result = map[string]any{"gate": command.Gate}
 	case "release":
-		if subject == nil {
-			err = errors.New("subject is not attached")
-		} else {
-			err = subject.release(command.Gate, command.DeliveryID)
-			result = map[string]any{"gate": command.Gate, "delivery_id": command.DeliveryID}
-		}
+		err = subject.release(command.Gate)
+		result = map[string]any{"gate": command.Gate}
 	case "set_native":
-		if subject == nil {
-			err = errors.New("subject is not attached")
-		} else {
-			result, err = subject.setNative(command.Available, command.ActiveTurn, command.FinishMode)
-			if err == nil {
-				err = subject.setModes(command.StartMode, command.NativeOutcome)
-			}
-		}
-	case "race_start":
-		if subject == nil {
-			err = errors.New("subject is not attached")
-		} else {
-			result, err = subject.raceStart(command.DeliveryID)
-		}
-	case "replay_finish":
-		if subject == nil {
-			err = errors.New("subject is not attached")
-		} else {
-			result, err = subject.replayFinish(command.InputID)
-		}
+		result, err = subject.setNative(command.Available, command.ActiveTurn, command.WakeMode)
 	case "send_message":
-		if subject == nil {
-			err = errors.New("subject is not attached")
-		} else {
-			result, err = subject.sendMessage(command.RequestID, command.ChannelID, command.RecipientMemberID, command.Text)
-		}
+		result, err = subject.sendMessage(command)
+	case "read_inbox":
+		result, err = subject.readInbox(command.AfterSequence, command.ChannelID, command.Limit)
+	case "read_summary":
+		result, err = subject.readSummary()
+	case "read_message":
+		result, err = subject.readMessage(command.ID)
+	case "acknowledge":
+		result, err = subject.acknowledge(command.IDs, command.LoseResponse != nil && *command.LoseResponse)
 	case "close":
-		if subject == nil {
-			err = errors.New("subject is not attached")
-		} else {
-			err = subject.stop(true)
-			fixture.removeSubject(command.Subject, subject)
-			result = map[string]any{"closed": err == nil}
-		}
+		err = subject.stop(true)
+		fixture.removeSubject(command.Subject, subject)
+		result = map[string]any{"closed": err == nil}
 	case "crash":
-		if subject == nil {
-			err = errors.New("subject is not attached")
-		} else {
-			subject.stop(false) // deliberately omit DELETE /v1/session
-			fixture.removeSubject(command.Subject, subject)
-			result = map[string]any{"crashed": true}
-		}
+		subject.stop(false) // deliberately omit DELETE /v1/session
+		fixture.removeSubject(command.Subject, subject)
+		result = map[string]any{"crashed": true}
 	case "ledger":
-		records := fixture.ledger.snapshot(command.Subject)
-		for index := range records {
-			records[index].Messages = nil
-		}
-		result = map[string]any{"records": records}
-	case "ledger_messages":
-		result, err = fixture.ledger.messages(command.Subject, command.InputID, command.AfterIndex, command.Limit)
+		result = map[string]any{"records": fixture.ledger.snapshot(command.Subject)}
 	default:
 		return fmt.Errorf("unknown control command %q", command.Command)
 	}
@@ -210,5 +171,3 @@ func (fixture *fixture) respondError(command controlCommand, code, message strin
 	return fixture.output.write(controlEnvelope{Type: "response", RequestID: command.RequestID,
 		Subject: command.Subject, OK: &ok, Error: &controlError{Code: code, Message: message}})
 }
-
-var exitProcess = os.Exit

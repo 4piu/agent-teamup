@@ -28,19 +28,21 @@ type controlCommand struct {
 	Status            string         `json:"status,omitempty"`
 	NativeSupport     *nativeSupport `json:"native_support,omitempty"`
 	Reason            *fixtureReason `json:"reason,omitempty"`
-	InputID           string         `json:"input_id,omitempty"`
-	StartMode         string         `json:"start_mode,omitempty"`
-	NativeOutcome     string         `json:"native_outcome,omitempty"`
-	AfterIndex        int            `json:"after_index,omitempty"`
-	Limit             int            `json:"limit,omitempty"`
+	WakeMode          string         `json:"wake_mode,omitempty"`
 	Gate              string         `json:"gate,omitempty"`
-	DeliveryID        string         `json:"delivery_id,omitempty"`
 	Available         *bool          `json:"available,omitempty"`
 	ActiveTurn        *bool          `json:"active_turn,omitempty"`
-	FinishMode        string         `json:"finish_mode,omitempty"`
 	ChannelID         string         `json:"channel_id,omitempty"`
 	RecipientMemberID string         `json:"recipient_member_id,omitempty"`
 	Text              string         `json:"text,omitempty"`
+	Priority          string         `json:"priority,omitempty"`
+	ReplyToMessageID  string         `json:"reply_to_message_id,omitempty"`
+	IdempotencyKey    string         `json:"idempotency_key,omitempty"`
+	LoseResponse      *bool          `json:"lose_response,omitempty"`
+	AfterSequence     *int64         `json:"after_sequence,omitempty"`
+	Limit             *int           `json:"limit,omitempty"`
+	ID                string         `json:"id,omitempty"`
+	IDs               []string       `json:"ids,omitempty"`
 }
 
 type controlEnvelope struct {
@@ -50,8 +52,8 @@ type controlEnvelope struct {
 	OK        *bool           `json:"ok,omitempty"`
 	Event     string          `json:"event,omitempty"`
 	Gate      string          `json:"gate,omitempty"`
-	Delivery  string          `json:"delivery_id,omitempty"`
-	InputID   string          `json:"input_id,omitempty"`
+	Kind      string          `json:"kind,omitempty"`
+	Boundary  *string         `json:"boundary,omitempty"`
 	Result    json.RawMessage `json:"result,omitempty"`
 	Error     *controlError   `json:"error,omitempty"`
 }
@@ -111,6 +113,13 @@ func decodeControlLine(line []byte) (controlCommand, error) {
 	return command, nil
 }
 
+// Wake routes a subject can simulate. An empty mode is derived from the
+// published native support (start, else queue, else pull-only).
+var validWakeModes = map[string]bool{"wakes_idle": true, "queued_only": true, "pull_only": true}
+
+// maxAcknowledgeIDs mirrors the public pagination maximum for one request.
+const maxAcknowledgeIDs = 100
+
 func validateCommandFields(line []byte, command controlCommand) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(line, &fields); err != nil {
@@ -118,62 +127,64 @@ func validateCommandFields(line []byte, command controlCommand) error {
 	}
 	allowed := map[string]bool{"request_id": true, "subject": true, "command": true}
 	required := map[string]bool{"request_id": true, "subject": true, "command": true}
+	// Optional fields other than publish_status.reason are never null.
+	optional := func(names ...string) {
+		for _, name := range names {
+			allowed[name] = true
+		}
+	}
 	switch command.Command {
 	case "attach", "reconnect":
 		allowed["display_name"], required["display_name"] = true, true
 	case "publish_status":
 		allowed["status"], required["status"] = true, true
 		allowed["native_support"], required["native_support"] = true, true
-		allowed["reason"] = true
+		optional("reason", "wake_mode")
 	case "pause", "release":
 		allowed["gate"], required["gate"] = true, true
-		allowed["delivery_id"] = true
 	case "set_native":
-		allowed["available"], allowed["active_turn"], allowed["finish_mode"] = true, true, true
-		allowed["start_mode"], allowed["native_outcome"] = true, true
-		if _, haveAvailable := fields["available"]; !haveAvailable {
-			if _, haveTurn := fields["active_turn"]; !haveTurn {
-				if _, haveMode := fields["finish_mode"]; !haveMode {
-					if _, ok := fields["start_mode"]; !ok {
-						if _, ok := fields["native_outcome"]; !ok {
-							return errors.New("set_native requires native state or response mode")
-						}
-					}
+		optional("available", "active_turn", "wake_mode")
+		if _, ok := fields["available"]; !ok {
+			if _, ok := fields["active_turn"]; !ok {
+				if _, ok := fields["wake_mode"]; !ok {
+					return errors.New("set_native requires native state or a wake mode")
 				}
 			}
 		}
-		for _, name := range []string{"available", "active_turn", "finish_mode", "start_mode", "native_outcome"} {
-			if value, supplied := fields[name]; supplied && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-				return fmt.Errorf("field %q cannot be null", name)
-			}
-		}
-	case "race_start":
-		allowed["delivery_id"], required["delivery_id"] = true, true
-	case "replay_finish":
-		allowed["input_id"], required["input_id"] = true, true
-	case "ledger_messages":
-		allowed["input_id"], required["input_id"] = true, true
-		allowed["after_index"], allowed["limit"] = true, true
 	case "send_message":
 		for _, name := range []string{"channel_id", "recipient_member_id", "text"} {
 			allowed[name], required[name] = true, true
 		}
-	case "close", "crash", "ledger", "terminate":
+		optional("priority", "reply_to_message_id", "idempotency_key", "lose_response")
+	case "read_inbox":
+		optional("after_sequence", "channel_id", "limit")
+	case "read_message":
+		allowed["id"], required["id"] = true, true
+	case "acknowledge":
+		allowed["ids"], required["ids"] = true, true
+		optional("lose_response")
+	case "read_summary", "close", "crash", "ledger", "terminate":
 	default:
 		return fmt.Errorf("unknown control command %q", command.Command)
 	}
-	for name := range fields {
+	for name, value := range fields {
 		if !allowed[name] {
 			return fmt.Errorf("field %q is not accepted by command %q", name, command.Command)
 		}
+		if name != "reason" && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return fmt.Errorf("field %q cannot be null", name)
+		}
 	}
 	for name := range required {
-		value, ok := fields[name]
-		if !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+		if _, ok := fields[name]; !ok {
 			return fmt.Errorf("field %q is required by command %q", name, command.Command)
 		}
 	}
-	if command.Command == "publish_status" {
+	if _, ok := fields["wake_mode"]; ok && !validWakeModes[command.WakeMode] {
+		return errors.New("invalid wake_mode")
+	}
+	switch command.Command {
+	case "publish_status":
 		if command.NativeSupport == nil {
 			return errors.New("native_support is required")
 		}
@@ -190,14 +201,49 @@ func validateCommandFields(line []byte, command controlCommand) error {
 		if len(support) != 4 {
 			return errors.New("invalid native_support fields")
 		}
-	}
-	if command.Command == "send_message" {
+	case "send_message":
 		if !publicFixtureID("chn", command.ChannelID) || !publicFixtureID("mem", command.RecipientMemberID) ||
 			command.Text == "" || len(command.Text) > 4096 || !utf8.ValidString(command.Text) {
 			return errors.New("invalid send_message fields")
 		}
+		if _, ok := fields["priority"]; ok && command.Priority != "normal" && command.Priority != "priority" {
+			return errors.New("invalid send_message priority")
+		}
+		if _, ok := fields["reply_to_message_id"]; ok && !publicFixtureID("msg", command.ReplyToMessageID) {
+			return errors.New("invalid send_message reply_to_message_id")
+		}
+		if _, ok := fields["idempotency_key"]; ok && !requestIDPattern.MatchString(command.IdempotencyKey) {
+			return errors.New("invalid send_message idempotency_key")
+		}
+	case "read_inbox":
+		if command.AfterSequence != nil && *command.AfterSequence < 0 {
+			return errors.New("after_sequence must not be negative")
+		}
+		if command.Limit != nil && *command.Limit < 1 {
+			return errors.New("limit must be positive")
+		}
+		if _, ok := fields["channel_id"]; ok && !publicFixtureID("chn", command.ChannelID) {
+			return errors.New("invalid read_inbox channel_id")
+		}
+	case "read_message":
+		if !mailboxItemID(command.ID) {
+			return errors.New("read_message id must be a message or notice ID")
+		}
+	case "acknowledge":
+		if len(command.IDs) == 0 || len(command.IDs) > maxAcknowledgeIDs {
+			return errors.New("acknowledge requires 1 to 100 explicit IDs")
+		}
+		for _, id := range command.IDs {
+			if !mailboxItemID(id) {
+				return errors.New("acknowledge accepts only message or notice IDs")
+			}
+		}
 	}
 	return nil
+}
+
+func mailboxItemID(value string) bool {
+	return publicFixtureID("msg", value) || publicFixtureID("ntc", value)
 }
 
 func publicFixtureID(prefix, value string) bool {

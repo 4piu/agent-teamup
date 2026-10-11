@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -168,6 +170,7 @@ type fixtureProcess struct {
 	wake    chan struct{}
 	readErr chan error
 	done    chan struct{}
+	counter atomic.Int64 // unique request IDs for generated commands
 }
 
 type fixtureEnvelope struct {
@@ -177,7 +180,8 @@ type fixtureEnvelope struct {
 	OK        *bool           `json:"ok"`
 	Event     string          `json:"event"`
 	Gate      string          `json:"gate"`
-	Delivery  string          `json:"delivery_id"`
+	Kind      string          `json:"kind"`
+	Boundary  string          `json:"boundary"`
 	Result    json.RawMessage `json:"result"`
 	Error     *struct {
 		Code, Message string
@@ -392,7 +396,7 @@ func (process *fixtureProcess) requestResult(value map[string]any) fixtureEnvelo
 	return fixtureEnvelope{}
 }
 
-func (process *fixtureProcess) waitGate(requestID, subject, gate, deliveryID string) fixtureEnvelope {
+func (process *fixtureProcess) waitGate(requestID, subject, gate string) fixtureEnvelope {
 	process.t.Helper()
 	deadline := time.NewTimer(6 * time.Second)
 	defer deadline.Stop()
@@ -400,7 +404,7 @@ func (process *fixtureProcess) waitGate(requestID, subject, gate, deliveryID str
 		process.mu.Lock()
 		for index, event := range process.events {
 			if event.Type == "event" && event.RequestID == requestID && event.Subject == subject &&
-				event.Event == "gate_reached" && event.Gate == gate && (deliveryID == "" || event.Delivery == deliveryID) {
+				event.Event == "gate_reached" && event.Gate == gate {
 				process.events = append(process.events[:index], process.events[index+1:]...)
 				process.mu.Unlock()
 				return event
@@ -487,13 +491,28 @@ func attachAndPublish(t *testing.T, fixture *fixtureProcess, subject string, rou
 	attached := fixture.request(map[string]any{"request_id": "attach-" + subject, "subject": subject,
 		"command": "attach", "display_name": strings.ToUpper(subject[:1]) + subject[1:]})
 	memberID := memberIDFromAttach(t, attached)
+	publishRoutes(t, fixture, subject, "idle", routes...)
+	return memberID
+}
+
+// reconnectAndPublish reattaches an existing subject (a new session, which is
+// a wake reset) and publishes its native routes.
+func reconnectAndPublish(t *testing.T, fixture *fixtureProcess, subject, memberID string, routes ...string) {
+	t.Helper()
+	reconnected := fixture.do(subject, "reconnect", map[string]any{"display_name": strings.ToUpper(subject[:1]) + subject[1:]})
+	if got := memberIDFromAttach(t, reconnected); got != memberID {
+		t.Fatalf("reconnect replaced identity: got %s want %s", got, memberID)
+	}
+	publishRoutes(t, fixture, subject, "idle", routes...)
+}
+
+func publishRoutes(t *testing.T, fixture *fixtureProcess, subject, status string, routes ...string) {
+	t.Helper()
 	support := map[string]any{"start": false, "queue": false, "steer": false, "interrupt": false}
 	for _, route := range routes {
 		support[route] = true
 	}
-	fixture.request(map[string]any{"request_id": "publish-" + subject, "subject": subject,
-		"command": "publish_status", "status": "idle", "native_support": support})
-	return memberID
+	fixture.do(subject, "publish_status", map[string]any{"status": status, "native_support": support})
 }
 
 func firstChannelID(t *testing.T, harness *conformanceHarness, project string) string {
@@ -510,6 +529,9 @@ func firstChannelID(t *testing.T, harness *conformanceHarness, project string) s
 	return id
 }
 
+// Delivery-era helpers. They are retained only because
+// codex_managed_steer_test.go and session_manager_lifecycle_test.go (owned
+// elsewhere) still call them; the fixture connector no longer uses them.
 func sendDelivery(t *testing.T, harness *conformanceHarness, project, memberID, priority string) (string, string) {
 	t.Helper()
 	value := sendAdmission(t, harness, project, memberID, priority)
@@ -527,18 +549,6 @@ func sendAdmission(t *testing.T, harness *conformanceHarness, project, memberID,
 	raw := harness.run(t, project, "chat", "send", "--channel", firstChannelID(t, harness, project), "--to", memberID,
 		"--text", "fixture delivery", "--priority", priority, "--json")
 	return decodeObject(t, raw)
-}
-
-func deliveryReasonCode(value map[string]any) string {
-	reason, _ := value["reason"].(map[string]any)
-	code, _ := reason["code"].(string)
-	return code
-}
-
-func ledgerDeliveryIDs(value any) []any {
-	record, _ := value.(map[string]any)
-	ids, _ := record["delivery_ids"].([]any)
-	return ids
 }
 
 func waitDeliveryState(t *testing.T, harness *conformanceHarness, project, deliveryID string, states ...string) map[string]any {
@@ -560,6 +570,94 @@ func waitDeliveryState(t *testing.T, harness *conformanceHarness, project, deliv
 	return nil
 }
 
+// do sends one fixture control command with a generated request ID and
+// requires success.
+func (process *fixtureProcess) do(subject, name string, fields map[string]any) fixtureEnvelope {
+	process.t.Helper()
+	value := map[string]any{"request_id": fmt.Sprintf("%s-%s-%d", name, subject, process.counter.Add(1)),
+		"subject": subject, "command": name}
+	for key, field := range fields {
+		value[key] = field
+	}
+	return process.request(value)
+}
+
+// waitEvent consumes the next unsolicited fixture event with this name.
+func (process *fixtureProcess) waitEvent(subject, name string) fixtureEnvelope {
+	process.t.Helper()
+	deadline := time.NewTimer(6 * time.Second)
+	defer deadline.Stop()
+	for {
+		process.mu.Lock()
+		for index, event := range process.events {
+			if event.Type == "event" && event.Subject == subject && event.Event == name {
+				process.events = append(process.events[:index], process.events[index+1:]...)
+				process.mu.Unlock()
+				return event
+			}
+		}
+		process.mu.Unlock()
+		select {
+		case <-process.wake:
+		case readErr := <-process.readErr:
+			process.t.Fatalf("fixture stdout closed awaiting %s: %v; stderr=%s", name, readErr, process.stderr.String())
+		case <-deadline.C:
+			process.t.Fatalf("fixture event %s timed out; stderr=%s", name, process.stderr.String())
+		}
+	}
+}
+
+// try is do without requiring success.
+func (process *fixtureProcess) try(subject, name string, fields map[string]any) fixtureEnvelope {
+	process.t.Helper()
+	value := map[string]any{"request_id": fmt.Sprintf("%s-%s-%d", name, subject, process.counter.Add(1)),
+		"subject": subject, "command": name}
+	for key, field := range fields {
+		value[key] = field
+	}
+	return process.requestResult(value)
+}
+
+// readInbox plays the agent reading its own inbox (unread only; never an
+// acknowledgment).
+func (process *fixtureProcess) readInbox(subject string) map[string]any {
+	process.t.Helper()
+	return decodeObject(process.t, process.do(subject, "read_inbox", nil).Result)
+}
+
+func (process *fixtureProcess) acknowledge(subject string, ids ...string) []any {
+	process.t.Helper()
+	result := decodeObject(process.t, process.do(subject, "acknowledge", map[string]any{"ids": ids}).Result)
+	items, ok := result["items"].([]any)
+	if !ok || len(items) != len(ids) {
+		process.t.Fatalf("acknowledge items=%#v", result)
+	}
+	return items
+}
+
+func inboxMessages(t *testing.T, inbox map[string]any) []map[string]any {
+	t.Helper()
+	values, ok := inbox["messages"].([]any)
+	if !ok {
+		t.Fatalf("inbox page has no messages list: %#v", inbox)
+	}
+	messages := make([]map[string]any, 0, len(values))
+	for _, value := range values {
+		messages = append(messages, value.(map[string]any))
+	}
+	return messages
+}
+
+func inboxIDs(t *testing.T, inbox map[string]any) []string {
+	t.Helper()
+	var ids []string
+	for _, message := range inboxMessages(t, inbox) {
+		id, _ := message["id"].(string)
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 func ledgerRecords(t *testing.T, fixture *fixtureProcess, subject string) []any {
 	t.Helper()
 	response := fixture.request(map[string]any{"request_id": "ledger-" + subject, "subject": subject, "command": "ledger"})
@@ -571,6 +669,175 @@ func ledgerRecords(t *testing.T, fixture *fixtureProcess, subject string) []any 
 	return records
 }
 
+// waitWakes polls the fixture's native-effect ledger until it holds exactly
+// want wake submissions for subject. Wake-ups reach the fixture in stream
+// order and are submitted in order, so a later expected wake also proves that
+// no unexpected earlier wake was submitted.
+func waitWakes(t *testing.T, fixture *fixtureProcess, subject string, want int) []map[string]any {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		records := ledgerRecords(t, fixture, subject)
+		if len(records) > want {
+			t.Fatalf("subject %s has %d wake submissions, want %d: %#v", subject, len(records), want, records)
+		}
+		if len(records) == want {
+			result := make([]map[string]any, 0, len(records))
+			for _, record := range records {
+				result = append(result, record.(map[string]any))
+			}
+			return result
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("subject %s reached %d of %d wake submissions: %#v", subject, len(records), want, records)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func assertWake(t *testing.T, record map[string]any, kind, reason, boundary string, unreadTotal, unreadPriority int) {
+	t.Helper()
+	if record["kind"] != kind || record["reason"] != reason || record["boundary"] != boundary ||
+		record["unread_total"] != json.Number(strconv.Itoa(unreadTotal)) || record["unread_priority"] != json.Number(strconv.Itoa(unreadPriority)) ||
+		record["summary"] != fmt.Sprintf("Teamup: %d unread (%d priority); read your inbox.", unreadTotal, unreadPriority) {
+		t.Fatalf("wake record=%#v, want kind=%s reason=%s boundary=%s unread=%d priority=%d",
+			record, kind, reason, boundary, unreadTotal, unreadPriority)
+	}
+}
+
+// mailboxRoom is the public view used by the fixture tests: an operator
+// session attached to the project human, who sends messages and observes read
+// state through the public HTTP API.
+type mailboxRoom struct {
+	t                        *testing.T
+	api                      *externalAPI
+	handle, humanID, channel string
+}
+
+func newMailboxRoom(t *testing.T, harness *conformanceHarness, project string) *mailboxRoom {
+	t.Helper()
+	api := harness.api(t, project)
+	api.client.Timeout = 3 * time.Second
+	status, operator := api.request(http.MethodPost, "/v1/sessions/operator", map[string]any{"attach_human": true}, "")
+	handle, _ := operator["session_handle"].(string)
+	human, _ := operator["member"].(map[string]any)
+	humanID, _ := human["id"].(string)
+	if status != http.StatusCreated || handle == "" || humanID == "" {
+		t.Fatalf("attached operator: %d %#v", status, operator)
+	}
+	status, channels := api.request(http.MethodGet, "/v1/channels", nil, handle)
+	values, _ := channels["channels"].([]any)
+	if status != http.StatusOK || len(values) == 0 {
+		t.Fatalf("channels: %d %#v", status, channels)
+	}
+	channel, _ := values[0].(map[string]any)["id"].(string)
+	return &mailboxRoom{t: t, api: api, handle: handle, humanID: humanID, channel: channel}
+}
+
+// send admits one message from the attached human. The response returns at
+// durable admission and carries read state, never recipient results.
+func (room *mailboxRoom) send(key, priority, text string, recipients ...string) map[string]any {
+	room.t.Helper()
+	status, response := room.api.requestHeaders(http.MethodPost, "/v1/messages", map[string]any{"channel_id": room.channel,
+		"recipient_member_ids": recipients, "priority": priority, "content": map[string]any{"format": "text/plain", "text": text}},
+		room.handle, map[string]string{"Idempotency-Key": key})
+	if status != http.StatusCreated && status != http.StatusOK {
+		room.t.Fatalf("send %s: %d %#v", key, status, response)
+	}
+	if replayed, _ := response["idempotency_replayed"].(bool); replayed != (status == http.StatusOK) {
+		room.t.Fatalf("send %s replay flag does not match status %d: %#v", key, status, response)
+	}
+	return response
+}
+
+// detach retires a crashed connector's still-current session, as an operator
+// does before the connector reattaches; the crashed process never closed it.
+func (room *mailboxRoom) detach(memberID string) {
+	room.t.Helper()
+	status, member := room.api.request(http.MethodGet, "/v1/members/"+memberID, nil, room.handle)
+	if status != http.StatusOK {
+		room.t.Fatalf("member %s: %d %#v", memberID, status, member)
+	}
+	status, response := room.api.request(http.MethodPost, "/v1/members/"+memberID+":detach-current-session",
+		map[string]any{"expected_revision": member["revision"]}, room.handle)
+	if status != http.StatusOK {
+		room.t.Fatalf("detach %s: %d %#v", memberID, status, response)
+	}
+}
+
+func (room *mailboxRoom) message(id string) map[string]any {
+	room.t.Helper()
+	status, message := room.api.request(http.MethodGet, "/v1/messages/"+id, nil, room.handle)
+	if status != http.StatusOK {
+		room.t.Fatalf("message %s: %d %#v", id, status, message)
+	}
+	return message
+}
+
+// admittedMessage checks a send response against the mailbox wire: no
+// recipient results, one unread read-state item per recipient in order.
+func admittedMessage(t *testing.T, admission map[string]any, recipients ...string) map[string]any {
+	t.Helper()
+	if _, present := admission["recipient_results"]; present {
+		t.Fatalf("send response still carries recipient results: %#v", admission)
+	}
+	message, _ := admission["message"].(map[string]any)
+	if id, _ := message["id"].(string); id == "" {
+		t.Fatalf("send response has no message: %#v", admission)
+	}
+	states, _ := message["read_state"].([]any)
+	if len(states) != len(recipients) {
+		t.Fatalf("read_state=%#v want recipients %v", message["read_state"], recipients)
+	}
+	// read_state lists every recipient once; its order is not the request order.
+	unread := map[string]bool{}
+	for _, value := range states {
+		state, _ := value.(map[string]any)
+		if member, _ := state["member_id"].(string); state["state"] == "unread" {
+			unread[member] = true
+		}
+	}
+	for _, recipient := range recipients {
+		if !unread[recipient] {
+			t.Fatalf("read_state=%#v want %s unread", message["read_state"], recipient)
+		}
+	}
+	return message
+}
+
+func readState(t *testing.T, message map[string]any, memberID string) map[string]any {
+	t.Helper()
+	states, _ := message["read_state"].([]any)
+	for _, value := range states {
+		state := value.(map[string]any)
+		if state["member_id"] == memberID {
+			return state
+		}
+	}
+	t.Fatalf("message %v has no read state for %s: %#v", message["id"], memberID, message["read_state"])
+	return nil
+}
+
+func stringField(t *testing.T, value map[string]any, name string) string {
+	t.Helper()
+	field, _ := value[name].(string)
+	if field == "" {
+		t.Fatalf("%s is missing: %#v", name, value)
+	}
+	return field
+}
+
+func jsonBytes(t *testing.T, value any) []byte {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// TestFixtureConnectorHappyPath maps to diagram A: send to an idle agent,
+// content-free wake-up, inbox read, explicit acknowledgment.
 func TestFixtureConnectorHappyPath(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping external connector fixture")
@@ -579,44 +846,46 @@ func TestFixtureConnectorHappyPath(t *testing.T) {
 	project := harness.project(t, "fixture-happy")
 	stateDir := filepath.Join(harness.root, "fixture-state-happy")
 	fixture := harness.startFixture(t, project, stateDir)
-	attached := fixture.request(map[string]any{"request_id": "attach-alpha", "subject": "alpha", "command": "attach", "display_name": "Alpha"})
-	memberID := memberIDFromAttach(t, attached)
-	fixture.request(map[string]any{"request_id": "publish-alpha", "subject": "alpha", "command": "publish_status", "status": "idle", "native_support": map[string]any{"start": false, "queue": true, "steer": true, "interrupt": false}})
+	memberID := attachAndPublish(t, fixture, "alpha", "start", "queue")
+	room := newMailboxRoom(t, harness, project)
 
-	channels := decodeObject(t, harness.run(t, project, "chat", "channels", "--json"))
-	channelValues, ok := channels["channels"].([]any)
-	if !ok || len(channelValues) != 1 {
-		t.Fatalf("channels=%#v", channels)
+	const text = "happy path body that a wake-up never carries"
+	sent := room.send("happy-1", "normal", text, memberID)
+	if sent["idempotency_replayed"] != false {
+		t.Fatalf("first send replayed: %#v", sent)
 	}
-	channelID, _ := channelValues[0].(map[string]any)["id"].(string)
-	sentRaw := harness.run(t, project, "chat", "send", "--channel", channelID, "--to", memberID,
-		"--text", "queue this", "--priority", "normal", "--json")
-	sent := decodeObject(t, sentRaw)
-	deliveries, ok := sent["recipient_results"].([]any)
-	if !ok || len(deliveries) != 1 {
-		t.Fatalf("send=%s", sentRaw)
+	messageID := stringField(t, admittedMessage(t, sent, memberID), "id")
+
+	wakes := waitWakes(t, fixture, "alpha", 1)
+	assertWake(t, wakes[0], "normal", "admission", "start", 1, 0)
+	if bytes.Contains(jsonBytes(t, wakes[0]), []byte(text)) {
+		t.Fatalf("wake-up carried message content: %#v", wakes[0])
 	}
-	deliveryID, _ := deliveries[0].(map[string]any)["delivery_id"].(string)
-	deadline := time.Now().Add(4 * time.Second)
-	var deliveryRaw []byte
-	for time.Now().Before(deadline) {
-		deliveryRaw = harness.run(t, project, "chat", "delivery", deliveryID, "--json")
-		if decodeObject(t, deliveryRaw)["state"] == "succeeded" {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+
+	inbox := fixture.readInbox("alpha")
+	messages := inboxMessages(t, inbox)
+	if len(messages) != 1 || messages[0]["id"] != messageID || inbox["unread_total"] != json.Number("1") ||
+		messages[0]["content"].(map[string]any)["text"] != text {
+		t.Fatalf("inbox=%#v", inbox)
 	}
-	delivery := decodeObject(t, deliveryRaw)
-	if delivery["state"] != "succeeded" {
-		t.Fatalf("terminal delivery=%s", deliveryRaw)
+	if state := readState(t, room.message(messageID), memberID); state["state"] != "unread" {
+		t.Fatalf("reading acknowledged the entry: %#v", state)
 	}
-	ledgerResponse := fixture.request(map[string]any{"request_id": "ledger-alpha", "subject": "alpha", "command": "ledger"})
-	ledger := decodeObject(t, ledgerResponse.Result)
-	records, ok := ledger["records"].([]any)
-	if !ok || len(records) != 1 || len(ledgerDeliveryIDs(records[0])) != 1 || ledgerDeliveryIDs(records[0])[0] != deliveryID || records[0].(map[string]any)["boundary"] != "native_queue" {
-		t.Fatalf("ledger=%s", ledgerResponse.Result)
+
+	items := fixture.acknowledge("alpha", messageID)
+	item := items[0].(map[string]any)
+	acknowledgedAt, _ := item["acknowledged_at"].(string)
+	if item["id"] != messageID || item["state"] != "acknowledged" || acknowledgedAt == "" {
+		t.Fatalf("acknowledge item=%#v", item)
 	}
-	for _, public := range [][]byte{sentRaw, deliveryRaw, harness.run(t, project, "chat", "snapshot", "--json")} {
+	shown := room.message(messageID)
+	if state := readState(t, shown, memberID); state["state"] != "acknowledged" || state["acknowledged_at"] != acknowledgedAt {
+		t.Fatalf("read state after acknowledgment=%#v", state)
+	}
+	if after := fixture.readInbox("alpha"); len(inboxMessages(t, after)) != 0 || after["unread_total"] != json.Number("0") {
+		t.Fatalf("acknowledged entry is still unread: %#v", after)
+	}
+	for _, public := range [][]byte{jsonBytes(t, sent), jsonBytes(t, shown), harness.run(t, project, "chat", "snapshot", "--json")} {
 		for _, forbidden := range []string{"session_handle", "server.sock", "effects.ndjson", "gate_reached"} {
 			if bytes.Contains(public, []byte(forbidden)) {
 				t.Fatalf("public artifact leaked %q: %s", forbidden, public)
@@ -626,291 +895,279 @@ func TestFixtureConnectorHappyPath(t *testing.T) {
 	fixture.request(map[string]any{"request_id": "close-alpha", "subject": "alpha", "command": "close"})
 }
 
+// TestFixtureConnectorCrashRaceMatrix covers the mailbox cuts of diagrams
+// B, C, D, E, F, H, I and J.
+//
+// Retired delivery-era subtests (the guarantees they pinned no longer exist):
+//   - "competing starts authorize one effect": there is no start authorization.
+//   - "crash before native effect resolves unknown without effect", "drain
+//     deadline resolves executing without effect", "hard-killed core reconciles
+//     executing work on restart": there is no executing state and no
+//     outcome_unknown resolution; replaced by the crash and core-restart cuts.
+//   - "lost finish response has one effect and terminal truth", "clean drain
+//     accepts timely finish": connectors report no finish or receipt.
+//   - "racing redelivery creates one successor": the redeliver route is gone.
+//   - "dismiss before start/after start commit/before native effect/after
+//     native effect/before finish": there are no delivery stages; dismissal
+//     now closes the unread entry (diagram E subtest).
+//   - "native readiness removed before start retains queued message" and
+//     "crash before start leaves pending without effect" are replaced by the
+//     pull-only and crash-before-wake subtests.
 func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping external connector crash matrix")
 	}
 	harness := newConformanceHarness(t)
+	// setup returns the fixture, its alpha member, the human's room view and
+	// the project directory. The fixture state directory is project+"-ledger".
+	setup := func(t *testing.T, name string, routes ...string) (*fixtureProcess, string, *mailboxRoom, string) {
+		t.Helper()
+		project := harness.project(t, name)
+		fixture := harness.startFixture(t, project, project+"-ledger")
+		memberID := attachAndPublish(t, fixture, "alpha", routes...)
+		return fixture, memberID, newMailboxRoom(t, harness, project), project
+	}
 
-	t.Run("native readiness removed before start retains queued message", func(t *testing.T) {
-		project := harness.project(t, "capability-removal")
-		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "capability-ledger"))
-		memberID := attachAndPublish(t, fixture, "alpha", "queue")
-		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_start"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
-		fixture.waitGate("pause", "alpha", "before_start", deliveryID)
-		fixture.request(map[string]any{"request_id": "remove", "subject": "alpha", "command": "publish_status", "status": "unknown", "native_support": map[string]any{"start": false, "queue": false, "steer": false, "interrupt": false}})
-		fixture.request(map[string]any{"request_id": "release", "subject": "alpha", "command": "release", "gate": "before_start"})
-		delivery := waitDeliveryState(t, harness, project, deliveryID, "pending")
-		if len(ledgerRecords(t, fixture, "alpha")) != 0 {
-			t.Fatalf("delivery=%#v ledger=%#v", delivery, ledgerRecords(t, fixture, "alpha"))
-		}
-	})
-
-	t.Run("crash before start leaves pending without effect", func(t *testing.T) {
-		project := harness.project(t, "crash-before-start")
-		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "before-start-ledger"))
-		memberID := attachAndPublish(t, fixture, "alpha", "queue")
-		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_start"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
-		fixture.waitGate("pause", "alpha", "before_start", deliveryID)
-		fixture.request(map[string]any{"request_id": "crash", "subject": "alpha", "command": "crash"})
-		delivery := waitDeliveryState(t, harness, project, deliveryID, "pending")
-		if delivery["revision"] != json.Number("1") || len(ledgerRecords(t, fixture, "alpha")) != 0 {
-			t.Fatalf("delivery=%#v", delivery)
-		}
-	})
-
-	t.Run("competing starts authorize one effect", func(t *testing.T) {
-		project := harness.project(t, "competing-starts")
-		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "starts-ledger"))
-		memberID := attachAndPublish(t, fixture, "alpha", "start", "queue")
-		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_start"})
-		channel := firstChannelID(t, harness, project)
-		sent := make(chan commandResult, 1)
-		go func() {
-			data, err := harness.runResult(project, "chat", "send", "--channel", channel, "--to", memberID, "--text", "competing starts", "--priority", "normal", "--json")
-			sent <- commandResult{data: data, err: err}
-		}()
-		gate := fixture.waitGate("pause", "alpha", "before_start", "")
-		deliveryID := gate.Delivery
-		response := fixture.request(map[string]any{"request_id": "race", "subject": "alpha", "command": "race_start", "delivery_id": deliveryID})
-		result := decodeObject(t, response.Result)
-		if result["execute_responses"] != json.Number("1") {
-			t.Fatalf("race result=%s", response.Result)
-		}
-		fixture.request(map[string]any{"request_id": "release", "subject": "alpha", "command": "release", "gate": "before_start"})
-		admitted := <-sent
-		if admitted.err != nil {
-			t.Fatalf("send=%v %s", admitted.err, admitted.data)
-		}
-		waitDeliveryState(t, harness, project, deliveryID, "succeeded")
-		if records := ledgerRecords(t, fixture, "alpha"); len(records) != 1 {
-			t.Fatalf("ledger=%#v", records)
-		}
-	})
-
-	t.Run("crash before native effect resolves unknown without effect", func(t *testing.T) {
-		project := harness.project(t, "crash-before-effect")
-		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "before-ledger"))
-		memberID := attachAndPublish(t, fixture, "alpha", "queue")
-		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_native_effect"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
-		fixture.waitGate("pause", "alpha", "before_native_effect", deliveryID)
-		fixture.request(map[string]any{"request_id": "crash", "subject": "alpha", "command": "crash"})
-		harness.run(t, project, "server", "down", "--force")
-		harness.run(t, project, "server", "ensure") // startup recovery; reading never starts the server
-		delivery := waitDeliveryState(t, harness, project, deliveryID, "outcome_unknown")
-		if deliveryReasonCode(delivery) != "server_shutdown" {
-			t.Fatalf("delivery=%#v", delivery)
+	t.Run("pull-only route submits no wake and mail stays readable", func(t *testing.T) { // H
+		fixture, memberID, room, _ := setup(t, "pull-only")
+		first := stringField(t, admittedMessage(t, room.send("pull-1", "normal", "pull first", memberID), memberID), "id")
+		if handled := fixture.waitEvent("alpha", "wake_handled"); handled.Kind != "normal" || handled.Boundary != "" {
+			t.Fatalf("pull-only route handled the wake as %#v", handled)
 		}
 		if records := ledgerRecords(t, fixture, "alpha"); len(records) != 0 {
-			t.Fatalf("ledger=%#v", records)
+			t.Fatalf("pull-only route submitted a native wake: %#v", records)
+		}
+		second := stringField(t, admittedMessage(t, room.send("pull-2", "normal", "pull second", memberID), memberID), "id")
+		inbox := fixture.readInbox("alpha")
+		if ids := inboxIDs(t, inbox); len(ids) != 2 || ids[0] != first || ids[1] != second {
+			t.Fatalf("pull-only inbox=%#v", inbox)
+		}
+		if state := readState(t, room.message(first), memberID); state["state"] != "unread" {
+			t.Fatalf("pull-only read changed state: %#v", state)
+		}
+		// Barrier: with the route switched on, the next wake is the first native
+		// submission; wake-ups are handled in stream order.
+		fixture.do("alpha", "set_native", map[string]any{"wake_mode": "wakes_idle"})
+		room.send("pull-3", "normal", "pull third", memberID)
+		assertWake(t, waitWakes(t, fixture, "alpha", 1)[0], "normal", "admission", "start", 3, 0)
+	})
+
+	t.Run("crash before wake effect then reattach wakes once with reset", func(t *testing.T) { // D
+		fixture, memberID, room, _ := setup(t, "crash-before-wake", "queue")
+		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_wake_effect"})
+		messageID := stringField(t, admittedMessage(t, room.send("before-1", "normal", "held wake", memberID), memberID), "id")
+		if gate := fixture.waitGate("pause", "alpha", "before_wake_effect"); gate.Kind != "normal" {
+			t.Fatalf("gate event=%#v", gate)
+		}
+		fixture.do("alpha", "crash", nil)
+		room.detach(memberID)
+		if records := ledgerRecords(t, fixture, "alpha"); len(records) != 0 {
+			t.Fatalf("interrupted wake recorded a native effect: %#v", records)
+		}
+		if state := readState(t, room.message(messageID), memberID); state["state"] != "unread" {
+			t.Fatalf("crash changed the entry: %#v", state)
+		}
+		reconnectAndPublish(t, fixture, "alpha", memberID, "queue")
+		assertWake(t, waitWakes(t, fixture, "alpha", 1)[0], "normal", "reset", "queue", 1, 0)
+		if ids := inboxIDs(t, fixture.readInbox("alpha")); len(ids) != 1 || ids[0] != messageID {
+			t.Fatalf("reattached inbox=%v", ids)
+		}
+		// Barrier: the next admission wakes again, and nothing else was
+		// submitted in between.
+		fixture.acknowledge("alpha", messageID)
+		room.send("before-2", "normal", "after reset", memberID)
+		assertWake(t, waitWakes(t, fixture, "alpha", 2)[1], "normal", "admission", "queue", 1, 0)
+	})
+
+	t.Run("crash after wake effect wakes again after restart", func(t *testing.T) { // D, at-least-once
+		fixture, memberID, room, project := setup(t, "crash-after-wake", "queue")
+		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "after_wake_effect"})
+		messageID := stringField(t, admittedMessage(t, room.send("after-1", "normal", "woken once", memberID), memberID), "id")
+		fixture.waitGate("pause", "alpha", "after_wake_effect")
+		assertWake(t, waitWakes(t, fixture, "alpha", 1)[0], "normal", "admission", "queue", 1, 0)
+		fixture.kill() // the connector process dies; its session is never closed
+		room.detach(memberID)
+		restarted := harness.startFixture(t, project, project+"-ledger")
+		reconnectAndPublish(t, restarted, "alpha", memberID, "queue")
+		wakes := waitWakes(t, restarted, "alpha", 2) // the persisted effect plus a new reset wake
+		assertWake(t, wakes[0], "normal", "admission", "queue", 1, 0)
+		assertWake(t, wakes[1], "normal", "reset", "queue", 1, 0)
+		if ids := inboxIDs(t, restarted.readInbox("alpha")); len(ids) != 1 || ids[0] != messageID {
+			t.Fatalf("restarted inbox=%v", ids)
 		}
 	})
 
-	t.Run("crash after native effect never retries", func(t *testing.T) {
-		project := harness.project(t, "crash-after-effect")
-		stateDir := filepath.Join(harness.root, "after-ledger")
-		fixture := harness.startFixture(t, project, stateDir)
-		memberID := attachAndPublish(t, fixture, "alpha", "queue")
-		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "after_native_effect"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
-		fixture.waitGate("pause", "alpha", "after_native_effect", deliveryID)
-		if records := ledgerRecords(t, fixture, "alpha"); len(records) != 1 {
-			t.Fatalf("ledger before crash=%#v", records)
+	t.Run("crash after inbox read before acknowledge rereads the same ID", func(t *testing.T) { // D
+		fixture, memberID, room, _ := setup(t, "crash-after-read", "queue")
+		const text = "acted on but never acknowledged"
+		messageID := stringField(t, admittedMessage(t, room.send("read-1", "normal", text, memberID), memberID), "id")
+		waitWakes(t, fixture, "alpha", 1)
+		if ids := inboxIDs(t, fixture.readInbox("alpha")); len(ids) != 1 || ids[0] != messageID {
+			t.Fatalf("first read=%v", ids)
 		}
-		fixture.kill()
-		harness.run(t, project, "server", "down", "--force")
-		harness.run(t, project, "server", "ensure") // startup recovery; reading never starts the server
-		restarted := harness.startFixture(t, project, stateDir)
-		delivery := waitDeliveryState(t, harness, project, deliveryID, "outcome_unknown")
-		if deliveryReasonCode(delivery) != "server_shutdown" {
-			t.Fatalf("delivery=%#v", delivery)
+		fixture.do("alpha", "crash", nil)
+		room.detach(memberID)
+		reconnectAndPublish(t, fixture, "alpha", memberID, "queue")
+		assertWake(t, waitWakes(t, fixture, "alpha", 2)[1], "normal", "reset", "queue", 1, 0)
+		reread := inboxMessages(t, fixture.readInbox("alpha"))
+		if len(reread) != 1 || reread[0]["id"] != messageID || reread[0]["content"].(map[string]any)["text"] != text {
+			t.Fatalf("reread=%#v", reread)
 		}
-		if records := ledgerRecords(t, restarted, "alpha"); len(records) != 1 {
-			t.Fatalf("ledger after restart=%#v", records)
+		if item := fixture.acknowledge("alpha", messageID)[0].(map[string]any); item["state"] != "acknowledged" {
+			t.Fatalf("acknowledge after reread=%#v", item)
 		}
-	})
-
-	t.Run("lost finish response has one effect and terminal truth", func(t *testing.T) {
-		project := harness.project(t, "lost-finish")
-		stateDir := filepath.Join(harness.root, "lost-ledger")
-		fixture := harness.startFixture(t, project, stateDir)
-		memberID := attachAndPublish(t, fixture, "alpha", "queue")
-		fixture.request(map[string]any{"request_id": "drop", "subject": "alpha", "command": "set_native", "finish_mode": "drop_response_exit"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
-		if !fixture.waitExit(5 * time.Second) {
-			t.Fatal("fixture did not exit after raw finish write")
-		}
-		current := decodeObject(t, harness.run(t, project, "chat", "delivery", deliveryID, "--json"))
-		if current["state"] == "executing" {
-			harness.run(t, project, "server", "down", "--force")
-		}
-		harness.run(t, project, "server", "ensure") // startup recovery; reading never starts the server
-		restarted := harness.startFixture(t, project, stateDir)
-		delivery := waitDeliveryState(t, harness, project, deliveryID, "succeeded", "outcome_unknown")
-		if state := delivery["state"]; state != "succeeded" && state != "outcome_unknown" {
-			t.Fatalf("delivery=%#v", delivery)
-		}
-		if records := ledgerRecords(t, restarted, "alpha"); len(records) != 1 {
-			t.Fatalf("ledger=%#v", records)
+		if state := readState(t, room.message(messageID), memberID); state["state"] != "acknowledged" {
+			t.Fatalf("read state=%#v", state)
 		}
 	})
 
-	t.Run("racing redelivery creates one successor", func(t *testing.T) {
-		project := harness.project(t, "redelivery-race")
-		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "redelivery-ledger"))
-		memberID := attachAndPublish(t, fixture, "alpha", "queue")
-		fixture.request(map[string]any{"request_id": "fail-native", "subject": "alpha", "command": "set_native", "native_outcome": "failed"})
-		messageID, failedID := sendDelivery(t, harness, project, memberID, "normal")
-		waitDeliveryState(t, harness, project, failedID, "failed")
-		fixture.request(map[string]any{"request_id": "restore-native", "subject": "alpha", "command": "set_native", "native_outcome": "succeeded"})
-		results := make(chan commandResult, 2)
-		for _, key := range []string{"redeliver-race-a", "redeliver-race-b"} {
-			go func(key string) {
-				data, err := harness.runResult(project, "chat", "redeliver", messageID, "--recipient", memberID,
-					"--predecessor", failedID, "--priority", "normal", "--idempotency-key", key, "--json")
-				results <- commandResult{data: data, err: err}
-			}(key)
+	t.Run("exact send replay creates no second entry or wake", func(t *testing.T) { // J
+		fixture, memberID, room, _ := setup(t, "send-replay", "queue")
+		first := admittedMessage(t, room.send("replay-key", "normal", "replayed once", memberID), memberID)
+		messageID := stringField(t, first, "id")
+		waitWakes(t, fixture, "alpha", 1)
+		fixture.readInbox("alpha") // ends the outstanding wake, so a new entry would wake again
+		replay := room.send("replay-key", "normal", "replayed once", memberID)
+		replayMessage, _ := replay["message"].(map[string]any)
+		if replay["idempotency_replayed"] != true || replayMessage["id"] != messageID ||
+			readState(t, replayMessage, memberID)["state"] != "unread" {
+			t.Fatalf("replay=%#v", replay)
 		}
-		successes, conflicts := 0, 0
-		var successorID string
-		for range 2 {
-			result := <-results
-			if result.err == nil {
-				successes++
-				successorID, _ = decodeObject(t, result.data)["delivery"].(map[string]any)["id"].(string)
-			} else if bytes.Contains(result.data, []byte("delivery_not_latest")) {
-				conflicts++
+		later := stringField(t, admittedMessage(t, room.send("replay-later", "normal", "barrier", memberID), memberID), "id")
+		assertWake(t, waitWakes(t, fixture, "alpha", 2)[1], "normal", "admission", "queue", 2, 0)
+		if ids := inboxIDs(t, fixture.readInbox("alpha")); len(ids) != 2 || ids[0] != messageID || ids[1] != later {
+			t.Fatalf("inbox after replay=%v", ids)
+		}
+	})
+
+	t.Run("acknowledge replay after a lost response keeps the first time", func(t *testing.T) { // J
+		fixture, memberID, room, _ := setup(t, "ack-replay", "queue")
+		messageID := stringField(t, admittedMessage(t, room.send("ack-1", "normal", "ack me", memberID), memberID), "id")
+		waitWakes(t, fixture, "alpha", 1)
+		fixture.readInbox("alpha")
+		lost := decodeObject(t, fixture.do("alpha", "acknowledge", map[string]any{"ids": []string{messageID}, "lose_response": true}).Result)
+		if lost["response_lost"] != true {
+			t.Fatalf("lost acknowledge=%#v", lost)
+		}
+		var first string
+		deadline := time.Now().Add(5 * time.Second)
+		for first == "" {
+			state := readState(t, room.message(messageID), memberID)
+			if state["state"] == "acknowledged" {
+				first, _ = state["acknowledged_at"].(string)
+			} else if time.Now().After(deadline) {
+				t.Fatalf("lost acknowledgment never committed: %#v", state)
 			} else {
-				t.Fatalf("unexpected redelivery result: %v %s", result.err, result.data)
+				time.Sleep(20 * time.Millisecond)
 			}
 		}
-		if successes != 1 || conflicts != 1 || successorID == "" {
-			t.Fatalf("redelivery race successes=%d conflicts=%d successor=%q", successes, conflicts, successorID)
+		item := fixture.acknowledge("alpha", messageID)[0].(map[string]any)
+		if item["state"] != "acknowledged" || item["acknowledged_at"] != first {
+			t.Fatalf("replayed acknowledgment=%#v first=%s", item, first)
 		}
-		waitDeliveryState(t, harness, project, successorID, "succeeded")
-		if records := ledgerRecords(t, fixture, "alpha"); len(records) != 1 || len(ledgerDeliveryIDs(records[0])) != 1 || ledgerDeliveryIDs(records[0])[0] != successorID {
-			t.Fatalf("ledger=%#v", records)
+		if state := readState(t, room.message(messageID), memberID); state["acknowledged_at"] != first {
+			t.Fatalf("replay moved acknowledged_at: %#v first=%s", state, first)
 		}
 	})
 
-	t.Run("clean drain accepts timely finish", func(t *testing.T) {
-		project := harness.project(t, "drain-finish")
-		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "drain-finish-ledger"))
-		memberID := attachAndPublish(t, fixture, "alpha", "queue")
-		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_finish"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
-		fixture.waitGate("pause", "alpha", "before_finish", deliveryID)
-		runtimeClient := harness.runtimeHTTP(t, project)
-		down := make(chan commandResult, 1)
-		go func() {
-			data, err := harness.runResult(project, "server", "down")
-			down <- commandResult{data: data, err: err}
-		}()
-		deadline := time.Now().Add(time.Second)
-		observedStopping := false
-		for time.Now().Before(deadline) {
-			response, err := runtimeClient.Get("http://teamup.local/health/ready")
-			if err == nil {
-				_ = response.Body.Close()
-			}
-			if err == nil && response.StatusCode == http.StatusServiceUnavailable {
-				observedStopping = true
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
+	t.Run("priority wake is independent of an outstanding normal wake", func(t *testing.T) { // I
+		fixture, memberID, room, _ := setup(t, "priority-independent", "queue")
+		publishRoutes(t, fixture, "alpha", "busy", "queue")
+		room.send("normal-1", "normal", "normal first", memberID)
+		assertWake(t, waitWakes(t, fixture, "alpha", 1)[0], "normal", "admission", "queue", 1, 0)
+		priority := stringField(t, admittedMessage(t, room.send("priority-1", "priority", "correction", memberID), memberID), "id")
+		wake := waitWakes(t, fixture, "alpha", 2)[1]
+		assertWake(t, wake, "priority", "admission", "queue", 2, 1)
+		if ids, _ := wake["priority_ids"].([]any); len(ids) != 1 || ids[0] != priority {
+			t.Fatalf("priority wake did not name the entry: %#v", wake)
 		}
-		if !observedStopping {
-			t.Fatal("server did not enter stopping state before drain deadline")
+		room.send("priority-2", "priority", "second correction", memberID) // coalesces into the outstanding priority wake
+		room.send("normal-2", "normal", "normal second", memberID)         // coalesces into the outstanding normal wake
+		inbox := fixture.readInbox("alpha")
+		if len(inboxIDs(t, inbox)) != 4 || inbox["unread_priority"] != json.Number("2") {
+			t.Fatalf("inbox=%#v", inbox)
 		}
-		fixture.request(map[string]any{"request_id": "release", "subject": "alpha", "command": "release", "gate": "before_finish"})
-		result := <-down
-		if result.err != nil {
-			t.Fatalf("server down: %v %s", result.err, result.data)
-		}
-		harness.run(t, project, "server", "ensure") // reading never starts the server
-		delivery := waitDeliveryState(t, harness, project, deliveryID, "succeeded")
-		if len(ledgerRecords(t, fixture, "alpha")) != 1 || delivery["state"] != "succeeded" {
-			t.Fatalf("delivery=%#v", delivery)
-		}
+		room.send("priority-3", "priority", "after read", memberID)
+		assertWake(t, waitWakes(t, fixture, "alpha", 3)[2], "priority", "admission", "queue", 5, 3)
 	})
 
-	t.Run("drain deadline resolves executing without effect", func(t *testing.T) {
-		project := harness.project(t, "drain-deadline")
-		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "drain-deadline-ledger"))
+	t.Run("normal wakes coalesce until the inbox is read", func(t *testing.T) { // B
+		fixture, memberID, room, _ := setup(t, "normal-coalesce", "start", "queue")
+		for index := 1; index <= 3; index++ {
+			room.send(fmt.Sprintf("coalesce-%d", index), "normal", fmt.Sprintf("normal %d", index), memberID)
+		}
+		assertWake(t, waitWakes(t, fixture, "alpha", 1)[0], "normal", "admission", "start", 1, 0)
+		if ids := inboxIDs(t, fixture.readInbox("alpha")); len(ids) != 3 {
+			t.Fatalf("inbox=%v", ids)
+		}
+		room.send("coalesce-4", "normal", "after read", memberID)
+		assertWake(t, waitWakes(t, fixture, "alpha", 2)[1], "normal", "admission", "start", 4, 0)
+	})
+
+	t.Run("priority wake steers a busy turn", func(t *testing.T) { // F
+		fixture, memberID, room, _ := setup(t, "priority-steer", "start", "queue", "steer")
+		publishRoutes(t, fixture, "alpha", "busy", "start", "queue", "steer")
+		priority := stringField(t, admittedMessage(t, room.send("steer-1", "priority", "stop and fix", memberID), memberID), "id")
+		wake := waitWakes(t, fixture, "alpha", 1)[0]
+		assertWake(t, wake, "priority", "admission", "steer", 1, 1)
+		if ids, _ := wake["priority_ids"].([]any); len(ids) != 1 || ids[0] != priority {
+			t.Fatalf("steer wake=%#v", wake)
+		}
+		room.send("steer-2", "normal", "later normal", memberID)
+		assertWake(t, waitWakes(t, fixture, "alpha", 2)[1], "normal", "admission", "queue", 2, 1)
+	})
+
+	t.Run("dismissal closes the unread entry and notifies the sender", func(t *testing.T) { // E, removal first
+		fixture, memberID, room, _ := setup(t, "dismiss-unread", "queue")
+		messageID := stringField(t, admittedMessage(t, room.send("dismiss-1", "normal", "never acknowledged", memberID), memberID), "id")
+		waitWakes(t, fixture, "alpha", 1)
+		operator := room.api.operator()
+		room.api.dismiss(memberID, operator)
+		state := readState(t, room.message(messageID), memberID)
+		if state["state"] != "closed" || state["closed_reason"] != "recipient_dismissed" {
+			t.Fatalf("dismissed entry=%#v", state)
+		}
+		if late := fixture.try("alpha", "acknowledge", map[string]any{"ids": []string{messageID}}); late.OK == nil || *late.OK {
+			t.Fatalf("a dismissed member acknowledged: %#v", late)
+		}
+		status, inbox := room.api.request(http.MethodGet, "/v1/members/"+room.humanID+"/inbox", nil, room.handle)
+		notices, _ := inbox["notices"].([]any)
+		if status != http.StatusOK || len(notices) != 1 {
+			t.Fatalf("sender inbox=%d %#v", status, inbox)
+		}
+		body, _ := notices[0].(map[string]any)["body"].(map[string]any)
+		if body["message_id"] != messageID || body["recipient_member_id"] != memberID || body["closed_reason"] != "recipient_dismissed" {
+			t.Fatalf("notice=%#v", notices[0])
+		}
+		room.api.request(http.MethodDelete, "/v1/session", nil, operator)
+	})
+
+	t.Run("core restart keeps unread mail and reattach wakes", func(t *testing.T) { // C
+		project := harness.project(t, "core-restart")
+		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "core-restart-ledger"))
 		memberID := attachAndPublish(t, fixture, "alpha", "queue")
-		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_native_effect"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
-		fixture.waitGate("pause", "alpha", "before_native_effect", deliveryID)
+		room := newMailboxRoom(t, harness, project)
+		messageID := stringField(t, admittedMessage(t, room.send("restart-1", "normal", "survives restart", memberID), memberID), "id")
+		waitWakes(t, fixture, "alpha", 1)
 		harness.run(t, project, "server", "down", "--force")
-		harness.run(t, project, "server", "ensure") // startup recovery; reading never starts the server
-		delivery := waitDeliveryState(t, harness, project, deliveryID, "outcome_unknown")
-		if deliveryReasonCode(delivery) != "server_shutdown" || len(ledgerRecords(t, fixture, "alpha")) != 0 {
-			t.Fatalf("delivery=%#v", delivery)
+		harness.run(t, project, "server", "ensure")
+		fixture.do("alpha", "crash", nil) // the old server's handle is gone
+		reconnectAndPublish(t, fixture, "alpha", memberID, "queue")
+		assertWake(t, waitWakes(t, fixture, "alpha", 2)[1], "normal", "reset", "queue", 1, 0)
+		if ids := inboxIDs(t, fixture.readInbox("alpha")); len(ids) != 1 || ids[0] != messageID {
+			t.Fatalf("inbox after core restart=%v", ids)
+		}
+		restarted := newMailboxRoom(t, harness, project)
+		if state := readState(t, restarted.message(messageID), memberID); state["state"] != "unread" {
+			t.Fatalf("restart changed the entry: %#v", state)
 		}
 	})
-
-	t.Run("hard-killed core reconciles executing work on restart", func(t *testing.T) {
-		project := harness.project(t, "core-hard-kill")
-		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "core-hard-kill-ledger"))
-		memberID := attachAndPublish(t, fixture, "alpha", "queue")
-		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_native_effect"})
-		_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
-		fixture.waitGate("pause", "alpha", "before_native_effect", deliveryID)
-		status := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
-		pidValue, ok := status["pid"].(json.Number)
-		if !ok {
-			t.Fatalf("runtime status omitted numeric pid: %#v", status)
-		}
-		pid, err := strconv.Atoi(pidValue.String())
-		if err != nil || pid <= 1 {
-			t.Fatalf("invalid runtime pid %q", pidValue)
-		}
-		process, err := os.FindProcess(pid)
-		if err != nil {
-			t.Fatalf("hard kill core pid %d: %v", pid, err)
-		}
-		if err := process.Kill(); err != nil {
-			t.Fatalf("hard kill core pid %d: %v", pid, err)
-		}
-		harness.run(t, project, "server", "ensure") // reading never starts the server
-		delivery := waitDeliveryState(t, harness, project, deliveryID, "outcome_unknown")
-		if deliveryReasonCode(delivery) != "server_restart" || len(ledgerRecords(t, fixture, "alpha")) != 0 {
-			t.Fatalf("delivery=%#v", delivery)
-		}
-	})
-
-	for _, test := range []struct {
-		name, gate, state, code string
-		effects                 int
-	}{
-		{"dismiss before start", "before_start", "cancelled", "member_dismissed", 0},
-		{"dismiss after start commit", "after_start_commit", "outcome_unknown", "member_dismissed", 0},
-		{"dismiss before native effect", "before_native_effect", "outcome_unknown", "member_dismissed", 0},
-		{"dismiss after native effect", "after_native_effect", "outcome_unknown", "member_dismissed", 1},
-		{"dismiss before finish", "before_finish", "outcome_unknown", "member_dismissed", 1},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			project := harness.project(t, strings.ReplaceAll(test.name, " ", "-"))
-			fixture := harness.startFixture(t, project, filepath.Join(harness.root, strings.ReplaceAll(test.name, " ", "-")+"-ledger"))
-			memberID := attachAndPublish(t, fixture, "alpha", "queue")
-			fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": test.gate})
-			_, deliveryID := sendDelivery(t, harness, project, memberID, "normal")
-			fixture.waitGate("pause", "alpha", test.gate, deliveryID)
-			api := harness.api(t, project)
-			handle := api.operator()
-			api.dismiss(memberID, handle)
-			delivery := waitDeliveryState(t, harness, project, deliveryID, test.state)
-			if deliveryReasonCode(delivery) != test.code || len(ledgerRecords(t, fixture, "alpha")) != test.effects {
-				t.Fatalf("delivery=%#v", delivery)
-			}
-			api.request(http.MethodDelete, "/v1/session", nil, handle)
-		})
-	}
 }
 
+// TestCoreAlphaTwoAgentFlow maps to diagrams A, C and G: two fixture agents
+// converse through their mailboxes, a human reads and acknowledges, an
+// offline agent is woken on reattach, and identities and read state survive
+// a restart.
 func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping external core-alpha flow")
@@ -919,114 +1176,101 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 	project := harness.project(t, "core-alpha")
 	stateDir := filepath.Join(harness.root, "core-alpha-ledger")
 	fixture := harness.startFixture(t, project, stateDir)
-	alphaID := attachAndPublish(t, fixture, "alpha", "queue", "steer")
-	bravoID := attachAndPublish(t, fixture, "bravo", "queue", "steer")
-	channelID := firstChannelID(t, harness, project)
-	members := decodeObject(t, harness.run(t, project, "chat", "members", "--json"))
+	alphaID := attachAndPublish(t, fixture, "alpha", "start", "queue", "steer")
+	betaID := attachAndPublish(t, fixture, "beta", "start", "queue", "steer")
+	api := harness.api(t, project)
+	operator := api.operator()
+	status, memberPage := api.request(http.MethodGet, "/v1/members", nil, operator)
 	var humanID string
-	for _, item := range members["members"].([]any) {
+	for _, item := range memberPage["members"].([]any) {
 		member := item.(map[string]any)
 		if member["kind"] == "human" {
 			humanID, _ = member["id"].(string)
 		}
 	}
-	if humanID == "" {
-		t.Fatal("member list omitted the project human")
+	if status != http.StatusOK || humanID == "" {
+		t.Fatalf("member list omitted the project human: %d %#v", status, memberPage)
+	}
+	channelID := firstChannelID(t, harness, project)
+
+	// Alpha asks beta; beta is woken, reads, acknowledges and replies.
+	const question, answer = "alpha asks beta for the plan", "beta answers alpha"
+	asked := decodeObject(t, fixture.do("alpha", "send_message", map[string]any{"channel_id": channelID,
+		"recipient_member_id": betaID, "text": question}).Result)
+	askedMessage := admittedMessage(t, asked, betaID)
+	questionID := stringField(t, askedMessage, "id")
+	if askedMessage["sender_member_id"] != alphaID {
+		t.Fatalf("question sender=%#v", askedMessage)
+	}
+	assertWake(t, waitWakes(t, fixture, "beta", 1)[0], "normal", "admission", "start", 1, 0)
+	betaInbox := inboxMessages(t, fixture.readInbox("beta"))
+	if len(betaInbox) != 1 || betaInbox[0]["id"] != questionID || betaInbox[0]["content"].(map[string]any)["text"] != question {
+		t.Fatalf("beta inbox=%#v", betaInbox)
+	}
+	fixture.acknowledge("beta", questionID)
+	replied := decodeObject(t, fixture.do("beta", "send_message", map[string]any{"channel_id": channelID,
+		"recipient_member_id": alphaID, "text": answer, "reply_to_message_id": questionID}).Result)
+	replyID := stringField(t, admittedMessage(t, replied, alphaID), "id")
+	assertWake(t, waitWakes(t, fixture, "alpha", 1)[0], "normal", "admission", "start", 1, 0)
+	alphaInbox := inboxMessages(t, fixture.readInbox("alpha"))
+	if len(alphaInbox) != 1 || alphaInbox[0]["id"] != replyID || alphaInbox[0]["reply_to_message_id"] != questionID ||
+		alphaInbox[0]["content"].(map[string]any)["text"] != answer {
+		t.Fatalf("alpha inbox=%#v", alphaInbox)
+	}
+	fixture.acknowledge("alpha", replyID)
+	// Read state is visible to both sides.
+	seenByAlpha := decodeObject(t, fixture.do("alpha", "read_message", map[string]any{"id": questionID}).Result)
+	seenByBeta := decodeObject(t, fixture.do("beta", "read_message", map[string]any{"id": replyID}).Result)
+	if readState(t, seenByAlpha, betaID)["state"] != "acknowledged" || readState(t, seenByBeta, alphaID)["state"] != "acknowledged" {
+		t.Fatalf("read state not visible to both: question=%#v reply=%#v", seenByAlpha, seenByBeta)
 	}
 
-	sentRaw := harness.run(t, project, "chat", "send", "--channel", channelID,
-		"--to", humanID, "--to", alphaID, "--to", bravoID, "--text", "mixed collaboration",
-		"--priority", "normal", "--json")
-	sent := decodeObject(t, sentRaw)
-	messageDocument := sent["message"].(map[string]any)
-	messageID, _ := messageDocument["id"].(string)
-	messageSequence := messageDocument["accepted_sequence"]
-	deliveries := sent["recipient_results"].([]any)
-	if messageID == "" || len(deliveries) != 3 {
-		t.Fatalf("mixed send=%s", sentRaw)
+	// An agent writes to the offline human; the human reads it later (G).
+	status, human := api.request(http.MethodGet, "/v1/members/"+humanID, nil, operator)
+	if status != http.StatusOK || human["status"] != "offline" {
+		t.Fatalf("human was not offline before agent-authored admission: status=%d member=%#v", status, human)
 	}
-	for _, item := range deliveries {
-		result := item.(map[string]any)
-		if result["recipient_member_id"] == humanID {
-			if result["delivery_id"] != nil || result["disposition"] != "inbox" {
-				t.Fatalf("human result=%+v", result)
-			}
-			continue
-		}
-		deliveryID := result["delivery_id"].(string)
-		waitDeliveryState(t, harness, project, deliveryID, "succeeded")
+	toHuman := decodeObject(t, fixture.do("alpha", "send_message", map[string]any{"channel_id": channelID,
+		"recipient_member_id": humanID, "text": "agent to offline human"}).Result)
+	toHumanID := stringField(t, admittedMessage(t, toHuman, humanID), "id")
+	room := newMailboxRoom(t, harness, project)
+	status, humanInbox := room.api.request(http.MethodGet, "/v1/members/"+humanID+"/inbox", nil, room.handle)
+	if status != http.StatusOK || !containsMessage(humanInbox, toHumanID) {
+		t.Fatalf("agent-authored message missing from later human inbox: %d %#v", status, humanInbox)
 	}
-	if len(ledgerRecords(t, fixture, "alpha")) != 1 || len(ledgerRecords(t, fixture, "bravo")) != 1 {
-		t.Fatal("two-agent delivery did not create one isolated effect per subject")
-	}
-	inboxRaw := harness.run(t, project, "chat", "inbox", "--json")
-	inbox := decodeObject(t, inboxRaw)
-	found := false
-	for _, item := range inbox["messages"].([]any) {
-		if item.(map[string]any)["id"] == messageID {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("human inbox omitted mixed message: %s", inboxRaw)
-	}
-	harness.run(t, project, "chat", "acknowledge", messageID, "--json")
-
-	offlineAPI := harness.api(t, project)
-	offlineOperator := offlineAPI.operator()
-	status, humanBeforeAgentSend := offlineAPI.request(http.MethodGet, "/v1/members/"+humanID, nil, offlineOperator)
-	if status != http.StatusOK || humanBeforeAgentSend["status"] != "offline" {
-		t.Fatalf("human was not offline before agent-authored admission: status=%d member=%#v", status, humanBeforeAgentSend)
-	}
-	offlineAPI.request(http.MethodDelete, "/v1/session", nil, offlineOperator)
-
-	agentSent := fixture.request(map[string]any{"request_id": "alpha-to-human", "subject": "alpha", "command": "send_message",
-		"channel_id": channelID, "recipient_member_id": humanID, "text": "agent to offline human"})
-	agentAdmission := decodeObject(t, agentSent.Result)
-	agentMessage, _ := agentAdmission["message"].(map[string]any)
-	agentMessageID, _ := agentMessage["id"].(string)
-	agentInitial, initialOK := agentAdmission["recipient_results"].([]any)
-	if agentMessageID == "" || !initialOK || len(agentInitial) != 1 || agentInitial[0].(map[string]any)["delivery_id"] != nil || agentMessage["sender_member_id"] != alphaID {
-		t.Fatalf("agent admission did not remain inbox-only: %s", agentSent.Result)
-	}
-	deliveryPage := decodeObject(t, harness.run(t, project, "chat", "deliveries", "--message", agentMessageID, "--json"))
-	if values, ok := deliveryPage["deliveries"].([]any); !ok || len(values) != 0 {
-		t.Fatalf("agent-to-human message created native deliveries: %#v", deliveryPage)
-	}
-	agentInboxRaw := harness.run(t, project, "chat", "inbox", "--json")
-	agentInbox := decodeObject(t, agentInboxRaw)
-	agentFound := false
-	for _, item := range agentInbox["messages"].([]any) {
-		message := item.(map[string]any)
-		if message["id"] == agentMessageID && message["sender_member_id"] == alphaID {
-			agentFound = true
-		}
-	}
-	if !agentFound {
-		t.Fatalf("agent-authored message did not appear in later human inbox: %s", agentInboxRaw)
+	status, humanAck := room.api.request(http.MethodPost, "/v1/members/"+humanID+"/inbox:acknowledge",
+		map[string]any{"ids": []string{toHumanID}}, room.handle)
+	if items, _ := humanAck["items"].([]any); status != http.StatusOK || len(items) != 1 || items[0].(map[string]any)["state"] != "acknowledged" {
+		t.Fatalf("human acknowledge=%d %#v", status, humanAck)
 	}
 
-	fixture.request(map[string]any{"request_id": "close-bravo", "subject": "bravo", "command": "close"})
-	offlineRaw := harness.run(t, project, "chat", "send", "--channel", channelID, "--to", bravoID,
-		"--text", "offline queued message", "--json")
-	offline := decodeObject(t, offlineRaw)
-	initial := offline["recipient_results"].([]any)
-	if len(initial) != 1 || initial[0].(map[string]any)["recipient"].(map[string]any)["status"] != "offline" || initial[0].(map[string]any)["disposition"] != "queued" || initial[0].(map[string]any)["queue_location"] != "teamup" {
-		t.Fatalf("offline message did not remain queued: %s", offlineRaw)
+	// The human writes to both agents: one entry each, both woken.
+	mixed := admittedMessage(t, room.send("mixed", "normal", "mixed collaboration", alphaID, betaID), alphaID, betaID)
+	mixedID := stringField(t, mixed, "id")
+	assertWake(t, waitWakes(t, fixture, "alpha", 2)[1], "normal", "admission", "start", 1, 0)
+	assertWake(t, waitWakes(t, fixture, "beta", 2)[1], "normal", "admission", "start", 1, 0)
+	fixture.acknowledge("alpha", mixedID)
+	if shown := room.message(mixedID); readState(t, shown, alphaID)["state"] != "acknowledged" || readState(t, shown, betaID)["state"] != "unread" {
+		t.Fatalf("per-recipient read state=%#v", shown["read_state"])
 	}
-	offlineMessage := offline["message"].(map[string]any)["id"].(string)
-	if shown := harness.run(t, project, "chat", "show", offlineMessage, "--json"); !bytes.Contains(shown, []byte("offline queued message")) {
-		t.Fatalf("offline history missing: %s", shown)
-	}
+	fixture.acknowledge("beta", mixedID)
 
-	api := harness.api(t, project)
-	operator := api.operator()
+	// An offline agent keeps its mail unread and is woken on reattach (C).
+	fixture.do("beta", "close", nil)
+	offline := decodeObject(t, fixture.do("alpha", "send_message", map[string]any{"channel_id": channelID,
+		"recipient_member_id": betaID, "text": "offline queued message"}).Result)
+	offlineID := stringField(t, admittedMessage(t, offline, betaID), "id")
+	reconnectAndPublish(t, fixture, "beta", betaID, "start", "queue", "steer")
+	assertWake(t, waitWakes(t, fixture, "beta", 3)[2], "normal", "reset", "start", 1, 0)
+	if ids := inboxIDs(t, fixture.readInbox("beta")); len(ids) != 1 || ids[0] != offlineID {
+		t.Fatalf("beta inbox after reattach=%v", ids)
+	}
+	fixture.acknowledge("beta", offlineID)
+
 	historyBeforeInstruction := decodeObject(t, harness.run(t, project, "chat", "history", "--json"))["messages"]
 	api.updateInstruction(channelID, "Use the revised fixture instruction.", operator)
 	historyAfterInstruction := decodeObject(t, harness.run(t, project, "chat", "history", "--json"))["messages"]
-	beforeJSON, _ := json.Marshal(historyBeforeInstruction)
-	afterJSON, _ := json.Marshal(historyAfterInstruction)
-	if !bytes.Equal(beforeJSON, afterJSON) {
+	if !bytes.Equal(jsonBytes(t, historyBeforeInstruction), jsonBytes(t, historyAfterInstruction)) {
 		t.Fatal("instruction update unexpectedly created or changed message history")
 	}
 	fixture.request(map[string]any{"request_id": "close-alpha", "subject": "alpha", "command": "close"})
@@ -1056,6 +1300,7 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 		t.Fatalf("rejoin revived the dismissed member: %s", replacement.Result)
 	}
 	api.request(http.MethodDelete, "/v1/session", nil, operator)
+	room.api.request(http.MethodDelete, "/v1/session", nil, room.handle)
 
 	fixture.request(map[string]any{"request_id": "close-alpha-final", "subject": "alpha", "command": "close"})
 	fixture.request(map[string]any{"request_id": "terminate", "subject": "control", "command": "terminate"})
@@ -1068,30 +1313,28 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 	harness.run(t, project, "server", "down")
 	restarted := harness.startFixture(t, project, stateDir)
 	alphaRestart := restarted.request(map[string]any{"request_id": "restart-alpha", "subject": "alpha", "command": "reconnect", "display_name": "Alpha"})
-	bravoRestart := restarted.request(map[string]any{"request_id": "restart-bravo", "subject": "bravo", "command": "reconnect", "display_name": "Bravo"})
-	if memberIDFromAttach(t, alphaRestart) != replacementID || memberIDFromAttach(t, bravoRestart) != bravoID {
+	betaRestart := restarted.request(map[string]any{"request_id": "restart-beta", "subject": "beta", "command": "reconnect", "display_name": "Beta"})
+	if memberIDFromAttach(t, alphaRestart) != replacementID || memberIDFromAttach(t, betaRestart) != betaID {
 		t.Fatal("restart substituted stable member identity")
+	}
+	if records := ledgerRecords(t, restarted, "beta"); len(records) != 3 {
+		t.Fatalf("restart lost or invented native wake records: %#v", records)
 	}
 	snapshot := harness.run(t, project, "chat", "snapshot", "--json")
 	if bytes.Contains(snapshot, []byte("fixture/queue")) {
 		t.Fatalf("restart retained process-local status: %s", snapshot)
 	}
-	if history := harness.run(t, project, "chat", "show", messageID, "--json"); !bytes.Contains(history, []byte("mixed collaboration")) {
-		t.Fatalf("restart lost durable message: %s", history)
+	afterRestart := newMailboxRoom(t, harness, project)
+	persisted := afterRestart.message(mixedID)
+	if persisted["content"].(map[string]any)["text"] != "mixed collaboration" ||
+		readState(t, persisted, alphaID)["state"] != "acknowledged" || readState(t, persisted, betaID)["state"] != "acknowledged" {
+		t.Fatalf("restart lost the durable message or its read state: %#v", persisted)
 	}
-	restartedAPI := harness.api(t, project)
-	status, attachedOperator := restartedAPI.request(http.MethodPost, "/v1/sessions/operator", map[string]any{"attach_human": true}, "")
-	if status != http.StatusCreated {
-		t.Fatalf("post-restart attached operator status=%d response=%#v", status, attachedOperator)
+	if state := readState(t, afterRestart.message(toHumanID), humanID); state["state"] != "acknowledged" {
+		t.Fatalf("restart lost the human acknowledgment: %#v", state)
 	}
-	attachedHandle := attachedOperator["session_handle"].(string)
-	status, restartedSnapshot := restartedAPI.request(http.MethodGet, "/v1/snapshot", nil, attachedHandle)
-	caller := restartedSnapshot["caller"].(map[string]any)
-	if status != http.StatusOK || caller["inbox_cursor"] != messageSequence {
-		t.Fatalf("restart lost acknowledged inbox cursor: sequence=%v snapshot=%#v", messageSequence, restartedSnapshot)
-	}
-	restartedAPI.request(http.MethodDelete, "/v1/session", nil, attachedHandle)
-	for _, public := range [][]byte{membersToBytes(members), inboxRaw, agentInboxRaw, snapshot} {
+	afterRestart.api.request(http.MethodDelete, "/v1/session", nil, afterRestart.handle)
+	for _, public := range [][]byte{jsonBytes(t, memberPage), jsonBytes(t, humanInbox), jsonBytes(t, persisted), snapshot} {
 		for _, forbidden := range []string{"session_handle", "effects.ndjson", "gate_reached"} {
 			if bytes.Contains(public, []byte(forbidden)) {
 				t.Fatalf("public artifact leaked %q: %s", forbidden, public)
@@ -1100,9 +1343,14 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 	}
 }
 
-func membersToBytes(value map[string]any) []byte {
-	data, _ := json.Marshal(value)
-	return data
+func containsMessage(page map[string]any, id string) bool {
+	messages, _ := page["messages"].([]any)
+	for _, item := range messages {
+		if message, _ := item.(map[string]any); message["id"] == id {
+			return true
+		}
+	}
+	return false
 }
 
 func TestNoPrivateHTTPBackdoorInFixtureOrHarness(t *testing.T) {

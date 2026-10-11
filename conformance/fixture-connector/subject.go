@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -15,11 +16,9 @@ import (
 	"time"
 )
 
-var validGates = map[string]bool{
-	"before_start": true, "after_start_commit": true, "before_native_effect": true,
-	"after_native_effect": true, "before_finish": true,
-	"after_page": true, "after_all_pages": true, "after_finish_commit": true,
-}
+// Test gates around the one native side effect this fixture has: submitting
+// a content-free wake-up to its simulated harness.
+var validGates = map[string]bool{"before_wake_effect": true, "after_wake_effect": true}
 
 type pausedGate struct {
 	requestID string
@@ -28,41 +27,35 @@ type pausedGate struct {
 }
 
 type fixtureSubject struct {
-	name, displayName, handle, memberID string
-	memberEpoch                         int64
-	client                              *publicClient
-	ledger                              *effectLedger
-	output                              *controlWriter
-	ctx                                 context.Context
-	cancel                              context.CancelFunc
-	wake                                chan struct{}
-	done                                chan struct{}
-	mu                                  sync.Mutex
-	cursor                              int64
-	gates                               map[string]*pausedGate
-	support                             nativeSupport
-	status                              string
-	execMu                              sync.Mutex
-	owners                              map[string]*inputOwner
-	startSequence                       int64
-	startMode, nativeOutcome            string
-	retryDeferred                       bool
-	observedPaused                      bool
-	observedStatus                      string
-	available, activeTurn               bool
-	finishMode                          string
-	channelIDs                          []string
-	instructions                        []instructionDocument
+	name, displayName, handle, memberID, sessionID string
+	memberEpoch                                    int64
+	client                                         *publicClient
+	stream                                         *http.Client // event stream: no whole-request timeout
+	ledger                                         *effectLedger
+	output                                         *controlWriter
+	ctx                                            context.Context
+	cancel                                         context.CancelFunc
+	done                                           chan struct{} // closed when the stream reader and submitter exit
+	ready                                          chan struct{} // closed when the event stream is registered
+	readyOnce                                      sync.Once
+	queued                                         chan struct{}
+	mu                                             sync.Mutex
+	pending                                        []wakeFrame // received wake-ups awaiting native submission, in order
+	published                                      bool        // native submission starts with the first status publish
+	cursor                                         int64
+	gates                                          map[string]*pausedGate
+	support                                        nativeSupport
+	status                                         string
+	wakeMode                                       string // empty: derived from support
+	available, activeTurn                          bool
+	channelIDs                                     []string
+	instructions                                   []instructionDocument
 }
 
 type instructionDocument struct {
 	ChannelID string `json:"channel_id"`
 	Text      string `json:"text"`
 	Revision  int64  `json:"revision"`
-}
-
-func attachSubject(parent context.Context, client *publicClient, ledger *effectLedger, output *controlWriter, name, displayName, joinKey string) (*fixtureSubject, error) {
-	return attachSubjectPinned(parent, client, ledger, output, name, displayName, joinKey, nil, func(membershipPin) {})
 }
 
 type membershipPin struct {
@@ -109,7 +102,10 @@ func attachSubjectPinned(parent context.Context, client *publicClient, ledger *e
 	body, _ := json.Marshal(request)
 	var response struct {
 		SessionHandle string `json:"session_handle"`
-		Member        struct {
+		Session       struct {
+			ID string `json:"id"`
+		} `json:"session"`
+		Member struct {
 			ID             string `json:"id"`
 			AuthorityEpoch int64  `json:"authority_epoch"`
 		} `json:"member"`
@@ -119,7 +115,7 @@ func attachSubjectPinned(parent context.Context, client *publicClient, ledger *e
 	if err := client.requestHeaders(parent, http.MethodPost, "/v1/sessions/agent", body, "", useHeaders(nil), &response); err != nil {
 		return nil, err
 	}
-	if response.SessionHandle == "" || response.Member.ID == "" || response.Member.AuthorityEpoch < 1 {
+	if response.SessionHandle == "" || response.Session.ID == "" || response.Member.ID == "" || response.Member.AuthorityEpoch < 1 {
 		return nil, errors.New("incomplete agent bootstrap response")
 	}
 	selected := membershipPin{MemberID: response.Member.ID, AuthorityEpoch: response.Member.AuthorityEpoch}
@@ -129,15 +125,32 @@ func attachSubjectPinned(parent context.Context, client *publicClient, ledger *e
 	}
 	remember(selected)
 	ctx, cancel := context.WithCancel(parent)
-	subject := &fixtureSubject{name: name, displayName: displayName, handle: response.SessionHandle,
-		memberID: response.Member.ID, memberEpoch: response.Member.AuthorityEpoch, client: client, ledger: ledger, output: output, ctx: ctx, cancel: cancel,
-		wake: make(chan struct{}, 1), done: make(chan struct{}), gates: make(map[string]*pausedGate),
-		available: true, activeTurn: true, owners: make(map[string]*inputOwner), finishMode: "normal", startMode: "normal", nativeOutcome: "succeeded", retryDeferred: true,
+	subject := &fixtureSubject{name: name, displayName: displayName, handle: response.SessionHandle, sessionID: response.Session.ID,
+		memberID: response.Member.ID, memberEpoch: response.Member.AuthorityEpoch, client: client,
+		stream: &http.Client{Transport: client.http.Transport}, ledger: ledger, output: output, ctx: ctx, cancel: cancel,
+		gates: make(map[string]*pausedGate), available: true, activeTurn: true,
 		channelIDs: append([]string(nil), response.ChannelIDs...), instructions: append([]instructionDocument(nil), response.Instructions...)}
-	go subject.run()
+	subject.start()
+	// A wake-up goes only to a registered stream, so attach completes once the
+	// stream is registered; registration itself is the reset trigger.
+	select {
+	case <-subject.ready:
+		return subject, nil
+	case <-time.After(5 * time.Second):
+	case <-parent.Done():
+	}
+	_ = subject.stop(true)
+	return nil, errors.New("fixture event stream did not register")
+}
+
+func (subject *fixtureSubject) start() {
+	subject.done, subject.ready, subject.queued = make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
+	var workers sync.WaitGroup
+	workers.Add(2)
+	go func() { defer workers.Done(); subject.events() }()
+	go func() { defer workers.Done(); subject.submitter() }()
+	go func() { workers.Wait(); close(subject.done) }()
 	go subject.heartbeat()
-	go subject.events()
-	return subject, nil
 }
 
 type nativeSupport struct {
@@ -153,7 +166,7 @@ type fixtureReason struct {
 	RetryAt *time.Time `json:"retry_at"`
 }
 
-func (subject *fixtureSubject) publish(status string, support nativeSupport, reason *fixtureReason) (any, error) {
+func (subject *fixtureSubject) publish(status string, support nativeSupport, reason *fixtureReason, wakeMode string) (any, error) {
 	body, _ := json.Marshal(map[string]any{"status": status, "native_support": support, "reason": reason,
 		"observed_at": time.Now().UTC().Format(time.RFC3339Nano)})
 	var response map[string]any
@@ -161,35 +174,37 @@ func (subject *fixtureSubject) publish(status string, support nativeSupport, rea
 		return nil, err
 	}
 	subject.mu.Lock()
-	subject.support, subject.status, subject.retryDeferred = support, status, true
+	subject.support, subject.status, subject.published = support, status, true
+	if wakeMode != "" {
+		subject.wakeMode = wakeMode
+	}
+	mode := subject.effectiveModeLocked()
 	subject.mu.Unlock()
 	subject.signal()
-	return map[string]any{"member_id": subject.memberID, "status": status, "native_support": support}, nil
+	return map[string]any{"member_id": subject.memberID, "status": status, "native_support": support, "wake_mode": mode}, nil
 }
 
-func (subject *fixtureSubject) pause(requestID, gate, deliveryID string) error {
+func (subject *fixtureSubject) pause(requestID, gate string) error {
 	if !validGates[gate] {
 		return errors.New("invalid fixture gate")
 	}
-	key := gateKey(gate, deliveryID)
 	subject.mu.Lock()
 	defer subject.mu.Unlock()
-	if _, exists := subject.gates[key]; exists {
+	if _, exists := subject.gates[gate]; exists {
 		return errors.New("fixture gate is already paused")
 	}
-	subject.gates[key] = &pausedGate{requestID: requestID, release: make(chan struct{})}
+	subject.gates[gate] = &pausedGate{requestID: requestID, release: make(chan struct{})}
 	return nil
 }
 
-func (subject *fixtureSubject) release(gate, deliveryID string) error {
+func (subject *fixtureSubject) release(gate string) error {
 	if !validGates[gate] {
 		return errors.New("invalid fixture gate")
 	}
-	key := gateKey(gate, deliveryID)
 	subject.mu.Lock()
-	paused := subject.gates[key]
+	paused := subject.gates[gate]
 	if paused != nil {
-		delete(subject.gates, key)
+		delete(subject.gates, gate)
 		close(paused.release)
 	}
 	subject.mu.Unlock()
@@ -199,16 +214,11 @@ func (subject *fixtureSubject) release(gate, deliveryID string) error {
 	return nil
 }
 
-func gateKey(gate, delivery string) string { return gate + "\x00" + delivery }
-
-func (subject *fixtureSubject) waitGate(gate, deliveryID string) error {
+// waitGate blocks at a paused gate until it is released or the subject stops.
+// The first arrival reports gate_reached with the wake-up kind.
+func (subject *fixtureSubject) waitGate(gate, kind string) error {
 	subject.mu.Lock()
-	key := gateKey(gate, deliveryID)
-	paused := subject.gates[key]
-	if paused == nil {
-		key = gateKey(gate, "")
-		paused = subject.gates[key]
-	}
+	paused := subject.gates[gate]
 	if paused == nil {
 		subject.mu.Unlock()
 		return nil
@@ -216,7 +226,7 @@ func (subject *fixtureSubject) waitGate(gate, deliveryID string) error {
 	if !paused.reached {
 		paused.reached = true
 		_ = subject.output.write(controlEnvelope{Type: "event", RequestID: paused.requestID,
-			Subject: subject.name, Event: "gate_reached", Gate: gate, Delivery: deliveryID})
+			Subject: subject.name, Event: "gate_reached", Gate: gate, Kind: kind})
 	}
 	release := paused.release
 	subject.mu.Unlock()
@@ -228,9 +238,10 @@ func (subject *fixtureSubject) waitGate(gate, deliveryID string) error {
 	}
 }
 
-func (subject *fixtureSubject) setNative(available, activeTurn *bool, finishMode string) (any, error) {
-	if finishMode != "" && finishMode != "normal" && finishMode != "drop_response_exit" && finishMode != "drop_response_retry" {
-		return nil, errors.New("invalid finish mode")
+// setNative changes the simulated harness. A rejected update changes nothing.
+func (subject *fixtureSubject) setNative(available, activeTurn *bool, wakeMode string) (any, error) {
+	if wakeMode != "" && !validWakeModes[wakeMode] {
+		return nil, errors.New("invalid wake mode")
 	}
 	subject.mu.Lock()
 	defer subject.mu.Unlock()
@@ -240,29 +251,43 @@ func (subject *fixtureSubject) setNative(available, activeTurn *bool, finishMode
 	if activeTurn != nil {
 		subject.activeTurn = *activeTurn
 	}
-	if finishMode != "" {
-		subject.finishMode = finishMode
+	if wakeMode != "" {
+		subject.wakeMode = wakeMode
 	}
 	return map[string]any{"available": subject.available, "active_turn": subject.activeTurn,
-		"finish_mode": subject.finishMode}, nil
+		"wake_mode": subject.effectiveModeLocked()}, nil
 }
 
-func (subject *fixtureSubject) setModes(startMode, outcome string) error {
-	if startMode != "" && startMode != "normal" && startMode != "drop_response_retry" {
-		return errors.New("invalid start mode")
+func (subject *fixtureSubject) effectiveModeLocked() string {
+	switch {
+	case subject.wakeMode != "":
+		return subject.wakeMode
+	case subject.support.Start:
+		return "wakes_idle"
+	case subject.support.Queue:
+		return "queued_only"
+	default:
+		return "pull_only"
 	}
-	if outcome != "" && outcome != "succeeded" && outcome != "failed" && outcome != "deferred" && outcome != "outcome_unknown" {
-		return errors.New("invalid native outcome")
-	}
+}
+
+// wakeBoundary chooses the native boundary for one wake-up, or "" when the
+// route submits nothing. Busy means the published status is busy.
+func (subject *fixtureSubject) wakeBoundary(kind string) string {
 	subject.mu.Lock()
 	defer subject.mu.Unlock()
-	if startMode != "" {
-		subject.startMode = startMode
+	mode := subject.effectiveModeLocked()
+	if !subject.available || mode == "pull_only" {
+		return ""
 	}
-	if outcome != "" {
-		subject.nativeOutcome = outcome
+	busy := subject.status == "busy"
+	if kind == "priority" && busy && subject.support.Steer && subject.activeTurn {
+		return "steer"
 	}
-	return nil
+	if mode == "wakes_idle" && !busy {
+		return "start"
+	}
+	return "queue"
 }
 
 func (subject *fixtureSubject) stop(clean bool) error {
@@ -277,28 +302,6 @@ func (subject *fixtureSubject) stop(clean bool) error {
 	case <-time.After(time.Second):
 	}
 	return nil
-}
-
-func (subject *fixtureSubject) run() {
-	defer close(subject.done)
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-subject.ctx.Done():
-			return
-		case <-subject.wake:
-		case <-ticker.C:
-		}
-		_ = subject.executePending()
-	}
-}
-
-func (subject *fixtureSubject) signal() {
-	select {
-	case subject.wake <- struct{}{}:
-	default:
-	}
 }
 
 func (subject *fixtureSubject) heartbeat() {
@@ -316,6 +319,13 @@ func (subject *fixtureSubject) heartbeat() {
 	}
 }
 
+func (subject *fixtureSubject) signal() {
+	select {
+	case subject.queued <- struct{}{}:
+	default:
+	}
+}
+
 func (subject *fixtureSubject) events() {
 	for subject.ctx.Err() == nil {
 		if err := subject.readEvents(); err != nil {
@@ -326,6 +336,25 @@ func (subject *fixtureSubject) events() {
 			}
 		}
 	}
+}
+
+// wakeFrame is the live, content-free mailbox.wake frame. Unknown fields are
+// rejected so wire drift is visible.
+type wakeFrame struct {
+	Type           string `json:"type"`
+	MemberID       string `json:"member_id"`
+	SessionID      string `json:"session_id"`
+	Kind           string `json:"kind"`
+	Reason         string `json:"reason"`
+	UnreadTotal    int64  `json:"unread_total"`
+	UnreadPriority int64  `json:"unread_priority"`
+	UnreadNotices  int64  `json:"unread_notices"`
+	Senders        []struct {
+		MemberID string `json:"member_id"`
+		Label    string `json:"label"`
+	} `json:"senders"`
+	PriorityIDs []string `json:"priority_ids"`
+	More        bool     `json:"more"`
 }
 
 func (subject *fixtureSubject) readEvents() error {
@@ -339,7 +368,7 @@ func (subject *fixtureSubject) readEvents() error {
 	}
 	request.Header.Set("Authorization", "TeamupSession "+subject.handle)
 	request.Header.Set("Accept", "text/event-stream")
-	response, err := subject.client.http.Do(request)
+	response, err := subject.stream.Do(request)
 	if err != nil {
 		return err
 	}
@@ -348,6 +377,7 @@ func (subject *fixtureSubject) readEvents() error {
 		return fmt.Errorf("event stream status %d", response.StatusCode)
 	}
 	scanner := bufio.NewScanner(response.Body)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
 	var eventID, eventName, eventData string
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -359,23 +389,14 @@ func (subject *fixtureSubject) readEvents() error {
 		case strings.HasPrefix(line, "data: "):
 			eventData = strings.TrimPrefix(line, "data: ")
 		case line == "":
-			if eventName == "live.member" {
-				var member struct {
-					ID     string `json:"id"`
-					Status string `json:"status"`
-					Paused bool   `json:"delivery_paused"`
+			if eventName == "live.snapshot" {
+				subject.readyOnce.Do(func() { close(subject.ready) })
+			}
+			if eventName == "mailbox.wake" {
+				if eventID != "" {
+					return errors.New("mailbox wake carried a durable cursor")
 				}
-				if err := json.Unmarshal([]byte(eventData), &member); err != nil {
-					return err
-				}
-				if member.ID == subject.memberID {
-					subject.mu.Lock()
-					if subject.observedPaused && !member.Paused || member.Status == "idle" && subject.observedStatus != "idle" {
-						subject.retryDeferred = true
-					}
-					subject.observedPaused, subject.observedStatus = member.Paused, member.Status
-					subject.mu.Unlock()
-				}
+				subject.handleWake([]byte(eventData))
 			}
 			if eventID != "" {
 				value, parseErr := strconv.ParseInt(eventID, 10, 64)
@@ -388,372 +409,197 @@ func (subject *fixtureSubject) readEvents() error {
 				subject.mu.Unlock()
 			}
 			eventID, eventName, eventData = "", "", ""
-			subject.signal()
 		}
 	}
 	return scanner.Err()
 }
 
-type deliveryDocument struct {
-	ID       string `json:"id"`
-	State    string `json:"state"`
-	Revision int64  `json:"revision"`
-}
-type inputDocument struct {
-	ID            string `json:"id"`
-	Kind          string `json:"kind"`
-	Priority      string `json:"priority"`
-	State         string `json:"state"`
-	Revision      int64  `json:"revision"`
-	DeliveryCount int    `json:"delivery_count"`
-}
-type startResponse struct {
-	Input    *inputDocument `json:"input"`
-	Replayed bool           `json:"idempotency_replayed"`
-}
-type inputMessage struct {
-	Index      int64           `json:"index"`
-	DeliveryID string          `json:"delivery_id"`
-	Message    json.RawMessage `json:"message"`
-}
-type inputOwner struct {
-	input    inputDocument
-	invoked  bool
-	messages []inputMessage
-	finish   []byte
+func parseWake(data []byte) (wakeFrame, bool) {
+	var frame wakeFrame
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&frame); err != nil || ensureJSONEOF(decoder) != nil || frame.Type != "mailbox.wake" ||
+		(frame.Kind != "normal" && frame.Kind != "priority") || frame.Reason == "" || frame.PriorityIDs == nil || frame.Senders == nil {
+		return wakeFrame{}, false
+	}
+	return frame, true
 }
 
-func (subject *fixtureSubject) executePending() error {
-	subject.execMu.Lock()
-	defer subject.execMu.Unlock()
+// handleWake queues a wake-up addressed to this subject's current session.
+// Until the first status publish the route is unknown, so wake-ups wait,
+// coalesced to the latest of each kind; afterwards they are submitted in
+// stream order by one submitter.
+func (subject *fixtureSubject) handleWake(data []byte) {
+	frame, ok := parseWake(data)
+	if !ok {
+		_ = subject.output.write(controlEnvelope{Type: "event", Subject: subject.name, Event: "invalid_wake"})
+		return
+	}
+	if frame.MemberID != subject.memberID || frame.SessionID != subject.sessionID {
+		return // not addressed to this subject's current session
+	}
 	subject.mu.Lock()
-	retry := subject.retryDeferred
-	subject.mu.Unlock()
-	if !retry {
-		return nil
-	}
-	path := "/v1/deliveries?recipient_member_id=" + url.QueryEscape(subject.memberID) + "&state=pending&limit=100"
-	var page struct {
-		Deliveries []deliveryDocument `json:"deliveries"`
-	}
-	if err := subject.client.request(subject.ctx, http.MethodGet, path, nil, subject.handle, &page); err != nil {
-		return err
-	}
-	if len(page.Deliveries) == 0 {
-		return nil
-	}
-	delivery := page.Deliveries[0]
-	if err := subject.waitGate("before_start", delivery.ID); err != nil {
-		return err
-	}
-	key := subject.newStartKey()
-	started, err := subject.start(delivery, "live", key)
-	if err != nil {
-		var failure *apiFailure
-		if !errors.As(err, &failure) || failure.Status != http.StatusConflict {
-			return err
-		}
-		started, err = subject.start(delivery, "backlog", subject.newStartKey())
-	}
-	if err != nil {
-		return err
-	}
-	if started == nil || started.Input == nil {
-		return nil
-	}
-	return subject.completeStarted(delivery.ID, *started)
-}
-func (subject *fixtureSubject) newStartKey() string {
-	subject.mu.Lock()
-	defer subject.mu.Unlock()
-	subject.startSequence++
-	return fmt.Sprintf("fixture-%s-%d-%d", subject.name, time.Now().UnixNano(), subject.startSequence)
-}
-func (subject *fixtureSubject) start(delivery deliveryDocument, kind, key string) (*startResponse, error) {
-	request := map[string]any{"kind": kind}
-	if kind == "live" {
-		request["delivery_id"], request["expected_revision"] = delivery.ID, delivery.Revision
-	}
-	body, _ := json.Marshal(request)
-	subject.mu.Lock()
-	mode := subject.startMode
-	subject.startMode = "normal"
-	subject.mu.Unlock()
-	if mode == "drop_response_retry" {
-		if err := subject.client.writeRequestWithoutResponse(subject.ctx, http.MethodPost, "/v1/session/delivery-inputs:start", body, subject.handle, map[string]string{"Idempotency-Key": key}); err != nil {
-			return nil, err
+	replaced := false
+	if !subject.published {
+		for index := range subject.pending {
+			if subject.pending[index].Kind == frame.Kind {
+				subject.pending[index], replaced = frame, true
+			}
 		}
 	}
-	var result startResponse
-	err := subject.client.requestHeaders(subject.ctx, http.MethodPost, "/v1/session/delivery-inputs:start", body, subject.handle, map[string]string{"Idempotency-Key": key}, &result)
-	if err != nil {
-		return nil, err
+	if !replaced {
+		subject.pending = append(subject.pending, frame)
 	}
-	if result.Input == nil {
-		return nil, nil
-	}
-	return &result, nil
+	subject.mu.Unlock()
+	subject.signal()
 }
 
-// Called only under execMu. Recovering a start response never grants a second
-// invocation: every input converges on its existing local owner.
-func (subject *fixtureSubject) completeStarted(deliveryID string, started startResponse) error {
-	input := *started.Input
-	if input.State != "executing" {
-		return nil
-	}
-	subject.mu.Lock()
-	owner := subject.owners[input.ID]
-	if owner == nil {
-		if len(subject.owners) >= 4096 {
-			subject.mu.Unlock()
-			return errors.New("fixture ownership record limit reached")
-		}
-		owner = &inputOwner{input: input}
-		subject.owners[input.ID] = owner
-	}
-	subject.mu.Unlock()
-	if owner.finish != nil {
-		_, err := subject.finish(owner)
-		return err
-	}
-	if owner.invoked {
-		return errors.New("input invocation is unresolved; refusing a second native effect")
-	}
-	if err := subject.waitGate("after_start_commit", deliveryID); err != nil {
-		return err
-	}
-	owner.messages = nil
-	var after int64
+func (subject *fixtureSubject) submitter() {
 	for {
-		var page struct {
-			InputID        string         `json:"input_id"`
-			Messages       []inputMessage `json:"messages"`
-			NextAfterIndex *int64         `json:"next_after_index"`
+		select {
+		case <-subject.ctx.Done():
+			return
+		case <-subject.queued:
 		}
-		path := fmt.Sprintf("/v1/delivery-inputs/%s/messages?after_index=%d&limit=2", url.PathEscape(input.ID), after)
-		if err := subject.client.request(subject.ctx, http.MethodGet, path, nil, subject.handle, &page); err != nil {
-			return err
-		}
-		if page.InputID != input.ID {
-			return errors.New("input page ownership mismatch")
-		}
-		for _, message := range page.Messages {
-			if message.Index != int64(len(owner.messages)+1) || !json.Valid(message.Message) {
-				return errors.New("invalid input page order or original envelope")
-			}
-			owner.messages = append(owner.messages, message)
-		}
-		if err := subject.waitGate("after_page", deliveryID); err != nil {
-			return err
-		}
-		if page.NextAfterIndex == nil {
-			break
-		}
-		if *page.NextAfterIndex <= after {
-			return errors.New("non-progressing input page")
-		}
-		after = *page.NextAfterIndex
-	}
-	if len(owner.messages) != input.DeliveryCount {
-		return errors.New("incomplete input snapshot; refusing native submission")
-	}
-	if err := subject.waitGate("after_all_pages", deliveryID); err != nil {
-		return err
-	}
-	if err := subject.waitGate("before_native_effect", deliveryID); err != nil {
-		return err
-	}
-	subject.mu.Lock()
-	available, active := subject.available, subject.activeTurn
-	support, status, outcome := subject.support, subject.status, subject.nativeOutcome
-	subject.mu.Unlock()
-	boundary := "accepted"
-	var reason *fixtureReason
-	var priorityResult any
-	var correlation any
-	if !available {
-		outcome = "failed"
-	}
-	if outcome == "succeeded" {
-		if input.Kind == "live" && input.Priority == "priority" && status == "busy" {
-			if support.Steer && active {
-				boundary, priorityResult = "steered", map[string]any{"action": "steer", "outcome": "applied", "reason": nil}
-			} else if support.Interrupt {
-				boundary, priorityResult = "interrupted_and_accepted", map[string]any{"action": "interrupt", "outcome": "applied", "reason": nil}
-			} else if support.Queue {
-				boundary = "native_queue"
-			} else {
-				outcome = "deferred"
-			}
-		} else if status == "busy" && support.Queue {
-			boundary = "native_queue"
-		} else if !support.Start {
-			if support.Queue {
-				boundary = "native_queue"
-			} else {
-				outcome = "deferred"
-			}
-		}
-	}
-	switch outcome {
-	case "succeeded", "outcome_unknown":
-		// Persisting the observation is the model-free native acceptance seam.
-		// Set begun first so a local write error cannot authorize a second effect.
-		owner.invoked = true
-		record, err := subject.ledger.append(subject.name, input.ID, boundary, owner.messages)
-		if err != nil {
-			return err
-		}
-		correlation = fmt.Sprintf("fixture-input-%d", record.Sequence)
-		if outcome == "outcome_unknown" {
-			boundary, priorityResult = "unknown", nil
-			reason = &fixtureReason{Code: "native_outcome_unknown", Summary: "The fixture lost proof after native submission."}
-		}
-	case "failed", "deferred":
-		boundary = "no_input_effect"
-		reason = &fixtureReason{Code: "native_unavailable", Summary: "The fixture proved no native input effect."}
-	default:
-		return errors.New("unexpected fixture outcome")
-	}
-	if err := subject.waitGate("after_native_effect", deliveryID); err != nil {
-		return err
-	}
-	if err := subject.waitGate("before_finish", deliveryID); err != nil {
-		return err
-	}
-	proof, _ := json.Marshal(map[string]any{"expected_revision": input.Revision, "outcome": outcome, "boundary": boundary,
-		"reason": reason, "priority_result": priorityResult, "native_correlation": correlation})
-	subject.mu.Lock()
-	owner.finish = proof
-	mode := subject.finishMode
-	subject.finishMode = "normal"
-	if outcome == "deferred" {
-		subject.retryDeferred = false
-	}
-	subject.mu.Unlock()
-	path := "/v1/delivery-inputs/" + input.ID + ":finish"
-	if mode == "drop_response_exit" || mode == "drop_response_retry" {
-		if err := subject.client.writeRequestWithoutResponse(subject.ctx, http.MethodPost, path, owner.finish, subject.handle, nil); err != nil {
-			return err
-		}
-		if mode == "drop_response_exit" {
-			exitProcess(0)
-			return nil
-		}
-	}
-	response, err := subject.finish(owner)
-	if err != nil {
-		return err
-	}
-	if mode == "drop_response_retry" {
-		// The discarded request and its retry may be processed in either order.
-		// An additional equivalent readback orders the replay observation.
-		response, err = subject.finish(owner)
-		if err != nil {
-			return err
-		}
-	}
-	if outcome == "deferred" {
-		// A fence may turn the original no-input handback into failure. Its
-		// resolved receipt then retains no backlog that needs suppression.
-		if input, ok := response["input"].(map[string]any); ok {
-			if receipt, ok := input["receipt"].(map[string]any); ok && receipt["outcome"] == "failed" {
-				subject.mu.Lock()
-				subject.retryDeferred = true
+		for subject.ctx.Err() == nil {
+			subject.mu.Lock()
+			if !subject.published || len(subject.pending) == 0 {
 				subject.mu.Unlock()
+				break
 			}
+			frame := subject.pending[0]
+			subject.pending = subject.pending[1:]
+			subject.mu.Unlock()
+			subject.submitWake(frame)
 		}
 	}
-	encoded, _ := json.Marshal(response)
-	_ = subject.output.write(controlEnvelope{Type: "event", Subject: subject.name, Event: "input_finished", Delivery: deliveryID, InputID: input.ID, Result: encoded})
-	return subject.waitGate("after_finish_commit", deliveryID)
 }
-func (subject *fixtureSubject) finish(owner *inputOwner) (map[string]any, error) {
-	var response map[string]any
-	err := subject.client.request(subject.ctx, http.MethodPost, "/v1/delivery-inputs/"+owner.input.ID+":finish", owner.finish, subject.handle, &response)
-	return response, err
+
+// submitWake submits one wake-up to the simulated harness. It reports nothing
+// back to Teamup, and an interrupted submission is never retried: unread mail
+// stays unread for the next trigger.
+func (subject *fixtureSubject) submitWake(frame wakeFrame) {
+	boundary := subject.wakeBoundary(frame.Kind)
+	if boundary == "" {
+		subject.reportHandled(frame.Kind, boundary) // received; this route submits nothing
+		return
+	}
+	if subject.waitGate("before_wake_effect", frame.Kind) != nil || subject.ctx.Err() != nil {
+		return
+	}
+	summary := fmt.Sprintf("Teamup: %d unread (%d priority); read your inbox.", frame.UnreadTotal, frame.UnreadPriority)
+	if _, err := subject.ledger.append(wakeRecord{Subject: subject.name, SessionID: frame.SessionID, Kind: frame.Kind,
+		Reason: frame.Reason, Boundary: boundary, UnreadTotal: frame.UnreadTotal, UnreadPriority: frame.UnreadPriority,
+		PriorityIDs: frame.PriorityIDs, Summary: summary}); err != nil {
+		_ = subject.output.write(controlEnvelope{Type: "event", Subject: subject.name, Event: "wake_effect_failed"})
+		return
+	}
+	if subject.waitGate("after_wake_effect", frame.Kind) == nil {
+		subject.reportHandled(frame.Kind, boundary)
+	}
 }
-func (subject *fixtureSubject) replayFinish(inputID string) (any, error) {
-	// Equivalent reporting is safe while a newer input owns native execution.
-	subject.mu.Lock()
-	owner := subject.owners[inputID]
-	if owner == nil || owner.finish == nil {
-		subject.mu.Unlock()
-		return nil, errors.New("no original finish assertion for this input")
-	}
-	copy := *owner
-	subject.mu.Unlock()
-	return subject.finish(&copy)
+
+// reportHandled tells the controller one wake-up was handled; an empty
+// boundary means none was submitted.
+func (subject *fixtureSubject) reportHandled(kind, boundary string) {
+	_ = subject.output.write(controlEnvelope{Type: "event", Subject: subject.name, Event: "wake_handled", Kind: kind, Boundary: &boundary})
 }
-func (subject *fixtureSubject) raceStart(deliveryID string) (any, error) {
-	// Run start requests concurrently, then converge native submission under
-	// the same owner used by the automatic loop.
-	var delivery deliveryDocument
-	if err := subject.client.request(subject.ctx, http.MethodGet, "/v1/deliveries/"+url.PathEscape(deliveryID), nil, subject.handle, &delivery); err != nil {
-		return nil, err
+
+// The agent-side commands below play the model: reading the mailbox and
+// acknowledging explicit IDs. Reading never acknowledges.
+
+func (subject *fixtureSubject) readInbox(afterSequence *int64, channelID string, limit *int) (any, error) {
+	query := url.Values{}
+	if afterSequence != nil {
+		query.Set("after_sequence", strconv.FormatInt(*afterSequence, 10))
 	}
-	type result struct {
-		response *startResponse
-		err      error
+	if channelID != "" {
+		query.Set("channel_id", channelID)
 	}
-	results := make(chan result, 2)
-	for range 2 {
-		go func() {
-			response, err := subject.start(delivery, "live", subject.newStartKey())
-			results <- result{response, err}
-		}()
+	if limit != nil {
+		query.Set("limit", strconv.Itoa(*limit))
 	}
-	count, conflicts := 0, 0
-	var winner *startResponse
-	for range 2 {
-		result := <-results
-		if result.err != nil {
-			var failure *apiFailure
-			if errors.As(result.err, &failure) && failure.Status == http.StatusConflict {
-				conflicts++
-				continue
-			}
-			return nil, result.err
-		}
-		if result.response != nil && result.response.Input != nil {
-			count++
-			winner = result.response
-		}
+	path := "/v1/members/" + url.PathEscape(subject.memberID) + "/inbox"
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
 	}
-	if count != 1 || winner == nil {
-		return nil, fmt.Errorf("race produced %d input responses and %d conflicts", count, conflicts)
-	}
-	go func() {
-		subject.execMu.Lock()
-		defer subject.execMu.Unlock()
-		_ = subject.completeStarted(deliveryID, *winner)
-	}()
-	return map[string]any{"execute_responses": count, "conflicts": conflicts}, nil
+	return subject.readJSON(path)
 }
-func (subject *fixtureSubject) sendMessage(idempotencyKey, channelID, recipientID, text string) (any, error) {
-	var snapshot struct {
-		SendWaitTimeoutMS int64 `json:"send_wait_timeout_ms"`
+
+func (subject *fixtureSubject) readSummary() (any, error) {
+	return subject.readJSON("/v1/members/" + url.PathEscape(subject.memberID) + "/inbox/summary")
+}
+
+func (subject *fixtureSubject) readMessage(id string) (any, error) {
+	if strings.HasPrefix(id, "ntc_") {
+		return subject.readJSON("/v1/members/" + url.PathEscape(subject.memberID) + "/notices/" + url.PathEscape(id))
 	}
-	if err := subject.client.requestHeaders(subject.ctx, http.MethodGet, "/v1/snapshot", nil, subject.handle, useHeaders(nil), &snapshot); err != nil {
-		return nil, err
-	}
-	if snapshot.SendWaitTimeoutMS <= 0 || snapshot.SendWaitTimeoutMS > int64((time.Duration(1<<63-1)-5*time.Second)/time.Millisecond) {
-		return nil, errors.New("invalid public send wait budget")
-	}
-	clientCopy, httpCopy := *subject.client, *subject.client.http
-	httpCopy.Timeout = time.Duration(snapshot.SendWaitTimeoutMS)*time.Millisecond + 5*time.Second
-	clientCopy.http = &httpCopy
-	body, _ := json.Marshal(map[string]any{"channel_id": channelID, "recipient_member_ids": []string{recipientID},
-		"priority": "normal", "content": map[string]any{"format": "text/plain", "text": text}})
-	var response map[string]any
-	if err := clientCopy.requestHeaders(subject.ctx, http.MethodPost, "/v1/messages", body, subject.handle,
-		useHeaders(map[string]string{"Idempotency-Key": idempotencyKey}), &response); err != nil {
+	return subject.readJSON("/v1/messages/" + url.PathEscape(id))
+}
+
+func (subject *fixtureSubject) readJSON(path string) (any, error) {
+	var response json.RawMessage
+	if err := subject.client.requestHeaders(subject.ctx, http.MethodGet, path, nil, subject.handle, useHeaders(nil), &response); err != nil {
 		return nil, err
 	}
 	return response, nil
 }
-func (client *publicClient) writeRequestWithoutResponse(ctx context.Context, method, path string, body []byte, handle string, headers map[string]string) error {
+
+func (subject *fixtureSubject) acknowledge(ids []string, loseResponse bool) (any, error) {
+	body, _ := json.Marshal(map[string]any{"ids": ids})
+	path := "/v1/members/" + url.PathEscape(subject.memberID) + "/inbox:acknowledge"
+	if loseResponse {
+		if err := subject.client.requestDiscardingResponse(subject.ctx, http.MethodPost, path, body, subject.handle, nil); err != nil {
+			return nil, err
+		}
+		return map[string]any{"response_lost": true}, nil
+	}
+	var response json.RawMessage
+	if err := subject.client.request(subject.ctx, http.MethodPost, path, body, subject.handle, &response); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+func (subject *fixtureSubject) sendMessage(command controlCommand) (any, error) {
+	priority := command.Priority
+	if priority == "" {
+		priority = "normal"
+	}
+	request := map[string]any{"channel_id": command.ChannelID, "recipient_member_ids": []string{command.RecipientMemberID},
+		"priority": priority, "content": map[string]any{"format": "text/plain", "text": command.Text}}
+	if command.ReplyToMessageID != "" {
+		request["reply_to_message_id"] = command.ReplyToMessageID
+	}
+	body, _ := json.Marshal(request)
+	key := command.IdempotencyKey
+	if key == "" {
+		key = command.RequestID
+	}
+	headers := useHeaders(map[string]string{"Idempotency-Key": key})
+	if command.LoseResponse != nil && *command.LoseResponse {
+		if err := subject.client.requestDiscardingResponse(subject.ctx, http.MethodPost, "/v1/messages", body, subject.handle, headers); err != nil {
+			return nil, err
+		}
+		return map[string]any{"response_lost": true}, nil
+	}
+	// Send returns at durable admission; no receipt wait follows.
+	var response json.RawMessage
+	if err := subject.client.requestHeaders(subject.ctx, http.MethodPost, "/v1/messages", body, subject.handle, headers, &response); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// requestDiscardingResponse models a reply lost on its way back. It writes the
+// request on its own connection and reads the reply off the wire before
+// discarding it, so the server is not cancelled mid-request and the caller
+// never learns the outcome.
+func (client *publicClient) requestDiscardingResponse(ctx context.Context, method, path string, body []byte, handle string, headers map[string]string) error {
+	transport, ok := client.http.Transport.(*http.Transport)
+	if !ok || transport.DialContext == nil {
+		return errors.New("lost-response mode needs the public socket transport")
+	}
 	request, err := http.NewRequestWithContext(ctx, method, "http://teamup.local"+path, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -765,10 +611,22 @@ func (client *publicClient) writeRequestWithoutResponse(ctx context.Context, met
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}
-	connection, err := client.http.Transport.(*http.Transport).DialContext(ctx, "unix", "")
+	connection, err := transport.DialContext(ctx, "unix", "")
 	if err != nil {
 		return err
 	}
 	defer connection.Close()
-	return request.Write(connection)
+	if err := connection.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return err
+	}
+	if err := request.Write(connection); err != nil {
+		return err
+	}
+	response, err := http.ReadResponse(bufio.NewReader(connection), request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	_, err = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+	return err
 }
