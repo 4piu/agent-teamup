@@ -24,9 +24,7 @@ type holdFakeRoom struct {
 	instructions []connectorchat.Instruction
 	snapshotHook func(*holdFakeRoom)
 	ensure       func() error
-	pendingInput *connectorchat.DeliveryInput
-	following    *connectorchat.DeliveryInput // offered after the current one finishes
-	finished     []connectorchat.FinishInputRequest
+	wakes        chan connectorchat.MailboxWake
 	fence        chan struct{}
 	fenceOnce    sync.Once
 	cause        error
@@ -34,11 +32,16 @@ type holdFakeRoom struct {
 	generation   uint64
 }
 
-func newHoldFakeRoom(inputID string) *holdFakeRoom {
+// newHoldFakeRoom seeds one wake-up per sender label, in order.
+func newHoldFakeRoom(senders ...string) *holdFakeRoom {
 	room := &holdFakeRoom{member: "mem_0000000000000000000000000c", fence: make(chan struct{}), generation: 1,
+		wakes:        make(chan connectorchat.MailboxWake, len(senders)),
 		instructions: []connectorchat.Instruction{{ChannelID: "chn_global", Text: "coordinate", Revision: 1}}}
-	if inputID != "" {
-		room.pendingInput = &connectorchat.DeliveryInput{ID: inputID, Kind: "live", Priority: "normal", State: "executing", Revision: 2, DeliveryCount: 1}
+	for _, sender := range senders {
+		wake := connectorchat.MailboxWake{Type: "mailbox.wake", Kind: "normal", Generation: 1}
+		wake.UnreadTotal = 1
+		wake.Senders = []connectorchat.MailboxSender{{MemberID: "mem_sender", Label: sender}}
+		room.wakes <- wake
 	}
 	return room
 }
@@ -101,45 +104,20 @@ func (r *holdFakeRoom) closeCount() int {
 	defer r.mu.Unlock()
 	return r.closes
 }
-func (r *holdFakeRoom) PendingDeliveries(context.Context, string, int) ([]connectorchat.DeliveryDocument, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.pendingInput == nil {
-		return nil, nil
+func (r *holdFakeRoom) NextMailboxWake(ctx context.Context) (connectorchat.MailboxWake, error) {
+	select {
+	case wake := <-r.wakes:
+		return wake, nil
+	case <-ctx.Done():
+		return connectorchat.MailboxWake{}, ctx.Err()
 	}
-	return []connectorchat.DeliveryDocument{{ID: "del_" + r.pendingInput.ID, Revision: 1, State: "pending", Priority: "normal"}}, nil
 }
-func (r *holdFakeRoom) InputTransport() connectorchat.InputTransport { return r }
-func (r *holdFakeRoom) SessionGeneration() uint64 {
+func (r *holdFakeRoom) IsCurrentSession(generation uint64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.generation
+	return generation == r.generation
 }
 func (r *holdFakeRoom) UpdateStatus(context.Context, localroom.AgentStatus) error { return nil }
-func (r *holdFakeRoom) StartInput(context.Context, string, connectorchat.StartInputRequest) (connectorchat.StartedInput, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.pendingInput == nil {
-		return connectorchat.StartedInput{}, nil
-	}
-	input := *r.pendingInput
-	return connectorchat.StartedInput{Input: &input}, nil
-}
-func (r *holdFakeRoom) InputMessages(_ context.Context, id string, _ int64, _ int) (connectorchat.InputMessagePage, error) {
-	message := connectorchat.DeliveryMessage{ID: "msg_1", SenderMemberID: "mem_sender", ChannelID: "chn_global", Priority: "normal",
-		RecipientIDs: []string{"mem_0000000000000000000000000c"}, CreatedAt: time.Date(2026, 10, 6, 0, 0, 0, 0, time.UTC)}
-	message.Content.Format, message.Content.Text = "text/plain", "hello "+id
-	return connectorchat.InputMessagePage{InputID: id, Messages: []connectorchat.InputMessage{{Index: 1, DeliveryID: "del_" + id, Message: message}}}, nil
-}
-func (r *holdFakeRoom) FinishInput(_ context.Context, id string, proof connectorchat.FinishInputRequest) (connectorchat.FinishedInput, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.finished = append(r.finished, proof)
-	if r.pendingInput != nil && r.pendingInput.ID == id {
-		r.pendingInput, r.following = r.following, nil
-	}
-	return connectorchat.FinishedInput{Input: connectorchat.DeliveryInput{ID: id, State: "finished", Receipt: &connectorchat.InputReceipt{Outcome: proof.Outcome, Boundary: proof.Boundary}}}, nil
-}
 
 type holdFixture struct {
 	mu       sync.Mutex
@@ -179,7 +157,7 @@ func (f *holdFixture) build(context.Context, context.Context) (holdRoom, error) 
 	if !f.enrolled {
 		return nil, fmt.Errorf("bootstrap: %w", localroom.ErrNotEnrolled)
 	}
-	room := newHoldFakeRoom("")
+	room := newHoldFakeRoom()
 	if f.next != nil {
 		room = f.next()
 	}
@@ -287,7 +265,7 @@ func TestHoldUnjoinedIsQuietUntilExplicitJoin(t *testing.T) {
 // and the hold never sends a native delivery.
 func TestHoldPullOnlyNeverDelivers(t *testing.T) {
 	owner, fixture := newHoldFixture(t, false, false)
-	fixture.next = func() *holdFakeRoom { return newHoldFakeRoom("inp_1") }
+	fixture.next = func() *holdFakeRoom { return newHoldFakeRoom("Alice") }
 	owner.enableDelivery()
 	joined, err := holdTool(t, owner, "join", `{"idempotency_key":"j1"}`)
 	if err != nil || joined["access"] != "pull_only" {
@@ -315,18 +293,18 @@ func TestHoldJoinChecksTheAttachmentLive(t *testing.T) {
 // mismatched receipt releases nothing.
 func TestHoldOutstandingCallGatesTheNextAttachment(t *testing.T) {
 	owner, fixture := newHoldFixture(t, true, true)
-	inputs := []string{"inp_old", "inp_new"}
+	senders := []string{"Old", "New"}
 	fixture.next = func() *holdFakeRoom {
-		id := inputs[0]
-		inputs = inputs[1:]
-		return newHoldFakeRoom(id)
+		sender := senders[0]
+		senders = senders[1:]
+		return newHoldFakeRoom(sender)
 	}
 	owner.enableDelivery()
 	if _, err := holdTool(t, owner, "status", `{}`); err != nil {
 		t.Fatal(err)
 	}
 	first, ok := nextDelivery(t, fixture.frames, 5*time.Second)
-	if !ok || first.InputID != "inp_old" {
+	if !ok || !strings.Contains(first.Text, "Old") {
 		t.Fatalf("first delivery = %+v %v", first, ok)
 	}
 	old := fixture.room(0)
@@ -342,14 +320,14 @@ func TestHoldOutstandingCallGatesTheNextAttachment(t *testing.T) {
 	if owner.stream.resolve(managedFrame{Kind: "delivery_response", ID: first.ID, InputID: "inp_wrong", Outcome: "succeeded", Code: "native_message_queued"}) {
 		t.Fatal("a mismatched receipt was accepted")
 	}
-	if !owner.stream.resolve(managedFrame{Kind: "delivery_response", ID: first.ID, InputID: "inp_old", Outcome: "outcome_unknown", Code: "native_message_result_unknown", Summary: "unknown"}) {
+	if !owner.stream.resolve(managedFrame{Kind: "delivery_response", ID: first.ID, InputID: first.InputID, Outcome: "outcome_unknown", Code: "native_message_result_unknown", Summary: "unknown"}) {
 		t.Fatal("the matching unknown-outcome receipt was rejected")
 	}
 	second, ok := nextDelivery(t, fixture.frames, 5*time.Second)
-	if !ok || second.InputID != "inp_new" {
+	if !ok || !strings.Contains(second.Text, "New") {
 		t.Fatalf("delivery after settlement = %+v %v", second, ok)
 	}
-	if owner.stream.resolve(managedFrame{Kind: "delivery_response", ID: first.ID, InputID: "inp_old", Outcome: "succeeded", Code: "native_message_queued"}) {
+	if owner.stream.resolve(managedFrame{Kind: "delivery_response", ID: first.ID, InputID: first.InputID, Outcome: "succeeded", Code: "native_message_queued"}) {
 		t.Fatal("a duplicate receipt was accepted")
 	}
 }
@@ -369,7 +347,7 @@ func TestHoldPresentationOnceAndExactExplicitRead(t *testing.T) {
 
 	reader, fixture := newHoldFixture(t, true, true)
 	fixture.next = func() *holdFakeRoom {
-		room := newHoldFakeRoom("")
+		room := newHoldFakeRoom()
 		room.snapshotHook = func(r *holdFakeRoom) {
 			r.mu.Lock()
 			r.instructions = []connectorchat.Instruction{{ChannelID: "chn_global", Text: "new", Revision: 2}}
@@ -445,11 +423,11 @@ func TestHoldStreamReadyFirstAndBoundedShutdown(t *testing.T) {
 // complete, even when no native call is outstanding.
 func TestHoldPumpWaitsForCompletedRetirement(t *testing.T) {
 	owner, fixture := newHoldFixture(t, true, true)
-	inputs := []string{"", "inp_new"}
+	senders := [][]string{nil, {"New"}}
 	fixture.next = func() *holdFakeRoom {
-		id := inputs[0]
-		inputs = inputs[1:]
-		return newHoldFakeRoom(id)
+		next := senders[0]
+		senders = senders[1:]
+		return newHoldFakeRoom(next...)
 	}
 	owner.enableDelivery()
 	held, err := owner.borrow(context.Background())
@@ -467,7 +445,7 @@ func TestHoldPumpWaitsForCompletedRetirement(t *testing.T) {
 		t.Fatalf("a new pump started before the old attachment drained: %+v", frame)
 	}
 	release()
-	if frame, ok := nextDelivery(t, fixture.frames, 5*time.Second); !ok || frame.InputID != "inp_new" {
+	if frame, ok := nextDelivery(t, fixture.frames, 5*time.Second); !ok || !strings.Contains(frame.Text, "New") {
 		t.Fatalf("delivery after the drain = %+v %v", frame, ok)
 	}
 }
@@ -571,9 +549,7 @@ func TestRetainedCallSettlesOnlyOnAValidReceipt(t *testing.T) {
 func TestHoldUncertainWriteBlocksTheNextDelivery(t *testing.T) {
 	owner, fixture := newHoldFixture(t, true, true)
 	fixture.next = func() *holdFakeRoom {
-		room := newHoldFakeRoom("inp_first")
-		room.following = &connectorchat.DeliveryInput{ID: "inp_second", Kind: "live", Priority: "normal", State: "executing", Revision: 2, DeliveryCount: 1}
-		return room
+		return newHoldFakeRoom("First", "Second")
 	}
 	var failOnce sync.Once
 	owner.stream.encode = func(frame managedFrame) error {
@@ -591,7 +567,7 @@ func TestHoldUncertainWriteBlocksTheNextDelivery(t *testing.T) {
 	if _, err := holdTool(t, owner, "status", `{}`); err != nil {
 		t.Fatal(err)
 	}
-	if first, ok := nextDelivery(t, fixture.frames, 5*time.Second); !ok || first.InputID != "inp_first" {
+	if first, ok := nextDelivery(t, fixture.frames, 5*time.Second); !ok || !strings.Contains(first.Text, "First") {
 		t.Fatalf("first delivery = %+v %v", first, ok)
 	}
 	if frame, ok := nextDelivery(t, fixture.frames, 500*time.Millisecond); ok {

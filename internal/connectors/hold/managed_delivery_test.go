@@ -2,8 +2,8 @@ package hold
 
 import (
 	"context"
-	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,183 +11,187 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
-type managedPumpRoom struct{ attachment connectorchat.Attachment }
-
-func (room *managedPumpRoom) Attachment() connectorchat.Attachment { return room.attachment }
-func (room *managedPumpRoom) AcknowledgeInitialInstructions() connectorchat.Attachment {
-	return room.attachment
-}
-func (room *managedPumpRoom) Connected() bool { return true }
-func (room *managedPumpRoom) Snapshot(context.Context) (map[string]any, error) {
-	return nil, errors.New("unused")
-}
-func (room *managedPumpRoom) History(context.Context, connectorchat.HistoryRequest, bool) (map[string]any, error) {
-	return nil, errors.New("unused")
-}
-func (room *managedPumpRoom) Send(context.Context, connectorchat.SendRequest) (map[string]any, error) {
-	return nil, errors.New("unused")
-}
-func (room *managedPumpRoom) Acknowledge(context.Context, int64) (map[string]any, error) {
-	return nil, errors.New("unused")
-}
-func (room *managedPumpRoom) TakeInstructionUpdates() []connectorchat.Instruction { return nil }
-func (room *managedPumpRoom) Close(context.Context) error                         { return nil }
-
-type managedPumpStore struct {
-	input      connectorchat.DeliveryInput
-	messages   []connectorchat.InputMessage
-	proof      connectorchat.FinishInputRequest
+type managedWakeFake struct {
+	mu         sync.Mutex
+	wakes      chan connectorchat.MailboxWake
+	generation uint64
 	status     localroom.AgentStatus
-	finishes   int
-	loseFinish bool
-	starts     []connectorchat.StartInputRequest
 }
 
-func (store *managedPumpStore) PendingDeliveries(context.Context, string, int) ([]connectorchat.DeliveryDocument, error) {
-	if store.proof.Outcome != "" {
-		return nil, nil
+func (store *managedWakeFake) NextMailboxWake(ctx context.Context) (connectorchat.MailboxWake, error) {
+	select {
+	case wake := <-store.wakes:
+		return wake, nil
+	case <-ctx.Done():
+		return connectorchat.MailboxWake{}, ctx.Err()
 	}
-	return []connectorchat.DeliveryDocument{{ID: "del_1", Revision: 1, State: "pending", Priority: store.input.Priority}}, nil
 }
-func (store *managedPumpStore) InputTransport() connectorchat.InputTransport { return store }
-func (store *managedPumpStore) SessionGeneration() uint64                    { return 1 }
-func (store *managedPumpStore) UpdateStatus(_ context.Context, status localroom.AgentStatus) error {
+func (store *managedWakeFake) IsCurrentSession(generation uint64) bool {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	return generation == store.generation
+}
+func (store *managedWakeFake) UpdateStatus(_ context.Context, status localroom.AgentStatus) error {
+	store.mu.Lock()
 	store.status = status
+	store.mu.Unlock()
 	return nil
 }
-func (store *managedPumpStore) StartInput(_ context.Context, _ string, start connectorchat.StartInputRequest) (connectorchat.StartedInput, error) {
-	store.starts = append(store.starts, start)
-	if start.Kind == "live" && store.input.Kind == "backlog" {
-		return connectorchat.StartedInput{}, managedStartRejection("input_not_ready")
+
+func testMailboxWake(kind, sender string) connectorchat.MailboxWake {
+	wake := connectorchat.MailboxWake{Type: "mailbox.wake", Kind: kind, Generation: 1}
+	wake.UnreadTotal = 1
+	wake.Senders = []connectorchat.MailboxSender{{MemberID: "mem_sender", Label: sender}}
+	if kind == "priority" {
+		wake.UnreadPriority = 1
+		wake.PriorityIDs = []string{"msg_priority"}
 	}
-	return connectorchat.StartedInput{Input: &store.input}, nil
+	return wake
 }
 
-type managedStartRejection string
+// managedWakeFixture answers each native call with the outcome listed for its
+// action and records the calls in order.
+type managedWakeFixture struct {
+	pump     *managedWakePump
+	store    *managedWakeFake
+	calls    chan managedFrame
+	outcomes map[string]string // method ID to receipt outcome
+}
 
-func (err managedStartRejection) Error() string        { return string(err) }
-func (err managedStartRejection) APIErrorCode() string { return string(err) }
-func (store *managedPumpStore) InputMessages(_ context.Context, id string, after int64, limit int) (connectorchat.InputMessagePage, error) {
-	return connectorchat.InputMessagePage{InputID: id, Messages: store.messages}, nil
-}
-func (store *managedPumpStore) FinishInput(_ context.Context, _ string, proof connectorchat.FinishInputRequest) (connectorchat.FinishedInput, error) {
-	store.finishes++
-	store.proof = proof
-	if store.loseFinish {
-		store.loseFinish = false
-		return connectorchat.FinishedInput{}, errors.New("lost finish response")
+func newManagedWakeFixture(t *testing.T, activity string, methods ...ManagedMethod) *managedWakeFixture {
+	t.Helper()
+	fixture := &managedWakeFixture{store: &managedWakeFake{wakes: make(chan connectorchat.MailboxWake, 4), generation: 1},
+		calls: make(chan managedFrame, 8), outcomes: map[string]string{}}
+	index := map[string]ManagedMethod{}
+	kinds := map[string]string{}
+	for _, method := range methods {
+		index[method.NativeAction] = method
+		kinds[method.MethodID] = method.ResponseKind
 	}
-	result := store.input
-	result.State = "finished"
-	result.Receipt = &connectorchat.InputReceipt{Outcome: proof.Outcome, Boundary: proof.Boundary}
-	return connectorchat.FinishedInput{Input: result}, nil
-}
-func newManagedPumpFixture(action, responseKind string) (*managedDeliveryPump, *managedPumpStore, *int) {
-	input := connectorchat.DeliveryInput{ID: "inp_fixture", RecipientMemberID: "mem_worker", Kind: "backlog", Priority: "normal", State: "executing", Revision: 1, DeliveryCount: 2}
-	messages := make([]connectorchat.InputMessage, 2)
-	for i := range messages {
-		message := connectorchat.DeliveryMessage{ID: "msg_" + string(rune('1'+i)), SenderMemberID: "mem_sender", ChannelID: "chn_global", RecipientIDs: []string{"mem_worker"}, Priority: "normal", CreatedAt: time.Date(2026, 10, 2, 12, i, 0, 0, time.UTC)}
-		message.Content.Format, message.Content.Text = "text/plain", "Original full text "+string(rune('1'+i))
-		messages[i] = connectorchat.InputMessage{Index: int64(i + 1), DeliveryID: "del_" + string(rune('1'+i)), Message: message}
-	}
-	store := &managedPumpStore{input: input, messages: messages}
-	calls := new(int)
 	stream := &managedStream{pending: map[uint64]chan managedFrame{}}
-	method := ManagedMethod{MethodID: "fixture/native", NativeAction: action, ResponseKind: responseKind}
 	stream.encode = func(frame managedFrame) error {
-		*calls++
-		if frame.InputID != "inp_fixture" || !strings.Contains(frame.Text, "Original full text 1") || !strings.Contains(frame.Text, "Original full text 2") || !strings.Contains(frame.Text, "Accepted at: 2026-10-02T12:01:00Z") {
-			return errors.New("not one complete original input")
-		}
 		response := managedFrame{Kind: "delivery_response", ID: frame.ID, InputID: frame.InputID, Outcome: "succeeded"}
-		if responseKind == "terminal_prompt" {
-			response.StopReason = "end_turn"
-		} else {
-			response.Code = "native_message_queued"
+		switch fixture.outcomes[frame.Method] {
+		case "failed":
+			response.Outcome, response.Code, response.Summary = "failed", "not_started", "no effect"
+		case "outcome_unknown":
+			response.Outcome, response.Code, response.Summary = "outcome_unknown", "native_result_unknown", "unknown"
+		default:
+			if kinds[frame.Method] == "terminal_prompt" {
+				response.StopReason = "end_turn"
+			} else {
+				response.Code = "native_message_queued"
+			}
 		}
+		fixture.calls <- frame
 		go stream.resolve(response)
 		return nil
 	}
-	pump := &managedDeliveryPump{room: &managedPumpRoom{attachment: connectorchat.Attachment{MemberID: "mem_worker"}}, store: store, stream: stream, methods: map[string]ManagedMethod{action: method}, displayName: "Fixture", activity: "idle"}
-	return pump, store, calls
+	fixture.pump = newManagedWakePump(fixture.store, stream, index, "Fixture", activity)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { fixture.pump.run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return fixture
 }
 
-func TestManagedDeliveryPumpReportsOneFullAcceptedACPInput(t *testing.T) {
-	pump, store, calls := newManagedPumpFixture("start", "terminal_prompt")
-	if err := pump.executePending(context.Background()); err != nil {
-		t.Fatal(err)
+func (fixture *managedWakeFixture) expectCall(t *testing.T, method string) managedFrame {
+	t.Helper()
+	select {
+	case frame := <-fixture.calls:
+		if frame.Kind != "delivery_request" || frame.Method != method || !strings.HasPrefix(frame.InputID, "inp_") {
+			t.Fatalf("native call = %+v, want %s", frame, method)
+		}
+		return frame
+	case <-time.After(5 * time.Second):
+		t.Fatalf("no native call to %s", method)
 	}
-	if *calls != 1 || store.proof.Outcome != "succeeded" || store.proof.Boundary != "accepted" || store.proof.NativeCorrelation == nil || *store.proof.NativeCorrelation != "inp_fixture" {
-		t.Fatalf("calls=%d proof=%+v", *calls, store.proof)
-	}
-	if len(store.starts) != 2 || store.starts[0].Kind != "live" || store.starts[1].Kind != "backlog" {
-		t.Fatalf("deferred input did not capture the whole backlog: %+v", store.starts)
+	return managedFrame{}
+}
+
+func (fixture *managedWakeFixture) expectNoCall(t *testing.T) {
+	t.Helper()
+	select {
+	case frame := <-fixture.calls:
+		t.Fatalf("unexpected native call: %+v", frame)
+	case <-time.After(300 * time.Millisecond):
 	}
 }
 
-func TestManagedNormalLiveInputDoesNotWaitForDeferredBacklog(t *testing.T) {
-	pump, store, calls := newManagedPumpFixture("start", "terminal_prompt")
-	store.input.Kind, store.input.DeliveryCount = "live", 1
-	store.messages = store.messages[:1]
-	pump.stream.encode = func(frame managedFrame) error {
-		*calls++
-		if frame.InputID != store.input.ID || !strings.Contains(frame.Text, "Original full text 1") {
-			return errors.New("normal live input was not delivered intact")
-		}
-		go pump.stream.resolve(managedFrame{Kind: "delivery_response", ID: frame.ID, InputID: frame.InputID, Outcome: "succeeded", StopReason: "end_turn"})
-		return nil
+var (
+	acpStart     = ManagedMethod{MethodID: "fixture/prompt", NativeAction: "start", ResponseKind: "terminal_prompt"}
+	fixtureQueue = ManagedMethod{MethodID: "fixture/queue", NativeAction: "queue", ResponseKind: "queued"}
+	fixtureSteer = ManagedMethod{MethodID: "fixture/steer", NativeAction: "steer", ResponseKind: "terminal_prompt"}
+)
+
+// An idle agent gets one content-free summary that starts a turn, under a
+// fresh input ID for each wake-up.
+func TestManagedWakeStartsAnIdleTurnWithTheSummary(t *testing.T) {
+	fixture := newManagedWakeFixture(t, "idle", acpStart)
+	fixture.store.wakes <- testMailboxWake("normal", "Alice")
+	first := fixture.expectCall(t, acpStart.MethodID)
+	if !strings.Contains(first.Text, "1 unread") || !strings.Contains(first.Text, "Alice") {
+		t.Fatalf("wake text = %q", first.Text)
 	}
-	if err := pump.executePending(context.Background()); err != nil {
+	fixture.store.wakes <- testMailboxWake("normal", "Alice")
+	if second := fixture.expectCall(t, acpStart.MethodID); second.InputID == first.InputID {
+		t.Fatalf("input ID reused: %s", second.InputID)
+	}
+	fixture.expectNoCall(t)
+}
+
+// A priority wake-up steers a busy agent; a refused steer falls back to the
+// queue. A normal wake-up to a busy agent queues.
+func TestManagedPriorityWakeSteersThenQueues(t *testing.T) {
+	fixture := newManagedWakeFixture(t, "busy", fixtureSteer, fixtureQueue)
+	fixture.store.wakes <- testMailboxWake("priority", "Owner")
+	fixture.expectCall(t, fixtureSteer.MethodID)
+	fixture.expectNoCall(t)
+
+	fixture.outcomes[fixtureSteer.MethodID] = "failed"
+	fixture.store.wakes <- testMailboxWake("priority", "Owner")
+	fixture.expectCall(t, fixtureSteer.MethodID)
+	fixture.expectCall(t, fixtureQueue.MethodID)
+
+	fixture.store.wakes <- testMailboxWake("normal", "Alice")
+	fixture.expectCall(t, fixtureQueue.MethodID)
+	fixture.expectNoCall(t)
+}
+
+// A route that can only start a turn holds a wake-up for a busy agent until
+// the agent is idle.
+func TestManagedWakeWaitsForIdleOnAStartOnlyRoute(t *testing.T) {
+	fixture := newManagedWakeFixture(t, "busy", acpStart)
+	fixture.store.wakes <- testMailboxWake("priority", "Owner")
+	fixture.expectNoCall(t)
+	if err := fixture.pump.observeStatus(context.Background(), managedFrame{Kind: "native_status", Status: "idle"}); err != nil {
 		t.Fatal(err)
 	}
-	if *calls != 1 || len(store.starts) != 1 || store.starts[0].Kind != "live" || store.proof.Boundary != "accepted" {
-		t.Fatalf("normal message was delayed until backlog: calls=%d starts=%+v proof=%+v", *calls, store.starts, store.proof)
-	}
+	fixture.expectCall(t, acpStart.MethodID)
 }
-func TestManagedDeliveryPumpReportsQueuedNativeInput(t *testing.T) {
-	pump, store, calls := newManagedPumpFixture("queue", "queued")
-	if err := pump.executePending(context.Background()); err != nil {
+
+// A wake-up for an earlier session is dropped, and an uncertain call is
+// never repeated: a wake-up carries no content to recover.
+func TestManagedWakeDropsStaleAndUncertainWakeUps(t *testing.T) {
+	fixture := newManagedWakeFixture(t, "busy", acpStart)
+	fixture.store.wakes <- testMailboxWake("normal", "Alice")
+	fixture.expectNoCall(t)
+	fixture.store.mu.Lock()
+	fixture.store.generation = 2
+	fixture.store.mu.Unlock()
+	if err := fixture.pump.observeStatus(context.Background(), managedFrame{Kind: "native_status", Status: "idle"}); err != nil {
 		t.Fatal(err)
 	}
-	if *calls != 1 || store.proof.Outcome != "succeeded" || store.proof.Boundary != "native_queue" {
-		t.Fatalf("calls=%d proof=%+v", *calls, store.proof)
-	}
+	fixture.expectNoCall(t)
+
+	fixture.outcomes[acpStart.MethodID] = "outcome_unknown"
+	wake := testMailboxWake("normal", "Alice")
+	wake.Generation = 2
+	fixture.store.wakes <- wake
+	fixture.expectCall(t, acpStart.MethodID)
+	fixture.expectNoCall(t)
 }
-func TestManagedPumpLostFinishReplaysProofNotNative(t *testing.T) {
-	pump, store, calls := newManagedPumpFixture("start", "terminal_prompt")
-	store.loseFinish = true
-	if err := pump.executePending(context.Background()); err == nil {
-		t.Fatal("lost reply incorrectly confirmed")
-	}
-	if err := pump.executePending(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if *calls != 1 || store.finishes != 2 {
-		t.Fatalf("native calls=%d report calls=%d", *calls, store.finishes)
-	}
-}
-func TestManagedQueuedPriorityPreferenceDoesNotClaimSteering(t *testing.T) {
-	pump, store, _ := newManagedPumpFixture("steer", "queued")
-	pump.activity = "busy"
-	store.input.Kind, store.input.Priority = "live", "priority"
-	proof := pump.executeNative(context.Background(), store.input, store.messages)
-	if proof.Boundary != "native_queue" || proof.PriorityResult == nil || proof.PriorityResult.Outcome != "not_applied" || proof.PriorityResult.Reason.Code != "native_priority_queued" {
-		t.Fatalf("overclaimed queue preference: %+v", proof)
-	}
-}
-func TestManagedOutcomeTreatsLostOrMalformedNativeReceiptAsUnknown(t *testing.T) {
-	for _, test := range []struct {
-		frame managedFrame
-		err   error
-	}{
-		{err: errors.New("lost terminal reply")}, {frame: managedFrame{Outcome: "succeeded"}}, {frame: managedFrame{Outcome: "failed"}},
-	} {
-		proof := managedDriverOutcome(test.frame, test.err)
-		if proof.Outcome != "outcome_unknown" || proof.Boundary != "unknown" {
-			t.Fatalf("unknown effect became replayable: %+v", proof)
-		}
-	}
-}
+
 func TestManagedSupportDoesNotAdvertiseQueuePreferenceAsSteering(t *testing.T) {
 	support, _, err := managedNativeMethods([]ManagedMethod{{MethodID: "fixture/followup", NativeAction: "queue", ResponseKind: "queued", DisplayLabel: "Followup", SuccessBoundary: "Queue accepted"}, {MethodID: "fixture/preference", NativeAction: "steer", ResponseKind: "queued", DisplayLabel: "Preference", SuccessBoundary: "Queue preference accepted"}})
 	if err != nil || !support.Queue || support.Steer {

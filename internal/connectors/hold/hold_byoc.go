@@ -31,7 +31,7 @@ const (
 
 type holdRoom interface {
 	connectorchat.ToolRoom
-	managedDeliveryStore
+	managedWakeStore
 	EnsureConnected(context.Context) error
 	Fenced() <-chan struct{}
 	TerminalCause() error
@@ -45,7 +45,7 @@ type holdAttachment struct {
 	cancel      context.CancelFunc
 	retired     bool // owner.mu
 	pumpStarted bool // owner.mu
-	pump        *managedDeliveryPump
+	pump        *managedWakePump
 	pumpDone    chan struct{}
 	operations  sync.WaitGroup
 	stop        chan struct{}
@@ -317,34 +317,22 @@ func (o *holdOwner) attachLocked(setup context.Context) (*holdAttachment, error)
 	return a, nil
 }
 
-// startPumpLocked starts native delivery for the current attachment only when
-// the plugin enabled it and this harness's delivery receipt is proven.
+// startPumpLocked starts native wake-ups for the current attachment only when
+// the plugin enabled them and this harness's native receipt is proven.
 func (o *holdOwner) startPumpLocked(a *holdAttachment) {
 	if !o.push || !o.deliveryEnabled || a.retired || a.pumpStarted || o.active != a || !o.retirementsDoneLocked() {
 		return
 	}
 	a.pumpStarted = true
-	pump := &managedDeliveryPump{room: a.room, store: a.room, stream: o.stream, methods: o.methods, displayName: o.displayName}
+	activity := ""
 	if o.activity != nil {
-		pump.activity = o.activity.Status
+		activity = o.activity.Status
 	}
+	pump := newManagedWakePump(a.room, o.stream, o.methods, o.displayName, activity)
 	a.pump = pump
 	go func() {
 		defer close(a.pumpDone)
-		ticker := time.NewTicker(managedPollInterval)
-		defer ticker.Stop()
-		for {
-			// One native call at a time across attachments: a call outstanding
-			// from a retired attachment blocks every new one until its receipt.
-			if !o.stream.busy() {
-				_ = pump.executePending(a.ctx)
-			}
-			select {
-			case <-a.ctx.Done():
-				return
-			case <-ticker.C:
-			}
-		}
+		pump.run(a.ctx)
 	}()
 }
 
@@ -419,7 +407,7 @@ func (o *holdOwner) observeStatus(ctx context.Context, frame managedFrame) error
 	copied := frame
 	o.activity = &copied
 	a := o.active
-	var pump *managedDeliveryPump
+	var pump *managedWakePump
 	if a != nil && !holdFenced(a.room) {
 		a.operations.Add(1)
 		pump = a.pump
@@ -432,8 +420,8 @@ func (o *holdOwner) observeStatus(ctx context.Context, frame managedFrame) error
 	}
 	defer a.operations.Done()
 	if pump != nil {
-		// The running pump routes by activity and unblocks a deferral on a
-		// new activity generation.
+		// The running pump routes by activity and retries a waiting
+		// wake-up when the activity changes.
 		return pump.observeStatus(ctx, frame)
 	}
 	status := localroom.AgentStatus{Status: frame.Status, ObservedAt: frame.ObservedAt}

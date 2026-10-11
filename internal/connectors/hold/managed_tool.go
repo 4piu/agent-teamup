@@ -107,11 +107,7 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 	if err = stream.write(managedFrame{Kind: "ready", MemberID: attachment.MemberID, NativeSubject: attachment.NativeSubject}); err != nil {
 		return err
 	}
-	store, ok := any(room).(managedDeliveryStore)
-	if !ok {
-		return errors.New("managed Copilot room does not implement delivery storage")
-	}
-	pump := &managedDeliveryPump{room: room, store: store, stream: stream, methods: methodIndex, displayName: profile.DisplayPrefix}
+	pump := newManagedWakePump(room, stream, methodIndex, profile.DisplayPrefix, "")
 	deliveriesStarted := false
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 32<<10), connectorchat.MaximumToolInputBytes+(64<<10))
