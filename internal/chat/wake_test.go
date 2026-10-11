@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -265,4 +266,23 @@ func mustJSON(t *testing.T, value any) []byte {
 		t.Fatal(err)
 	}
 	return encoded
+}
+
+// Wake-ups triggered by a committed write belong to the server: a caller
+// canceled after the commit does not lose them.
+func TestCommittedWakeSurvivesCanceledCaller(t *testing.T) {
+	room := newWakeRoom(t, 0)
+	sent := room.send(t, "committed-before-cancel", "normal")
+	_ = room.wakes(t)
+	room.readInbox(t)
+	ctx, cancel := context.WithCancel(room.ctx)
+	cancel()
+	room.repo.mu.Lock()
+	room.repo.queueWakeLocked(room.agent.Member.ID, WakeNormal)
+	room.repo.flushWakesLocked(ctx)
+	room.repo.mu.Unlock()
+	got := room.wakes(t)
+	if len(got) != 1 || got[0].UnreadTotal != 1 || sent.Message.ID == "" {
+		t.Fatalf("wake after canceled caller = %#v", got)
+	}
 }

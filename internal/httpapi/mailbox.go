@@ -123,7 +123,7 @@ func (server *Server) listInbox(writer http.ResponseWriter, request *http.Reques
 		writeError(writer, mapError(err))
 		return
 	}
-	// The current session's inbox read ends outstanding wake-ups (M1 wire §7).
+	// The current session's inbox read ends outstanding wake-ups.
 	server.repository.NoteInboxRead(memberID, snapshot.ID)
 	messages := make([]messageDocument, 0, len(page.Messages))
 	for _, message := range page.Messages {

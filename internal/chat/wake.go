@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Wake-up frame values (M1 wire §7).
+// Wake-up frame values.
 const (
 	WakeNormal   = "normal"
 	WakePriority = "priority"
@@ -16,9 +16,9 @@ const (
 	WakeReasonReminder  = "reminder"
 )
 
-// wakeState is a member's wake-up state (P2 mailbox M5). It lives in memory:
+// wakeState is a member's wake-up state. It lives in memory:
 // a restart makes every connector register its stream again, which is a
-// reset (P-4). Nothing here is acknowledged by the connector.
+// reset. Nothing here is acknowledged by the connector.
 type wakeState struct {
 	normal   bool // a normal wake-up is outstanding
 	priority bool // a priority wake-up is outstanding
@@ -40,9 +40,12 @@ func (r *Repository) queueWakeLocked(memberID, kind string) {
 }
 
 // flushWakesLocked sends the wake-ups a committed transaction triggered.
+// They belong to the server, not to the caller: a request canceled after its
+// commit must not lose them.
 func (r *Repository) flushWakesLocked(ctx context.Context) {
 	pending := r.pendingWakes
 	r.pendingWakes = nil
+	ctx = context.WithoutCancel(ctx)
 	for _, wake := range pending {
 		r.wakeLocked(ctx, wake.memberID, wake.kind, WakeReasonAdmission)
 	}
@@ -89,15 +92,16 @@ func (r *Repository) resetWakeLocked(ctx context.Context, memberID, reason strin
 		kind = WakePriority
 	}
 	if r.sendWakeLocked(ctx, memberID, kind, reason) {
-		// A reset frame covers everything unread, so both kinds are
-		// outstanding until the member reads its inbox.
-		state.normal, state.priority = true, true
+		// A priority reset also covers the unread normal entries; a normal
+		// reset never pre-empts a later priority wake-up.
+		state.normal = true
+		state.priority = kind == WakePriority
 		r.armReminderLocked(memberID, state)
 	}
 }
 
 // NoteInboxRead ends the outstanding wake-ups of a member whose current
-// session read its inbox (M1 wire §7). Reads by other sessions change nothing.
+// session read its inbox. Reads by other sessions change nothing.
 func (r *Repository) NoteInboxRead(memberID, sessionID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -154,7 +158,7 @@ func (r *Repository) sendWakeLocked(ctx context.Context, memberID, kind, reason 
 }
 
 // armReminderLocked starts the member's reminder if the setting enables one
-// and none is running (P2 mailbox M10).
+// and none is running.
 func (r *Repository) armReminderLocked(memberID string, state *wakeState) {
 	interval := time.Duration(r.settings.WakeReminderIntervalMS) * time.Millisecond
 	if interval <= 0 || state.reminder != nil {

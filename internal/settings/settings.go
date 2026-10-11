@@ -31,7 +31,7 @@ type Settings struct {
 	// default, and in a notice about a message that was not delivered.
 	ExcerptBytes int64 `json:"excerpt_bytes"`
 	// WakeReminderIntervalMS re-wakes a member whose entries stay unread after
-	// a wake-up; 0 disables it (P2 mailbox M10).
+	// a wake-up; 0 disables it.
 	WakeReminderIntervalMS int64 `json:"wake_reminder_interval_ms"`
 }
 

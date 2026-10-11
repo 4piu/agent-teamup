@@ -506,8 +506,9 @@ func cloneLiveEvent(event LiveEvent) LiveEvent {
 	result := LiveEvent{Kind: event.Kind}
 	if event.Wake != nil {
 		wake := *event.Wake
-		wake.Senders = append([]SenderHint(nil), event.Wake.Senders...)
-		wake.PriorityIDs = append([]string(nil), event.Wake.PriorityIDs...)
+		// Copies keep empty hints as empty arrays, never null.
+		wake.Senders = append(make([]SenderHint, 0, len(event.Wake.Senders)), event.Wake.Senders...)
+		wake.PriorityIDs = append(make([]string, 0, len(event.Wake.PriorityIDs)), event.Wake.PriorityIDs...)
 		result.Wake = &wake
 	}
 	if event.Member != nil {

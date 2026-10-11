@@ -242,7 +242,7 @@ WHERE member_id = ? AND state = 'fenced' AND revision = ? AND operation_token = 
 	if err == nil {
 		r.syncLiveMemberAfterCommitLocked(ctx, memberID, true)
 		if !result.Replayed {
-			// Unpause is a reset event (P2 mailbox P-6).
+			// Unpause is a reset event.
 			r.resetWakeLocked(ctx, memberID, WakeReasonReset)
 		}
 	}

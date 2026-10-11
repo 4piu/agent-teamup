@@ -407,7 +407,7 @@ type LiveEvent struct {
 	Wake    *MailboxWake `json:"wake,omitempty"`
 }
 
-// MailboxWake is the content-free wake-up frame (M1 wire §7). It is live
+// MailboxWake is the content-free wake-up frame. It is live
 // only: it has no durable sequence and goes to one session's streams.
 type MailboxWake struct {
 	Type           string       `json:"type"`
