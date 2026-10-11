@@ -247,3 +247,32 @@ func TestHoldResultEnvelopeAndPolicyPrecedeEffects(t *testing.T) {
 		t.Fatalf("a valid send: err %v, sent %d", err, sent)
 	}
 }
+
+// The acknowledge POST is passive, so the agent's explicit handling
+// registers foreground use before it, also on an already attached room.
+func TestHoldAcknowledgeRegistersForegroundUse(t *testing.T) {
+	owner, fixture := newHoldFixture(t, true, true)
+	var uses, others int
+	fixture.next = func() *holdFakeRoom {
+		room := newHoldFakeRoom()
+		room.ensureCtx = func(ctx context.Context) error {
+			if connectorchat.IntentOf(ctx) == connectorchat.IntentUse {
+				uses++
+			} else {
+				others++
+			}
+			return nil
+		}
+		return room
+	}
+	if _, err := owner.mailboxTool(context.Background(), 1, "inbox", json.RawMessage(`{}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	before := uses
+	if _, err := owner.mailboxTool(context.Background(), 2, "acknowledge", json.RawMessage(`{"ids":["msg_00000000000000000000000040"]}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	if uses != before+1 {
+		t.Fatalf("acknowledge on a cached attachment made %d foreground checks, want 1 (passive checks %d)", uses-before, others)
+	}
+}

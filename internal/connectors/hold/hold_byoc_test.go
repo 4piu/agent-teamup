@@ -24,6 +24,7 @@ type holdFakeRoom struct {
 	instructions []connectorchat.Instruction
 	snapshotHook func(*holdFakeRoom)
 	ensure       func() error
+	ensureCtx    func(context.Context) error
 	wakes        chan connectorchat.MailboxWake
 	mailbox      connectorchat.MailboxPage
 	acknowledged []string
@@ -85,7 +86,10 @@ func (r *holdFakeRoom) Close(context.Context) error {
 	r.fenceWith(nil)
 	return nil
 }
-func (r *holdFakeRoom) EnsureConnected(context.Context) error {
+func (r *holdFakeRoom) EnsureConnected(ctx context.Context) error {
+	if r.ensureCtx != nil {
+		return r.ensureCtx(ctx)
+	}
 	if r.ensure != nil {
 		return r.ensure()
 	}

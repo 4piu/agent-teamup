@@ -16,6 +16,7 @@ import (
 type mailboxToolRoom interface {
 	connectorchat.RenderedToolRoom
 	Attachment() connectorchat.Attachment
+	EnsureConnected(context.Context) error
 }
 
 // holdProjectSettings reads the project at the working directory, the same
@@ -53,7 +54,8 @@ type holdResult struct {
 }
 
 // resultEnvelope names how the stream's reader re-wraps a tool result for the
-// model. Without one, the tool_response frame line itself is measured.
+// model. Without one, the tool_response frame line itself is measured: Pi and
+// Amp present the bare text, which the frame bounds from above.
 //
 // Decision: the reader states its final encoding on each tool_request, and
 // the hold measures that encoding before it selects or performs anything.
@@ -105,13 +107,17 @@ func executeMailboxTool(ctx context.Context, room mailboxToolRoom, size func(str
 	if err := connectorchat.ValidateRenderedTool(method, raw); err != nil {
 		return holdResult{}, err
 	}
-	// Acknowledging renders only its receipt, so it reads no names.
+	// Acknowledging renders only its receipt, so it reads no names. Its POST
+	// is passive, so the agent's explicit handling registers use first.
 	snapshot := map[string]any{}
 	var err error
-	if method != "acknowledge" {
-		if snapshot, err = room.Snapshot(ctx); err != nil {
-			return holdResult{}, err
-		}
+	if method == "acknowledge" {
+		err = room.EnsureConnected(ctx)
+	} else {
+		snapshot, err = room.Snapshot(ctx)
+	}
+	if err != nil {
+		return holdResult{}, err
 	}
 	policy, err := holdProjectSettings(ctx)
 	if err != nil {
