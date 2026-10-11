@@ -303,3 +303,65 @@ func (s *Store) SettleUnresolvedReservation(ctx context.Context, commandID strin
 	}
 	return tx.Commit()
 }
+
+// RemovalView is the manager-side detail of a binding's removal: every
+// control with its state and result, and every creator with its state. The
+// core keeps only the bounded summary; this is where the detail lives.
+type RemovalView struct {
+	Controls []RemovalControlView `json:"controls"`
+	Creators []RemovalCreatorView `json:"creators"`
+}
+
+type RemovalControlView struct {
+	ControlID   string          `json:"control_id"`
+	Source      string          `json:"source"`
+	State       string          `json:"state"`
+	CoreRetired bool            `json:"core_retired"`
+	Result      json.RawMessage `json:"result"`
+}
+
+type RemovalCreatorView struct {
+	Kind            string `json:"kind"`
+	ID              string `json:"id"`
+	State           string `json:"state"`
+	ProcessRecorded bool   `json:"process_recorded"`
+}
+
+// BindingRemoval returns a binding's removal detail, or nil when no removal
+// was ever admitted for it.
+func (s *Store) BindingRemoval(ctx context.Context, bindingID string) (*RemovalView, error) {
+	rows, err := s.db.QueryContext(ctx, bindingControlSelect+` WHERE binding_id=? ORDER BY received_at,control_id`, bindingID)
+	if err != nil {
+		return nil, err
+	}
+	view := &RemovalView{Controls: []RemovalControlView{}, Creators: []RemovalCreatorView{}}
+	for rows.Next() {
+		control, err := scanBindingControl(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		result := control.Result
+		if len(result) == 0 {
+			result = json.RawMessage("null")
+		}
+		view.Controls = append(view.Controls, RemovalControlView{ControlID: control.ControlID, Source: control.Source, State: control.State, CoreRetired: control.CoreRetired, Result: result})
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	if len(view.Controls) == 0 {
+		return nil, nil
+	}
+	attempts, reservations, err := s.BindingCreators(ctx, bindingID)
+	if err != nil {
+		return nil, err
+	}
+	for _, attempt := range attempts {
+		view.Creators = append(view.Creators, RemovalCreatorView{Kind: "launch_attempt", ID: attempt.ID, State: attempt.State, ProcessRecorded: attempt.ProcessEvidence != nil})
+	}
+	for _, reservation := range reservations {
+		view.Creators = append(view.Creators, RemovalCreatorView{Kind: "reservation", ID: reservation.CommandID, State: reservation.State, ProcessRecorded: reservation.ProcessEvidence != nil})
+	}
+	return view, nil
+}

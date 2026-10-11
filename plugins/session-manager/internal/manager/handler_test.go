@@ -213,3 +213,7 @@ func fixtureBinding() store.Binding {
 		CreatedAt: now, UpdatedAt: now,
 	}
 }
+
+func (source queryStore) BindingRemoval(context.Context, string) (*store.RemovalView, error) {
+	return nil, nil
+}

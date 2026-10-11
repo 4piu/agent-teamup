@@ -75,3 +75,7 @@ func TestListUsesOpaqueCursorAndNonNullArray(t *testing.T) {
 		t.Fatalf("empty=%+v err=%v", empty, err)
 	}
 }
+
+func (fixture queryFixture) BindingRemoval(context.Context, string) (*store.RemovalView, error) {
+	return nil, nil
+}

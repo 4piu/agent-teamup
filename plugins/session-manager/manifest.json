@@ -338,8 +338,39 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "additionalProperties": false,
-        "required": ["binding_id", "origin_command_id", "revision", "binding_state", "pause_state", "profile_id", "member_id", "adapter_id", "adapter_version", "subject_namespace", "native_conversation_id", "requested_settings", "effective_settings", "conversation_state", "controller_state", "turn_state", "attachment_state", "availability", "timestamps", "last_failure"],
+        "required": ["binding_id", "origin_command_id", "revision", "binding_state", "pause_state", "profile_id", "member_id", "adapter_id", "adapter_version", "subject_namespace", "native_conversation_id", "requested_settings", "effective_settings", "conversation_state", "controller_state", "turn_state", "attachment_state", "availability", "timestamps", "last_failure", "removal"],
         "properties": {
+          "removal": {
+            "oneOf": [
+              {"type": "null"},
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["controls", "creators"],
+                "properties": {
+                  "controls": {"type": "array", "items": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["control_id", "source", "state", "core_retired", "result"],
+                    "properties": {
+                      "control_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                      "source": {"enum": ["dismissal", "operator"]},
+                      "state": {"enum": ["pending", "proved", "reported"]},
+                      "core_retired": {"type": "boolean"},
+                      "result": {"type": ["object", "null"]}
+                    }}},
+                  "creators": {"type": "array", "items": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["kind", "id", "state", "process_recorded"],
+                    "properties": {
+                      "kind": {"enum": ["launch_attempt", "reservation"]},
+                      "id": {"type": "string", "minLength": 1, "maxLength": 128},
+                      "state": {"type": "string", "minLength": 1, "maxLength": 64},
+                      "process_recorded": {"type": "boolean"}
+                    }}}
+                }
+              }
+            ]
+          },
               "binding_id": {"type": "string", "minLength": 26, "maxLength": 128, "pattern": "^bnd_[A-Za-z0-9_-]+$"},
           "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"},
           "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},

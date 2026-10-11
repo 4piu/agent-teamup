@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -133,6 +134,15 @@ func TestDismissalControlEndToEnd(t *testing.T) {
 	}
 	if holds.isOpen(controlHoldID("ctl_dismissed")) {
 		t.Fatal("the removal hold stayed open after the report")
+	}
+	// worker.inspect carries the removal detail the core summary omits.
+	inspected, err := operations.Inspect(ctx, state, operations.InspectInput{BindingID: &b.ID})
+	if err != nil || inspected.BindingState != "removed" || inspected.Removal == nil || len(inspected.Removal.Controls) != 1 ||
+		inspected.Removal.Controls[0].State != "reported" || inspected.Removal.Controls[0].Source != "dismissal" || len(inspected.Removal.Creators) != 0 {
+		t.Fatalf("inspect = %+v, %v", inspected, err)
+	}
+	if encoded, err := json.Marshal(inspected); err != nil || !json.Valid(encoded) || !strings.Contains(string(encoded), `"binding_id":"`+b.ID+`"`) || !strings.Contains(string(encoded), `"removal":{"controls":`) {
+		t.Fatalf("inspect encoding = %s, %v", encoded, err)
 	}
 	// Another pass is a no-op: nothing is consumed or reported twice.
 	if err := manager.RunRemovalPass(ctx); err != nil {

@@ -11,6 +11,14 @@ type QueryStore interface {
 	Get(context.Context, string) (store.Binding, error)
 	GetByOrigin(context.Context, string) (store.Binding, error)
 	List(context.Context, string, int) ([]store.Binding, string, error)
+	BindingRemoval(context.Context, string) (*store.RemovalView, error)
+}
+
+// InspectResult is one binding's projection plus its removal detail, null
+// when the binding was never removed.
+type InspectResult struct {
+	store.PublicBinding
+	Removal *store.RemovalView `json:"removal"`
 }
 
 type BindingSummary struct {
@@ -62,7 +70,7 @@ type ConfigurationOptionsResult struct {
 	Models     []ConfigurationModel `json:"models"`
 }
 
-func Inspect(ctx context.Context, source QueryStore, input InspectInput) (store.PublicBinding, error) {
+func Inspect(ctx context.Context, source QueryStore, input InspectInput) (InspectResult, error) {
 	var binding store.Binding
 	var err error
 	if input.BindingID != nil {
@@ -71,9 +79,13 @@ func Inspect(ctx context.Context, source QueryStore, input InspectInput) (store.
 		binding, err = source.GetByOrigin(ctx, *input.OriginCommandID)
 	}
 	if err != nil {
-		return store.PublicBinding{}, err
+		return InspectResult{}, err
 	}
-	return binding.Projection(), nil
+	removal, err := source.BindingRemoval(ctx, binding.ID)
+	if err != nil {
+		return InspectResult{}, err
+	}
+	return InspectResult{PublicBinding: binding.Projection(), Removal: removal}, nil
 }
 
 func List(ctx context.Context, source QueryStore, input ListInput) (ListResult, error) {
