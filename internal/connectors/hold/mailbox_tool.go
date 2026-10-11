@@ -9,6 +9,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/settings"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // mailboxToolRoom is what the hold's rendered tools need from a room.
@@ -45,34 +46,68 @@ func toolResponseSize(id uint64, result any) (int, error) {
 }
 
 // holdResult is one undecorated model-facing result and the presentation
-// that measures it in its tool_response frame.
+// that measures it in its final model-facing encoding.
 type holdResult struct {
 	rendered     connectorchat.RenderedMailbox
 	presentation connectorchat.MailboxPresentation
 }
 
-// framePresentation measures text in the tool_response frame for id.
-func framePresentation(ctx context.Context, id uint64) (connectorchat.MailboxPresentation, error) {
+// resultEnvelope names how the stream's reader re-wraps a tool result for the
+// model. Without one, the tool_response frame line itself is measured.
+//
+// Decision: the reader states its final encoding on each tool_request, and
+// the hold measures that encoding before it selects or performs anything.
+// Serves: the budget bounds what the model receives, and a result is never
+// cut or refused after its effect. Evidence: a managed ACP bridge returns the
+// text as an MCP tool result, whose SDK encoding escapes HTML and, from
+// protocol 2026-07-28, adds the server identity; the frame does neither.
+// Alternative: a fixed safety margin under-measures escaped text or wastes
+// budget; re-measuring in the bridge happens after the effect. Cost: one
+// optional request field the reader must keep matching its server.
+type resultEnvelope struct {
+	Kind            string `json:"kind"`
+	ProtocolVersion string `json:"protocol_version,omitempty"`
+	ServerName      string `json:"server_name"`
+	ServerVersion   string `json:"server_version"`
+}
+
+// resultSizer measures text in the final encoding of the result for id.
+func resultSizer(id uint64, envelope *resultEnvelope) (func(string) (int, error), error) {
+	if envelope == nil {
+		return func(text string) (int, error) { return toolResponseSize(id, text) }, nil
+	}
+	if envelope.Kind != "mcp" || envelope.ServerName == "" || envelope.ServerVersion == "" {
+		return nil, errors.New("unsupported Teamup tool result envelope")
+	}
+	request := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}}
+	if envelope.ProtocolVersion != "" {
+		request.Params.Meta = mcp.Meta{mcp.MetaKeyProtocolVersion: envelope.ProtocolVersion}
+	}
+	return connectorchat.MailboxMCPTextSizer(request, mcp.Implementation{Name: envelope.ServerName, Version: envelope.ServerVersion}), nil
+}
+
+// basePresentation reads the result budget. Callers read it before any
+// effect, so a configuration failure never follows a committed write.
+func basePresentation(ctx context.Context, size func(string) (int, error)) (connectorchat.MailboxPresentation, error) {
 	policy, err := holdProjectSettings(ctx)
 	if err != nil {
 		return connectorchat.MailboxPresentation{}, err
 	}
-	return connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes),
-		EncodedSize: func(text string) (int, error) { return toolResponseSize(id, text) }}, nil
+	if err := policy.Validate(); err != nil {
+		return connectorchat.MailboxPresentation{}, err
+	}
+	return connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: size}, nil
 }
 
 // executeMailboxTool runs a rendered tool through the shared renderers,
-// measured in the exact tool_response frame that will carry it.
-func executeMailboxTool(ctx context.Context, room mailboxToolRoom, id uint64, method string, raw []byte) (holdResult, error) {
+// measured in the final encoding that will carry it.
+func executeMailboxTool(ctx context.Context, room mailboxToolRoom, size func(string) (int, error), method string, raw []byte) (holdResult, error) {
 	if err := connectorchat.ValidateRenderedTool(method, raw); err != nil {
-		return holdResult{}, err
-	}
-	base, err := framePresentation(ctx, id)
-	if err != nil {
 		return holdResult{}, err
 	}
 	// Acknowledging renders only its receipt, so it reads no names.
 	snapshot := map[string]any{}
+	var err error
 	if method != "acknowledge" {
 		if snapshot, err = room.Snapshot(ctx); err != nil {
 			return holdResult{}, err
@@ -82,7 +117,7 @@ func executeMailboxTool(ctx context.Context, room mailboxToolRoom, id uint64, me
 	if err != nil {
 		return holdResult{}, err
 	}
-	presentation, err := connectorchat.MailboxPresentationFromSnapshot(room.Attachment().MemberID, snapshot, policy, base.EncodedSize)
+	presentation, err := connectorchat.MailboxPresentationFromSnapshot(room.Attachment().MemberID, snapshot, policy, size)
 	if err != nil {
 		return holdResult{}, err
 	}
@@ -90,12 +125,9 @@ func executeMailboxTool(ctx context.Context, room mailboxToolRoom, id uint64, me
 	return holdResult{rendered: rendered, presentation: presentation}, err
 }
 
-// receiptResult presents a structured result whole as one receipt.
-func receiptResult(ctx context.Context, id uint64, value any) (holdResult, error) {
-	presentation, err := framePresentation(ctx, id)
-	if err != nil {
-		return holdResult{}, err
-	}
+// receiptResult presents a structured result whole as one receipt, in a
+// presentation read before the effect that produced it.
+func receiptResult(value any, presentation connectorchat.MailboxPresentation) (holdResult, error) {
 	rendered, err := connectorchat.RenderMailboxReceipt(value, presentation)
 	return holdResult{rendered: rendered, presentation: presentation}, err
 }

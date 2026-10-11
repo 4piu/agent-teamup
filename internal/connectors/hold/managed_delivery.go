@@ -34,6 +34,7 @@ type managedFrame struct {
 	FreshJoin       bool                        `json:"fresh_join,omitempty"`
 	Status          string                      `json:"status,omitempty"`
 	ObservedAt      *time.Time                  `json:"observed_at,omitempty"`
+	ResultEnvelope  *resultEnvelope             `json:"result_envelope,omitempty"`
 }
 
 type managedStream struct {

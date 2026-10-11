@@ -3,6 +3,7 @@ package hold
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -35,7 +36,7 @@ func TestHoldMailboxToolsReturnTextAndAcknowledgeExactIDs(t *testing.T) {
 		}}}
 		return room
 	}
-	raw, err := owner.mailboxTool(context.Background(), 7, "inbox", json.RawMessage(`{}`))
+	raw, err := owner.mailboxTool(context.Background(), 7, "inbox", json.RawMessage(`{}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +54,7 @@ func TestHoldMailboxToolsReturnTextAndAcknowledgeExactIDs(t *testing.T) {
 	if read != 0 {
 		t.Fatal("reading the inbox acknowledged an entry")
 	}
-	if _, err := owner.mailboxTool(context.Background(), 8, "acknowledge", json.RawMessage(`{"ids":["`+messageID+`"]}`)); err != nil {
+	if _, err := owner.mailboxTool(context.Background(), 8, "acknowledge", json.RawMessage(`{"ids":["`+messageID+`"]}`), nil); err != nil {
 		t.Fatal(err)
 	}
 	room.mu.Lock()
@@ -68,7 +69,7 @@ func TestHoldMailboxToolsReturnTextAndAcknowledgeExactIDs(t *testing.T) {
 func TestHoldMailboxToolsRefuseInvalidInputBeforeAttaching(t *testing.T) {
 	owner, fixture := newHoldFixture(t, true, true)
 	for method, input := range map[string]string{"acknowledge": `{"ids":[]}`, "message": `{"id":"x"}`, "inbox": `{"limit":101}`} {
-		if _, err := owner.mailboxTool(context.Background(), 1, method, json.RawMessage(input)); err == nil {
+		if _, err := owner.mailboxTool(context.Background(), 1, method, json.RawMessage(input), nil); err == nil {
 			t.Fatalf("%s accepted %s", method, input)
 		}
 	}
@@ -151,7 +152,7 @@ func TestHoldStatusCarriesNoInstructionBodies(t *testing.T) {
 		room.instructions[0].Text = strings.Repeat("\"\x00", 10000)
 		return room
 	}
-	raw, err := owner.toolResult(context.Background(), 1, "status", json.RawMessage(`{}`))
+	raw, err := owner.toolResult(context.Background(), 1, "status", json.RawMessage(`{}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,5 +166,84 @@ func TestHoldStatusCarriesNoInstructionBodies(t *testing.T) {
 	}
 	if size > int(settings.Defaults().MaxToolResultBytes) || strings.Contains(text, `"instructions"`) || strings.Contains(text, `"channel_ids"`) {
 		t.Fatalf("status embedded instruction bodies: %d bytes", size)
+	}
+}
+
+// A reader that re-wraps results as MCP tool results gets pages measured in
+// that encoding: HTML-escaped text pages smaller than the frame would allow,
+// and fits the budget once wrapped.
+func TestHoldMeasuresTheReadersResultEnvelope(t *testing.T) {
+	saved := holdProjectSettings
+	defer func() { holdProjectSettings = saved }()
+	policy := settings.Defaults()
+	policy.MaxMessageBytes, policy.MaxToolResultBytes = 1024, 8192
+	holdProjectSettings = func(context.Context) (settings.Settings, error) { return policy, nil }
+	envelope := &resultEnvelope{Kind: "mcp", ProtocolVersion: "2026-07-28", ServerName: "teamup-copilot-managed", ServerVersion: "1"}
+	mcpSize, err := resultSizer(1, envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(envelope *resultEnvelope) (string, int) {
+		owner, fixture := newHoldFixture(t, true, true)
+		fixture.next = func() *holdFakeRoom {
+			room := newHoldFakeRoom()
+			for i := 0; i < 40; i++ {
+				id, _ := identity.Generate("msg")
+				room.mailbox.Messages = append(room.mailbox.Messages, map[string]any{
+					"id": id, "accepted_sequence": i + 1, "sender_member_id": "mem_owner", "channel_id": "chn_00000000000000000000000040",
+					"recipient_member_ids": []any{room.member}, "priority": "normal", "created_at": "2026-10-11T01:00:00Z",
+					"content":    map[string]any{"format": "text/plain", "text": strings.Repeat("<&>", 100)},
+					"read_state": []any{map[string]any{"member_id": room.member, "state": "unread"}},
+				})
+			}
+			return room
+		}
+		raw, err := owner.mailboxTool(context.Background(), 1, "inbox", json.RawMessage(`{}`), envelope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var text string
+		if err := json.Unmarshal(raw, &text); err != nil {
+			t.Fatal(err)
+		}
+		return text, strings.Count(text, "<&><&><&>")
+	}
+	framed, framedCount := read(nil)
+	wrapped, wrappedCount := read(envelope)
+	if size, _ := mcpSize(wrapped); size > 8192 || wrappedCount == 0 {
+		t.Fatalf("MCP-wrapped page is %d bytes with %d entries", size, wrappedCount)
+	}
+	if size, _ := mcpSize(framed); size <= 8192 || framedCount <= wrappedCount {
+		t.Fatalf("frame measurement should overfill the MCP result: %d bytes, %d vs %d entries", size, framedCount, wrappedCount)
+	}
+}
+
+// An unknown envelope and an unreadable budget both fail before the effect.
+func TestHoldResultEnvelopeAndPolicyPrecedeEffects(t *testing.T) {
+	owner, fixture := newHoldFixture(t, true, true)
+	sent := 0
+	fixture.next = func() *holdFakeRoom {
+		room := newHoldFakeRoom()
+		room.onSend = func() { sent++ }
+		return room
+	}
+	send := json.RawMessage(`{"idempotency_key":"k","channel_id":"chn_00000000000000000000000040","recipient_member_ids":["mem_0000000000000000000000000d"],"text":"hi"}`)
+	if _, err := owner.toolResult(context.Background(), 1, "send", send, &resultEnvelope{Kind: "html"}); err == nil {
+		t.Fatal("an unknown envelope was accepted")
+	}
+	saved := holdProjectSettings
+	defer func() { holdProjectSettings = saved }()
+	holdProjectSettings = func(context.Context) (settings.Settings, error) {
+		return settings.Settings{}, errors.New("config unavailable")
+	}
+	if _, err := owner.toolResult(context.Background(), 2, "send", send, nil); err == nil {
+		t.Fatal("a budget failure was not reported")
+	}
+	if sent != 0 {
+		t.Fatalf("sent %d messages before failing", sent)
+	}
+	holdProjectSettings = saved
+	if _, err := owner.toolResult(context.Background(), 3, "send", send, nil); err != nil || sent != 1 {
+		t.Fatalf("a valid send: err %v, sent %d", err, sent)
 	}
 }

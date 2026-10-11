@@ -70,6 +70,18 @@ type streamFrame struct {
 	NativeSubject string          `json:"native_subject,omitempty"`
 	Status        string          `json:"status,omitempty"`
 	ObservedAt    string          `json:"observed_at,omitempty"`
+	// ResultEnvelope tells the connector how this bridge re-wraps a tool
+	// result, so it measures the result budget in that final encoding.
+	ResultEnvelope *resultEnvelope `json:"result_envelope,omitempty"`
+}
+
+// resultEnvelope mirrors the connector's tool result envelope: an MCP tool
+// result from this bridge's server, at the caller's protocol version.
+type resultEnvelope struct {
+	Kind            string `json:"kind"`
+	ProtocolVersion string `json:"protocol_version,omitempty"`
+	ServerName      string `json:"server_name"`
+	ServerVersion   string `json:"server_version"`
 }
 
 type deliveryExecution struct {
@@ -88,6 +100,7 @@ type Bridge struct {
 	environment   []string
 	connectorName string
 	displayName   string
+	mcpServer     mcp.Implementation
 
 	mu             sync.RWMutex
 	sessionID      string
@@ -206,7 +219,9 @@ func Listen(parent context.Context, options Options) (*Bridge, error) {
 		environment: append([]string(nil), options.Environment...), connectorName: options.ConnectorName, displayName: options.DisplayName,
 		attach: make(chan AttachEvidence, 1), done: make(chan struct{}), holdDone: make(chan struct{}), pending: make(map[uint64]chan streamFrame), deliveries: make(map[string]*deliveryExecution),
 	}
-	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "teamup-" + options.ConnectorName + "-managed", Version: "1"}, nil)
+	bridge.mcpServer = mcp.Implementation{Name: "teamup-" + options.ConnectorName + "-managed", Version: "1"}
+	implementation := bridge.mcpServer
+	mcpServer := mcp.NewServer(&implementation, nil)
 	bridge.registerTools(mcpServer)
 	// Copilot 1.0.86 sends the 2025-11-25 protocol marker on every HTTP
 	// request. The SDK's stateful transport rejects that marker as a newer
@@ -712,11 +727,11 @@ func (bridge *Bridge) registerTools(server *mcp.Server) {
 }
 
 func addTool[Input any](bridge *Bridge, server *mcp.Server, method, description string) {
-	mcp.AddTool(server, &mcp.Tool{Name: method, Description: description}, func(ctx context.Context, _ *mcp.CallToolRequest, input Input) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: method, Description: description}, func(ctx context.Context, request *mcp.CallToolRequest, input Input) (*mcp.CallToolResult, any, error) {
 		if leave, ok := any(input).(leaveInput); ok && !leaveKeyPattern.MatchString(leave.IdempotencyKey) {
 			return nil, nil, errInvalidLeaveKey
 		}
-		output, err := bridge.invoke(ctx, method, input)
+		output, err := bridge.invoke(ctx, method, input, bridge.envelope(request))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -734,7 +749,17 @@ func toolText(output []byte) string {
 	return string(output)
 }
 
-func (bridge *Bridge) invoke(ctx context.Context, method string, input any) ([]byte, error) {
+// envelope describes the MCP result this server returns for request. The SDK
+// adds the server identity to results at the caller's protocol version.
+func (bridge *Bridge) envelope(request *mcp.CallToolRequest) *resultEnvelope {
+	envelope := &resultEnvelope{Kind: "mcp", ServerName: bridge.mcpServer.Name, ServerVersion: bridge.mcpServer.Version}
+	if request != nil && request.Params != nil {
+		envelope.ProtocolVersion, _ = request.Params.Meta[mcp.MetaKeyProtocolVersion].(string)
+	}
+	return envelope
+}
+
+func (bridge *Bridge) invoke(ctx context.Context, method string, input any, envelope *resultEnvelope) ([]byte, error) {
 	bridge.mu.RLock()
 	sessionID := bridge.sessionID
 	cancel := bridge.holdCancel
@@ -757,7 +782,7 @@ func (bridge *Bridge) invoke(ctx context.Context, method string, input any) ([]b
 		delete(bridge.pending, id)
 		bridge.rpcMu.Unlock()
 	}()
-	if err = bridge.writeFrame(streamFrame{Kind: "tool_request", ID: id, Method: method, Input: encoded}); err != nil {
+	if err = bridge.writeFrame(streamFrame{Kind: "tool_request", ID: id, Method: method, Input: encoded, ResultEnvelope: envelope}); err != nil {
 		return nil, errors.New("managed ACP connector request failed")
 	}
 	var frame streamFrame

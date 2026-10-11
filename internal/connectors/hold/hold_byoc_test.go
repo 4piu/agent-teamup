@@ -32,6 +32,7 @@ type holdFakeRoom struct {
 	cause        error
 	closes       int
 	generation   uint64
+	onSend       func()
 }
 
 // newHoldFakeRoom seeds one wake-up per sender label, in order.
@@ -68,6 +69,9 @@ func (r *holdFakeRoom) History(context.Context, connectorchat.HistoryRequest, bo
 	return map[string]any{"messages": []any{}}, nil
 }
 func (r *holdFakeRoom) Send(context.Context, connectorchat.SendRequest) (map[string]any, error) {
+	if r.onSend != nil {
+		r.onSend()
+	}
 	return map[string]any{"message_id": "msg_sent"}, nil
 }
 func (r *holdFakeRoom) Acknowledge(context.Context, int64) (map[string]any, error) {
@@ -395,7 +399,7 @@ func TestHoldPresentationOnceAndExactExplicitRead(t *testing.T) {
 // splits its receipt body from the instruction updates section.
 func holdTextResult(t *testing.T, owner *holdOwner, id uint64, method, input string) (map[string]any, []map[string]any) {
 	t.Helper()
-	raw, err := owner.toolResult(context.Background(), id, method, json.RawMessage(input))
+	raw, err := owner.toolResult(context.Background(), id, method, json.RawMessage(input), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

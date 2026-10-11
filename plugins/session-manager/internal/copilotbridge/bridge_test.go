@@ -142,6 +142,9 @@ func TestBridgeAuthenticationBindingToolAndEvidence(t *testing.T) {
 		if json.Unmarshal([]byte(line), &frame) != nil {
 			t.Fatal("invalid fixture frame")
 		}
+		if envelope := frame.ResultEnvelope; envelope == nil || envelope.Kind != "mcp" || envelope.ServerName != bridge.mcpServer.Name || envelope.ServerVersion != bridge.mcpServer.Version {
+			t.Fatalf("tool request does not name its MCP result envelope: %s", line)
+		}
 		if frame.Method == "send" {
 			var input sendInput
 			if json.Unmarshal(frame.Input, &input) != nil {
@@ -473,5 +476,19 @@ func TestStatusEvidenceReadsTheReceiptLine(t *testing.T) {
 	}
 	if _, ok := statusEvidence([]byte(`{"attached":false}`), subject); ok {
 		t.Fatal("unattached status was accepted as evidence")
+	}
+}
+
+// The envelope forwards the caller's protocol version, which decides the
+// fields the SDK adds to the result.
+func TestEnvelopeForwardsTheCallersProtocolVersion(t *testing.T) {
+	bridge := &Bridge{mcpServer: mcp.Implementation{Name: "teamup-copilot-managed", Version: "1"}}
+	request := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Meta: mcp.Meta{mcp.MetaKeyProtocolVersion: "2026-07-28"}}}
+	got := bridge.envelope(request)
+	if *got != (resultEnvelope{Kind: "mcp", ProtocolVersion: "2026-07-28", ServerName: "teamup-copilot-managed", ServerVersion: "1"}) {
+		t.Fatalf("envelope = %+v", got)
+	}
+	if older := bridge.envelope(&mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}}); older.ProtocolVersion != "" {
+		t.Fatalf("envelope invented a protocol version: %+v", older)
 	}
 }

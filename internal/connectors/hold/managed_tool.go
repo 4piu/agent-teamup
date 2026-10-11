@@ -133,7 +133,7 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 			if frame.ID == 0 || len(frame.Input) == 0 {
 				return errors.New("invalid managed Copilot tool request")
 			}
-			result, callErr := executeManagedTool(runCtx, room, frame.ID, frame.Method, frame.Input)
+			result, callErr := executeManagedTool(runCtx, room, frame.ID, frame.Method, frame.Input, frame.ResultEnvelope)
 			reply := managedFrame{Kind: "tool_response", ID: frame.ID, Result: result}
 			if callErr != nil {
 				reply.Result = nil
@@ -162,21 +162,27 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 // executeManagedTool runs one managed tool call and presents its result as
 // text, with pending instruction changes where they fit. A result stops
 // presenting exactly the instructions it showed.
-func executeManagedTool(ctx context.Context, room *localroom.Room, id uint64, method string, raw []byte) (json.RawMessage, error) {
+func executeManagedTool(ctx context.Context, room *localroom.Room, id uint64, method string, raw []byte, envelope *resultEnvelope) (json.RawMessage, error) {
+	size, err := resultSizer(id, envelope)
+	if err != nil {
+		return nil, err
+	}
 	var result holdResult
-	var err error
-	switch {
-	case connectorchat.RenderedToolMethod(method):
-		result, err = executeMailboxTool(ctx, room, id, method, raw)
-	case method == "status":
-		var value map[string]any
-		if value, err = statusResult(ctx, room, raw); err == nil {
-			result, err = receiptResult(ctx, id, value)
+	if connectorchat.RenderedToolMethod(method) {
+		result, err = executeMailboxTool(ctx, room, size, method, raw)
+	} else {
+		var presentation connectorchat.MailboxPresentation
+		if presentation, err = basePresentation(ctx, size); err != nil {
+			return nil, err
 		}
-	default:
 		var value map[string]any
-		if value, err = connectorchat.ExecuteTool(ctx, pendingKeptRoom{room}, method, raw); err == nil {
-			result, err = receiptResult(ctx, id, value)
+		if method == "status" {
+			value, err = statusResult(ctx, room, raw)
+		} else {
+			value, err = connectorchat.ExecuteTool(ctx, pendingKeptRoom{room}, method, raw)
+		}
+		if err == nil {
+			result, err = receiptResult(value, presentation)
 		}
 	}
 	if err != nil {

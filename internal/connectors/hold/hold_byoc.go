@@ -587,15 +587,27 @@ func (o *holdOwner) tool(parent context.Context, method string, raw json.RawMess
 // toolResult runs a structured tool and presents its whole receipt as text,
 // with pending instruction changes where they fit; exactly those it presented
 // stop being pending. Join keeps its structured result.
-func (o *holdOwner) toolResult(ctx context.Context, id uint64, method string, raw json.RawMessage) (json.RawMessage, error) {
+func (o *holdOwner) toolResult(ctx context.Context, id uint64, method string, raw json.RawMessage, envelope *resultEnvelope) (json.RawMessage, error) {
+	if method == "join" {
+		value, err := o.tool(ctx, method, raw)
+		if err != nil {
+			return nil, err
+		}
+		return encodeHoldJSON(value)
+	}
+	size, err := resultSizer(id, envelope)
+	if err != nil {
+		return nil, err
+	}
+	presentation, err := basePresentation(ctx, size)
+	if err != nil {
+		return nil, err
+	}
 	value, err := o.tool(ctx, method, raw)
 	if err != nil {
 		return nil, err
 	}
-	if method == "join" {
-		return encodeHoldJSON(value)
-	}
-	result, err := receiptResult(ctx, id, value)
+	result, err := receiptResult(value, presentation)
 	if err != nil {
 		return nil, err
 	}
@@ -619,8 +631,12 @@ func (o *holdOwner) present(result holdResult) (json.RawMessage, error) {
 
 // mailboxTool runs a mailbox entry tool on the current attachment. Invalid
 // input is refused before attaching.
-func (o *holdOwner) mailboxTool(parent context.Context, id uint64, method string, raw json.RawMessage) (json.RawMessage, error) {
+func (o *holdOwner) mailboxTool(parent context.Context, id uint64, method string, raw json.RawMessage, envelope *resultEnvelope) (json.RawMessage, error) {
 	if err := connectorchat.ValidateRenderedTool(method, raw); err != nil {
+		return nil, err
+	}
+	size, err := resultSizer(id, envelope)
+	if err != nil {
 		return nil, err
 	}
 	ctx, done, err := o.admit(parent)
@@ -633,7 +649,7 @@ func (o *holdOwner) mailboxTool(parent context.Context, id uint64, method string
 		return nil, err
 	}
 	defer a.operations.Done()
-	result, err := executeMailboxTool(ctx, a.room, id, method, raw)
+	result, err := executeMailboxTool(ctx, a.room, size, method, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -850,9 +866,9 @@ func runBYOCHold(parent context.Context, input io.Reader, output io.Writer, subj
 				reply := managedFrame{Kind: "tool_response", ID: frame.ID}
 				var err error
 				if connectorchat.RenderedToolMethod(frame.Method) {
-					reply.Result, err = owner.mailboxTool(ctx, frame.ID, frame.Method, frame.Input)
+					reply.Result, err = owner.mailboxTool(ctx, frame.ID, frame.Method, frame.Input, frame.ResultEnvelope)
 				} else {
-					reply.Result, err = owner.toolResult(ctx, frame.ID, frame.Method, frame.Input)
+					reply.Result, err = owner.toolResult(ctx, frame.ID, frame.Method, frame.Input, frame.ResultEnvelope)
 				}
 				if err != nil {
 					reply.Result = nil
