@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	localRequestTimeout  = 10 * time.Second
-	deliveryPollInterval = 250 * time.Millisecond
+	localRequestTimeout        = 10 * time.Second
+	nativeActivityPollInterval = 250 * time.Millisecond
 )
 
 // localRoom adds only Codex-native work to the shared session engine. Lease,
@@ -30,15 +30,10 @@ type localRoom struct {
 	pushMu        sync.Mutex
 	pushStarted   bool
 
-	deliveryMu         sync.Mutex
-	inputOwner         connectorchat.InputOwner
-	inputGeneration    uint64
-	backlogObservation string
-	inputKey           string
-	inputStart         connectorchat.StartInputRequest
-	inputTransport     connectorchat.InputTransport
-	lastStatusRefresh  time.Time
-	rollout            *rolloutObserver
+	// The admitted wake worker exclusively owns native activity observation.
+	lastStatusRefresh time.Time
+	nativeActivity    nativeActivity
+	rollout           *rolloutObserver
 }
 
 var errLocalRoomClosed = errors.New("Codex room is closed")
@@ -128,7 +123,7 @@ func (room *localRoom) startPush() error {
 	if room.pushStarted {
 		return nil
 	}
-	if err := room.Room.StartWorker(room.deliveries); err != nil {
+	if err := room.Room.StartWorker(room.wakes); err != nil {
 		return err
 	}
 	room.pushStarted = true

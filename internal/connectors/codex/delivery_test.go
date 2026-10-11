@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
 func TestNativeQueueOutcomeBoundaries(t *testing.T) {
@@ -73,23 +71,8 @@ func TestQueueReceiptParserIsExact(t *testing.T) {
 	}
 }
 
-func TestRenderQueueMessageAndArguments(t *testing.T) {
-	message := messageDocument{ID: "msg_test", SenderMemberID: "mem_sender", ChannelID: "chn_global", Priority: "priority", CreatedAt: time.Now().UTC(), RecipientIDs: []string{"mem_receiver"}}
-	message.Content.Format, message.Content.Text = "text/markdown", "Please review **this**."
-	rendered, err := connectorchat.RenderDeliveryInput(connectorchat.DeliveryInput{ID: testInputID, DeliveryCount: 1}, []connectorchat.InputMessage{{Index: 1, DeliveryID: "del_test", Message: message}})
-	if err != nil || !strings.Contains(rendered, "Teamup message msg_test") || !strings.Contains(rendered, message.Content.Text) {
-		t.Fatalf("rendered = %q, err %v", rendered, err)
-	}
-	if !strings.Contains(rendered, "does not itself require an acknowledgement or reply") ||
-		!strings.Contains(rendered, "results, questions, or blockers") ||
-		!strings.Contains(rendered, "explicit recipients") {
-		t.Fatalf("native prompt can induce an acknowledgement loop: %q", rendered)
-	}
-	message.Content.Format = "text/html"
-	if _, err := connectorchat.RenderDeliveryMessage(message, connectorchat.InputNames{}); err == nil {
-		t.Fatal("unsupported format rendered")
-	}
-}
+// TestRenderQueueMessageAndArguments retired with full-content push.
+// The mailbox wake tests pin summary-only native arguments instead.
 
 func TestNativeQueueCancellationAfterStartIsUnknown(t *testing.T) {
 	root := t.TempDir()
