@@ -7,8 +7,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -73,8 +71,14 @@ func TestCopilotStatusMethodAndReactiveFreshness(t *testing.T) {
 	if busy := room.agentStatus(at.Add(time.Second)); busy.Status != "busy" || busy.ObservedAt == nil || !busy.ObservedAt.Equal(at) {
 		t.Fatalf("fresh observation = %+v", busy)
 	}
-	if stale := room.agentStatus(at.Add(roomStatusFreshness)); stale.Status != "unknown" || stale.ObservedAt != nil {
-		t.Fatalf("stale status = %+v", stale)
+	if later := room.agentStatus(at.Add(time.Hour)); later.Status != "busy" || later.ObservedAt == nil || !later.ObservedAt.Equal(at) {
+		t.Fatalf("an old observation expired: %+v", later)
+	}
+	room.mu.Lock()
+	room.status = nativeStatus{availability: "available", workState: "working"}
+	room.mu.Unlock()
+	if none := room.agentStatus(at); none.Status != "unknown" || none.ObservedAt != nil {
+		t.Fatalf("status without an observation = %+v", none)
 	}
 	for _, mapping := range []struct{ errorType, reason string }{
 		{errorType: "authentication", reason: "authentication_required"},
@@ -129,19 +133,6 @@ func statusTestRoom(t *testing.T) *copilotRoom {
 	return newTransportRoom(t, statusTransport{}, sharedRoomOptions{})
 }
 
-// observeExpiring records a busy observation that expires after ttl and
-// wakes the decay worker, as a signal would. A real signal cannot be
-// backdated: an observation older than the current one is ignored.
-func observeExpiring(room *copilotRoom, ttl time.Duration) {
-	room.mu.Lock()
-	room.status = nativeStatus{availability: "available", workState: "working", observedAt: time.Now().UTC().Add(ttl - roomStatusFreshness)}
-	room.mu.Unlock()
-	select {
-	case room.statusWake <- struct{}{}:
-	default:
-	}
-}
-
 // waitStatus waits until the room has published a status of want.
 func waitStatus(t *testing.T, room *copilotRoom, want string) {
 	t.Helper()
@@ -154,72 +145,47 @@ func waitStatus(t *testing.T, room *copilotRoom, want string) {
 	}
 }
 
-func TestCopilotStatusDecayIsKeptAcrossAFailedPublishAndReattach(t *testing.T) {
+// The last observation, busy or unavailable with its reason, stays current:
+// a reattach after a failed publish republishes it rather than unknown.
+func TestCopilotLastObservationIsKeptAcrossAFailedPublishAndReattach(t *testing.T) {
 	transport := statusTransport{}
 	room := statusTestRoom(t)
-	observeExpiring(room, 300*time.Millisecond)
-	if err := room.UpdateStatus(context.Background(), room.agentStatus(time.Now().UTC())); err != nil {
+	if err := room.observeNativeSignal(context.Background(), "working", "", time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	waitStatus(t, room, "busy")
-	// The observation expires while the server is unreachable.
 	setRoomTransport(t, room, ownerRoundTrip(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path == "/v1/session/agent-status" {
 			return nil, errors.New("server unreachable")
 		}
 		return transport.RoundTrip(r)
 	}))
-	waitStatus(t, room, "unknown")
-	// The server returns; the dormant loop reattaches and republishes.
+	if err := room.observeNativeSignal(context.Background(), "error", "quota", time.Now().UTC()); err == nil {
+		t.Fatal("publish reached an unreachable server")
+	}
 	fixture := fixtureOf(t, room)
 	setRoomTransport(t, room, transport)
 	published := fixture.statusCount()
 	waitFor(t, "reattachment", func() bool { return room.Connected() && fixture.statusCount() > published })
-	if last := fixture.lastStatus(t); last["status"] != "unknown" {
-		t.Fatalf("reattach republished an expired observation: %#v", last)
+	last := fixture.lastStatus(t)
+	reason, _ := last["reason"].(map[string]any)
+	if last["status"] != "unavailable" || reason["code"] != "quota_exhausted" || last["observed_at"] == nil {
+		t.Fatalf("reattach did not republish the last observation: %#v", last)
 	}
 }
 
-func TestCopilotFreshSignalIsPublishedAfterARacingDecay(t *testing.T) {
-	transport := statusTransport{}
+// An observation older than the current one never replaces it.
+func TestCopilotOlderSignalDoesNotReplaceNewerObservation(t *testing.T) {
 	room := statusTestRoom(t)
-	decaying, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	t.Cleanup(func() { once.Do(func() { close(release) }) })
-	setRoomTransport(t, room, ownerRoundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path == "/v1/session/agent-status" {
-			body, _ := io.ReadAll(r.Body)
-			if strings.Contains(string(body), `"status":"unknown"`) {
-				select {
-				case <-decaying:
-				default:
-					close(decaying)
-				}
-				<-release
-			}
-			r.Body = io.NopCloser(bytes.NewReader(body))
-		}
-		return transport.RoundTrip(r)
-	}))
-	observeExpiring(room, 50*time.Millisecond)
-	select {
-	case <-decaying:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the observation did not decay")
+	newer := time.Now().UTC()
+	if err := room.observeNativeSignal(context.Background(), "working", "", newer); err != nil {
+		t.Fatal(err)
 	}
-	signalled := make(chan error, 1)
-	go func() { signalled <- room.observeNativeSignal(context.Background(), "working", "", time.Now().UTC()) }()
-	select {
-	case err := <-signalled:
-		t.Fatalf("a fresh signal published while the decay was publishing: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
-	once.Do(func() { close(release) })
-	if err := <-signalled; err != nil {
+	if err := room.observeNativeSignal(context.Background(), "idle", "", newer.Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if last := fixtureOf(t, room).lastStatus(t); last["status"] != "busy" {
-		t.Fatalf("the decay overwrote the fresh signal: %#v", last)
+		t.Fatalf("an older signal replaced a newer observation: %#v", last)
 	}
 }
 

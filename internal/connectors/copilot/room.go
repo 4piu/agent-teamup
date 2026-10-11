@@ -17,17 +17,14 @@ import (
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
-const (
-	roomRequestTimeout  = 10 * time.Second
-	roomStatusFreshness = 60 * time.Second
-)
+const roomRequestTimeout = 10 * time.Second
 
 type instruction = connectorchat.Instruction
 type attachment = connectorchat.Attachment
 
 // copilotRoom adds only Copilot's own behaviour to the shared session engine:
-// the bound project root and its room check, native status with its
-// freshness decay, the bridge result budget, and the bridge's
+// the bound project root and its room check, native status, the bridge
+// result budget, and the bridge's
 // mailbox wake-ups. Lease, pin, epoch, generation, reconnect,
 // dormant recovery, events and cleanup have one owner: localroom.Room.
 type copilotRoom struct {
@@ -35,13 +32,12 @@ type copilotRoom struct {
 	subject     string
 	projectRoot string
 
-	mu         sync.Mutex
-	status     nativeStatus
-	statusWake chan struct{}
+	mu     sync.Mutex
+	status nativeStatus
 
 	// publishMu orders status publishes: each one reads the latest
 	// observation and hands it to the shared room before the next starts, so
-	// a decay cannot overwrite a fresher signal.
+	// an older observation cannot overwrite a newer one.
 	publishMu sync.Mutex
 }
 
@@ -74,14 +70,8 @@ func newCopilotRoomWithSetup(parent, setup context.Context, projectRoot, subject
 	if err != nil {
 		return nil, err
 	}
-	room := &copilotRoom{Room: shared, subject: subject, projectRoot: projectRoot, statusWake: make(chan struct{}, 1),
-		status: nativeStatus{availability: "unknown", workState: "unknown", observedAt: time.Now().UTC()}}
-	if err := shared.StartWorker(room.decayStatus); err != nil {
-		closeCtx, cancel := context.WithTimeout(context.Background(), roomRequestTimeout)
-		defer cancel()
-		return nil, errors.Join(err, shared.Close(closeCtx))
-	}
-	return room, nil
+	return &copilotRoom{Room: shared, subject: subject, projectRoot: projectRoot,
+		status: nativeStatus{availability: "unknown", workState: "unknown", observedAt: time.Now().UTC()}}, nil
 }
 
 func verifyCopilotRoomIntent(ctx context.Context, projectRoot, expectedRoomID string) error {
@@ -108,9 +98,8 @@ func (room *copilotRoom) closedErr() error {
 }
 
 // Native status: Copilot publishes its own observations through the shared
-// room, which repeats the latest one on every heartbeat and reattach. An
-// observation older than roomStatusFreshness decays to unknown; decayStatus
-// publishes that transition when it happens.
+// room, which repeats the latest one on every heartbeat and reattach. The
+// latest observation stays current until the next native signal.
 
 func (room *copilotRoom) observeNativeSignal(ctx context.Context, kind, errorType string, observedAt time.Time) error {
 	room.mu.Lock()
@@ -156,10 +145,6 @@ func (room *copilotRoom) observeNativeSignal(ctx context.Context, kind, errorTyp
 		room.status = status
 	}
 	room.mu.Unlock()
-	select {
-	case room.statusWake <- struct{}{}:
-	default:
-	}
 	requestCtx, cancel := context.WithTimeout(connectorchat.Passive(ctx), roomRequestTimeout)
 	defer cancel()
 	room.publishMu.Lock()
@@ -167,12 +152,13 @@ func (room *copilotRoom) observeNativeSignal(ctx context.Context, kind, errorTyp
 	return room.UpdateStatus(requestCtx, room.agentStatus(time.Now().UTC()))
 }
 
-// agentStatus maps the native observation at now to the published status.
+// agentStatus maps the latest native observation to the published status;
+// without one it is unknown.
 func (room *copilotRoom) agentStatus(now time.Time) localroom.AgentStatus {
 	room.mu.Lock()
 	status := room.status
 	room.mu.Unlock()
-	if status.observedAt.IsZero() || now.Sub(status.observedAt) >= roomStatusFreshness {
+	if status.observedAt.IsZero() {
 		status = nativeStatus{availability: "unknown", workState: "unknown", observedAt: now}
 	}
 	activity := "unknown"
@@ -192,46 +178,6 @@ func (room *copilotRoom) agentStatus(now time.Time) localroom.AgentStatus {
 		published.ObservedAt = &observed
 	}
 	return published
-}
-
-// decayStatus publishes unknown when the current observation expires. A newer
-// signal restarts the wait. The shared room keeps the decayed status even if
-// this publish fails, so a later heartbeat or reattach carries it.
-func (room *copilotRoom) decayStatus(ctx context.Context) {
-	for {
-		room.mu.Lock()
-		observedAt := room.status.observedAt
-		room.mu.Unlock()
-		timer := time.NewTimer(time.Until(observedAt.Add(roomStatusFreshness)))
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-room.statusWake:
-			timer.Stop()
-			continue
-		case <-timer.C:
-		}
-		room.publishMu.Lock()
-		room.mu.Lock()
-		expired := room.status.observedAt.Equal(observedAt)
-		room.mu.Unlock()
-		if expired {
-			requestCtx, cancel := context.WithTimeout(ctx, roomRequestTimeout)
-			_ = room.UpdateStatus(requestCtx, room.agentStatus(time.Now().UTC()))
-			cancel()
-		}
-		room.publishMu.Unlock()
-		if !expired {
-			continue
-		}
-		// Nothing changes until the next native signal.
-		select {
-		case <-ctx.Done():
-			return
-		case <-room.statusWake:
-		}
-	}
 }
 
 func (room *copilotRoom) refreshContext(ctx context.Context) error {
