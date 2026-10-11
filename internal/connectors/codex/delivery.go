@@ -99,6 +99,9 @@ func (room *localRoom) mailboxWakes(parent context.Context, source codexWakeSour
 			if !ok {
 				return
 			}
+			// A new hint replaces the pending summary and gets a fresh steer
+			// attempt. It can represent newly admitted priority mail or a
+			// reminder, not a replay of the previously refused native call.
 			pending := &pendingCodexWake{wake: wake}
 			if wake.Kind == "priority" {
 				priority = pending
