@@ -498,9 +498,11 @@ func dispatchBridgeOperation(ctx context.Context, room *copilotRoom, method stri
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err
 		}
+		// Identity only: channels page through room_snapshot, and pending
+		// instructions accompany the result through the decoration.
 		value, err := room.refreshAndAttachment(requestCtx)
-		value.Instructions = nil // pending instructions accompany the result once
-		return map[string]any{"attached": err == nil, "connected": err == nil, "attachment": modelAttachment(value)}, err
+		return map[string]any{"attached": err == nil, "connected": err == nil,
+			"attachment": map[string]any{"member_id": value.MemberID, "authority_epoch": value.AuthorityEpoch}}, err
 	case "chat.inbox", "chat.message", "chat.acknowledge", "chat.history", "chat.snapshot", "chat.instructions":
 		rendered, err := room.mailboxTool(requestCtx, renderedBridgeMethods[method], payload)
 		if err != nil {

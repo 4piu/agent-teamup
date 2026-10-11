@@ -332,12 +332,14 @@ func TestFailedAttachKeepsInitialInstructions(t *testing.T) {
 	factory.mu.Lock()
 	factory.room = fresh
 	factory.mu.Unlock()
-	_, output, err := connector.attach(context.Background(), nil, attachInput{})
+	result, _, err := connector.attach(context.Background(), nil, attachInput{})
 	if err != nil {
 		t.Fatalf("attach after drain = %v", err)
 	}
-	if len(output.Instructions) != 1 || fresh.ackCount() != 1 || failed.ackCount() != 0 || closedCount(fresh.deliveryRoom) != 0 {
-		t.Fatalf("successful attach output=%#v fresh acked=%d failed acked=%d fresh closed=%d", output, fresh.ackCount(), failed.ackCount(), closedCount(fresh.deliveryRoom))
+	// Attach reports identity only and drains nothing: instructions reach
+	// the model through the size-gated decoration of results.
+	if result == nil || len(result.Content) != 1 || fresh.ackCount() != 0 || failed.ackCount() != 0 || closedCount(fresh.deliveryRoom) != 0 {
+		t.Fatalf("successful attach result=%#v fresh acked=%d failed acked=%d fresh closed=%d", result, fresh.ackCount(), failed.ackCount(), closedCount(fresh.deliveryRoom))
 	}
 }
 

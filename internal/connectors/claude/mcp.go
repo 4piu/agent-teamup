@@ -242,16 +242,16 @@ type attachInput struct {
 	NativeSubject *string `json:"native_subject,omitempty" jsonschema:"exact Claude session UUID; optional only for BYOC because Claude supplies it in the MCP process environment"`
 }
 
+// attachOutput is identity only. Channels page through room_snapshot, and
+// instructions reach the model through the size-gated decoration.
 type attachOutput struct {
-	Attached       bool                        `json:"attached"`
-	MemberID       string                      `json:"member_id"`
-	AuthorityEpoch int64                       `json:"authority_epoch"`
-	NativeSubject  string                      `json:"native_subject"`
-	ChannelIDs     []string                    `json:"channel_ids"`
-	Instructions   []connectorchat.Instruction `json:"instructions"`
+	Attached       bool   `json:"attached"`
+	MemberID       string `json:"member_id"`
+	AuthorityEpoch int64  `json:"authority_epoch"`
+	NativeSubject  string `json:"native_subject"`
 }
 
-func (connector *Connector) attach(_ context.Context, _ *mcp.CallToolRequest, input attachInput) (*mcp.CallToolResult, attachOutput, error) {
+func (connector *Connector) attach(ctx context.Context, _ *mcp.CallToolRequest, input attachInput) (*mcp.CallToolResult, any, error) {
 	asserted := ""
 	if input.NativeSubject != nil {
 		asserted = *input.NativeSubject
@@ -261,42 +261,33 @@ func (connector *Connector) attach(_ context.Context, _ *mcp.CallToolRequest, in
 	}
 	canonical, err := canonicalSubject(asserted)
 	if err != nil || canonical != asserted || asserted != connector.expectedSubject {
-		return nil, attachOutput{}, errors.New("native_subject does not match this Claude session")
+		return nil, nil, errors.New("native_subject does not match this Claude session")
 	}
 	room, err := connector.bind()
 	if err != nil {
-		return nil, attachOutput{}, err
+		return nil, nil, err
 	}
 	attachment := room.Attachment()
 	if attachment.NativeSubject != connector.expectedSubject || attachment.MemberID == "" {
-		return nil, attachOutput{}, errors.New("Teamup room returned mismatched Claude identity")
+		return nil, nil, errors.New("Teamup room returned mismatched Claude identity")
 	}
 	if err = connector.startDeliveries(room); err != nil {
-		return nil, attachOutput{}, connector.abandonUnpumped(room, err)
+		return nil, nil, connector.abandonUnpumped(room, err)
 	}
 	if err = connector.commitAttachment(room); err != nil {
-		return nil, attachOutput{}, err
+		return nil, nil, err
 	}
-	// Present and consume the initial instructions only on success, so a
-	// failed attach leaves them for the next successful result.
-	if initial, ok := room.(interface {
-		AcknowledgeInitialInstructions() connectorchat.Attachment
-	}); ok {
-		attachment = initial.AcknowledgeInitialInstructions()
-	}
-	// Close or a conversation switch may have detached the room during
-	// presentation; both end this process's attachment, so the consumed
-	// instructions have no later result to belong to.
+	// Close or a conversation switch may have detached the room meanwhile;
+	// both end this process's attachment.
 	connector.mu.Lock()
 	current := !connector.closed && !connector.stale && connector.room == room
 	connector.mu.Unlock()
 	if !current {
-		return nil, attachOutput{}, errors.New("Teamup room was detached before it could be used")
+		return nil, nil, errors.New("Teamup room was detached before it could be used")
 	}
-	return nil, attachOutput{
+	return connector.receiptResult(ctx, room, attachOutput{
 		Attached: true, MemberID: attachment.MemberID, AuthorityEpoch: attachment.AuthorityEpoch, NativeSubject: attachment.NativeSubject,
-		ChannelIDs: append([]string(nil), attachment.ChannelIDs...), Instructions: append([]connectorchat.Instruction(nil), attachment.Instructions...),
-	}, nil
+	})
 }
 
 type statusInput struct{}

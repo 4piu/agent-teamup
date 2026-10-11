@@ -385,53 +385,6 @@ func (log *lockedLog) String() string {
 	return log.buffer.String()
 }
 
-// ackBlockingRoom blocks AcknowledgeInitialInstructions, which explicit attach
-// calls after its readiness commit and before its final currency check.
-type ackBlockingRoom struct {
-	*fakeRoom
-	entered chan struct{}
-	release chan struct{}
-}
-
-func (room *ackBlockingRoom) AcknowledgeInitialInstructions() connectorchat.Attachment {
-	room.entered <- struct{}{}
-	<-room.release
-	return room.fakeRoom.Attachment()
-}
-
-// A pull-only profile has no pump, so the final onboarding commit is the only
-// guard: a room detached inside that window must not be marked onboarded.
-func TestDetachedRoomCannotCompleteOnboardingOrAttach(t *testing.T) {
-	paths := map[string]func(*Connector) error{
-		"explicit attach": func(connector *Connector) error {
-			_, _, err := connector.attach(context.Background(), nil, attachInput{})
-			return err
-		},
-	}
-	for name, run := range paths {
-		t.Run(name, func(t *testing.T) {
-			room := &ackBlockingRoom{fakeRoom: byocRoom(), entered: make(chan struct{}), release: make(chan struct{})}
-			connector, err := NewBYOCConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil })
-			if err != nil {
-				t.Fatal(err)
-			}
-			result := make(chan error, 1)
-			go func() { result <- run(connector) }()
-			<-room.entered
-			if err := connector.Close(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			close(room.release)
-			if err := <-result; err == nil {
-				t.Fatal("onboarding succeeded for a room detached before its final commit")
-			}
-			if _, onboarded, _ := connectorState(connector); onboarded {
-				t.Fatal("detached room was marked onboarded")
-			}
-		})
-	}
-}
-
 // First use has no step between bind and its final commit, so test the
 // guarded commit directly: a room detached by Close cannot become ready.
 func TestDetachedRoomCannotBecomeReady(t *testing.T) {

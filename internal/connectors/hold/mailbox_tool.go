@@ -111,9 +111,10 @@ func (result holdResult) decorate(pending []connectorchat.Instruction) (json.Raw
 	return encoded, rendered.PresentedInstructions, err
 }
 
-// statusResult reports identity and presence. It carries no instruction
-// bodies and consumes no instruction state: pending changes reach the model
-// only through the size-gated decoration.
+// statusResult reports identity and presence. It carries no aggregate that
+// grows with the room: channels page through room_snapshot, and pending
+// instruction changes reach the model only through the size-gated decoration.
+// It consumes no instruction state.
 func statusResult(ctx context.Context, room connectorchat.ToolRoom, raw []byte) (map[string]any, error) {
 	var input connectorchat.EmptyInput
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -137,6 +138,6 @@ func statusResult(ctx context.Context, room connectorchat.ToolRoom, raw []byte) 
 	}
 	return map[string]any{
 		"attached": true, "connected": room.Connected(), "member_id": attachment.MemberID, "authority_epoch": attachment.AuthorityEpoch,
-		"member": member, "native_subject": attachment.NativeSubject, "channel_ids": attachment.ChannelIDs,
+		"member": member, "native_subject": attachment.NativeSubject,
 	}, nil
 }

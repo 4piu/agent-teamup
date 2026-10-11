@@ -163,7 +163,7 @@ func TestHoldStatusCarriesNoInstructionBodies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if size > int(settings.Defaults().MaxToolResultBytes) || strings.Contains(text, `"instructions"`) {
+	if size > int(settings.Defaults().MaxToolResultBytes) || strings.Contains(text, `"instructions"`) || strings.Contains(text, `"channel_ids"`) {
 		t.Fatalf("status embedded instruction bodies: %d bytes", size)
 	}
 }
