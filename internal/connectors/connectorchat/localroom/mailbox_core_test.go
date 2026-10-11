@@ -2,8 +2,10 @@ package localroom
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/roomtest"
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	sessioncore "github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/storage"
 )
 
@@ -77,6 +80,21 @@ func TestMailboxClientAgainstCoreAcknowledgesIDsAndFinalizesDuringDrain(t *testi
 	}
 	normal := send("normal-unread", "normal")
 	priority := send("priority-unread", "priority")
+	snapshot, err := room.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	presentation, err := connectorchat.MailboxPresentationFromSnapshot(room.Attachment().MemberID, snapshot, settings.Defaults(), func(text string) (int, error) {
+		frame, err := json.Marshal(map[string]string{"text": text})
+		return len(frame), err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := connectorchat.ExecuteMailboxEntryTool(ctx, room, "inbox", []byte(`{}`), presentation)
+	if err != nil || !strings.Contains(rendered.Text, normal) || !strings.Contains(rendered.Text, priority) {
+		t.Fatalf("model-facing mailbox = %+v, %v", rendered, err)
+	}
 	first, err := room.Mailbox(ctx, connectorchat.MailboxRequest{Limit: 1})
 	if err != nil || len(first.Messages) != 1 || first.Messages[0]["id"] != normal || !first.HasMore || first.UnreadTotal != 2 || first.UnreadPriority != 1 {
 		t.Fatalf("first mailbox page = %+v, %v", first, err)
@@ -109,8 +127,12 @@ func TestMailboxClientAgainstCoreAcknowledgesIDsAndFinalizesDuringDrain(t *testi
 		t.Fatal("could not begin test-owned drain")
 	}
 	ready.Store(false)
-	ack, err = room.AcknowledgeEntries(ctx, []string{normal})
-	if err != nil || len(ack.Items) != 1 || ack.Items[0].State != "acknowledged" {
-		t.Fatalf("passive ack refused while not ready and draining: %+v, %v", ack, err)
+	raw, _ := json.Marshal(connectorchat.AcknowledgeEntriesInput{IDs: []string{normal}})
+	rendered, err = connectorchat.ExecuteMailboxEntryTool(ctx, room, "acknowledge", raw, presentation)
+	if err != nil {
+		t.Fatalf("passive tool ack refused while not ready and draining: %v", err)
+	}
+	if err := json.Unmarshal([]byte(rendered.Text), &ack); err != nil || len(ack.Items) != 1 || ack.Items[0].ID != normal || ack.Items[0].State != "acknowledged" {
+		t.Fatalf("passive tool ack receipt = %s, %v", rendered.Text, err)
 	}
 }

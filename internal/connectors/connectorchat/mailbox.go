@@ -13,9 +13,9 @@ import (
 // MailboxRequest selects unread entries in ascending project-sequence order.
 // It has no backward cursor: reading a mailbox does not advance read state.
 type MailboxRequest struct {
-	AfterSequence int64  `json:"after_sequence,omitempty"`
-	ChannelID     string `json:"channel_id,omitempty"`
-	Limit         int    `json:"limit,omitempty"`
+	AfterSequence int64  `json:"after_sequence,omitempty" jsonschema:"read unread entries after this project sequence; omit to start at the oldest unread entry"`
+	ChannelID     string `json:"channel_id,omitempty" jsonschema:"optional full channel ID; excludes private notices"`
+	Limit         int    `json:"limit,omitempty" jsonschema:"maximum raw entries from 1 through 100; the model result may contain fewer to fit its byte budget"`
 }
 
 // MailboxPage is the full HTTP page, before model-facing projection. Message
