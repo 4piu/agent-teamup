@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useRef, useState} from "react";
 import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients} from "./composition";
-import type {Member, Message, MessageCreateRequest, Notice, RoomView} from "./types";
+import type {Member, MemberActivity, Message, MessageCreateRequest, Notice, RoomView} from "./types";
 import type {RoomController} from "./state";
 import {roomPermissions} from "./admin";
 import {RoomAdministration} from "./admin-ui";
@@ -235,7 +235,7 @@ export function App({controller}: AppProps) {
             <span className="presence"><i data-online={condition.presence === "online"} />{humanize(condition.presence)}{condition.delivery_paused ? " · Delivery paused" : ""}</span>
             {condition.activity && <span className="activity" data-historical={condition.activity.historical}
               title={condition.activity.historical ? "Last observed state of an earlier session." : undefined}>
-              {condition.activity.historical ? "Last seen " : ""}{humanize(condition.activity.status)}</span>}
+              {activityLabel(condition.activity)}</span>}
             {condition.control_mode && <span>{condition.control_mode === "managed" ? "Managed" : "BYOC"} control</span>}
             {condition.activity?.reason && <span>{condition.activity.reason.summary} ({condition.activity.reason.code}){condition.activity.reason.retry_at ? ` · Retry after ${formatTime(condition.activity.reason.retry_at)}` : ""}</span>}
             {condition.activity?.observed_at && <small title="Time of the last observation of this state, not how long it has lasted.">Last observed {formatTime(condition.activity.observed_at)}</small>}
@@ -372,6 +372,11 @@ function memberName(members: Map<string, Member>, id: string): string { return m
 function initials(member: Member): string { return initialsOf(member.display_name); }
 function initialsOf(name: string): string { return name.trim().slice(0, 2).toUpperCase() || "?"; }
 function unreadLabel(count: number): string { return count === 1 ? "1 unread" : `${count} unread`; }
+// An unknown activity with no observation time means nothing was reported yet.
+function activityLabel(activity: MemberActivity): string {
+  if (activity.status === "unknown" && !activity.observed_at) return "Not reported yet";
+  return `${activity.historical ? "Last seen " : ""}${humanize(activity.status)}`;
+}
 function humanize(value: string): string { return value.replaceAll("_", " ").replace(/^./, (character) => character.toUpperCase()); }
 function formatTime(value?: string): string {
   if (!value) return "unknown time";

@@ -69,7 +69,8 @@ export function replyRecipients(message: Message, snapshot: RoomSnapshot, replyA
 }
 export function memberCondition(member: Member): string {
   const activity = member.activity;
-  return [member.presence, activity ? `${activity.historical ? "last " : ""}${activity.status}` : "", member.delivery_paused ? "delivery paused" : "",
+  const reported = activity && !(activity.status === "unknown" && !activity.observed_at);
+  return [member.presence, activity ? (reported ? `${activity.historical ? "last " : ""}${activity.status}` : "not reported yet") : "", member.delivery_paused ? "delivery paused" : "",
     activity?.reason?.summary ?? ""].filter(Boolean).join(" · ");
 }
 // readReceipts is what a message shows of its read state: the recipients who

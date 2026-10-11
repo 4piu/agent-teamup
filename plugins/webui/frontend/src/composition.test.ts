@@ -68,3 +68,11 @@ describe("normal/priority and canonical recipients",()=>{
     expect(closedReasonLabel("channel_deleted")).toBe("channel deleted");
   });
 });
+
+describe("activity that was never reported", () => {
+  it("reads as not reported yet, not unknown", () => {
+    const fresh = {...member("agent_new", "agent", "New"), presence: "online" as const,
+      activity: {status: "unknown" as const, reason: null, observed_at: null, historical: false}};
+    expect(memberCondition(fresh)).toBe("online · not reported yet");
+  });
+});
