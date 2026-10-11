@@ -47,6 +47,7 @@ type liveMemberState struct {
 }
 
 type agentStatusRecord struct {
+	runtime     map[string]runtimeItem
 	sessionID   string
 	publication uint64
 	current     CurrentAgentStatus
@@ -137,20 +138,40 @@ func (hub *liveHub) publishStatus(memberID, sessionID string, prepared preparedA
 		return CurrentAgentStatus{}, ErrSessionFence
 	}
 	current := hub.statuses[memberID]
-	// Missing evidence does not erase a last observation, including history
-	// from a previous session. Keep its original session binding and time.
-	if current != nil && current.current.ObservedAt != nil && prepared.status.ObservedAt == nil {
-		return cloneCurrentAgentStatus(current.current), nil
+	// Decision: merge independent evidence before budgeting or mutating.
+	// Serves: sparse runtime updates never erase activity or other items.
+	// Evidence: a null/old activity can accompany a new model or window.
+	// Alternative: whole-PUT ordering loses those updates. Cost: per-item bindings.
+	var existing map[string]runtimeItem
+	if current != nil {
+		existing = current.runtime
 	}
-	if current != nil && current.sessionID == sessionID && current.current.ObservedAt != nil && prepared.status.ObservedAt != nil &&
-		!prepared.status.ObservedAt.After(*current.current.ObservedAt) {
-		return cloneCurrentAgentStatus(current.current), nil
+	merged, runtimeChanged := mergeRuntime(existing, prepared.runtime, sessionID)
+	activityChanged := current == nil || prepared.status.ObservedAt != nil &&
+		(current.current.ObservedAt == nil || current.sessionID != sessionID || prepared.status.ObservedAt.After(*current.current.ObservedAt))
+	if current != nil && current.current.ObservedAt == nil && prepared.status.ObservedAt == nil {
+		activityChanged = current.sessionID != sessionID || current.current.NativeSupport != prepared.status.NativeSupport
+	}
+	if !activityChanged && !runtimeChanged {
+		return hub.statusProjectionLocked(memberID), nil
+	}
+	next := cloneCurrentAgentStatus(prepared.status)
+	activitySession := sessionID
+	if !activityChanged {
+		next = cloneCurrentAgentStatus(current.current)
+		activitySession = current.sessionID
+	}
+	next.PublishedAt = prepared.status.PublishedAt
+	next.Runtime = runtimeDocument(merged, true, sessionID)
+	canonical, err := json.Marshal(next)
+	if err != nil {
+		return CurrentAgentStatus{}, err
 	}
 	oldBytes := 0
 	if current != nil {
 		oldBytes = len(current.canonical)
 	}
-	newBytes := len(prepared.canonical)
+	newBytes := len(canonical)
 	// Decide the entire eviction before changing any record. History may be
 	// forgotten to admit a current observation, but a refused publication
 	// must not discard it or the previous current observation.
@@ -159,7 +180,7 @@ func (hub *liveHub) publishStatus(memberID, sessionID string, prepared preparedA
 	if projectedBytes > hub.config.MaxStatusBytes {
 		for id, record := range hub.statuses {
 			state := hub.members[id]
-			if id != memberID && (!state.active || !state.online || record.sessionID != state.sessionID) {
+			if id != memberID && record.historical(state) {
 				evict = append(evict, id)
 			}
 		}
@@ -192,14 +213,14 @@ func (hub *liveHub) publishStatus(memberID, sessionID string, prepared preparedA
 	hub.nextSequence++
 	publication := hub.nextSequence
 	record := &agentStatusRecord{
-		sessionID: sessionID, publication: publication,
-		current: cloneCurrentAgentStatus(prepared.status), canonical: append([]byte(nil), prepared.canonical...),
+		sessionID: activitySession, publication: publication, runtime: merged,
+		current: next, canonical: canonical,
 	}
 	hub.statuses[memberID] = record
 	hub.statusBytes = hub.statusBytes - oldBytes + newBytes
 	projection := hub.memberProjectionLocked(memberID)
 	hub.emitLocked(LiveEvent{Kind: "live.member", Member: &projection})
-	return cloneCurrentAgentStatus(record.current), nil
+	return hub.statusProjectionLocked(memberID), nil
 }
 
 func (hub *liveHub) removeStatusLocked(memberID string) {
@@ -241,9 +262,10 @@ func (hub *liveHub) memberProjectionLocked(memberID string) LiveMember {
 		canonical.Presence = "online"
 	}
 	canonical.Activity = hub.memberActivityLocked(canonical)
+	canonical.Runtime = hub.memberRuntimeLocked(canonical)
 	member := LiveMember{MemberID: memberID, Online: canonical.Online, Member: canonical}
-	if record := hub.statuses[memberID]; record != nil && member.Online && record.sessionID == state.sessionID {
-		status := cloneCurrentAgentStatus(record.current)
+	if record := hub.statuses[memberID]; record != nil && member.Online && !record.historical(state) {
+		status := hub.statusProjectionLocked(memberID)
 		member.AgentStatus = &status
 	}
 	return member
@@ -499,6 +521,7 @@ func cloneLiveEvent(event LiveEvent) LiveEvent {
 	if event.Member != nil {
 		member := *event.Member
 		member.Member.Activity = cloneMemberActivity(member.Member.Activity)
+		member.Member.Runtime = append(json.RawMessage(nil), member.Member.Runtime...)
 		if member.AgentStatus != nil {
 			status := cloneCurrentAgentStatus(*member.AgentStatus)
 			member.AgentStatus = &status
@@ -515,6 +538,7 @@ func cloneLiveEvent(event LiveEvent) LiveEvent {
 func cloneCurrentAgentStatus(status CurrentAgentStatus) CurrentAgentStatus {
 	result := status
 	result.Reason = cloneReason(status.Reason)
+	result.Runtime = append(json.RawMessage(nil), status.Runtime...)
 	if status.ObservedAt != nil {
 		t := *status.ObservedAt
 		result.ObservedAt = &t

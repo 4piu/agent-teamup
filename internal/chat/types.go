@@ -146,6 +146,7 @@ type Member struct {
 	Membership     MemberStatus
 	Presence       string
 	Activity       *MemberActivity
+	Runtime        json.RawMessage
 	DeliveryPaused bool
 	ControlMode    string
 	Revision       int64
@@ -364,10 +365,11 @@ type PublicEventPage struct {
 }
 
 type AgentStatusRequest struct {
-	Status        string        `json:"status"`
-	Reason        *Reason       `json:"reason"`
-	ObservedAt    *time.Time    `json:"observed_at"`
-	NativeSupport NativeSupport `json:"native_support"`
+	Runtime       json.RawMessage `json:"runtime,omitempty"`
+	Status        string          `json:"status"`
+	Reason        *Reason         `json:"reason"`
+	ObservedAt    *time.Time      `json:"observed_at"`
+	NativeSupport NativeSupport   `json:"native_support"`
 }
 
 // MemberActivity is the last observed activity, independent of presence.
@@ -380,12 +382,13 @@ type MemberActivity struct {
 }
 
 type CurrentAgentStatus struct {
-	Status        string        `json:"status"`
-	Reason        *Reason       `json:"reason"`
-	ObservedAt    *time.Time    `json:"observed_at"`
-	NativeSupport NativeSupport `json:"native_support"`
-	MemberID      string        `json:"member_id"`
-	PublishedAt   time.Time     `json:"published_at"`
+	Runtime       json.RawMessage `json:"runtime"`
+	Status        string          `json:"status"`
+	Reason        *Reason         `json:"reason"`
+	ObservedAt    *time.Time      `json:"observed_at"`
+	NativeSupport NativeSupport   `json:"native_support"`
+	MemberID      string          `json:"member_id"`
+	PublishedAt   time.Time       `json:"published_at"`
 }
 
 type LiveMember struct {

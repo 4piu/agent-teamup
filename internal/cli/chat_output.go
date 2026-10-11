@@ -111,6 +111,11 @@ func writeHumanMembers(writer io.Writer, value any) error {
 				return err
 			}
 		}
+		if runtime, ok := member["runtime"].(map[string]any); ok {
+			if _, err := io.WriteString(writer, humanRuntime(runtime)); err != nil {
+				return err
+			}
+		}
 		if _, err := io.WriteString(writer, "\n"); err != nil {
 			return err
 		}

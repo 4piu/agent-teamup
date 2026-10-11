@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/chat"
@@ -14,6 +15,7 @@ type memberDocument struct {
 	Membership     string               `json:"membership"`
 	Presence       string               `json:"presence"`
 	Activity       *chat.MemberActivity `json:"activity"`
+	Runtime        json.RawMessage      `json:"runtime"`
 	DeliveryPaused bool                 `json:"delivery_paused"`
 	ControlMode    *string              `json:"control_mode"`
 	Revision       int64                `json:"revision"`
@@ -42,6 +44,7 @@ func memberToDocument(value chat.Member) memberDocument {
 		CreatedAt: formatTime(value.CreatedAt), UpdatedAt: formatTime(value.UpdatedAt),
 		DismissedAt: formatOptionalTime(value.DismissedAt), LastOnlineAt: optionalString(formatOptionalTime(value.LastOnlineAt)),
 		Profile: string(value.Profile),
+		Runtime: value.Runtime,
 	}
 }
 

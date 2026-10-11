@@ -17,6 +17,7 @@ var reasonCodePattern = regexp.MustCompile(`^[a-z0-9._-]{1,64}$`)
 type preparedAgentStatus struct {
 	status    CurrentAgentStatus
 	canonical []byte
+	runtime   map[string]runtimeItem
 }
 
 func validateReason(reason *Reason, required bool) error {
@@ -80,9 +81,13 @@ func prepareAgentStatus(memberID string, request AgentStatusRequest, nowUTC time
 		// recorded as unknown, without its reason.
 		request.Status, request.Reason = "unknown", nil
 	}
-	status := CurrentAgentStatus{MemberID: memberID, Status: request.Status, Reason: request.Reason, ObservedAt: observed, NativeSupport: request.NativeSupport, PublishedAt: nowUTC}
+	runtime, err := prepareRuntime(request.Runtime, nowUTC, config.EvidenceFutureSkew)
+	if err != nil {
+		return preparedAgentStatus{}, err
+	}
+	status := CurrentAgentStatus{MemberID: memberID, Status: request.Status, Reason: request.Reason, ObservedAt: observed, NativeSupport: request.NativeSupport, PublishedAt: nowUTC, Runtime: runtimeDocument(runtime, true, "")}
 	canonical, err := json.Marshal(status)
-	return preparedAgentStatus{status: status, canonical: canonical}, err
+	return preparedAgentStatus{status: status, canonical: canonical, runtime: runtime}, err
 }
 func validBoundedText(value string, maximum int, required bool) bool {
 	return utf8.ValidString(value) && len(value) <= maximum && (!required || len(value) > 0)

@@ -2,8 +2,19 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 )
+
+func (hub *liveHub) memberRuntimeLocked(member Member) json.RawMessage {
+	if member.Kind != MemberAgent || member.Membership != MemberActive {
+		return nil
+	}
+	if record := hub.statuses[member.ID]; record != nil {
+		return runtimeDocument(record.runtime, member.Online, member.CurrentSessionID)
+	}
+	return nil
+}
 
 func (hub *liveHub) memberActivity(member Member) *MemberActivity {
 	hub.mu.Lock()
@@ -32,7 +43,10 @@ func (r *Repository) projectMemberLocked(ctx context.Context, database queryer, 
 	if member.Online {
 		member.Presence = "online"
 	}
-	member.Activity = r.live.memberActivity(*member)
+	r.live.mu.Lock()
+	member.Activity = r.live.memberActivityLocked(*member)
+	member.Runtime = r.live.memberRuntimeLocked(*member)
+	r.live.mu.Unlock()
 	member.DeliveryPaused = false
 	if member.Kind == MemberHuman {
 		return nil

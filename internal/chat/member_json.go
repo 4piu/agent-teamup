@@ -28,6 +28,7 @@ func (member Member) MarshalJSON() ([]byte, error) {
 		Membership     MemberStatus    `json:"membership"`
 		Presence       string          `json:"presence"`
 		Activity       *MemberActivity `json:"activity"`
+		Runtime        json.RawMessage `json:"runtime"`
 		DeliveryPaused bool            `json:"delivery_paused"`
 		LastOnlineAt   any             `json:"last_online_at"`
 		ControlMode    any             `json:"control_mode"`
@@ -37,6 +38,6 @@ func (member Member) MarshalJSON() ([]byte, error) {
 		CreatedAt      time.Time       `json:"created_at"`
 		UpdatedAt      time.Time       `json:"updated_at"`
 		DismissedAt    *time.Time      `json:"dismissed_at,omitempty"`
-	}{member.ID, member.Kind, member.DisplayName, member.Description, member.Membership, member.Presence, member.Activity, member.DeliveryPaused, lastOnline, control, profile, member.Revision, member.AuthorityEpoch, member.CreatedAt.UTC(), member.UpdatedAt.UTC(), dismissed})
+	}{member.ID, member.Kind, member.DisplayName, member.Description, member.Membership, member.Presence, member.Activity, member.Runtime, member.DeliveryPaused, lastOnline, control, profile, member.Revision, member.AuthorityEpoch, member.CreatedAt.UTC(), member.UpdatedAt.UTC(), dismissed})
 }
 func (member LiveMember) MarshalJSON() ([]byte, error) { return json.Marshal(member.Member) }
