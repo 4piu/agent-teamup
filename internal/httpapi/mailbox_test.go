@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/activity"
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/session"
 )
@@ -243,5 +244,39 @@ func TestMailboxHTTPRemovedDeliveryRoutesAndFields(t *testing.T) {
 		if r.Code != http.StatusNotFound && r.Code != http.StatusMethodNotAllowed {
 			t.Fatalf("removed route %s %s=%d %s", request.method, request.path, r.Code, r.Body.String())
 		}
+	}
+}
+
+// A UI's presentation reads and acknowledgments are passive: viewing a page
+// never extends the idle deadline (M1 wire §10).
+func TestMailboxPresentationReadsAndAcknowledgmentsArePassive(t *testing.T) {
+	f := newMailboxAPIFixture(t)
+	gate := activity.New(activity.Config{StartupGrace: time.Millisecond, IdleTimeout: time.Hour, Recheck: time.Millisecond})
+	gate.SetReady()
+	f.api.server.gate = gate
+	sent := admitMailboxMessage(t, f, "presented")
+	passive := map[string]string{activity.IntentHeader: activity.IntentPassive}
+	before := gate.Snapshot().LastUse
+	for _, request := range []struct{ method, path, body string }{
+		{http.MethodGet, "/v1/members/" + f.agentMember + "/inbox", ""},
+		{http.MethodGet, "/v1/members/" + f.agentMember + "/inbox/summary", ""},
+		{http.MethodGet, "/v1/messages/" + sent.Message.ID, ""},
+		{http.MethodPost, "/v1/members/" + f.agentMember + "/inbox:acknowledge", `{"ids":["` + sent.Message.ID + `"]}`},
+	} {
+		if r := f.api.request(request.method, request.path, request.body, f.agentHandle, passive); r.Code != http.StatusOK {
+			t.Fatalf("%s %s=%d %s", request.method, request.path, r.Code, r.Body.String())
+		}
+	}
+	if got := gate.Snapshot().LastUse; !got.Equal(before) {
+		t.Fatal("a passive presentation read or acknowledgment counted as a use")
+	}
+	// An acknowledgment sent with a use header is still a finalizer, never a use.
+	use := map[string]string{activity.IntentHeader: activity.IntentUse}
+	if r := f.api.request(http.MethodPost, "/v1/members/"+f.agentMember+"/inbox:acknowledge",
+		`{"ids":["`+sent.Message.ID+`"]}`, f.agentHandle, use); r.Code != http.StatusOK {
+		t.Fatalf("acknowledge with use header=%d %s", r.Code, r.Body.String())
+	}
+	if got := gate.Snapshot().LastUse; !got.Equal(before) {
+		t.Fatal("an acknowledgment counted as a use")
 	}
 }
