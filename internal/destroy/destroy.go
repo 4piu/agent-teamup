@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"syscall"
@@ -30,6 +31,10 @@ import (
 	opencode "github.com/4piu/agent-teamup/opencodebootstrap"
 	"golang.org/x/sys/unix"
 )
+
+// claudeEventRecordFile names the Claude connector's derived per-session
+// lifecycle records and their locks and in-flight temporary files.
+var claudeEventRecordFile = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.json|\.lock|\.[0-9]+\.tmp)$`)
 
 // Target is one exact path and operation shown by a dry run. Stop targets are
 // removed by the normal server shutdown before Execute, never by this package.
@@ -426,7 +431,8 @@ func (plan Plan) applyConnectors() error {
 
 func (plan *Plan) inventory(ctx context.Context) error {
 	state := filepath.Join(plan.Root, ".teamup")
-	allowedDirs := map[string]bool{".": true, "data": true, "logs": true, "logs/plugins": true, "run": true, "exchange": true, "bin": true, "plugins": true, "plugin-config": true}
+	allowedDirs := map[string]bool{".": true, "data": true, "logs": true, "logs/plugins": true, "run": true, "exchange": true, "bin": true, "plugins": true, "plugin-config": true,
+		"state": true, "state/claude": true}
 	allowedFiles := map[string]bool{
 		"project.json": true, ".gitignore": true, "config.json": true,
 		"toolchain.json": true, "toolchain.lock": true, "plugin-bundles.json": true, "bin/teamup-core": true,
@@ -536,7 +542,8 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		// Classify by name first: a recognized name must have its expected
 		// type, so owned state replaced by another type stops destroy.
 		knownDir := allowedDirs[rel]
-		knownFile := allowedFiles[rel] || filepath.Dir(rel) == filepath.Join("logs", "plugins") && plugins.IsServiceLogFile(filepath.Base(rel))
+		knownFile := allowedFiles[rel] || filepath.Dir(rel) == filepath.Join("logs", "plugins") && plugins.IsServiceLogFile(filepath.Base(rel)) ||
+			filepath.Dir(rel) == filepath.Join("state", "claude") && claudeEventRecordFile.MatchString(filepath.Base(rel))
 		if !knownDir && !knownFile {
 			plan.Retained = append(plan.Retained, path)
 			if entry.IsDir() {

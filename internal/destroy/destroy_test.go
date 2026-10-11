@@ -713,3 +713,34 @@ func TestRecognizedNameWithWrongTypeStopsDestroy(t *testing.T) {
 		})
 	}
 }
+
+// The Claude connector's per-session lifecycle records are derived runtime
+// state: destroy removes them, and still keeps a foreign file beside them.
+func TestDestroyRemovesClaudeEventRecords(t *testing.T) {
+	root := testRoot(t)
+	directory := filepath.Join(root, ".teamup", "state", "claude")
+	record := filepath.Join(directory, "123e4567-e89b-12d3-a456-426614174000.json")
+	lock := filepath.Join(directory, "123e4567-e89b-12d3-a456-426614174000.lock")
+	writeTestFile(t, record, `{"status":"idle"}`)
+	writeTestFile(t, lock, "")
+	foreign := filepath.Join(directory, "notes.txt")
+	writeTestFile(t, foreign, "keep")
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatalf("event records blocked destroy: %v", err)
+	}
+	if len(plan.Retained) != 1 || plan.Retained[0] != foreign {
+		t.Fatalf("retained = %v", plan.Retained)
+	}
+	if err := Execute(context.Background(), plan); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{record, lock} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("event record %s remains: %v", path, err)
+		}
+	}
+	if contents, err := os.ReadFile(foreign); err != nil || string(contents) != "keep" {
+		t.Fatalf("foreign file was not kept: %q, %v", contents, err)
+	}
+}

@@ -37,6 +37,9 @@ type Router struct {
 	factory RoomFactory
 	enroll  EnrollFunc
 	push    PushConnectorFunc // nil: no native route; the current conversation is pull-only
+	// recordRoot is the Teamup project whose Claude event records each BYOC
+	// connector follows for display; empty disables following (S1b B1).
+	recordRoot string
 	// stopping reports a definite "server is stopping" refusal, which wrote
 	// nothing: join retries it briefly with the same intent key.
 	stopping func(error) bool
@@ -221,6 +224,7 @@ func (router *Router) resolve(sessionID string) (*Connector, error) {
 	if err != nil {
 		return nil, err
 	}
+	connector.followEventRecord(router.recordRoot)
 	router.active = connector
 	return connector, nil
 }

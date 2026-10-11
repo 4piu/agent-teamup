@@ -119,6 +119,15 @@ type Connector struct {
 	earlyOnce   sync.Once
 	earlyWG     sync.WaitGroup
 	diagnostics io.Writer
+
+	// statusMu orders status publications; statusRoom and statusAt are the
+	// room and observation time of the last one (S1b B1).
+	statusMu   sync.Mutex
+	statusRoom Room
+	statusAt   time.Time
+	// followStop ends the event-record follower; teardown closes it before
+	// waiting for watchWG.
+	followStop chan struct{}
 }
 
 func NewManagedConnector(ctx context.Context, expectedSubject string, factory RoomFactory) (*Connector, error) {
@@ -437,13 +446,7 @@ func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolReq
 			return nil, sessionEventOutput{}, connector.abandonUnpumped(room, err)
 		}
 	}
-	updater, ok := room.(interface {
-		UpdateStatus(context.Context, localroom.AgentStatus) error
-	})
-	if !ok {
-		return nil, sessionEventOutput{}, errors.New("Claude BYOC room cannot publish native status")
-	}
-	if err := updater.UpdateStatus(ctx, status); err != nil {
+	if err := connector.publishNewerStatus(ctx, room, status); err != nil {
 		return nil, sessionEventOutput{}, err
 	}
 	if input.Event == "user_prompt_submit" {
@@ -480,8 +483,14 @@ func promptMailboxContext(ctx context.Context, room any) *mcp.CallToolResult {
 }
 
 func claudeEventStatus(event, failure string) (localroom.AgentStatus, error) {
-	now := time.Now().UTC()
-	status := localroom.AgentStatus{Status: "busy", ObservedAt: &now}
+	return claudeEventStatusAt(event, failure, time.Now().UTC())
+}
+
+// claudeEventStatusAt maps one Claude lifecycle event, observed at the given
+// time, to its activity.
+func claudeEventStatusAt(event, failure string, observed time.Time) (localroom.AgentStatus, error) {
+	observed = observed.UTC()
+	status := localroom.AgentStatus{Status: "busy", ObservedAt: &observed}
 	switch event {
 	// pre_tool_use marks work that resumes after a Stop another hook blocked;
 	// the time before that continuation's first tool still reads as idle.
@@ -501,15 +510,15 @@ func claudeEventStatus(event, failure string) (localroom.AgentStatus, error) {
 		}
 		status.Status = "idle"
 	case "stop_failure":
-		return claudeFailureStatus(failure)
+		return claudeFailureStatusAt(failure, observed)
 	default:
 		return localroom.AgentStatus{}, errors.New("unsupported Claude session event")
 	}
 	return status, nil
 }
-func claudeFailureStatus(failure string) (localroom.AgentStatus, error) {
-	now := time.Now().UTC()
-	status := localroom.AgentStatus{Status: "unavailable", ObservedAt: &now, Reason: &connectorchat.Reason{}}
+func claudeFailureStatusAt(failure string, observed time.Time) (localroom.AgentStatus, error) {
+	observed = observed.UTC()
+	status := localroom.AgentStatus{Status: "unavailable", ObservedAt: &observed, Reason: &connectorchat.Reason{}}
 	switch failure {
 	case "rate_limit":
 		status.Reason.Code, status.Reason.Summary = "rate_limited", "Claude reported a rate limit."
@@ -1058,6 +1067,10 @@ func (connector *Connector) teardown(ctx context.Context, stale bool) error {
 		close(connector.roomStop)
 		connector.roomStop = nil
 	}
+	if connector.followStop != nil {
+		close(connector.followStop)
+		connector.followStop = nil
+	}
 	connector.room = nil
 	connector.onboarded = false
 	connector.deliver = nil
@@ -1149,7 +1162,8 @@ func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := verifyClaudeRoomIntent(ctx, workingDirectory, expectedRoomID); err != nil {
+	projectRoot, err := verifyClaudeRoomIntent(ctx, workingDirectory, expectedRoomID)
+	if err != nil {
 		return err
 	}
 	// P6: the router serves only the current conversation (the startup ID,
@@ -1167,6 +1181,7 @@ func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
 	if push := byocPushFromEnvironment(expectedRoomID); push != nil {
 		router.EnablePush(push)
 	}
+	router.recordRoot = projectRoot
 	return router.Run(ctx, input, output)
 }
 
@@ -1209,13 +1224,14 @@ func byocPushFromEnvironment(expectedRoomID string) PushConnectorFunc {
 	return nil
 }
 
-func verifyClaudeRoomIntent(ctx context.Context, workingDirectory, expectedRoomID string) error {
+// verifyClaudeRoomIntent returns the project root of the installed room.
+func verifyClaudeRoomIntent(ctx context.Context, workingDirectory, expectedRoomID string) (string, error) {
 	selected, err := project.Discover(ctx, workingDirectory)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if selected.Binding.ProjectID != expectedRoomID {
-		return fmt.Errorf("Claude connector is installed for Teamup room %s, but this directory belongs to room %s; reinstall the connector for this room", expectedRoomID, selected.Binding.ProjectID)
+		return "", fmt.Errorf("Claude connector is installed for Teamup room %s, but this directory belongs to room %s; reinstall the connector for this room", expectedRoomID, selected.Binding.ProjectID)
 	}
-	return nil
+	return selected.Root, nil
 }

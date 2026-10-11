@@ -26,7 +26,7 @@ func TestClaudeRoomIntentSurvivesMoveAndRejectsInheritedOrStaleConfig(t *testing
 	if err := os.Rename(original, moved); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyClaudeRoomIntent(ctx, moved, installed.Binding.ProjectID); err != nil {
+	if _, err := verifyClaudeRoomIntent(ctx, moved, installed.Binding.ProjectID); err != nil {
 		t.Fatalf("whole-project move changed room intent: %v", err)
 	}
 	nested := filepath.Join(moved, "nested")
@@ -40,7 +40,7 @@ func TestClaudeRoomIntentSurvivesMoveAndRejectsInheritedOrStaleConfig(t *testing
 	if other.Binding.ProjectID == installed.Binding.ProjectID {
 		t.Fatal("nested room reused parent ID")
 	}
-	if err := verifyClaudeRoomIntent(ctx, nested, installed.Binding.ProjectID); err == nil || !strings.Contains(err.Error(), "reinstall the connector") {
+	if _, err := verifyClaudeRoomIntent(ctx, nested, installed.Binding.ProjectID); err == nil || !strings.Contains(err.Error(), "reinstall the connector") {
 		t.Fatalf("inherited parent connector did not reject nested room: %v", err)
 	}
 	t.Chdir(nested)
@@ -61,7 +61,7 @@ func TestClaudeRoomIntentSurvivesMoveAndRejectsInheritedOrStaleConfig(t *testing
 	if reinitialized.Binding.ProjectID == installed.Binding.ProjectID {
 		t.Fatal("reinitialized room reused old ID")
 	}
-	if err := verifyClaudeRoomIntent(ctx, moved, installed.Binding.ProjectID); err == nil {
+	if _, err := verifyClaudeRoomIntent(ctx, moved, installed.Binding.ProjectID); err == nil {
 		t.Fatal("stale Claude connector joined reinitialized room")
 	}
 }

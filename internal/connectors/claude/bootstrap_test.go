@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -375,7 +376,7 @@ func TestBootstrapRepairsInstallMissingPreToolUseHook(t *testing.T) {
 	}
 	for event, groups := range before.Hooks {
 		want := groups
-		if event == "SessionStart" {
+		if slices.Contains(commandHookEvents, event) {
 			ownedJSON, _ := json.Marshal(sessionContextGroup(sessionContextCommand("/opt/teamup/bin/teamup")))
 			var decoded any
 			_ = json.Unmarshal(ownedJSON, &decoded)
@@ -425,7 +426,7 @@ func TestSessionContextHookFollowsTheExecutableAndKeepsUserFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		settings, _ := os.ReadFile(settingsPath)
-		if bytes.Count(settings, []byte("connector claude session-context")) != 1 || !bytes.Contains(settings, []byte("echo mine")) {
+		if bytes.Count(settings, []byte("connector claude session-context")) != len(commandHookEvents) || !bytes.Contains(settings, []byte("echo mine")) {
 			t.Fatalf("executable %q: settings = %s", executable, settings)
 		}
 		var document struct {

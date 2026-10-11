@@ -56,6 +56,9 @@ type AgentStatus struct {
 	ObservedAt *time.Time
 }
 
+// Validate reports whether the status is publishable.
+func (status AgentStatus) Validate() error { return status.validate() }
+
 func (status AgentStatus) validate() error {
 	switch status.Status {
 	case "idle", "busy", "waiting", "unavailable", "unknown":

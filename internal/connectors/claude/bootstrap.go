@@ -130,6 +130,11 @@ unique key such as ` + "`join-`" + ` followed by the current time. Report the ou
 
 const sessionContextArgs = "connector claude session-context"
 
+// commandHookEvents are the Claude events whose Teamup command hook records
+// the session's last lifecycle observation; SessionStart also prints the
+// session ID context.
+var commandHookEvents = []string{"SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "PermissionRequest"}
+
 func sessionContextCommand(executable string) string {
 	if executable == "teamup" {
 		return "teamup " + sessionContextArgs
@@ -412,15 +417,17 @@ func renderClaudeSettings(before []byte, install bool, executable string) ([]byt
 			hooks[specification.event] = groups
 		}
 	}
-	// The SessionStart command hook that tells the agent its session ID (P6).
-	// An empty executable (inspection) keeps an existing owned hook as is.
-	{
-		entries, _ := hooks["SessionStart"].([]any)
+	// Teamup's command hook: on SessionStart it tells the agent its session
+	// ID (P6); on each listed event it records the session's last lifecycle
+	// observation, which command hooks can do at launch (S1b B1). An empty
+	// executable (inspection) keeps an existing owned hook as is.
+	for _, event := range commandHookEvents {
+		entries, _ := hooks[event].([]any)
 		found := -1
 		for index, entry := range entries {
 			if isSessionContextGroup(entry) {
 				if found != -1 {
-					return nil, errors.New("duplicate Teamup Claude session-context hooks")
+					return nil, fmt.Errorf("duplicate Teamup Claude %s command hooks", event)
 				}
 				found = index
 			}
@@ -444,9 +451,9 @@ func renderClaudeSettings(before []byte, install bool, executable string) ([]byt
 			changed = true
 		}
 		if len(entries) == 0 {
-			delete(hooks, "SessionStart")
+			delete(hooks, event)
 		} else {
-			hooks["SessionStart"] = entries
+			hooks[event] = entries
 		}
 	}
 	if !changed {
