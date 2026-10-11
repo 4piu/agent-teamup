@@ -164,7 +164,7 @@ func TestMailboxInstructionToolUsesCurrentAssignmentAndRevisionCheckedGET(t *tes
 	// Not assigned: no cross-channel GET, and an explicit removal without a
 	// fictitious revision or a consumption claim.
 	result, err = ExecuteMailboxInstructionsTool(context.Background(), r, []byte(`{"channel_id":"`+snapshotTestID("chn", 2)+`","revision":4}`), p)
-	if err != nil || r.instructionReads != 1 || decodeInstructionsResult(t, result).Instructions[0].State != "removed" || len(result.PresentedInstructions) != 0 {
+	if err != nil || r.instructionReads != 1 || decodeInstructionsResult(t, result).Instructions[0].State != "not_assigned" || len(result.PresentedInstructions) != 0 {
 		t.Fatalf("unassigned=%+v %v", result, err)
 	}
 	r.instruction = nil

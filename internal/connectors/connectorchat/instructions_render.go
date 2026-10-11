@@ -116,7 +116,7 @@ func renderInstructionsPrefix(instructions []Instruction, more bool, query ReadI
 	if query.ChannelID != "" && len(instructions) == 0 {
 		// A missing instruction or a lost assignment has no authoritative
 		// current revision. Do not invent one to consume a pending removal.
-		page.Instructions = append(page.Instructions, modelInstruction{ChannelID: query.ChannelID, State: "removed", ExpectedRevision: query.Revision})
+		return renderAbsentInstruction(query, "removed", p)
 	}
 	if more && len(instructions) > 0 {
 		page.Continuation = &ReadInstructionsRequest{AfterChannelID: instructions[len(instructions)-1].ChannelID}
@@ -127,6 +127,10 @@ func renderInstructionsPrefix(instructions []Instruction, more bool, query ReadI
 	}
 	result.HasMore, result.InstructionsContinuation, result.PresentedInstructions = more, page.Continuation, shown
 	return result, nil
+}
+
+func renderAbsentInstruction(query ReadInstructionsRequest, state string, p MailboxPresentation) (RenderedMailbox, error) {
+	return RenderMailboxReceipt(modelInstructions{Instructions: []modelInstruction{{ChannelID: query.ChannelID, State: state, ExpectedRevision: query.Revision}}}, p)
 }
 
 type MailboxInstructionsRoom interface {
@@ -175,7 +179,7 @@ func ExecuteMailboxInstructionsTool(ctx context.Context, room MailboxInstruction
 		assigned = assigned || channel == query.ChannelID
 	}
 	if !assigned {
-		return RenderInstructionsPage(nil, query, p)
+		return renderAbsentInstruction(query, "not_assigned", p)
 	}
 	instruction, err := room.Instruction(ctx, query.ChannelID)
 	if err != nil {
