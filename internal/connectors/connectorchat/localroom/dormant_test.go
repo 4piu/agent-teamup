@@ -153,7 +153,7 @@ func TestBackgroundLossOnlyProbes(t *testing.T) {
 	core.setRunning(false)
 	waitDormant(t, "repeated probes", func() bool { probes, _, _, _ := core.counts(); return probes >= 3 })
 	_ = room.UpdateStatus(context.Background(), AgentStatus{Status: "unknown"})
-	_, _ = room.PendingDeliveries(context.Background(), dormantMember, 10)
+	_, _ = room.MailboxSummary(context.Background())
 	time.Sleep(100 * time.Millisecond)
 	if _, ensures, _, _ := core.counts(); ensures != ensuresAtStart {
 		t.Fatalf("background work called Ensure %d times", ensures-ensuresAtStart)
@@ -273,7 +273,7 @@ func TestRequestIntentHeaders(t *testing.T) {
 	core := newFakeCore(t)
 	room := newDormantRoom(t, core)
 	_ = room.UpdateStatus(context.Background(), AgentStatus{Status: "unknown"})
-	_, _ = room.PendingDeliveries(context.Background(), dormantMember, 10)
+	_, _ = room.MailboxSummary(context.Background())
 	_, _ = room.Snapshot(context.Background())
 	// The first status report belongs to the tool-triggered bootstrap and
 	// inherits its use intent; later reports are passive.
@@ -282,8 +282,8 @@ func TestRequestIntentHeaders(t *testing.T) {
 		t.Fatalf("status report intents = %v", statuses)
 	}
 	for key, want := range map[string]string{
-		"GET /v1/deliveries": connectorchat.IntentPassive,
-		"GET /v1/events":     connectorchat.IntentPassive,
+		"GET /v1/members/" + dormantMember + "/inbox/summary": connectorchat.IntentPassive,
+		"GET /v1/events": connectorchat.IntentPassive,
 	} {
 		for _, got := range core.intentsFor(key) {
 			if got != want {

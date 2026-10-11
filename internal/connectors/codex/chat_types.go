@@ -8,5 +8,3 @@ type Instruction = connectorchat.Instruction
 type historyRequest = connectorchat.HistoryRequest
 type sendRequest = connectorchat.SendRequest
 type emptyInput = connectorchat.EmptyInput
-type inboxRequest = connectorchat.InboxRequest
-type acknowledgeInput = connectorchat.AcknowledgeInput

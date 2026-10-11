@@ -31,10 +31,9 @@ type BootstrapResponse struct {
 }
 
 type ContextSnapshot struct {
-	Members           []Member `json:"members"`
-	SendWaitTimeoutMS int64    `json:"send_wait_timeout_ms"`
-	ThroughSequence   int64    `json:"through_sequence"`
-	Cohorts           []struct {
+	Members         []Member `json:"members"`
+	ThroughSequence int64    `json:"through_sequence"`
+	Cohorts         []struct {
 		ChannelID string   `json:"channel_id"`
 		MemberIDs []string `json:"member_ids"`
 	} `json:"cohorts"`

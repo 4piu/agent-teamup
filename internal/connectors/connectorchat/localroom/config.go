@@ -18,8 +18,6 @@ const (
 	// defaultDormantProbeInterval mirrors the core's dormant_probe_interval_ms
 	// default.
 	defaultDormantProbeInterval = 2 * time.Second
-	defaultSendWait             = 20 * time.Second
-	sendTransportMargin         = 5 * time.Second
 )
 
 type Options struct {

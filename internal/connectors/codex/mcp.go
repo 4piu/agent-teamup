@@ -38,12 +38,7 @@ type chatRoom interface {
 	Room
 	ensureConnected(context.Context) error
 	isConnected() bool
-	attachmentAndAcknowledgeInstructions() Attachment
-	takeInstructionUpdates() []Instruction
-	snapshot(context.Context) (map[string]any, error)
-	history(context.Context, historyRequest, bool) (map[string]any, error)
 	send(context.Context, sendRequest) (map[string]any, error)
-	acknowledge(context.Context, int64) (map[string]any, error)
 }
 
 type roomFactory func(context.Context, string) (Room, error)

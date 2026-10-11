@@ -80,13 +80,6 @@ func EncodeSend(input SendRequest) ([]byte, string, error) {
 	return body, input.IdempotencyKey, err
 }
 
-func EncodeAcknowledgement(throughSequence int64) ([]byte, error) {
-	if throughSequence < 0 {
-		return nil, errors.New("through_sequence cannot be negative")
-	}
-	return json.Marshal(map[string]int64{"through_sequence": throughSequence})
-}
-
 func ValidIdempotencyKey(value string) bool {
 	if len(value) == 0 || len(value) > 128 {
 		return false

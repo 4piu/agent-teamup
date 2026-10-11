@@ -13,20 +13,21 @@ import (
 
 func TestChatToolListHasSingleSendWithOptionalReplyTarget(t *testing.T) {
 	server := mcp.NewServer(&mcp.Implementation{Name: "tool-list-test", Version: "1"}, nil)
-	AddTools(server, ToolHandlers{
-		RoomSnapshot: func(context.Context, *mcp.CallToolRequest, EmptyInput) (*mcp.CallToolResult, any, error) {
+	AddMailboxTools(server, MailboxToolHandlers{
+		RoomSnapshot: func(context.Context, *mcp.CallToolRequest, SnapshotRequest) (*mcp.CallToolResult, any, error) {
 			return nil, nil, nil
 		},
 		History: func(context.Context, *mcp.CallToolRequest, HistoryRequest) (*mcp.CallToolResult, any, error) {
 			return nil, nil, nil
 		},
-		Inbox: func(context.Context, *mcp.CallToolRequest, InboxRequest) (*mcp.CallToolResult, any, error) {
+		ReadInstructions: mailboxTestHandler[ReadInstructionsRequest], Message: mailboxTestHandler[MessageRequest],
+		Inbox: func(context.Context, *mcp.CallToolRequest, MailboxRequest) (*mcp.CallToolResult, any, error) {
 			return nil, nil, nil
 		},
 		Send: func(context.Context, *mcp.CallToolRequest, SendRequest) (*mcp.CallToolResult, any, error) {
 			return nil, nil, nil
 		},
-		Acknowledge: func(context.Context, *mcp.CallToolRequest, AcknowledgeInput) (*mcp.CallToolResult, any, error) {
+		Acknowledge: func(context.Context, *mcp.CallToolRequest, AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error) {
 			return nil, nil, nil
 		},
 		Leave: func(context.Context, *mcp.CallToolRequest, LeaveInput) (*mcp.CallToolResult, any, error) {
@@ -50,7 +51,7 @@ func TestChatToolListHasSingleSendWithOptionalReplyTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := map[string]bool{"room_snapshot": true, "history": true, "inbox": true, "send": true, "acknowledge": true, "leave": true}
+	expected := map[string]bool{"room_snapshot": true, "read_instructions": true, "message": true, "history": true, "inbox": true, "send": true, "acknowledge": true, "leave": true}
 	if len(listed.Tools) != len(expected) {
 		t.Fatalf("tool count = %d", len(listed.Tools))
 	}

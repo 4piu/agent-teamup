@@ -35,7 +35,6 @@ type Room struct {
 	cursorSet           bool
 	pendingInstructions []connectorchat.Instruction
 	status              AgentStatus
-	sendWait            time.Duration
 	// closed is permanent: once set by Close or a terminal attachment outcome,
 	// no request reattaches and no late bootstrap may commit a session.
 	closed   bool
@@ -89,7 +88,7 @@ func NewWithSetup(lifetime, setup context.Context, options Options) (*Room, erro
 		return nil, err
 	}
 	roomCtx, cancel := context.WithCancel(lifetime)
-	room := &Room{options: options, ctx: roomCtx, cancel: cancel, status: options.InitialStatus, sendWait: defaultSendWait,
+	room := &Room{options: options, ctx: roomCtx, cancel: cancel, status: options.InitialStatus,
 		fenced: make(chan struct{}), dormantWake: make(chan struct{}, 1)}
 	if err := room.initializeWithSetup(setup, roomCtx); err != nil {
 		// A terminal outcome (not enrolled, dismissed, managed) is returned
@@ -360,9 +359,6 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 	room.normalWake, room.priorityWake = nil, nil
 	room.session = session{client: client, handle: response.SessionHandle, id: response.Session.ID, generation: current.generation + 1}
 	room.connected = true
-	if snapshot.SendWaitTimeoutMS > 0 {
-		room.sendWait = time.Duration(snapshot.SendWaitTimeoutMS) * time.Millisecond
-	}
 	room.mu.Unlock()
 	if oldClient != nil {
 		oldClient.CloseIdleConnections()

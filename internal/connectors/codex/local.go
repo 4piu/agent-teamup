@@ -130,12 +130,6 @@ func (room *localRoom) startPush() error {
 	return nil
 }
 
-func (room *localRoom) attachmentAndAcknowledgeInstructions() Attachment {
-	return room.Room.AcknowledgeInitialInstructions()
-}
-func (room *localRoom) takeInstructionUpdates() []Instruction {
-	return room.Room.TakeInstructionUpdates()
-}
 func (room *localRoom) ensureConnected(ctx context.Context) error {
 	return room.Room.EnsureConnected(ctx)
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -76,7 +75,7 @@ func TestPinnedLocalRoomRejectsDifferentDiscoveredRoomBeforeEnsure(t *testing.T)
 	}
 }
 
-func TestRoomChatAndDeliveryRequestsUsePinnedSession(t *testing.T) {
+func TestRoomChatAndMailboxRequestsUsePinnedSession(t *testing.T) {
 	var mu sync.Mutex
 	requests := make([]string, 0)
 	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
@@ -92,12 +91,8 @@ func TestRoomChatAndDeliveryRequestsUsePinnedSession(t *testing.T) {
 			response = `{"messages":[]}`
 		case request.Method == http.MethodPost && request.URL.Path == "/v1/messages":
 			response = `{"message":{"id":"msg_result"}}`
-		case request.Method == http.MethodGet && request.URL.Path == "/v1/deliveries":
-			response = `{"deliveries":[{"id":"del_00000000000000000000000000","method_id":"fixture/queue","contract_version":1,"arguments":{},"state":"pending","revision":1}]}`
-		case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, ":start"):
-			response = `{"input":{"id":"inp_test","state":"executing","revision":1,"delivery_count":1}}`
-		case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, ":finish"):
-			response = `{"input":{"id":"inp_test","state":"finished","receipt":{"outcome":"succeeded"}}}`
+		case request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/inbox:acknowledge"):
+			response = `{"items":[{"id":"msg_00000000000000000000000004","state":"acknowledged"}]}`
 		default:
 			response = `{}`
 		}
@@ -115,17 +110,9 @@ func TestRoomChatAndDeliveryRequestsUsePinnedSession(t *testing.T) {
 	if err != nil || sent["idempotency_key"] != "test-key" {
 		t.Fatalf("send = %#v, %v", sent, err)
 	}
-	pending, err := room.PendingDeliveries(context.Background(), "mem_test", 100)
-	if err != nil || len(pending) != 1 {
-		t.Fatalf("pending = %#v, %v", pending, err)
-	}
-	started, err := room.StartInput(context.Background(), "input-key", connectorchat.StartInputRequest{Kind: "live", DeliveryID: pending[0].ID, ExpectedRevision: pending[0].Revision})
-	if err != nil || started.Input == nil || started.Input.Revision != 1 {
-		t.Fatalf("started = %#v, %v", started, err)
-	}
-	_, err = room.FinishInput(context.Background(), started.Input.ID, connectorchat.FinishInputRequest{ExpectedRevision: 1, Outcome: "succeeded", Boundary: "accepted"})
-	if err != nil {
-		t.Fatal(err)
+	acknowledged, err := room.AcknowledgeEntries(context.Background(), []string{"msg_00000000000000000000000004"})
+	if err != nil || len(acknowledged.Items) != 1 || acknowledged.Items[0].State != "acknowledged" {
+		t.Fatalf("acknowledge = %#v, %v", acknowledged, err)
 	}
 
 	mu.Lock()
@@ -135,10 +122,8 @@ func TestRoomChatAndDeliveryRequestsUsePinnedSession(t *testing.T) {
 		"TeamupSession ses_test",
 		"GET /v1/messages?at_or_before_sequence=7&limit=10",
 		`POST /v1/messages`,
-		"GET /v1/deliveries?recipient_member_id=mem_test&state=pending&limit=100",
-		`"expected_revision":1`,
-		`"outcome":"succeeded"`,
-		`"boundary":"accepted"`,
+		`POST /v1/members/mem_test/inbox:acknowledge`,
+		`"ids":["msg_00000000000000000000000004"]`,
 	} {
 		if !strings.Contains(joined, wanted) {
 			t.Errorf("requests omit %q:\n%s", wanted, joined)
@@ -214,51 +199,10 @@ func responseWith(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(bytes.NewBufferString(body))}
 }
 
-func TestPinnedInputTransportDoesNotReattachOrTruncate(t *testing.T) {
-	requests := 0
-	payload := strings.Repeat("full original content ", 70000)
-	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
-		requests++
-		if request.Header.Get("Authorization") != "TeamupSession ses_test" {
-			t.Fatal("input used replacement identity")
-		}
-		body, _ := json.Marshal(map[string]any{"input_id": "inp_test", "messages": []any{map[string]any{"index": 1, "delivery_id": "del_test", "message": map[string]any{"id": "msg_test", "content": map[string]any{"text": payload}}}}, "next_after_index": nil})
-		return responseWith(http.StatusOK, string(body)), nil
-	})}
-	room := testRoom(client)
-	transport := room.InputTransport()
-	page, err := transport.InputMessages(context.Background(), "inp_test", 0, 100)
-	if err != nil || len(page.Messages) != 1 || page.Messages[0].Message.Content.Text != payload {
-		t.Fatalf("valid input content truncated: %v", err)
-	}
-	room.mu.Lock()
-	room.session.generation++
-	room.session.handle = "ses_replacement"
-	room.mu.Unlock()
-	if _, err = transport.StartInput(context.Background(), "stable", connectorchat.StartInputRequest{Kind: "backlog"}); err == nil || requests != 1 {
-		t.Fatalf("retired input reattached: requests=%d err=%v", requests, err)
-	}
-}
+// InputTransport tests retired with native delivery inputs. Whole message
+// reads and stale wake generations are pinned by the mailbox transport tests.
 
-func TestInputTransportLossRetainsOriginWithoutEnrollment(t *testing.T) {
-	requests := 0
-	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
-		requests++
-		return nil, errors.New("lost start response")
-	})}
-	room := testRoom(client)
-	transport := room.InputTransport()
-	for index := 0; index < 2; index++ {
-		if _, err := transport.StartInput(context.Background(), "stable", connectorchat.StartInputRequest{Kind: "backlog"}); err == nil {
-			t.Fatal("transport loss hidden")
-		}
-	}
-	if requests != 2 || room.currentSession().generation != 1 {
-		t.Fatal("input recovery enrolled a new session")
-	}
-}
-
-func TestNativeEvidenceTimestampAndSendBudget(t *testing.T) {
+func TestNativeEvidenceTimestampIsNotRefreshedByHeartbeat(t *testing.T) {
 	room := testRoom(&http.Client{})
 	observed := time.Date(2026, 10, 2, 1, 2, 3, 0, time.UTC)
 	room.status = AgentStatus{Status: "busy", ObservedAt: &observed}
@@ -267,10 +211,6 @@ func TestNativeEvidenceTimestampAndSendBudget(t *testing.T) {
 	_ = json.Unmarshal(room.statusBody(), &second)
 	if first["observed_at"] != "2026-10-02T01:02:03Z" || second["observed_at"] != first["observed_at"] {
 		t.Fatal("heartbeat fabricated native observation time")
-	}
-	room.sendWait = 45 * time.Second
-	if room.SendTimeout() != 50*time.Second {
-		t.Fatalf("send timeout=%s", room.SendTimeout())
 	}
 }
 

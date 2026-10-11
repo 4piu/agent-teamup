@@ -8,31 +8,45 @@ import (
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
-const MaximumToolInputBytes = 1 << 20
+// A maximal text can expand sixfold in JSON; the remaining request contains
+// at most 128 recipient IDs, one reply ID and the fixed request fields.
+const MaximumToolInputBytes = 6*settings.MaxMessageBytesCeiling + 64<<10
 
 var ErrUnsupportedToolMethod = errors.New("unsupported Teamup tool method; reinstall the project's Teamup connector and reload the harness MCP or extension")
 
-// ToolRoom is the provider-neutral room surface used by connectors whose
-// harness invokes one isolated Teamup operation at a time.
+// ToolRoom is the raw operation surface. It never drains instruction changes;
+// presentation belongs to the caller and its actual output encoder.
 type ToolRoom interface {
 	Attachment() Attachment
-	AcknowledgeInitialInstructions() Attachment
 	Connected() bool
 	Snapshot(context.Context) (map[string]any, error)
-	History(context.Context, HistoryRequest, bool) (map[string]any, error)
 	Send(context.Context, SendRequest) (map[string]any, error)
-	Acknowledge(context.Context, int64) (map[string]any, error)
 	TakeInstructionUpdates() []Instruction
 	Close(context.Context) error
 }
 
+type oneCallMailboxRoom interface {
+	ToolRoom
+	RenderedToolRoom
+	EnsureConnected(context.Context) error
+	PresentationSettings(context.Context) (settings.Settings, error)
+	PendingInstructionUpdates() []Instruction
+	ConsumePresentedInstructions([]Instruction) int
+}
+
 type ToolRoomFactory func(context.Context) (ToolRoom, error)
 
-// RunOneCall validates one namespaced harness-tool request before opening the
-// room, executes it, emits one JSON result, and always closes the logical room
-// session. Native identity validation remains the calling adapter's job.
+// RunOneCall validates before attachment, presents one JSON string and closes
+// its logical session. The harness presents that string verbatim as tool text.
+// Decision: use the same projections and selective decoration as persistent
+// tools. Serves: bounded output and explicit per-entry acknowledgment on every
+// path. Evidence: the old isolated path still used a removed cursor endpoint.
+// Alternative: keep a second tool protocol. Cost: a room presentation contract
+// and one encoder measurement, with no native effect or background worker.
 func RunOneCall(ctx context.Context, input io.Reader, output io.Writer, method string, factory ToolRoomFactory) error {
 	if !ValidOneCallMethod(method) {
 		return ErrUnsupportedToolMethod
@@ -45,7 +59,7 @@ func RunOneCall(ctx context.Context, input io.Reader, output io.Writer, method s
 		return err
 	}
 	if len(raw) > MaximumToolInputBytes {
-		return errors.New("Teamup tool input exceeds 1 MiB")
+		return errors.New("Teamup tool input exceeds the maximum encoded message request")
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		raw = []byte("{}")
@@ -57,143 +71,123 @@ func RunOneCall(ctx context.Context, input io.Reader, output io.Writer, method s
 	if err != nil {
 		return err
 	}
+	if callRoom == nil {
+		return errors.New("valid Teamup room is required")
+	}
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = callRoom.Close(closeCtx)
 	}()
-
-	result, err := ExecuteTool(ctx, callRoom, method, raw)
+	room, ok := callRoom.(oneCallMailboxRoom)
+	if !ok {
+		return errors.New("Teamup room does not provide mailbox presentation")
+	}
+	policy, err := room.PresentationSettings(ctx)
+	if err != nil {
+		return err
+	}
+	if err := policy.Validate(); err != nil {
+		return err
+	}
+	size := func(text string) (int, error) {
+		var encoded bytes.Buffer
+		encoder := json.NewEncoder(&encoded)
+		encoder.SetEscapeHTML(false)
+		err := encoder.Encode(text)
+		return encoded.Len(), err
+	}
+	snapshot := map[string]any{}
+	if method == "acknowledge" {
+		if err := room.EnsureConnected(ctx); err != nil {
+			return err
+		}
+	} else if method == "inbox" || method == "message" || method == "history" {
+		if snapshot, err = room.Snapshot(ctx); err != nil {
+			return err
+		}
+	}
+	p, err := MailboxPresentationFromSnapshot(room.Attachment().MemberID, snapshot, policy, size)
+	if err != nil {
+		return err
+	}
+	var base RenderedMailbox
+	if RenderedToolMethod(method) {
+		base, err = ExecuteRenderedTool(ctx, room, method, raw, p)
+	} else {
+		var receipt map[string]any
+		receipt, err = ExecuteTool(ctx, room, method, raw)
+		if err == nil {
+			base, err = RenderMailboxReceipt(receipt, p)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	result, err := DecorateMailboxInstructions(base, room.PendingInstructionUpdates(), p)
 	if err != nil {
 		return err
 	}
 	encoder := json.NewEncoder(output)
 	encoder.SetEscapeHTML(false)
-	return encoder.Encode(result)
+	if err := encoder.Encode(result.Text); err != nil {
+		return err
+	}
+	room.ConsumePresentedInstructions(result.PresentedInstructions)
+	return nil
 }
 
-// ExecuteTool validates and executes one room tool against an already-owned
-// logical room session. Persistent connector adapters use it to preserve one
-// online controller while accepting multiple harness tool calls.
-func ExecuteTool(ctx context.Context, callRoom ToolRoom, method string, raw []byte) (map[string]any, error) {
-	if !ValidOneCallMethod(method) {
+// ExecuteTool executes only raw identity/status and mutation operations. It
+// never presents or consumes instruction changes; rendered reads and explicit
+// acknowledgments use ExecuteRenderedTool with the caller's actual encoder.
+func ExecuteTool(ctx context.Context, room ToolRoom, method string, raw []byte) (map[string]any, error) {
+	if !ValidOneCallMethod(method) || RenderedToolMethod(method) {
 		return nil, ErrUnsupportedToolMethod
 	}
-	if callRoom == nil {
+	if room == nil {
 		return nil, errors.New("valid Teamup room is required")
-	}
-	if len(raw) == 0 || len(raw) > MaximumToolInputBytes {
-		return nil, errors.New("Teamup tool input must be bounded JSON")
 	}
 	if err := validateOneCallInput(method, raw); err != nil {
 		return nil, err
 	}
-	result, err := executeOneCall(ctx, callRoom, method, raw)
-	if err != nil {
-		return nil, err
+	switch method {
+	case "status":
+		attachment := room.Attachment()
+		return map[string]any{"attached": true, "connected": room.Connected(), "member_id": attachment.MemberID,
+			"authority_epoch": attachment.AuthorityEpoch, "native_subject": attachment.NativeSubject}, nil
+	case "send":
+		var request SendRequest
+		_ = decodeOneCallInput(raw, &request)
+		return room.Send(ctx, request)
+	case "leave":
+		var request LeaveInput
+		_ = decodeOneCallInput(raw, &request)
+		return ExecuteLeave(ctx, room, request)
 	}
-	if result == nil {
-		result = map[string]any{}
-	}
-	if updates := callRoom.TakeInstructionUpdates(); len(updates) > 0 {
-		result["instruction_updates"] = updates
-	}
-	return result, nil
+	return nil, ErrUnsupportedToolMethod
 }
 
 func validateOneCallInput(method string, raw []byte) error {
-	var target any
-	switch method {
-	case "status", "read_instructions", "room_snapshot":
-		target = &EmptyInput{}
-	case "history":
-		target = &HistoryRequest{}
-	case "inbox":
-		target = &InboxRequest{}
-	case "send":
-		target = &SendRequest{}
-	case "acknowledge":
-		target = &AcknowledgeInput{}
-	case "leave":
-		return ValidateLeavePayload(raw)
-	default:
-		return ErrUnsupportedToolMethod
+	if len(raw) == 0 || len(raw) > MaximumToolInputBytes {
+		return errors.New("Teamup tool input must be bounded JSON")
 	}
-	return decodeOneCallInput(raw, target)
-}
-
-func executeOneCall(ctx context.Context, callRoom ToolRoom, method string, raw []byte) (map[string]any, error) {
+	if RenderedToolMethod(method) {
+		return ValidateRenderedTool(method, raw)
+	}
 	switch method {
 	case "status":
-		if err := decodeOneCallInput(raw, &EmptyInput{}); err != nil {
-			return nil, err
-		}
-		attachment := callRoom.AcknowledgeInitialInstructions()
-		snapshot, err := callRoom.Snapshot(ctx)
-		if err != nil {
-			return nil, err
-		}
-		var member map[string]any
-		if members, ok := snapshot["members"].([]any); ok {
-			for _, value := range members {
-				if current, ok := value.(map[string]any); ok && current["id"] == attachment.MemberID {
-					member = current
-					break
-				}
-			}
-		}
-		return map[string]any{
-			"attached": true, "connected": callRoom.Connected(), "member_id": attachment.MemberID, "authority_epoch": attachment.AuthorityEpoch,
-			"member":         member,
-			"native_subject": attachment.NativeSubject, "channel_ids": attachment.ChannelIDs,
-			"instructions": attachment.Instructions,
-		}, nil
-	case "read_instructions":
-		if err := decodeOneCallInput(raw, &EmptyInput{}); err != nil {
-			return nil, err
-		}
-		attachment := callRoom.AcknowledgeInitialInstructions()
-		return map[string]any{"member_id": attachment.MemberID, "authority_epoch": attachment.AuthorityEpoch, "instructions": attachment.Instructions}, nil
-	case "room_snapshot":
-		if err := decodeOneCallInput(raw, &EmptyInput{}); err != nil {
-			return nil, err
-		}
-		return callRoom.Snapshot(ctx)
-	case "history":
-		var request HistoryRequest
-		if err := decodeOneCallInput(raw, &request); err != nil {
-			return nil, err
-		}
-		return callRoom.History(ctx, request, false)
-	case "inbox":
-		var request InboxRequest
-		if err := decodeOneCallInput(raw, &request); err != nil {
-			return nil, err
-		}
-		return callRoom.History(ctx, HistoryRequest{
-			AfterSequence: request.AfterSequence, AtOrBeforeSequence: request.AtOrBeforeSequence, Limit: request.Limit,
-		}, true)
+		return decodeOneCallInput(raw, &EmptyInput{})
 	case "send":
 		var request SendRequest
 		if err := decodeOneCallInput(raw, &request); err != nil {
-			return nil, err
+			return err
 		}
-		return callRoom.Send(ctx, request)
-	case "acknowledge":
-		var request AcknowledgeInput
-		if err := decodeOneCallInput(raw, &request); err != nil {
-			return nil, err
-		}
-		return callRoom.Acknowledge(ctx, request.ThroughSequence)
+		_, _, err := EncodeSend(request)
+		return err
 	case "leave":
-		var input LeaveInput
-		if err := decodeOneCallInput(raw, &input); err != nil {
-			return nil, err
-		}
-		return ExecuteLeave(ctx, callRoom, input)
-	default:
-		return nil, ErrUnsupportedToolMethod
+		return ValidateLeavePayload(raw)
 	}
+	return ErrUnsupportedToolMethod
 }
 
 func decodeOneCallInput(raw []byte, target any) error {
@@ -210,10 +204,5 @@ func decodeOneCallInput(raw []byte, target any) error {
 }
 
 func ValidOneCallMethod(value string) bool {
-	switch value {
-	case "status", "read_instructions", "room_snapshot", "history", "inbox", "send", "acknowledge", "leave":
-		return true
-	default:
-		return false
-	}
+	return RenderedToolMethod(value) || value == "status" || value == "send" || value == "leave"
 }

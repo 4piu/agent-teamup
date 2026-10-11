@@ -5,17 +5,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 const testSessionID = "ses_0123456789abcdefghijklmnop"
 
 type fakeRoom struct {
-	attachment connectorchat.Attachment
-	sent       *connectorchat.SendRequest
-	closed     int
+	attachment   connectorchat.Attachment
+	sent         *connectorchat.SendRequest
+	closed       int
+	ensured      int
+	acknowledged []string
+	consumed     []connectorchat.Instruction
+	policyError  error
 }
 
 func (room *fakeRoom) Attachment() connectorchat.Attachment { return room.attachment }
@@ -23,8 +29,9 @@ func (room *fakeRoom) AcknowledgeInitialInstructions() connectorchat.Attachment 
 	return room.attachment
 }
 func (*fakeRoom) Connected() bool { return true }
-func (*fakeRoom) Snapshot(context.Context) (map[string]any, error) {
-	return map[string]any{"through_sequence": json.Number("0")}, nil
+func (room *fakeRoom) Snapshot(context.Context) (map[string]any, error) {
+	return map[string]any{"through_sequence": json.Number("0"), "instructions": room.attachment.Instructions,
+		"cohorts": []any{map[string]any{"channel_id": "chn_00000000000000000000000004", "member_ids": []string{room.attachment.MemberID}}}}, nil
 }
 func (*fakeRoom) History(context.Context, connectorchat.HistoryRequest, bool) (map[string]any, error) {
 	return map[string]any{"messages": []any{}}, nil
@@ -37,23 +44,42 @@ func (*fakeRoom) Acknowledge(context.Context, int64) (map[string]any, error) {
 	return map[string]any{"through_sequence": json.Number("1")}, nil
 }
 func (*fakeRoom) TakeInstructionUpdates() []connectorchat.Instruction { return nil }
+func (room *fakeRoom) EnsureConnected(context.Context) error          { room.ensured++; return nil }
+func (room *fakeRoom) PresentationSettings(context.Context) (settings.Settings, error) {
+	return settings.Defaults(), room.policyError
+}
+func (room *fakeRoom) PendingInstructionUpdates() []connectorchat.Instruction {
+	return room.attachment.Instructions
+}
+func (room *fakeRoom) ConsumePresentedInstructions(updates []connectorchat.Instruction) int {
+	room.consumed = append(room.consumed, updates...)
+	return len(updates)
+}
+func (*fakeRoom) Instruction(context.Context, string) (*connectorchat.Instruction, error) {
+	return nil, nil
+}
+func (*fakeRoom) Mailbox(context.Context, connectorchat.MailboxRequest) (connectorchat.MailboxPage, error) {
+	return connectorchat.MailboxPage{}, nil
+}
+func (*fakeRoom) Message(context.Context, string) (map[string]any, error) {
+	return nil, errors.New("not found")
+}
+func (*fakeRoom) Notice(context.Context, string) (map[string]any, error) {
+	return nil, errors.New("not found")
+}
+func (room *fakeRoom) AcknowledgeEntries(_ context.Context, ids []string) (connectorchat.MailboxAcknowledgment, error) {
+	room.acknowledged = append(room.acknowledged, ids...)
+	return connectorchat.MailboxAcknowledgment{Items: []connectorchat.MailboxAcknowledgedItem{}}, nil
+}
 func (room *fakeRoom) Close(context.Context) error {
 	room.closed++
 	return nil
 }
 
-func TestReadInstructionsKeepsAuthorityEpoch(t *testing.T) {
-	r := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_00000000000000000000000004", AuthorityEpoch: 7}}
-	value, err := connectorchat.ExecuteTool(context.Background(), r, "read_instructions", []byte(`{}`))
-	if err != nil || value["authority_epoch"] != int64(7) {
-		t.Fatalf("instructions=%+v err=%v", value, err)
-	}
-}
-
 func TestRunToolUsesExactSessionAndClosesRoom(t *testing.T) {
 	callRoom := &fakeRoom{attachment: connectorchat.Attachment{
-		MemberID: "mem_00000000000000000000000004", NativeSubject: testSessionID, ChannelIDs: []string{"chn_global"},
-		Instructions: []connectorchat.Instruction{{ChannelID: "chn_global", Text: "coordinate", Revision: 1}},
+		MemberID: "mem_00000000000000000000000004", AuthorityEpoch: 7, NativeSubject: testSessionID, ChannelIDs: []string{"chn_00000000000000000000000004"},
+		Instructions: []connectorchat.Instruction{{ChannelID: "chn_00000000000000000000000004", Text: "coordinate", Revision: 1}},
 	}}
 	var factorySubject string
 	var output bytes.Buffer
@@ -67,12 +93,20 @@ func TestRunToolUsesExactSessionAndClosesRoom(t *testing.T) {
 	if factorySubject != testSessionID || callRoom.closed != 1 {
 		t.Fatalf("subject=%q closed=%d", factorySubject, callRoom.closed)
 	}
-	var result map[string]any
-	if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+	var text string
+	if err := json.Unmarshal(output.Bytes(), &text); err != nil {
 		t.Fatal(err)
 	}
-	if result["member_id"] != "mem_00000000000000000000000004" || result["native_subject"] != testSessionID || result["attached"] != true {
-		t.Fatalf("status = %#v", result)
+	line, _, _ := strings.Cut(text, "\n")
+	var result map[string]any
+	if err := json.Unmarshal([]byte(line), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result["member_id"] != "mem_00000000000000000000000004" || result["native_subject"] != testSessionID || result["attached"] != true || result["authority_epoch"] != float64(7) || result["instructions"] != nil || result["channel_ids"] != nil {
+		t.Fatalf("status = %s", text)
+	}
+	if !strings.Contains(text, "coordinate") || len(callRoom.consumed) != 1 {
+		t.Fatalf("instructions were not selectively presented: %s consumed=%v", text, callRoom.consumed)
 	}
 }
 
@@ -88,6 +122,8 @@ func TestRunToolValidatesIdentityMethodAndInputBeforeRoom(t *testing.T) {
 		{"identity", "not-a-session", "status", `{}`},
 		{"method", testSessionID, "native_prompt", `{}`},
 		{"json", testSessionID, "status", `{"unknown":true}`},
+		{"cursor ack", testSessionID, "acknowledge", `{"through_sequence":1}`},
+		{"backward inbox", testSessionID, "inbox", `{"at_or_before_sequence":1}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			calls = 0
@@ -120,5 +156,38 @@ func TestRunToolForwardsOptionalReplyTarget(t *testing.T) {
 				t.Fatalf("sent = %#v", callRoom.sent)
 			}
 		})
+	}
+}
+
+func TestRunToolAcknowledgesExplicitIDsAfterForegroundAcquisition(t *testing.T) {
+	callRoom := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_00000000000000000000000004"}}
+	err := runTool(context.Background(), strings.NewReader(`{"ids":["msg_00000000000000000000000004"]}`), &bytes.Buffer{}, testSessionID, "acknowledge",
+		func(context.Context, string) (room, error) { return callRoom, nil })
+	if err != nil || callRoom.ensured != 1 || len(callRoom.acknowledged) != 1 || callRoom.acknowledged[0] != "msg_00000000000000000000000004" || callRoom.closed != 1 {
+		t.Fatalf("ack err=%v ensure=%d ids=%v close=%d", err, callRoom.ensured, callRoom.acknowledged, callRoom.closed)
+	}
+}
+
+func TestRunToolPolicyFailurePrecedesSendAndCloses(t *testing.T) {
+	callRoom := &fakeRoom{policyError: errors.New("policy unavailable")}
+	err := runTool(context.Background(), strings.NewReader(`{"idempotency_key":"k","channel_id":"chn_global","recipient_member_ids":["mem_owner"],"text":"hello"}`), &bytes.Buffer{}, testSessionID, "send",
+		func(context.Context, string) (room, error) { return callRoom, nil })
+	if !errors.Is(err, callRoom.policyError) || callRoom.sent != nil || callRoom.closed != 1 {
+		t.Fatalf("err=%v sent=%v closed=%d", err, callRoom.sent, callRoom.closed)
+	}
+}
+
+type failedToolOutput struct{ err error }
+
+func (writer failedToolOutput) Write([]byte) (int, error) { return 0, writer.err }
+
+func TestRunToolFailedOutputDoesNotConsumeInstructions(t *testing.T) {
+	callRoom := &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_00000000000000000000000004",
+		Instructions: []connectorchat.Instruction{{ChannelID: "chn_00000000000000000000000004", Revision: 1, Text: "keep pending"}}}}
+	failure := errors.New("lost tool output")
+	err := runTool(context.Background(), strings.NewReader(`{}`), failedToolOutput{failure}, testSessionID, "status",
+		func(context.Context, string) (room, error) { return callRoom, nil })
+	if !errors.Is(err, failure) || len(callRoom.consumed) != 0 || callRoom.closed != 1 {
+		t.Fatalf("err=%v consumed=%v closed=%d", err, callRoom.consumed, callRoom.closed)
 	}
 }

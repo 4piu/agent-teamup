@@ -84,10 +84,10 @@ func TestCodexSharedRoomPreservesInstructionsAndDeferredPush(t *testing.T) {
 	if wire.Count("room", "GET", "/v1/deliveries") != 0 {
 		t.Fatal("native pump ran during preparation")
 	}
-	if initial := room.takeInstructionUpdates(); len(initial) != 1 || initial[0].Text != "exact context" {
+	if initial := room.TakeInstructionUpdates(); len(initial) != 1 || initial[0].Text != "exact context" {
 		t.Fatalf("initial instructions = %+v", initial)
 	}
-	if repeated := room.takeInstructionUpdates(); len(repeated) != 0 {
+	if repeated := room.TakeInstructionUpdates(); len(repeated) != 0 {
 		t.Fatal("initial instructions repeated")
 	}
 	if err := room.startPush(); err != nil {
@@ -166,7 +166,7 @@ func TestPreparedCodexConstructorOutlivesSetupAndWaitsForPromotion(t *testing.T)
 		t.Fatal("prepared constructor admitted native work before promotion")
 	}
 	cancel()
-	if _, err := room.snapshot(context.Background()); err != nil {
+	if _, err := room.Snapshot(context.Background()); err != nil {
 		t.Fatalf("prepared room died with setup: %v", err)
 	}
 	if wire.Count("room", "GET", "/v1/deliveries") != 0 {
@@ -217,8 +217,8 @@ func TestCodexBackgroundReattachUsesSharedPinAndPassiveIntent(t *testing.T) {
 	wire.Set("room", "GET", "/v1/events", codexStreamWakeReply())
 	room := testSharedCodexRoom(t, wire, nil)
 	awaitCodexInitialStream(t, room)
-	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember, roomtest.Unauthorized())
-	if _, err := room.DeliveryState(connectorchat.Passive(context.Background())); err == nil {
+	wire.Set("room", "GET", "/v1/members/"+codexFixtureMember+"/inbox/summary", roomtest.Unauthorized())
+	if _, err := room.MailboxSummary(connectorchat.Passive(context.Background())); err == nil {
 		t.Fatal("background authorization loss was ignored")
 	}
 	waitCodex(t, func() bool { return room.SessionGeneration() == 2 }, "passive reattach did not commit")
