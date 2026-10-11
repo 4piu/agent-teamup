@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 )
 
 func writeChatOutput(writer io.Writer, command string, value any, jsonOutput bool) error {
@@ -26,30 +27,33 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 		project, _ := object["project"].(map[string]any)
 		_, err := fmt.Fprintf(writer, "Project %v at durable sequence %v: %d members, %d channels\n", project["project_id"], object["through_sequence"], arrayLength(object["members"]), arrayLength(object["channels"]))
 		return err
-	case "history", "inbox":
+	case "history":
 		return writeHumanMessages(writer, object["messages"])
+	case "inbox":
+		if _, summary := object["senders"]; summary {
+			return writeHumanInboxSummary(writer, object)
+		}
+		return writeHumanInbox(writer, object)
 	case "show":
-		return writeHumanMessage(writer, object)
+		if _, notice := object["kind"]; notice {
+			return writeHumanNotice(writer, object)
+		}
+		if err := writeHumanMessage(writer, object); err != nil {
+			return err
+		}
+		return writeHumanReadState(writer, object["read_state"])
 	case "acknowledge":
-		_, err := fmt.Fprintf(writer, "Acknowledged through sequence %v\n", object["through_sequence"])
-		return err
+		return writeHumanAcknowledgment(writer, object["items"])
 	case "send":
 		message, _ := object["message"].(map[string]any)
-		if _, err := fmt.Fprintf(writer, "Stored %v at sequence %v (idempotency key %v)\n", message["id"], message["accepted_sequence"], object["idempotency_key"]); err != nil {
+		replayed := ""
+		if value, _ := object["idempotency_replayed"].(bool); value {
+			replayed = " (replayed: this exact send was already admitted)"
+		}
+		if _, err := fmt.Fprintf(writer, "Sent %v at sequence %v (idempotency key %v)%s\n", message["id"], message["accepted_sequence"], object["idempotency_key"], replayed); err != nil {
 			return err
 		}
-		return writeHumanRecipientResults(writer, object["recipient_results"])
-	case "deliveries":
-		return writeHumanDeliveries(writer, object["deliveries"])
-	case "delivery":
-		return writeHumanDelivery(writer, object)
-	case "redeliver":
-		delivery, _ := object["delivery"].(map[string]any)
-		if err := writeHumanDelivery(writer, delivery); err != nil {
-			return err
-		}
-		_, err := fmt.Fprintf(writer, "Idempotency key: %v\n", object["idempotency_key"])
-		return err
+		return writeHumanReadState(writer, message["read_state"])
 	case "dismiss":
 		member, _ := object["member"].(map[string]any)
 		cleanup, _ := object["cleanup"].(map[string]any)
@@ -66,33 +70,8 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 		}
 		_, err := fmt.Fprintf(writer, "Room settings (revision %v): dismissed conversations may rejoin as new members: %s\n", object["revision"], rejoin)
 		return err
-	case "clear-queue":
-		_, err := fmt.Fprintf(writer, "Cleared %v pending deliveries for %v; excluded %v executing deliveries. History and native-accepted input are preserved.\nIdempotency key: %v\n", object["cancelled_count"], object["member_id"], object["excluded_executing_count"], object["idempotency_key"])
-		return err
 	}
 	return errors.New("unsupported chat output")
-}
-
-func writeHumanDeliveries(writer io.Writer, value any) error {
-	items, _ := value.([]any)
-	for _, item := range items {
-		object, _ := item.(map[string]any)
-		if err := writeHumanDelivery(writer, object); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func writeHumanDelivery(writer io.Writer, delivery map[string]any) error {
-	terminal := ""
-	if reason, ok := delivery["reason"].(map[string]any); ok {
-		terminal = fmt.Sprintf(" reason=%v: %v", reason["code"], reason["summary"])
-	}
-	_, err := fmt.Fprintf(writer, "%v priority=%v state=%v revision=%v recipient=%v%s\n",
-		delivery["id"], delivery["priority"],
-		delivery["state"], delivery["revision"], delivery["recipient_member_id"], terminal)
-	return err
 }
 
 func writeHumanMembers(writer io.Writer, value any) error {
@@ -120,33 +99,121 @@ func writeHumanMembers(writer io.Writer, value any) error {
 	return nil
 }
 
-func writeHumanRecipientResults(writer io.Writer, value any) error {
+// writeHumanReadState prints each recipient's mailbox state. A message from
+// before read tracking has none, and shows nothing.
+func writeHumanReadState(writer io.Writer, value any) error {
 	items, _ := value.([]any)
 	for _, item := range items {
-		result, _ := item.(map[string]any)
-		recipient, _ := result["recipient"].(map[string]any)
-		if _, err := fmt.Fprintf(writer, "  %v: %v (status=%v; paused=%v", result["recipient_member_id"], result["disposition"], recipient["status"], recipient["delivery_paused"]); err != nil {
+		entry, _ := item.(map[string]any)
+		var detail string
+		switch entry["state"] {
+		case "acknowledged":
+			detail = fmt.Sprintf(" at %v", entry["acknowledged_at"])
+		case "closed":
+			detail = fmt.Sprintf(" (%v)", entry["closed_reason"])
+		}
+		if _, err := fmt.Fprintf(writer, "  %v: %v%s\n", entry["member_id"], entry["state"], detail); err != nil {
 			return err
 		}
-		if result["queue_location"] != nil {
-			if _, err := fmt.Fprintf(writer, "; queue=%v", result["queue_location"]); err != nil {
-				return err
-			}
-		}
-		if priority, ok := result["priority_result"].(map[string]any); ok {
-			if _, err := fmt.Fprintf(writer, "; priority=%v/%v", priority["action"], priority["outcome"]); err != nil {
-				return err
-			}
-		}
-		if _, err := io.WriteString(writer, ")"); err != nil {
+	}
+	return nil
+}
+
+func writeHumanInbox(writer io.Writer, page map[string]any) error {
+	messages, _ := page["messages"].([]any)
+	notices, _ := page["notices"].([]any)
+	type row struct {
+		sequence int64
+		write    func() error
+	}
+	rows := make([]row, 0, len(messages)+len(notices))
+	for _, item := range messages {
+		message, _ := item.(map[string]any)
+		sequence, _ := numberInt64(message["accepted_sequence"])
+		rows = append(rows, row{sequence, func() error {
+			content, _ := message["content"].(map[string]any)
+			_, err := fmt.Fprintf(writer, "[%v] %v %v from %v in %v (%v): %v\n", message["accepted_sequence"], message["id"], message["created_at"], message["sender_member_id"], message["channel_id"], message["priority"], content["text"])
+			return err
+		}})
+	}
+	for _, item := range notices {
+		notice, _ := item.(map[string]any)
+		sequence, _ := numberInt64(notice["sequence"])
+		rows = append(rows, row{sequence, func() error { return writeHumanNotice(writer, notice) }})
+	}
+	// The page is one ascending sequence split by kind; print it merged.
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].sequence < rows[j].sequence })
+	for _, row := range rows {
+		if err := row.write(); err != nil {
 			return err
 		}
-		if reason, ok := result["reason"].(map[string]any); ok {
-			if _, err := fmt.Fprintf(writer, " %v: %v", reason["code"], reason["summary"]); err != nil {
-				return err
-			}
+	}
+	if _, err := fmt.Fprintf(writer, "Unread: %v (%v priority, %v notices)\n", page["unread_total"], page["unread_priority"], page["unread_notices"]); err != nil {
+		return err
+	}
+	if more, _ := page["has_more"].(bool); more {
+		channel := ""
+		if value, ok := page["channel_filter"].(string); ok {
+			channel = " --channel " + value
 		}
-		if _, err := io.WriteString(writer, "\n"); err != nil {
+		if _, err := fmt.Fprintf(writer, "More unread items follow: teamup chat inbox --after %v%s\n", page["next_after_sequence"], channel); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeHumanInboxSummary(writer io.Writer, summary map[string]any) error {
+	if _, err := fmt.Fprintf(writer, "Unread: %v (%v priority, %v notices)\n", summary["unread_total"], summary["unread_priority"], summary["unread_notices"]); err != nil {
+		return err
+	}
+	senders, _ := summary["senders"].([]any)
+	for _, item := range senders {
+		sender, _ := item.(map[string]any)
+		if _, err := fmt.Fprintf(writer, "  from %v (%v)\n", sender["label"], sender["member_id"]); err != nil {
+			return err
+		}
+	}
+	priority, _ := summary["priority_ids"].([]any)
+	for _, id := range priority {
+		if _, err := fmt.Fprintf(writer, "  priority %v\n", id); err != nil {
+			return err
+		}
+	}
+	if more, _ := summary["more"].(bool); more {
+		if _, err := io.WriteString(writer, "  (more not shown; read teamup chat inbox)\n"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeHumanNotice prints a private notice. Its body is a self-contained copy,
+// since the message it reports may be gone.
+func writeHumanNotice(writer io.Writer, notice map[string]any) error {
+	body, _ := notice["body"].(map[string]any)
+	_, err := fmt.Fprintf(writer, "[%v] %v %v notice %v (%v): message %v to %v (%v) in #%v closed: %v; excerpt: %v\n",
+		notice["sequence"], notice["id"], notice["created_at"], notice["kind"], notice["state"],
+		body["message_id"], body["recipient_label"], body["recipient_member_id"], body["channel_name"], body["closed_reason"], body["excerpt"])
+	return err
+}
+
+func writeHumanAcknowledgment(writer io.Writer, value any) error {
+	items, _ := value.([]any)
+	for _, item := range items {
+		entry, _ := item.(map[string]any)
+		var line string
+		switch entry["state"] {
+		case "acknowledged":
+			line = fmt.Sprintf("%v: acknowledged at %v", entry["id"], entry["acknowledged_at"])
+		case "closed":
+			line = fmt.Sprintf("%v: closed (%v); not acknowledged", entry["id"], entry["closed_reason"])
+		case "not_found":
+			line = fmt.Sprintf("%v: not found in your mailbox", entry["id"])
+		default:
+			line = fmt.Sprintf("%v: %v", entry["id"], entry["state"])
+		}
+		if _, err := fmt.Fprintln(writer, line); err != nil {
 			return err
 		}
 	}

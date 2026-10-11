@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/identity"
 )
 
 const (
@@ -97,7 +99,7 @@ func runChat(args []string, _ Environment, stdin io.Reader, stdout, stderr io.Wr
 
 func parseChat(args []string) (chatOptions, error) {
 	if len(args) == 0 {
-		return chatOptions{}, errors.New("usage: teamup chat members|channels|delete-channel|snapshot|history|inbox|show|acknowledge|send|deliveries|delivery|redeliver|clear-queue|dismiss|settings|watch")
+		return chatOptions{}, errors.New("usage: teamup chat members|channels|delete-channel|snapshot|history|inbox|show|acknowledge|send|dismiss|settings|watch")
 	}
 	result := chatOptions{command: args[0], values: make(map[string][]string)}
 	positional := make([]string, 0, 1)
@@ -115,7 +117,7 @@ func parseChat(args []string) (chatOptions, error) {
 			continue
 		}
 		name := strings.TrimPrefix(argument, "--")
-		if name == "yes" || name == "delete-native-session" {
+		if name == "yes" || name == "delete-native-session" || name == "summary" {
 			result.values[name] = append(result.values[name], "true")
 			continue
 		}
@@ -177,37 +179,29 @@ func validateChatOptions(options chatOptions) error {
 		if len(options.args) != 0 {
 			return errors.New("teamup chat inbox accepts no positional arguments")
 		}
-		if err := allowed("after", "at-or-before", "limit"); err != nil {
+		if one(options, "summary") != "" {
+			if len(options.values) != 1 {
+				return errors.New("--summary accepts no other options")
+			}
+			return nil
+		}
+		if err := allowed("after", "channel", "limit"); err != nil {
 			return err
 		}
 		return validateCursorOptions(options)
-	case "show", "acknowledge":
-		if len(options.args) != 1 {
-			return fmt.Errorf("usage: teamup chat %s MESSAGE [--json]", options.command)
+	case "show":
+		if len(options.args) != 1 || !validMailboxID(options.args[0]) {
+			return errors.New("usage: teamup chat show msg_ID|ntc_ID [--json]")
 		}
 		return allowed()
-	case "deliveries":
-		if len(options.args) != 0 {
-			return errors.New("teamup chat deliveries accepts no positional arguments")
+	case "acknowledge":
+		if len(options.args) < 1 || len(options.args) > maxAcknowledgeIDs {
+			return fmt.Errorf("usage: teamup chat acknowledge ID [ID...] [--json] (1 to %d msg_ or ntc_ IDs)", maxAcknowledgeIDs)
 		}
-		if err := allowed("message", "recipient", "state", "after-creation", "limit"); err != nil {
-			return err
-		}
-		for _, name := range []string{"after-creation", "limit"} {
-			if value := one(options, name); value != "" {
-				parsed, err := strconv.ParseInt(value, 10, 64)
-				if err != nil || parsed < 0 || name == "limit" && (parsed < 1 || parsed > 100) {
-					return fmt.Errorf("invalid --%s", name)
-				}
+		for _, id := range options.args {
+			if !validMailboxID(id) {
+				return fmt.Errorf("acknowledge accepts only msg_ or ntc_ IDs, not %q", id)
 			}
-		}
-		if state := one(options, "state"); state != "" && !validCLIDeliveryState(state) {
-			return errors.New("invalid --state")
-		}
-		return nil
-	case "delivery":
-		if len(options.args) != 1 {
-			return errors.New("usage: teamup chat delivery DELIVERY [--json]")
 		}
 		return allowed()
 	case "send":
@@ -223,22 +217,6 @@ func validateChatOptions(options chatOptions) error {
 		format := one(options, "format")
 		if format != "" && format != "text/plain" && format != "text/markdown" {
 			return errors.New("--format must be text/plain or text/markdown")
-		}
-		if err := validateChatPriority(options); err != nil {
-			return err
-		}
-		if key := one(options, "idempotency-key"); key != "" && !validCLIIdempotencyKey(key) {
-			return errors.New("invalid --idempotency-key")
-		}
-	case "redeliver":
-		if len(options.args) != 1 {
-			return errors.New("usage: teamup chat redeliver MESSAGE --recipient ID --predecessor DELIVERY [--priority normal|priority] [--idempotency-key KEY] [--json]")
-		}
-		if err := allowed("recipient", "predecessor", "priority", "idempotency-key"); err != nil {
-			return err
-		}
-		if one(options, "recipient") == "" || one(options, "predecessor") == "" {
-			return errors.New("redeliver requires --recipient and --predecessor")
 		}
 		if err := validateChatPriority(options); err != nil {
 			return err
@@ -269,19 +247,6 @@ func validateChatOptions(options chatOptions) error {
 		if value := one(options, "allow-dismissed-rejoin"); value != "" && value != "on" && value != "off" {
 			return errors.New("--allow-dismissed-rejoin must be on or off")
 		}
-	case "clear-queue":
-		if len(options.args) != 0 {
-			return errors.New("usage: teamup chat clear-queue [--recipient ID] [--yes] [--idempotency-key KEY] [--json]")
-		}
-		if err := allowed("recipient", "yes", "idempotency-key"); err != nil {
-			return err
-		}
-		if options.json && one(options, "yes") == "" {
-			return errors.New("--json queue clearing requires --yes")
-		}
-		if key := one(options, "idempotency-key"); key != "" && !validCLIIdempotencyKey(key) {
-			return errors.New("invalid --idempotency-key")
-		}
 	case "watch":
 		if len(options.args) != 0 {
 			return errors.New("teamup chat watch accepts no positional arguments")
@@ -308,13 +273,16 @@ func validateChatPriority(options chatOptions) error {
 	return nil
 }
 
-func validCLIDeliveryState(value string) bool {
-	switch value {
-	case "pending", "executing", "succeeded", "failed", "outcome_unknown", "cancelled":
-		return true
-	default:
-		return false
-	}
+// maxAcknowledgeIDs is the API's pagination maximum, the most IDs one
+// acknowledgment accepts.
+const maxAcknowledgeIDs = 100
+
+// validMailboxID reports a well-formed message or notice ID: the two kinds a
+// mailbox holds. The server decides whether it exists and is the caller's;
+// checking the shape first keeps one malformed ID from failing the whole
+// acknowledgment after the request is sent.
+func validMailboxID(value string) bool {
+	return identity.Validate(value, "msg") == nil || identity.Validate(value, "ntc") == nil
 }
 
 func validateCursorOptions(options chatOptions) error {

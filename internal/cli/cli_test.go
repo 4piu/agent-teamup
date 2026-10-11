@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -51,8 +50,6 @@ func TestChatOptionGrammar(t *testing.T) {
 		{"watch", "--at-or-before", "1"},
 		{"send", "--channel", "x", "--to", "y", "--text", "a", "--delivery-method", "fixture/queue"},
 		{"send", "--channel", "x", "--to", "y", "--text-file", "-", "--delivery-method", "fixture/queue", "--contract-version", "1", "--delivery-arguments-file", "-"},
-		{"redeliver", "msg_x", "--recipient", "mem_x", "--predecessor", "del_x", "--delivery-method", "fixture/queue", "--contract-version", "0", "--delivery-arguments", "{}"},
-		{"redeliver", "msg_x", "--recipient", "mem_x", "--predecessor", "del_x", "--delivery-method", "fixture/queue", "--contract-version", "1", "--delivery-arguments", "{}", "--delivery-arguments-file", "args.json"},
 		{"delete-channel"},
 		{"delete-channel", "chn_x", "--json"},
 		{"delete-channel", "chn_x", "--unknown"},
@@ -62,12 +59,11 @@ func TestChatOptionGrammar(t *testing.T) {
 		}
 	}
 	for _, arguments := range [][]string{
-		{"deliveries", "--message", "msg_x", "--recipient", "mem_x", "--state", "failed", "--after-creation", "0", "--limit", "100", "--json"},
-		{"delivery", "del_x", "--json"},
+		{"inbox", "--after", "7", "--channel", "chn_x", "--limit", "100", "--json"},
+		{"acknowledge", testMessageID, testNoticeID, "--json"},
+		{"show", testNoticeID},
 		{"send", "--channel", "chn_x", "--to", "mem_x", "--text", "hello", "--priority", "priority"},
 		{"send"},
-		{"redeliver", "msg_x", "--recipient", "mem_x", "--predecessor", "del_x", "--priority", "normal"},
-		{"clear-queue", "--recipient", "mem_x", "--yes", "--json"},
 		{"delete-channel", "chn_x"},
 		{"delete-channel", "chn_x", "--yes", "--json"},
 	} {
@@ -207,7 +203,6 @@ func TestRemovedSenderDeliveryOptionsAreRejected(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"send"}, {"send", "--channel", "chn_x", "--text", "hello"},
-		{"clear-queue"}, {"clear-queue", "--recipient", "mem_x"},
 	} {
 		options, err := parseChat(args)
 		if err != nil {
@@ -216,109 +211,6 @@ func TestRemovedSenderDeliveryOptionsAreRejected(t *testing.T) {
 		if err := requireChatInputs(options); err == nil {
 			t.Fatalf("missing non-interactive input accepted: %v", args)
 		}
-	}
-}
-
-func TestDeliveryClientURLRetryAndRequestShape(t *testing.T) {
-	transport := &deliveryRecordingTransport{responses: []string{
-		`{"deliveries":[],"through_creation_sequence":0,"next_after_creation_sequence":null}`,
-	}}
-	client := &chatAPIClient{http: &http.Client{Transport: transport}}
-	options, err := parseChat([]string{"deliveries", "--message", "msg_a/b", "--recipient", "mem_x", "--state", "failed", "--after-creation", "7", "--limit", "8"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := client.deliveries(context.Background(), options, chatSession{Handle: "secret"}); err != nil {
-		t.Fatal(err)
-	}
-	parsed, err := url.Parse(transport.paths[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	query := parsed.Query()
-	if parsed.Path != "/v1/deliveries" || query.Get("message_id") != "msg_a/b" ||
-		query.Get("recipient_member_id") != "mem_x" || query.Get("state") != "failed" ||
-		query.Get("after_creation_sequence") != "7" || query.Get("limit") != "8" {
-		t.Fatalf("delivery list URL=%s", transport.paths[0])
-	}
-
-	transport = &deliveryRecordingTransport{failFirst: true, responses: []string{
-		`{"delivery":{"id":"del_x","priority":"priority","state":"pending","revision":1,"recipient_member_id":"mem_x"},"idempotency_replayed":true}`,
-	}}
-	client = &chatAPIClient{http: &http.Client{Transport: transport}}
-	redeliver, err := parseChat([]string{"redeliver", "msg_a/b", "--recipient", "mem_x", "--predecessor", "del_x",
-		"--priority", "priority"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := client.redeliver(context.Background(), redeliver, chatSession{Handle: "secret"}, strings.NewReader(""))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(transport.keys) != 2 || transport.keys[0] == "" || transport.keys[0] != transport.keys[1] ||
-		result["idempotency_key"] != transport.keys[0] || transport.paths[1] != "/v1/messages/msg_a%2Fb/deliveries" ||
-		!bytes.Contains(transport.bodies[1], []byte(`"priority":"priority"`)) || bytes.Contains(transport.bodies[1], []byte(`"method"`)) {
-		t.Fatalf("redelivery calls=%d keys=%v paths=%v bodies=%s result=%#v",
-			transport.calls, transport.keys, transport.paths, transport.bodies, result)
-	}
-}
-
-type deliveryRecordingTransport struct {
-	calls     int
-	failFirst bool
-	responses []string
-	paths     []string
-	keys      []string
-	bodies    [][]byte
-}
-
-func (transport *deliveryRecordingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	transport.calls++
-	transport.paths = append(transport.paths, request.URL.RequestURI())
-	transport.keys = append(transport.keys, request.Header.Get("Idempotency-Key"))
-	if request.Body != nil {
-		body, _ := io.ReadAll(request.Body)
-		transport.bodies = append(transport.bodies, body)
-	} else {
-		transport.bodies = append(transport.bodies, nil)
-	}
-	if transport.failFirst && transport.calls == 1 {
-		return nil, errors.New("simulated transport loss")
-	}
-	responseIndex := transport.calls - 1
-	if transport.failFirst {
-		responseIndex--
-	}
-	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header),
-		Body: io.NopCloser(strings.NewReader(transport.responses[responseIndex]))}, nil
-}
-
-func TestDeliveryHumanAndJSONOutput(t *testing.T) {
-	delivery := map[string]any{"id": "del_x", "priority": "normal",
-		"state": "failed", "revision": json.Number("3"), "recipient_member_id": "mem_x", "reason": map[string]any{"code": "no_effect", "summary": "Not accepted"}}
-	var human bytes.Buffer
-	if err := writeChatOutput(&human, "delivery", delivery, false); err != nil ||
-		!strings.Contains(human.String(), "priority=normal state=failed") || !strings.Contains(human.String(), "reason=no_effect: Not accepted") {
-		t.Fatalf("human delivery=%q err=%v", human.String(), err)
-	}
-	human.Reset()
-	send := map[string]any{"message": map[string]any{"id": "msg_x", "accepted_sequence": json.Number("7")},
-		"idempotency_key": "key", "recipient_results": []any{map[string]any{
-			"delivery_id": "del_x", "queue_location": "teamup", "disposition": "queued", "recipient_member_id": "mem_x",
-			"recipient": map[string]any{"status": "offline", "delivery_paused": true},
-		}}}
-	if err := writeChatOutput(&human, "send", send, false); err != nil ||
-		!strings.Contains(human.String(), "mem_x: queued (status=offline; paused=true; queue=teamup)") {
-		t.Fatalf("human send=%q err=%v", human.String(), err)
-	}
-	human.Reset()
-	send["recipient_results"] = []any{map[string]any{"recipient_member_id": "mem_h", "disposition": "inbox", "recipient": map[string]any{"status": "offline", "delivery_paused": false}}}
-	if err := writeChatOutput(&human, "send", send, false); err != nil || !strings.Contains(human.String(), "mem_h: inbox") {
-		t.Fatalf("inbox-only send=%q err=%v", human.String(), err)
-	}
-	var jsonOutput bytes.Buffer
-	if err := writeChatOutput(&jsonOutput, "delivery", delivery, true); err != nil || strings.Count(strings.TrimSpace(jsonOutput.String()), "\n") != 0 {
-		t.Fatalf("JSON output=%q err=%v", jsonOutput.String(), err)
 	}
 }
 
@@ -338,11 +230,11 @@ func TestFiniteChatAlwaysClosesAndCleanupFailureDoesNotHideSuccess(t *testing.T)
 	t.Run("successful result survives close failure", func(t *testing.T) {
 		transport := &sequenceTransport{steps: []transportStep{
 			{status: http.StatusCreated, body: `{"session_handle":"secret","session":{"expires_at":"2030-01-01T00:00:00Z"}}`},
-			{status: http.StatusOK, body: `{"id":"del_x","method_id":"fixture/queue","contract_version":1,"state":"pending","revision":1,"recipient_member_id":"mem_x"}`},
+			{status: http.StatusOK, body: `{"id":"` + testMessageID + `","accepted_sequence":1,"read_state":[{"member_id":"mem_x","state":"unread"}]}`},
 			{status: http.StatusInternalServerError, body: `{"error":{"code":"storage_unavailable","message":"close failed","details":{}}}`},
 		}}
 		client := &chatAPIClient{http: &http.Client{Transport: transport}}
-		options, err := parseChat([]string{"delivery", "del_x", "--json"})
+		options, err := parseChat([]string{"show", testMessageID, "--json"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -350,7 +242,7 @@ func TestFiniteChatAlwaysClosesAndCleanupFailureDoesNotHideSuccess(t *testing.T)
 		if err := runFiniteChatWithClient(context.Background(), client, options, strings.NewReader(""), &output); err != nil {
 			t.Fatalf("close failure hid success: %v", err)
 		}
-		if transport.calls != 3 || !json.Valid(output.Bytes()) || !bytes.Contains(output.Bytes(), []byte(`"id":"del_x"`)) {
+		if transport.calls != 3 || !json.Valid(output.Bytes()) || !bytes.Contains(output.Bytes(), []byte(`"id":"`+testMessageID+`"`)) {
 			t.Fatalf("calls=%d output=%q", transport.calls, output.String())
 		}
 	})
@@ -362,12 +254,12 @@ func TestFiniteChatAlwaysClosesAndCleanupFailureDoesNotHideSuccess(t *testing.T)
 			{status: http.StatusNoContent},
 		}}
 		client := &chatAPIClient{http: &http.Client{Transport: transport}}
-		options, err := parseChat([]string{"delivery", "del_missing", "--json"})
+		options, err := parseChat([]string{"show", testOtherMessageID, "--json"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := runFiniteChatWithClient(context.Background(), client, options, strings.NewReader(""), io.Discard); err == nil {
-			t.Fatal("missing delivery unexpectedly succeeded")
+			t.Fatal("missing message unexpectedly succeeded")
 		}
 		if transport.calls != 3 || transport.paths[2] != "/v1/session" || transport.methods[2] != http.MethodDelete {
 			t.Fatalf("cleanup calls=%d methods=%v paths=%v", transport.calls, transport.methods, transport.paths)
@@ -589,9 +481,10 @@ func TestContextualHelp(t *testing.T) {
 			wantCode: ExitOK,
 		},
 		{
-			args:     []string{"help", "chat", "send"},
-			want:     []string{"teamup chat send", "--priority normal|priority", "Offline and paused"},
-			wantCode: ExitOK,
+			args:      []string{"help", "chat", "send"},
+			want:      []string{"teamup chat send", "--priority normal|priority", "lands unread in each recipient's mailbox"},
+			doNotWant: []string{"delivery results", "queue"},
+			wantCode:  ExitOK,
 		},
 		{
 			args:       []string{"help", "missing"},

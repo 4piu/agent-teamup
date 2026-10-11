@@ -207,10 +207,6 @@ released. Successful cleanup returns the same worker to `paused`, ready for
 explicit Resume. If cleanup cannot be proved, inspect the worker rather than
 starting a replacement conversation.
 
-`teamup chat clear-queue --recipient MEMBER_ID` discards Teamup-held pending
-input after confirmation while preserving room history; executing and
-native-accepted input are not retracted.
-
 Managed release blocks further native input before stopping a controller. If
 Copilot or OpenCode cannot finish draining admitted work, release fails and
 retains the controller; input may remain blocked. Inspect its state and retry

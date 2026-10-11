@@ -55,7 +55,7 @@ func TestSendUsesRequestBoundAndOriginalReplayBody(t *testing.T) {
 		if len(message) != 4 || message["priority"] != "priority" {
 			t.Errorf("request=%s", body)
 		}
-		return chatTestResponse(`{"message":{"id":"msg_x"},"recipient_results":[{"recipient_member_id":"mem_x","disposition":"queued","queue_location":"teamup","recipient":{"status":"offline","delivery_paused":false}}],"idempotency_replayed":true}`), nil
+		return chatTestResponse(`{"message":{"id":"msg_x","read_state":[{"member_id":"mem_x","state":"unread"},{"member_id":"mem_h","state":"unread"}]},"idempotency_replayed":true}`), nil
 	})}}
 	result, err := client.send(context.Background(), options, chatSession{Handle: "private"}, strings.NewReader(""))
 	if err != nil || requests != 2 || result["idempotency_key"] != "original-key" {
@@ -122,36 +122,7 @@ func TestGuidedChatRetainsTextAfterBufferedChoices(t *testing.T) {
 	}
 }
 
-func TestClearQueueConfirmationReplayAndExcludedExecutingOutput(t *testing.T) {
-	options, _ := parseChat([]string{"clear-queue", "--recipient", "mem_x", "--idempotency-key", "clear-original"})
-	calls := 0
-	client := &chatAPIClient{http: &http.Client{Transport: chatTestTransport(func(request *http.Request) (*http.Response, error) {
-		calls++
-		if request.Method != http.MethodPost || request.URL.Path != "/v1/members/mem_x/queue:clear" || request.Header.Get("Idempotency-Key") != "clear-original" {
-			t.Errorf("request=%s %s key=%s", request.Method, request.URL.Path, request.Header.Get("Idempotency-Key"))
-		}
-		if calls == 1 {
-			return nil, errors.New("lost clear response")
-		}
-		return chatTestResponse(`{"member_id":"mem_x","cancelled_count":2,"cancelled_delivery_ids":["del_1","del_2"],"excluded_executing_count":1,"idempotency_replayed":true}`), nil
-	})}}
-	if _, err := client.clearQueue(context.Background(), options, chatSession{Handle: "private"}, strings.NewReader("no\n"), io.Discard); err == nil || calls != 0 {
-		t.Fatalf("declined clear reached API: calls=%d err=%v", calls, err)
-	}
-	result, err := client.clearQueue(context.Background(), options, chatSession{Handle: "private"}, strings.NewReader("yes\n"), io.Discard)
-	if err != nil || calls != 2 {
-		t.Fatalf("clear calls=%d err=%v", calls, err)
-	}
-	var human bytes.Buffer
-	if err := writeChatOutput(&human, "clear-queue", result, false); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(human.String(), "Cleared 2 pending deliveries") || !strings.Contains(human.String(), "excluded 1 executing") || !strings.Contains(human.String(), "History and native-accepted input are preserved") {
-		t.Fatalf("clear output=%s", human.String())
-	}
-}
-
-func TestCanonicalRosterAndPriorityReceiptHumanOutput(t *testing.T) {
+func TestCanonicalRosterHumanOutput(t *testing.T) {
 	var output bytes.Buffer
 	member := map[string]any{"id": "mem_x", "kind": "agent", "membership": "active", "display_name": "Worker", "status": "busy", "delivery_paused": true, "control_mode": "managed", "reason": map[string]any{"code": "quota", "summary": "Usage limit"}}
 	if err := writeChatOutput(&output, "members", map[string]any{"members": []any{member}}, false); err != nil {
@@ -169,14 +140,5 @@ func TestCanonicalRosterAndPriorityReceiptHumanOutput(t *testing.T) {
 	}
 	if strings.Contains(output.String(), "control=") || strings.Contains(output.String(), "<nil>") {
 		t.Errorf("human roster row shows agent-only control: %s", output.String())
-	}
-	output.Reset()
-	if err := writeHumanRecipientResults(&output, []any{map[string]any{"recipient_member_id": "mem_x", "disposition": "queued", "queue_location": "teamup", "recipient": member, "priority_result": map[string]any{"action": "interrupt", "outcome": "applied"}, "reason": map[string]any{"code": "input_rejected", "summary": "Task cancelled; message retained"}}}); err != nil {
-		t.Fatal(err)
-	}
-	for _, expected := range []string{"mem_x: queued", "status=busy; paused=true; queue=teamup", "priority=interrupt/applied", "input_rejected: Task cancelled; message retained"} {
-		if !strings.Contains(output.String(), expected) {
-			t.Errorf("receipt omitted %s: %s", expected, output.String())
-		}
 	}
 }

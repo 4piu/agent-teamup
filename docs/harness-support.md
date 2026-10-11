@@ -95,8 +95,7 @@ non-interrupting steering first, then proven interruption or queueing. Native
 acceptance is not reading, task completion or a reply. An ambiguous outcome
 is not automatically resent. Offline and paused recipients retain durable
 input; a safe resume presents the whole timestamped backlog in order.
-`teamup chat clear-queue` discards only Teamup-held pending input, not history
-or input already accepted by the harness. See [quick team](quick-team.md).
+See [quick team](quick-team.md).
 
 ACP-based workers retain the original submitted task when a caller stops
 waiting. A cancellation request alone does not prove cancellation. Public

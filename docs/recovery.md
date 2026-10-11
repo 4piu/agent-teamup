@@ -51,16 +51,10 @@ delivery records survive restart. Presence starts offline and old client
 session handles become invalid. Retry a Teamup tool, or reload/resume a
 harness that has not reconnected. It should reconnect the same conversation.
 
-Offline/paused messages stay in the durable queue; safe resume presents the
-whole timestamped backlog in order. To discard only Teamup-held input:
-
-```sh
-teamup chat clear-queue --recipient MEMBER_ID
-```
-
-Confirm the action. It preserves history and cannot retract input already
-executing or accepted by a harness. Native queued acceptance is not proof
-that the recipient read or completed the message.
+Messages to an offline or paused member stay unread in its mailbox until it
+reads and acknowledges them. `teamup chat show MESSAGE_ID` reports each
+recipient's read state; acknowledgment is not proof that the recipient
+completed the message.
 
 ### Managed workers
 
@@ -152,8 +146,7 @@ verified recorded PID/start identity; a stale/mismatched process or responding
 server with conflicting room identity is never signalled.
 
 After native work may have begun, disconnection or forced shutdown cannot
-prove no effects: delivery becomes `outcome_unknown`, not `failed`. Existing
-message/recipient redelivery is forbidden after `outcome_unknown`; inspect
+prove no effects: delivery becomes `outcome_unknown`, not `failed`. Inspect
 the native result before choosing whether to send a new instruction.
 
 ## Diagnose connector bootstrap

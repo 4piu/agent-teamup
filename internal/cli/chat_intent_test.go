@@ -140,12 +140,12 @@ func TestWatchReconnectWaitsThroughAbsenceAfterRejectedSession(t *testing.T) {
 
 // Reading the room is never activity; only commands that change it are uses.
 func TestReadOnlyChatCommandsArePassive(t *testing.T) {
-	for _, command := range []string{"members", "channels", "snapshot", "history", "inbox", "show", "deliveries", "delivery", "settings"} {
+	for _, command := range []string{"members", "channels", "snapshot", "history", "inbox", "show", "settings"} {
 		if !readOnlyChat(chatOptions{command: command}) {
 			t.Errorf("%s is a use", command)
 		}
 	}
-	for _, command := range []string{"send", "acknowledge", "delete-channel", "redeliver", "clear-queue", "dismiss"} {
+	for _, command := range []string{"send", "acknowledge", "delete-channel", "dismiss"} {
 		if readOnlyChat(chatOptions{command: command}) {
 			t.Errorf("%s is passive", command)
 		}
@@ -153,5 +153,18 @@ func TestReadOnlyChatCommandsArePassive(t *testing.T) {
 	change := chatOptions{command: "settings", values: map[string][]string{"allow-dismissed-rejoin": {"on"}}}
 	if readOnlyChat(change) {
 		t.Error("a settings change is passive")
+	}
+}
+
+// An explicit acknowledge is a use, recorded by its use-intent bootstrap; the
+// acknowledgment POST itself is passive, a drain finalizer.
+func TestAcknowledgeSendsPassiveIntent(t *testing.T) {
+	socket, seen := chatIntentServer(t)
+	client := plainChatClient(socket, chatIntentUse)
+	// The fixture answers every request with a heartbeat document, which is
+	// no acknowledgment response; only the request's intent matters here.
+	_, _ = client.acknowledge(context.Background(), []string{"msg_x"}, chatSession{Handle: "h", MemberID: "mem_h"})
+	if got := <-seen; len(got) != 1 || got[0] != chatIntentPassive {
+		t.Fatalf("acknowledge intent = %v, want passive", got)
 	}
 }

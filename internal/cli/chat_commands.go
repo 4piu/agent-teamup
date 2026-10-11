@@ -20,10 +20,11 @@ import (
 
 // readOnlyChat reports whether a command only reads the room. Reading is not
 // activity: it never starts the server and never extends its idle time, so a
-// polling loop cannot keep an unused room alive.
+// polling loop cannot keep an unused room alive. Reading the inbox never
+// acknowledges anything either.
 func readOnlyChat(options chatOptions) bool {
 	switch options.command {
-	case "members", "channels", "snapshot", "history", "inbox", "show", "deliveries", "delivery":
+	case "members", "channels", "snapshot", "history", "inbox", "show":
 		return true
 	case "settings":
 		return one(options, "allow-dismissed-rejoin") == ""
@@ -31,8 +32,20 @@ func readOnlyChat(options chatOptions) bool {
 	return false
 }
 
+// attachedChat reports whether a command acts as the human member: its own
+// mailbox (inbox, acknowledge, a notice) or a message it sends.
+func attachedChat(options chatOptions) bool {
+	switch options.command {
+	case "inbox", "acknowledge", "send":
+		return true
+	case "show":
+		return strings.HasPrefix(options.args[0], "ntc_")
+	}
+	return false
+}
+
 func runFiniteChat(ctx context.Context, options chatOptions, stdin io.Reader, stdout io.Writer) error {
-	attached := options.command == "inbox" || options.command == "acknowledge" || options.command == "send"
+	attached := attachedChat(options)
 	acquire := ensureChatClient
 	if readOnlyChat(options) {
 		acquire = probeChatClient
@@ -46,7 +59,7 @@ func runFiniteChat(ctx context.Context, options chatOptions, stdin io.Reader, st
 }
 
 func runFiniteChatWithClient(ctx context.Context, client *chatAPIClient, options chatOptions, stdin io.Reader, stdout io.Writer) error {
-	attached := options.command == "inbox" || options.command == "acknowledge" || options.command == "send"
+	attached := attachedChat(options)
 	session, err := client.bootstrap(ctx, attached)
 	if err != nil {
 		return err
@@ -85,23 +98,15 @@ func runFiniteChatWithSession(ctx context.Context, client *chatAPIClient, option
 	case "snapshot":
 		output, err = client.getObject(ctx, "/v1/snapshot", session.Handle)
 	case "history":
-		output, err = client.history(ctx, options, session, false)
+		output, err = client.history(ctx, options, session)
 	case "inbox":
-		output, err = client.history(ctx, options, session, true)
+		output, err = client.inbox(ctx, options, session)
 	case "show":
-		output, err = client.getObject(ctx, "/v1/messages/"+url.PathEscape(options.args[0]), session.Handle)
+		output, err = client.show(ctx, options.args[0], session)
 	case "acknowledge":
-		output, err = client.acknowledge(ctx, options.args[0], session)
+		output, err = client.acknowledge(ctx, options.args, session)
 	case "send":
 		output, err = client.send(ctx, options, session, stdin)
-	case "deliveries":
-		output, err = client.deliveries(ctx, options, session)
-	case "delivery":
-		output, err = client.getObject(ctx, "/v1/deliveries/"+url.PathEscape(options.args[0]), session.Handle)
-	case "redeliver":
-		output, err = client.redeliver(ctx, options, session, stdin)
-	case "clear-queue":
-		output, err = client.clearQueue(ctx, options, session, stdin, stdout)
 	case "settings":
 		output, err = client.roomSettings(ctx, options, session)
 	case "dismiss":
@@ -163,7 +168,7 @@ func (client *chatAPIClient) deleteChannel(ctx context.Context, channelID string
 	return result, nil
 }
 
-func (client *chatAPIClient) history(ctx context.Context, options chatOptions, session chatSession, inbox bool) (map[string]any, error) {
+func (client *chatAPIClient) history(ctx context.Context, options chatOptions, session chatSession) (map[string]any, error) {
 	query := url.Values{}
 	if after := one(options, "after"); after != "" {
 		query.Set("after_sequence", after)
@@ -189,11 +194,60 @@ func (client *chatAPIClient) history(ctx context.Context, options chatOptions, s
 			query.Set(apiName, value)
 		}
 	}
-	path := "/v1/messages"
-	if inbox {
-		path = "/v1/members/" + url.PathEscape(session.MemberID) + "/inbox"
+	return client.getObject(ctx, "/v1/messages?"+query.Encode(), session.Handle)
+}
+
+// mailboxPath is the human member's own mailbox resource.
+func mailboxPath(session chatSession) (string, error) {
+	if session.MemberID == "" {
+		return "", errors.New("the operator session has no human member, so it has no mailbox")
 	}
-	return client.getObject(ctx, path+"?"+query.Encode(), session.Handle)
+	return "/v1/members/" + url.PathEscape(session.MemberID), nil
+}
+
+// inbox reads one forward page of unread messages and notices, or with
+// --summary only the counts. Reading never acknowledges.
+func (client *chatAPIClient) inbox(ctx context.Context, options chatOptions, session chatSession) (map[string]any, error) {
+	base, err := mailboxPath(session)
+	if err != nil {
+		return nil, err
+	}
+	if one(options, "summary") != "" {
+		return client.getObject(ctx, base+"/inbox/summary", session.Handle)
+	}
+	query := url.Values{}
+	for cliName, apiName := range map[string]string{"after": "after_sequence", "channel": "channel_id", "limit": "limit"} {
+		if value := one(options, cliName); value != "" {
+			query.Set(apiName, value)
+		}
+	}
+	path := base + "/inbox"
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	result, err := client.getObject(ctx, path, session.Handle)
+	if err != nil {
+		return nil, err
+	}
+	// The text continuation hint repeats the channel filter; JSON output is
+	// the server page unchanged.
+	if channel := one(options, "channel"); channel != "" && !options.json {
+		result["channel_filter"] = channel
+	}
+	return result, nil
+}
+
+// show reads a message, with each recipient's read state, or one of the
+// human's own notices.
+func (client *chatAPIClient) show(ctx context.Context, id string, session chatSession) (map[string]any, error) {
+	if !strings.HasPrefix(id, "ntc_") {
+		return client.getObject(ctx, "/v1/messages/"+url.PathEscape(id), session.Handle)
+	}
+	base, err := mailboxPath(session)
+	if err != nil {
+		return nil, err
+	}
+	return client.getObject(ctx, base+"/notices/"+url.PathEscape(id), session.Handle)
 }
 
 func numberInt64(value any) (int64, bool) {
@@ -224,39 +278,39 @@ func decodeJSONObject(data []byte, target *map[string]any) error {
 	return nil
 }
 
-func (client *chatAPIClient) acknowledge(ctx context.Context, messageID string, session chatSession) (map[string]any, error) {
-	message, err := client.getObject(ctx, "/v1/messages/"+url.PathEscape(messageID), session.Handle)
+// acknowledge marks the human's own unread items read. The command is a use,
+// recorded by its use-intent session bootstrap; the acknowledgment itself is
+// a passive drain finalizer, so it is accepted while the server drains.
+func (client *chatAPIClient) acknowledge(ctx context.Context, ids []string, session chatSession) (map[string]any, error) {
+	base, err := mailboxPath(session)
 	if err != nil {
 		return nil, err
 	}
-	recipients, ok := message["recipient_member_ids"].([]any)
-	if !ok {
-		return nil, errors.New("local API returned an invalid message recipient snapshot")
+	body, err := json.Marshal(map[string][]string{"ids": ids})
+	if err != nil {
+		return nil, errors.New("could not encode the acknowledgment request")
 	}
-	recipient := false
-	for _, candidate := range recipients {
-		if candidate == session.MemberID {
-			recipient = true
+	// A repeated acknowledgment keeps the first time, so a lost response is
+	// safely retried once.
+	var data []byte
+	for attempt := 0; attempt < 2; attempt++ {
+		data, _, err = client.request(ctx, http.MethodPost, base+"/inbox:acknowledge", body, session.Handle,
+			map[string]string{chatIntentHeader: chatIntentPassive})
+		if !errors.Is(err, errLocalAPITransport) {
 			break
 		}
 	}
-	if !recipient {
-		return nil, &cliAPIError{Status: http.StatusForbidden, Code: "not_a_recipient", Message: "the attached human is not a recipient of this message"}
-	}
-	sequence, ok := numberInt64(message["accepted_sequence"])
-	if !ok {
-		return nil, errors.New("local API returned an invalid message sequence")
-	}
-	body, _ := json.Marshal(map[string]int64{"through_sequence": sequence})
-	data, _, err := client.request(ctx, http.MethodPut, "/v1/members/"+url.PathEscape(session.MemberID)+"/inbox-cursor", body, session.Handle, nil)
 	if err != nil {
 		return nil, err
 	}
-	cursor := make(map[string]any)
-	if err := decodeJSONObject(data, &cursor); err != nil {
-		return nil, errors.New("local API returned invalid cursor JSON")
+	result := make(map[string]any)
+	if err := decodeJSONObject(data, &result); err != nil {
+		return nil, errors.New("local API returned invalid acknowledgment JSON")
 	}
-	return map[string]any{"message": message, "through_sequence": cursor["through_sequence"]}, nil
+	if _, ok := result["items"].([]any); !ok {
+		return nil, errors.New("local API returned an invalid acknowledgment response")
+	}
+	return result, nil
 }
 
 func (client *chatAPIClient) send(ctx context.Context, options chatOptions, session chatSession, stdin io.Reader) (map[string]any, error) {
@@ -303,60 +357,6 @@ func (client *chatAPIClient) send(ctx context.Context, options chatOptions, sess
 	result := make(map[string]any)
 	if err := decodeJSONObject(data, &result); err != nil {
 		return nil, errors.New("local API returned invalid message JSON")
-	}
-	result["idempotency_key"] = key
-	return result, nil
-}
-
-func (client *chatAPIClient) deliveries(ctx context.Context, options chatOptions, session chatSession) (map[string]any, error) {
-	query := url.Values{}
-	for cliName, apiName := range map[string]string{
-		"message": "message_id", "recipient": "recipient_member_id", "state": "state",
-		"after-creation": "after_creation_sequence", "limit": "limit",
-	} {
-		if value := one(options, cliName); value != "" {
-			query.Set(apiName, value)
-		}
-	}
-	path := "/v1/deliveries"
-	if encoded := query.Encode(); encoded != "" {
-		path += "?" + encoded
-	}
-	return client.getObject(ctx, path, session.Handle)
-}
-
-func (client *chatAPIClient) redeliver(ctx context.Context, options chatOptions, session chatSession, _ io.Reader) (map[string]any, error) {
-	var err error
-	key := one(options, "idempotency-key")
-	if key == "" {
-		key, err = newCLIIdempotencyKey()
-		if err != nil {
-			return nil, errors.New("could not generate an idempotency key")
-		}
-	}
-	body, err := json.Marshal(map[string]any{
-		"recipient_member_id":     one(options, "recipient"),
-		"predecessor_delivery_id": one(options, "predecessor"),
-		"priority":                defaultPriority(options),
-	})
-	if err != nil {
-		return nil, errors.New("could not encode the redelivery request")
-	}
-	var data []byte
-	path := "/v1/messages/" + url.PathEscape(options.args[0]) + "/deliveries"
-	for attempt := 0; attempt < 2; attempt++ {
-		data, _, err = client.request(ctx, http.MethodPost, path, body, session.Handle,
-			map[string]string{"Idempotency-Key": key})
-		if !errors.Is(err, errLocalAPITransport) {
-			break
-		}
-	}
-	if err != nil {
-		return nil, chatMutationError("redeliver", key, err)
-	}
-	result := make(map[string]any)
-	if err := decodeJSONObject(data, &result); err != nil {
-		return nil, errors.New("local API returned invalid redelivery JSON")
 	}
 	result["idempotency_key"] = key
 	return result, nil

@@ -35,7 +35,7 @@ configuration. Only use starts the server: an agent's Teamup tool call, a human
 chat command that changes the room (such as `send`, `acknowledge` or `dismiss`),
 a Web UI action or `teamup server ensure`. A connector's heartbeat, status report
 or event stream never starts it, and neither does reading the room. `teamup chat
-members`, `channels`, `snapshot`, `history`, `inbox`, `show`, `deliveries` and
+members`, `channels`, `snapshot`, `history`, `inbox`, `show` and
 `settings` without a change report that the server is not running, and they do
 not keep an idle server up. The server stops itself once
 nothing has used it for `idle_timeout_ms` (10 minutes by default), unless work
@@ -261,9 +261,9 @@ through their connector tools.
 
 Messages name a channel and explicit recipients. The channel organizes
 role/topic context; it is not an access boundary. Every room member can read
-all room history. Normal is the default priority. Native routing is chosen
-automatically for each recipient; offline or paused agents retain a durable
-Teamup queue entry.
+all room history. Normal is the default priority. Each recipient gets the
+message unread in its mailbox; offline or paused agents find it there when
+they return.
 
 Send a message to the human owner or another human recipient:
 
@@ -293,13 +293,14 @@ To request priority handling, add `--priority priority`:
   --priority priority
 ```
 
-Both commands use the same automatic routing regardless of harness. Priority
-routing may continue from steering to interruption or queueing only when the
-prior route is known to have had no input effect. If the result is ambiguous,
-Teamup reports `outcome_unknown` and does not fall back or resend. A send waits
-for bounded delivery results, not task completion or a reply.
+A send returns as soon as the message is stored. It prints the message ID and
+each recipient's read state, `unread` at first; it never waits for reading,
+task completion or a reply. Connected agents are woken to read their mailbox,
+and a priority message wakes them with a priority hint. If the response is
+lost, retry the identical command with the `--idempotency-key` it printed:
+the same key and content return the same message.
 
-Read history, your inbox, or live room events with:
+Read history, your unread mail, or live room events with:
 
 ```sh
 ./scripts/dev.sh teamup chat history
@@ -307,12 +308,19 @@ Read history, your inbox, or live room events with:
 ./scripts/dev.sh teamup chat watch
 ```
 
-When a recipient is offline or paused, Teamup retains the message in its
-durable pending queue. On a safe resume, Teamup presents the whole timestamped
-backlog in original order. To discard Teamup-held pending input for one agent
-while preserving room history, use `teamup chat clear-queue --recipient ID`;
-the command asks for confirmation. It does not retract executing or
-native-accepted input.
+`inbox` lists your unread messages and private notices oldest first
+(`--channel ID` and `--limit N` narrow it; `--summary` prints only the
+counts). Reading never marks anything read. When more remain, it prints the
+`--after N` value to continue with. Mark items read explicitly by ID:
+
+```sh
+./scripts/dev.sh teamup chat acknowledge msg_REPLACE_WITH_MESSAGE_ID
+```
+
+`teamup chat show ID` shows a message with each recipient's read state
+(`unread`, `acknowledged`, or `closed` when the recipient was dismissed or the
+channel deleted), or one of your notices. A notice tells you privately that a
+message you sent was closed before its recipient read it.
 
 `watch` keeps the human client online until interrupted. Finite chat commands
 open a short-lived human session and close it after printing their result.
@@ -329,7 +337,7 @@ with `chat channels`, then run:
 
 Teamup asks you to type `yes`; scripts may use `--yes --json`. The Web UI also
 offers an owner-only Delete action with a warning. Deletion removes the channel
-and its local messages, deliveries, instruction, and cohort, but does not
+and its local messages, instruction, and cohort, but does not
 dismiss workers or erase messages already delivered to a coding agent or
 remote service. If an external send is still running, deletion may return
 `channel_busy` without removing the channel; try again after it settles.

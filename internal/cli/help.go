@@ -17,9 +17,9 @@ var chatHelp = map[string]helpCommand{
 	"delete-channel": {"teamup chat delete-channel CHANNEL [--yes] [--json]", "Permanently remove a non-global channel and its Teamup-local history. Without --yes, confirm by typing yes. Already delivered external messages cannot be recalled."},
 	"snapshot":       {"teamup chat snapshot [--json]", "Read a consistent room snapshot."},
 	"history":        {"teamup chat history [filters] [--json]", "Search durable room messages. Filters include --after, --at-or-before, --limit, --channel, --sender, --recipient, --reply-to, --priority normal|priority, --created-at-or-after, and --created-before."},
-	"inbox":          {"teamup chat inbox [--after N] [--at-or-before N] [--limit N] [--json]", "Read messages addressed to the current human member."},
-	"show":           {"teamup chat show MESSAGE [--json]", "Show one message and its durable metadata."},
-	"acknowledge":    {"teamup chat acknowledge MESSAGE [--json]", "Advance the current human member's acknowledgement through a message."},
+	"inbox":          {"teamup chat inbox [--after N] [--channel ID] [--limit N] [--json] | teamup chat inbox --summary [--json]", "Read the current human member's unread messages and private notices, oldest first. Reading never acknowledges. When more remain, continue with the printed --after value. --summary shows only the unread counts and senders."},
+	"show":           {"teamup chat show msg_ID|ntc_ID [--json]", "Show one message with each recipient's read state (unread, acknowledged or closed), or one of the current human member's private notices."},
+	"acknowledge":    {"teamup chat acknowledge ID [ID...] [--json]", "Mark the current human member's unread messages or notices (1 to 100 msg_ or ntc_ IDs) as read, and print each item's outcome: acknowledged, closed or not found. A repeat keeps the first acknowledgment time."},
 	"send": {"teamup chat send [--channel ID] [--to ID ...] [--text TEXT | --text-file PATH] [message options] [--json]", `Create one message with explicit recipients. In a terminal, missing channel, recipients, priority and text are guided with selectable choices. Otherwise provide channel, recipients and text explicitly. Use --text-file - to read text from stdin.
 
 Message options:
@@ -28,14 +28,10 @@ Message options:
   --reply-to MESSAGE
   --idempotency-key KEY
 
-Normal queues; priority tries steering first and otherwise best-effort interruption or queueing. Offline and paused recipients retain queued messages. Send waits for bounded delivery results, not task completion or a reply.`},
-	"deliveries":  {"teamup chat deliveries [--message ID] [--recipient ID] [--state STATE] [--after-creation N] [--limit N] [--json]", "List native-delivery records, optionally filtered by message, recipient, or state."},
-	"delivery":    {"teamup chat delivery DELIVERY [--json]", "Show one native-delivery record."},
-	"redeliver":   {"teamup chat redeliver MESSAGE --recipient ID --predecessor DELIVERY [--priority normal|priority] [--idempotency-key KEY] [--json]", "Create the single allowed successor to a definitely failed delivery. Content and recipient remain unchanged. Native routing is automatic."},
-	"dismiss":     {"teamup chat dismiss MEMBER --yes [--delete-native-session] [--expected-revision N] [--idempotency-key KEY] [--json]", "Finally dismiss an agent member: its sessions end, its deliveries are resolved, and its managed worker is queued for cleanup. A dismissed member never returns; a rejoin, when the room allows it, is a new member. The full command to retry is printed before the request is sent."},
-	"settings":    {"teamup chat settings [--allow-dismissed-rejoin on|off] [--json]", "Show the room settings, or change whether a dismissed conversation may join again. A rejoin always creates a new member that inherits nothing; turning it off never affects members already admitted. Operator only."},
-	"clear-queue": {"teamup chat clear-queue [--recipient ID] [--yes] [--idempotency-key KEY] [--json]", "Discard Teamup-held pending input for one agent, preserving history. Executing and native-accepted input are excluded. In a terminal choose a missing recipient and confirm; non-interactive use requires --recipient and --yes."},
-	"watch":       {"teamup chat watch [--after N] [--json]", "Follow the room's resumable live event stream until interrupted."},
+Send returns once the message is stored: it lands unread in each recipient's mailbox, and connected agents are woken to read it. It never waits for reading, task completion or a reply. A priority message wakes them with a priority hint. If the response is lost, retry the identical command with the printed --idempotency-key.`},
+	"dismiss":  {"teamup chat dismiss MEMBER --yes [--delete-native-session] [--expected-revision N] [--idempotency-key KEY] [--json]", "Finally dismiss an agent member: its sessions end, its unread mail is closed, and its managed worker is queued for cleanup. A dismissed member never returns; a rejoin, when the room allows it, is a new member. The full command to retry is printed before the request is sent."},
+	"settings": {"teamup chat settings [--allow-dismissed-rejoin on|off] [--json]", "Show the room settings, or change whether a dismissed conversation may join again. A rejoin always creates a new member that inherits nothing; turning it off never affects members already admitted. Operator only."},
+	"watch":    {"teamup chat watch [--after N] [--json]", "Follow the room's resumable live event stream until interrupted."},
 }
 
 var serverHelp = map[string]helpCommand{
@@ -150,7 +146,7 @@ installation.`)
 	case "server":
 		return resolveCommandGroupHelp("server", "Control the current project's server lifecycle. 'up' and 'down' never change the persisted on-demand preference.", serverHelp, args[1:])
 	case "chat":
-		return resolveCommandGroupHelp("chat", "Read and write the durable project room. Channels organize messages; recipients determine intended delivery.", chatHelp, args[1:])
+		return resolveCommandGroupHelp("chat", "Read and write the durable project room. Channels organize messages; recipients determine whose mailbox receives each message.", chatHelp, args[1:])
 	case "connector":
 		return resolveConnectorHelp(args[1:])
 	case "plugin":
@@ -217,7 +213,7 @@ func commandOrder(group string) []string {
 	case "server":
 		return []string{"status", "ensure", "up", "down", "on-demand", "idle-timeout", "probe-interval"}
 	case "chat":
-		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "acknowledge", "send", "deliveries", "delivery", "redeliver", "clear-queue", "dismiss", "settings", "watch"}
+		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "acknowledge", "send", "dismiss", "settings", "watch"}
 	case "plugin":
 		return []string{"remove", "list", "enable", "configure", "disable", "status", "stop", "restart"}
 	case "service":
