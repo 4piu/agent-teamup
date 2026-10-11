@@ -18,9 +18,11 @@ func (room *Room) Mailbox(ctx context.Context, input connectorchat.MailboxReques
 	if err != nil {
 		return page, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
-	defer cancel()
-	err = room.do(ctx, http.MethodGet, room.mailboxPath()+"/inbox?"+query, nil, nil, &page)
+	values, err := url.ParseQuery(query)
+	if err != nil {
+		return page, err
+	}
+	err = room.readPage(ctx, room.mailboxPath()+"/inbox", values, &page)
 	return page, err
 }
 

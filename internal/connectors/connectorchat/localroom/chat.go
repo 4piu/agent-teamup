@@ -55,7 +55,15 @@ func (room *Room) History(ctx context.Context, input connectorchat.HistoryReques
 	if inbox {
 		path = "/v1/members/" + url.PathEscape(room.Attachment().MemberID) + "/inbox"
 	}
-	return room.getObject(ctx, path+"?"+query)
+	values, err := url.ParseQuery(query)
+	if err != nil {
+		return nil, err
+	}
+	var response map[string]any
+	if err := room.readPage(ctx, path, values, &response); err != nil {
+		return nil, err
+	}
+	return response, nil
 }
 
 func (room *Room) Send(ctx context.Context, input connectorchat.SendRequest) (map[string]any, error) {
