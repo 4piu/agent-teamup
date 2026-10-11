@@ -85,8 +85,8 @@ type Connector struct {
 	onboarded      bool // managed only: the manager-fenced attach completed
 	closed         bool
 	stale          bool
-	driver         NativeDriver
-	receiptDriver  *CompatibilityDriver
+	driver         WakeTarget
+	idleDriver     *CompatibilityDriver
 	deliveryMethod string
 	deliver        context.CancelFunc
 	deliverWG      sync.WaitGroup
@@ -116,9 +116,9 @@ func NewManagedConnector(ctx context.Context, expectedSubject string, factory Ro
 	return newManagedConnector(ctx, expectedSubject, factory, nil)
 }
 
-func NewManagedConnectorWithDriver(ctx context.Context, expectedSubject string, factory RoomFactory, driver NativeDriver) (*Connector, error) {
+func NewManagedConnectorWithDriver(ctx context.Context, expectedSubject string, factory RoomFactory, driver WakeTarget) (*Connector, error) {
 	if driver == nil {
-		return nil, errors.New("Claude native delivery driver is required")
+		return nil, errors.New("Claude native wake-up driver is required")
 	}
 	connector, err := newManagedConnector(ctx, expectedSubject, factory, driver)
 	if err == nil {
@@ -139,7 +139,7 @@ func NewBYOCConnector(ctx context.Context, expectedSubject string, factory RoomF
 }
 
 func NewBYOCConnectorWithCompatibility(ctx context.Context, expectedSubject string, factory RoomFactory, driver *CompatibilityDriver) (*Connector, error) {
-	if driver == nil || driver.sessionID != expectedSubject || !driver.waitIdle || !driver.allowPasteWrapper {
+	if driver == nil || driver.sessionID != expectedSubject || !driver.waitIdle {
 		return nil, errors.New("Claude compatibility driver must match the fenced native session")
 	}
 	connector, err := newManagedConnector(ctx, expectedSubject, factory, driver)
@@ -147,13 +147,13 @@ func NewBYOCConnectorWithCompatibility(ctx context.Context, expectedSubject stri
 		return nil, err
 	}
 	connector.enableBYOC()
-	connector.receiptDriver = driver
+	connector.idleDriver = driver
 	connector.deliveryMethod = CompatibilityMethodID
 	return connector, nil
 }
 
 func NewBYOCConnectorWithSessionMessage(ctx context.Context, expectedSubject string, factory RoomFactory, driver *CompatibilityDriver) (*Connector, error) {
-	if driver == nil || driver.sessionID != expectedSubject || driver.waitIdle || driver.allowPasteWrapper {
+	if driver == nil || driver.sessionID != expectedSubject || driver.waitIdle {
 		return nil, errors.New("Claude session-message driver must match the fenced native session")
 	}
 	connector, err := newManagedConnector(ctx, expectedSubject, factory, driver)
@@ -161,7 +161,7 @@ func NewBYOCConnectorWithSessionMessage(ctx context.Context, expectedSubject str
 		return nil, err
 	}
 	connector.enableBYOC()
-	connector.receiptDriver = driver
+	connector.idleDriver = driver
 	connector.deliveryMethod = SessionMessageMethodID
 	return connector, nil
 }
@@ -181,7 +181,7 @@ func (connector *Connector) factoryContext() context.Context {
 	return connector.ctx
 }
 
-func newManagedConnector(ctx context.Context, expectedSubject string, factory RoomFactory, driver NativeDriver) (*Connector, error) {
+func newManagedConnector(ctx context.Context, expectedSubject string, factory RoomFactory, driver WakeTarget) (*Connector, error) {
 	canonical, err := canonicalSubject(expectedSubject)
 	if err != nil || canonical != expectedSubject || factory == nil {
 		return nil, errors.New("canonical manager-fenced Claude session and room factory are required")
@@ -197,11 +197,11 @@ func (connector *Connector) NewServer() *mcp.Server {
 		instructions = "Teamup is a local chatroom. This connector is bound to the Claude-owned session ID in its process environment. Current channel instructions arrive with your first Teamup tool result. Recipients and channel are explicit; messages have normal or priority intent."
 		switch connector.deliveryMethod {
 		case SessionMessageMethodID:
-			instructions += " This profile can receive a native session message at Claude's next safe boundary; success means the exact root prompt hook observed it, not that work completed."
+			instructions += " Teamup wakes this session with a one-line unread summary as a native session message; read your inbox with the Teamup tools."
 		case CompatibilityMethodID:
-			instructions += " This explicitly selected compatibility profile receives terminal input only after observed idle; success means the exact root prompt hook observed it, not that work completed."
+			instructions += " This explicitly selected compatibility profile types a one-line unread summary into the terminal only while Claude is idle; read your inbox with the Teamup tools."
 		default:
-			instructions += " This pull-only profile advertises no inbound delivery method."
+			instructions += " This pull-only profile is not woken; each prompt shows the unread summary when mail is waiting."
 		}
 		attachDescription = "Attach the Claude-owned session represented by this MCP process to its exact Teamup member. native_subject may be omitted because Claude supplies it out of band."
 		statusDescription = "Attach on first use if necessary, then report this Claude session's Teamup identity and connectivity."
@@ -359,7 +359,7 @@ type sessionEventInput struct {
 	Event         string `json:"event" jsonschema:"Teamup-owned Claude lifecycle event name"`
 	AgentID       string `json:"agent_id,omitempty" jsonschema:"Claude subagent ID when this event originated inside a subagent"`
 	Error         string `json:"error,omitempty" jsonschema:"structured Claude StopFailure error type"`
-	Prompt        string `json:"prompt,omitempty" jsonschema:"Claude-owned submitted prompt, present only for UserPromptSubmit receipt correlation"`
+	Prompt        string `json:"prompt,omitempty" jsonschema:"ignored; accepted from hooks installed by earlier versions"`
 }
 
 type sessionEventOutput struct {
@@ -378,11 +378,8 @@ func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolReq
 	if err != nil {
 		return nil, sessionEventOutput{}, err
 	}
-	if connector.receiptDriver != nil && input.Event == "user_prompt_submit" {
-		connector.receiptDriver.ObserveUserPrompt(input.NativeSubject, input.Prompt)
-	}
-	if connector.receiptDriver != nil {
-		connector.receiptDriver.SetIdle(status.Status == "idle")
+	if connector.idleDriver != nil {
+		connector.idleDriver.SetIdle(status.Status == "idle")
 	}
 	room, err := connector.bind()
 	if _, refused := enrollmentRefusal(err); refused {
@@ -398,7 +395,7 @@ func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolReq
 	// the room, even if Claude has not called an ordinary Teamup tool yet. A
 	// hook reply is not shown to the model, so it must not consume the queued
 	// initial instructions meant for the first ordinary tool result.
-	if connector.receiptDriver != nil {
+	if connector.idleDriver != nil {
 		if err := connector.startDeliveries(room); err != nil {
 			return nil, sessionEventOutput{}, connector.abandonUnpumped(room, err)
 		}
@@ -522,22 +519,11 @@ func (connector *Connector) startDeliveries(room Room) error {
 	if connector.driver == nil {
 		return nil
 	}
-	store, ok := room.(DeliveryStore)
+	source, ok := room.(wakeSource)
 	if !ok {
-		return errors.New("managed Claude room does not implement core delivery storage")
+		return errNoWakeSource
 	}
-	var pump *DeliveryPump
-	var err error
-	if connector.deliveryMethod == CompatibilityMethodID {
-		pump, err = NewCompatibilityDeliveryPump(room, store, connector.driver)
-	} else if connector.deliveryMethod == SessionMessageMethodID {
-		pump, err = NewSessionMessageDeliveryPump(room, store, connector.driver)
-	} else {
-		pump, err = NewDeliveryPump(room, store, connector.driver)
-	}
-	if err != nil {
-		return err
-	}
+	target := connector.driver
 	connector.mu.Lock()
 	defer connector.mu.Unlock()
 	if connector.closed {
@@ -564,7 +550,7 @@ func (connector *Connector) startDeliveries(room Room) error {
 	go func() {
 		defer connector.deliverWG.Done()
 		defer close(pumpDone)
-		pump.Run(deliveryCtx)
+		runWakes(deliveryCtx, source, target)
 	}()
 	return nil
 }

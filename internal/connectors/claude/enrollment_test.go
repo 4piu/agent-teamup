@@ -81,7 +81,7 @@ func TestTerminalFenceStopsPumpAndBlocksANewOneUntilItDrains(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), store: deliveryFixture()}, fenced: make(chan struct{})}
+	first := &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), wakes: seededWakes(), generation: 1}, fenced: make(chan struct{})}
 	factory := &countingFactory{room: first}
 	connector, err := NewBYOCConnectorWithSessionMessage(context.Background(), testSessionID, factory.build, driver)
 	if err != nil {
@@ -134,7 +134,7 @@ func TestTerminalFenceStopsPumpAndBlocksANewOneUntilItDrains(t *testing.T) {
 
 	// Suppose the member is joined again: the old pump is still stuck in its
 	// native call, so no second pump may start until it has drained.
-	second := &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), store: deliveryFixture()}, fenced: make(chan struct{})}
+	second := &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), wakes: seededWakes(), generation: 1}, fenced: make(chan struct{})}
 	factory.mu.Lock()
 	factory.room = second
 	factory.mu.Unlock()
@@ -148,7 +148,7 @@ func TestTerminalFenceStopsPumpAndBlocksANewOneUntilItDrains(t *testing.T) {
 	if room, _, _ := connectorState(connector); room != nil || closedCount(second.deliveryRoom) == 0 {
 		t.Fatalf("attachment without a pump retained: room=%v closed=%d", room, closedCount(second.deliveryRoom))
 	}
-	third := &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), store: deliveryFixture()}, fenced: make(chan struct{})}
+	third := &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), wakes: seededWakes(), generation: 1}, fenced: make(chan struct{})}
 	factory.mu.Lock()
 	factory.room = third
 	factory.mu.Unlock()
@@ -165,7 +165,7 @@ func TestTerminalFenceStopsPumpAndBlocksANewOneUntilItDrains(t *testing.T) {
 }
 
 func newFencingPullRoom() *fencingRoom {
-	return &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), store: deliveryFixture()}, fenced: make(chan struct{})}
+	return &fencingRoom{deliveryRoom: &deliveryRoom{fakeRoom: *byocRoom(), wakes: seededWakes(), generation: 1}, fenced: make(chan struct{})}
 }
 
 func TestPullOnlyRoomIsRetiredWhenItFencesItself(t *testing.T) {
@@ -435,7 +435,7 @@ func TestSessionEventPumpStartFailureAbandonsTheAttachment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	room := byocRoom() // no delivery storage, so the pump cannot start
+	room := byocRoom() // cannot receive wake-ups, so the pump cannot start
 	connector, err := NewBYOCConnectorWithCompatibility(context.Background(), testSessionID,
 		func(context.Context, string) (Room, error) { return room, nil }, driver)
 	if err != nil {
@@ -443,7 +443,7 @@ func TestSessionEventPumpStartFailureAbandonsTheAttachment(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = connector.Close(context.Background()) })
 	_, _, err = connector.sessionEvent(context.Background(), nil, sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
-	if err == nil || !strings.Contains(err.Error(), "delivery storage") {
+	if err == nil || !strings.Contains(err.Error(), "mailbox wake-ups") {
 		t.Fatalf("hook with a failing pump start = %v", err)
 	}
 	if current, _, _ := connectorState(connector); current != nil {

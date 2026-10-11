@@ -515,10 +515,12 @@ func claudeHookSpecifications() []claudeHookSpecification {
 		{name: "Stop", value: "stop"},
 	} {
 		specification := claudeHookSpecification{
-			event: event.name, tool: "session_event", group: claudeSessionEventHook(event.value, false, event.value == "user_prompt_submit"),
+			event: event.name, tool: "session_event", group: claudeSessionEventHook(event.value, false, false),
 		}
 		if event.value == "user_prompt_submit" {
-			specification.legacy = []map[string]any{claudeSessionEventHook(event.value, false, false)}
+			// Earlier installs passed the submitted prompt for receipt
+			// matching; wake-ups need no receipt, so that form is replaced.
+			specification.legacy = []map[string]any{claudeSessionEventHook(event.value, false, true)}
 		}
 		specifications = append(specifications, specification)
 	}

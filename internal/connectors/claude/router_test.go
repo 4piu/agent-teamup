@@ -431,7 +431,7 @@ func TestRouterPushFollowsTheCurrentConversationWithoutOverlap(t *testing.T) {
 			return nil, err
 		}
 		return NewBYOCConnectorWithSessionMessage(ctx, subject, func(context.Context, string) (Room, error) {
-			return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, store: deliveryFixture()}, nil
+			return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, wakes: seededWakes(), generation: 1}, nil
 		}, driver)
 	})
 	pushCount := func(subject string) int {
@@ -564,7 +564,7 @@ func TestRouterCloseWaitsForARetiredDrainingPump(t *testing.T) {
 			return nil, err
 		}
 		return NewBYOCConnectorWithSessionMessage(ctx, subject, func(context.Context, string) (Room, error) {
-			return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, store: deliveryFixture()}, nil
+			return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, wakes: seededWakes(), generation: 1}, nil
 		}, driver)
 	})
 	connector, err := router.resolve(testSessionID)
@@ -690,7 +690,7 @@ func pushRouter(t *testing.T, router *Router, submitter TerminalSubmitter, roomF
 }
 
 func newDeliveryRoom(subject string) *deliveryRoom {
-	return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, store: deliveryFixture()}
+	return &deliveryRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: claudeRouterMember(subject), NativeSubject: subject}, connected: true}, wakes: seededWakes(), generation: 1}
 }
 
 func eventually(t *testing.T, what string, check func() bool) {

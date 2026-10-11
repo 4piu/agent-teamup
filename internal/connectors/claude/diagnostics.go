@@ -23,7 +23,7 @@ var profileEvidence = ProfileEvidence{
 	AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 	Harness: "Claude Code", HarnessVersion: "2.1.278", Platform: "linux/amd64",
 	Surface: "managed stream-JSON conversations (queue) and project MCP BYOC conversations (native session messaging when available, pull-only fallback, opt-in tmux compatibility submit)", EvidenceStatus: "passing", EvidenceDate: "2026-09-22",
-	MessagingEvidenceStatus: "Grouped input and receipt recovery are unit-tested; live grouped-input verification is pending. Historical passing evidence describes native primitives only.",
+	MessagingEvidenceStatus: "Mailbox wake-ups are unit-tested; the UserPromptSubmit hook's unread context was observed with Claude Code 2.1.288. Live wake-up verification per route is pending.",
 	NativeRoutes: []NativeRoute{
 		{Route: QueueMethodID, SuccessBoundary: QueueSuccessBoundary},
 		{Route: SessionMessageMethodID, SuccessBoundary: SessionMessageSuccessBoundary},

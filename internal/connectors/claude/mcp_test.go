@@ -6,7 +6,6 @@ import (
 	"errors"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
@@ -417,192 +416,6 @@ func TestNilRoomDoesNotBind(t *testing.T) {
 	}
 }
 
-func TestManagedDriverStartsOnlyAfterExactAttachment(t *testing.T) {
-	store := deliveryFixture()
-	store.finishDone = make(chan struct{}, 1)
-	driver := &fakeNativeDriver{response: DriverResponse{
-		Version: driverProtocolVersion, InputID: testInputID,
-		CommandUUID: "e643265a-95d9-53e8-8454-5f03168e2125", NativeSessionID: testSessionID,
-		Outcome: "succeeded", ReceiptState: "queued",
-	}}
-	room := &deliveryRoom{
-		fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}, connected: true},
-		store:    store,
-	}
-	connector, err := NewManagedConnectorWithDriver(context.Background(), testSessionID,
-		func(context.Context, string) (Room, error) { return room, nil }, driver)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := connectTestMCP(t, connector)
-	select {
-	case <-store.finishDone:
-		t.Fatal("delivery ran before attachment")
-	default:
-	}
-	attached := callTool(t, client, "attach", map[string]any{"native_subject": testSessionID})
-	if attached.IsError {
-		t.Fatalf("attach = %+v", attached)
-	}
-	select {
-	case <-store.finishDone:
-	case <-time.After(time.Second):
-		t.Fatal("delivery pump did not finish the pending delivery")
-	}
-	status := callTool(t, client, "status", map[string]any{})
-	body, ok := status.StructuredContent.(map[string]any)
-	if status.IsError || !ok || body["member"] == nil {
-		t.Fatalf("status = %+v body = %#v", status, status.StructuredContent)
-	}
-}
-
-func TestBYOCCompatibilityDeliveryRequiresExactRootPromptHook(t *testing.T) {
-	store := deliveryFixture()
-	store.finishDone = make(chan struct{}, 1)
-	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
-	driver, err := NewCompatibilityDriver(testSessionID, submitter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	room := &deliveryRoom{
-		fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}, connected: true},
-		store:    store,
-	}
-	connector, err := NewBYOCConnectorWithCompatibility(context.Background(), testSessionID,
-		func(context.Context, string) (Room, error) { return room, nil }, driver)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := connectTestMCP(t, connector)
-	// A lifecycle hook can be Claude's first Teamup interaction. It must start
-	// compatibility delivery without requiring a preceding explicit tool call.
-	idle := callTool(t, client, "session_event", map[string]any{
-		"native_subject": testSessionID, "event": "stop",
-	})
-	if idle.IsError {
-		t.Fatalf("idle hook = %+v", idle)
-	}
-	var prompt string
-	select {
-	case prompt = <-submitter.prompts:
-	case <-time.After(time.Second):
-		t.Fatal("compatibility delivery did not reach the terminal submitter")
-	}
-	ignored := callTool(t, client, "session_event", map[string]any{
-		"native_subject": testSessionID, "event": "user_prompt_submit", "agent_id": "subagent", "prompt": prompt,
-	})
-	if ignored.IsError {
-		t.Fatalf("subagent hook = %+v", ignored)
-	}
-	select {
-	case <-store.finishDone:
-		t.Fatal("subagent hook incorrectly completed root delivery")
-	case <-time.After(20 * time.Millisecond):
-	}
-	receipt := callTool(t, client, "session_event", map[string]any{
-		"native_subject": testSessionID, "event": "user_prompt_submit", "prompt": prompt,
-	})
-	if receipt.IsError {
-		t.Fatalf("root hook = %+v", receipt)
-	}
-	select {
-	case <-store.finishDone:
-	case <-time.After(time.Second):
-		t.Fatal("exact root hook did not complete compatibility delivery")
-	}
-	store.mu.Lock()
-	outcome := store.finish[0]
-	store.mu.Unlock()
-	if outcome.Outcome != "succeeded" || outcome.Boundary != "accepted" {
-		t.Fatalf("outcome = %+v", outcome)
-	}
-	status := callTool(t, client, "status", map[string]any{})
-	body, ok := status.StructuredContent.(map[string]any)
-	if status.IsError || !ok || body["member"] == nil {
-		t.Fatalf("status = %+v body=%#v", status, status.StructuredContent)
-	}
-}
-
-func TestBYOCSessionMessageDeliveryRunsDuringActiveTurn(t *testing.T) {
-	store := deliveryFixture()
-	store.finishDone = make(chan struct{}, 1)
-	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
-	driver, err := NewSessionMessageDriver(testSessionID, submitter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	room := &deliveryRoom{
-		fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}, connected: true},
-		store:    store,
-	}
-	connector, err := NewBYOCConnectorWithSessionMessage(context.Background(), testSessionID,
-		func(context.Context, string) (Room, error) { return room, nil }, driver)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := connectTestMCP(t, connector)
-	working := callTool(t, client, "session_event", map[string]any{
-		"native_subject": testSessionID, "event": "user_prompt_submit", "prompt": "human turn already active",
-	})
-	if working.IsError {
-		t.Fatalf("working hook = %+v", working)
-	}
-	var prompt string
-	select {
-	case prompt = <-submitter.prompts:
-	case <-time.After(time.Second):
-		t.Fatal("native session message incorrectly waited for idle")
-	}
-	receipt := callTool(t, client, "session_event", map[string]any{
-		"native_subject": testSessionID, "event": "user_prompt_submit", "prompt": prompt,
-	})
-	if receipt.IsError {
-		t.Fatalf("native message receipt = %+v", receipt)
-	}
-	select {
-	case <-store.finishDone:
-	case <-time.After(time.Second):
-		t.Fatal("native session message did not complete")
-	}
-	store.mu.Lock()
-	outcome := store.finish[0]
-	store.mu.Unlock()
-	if outcome.Outcome != "succeeded" || outcome.Boundary != "native_queue" {
-		t.Fatalf("outcome = %+v", outcome)
-	}
-	status := callTool(t, client, "status", map[string]any{})
-	body, ok := status.StructuredContent.(map[string]any)
-	if status.IsError || !ok || body["member"] == nil {
-		t.Fatalf("status = %+v body=%#v", status, status.StructuredContent)
-	}
-}
-
-func TestManagedDriverRequiresDeliveryCapableRoom(t *testing.T) {
-	connector, err := NewManagedConnectorWithDriver(context.Background(), testSessionID,
-		func(context.Context, string) (Room, error) {
-			return &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}}, nil
-		}, &fakeNativeDriver{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := connectTestMCP(t, connector)
-	result := callTool(t, client, "attach", map[string]any{"native_subject": testSessionID})
-	if !result.IsError {
-		t.Fatalf("attach unexpectedly succeeded: %+v", result)
-	}
-}
-
-type deliveryRoom struct {
-	fakeRoom
-	store *fakeDeliveryStore
-}
-
-func (room *deliveryRoom) PendingDeliveries(ctx context.Context, memberID string, limit int) ([]connectorchat.DeliveryDocument, error) {
-	return room.store.PendingDeliveries(ctx, memberID, limit)
-}
-
-func (room *deliveryRoom) InputTransport() connectorchat.InputTransport { return room.store }
-
 func sendArguments(key string) map[string]any {
 	return map[string]any{
 		"idempotency_key":      key,
@@ -671,7 +484,7 @@ func TestBYOCPreToolUseRepublishesBusyAfterStop(t *testing.T) {
 
 // Compatibility input is held outside the terminal while Claude works. After a
 // blocked Stop reported idle, PreToolUse must close that gate again. A
-// cancelled context probes the gate without timing: closed, Execute returns a
+// cancelled context probes the gate without timing: closed, Wake returns a
 // no-effect wait error; open, it submits.
 func TestBYOCCompatibilityPreToolUseClosesIdleGate(t *testing.T) {
 	submitter := &fakeTerminalSubmitter{}
@@ -679,11 +492,8 @@ func TestBYOCCompatibilityPreToolUseClosesIdleGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// No pending deliveries: only this test's probes can reach the submitter.
-	room := &deliveryRoom{
-		fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}, connected: true},
-		store:    &fakeDeliveryStore{},
-	}
+	// No wake-ups arrive: only this test's probes can reach the submitter.
+	room := newDeliveryRoomFor(testSessionID, "mem_claude")
 	connector, err := NewBYOCConnectorWithCompatibility(context.Background(), testSessionID,
 		func(context.Context, string) (Room, error) { return room, nil }, driver)
 	if err != nil {
@@ -706,7 +516,7 @@ func TestBYOCCompatibilityPreToolUseClosesIdleGate(t *testing.T) {
 
 	event("stop")
 	event("pre_tool_use")
-	_, err = driver.Execute(cancelled, testInputID, "Held while working.")
+	err = driver.Wake(cancelled, "Held while working.")
 	var effect *DriverError
 	if !errors.As(err, &effect) || effect.Operation != "wait-idle" || !effect.DefiniteNoEffect || submitted() != 0 {
 		t.Fatalf("closed gate: err=%v submitted=%d", err, submitted())
@@ -714,7 +524,7 @@ func TestBYOCCompatibilityPreToolUseClosesIdleGate(t *testing.T) {
 
 	// Control: the next Stop reopens the gate and the same probe submits.
 	event("stop")
-	_, _ = driver.Execute(cancelled, testInputID, "Submitted at the boundary.")
+	_ = driver.Wake(cancelled, "Submitted at the boundary.")
 	if submitted() != 1 {
 		t.Fatalf("open gate did not submit; submitted=%d", submitted())
 	}

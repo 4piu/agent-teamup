@@ -1,0 +1,183 @@
+package claude
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+)
+
+// deliveryRoom is a room that can receive mailbox wake-ups.
+type deliveryRoom struct {
+	fakeRoom
+	wakes      chan connectorchat.MailboxWake
+	generation uint64
+}
+
+func (room *deliveryRoom) NextMailboxWake(ctx context.Context) (connectorchat.MailboxWake, error) {
+	select {
+	case wake := <-room.wakes:
+		return wake, nil
+	case <-ctx.Done():
+		return connectorchat.MailboxWake{}, ctx.Err()
+	}
+}
+
+func (room *deliveryRoom) IsCurrentSession(generation uint64) bool {
+	return generation == room.generation
+}
+
+func newDeliveryRoomFor(subject, memberID string) *deliveryRoom {
+	return &deliveryRoom{
+		fakeRoom: fakeRoom{attachment: connectorchat.Attachment{AuthorityEpoch: 1, MemberID: memberID, NativeSubject: subject}, connected: true},
+		wakes:    make(chan connectorchat.MailboxWake, 4), generation: 1,
+	}
+}
+
+func testWake(generation uint64, unread int64) connectorchat.MailboxWake {
+	return connectorchat.MailboxWake{Type: "mailbox.wake", Kind: "normal", Reason: "admission", Generation: generation,
+		MailboxSummary: connectorchat.MailboxSummary{UnreadTotal: unread, Senders: []connectorchat.MailboxSender{{MemberID: "mem_owner", Label: "Owner"}}}}
+}
+
+// fakeNativeDriver records wake-up lines.
+type fakeNativeDriver struct {
+	mu    sync.Mutex
+	texts []string
+	woke  chan string
+	err   error
+}
+
+func (driver *fakeNativeDriver) Wake(_ context.Context, text string) error {
+	driver.mu.Lock()
+	driver.texts = append(driver.texts, text)
+	driver.mu.Unlock()
+	if driver.woke != nil {
+		driver.woke <- text
+	}
+	return driver.err
+}
+
+func expectWake(t *testing.T, texts <-chan string) string {
+	t.Helper()
+	select {
+	case text := <-texts:
+		return text
+	case <-time.After(time.Second):
+		t.Fatal("no wake-up reached Claude")
+		return ""
+	}
+}
+
+func expectNoWake(t *testing.T, texts <-chan string) {
+	t.Helper()
+	select {
+	case text := <-texts:
+		t.Fatalf("unexpected wake-up %q", text)
+	case <-time.After(30 * time.Millisecond):
+	}
+}
+
+func TestWakeLoopSubmitsTheSummaryLineAndDropsStaleSessions(t *testing.T) {
+	room := newDeliveryRoomFor(testSessionID, "mem_claude")
+	driver := &fakeNativeDriver{woke: make(chan string, 4)}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); runWakes(ctx, room, driver) }()
+	room.wakes <- testWake(0, 5) // from a replaced session
+	room.wakes <- testWake(1, 2)
+	if text := expectWake(t, driver.woke); text != connectorchat.FormatMailboxSummary(testWake(1, 2).MailboxSummary) {
+		t.Fatalf("wake text = %q", text)
+	}
+	expectNoWake(t, driver.woke)
+	cancel()
+	<-done
+}
+
+func TestManagedDriverWakesOnlyAfterExactAttachment(t *testing.T) {
+	room := newDeliveryRoomFor(testSessionID, "mem_claude")
+	driver := &fakeNativeDriver{woke: make(chan string, 1)}
+	connector, err := NewManagedConnectorWithDriver(context.Background(), testSessionID,
+		func(context.Context, string) (Room, error) { return room, nil }, driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	room.wakes <- testWake(1, 1)
+	expectNoWake(t, driver.woke)
+	if attached := callTool(t, client, "attach", map[string]any{"native_subject": testSessionID}); attached.IsError {
+		t.Fatalf("attach = %+v", attached)
+	}
+	expectWake(t, driver.woke)
+}
+
+func TestManagedDriverRequiresWakeCapableRoom(t *testing.T) {
+	connector, err := NewManagedConnectorWithDriver(context.Background(), testSessionID,
+		func(context.Context, string) (Room, error) {
+			return &fakeRoom{attachment: connectorchat.Attachment{MemberID: "mem_claude", NativeSubject: testSessionID}}, nil
+		}, &fakeNativeDriver{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	if result := callTool(t, client, "attach", map[string]any{"native_subject": testSessionID}); !result.IsError {
+		t.Fatalf("attach unexpectedly succeeded: %+v", result)
+	}
+}
+
+// The terminal compatibility route types only into an idle Claude; a
+// lifecycle hook can be the first Teamup interaction that starts waking.
+func TestBYOCCompatibilityWakeWaitsForIdle(t *testing.T) {
+	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
+	driver, err := NewCompatibilityDriver(testSessionID, submitter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := newDeliveryRoomFor(testSessionID, "mem_claude")
+	connector, err := NewBYOCConnectorWithCompatibility(context.Background(), testSessionID,
+		func(context.Context, string) (Room, error) { return room, nil }, driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	if busy := callTool(t, client, "session_event", map[string]any{"native_subject": testSessionID, "event": "user_prompt_submit"}); busy.IsError {
+		t.Fatalf("busy hook = %+v", busy)
+	}
+	room.wakes <- testWake(1, 1)
+	expectNoWake(t, submitter.prompts)
+	if idle := callTool(t, client, "session_event", map[string]any{"native_subject": testSessionID, "event": "stop"}); idle.IsError {
+		t.Fatalf("idle hook = %+v", idle)
+	}
+	if text := expectWake(t, submitter.prompts); text != connectorchat.FormatMailboxSummary(testWake(1, 1).MailboxSummary) {
+		t.Fatalf("terminal text = %q", text)
+	}
+}
+
+func TestBYOCSessionMessageWakesDuringActiveTurn(t *testing.T) {
+	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
+	driver, err := NewSessionMessageDriver(testSessionID, submitter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := newDeliveryRoomFor(testSessionID, "mem_claude")
+	connector, err := NewBYOCConnectorWithSessionMessage(context.Background(), testSessionID,
+		func(context.Context, string) (Room, error) { return room, nil }, driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectTestMCP(t, connector)
+	if working := callTool(t, client, "session_event", map[string]any{"native_subject": testSessionID, "event": "user_prompt_submit"}); working.IsError {
+		t.Fatalf("working hook = %+v", working)
+	}
+	room.wakes <- testWake(1, 3)
+	expectWake(t, submitter.prompts)
+}
+
+// seededWakes holds one pending wake-up of the current session, as a room
+// with unread mail would after attachment.
+func seededWakes() chan connectorchat.MailboxWake {
+	wakes := make(chan connectorchat.MailboxWake, 4)
+	wakes <- testWake(1, 1)
+	return wakes
+}

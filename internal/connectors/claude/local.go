@@ -6,9 +6,11 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
-const QueueSuccessBoundary = "Claude emitted the exact queued lifecycle receipt for one caller-identified input on the bound native session; model completion is not implied."
-const CompatibilitySuccessBoundary = "After Claude reported the native session idle, its UserPromptSubmit hook observed the complete once-submitted Teamup input on the bound tmux pane; model completion is not implied."
-const SessionMessageSuccessBoundary = "Claude's bound per-session inbox accepted the once-written Teamup input and its root UserPromptSubmit hook observed the exact native-session prompt; model completion is not implied."
+// Wake boundaries: each route hands Claude a one-line, content-free unread
+// summary. No receipt is awaited; the agent reads its mailbox itself.
+const QueueSuccessBoundary = "wakes idle: the managed controller queues the wake-up line as a user turn in the bound conversation."
+const CompatibilitySuccessBoundary = "wakes idle: the wake-up line is typed into the bound tmux pane only after Claude reports the session idle."
+const SessionMessageSuccessBoundary = "wakes idle: the wake-up line is written to Claude's per-session inbox; Claude takes it at its next boundary."
 const (
 	ManagedAdapterID      = "claude-stream-json"
 	ManagedAdapterVersion = AdapterVersion

@@ -41,7 +41,7 @@ func TestBootstrapPreservesForeignMCPServersAndIsReversible(t *testing.T) {
 	settings, err := os.ReadFile(settingsPath)
 	if err != nil || !bytes.Contains(settings, []byte(`"tool": "session_check"`)) ||
 		!bytes.Contains(settings, []byte(`"tool": "session_event"`)) || !bytes.Contains(settings, []byte(`"UserPromptSubmit"`)) ||
-		!bytes.Contains(settings, []byte(`"prompt": "${prompt}"`)) || !bytes.Contains(settings, []byte(`"StopFailure"`)) || !bytes.Contains(settings, []byte(`"Stop"`)) {
+		bytes.Contains(settings, []byte(`"prompt": "${prompt}"`)) || !bytes.Contains(settings, []byte(`"StopFailure"`)) || !bytes.Contains(settings, []byte(`"Stop"`)) {
 		t.Fatalf("installed settings = %s, %v", settings, err)
 	}
 	if InspectBootstrap(root) != InstallInstalled {
@@ -132,7 +132,9 @@ func TestBootstrapCompatibilityChoiceIsExplicitAndPreserved(t *testing.T) {
 	}
 }
 
-func TestBootstrapMigratesOwnedPromptHookForCompatibilityReceipt(t *testing.T) {
+// Earlier installs passed the submitted prompt for receipt matching; wake-ups
+// need no receipt, so that owned hook is replaced.
+func TestBootstrapMigratesOwnedPromptHookThatPassedThePrompt(t *testing.T) {
 	root := t.TempDir()
 	plan, err := PlanBootstrap(root, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
 	if err != nil {
@@ -151,7 +153,7 @@ func TestBootstrapMigratesOwnedPromptHookForCompatibilityReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	hooks := document["hooks"].(map[string]any)
-	hooks["UserPromptSubmit"] = []any{claudeSessionEventHook("user_prompt_submit", false, false)}
+	hooks["UserPromptSubmit"] = []any{claudeSessionEventHook("user_prompt_submit", false, true)}
 	legacy, err := json.MarshalIndent(document, "", "  ")
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +172,7 @@ func TestBootstrapMigratesOwnedPromptHookForCompatibilityReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	repaired, err := os.ReadFile(path)
-	if err != nil || !bytes.Contains(repaired, []byte(`"prompt": "${prompt}"`)) || InspectBootstrap(root) != InstallInstalled {
+	if err != nil || bytes.Contains(repaired, []byte(`"prompt": "${prompt}"`)) || InspectBootstrap(root) != InstallInstalled {
 		t.Fatalf("repaired hook = %s, err=%v state=%s", repaired, err, InspectBootstrap(root))
 	}
 }
