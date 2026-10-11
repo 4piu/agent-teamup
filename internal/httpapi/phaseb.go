@@ -373,6 +373,8 @@ func encodeLiveEvents(events []chat.LiveEvent) ([]byte, error) {
 			value = event.Member
 		case "live.runtime":
 			value = event.Runtime
+		case "mailbox.wake":
+			value = event.Wake
 		default:
 			return nil, errors.New("invalid live event kind")
 		}

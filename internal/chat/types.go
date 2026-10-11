@@ -404,4 +404,21 @@ type LiveEvent struct {
 	Kind    string       `json:"kind"`
 	Member  *LiveMember  `json:"member,omitempty"`
 	Runtime *LiveRuntime `json:"runtime,omitempty"`
+	Wake    *MailboxWake `json:"wake,omitempty"`
+}
+
+// MailboxWake is the content-free wake-up frame (M1 wire §7). It is live
+// only: it has no durable sequence and goes to one session's streams.
+type MailboxWake struct {
+	Type           string       `json:"type"`
+	MemberID       string       `json:"member_id"`
+	SessionID      string       `json:"session_id"`
+	Kind           string       `json:"kind"`
+	Reason         string       `json:"reason"`
+	UnreadTotal    int64        `json:"unread_total"`
+	UnreadPriority int64        `json:"unread_priority"`
+	UnreadNotices  int64        `json:"unread_notices"`
+	Senders        []SenderHint `json:"senders"`
+	PriorityIDs    []string     `json:"priority_ids"`
+	More           bool         `json:"more"`
 }

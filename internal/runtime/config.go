@@ -145,6 +145,8 @@ func settingField(s *settings.Settings, name string) *int64 {
 		return &s.MaxToolResultBytes
 	case "excerpt_bytes":
 		return &s.ExcerptBytes
+	case "wake_reminder_interval_ms":
+		return &s.WakeReminderIntervalMS
 	default:
 		return nil
 	}

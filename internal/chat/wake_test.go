@@ -1,0 +1,268 @@
+package chat
+
+import (
+	"encoding/json"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/settings"
+)
+
+// reminderScheduler records the reminder timers (by interval) apart from any
+// other live timer, and fires them on demand.
+type reminderScheduler struct {
+	mu       sync.Mutex
+	interval time.Duration
+	pending  []func()
+	other    []*fakeLiveTimer
+}
+
+func (scheduler *reminderScheduler) AfterFunc(delay time.Duration, callback func()) LiveTimer {
+	scheduler.mu.Lock()
+	defer scheduler.mu.Unlock()
+	timer := &fakeLiveTimer{callback: callback}
+	if delay == scheduler.interval {
+		scheduler.pending = append(scheduler.pending, callback)
+	} else {
+		scheduler.other = append(scheduler.other, timer)
+	}
+	return timer
+}
+
+// fireAll runs every reminder armed so far, including stopped ones, to model
+// callbacks already queued when their timer stopped.
+func (scheduler *reminderScheduler) fireAll() int {
+	scheduler.mu.Lock()
+	callbacks := scheduler.pending
+	scheduler.pending = nil
+	scheduler.mu.Unlock()
+	for _, callback := range callbacks {
+		callback()
+	}
+	return len(callbacks)
+}
+
+type wakeRoom struct {
+	*roomFixture
+	scheduler *reminderScheduler
+	agent     AgentAttachment
+	stream    LiveRegistration
+}
+
+func newWakeRoom(t *testing.T, reminder time.Duration) *wakeRoom {
+	t.Helper()
+	selected := settings.Defaults()
+	selected.WakeReminderIntervalMS = reminder.Milliseconds()
+	scheduler := &reminderScheduler{interval: reminder}
+	room := newRoomFixtureWithConfig(t, Config{Settings: &selected, Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
+	agent := mustAttachAgent(t, room, "wake-agent")
+	stream, _, err := room.repo.RegisterLive(room.ctx, agent.Issued.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { room.repo.UnregisterLive(stream) })
+	return &wakeRoom{roomFixture: room, scheduler: scheduler, agent: agent, stream: stream}
+}
+
+func (room *wakeRoom) wakes(t *testing.T) []MailboxWake {
+	t.Helper()
+	events, err := room.repo.DrainLive(room.stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wakes []MailboxWake
+	for _, event := range events {
+		if event.Kind == "mailbox.wake" {
+			wakes = append(wakes, *event.Wake)
+		}
+	}
+	return wakes
+}
+
+func (room *wakeRoom) send(t *testing.T, key, priority string) SendMessageResult {
+	t.Helper()
+	request := basicMessageRequest(room.roomFixture, key, []string{room.agent.Member.ID})
+	request.Priority = priority
+	return mustSend(t, room.roomFixture, request)
+}
+
+func (room *wakeRoom) readInbox(t *testing.T) InboxPage {
+	t.Helper()
+	page, err := room.repo.ListInbox(room.ctx, room.agent.Member.ID, InboxFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room.repo.NoteInboxRead(room.agent.Member.ID, room.agent.Issued.Session.ID)
+	return page
+}
+
+// Diagram A and G5: one content-free wake-up per admission to an idle agent.
+func TestWakeOnAdmissionIsContentFreeAndAddressed(t *testing.T) {
+	room := newWakeRoom(t, 0)
+	if got := room.wakes(t); len(got) != 0 {
+		t.Fatalf("empty mailbox woke on registration: %#v", got)
+	}
+	room.send(t, "secret-content", "normal")
+	got := room.wakes(t)
+	if len(got) != 1 {
+		t.Fatalf("wakes = %#v", got)
+	}
+	wake := got[0]
+	if wake.Type != "mailbox.wake" || wake.MemberID != room.agent.Member.ID || wake.SessionID != room.agent.Issued.Session.ID ||
+		wake.Kind != WakeNormal || wake.Reason != WakeReasonAdmission || wake.UnreadTotal != 1 || len(wake.Senders) != 1 ||
+		wake.Senders[0].MemberID != room.boot.Human.ID {
+		t.Fatalf("wake = %#v", wake)
+	}
+	if encoded := strings.ToLower(string(mustJSON(t, wake))); strings.Contains(encoded, "secret") {
+		t.Fatalf("wake carries content: %s", encoded)
+	}
+}
+
+// Diagram B: further normal admissions coalesce while a wake-up is
+// outstanding; the current session's inbox read ends it.
+func TestWakeCoalescesUntilInboxRead(t *testing.T) {
+	room := newWakeRoom(t, 0)
+	room.send(t, "busy-1", "normal")
+	room.send(t, "busy-2", "normal")
+	if got := room.wakes(t); len(got) != 1 {
+		t.Fatalf("coalesced wakes = %d", len(got))
+	}
+	if page := room.readInbox(t); len(page.Messages) != 2 {
+		t.Fatalf("inbox = %#v", page)
+	}
+	room.send(t, "busy-3", "normal")
+	if got := room.wakes(t); len(got) != 1 || got[0].UnreadTotal != 3 {
+		t.Fatalf("wake after read = %#v", got)
+	}
+	// A read by another session does not end the outstanding wake-up.
+	room.repo.NoteInboxRead(room.agent.Member.ID, "ses_00000000000000000000000000")
+	room.send(t, "busy-4", "normal")
+	if got := room.wakes(t); len(got) != 0 {
+		t.Fatalf("foreign read ended the wake-up: %#v", got)
+	}
+}
+
+// Diagrams F and I: a priority entry wakes despite an outstanding normal
+// wake-up; further priority entries coalesce with it.
+func TestPriorityWakeIsNotSuppressedByNormal(t *testing.T) {
+	room := newWakeRoom(t, 0)
+	room.send(t, "normal-first", "normal")
+	first := room.send(t, "priority-1", "priority")
+	room.send(t, "priority-2", "priority")
+	got := room.wakes(t)
+	if len(got) != 2 || got[0].Kind != WakeNormal || got[1].Kind != WakePriority ||
+		len(got[1].PriorityIDs) != 1 || got[1].PriorityIDs[0] != first.Message.ID || got[1].UnreadPriority != 1 {
+		t.Fatalf("wakes = %#v", got)
+	}
+	page := room.readInbox(t)
+	if len(page.Messages) != 3 || page.Counts.UnreadPriority != 2 {
+		t.Fatalf("inbox = %#v", page)
+	}
+}
+
+// Diagram C: no wake-up while paused or offline; unpause and stream
+// registration are resets that wake with what is unread.
+func TestWakeGatedByPauseAndResetOnUnpauseAndRegistration(t *testing.T) {
+	room := newWakeRoom(t, 0)
+	actor := installManagedServiceFixture(t, room.roomFixture)
+	memberID := room.agent.Member.ID
+	if _, err := room.repo.ManagedFence(room.ctx, actor, memberID, ManagedFenceRequest{OperationToken: "pause-wake"}); err != nil {
+		t.Fatal(err)
+	}
+	room.send(t, "while-paused", "priority")
+	if got := room.wakes(t); len(got) != 0 {
+		t.Fatalf("paused member woke: %#v", got)
+	}
+	if _, err := room.repo.ManagedRelease(room.ctx, actor, memberID, ManagedFenceRequest{ExpectedRevision: 1, OperationToken: "pause-wake"}); err != nil {
+		t.Fatal(err)
+	}
+	got := room.wakes(t)
+	if len(got) != 1 || got[0].Reason != WakeReasonReset || got[0].Kind != WakePriority {
+		t.Fatalf("unpause wake = %#v", got)
+	}
+	// A new stream registration of the current session is a reset too, and
+	// its frame survives the initial live capture.
+	again, _, err := room.repo.RegisterLive(room.ctx, room.agent.Issued.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer room.repo.UnregisterLive(again)
+	if _, err := room.repo.CaptureLive(room.ctx, again); err != nil {
+		t.Fatal(err)
+	}
+	events, err := room.repo.DrainLive(again)
+	if err != nil || len(events) == 0 || events[len(events)-1].Kind != "mailbox.wake" || events[len(events)-1].Wake.Reason != WakeReasonReset {
+		t.Fatalf("registration reset lost at capture: %#v, %v", events, err)
+	}
+}
+
+// Diagram D: with the reminder disabled, a lost wake-up suppresses later
+// normal admissions; the reminder re-wakes, and a stale callback is inert.
+func TestReminderRepairsLostWakeAndDisabledLeavesItUnread(t *testing.T) {
+	t.Run("disabled", func(t *testing.T) {
+		room := newWakeRoom(t, 0)
+		room.send(t, "lost", "normal")
+		_ = room.wakes(t) // the frame is lost: the agent never reads
+		room.send(t, "later", "normal")
+		if got := room.wakes(t); len(got) != 0 {
+			t.Fatalf("suppressed admission woke: %#v", got)
+		}
+		if fired := room.scheduler.fireAll(); fired != 0 {
+			t.Fatalf("disabled reminder armed %d timers", fired)
+		}
+	})
+	t.Run("enabled", func(t *testing.T) {
+		room := newWakeRoom(t, time.Minute)
+		room.send(t, "lost", "normal")
+		_ = room.wakes(t)
+		if fired := room.scheduler.fireAll(); fired != 1 {
+			t.Fatalf("reminders fired = %d", fired)
+		}
+		got := room.wakes(t)
+		if len(got) != 1 || got[0].Reason != WakeReasonReminder || got[0].UnreadTotal != 1 {
+			t.Fatalf("reminder wake = %#v", got)
+		}
+		// Acknowledging everything stops the reminder at its next firing.
+		page := room.readInbox(t)
+		if _, err := room.repo.AcknowledgeInbox(room.ctx, ActorFromSession(room.agent.Issued.Session), room.agent.Member.ID,
+			[]string{page.Messages[0].ID}); err != nil {
+			t.Fatal(err)
+		}
+		room.scheduler.fireAll()
+		if got := room.wakes(t); len(got) != 0 {
+			t.Fatalf("reminder woke an empty mailbox: %#v", got)
+		}
+		if fired := room.scheduler.fireAll(); fired != 0 {
+			t.Fatalf("reminder kept running for an empty mailbox: %d", fired)
+		}
+	})
+}
+
+// A notice for the sender wakes the sender's agent too.
+func TestNoticeWakesItsOwner(t *testing.T) {
+	room := newWakeRoom(t, 0)
+	other := mustAttachAgent(t, room.roomFixture, "dismissed-recipient")
+	request := basicMessageRequest(room.roomFixture, "to-dismissed", []string{other.Member.ID})
+	if _, err := room.repo.SendMessage(room.ctx, ActorFromSession(room.agent.Issued.Session), request); err != nil {
+		t.Fatal(err)
+	}
+	_ = room.wakes(t)
+	if _, err := dismissMember(room.roomFixture, room.actor, other.Member.ID); err != nil {
+		t.Fatal(err)
+	}
+	got := room.wakes(t)
+	if len(got) != 1 || got[0].UnreadNotices != 1 || len(got[0].Senders) != 0 {
+		t.Fatalf("notice wake = %#v", got)
+	}
+}
+
+func mustJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}

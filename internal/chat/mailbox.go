@@ -90,8 +90,8 @@ type InboxPage struct {
 }
 
 type SenderHint struct {
-	MemberID string
-	Label    string
+	MemberID string `json:"member_id"`
+	Label    string `json:"label"`
 }
 
 // InboxSummary is the bounded unread summary shared by the wake-up frame,
@@ -581,6 +581,7 @@ notice_id, owner_member_id, sequence, kind, identity_key, body_json, state, crea
 VALUES(?, ?, ?, 'delivery_closed', ?, ?, 'unread', ?)`, noticeID, ownerID, sequence, identityKey, string(encoded), now); err != nil {
 		return fmt.Errorf("insert notice: %w", err)
 	}
+	r.queueWakeLocked(ownerID, WakeNormal)
 	return nil
 }
 

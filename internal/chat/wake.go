@@ -1,0 +1,188 @@
+package chat
+
+import (
+	"context"
+	"database/sql"
+	"time"
+)
+
+// Wake-up frame values (M1 wire §7).
+const (
+	WakeNormal   = "normal"
+	WakePriority = "priority"
+
+	WakeReasonAdmission = "admission"
+	WakeReasonReset     = "reset"
+	WakeReasonReminder  = "reminder"
+)
+
+// wakeState is a member's wake-up state (P2 mailbox M5). It lives in memory:
+// a restart makes every connector register its stream again, which is a
+// reset (P-4). Nothing here is acknowledged by the connector.
+type wakeState struct {
+	normal   bool // a normal wake-up is outstanding
+	priority bool // a priority wake-up is outstanding
+	reminder LiveTimer
+	// reminderToken identifies the armed reminder, so a callback that was
+	// already queued when its timer stopped does nothing.
+	reminderToken uint64
+}
+
+type pendingWake struct {
+	memberID string
+	kind     string
+}
+
+// queueWakeLocked records a wake-up trigger inside a write transaction. It is
+// sent only after the transaction commits.
+func (r *Repository) queueWakeLocked(memberID, kind string) {
+	r.pendingWakes = append(r.pendingWakes, pendingWake{memberID: memberID, kind: kind})
+}
+
+// flushWakesLocked sends the wake-ups a committed transaction triggered.
+func (r *Repository) flushWakesLocked(ctx context.Context) {
+	pending := r.pendingWakes
+	r.pendingWakes = nil
+	for _, wake := range pending {
+		r.wakeLocked(ctx, wake.memberID, wake.kind, WakeReasonAdmission)
+	}
+}
+
+func (r *Repository) wakeStateLocked(memberID string) *wakeState {
+	state := r.wakes[memberID]
+	if state == nil {
+		state = &wakeState{}
+		r.wakes[memberID] = state
+	}
+	return state
+}
+
+// wakeLocked sends one wake-up of the given kind unless one of that kind is
+// outstanding. An outstanding normal wake-up never suppresses a priority one.
+func (r *Repository) wakeLocked(ctx context.Context, memberID, kind, reason string) {
+	state := r.wakeStateLocked(memberID)
+	if (kind == WakePriority && state.priority) || (kind == WakeNormal && state.normal) {
+		return
+	}
+	if r.sendWakeLocked(ctx, memberID, kind, reason) {
+		if kind == WakePriority {
+			state.priority = true
+		} else {
+			state.normal = true
+		}
+		r.armReminderLocked(memberID, state)
+	}
+}
+
+// resetWakeLocked ends every outstanding wake-up and wakes again if anything
+// is unread: on stream registration, unpause and the reminder.
+func (r *Repository) resetWakeLocked(ctx context.Context, memberID, reason string) {
+	state := r.wakeStateLocked(memberID)
+	state.normal, state.priority = false, false
+	kind := WakeNormal
+	summary, ok := r.wakeSummaryLocked(ctx, memberID)
+	if !ok || summary.Counts.UnreadTotal == 0 {
+		r.stopReminderLocked(state)
+		return
+	}
+	if summary.Counts.UnreadPriority > 0 {
+		kind = WakePriority
+	}
+	if r.sendWakeLocked(ctx, memberID, kind, reason) {
+		// A reset frame covers everything unread, so both kinds are
+		// outstanding until the member reads its inbox.
+		state.normal, state.priority = true, true
+		r.armReminderLocked(memberID, state)
+	}
+}
+
+// NoteInboxRead ends the outstanding wake-ups of a member whose current
+// session read its inbox (M1 wire §7). Reads by other sessions change nothing.
+func (r *Repository) NoteInboxRead(memberID, sessionID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	current, ok := r.live.currentSession(memberID)
+	if !ok || current != sessionID {
+		return
+	}
+	if state := r.wakes[memberID]; state != nil {
+		state.normal, state.priority = false, false
+	}
+}
+
+func (r *Repository) wakeSummaryLocked(ctx context.Context, memberID string) (InboxSummary, bool) {
+	tx, err := r.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return InboxSummary{}, false
+	}
+	defer tx.Rollback() //nolint:errcheck
+	summary, err := inboxSummaryTx(ctx, tx, memberID)
+	return summary, err == nil
+}
+
+// sendWakeLocked emits a frame to the member's current session if the member
+// is an online agent that is not paused and has something unread.
+func (r *Repository) sendWakeLocked(ctx context.Context, memberID, kind, reason string) bool {
+	sessionID, online := r.live.currentSession(memberID)
+	if !online {
+		return false
+	}
+	var agent, fenced bool
+	if err := r.store.DB().QueryRowContext(ctx, `SELECT
+  EXISTS(SELECT 1 FROM members WHERE member_id = ?1 AND kind = 'agent' AND status = 'active'),
+  EXISTS(SELECT 1 FROM managed_delivery_fences WHERE member_id = ?1 AND state = 'fenced')`, memberID).Scan(&agent, &fenced); err != nil {
+		return false
+	}
+	if !agent || fenced {
+		return false
+	}
+	summary, ok := r.wakeSummaryLocked(ctx, memberID)
+	if !ok || summary.Counts.UnreadTotal == 0 {
+		return false
+	}
+	frame := MailboxWake{Type: "mailbox.wake", MemberID: memberID, SessionID: sessionID, Kind: kind, Reason: reason,
+		UnreadTotal: summary.Counts.UnreadTotal, UnreadPriority: summary.Counts.UnreadPriority,
+		UnreadNotices: summary.Counts.UnreadNotices, Senders: summary.Senders, PriorityIDs: summary.PriorityIDs,
+		More: summary.More}
+	if frame.Senders == nil {
+		frame.Senders = []SenderHint{}
+	}
+	if frame.PriorityIDs == nil {
+		frame.PriorityIDs = []string{}
+	}
+	return r.live.emitToSession(sessionID, LiveEvent{Kind: "mailbox.wake", Wake: &frame})
+}
+
+// armReminderLocked starts the member's reminder if the setting enables one
+// and none is running (P2 mailbox M10).
+func (r *Repository) armReminderLocked(memberID string, state *wakeState) {
+	interval := time.Duration(r.settings.WakeReminderIntervalMS) * time.Millisecond
+	if interval <= 0 || state.reminder != nil {
+		return
+	}
+	state.reminderToken++
+	token := state.reminderToken
+	state.reminder = r.live.config.AfterFunc(interval, func() { r.fireReminder(memberID, token) })
+}
+
+func (r *Repository) stopReminderLocked(state *wakeState) {
+	if state.reminder != nil {
+		state.reminder.Stop()
+		state.reminder = nil
+	}
+	state.reminderToken++
+}
+
+func (r *Repository) fireReminder(memberID string, token uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	state := r.wakes[memberID]
+	if state == nil || state.reminderToken != token {
+		return
+	}
+	state.reminder = nil
+	if r.drainRequested.Load() {
+		return
+	}
+	r.resetWakeLocked(context.Background(), memberID, WakeReasonReminder)
+}

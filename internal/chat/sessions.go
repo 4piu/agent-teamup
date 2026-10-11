@@ -287,6 +287,9 @@ func (r *Repository) ReapExpiredSessions(ctx context.Context) ([]session.Session
 func (r *Repository) ShutdownSessions(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	for _, state := range r.wakes {
+		r.stopReminderLocked(state)
+	}
 	err := r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
 		now := r.now().UnixMicro()
 		rows, err := tx.QueryContext(ctx, `SELECT session_id, role, acting_member_id

@@ -45,6 +45,10 @@ type Repository struct {
 	cutoffFault func(step string) error
 	settings    settings.Settings
 	gate        *activity.Gate
+	// wakes is each member's wake-up state; pendingWakes are triggers of
+	// the current write transaction, sent after it commits.
+	wakes        map[string]*wakeState
+	pendingWakes []pendingWake
 }
 
 func (r *Repository) ProjectID() string { return r.store.ProjectID() }
@@ -91,6 +95,7 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 		deletingChannels: make(map[string]struct{}),
 		settings:         selected,
 		gate:             config.Gate,
+		wakes:            make(map[string]*wakeState),
 	}
 	if err := repository.reconcileStartup(ctx); err != nil {
 		return nil, err
@@ -180,6 +185,7 @@ func (r *Repository) withWriteMode(ctx context.Context, allowDuringDrain bool, o
 	r.inWrite = true
 	r.writeNow = r.clock.Now().UTC()
 	r.wroteEvent = false
+	r.pendingWakes = nil
 	defer func() {
 		r.inWrite = false
 		r.writeNow = time.Time{}
@@ -194,6 +200,8 @@ func (r *Repository) withWriteMode(ctx context.Context, allowDuringDrain bool, o
 	if r.wroteEvent {
 		r.live.notifyDurable()
 	}
+	r.inWrite = false
+	r.flushWakesLocked(ctx)
 	return nil
 }
 

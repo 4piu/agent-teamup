@@ -223,6 +223,9 @@ correlation_id, created_at_us) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	if err := insertMailboxEntriesTx(ctx, tx, messageID, request.ChannelID, sequence, request.Priority, prepared.recipients); err != nil {
 		return SendMessageResult{}, err
 	}
+	for _, recipientID := range prepared.recipients {
+		r.queueWakeLocked(recipientID, request.Priority)
+	}
 	if admission.bridge == nil {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_records(
 project_id, actor_kind, actor_member_id, actor_scope, operation, idempotency_key,

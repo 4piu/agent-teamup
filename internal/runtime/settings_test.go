@@ -33,6 +33,7 @@ func TestProjectSettingsDefaultsRoundTripAndOnDemandPreservation(t *testing.T) {
 		OperationQueueCapacity: 9,
 		IdleTimeoutMS:          900000, DormantProbeIntervalMS: 3000,
 		MaxMessageBytes: 20000, MaxToolResultBytes: 70000, ExcerptBytes: 600,
+		WakeReminderIntervalMS: 120000,
 	}
 	config.Settings = &chosen
 	config.explicitSettings = nil // This programmatic write explicitly selects the full set.
@@ -157,6 +158,9 @@ func TestProjectSettingsStrictDecodeAndWriteValidation(t *testing.T) {
 	for name, defaultValue := range fields {
 		t.Run(name, func(t *testing.T) {
 			for _, value := range []string{"null", "0", "-1", "true", `"1"`, "1.5", "1e4", "9223372036854775808"} {
+				if name == "wake_reminder_interval_ms" && value == "0" {
+					continue // 0 explicitly disables the reminder.
+				}
 				checkRejected(t, `{"format_version":1,"on_demand":true,"`+name+`":`+value+`}`)
 			}
 			v, _ := json.Marshal(defaultValue)

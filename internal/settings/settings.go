@@ -30,6 +30,9 @@ type Settings struct {
 	// ExcerptBytes is the length of a message excerpt: in history by
 	// default, and in a notice about a message that was not delivered.
 	ExcerptBytes int64 `json:"excerpt_bytes"`
+	// WakeReminderIntervalMS re-wakes a member whose entries stay unread after
+	// a wake-up; 0 disables it (P2 mailbox M10).
+	WakeReminderIntervalMS int64 `json:"wake_reminder_interval_ms"`
 }
 
 // MaxMessageBytesCeiling is the largest max_message_bytes a configuration
@@ -50,6 +53,7 @@ func Defaults() Settings {
 		OperationQueueCapacity: 8,
 		IdleTimeoutMS:          600000, DormantProbeIntervalMS: 2000,
 		MaxMessageBytes: 16384, MaxToolResultBytes: 65536, ExcerptBytes: 512,
+		WakeReminderIntervalMS: 600000,
 	}
 }
 
@@ -86,6 +90,9 @@ func (s Settings) Validate() error {
 		if field.value < field.min || field.value > field.max {
 			return fmt.Errorf("%s must be between %d and %d", field.name, field.min, field.max)
 		}
+	}
+	if s.WakeReminderIntervalMS != 0 && (s.WakeReminderIntervalMS < 60000 || s.WakeReminderIntervalMS > 86400000) {
+		return fmt.Errorf("wake_reminder_interval_ms must be 0 or between 60000 and 86400000")
 	}
 	if s.WatchDecisionDeadlineMS < s.WatchInlineObservationMS+1000 {
 		return fmt.Errorf("watch_decision_deadline_ms must be at least watch_inline_observation_ms + 1000")

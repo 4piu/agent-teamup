@@ -280,3 +280,21 @@ func TestMailboxPresentationReadsAndAcknowledgmentsArePassive(t *testing.T) {
 		t.Fatal("an acknowledgment counted as a use")
 	}
 }
+
+func TestMailboxWakeSSEFrameMatchesOpenAPI(t *testing.T) {
+	encoded, err := encodeLiveEvents([]chat.LiveEvent{{Kind: "mailbox.wake", Wake: &chat.MailboxWake{
+		Type: "mailbox.wake", MemberID: "mem_00000000000000000000000002", SessionID: "ses_00000000000000000000000003",
+		Kind: "priority", Reason: "reset", UnreadTotal: 2, UnreadPriority: 1,
+		Senders:     []chat.SenderHint{{MemberID: "mem_00000000000000000000000004", Label: "Owner"}},
+		PriorityIDs: []string{"msg_00000000000000000000000005"}, More: false,
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(encoded)
+	if !strings.HasPrefix(text, "event: mailbox.wake\n") || strings.Contains(text, "\nid:") {
+		t.Fatalf("frame = %q", text)
+	}
+	data := strings.TrimSuffix(strings.TrimPrefix(strings.SplitN(text, "\n", 3)[1], "data: "), "\n")
+	assertContractSchema(t, "/components/schemas/MailboxWake", []byte(data))
+}

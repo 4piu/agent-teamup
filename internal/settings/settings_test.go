@@ -7,7 +7,7 @@ import (
 )
 
 func TestDefaultsAndResolveAreExplicitAndCopied(t *testing.T) {
-	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 8, 600000, 2000, 16384, 65536, 512}
+	want := Settings{5000, 35000, 100, 1000, 200, 720, 5000, 300000, 8, 600000, 2000, 16384, 65536, 512, 600000}
 	got, err := Resolve(nil)
 	if err != nil || got != want || Defaults() != want {
 		t.Fatalf("defaults=%+v err=%v", got, err)
@@ -93,5 +93,15 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 	s.MaxToolResultBytes = s.MaxMessageBytes + ToolResultReserveBytes
 	if err := s.Validate(); err != nil {
 		t.Fatalf("equality boundaries: %v", err)
+	}
+}
+
+func TestWakeReminderIntervalIsZeroOrBounded(t *testing.T) {
+	for value, valid := range map[int64]bool{0: true, 1: false, 59999: false, 60000: true, 86400000: true, 86400001: false, -1: false} {
+		s := Defaults()
+		s.WakeReminderIntervalMS = value
+		if err := s.Validate(); (err == nil) != valid {
+			t.Fatalf("wake_reminder_interval_ms=%d valid=%t err=%v", value, valid, err)
+		}
 	}
 }
