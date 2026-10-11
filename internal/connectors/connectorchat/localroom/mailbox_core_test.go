@@ -105,6 +105,42 @@ func TestMailboxClientAgainstCoreAcknowledgesIDsAndFinalizesDuringDrain(t *testi
 	if cohort, ok := snapshotProjection.Channels[0]["cohort_member_ids"].([]any); !ok || len(cohort) == 0 {
 		t.Fatalf("model-facing snapshot lost cohort addressing: %s", snapshotResult.Text)
 	}
+	operator, err := repository.IssueOperatorSession(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instruction, err := repository.UpdateInstruction(ctx, chat.ActorFromSession(operator.Session), channels[0].ID, 0, "Read the whole instruction, including <>& and quotes: \"done\".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := room.RefreshContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	instructionResult, err := connectorchat.ExecuteMailboxInstructionsTool(ctx, room, []byte(`{"channel_id":"`+channels[0].ID+`","revision":1}`), presentation)
+	if err != nil || len(instructionResult.PresentedInstructions) != 1 || instructionResult.PresentedInstructions[0].Text != instruction.Text {
+		t.Fatalf("instruction projection = %+v %v", instructionResult, err)
+	}
+	if len(room.PendingInstructionUpdates()) != 1 {
+		t.Fatal("instruction helper consumed before presentation")
+	}
+	// A new event between body rendering and result completion must survive.
+	newer, err := repository.UpdateInstruction(ctx, chat.ActorFromSession(operator.Session), channels[0].ID, 1, "A newer instruction arrived during presentation.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := room.RefreshContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if room.ConsumePresentedInstructions(instructionResult.PresentedInstructions) != 0 {
+		t.Fatal("old result consumed a newer instruction")
+	}
+	instructionResult, err = connectorchat.ExecuteMailboxInstructionsTool(ctx, room, []byte(`{"channel_id":"`+channels[0].ID+`","revision":1}`), presentation)
+	if err != nil || len(instructionResult.PresentedInstructions) != 1 || instructionResult.PresentedInstructions[0].Revision != newer.Revision || !strings.Contains(instructionResult.Text, `"state":"changed"`) {
+		t.Fatalf("changed instruction = %+v %v", instructionResult, err)
+	}
+	if room.ConsumePresentedInstructions(instructionResult.PresentedInstructions) != 1 {
+		t.Fatal("successful current presentation did not consume its update")
+	}
 	rendered, err := connectorchat.ExecuteMailboxEntryTool(ctx, room, "inbox", []byte(`{}`), presentation)
 	if err != nil || !strings.Contains(rendered.Text, normal) || !strings.Contains(rendered.Text, priority) {
 		t.Fatalf("model-facing mailbox = %+v, %v", rendered, err)
