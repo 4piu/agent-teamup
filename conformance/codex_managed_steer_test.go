@@ -6,12 +6,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
 // This black-box test verifies busy priority steering, idle normal start and
-// busy normal queueing on the same managed conversation.
+// a busy normal wake waiting for idle on the same managed conversation.
 func TestManagedCodexPriorityAndNormalRouting(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping managed Codex steer process conformance in short mode")
@@ -41,7 +42,7 @@ func TestManagedCodexPriorityAndNormalRouting(t *testing.T) {
 	if err = os.Mkdir(codexHome, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	scenario := `{"version":1,"methods":{"turn/start":["durable_working","durable_working"],"turn/steer":["complete"]}}`
+	scenario := `{"version":1,"methods":{"turn/start":["durable_working","durable_working"],"turn/steer":["complete","complete"]}}`
 	if err = os.WriteFile(filepath.Join(codexHome, "scenario.json"), []byte(scenario), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -92,13 +93,10 @@ func TestManagedCodexPriorityAndNormalRouting(t *testing.T) {
 
 	memberID := waitOnlineAgentStatus(t, harness, project, "busy")
 	steerAdmission := sendAdmission(t, harness, project, memberID, "priority")
-	steerResult := simplifiedResult(t, steerAdmission)
-	deliveryID := steerResult["delivery_id"].(string)
-	delivery := waitDeliveryState(t, harness, project, deliveryID, "succeeded")
-	priorityResult, _ := steerResult["priority_result"].(map[string]any)
-	if priorityResult["action"] != "steer" || priorityResult["outcome"] != "applied" || countFixtureEvents(t, codexHome, "turn_steered") != 1 {
-		t.Fatalf("managed steer delivery=%#v", delivery)
-	}
+	steered := admittedMessage(t, steerAdmission, memberID)
+	waitFixtureEventCount(t, codexHome, "turn_steered", 1)
+	waitFixtureEventCount(t, codexHome, "mailbox_read", 1)
+	assertManagedWakeContentFree(t, codexHome, "turn_steered", "fixture delivery")
 
 	var spawned commandResult
 	select {
@@ -116,25 +114,73 @@ func TestManagedCodexPriorityAndNormalRouting(t *testing.T) {
 	}
 
 	// The same now-idle managed conversation accepts a new task from the room.
-	// Success is turn/start acceptance, not completion of that long-running turn.
+	// A native start is only a wake: the fixture agent reads but never acks.
 	if idleMember := waitOnlineAgentStatus(t, harness, project, "idle"); idleMember != memberID {
 		t.Fatal("idle native identity changed")
 	}
-	_, startDeliveryID := sendDelivery(t, harness, project, memberID, "normal")
-	started := waitDeliveryState(t, harness, project, startDeliveryID, "succeeded")
+	started := admittedMessage(t, sendAdmission(t, harness, project, memberID, "normal"), memberID)
+	waitFixtureEventCount(t, codexHome, "turn_accepted", 2)
+	waitFixtureEventCount(t, codexHome, "mailbox_read", 2)
 	if countFixtureEvents(t, codexHome, "turn_accepted") != 2 || countFixtureEvents(t, codexHome, "turn_steered") != 1 {
-		t.Fatalf("managed start-turn delivery=%#v", started)
+		t.Fatalf("managed start wake=%#v", started)
 	}
+	assertManagedWakeContentFree(t, codexHome, "turn_durable", "fixture delivery")
 	// This managed surface has no proven native queue. A busy normal message
-	// stays in Teamup's pending queue without starting a duplicate turn.
+	// stays unread without starting another turn while the worker is busy.
 	if busyMember := waitOnlineAgentStatus(t, harness, project, "busy"); busyMember != memberID {
 		t.Fatal("busy native identity changed")
 	}
 	busyAdmission := sendAdmission(t, harness, project, memberID, "normal")
-	busyResult := simplifiedResult(t, busyAdmission)
-	busy := waitDeliveryState(t, harness, project, busyResult["delivery_id"].(string), "pending")
-	if busyResult["disposition"] != "queued" || busyResult["queue_location"] != "teamup" || countFixtureEvents(t, codexHome, "turn_accepted") != 2 || countFixtureEvents(t, codexHome, "queue_accepted") != 0 {
-		t.Fatalf("busy normal delivery=%#v", busy)
+	busy := admittedMessage(t, busyAdmission, memberID)
+	for _, message := range []map[string]any{steered, started, busy} {
+		shown := decodeObject(t, harness.run(t, project, "chat", "show", message["id"].(string), "--json"))
+		if state := readState(t, shown, memberID)["state"]; state != "unread" {
+			t.Fatalf("wake or read acknowledged the entry: %#v", shown)
+		}
+	}
+	if countFixtureEvents(t, codexHome, "turn_accepted") != 2 || countFixtureEvents(t, codexHome, "queue_accepted") != 0 {
+		t.Fatalf("busy normal wake started another turn: %#v", busy)
+	}
+	// The fixture agent's earlier inbox reads reset the wake bucket. A new
+	// priority hint finishes the busy turn; the retained normal hint then starts
+	// on idle without resubmitting its content or acknowledging any entry.
+	admittedMessage(t, sendAdmission(t, harness, project, memberID, "priority"), memberID)
+	waitFixtureEventCount(t, codexHome, "turn_steered", 2)
+	waitFixtureEventCount(t, codexHome, "turn_accepted", 3)
+	waitFixtureEventCount(t, codexHome, "mailbox_read", 4)
+	if countFixtureEvents(t, codexHome, "turn_accepted") != 3 || countFixtureEvents(t, codexHome, "queue_accepted") != 0 {
+		t.Fatal("retained normal wake did not start exactly once after idle")
+	}
+}
+
+func assertManagedWakeContentFree(t *testing.T, codexHome, kind, forbidden string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(codexHome, "ledger.ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range strings.Split(string(data), "\n") {
+		var event struct {
+			Kind  string `json:"kind"`
+			Input []struct {
+				Text string `json:"text"`
+			} `json:"input"`
+		}
+		if json.Unmarshal([]byte(line), &event) != nil || event.Kind != kind {
+			continue
+		}
+		for _, input := range event.Input {
+			if strings.Contains(input.Text, forbidden) {
+				t.Fatalf("native wake contains message content: %s", line)
+			}
+			if strings.HasPrefix(input.Text, "Teamup: ") && strings.Contains(input.Text, "Read inbox.") {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no content-free %s wake in native ledger", kind)
 	}
 }
 

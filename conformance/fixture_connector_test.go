@@ -529,45 +529,11 @@ func firstChannelID(t *testing.T, harness *conformanceHarness, project string) s
 	return id
 }
 
-// Delivery-era helpers. They are retained only because
-// codex_managed_steer_test.go and session_manager_lifecycle_test.go (owned
-// elsewhere) still call them; the fixture connector no longer uses them.
-func sendDelivery(t *testing.T, harness *conformanceHarness, project, memberID, priority string) (string, string) {
-	t.Helper()
-	value := sendAdmission(t, harness, project, memberID, priority)
-	messageID, _ := value["message"].(map[string]any)["id"].(string)
-	deliveries, ok := value["recipient_results"].([]any)
-	if !ok || len(deliveries) != 1 {
-		t.Fatalf("send=%+v", value)
-	}
-	deliveryID, _ := deliveries[0].(map[string]any)["delivery_id"].(string)
-	return messageID, deliveryID
-}
-
 func sendAdmission(t *testing.T, harness *conformanceHarness, project, memberID, priority string) map[string]any {
 	t.Helper()
 	raw := harness.run(t, project, "chat", "send", "--channel", firstChannelID(t, harness, project), "--to", memberID,
 		"--text", "fixture delivery", "--priority", priority, "--json")
 	return decodeObject(t, raw)
-}
-
-func waitDeliveryState(t *testing.T, harness *conformanceHarness, project, deliveryID string, states ...string) map[string]any {
-	t.Helper()
-	wanted := make(map[string]bool, len(states))
-	for _, state := range states {
-		wanted[state] = true
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	var value map[string]any
-	for time.Now().Before(deadline) {
-		value = decodeObject(t, harness.run(t, project, "chat", "delivery", deliveryID, "--json"))
-		if state, _ := value["state"].(string); wanted[state] {
-			return value
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("delivery %s did not reach %v: %#v", deliveryID, states, value)
-	return nil
 }
 
 // do sends one fixture control command with a generated request ID and

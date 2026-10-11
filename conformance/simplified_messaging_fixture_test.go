@@ -51,17 +51,6 @@ func (room *simplifiedFixtureRoom) send(key, text string) map[string]any {
 	return response
 }
 
-// simplifiedResult reads the delivery-era recipient result. It is retained
-// only for bridge_fixture_test.go (owned elsewhere); mailbox sends carry no
-// recipient results.
-func simplifiedResult(t *testing.T, response map[string]any) map[string]any {
-	t.Helper()
-	values, ok := response["recipient_results"].([]any)
-	if !ok || len(values) != 1 {
-		t.Fatalf("send recipient results: %#v", response)
-	}
-	return values[0].(map[string]any)
-}
 func (room *simplifiedFixtureRoom) message(id string) map[string]any {
 	room.api.t.Helper()
 	status, value := room.api.request(http.MethodGet, "/v1/messages/"+id, nil, room.handle)

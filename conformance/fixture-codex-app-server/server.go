@@ -801,6 +801,9 @@ func (s *server) turnStart(request request, action string) error {
 	if err := s.notify("item/started", map[string]any{"threadId": params.ThreadID, "turnId": last.ID, "item": item, "startedAtMs": int64(1700000000000) + accepted.Sequence}); err != nil {
 		return err
 	}
+	if err := s.readMailboxWake(thread, params.Input); err != nil {
+		return err
+	}
 	if action == "durable_working" {
 		if _, err := s.ledger.append(ledgerEvent{Kind: "turn_working", ThreadID: params.ThreadID, TurnID: last.ID, CorrelationID: correlation}); err != nil {
 			return err
@@ -859,6 +862,9 @@ func (s *server) turnSteer(request request, action string) error {
 	if err := s.writeResult(request.ID, map[string]any{"turnId": turnID}); err != nil {
 		return err
 	}
+	if err := s.readMailboxWake(thread, params.Input); err != nil {
+		return err
+	}
 	if action != "complete" {
 		return nil
 	}
@@ -873,6 +879,29 @@ func (s *server) turnSteer(request request, action string) error {
 		return err
 	}
 	return s.notify("turn/completed", map[string]any{"threadId": params.ThreadID, "turn": turnProjection(*active)})
+}
+
+func (s *server) readMailboxWake(thread *loadedThread, input []json.RawMessage) error {
+	if thread.mcp == nil {
+		return nil
+	}
+	for _, raw := range input {
+		var item struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(raw, &item) != nil || !strings.HasPrefix(item.Text, "Teamup: ") {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := thread.mcp.readMailbox(ctx, thread.persisted.ID)
+		cancel()
+		if err != nil {
+			return err
+		}
+		_, err = s.ledger.append(ledgerEvent{Kind: "mailbox_read", ThreadID: thread.persisted.ID})
+		return err
+	}
+	return nil
 }
 
 func (s *server) turnInterrupt(request request, action string) error {

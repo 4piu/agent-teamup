@@ -291,11 +291,12 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 			t.Fatalf("concurrent idempotency created=%d replayed=%d IDs=%v", created, replayed, messageIDs)
 		}
 		message := admitted["message"].(map[string]any)
+		admittedMessage(t, admitted, humanID)
 		messageID := message["id"].(string)
 		source := message["source"].(map[string]any)
 		if message["sender_member_id"] != humanID || source["service_id"] != all.serviceID ||
 			source["plugin_id"] != all.pluginID || source["external_system"] != "fixture.remote" ||
-			source["external_actor_ref"] != "owner-1" || simplifiedResult(t, admitted)["disposition"] != "inbox" || simplifiedResult(t, admitted)["delivery_id"] != nil {
+			source["external_actor_ref"] != "owner-1" {
 			t.Fatalf("attributed offline-human admission=%#v", admitted)
 		}
 		if got := all.request(externalWireRequest{Method: http.MethodGet, Path: "/v1/messages/" + messageID}).Status; got != http.StatusOK {
@@ -401,13 +402,12 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 		delivered := all.request(externalWireRequest{Method: http.MethodPost, Path: "/v1/bridge/messages",
 			Headers: map[string]string{"Idempotency-Key": "online-delivery"}, Body: deliveryBody})
 		deliveredBody := decodeExternalObject(t, delivered.Body)
-		initial, _ := deliveredBody["recipient_results"].([]any)
-		if delivered.Status != http.StatusCreated || len(initial) != 1 {
+		if delivered.Status != http.StatusCreated {
 			t.Fatalf("online delivery admission status=%d response=%#v", delivered.Status, deliveredBody)
 		}
-		deliveryID, _ := initial[0].(map[string]any)["delivery_id"].(string)
-		if got := all.request(externalWireRequest{Method: http.MethodGet, Path: "/v1/deliveries/" + deliveryID}).Status; got != http.StatusOK {
-			t.Fatalf("room.read delivery status=%d", got)
+		onlineMessage := admittedMessage(t, deliveredBody, agentID)
+		if got := all.request(externalWireRequest{Method: http.MethodGet, Path: "/v1/messages/" + onlineMessage["id"].(string)}).Status; got != http.StatusOK {
+			t.Fatalf("room.read message status=%d", got)
 		}
 		status, _ = api.request(http.MethodDelete, "/v1/session", nil, agentHandle)
 		if status != http.StatusNoContent {
@@ -421,10 +421,10 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 		if err := json.Unmarshal(queued.Body, &admitted); err != nil {
 			t.Fatal(err)
 		}
-		result := simplifiedResult(t, admitted)
-		if queued.Status != http.StatusCreated || result["disposition"] != "queued" || result["queue_location"] != "teamup" || result["delivery_id"] == nil || result["recipient"].(map[string]any)["status"] != "offline" {
+		if queued.Status != http.StatusCreated {
 			t.Fatalf("offline queue admission status=%d response=%#v", queued.Status, admitted)
 		}
+		admittedMessage(t, admitted, agentID)
 	})
 }
 

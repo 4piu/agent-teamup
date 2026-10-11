@@ -250,17 +250,20 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	assertMemberOnline(t, harness, project, byocMemberID, true)
 
 	acceptedBefore := countFixtureEvents(t, codexHome, "turn_accepted")
-	_, acceptedDeliveryID := sendDelivery(t, harness, project, memberID, "normal")
-	acceptedDelivery := waitDeliveryState(t, harness, project, acceptedDeliveryID, "succeeded")
-	if acceptedDelivery["state"] != "succeeded" || countFixtureEvents(t, codexHome, "turn_accepted") != acceptedBefore+1 || countFixtureEvents(t, codexHome, "queue_started") != 0 {
-		t.Fatalf("managed connector did not prove exact idle native start: delivery=%#v", acceptedDelivery)
+	acceptedMessage := admittedMessage(t, sendAdmission(t, harness, project, memberID, "normal"), memberID)
+	waitFixtureEventCount(t, codexHome, "turn_accepted", acceptedBefore+1)
+	waitFixtureEventCount(t, codexHome, "mailbox_read", 1)
+	if countFixtureEvents(t, codexHome, "turn_accepted") != acceptedBefore+1 || countFixtureEvents(t, codexHome, "queue_started") != 0 {
+		t.Fatalf("managed connector did not prove exact idle wake start: message=%#v", acceptedMessage)
 	}
 
 	// A normal accepted turn remains busy. Idle-only release must refuse to
 	// interrupt it or relinquish its controller/owner; priority steering can
 	// finish the task before a later explicit clean release.
-	_, racedDeliveryID := sendDelivery(t, harness, project, memberID, "normal")
-	racedDelivery := waitDeliveryState(t, harness, project, racedDeliveryID, "succeeded")
+	waitOnlineAgentStatus(t, harness, project, "idle")
+	racedMessage := admittedMessage(t, sendAdmission(t, harness, project, memberID, "normal"), memberID)
+	waitFixtureEventCount(t, codexHome, "turn_accepted", acceptedBefore+2)
+	waitFixtureEventCount(t, codexHome, "mailbox_read", 2)
 	working := waitManagedBindingTurn(t, harness, project, serviceID, bindingID, "working", "r7a-inspect-working-before-release")
 	workingRevision, ok := numberAsInt64(working["revision"])
 	if !ok {
@@ -279,10 +282,13 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 	}
 	assertMemberOnline(t, harness, project, memberID, true)
 	if countFixtureEvents(t, codexHome, "turn_accepted") != acceptedBefore+2 || countFixtureEvents(t, codexHome, "queue_started") != 0 {
-		t.Fatalf("release race duplicated or fabricated a native input effect: delivery=%#v", racedDelivery)
+		t.Fatalf("release race duplicated or fabricated a native wake: message=%#v", racedMessage)
 	}
-	_, finishDeliveryID := sendDelivery(t, harness, project, memberID, "priority")
-	waitDeliveryState(t, harness, project, finishDeliveryID, "succeeded")
+	if busyMember := waitOnlineAgentStatus(t, harness, project, "busy"); busyMember != memberID {
+		t.Fatal("busy native identity changed")
+	}
+	admittedMessage(t, sendAdmission(t, harness, project, memberID, "priority"), memberID)
+	waitFixtureEventCount(t, codexHome, "turn_steered", 1)
 	retained = waitManagedBindingTurn(t, harness, project, serviceID, bindingID, "idle", "r7a-inspect-after-finish-steer")
 	retainedRevision, _ := numberAsInt64(retained["revision"])
 	raceReleaseInput = fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, bindingID, retainedRevision)
@@ -801,7 +807,9 @@ func startExternalCodexWriter(t *testing.T, binary, directory string, environmen
 
 func waitFixtureEventCount(t *testing.T, codexHome, kind string, want int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	// Native status is refreshed every five seconds; allow two observations
+	// when a retained wake must wait for a busy-to-idle change.
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if countFixtureEvents(t, codexHome, kind) >= want {
 			return

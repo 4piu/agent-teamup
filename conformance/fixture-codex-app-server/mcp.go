@@ -139,6 +139,30 @@ func (process *mcpProcess) attach(ctx context.Context, threadID, source string) 
 	return nil
 }
 
+// Decision: the fixture agent reads its inbox after a content-free wake.
+// Serves: exercise successive wakes through the real agent tool, without
+// inventing a connector receipt or an acknowledgment. Evidence: a current
+// session inbox read clears the server's outstanding hint. Alternative:
+// operator reads cannot clear it and would not model the agent. Cost: one
+// bounded MCP call per wake, and an observable fixture ledger barrier.
+func (process *mcpProcess) readMailbox(ctx context.Context, threadID string) error {
+	response, err := process.call(ctx, "tools/call", map[string]any{
+		"name": "inbox", "arguments": map[string]any{"limit": 100},
+		"_meta": map[string]any{"threadId": threadID},
+	})
+	if err != nil {
+		return err
+	}
+	var result struct {
+		IsError bool                          `json:"isError"`
+		Content []struct{ Type, Text string } `json:"content"`
+	}
+	if json.Unmarshal(response, &result) != nil || result.IsError || len(result.Content) != 1 || result.Content[0].Type != "text" {
+		return fmt.Errorf("fixture inbox returned %s", response)
+	}
+	return nil
+}
+
 func (process *mcpProcess) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	id := process.nextID
 	process.nextID++
