@@ -308,32 +308,20 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   await page.getByRole("button", {name: "Send message"}).click();
   const admittedResponse = await admitted;
   expect(admittedResponse.ok()).toBe(true);
+  // Send returns at admission: one unread entry for the recipient and no
+  // per-recipient delivery result.
   const admission = await admittedResponse.json() as {
-    message: {id: string; created_at: string};
-    recipient_results: Array<{recipient_member_id: string; delivery_id?: string; disposition: string; queue_location?: string}>;
+    message: {id: string; created_at: string; read_state: Array<{member_id: string; state: string}> | null};
+    recipient_results?: unknown;
   };
   expect(admission.message.id).toMatch(/^msg_/);
   const readyMessageCreatedAt = Date.parse(admission.message.created_at);
   expect(Number.isFinite(readyMessageCreatedAt)).toBe(true);
-  expect(admission.recipient_results).toHaveLength(1);
-  const nativeReceipt = admission.recipient_results[0];
-  recordPhase("ready-admission", `disposition=${nativeReceipt.disposition} queue=${nativeReceipt.queue_location ?? "none"}`);
-  expect(nativeReceipt.recipient_member_id).toBe(memberID);
-  expect(nativeReceipt.delivery_id).toMatch(/^del_/);
-  // An idle managed Codex normal send must retain its turn/start acceptance
-  // boundary. A later succeeded delivery alone would not identify that route.
-  expect(nativeReceipt.disposition).toBe("accepted");
-  let delivery: {id: string; state: string; priority: string; recipient_member_id: string} | undefined;
-  await expect.poll(async () => {
-    const response = await browserGetJSON<{deliveries: typeof delivery[]}>(page, `api/v1/deliveries?message_id=${encodeURIComponent(admission.message.id)}`);
-    if (response.status !== 200) return `HTTP ${response.status}`;
-    delivery = response.body.deliveries?.[0];
-    return delivery?.state ?? "missing";
-  }, {timeout: 60_000}).toBe("succeeded");
-  expect(delivery).toMatchObject({id: nativeReceipt.delivery_id});
-  expect(delivery?.priority).toBe("normal");
-  expect(delivery?.recipient_member_id).toBe(memberID);
-  recordPhase("ready-turn-start-accepted", `delivery=${delivery?.id}`);
+  expect(admission.recipient_results).toBeUndefined();
+  expect(admission.message.read_state).toEqual([{member_id: memberID, state: "unread"}]);
+  recordPhase("ready-admission", `message=${admission.message.id} read_state=unread`);
+  // The content-free wake-up starts a turn on the idle managed Codex: a fresh
+  // idle observation after the admission shows that turn ran and ended.
   let readyIdleObservedAt = "";
   await expect.poll(async () => {
     const response = await browserGetJSON<{members: Array<{id: string; status: string; observed_at: string | null; delivery_paused: boolean; control_mode: string | null}>}>(page, "api/v1/snapshot");
@@ -361,12 +349,12 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   const longAdmittedResponse = await longAdmitted;
   expect(longAdmittedResponse.ok()).toBe(true);
   const longAdmission = await longAdmittedResponse.json() as typeof admission;
-  expect(longAdmission.recipient_results).toHaveLength(1);
-  const longReceipt = longAdmission.recipient_results[0];
-  recordPhase("long-task-admission", `disposition=${longReceipt.disposition} queue=${longReceipt.queue_location ?? "none"}`);
-  expect(longReceipt).toMatchObject({recipient_member_id: memberID, disposition: "accepted"});
-  expect(longReceipt.delivery_id).toMatch(/^del_/);
-  const nativeCommandMarker = await until(() => readNativeCommandMarker(), 75_000);
+  expect(longAdmission.recipient_results).toBeUndefined();
+  expect(longAdmission.message.read_state).toEqual([{member_id: memberID, state: "unread"}]);
+  recordPhase("long-task-admission", `message=${longAdmission.message.id} read_state=unread`);
+  // The wake-up starts a turn; the agent reads the task from its inbox and
+  // runs the command, so allow for the extra inbox read.
+  const nativeCommandMarker = await until(() => readNativeCommandMarker(), 120_000);
   nativeCommandPID = nativeCommandMarker.pid;
   nativeCommandStartTicks = nativeCommandMarker.startTicks;
   expect(nativeCommandState(nativeCommandPID, nativeCommandStartTicks)).toBe("owned");
@@ -382,7 +370,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   await expect(binding.getByRole("button", {name: "Pause worker"})).toBeVisible();
   page.once("dialog", (dialog) => void dialog.accept());
   await binding.getByRole("button", {name: "Pause worker"}).click();
-  await expect(binding.getByText("Pausing — native input is paused; new messages queue in Teamup", {exact: false})).toBeVisible({timeout: 30_000});
+  await expect(binding.getByText("Pausing — wake-ups are paused; new messages stay unread in Teamup", {exact: false})).toBeVisible({timeout: 30_000});
   const pauseCommand = panel.locator(".command-list li").filter({hasText: "controller.pause@1"}).last();
   await expect(pauseCommand).toContainText("succeeded");
   recordPhase("pause-pausing-confirmed", `binding=${bindingID}`);
@@ -395,19 +383,15 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   await page.getByRole("button", {name: "Send message"}).click();
   const deferredResponse = await deferredAdmitted;
   expect(deferredResponse.ok()).toBe(true);
+  // Pause gates wake-ups, not admission: the message is admitted and stays
+  // unread for the paused worker.
   const deferredAdmission = await deferredResponse.json() as typeof admission;
-  expect(deferredAdmission.recipient_results).toHaveLength(1);
-  const deferredReceipt = deferredAdmission.recipient_results[0];
-  recordPhase("deferred-admission", `disposition=${deferredReceipt.disposition} queue=${deferredReceipt.queue_location ?? "none"}`);
-  expect(deferredReceipt).toMatchObject({recipient_member_id: memberID, disposition: "queued", queue_location: "teamup"});
-  expect(deferredReceipt.delivery_id).toMatch(/^del_/);
-  const deferredDeliveryResponse = await browserGetJSON<{deliveries: Array<{id: string; state: string}>}>(page,
-    `api/v1/deliveries?message_id=${encodeURIComponent(deferredAdmission.message.id)}`);
-  expect(deferredDeliveryResponse.status).toBe(200);
-  expect(deferredDeliveryResponse.body.deliveries).toContainEqual(expect.objectContaining({id: deferredReceipt.delivery_id, state: "pending"}));
+  expect(deferredAdmission.recipient_results).toBeUndefined();
+  expect(deferredAdmission.message.read_state).toEqual([{member_id: memberID, state: "unread"}]);
+  recordPhase("deferred-admission", `message=${deferredAdmission.message.id} read_state=unread`);
 
   await page.getByRole("button", {name: "Runtime / Workers"}).click();
-  await expect(binding.getByText("Pausing — native input is paused; new messages queue in Teamup", {exact: false})).toBeVisible();
+  await expect(binding.getByText("Pausing — wake-ups are paused; new messages stay unread in Teamup", {exact: false})).toBeVisible();
   await binding.getByRole("button", {name: "Inspect binding"}).click();
   await expect(binding.getByRole("button", {name: "Stop task"})).toBeVisible();
   page.once("dialog", (dialog) => void dialog.accept());
@@ -419,7 +403,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   await expect.poll(() => nativeCommandState(nativeCommandPID!, nativeCommandStartTicks), {timeout: 15_000}).toBe("exited");
   recordPhase("native-command-exited", `pid=${nativeCommandPID}`);
 
-  await expect(binding.getByText("Paused — native input is paused; new messages queue in Teamup and the managed controller is released", {exact: false})).toBeVisible({timeout: 45_000});
+  await expect(binding.getByText("Paused — wake-ups are paused; new messages stay unread in Teamup and the managed controller is released", {exact: false})).toBeVisible({timeout: 45_000});
   await expect(binding.locator("dt:has-text('Controller') + dd")).toHaveText("none");
   await expect(binding.locator("dt:has-text('Turn') + dd")).toHaveText("idle");
   const inspectCommands = panel.locator(".command-list li").filter({hasText: "worker.inspect@1"});
@@ -441,8 +425,10 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
     const response = await browserGetJSON<{members: Array<{id: string; membership: string; delivery_paused: boolean; control_mode: string | null}>}>(page, "api/v1/snapshot");
     return response.status === 200 ? response.body.members.find((member) => member.id === memberID) : undefined;
   }, {timeout: 15_000}).toMatchObject({id: memberID, membership: "active", delivery_paused: true, control_mode: "byoc"});
-  const finalDeferredDelivery = await browserGetJSON<{deliveries: Array<{id: string; state: string}>}>(page,
-    `api/v1/deliveries?message_id=${encodeURIComponent(deferredAdmission.message.id)}`);
-  expect(finalDeferredDelivery.status).toBe(200);
-  expect(finalDeferredDelivery.body.deliveries).toContainEqual(expect.objectContaining({id: deferredReceipt.delivery_id, state: "pending"}));
+  // Released while paused, the worker was never woken for the deferred
+  // message: it is still unread, not cancelled.
+  const finalDeferred = await browserGetJSON<{read_state: Array<{member_id: string; state: string}> | null}>(page,
+    `api/v1/messages/${encodeURIComponent(deferredAdmission.message.id)}`);
+  expect(finalDeferred.status).toBe(200);
+  expect(finalDeferred.body.read_state).toEqual([{member_id: memberID, state: "unread"}]);
 });

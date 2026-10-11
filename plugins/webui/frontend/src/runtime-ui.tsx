@@ -159,8 +159,8 @@ function BindingView({binding, service, controller, disabled}: {binding: WorkerB
   const stopTaskOperation = managerOperation(service, "controller.stop-task");
   return <div className="binding"><dl className="detail-grid"><dt>Binding</dt><dd>{binding.binding_id} · revision {binding.revision}</dd><dt>Binding state</dt><dd>{binding.binding_state}</dd><dt>Pause</dt><dd>{binding.pause_state}</dd><dt>Conversation</dt><dd>{binding.conversation_state}</dd><dt>Controller</dt><dd>{binding.controller_state}</dd><dt>Turn</dt><dd>{binding.turn_state}</dd><dt>Attachment</dt><dd>{binding.attachment_state}</dd><dt>Provider availability</dt><dd>{binding.availability_code} · evidence {binding.availability_observed_at ?? "unavailable"}</dd></dl>
     {binding.pause_state === "fencing" && <p>Pause is confirming the delivery block. Inspect this binding for current status.</p>}
-    {binding.pause_state === "pausing" && <p>Pausing — native input is paused; new messages queue in Teamup. The current task may still be running; controller release is pending.</p>}
-    {binding.pause_state === "paused" && <p>Paused — native input is paused; new messages queue in Teamup and the managed controller is released. Resume worker to reacquire the exact controller.</p>}
+    {binding.pause_state === "pausing" && <p>Pausing — wake-ups are paused; new messages stay unread in Teamup. The current task may still be running; controller release is pending.</p>}
+    {binding.pause_state === "paused" && <p>Paused — wake-ups are paused; new messages stay unread in Teamup and the managed controller is released. Resume worker to reacquire the exact controller.</p>}
     {binding.pause_state === "resuming" && <p>Resuming — native input remains paused until the exact controller is attached.</p>}
     {binding.pause_state === "error" && <p>Pause or resume needs attention. Inspect this binding before another control action.</p>}
     {busy && <p>Provider reports busy/external control. Teamup offers no takeover.</p>}

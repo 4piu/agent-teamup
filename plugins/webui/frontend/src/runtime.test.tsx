@@ -138,9 +138,9 @@ describe("managed Pause controls", () => {
     const pausing = {...active, pause_state: "pausing" as const, revision: 2};
     const paused = {...active, pause_state: "paused" as const, revision: 3, controller_state: "none"};
     const errored = {...active, pause_state: "error" as const, revision: 3};
-    expect(renderBinding(pausing)).toContain("Pausing — native input is paused; new messages queue in Teamup. The current task may still be running");
+    expect(renderBinding(pausing)).toContain("Pausing — wake-ups are paused; new messages stay unread in Teamup. The current task may still be running");
     expect(renderBinding(pausing)).not.toContain("Pause worker");
-    expect(renderBinding(paused)).toContain("Paused — native input is paused; new messages queue in Teamup and the managed controller is released");
+    expect(renderBinding(paused)).toContain("Paused — wake-ups are paused; new messages stay unread in Teamup and the managed controller is released");
     expect(renderBinding(paused)).toContain("<legend>Resume worker</legend>");
     expect(renderBinding(paused)).not.toContain("<legend>Release controller</legend>");
     expect(renderBinding(errored)).toContain("Pause or resume needs attention");

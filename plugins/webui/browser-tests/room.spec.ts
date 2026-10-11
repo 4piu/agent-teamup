@@ -267,7 +267,7 @@ test("managed Pause and separate Stop task require current adapter inspection", 
   await expect(workerView.getByRole("button", {name: "Pause worker"})).toBeVisible();
   page.once("dialog", (dialog) => void dialog.accept());
   await workerView.getByRole("button", {name: "Pause worker"}).click();
-  await expect(workerView.getByText("Pausing — native input is paused; new messages queue in Teamup. The current task may still be running; controller release is pending.")).toBeVisible();
+  await expect(workerView.getByText("Pausing — wake-ups are paused; new messages stay unread in Teamup. The current task may still be running; controller release is pending.")).toBeVisible();
   expect(lastPause).toEqual({binding_id: binding.binding_id, expected_revision: 1});
   await expect(workerView.getByRole("button", {name: "Pause worker"})).toHaveCount(0);
   await expect(workerView.getByRole("button", {name: "Stop task"})).toHaveCount(0);
