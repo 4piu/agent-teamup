@@ -267,3 +267,23 @@ func TestRenderMailboxReadStateAndWholePrivateNotice(t *testing.T) {
 		t.Fatal(result.PresentedIDs)
 	}
 }
+
+func TestRenderMailboxUnnamedChannelAndNoticeClosingWording(t *testing.T) {
+	p := renderTestPresentation()
+	message := renderTestMessage("msg_unnamed", 1, "chn_unknown", "2026-10-11T00:00:00Z", "hi")
+	notice := renderTestNotice("ntc_close", 2, "excerpt")
+	for _, reason := range []string{"recipient_dismissed", "channel_deleted"} {
+		notice["body"].(map[string]any)["closed_reason"] = reason
+		result, err := RenderMailboxPage(MailboxPage{Messages: []map[string]any{message}, Notices: []map[string]any{notice}}, MailboxRequest{}, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "before the recipient was dismissed."
+		if reason == "channel_deleted" {
+			want = "before the channel was deleted."
+		}
+		if !strings.Contains(result.Text, "\n#chn_unknown\n") || !strings.Contains(result.Text, want) {
+			t.Fatal(result.Text)
+		}
+	}
+}

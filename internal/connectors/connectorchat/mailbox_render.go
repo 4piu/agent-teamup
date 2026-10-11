@@ -225,7 +225,11 @@ func renderMailboxPrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 		if entry.message != nil {
 			message := entry.message
 			if message.ChannelID != channel {
-				fmt.Fprintf(&text, "\n#%s %s\n", singleLine(p.ChannelNames[message.ChannelID]), message.ChannelID)
+				if name := singleLine(p.ChannelNames[message.ChannelID]); name != "" {
+					fmt.Fprintf(&text, "\n#%s %s\n", name, message.ChannelID)
+				} else {
+					fmt.Fprintf(&text, "\n#%s\n", message.ChannelID)
+				}
 				channel = message.ChannelID
 			}
 			fmt.Fprintf(&text, "[%s] %s %s", message.ID, entry.created.Format("15:04"), labels[message.SenderID])
@@ -265,7 +269,11 @@ func renderMailboxPrefix(entries []renderedEntry, query MailboxRequest, p Mailbo
 				channel = "notices"
 			}
 			fmt.Fprintf(&text, "[%s] %s Notice · re %s\n", notice.ID, entry.created.Format("15:04"), notice.Body.MessageID)
-			fmt.Fprintf(&text, "Your message in #%s %s to %s was not acknowledged before %s.\n", singleLine(notice.Body.ChannelName), notice.Body.ChannelID, labels[notice.Body.RecipientID], strings.ReplaceAll(notice.Body.Reason, "_", " "))
+			reason := "the recipient was dismissed"
+			if notice.Body.Reason == "channel_deleted" {
+				reason = "the channel was deleted"
+			}
+			fmt.Fprintf(&text, "Your message in #%s %s to %s was not acknowledged before %s.\n", singleLine(notice.Body.ChannelName), notice.Body.ChannelID, labels[notice.Body.RecipientID], reason)
 			text.WriteString(notice.Body.Excerpt)
 			text.WriteString("\n")
 			if len(notice.Body.Excerpt) < notice.Body.FullBytes {
