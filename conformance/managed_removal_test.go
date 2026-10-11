@@ -3,13 +3,17 @@
 package conformance
 
 import (
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 )
 
 // This black-box test dismisses a managed worker's member and follows the
@@ -111,27 +115,59 @@ func TestManagedWorkerDismissalProvesRemoval(t *testing.T) {
 	if processes := fixtureProcesses(t, fakeCodex); len(processes) != 0 {
 		t.Fatalf("managed controller processes survived removal: %v", processes)
 	}
-	inspected := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "worker.inspect",
-		"--input", `{"binding_id":"`+bindingID+`"}`, "--idempotency-key", "managed-removal-inspect", "--json"))
-	inspect := serviceResultDocument(t, serviceCommandDocument(t, inspected))
-	removal, _ := inspect["removal"].(map[string]any)
-	controls, _ := removal["controls"].([]any)
-	if inspect["binding_state"] != "removed" || len(controls) != 1 {
+	// The core shows proved before the manager's separate hold release, so
+	// the local control is polled until it is released.
+	var inspect map[string]any
+	var control map[string]any
+	for attempt := 0; time.Now().Before(deadline); attempt++ {
+		inspected := decodeObject(t, harness.run(t, project, "service", "invoke", serviceID, "worker.inspect",
+			"--input", `{"binding_id":"`+bindingID+`"}`, "--idempotency-key", fmt.Sprintf("managed-removal-inspect-%d", attempt), "--json"))
+		inspect = serviceResultDocument(t, serviceCommandDocument(t, inspected))
+		removal, _ := inspect["removal"].(map[string]any)
+		if controls, _ := removal["controls"].([]any); len(controls) == 1 {
+			control, _ = controls[0].(map[string]any)
+			if control["state"] == "released" {
+				break
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if inspect["binding_state"] != "removed" || control["state"] != "released" || control["source"] != "dismissal" || control["pending_reason"] != nil {
 		t.Fatalf("inspect after removal=%#v", inspect)
 	}
-	control, _ := controls[0].(map[string]any)
+	// The reported result pins the exact retained conversation and the
+	// creator and deletion facts, in the manager's record and the core's.
 	result, _ := control["result"].(map[string]any)
-	native, _ := result["native_session"].(map[string]any)
-	if control["source"] != "dismissal" || control["state"] != "released" || control["pending_reason"] != nil ||
-		result["controller_process"] != "proved" || native["state"] != "retained" {
-		t.Fatalf("removal control=%#v", control)
+	coreControls, _ := cleanup["controls"].([]any)
+	if len(coreControls) != 1 {
+		t.Fatalf("core cleanup controls=%#v", cleanup)
 	}
-	// A reported removal releases its hold, so the manager holds nothing.
-	status, holds := api.request(http.MethodGet, "/v1/services/"+serviceID+"/work-holds", nil, operator)
-	if status == http.StatusOK {
-		if open, _ := holds["holds"].([]any); len(open) != 0 {
-			t.Fatalf("work holds after removal=%#v", holds)
+	coreControl, _ := coreControls[0].(map[string]any)
+	for name, reported := range map[string]any{"manager": result, "core": coreControl["result"]} {
+		document, _ := reported.(map[string]any)
+		native, _ := document["native_session"].(map[string]any)
+		creators, _ := document["creators"].(map[string]any)
+		if document["controller_process"] != "proved" || document["deletion"] != "not_requested" ||
+			native["state"] != "retained" || native["subject_namespace"] != "codex" || native["subject_value"] != spawn["native_conversation_id"] ||
+			creators["state"] != "resolved" || fmt.Sprint(creators["count"]) != "1" {
+			t.Fatalf("%s removal result=%#v (spawned conversation %v)", name, document, spawn["native_conversation_id"])
 		}
+	}
+	// The core's own record shows the control's exact hold released and no
+	// open hold left for the manager.
+	database, err := sql.Open("sqlite", "file:"+filepath.Join(project, ".teamup", "data", "room.sqlite3")+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	var released sql.NullInt64
+	if err := database.QueryRow(`SELECT released_at_us FROM service_work_holds WHERE service_id = ? AND hold_id = ?`,
+		serviceID, "ctl:"+fmt.Sprint(coreControl["control_id"])).Scan(&released); err != nil || !released.Valid {
+		t.Fatalf("control hold released_at=%v err=%v", released, err)
+	}
+	var open int
+	if err := database.QueryRow(`SELECT count(*) FROM service_work_holds WHERE service_id = ? AND released_at_us IS NULL`, serviceID).Scan(&open); err != nil || open != 0 {
+		t.Fatalf("open work holds=%d err=%v", open, err)
 	}
 }
 
