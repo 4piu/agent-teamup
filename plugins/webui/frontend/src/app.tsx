@@ -39,7 +39,7 @@ export function App({controller}: AppProps) {
 	useFocusTrap(runtimeOpen, runtimePanelRef);
   useEffect(() => controller.subscribe(setRoom), [controller]);
   const visible = useDocumentVisible();
-  // Acknowledge on presentation (M9): what this view rendered while visible.
+  // Acknowledge on presentation: what this view rendered while visible.
   useEffect(() => { if (visible) void controller.acknowledgePresented(room.messages.map((message) => message.id)); }, [controller, room.messages, visible]);
   useEffect(() => {
     const close = (event: KeyboardEvent) => {

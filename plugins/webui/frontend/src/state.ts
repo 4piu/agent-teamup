@@ -1,4 +1,4 @@
-import type {AcknowledgeResponse, Channel, ConnectionState, DeliveryFence, Dismissal, DismissBody, FenceResult, InboxPage, InboxView, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, RoomSnapshot, RoomView} from "./types";
+import type {AcknowledgeResponse, Channel, ConnectionState, DeliveryFence, Dismissal, DismissBody, FenceResult, InboxPage, InboxView, LiveMember, LiveSnapshot, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, ReadState, RoomSnapshot, RoomView} from "./types";
 import {unreadFor} from "./composition";
 import {RuntimeController} from "./runtime";
 import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomTransport} from "./transport";
@@ -483,7 +483,11 @@ export class RoomController {
     }
     if (generation !== this.generation || this.stopped) return;
     const found = message;
-    this.patch({messages: found ? this.state.messages.map((item) => item.id === messageID ? found : item) : this.state.messages.filter((item) => item.id !== messageID)});
+    // Responses can arrive out of order and after a local acknowledgment, so
+    // read state only moves forward: a final entry is never replaced by unread.
+    this.patch({messages: found ? this.state.messages.map((item) => item.id === messageID
+      ? {...found, read_state: mergeReadState(item.read_state, found.read_state)} : item)
+      : this.state.messages.filter((item) => item.id !== messageID)});
     const memberID = this.state.snapshot?.caller.member_id;
     if (!found || (memberID && found.recipient_member_ids.includes(memberID))) void this.refreshInbox();
   }
@@ -522,7 +526,7 @@ export class RoomController {
   }
 
   /**
-   * Humans acknowledge on presentation (M9): the view passes the messages it
+   * Humans acknowledge on presentation: the view passes the messages it
    * rendered while the document was visible. Only the human's unread entries
    * among the loaded messages of the open channel are acknowledged, so a
    * message never paged in is never acknowledged. The request is passive.
@@ -600,4 +604,14 @@ function historyState(page: MessagePage): Pick<RoomView, "messages" | "hasMore" 
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : "The project room is unavailable.";
+}
+
+/** Merges read state forward-only: acknowledged and closed entries are final. */
+export function mergeReadState(current: ReadState[] | null | undefined, incoming: ReadState[] | null | undefined): ReadState[] | null | undefined {
+  if (!Array.isArray(current) || !Array.isArray(incoming)) return Array.isArray(incoming) ? incoming : current;
+  const known = new Map(current.map((entry) => [entry.member_id, entry]));
+  return incoming.map((entry) => {
+    const previous = known.get(entry.member_id);
+    return previous && previous.state !== "unread" && entry.state === "unread" ? previous : entry;
+  });
 }
