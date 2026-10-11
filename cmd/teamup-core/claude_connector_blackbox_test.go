@@ -159,7 +159,7 @@ func assertClaudeDiagnosticState(t *testing.T, output, installState string) {
 			continue
 		}
 		if connector.InstallState != installState ||
-			connector.EvidenceStatus != "passing" || len(connector.NativeRoutes) != 3 ||
+			!strings.Contains(connector.EvidenceStatus, "no live wake-up run") || len(connector.NativeRoutes) != 3 ||
 			connector.NativeRoutes[0].Route != claude.CompatibilityMethodID || connector.NativeRoutes[1].Route != claude.QueueMethodID ||
 			connector.NativeRoutes[2].Route != claude.SessionMessageMethodID {
 			t.Fatalf("Claude diagnostics = %+v", connector)
