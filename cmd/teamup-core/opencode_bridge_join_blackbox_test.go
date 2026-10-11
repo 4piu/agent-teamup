@@ -24,6 +24,14 @@ type openCodeBridge struct {
 	exited      chan struct{} // closed once the child has been reaped
 	serial      int
 	memberships []json.RawMessage
+	// wakes holds mailbox.wake events that arrived while a request waited
+	// for its response; nextWake consumes them in order.
+	wakes []openCodeWake
+}
+
+type openCodeWake struct {
+	Prompt string `json:"prompt"`
+	Kind   string `json:"kind"`
 }
 
 func startOpenCodeBridge(t *testing.T, harness *runtimeHarness, projectPath, sessionID, roomID string) *openCodeBridge {
@@ -93,27 +101,94 @@ func (bridge *openCodeBridge) next() string {
 	}
 }
 
-// call returns the payload, or the error message.
-func (bridge *openCodeBridge) call(method, payload string) (map[string]any, string) {
+// frame reads and decodes the next bridge frame.
+func (bridge *openCodeBridge) frame() copilotBridgeFrame {
+	bridge.t.Helper()
+	var frame copilotBridgeFrame
+	if err := json.Unmarshal([]byte(bridge.next()), &frame); err != nil {
+		bridge.t.Fatalf("decode bridge frame: %v", err)
+	}
+	return frame
+}
+
+// wakeEvent reports whether frame is a mailbox.wake event, failing on a
+// malformed one: only the summary and its kind, nothing to answer.
+func (bridge *openCodeBridge) wakeEvent(frame copilotBridgeFrame) (openCodeWake, bool) {
+	bridge.t.Helper()
+	if frame.Kind != "event" || frame.Method != "mailbox.wake" {
+		return openCodeWake{}, false
+	}
+	var payload map[string]any
+	if frame.Version != 1 || frame.ID != "" || frame.Error != nil || json.Unmarshal(frame.Payload, &payload) != nil || len(payload) != 2 {
+		bridge.t.Fatalf("malformed mailbox wake frame: %+v", frame)
+	}
+	var wake openCodeWake
+	if err := json.Unmarshal(frame.Payload, &wake); err != nil || !strings.HasPrefix(wake.Prompt, "Teamup: ") || (wake.Kind != "normal" && wake.Kind != "priority") {
+		bridge.t.Fatalf("malformed mailbox wake payload: %s", frame.Payload)
+	}
+	return wake, true
+}
+
+// request returns the response frame for one private request.
+func (bridge *openCodeBridge) request(method, payload string) copilotBridgeFrame {
 	bridge.t.Helper()
 	bridge.serial++
 	id := fmt.Sprintf("r%d", bridge.serial)
 	bridge.write(fmt.Sprintf(`{"version":1,"kind":"request","id":%q,"method":%q,"payload":%s}`, id, method, payload))
-	frame := readBlackBoxBridgeResponse(bridge.t, func() copilotBridgeFrame {
-		var frame copilotBridgeFrame
-		if err := json.Unmarshal([]byte(bridge.next()), &frame); err != nil {
-			bridge.t.Fatalf("decode frame for %s: %v", method, err)
+	return readBlackBoxBridgeResponse(bridge.t, func() copilotBridgeFrame {
+		for {
+			frame := bridge.frame()
+			wake, ok := bridge.wakeEvent(frame)
+			if !ok {
+				return frame
+			}
+			bridge.wakes = append(bridge.wakes, wake)
 		}
-		return frame
 	}, id, &bridge.memberships)
+}
+
+// call returns a structured payload, or the error message.
+func (bridge *openCodeBridge) call(method, payload string) (map[string]any, string) {
+	bridge.t.Helper()
+	frame := bridge.request(method, payload)
 	if frame.Error != nil {
 		return nil, frame.Error.Message
 	}
 	var result map[string]any
 	if err := json.Unmarshal(frame.Payload, &result); err != nil {
-		bridge.t.Fatalf("decode payload for %s: %v", method, err)
+		bridge.t.Fatalf("decode payload for %s: %v; payload=%s", method, err, frame.Payload)
 	}
 	return result, ""
+}
+
+// tool returns a model-facing tool's rendered text, or the error message.
+func (bridge *openCodeBridge) tool(method, payload string) (string, string) {
+	bridge.t.Helper()
+	frame := bridge.request(method, payload)
+	if frame.Error != nil {
+		return "", frame.Error.Message
+	}
+	var text string
+	if err := json.Unmarshal(frame.Payload, &text); err != nil {
+		bridge.t.Fatalf("%s returned no rendered text: %s", method, frame.Payload)
+	}
+	return text, ""
+}
+
+// nextWake returns the next mailbox.wake pushed to the plugin.
+func (bridge *openCodeBridge) nextWake() openCodeWake {
+	bridge.t.Helper()
+	if len(bridge.wakes) > 0 {
+		wake := bridge.wakes[0]
+		bridge.wakes = bridge.wakes[1:]
+		return wake
+	}
+	frame := bridge.frame()
+	wake, ok := bridge.wakeEvent(frame)
+	if !ok {
+		bridge.t.Fatalf("frame = %+v, want a mailbox.wake event", frame)
+	}
+	return wake
 }
 
 func (bridge *openCodeBridge) close() {
@@ -145,8 +220,11 @@ func agentMemberCount(t *testing.T, harness *runtimeHarness, projectPath string)
 }
 
 // The real bridge reports ready unjoined, creates no member until an explicit
-// join, reconnects a joined session on restart with no tool call, and never
-// lets a different session inherit the enrollment.
+// join, and serves the mailbox: a send is admitted unread, the bridge pushes
+// a content-free wake-up to the plugin and reports nothing back, the inbox
+// tool shows the message, and acknowledge marks exactly it. A joined session
+// reconnects on restart with no tool call and is woken again for mail still
+// unread; a different session never inherits the enrollment.
 func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("process fixture")
@@ -169,14 +247,11 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	const otherID = "ses_other0123456789abcdefghi"
 
 	first := startOpenCodeBridge(t, harness, projectPath, sessionID, roomID)
-	if _, message := first.call("chat.status", `{}`); !strings.Contains(message, "has not joined") {
+	if _, message := first.tool("chat.status", `{}`); !strings.Contains(message, "has not joined") {
 		t.Fatalf("unjoined status = %q", message)
 	}
 	if onboard, _ := first.call("chat.onboard", `{}`); onboard["attached"] != false {
 		t.Fatalf("unjoined onboard = %v", onboard)
-	}
-	if claim, message := first.call("delivery.claim", `{}`); message != "" || claim["input"] != nil {
-		t.Fatalf("unjoined claim = %v %q", claim, message)
 	}
 	if count := agentMemberCount(t, harness, projectPath); count != 0 {
 		t.Fatalf("unjoined bridge created %d agent members", count)
@@ -193,13 +268,55 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	if joinState.Intents != 1 || joinState.Revision < 1 {
 		t.Fatalf("join state after one join = %+v", joinState)
 	}
-	status, message := first.call("chat.status", `{}`)
-	if message != "" || status["member_id"] != memberID {
-		t.Fatalf("status after join = %v %q", status, message)
+	status, message := first.tool("chat.status", `{}`)
+	if message != "" || !strings.Contains(status, `"member_id":"`+memberID+`"`) || strings.Contains(status, `"channel_ids"`) {
+		t.Fatalf("status after join = %q %q", status, message)
 	}
-	budget, message := first.call("chat.send_budget", `{}`)
-	if message != "" || budget["send_wait_timeout_ms"] == nil {
-		t.Fatalf("send budget = %v %q", budget, message)
+	if onboard, _ := first.call("chat.onboard", `{}`); onboard["attached"] != true || len(onboard["attachment"].(map[string]any)) != 2 {
+		t.Fatalf("joined onboard carries more than identity: %v", onboard)
+	}
+
+	// A send returns at admission and leaves the entry unread; the bridge
+	// pushes only the unread summary for the plugin to submit natively.
+	channelID := blackboxChannelID(t, harness, projectPath, "global")
+	sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
+		"--to", memberID, "--text", "Run the OpenCode mailbox fixture.", "--priority", "normal", "--json"), memberID)
+	summary := blackboxUnreadSummary(t, harness, projectPath, sent.Message.SenderMemberID)
+	if wake := first.nextWake(); wake.Prompt != summary || wake.Kind != "normal" {
+		t.Fatalf("wake = %+v, want %q normal", wake, summary)
+	}
+	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
+		t.Fatalf("read state after wake-up = %q", state)
+	}
+	inbox, message := first.tool("chat.inbox", `{}`)
+	if message != "" || !strings.Contains(inbox, sent.Message.ID) || !strings.Contains(inbox, "Run the OpenCode mailbox fixture.") {
+		t.Fatalf("inbox = %q %q", inbox, message)
+	}
+	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
+		t.Fatalf("reading the inbox changed the read state to %q", state)
+	}
+	if receipt, message := first.tool("chat.acknowledge", `{"ids":["`+sent.Message.ID+`"]}`); message != "" || !strings.Contains(receipt, sent.Message.ID) {
+		t.Fatalf("acknowledge = %q %q", receipt, message)
+	}
+	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "acknowledged" {
+		t.Fatalf("read state after acknowledge = %q", state)
+	}
+
+	// The agent's own send is admitted without waiting for its recipient.
+	reply, _ := json.Marshal(map[string]any{"idempotency_key": "opencode-reply-1", "channel_id": channelID,
+		"recipient_member_ids": []string{sent.Message.SenderMemberID}, "text": "OPENCODE_MAILBOX_REPLY"})
+	if receipt, message := first.tool("chat.send", string(reply)); message != "" || !strings.Contains(receipt, `"message"`) {
+		t.Fatalf("agent send = %q %q", receipt, message)
+	}
+	if history := harness.mustRun(t, projectPath, "chat", "history", "--limit", "100", "--json"); !strings.Contains(history, "OPENCODE_MAILBOX_REPLY") {
+		t.Fatalf("history = %s", history)
+	}
+
+	// A priority wake-up keeps its kind, for the plugin to steer.
+	pending := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
+		"--to", memberID, "--text", "Priority OpenCode mail.", "--priority", "priority", "--json"), memberID)
+	if wake := first.nextWake(); wake.Kind != "priority" {
+		t.Fatalf("priority wake = %+v", wake)
 	}
 	first.close()
 
@@ -222,10 +339,17 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	if after := readLiveJoinState(t, projectPath, "opencode", sessionID); after != joinState {
 		t.Fatalf("the startup reattach joined again: before=%+v after=%+v", joinState, after)
 	}
+	// The reattached session is woken for the mail still unread.
+	if wake := resumed.nextWake(); !strings.HasPrefix(wake.Prompt, "Teamup: 1 unread") {
+		t.Fatalf("resumed wake = %+v", wake)
+	}
+	if state := blackboxReadState(t, harness, projectPath, pending.Message.ID, memberID); state != "unread" {
+		t.Fatalf("pending read state after resume = %q", state)
+	}
 	resumed.close()
 
 	other := startOpenCodeBridge(t, harness, projectPath, otherID, roomID)
-	if _, message := other.call("chat.status", `{}`); !strings.Contains(message, "has not joined") {
+	if _, message := other.tool("chat.status", `{}`); !strings.Contains(message, "has not joined") {
 		t.Fatalf("a different session inherited the enrollment: %q", message)
 	}
 	other.close()

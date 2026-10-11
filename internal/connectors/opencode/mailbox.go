@@ -1,0 +1,191 @@
+package opencode
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/runtime"
+	"github.com/4piu/agent-teamup/internal/settings"
+)
+
+// mailboxWakeEvent is the private event the plugin turns into one native
+// prompt: the content-free unread summary and the wake kind. The plugin
+// chooses the native delivery for the kind; the bridge reports nothing back.
+type mailboxWakeEvent struct {
+	Prompt string `json:"prompt"`
+	Kind   string `json:"kind"`
+}
+
+type wakeRoom interface {
+	NextMailboxWake(context.Context) (connectorchat.MailboxWake, error)
+	IsCurrentSession(uint64) bool
+}
+
+// runMailboxWakes passes each wake-up of the room's current session to
+// submit. A wake-up from a replaced session is dropped: the server wakes the
+// new session itself. It ends when the room closes or ctx ends.
+func runMailboxWakes(ctx context.Context, room wakeRoom, submit func(mailboxWakeEvent)) {
+	for {
+		wake, err := room.NextMailboxWake(ctx)
+		if err != nil {
+			return
+		}
+		if !room.IsCurrentSession(wake.Generation) {
+			continue
+		}
+		kind := "normal"
+		if wake.Kind == "priority" {
+			kind = "priority"
+		}
+		submit(mailboxWakeEvent{Prompt: connectorchat.FormatMailboxSummary(wake.MailboxSummary), Kind: kind})
+	}
+}
+
+func encodeWake(encoder *bridgeEncoder, wake mailboxWakeEvent) error {
+	payload, err := json.Marshal(wake)
+	if err != nil {
+		return err
+	}
+	return encoder.encode(bridgeFrame{Version: bridgeProtocolVersion, Kind: "event", Method: "mailbox.wake", Payload: payload})
+}
+
+// opencodeProjectSettings reads the bound project's effective settings.
+var opencodeProjectSettings = func(ctx context.Context, projectRoot string) (settings.Settings, error) {
+	return runtime.ProjectSettings(ctx, projectRoot)
+}
+
+// longestFrameID is the longest bridge frame ID, so a response measured with
+// it is never smaller than the real one.
+var longestFrameID = strings.Repeat("x", 128)
+
+// bridgeResultSize measures the bridge response frame line that carries result.
+func bridgeResultSize(result any) (int, error) {
+	payload, err := json.Marshal(result)
+	if err != nil {
+		return 0, err
+	}
+	frame, err := json.Marshal(bridgeFrame{Version: bridgeProtocolVersion, Kind: "response", ID: longestFrameID, Payload: payload})
+	return len(frame) + 1, err
+}
+
+func frameTextSize(text string) (int, error) { return bridgeResultSize(text) }
+
+// resultPresentation is the budget and measurement for one bridge result.
+func resultPresentation(ctx context.Context, projectRoot string) (connectorchat.MailboxPresentation, error) {
+	policy, err := opencodeProjectSettings(ctx, projectRoot)
+	if err != nil {
+		return connectorchat.MailboxPresentation{}, err
+	}
+	return connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: frameTextSize}, nil
+}
+
+// validateModelTool checks a model-facing tool's input before any room is
+// attached, so invalid input never attaches or starts a server.
+func validateModelTool(tool string, payload json.RawMessage) error {
+	switch {
+	case connectorchat.RenderedToolMethod(tool):
+		return connectorchat.ValidateRenderedTool(tool, payload)
+	case tool == "status":
+		return requireEmptyPayload(payload)
+	case tool == "send":
+		var input connectorchat.SendRequest
+		return decodePayload(payload, &input)
+	case tool == "leave":
+		return connectorchat.ValidateLeavePayload(payload)
+	default:
+		return connectorchat.ErrUnsupportedToolMethod
+	}
+}
+
+// executeModelTool runs one validated model-facing tool and returns its
+// undecorated text with the presentation that measures it in the bridge
+// response frame. Rendered tools use the shared renderers; structured
+// results (status, send, leave) are presented whole as one receipt. receipt,
+// when set, may add bridge diagnostics to a structured result first.
+func executeModelTool(ctx context.Context, room persistentRoom, projectRoot, tool string, payload json.RawMessage, receipt func(map[string]any)) (connectorchat.RenderedMailbox, connectorchat.MailboxPresentation, error) {
+	if connectorchat.RenderedToolMethod(tool) {
+		return mailboxTool(ctx, room, projectRoot, tool, payload)
+	}
+	var value map[string]any
+	var err error
+	switch tool {
+	case "status":
+		value, err = statusResult(ctx, room)
+	case "send":
+		var input connectorchat.SendRequest
+		if err = decodePayload(payload, &input); err == nil {
+			value, err = room.Send(ctx, input)
+		}
+	case "leave":
+		var input connectorchat.LeaveInput
+		if err = decodePayload(payload, &input); err == nil {
+			value, err = connectorchat.ExecuteLeave(ctx, room, input)
+		}
+	default:
+		err = connectorchat.ErrUnsupportedToolMethod
+	}
+	if err != nil {
+		return connectorchat.RenderedMailbox{}, connectorchat.MailboxPresentation{}, err
+	}
+	if value == nil {
+		value = map[string]any{}
+	}
+	if receipt != nil {
+		receipt(value)
+	}
+	presentation, err := resultPresentation(ctx, projectRoot)
+	if err != nil {
+		return connectorchat.RenderedMailbox{}, connectorchat.MailboxPresentation{}, err
+	}
+	rendered, err := connectorchat.RenderMailboxReceipt(value, presentation)
+	return rendered, presentation, err
+}
+
+// mailboxTool runs a rendered tool through the shared renderers, measured in
+// the bridge response frame carrying its text, which the plugin presents
+// verbatim.
+func mailboxTool(ctx context.Context, room persistentRoom, projectRoot, tool string, payload json.RawMessage) (connectorchat.RenderedMailbox, connectorchat.MailboxPresentation, error) {
+	policy, err := opencodeProjectSettings(ctx, projectRoot)
+	if err != nil {
+		return connectorchat.RenderedMailbox{}, connectorchat.MailboxPresentation{}, err
+	}
+	// Acknowledging renders only its receipt, so it reads no names.
+	snapshot := map[string]any{}
+	if tool != "acknowledge" {
+		if snapshot, err = room.Snapshot(ctx); err != nil {
+			return connectorchat.RenderedMailbox{}, connectorchat.MailboxPresentation{}, err
+		}
+	}
+	presentation, err := connectorchat.MailboxPresentationFromSnapshot(room.Attachment().MemberID, snapshot, policy, frameTextSize)
+	if err != nil {
+		return connectorchat.RenderedMailbox{}, connectorchat.MailboxPresentation{}, err
+	}
+	rendered, err := connectorchat.ExecuteRenderedTool(ctx, room, tool, payload, presentation)
+	return rendered, presentation, err
+}
+
+// statusResult reports identity and presence only. Channels page through
+// room_snapshot, and pending instruction changes reach the model only through
+// the size-gated decoration; status consumes no instruction state.
+func statusResult(ctx context.Context, room persistentRoom) (map[string]any, error) {
+	attachment := room.Attachment()
+	snapshot, err := room.Snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var member map[string]any
+	if members, ok := snapshot["members"].([]any); ok {
+		for _, value := range members {
+			if current, ok := value.(map[string]any); ok && current["id"] == attachment.MemberID {
+				member = current
+				break
+			}
+		}
+	}
+	return map[string]any{
+		"attached": true, "connected": room.Connected(), "member_id": attachment.MemberID, "authority_epoch": attachment.AuthorityEpoch,
+		"member": member, "native_subject": attachment.NativeSubject,
+	}, nil
+}

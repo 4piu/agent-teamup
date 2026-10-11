@@ -44,7 +44,7 @@ cp.spawn=()=>{
     else if(f.kind==="request") {
       if(f.method==="chat.join")c.membership(newPin,f.payload.idempotency_key==="fresh");
       else if(f.method==="chat.status")c.membership(c.hello.pinned_member??oldPin);
-      if(c.exitCode===null)c.output({version:1,kind:"response",id:f.id,payload:f.method==="delivery.claim"?{input:null}:{ok:true}});
+      if(c.exitCode===null)c.output({version:1,kind:"response",id:f.id,payload:{ok:true}});
     }
     return true;
   };return c;

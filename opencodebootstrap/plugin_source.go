@@ -1,19 +1,20 @@
 package opencodebootstrap
 
 const pluginSource = `
-const maxFrameBytes = 256 * 1024;
-const maxPayloadBytes = 240 * 1024;
+// The bridge carries whole model-facing results, so its frames are sized
+// from the largest configurable result (16 MiB), not a separate fixed limit.
+const maxFrameBytes = 16842752;
+const maxPayloadBytes = 16826368;
 const maxErrorBytes = 512;
 const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const integer = { type: "integer", minimum: 0 };
-const history = { after_sequence: integer, at_or_before_sequence: integer, limit: { type: "integer", minimum: 1, maximum: 100 }, channel_id: { type: "string" }, sender_member_id: { type: "string" }, recipient_member_id: { type: "string" }, reply_to_message_id: { type: "string" }, priority: { type: "string", enum: ["normal", "priority"] } };
-const send = { idempotency_key: { type: "string" }, channel_id: { type: "string" }, recipient_member_ids: { type: "array", minItems: 1, items: { type: "string" } }, text: { type: "string" }, format: { type: "string", enum: ["text/plain", "text/markdown"] }, priority: { type: "string", enum: ["normal", "priority"] }, reply_to_message_id: { type: "string" } };
+const limit = { type: "integer", minimum: 1, maximum: 100 };
+const history = { after_sequence: integer, at_or_before_sequence: integer, limit, channel_id: { type: "string" }, sender_member_id: { type: "string" }, recipient_member_id: { type: "string" }, reply_to_message_id: { type: "string" }, priority: { type: "string", enum: ["normal", "priority"] } };
+const send = { idempotency_key: { type: "string" }, channel_id: { type: "string" }, recipient_member_ids: { type: "array", minItems: 1, maxItems: 128, items: { type: "string" } }, text: { type: "string" }, format: { type: "string", enum: ["text/plain", "text/markdown"] }, priority: { type: "string", enum: ["normal", "priority"] }, reply_to_message_id: { type: "string" } };
 const join = { idempotency_key: { type: "string", pattern: "^[A-Za-z0-9._~-]{1,128}$" }, session_id: { type: ["string", "null"] } };
+const snapshotCursor = object({ kind: { type: "string", enum: ["member", "channel"] }, after_id: { type: "string" }, through_sequence: integer, after_cohort_member_id: { type: "string" } }, ["kind", "after_id", "through_sequence"]);
+const instructions = { channel_id: { type: "string" }, revision: { type: "integer", minimum: 1 }, after_channel_id: { type: "string" } };
 const managedMode = process.env.TEAMUP_OPENCODE_MANAGED === "1";
-// Liveness ceiling for an exact steer receipt that OpenCode never reports
-// promoting; it is not a bound on a normal step.
-const steerDeliveryTimeoutMs = 600000;
-const maxUnconfirmedSteers = 64;
 
 function boundedError(value) {
   return String(value).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, maxErrorBytes);
@@ -30,10 +31,6 @@ function validSessionID(value) {
   return typeof value === "string" && /^ses_[A-Za-z0-9]{16,128}$/.test(value);
 }
 
-function validNativeMessageID(value) {
-  return typeof value === "string" && value.startsWith("msg_") && value.length <= 256 && !/\s/.test(value);
-}
-
 export default {
   id: "teamup.opencode",
   async setup(ctx) {
@@ -45,7 +42,8 @@ export default {
 	const childGenerations = new Map();
 	const managedContexts = new Map();
     const drainingSessions = new Set();
-    const nativeDeliveries = new Map();
+    // The latest wake-up submission per session; each awaits the previous.
+    const nativeSubmissions = new Map();
     const starting = new Map();
     const registrations = [];
     const eventAbort = new AbortController();
@@ -58,13 +56,10 @@ export default {
 		this.generation = (childGenerations.get(sessionID) ?? 0) + 1;
 		childGenerations.set(sessionID, this.generation);
         this.pending = new Map();
-        this.waiters = new Map();
         this.sequence = 0;
         this.buffer = Buffer.alloc(0);
         this.readyState = false;
         this.stopping = false;
-        this.nativeInputLedger = new Map();
-        this.unconfirmedSteers = new Set();
         this.onboarded = false;
         this.contextTail = Promise.resolve();
         this.resolveReady = undefined;
@@ -143,12 +138,7 @@ export default {
           let frame;
           try {
             frame = JSON.parse(line.toString("utf8"));
-            const input = frame?.payload?.input;
-            const nativeInput = frame?.kind === "response" && frame?.error === undefined && hasExactKeys(frame.payload, ["input"]) &&
-              hasExactKeys(input, ["generation", "input_id", "prompt", "native_message_id", "delivery", "operation"]) &&
-              typeof input.generation === "string" && input.generation.length > 0 && typeof input.input_id === "string" && input.input_id.length > 0 &&
-              typeof input.prompt === "string" && input.prompt.length > 0 && validNativeMessageID(input.native_message_id);
-            if (!nativeInput && (line.length + 1 > maxFrameBytes || (frame?.payload !== undefined && Buffer.byteLength(JSON.stringify(frame.payload), "utf8") > maxPayloadBytes))) throw new Error("oversized payload");
+            if (line.length + 1 > maxFrameBytes || (frame?.payload !== undefined && Buffer.byteLength(JSON.stringify(frame.payload), "utf8") > maxPayloadBytes)) throw new Error("oversized payload");
           } catch {
             this.stop(new Error("Teamup connector sent invalid JSON"));
             return;
@@ -163,8 +153,16 @@ export default {
             this.resolveReady();
             this.pingTimer = setInterval(() => { void this.request("bridge.ping", {}).catch(() => {}); }, 5000);
             this.pingTimer.unref();
-            this.deliveryTimer = setInterval(() => { void this.processDelivery(); }, 250);
-            this.deliveryTimer.unref();
+            continue;
+          }
+          if (this.readyState && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
+              frame.version === 1 && frame.kind === "event" && frame.method === "mailbox.wake") {
+            const wake = frame.payload;
+            if (!hasExactKeys(wake, ["prompt", "kind"]) || typeof wake.prompt !== "string" || wake.prompt.length === 0 ||
+                (wake.kind !== "normal" && wake.kind !== "priority")) {
+              this.stop(new Error("Teamup connector sent an invalid mailbox wake-up")); return;
+            }
+            submitWake(this.sessionID, wake.prompt, wake.kind);
             continue;
           }
 		  if (this.readyState && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
@@ -214,71 +212,13 @@ export default {
         }
       }
 
-      delivered(nativeMessageID) {
-        const waiter = this.waiters.get(nativeMessageID);
-        if (!waiter) {
-          // A promotion after the deadline settled the input: diagnose that
-          // old ID once; it never settles or affects any other input.
-          if (this.unconfirmedSteers.delete(nativeMessageID)) {
-            console.warn("Teamup: OpenCode promoted steering message " + nativeMessageID + " after its confirmation deadline expired");
-          }
-          return;
-        }
-        waiter.resolve("delivered");
-      }
-
-      // One waiter per steering message. Its first settlement (delivered,
-      // deadline, cancellation or bridge stop) is final and clears its timer.
-      waitForDelivery(nativeMessageID) {
-        const waiter = { settled: false, timer: undefined };
-        waiter.promise = new Promise((resolve, reject) => {
-          const settle = (finish) => (value) => {
-            if (waiter.settled) return;
-            waiter.settled = true;
-            clearTimeout(waiter.timer);
-            if (this.waiters.get(nativeMessageID) === waiter) this.waiters.delete(nativeMessageID);
-            finish(value);
-          };
-          waiter.resolve = settle(resolve);
-          waiter.reject = settle(reject);
-        });
-        void waiter.promise.catch(() => {});
-        this.waiters.set(nativeMessageID, waiter);
-        return waiter;
-      }
-
-      // Called only after every exact native receipt validated. An already
-      // delivered message wins without arming the deadline.
-      awaitSteer(nativeMessageID, waiter) {
-        if (!waiter.settled) {
-          waiter.timer = setTimeout(() => {
-            if (this.stopping) return;
-            if (!waiter.settled) {
-              this.unconfirmedSteers.add(nativeMessageID);
-              while (this.unconfirmedSteers.size > maxUnconfirmedSteers) this.unconfirmedSteers.delete(this.unconfirmedSteers.values().next().value);
-            }
-            waiter.resolve("deadline");
-          }, steerDeliveryTimeoutMs);
-        }
-        return waiter.promise;
-      }
-
-      cancelDeliveryWait(nativeMessageID, error) {
-        const waiter = this.waiters.get(nativeMessageID);
-        if (!waiter) return;
-        this.waiters.delete(nativeMessageID);
-        waiter.reject(error);
-      }
-
       async decoratePrompt(event) {
         this.contextTail = this.contextTail.then(async () => {
           if (!this.onboarded) {
+            // Identity and guidance only: channel instructions accompany the
+            // first Teamup tool result.
             const onboard = await this.request("chat.onboard", {});
-            if (onboard?.attached === true) {
-              event.prompt.text = "Teamup project chat is attached. Recipients and delivery behavior are explicit. Current pinned channel instructions follow.\n" + JSON.stringify(onboard.attachment) + "\n\n" + event.prompt.text;
-            } else if (typeof onboard?.hint === "string") {
-              event.prompt.text = onboard.hint + "\n\n" + event.prompt.text;
-            }
+            if (typeof onboard?.hint === "string") event.prompt.text = onboard.hint + "\n\n" + event.prompt.text;
             this.onboarded = true;
             return;
           }
@@ -288,101 +228,6 @@ export default {
           }
         });
         return this.contextTail;
-      }
-
-      processDelivery() {
-        if (this.stopping || !this.readyState || drainingSessions.has(this.sessionID) || nativeDeliveries.has(this.sessionID)) return;
-        const task = this.executeDelivery();
-        nativeDeliveries.set(this.sessionID, task);
-        const finished = () => {
-          if (nativeDeliveries.get(this.sessionID) === task) nativeDeliveries.delete(this.sessionID);
-        };
-        void task.then(finished, finished);
-        return task;
-      }
-
-      async executeDelivery() {
-        let claimed;
-        let effectStarted = false;
-        let wait;
-        let terminal;
-        try {
-          const response = await this.request("delivery.claim", {});
-          if (!hasExactKeys(response, ["input"])) throw new Error("invalid input claim response");
-          claimed = response.input;
-          if (claimed === null) return;
-          if (!hasExactKeys(claimed, ["generation", "input_id", "prompt", "native_message_id", "delivery", "operation"]) ||
-              typeof claimed.generation !== "string" || claimed.generation.length === 0 ||
-              typeof claimed.input_id !== "string" || claimed.input_id.length === 0 ||
-              typeof claimed.prompt !== "string" || claimed.prompt.length === 0 ||
-              !validNativeMessageID(claimed.native_message_id) ||
-              (claimed.delivery !== "queue" && claimed.delivery !== "steer") ||
-              !["queue", "steer", "interrupt_and_steer"].includes(claimed.operation) ||
-              (claimed.operation === "queue") !== (claimed.delivery === "queue") ||
-              (claimed.operation === "interrupt_and_steer" && claimed.delivery !== "steer")) throw new Error("invalid claimed delivery");
-          const prior = this.nativeInputLedger.get(claimed.input_id);
-          if (prior) {
-            if (prior.proof) { await this.request("delivery.finish", prior.proof); return; }
-            this.stop(new Error("Native input invocation knowledge is incomplete; retiring the logical session"));
-            return;
-          }
-          const ledger = { invoked: false, proof: undefined };
-          this.nativeInputLedger.set(claimed.input_id, ledger);
-          if (claimed.delivery === "steer") wait = this.waitForDelivery(claimed.native_message_id);
-          const begun = await this.request("delivery.effect_started", { generation: claimed.generation, input_id: claimed.input_id });
-          if (!hasExactKeys(begun, ["accepted"]) || begun.accepted !== true) throw new Error("native effect fence was not accepted");
-          effectStarted = true;
-          ledger.invoked = true;
-          const result = await ctx.session.prompt({
-            sessionID: this.sessionID,
-            id: claimed.native_message_id,
-            text: claimed.prompt,
-            metadata: { teamup_input_id: claimed.input_id },
-            delivery: claimed.delivery,
-            resume: claimed.operation !== "interrupt_and_steer",
-          });
-          if (result?.id !== claimed.native_message_id || result?.sessionID !== this.sessionID || result?.type !== "user" || result?.delivery !== claimed.delivery) {
-            throw new Error("OpenCode returned a mismatched inbox receipt");
-          }
-          let interrupted;
-          if (claimed.operation === "interrupt_and_steer") {
-            const result = await ctx.session.interrupt({ sessionID: this.sessionID, resume: true });
-            if (!hasExactKeys(result, ["interrupted"]) || typeof result.interrupted !== "boolean") {
-              throw new Error("OpenCode returned an invalid interrupt receipt");
-            }
-            interrupted = result.interrupted;
-          }
-          let settlement = "delivered";
-          if (wait) settlement = await this.awaitSteer(claimed.native_message_id, wait);
-          // An unconfirmed steer keeps its exact receipt; it is never
-          // reported as a success or rewritten to a generic unknown.
-          terminal = {
-            generation: claimed.generation,
-            input_id: claimed.input_id,
-            outcome: settlement === "deadline" ? "steer_unconfirmed" : "succeeded",
-            native_message_id: claimed.native_message_id,
-            delivery: claimed.delivery,
-            ...(interrupted === undefined ? {} : { interrupted }),
-          };
-          ledger.proof = Object.freeze({ ...terminal });
-          await this.request("delivery.finish", terminal);
-        } catch (error) {
-          if (claimed?.native_message_id) this.cancelDeliveryWait(claimed.native_message_id, error);
-          if (claimed) {
-            try {
-              const ledger = this.nativeInputLedger.get(claimed.input_id);
-              terminal = terminal ?? {
-                generation: claimed.generation,
-                input_id: claimed.input_id,
-                outcome: effectStarted ? "outcome_unknown" : "failed",
-              };
-              if (ledger) ledger.proof = Object.freeze({ ...terminal });
-              await this.request("delivery.finish", terminal);
-            } catch {
-              this.stop(new Error("Teamup could not record the OpenCode delivery outcome"));
-            }
-          }
-        }
       }
 
       signal(kind) {
@@ -395,7 +240,6 @@ export default {
         this.readyState = false;
         clearTimeout(this.startupTimer);
         if (this.pingTimer) clearInterval(this.pingTimer);
-        if (this.deliveryTimer) clearInterval(this.deliveryTimer);
         this.rejectReady(reason);
         for (const pending of this.pending.values()) {
           clearTimeout(pending.timer);
@@ -403,8 +247,6 @@ export default {
           pending.reject(reason);
         }
         this.pending.clear();
-        for (const waiter of this.waiters.values()) waiter.reject(reason);
-        this.waiters.clear();
         const current = bridges.get(this.sessionID);
         if (current === this) bridges.delete(this.sessionID);
         this.exitPromise = new Promise((resolve) => this.child.once("exit", resolve));
@@ -428,7 +270,6 @@ export default {
         this.readyState = false;
         clearTimeout(this.startupTimer);
         if (this.pingTimer) clearInterval(this.pingTimer);
-        if (this.deliveryTimer) clearInterval(this.deliveryTimer);
         const reason = new Error(this.startupDiagnostic || "Teamup connector exited (" + (code ?? signal ?? "unknown") + ")");
         this.rejectReady(reason);
         for (const pending of this.pending.values()) {
@@ -437,11 +278,46 @@ export default {
           pending.reject(reason);
         }
         this.pending.clear();
-        for (const waiter of this.waiters.values()) waiter.reject(reason);
-        this.waiters.clear();
         const current = bridges.get(this.sessionID);
         if (current === this) bridges.delete(this.sessionID);
       }
+    }
+
+    // Decision: submit each wake-up as one native user prompt with resume,
+    // routing a priority wake as delivery "steer" and a normal wake as "queue".
+    // Serves: waking an idle session, and best-effort steering of a busy one
+    // for priority mail, with no Teamup report back (mailbox model route table:
+    // OpenCode wakes via plugin session.prompt).
+    // Evidence: installed OpenCode 2.0.22 (opencode-beta 2.0.22-1, /usr/bin/opencode,
+    // a Bun single-file build embedding its minified source; sha256
+    // 9c8ea9e2caaae3171fca0cb9da83fa4e1fd42468063af53dd03b50dd077df995).
+    // The plugin's session.prompt is the Session service's "Session.prompt":
+    // it admits one inbox item with the given delivery and, unless resume is
+    // false, calls the session runner's wake. wake starts a run when none is
+    // active, so an idle session starts a turn for either delivery; during an
+    // active run it only marks a pending wake. "SessionRunner.drain" promotes
+    // steer items between the steps of a continuing turn and queue items only
+    // once the turn ends ("input" versus "steer" promotable items). The env-gated
+    // TestLiveOpenCodeWakeSourceEvidence re-checks these source facts, model-free.
+    // Alternatives: queue every wake (priority mail never reaches a running
+    // turn); steer every wake (normal mail lands mid-turn); interrupt-and-steer
+    // (aborts the agent's work for a content-free hint).
+    // Cost: steering is best effort and submission is fire-and-forget: a failed
+    // or uncertain submission is logged, never retried; unread mail stays in
+    // the inbox and a later server wake-up repeats the hint.
+    function submitWake(sessionID, prompt, kind) {
+      if (closing || drainingSessions.has(sessionID)) return;
+      const delivery = kind === "priority" ? "steer" : "queue";
+      const previous = nativeSubmissions.get(sessionID) ?? Promise.resolve();
+      const task = previous.then(async () => {
+        // A drain fences submissions synchronously, including queued ones.
+        if (closing || drainingSessions.has(sessionID)) return;
+        await ctx.session.prompt({ sessionID, text: prompt, delivery, resume: true });
+      }).catch((error) => {
+        if (!closing) console.warn("Teamup: OpenCode wake-up submission failed: " + boundedError(error?.message ?? error));
+      });
+      nativeSubmissions.set(sessionID, task);
+      void task.then(() => { if (nativeSubmissions.get(sessionID) === task) nativeSubmissions.delete(sessionID); });
     }
 
     async function rootSession(sessionID, strict) {
@@ -494,16 +370,12 @@ export default {
 
     async function invokeTeamup(method, args, context) {
       const bridge = await ensureBridge(context.sessionID, true);
-      // Attachment setup is bounded at 20 seconds inside the bridge.
-      let timeout = 30000;
-      if (method === "send") {
-        const budgetResult = await bridge.request("chat.send_budget", {}, context.signal, 30000);
-        const budget = budgetResult?.send_wait_timeout_ms;
-        if (!Number.isSafeInteger(budget) || budget <= 0 || budget > 2147473647) throw new Error("Teamup send wait timeout is unavailable or invalid");
-        timeout = budget + 30000;
-      }
-      const result = await bridge.request("chat." + method, args ?? {}, context.signal, timeout);
-      return { content: JSON.stringify(result) };
+      // Attachment setup is bounded at 20 seconds inside the bridge; a send
+      // returns at admission.
+      const result = await bridge.request("chat." + method, args ?? {}, context.signal, 30000);
+      // Rendered results arrive as text, already measured in the response
+      // frame: present strings verbatim and structured results as JSON.
+      return { content: typeof result === "string" ? result : JSON.stringify(result) };
     }
 
     async function observeEvents() {
@@ -514,9 +386,7 @@ export default {
           if (!validSessionID(sessionID)) continue;
           const bridge = bridges.get(sessionID);
           if (!bridge) continue;
-          if (event.type === "session.inbox.delivered" && validNativeMessageID(event.data.inboxID)) {
-            bridge.delivered(event.data.inboxID);
-          } else if (event.type === "session.execution.started") {
+          if (event.type === "session.execution.started") {
             bridge.signal("working");
           } else if (event.type === "session.execution.succeeded" || event.type === "session.execution.failed" || event.type === "session.execution.interrupted") {
             bridge.signal("idle");
@@ -572,14 +442,13 @@ export default {
         },
         drain: async (input) => {
           if (!validSessionID(input.session_id) || !managedContexts.has(input.session_id)) throw new Error("The exact managed OpenCode acquisition is not attached");
-          // The fence is synchronous: no timer, hook, or reattachment can admit
-          // another native input while this request waits for existing work.
+          // The fence is synchronous: no wake-up, hook, or reattachment can
+          // submit another native prompt while this request waits for the
+          // submission already in flight.
           drainingSessions.add(input.session_id);
           const pending = starting.get(input.session_id);
           if (pending) await pending;
-          const bridge = bridges.get(input.session_id);
-          if (bridge?.deliveryTimer) clearInterval(bridge.deliveryTimer);
-          const task = nativeDeliveries.get(input.session_id);
+          const task = nativeSubmissions.get(input.session_id);
           if (task) await task;
           return { drained: true, native_subject: input.session_id };
         },
@@ -593,14 +462,15 @@ export default {
         execute: (args, context) => invokeTeamup(method, args, context),
       });
       if (!managedMode) add("join", "Join this OpenCode conversation to the Teamup room deliberately, once. Use a new idempotency_key, and reuse it only to retry the same join. session_id is optional and must equal this conversation's ID.", object(join, ["idempotency_key"]));
-      add("status", "Report this conversation's Teamup member, channels, instructions, and native delivery capabilities. An unjoined conversation is told to join.", object({}));
-      add("read_instructions", "Read current pinned instructions for this member's assigned Teamup channels.", object({}));
-      add("room_snapshot", "Read current Teamup members, channels, cohorts, instructions, presence, and inbox cursor.", object({}));
-      add("history", "Read bounded Teamup room history. Channels organize context and are not read boundaries.", object(history));
-      add("inbox", "Read messages explicitly addressed to this member; acknowledge after processing.", object({ after_sequence: integer, at_or_before_sequence: integer, limit: { type: "integer", minimum: 1, maximum: 100 } }));
-      add("send", "Send a Teamup message with explicit channel and recipients. Reuse idempotency_key after an uncertain result.", object(send, ["idempotency_key", "channel_id", "recipient_member_ids", "text"]));
-      add("acknowledge", "Advance this member's addressed-inbox cursor through a processed durable sequence.", object({ through_sequence: integer }, ["through_sequence"]));
-	  add("leave", "Permanently leave Teamup as this membership. Lost responses are unconfirmed.", object({ idempotency_key: { type: "string", pattern: "^[A-Za-z0-9._~-]{1,128}$" } }, ["idempotency_key"]));
+      add("status", "Report this conversation's Teamup identity and presence. An unjoined conversation is told to join.", object({}));
+      add("read_instructions", "Read assigned channel instructions. Follow after_channel_id for further pages, or use channel_id and its expected revision to read one whole instruction. A changed revision or removal is explicit; instructions are never silently excerpted.", object(instructions));
+      add("room_snapshot", "List Teamup members then channels in ID order, with presence, cohorts and instruction revision references. Results page by the configured byte budget; follow the returned cursor. Pages can reflect room changes.", object({ cursor: snapshotCursor }));
+      add("history", "Read filtered Teamup room history with explicit excerpts and full message IDs. Follow the returned continuation; use message for whole content. Reading history never acknowledges an inbox entry.", object(history));
+      add("inbox", "Read this member's unread messages and private notices, oldest first. Follow after_sequence for entries withheld by the result budget; optional channel_id excludes notices. Reading never acknowledges. Use message for full content, then acknowledge only IDs actually handled.", object({ after_sequence: integer, channel_id: { type: "string" }, limit }));
+      add("message", "Read one full message or this member's private notice by ID, with current read state. Whole content is returned even above a later-lowered result budget, marked oversized. Reading never acknowledges.", object({ id: { type: "string" } }, ["id"]));
+      add("send", "Send text to explicit Teamup recipients. Returns when the server durably admits it, not when recipients read or act. Offline and paused recipients keep unread entries. Priority requests a separate best-effort wake-up. Reuse the exact idempotency_key and content after an uncertain response. Success is silent; only a definite closing produces a private notice.", object(send, ["idempotency_key", "channel_id", "recipient_member_ids", "text"]));
+      add("acknowledge", "Acknowledge individual message or private-notice IDs after handling them. Never acknowledge a page cursor, skipped entry or sequence range. Repeating IDs preserves the first acknowledgment; closed and not_found are explicit outcomes, not acknowledgments.", object({ ids: { type: "array", minItems: 1, maxItems: 100, items: { type: "string" } } }, ["ids"]));
+      add("leave", "Permanently leave Teamup as this membership. History remains; ordinary room access ends immediately. Use a new idempotency_key. A lost response leaves the request outcome unconfirmed.", object({ idempotency_key: { type: "string", pattern: "^[A-Za-z0-9._~-]{1,128}$" } }, ["idempotency_key"]));
     }));
 
     return async () => {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 // ownerRoom adds a permanent fence and observable cleanup to the fake room.
@@ -29,8 +30,8 @@ type ownerRoom struct {
 }
 
 func newOwnerRoom(member string, instructions []connectorchat.Instruction) *ownerRoom {
-	room := &persistentFakeRoom{fakeRoom: fakeRoom{attachment: connectorchat.Attachment{MemberID: member, AuthorityEpoch: 1, NativeSubject: testSessionID,
-		ChannelIDs: []string{"chn_global"}, Instructions: instructions}}, generation: 1}
+	room := newPersistentFakeRoom(connectorchat.Attachment{MemberID: member, AuthorityEpoch: 1, NativeSubject: testSessionID,
+		ChannelIDs: []string{testChannelID}, Instructions: instructions})
 	return &ownerRoom{persistentFakeRoom: room, fence: make(chan struct{})}
 }
 
@@ -54,6 +55,7 @@ func (r *ownerRoom) Close(context.Context) error {
 	err := r.closeErr
 	r.mu.Unlock()
 	r.fenceWith(nil)
+	r.stopOnce.Do(func() { close(r.stopWakes) })
 	return err
 }
 func (r *ownerRoom) closeCount() int {
@@ -68,7 +70,7 @@ func (r *ownerRoom) EnsureConnected(context.Context) error {
 	return nil
 }
 func (*ownerRoom) Snapshot(context.Context) (map[string]any, error) {
-	return map[string]any{"through_sequence": json.Number("0"), "send_wait_timeout_ms": json.Number("1000")}, nil
+	return map[string]any{"through_sequence": json.Number("0")}, nil
 }
 
 type ownerFixture struct {
@@ -83,7 +85,7 @@ type ownerFixture struct {
 	nextRoom     func() *ownerRoom
 }
 
-var initialInstructions = []connectorchat.Instruction{{ChannelID: "chn_global", Text: "coordinate", Revision: 1}}
+var initialInstructions = []connectorchat.Instruction{{ChannelID: testChannelID, Text: "coordinate", Revision: 1}}
 
 func newOwnerFixture(t *testing.T, enrolled bool) (*byocOwner, *ownerFixture) {
 	t.Helper()
@@ -145,6 +147,7 @@ func (f *ownerFixture) room(i int) *ownerRoom {
 	return f.rooms[i]
 }
 
+// ownerCall runs a private bridge method with a structured result.
 func ownerCall(t *testing.T, owner *byocOwner, method, payload string) (map[string]any, error) {
 	t.Helper()
 	value, err := owner.dispatch(context.Background(), method, json.RawMessage(payload))
@@ -156,6 +159,20 @@ func ownerCall(t *testing.T, owner *byocOwner, method, payload string) (map[stri
 		t.Fatalf("%s returned %T", method, value)
 	}
 	return result, nil
+}
+
+// ownerText runs a model-facing tool, whose result is rendered text.
+func ownerText(t *testing.T, owner *byocOwner, method, payload string) (string, error) {
+	t.Helper()
+	value, err := owner.dispatch(context.Background(), method, json.RawMessage(payload))
+	if err != nil {
+		return "", err
+	}
+	text, ok := value.(string)
+	if !ok {
+		t.Fatalf("%s returned %T, want rendered text", method, value)
+	}
+	return text, nil
 }
 
 func mustJoin(t *testing.T, owner *byocOwner, key string) map[string]any {
@@ -178,23 +195,24 @@ func waitFor(t *testing.T, what string, check func() bool) {
 	}
 }
 
-const sendPayload = `{"idempotency_key":"k","channel_id":"chn_global","recipient_member_ids":["mem_peer"],"text":"hi"}`
+func waitRetired(t *testing.T, owner *byocOwner) {
+	t.Helper()
+	waitFor(t, "retirement", func() bool { owner.mu.Lock(); defer owner.mu.Unlock(); return owner.active == nil })
+}
+
+const sendPayload = `{"idempotency_key":"k","channel_id":"chn_00000000000000000000000040","recipient_member_ids":["mem_00000000000000000000000008"],"text":"hi"}`
 
 // An unjoined bridge serves its private channel without creating a member:
-// hooks, signals and delivery polls never attach, and a room tool explains
-// join after one lookup, which is then cached.
+// hooks and signals never attach, and a room tool explains join after one
+// lookup, which is then cached.
 func TestOwnerUnjoinedIsQuietUntilExplicitJoin(t *testing.T) {
 	owner, fixture := newOwnerFixture(t, false)
 	for _, call := range []struct{ method, payload string }{
-		{"bridge.ping", `{}`}, {"chat.onboard", `{}`}, {"chat.instruction_updates", `{}`},
-		{"delivery.claim", `{}`}, {"session.signal", `{"kind":"working"}`},
+		{"bridge.ping", `{}`}, {"chat.onboard", `{}`}, {"chat.instruction_updates", `{}`}, {"session.signal", `{"kind":"working"}`},
 	} {
 		value, err := ownerCall(t, owner, call.method, call.payload)
 		if err != nil {
 			t.Fatalf("%s: %v", call.method, err)
-		}
-		if call.method == "delivery.claim" && value["input"] != nil {
-			t.Fatal("an unjoined bridge claimed native input")
 		}
 		if call.method == "chat.onboard" && (value["attached"] != false || !strings.Contains(value["hint"].(string), "join")) {
 			t.Fatalf("onboard = %v", value)
@@ -204,7 +222,7 @@ func TestOwnerUnjoinedIsQuietUntilExplicitJoin(t *testing.T) {
 		t.Fatal("a quiet path attached to core")
 	}
 	for i := 0; i < 2; i++ {
-		_, err := ownerCall(t, owner, "chat.status", `{}`)
+		_, err := owner.dispatch(context.Background(), "chat.status", json.RawMessage(`{}`))
 		if !errors.Is(err, localroom.ErrNotEnrolled) || !strings.Contains(err.Error(), "join") {
 			t.Fatalf("unjoined status = %v", err)
 		}
@@ -216,8 +234,8 @@ func TestOwnerUnjoinedIsQuietUntilExplicitJoin(t *testing.T) {
 	if value["outcome"] != "joined_ready" || value["access"] != "push" || value["presence_scope"] != "extension_instance" || value["member_id"] != "mem_00000000000000000000000004" {
 		t.Fatalf("join = %v", value)
 	}
-	if _, err := ownerCall(t, owner, "chat.send", sendPayload); err != nil {
-		t.Fatalf("send after join: %v", err)
+	if sent, err := ownerText(t, owner, "chat.send", sendPayload); err != nil || !strings.Contains(sent, `"message_id":"msg_test"`) {
+		t.Fatalf("send after join: %q %v", sent, err)
 	}
 }
 
@@ -281,79 +299,82 @@ func TestOwnerJoinReportsRefusedOutcomesWithoutAttaching(t *testing.T) {
 // room replacement without repeating, and later changes are presented once.
 func TestOwnerPresentsInstructionsOnceAcrossReplacement(t *testing.T) {
 	owner, fixture := newOwnerFixture(t, true)
-	if _, err := ownerCall(t, owner, "chat.send_budget", `{}`); err != nil {
-		t.Fatal(err)
+	first, err := ownerText(t, owner, "chat.send", sendPayload)
+	if err != nil || !strings.Contains(first, `"text":"coordinate"`) {
+		t.Fatalf("first result = %q, %v", first, err)
 	}
-	first, err := ownerCall(t, owner, "chat.send", sendPayload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	updates, _ := first["instruction_updates"].([]connectorchat.Instruction)
-	if len(updates) != 1 || updates[0].Text != "coordinate" {
-		t.Fatalf("first result = %v", first)
-	}
-	if second, _ := ownerCall(t, owner, "chat.send", sendPayload); second["instruction_updates"] != nil {
+	if second, _ := ownerText(t, owner, "chat.send", sendPayload); strings.Contains(second, "coordinate") {
 		t.Fatal("instructions repeated")
 	}
 	fixture.room(0).fenceWith(nil) // transport loss: a fresh room with the same settings
-	waitFor(t, "retirement", func() bool { owner.mu.Lock(); defer owner.mu.Unlock(); return owner.active == nil })
-	if again, err := ownerCall(t, owner, "chat.send", sendPayload); err != nil || again["instruction_updates"] != nil {
-		t.Fatalf("after replacement = %v, %v", again, err)
+	waitRetired(t, owner)
+	if again, err := ownerText(t, owner, "chat.send", sendPayload); err != nil || strings.Contains(again, "coordinate") {
+		t.Fatalf("after replacement = %q, %v", again, err)
 	}
 	fixture.mu.Lock()
-	fixture.instructions = []connectorchat.Instruction{{ChannelID: "chn_global", Text: "new rules", Revision: 2}}
+	fixture.instructions = []connectorchat.Instruction{{ChannelID: testChannelID, Text: "new rules", Revision: 2}}
 	fixture.mu.Unlock()
 	fixture.room(1).fenceWith(nil)
-	waitFor(t, "second retirement", func() bool { owner.mu.Lock(); defer owner.mu.Unlock(); return owner.active == nil })
-	changed, err := ownerCall(t, owner, "chat.send", sendPayload)
-	updates, _ = changed["instruction_updates"].([]connectorchat.Instruction)
-	if err != nil || len(updates) != 1 || updates[0].Text != "new rules" {
-		t.Fatalf("changed instructions = %v, %v", changed, err)
+	waitRetired(t, owner)
+	if changed, err := ownerText(t, owner, "chat.send", sendPayload); err != nil || !strings.Contains(changed, `"text":"new rules"`) {
+		t.Fatalf("changed instructions = %q, %v", changed, err)
+	}
+	if updates, _ := ownerCall(t, owner, "chat.instruction_updates", `{}`); updates["changed"] != true {
+		t.Fatalf("a changed setting was not flagged for the next prompt: %v", updates)
 	}
 }
 
-// A private budget lookup, a failed call and a hook never consume pending
-// instructions; an oversized presentation stays pending.
+// Private calls and hooks never consume pending instructions; a change too
+// large for the result budget stays pending and the result says so.
 func TestOwnerPresentationIsNotConsumedByPrivateOrOversizedResults(t *testing.T) {
 	owner, fixture := newOwnerFixture(t, true)
-	if _, err := ownerCall(t, owner, "chat.send_budget", `{}`); err != nil {
+	if _, err := ownerText(t, owner, "chat.status", `{}`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ownerCall(t, owner, "chat.onboard", `{}`); err != nil {
-		t.Fatal(err)
-	}
-	if value, _ := ownerCall(t, owner, "chat.send", sendPayload); value["instruction_updates"] == nil {
-		t.Fatal("private calls consumed the first presentation")
+	for _, method := range []string{"chat.onboard", "chat.instruction_updates", "bridge.ping"} {
+		if _, err := ownerCall(t, owner, method, `{}`); err != nil {
+			t.Fatal(err)
+		}
 	}
 	fixture.mu.Lock()
-	fixture.instructions = []connectorchat.Instruction{{ChannelID: "chn_global", Text: strings.Repeat("x", maximumPayloadBytes), Revision: 2}}
+	fixture.instructions = []connectorchat.Instruction{{ChannelID: testChannelID, Text: strings.Repeat("x", int(settings.Defaults().MaxToolResultBytes)), Revision: 2}}
 	fixture.mu.Unlock()
 	fixture.room(0).fenceWith(nil)
-	waitFor(t, "retirement", func() bool { owner.mu.Lock(); defer owner.mu.Unlock(); return owner.active == nil })
-	value, err := ownerCall(t, owner, "chat.send", sendPayload)
-	if err != nil || value["message_id"] != "msg_test" || value["instruction_updates"] != nil {
-		t.Fatalf("oversized presentation changed the send: %v, %v", value, err)
+	waitRetired(t, owner)
+	value, err := ownerText(t, owner, "chat.send", sendPayload)
+	if err != nil || !strings.Contains(value, `"message_id":"msg_test"`) || strings.Contains(value, "xxxx") || !strings.Contains(value, "read_instructions") {
+		t.Fatalf("oversized presentation changed the send: %q, %v", value, err)
 	}
 	owner.mu.Lock()
-	pending := len(owner.presentation.pendingList())
+	pending := owner.presentation.pendingList()
 	owner.mu.Unlock()
-	if pending != 1 {
-		t.Fatal("an oversized update was dropped instead of kept pending")
+	if len(pending) != 1 || pending[0].Revision != 2 {
+		t.Fatalf("an oversized update was dropped instead of kept pending: %v", pending)
 	}
 }
 
-// A dismissal fences the attachment: delivery stops, the cause is cached, and
-// only an explicit join attaches a fresh room.
-func TestOwnerFenceStopsDeliveryAndOnlyJoinReattaches(t *testing.T) {
+// A dismissal fences the attachment: its wake-ups stop, the cause is cached,
+// and only an explicit join attaches a fresh room.
+func TestOwnerFenceStopsWakesAndOnlyJoinReattaches(t *testing.T) {
 	owner, fixture := newOwnerFixture(t, false)
 	mustJoin(t, owner, "j1")
+	owner.mu.Lock()
+	first := owner.active
+	owner.mu.Unlock()
 	fixture.room(0).fenceWith(localroom.ErrMemberDismissed)
 	waitFor(t, "retirement", func() bool { return fixture.room(0).closeCount() == 1 })
-	if value, _ := ownerCall(t, owner, "delivery.claim", `{}`); value["input"] != nil {
-		t.Fatal("a fenced attachment claimed input")
+	select {
+	case <-first.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("retirement never finished")
+	}
+	select {
+	case <-first.wakesDone:
+	default:
+		t.Fatal("a fenced attachment kept its wake-ups running")
 	}
 	builds := fixture.buildCount()
-	if _, err := ownerCall(t, owner, "chat.status", `{}`); !errors.Is(err, localroom.ErrMemberDismissed) {
+	if _, err := owner.dispatch(context.Background(), "chat.status", json.RawMessage(`{}`)); !errors.Is(err, localroom.ErrMemberDismissed) {
 		t.Fatalf("status after dismissal = %v", err)
 	}
 	if fixture.buildCount() != builds {
@@ -364,80 +385,79 @@ func TestOwnerFenceStopsDeliveryAndOnlyJoinReattaches(t *testing.T) {
 	}
 }
 
-// A native call that began on a retired attachment gates the next
-// attachment's delivery until its finish arrives; join does not wait for it,
-// and a finish whose old proof cannot be recorded still settles locally.
-func TestOwnerOldNativeCallGatesNextDelivery(t *testing.T) {
-	owner, fixture := newOwnerFixture(t, false)
-	fixture.nextRoom = func() *ownerRoom {
-		room := inputRoom("live", "normal", 1)
-		room.started.Input.ID = fmt.Sprintf("inp_%d", len(fixture.rooms)+1)
-		return &ownerRoom{persistentFakeRoom: room, fence: make(chan struct{})}
-	}
-	mustJoin(t, owner, "j1")
-	claimed, err := ownerCall(t, owner, "delivery.claim", `{}`)
-	if err != nil || claimed["input"] == nil {
-		t.Fatalf("claim = %v, %v", claimed, err)
-	}
-	input := claimed["input"].(map[string]any)
-	generation := input["generation"].(string)
-	if _, err := ownerCall(t, owner, "delivery.effect_started", fmt.Sprintf(`{"generation":%q,"input_id":%q}`, generation, input["input_id"])); err != nil {
+// The attachment passes each wake-up of its current session to the plugin as
+// the unread summary and its kind, drops one from a replaced session, and
+// reports nothing back.
+func TestOwnerPushesWakesOfTheCurrentSessionOnly(t *testing.T) {
+	owner, fixture := newOwnerFixture(t, true)
+	events := make(chan mailboxWakeEvent, 4)
+	owner.onWake = func(event mailboxWakeEvent) { events <- event }
+	if _, err := ownerText(t, owner, "chat.status", `{}`); err != nil {
 		t.Fatal(err)
 	}
-	old := fixture.room(0)
-	old.finishErr = errors.New("old session revoked")
-	old.fenceWith(nil)
-	waitFor(t, "retirement", func() bool { return old.closeCount() == 1 })
-
-	joined := mustJoin(t, owner, "j2")
-	if joined["outcome"] != "joined_offline" || !strings.Contains(fmt.Sprint(joined["reason"]), "still finishing") {
-		t.Fatalf("join during an unsettled native call = %v", joined)
+	room := fixture.room(0)
+	room.wake("normal", 7, "Stale")
+	room.wake("priority", 1, "Alice")
+	select {
+	case event := <-events:
+		if event.Kind != "priority" || !strings.Contains(event.Prompt, "Alice") || !strings.HasPrefix(event.Prompt, "Teamup: 1 unread") {
+			t.Fatalf("wake = %+v", event)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no wake-up reached the plugin")
 	}
-	if value, _ := ownerCall(t, owner, "delivery.claim", `{}`); value["input"] != nil {
-		t.Fatal("a new delivery started before the old native call settled")
+	room.wake("normal", 1, "Bob")
+	if event := <-events; event.Kind != "normal" || !strings.Contains(event.Prompt, "Bob") {
+		t.Fatalf("second wake = %+v", event)
 	}
-	if _, err := ownerCall(t, owner, "delivery.effect_started", fmt.Sprintf(`{"generation":%q,"input_id":%q}`, generation, input["input_id"])); err == nil {
-		t.Fatal("a retired attachment began a native effect")
-	}
-	finish := fmt.Sprintf(`{"generation":%q,"input_id":%q,"outcome":"succeeded","native_message_id":%q,"delivery":"queue"}`, generation, input["input_id"], input["native_message_id"])
-	recorded, err := ownerCall(t, owner, "delivery.finish", finish)
-	if err != nil || recorded["recorded"] != false {
-		t.Fatalf("old finish = %v, %v", recorded, err)
-	}
-	next, err := ownerCall(t, owner, "delivery.claim", `{}`)
-	if err != nil || next["input"] == nil || next["input"].(map[string]any)["input_id"] != "inp_2" {
-		t.Fatalf("delivery after settlement = %v, %v", next, err)
-	}
-	// A finish naming an unknown generation releases nothing.
-	if _, err := ownerCall(t, owner, "delivery.finish", `{"generation":"other","input_id":"inp_2","outcome":"failed"}`); err == nil {
-		t.Fatal("an unknown generation was accepted")
+	select {
+	case event := <-events:
+		t.Fatalf("unexpected wake = %+v", event)
+	default:
 	}
 }
 
-// A retired attachment can never begin a native effect, even for input it had
-// claimed but not started; the plugin reports that as definitely not invoked.
-func TestOwnerRetiredAttachmentCannotBeginAnEffect(t *testing.T) {
-	owner, fixture := newOwnerFixture(t, false)
+// Mailbox tools return rendered text; reading acknowledges nothing;
+// acknowledge sends exactly the submitted IDs; invalid input never attaches.
+func TestOwnerMailboxToolsRenderTextAndAcknowledgeExactIDs(t *testing.T) {
+	const messageID = "msg_00000000000000000000000040"
+	owner, fixture := newOwnerFixture(t, true)
+	for _, call := range []struct{ method, payload string }{
+		{"chat.acknowledge", `{"ids":[]}`}, {"chat.acknowledge", `{"through_sequence":1}`}, {"chat.inbox", `{"at_or_before_sequence":3}`},
+		{"chat.message", `{}`}, {"chat.status", `{"extra":true}`}, {"chat.send", `{"unknown":1}`}, {"chat.native_prompt", `{}`},
+	} {
+		if _, err := owner.dispatch(context.Background(), call.method, json.RawMessage(call.payload)); err == nil {
+			t.Fatalf("%s %s accepted", call.method, call.payload)
+		}
+	}
+	if fixture.buildCount() != 0 {
+		t.Fatalf("invalid input attached: builds=%d", fixture.buildCount())
+	}
 	fixture.nextRoom = func() *ownerRoom {
-		return &ownerRoom{persistentFakeRoom: inputRoom("live", "normal", 1), fence: make(chan struct{})}
+		room := newOwnerRoom("mem_00000000000000000000000004", initialInstructions)
+		room.inbox = []map[string]any{inboxMessage(messageID)}
+		return room
 	}
-	mustJoin(t, owner, "j1")
-	claimed, err := ownerCall(t, owner, "delivery.claim", `{}`)
-	if err != nil || claimed["input"] == nil {
-		t.Fatalf("claim = %v, %v", claimed, err)
+	inbox, err := ownerText(t, owner, "chat.inbox", `{}`)
+	if err != nil || !strings.Contains(inbox, messageID) || !strings.Contains(inbox, `Review <this> & "that".`) {
+		t.Fatalf("inbox = %q, %v", inbox, err)
 	}
-	input := claimed["input"].(map[string]any)
-	old := fixture.room(0)
-	old.fenceWith(nil)
-	waitFor(t, "retirement", func() bool { return old.closeCount() == 1 })
-	if _, err := ownerCall(t, owner, "delivery.effect_started", fmt.Sprintf(`{"generation":%q,"input_id":%q}`, input["generation"], input["input_id"])); err == nil {
-		t.Fatal("a retired attachment began a native effect")
+	if message, err := ownerText(t, owner, "chat.message", `{"id":"`+messageID+`"}`); err != nil || !strings.Contains(message, `Review <this> & "that".`) {
+		t.Fatalf("message = %q, %v", message, err)
 	}
-	owner.mu.Lock()
-	ready := owner.nativeReadyLocked()
-	owner.mu.Unlock()
-	if !ready {
-		t.Fatal("an input that never started gates delivery")
+	room := fixture.room(0)
+	room.mu.Lock()
+	read := len(room.acknowledged)
+	room.mu.Unlock()
+	if read != 0 {
+		t.Fatal("reading acknowledged an entry")
+	}
+	receipt, err := ownerText(t, owner, "chat.acknowledge", `{"ids":["`+messageID+`"]}`)
+	room.mu.Lock()
+	acknowledged := append([]string(nil), room.acknowledged...)
+	room.mu.Unlock()
+	if err != nil || len(acknowledged) != 1 || acknowledged[0] != messageID || !strings.Contains(receipt, "acknowledged") {
+		t.Fatalf("acknowledged %v, receipt %q, %v", acknowledged, receipt, err)
 	}
 }
 
@@ -458,7 +478,7 @@ func TestOwnerCloseCancelsSetupAndClosesLateRoomOnce(t *testing.T) {
 	}
 	result := make(chan error, 1)
 	go func() {
-		_, err := ownerCall(t, owner, "chat.status", `{}`)
+		_, err := owner.dispatch(context.Background(), "chat.status", json.RawMessage(`{}`))
 		result <- err
 	}()
 	select {
@@ -492,11 +512,14 @@ func TestOwnerCloseCancelsSetupAndClosesLateRoomOnce(t *testing.T) {
 
 func TestOwnerRepeatedCloseKeepsTheCleanupFailure(t *testing.T) {
 	owner, fixture := newOwnerFixture(t, true)
-	if _, err := ownerCall(t, owner, "chat.status", `{}`); err != nil {
+	if _, err := ownerText(t, owner, "chat.status", `{}`); err != nil {
 		t.Fatal(err)
 	}
 	failure := errors.New("detach failed")
-	fixture.room(0).closeErr = failure
+	room := fixture.room(0)
+	room.mu.Lock()
+	room.closeErr = failure
+	room.mu.Unlock()
 	for i := 0; i < 3; i++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		err := owner.Close(ctx)
@@ -505,7 +528,7 @@ func TestOwnerRepeatedCloseKeepsTheCleanupFailure(t *testing.T) {
 			t.Fatalf("close %d = %v", i, err)
 		}
 	}
-	if fixture.room(0).closeCount() != 1 {
+	if room.closeCount() != 1 {
 		t.Fatal("cleanup was repeated")
 	}
 }
@@ -520,31 +543,36 @@ func TestOwnerRetriesOnlyADefiniteStoppingRefusal(t *testing.T) {
 		}
 		return nil
 	}
-	if _, err := ownerCall(t, owner, "chat.status", `{}`); err != nil || fixture.buildCount() != 3 {
+	if _, err := ownerText(t, owner, "chat.status", `{}`); err != nil || fixture.buildCount() != 3 {
 		t.Fatalf("status after stopping = %v builds=%d", err, fixture.buildCount())
 	}
 
 	exhausted, always := newOwnerFixture(t, true)
 	exhausted.stopping = owner.stopping
 	always.buildHook = func(context.Context, int) error { return stoppingErr }
-	if _, err := ownerCall(t, exhausted, "chat.status", `{}`); !errors.Is(err, stoppingErr) || always.buildCount() != stoppingRetries {
+	if _, err := exhausted.dispatch(context.Background(), "chat.status", json.RawMessage(`{}`)); !errors.Is(err, stoppingErr) || always.buildCount() != stoppingRetries {
 		t.Fatalf("exhausted = %v builds=%d", err, always.buildCount())
 	}
 
 	other, once := newOwnerFixture(t, true)
 	other.stopping = owner.stopping
 	once.buildHook = func(context.Context, int) error { return errors.New("forbidden") }
-	if _, err := ownerCall(t, other, "chat.status", `{}`); err == nil || once.buildCount() != 1 {
+	if _, err := other.dispatch(context.Background(), "chat.status", json.RawMessage(`{}`)); err == nil || once.buildCount() != 1 {
 		t.Fatalf("other error retried: builds=%d", once.buildCount())
 	}
 }
 
-// The bridge reports ready while its startup attachment is still blocked.
-func TestBYOCBridgeIsReadyBeforeAttachment(t *testing.T) {
+func byocHello(t *testing.T) string {
+	t.Helper()
 	root, err := canonicalDirectory(".")
 	if err != nil {
 		t.Fatal(err)
 	}
+	return fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"plugin_pid":%d,"child_generation":1}}`, testSessionID, root, os.Getppid())
+}
+
+// The bridge reports ready while its startup attachment is still blocked.
+func TestBYOCBridgeIsReadyBeforeAttachment(t *testing.T) {
 	inputReader, inputWriter := io.Pipe()
 	outputReader, outputWriter := io.Pipe()
 	release := make(chan struct{})
@@ -568,7 +596,7 @@ func TestBYOCBridgeIsReadyBeforeAttachment(t *testing.T) {
 		})
 		_ = outputWriter.Close()
 	}()
-	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"plugin_pid":%d,"child_generation":1}}`, testSessionID, root, os.Getppid())
+	hello := byocHello(t)
 	go func() { _, _ = io.WriteString(inputWriter, hello+"\n") }()
 	decoder := newBridgeDecoder(outputReader)
 	frames := make(chan bridgeFrame, 1)
@@ -603,8 +631,63 @@ func TestBYOCBridgeIsReadyBeforeAttachment(t *testing.T) {
 	}
 }
 
-// A retirement whose admitted operation is still running keeps the next
-// attachment's delivery closed, even with no native call outstanding.
+// A BYOC bridge writes each wake-up of its attachment as a private
+// mailbox.wake event carrying only the summary and its kind.
+func TestBYOCBridgePushesWakeEvents(t *testing.T) {
+	inputReader, inputWriter := io.Pipe()
+	outputReader, outputWriter := io.Pipe()
+	rooms := make(chan *ownerRoom, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- runBYOCBridge(context.Background(), inputReader, outputWriter, false, func(parent context.Context, hello bridgeHello) *byocOwner {
+			return newBYOCOwner(parent, hello.SessionID, func(context.Context, context.Context) (ownedRoom, error) {
+				room := newOwnerRoom("mem_00000000000000000000000004", nil)
+				rooms <- room
+				return room, nil
+			}, func(context.Context, string) (localroom.JoinResult, error) {
+				return localroom.JoinResult{}, errors.New("unexpected enrollment")
+			})
+		})
+		_ = outputWriter.Close()
+	}()
+	hello := byocHello(t)
+	go func() { _, _ = io.WriteString(inputWriter, hello+"\n") }()
+	decoder := newBridgeDecoder(outputReader)
+	var ready bridgeFrame
+	if err := decoder.decode(&ready); err != nil || ready.Method != "bridge.ready" {
+		t.Fatalf("ready = %+v, %v", ready, err)
+	}
+	var room *ownerRoom
+	select {
+	case room = <-rooms:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the startup attachment never ran")
+	}
+	room.wake("priority", 1, "Alice")
+	var frame bridgeFrame
+	for frame.Method != "mailbox.wake" {
+		if err := decoder.decode(&frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(frame.Payload, &payload); err != nil || len(payload) != 2 || payload["kind"] != "priority" || !strings.Contains(fmt.Sprint(payload["prompt"]), "Alice") {
+		t.Fatalf("wake frame = %s, %v", frame.Payload, err)
+	}
+	go func() { _, _ = io.WriteString(inputWriter, `{"version":1,"kind":"goodbye"}`+"\n") }()
+	go func() { _, _ = io.Copy(io.Discard, outputReader) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("bridge = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("bridge did not stop after goodbye")
+	}
+}
+
+// A retirement whose admitted operation is still running keeps join from
+// reporting ready until it drains.
 func TestOwnerRetirementMustDrainBeforeNativeReady(t *testing.T) {
 	owner, fixture := newOwnerFixture(t, true)
 	held, err := owner.borrow(context.Background())
@@ -616,11 +699,8 @@ func TestOwnerRetirementMustDrainBeforeNativeReady(t *testing.T) {
 	t.Cleanup(release)
 	fixture.room(0).fenceWith(nil)
 	joined := mustJoin(t, owner, "j1")
-	if joined["outcome"] != "joined_offline" {
+	if joined["outcome"] != "joined_offline" || !strings.Contains(fmt.Sprint(joined["reason"]), "still stopping") {
 		t.Fatalf("join while the old attachment still drains = %v", joined)
-	}
-	if value, _ := ownerCall(t, owner, "delivery.claim", `{}`); value["input"] != nil {
-		t.Fatal("delivery opened before the old attachment drained")
 	}
 	owner.mu.Lock()
 	ready := owner.nativeReadyLocked()
@@ -636,96 +716,21 @@ func TestOwnerRetirementMustDrainBeforeNativeReady(t *testing.T) {
 	})
 }
 
-// An in-place lease replacement keeps an unsettled native call captured: no
-// new input is offered until its finish arrives, which settles it even when
-// its proof can no longer be written.
-func TestOwnerLeaseChangeKeepsNativeDrain(t *testing.T) {
-	for _, proofFails := range []bool{false, true} {
-		owner, fixture := newOwnerFixture(t, true)
-		fixture.nextRoom = func() *ownerRoom {
-			return &ownerRoom{persistentFakeRoom: inputRoom("live", "normal", 1), fence: make(chan struct{})}
-		}
-		if _, err := ownerCall(t, owner, "chat.status", `{}`); err != nil {
-			t.Fatal(err)
-		}
-		claimed, err := ownerCall(t, owner, "delivery.claim", `{}`)
-		if err != nil || claimed["input"] == nil {
-			t.Fatalf("claim = %v, %v", claimed, err)
-		}
-		input := claimed["input"].(map[string]any)
-		if _, err := ownerCall(t, owner, "delivery.effect_started", fmt.Sprintf(`{"generation":%q,"input_id":%q}`, input["generation"], input["input_id"])); err != nil {
-			t.Fatal(err)
-		}
-		room := fixture.room(0)
-		room.generation++ // the logical session was replaced in place
-		next := *room.started.Input
-		next.ID = "inp_replacement"
-		room.started.Input = &next
-		if proofFails {
-			room.finishErr = inputStartFailure("stale_session")
-		}
-		if value, _ := ownerCall(t, owner, "delivery.claim", `{}`); value["input"] != nil {
-			t.Fatal("a lease replacement offered new input before the old call settled")
-		}
-		finish := fmt.Sprintf(`{"generation":%q,"input_id":%q,"outcome":"succeeded","native_message_id":%q,"delivery":"queue"}`, input["generation"], input["input_id"], input["native_message_id"])
-		recorded, err := ownerCall(t, owner, "delivery.finish", finish)
-		if err != nil || recorded["recorded"] != !proofFails {
-			t.Fatalf("finish after lease change (proof fails=%v) = %v, %v", proofFails, recorded, err)
-		}
-		room.finishErr = nil
-		next2, err := ownerCall(t, owner, "delivery.claim", `{}`)
-		if err != nil || next2["input"] == nil || next2["input"].(map[string]any)["input_id"] != "inp_replacement" {
-			t.Fatalf("claim after settlement = %v, %v", next2, err)
-		}
+// A result consumes exactly what it presented: an older or different
+// presentation leaves a newer pending change in place.
+func TestInstructionPresentationConsumesOnlyWhatWasPresented(t *testing.T) {
+	other := "chn_00000000000000000000000080"
+	p := instructionPresentation{pending: map[string]connectorchat.Instruction{
+		testChannelID: {ChannelID: testChannelID, Text: "new", Revision: 2},
+		other:         {ChannelID: other, Revision: 3, Removed: true},
+	}}
+	p.consumePresented([]connectorchat.Instruction{{ChannelID: testChannelID, Text: "old", Revision: 1}, {ChannelID: other, Text: "back", Revision: 3}})
+	if len(p.pending) != 2 {
+		t.Fatalf("an older or different presentation consumed a change: %v", p.pending)
 	}
-}
-
-type changingSnapshotRoom struct{ *ownerRoom }
-
-func (r *changingSnapshotRoom) Snapshot(context.Context) (map[string]any, error) {
-	r.attachment.Instructions = []connectorchat.Instruction{{ChannelID: "chn_global", Text: "new", Revision: 2}}
-	return map[string]any{"through_sequence": json.Number("0")}, nil
-}
-
-// An explicit read consumes exactly the settings it showed: a newer revision
-// that arrived during the call stays pending.
-func TestOwnerExplicitReadKeepsUnshownRevision(t *testing.T) {
-	owner, _ := newOwnerFixture(t, true)
-	room := &changingSnapshotRoom{newOwnerRoom("mem_00000000000000000000000004", initialInstructions)}
-	owner.factory = func(context.Context, context.Context) (ownedRoom, error) { return room, nil }
-	value, err := ownerCall(t, owner, "chat.status", `{}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shown, _ := value["instructions"].([]connectorchat.Instruction)
-	if len(shown) != 1 || shown[0].Revision != 1 {
-		t.Fatalf("status showed %v", shown)
-	}
-	updates, _ := value["instruction_updates"].([]connectorchat.Instruction)
-	owner.mu.Lock()
-	pending := owner.presentation.pendingList()
-	owner.mu.Unlock()
-	revision2 := len(pending) == 1 && pending[0].Revision == 2 || len(updates) == 1 && updates[0].Revision == 2
-	if !revision2 {
-		t.Fatalf("revision 2 was consumed unshown: updates=%v pending=%v", updates, pending)
-	}
-}
-
-// An explicit read too large to deliver consumes nothing.
-func TestOwnerOversizedExplicitReadKeepsPending(t *testing.T) {
-	owner, fixture := newOwnerFixture(t, true)
-	fixture.instructions = []connectorchat.Instruction{{ChannelID: "chn_global", Text: strings.Repeat("x", maximumPayloadBytes), Revision: 1}}
-	response := encodeBridgeResult(bridgeFrame{Version: 1, Kind: "request", ID: "oversized"}, func() (any, error) {
-		return owner.dispatch(context.Background(), "chat.read_instructions", json.RawMessage(`{}`))
-	})
-	if response.Error == nil || response.Error.Code != "response_too_large" {
-		t.Fatalf("oversized read = %+v", response)
-	}
-	owner.mu.Lock()
-	pending := owner.presentation.pendingList()
-	owner.mu.Unlock()
-	if len(pending) != 1 {
-		t.Fatal("an undeliverable explicit read drained the pending instructions")
+	p.consumePresented([]connectorchat.Instruction{{ChannelID: testChannelID, Text: "newer", Revision: 3}, {ChannelID: other, Revision: 3, Removed: true}})
+	if len(p.pending) != 0 {
+		t.Fatalf("presented changes stayed pending: %v", p.pending)
 	}
 }
 
@@ -733,25 +738,17 @@ func TestOwnerOversizedExplicitReadKeepsPending(t *testing.T) {
 // instructions once; the next result does not repeat them.
 func TestOwnerFirstResultPresentsExactInstructions(t *testing.T) {
 	for _, call := range []struct{ method, payload string }{
-		{"chat.status", `{}`}, {"chat.send", sendPayload}, {"chat.acknowledge", `{"through_sequence":1}`},
+		{"chat.status", `{}`}, {"chat.send", sendPayload}, {"chat.acknowledge", `{"ids":["msg_00000000000000000000000040"]}`},
 	} {
 		owner, _ := newOwnerFixture(t, true)
-		first, err := ownerCall(t, owner, call.method, call.payload)
+		first, err := ownerText(t, owner, call.method, call.payload)
 		if err != nil {
 			t.Fatalf("%s: %v", call.method, err)
 		}
-		shown, _ := first["instruction_updates"].([]connectorchat.Instruction)
-		if call.method == "chat.status" {
-			shown, _ = first["instructions"].([]connectorchat.Instruction)
-			if first["instruction_updates"] != nil {
-				t.Fatal("status repeated the instructions it showed")
-			}
+		if !strings.Contains(first, `"channel_id":"`+testChannelID+`"`) || !strings.Contains(first, `"text":"coordinate"`) || !strings.Contains(first, `"revision":1`) {
+			t.Fatalf("%s first result = %q", call.method, first)
 		}
-		if len(shown) != 1 || shown[0].ChannelID != "chn_global" || shown[0].Text != "coordinate" || shown[0].Revision != 1 {
-			t.Fatalf("%s first result = %v", call.method, first)
-		}
-		again, _ := ownerCall(t, owner, "chat.send", sendPayload)
-		if again["instruction_updates"] != nil {
+		if again, _ := ownerText(t, owner, "chat.send", sendPayload); strings.Contains(again, "coordinate") {
 			t.Fatalf("%s: instructions repeated", call.method)
 		}
 	}
@@ -760,7 +757,7 @@ func TestOwnerFirstResultPresentsExactInstructions(t *testing.T) {
 // Join reports ready only after a live check of the attachment.
 func TestOwnerJoinChecksACachedAttachmentLive(t *testing.T) {
 	owner, fixture := newOwnerFixture(t, true)
-	if _, err := ownerCall(t, owner, "chat.status", `{}`); err != nil {
+	if _, err := ownerText(t, owner, "chat.status", `{}`); err != nil {
 		t.Fatal(err)
 	}
 	fixture.room(0).ensure = func() error { return errors.New("lease revoked") }
@@ -770,7 +767,7 @@ func TestOwnerJoinChecksACachedAttachmentLive(t *testing.T) {
 	}
 
 	fenced, fencedFixture := newOwnerFixture(t, true)
-	if _, err := ownerCall(t, fenced, "chat.status", `{}`); err != nil {
+	if _, err := ownerText(t, fenced, "chat.status", `{}`); err != nil {
 		t.Fatal(err)
 	}
 	room := fencedFixture.room(0)
@@ -786,10 +783,6 @@ func TestBYOCBridgeShutdownIsBoundedWithAHeldRequest(t *testing.T) {
 	previous := bridgeShutdownTimeout
 	bridgeShutdownTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { bridgeShutdownTimeout = previous })
-	root, err := canonicalDirectory(".")
-	if err != nil {
-		t.Fatal(err)
-	}
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
@@ -807,7 +800,7 @@ func TestBYOCBridgeShutdownIsBoundedWithAHeldRequest(t *testing.T) {
 			})
 		})
 	}()
-	hello := fmt.Sprintf(`{"version":1,"kind":"hello","payload":{"session_id":%q,"project_root":%q,"plugin_pid":%d,"child_generation":1}}`, testSessionID, root, os.Getppid())
+	hello := byocHello(t)
 	join := `{"version":1,"kind":"request","id":"join","method":"chat.join","payload":{"idempotency_key":"j1"}}`
 	go func() { _, _ = io.WriteString(inputWriter, hello+"\n"+join+"\n") }()
 	select {

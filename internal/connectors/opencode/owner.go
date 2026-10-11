@@ -15,8 +15,8 @@ import (
 
 // C3: a BYOC bridge reports ready before any core session, joins explicitly,
 // and reattaches an enrolled conversation once at startup. The bridge serves
-// one plugin-verified session for its whole life; its native delivery is
-// addressed to that session, so attachment replacement never reroutes input.
+// one plugin-verified session for its whole life; its mailbox wake-ups are
+// addressed to that session, so attachment replacement never reroutes them.
 
 const (
 	byocSetupBudget = 20 * time.Second
@@ -37,7 +37,7 @@ type byocRoomFactory func(setup, lifetime context.Context) (ownedRoom, error)
 
 type byocAttachment struct {
 	room       ownedRoom
-	state      *bridgeState
+	wakesDone  chan struct{}
 	operations sync.WaitGroup
 	stop       chan struct{}
 	watchDone  chan struct{}
@@ -57,6 +57,10 @@ type byocOwner struct {
 	gate     chan struct{} // serializes setup and join, never effects
 	pins     *connectorchat.PinOwner
 	onPin    func(connectorchat.PinnedMember, bool) error
+	onWake   func(mailboxWakeEvent)
+	// projectRoot is the hello's verified root; it selects the settings
+	// that bound every model-facing result.
+	projectRoot string
 
 	mu           sync.Mutex
 	closed       bool
@@ -64,7 +68,6 @@ type byocOwner struct {
 	retired      []*byocAttachment
 	refusal      error
 	refusalUntil time.Time
-	activity     string
 	presentation instructionPresentation
 	operations   sync.WaitGroup
 	drainOnce    sync.Once
@@ -78,7 +81,7 @@ func newBYOCOwner(parent context.Context, subject string, factory byocRoomFactor
 		pins:     pins,
 		stopping: func(err error) bool { return localroom.APIErrorCode(err) == "server_stopping" },
 		backoff:  func(attempt int) time.Duration { return time.Duration(100<<attempt) * time.Millisecond },
-		gate:     make(chan struct{}, 1), activity: "unknown", drained: make(chan struct{})}
+		gate:     make(chan struct{}, 1), drained: make(chan struct{})}
 }
 
 func byocProfile() connectorchat.Profile {
@@ -88,7 +91,7 @@ func byocProfile() connectorchat.Profile {
 
 func byocOptions(subject, expectedRoomID string) localroom.Options {
 	return localroom.Options{Profile: byocProfile(), ExpectedRoomID: expectedRoomID, Subject: subject,
-		NativeSupport: connectorchat.NativeSupport{Queue: true, Steer: true, Interrupt: true},
+		NativeSupport: connectorchat.NativeSupport{Queue: true, Steer: true},
 		InitialStatus: localroom.AgentStatus{Status: "unknown"}}
 }
 
@@ -282,7 +285,7 @@ func (o *byocOwner) attachLocked(setup context.Context) (*byocAttachment, error)
 		o.mu.Unlock()
 		return nil, joinHint(err)
 	}
-	a := &byocAttachment{room: room, state: newBridgeState(), stop: make(chan struct{}), watchDone: make(chan struct{}), done: make(chan struct{})}
+	a := &byocAttachment{room: room, wakesDone: make(chan struct{}), stop: make(chan struct{}), watchDone: make(chan struct{}), done: make(chan struct{})}
 	o.mu.Lock()
 	if o.closed || setup.Err() != nil || o.ctx.Err() != nil || room.Attachment().NativeSubject != o.subject || roomFenced(room) {
 		failure := errors.New("OpenCode setup returned a cancelled, mismatched or fenced attachment")
@@ -290,13 +293,13 @@ func (o *byocOwner) attachLocked(setup context.Context) (*byocAttachment, error)
 			failure = joinHint(cause)
 		}
 		close(a.watchDone)
+		close(a.wakesDone)
 		close(a.stop)
 		o.retired = append(o.retired, a)
 		go o.finishRetirement(a)
 		o.mu.Unlock()
 		return nil, failure
 	}
-	a.state.activity = o.activity
 	o.active, o.refusal = a, nil
 	o.presentation.capture(room)
 	a.operations.Add(1)
@@ -310,12 +313,20 @@ func (o *byocOwner) attachLocked(setup context.Context) (*byocAttachment, error)
 			o.mu.Unlock()
 		}
 	}()
+	go func() {
+		defer close(a.wakesDone)
+		runMailboxWakes(connectorchat.Passive(o.ctx), room, func(wake mailboxWakeEvent) {
+			if o.onWake != nil {
+				o.onWake(wake)
+			}
+		})
+	}()
 	o.mu.Unlock()
 	return a, nil
 }
 
-// retireLocked detaches a only if it is still current. The room is fenced and
-// closed by the retirement; its unsettled native call keeps gating delivery.
+// retireLocked detaches a only if it is still current. The retirement closes
+// the room, which ends its wake-ups.
 func (o *byocOwner) retireLocked(a *byocAttachment) {
 	if o.active != a {
 		return
@@ -333,29 +344,24 @@ func (o *byocOwner) retireLocked(a *byocAttachment) {
 	go o.finishRetirement(a)
 }
 
-// finishRetirement fences and closes the room before anything else. An
-// unsettled native call's proof is not written afterwards: closing the
-// session makes core resolve its executing input as unknown.
+// finishRetirement fences and closes the room before anything else, then
+// waits for its wake-ups and admitted operations to stop.
 func (o *byocOwner) finishRetirement(a *byocAttachment) {
 	a.err = a.room.Close(context.Background())
+	<-a.wakesDone
 	a.operations.Wait()
 	<-a.watchDone
 	close(a.done)
 }
 
 // nativeReadyLocked: every retired attachment has completed its retirement
-// (admitted operations drained, watcher stopped, room fenced and closed; a
-// cleanup failure stays reported but does not gate), and none still has a
-// native call that began and was not reported finished. Finish arriving is
-// settlement: the plugin's delivery loop is serial and awaits the prompt.
+// (wake-ups stopped, admitted operations drained, watcher stopped, room
+// fenced and closed; a cleanup failure stays reported but does not gate).
 func (o *byocOwner) nativeReadyLocked() bool {
 	for _, a := range o.retired {
 		select {
 		case <-a.done:
 		default:
-			return false
-		}
-		if a.state.nativePending() {
 			return false
 		}
 	}
@@ -443,7 +449,7 @@ func (o *byocOwner) join(ctx context.Context, payload json.RawMessage) (map[stri
 		if ready {
 			value["outcome"], value["access"], value["presence_scope"] = "joined_ready", "push", "extension_instance"
 		} else {
-			err = errors.New("the previous OpenCode native delivery is still finishing")
+			err = errors.New("the previous OpenCode attachment is still stopping")
 		}
 	}
 	if err != nil {
@@ -453,93 +459,12 @@ func (o *byocOwner) join(ctx context.Context, payload json.RawMessage) (map[stri
 	return value, nil
 }
 
-func (o *byocOwner) deliveryClaim(ctx context.Context) (any, error) {
-	o.mu.Lock()
-	a := o.active
-	if a == nil || roomFenced(a.room) || !o.nativeReadyLocked() {
-		o.mu.Unlock()
-		return map[string]any{"input": nil}, nil
-	}
-	a.operations.Add(1)
-	o.mu.Unlock()
-	defer a.operations.Done()
-	return a.state.claim(ctx, a.room)
-}
-
-func (o *byocOwner) deliveryEffectStarted(payload json.RawMessage) (any, error) {
-	var input struct {
-		Generation string `json:"generation"`
-		InputID    string `json:"input_id"`
-	}
-	if err := decodePayload(payload, &input); err != nil {
-		return nil, err
-	}
-	// Only the current attachment may begin a native effect, and the check and
-	// the mark happen under the same lock retirement takes (no I/O inside).
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	a := o.active
-	if a == nil || a.state.generation != input.Generation || roomFenced(a.room) {
-		return nil, errors.New("stale OpenCode delivery generation")
-	}
-	if err := a.state.beginEffect(a.room, input.Generation, input.InputID); err != nil {
-		return nil, err
-	}
-	return map[string]any{"accepted": true}, nil
-}
-
-func (o *byocOwner) deliveryFinish(ctx context.Context, payload json.RawMessage) (any, error) {
-	var input nativeFinishInput
-	if err := decodePayload(payload, &input); err != nil {
-		return nil, err
-	}
-	o.mu.Lock()
-	var a *byocAttachment
-	current := false
-	if o.active != nil && o.active.state.generation == input.Generation {
-		a, current = o.active, true
-	}
-	for _, old := range o.retired {
-		if old.state.generation == input.Generation {
-			a = old
-		}
-	}
-	o.mu.Unlock()
-	if a == nil {
-		return nil, errors.New("stale OpenCode delivery generation")
-	}
-	err := a.state.finish(ctx, a.room, input)
-	if err != nil && a.state.settledInput(input.InputID) && (!current || errors.Is(err, errStaleProof)) {
-		// The native call settled locally, but its proof belongs to a session
-		// that is gone; core resolves that executing input as unknown itself.
-		return map[string]any{"recorded": false}, nil
-	}
+func (o *byocOwner) signal(ctx context.Context, payload json.RawMessage) (any, error) {
+	status, err := decodeSignal(payload)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"recorded": true}, nil
-}
-
-func (o *byocOwner) signal(ctx context.Context, payload json.RawMessage) (any, error) {
-	var input struct {
-		Kind string `json:"kind"`
-	}
-	if err := decodePayload(payload, &input); err != nil {
-		return nil, err
-	}
-	if input.Kind != "working" && input.Kind != "idle" && input.Kind != "waiting" && input.Kind != "unknown" {
-		return nil, errors.New("invalid OpenCode session signal")
-	}
-	status := localroom.AgentStatus{Status: "unknown"}
-	now := time.Now().UTC()
-	if input.Kind == "working" {
-		status.Status, status.ObservedAt = "busy", &now
-	}
-	if input.Kind == "idle" {
-		status.Status, status.ObservedAt = "idle", &now
-	}
 	o.mu.Lock()
-	o.activity = status.Status
 	a := o.active
 	if a != nil && !roomFenced(a.room) {
 		a.operations.Add(1)
@@ -554,15 +479,14 @@ func (o *byocOwner) signal(ctx context.Context, payload json.RawMessage) (any, e
 	if err := a.room.UpdateStatus(ctx, status); err != nil {
 		return nil, err
 	}
-	a.state.mu.Lock()
-	a.state.activity = status.Status
-	a.state.mu.Unlock()
 	return map[string]any{"recorded": true}, nil
 }
 
-const managedOnboardHint = "Teamup project chat is attached through this managed OpenCode session. Recipients and delivery behavior are explicit."
+const mailboxHint = " Recipients are explicit. Channel instructions accompany the first successful Teamup tool result. A short Teamup unread summary announces new mail; read the inbox and acknowledge what you handled."
 
-const onboardHint = "Teamup tools are available in this OpenCode session. A conversation joins deliberately: call the teamup join tool with a new idempotency_key. A joined conversation reconnects automatically. Channel instructions accompany the first successful Teamup tool result."
+const managedOnboardHint = "Teamup project chat is attached through this managed OpenCode session." + mailboxHint
+
+const onboardHint = "Teamup tools are available in this OpenCode session. A conversation joins deliberately: call the teamup join tool with a new idempotency_key. A joined conversation reconnects automatically." + mailboxHint
 
 func (o *byocOwner) dispatch(parent context.Context, method string, payload json.RawMessage) (any, error) {
 	ctx, done, err := o.admit(parent)
@@ -583,10 +507,13 @@ func (o *byocOwner) dispatch(parent context.Context, method string, payload json
 			return nil, err
 		}
 		// Presentation only: never attaches and never consumes instructions.
+		// Identity only: instructions accompany the first tool result.
 		o.mu.Lock()
 		defer o.mu.Unlock()
 		if a := o.active; a != nil && !roomFenced(a.room) {
-			return map[string]any{"attached": true, "hint": onboardHint, "attachment": a.room.Attachment()}, nil
+			attachment := a.room.Attachment()
+			return map[string]any{"attached": true, "hint": onboardHint, "attachment": map[string]any{
+				"member_id": attachment.MemberID, "authority_epoch": attachment.AuthorityEpoch}}, nil
 		}
 		return map[string]any{"attached": false, "hint": onboardHint}, nil
 	case "chat.instruction_updates":
@@ -601,59 +528,42 @@ func (o *byocOwner) dispatch(parent context.Context, method string, payload json
 		return map[string]any{"changed": o.presentation.takeChanged()}, nil
 	case "chat.join":
 		return o.join(ctx, payload)
-	case "delivery.claim":
-		if err := requireEmptyPayload(payload); err != nil {
-			return nil, err
-		}
-		// The plugin's delivery poll and signals are background work.
-		return o.deliveryClaim(connectorchat.Passive(requestCtx))
-	case "delivery.effect_started":
-		return o.deliveryEffectStarted(payload)
-	case "delivery.finish":
-		return o.deliveryFinish(connectorchat.Passive(requestCtx), payload)
 	case "session.signal":
+		// The plugin's signals are background work.
 		return o.signal(connectorchat.Passive(requestCtx), payload)
-	case "chat.send_budget":
-		if err := requireEmptyPayload(payload); err != nil {
-			return nil, err
-		}
-		return o.sendBudget(ctx)
 	}
-	toolMethod, ok := cutChatMethod(method)
-	if !ok || !connectorchat.ValidOneCallMethod(toolMethod) {
+	tool, ok := cutChatMethod(method)
+	if !ok {
 		return nil, connectorchat.ErrUnsupportedToolMethod
 	}
-	if toolMethod == "leave" {
-		if err := connectorchat.ValidateLeavePayload(payload); err != nil {
-			return nil, err
-		}
+	// Invalid input never attaches.
+	if err := validateModelTool(tool, payload); err != nil {
+		return nil, err
 	}
 	a, err := o.borrow(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer a.operations.Done()
-	toolCtx := ctx
-	if toolMethod != "send" {
-		toolCtx = requestCtx
-	}
-	value, err := connectorchat.ExecuteTool(toolCtx, presentingRoom{a.room}, toolMethod, payload)
+	base, presentation, err := executeModelTool(requestCtx, a.room, o.projectRoot, tool, payload, o.presentCleanup)
 	if err != nil {
 		return nil, err
 	}
+	// A concurrent event or replacement may be newer than this result. Add
+	// pending changes only where they fit, and clear only those presented.
+	// Selection and consumption share one critical section (decoration is
+	// pure measurement), so concurrent results never present one change twice.
 	o.mu.Lock()
-	o.presentation.capture(a.room)
-	if toolMethod == "status" || toolMethod == "read_instructions" {
-		// Consume exactly the settings this result shows, and only if the
-		// result can actually be delivered.
-		if shown, ok := value["instructions"].([]connectorchat.Instruction); ok && fitsBridgePayload(value) {
-			o.presentation.consumeShown(shown)
-		}
+	defer o.mu.Unlock()
+	if o.active == a {
+		o.presentation.capture(a.room)
 	}
-	o.mu.Unlock()
-	o.presentInstructions(value)
-	o.presentCleanup(value)
-	return value, nil
+	result, err := connectorchat.DecorateMailboxInstructions(base, o.presentation.pendingList(), presentation)
+	if err != nil {
+		return nil, err
+	}
+	o.presentation.consumePresented(result.PresentedInstructions)
+	return result.Text, nil
 }
 
 func cutChatMethod(method string) (string, bool) {
@@ -662,57 +572,6 @@ func cutChatMethod(method string) (string, bool) {
 		return "", false
 	}
 	return method[len(prefix):], true
-}
-
-// sendBudget is the plugin's private, non-consuming lookup of the core send
-// wait, used to size the bridge request timeout for a send.
-func (o *byocOwner) sendBudget(ctx context.Context) (any, error) {
-	a, err := o.borrow(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer a.operations.Done()
-	requestCtx, cancel := context.WithTimeout(ctx, bridgeRequestTimeout)
-	defer cancel()
-	snapshot, err := a.room.Snapshot(requestCtx)
-	if err != nil {
-		return nil, err
-	}
-	budget, ok := snapshot["send_wait_timeout_ms"]
-	if !ok {
-		return nil, errors.New("Teamup send wait timeout is unavailable")
-	}
-	return map[string]any{"send_wait_timeout_ms": budget}, nil
-}
-
-// presentingRoom leaves instruction presentation to the owner, so an
-// attachment replacement neither loses nor repeats it.
-type presentingRoom struct{ ownedRoom }
-
-func (room presentingRoom) Leave(ctx context.Context, input connectorchat.LeaveInput) (map[string]any, error) {
-	return connectorchat.ExecuteLeave(ctx, room.ownedRoom, input)
-}
-
-func (room presentingRoom) TakeInstructionUpdates() []connectorchat.Instruction { return nil }
-func (room presentingRoom) AcknowledgeInitialInstructions() connectorchat.Attachment {
-	return room.Attachment()
-}
-
-// presentInstructions adds pending instructions to a successful result only
-// when they fit; otherwise they stay pending and the result is unchanged.
-func (o *byocOwner) presentInstructions(value map[string]any) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	updates := o.presentation.pendingList()
-	if len(updates) == 0 {
-		return
-	}
-	value["instruction_updates"] = updates
-	if fitsBridgePayload(value) {
-		o.presentation.consume(updates)
-		return
-	}
-	delete(value, "instruction_updates")
 }
 
 // presentCleanup reports each completed retirement failure once, if it fits.
@@ -796,7 +655,7 @@ type instructionPresentation struct {
 	changed bool
 }
 
-func (p *instructionPresentation) capture(room ownedRoom) {
+func (p *instructionPresentation) capture(room persistentRoom) {
 	first := p.known == nil
 	if first {
 		p.known, p.pending = map[string]connectorchat.Instruction{}, map[string]connectorchat.Instruction{}
@@ -848,25 +707,16 @@ func (p *instructionPresentation) pendingList() []connectorchat.Instruction {
 	return values
 }
 
-// consume clears only the exact updates presented; a newer one stays pending.
-func (p *instructionPresentation) consume(shown []connectorchat.Instruction) {
+// consumePresented removes pending updates that a result actually
+// presented: the same channel and removal state at the same revision and
+// text, or a newer revision. Channels it did not show stay pending.
+func (p *instructionPresentation) consumePresented(shown []connectorchat.Instruction) {
 	for _, value := range shown {
-		if p.pending[value.ChannelID] == value {
-			delete(p.pending, value.ChannelID)
+		pending, ok := p.pending[value.ChannelID]
+		if !ok || pending.Removed != value.Removed || value.Revision < pending.Revision ||
+			value.Revision == pending.Revision && value.Text != pending.Text {
+			continue
 		}
-	}
-}
-
-// consumeShown clears pending updates represented by a full explicit read.
-func (p *instructionPresentation) consumeShown(current []connectorchat.Instruction) {
-	present := map[string]connectorchat.Instruction{}
-	for _, value := range current {
-		present[value.ChannelID] = value
-	}
-	for id, update := range p.pending {
-		value, ok := present[id]
-		if (update.Removed && !ok) || (ok && value == update) {
-			delete(p.pending, id)
-		}
+		delete(p.pending, value.ChannelID)
 	}
 }

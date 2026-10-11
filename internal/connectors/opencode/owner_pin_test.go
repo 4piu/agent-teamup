@@ -35,7 +35,7 @@ func TestOpenCodeReportsPinBeforeToolResultAndOnlyFreshJoinClearsRefusal(t *test
 		reported = append(reported, fresh)
 		return nil
 	}
-	if _, err := ownerCall(t, o, "chat.status", `{}`); err != nil {
+	if _, err := ownerText(t, o, "chat.status", `{}`); err != nil {
 		t.Fatal(err)
 	}
 	if len(reported) == 0 || reported[0] {
@@ -72,7 +72,7 @@ func TestOpenCodeReportsPinBeforeToolResultAndOnlyFreshJoinClearsRefusal(t *test
 
 func TestOpenCodeOwnerReplacementKeepsPinUntilFreshJoin(t *testing.T) {
 	o, f := newOwnerFixture(t, true)
-	if _, err := ownerCall(t, o, "chat.status", `{}`); err != nil {
+	if _, err := ownerText(t, o, "chat.status", `{}`); err != nil {
 		t.Fatal(err)
 	}
 	old := *o.pins.Pin()
@@ -81,14 +81,14 @@ func TestOpenCodeOwnerReplacementKeepsPinUntilFreshJoin(t *testing.T) {
 	waitFor(t, "old attachment retirement", func() bool { o.mu.Lock(); defer o.mu.Unlock(); return o.active == nil && o.nativeReadyLocked() })
 	fresh := connectorchat.PinnedMember{MemberID: "mem_00000000000000000000000008", AuthorityEpoch: 1}
 	f.nextRoom = func() *ownerRoom { return newOwnerRoom(fresh.MemberID, initialInstructions) }
-	if _, err := ownerCall(t, o, "chat.status", `{}`); !errors.Is(err, connectorchat.ErrPinConflict) {
+	if _, err := o.dispatch(context.Background(), "chat.status", json.RawMessage(`{}`)); !errors.Is(err, connectorchat.ErrPinConflict) {
 		t.Fatalf("replacement adopted M2: %v", err)
 	}
 	if *o.pins.Pin() != old {
 		t.Fatal("replacement erased M1 pin")
 	}
 	builds := f.buildCount()
-	if _, err := ownerCall(t, o, "chat.status", `{}`); !errors.Is(err, connectorchat.ErrPinConflict) || f.buildCount() != builds {
+	if _, err := o.dispatch(context.Background(), "chat.status", json.RawMessage(`{}`)); !errors.Is(err, connectorchat.ErrPinConflict) || f.buildCount() != builds {
 		t.Fatalf("permanent refusal retried: %v", err)
 	}
 	o.enroll = func(context.Context, string) (localroom.JoinResult, error) {

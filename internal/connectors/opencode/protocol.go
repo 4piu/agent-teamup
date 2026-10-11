@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +19,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/project"
-	"github.com/google/uuid"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 const (
@@ -29,10 +28,11 @@ const (
 	InterruptSteerMethodID = "opencode/interrupt-and-steer"
 
 	bridgeProtocolVersion = 1
-	maximumFrameBytes     = 256 << 10
-	maximumPayloadBytes   = 240 << 10
-	bridgeRequestTimeout  = 10 * time.Second
-	deliveryPageSize      = 100
+	// The bridge carries whole model-facing results, so its frames are sized
+	// from the largest configurable result, not a separate fixed limit.
+	maximumFrameBytes    = settings.MaxToolResultBytesCeiling + 64<<10
+	maximumPayloadBytes  = settings.MaxToolResultBytesCeiling + 48<<10
+	bridgeRequestTimeout = 10 * time.Second
 )
 
 var (
@@ -70,7 +70,7 @@ func (frame bridgeFrame) validate() error {
 	if frame.Version != bridgeProtocolVersion {
 		return fmt.Errorf("unsupported OpenCode bridge protocol version %d", frame.Version)
 	}
-	if len(frame.Payload) > maximumPayloadBytes && !frame.hasNativeInput() {
+	if len(frame.Payload) > maximumPayloadBytes {
 		return errFrameTooLarge
 	}
 	if len(frame.Payload) > 0 && !json.Valid(frame.Payload) {
@@ -212,7 +212,7 @@ func (encoder *bridgeEncoder) encode(frame bridgeFrame) error {
 	if err != nil {
 		return err
 	}
-	if len(data)+1 > maximumFrameBytes && !frame.hasNativeInput() {
+	if len(data)+1 > maximumFrameBytes {
 		return errFrameTooLarge
 	}
 	data = append(data, '\n')
@@ -231,23 +231,6 @@ func (encoder *bridgeEncoder) encode(frame bridgeFrame) error {
 	return nil
 }
 
-func (frame bridgeFrame) hasNativeInput() bool {
-	if frame.Kind != "response" || frame.Error != nil {
-		return false
-	}
-	var value struct {
-		Input *struct {
-			Generation      string `json:"generation"`
-			InputID         string `json:"input_id"`
-			Prompt          string `json:"prompt"`
-			NativeMessageID string `json:"native_message_id"`
-			Delivery        string `json:"delivery"`
-			Operation       string `json:"operation"`
-		} `json:"input"`
-	}
-	return decodePayload(frame.Payload, &value) == nil && value.Input != nil && value.Input.InputID != "" && value.Input.Generation != "" && value.Input.Prompt != "" && validNativeMessageID(value.Input.NativeMessageID)
-}
-
 func decodePayload(raw json.RawMessage, target any) error {
 	if len(raw) == 0 {
 		return errors.New("OpenCode bridge payload is required")
@@ -264,13 +247,17 @@ func decodePayload(raw json.RawMessage, target any) error {
 	return nil
 }
 
+// persistentRoom is what the bridge needs from one logical room session: the
+// model-facing tools, native status, and the live mailbox wake-ups of its
+// current session. The bridge keeps no input ledger and reports nothing back.
 type persistentRoom interface {
 	connectorchat.ToolRoom
+	connectorchat.RenderedToolRoom
+	connectorchat.LeavingRoom
 	EnsureConnected(context.Context) error
-	PendingDeliveries(context.Context, string, int) ([]connectorchat.DeliveryDocument, error)
-	InputTransport() connectorchat.InputTransport
-	SessionGeneration() uint64
 	UpdateStatus(context.Context, localroom.AgentStatus) error
+	NextMailboxWake(context.Context) (connectorchat.MailboxWake, error)
+	IsCurrentSession(uint64) bool
 }
 
 type persistentRoomFactory func(context.Context, string, string) (persistentRoom, error)
@@ -305,401 +292,13 @@ func persistentRoomWithProfile(parent context.Context, subject, expectedRoomID s
 		PassiveStartup: managed != nil,
 		Profile:        profile,
 		ExpectedRoomID: expectedRoomID,
-		Subject:        subject, NativeSupport: connectorchat.NativeSupport{Queue: true, Steer: true, Interrupt: true},
+		Subject:        subject, NativeSupport: connectorchat.NativeSupport{Queue: true, Steer: true},
 		InitialStatus: localroom.AgentStatus{Status: "unknown"},
 	})
 }
 
-type claimedDelivery struct {
-	Input           connectorchat.DeliveryInput
-	Prompt          string
-	NativeMessageID string
-	Operation       string
-	Session         uint64
-	StartKey        string
-	Start           connectorchat.StartInputRequest
-	Transport       connectorchat.InputTransport
-	Attempts        int
-}
-
-type nativeOutcome struct {
-	state           string
-	code            string
-	summary         string
-	nativeMessageID string
-	interrupted     bool
-	hasInterrupted  bool
-	// unconfirmed marks an exact steer receipt whose native promotion was
-	// never observed before the plugin's deadline.
-	unconfirmed bool
-}
-
-type bridgeState struct {
-	mu            sync.Mutex
-	claimMu       sync.Mutex
-	generation    string
-	active        *claimedDelivery
-	effectStarted bool
-	terminal      *nativeOutcome
-	assertion     *nativeFinishInput
-	completed     map[string]nativeFinishInput
-	activity      string
-	// settled records native calls whose finish arrived and validated: the
-	// plugin's serial loop sends finish only after the prompt settled.
-	settled map[string]bool
-}
-
-func newBridgeState() *bridgeState {
-	return &bridgeState{generation: uuid.NewString(), completed: map[string]nativeFinishInput{}, activity: "unknown", settled: map[string]bool{}}
-}
-
-// nativePending reports a native call that began and has not finished.
-func (state *bridgeState) nativePending() bool {
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	return state.effectStarted && state.active != nil && !state.settled[state.active.Input.ID]
-}
-
-func (state *bridgeState) settledInput(inputID string) bool {
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	return state.settled[inputID]
-}
-
-func nativeMessageID(deliveryID string) string {
-	digest := sha256.Sum256([]byte(deliveryID))
-	return fmt.Sprintf("msg_teamup_%x", digest[:16])
-}
-
-func (state *bridgeState) claim(ctx context.Context, room persistentRoom) (map[string]any, error) {
-	state.claimMu.Lock()
-	defer state.claimMu.Unlock()
-	state.mu.Lock()
-	if state.active != nil && state.active.Session != room.SessionGeneration() {
-		if state.effectStarted && !state.settled[state.active.Input.ID] {
-			// The logical session was replaced while a native call is
-			// unsettled: keep it captured and offer nothing new until its
-			// finish arrives.
-			state.mu.Unlock()
-			return map[string]any{"input": nil}, nil
-		}
-		state.active, state.terminal, state.assertion, state.effectStarted = nil, nil, nil, false
-	}
-	active, terminal, effectStarted := state.active, state.terminal, state.effectStarted
-	state.mu.Unlock()
-	if terminal != nil {
-		return map[string]any{"input": nil}, state.recordTerminal(ctx, room, active, *terminal)
-	}
-	if effectStarted {
-		return map[string]any{"input": nil}, nil
-	}
-	if active == nil {
-		pending, err := room.PendingDeliveries(ctx, room.Attachment().MemberID, deliveryPageSize)
-		if err != nil || len(pending) == 0 {
-			return map[string]any{"input": nil}, err
-		}
-		start := connectorchat.StartInputRequest{Kind: "live", DeliveryID: pending[0].ID, ExpectedRevision: pending[0].Revision}
-		state.mu.Lock()
-		if state.activity == "busy" {
-			for _, candidate := range pending {
-				if candidate.Priority == "priority" {
-					start = connectorchat.StartInputRequest{Kind: "live", DeliveryID: candidate.ID, ExpectedRevision: candidate.Revision}
-					break
-				}
-			}
-		}
-		active = &claimedDelivery{Session: room.SessionGeneration(), StartKey: "opencode-input-" + uuid.NewString(), Start: start, Transport: room.InputTransport()}
-		state.active = active
-		state.mu.Unlock()
-	}
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if active.Input.ID == "" {
-		active.Attempts++
-		started, err := active.Transport.StartInput(ctx, active.StartKey, active.Start)
-		var rejected connectorchat.ResponseError
-		if errors.As(err, &rejected) && active.Start.Kind == "live" && (rejected.APIErrorCode() == "input_not_ready" || rejected.APIErrorCode() == "revision_conflict" || rejected.APIErrorCode() == "delivery_already_started") {
-			active.Start = connectorchat.StartInputRequest{Kind: "backlog"}
-			active.StartKey = "opencode-backlog-" + uuid.NewString()
-			active.Attempts = 1
-			started, err = active.Transport.StartInput(ctx, active.StartKey, active.Start)
-		}
-		if err != nil {
-			var rejection connectorchat.ResponseError
-			if errors.As(err, &rejection) && connectorchat.InputStartDefinitelyRejected(rejection.APIErrorCode()) {
-				state.active = nil
-				if rejection.APIErrorCode() == "input_not_ready" || rejection.APIErrorCode() == "revision_conflict" {
-					return map[string]any{"input": nil}, nil
-				}
-			}
-			return nil, err
-		}
-		if started.Input == nil || started.Input.State == "finished" {
-			state.active = nil
-			return map[string]any{"input": nil}, nil
-		}
-		active.Input = *started.Input
-		if started.IdempotencyReplayed && active.Attempts == 1 {
-			state.effectStarted = true
-			return nil, errors.New("OpenCode invocation ledger was lost; retire the logical session rather than repeat native input")
-		}
-	}
-	if active.Prompt == "" {
-		messages, err := connectorchat.ReadInputMessages(ctx, active.Transport, active.Input)
-		if err != nil {
-			var rejection connectorchat.ResponseError
-			if errors.As(err, &rejection) && rejection.APIErrorCode() == "input_consumed" {
-				state.active = nil
-			}
-			return nil, err
-		}
-		active.Prompt, err = connectorchat.RenderDeliveryInput(active.Input, messages)
-		if err != nil {
-			return nil, err
-		}
-		active.NativeMessageID = nativeMessageID(active.Input.ID)
-		active.Operation = "queue"
-		if active.Input.Kind == "live" && active.Input.Priority == "priority" && state.activity == "busy" {
-			active.Operation = "steer"
-		}
-	}
-	return map[string]any{"input": mapDelivery(state.generation, active)}, nil
-}
-
-func mapDelivery(generation string, claimed *claimedDelivery) map[string]any {
-	delivery, operation := "queue", "queue"
-	if claimed.Operation == "steer" {
-		delivery = "steer"
-		operation = "steer"
-	}
-	if claimed.Operation == "interrupt_and_steer" {
-		delivery = "steer"
-		operation = "interrupt_and_steer"
-	}
-	return map[string]any{
-		"generation": generation, "input_id": claimed.Input.ID, "prompt": claimed.Prompt,
-		"native_message_id": claimed.NativeMessageID, "delivery": delivery, "operation": operation,
-	}
-}
-
-func (state *bridgeState) beginEffect(room persistentRoom, generation, deliveryID string) error {
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if generation != state.generation || state.active == nil || state.active.Input.ID != deliveryID || state.active.Session != room.SessionGeneration() {
-		return errors.New("stale OpenCode delivery generation")
-	}
-	if state.effectStarted {
-		return errors.New("OpenCode native effect was already started")
-	}
-	state.effectStarted = true
-	return nil
-}
-
-type nativeFinishInput struct {
-	Generation      string `json:"generation"`
-	InputID         string `json:"input_id"`
-	Outcome         string `json:"outcome"`
-	NativeMessageID string `json:"native_message_id,omitempty"`
-	Delivery        string `json:"delivery,omitempty"`
-	Interrupted     *bool  `json:"interrupted,omitempty"`
-}
-
-func (state *bridgeState) finish(ctx context.Context, room persistentRoom, input nativeFinishInput) error {
-	state.mu.Lock()
-	if prior, ok := state.completed[input.InputID]; ok {
-		state.mu.Unlock()
-		if !sameNativeFinish(prior, input) {
-			return errors.New("OpenCode native input already has a different completion assertion")
-		}
-		return nil
-	}
-	// A finish is validated against the captured invocation, not the current
-	// lease: a call started before an in-place session replacement still
-	// settles here.
-	if input.Generation != state.generation || state.active == nil || state.active.Input.ID != input.InputID {
-		state.mu.Unlock()
-		return errors.New("stale OpenCode delivery generation")
-	}
-	claimed, effectStarted := state.active, state.effectStarted
-	staleLease := claimed.Session != room.SessionGeneration()
-	state.mu.Unlock()
-	expectedDelivery := "queue"
-	if claimed.Operation != "queue" {
-		expectedDelivery = "steer"
-	}
-	expectsInterrupted := claimed.Operation == "interrupt_and_steer"
-	var outcome nativeOutcome
-	switch input.Outcome {
-	case "succeeded":
-		if !effectStarted || input.NativeMessageID != claimed.NativeMessageID || input.Delivery != expectedDelivery ||
-			!validNativeMessageID(input.NativeMessageID) || (input.Interrupted != nil) != expectsInterrupted {
-			return errors.New("OpenCode success receipt does not match the active delivery")
-		}
-		code, summary := "native_queue_admitted", "OpenCode durably admitted one queued message for the bound native session."
-		if claimed.Operation == "steer" {
-			code, summary = "native_steer_delivered", "OpenCode promoted one steering message into the bound native session."
-		}
-		if expectsInterrupted {
-			code, summary = "native_interrupt_steer_delivered", "OpenCode admitted one steering message, requested interrupt-and-resume, and promoted the exact message into the bound native session."
-		}
-		outcome = nativeOutcome{state: "succeeded", code: code, summary: summary, nativeMessageID: input.NativeMessageID}
-		if input.Interrupted != nil {
-			outcome.interrupted, outcome.hasInterrupted = *input.Interrupted, true
-		}
-	case "failed":
-		if effectStarted || input.NativeMessageID != "" || input.Delivery != "" || input.Interrupted != nil {
-			return errors.New("OpenCode definite failure is unavailable after native effect start")
-		}
-		outcome = nativeOutcome{state: "failed", code: "native_not_started", summary: "The OpenCode prompt operation was not invoked; no native effect occurred."}
-	case "steer_unconfirmed":
-		// OpenCode returned the exact steering receipt (and interrupt
-		// receipt, for a composite), but never reported promoting the
-		// message before the plugin's deadline. The receipt stays as
-		// correlation; promotion and consumption remain unknown.
-		if !effectStarted || claimed.Operation == "queue" || input.NativeMessageID != claimed.NativeMessageID ||
-			input.Delivery != "steer" || !validNativeMessageID(input.NativeMessageID) || (input.Interrupted != nil) != expectsInterrupted {
-			return errors.New("OpenCode unconfirmed steer does not match the active delivery")
-		}
-		outcome = nativeOutcome{state: "outcome_unknown", code: "native_steer_unconfirmed", summary: "OpenCode accepted the exact steering message but did not confirm promoting it before the deadline; it may still be promoted later.", nativeMessageID: input.NativeMessageID, unconfirmed: true}
-		if input.Interrupted != nil {
-			outcome.interrupted, outcome.hasInterrupted = *input.Interrupted, true
-			if *input.Interrupted {
-				outcome.summary = "OpenCode applied the interrupt, but did not confirm promoting the exact steering message before the deadline; it may still be promoted later."
-			} else {
-				outcome.summary = "OpenCode reported no active task to interrupt, and did not confirm promoting the exact steering message before the deadline; it may still be promoted later."
-			}
-		}
-	case "outcome_unknown":
-		if !effectStarted || input.NativeMessageID != "" || input.Delivery != "" || input.Interrupted != nil {
-			return errors.New("OpenCode unknown outcome requires a started effect without a receipt")
-		}
-		outcome = nativeOutcome{state: "outcome_unknown", code: "native_result_unknown", summary: "The OpenCode prompt operation began without the required exact receipt; native acceptance may have occurred."}
-	default:
-		return errors.New("invalid OpenCode native delivery outcome")
-	}
-	state.mu.Lock()
-	if state.terminal != nil && *state.terminal != outcome {
-		state.mu.Unlock()
-		return errors.New("OpenCode delivery already has a different terminal receipt")
-	}
-	if state.terminal == nil {
-		state.terminal = &outcome
-	}
-	assertion := input
-	if input.Interrupted != nil {
-		value := *input.Interrupted
-		assertion.Interrupted = &value
-	}
-	state.assertion = &assertion
-	state.settled[claimed.Input.ID] = true // before core proof, which may fail
-	state.mu.Unlock()
-	err := state.recordTerminal(ctx, room, claimed, outcome)
-	if err != nil && staleLease {
-		// Its proof belonged to the replaced lease. Release the capture so
-		// fresh input can flow; core resolves the old input as unknown.
-		state.mu.Lock()
-		if state.active == claimed {
-			state.active, state.effectStarted, state.terminal, state.assertion = nil, false, nil, nil
-		}
-		state.mu.Unlock()
-		return errors.Join(errStaleProof, err)
-	}
-	return err
-}
-
 // bridgeShutdownTimeout bounds a BYOC bridge's whole shutdown.
 var bridgeShutdownTimeout = bridgeRequestTimeout
-
-var errStaleProof = errors.New("OpenCode native proof belongs to a replaced session")
-
-func (state *bridgeState) recordTerminal(ctx context.Context, room persistentRoom, claimed *claimedDelivery, outcome nativeOutcome) error {
-	proof := connectorchat.FinishInputRequest{ExpectedRevision: claimed.Input.Revision, Outcome: outcome.state, Boundary: "no_input_effect", Reason: &connectorchat.Reason{Code: outcome.code, Summary: outcome.summary}}
-	if outcome.unconfirmed {
-		// A proved interruption stays applied; the new message's promotion
-		// is what remains unknown.
-		proof.Boundary = "unknown"
-		proof.NativeCorrelation = &outcome.nativeMessageID
-		proof.PriorityResult = &connectorchat.PriorityResult{Action: "steer", Outcome: "unknown"}
-		if outcome.hasInterrupted && outcome.interrupted {
-			proof.PriorityResult = &connectorchat.PriorityResult{Action: "interrupt", Outcome: "applied"}
-		}
-	} else if outcome.nativeMessageID != "" {
-		proof.Reason = nil
-		proof.NativeCorrelation = &outcome.nativeMessageID
-		proof.Boundary = "native_queue"
-		if claimed.Operation == "steer" {
-			proof.Boundary = "steered"
-			proof.PriorityResult = &connectorchat.PriorityResult{Action: "steer", Outcome: "applied"}
-		} else if claimed.Operation == "interrupt_and_steer" {
-			if outcome.interrupted {
-				proof.Boundary = "interrupted_and_accepted"
-				proof.PriorityResult = &connectorchat.PriorityResult{Action: "interrupt", Outcome: "applied"}
-			} else {
-				proof.Boundary = "steered"
-				proof.PriorityResult = &connectorchat.PriorityResult{Action: "steer", Outcome: "applied", Reason: &connectorchat.Reason{Code: "native_no_task_to_interrupt", Summary: "OpenCode promoted the exact steering message, but reported no active task was interrupted."}}
-			}
-		}
-	} else if outcome.state == "outcome_unknown" {
-		proof.Boundary = "unknown"
-	}
-	if claimed.Input.Priority == "priority" && proof.PriorityResult == nil {
-		proof.PriorityResult = &connectorchat.PriorityResult{Action: "none", Outcome: "not_attempted", Reason: &connectorchat.Reason{Code: "priority_queued", Summary: "The input was queued without interrupting or steering an active task."}}
-		if claimed.Operation != "queue" {
-			action, result := "steer", "not_applied"
-			if claimed.Operation == "interrupt_and_steer" {
-				action = "interrupt"
-			}
-			if outcome.state == "outcome_unknown" {
-				result = "unknown"
-			}
-			proof.PriorityResult = &connectorchat.PriorityResult{Action: action, Outcome: result, Reason: proof.Reason}
-		}
-	}
-	result, err := claimed.Transport.FinishInput(ctx, claimed.Input.ID, proof)
-	if err == nil && (result.Input.ID != claimed.Input.ID || result.Input.State != "finished" || result.Input.Receipt == nil) {
-		err = errors.New("OpenCode native input completion acknowledgement is incomplete")
-	}
-	var rejection connectorchat.ResponseError
-	consumed := errors.As(err, &rejection) && (rejection.APIErrorCode() == "input_consumed" || rejection.APIErrorCode() == "stale_session" || rejection.APIErrorCode() == "member_dismissed")
-	if err == nil || consumed {
-		state.mu.Lock()
-		if err == nil && state.assertion != nil {
-			state.completed[claimed.Input.ID] = *state.assertion
-		}
-		if state.active != nil && state.active.Input.ID == claimed.Input.ID {
-			state.active, state.effectStarted, state.terminal = nil, false, nil
-			state.assertion = nil
-		}
-		state.mu.Unlock()
-	}
-	return err
-}
-
-func sameNativeFinish(a, b nativeFinishInput) bool {
-	return a.Generation == b.Generation && a.InputID == b.InputID && a.Outcome == b.Outcome && a.NativeMessageID == b.NativeMessageID && a.Delivery == b.Delivery && (a.Interrupted == nil) == (b.Interrupted == nil) && (a.Interrupted == nil || *a.Interrupted == *b.Interrupted)
-}
-
-func (state *bridgeState) settle(room persistentRoom) {
-	state.mu.Lock()
-	claimed, effectStarted, terminal := state.active, state.effectStarted, state.terminal
-	state.mu.Unlock()
-	if claimed == nil || claimed.Input.ID == "" {
-		return
-	}
-	outcome := nativeOutcome{state: "failed", code: "native_not_started", summary: "The OpenCode connector stopped before the native prompt operation began."}
-	if terminal != nil {
-		outcome = *terminal
-	} else if effectStarted {
-		outcome = nativeOutcome{state: "outcome_unknown", code: "native_result_unknown", summary: "The OpenCode connector stopped after the native effect boundary; admission may have occurred."}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), bridgeRequestTimeout)
-	defer cancel()
-	_ = state.recordTerminal(ctx, room, claimed, outcome)
-}
-
-func validNativeMessageID(value string) bool {
-	return strings.HasPrefix(value, "msg_") && len(value) <= 256 && strings.TrimSpace(value) == value && !strings.ContainsAny(value, " \t\r\n")
-}
 
 // RunBridge binds one OpenCode project-plugin root session to one persistent
 // Teamup room session. Project and native identity are supplied by the trusted
@@ -791,7 +390,7 @@ func runBYOCBridge(ctx context.Context, input io.Reader, output io.Writer, requi
 	}
 	defer close(stopClose)
 	decoder, encoder := newBridgeDecoder(input), newBridgeEncoder(output)
-	hello, _, err := acceptHello(ctx, decoder, requireRoomPin)
+	hello, projectRoot, err := acceptHello(ctx, decoder, requireRoomPin)
 	if err != nil {
 		return err
 	}
@@ -803,6 +402,15 @@ func runBYOCBridge(ctx context.Context, input io.Reader, output io.Writer, requi
 	}
 	bridgeCtx = connectorchat.WithPinOwner(bridgeCtx, pins)
 	owner := newOwner(bridgeCtx, hello)
+	owner.projectRoot = projectRoot
+	owner.onWake = func(wake mailboxWakeEvent) {
+		if err := encodeWake(encoder, wake); err != nil {
+			cancelBridge()
+			if closer, ok := input.(io.Closer); ok {
+				_ = closer.Close()
+			}
+		}
+	}
 	owner.onPin = func(pin connectorchat.PinnedMember, fresh bool) error {
 		payload, err := json.Marshal(map[string]any{"child_generation": hello.ChildGeneration, "pinned_member": pin, "fresh_join": fresh})
 		if err != nil {
@@ -872,6 +480,8 @@ func runBYOCBridge(ctx context.Context, input io.Reader, output io.Writer, requi
 	}
 }
 
+// runBridge serves a managed OpenCode session: its manager owns the room
+// attachment, so there is no join, pin or replacement here.
 func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory persistentRoomFactory, requireRoomPin bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -889,7 +499,7 @@ func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory p
 	defer close(stopClose)
 
 	decoder, encoder := newBridgeDecoder(input), newBridgeEncoder(output)
-	hello, _, err := acceptHello(ctx, decoder, requireRoomPin)
+	hello, projectRoot, err := acceptHello(ctx, decoder, requireRoomPin)
 	if err != nil {
 		return err
 	}
@@ -911,10 +521,21 @@ func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory p
 		return err
 	}
 
-	state := newBridgeState()
-	defer state.settle(room)
+	bridge := &managedBridge{room: room, projectRoot: projectRoot}
 	var handlers sync.WaitGroup
 	defer func() { cancelBridge(); handlers.Wait() }()
+	handlers.Add(1)
+	go func() {
+		defer handlers.Done()
+		runMailboxWakes(connectorchat.Passive(bridgeCtx), room, func(wake mailboxWakeEvent) {
+			if err := encodeWake(encoder, wake); err != nil {
+				cancelBridge()
+				if closer, ok := input.(io.Closer); ok {
+					_ = closer.Close()
+				}
+			}
+		})
+	}()
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -937,7 +558,7 @@ func runBridge(ctx context.Context, input io.Reader, output io.Writer, factory p
 			handlers.Add(1)
 			go func(request bridgeFrame) {
 				defer handlers.Done()
-				if err := encoder.encode(handleBridgeRequest(bridgeCtx, room, state, request)); err != nil {
+				if err := encoder.encode(handleBridgeRequest(bridgeCtx, bridge, request)); err != nil {
 					cancelBridge()
 					if closer, ok := input.(io.Closer); ok {
 						_ = closer.Close()
@@ -977,9 +598,9 @@ func canonicalDirectory(path string) (string, error) {
 	return filepath.Clean(resolved), nil
 }
 
-func handleBridgeRequest(ctx context.Context, room persistentRoom, state *bridgeState, frame bridgeFrame) bridgeFrame {
+func handleBridgeRequest(ctx context.Context, bridge *managedBridge, frame bridgeFrame) bridgeFrame {
 	return encodeBridgeResult(frame, func() (any, error) {
-		return dispatchBridgeRequest(ctx, room, state, frame.Method, frame.Payload)
+		return bridge.dispatch(ctx, frame.Method, frame.Payload)
 	})
 }
 
@@ -1004,7 +625,7 @@ func encodeBridgeResult(frame bridgeFrame, dispatch func() (any, error)) bridgeF
 		return response
 	}
 	response.Payload = payload
-	if len(payload) > maximumPayloadBytes && !response.hasNativeInput() {
+	if len(payload) > maximumPayloadBytes {
 		response.Payload = nil
 		response.Error = &bridgeError{Code: "response_too_large", Message: "Teamup response is too large; narrow or paginate the request"}
 		return response
@@ -1013,13 +634,21 @@ func encodeBridgeResult(frame bridgeFrame, dispatch func() (any, error)) bridgeF
 	return response
 }
 
-func dispatchBridgeRequest(ctx context.Context, room persistentRoom, state *bridgeState, method string, payload json.RawMessage) (any, error) {
-	requestCtx, cancel := context.WithCancel(ctx)
-	if method != "chat.send" {
-		cancel()
-		requestCtx, cancel = context.WithTimeout(ctx, bridgeRequestTimeout)
-	}
+// managedBridge presents instruction changes for the one managed room. The
+// room's own pending list is captured into presentation, which every result
+// decorates and consumes exactly as far as it presented.
+type managedBridge struct {
+	room        persistentRoom
+	projectRoot string
+
+	mu           sync.Mutex
+	presentation instructionPresentation
+}
+
+func (bridge *managedBridge) dispatch(ctx context.Context, method string, payload json.RawMessage) (any, error) {
+	requestCtx, cancel := context.WithTimeout(ctx, bridgeRequestTimeout)
 	defer cancel()
+	room := bridge.room
 	switch method {
 	case "bridge.ping":
 		if err := requireEmptyPayload(payload); err != nil {
@@ -1043,90 +672,80 @@ func dispatchBridgeRequest(ctx context.Context, room persistentRoom, state *brid
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err
 		}
-		// Onboarding runs from the SessionStart hook: background work.
+		// Onboarding runs from the prompt hook: background work. It presents
+		// identity only and consumes no instruction change.
 		if err := room.EnsureConnected(connectorchat.Passive(requestCtx)); err != nil {
 			return nil, err
 		}
-		return map[string]any{"attached": true, "hint": managedOnboardHint, "attachment": room.AcknowledgeInitialInstructions()}, nil
+		bridge.mu.Lock()
+		bridge.presentation.capture(room)
+		bridge.mu.Unlock()
+		attachment := room.Attachment()
+		return map[string]any{"attached": true, "hint": managedOnboardHint, "attachment": map[string]any{
+			"member_id": attachment.MemberID, "authority_epoch": attachment.AuthorityEpoch}}, nil
 	case "chat.instruction_updates":
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err
 		}
-		return map[string]any{"changed": len(room.TakeInstructionUpdates()) > 0}, nil
-	case "chat.send_budget":
-		if err := requireEmptyPayload(payload); err != nil {
-			return nil, err
-		}
-		snapshot, err := room.Snapshot(requestCtx)
+		bridge.mu.Lock()
+		defer bridge.mu.Unlock()
+		bridge.presentation.capture(room)
+		return map[string]any{"changed": bridge.presentation.takeChanged()}, nil
+	case "session.signal":
+		status, err := decodeSignal(payload)
 		if err != nil {
 			return nil, err
 		}
-		budget, ok := snapshot["send_wait_timeout_ms"]
-		if !ok {
-			return nil, errors.New("Teamup send wait timeout is unavailable")
-		}
-		return map[string]any{"send_wait_timeout_ms": budget}, nil
-	case "delivery.claim":
-		if err := requireEmptyPayload(payload); err != nil {
-			return nil, err
-		}
-		// The plugin's delivery poll is background work.
-		return state.claim(connectorchat.Passive(requestCtx), room)
-	case "delivery.effect_started":
-		var input struct {
-			Generation string `json:"generation"`
-			InputID    string `json:"input_id"`
-		}
-		if err := decodePayload(payload, &input); err != nil {
-			return nil, err
-		}
-		if err := state.beginEffect(room, input.Generation, input.InputID); err != nil {
-			return nil, err
-		}
-		return map[string]any{"accepted": true}, nil
-	case "delivery.finish":
-		var input nativeFinishInput
-		if err := decodePayload(payload, &input); err != nil {
-			return nil, err
-		}
-		if err := state.finish(connectorchat.Passive(requestCtx), room, input); err != nil {
+		if err := room.UpdateStatus(connectorchat.Passive(requestCtx), status); err != nil {
 			return nil, err
 		}
 		return map[string]any{"recorded": true}, nil
-	case "session.signal":
-		var input struct {
-			Kind string `json:"kind"`
-		}
-		if err := decodePayload(payload, &input); err != nil {
-			return nil, err
-		}
-		if input.Kind != "working" && input.Kind != "idle" && input.Kind != "waiting" && input.Kind != "unknown" {
-			return nil, errors.New("invalid OpenCode session signal")
-		}
-		status := localroom.AgentStatus{Status: "unknown"}
-		now := time.Now().UTC()
-		if input.Kind == "working" {
-			status.Status, status.ObservedAt = "busy", &now
-		}
-		if input.Kind == "idle" {
-			status.Status, status.ObservedAt = "idle", &now
-		}
-		if err := room.UpdateStatus(requestCtx, status); err != nil {
-			return nil, err
-		}
-		state.mu.Lock()
-		state.activity = status.Status
-		state.mu.Unlock()
-		return map[string]any{"recorded": true}, nil
 	}
-	if strings.HasPrefix(method, "chat.") {
-		toolMethod := strings.TrimPrefix(method, "chat.")
-		if !connectorchat.ValidOneCallMethod(toolMethod) {
-			return nil, connectorchat.ErrUnsupportedToolMethod
-		}
-		return connectorchat.ExecuteTool(requestCtx, room, toolMethod, payload)
+	tool, ok := cutChatMethod(method)
+	if !ok {
+		return nil, connectorchat.ErrUnsupportedToolMethod
 	}
-	return nil, connectorchat.ErrUnsupportedToolMethod
+	if err := validateModelTool(tool, payload); err != nil {
+		return nil, err
+	}
+	base, presentation, err := executeModelTool(requestCtx, room, bridge.projectRoot, tool, payload, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Selection and consumption share one critical section; decoration is
+	// pure measurement, so concurrent results never present one change twice.
+	bridge.mu.Lock()
+	defer bridge.mu.Unlock()
+	bridge.presentation.capture(room)
+	result, err := connectorchat.DecorateMailboxInstructions(base, bridge.presentation.pendingList(), presentation)
+	if err != nil {
+		return nil, err
+	}
+	bridge.presentation.consumePresented(result.PresentedInstructions)
+	return result.Text, nil
+}
+
+// decodeSignal maps a native session signal to the published status. Only a
+// native observation implies busy or idle; attachment alone implies nothing.
+func decodeSignal(payload json.RawMessage) (localroom.AgentStatus, error) {
+	var input struct {
+		Kind string `json:"kind"`
+	}
+	if err := decodePayload(payload, &input); err != nil {
+		return localroom.AgentStatus{}, err
+	}
+	status := localroom.AgentStatus{Status: "unknown"}
+	now := time.Now().UTC()
+	switch input.Kind {
+	case "working":
+		status.Status, status.ObservedAt = "busy", &now
+	case "idle":
+		status.Status, status.ObservedAt = "idle", &now
+	case "waiting", "unknown":
+	default:
+		return localroom.AgentStatus{}, errors.New("invalid OpenCode session signal")
+	}
+	return status, nil
 }
 
 func requireEmptyPayload(payload json.RawMessage) error {

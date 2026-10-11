@@ -18,9 +18,9 @@ import (
 	"time"
 )
 
-func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
+func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 	if os.Getenv("TEAMUP_RUN_OPENCODE_NATIVE_LIVE") != "1" {
-		t.Skip("set TEAMUP_RUN_OPENCODE_NATIVE_LIVE=1 to run the OpenCode native-delivery gate (free model)")
+		t.Skip("set TEAMUP_RUN_OPENCODE_NATIVE_LIVE=1 to run the OpenCode native mailbox wake gate (free model)")
 	}
 	if testing.Short() {
 		t.Skip("skipping live OpenCode gate in short mode")
@@ -296,67 +296,22 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 	if strings.Contains(snapshot, `"methods"`) || !strings.Contains(snapshot, `"membership":"active"`) {
 		t.Fatalf("noncanonical OpenCode roster: %s", snapshot)
 	}
-	// Three separate proofs: a validated queue receipt proves admission; for
-	// the priority input, the retained input receipt must show an applied
-	// native steer (the bridge records it only after OpenCode's
-	// inbox.delivered for the exact message), since a bare succeeded delivery
-	// does not reveal the route; an attributed reply proves the model
-	// consumed it.
-	const noTools = " Do not call any tool; reply in one short sentence."
+	// Mailbox proofs: each send is admitted unread and reports no delivery;
+	// the plugin submits the content-free wake-up natively (normal queues,
+	// priority steers, an idle session starts a turn), and the model reads its
+	// inbox and acknowledges the exact message. An attributed reply proves the
+	// priority message was consumed.
+	const handle = " Read your Teamup inbox, then acknowledge this message's ID with the Teamup acknowledge tool."
 	for _, deliveryTest := range []struct{ priority, marker string }{
-		{"normal", "OpenCode normal native queue gate." + noTools},
-		{"priority", "OpenCode best-effort priority native gate. Call the Teamup send tool once to reply to this exact message (reply_to_message_id set to its ID) to its sender in the same channel, with text exactly OPENCODE_PRIORITY_CONSUMED and idempotency_key opencode-priority-consumed."},
-		{"normal", "OpenCode second normal native queue gate." + noTools},
+		{"normal", "OpenCode normal mailbox gate." + handle + " Do not call any other tool."},
+		{"priority", "OpenCode best-effort priority mailbox gate." + handle + " Also call the Teamup send tool once to reply to this exact message (reply_to_message_id set to its ID) to its sender in the same channel, with text exactly OPENCODE_PRIORITY_CONSUMED and idempotency_key opencode-priority-consumed."},
+		{"normal", "OpenCode second normal mailbox gate." + handle + " Do not call any other tool."},
 	} {
-		admissionJSON := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
-			"--to", memberID, "--text", deliveryTest.marker, "--priority", deliveryTest.priority, "--json")
-		var admission struct {
-			Message struct {
-				ID             string `json:"id"`
-				SenderMemberID string `json:"sender_member_id"`
-			} `json:"message"`
-			RecipientResults []struct {
-				DeliveryID     *string                           `json:"delivery_id"`
-				Disposition    string                            `json:"disposition"`
-				QueueLocation  *string                           `json:"queue_location"`
-				PriorityResult *struct{ Action, Outcome string } `json:"priority_result"`
-				Reason         *struct{ Code string }            `json:"reason"`
-			} `json:"recipient_results"`
-		}
-		if err := json.Unmarshal([]byte(admissionJSON), &admission); err != nil || len(admission.RecipientResults) != 1 || admission.RecipientResults[0].DeliveryID == nil {
-			t.Fatalf("delivery admission=%s err=%v", admissionJSON, err)
-		}
-		receipt := admission.RecipientResults[0]
-		// Sender intent cannot force a native method. A retained receipt may
-		// prove queue acceptance or an applied priority effect; a bare historical
-		// succeeded read does not reconstruct the chosen native route.
-		if receipt.Disposition != "awaiting_receipt" {
-			if receipt.Disposition == "queued" {
-				// A busy member (its model is working on an earlier input)
-				// holds a normal input in Teamup's queue; it must still reach
-				// succeeded below once the member is idle again.
-				heldWhileBusy := receipt.QueueLocation != nil && *receipt.QueueLocation == "teamup" &&
-					receipt.Reason != nil && receipt.Reason.Code == "recipient_busy" && deliveryTest.priority == "normal"
-				if !heldWhileBusy && (receipt.QueueLocation == nil || *receipt.QueueLocation != "native") {
-					t.Fatalf("native queue acceptance not proved: %s", admissionJSON)
-				}
-			} else if receipt.Disposition == "steered" || receipt.Disposition == "interrupted_and_accepted" {
-				if deliveryTest.priority != "priority" || receipt.PriorityResult == nil || receipt.PriorityResult.Outcome != "applied" {
-					t.Fatalf("priority effect lacks native proof: %s", admissionJSON)
-				}
-			} else {
-				t.Fatalf("native input not accepted: %s", admissionJSON)
-			}
-		}
-		// A queued input succeeds on its receipt; a steer waits for the
-		// running turn's next step boundary, which a free model reaches slowly.
-		deadline = time.Now().Add(3 * time.Minute)
-		for {
-			shown := harness.mustRun(t, projectPath, "chat", "delivery", *receipt.DeliveryID, "--json")
-			if strings.Contains(shown, `"state":"succeeded"`) {
-				break
-			}
-			if strings.Contains(shown, `"state":"failed"`) || strings.Contains(shown, `"state":"outcome_unknown"`) || time.Now().After(deadline) {
+		admission := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
+			"--to", memberID, "--text", deliveryTest.marker, "--priority", deliveryTest.priority, "--json"), memberID)
+		deadline = time.Now().Add(4 * time.Minute)
+		for blackboxReadState(t, harness, projectPath, admission.Message.ID, memberID) != "acknowledged" {
+			if time.Now().After(deadline) {
 				serveLog, _ := os.ReadFile(logFile.Name())
 				// OpenCode's own view of the session: what its inbox holds,
 				// which messages it recorded, and whether it is executing.
@@ -364,16 +319,13 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 				for _, path := range []string{"/api/session/" + sessionID + "/inbox", "/api/session/" + sessionID + "/message", "/api/session/active"} {
 					native += fmt.Sprintf("\nGET %s -> %s", path, rawOpenCodeGet(client, baseURL+path, password))
 				}
-				t.Fatalf("OpenCode %s native input did not succeed: %s\nmembers=%s%s\nopencode serve log tail=%s", deliveryTest.priority, shown,
+				t.Fatalf("OpenCode did not acknowledge the %s message %s\nmembers=%s%s\nopencode serve log tail=%s", deliveryTest.priority, admission.Message.ID,
 					harness.mustRun(t, projectPath, "chat", "members", "--json"), native, tailBytes(serveLog, 24<<10))
 			}
-			time.Sleep(25 * time.Millisecond)
+			time.Sleep(250 * time.Millisecond)
 		}
 		if deliveryTest.priority != "priority" {
 			continue
-		}
-		if err := checkAppliedSteerReceipt(readInputReceiptForDelivery(t, projectPath, *receipt.DeliveryID)); err != nil {
-			t.Fatalf("the priority input's native steer application is not established: %v", err)
 		}
 		deadline = time.Now().Add(4 * time.Minute)
 		for {
@@ -381,7 +333,7 @@ func TestLiveOpenCodePersistentNormalPriorityDelivery(t *testing.T) {
 			if _, err := findLiveMessage(history, "OPENCODE_PRIORITY_CONSUMED", memberID, channelID, []string{admission.Message.SenderMemberID}, &admission.Message.ID); err == nil {
 				break
 			} else if time.Now().After(deadline) {
-				t.Fatalf("no attributed reply to the priority input %s: %v\nGET message -> %s", admission.Message.ID, err,
+				t.Fatalf("no attributed reply to the priority message %s: %v\nGET message -> %s", admission.Message.ID, err,
 					rawOpenCodeGet(client, baseURL+"/api/session/"+sessionID+"/message", password))
 			}
 			time.Sleep(500 * time.Millisecond)
