@@ -3,6 +3,7 @@
 package nativeprocess
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func testObserver(t *testing.T) Observer {
@@ -128,5 +130,92 @@ func TestLocalObserverVerifiesRealProcessExit(t *testing.T) {
 	_ = command.Wait()
 	if absent, err := observer.Absent(identity); !absent || err != nil {
 		t.Fatalf("exited process absent=%v err=%v", absent, err)
+	}
+}
+
+// Termination signals only a verified owned group and proves its absence.
+func TestTerminateSignalsOnlyAVerifiedOwnedGroup(t *testing.T) {
+	identity := Identity{PID: 301, GroupID: 301, StartTicks: 400, BootID: "boot-one"}
+	t.Run("matching leader", func(t *testing.T) {
+		observer := testObserver(t)
+		writeStat(t, observer, 301, 301, 400, "S")
+		var signals []syscall.Signal
+		observer.SignalGroup = func(group int, signal syscall.Signal) error {
+			if group != 301 {
+				t.Fatalf("signalled group %d", group)
+			}
+			signals = append(signals, signal)
+			if signal == syscall.SIGTERM {
+				os.RemoveAll(filepath.Join(observer.ProcRoot, "301"))
+			}
+			return nil
+		}
+		absent, err := observer.Terminate(identity, 0)
+		if err != nil || !absent || len(signals) != 1 || signals[0] != syscall.SIGTERM {
+			t.Fatalf("absent=%v err=%v signals=%v", absent, err, signals)
+		}
+	})
+	t.Run("ignored SIGTERM escalates", func(t *testing.T) {
+		observer := testObserver(t)
+		writeStat(t, observer, 301, 301, 400, "S")
+		var signals []syscall.Signal
+		observer.SignalGroup = func(_ int, signal syscall.Signal) error {
+			signals = append(signals, signal)
+			if signal == syscall.SIGKILL {
+				os.RemoveAll(filepath.Join(observer.ProcRoot, "301"))
+			}
+			return nil
+		}
+		absent, err := observer.Terminate(identity, 0)
+		if err != nil || !absent || len(signals) != 2 || signals[1] != syscall.SIGKILL {
+			t.Fatalf("absent=%v err=%v signals=%v", absent, err, signals)
+		}
+	})
+	t.Run("surviving wrapper group", func(t *testing.T) {
+		observer := testObserver(t)
+		groupAlive := true
+		observer.GroupExists = func(int) (bool, error) { return groupAlive, nil }
+		observer.SignalGroup = func(int, syscall.Signal) error { groupAlive = false; return nil }
+		absent, err := observer.Terminate(identity, 0)
+		if err != nil || !absent {
+			t.Fatalf("absent=%v err=%v", absent, err)
+		}
+	})
+	t.Run("reused PID is never signalled", func(t *testing.T) {
+		observer := testObserver(t)
+		writeStat(t, observer, 301, 301, 999, "S")
+		observer.GroupExists = func(int) (bool, error) { return true, nil }
+		observer.SignalGroup = func(int, syscall.Signal) error { t.Fatal("signalled a reused PID"); return nil }
+		if absent, err := observer.Terminate(identity, 0); absent || !errors.Is(err, ErrIdentityMismatch) {
+			t.Fatalf("absent=%v err=%v", absent, err)
+		}
+	})
+	t.Run("already absent", func(t *testing.T) {
+		observer := testObserver(t)
+		observer.SignalGroup = func(int, syscall.Signal) error { t.Fatal("signalled an absent group"); return nil }
+		if absent, err := observer.Terminate(identity, 0); !absent || err != nil {
+			t.Fatalf("absent=%v err=%v", absent, err)
+		}
+	})
+}
+
+// A real owned group (a wrapper shell and its child) is terminated and proved
+// absent with the local observer.
+func TestTerminateRealOwnedGroup(t *testing.T) {
+	command := exec.Command("/bin/sh", "-c", "sleep 300 & wait")
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = command.Wait(); close(done) }()
+	t.Cleanup(func() { _ = syscall.Kill(-command.Process.Pid, syscall.SIGKILL); <-done })
+	observer := LocalObserver()
+	identity, err := observer.Capture(command.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if absent, err := observer.Terminate(identity, 2*time.Second); err != nil || !absent {
+		t.Fatalf("absent=%v err=%v", absent, err)
 	}
 }
