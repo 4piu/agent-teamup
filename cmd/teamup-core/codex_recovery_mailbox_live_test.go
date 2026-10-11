@@ -26,7 +26,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const codexRecoveryBacklogLiveEnvironment = "TEAMUP_RUN_CODEX_RECOVERY_BACKLOG_LIVE"
+const codexRecoveryMailboxLiveEnvironment = "TEAMUP_RUN_CODEX_RECOVERY_MAILBOX_LIVE"
 
 var codexRecoveryUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
@@ -61,27 +61,28 @@ type codexRecoveryNativeIdentity struct {
 	GroupID    int    `json:"group_id"`
 }
 
-type codexRecoveryQueuedMessage struct {
-	Marker     string
-	Text       string
-	MessageID  string
-	DeliveryID string
-	CreatedAt  string
+type codexRecoveryMailboxMessage struct {
+	Marker    string
+	Text      string
+	MessageID string
+	CreatedAt string
 }
 
-// TestLiveCodexAutomaticRecoveryAndGroupedBacklog is an account-backed,
+// TestLiveCodexAutomaticRecoveryAndMailboxReading is an account-backed,
 // explicitly opted-in native gate. The manager is installed and supervised by
 // the real core. The crash phase never invokes controller.acquire: after the
 // exact server-owned manager is SIGKILLed, only the manager's automatic
 // desired-running recovery may establish the next physical acquisition.
 //
-// The second phase pauses until the controller is fully released, admits a
-// multi-message backlog, resumes exactly once, and proves that every delivery
-// shares one durable backlog input and one Codex user item/turn containing the
-// immutable original IDs, timestamps, and contents without duplication.
-func TestLiveCodexAutomaticRecoveryAndGroupedBacklog(t *testing.T) {
-	if os.Getenv(codexRecoveryBacklogLiveEnvironment) != "1" {
-		t.Skip("set " + codexRecoveryBacklogLiveEnvironment + "=1 to run the account-backed real-core Codex recovery/backlog gate")
+// The second phase pauses until the controller is released, admits three
+// unread entries, resumes exactly once, and waits for the agent's explicit
+// acknowledgment of each ID. Native user items contain only wake summaries;
+// original bodies are observed in inbox tool results, never pushed as prompts.
+// Repeated wake-ups and repeated reads are allowed; once-only work is not an
+// assertion of the mailbox model.
+func TestLiveCodexAutomaticRecoveryAndMailboxReading(t *testing.T) {
+	if os.Getenv(codexRecoveryMailboxLiveEnvironment) != "1" {
+		t.Skip("set " + codexRecoveryMailboxLiveEnvironment + "=1 to run the account-backed real-core Codex recovery/mailbox gate")
 	}
 	startedAt := time.Now()
 	phase := func(format string, arguments ...any) {
@@ -116,7 +117,7 @@ func TestLiveCodexAutomaticRecoveryAndGroupedBacklog(t *testing.T) {
 	)
 	t.Setenv("CODEX_HOME", codexHome)
 
-	projectPath := harness.newProject(t, "codex-recovery-backlog-live")
+	projectPath := harness.newProject(t, "codex-recovery-mailbox-live")
 	createdNativeIDs := make([]string, 0, 1)
 	nativeCreationAttempts := 0
 	t.Cleanup(func() {
@@ -239,55 +240,54 @@ func TestLiveCodexAutomaticRecoveryAndGroupedBacklog(t *testing.T) {
 	}
 
 	pausing := codexRecoveryInvokeBinding(t, harness, projectPath, "controller.pause",
-		fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, recovered.BindingID, recovered.Revision), "codex-recovery-live-pause-before-backlog", true)
+		fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, recovered.BindingID, recovered.Revision), "codex-recovery-live-pause-before-mailbox", true)
 	if pausing.PauseState != "pausing" && pausing.PauseState != "paused" {
 		t.Fatalf("Pause did not establish durable intent: %+v", pausing)
 	}
-	paused := codexRecoveryWaitBinding(t, harness, projectPath, spawned.BindingID, "paused-before-backlog", 2*time.Minute, func(binding codexRecoveryBinding) bool {
+	paused := codexRecoveryWaitBinding(t, harness, projectPath, spawned.BindingID, "paused-before-mailbox", 2*time.Minute, func(binding codexRecoveryBinding) bool {
 		return binding.PauseState == "paused" && binding.ControllerState == "none"
 	})
-	phase("paused controller released before backlog")
+	phase("paused controller released before mailbox admission")
 	codexRecoveryAssertMemberPaused(t, harness, projectPath, spawned.MemberID)
 
 	channelID := codexRecoveryGlobalChannel(t, harness, projectPath)
-	queued := make([]codexRecoveryQueuedMessage, 0, 3)
+	queued := make([]codexRecoveryMailboxMessage, 0, 3)
 	for index := 1; index <= 3; index++ {
-		marker := fmt.Sprintf("CODEX_GROUPED_BACKLOG_%d_%d", index, time.Now().UnixNano())
+		marker := fmt.Sprintf("CODEX_MAILBOX_%d_%d", index, time.Now().UnixNano())
 		queued = append(queued, codexRecoverySendPaused(t, harness, projectPath, channelID, spawned.MemberID, marker,
-			fmt.Sprintf("codex-recovery-live-backlog-%d", index)))
+			fmt.Sprintf("codex-recovery-live-mailbox-%d", index)))
 	}
 	phase("three original messages queued")
 
 	resumed := codexRecoveryInvokeBinding(t, harness, projectPath, "controller.acquire",
-		fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, paused.BindingID, paused.Revision), "codex-recovery-live-resume-backlog", true)
+		fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, paused.BindingID, paused.Revision), "codex-recovery-live-resume-mailbox", true)
 	if resumed.BindingID != spawned.BindingID || resumed.MemberID != spawned.MemberID || resumed.NativeConversationID != spawned.NativeConversationID {
 		t.Fatalf("Pause/Resume changed exact identity: before=%+v after=%+v", spawned, resumed)
 	}
 	for _, message := range queued {
-		codexRecoveryWaitDeliverySucceeded(t, harness, projectPath, message.DeliveryID, 2*time.Minute)
+		codexRecoveryWaitAcknowledged(t, harness, projectPath, message.MessageID, spawned.MemberID, 2*time.Minute)
 	}
-	inputID, nativeTurnID := codexRecoveryAssertOneBacklogInput(t, filepath.Join(projectPath, ".teamup", "data", "room.sqlite3"), queued)
-	phase("one backlog input=%s native_turn=%s", inputID, nativeTurnID)
-	if inputID == "" || !codexRecoveryUUID.MatchString(nativeTurnID) {
-		t.Fatalf("grouped backlog omitted exact core/native correlation: input=%q turn=%q", inputID, nativeTurnID)
-	}
+	codexRecoveryAssertMailboxEntries(t, filepath.Join(projectPath, ".teamup", "data", "room.sqlite3"), spawned.MemberID, queued)
+	phase("all three entries explicitly acknowledged")
 
-	readyAfterBacklog := codexRecoveryWaitBinding(t, harness, projectPath, spawned.BindingID, "ready-after-backlog", 2*time.Minute, func(binding codexRecoveryBinding) bool {
+	readyAfterReading := codexRecoveryWaitBinding(t, harness, projectPath, spawned.BindingID, "ready-after-reading", 2*time.Minute, func(binding codexRecoveryBinding) bool {
 		return binding.ControllerState == "ready" && binding.AttachmentState == "online" && binding.TurnState == "idle"
 	})
 	_ = codexRecoveryInvokeBinding(t, harness, projectPath, "controller.pause",
-		fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, readyAfterBacklog.BindingID, readyAfterBacklog.Revision), "codex-recovery-live-pause-for-history", true)
+		fmt.Sprintf(`{"binding_id":%q,"expected_revision":%d}`, readyAfterReading.BindingID, readyAfterReading.Revision), "codex-recovery-live-pause-for-history", true)
 	codexRecoveryWaitBinding(t, harness, projectPath, spawned.BindingID, "paused-for-native-history", 2*time.Minute, func(binding codexRecoveryBinding) bool {
 		return binding.PauseState == "paused" && binding.ControllerState == "none"
 	})
 
 	thread := codexRecoveryReadNativeThread(t, codexBinary, projectPath, harness.env, spawned.NativeConversationID)
-	codexRecoveryAssertGroupedNativeHistory(t, thread, spawned.NativeConversationID, nativeTurnID, inputID, queued)
-	phase("exact grouped native user history verified")
+	if err := codexRecoveryCheckMailboxNativeHistory(thread, spawned.NativeConversationID, queued); err != nil {
+		t.Fatal(err)
+	}
+	phase("content-free wake and agent inbox result verified")
 }
 
 func codexRecoveryBinaryName() string {
-	if value := os.Getenv("TEAMUP_CODEX_RECOVERY_BACKLOG_BINARY"); value != "" {
+	if value := os.Getenv("TEAMUP_CODEX_RECOVERY_MAILBOX_BINARY"); value != "" {
 		return value
 	}
 	return "codex"
@@ -729,105 +729,74 @@ func codexRecoveryAssertMemberPaused(t *testing.T, harness *runtimeHarness, proj
 	t.Fatalf("paused member %s missing: %s", memberID, output)
 }
 
-func codexRecoverySendPaused(t *testing.T, harness *runtimeHarness, projectPath, channelID, memberID, marker, key string) codexRecoveryQueuedMessage {
+func codexRecoverySendPaused(t *testing.T, harness *runtimeHarness, projectPath, channelID, memberID, marker, key string) codexRecoveryMailboxMessage {
 	t.Helper()
-	text := "Preserve this exact grouped-backlog marker as context: " + marker + ". Do not call tools or repeat the marker in a reply."
+	text := "Read this Teamup message and explicitly acknowledge its message ID with the Teamup acknowledge tool. Marker: " + marker + ". Do not send a reply."
 	output := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
 		"--text", text, "--priority", "normal", "--idempotency-key", key, "--json")
 	var admission struct {
 		Message struct {
 			ID        string `json:"id"`
 			CreatedAt string `json:"created_at"`
+			ReadState []struct {
+				MemberID string `json:"member_id"`
+				State    string `json:"state"`
+			} `json:"read_state"`
 		} `json:"message"`
-		RecipientResults []struct {
-			MemberID      string  `json:"recipient_member_id"`
-			DeliveryID    *string `json:"delivery_id"`
-			Disposition   string  `json:"disposition"`
-			QueueLocation *string `json:"queue_location"`
-		} `json:"recipient_results"`
 	}
 	if err := json.Unmarshal([]byte(output), &admission); err != nil || admission.Message.ID == "" || admission.Message.CreatedAt == "" ||
-		len(admission.RecipientResults) != 1 || admission.RecipientResults[0].MemberID != memberID ||
-		admission.RecipientResults[0].DeliveryID == nil || admission.RecipientResults[0].Disposition != "queued" ||
-		admission.RecipientResults[0].QueueLocation == nil || *admission.RecipientResults[0].QueueLocation != "teamup" {
-		t.Fatalf("paused message was not durably queued in Teamup: err=%v output=%s", err, output)
+		len(admission.Message.ReadState) != 1 || admission.Message.ReadState[0].MemberID != memberID || admission.Message.ReadState[0].State != "unread" {
+		t.Fatalf("paused message was not admitted unread: err=%v output=%s", err, output)
 	}
-	return codexRecoveryQueuedMessage{Marker: marker, Text: text, MessageID: admission.Message.ID, DeliveryID: *admission.RecipientResults[0].DeliveryID, CreatedAt: admission.Message.CreatedAt}
+	return codexRecoveryMailboxMessage{Marker: marker, Text: text, MessageID: admission.Message.ID, CreatedAt: admission.Message.CreatedAt}
 }
 
-func codexRecoveryWaitDeliverySucceeded(t *testing.T, harness *runtimeHarness, projectPath, deliveryID string, timeout time.Duration) {
+func codexRecoveryWaitAcknowledged(t *testing.T, harness *runtimeHarness, projectPath, messageID, memberID string, timeout time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	var last string
 	for time.Now().Before(deadline) {
-		output, err := harness.run(projectPath, nil, "chat", "delivery", deliveryID, "--json")
+		output, err := harness.run(projectPath, nil, "chat", "show", messageID, "--json")
 		last = output
 		if err == nil {
-			var delivery struct {
-				State string `json:"state"`
+			var message struct {
+				ReadState []struct {
+					MemberID string `json:"member_id"`
+					State    string `json:"state"`
+				} `json:"read_state"`
 			}
-			if json.Unmarshal([]byte(output), &delivery) == nil {
-				if delivery.State == "succeeded" {
-					return
-				}
-				if delivery.State == "failed" || delivery.State == "outcome_unknown" || delivery.State == "cancelled" {
-					t.Fatalf("delivery %s reached %s: %s", deliveryID, delivery.State, output)
+			if json.Unmarshal([]byte(output), &message) == nil {
+				for _, state := range message.ReadState {
+					if state.MemberID != memberID {
+						continue
+					}
+					if state.State == "acknowledged" {
+						return
+					}
+					if state.State == "closed" {
+						t.Fatalf("entry closed before acknowledgment: %s", output)
+					}
 				}
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatalf("delivery %s did not succeed: %s", deliveryID, last)
+	t.Fatalf("message %s was not acknowledged by %s: %s", messageID, memberID, last)
 }
 
-func codexRecoveryAssertOneBacklogInput(t *testing.T, roomPath string, messages []codexRecoveryQueuedMessage) (string, string) {
+func codexRecoveryAssertMailboxEntries(t *testing.T, roomPath, memberID string, messages []codexRecoveryMailboxMessage) {
 	t.Helper()
 	database, err := sql.Open("sqlite", "file:"+roomPath+"?mode=ro")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer database.Close()
-	inputID, nativeTurnID := "", ""
-	for _, message := range messages {
-		var currentInput, resultJSON string
-		if err = database.QueryRow(`SELECT coalesce(current_input_id,''),coalesce(result_json,'') FROM deliveries WHERE delivery_id=?`, message.DeliveryID).Scan(&currentInput, &resultJSON); err != nil {
-			t.Fatal(err)
-		}
-		var receipt struct {
-			Outcome           string  `json:"outcome"`
-			Boundary          string  `json:"boundary"`
-			NativeCorrelation *string `json:"native_correlation"`
-		}
-		if json.Unmarshal([]byte(resultJSON), &receipt) != nil || receipt.Outcome != "succeeded" || receipt.Boundary != "accepted" || receipt.NativeCorrelation == nil {
-			t.Fatalf("delivery %s lacks accepted native receipt: %s", message.DeliveryID, resultJSON)
-		}
-		if inputID == "" {
-			inputID, nativeTurnID = currentInput, *receipt.NativeCorrelation
-		}
-		if currentInput != inputID || *receipt.NativeCorrelation != nativeTurnID {
-			t.Fatalf("backlog split across native inputs: delivery=%s input=%s/%s turn=%s/%s", message.DeliveryID, currentInput, inputID, *receipt.NativeCorrelation, nativeTurnID)
-		}
-	}
-	var kind, state, receiptJSON string
-	var deliveryCount int
-	if err = database.QueryRow(`SELECT coalesce(kind,''),state,coalesce(delivery_count,0),coalesce(receipt_json,'') FROM delivery_inputs WHERE input_id=?`, inputID).
-		Scan(&kind, &state, &deliveryCount, &receiptJSON); err != nil {
-		t.Fatal(err)
-	}
-	if kind != "backlog" || state != "finished" || deliveryCount != len(messages) || strings.Count(receiptJSON, nativeTurnID) != 1 {
-		t.Fatalf("whole backlog input=%s kind=%s state=%s count=%d receipt=%s", inputID, kind, state, deliveryCount, receiptJSON)
-	}
-	var associations int
-	if err = database.QueryRow(`SELECT count(*) FROM delivery_input_deliveries WHERE input_id=?`, inputID).Scan(&associations); err != nil || associations != len(messages) {
-		t.Fatalf("backlog association count=%d err=%v", associations, err)
-	}
 	for _, message := range messages {
 		var count int
-		if err = database.QueryRow(`SELECT count(*) FROM delivery_input_deliveries WHERE input_id=? AND delivery_id=?`, inputID, message.DeliveryID).Scan(&count); err != nil || count != 1 {
-			t.Fatalf("delivery %s association count=%d err=%v", message.DeliveryID, count, err)
+		if err := database.QueryRow(`SELECT count(*) FROM mailbox_entries e JOIN messages m ON m.message_id=e.message_id WHERE e.message_id=? AND e.recipient_member_id=? AND e.state='acknowledged' AND m.content_text=?`, message.MessageID, memberID, message.Text).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("original mailbox entry %s count=%d err=%v", message.MessageID, count, err)
 		}
 	}
-	return inputID, nativeTurnID
 }
 
 type codexRecoveryRPC struct {
@@ -1006,64 +975,60 @@ func codexRecoveryReadNativeThread(t *testing.T, binary, workspace string, envir
 	return response.Thread
 }
 
-func codexRecoveryAssertGroupedNativeHistory(t *testing.T, raw json.RawMessage, threadID, nativeTurnID, inputID string, messages []codexRecoveryQueuedMessage) {
-	t.Helper()
+// Decision: inspect user items separately from MCP results. Serves: wake-ups
+// carry no message bodies, while the agent reads and acknowledges the mailbox.
+// Evidence: codex-cli 0.162.1's generated ThreadReadResponse schema separates
+// userMessage from mcpToolCall, whose result.content and completed status
+// distinguish a returned inbox page from call arguments or a failed request.
+// Alternative: counting content anywhere confuses tool reads with pushed input.
+// Cost: one structural assertion; it permits repeated wakes and reads.
+func codexRecoveryCheckMailboxNativeHistory(raw json.RawMessage, threadID string, messages []codexRecoveryMailboxMessage) error {
 	var thread struct {
 		ID    string `json:"id"`
 		Turns []struct {
-			ID    string            `json:"id"`
 			Items []json.RawMessage `json:"items"`
 		} `json:"turns"`
 	}
 	if err := json.Unmarshal(raw, &thread); err != nil || thread.ID != threadID {
-		t.Fatalf("read exact native thread: id=%q want=%q err=%v", thread.ID, threadID, err)
+		return fmt.Errorf("read exact native thread: id=%q want=%q err=%v", thread.ID, threadID, err)
 	}
-	markerSet := make(map[string]struct{}, len(messages))
-	for _, message := range messages {
-		markerSet[message.Marker] = struct{}{}
-	}
-	matchingTurns, matchingItems := 0, 0
-	matchedTurnID, matchedText := "", ""
+	wakes := 0
+	var inboxResults []string
 	for _, turn := range thread.Turns {
-		turnMatched := false
 		for _, item := range turn.Items {
-			var document any
-			if json.Unmarshal(item, &document) != nil {
-				continue
-			}
-			object, ok := document.(map[string]any)
-			if !ok || object["type"] != "userMessage" {
-				continue
+			var document map[string]any
+			if err := json.Unmarshal(item, &document); err != nil {
+				return err
 			}
 			text := strings.Join(codexRecoveryAllStrings(document), "\n")
-			containsMarker := false
-			for marker := range markerSet {
-				containsMarker = containsMarker || strings.Contains(text, marker)
-			}
-			if containsMarker {
-				matchingItems++
-				turnMatched = true
-				matchedText = text
+			switch document["type"] {
+			case "userMessage":
+				for _, message := range messages {
+					if strings.Contains(text, message.Marker) || strings.Contains(text, message.Text) {
+						return fmt.Errorf("message content was pushed in a user item: %s", message.MessageID)
+					}
+				}
+				if strings.Contains(text, "Teamup: ") && strings.Contains(text, "Read inbox.") {
+					wakes++
+				}
+			case "mcpToolCall":
+				if document["server"] == "teamup" && document["tool"] == "inbox" && document["status"] == "completed" && document["error"] == nil {
+					result, _ := document["result"].(map[string]any)
+					inboxResults = append(inboxResults, strings.Join(codexRecoveryAllStrings(result["content"]), "\n"))
+				}
 			}
 		}
-		if turnMatched {
-			matchingTurns++
-			matchedTurnID = turn.ID
-		}
 	}
-	if matchingTurns != 1 || matchingItems != 1 || matchedTurnID != nativeTurnID {
-		t.Fatalf("grouped backlog native evidence turns=%d items=%d turn=%q want=%q", matchingTurns, matchingItems, matchedTurnID, nativeTurnID)
+	if wakes == 0 {
+		return errors.New("native history has no content-free mailbox wake")
 	}
-	if strings.Count(matchedText, "[Teamup input "+inputID+": 3 messages]") != 1 {
-		t.Fatalf("native grouped input header missing or duplicated for %s", inputID)
-	}
+	read := strings.Join(inboxResults, "\n")
 	for _, message := range messages {
-		for label, value := range map[string]string{"full original text": message.Text, "marker": message.Marker, "message ID": message.MessageID, "timestamp": message.CreatedAt} {
-			if count := strings.Count(matchedText, value); count != 1 {
-				t.Fatalf("native grouped item %s %q count=%d, want 1", label, value, count)
-			}
+		if !strings.Contains(read, message.MessageID) || !strings.Contains(read, message.Text) {
+			return fmt.Errorf("agent inbox result omitted original %s", message.MessageID)
 		}
 	}
+	return nil
 }
 
 func codexRecoveryAllStrings(value any) []string {
@@ -1092,18 +1057,61 @@ func codexRecoveryAllStrings(value any) []string {
 	return result
 }
 
-func TestCodexRecoveryGroupedNativeHistoryAssertionHelper(t *testing.T) {
-	messages := []codexRecoveryQueuedMessage{
-		{Marker: "MARKER_ONE", Text: "First exact original MARKER_ONE.", MessageID: "msg_one", CreatedAt: "2026-10-03T10:00:00.123456Z"},
-		{Marker: "MARKER_TWO", Text: "Second exact original MARKER_TWO.", MessageID: "msg_two", CreatedAt: "2026-10-03T10:00:01.123456Z"},
-		{Marker: "MARKER_THREE", Text: "Third exact original MARKER_THREE.", MessageID: "msg_three", CreatedAt: "2026-10-03T10:00:02.123456Z"},
+func TestCodexRecoveryMailboxNativeHistoryAssertionHelper(t *testing.T) {
+	messages := []codexRecoveryMailboxMessage{{Marker: "MARKER_ONE", Text: "First exact original MARKER_ONE.", MessageID: "msg_one"}, {Marker: "MARKER_TWO", Text: "Second exact original MARKER_TWO.", MessageID: "msg_two"}}
+	history := func(userText, tool, toolText string) json.RawMessage {
+		raw, err := json.Marshal(map[string]any{"id": "thread-exact", "turns": []any{map[string]any{"items": []any{
+			map[string]any{"type": "userMessage", "content": []any{map[string]any{"type": "inputText", "text": userText}}},
+			map[string]any{"type": "mcpToolCall", "server": "teamup", "tool": tool, "status": "completed", "result": map[string]any{"content": []any{map[string]any{"type": "text", "text": toolText}}}},
+		}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
 	}
-	text := "[Teamup input inp_grouped: 3 messages]\n"
-	for _, message := range messages {
-		text += "[Teamup message " + message.MessageID + "]\nAccepted at: " + message.CreatedAt + "\n" + message.Text + "\n"
+	inbox := messages[0].MessageID + " " + messages[0].Text + "\n" + messages[1].MessageID + " " + messages[1].Text
+	for _, test := range []struct {
+		name, user, tool, result string
+		valid                    bool
+	}{
+		{"wake then read", "Teamup: 2 unread. Read inbox.", "inbox", inbox, true},
+		{"repeated read permitted", "Teamup: 2 unread. Read inbox.", "inbox", inbox + "\n" + inbox, true},
+		{"full content pushed", "Teamup: 2 unread. Read inbox. " + messages[0].Text, "inbox", inbox, false},
+		{"missing wake", "ordinary user input", "inbox", inbox, false},
+		{"missing inbox proof", "Teamup: 2 unread. Read inbox.", "status", inbox, false},
+		{"missing original ID", "Teamup: 2 unread. Read inbox.", "inbox", messages[0].Text + "\n" + messages[1].Text, false},
+		{"missing body", "Teamup: 2 unread. Read inbox.", "inbox", messages[0].MessageID + "\n" + messages[1].MessageID, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := codexRecoveryCheckMailboxNativeHistory(history(test.user, test.tool, test.result), "thread-exact", messages)
+			if (err == nil) != test.valid {
+				t.Fatalf("valid=%t err=%v", test.valid, err)
+			}
+		})
 	}
-	raw := json.RawMessage(`{"id":"11111111-1111-1111-1111-111111111111","turns":[` +
-		`{"id":"22222222-2222-2222-2222-222222222222","items":[{"type":"userMessage","content":[{"type":"inputText","text":` + strconv.Quote(text) + `}]}]}` +
-		`]}`)
-	codexRecoveryAssertGroupedNativeHistory(t, raw, "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "inp_grouped", messages)
+	for _, field := range []string{"status", "server", "result"} {
+		t.Run("no proof from "+field, func(t *testing.T) {
+			var document map[string]any
+			if err := json.Unmarshal(history("Teamup: 2 unread. Read inbox.", "inbox", inbox), &document); err != nil {
+				t.Fatal(err)
+			}
+			call := document["turns"].([]any)[0].(map[string]any)["items"].([]any)[1].(map[string]any)
+			call["arguments"] = inbox // arguments alone never prove a read
+			switch field {
+			case "status":
+				call[field] = "failed"
+			case "server":
+				call[field] = "other"
+			case "result":
+				call[field] = nil
+			}
+			raw, err := json.Marshal(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := codexRecoveryCheckMailboxNativeHistory(raw, "thread-exact", messages); err == nil {
+				t.Fatal("non-result evidence accepted")
+			}
+		})
+	}
 }
