@@ -568,18 +568,17 @@ func (o *holdOwner) tool(parent context.Context, method string, raw json.RawMess
 		return nil, err
 	}
 	defer a.operations.Done()
-	value, err := connectorchat.ExecuteTool(ctx, holdPresentingRoom{a.room}, method, raw)
+	var value map[string]any
+	if method == "status" {
+		value, err = statusResult(ctx, a.room, raw)
+	} else {
+		value, err = connectorchat.ExecuteTool(ctx, holdPresentingRoom{a.room}, method, raw)
+	}
 	if err != nil {
 		return nil, err
 	}
 	o.mu.Lock()
 	o.presentation.capture(a.room)
-	if method == "status" || method == "read_instructions" {
-		// Consume exactly what this result shows, only if it can be delivered.
-		if shown, ok := value["instructions"].([]connectorchat.Instruction); ok && holdFits(value) {
-			o.presentation.consumeShown(shown)
-		}
-	}
 	o.mu.Unlock()
 	o.presentCleanup(value)
 	return value, nil
@@ -596,28 +595,26 @@ func (o *holdOwner) toolResult(ctx context.Context, id uint64, method string, ra
 	if method == "join" {
 		return encodeHoldJSON(value)
 	}
-	policy, err := holdProjectSettings(ctx)
+	result, err := receiptResult(ctx, id, value)
 	if err != nil {
 		return nil, err
 	}
-	presentation := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes),
-		EncodedSize: func(text string) (int, error) { return toolResponseSize(id, text) }}
-	rendered, err := connectorchat.RenderMailboxReceipt(value, presentation)
-	if err != nil {
-		return nil, err
-	}
+	return o.present(result)
+}
+
+// present decorates a result with the pending instruction changes that fit
+// and consumes exactly those. Selection and consumption share one critical
+// section (decoration is pure measurement), so concurrent results never
+// present the same change twice.
+func (o *holdOwner) present(result holdResult) (json.RawMessage, error) {
 	o.mu.Lock()
-	pending := o.presentation.pendingList()
-	o.mu.Unlock()
-	if rendered, err = connectorchat.DecorateMailboxInstructions(rendered, pending, presentation); err != nil {
+	defer o.mu.Unlock()
+	encoded, shown, err := result.decorate(o.presentation.pendingList())
+	if err != nil {
 		return nil, err
 	}
-	if len(rendered.PresentedInstructions) > 0 {
-		o.mu.Lock()
-		o.presentation.consumePresented(rendered.PresentedInstructions)
-		o.mu.Unlock()
-	}
-	return encodeHoldJSON(rendered.Text)
+	o.presentation.consumePresented(shown)
+	return encoded, nil
 }
 
 // mailboxTool runs a mailbox entry tool on the current attachment. Invalid
@@ -636,17 +633,14 @@ func (o *holdOwner) mailboxTool(parent context.Context, id uint64, method string
 		return nil, err
 	}
 	defer a.operations.Done()
+	result, err := executeMailboxTool(ctx, a.room, id, method, raw)
+	if err != nil {
+		return nil, err
+	}
 	o.mu.Lock()
 	o.presentation.capture(a.room)
-	pending := o.presentation.pendingList()
 	o.mu.Unlock()
-	result, shown, err := executeMailboxTool(ctx, a.room, id, method, raw, pending)
-	if err == nil && len(shown) > 0 {
-		o.mu.Lock()
-		o.presentation.consumePresented(shown)
-		o.mu.Unlock()
-	}
-	return result, err
+	return o.present(result)
 }
 
 func holdFits(value map[string]any) bool {
@@ -938,18 +932,5 @@ func (p *holdPresentation) consumePresented(shown []connectorchat.Instruction) {
 			continue
 		}
 		delete(p.pending, value.ChannelID)
-	}
-}
-
-func (p *holdPresentation) consumeShown(current []connectorchat.Instruction) {
-	present := map[string]connectorchat.Instruction{}
-	for _, value := range current {
-		present[value.ChannelID] = value
-	}
-	for id, update := range p.pending {
-		value, ok := present[id]
-		if (update.Removed && !ok) || (ok && value == update) {
-			delete(p.pending, id)
-		}
 	}
 }

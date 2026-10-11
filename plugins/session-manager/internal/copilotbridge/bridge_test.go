@@ -467,6 +467,10 @@ func TestStatusEvidenceReadsTheReceiptLine(t *testing.T) {
 			t.Fatalf("evidence from %s = %q, %v", output, member, ok)
 		}
 	}
+	oversized, _ := json.Marshal(oversizedReceiptMarker + "\n" + `{"attached":true,"member_id":"mem_x","native_subject":"` + subject + `"}`)
+	if member, ok := statusEvidence(oversized, subject); !ok || member != "mem_x" {
+		t.Fatalf("an oversized whole receipt lost its evidence: %q, %v", member, ok)
+	}
 	if _, ok := statusEvidence([]byte(`{"attached":false}`), subject); ok {
 		t.Fatal("unattached status was accepted as evidence")
 	}

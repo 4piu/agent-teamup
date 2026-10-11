@@ -381,12 +381,13 @@ func TestHoldPresentationOnceAndExactExplicitRead(t *testing.T) {
 		return room
 	}
 	body, updates := holdTextResult(t, reader, 3, "status", `{}`)
-	shown, _ := body["instructions"].([]any)
 	reader.mu.Lock()
 	pending := reader.presentation.pendingList()
 	reader.mu.Unlock()
-	if len(shown) != 1 || !(len(updates) == 1 && updates[0]["revision"] == float64(2) || len(pending) == 1 && pending[0].Revision == 2) {
-		t.Fatalf("explicit read consumed an unshown revision: shown=%v updates=%v pending=%v", shown, updates, pending)
+	// Status carries no instruction bodies; the newer revision reaches the
+	// model only as a size-gated update, which is then consumed.
+	if _, ok := body["instructions"]; ok || len(updates) != 1 || updates[0]["revision"] != float64(2) || len(pending) != 0 {
+		t.Fatalf("status presentation: body=%v updates=%v pending=%v", body, updates, pending)
 	}
 }
 

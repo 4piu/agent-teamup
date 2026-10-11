@@ -792,6 +792,10 @@ func (bridge *Bridge) invoke(ctx context.Context, method string, input any) ([]b
 	return output, nil
 }
 
+// oversizedReceiptMarker mirrors the core renderer's marker for a whole
+// receipt above the result budget; the plugin cannot import core packages.
+const oversizedReceiptMarker = "[oversized result: exceeds max_tool_result_bytes; returned whole]"
+
 // statusEvidence reads the attachment evidence from a status result. The
 // status receipt is one compact JSON line; instruction changes may follow it
 // in the same text result.
@@ -801,7 +805,10 @@ func statusEvidence(output []byte, sessionID string) (string, bool) {
 		NativeSubject string `json:"native_subject"`
 		Attached      bool   `json:"attached"`
 	}
-	receipt, _, _ := strings.Cut(toolText(output), "\n")
+	// A whole receipt above the result budget is prefixed by the shared
+	// renderer's oversized marker line; the receipt is the next line.
+	text := strings.TrimPrefix(toolText(output), oversizedReceiptMarker+"\n")
+	receipt, _, _ := strings.Cut(text, "\n")
 	if json.Unmarshal([]byte(receipt), &status) != nil || !status.Attached || status.MemberID == "" || status.NativeSubject != sessionID {
 		return "", false
 	}

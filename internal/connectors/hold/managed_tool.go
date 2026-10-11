@@ -96,7 +96,9 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 		defer cancel()
 		_ = room.Close(closeCtx)
 	}()
-	attachment := room.AcknowledgeInitialInstructions()
+	// Identity only: the initial instructions stay pending for the first
+	// result's size-gated presentation.
+	attachment := room.Attachment()
 	if attachment.MemberID == "" || attachment.NativeSubject != subject {
 		return errors.New("managed ACP presence attached to the wrong member")
 	}
@@ -161,41 +163,41 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 // text, with pending instruction changes where they fit. A result stops
 // presenting exactly the instructions it showed.
 func executeManagedTool(ctx context.Context, room *localroom.Room, id uint64, method string, raw []byte) (json.RawMessage, error) {
-	if connectorchat.RenderedToolMethod(method) {
-		result, shown, err := executeMailboxTool(ctx, room, id, method, raw, room.PendingInstructionUpdates())
-		if err == nil && len(shown) > 0 {
-			room.ConsumePresentedInstructions(shown)
+	var result holdResult
+	var err error
+	switch {
+	case connectorchat.RenderedToolMethod(method):
+		result, err = executeMailboxTool(ctx, room, id, method, raw)
+	case method == "status":
+		var value map[string]any
+		if value, err = statusResult(ctx, room, raw); err == nil {
+			result, err = receiptResult(ctx, id, value)
 		}
-		return result, err
+	default:
+		var value map[string]any
+		if value, err = connectorchat.ExecuteTool(ctx, pendingKeptRoom{room}, method, raw); err == nil {
+			result, err = receiptResult(ctx, id, value)
+		}
 	}
-	value, err := connectorchat.ExecuteTool(ctx, pendingKeptRoom{room}, method, raw)
 	if err != nil {
 		return nil, err
 	}
-	policy, err := holdProjectSettings(ctx)
-	if err != nil {
-		return nil, err
+	encoded, shown, err := result.decorate(room.PendingInstructionUpdates())
+	if err == nil && len(shown) > 0 {
+		room.ConsumePresentedInstructions(shown)
 	}
-	presentation := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes),
-		EncodedSize: func(text string) (int, error) { return toolResponseSize(id, text) }}
-	rendered, err := connectorchat.RenderMailboxReceipt(value, presentation)
-	if err != nil {
-		return nil, err
-	}
-	if rendered, err = connectorchat.DecorateMailboxInstructions(rendered, room.PendingInstructionUpdates(), presentation); err != nil {
-		return nil, err
-	}
-	if len(rendered.PresentedInstructions) > 0 {
-		room.ConsumePresentedInstructions(rendered.PresentedInstructions)
-	}
-	return encodeHoldJSON(rendered.Text)
+	return encoded, err
 }
 
-// pendingKeptRoom leaves instruction updates pending for the size-gated
-// decoration instead of draining them into the structured result.
+// pendingKeptRoom leaves instruction state untouched for the size-gated
+// decoration: nothing it forwards drains or acknowledges instructions.
 type pendingKeptRoom struct{ connectorchat.ToolRoom }
 
 func (pendingKeptRoom) TakeInstructionUpdates() []connectorchat.Instruction { return nil }
+
+func (room pendingKeptRoom) AcknowledgeInitialInstructions() connectorchat.Attachment {
+	return room.ToolRoom.Attachment()
+}
 
 // canonicalUUID returns the canonical text form of a UUID session ID.
 func canonicalUUID(value string) (string, error) {
