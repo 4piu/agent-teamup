@@ -2,7 +2,6 @@
 package claude
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -225,7 +224,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 	// in-process /resume; the owner chose deliberate enrollment instead. The
 	// BYOC redesign (P3) decides how enrolled conversations reattach;
 	// startEarlyBind/earlyBind stay unwired until then.
-	server := mcp.NewServer(&mcp.Implementation{Name: "teamup-claude", Version: AdapterVersion}, options)
+	server := mcp.NewServer(&claudeImplementation, options)
 	mcp.AddTool(server, &mcp.Tool{Name: "attach", Description: attachDescription}, connector.attach)
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: statusDescription}, connector.status)
 	if connector.byoc {
@@ -253,7 +252,7 @@ type attachOutput struct {
 	NativeSubject  string `json:"native_subject"`
 }
 
-func (connector *Connector) attach(ctx context.Context, _ *mcp.CallToolRequest, input attachInput) (*mcp.CallToolResult, any, error) {
+func (connector *Connector) attach(ctx context.Context, request *mcp.CallToolRequest, input attachInput) (*mcp.CallToolResult, any, error) {
 	asserted := ""
 	if input.NativeSubject != nil {
 		asserted = *input.NativeSubject
@@ -287,7 +286,7 @@ func (connector *Connector) attach(ctx context.Context, _ *mcp.CallToolRequest, 
 	if !current {
 		return nil, nil, errors.New("Teamup room was detached before it could be used")
 	}
-	return connector.receiptResult(ctx, room, attachOutput{
+	return connector.receiptResult(ctx, request, room, attachOutput{
 		Attached: true, MemberID: attachment.MemberID, AuthorityEpoch: attachment.AuthorityEpoch, NativeSubject: attachment.NativeSubject,
 	})
 }
@@ -302,7 +301,7 @@ type statusOutput struct {
 	Member         map[string]any `json:"member,omitempty"`
 }
 
-func (connector *Connector) status(ctx context.Context, _ *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, any, error) {
+func (connector *Connector) status(ctx context.Context, request *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, any, error) {
 	room, err := connector.boundRoom()
 	if connector.byoc {
 		room, err = connector.roomForTool()
@@ -311,7 +310,7 @@ func (connector *Connector) status(ctx context.Context, _ *mcp.CallToolRequest, 
 		if connector.byoc {
 			return nil, nil, err
 		}
-		return connector.receiptResult(ctx, nil, statusOutput{Attached: false})
+		return connector.receiptResult(ctx, request, nil, statusOutput{Attached: false})
 	}
 	_ = room.EnsureConnected(ctx)
 	attachment := room.Attachment()
@@ -328,7 +327,7 @@ func (connector *Connector) status(ctx context.Context, _ *mcp.CallToolRequest, 
 			}
 		}
 	}
-	return connector.receiptResult(ctx, room, statusOutput{
+	return connector.receiptResult(ctx, request, room, statusOutput{
 		Attached:       true,
 		Connected:      room.Connected(),
 		MemberID:       attachment.MemberID,
@@ -341,12 +340,12 @@ func (connector *Connector) status(ctx context.Context, _ *mcp.CallToolRequest, 
 // receiptResult presents a structured tool result whole as one text block,
 // with the room's pending instruction changes where they fit. Exactly the
 // changes it presented stop being pending. A nil room adds no changes.
-func (connector *Connector) receiptResult(ctx context.Context, room Room, value any) (*mcp.CallToolResult, any, error) {
+func (connector *Connector) receiptResult(ctx context.Context, request *mcp.CallToolRequest, room Room, value any) (*mcp.CallToolResult, any, error) {
 	policy, err := connector.projectSettings(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	presentation := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: mcpTextResultSize}
+	presentation := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: connectorchat.MailboxMCPTextSizer(request, claudeImplementation)}
 	rendered, err := connectorchat.RenderMailboxReceipt(value, presentation)
 	if err != nil {
 		return nil, nil, err
@@ -611,27 +610,27 @@ func (connector *Connector) retireFenced(room Room, cause error) {
 	connector.finishRetire(room, deliver)
 }
 
-func (connector *Connector) roomSnapshot(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.SnapshotRequest) (*mcp.CallToolResult, any, error) {
-	return connector.mailboxEntry(ctx, "room_snapshot", input)
+func (connector *Connector) roomSnapshot(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.SnapshotRequest) (*mcp.CallToolResult, any, error) {
+	return connector.mailboxEntry(ctx, request, "room_snapshot", input)
 }
 
-func (connector *Connector) readInstructions(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.ReadInstructionsRequest) (*mcp.CallToolResult, any, error) {
-	return connector.mailboxEntry(ctx, "read_instructions", input)
+func (connector *Connector) readInstructions(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.ReadInstructionsRequest) (*mcp.CallToolResult, any, error) {
+	return connector.mailboxEntry(ctx, request, "read_instructions", input)
 }
 
-func (connector *Connector) history(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.HistoryRequest) (*mcp.CallToolResult, any, error) {
-	return connector.mailboxEntry(ctx, "history", input)
+func (connector *Connector) history(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.HistoryRequest) (*mcp.CallToolResult, any, error) {
+	return connector.mailboxEntry(ctx, request, "history", input)
 }
 
-func (connector *Connector) inbox(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.MailboxRequest) (*mcp.CallToolResult, any, error) {
-	return connector.mailboxEntry(ctx, "inbox", input)
+func (connector *Connector) inbox(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.MailboxRequest) (*mcp.CallToolResult, any, error) {
+	return connector.mailboxEntry(ctx, request, "inbox", input)
 }
 
-func (connector *Connector) message(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.MessageRequest) (*mcp.CallToolResult, any, error) {
-	return connector.mailboxEntry(ctx, "message", input)
+func (connector *Connector) message(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.MessageRequest) (*mcp.CallToolResult, any, error) {
+	return connector.mailboxEntry(ctx, request, "message", input)
 }
 
-func (connector *Connector) send(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.SendRequest) (*mcp.CallToolResult, any, error) {
+func (connector *Connector) send(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.SendRequest) (*mcp.CallToolResult, any, error) {
 	room, err := connector.roomForTool()
 	if err != nil {
 		return nil, nil, err
@@ -640,16 +639,16 @@ func (connector *Connector) send(ctx context.Context, _ *mcp.CallToolRequest, in
 	if err != nil {
 		return nil, nil, err
 	}
-	return connector.receiptResult(ctx, room, value)
+	return connector.receiptResult(ctx, request, room, value)
 }
 
-func (connector *Connector) acknowledge(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error) {
-	return connector.mailboxEntry(ctx, "acknowledge", input)
+func (connector *Connector) acknowledge(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error) {
+	return connector.mailboxEntry(ctx, request, "acknowledge", input)
 }
 
 // mailboxEntry runs every rendered tool through the shared renderers. Invalid input is refused before the room is acquired.
 // The result is one text block measured as the MCP result that carries it.
-func (connector *Connector) mailboxEntry(ctx context.Context, method string, input any) (*mcp.CallToolResult, any, error) {
+func (connector *Connector) mailboxEntry(ctx context.Context, request *mcp.CallToolRequest, method string, input any) (*mcp.CallToolResult, any, error) {
 	raw, err := json.Marshal(input)
 	if err != nil {
 		return nil, nil, err
@@ -673,7 +672,7 @@ func (connector *Connector) mailboxEntry(ctx context.Context, method string, inp
 			return nil, nil, err
 		}
 	}
-	presentation, err := connectorchat.MailboxPresentationFromSnapshot(room.Attachment().MemberID, snapshot, policy, mcpTextResultSize)
+	presentation, err := connectorchat.MailboxPresentationFromSnapshot(room.Attachment().MemberID, snapshot, policy, connectorchat.MailboxMCPTextSizer(request, claudeImplementation))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -700,23 +699,9 @@ var defaultProjectSettings = func(ctx context.Context) (settings.Settings, error
 	return runtime.ProjectSettings(ctx, "")
 }
 
-// mcpTextResultSize measures the MCP tool result that carries text, encoded
-// as the MCP transport encodes it.
-func mcpTextResultSize(text string) (int, error) {
-	encoded, err := mcpJSON(&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
-	return len(encoded), err
-}
-
-// mcpJSON encodes like the MCP transport: JSON without HTML escaping.
-func mcpJSON(value any) ([]byte, error) {
-	var encoded bytes.Buffer
-	encoder := json.NewEncoder(&encoded)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(encoded.Bytes(), []byte("\n")), nil
-}
+// claudeImplementation identifies the Claude MCP servers; result sizing
+// measures it as the SDK adds it to each tool result.
+var claudeImplementation = mcp.Implementation{Name: "teamup-claude", Version: AdapterVersion}
 
 func (connector *Connector) bind() (Room, error) {
 	return connector.bindIntent(false)

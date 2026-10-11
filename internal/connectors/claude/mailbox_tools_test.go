@@ -221,17 +221,17 @@ func TestClaudeConcurrentResultsPresentAnInstructionOnce(t *testing.T) {
 				results <- outcome{text, err}
 			}
 			go func() {
-				result, _, err := connector.receiptResult(context.Background(), room, map[string]any{"attached": true})
+				result, _, err := connector.receiptResult(context.Background(), nil, room, map[string]any{"attached": true})
 				collect(result, err)
 			}()
 			<-room.entered
 			go func() {
 				if second == "receipt" {
-					result, _, err := connector.receiptResult(context.Background(), room, map[string]any{"attached": true})
+					result, _, err := connector.receiptResult(context.Background(), nil, room, map[string]any{"attached": true})
 					collect(result, err)
 					return
 				}
-				presentation := connectorchat.MailboxPresentation{MaxBytes: 65536, EncodedSize: mcpTextResultSize}
+				presentation := connectorchat.MailboxPresentation{MaxBytes: 65536, EncodedSize: connectorchat.MailboxMCPTextSizer(nil, claudeImplementation)}
 				rendered, err := connector.present(room, connectorchat.RenderedMailbox{Text: "page"}, presentation)
 				results <- outcome{rendered.Text, err}
 			}()

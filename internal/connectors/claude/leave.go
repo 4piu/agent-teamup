@@ -7,7 +7,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func (connector *Connector) leave(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.LeaveInput) (*mcp.CallToolResult, any, error) {
+func (connector *Connector) leave(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.LeaveInput) (*mcp.CallToolResult, any, error) {
 	if err := connectorchat.ValidateJoinKey(input.IdempotencyKey); err != nil {
 		return nil, nil, err
 	}
@@ -19,5 +19,5 @@ func (connector *Connector) leave(ctx context.Context, _ *mcp.CallToolRequest, i
 	if err != nil {
 		return nil, nil, err
 	}
-	return connector.receiptResult(ctx, nil, value)
+	return connector.receiptResult(ctx, request, nil, value)
 }
