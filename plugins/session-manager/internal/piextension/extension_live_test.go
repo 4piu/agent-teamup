@@ -50,7 +50,7 @@ printf '%s' "$5" > "$TEAMUP_PI_CAPTURE_PATH"
 printf '{"kind":"ready","member_id":"mem_pi_fixture","native_subject":"%s"}\n' "$5"
 while IFS= read -r frame; do
   case "$frame" in
-    *'"kind":"delivery_enable"'*) ;;
+    *'"kind":"delivery_enable"'*|*'"kind":"hello"'*|*'"kind":"native_status"'*) ;;
     *) exit 9 ;;
   esac
 done

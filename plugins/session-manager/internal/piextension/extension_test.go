@@ -27,7 +27,7 @@ func TestMaterializeExactIdempotentSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range []string{"getSessionId()", "connector\", \"pi\", \"hold", "pi/follow-up", "pi/steer-queued", "session_shutdown"} {
+	for _, required := range []string{"getSessionId()", "connector\", \"pi\", \"hold", "pi/start-wake", "pi/follow-up", "pi/steer-queued", "session_shutdown"} {
 		if !strings.Contains(string(data), required) {
 			t.Fatalf("embedded extension omits %q", required)
 		}
@@ -92,6 +92,12 @@ export const Type = {
 const readline = require("node:readline");
 const fs = require("node:fs");
 const sessionID = process.argv[6];
+const pendingTools = [];
+let wakeResponses = 0;
+const respond = frame => {
+  const result = frame.method === "message" ? '[msg_full] Sender → you\n"whole" content <&>\n[oversized]' : frame.input;
+  process.stdout.write(JSON.stringify({ kind: "tool_response", id: frame.id, result }) + "\n");
+};
 process.stdout.write(JSON.stringify({ kind: "ready", member_id: "mem_pi", native_subject: sessionID }) + "\n");
 readline.createInterface({ input: process.stdin }).on("line", line => {
   const frame = JSON.parse(line);
@@ -100,10 +106,23 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
 	  process.stdout.write(JSON.stringify({kind:"membership",child_generation:frame.child_generation,pinned_member:frame.pinned_member??{member_id:"mem_00000000000000000000000000",authority_epoch:3}})+"\n");
 	}
   else if (frame.kind === "tool_request") {
-    const result = frame.method === "message" ? '[msg_full] Sender → you\n"whole" content <&>\n[oversized]' : frame.input;
-    process.stdout.write(JSON.stringify({ kind: "tool_response", id: frame.id, result }) + "\n");
+    // A response is a positive barrier that all three native callbacks have
+    // replied; shutting down after it cannot race the fixture's log writes.
+    if (wakeResponses === 3) respond(frame);
+    else pendingTools.push(frame);
   }
-  else if (frame.kind !== "delivery_enable" && frame.kind !== "hello") process.exit(2);
+  else if (frame.kind === "delivery_enable") {
+    for (const [index, method] of ["pi/start-wake", "pi/follow-up", "pi/steer-queued"].entries()) {
+      process.stdout.write(JSON.stringify({kind:"delivery_request",id:index+1,input_id:"inp_wake_"+index,method,text:"Teamup: "+(index+1)+" unread messages. Read your inbox."})+"\n");
+    }
+  }
+  else if (frame.kind === "native_status" || frame.kind === "delivery_response") {
+    fs.appendFileSync(process.env.TEAMUP_TEST_NATIVE_FRAMES, JSON.stringify(frame)+"\n");
+    if (frame.kind === "delivery_response" && ++wakeResponses === 3) {
+      for (const pending of pendingTools.splice(0)) respond(pending);
+    }
+  }
+  else if (frame.kind !== "hello") process.exit(2);
 });
 `
 	if err := os.WriteFile(fake, []byte(bridge), 0o700); err != nil {
@@ -115,7 +134,22 @@ import fs from "node:fs";
 const extension = (await import(pathToFileURL(process.argv[2]))).default;
 const tools = new Map();
 const events = new Map();
-const pi = { registerTool: tool => tools.set(tool.name, tool), on: (name, handler) => events.set(name, handler) };
+const nativeWakes = [];
+const backgroundErrors = [];
+process.on("unhandledRejection", error => backgroundErrors.push(error));
+let closeOperation;
+let firstWakeResolve;
+const firstWake = new Promise(resolve => { firstWakeResolve = resolve; });
+const pi = {
+  registerTool: tool => tools.set(tool.name, tool), on: (name, handler) => events.set(name, handler),
+  sendUserMessage: (text, options) => {
+    nativeWakes.push({text, options});
+    if (process.env.TEAMUP_TEST_CLOSE_DURING_WAKE === "1" && !closeOperation) {
+      closeOperation = events.get("session_shutdown")();
+      firstWakeResolve();
+    }
+  },
+};
 extension(pi);
 if (tools.size !== 10 || tools.has("reply") || !tools.has("join")) throw new Error("unexpected tool surface");
 for (const name of ["status", "read_instructions", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave"]) if (!tools.has(name)) throw new Error("missing common tool " + name);
@@ -136,7 +170,20 @@ if (tools.get("acknowledge").parameters.properties.ids.minItems !== 1 || tools.g
 const send = tools.get("send");
 if (!send.parameters.properties.reply_to_message_id || send.parameters.required.includes("reply_to_message_id")) throw new Error("optional reply target missing");
 if (send.parameters.properties.recipient_member_ids.maxItems !== 128) throw new Error("send differs from the server recipient maximum");
-await events.get("session_start")({}, { cwd: process.cwd(), sessionManager: { getSessionId: () => "123e4567-e89b-12d3-a456-426614174000" } });
+await events.get("session_start")({}, { cwd: process.cwd(), isIdle: () => true, sessionManager: { getSessionId: () => "123e4567-e89b-12d3-a456-426614174000" } });
+if (process.env.TEAMUP_TEST_CLOSE_DURING_WAKE === "1") {
+  // The first callback closes the attachment synchronously. Later callbacks
+  // are already queued, but must neither enter native nor write to its child.
+  await firstWake;
+  await closeOperation;
+  // Yield one event-loop boundary so rejected background callbacks are
+  // observed, rather than hiding them behind process.exit.
+  await new Promise(resolve => setImmediate(resolve));
+  if (backgroundErrors.length) throw new Error("retired callback failed: " + backgroundErrors.join("; "));
+  if (nativeWakes.length !== 1) throw new Error("retired attachment submitted another wake");
+  process.stdout.write("retired wake callbacks joined");
+  process.exit(0);
+}
 try {
   for (const target of ["", "msg_parent"]) {
     const result = await send.execute("call-" + target, { idempotency_key: "send-" + target, channel_id: "chn_global", recipient_member_ids: ["mem_peer"], text: "hello", ...(target ? { reply_to_message_id: target } : {}) });
@@ -157,9 +204,11 @@ try {
   const whole = await tools.get("message").execute("full-read", { id: "msg_full" });
   const expected = '[msg_full] Sender → you\n"whole" content <&>\n[oversized]';
   if (whole.content.length !== 1 || whole.content[0].type !== "text" || whole.content[0].text !== expected || whole.details !== expected) throw new Error("rendered text was JSON quoted, duplicated or truncated");
+  await events.get("agent_start")();
+  await events.get("agent_end")();
 } finally { await events.get("session_shutdown")(); }
 // The same extension owner survives session shutdown/start and A -> B -> A.
-const start = id => events.get("session_start")({}, {cwd:process.cwd(),sessionManager:{getSessionId:()=>id}});
+const start = id => events.get("session_start")({}, {cwd:process.cwd(),isIdle:()=>true,sessionManager:{getSessionId:()=>id}});
 const a="123e4567-e89b-12d3-a456-426614174000", b="123e4567-e89b-12d3-a456-426614174004";
 await start(b); await tools.get("status").execute("status-b",{}); await events.get("session_shutdown")();
 await start(a); await tools.get("status").execute("status-a",{}); await events.get("session_shutdown")();
@@ -167,6 +216,16 @@ const hellos=fs.readFileSync(process.env.TEAMUP_TEST_HELLOS,"utf8").trim().split
 if(hellos.length!==3 || hellos[0].pinned_member!==undefined || hellos[1].pinned_member!==undefined ||
    hellos[2].pinned_member.member_id!=="mem_00000000000000000000000000" || hellos[2].pinned_member.authority_epoch!==3 ||
    hellos[2].child_generation!==2) throw new Error("Pi host lost pin across replacement or subject switch: "+JSON.stringify(hellos));
+if (nativeWakes.length !== 9) throw new Error("wake not submitted exactly once per native request: "+JSON.stringify(nativeWakes));
+for (const [index, wake] of nativeWakes.entries()) {
+  if (wake.text !== "Teamup: "+(index%3+1)+" unread messages. Read your inbox." ||
+      wake.options.deliverAs !== (index%3 === 2 ? "steer" : "followUp") || wake.options.expandPromptTemplates !== false) throw new Error("wrong content-free wake submission: "+JSON.stringify(wake));
+}
+const frames=fs.readFileSync(process.env.TEAMUP_TEST_NATIVE_FRAMES,"utf8").trim().split("\n").map(JSON.parse);
+const states=frames.filter(frame=>frame.kind==="native_status");
+if (states.map(frame=>frame.status).join(",") !== "idle,busy,idle,idle,idle" || states.some(frame=>!Number.isFinite(Date.parse(frame.observed_at)))) throw new Error("native activity not published: "+JSON.stringify(states));
+const responses=frames.filter(frame=>frame.kind==="delivery_response");
+if (responses.length!==9 || responses.some(frame=>frame.outcome!=="succeeded" || frame.code!=="native_message_queued")) throw new Error("missing native stream responses: "+JSON.stringify(responses));
 process.stdout.write("forwarded both targets");
 `
 	if err := os.WriteFile(driver, []byte(source), 0o600); err != nil {
@@ -174,11 +233,18 @@ process.stdout.write("forwarded both targets");
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, bun, driver, extension)
-	command.Dir = root
-	command.Env = append(os.Environ(), "TEAMUP_PI_TEAMUP_BINARY="+fake, "TEAMUP_TEST_HELLOS="+filepath.Join(root, "hellos.jsonl"))
-	if output, err := command.CombinedOutput(); err != nil || !strings.Contains(string(output), "forwarded both targets") {
-		t.Fatalf("Pi fixture: %v\n%s", err, output)
+	for _, closeDuringWake := range []bool{false, true} {
+		command := exec.CommandContext(ctx, bun, driver, extension)
+		command.Dir = root
+		command.Env = append(os.Environ(), "TEAMUP_PI_TEAMUP_BINARY="+fake, "TEAMUP_TEST_HELLOS="+filepath.Join(root, "hellos.jsonl"), "TEAMUP_TEST_NATIVE_FRAMES="+filepath.Join(root, "native.jsonl"))
+		want := "forwarded both targets"
+		if closeDuringWake {
+			command.Env = append(command.Env, "TEAMUP_TEST_CLOSE_DURING_WAKE=1")
+			want = "retired wake callbacks joined"
+		}
+		if output, err := command.CombinedOutput(); err != nil || !strings.Contains(string(output), want) {
+			t.Fatalf("Pi fixture (close during wake=%t): %v\n%s", closeDuringWake, err, output)
+		}
 	}
 }
 

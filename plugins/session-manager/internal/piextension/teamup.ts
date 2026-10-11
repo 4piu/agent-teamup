@@ -20,6 +20,8 @@ type Frame = {
 	code?: string;
 	summary?: string;
 	member_id?: string;
+	status?: "idle" | "busy";
+	observed_at?: string;
 	native_subject?: string;
 	child_generation?: number;
 	pinned_member?: { member_id: string; authority_epoch: number };
@@ -33,7 +35,6 @@ type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => vo
 class TeamupConnection {
 	private readonly child: ChildProcessWithoutNullStreams;
 	private readonly pending = new Map<number, Pending>();
-	private readonly inputs = new Map<string, { text: string; method: string; receipt: Promise<Frame> }>();
 	private nextID = 0;
 	private buffer = Buffer.alloc(0);
 	private readyResolve!: (frame: Frame) => void;
@@ -62,7 +63,7 @@ class TeamupConnection {
 		this.write({ kind: "hello", native_subject: sessionID, child_generation: this.generation, pinned_member: membership.pin });
 	}
 
-	async start(sessionID: string): Promise<string> {
+	async start(sessionID: string, activity: "idle" | "busy"): Promise<string> {
 		const timer = setTimeout(() => this.readyReject(new Error("Teamup connector readiness timed out")), 10_000);
 		try {
 			const frame = await this.ready;
@@ -70,11 +71,16 @@ class TeamupConnection {
 			if (frame.native_subject !== sessionID || (frame.member_id !== undefined && typeof frame.member_id !== "string")) {
 				throw new Error("Teamup connector returned mismatched Pi identity evidence");
 			}
+			this.publishStatus(activity);
 			this.write({ kind: "delivery_enable" });
 			return frame.member_id ?? "";
 		} finally {
 			clearTimeout(timer);
 		}
+	}
+
+	publishStatus(status: "idle" | "busy"): void {
+		this.write({ kind: "native_status", status, observed_at: new Date().toISOString() });
 	}
 
 	async invoke(method: string, input: unknown): Promise<unknown> {
@@ -163,27 +169,29 @@ class TeamupConnection {
 		if (!Number.isSafeInteger(frame.id) || (frame.id ?? 0) <= 0 || typeof frame.input_id !== "string" || typeof frame.text !== "string" || frame.text.length === 0) {
 			return this.fail(new Error("Teamup connector returned an invalid delivery request"));
 		}
-		const deliverAs = frame.method === "pi/follow-up" ? "followUp" : frame.method === "pi/steer-queued" ? "steer" : undefined;
+		// Decision: submit content-free wakes through sendUserMessage, which
+		// starts an idle turn and queues a busy one (Pi 1.1.0 agent-session.js;
+		// the native-source probe runs both actual methods without a model).
+		// This serves idle waking; RPC follow_up alone only queues. The API is
+		// fire-and-forget, so its response is no read or acceptance proof: a
+		// failed asynchronous submission relies on a later server wake.
+		const deliverAs = frame.method === "pi/start-wake" || frame.method === "pi/follow-up" ? "followUp" : frame.method === "pi/steer-queued" ? "steer" : undefined;
 		if (!deliverAs) return this.fail(new Error("Teamup connector selected an unsupported Pi delivery method"));
-		let input = this.inputs.get(frame.input_id);
-		if (input && (input.text !== frame.text || input.method !== frame.method)) {
-			return this.fail(new Error("Teamup reused a native input with different content or route"));
-		}
-		if (!input) {
-			const receipt = Promise.resolve().then(async (): Promise<Frame> => {
-				try {
+		// The private ID correlates this request's response only. Wakes are
+		// repeatable hints, so retain no per-input dedupe/receipt history.
+		const receipt = await Promise.resolve().then((): Frame => {
+			if (this.closed) return { kind: "delivery_response", outcome: "failed", code: "wake_not_submitted", summary: "The Pi attachment retired before wake submission." };
+			try {
 				this.pi.sendUserMessage(frame.text!, { deliverAs, expandPromptTemplates: false });
-					return { kind: "delivery_response", outcome: "succeeded", code: "native_message_queued" };
-				} catch (error) {
-					const summary = error instanceof Error && error.message ? error.message.slice(0, 512) : "Pi native message acceptance could not be confirmed.";
-					return { kind: "delivery_response", outcome: "outcome_unknown", code: "native_message_result_unknown", summary };
-				}
-			});
-			input = { text: frame.text, method: frame.method!, receipt };
-			this.inputs.set(frame.input_id, input);
-		}
-		const receipt = await input.receipt;
-		this.write({ ...receipt, id: frame.id, input_id: frame.input_id });
+				return { kind: "delivery_response", outcome: "succeeded", code: "native_message_queued" };
+			} catch (error) {
+				const summary = error instanceof Error && error.message ? error.message.slice(0, 512) : "Pi wake submission could not be confirmed.";
+				return { kind: "delivery_response", outcome: "outcome_unknown", code: "native_message_result_unknown", summary };
+			}
+		});
+		// A session can shut down while a queued callback is completing.
+		// Its retired child no longer needs a response; never write after close.
+		if (!this.closed) this.write({ ...receipt, id: frame.id, input_id: frame.input_id });
 	}
 
 	private write(frame: Frame): void {
@@ -281,9 +289,12 @@ export default function teamup(pi: ExtensionAPI) {
 		let membership = memberships.get(sessionID);
 		if (!membership) { membership = { generation: 0 }; memberships.set(sessionID, membership); }
 		const next = new TeamupConnection(pi, executable, ctx.cwd, sessionID, membership);
-		await next.start(sessionID);
+		await next.start(sessionID, ctx.isIdle() ? "idle" : "busy");
 		connection = next;
 	});
+
+	pi.on("agent_start", async () => { connection?.publishStatus("busy"); });
+	pi.on("agent_end", async () => { connection?.publishStatus("idle"); });
 
 	pi.on("session_shutdown", async () => {
 		const active = connection;
