@@ -2,6 +2,7 @@
 package claude
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -591,7 +592,7 @@ func (connector *Connector) boundedUnprojected(ctx context.Context, room Room, v
 	if err != nil {
 		return nil, nil, err
 	}
-	encoded, err := json.Marshal(value)
+	encoded, err := mcpJSON(value)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -725,10 +726,22 @@ var defaultProjectSettings = func(ctx context.Context) (settings.Settings, error
 	return runtime.ProjectSettings(ctx, "")
 }
 
-// mcpTextResultSize measures the encoded MCP tool result that carries text.
+// mcpTextResultSize measures the MCP tool result that carries text, encoded
+// as the MCP transport encodes it.
 func mcpTextResultSize(text string) (int, error) {
-	encoded, err := json.Marshal(&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
+	encoded, err := mcpJSON(&mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}})
 	return len(encoded), err
+}
+
+// mcpJSON encodes like the MCP transport: JSON without HTML escaping.
+func mcpJSON(value any) ([]byte, error) {
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(encoded.Bytes(), []byte("\n")), nil
 }
 
 func (connector *Connector) bind() (Room, error) {
