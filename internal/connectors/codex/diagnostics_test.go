@@ -11,15 +11,15 @@ func TestEvidenceReturnsExactIndependentProfile(t *testing.T) {
 	got := Evidence()
 	if got.AdapterID != AdapterID || got.AdapterVersion != AdapterVersion || got.SubjectNamespace != SubjectNamespace ||
 		got.Harness != "Codex CLI" || got.HarnessVersion != "0.153.4" || got.Platform != "linux/amd64" ||
-		got.Surface != "root conversations" || got.EvidenceStatus != "passing" || got.EvidenceDate != "2026-09-20" {
+		got.Surface != "root conversations with queued-only, content-free mailbox wake-ups" || got.EvidenceStatus != "historical native profile only; mailbox wake-up not live-verified" || got.EvidenceDate != "2026-09-20" {
 		t.Fatalf("unexpected evidence: %#v", got)
 	}
-	if len(got.NativeRoutes) != 1 || got.NativeRoutes[0].Route != QueueMethodID ||
-		got.NativeRoutes[0].SuccessBoundary != "Codex durably accepted one queued submission for this exact thread; model execution is not implied." {
+	if len(got.NativeRoutes) != 1 || got.NativeRoutes[0].Route != "codex/queue-wake" ||
+		got.NativeRoutes[0].SuccessBoundary != "A content-free wake-up is submitted to this thread's native queue. This queued-only route does not start an idle turn, and submission is not proof the agent read its inbox." {
 		t.Fatalf("unexpected native routes: %#v", got.NativeRoutes)
 	}
 	got.NativeRoutes[0].Route = "changed"
-	if fresh := Evidence(); fresh.NativeRoutes[0].Route != QueueMethodID {
+	if fresh := Evidence(); fresh.NativeRoutes[0].Route != QueueWakeRouteID {
 		t.Fatalf("Evidence returned shared route storage: %#v", fresh.NativeRoutes)
 	}
 }

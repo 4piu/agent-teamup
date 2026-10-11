@@ -22,7 +22,7 @@ const (
 	AdapterVersion    = "1"
 	SubjectNamespace  = "codex"
 	ManagedAdapterID  = "codex-app-server"
-	QueueMethodID     = "codex/queue-message"
+	QueueWakeRouteID  = "codex/queue-wake"
 	SteerMethodID     = "codex/steer"
 	StartTurnMethodID = "codex/start-turn"
 	threadIDMetaKey   = "threadId"

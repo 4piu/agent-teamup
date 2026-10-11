@@ -18,19 +18,19 @@ const (
 	InstallInvalid      InstallState = "invalid"
 )
 
-// QueueSuccessBoundary is the exact success claim advertised by this profile.
-const QueueSuccessBoundary = "Codex durably accepted one queued submission for this exact thread; model execution is not implied."
+// QueueWakeBoundary describes submission, not a mailbox acknowledgment.
+const QueueWakeBoundary = "A content-free wake-up is submitted to this thread's native queue. This queued-only route does not start an idle turn, and submission is not proof the agent read its inbox."
 
-// NativeRoute is one native delivery route recorded in the harness profile
+// NativeRoute is one native wake route recorded in the harness profile
 // evidence. It describes historical evidence, not a sender-selectable method.
 type NativeRoute struct {
 	Route           string `json:"route"`
 	SuccessBoundary string `json:"success_boundary"`
 }
 
-// ProfileEvidence describes the exact harness profile supported by this
-// adapter. It is static compatibility evidence, not a probe of an installed
-// harness executable.
+// ProfileEvidence describes the route and its evidence limits. Version and
+// date identify the historical native baseline, not a probe of the installed
+// executable or a qualification of the current mailbox route.
 type ProfileEvidence struct {
 	AdapterID        string        `json:"adapter_id"`
 	AdapterVersion   string        `json:"adapter_version"`
@@ -44,6 +44,12 @@ type ProfileEvidence struct {
 	NativeRoutes     []NativeRoute `json:"native_routes"`
 }
 
+// Decision: identify the current wake route without promoting historical
+// delivery evidence to a live mailbox result. Serves: truthful diagnostics.
+// Evidence: mailboxWakes and its model-free routing tests submit summaries;
+// the listed native version/date belong to the earlier queue profile.
+// Alternative: retain "passing" and a durable receipt claim, which would
+// describe removed behavior. Cost: live mailbox qualification stays explicit.
 var profileEvidence = ProfileEvidence{
 	AdapterID:        AdapterID,
 	AdapterVersion:   AdapterVersion,
@@ -51,16 +57,16 @@ var profileEvidence = ProfileEvidence{
 	Harness:          "Codex CLI",
 	HarnessVersion:   "0.153.4",
 	Platform:         "linux/amd64",
-	Surface:          "root conversations",
-	EvidenceStatus:   "passing",
+	Surface:          "root conversations with queued-only, content-free mailbox wake-ups",
+	EvidenceStatus:   "historical native profile only; mailbox wake-up not live-verified",
 	EvidenceDate:     "2026-09-20",
 	NativeRoutes: []NativeRoute{{
-		Route:           QueueMethodID,
-		SuccessBoundary: QueueSuccessBoundary,
+		Route:           QueueWakeRouteID,
+		SuccessBoundary: QueueWakeBoundary,
 	}},
 }
 
-// Evidence returns an independent copy of the exact supported profile.
+// Evidence returns an independent copy of the profile and its evidence limits.
 func Evidence() ProfileEvidence {
 	evidence := profileEvidence
 	evidence.NativeRoutes = append([]NativeRoute(nil), profileEvidence.NativeRoutes...)

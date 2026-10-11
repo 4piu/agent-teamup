@@ -114,6 +114,9 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 			expectedRoutes = 3
 		}
 		expectedStatus := "passing"
+		if connector.AdapterID == codex.AdapterID || connector.AdapterID == copilot.AdapterID {
+			expectedStatus = "historical native profile only; mailbox wake-up not live-verified"
+		}
 		if connector.AdapterID == teamupopencode.AdapterID {
 			expectedRoutes, expectedStatus = 2, "source-verified (model-free; no live wake-up run)"
 		}
@@ -138,9 +141,9 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		"teamup.claude/1: install installed",
 		"Claude Code 2.1.278 on linux/amd64", "Native route: claude/compatibility-submit —", "Native route: claude/queue-message —", "Native route: claude/session-message —",
 		"teamup.codex/1: install installed",
-		"Codex CLI 0.153.4 on linux/amd64", "Native route: codex/queue-message —",
+		"Codex CLI 0.153.4 on linux/amd64", "Native route: codex/queue-wake —",
 		"teamup.copilot/1: install installed",
-		"GitHub Copilot CLI 1.0.86 on linux/amd64", "Native route: copilot/enqueue-message —",
+		"GitHub Copilot CLI 1.0.86 on linux/amd64", "Native route: copilot/enqueue-wake —",
 		"teamup.opencode/1: install installed",
 		"OpenCode 2.0.22 on linux/amd64", "persistent root-session project plugin",
 		"Native route: opencode/queue-wake —", "Native route: opencode/steer-wake —",

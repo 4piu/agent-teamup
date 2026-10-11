@@ -22,10 +22,10 @@ import (
 )
 
 const (
-	AdapterID        = "teamup.copilot"
-	AdapterVersion   = "1"
-	SubjectNamespace = "copilot"
-	EnqueueMethodID  = "copilot/enqueue-message"
+	AdapterID          = "teamup.copilot"
+	AdapterVersion     = "1"
+	SubjectNamespace   = "copilot"
+	EnqueueWakeRouteID = "copilot/enqueue-wake"
 
 	BridgeProtocolVersion = 1
 	// The bridge carries whole model-facing results, so its frames are sized
