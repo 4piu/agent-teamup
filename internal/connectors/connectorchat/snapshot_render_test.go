@@ -254,3 +254,28 @@ func TestRenderSnapshotEmptyAndInvalidSource(t *testing.T) {
 		t.Fatal("accepted duplicate member")
 	}
 }
+
+// Agents get a compact runtime summary: model, context percent, limit windows
+// and branch with their times; full items stay in the API.
+func TestCompactRuntimeSummary(t *testing.T) {
+	at := "2026-10-11T23:00:00Z"
+	summary := compactRuntime(map[string]any{
+		"model":   map[string]any{"id": "gpt-x", "effort": "high", "observed_at": at, "source": "s", "historical": false},
+		"context": map[string]any{"used_tokens": float64(103360), "window_tokens": float64(258400), "observed_at": at, "source": "s", "historical": false},
+		"limits":  []any{map[string]any{"bucket_id": "codex", "slot": "primary", "kind": "weekly", "window_minutes": float64(10080), "used_percent": float64(87), "resets_at": at, "observed_at": at, "source": "s", "historical": true}},
+		"cwd":     map[string]any{"path": "/secret/work", "observed_at": at, "source": "s", "historical": false},
+		"branch":  map[string]any{"name": "main", "observed_at": at, "source": "s", "historical": false},
+		"credits": map[string]any{"balance": "0", "observed_at": at, "source": "s", "historical": false},
+	})
+	context, _ := summary["context"].(map[string]any)
+	limits, _ := summary["limits"].([]any)
+	window, _ := limits[0].(map[string]any)
+	if summary["model"].(map[string]any)["id"] != "gpt-x" || context["percent"] != float64(40) || window["kind"] != "weekly" ||
+		window["historical"] != true || window["bucket_id"] != nil || summary["branch"].(map[string]any)["name"] != "main" ||
+		summary["cwd"] != nil || summary["credits"] != nil {
+		t.Fatalf("summary = %v", summary)
+	}
+	if compactRuntime(nil) != nil || compactRuntime(map[string]any{}) != nil {
+		t.Fatal("an empty runtime produced a summary")
+	}
+}

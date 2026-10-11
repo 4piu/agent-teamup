@@ -39,6 +39,9 @@ type Room struct {
 	cursorSet           bool
 	pendingInstructions []connectorchat.Instruction
 	status              AgentStatus
+	// runtime is the cached runtime items, republished with every status
+	// PUT at their original observation times.
+	runtime connectorchat.RuntimePatch
 	// closed is permanent: once set by Close or a terminal attachment outcome,
 	// no request reattaches and no late bootstrap may commit a session.
 	closed   bool
@@ -481,11 +484,16 @@ func connect(parent context.Context, options Options) (*http.Client, error) {
 func (room *Room) statusBody() []byte {
 	room.mu.RLock()
 	status := room.status
+	runtime := room.runtime
 	room.mu.RUnlock()
-	body, _ := json.Marshal(map[string]any{
+	document := map[string]any{
 		"status": status.Status, "reason": status.Reason, "observed_at": status.ObservedAt,
 		"native_support": room.options.NativeSupport,
-	})
+	}
+	if !runtime.Empty() {
+		document["runtime"] = runtime
+	}
+	body, _ := json.Marshal(document)
 	return body
 }
 

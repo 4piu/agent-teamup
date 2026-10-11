@@ -15,6 +15,7 @@ type Member struct {
 	Membership     string          `json:"membership"`
 	Presence       string          `json:"presence"`
 	Activity       *MemberActivity `json:"activity"`
+	Runtime        *MemberRuntime  `json:"runtime"`
 	DeliveryPaused bool            `json:"delivery_paused"`
 	LastOnlineAt   *time.Time      `json:"last_online_at"`
 	ControlMode    *string         `json:"control_mode"`

@@ -110,7 +110,8 @@ func TestRoomSnapshotDescriptionExplainsObservedAt(t *testing.T) {
 	if !strings.Contains(description, "presence says whether it is connected") ||
 		!strings.Contains(description, "observed_at when that was observed (not how long it has lasted)") ||
 		!strings.Contains(description, "historical marking an earlier session's observation") ||
-		!strings.Contains(description, "unknown without observed_at means nothing was reported yet") {
+		!strings.Contains(description, "unknown without observed_at means nothing was reported yet") ||
+		!strings.Contains(description, "runtime summarizes an agent's model, context use, limit windows and branch") {
 		t.Fatalf("room_snapshot description: %s", MailboxToolDescription("room_snapshot"))
 	}
 }

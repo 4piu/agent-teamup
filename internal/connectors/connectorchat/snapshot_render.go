@@ -2,7 +2,9 @@ package connectorchat
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"math"
 	"sort"
 
 	"github.com/4piu/agent-teamup/internal/identity"
@@ -156,6 +158,9 @@ func snapshotUnits(snapshot map[string]any, cursor *SnapshotCursor) ([]snapshotU
 			continue
 		}
 		document := snapshotFields(member, []string{"id", "kind", "display_name", "description", "membership", "presence", "activity", "delivery_paused", "last_online_at", "control_mode", "profile", "revision", "authority_epoch", "created_at", "updated_at", "dismissed_at"})
+		if runtime := compactRuntime(member["runtime"]); runtime != nil {
+			document["runtime"] = runtime
+		}
 		units = append(units, snapshotUnit{kind: "member", id: id, document: document})
 	}
 	previous = ""
@@ -263,4 +268,68 @@ func ExecuteMailboxSnapshotTool(ctx context.Context, room MailboxSnapshotRoom, r
 		return RenderedMailbox{}, err
 	}
 	return RenderSnapshotPage(document, query, p)
+}
+
+// compactRuntime summarizes a member's runtime items for agents: model and
+// effort, context use, each limit window and the branch, each with its
+// observation time and historical flag. The full items (cwd, bucket IDs,
+// plan, credits, sources) stay in the API. It returns nil when nothing is
+// retained.
+func compactRuntime(raw any) map[string]any {
+	runtime, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	stamp := func(item map[string]any, fields ...string) map[string]any {
+		value := map[string]any{"observed_at": item["observed_at"], "historical": item["historical"]}
+		for _, field := range fields {
+			if item[field] != nil {
+				value[field] = item[field]
+			}
+		}
+		return value
+	}
+	summary := map[string]any{}
+	if model, ok := runtime["model"].(map[string]any); ok {
+		summary["model"] = stamp(model, "id", "effort")
+	}
+	if context, ok := runtime["context"].(map[string]any); ok {
+		value := stamp(context)
+		used, usedOK := number(context["used_tokens"])
+		window, windowOK := number(context["window_tokens"])
+		if usedOK && windowOK && window > 0 {
+			value["percent"] = math.Round(used / window * 100)
+		} else if usedOK {
+			value["used_tokens"] = context["used_tokens"]
+		}
+		summary["context"] = value
+	}
+	if windows, ok := runtime["limits"].([]any); ok && len(windows) > 0 {
+		compact := make([]any, 0, len(windows))
+		for _, raw := range windows {
+			if window, ok := raw.(map[string]any); ok {
+				compact = append(compact, stamp(window, "kind", "used_percent", "resets_at"))
+			}
+		}
+		summary["limits"] = compact
+	}
+	if branch, ok := runtime["branch"].(map[string]any); ok {
+		summary["branch"] = stamp(branch, "name")
+	}
+	if len(summary) == 0 {
+		return nil
+	}
+	return summary
+}
+
+// number reads a JSON number decoded as float64 or json.Number.
+func number(value any) (float64, bool) {
+	switch typed := value.(type) {
+	case float64:
+		return typed, true
+	case json.Number:
+		parsed, err := typed.Float64()
+		return parsed, err == nil
+	}
+	return 0, false
 }

@@ -1,0 +1,68 @@
+package localroom
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+)
+
+// maxStatusRequestBytes is the published per-request body limit of
+// PUT /v1/session/agent-status (x-teamup-max-request-bytes).
+const maxStatusRequestBytes = 64 << 10
+
+// ErrRuntimeBudget refuses a runtime patch whose merged cache would not fit
+// the status request beside the largest legal activity. The cache is
+// unchanged.
+var ErrRuntimeBudget = errors.New("runtime items do not fit the agent status request")
+
+// runtimeBudget is what the runtime cache may take of the status request:
+// the request limit minus the largest activity publication this room can
+// send, so activity always keeps publishing.
+//
+// Decision: reserve the derived maximum activity envelope. Serves: an
+// activity update never fails because runtime filled the request. Evidence:
+// a nearly full cache plus a later maximal reason would exceed the limit.
+// Alternative: refuse the later activity. Cost: unused space in most bodies.
+var runtimeBudget = maxStatusRequestBytes - maxActivityBytes()
+
+func maxActivityBytes() int {
+	retry := time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.FixedZone("", -(23*3600+59*60)))
+	// Control characters are the worst case for JSON escaping (\u0001).
+	reason := &connectorchat.Reason{Code: strings.Repeat("x", 64), Summary: strings.Repeat("\x01", 1024), RetryAt: &retry}
+	body, _ := json.Marshal(map[string]any{
+		"status": "unavailable", "reason": reason, "observed_at": &retry,
+		"native_support": connectorchat.NativeSupport{Start: true, Queue: true, Steer: true, Interrupt: true},
+		"runtime":        json.RawMessage("{}"),
+	})
+	return len(body)
+}
+
+// UpdateRuntime validates a producer's patch, merges each item into the
+// room's cache (strictly later observations replace cached ones) and, when
+// anything changed, publishes activity and the whole cache. A validation
+// error or ErrRuntimeBudget leaves the cache unchanged. Once accepted, items
+// stay cached even if the publication fails, so heartbeats retry them.
+func (room *Room) UpdateRuntime(ctx context.Context, patch connectorchat.RuntimePatch) error {
+	if err := patch.Validate(); err != nil {
+		return err
+	}
+	patch = patch.Clone()
+	room.mu.Lock()
+	merged, changed := room.runtime.Merge(patch)
+	if !changed {
+		room.mu.Unlock()
+		return nil
+	}
+	encoded, err := json.Marshal(merged)
+	if err != nil || len(encoded) > runtimeBudget {
+		room.mu.Unlock()
+		return errors.Join(ErrRuntimeBudget, err)
+	}
+	room.runtime = merged
+	room.mu.Unlock()
+	return room.putStatus(connectorchat.Passive(ctx))
+}
