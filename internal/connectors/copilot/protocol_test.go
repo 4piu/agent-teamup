@@ -17,7 +17,7 @@ import (
 const testCopilotSession = "db75235b-866a-4541-b93a-2858b8306a24"
 
 func TestRetiredReplyReturnsReinstallErrorWithoutRoomUse(t *testing.T) {
-	response := handleBridgeRequest(context.Background(), nil, &bridgeState{}, Frame{Version: 1, Kind: "request", ID: "retired", Method: "chat.reply", Payload: json.RawMessage(`{}`)})
+	response := handleBridgeRequest(context.Background(), nil, Frame{Version: 1, Kind: "request", ID: "retired", Method: "chat.reply", Payload: json.RawMessage(`{}`)})
 	if response.Error == nil || response.Error.Code != "unsupported_method" || !strings.Contains(response.Error.Message, "reinstall") || response.ID != "retired" {
 		t.Fatalf("retired method response = %+v", response)
 	}
@@ -223,11 +223,10 @@ func TestRunBridgeRejectsNonParentLauncher(t *testing.T) {
 }
 
 func TestBridgePingRequiresEmptyPayload(t *testing.T) {
-	state := &bridgeState{}
-	if _, err := dispatchBridgeRequest(context.Background(), nil, state, "bridge.ping", json.RawMessage(`{"unexpected":true}`)); err == nil {
+	if _, err := dispatchBridgeRequest(context.Background(), nil, "bridge.ping", json.RawMessage(`{"unexpected":true}`)); err == nil {
 		t.Fatal("bridge ping accepted an unexpected payload field")
 	}
-	result, err := dispatchBridgeRequest(context.Background(), nil, state, "bridge.ping", json.RawMessage(`{}`))
+	result, err := dispatchBridgeRequest(context.Background(), nil, "bridge.ping", json.RawMessage(`{}`))
 	if err != nil || result == nil {
 		t.Fatalf("empty bridge ping = %#v, %v", result, err)
 	}

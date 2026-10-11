@@ -21,6 +21,7 @@ type bridgeOwner struct {
 	hello               Hello
 	pins                *connectorchat.PinOwner
 	onPin               func(connectorchat.PinnedMember, bool) error
+	onWake              func(string)
 	gate                chan struct{}
 	closed              bool
 	active              *bridgeAttachment
@@ -40,7 +41,7 @@ type bridgeOwner struct {
 
 type bridgeAttachment struct {
 	room       *copilotRoom
-	state      *bridgeState
+	wakesDone  chan struct{}
 	operations sync.WaitGroup
 	stop       chan struct{}
 	watchDone  chan struct{}
@@ -175,7 +176,7 @@ func (o *bridgeOwner) attachLocked(ctx context.Context) (*bridgeAttachment, erro
 	if room == nil {
 		return nil, errors.New("Copilot factory returned no attachment")
 	}
-	a := &bridgeAttachment{room: room, state: newBridgeState(), stop: make(chan struct{}), watchDone: make(chan struct{}), done: make(chan struct{})}
+	a := &bridgeAttachment{room: room, wakesDone: make(chan struct{}), stop: make(chan struct{}), watchDone: make(chan struct{}), done: make(chan struct{})}
 	o.mu.Lock()
 	value := room.Attachment()
 	invalid := o.closed || ctx.Err() != nil || o.ctx.Err() != nil || value.NativeSubject != o.hello.SessionID || room.closedErr() != nil
@@ -186,6 +187,7 @@ func (o *bridgeOwner) attachLocked(ctx context.Context) (*bridgeAttachment, erro
 			o.refusalUntil = time.Now().Add(30 * time.Second)
 		}
 		close(a.watchDone)
+		close(a.wakesDone)
 		o.retired = append(o.retired, a)
 		close(a.stop)
 		go o.finishRetirement(a)
@@ -208,8 +210,27 @@ func (o *bridgeOwner) attachLocked(ctx context.Context) (*bridgeAttachment, erro
 			o.mu.Unlock()
 		}
 	}()
+	go func() {
+		defer close(a.wakesDone)
+		o.runWakes(room)
+	}()
 	o.mu.Unlock()
 	return a, nil
+}
+
+// runWakes passes each mailbox wake-up of the attachment's current session to
+// the extension, which enqueues it natively. It ends when the room closes.
+func (o *bridgeOwner) runWakes(room *copilotRoom) {
+	ctx := connectorchat.Passive(o.ctx)
+	for {
+		wake, err := room.NextMailboxWake(ctx)
+		if err != nil {
+			return
+		}
+		if room.IsCurrentSession(wake.Generation) && o.onWake != nil {
+			o.onWake(connectorchat.FormatMailboxSummary(wake.MailboxSummary))
+		}
+	}
 }
 
 func isEnrollmentRefusal(err error) bool {
@@ -236,16 +257,8 @@ func (o *bridgeOwner) retireLocked(a *bridgeAttachment) {
 }
 
 func (o *bridgeOwner) finishRetirement(a *bridgeAttachment) {
-	o.mu.Lock()
-	shutdown := o.closed
-	o.mu.Unlock()
-	if shutdown {
-		// This retirement is the sole settlement owner. Close waits on done
-		// within its own context; it must never block on a synchronous Once
-		// behind someone else's network request.
-		a.state.settle(a.room)
-	}
 	a.err = a.room.Close(context.Background())
+	<-a.wakesDone
 	a.operations.Wait()
 	<-a.watchDone
 	close(a.done)
@@ -327,7 +340,7 @@ func (o *bridgeOwner) join(ctx context.Context, payload json.RawMessage) (any, e
 			value["access"] = "push"
 			value["presence_scope"] = "extension_instance"
 		} else {
-			err = errors.New("previous Copilot native delivery or attachment is still stopping")
+			err = errors.New("previous Copilot attachment is still stopping")
 		}
 	}
 	if err != nil {
@@ -336,74 +349,17 @@ func (o *bridgeOwner) join(ctx context.Context, payload json.RawMessage) (any, e
 	return value, nil
 }
 
-// Native completion is independent of core proof/room cleanup. A validated
-// finish settles the old invocation even if its revoked handle cannot record.
+// nativeReadyLocked: every retired attachment has stopped its wake-ups and
+// closed its room.
 func (o *bridgeOwner) nativeReadyLocked() bool {
-	if a := o.active; a != nil {
-		a.state.mu.Lock()
-		oldPending := a.state.effectStarted && !a.state.locallySettled && a.state.active != nil && a.state.active.Session != a.room.SessionGeneration()
-		a.state.mu.Unlock()
-		if oldPending {
-			return false
-		}
-	}
 	for _, a := range o.retired {
 		select {
 		case <-a.done:
 		default:
 			return false
 		}
-		if a.state.nativePending() {
-			return false
-		}
 	}
 	return true
-}
-
-func (o *bridgeOwner) delivery(ctx context.Context, method string, payload json.RawMessage) (any, error) {
-	if method == "delivery.claim" {
-		if err := requireEmptyPayload(payload); err != nil {
-			return nil, err
-		}
-	}
-	if method == "delivery.finish" {
-		var input nativeFinishInput
-		if err := DecodePayload(payload, &input); err != nil {
-			return nil, err
-		}
-		o.mu.Lock()
-		var a *bridgeAttachment
-		if o.active != nil && o.active.state.generation == input.Generation {
-			a = o.active
-		}
-		for _, old := range o.retired {
-			if old.state.generation == input.Generation {
-				a = old
-				break
-			}
-		}
-		o.mu.Unlock()
-		if a == nil {
-			return nil, errors.New("stale Copilot delivery generation")
-		}
-		if err := a.state.finish(ctx, a.room, input); err != nil {
-			return nil, err
-		}
-		return map[string]any{"recorded": true}, nil
-	}
-	o.mu.Lock()
-	a := o.active
-	if a == nil || a.room.closedErr() != nil || !o.nativeReadyLocked() {
-		o.mu.Unlock()
-		if method == "delivery.claim" {
-			return map[string]any{"input": nil}, nil
-		}
-		return nil, errors.New("Copilot attachment is not ready for native input")
-	}
-	a.operations.Add(1)
-	o.mu.Unlock()
-	defer a.operations.Done()
-	return dispatchBridgeOperation(ctx, a.room, a.state, method, payload)
 }
 
 func (o *bridgeOwner) dispatch(parent context.Context, method string, payload json.RawMessage) (any, error) {
@@ -429,8 +385,6 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 			o.decorate(value, false)
 		}
 		return value, err
-	case "delivery.claim", "delivery.effect_started", "delivery.finish":
-		return o.delivery(ctx, method, payload)
 	case "chat.instruction_updates":
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err
@@ -467,10 +421,10 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 			return map[string]any{"recorded": false}, nil
 		}
 		defer a.operations.Done()
-		return dispatchBridgeOperation(ctx, a.room, a.state, method, payload)
+		return dispatchBridgeOperation(ctx, a.room, method, payload)
 	}
 	switch method {
-	case "chat.status", "chat.instructions", "chat.snapshot", "chat.history", "chat.inbox", "chat.send_budget", "chat.send", "chat.acknowledge", "chat.leave":
+	case "chat.status", "chat.instructions", "chat.snapshot", "chat.history", "chat.inbox", "chat.send", "chat.acknowledge", "chat.leave":
 	default:
 		return nil, connectorchat.ErrUnsupportedToolMethod
 	}
@@ -510,16 +464,14 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 		o.mu.Unlock()
 		return result, nil
 	}
-	value, err := dispatchBridgeOperation(ctx, a.room, a.state, method, payload)
+	value, err := dispatchBridgeOperation(ctx, a.room, method, payload)
 	if err == nil {
 		o.mu.Lock()
 		if o.active == a {
 			o.syncInstructionsLocked(a.room.Attachment().Instructions)
 		}
 		o.mu.Unlock()
-		if method != "chat.send_budget" {
-			o.decorate(value, true)
-		}
+		o.decorate(value, true)
 	}
 	return value, err
 }

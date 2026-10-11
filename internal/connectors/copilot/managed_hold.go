@@ -12,7 +12,7 @@ import (
 const PromptMethodID = "copilot/execute-prompt"
 
 // RunManagedHold keeps the exact managed Copilot member present, executes
-// bounded tool calls, and relays terminal ACP-prompt deliveries over one
+// bounded tool calls, and relays mailbox wake-ups as ACP prompts over one
 // private multiplexed stdio stream, through the shared hold.
 func RunManagedHold(ctx context.Context, input io.Reader, output io.Writer, sessionID string) error {
 	return hold.RunManagedHoldProfile(ctx, input, output, sessionID, managedBootstrapProfile(), PromptMethodID)

@@ -13,7 +13,6 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/project"
-	"github.com/google/uuid"
 )
 
 const (
@@ -27,7 +26,7 @@ type attachment = connectorchat.Attachment
 // copilotRoom adds only Copilot's own behaviour to the shared session engine:
 // the bound project root and its room check, native status with its
 // freshness decay, size-gated instruction presentation, and the bridge's
-// delivery claim and finish. Lease, pin, epoch, generation, reconnect,
+// mailbox wake-ups. Lease, pin, epoch, generation, reconnect,
 // dormant recovery, events and cleanup have one owner: localroom.Room.
 type copilotRoom struct {
 	*localroom.Room
@@ -297,139 +296,8 @@ func (room *copilotRoom) presentInstructions(ctx context.Context) (attachment, e
 	return value, nil
 }
 
-// Delivery: the bridge claims one input at a time on the session that claimed
-// it, through the shared room's generation-pinned input transport.
-
 type historyInput = connectorchat.HistoryRequest
 type sendInput = connectorchat.SendRequest
-
-type claimedDelivery struct {
-	Input     connectorchat.DeliveryInput
-	Session   uint64
-	Prompt    string
-	StartKey  string
-	Start     connectorchat.StartInputRequest
-	Attempts  int
-	Transport connectorchat.InputTransport
-}
-
-// inputTransport is the shared room's transport pinned to the current
-// session, with Copilot's per-call deadline.
-func (room *copilotRoom) inputTransport() connectorchat.InputTransport {
-	return boundedInputTransport{room.InputTransport()}
-}
-
-// claimDelivery retains its key and originating transport across lost start
-// and page replies. It never reattaches to recover native invocation permission.
-func (room *copilotRoom) claimDelivery(ctx context.Context, claimed *claimedDelivery) (bool, error) {
-	if claimed.Input.ID == "" {
-		if claimed.Start.Kind == "" {
-			if room.SessionGeneration() != claimed.Session {
-				return false, errors.New("originating Copilot logical session retired; input must not be repeated")
-			}
-			pending, err := room.PendingDeliveries(connectorchat.Passive(ctx), room.Attachment().MemberID, 100)
-			if err != nil {
-				return false, err
-			}
-			if room.SessionGeneration() != claimed.Session {
-				return false, errors.New("originating Copilot logical session retired; input must not be repeated")
-			}
-			if len(pending) == 0 {
-				return false, nil
-			}
-			candidate := pending[0]
-			claimed.Start = connectorchat.StartInputRequest{Kind: "live", DeliveryID: candidate.ID, ExpectedRevision: candidate.Revision}
-		}
-		claimed.Attempts++
-		started, err := claimed.Transport.StartInput(ctx, claimed.StartKey, claimed.Start)
-		var rejection connectorchat.ResponseError
-		if errors.As(err, &rejection) && claimed.Start.Kind == "live" && (rejection.APIErrorCode() == "input_not_ready" || rejection.APIErrorCode() == "revision_conflict" || rejection.APIErrorCode() == "delivery_already_started") {
-			claimed.StartKey = "copilot-backlog-" + uuid.NewString()
-			claimed.Start = connectorchat.StartInputRequest{Kind: "backlog"}
-			claimed.Attempts = 1
-			started, err = claimed.Transport.StartInput(ctx, claimed.StartKey, claimed.Start)
-		}
-		if err != nil {
-			return false, err
-		}
-		if started.Input == nil {
-			return false, nil
-		}
-		claimed.Input = *started.Input
-		if claimed.Input.State == "finished" {
-			return false, nil
-		}
-		if started.IdempotencyReplayed && claimed.Attempts == 1 {
-			return false, errors.New("Copilot invocation ledger was lost; retire the logical session rather than repeat native input")
-		}
-	}
-	if claimed.Input.State != "executing" {
-		return false, errors.New("Copilot input is not executable")
-	}
-	if claimed.Prompt == "" {
-		messages, err := connectorchat.ReadInputMessages(ctx, claimed.Transport, claimed.Input)
-		if err != nil {
-			return false, err
-		}
-		claimed.Prompt, err = connectorchat.RenderDeliveryInput(claimed.Input, messages)
-		if err != nil {
-			return false, err
-		}
-	}
-	return true, nil
-}
-
-type nativeDeliveryOutcome struct {
-	state, code, summary, nativeMessageID string
-}
-
-func (room *copilotRoom) finishDelivery(ctx context.Context, claimed *claimedDelivery, outcome nativeDeliveryOutcome) error {
-	if claimed == nil || claimed.Input.ID == "" {
-		return errors.New("Copilot native input is not active")
-	}
-	proof := connectorchat.FinishInputRequest{ExpectedRevision: claimed.Input.Revision, Outcome: outcome.state}
-	switch outcome.state {
-	case "succeeded":
-		proof.Boundary = "native_queue"
-		proof.NativeCorrelation = &outcome.nativeMessageID
-		if claimed.Input.Priority == "priority" {
-			proof.PriorityResult = &connectorchat.PriorityResult{Action: "none", Outcome: "not_attempted", Reason: &connectorchat.Reason{Code: "priority_queue_only", Summary: "Copilot accepted the message in its native queue; receiver-context steering was not attempted."}}
-		}
-	case "failed", "deferred":
-		proof.Boundary = "no_input_effect"
-		proof.Reason = &connectorchat.Reason{Code: outcome.code, Summary: outcome.summary}
-	default:
-		proof.Boundary = "unknown"
-		proof.Reason = &connectorchat.Reason{Code: outcome.code, Summary: outcome.summary}
-	}
-	result, err := claimed.Transport.FinishInput(ctx, claimed.Input.ID, proof)
-	if err == nil && (result.Input.ID != claimed.Input.ID || result.Input.State != "finished" || result.Input.Receipt == nil) {
-		return errors.New("Copilot native input completion acknowledgement is incomplete")
-	}
-	return err
-}
-
-// boundedInputTransport keeps Copilot's per-call input deadline on the shared
-// generation-pinned transport.
-type boundedInputTransport struct{ connectorchat.InputTransport }
-
-func (transport boundedInputTransport) StartInput(ctx context.Context, key string, input connectorchat.StartInputRequest) (connectorchat.StartedInput, error) {
-	ctx, cancel := context.WithTimeout(ctx, roomRequestTimeout)
-	defer cancel()
-	return transport.InputTransport.StartInput(ctx, key, input)
-}
-
-func (transport boundedInputTransport) InputMessages(ctx context.Context, id string, after int64, limit int) (connectorchat.InputMessagePage, error) {
-	ctx, cancel := context.WithTimeout(ctx, roomRequestTimeout)
-	defer cancel()
-	return transport.InputTransport.InputMessages(ctx, id, after, limit)
-}
-
-func (transport boundedInputTransport) FinishInput(ctx context.Context, id string, input connectorchat.FinishInputRequest) (connectorchat.FinishedInput, error) {
-	ctx, cancel := context.WithTimeout(ctx, roomRequestTimeout)
-	defer cancel()
-	return transport.InputTransport.FinishInput(ctx, id, input)
-}
 
 // Chat: Copilot keeps its own input validation and messages, then uses the
 // shared room for the request.
@@ -479,20 +347,6 @@ func (room *copilotRoom) send(ctx context.Context, input sendInput) (map[string]
 	}
 	response["idempotency_key"] = input.IdempotencyKey
 	return response, nil
-}
-
-// sendWaitBudget reads routing configuration without presenting or consuming
-// the pending instructions meant for the actual tool result.
-func (room *copilotRoom) sendWaitBudget(ctx context.Context) (int64, error) {
-	snapshot, err := room.snapshot(ctx)
-	if err != nil {
-		return 0, err
-	}
-	budget, ok := interfaceInt64(snapshot["send_wait_timeout_ms"])
-	if !ok || budget <= 0 || budget > int64((time.Duration(1<<63-1)-roomRequestTimeout)/time.Millisecond) {
-		return 0, errors.New("invalid room send wait timeout")
-	}
-	return budget, nil
 }
 
 func (room *copilotRoom) acknowledge(ctx context.Context, through int64) (map[string]any, error) {

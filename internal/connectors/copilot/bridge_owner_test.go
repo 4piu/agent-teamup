@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -71,7 +70,7 @@ func TestCopilotBridgeUnenrolledStartupAndPrivateCallsAreQuiet(t *testing.T) {
 	o.start()
 	ownerAwait(t, entered)
 	for i := 0; i < 3; i++ {
-		for _, method := range []string{"bridge.ping", "chat.onboard", "chat.instruction_updates", "delivery.claim"} {
+		for _, method := range []string{"bridge.ping", "chat.onboard", "chat.instruction_updates"} {
 			ownerCall(t, o, method, json.RawMessage(`{}`))
 		}
 		value := ownerCall(t, o, "session.signal", json.RawMessage(`{"kind":"idle"}`)).(map[string]any)
@@ -86,8 +85,8 @@ func TestCopilotBridgeUnenrolledStartupAndPrivateCallsAreQuiet(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("quiet calls made %d setups", calls.Load())
 	}
-	if _, err := o.dispatch(context.Background(), "delivery.claim", json.RawMessage(`{"unexpected":true}`)); err == nil {
-		t.Fatal("unattached poll accepted a malformed payload")
+	if _, err := o.dispatch(context.Background(), "chat.onboard", json.RawMessage(`{"unexpected":true}`)); err == nil {
+		t.Fatal("unattached onboarding accepted a malformed payload")
 	}
 	o.mu.Lock()
 	o.refusalUntil = time.Now().Add(-time.Second)
@@ -296,7 +295,7 @@ func TestCopilotBridgeOwnerPresentationRetainsContextOnFailuresAndOverflow(t *te
 			wire.mu.Lock()
 			wire.failSend = false
 			wire.mu.Unlock()
-			for _, private := range []string{"chat.instruction_updates", "chat.send_budget"} {
+			for _, private := range []string{"chat.instruction_updates"} {
 				ownerCall(t, o, private, json.RawMessage(`{}`))
 			}
 			if got := decodedInstructionUpdates(t, ownerCall(t, o, first, instructionPayload(first))); !reflect.DeepEqual(got, initial) {
@@ -322,111 +321,36 @@ func TestCopilotBridgeOwnerPresentationRetainsContextOnFailuresAndOverflow(t *te
 	}
 }
 
-func TestCopilotBridgeJoinDoesNotWaitForAnOldSDKInvocation(t *testing.T) {
+// The attachment passes each wake-up of its current session to the
+// extension as the unread summary, and stops with its room.
+func TestCopilotBridgePassesWakeUpsAsTheUnreadSummary(t *testing.T) {
 	o := ownerFixture(t)
-	oldWire := &deliveryTransport{finishStatus: http.StatusServiceUnavailable}
-	old := newTransportRoomWithLifetime(t, o.ctx, oldWire, sharedRoomOptions{})
-	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return old, nil }
-	ownerCall(t, o, "delivery.claim", json.RawMessage(`{}`)) // unattached: quiet
-	a, err := o.borrow(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.operations.Done()
-	claim := ownerCall(t, o, "delivery.claim", json.RawMessage(`{}`)).(map[string]any)
-	if claim["input"] == nil {
-		t.Fatal("no native claim")
-	}
-	input := a.state.active.Input.ID
-	begin, _ := json.Marshal(map[string]any{"generation": a.state.generation, "input_id": input})
-	ownerCall(t, o, "delivery.effect_started", begin)
-	dismissRoom(t, old)
-	o.mu.Lock()
-	if o.active == a {
-		o.retireLocked(a)
-	}
-	o.mu.Unlock()
-	ownerAwait(t, a.done)
-	// A repeated start after fencing must not erase the pending SDK invocation.
-	if err := a.state.beginEffect(old, a.state.generation, input); err == nil || !a.state.nativePending() {
-		t.Fatal("late start erased native drain")
-	}
-	fresh, freshContext, _ := ownerRoom(t, o.ctx)
-	freshNative := &deliveryTransport{}
-	setRoomTransport(t, fresh, ownerRoundTrip(func(req *http.Request) (*http.Response, error) {
-		if req.URL.Path == "/v1/deliveries" || strings.Contains(req.URL.Path, "delivery-inputs") {
-			return freshNative.RoundTrip(req)
-		}
-		return freshContext.RoundTrip(req)
-	}))
-	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return fresh, nil }
-	o.enroll = func(context.Context, string) (localroom.JoinResult, error) {
-		return localroom.JoinResult{Outcome: localroom.JoinEnrolled, MemberID: "mem_00000000000000000000000008", AuthorityEpoch: 1}, nil
-	}
-	joined := ownerCall(t, o, "chat.join", json.RawMessage(`{"idempotency_key":"J2"}`)).(map[string]any)
-	if joined["outcome"] != "joined_offline" {
-		t.Fatalf("join during native drain: %#v", joined)
-	}
-	if v := ownerCall(t, o, "delivery.claim", json.RawMessage(`{}`)).(map[string]any); v["input"] != nil {
-		t.Fatal("native overlap")
-	}
-	bad, _ := json.Marshal(nativeFinishInput{Generation: a.state.generation, InputID: input, Outcome: "failed"})
-	if _, err := o.dispatch(context.Background(), "delivery.finish", bad); err == nil || !a.state.nativePending() {
-		t.Fatal("invalid finish released native drain")
-	}
-	good, _ := json.Marshal(nativeFinishInput{Generation: a.state.generation, InputID: input, Outcome: "succeeded", NativeMessageID: "native-old"})
-	if _, err := o.dispatch(context.Background(), "delivery.finish", good); err == nil {
-		t.Fatal("revoked core proof falsely succeeded")
-	}
-	o.mu.Lock()
-	ready := o.nativeReadyLocked()
-	o.mu.Unlock()
-	if !ready || a.state.nativePending() {
-		t.Fatal("valid SDK settlement did not release local drain despite proof failure")
-	}
-	newClaim := ownerCall(t, o, "delivery.claim", json.RawMessage(`{}`)).(map[string]any)
-	if newClaim["input"] == nil {
-		t.Fatal("next existing poll did not resume push after settlement")
-	}
-	oldWire.mu.Lock()
-	calls := oldWire.finishCalls
-	oldWire.mu.Unlock()
-	// The dismissed room sends no proof at all; nothing is replayed.
-	if calls != 0 {
-		t.Fatalf("proof writes=%d; native effect must not replay", calls)
-	}
-}
-
-func TestCopilotBridgeLeaseReplacementWithholdsPushUntilSDKSettlement(t *testing.T) {
-	o := ownerFixture(t)
-	r := newTransportRoomWithLifetime(t, o.ctx, &deliveryTransport{}, sharedRoomOptions{})
+	prompts := make(chan string, 4)
+	o.onWake = func(prompt string) { prompts <- prompt }
+	r, _, _ := ownerRoom(t, o.ctx)
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
 	a, err := o.borrow(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.operations.Done()
-	ownerCall(t, o, "delivery.claim", json.RawMessage(`{}`))
-	input := a.state.active.Input.ID
-	if err := a.state.beginEffect(r, a.state.generation, input); err != nil {
-		t.Fatal(err)
-	}
-	replaceSession(t, r)
-	o.mu.Lock()
-	ready := o.nativeReadyLocked()
-	o.mu.Unlock()
-	if ready {
-		t.Fatal("a replacement lease advertised push with the old SDK promise pending")
-	}
-	_, err = o.dispatch(context.Background(), "delivery.finish", json.RawMessage(fmt.Sprintf(`{"generation":%q,"input_id":%q,"outcome":"outcome_unknown"}`, a.state.generation, input)))
-	if err == nil {
-		t.Fatal("old lease proof falsely recorded")
+	fixtureOf(t, r).sendWake(t, r.Attachment().MemberID, "normal", "Alice")
+	select {
+	case prompt := <-prompts:
+		if !strings.Contains(prompt, "1 unread") || !strings.Contains(prompt, "Alice") {
+			t.Fatalf("wake prompt = %q", prompt)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no wake-up reached the extension")
 	}
 	o.mu.Lock()
-	ready = o.nativeReadyLocked()
+	o.retireLocked(a)
 	o.mu.Unlock()
-	if !ready {
-		t.Fatal("settled old lease blocked replacement indefinitely")
+	ownerAwait(t, a.done)
+	select {
+	case <-a.wakesDone:
+	default:
+		t.Fatal("a retired attachment kept its wake-ups running")
 	}
 }
 
@@ -699,66 +623,6 @@ func TestCopilotBridgeOlderExplicitReadCannotConsumeANewerInstruction(t *testing
 	o.decorate(value, true)
 	if !reflect.DeepEqual(decodedInstructionUpdates(t, value), newer) {
 		t.Fatal("newer instruction was not presented later")
-	}
-}
-
-func TestCopilotBridgeCloseBoundsItsWaitForOwnedNativeSettlement(t *testing.T) {
-	o := ownerFixture(t)
-	wire := &deliveryTransport{}
-	r := newTransportRoomWithLifetime(t, o.ctx, wire, sharedRoomOptions{})
-	entered, release := make(chan struct{}), make(chan struct{})
-	t.Cleanup(func() {
-		select {
-		case <-release:
-		default:
-			close(release)
-		}
-	})
-	setRoomTransport(t, r, ownerRoundTrip(func(req *http.Request) (*http.Response, error) {
-		if strings.HasSuffix(req.URL.Path, ":finish") {
-			close(entered)
-			<-release
-		}
-		return wire.RoundTrip(req)
-	}))
-	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
-	a, err := o.borrow(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.operations.Done()
-	ownerCall(t, o, "delivery.claim", json.RawMessage(`{}`))
-	if err := a.state.beginEffect(r, a.state.generation, a.state.active.Input.ID); err != nil {
-		t.Fatal(err)
-	}
-	closed := make(chan error, 1)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-		defer cancel()
-		closed <- o.Close(ctx)
-	}()
-	ownerAwait(t, entered)
-	select {
-	case err := <-closed:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("pending settlement Close: %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("Close waited outside its context on a native proof request")
-	}
-	close(release)
-	ownerAwait(t, a.done)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	if err := o.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-	wire.mu.Lock()
-	count := wire.finishCalls
-	outcome := wire.outcome
-	wire.mu.Unlock()
-	if count != 1 || outcome != "outcome_unknown" {
-		t.Fatalf("shutdown proof: calls=%d outcome=%s", count, outcome)
 	}
 }
 

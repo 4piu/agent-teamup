@@ -90,31 +90,30 @@ func TestCopilotFirstResultPresentsInstructionsWithoutPriorRead(t *testing.T) {
 	for _, first := range []string{"chat.status", "chat.send", "chat.acknowledge"} {
 		t.Run(first, func(t *testing.T) {
 			room, transport, initial := instructionRoom(t)
-			state := newBridgeState()
 			// Hook onboarding and the extension's hidden budget call are not
 			// ordinary tool results and must leave context pending.
-			for _, private := range []string{"chat.onboard", "chat.instruction_updates", "chat.send_budget"} {
-				if _, err := dispatchBridgeRequest(context.Background(), room, state, private, instructionPayload(private)); err != nil {
+			for _, private := range []string{"chat.onboard", "chat.instruction_updates"} {
+				if _, err := dispatchBridgeRequest(context.Background(), room, private, instructionPayload(private)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			transport.mu.Lock()
 			transport.failSend = true
 			transport.mu.Unlock()
-			if _, err := dispatchBridgeRequest(context.Background(), room, state, "chat.send", instructionPayload("chat.send")); err == nil {
+			if _, err := dispatchBridgeRequest(context.Background(), room, "chat.send", instructionPayload("chat.send")); err == nil {
 				t.Fatal("injected failed send succeeded")
 			}
 			transport.mu.Lock()
 			transport.failSend = false
 			transport.mu.Unlock()
-			value, err := dispatchBridgeRequest(context.Background(), room, state, first, instructionPayload(first))
+			value, err := dispatchBridgeRequest(context.Background(), room, first, instructionPayload(first))
 			if err != nil {
 				t.Fatal(err)
 			}
 			if updates := decodedInstructionUpdates(t, value); !reflect.DeepEqual(updates, initial) {
 				t.Fatalf("first result updates=%+v, want %+v", updates, initial)
 			}
-			value, err = dispatchBridgeRequest(context.Background(), room, state, "chat.send", instructionPayload("chat.send"))
+			value, err = dispatchBridgeRequest(context.Background(), room, "chat.send", instructionPayload("chat.send"))
 			if err != nil || len(decodedInstructionUpdates(t, value)) != 0 {
 				t.Fatalf("initial context repeated: %v %+v", err, value)
 			}
@@ -125,7 +124,6 @@ func TestCopilotFirstResultPresentsInstructionsWithoutPriorRead(t *testing.T) {
 func TestCopilotInstructionChangesAndRemovalArePresentedOnce(t *testing.T) {
 	room, transport, _ := instructionRoom(t)
 	room.presentPendingInstructions(map[string]any{})
-	state := newBridgeState()
 	for _, current := range [][]instruction{
 		{{ChannelID: "chn_global", Text: "", Revision: 2}},
 		nil,
@@ -133,7 +131,7 @@ func TestCopilotInstructionChangesAndRemovalArePresentedOnce(t *testing.T) {
 		transport.mu.Lock()
 		transport.instructions = current
 		transport.mu.Unlock()
-		value, err := dispatchBridgeRequest(context.Background(), room, state, "chat.status", instructionPayload("chat.status"))
+		value, err := dispatchBridgeRequest(context.Background(), room, "chat.status", instructionPayload("chat.status"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -144,7 +142,7 @@ func TestCopilotInstructionChangesAndRemovalArePresentedOnce(t *testing.T) {
 		if got := decodedInstructionUpdates(t, value); !reflect.DeepEqual(got, want) {
 			t.Fatalf("updates=%+v, want %+v", got, want)
 		}
-		value, err = dispatchBridgeRequest(context.Background(), room, state, "chat.status", instructionPayload("chat.status"))
+		value, err = dispatchBridgeRequest(context.Background(), room, "chat.status", instructionPayload("chat.status"))
 		if err != nil || len(decodedInstructionUpdates(t, value)) != 0 {
 			t.Fatalf("change repeated: %v %+v", err, value)
 		}
@@ -153,9 +151,8 @@ func TestCopilotInstructionChangesAndRemovalArePresentedOnce(t *testing.T) {
 
 func TestCopilotExplicitInstructionReadPresentsCurrentContext(t *testing.T) {
 	room, _, initial := instructionRoom(t)
-	state := newBridgeState()
 	for range 2 {
-		value, err := dispatchBridgeRequest(context.Background(), room, state, "chat.instructions", json.RawMessage(`{}`))
+		value, err := dispatchBridgeRequest(context.Background(), room, "chat.instructions", json.RawMessage(`{}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +160,7 @@ func TestCopilotExplicitInstructionReadPresentsCurrentContext(t *testing.T) {
 			t.Fatalf("explicit context=%+v", got)
 		}
 	}
-	value, err := dispatchBridgeRequest(context.Background(), room, state, "chat.send", instructionPayload("chat.send"))
+	value, err := dispatchBridgeRequest(context.Background(), room, "chat.send", instructionPayload("chat.send"))
 	if err != nil || len(decodedInstructionUpdates(t, value)) != 0 {
 		t.Fatalf("explicitly shown context repeated: %v %+v", err, value)
 	}
@@ -171,7 +168,6 @@ func TestCopilotExplicitInstructionReadPresentsCurrentContext(t *testing.T) {
 
 func TestCopilotConcurrentResultsConsumeOneInstructionBatch(t *testing.T) {
 	room, _, initial := instructionRoom(t)
-	state := newBridgeState()
 	start := make(chan struct{})
 	results := make(chan Frame, 2)
 	var group sync.WaitGroup
@@ -180,7 +176,7 @@ func TestCopilotConcurrentResultsConsumeOneInstructionBatch(t *testing.T) {
 		go func() {
 			defer group.Done()
 			<-start
-			results <- handleBridgeRequest(context.Background(), room, state, Frame{ID: "first", Method: "chat.acknowledge", Payload: instructionPayload("chat.acknowledge")})
+			results <- handleBridgeRequest(context.Background(), room, Frame{ID: "first", Method: "chat.acknowledge", Payload: instructionPayload("chat.acknowledge")})
 		}()
 	}
 	close(start)
@@ -215,8 +211,8 @@ func TestCopilotClosedRoomRejectsFirstSendWithoutReattachment(t *testing.T) {
 	transport.mu.Lock()
 	calls := transport.calls
 	transport.mu.Unlock()
-	for _, method := range []string{"chat.send", "chat.acknowledge", "chat.send_budget", "chat.status"} {
-		if _, err := dispatchBridgeRequest(context.Background(), room, newBridgeState(), method, instructionPayload(method)); err == nil {
+	for _, method := range []string{"chat.send", "chat.acknowledge", "chat.status"} {
+		if _, err := dispatchBridgeRequest(context.Background(), room, method, instructionPayload(method)); err == nil {
 			t.Fatalf("%s reopened a closed room", method)
 		}
 	}
@@ -232,7 +228,7 @@ func TestCopilotResponseConstructionFailureKeepsInstructionsPending(t *testing.T
 	large := []instruction{{ChannelID: "chn_global", Text: strings.Repeat("x", MaxBridgePayloadBytes), Revision: 2}}
 	transport.instructions = large
 	for _, method := range []string{"chat.status", "chat.instructions"} {
-		frame := handleBridgeRequest(context.Background(), room, newBridgeState(), Frame{ID: "large", Method: method, Payload: json.RawMessage(`{}`)})
+		frame := handleBridgeRequest(context.Background(), room, Frame{ID: "large", Method: method, Payload: json.RawMessage(`{}`)})
 		if method == "chat.instructions" {
 			if frame.Error == nil || frame.Error.Code != "response_too_large" {
 				t.Fatalf("explicit read result=%+v", frame)
@@ -246,7 +242,7 @@ func TestCopilotResponseConstructionFailureKeepsInstructionsPending(t *testing.T
 		}
 	}
 	transport.instructions = initial
-	frame := handleBridgeRequest(context.Background(), room, newBridgeState(), Frame{ID: "small", Method: "chat.status", Payload: json.RawMessage(`{}`)})
+	frame := handleBridgeRequest(context.Background(), room, Frame{ID: "small", Method: "chat.status", Payload: json.RawMessage(`{}`)})
 	if frame.Error != nil {
 		t.Fatalf("bounded successor failed: %+v", frame.Error)
 	}
@@ -268,7 +264,7 @@ func TestCopilotContextOverflowDoesNotChangeCommittedSendOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	transport.sendPadding = strings.Repeat("x", MaxBridgePayloadBytes-1-len(encoded))
-	frame := handleBridgeRequest(context.Background(), room, newBridgeState(), Frame{ID: "send", Method: "chat.send", Payload: instructionPayload("chat.send")})
+	frame := handleBridgeRequest(context.Background(), room, Frame{ID: "send", Method: "chat.send", Payload: instructionPayload("chat.send")})
 	if frame.Error != nil {
 		t.Fatalf("committed send reported failure: %+v", frame.Error)
 	}
@@ -283,7 +279,7 @@ func TestCopilotContextOverflowDoesNotChangeCommittedSendOutcome(t *testing.T) {
 	if !reflect.DeepEqual(pending, initial) {
 		t.Fatalf("context lost: %+v", pending)
 	}
-	frame = handleBridgeRequest(context.Background(), room, newBridgeState(), Frame{ID: "ack", Method: "chat.acknowledge", Payload: instructionPayload("chat.acknowledge")})
+	frame = handleBridgeRequest(context.Background(), room, Frame{ID: "ack", Method: "chat.acknowledge", Payload: instructionPayload("chat.acknowledge")})
 	if frame.Error != nil {
 		t.Fatalf("small successor failed: %+v", frame.Error)
 	}

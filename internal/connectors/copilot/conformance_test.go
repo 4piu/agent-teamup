@@ -1,7 +1,6 @@
 package copilot
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -54,52 +53,6 @@ func TestCopilotSharedConnectorConformance(t *testing.T) {
 					return nil
 				}, nil
 			},
-		})
-	})
-
-	t.Run("delivery outcome state machine", func(t *testing.T) {
-		// This adapter exercises the Go bridge's effect-start and terminal
-		// transitions only. Generated-extension tests prove session.send call
-		// cardinality and SDK receipt handling; live evidence proves the native
-		// Copilot boundary.
-		connectortest.RunDeliveryOutcomeContract(t, func(t *testing.T, scenario connectortest.DeliveryScenario) connectortest.DeliveryResult {
-			t.Helper()
-			transport := &deliveryTransport{}
-			room := deliveryTestRoom(t, transport)
-			state := newBridgeState()
-			claimed, err := state.claim(context.Background(), room)
-			if err != nil || claimed["input"] == nil {
-				t.Fatalf("claim = %#v, %v", claimed, err)
-			}
-			active := state.active
-			effectStarts := 0
-			switch scenario {
-			case connectortest.DeliveryBeforeEffectStartFailure:
-				err = state.finish(context.Background(), room, nativeFinishInput{
-					Generation: state.generation, InputID: active.Input.ID, Outcome: "failed",
-				})
-			case connectortest.DeliveryReceiptRecorded:
-				if err = state.beginEffect(room, state.generation, active.Input.ID); err == nil {
-					effectStarts++
-					err = state.finish(context.Background(), room, nativeFinishInput{
-						Generation: state.generation, InputID: active.Input.ID,
-						Outcome: "succeeded", NativeMessageID: "shared-native-receipt",
-					})
-				}
-			case connectortest.DeliveryAfterEffectStartLoss:
-				if err = state.beginEffect(room, state.generation, active.Input.ID); err == nil {
-					effectStarts++
-					state.settle(room)
-				}
-			default:
-				t.Fatalf("unknown scenario %q", scenario)
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			transport.mu.Lock()
-			defer transport.mu.Unlock()
-			return connectortest.DeliveryResult{Outcome: transport.outcome, RecordedReceipt: transport.nativeID, EffectStarts: effectStarts}
 		})
 	})
 }

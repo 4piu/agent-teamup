@@ -41,6 +41,8 @@ type roomFixture struct {
 	revoked    map[string]bool
 	dismissed  bool
 	statuses   [][]byte
+	sessionID  string
+	wakes      chan string
 }
 
 var roomFixtures sync.Map // *copilotRoom -> *roomFixture
@@ -83,7 +85,7 @@ func buildTransportRoom(t *testing.T, transport http.RoundTripper, options share
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture := &roomFixture{transport: transport, revoked: map[string]bool{}}
+	fixture := &roomFixture{transport: transport, revoked: map[string]bool{}, wakes: make(chan string, 8)}
 	server := roomtest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		handle := strings.TrimPrefix(r.Header.Get("Authorization"), "TeamupSession ")
@@ -103,10 +105,11 @@ func buildTransportRoom(t *testing.T, transport http.RoundTripper, options share
 			if fixture.bootstraps > 1 {
 				fixture.handle = fmt.Sprintf("fixture-handle-%d", fixture.bootstraps)
 			}
+			fixture.sessionID = fmt.Sprintf("ses_fixture%d", fixture.bootstraps)
 			bootstrap, _ := json.Marshal(map[string]any{
-				"session_handle": fixture.handle,
-				"member":         map[string]any{"id": options.memberID, "authority_epoch": 1},
-				"channel_ids":    options.channelIDs, "instructions": options.instructions,
+				"session_handle": fixture.handle, "session": map[string]any{"id": fixture.sessionID},
+				"member":      map[string]any{"id": options.memberID, "authority_epoch": 1},
+				"channel_ids": options.channelIDs, "instructions": options.instructions,
 			})
 			fixture.mu.Unlock()
 			w.WriteHeader(http.StatusCreated)
@@ -120,8 +123,15 @@ func buildTransportRoom(t *testing.T, transport http.RoundTripper, options share
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()
-			<-r.Context().Done()
-			return
+			for {
+				select {
+				case <-r.Context().Done():
+					return
+				case data := <-fixture.wakes:
+					_, _ = fmt.Fprintf(w, "event: mailbox.wake\ndata: %s\n\n", data)
+					w.(http.Flusher).Flush()
+				}
+			}
 		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -234,6 +244,21 @@ func waitFor(t *testing.T, what string, done func() bool) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// sendWake streams one wake-up for the current session.
+func (fixture *roomFixture) sendWake(t *testing.T, memberID, kind, sender string) {
+	t.Helper()
+	fixture.mu.Lock()
+	sessionID := fixture.sessionID
+	fixture.mu.Unlock()
+	data, err := json.Marshal(map[string]any{"type": "mailbox.wake", "member_id": memberID, "session_id": sessionID, "kind": kind,
+		"reason": "admission", "unread_total": 1, "unread_priority": 0, "unread_notices": 0,
+		"senders": []map[string]any{{"member_id": "mem_sender", "label": sender}}, "priority_ids": []string{}, "more": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.wakes <- string(data)
 }
 
 func (fixture *roomFixture) bootstrapCount() int {
