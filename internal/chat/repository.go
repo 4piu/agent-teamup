@@ -49,6 +49,9 @@ type Repository struct {
 	// the current write transaction, sent after it commits.
 	wakes        map[string]*wakeState
 	pendingWakes []pendingWake
+	// pendingSettles are members whose unread entries a transaction
+	// acknowledged or closed; they are settled only after it commits.
+	pendingSettles []string
 }
 
 func (r *Repository) ProjectID() string { return r.store.ProjectID() }
@@ -186,6 +189,7 @@ func (r *Repository) withWriteMode(ctx context.Context, allowDuringDrain bool, o
 	r.writeNow = r.clock.Now().UTC()
 	r.wroteEvent = false
 	r.pendingWakes = nil
+	r.pendingSettles = nil
 	defer func() {
 		r.inWrite = false
 		r.writeNow = time.Time{}

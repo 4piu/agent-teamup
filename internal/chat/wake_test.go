@@ -328,3 +328,54 @@ func TestAcknowledgingEverythingSettlesTheOutstandingWake(t *testing.T) {
 		t.Fatalf("reminder after settle = %#v", got)
 	}
 }
+
+// Settling is server-owned post-commit cleanup: a caller canceled after its
+// acknowledgment committed cannot leave the wake-up outstanding.
+func TestCommittedAckSettlementSurvivesCanceledCaller(t *testing.T) {
+	room := newWakeRoom(t, 0)
+	sent := room.send(t, "settle-cancel", "normal")
+	_ = room.wakes(t)
+	if _, err := room.repo.AcknowledgeInbox(room.ctx, ActorFromSession(room.agent.Issued.Session), room.agent.Member.ID, []string{sent.Message.ID}); err != nil {
+		t.Fatal(err)
+	}
+	// Recreate the state right after a committed acknowledgment but before
+	// its settle, then model the caller disconnecting.
+	ctx, cancel := context.WithCancel(room.ctx)
+	cancel()
+	room.repo.mu.Lock()
+	state := room.repo.wakeStateLocked(room.agent.Member.ID)
+	state.normal = true
+	room.repo.settleWakeIfReadLocked(ctx, room.agent.Member.ID)
+	outstanding := state.normal
+	room.repo.mu.Unlock()
+	if outstanding {
+		t.Fatal("a canceled caller left the wake-up outstanding")
+	}
+	room.send(t, "settle-after-cancel", "normal")
+	if got := room.wakes(t); len(got) != 1 {
+		t.Fatalf("next normal wakes = %#v", got)
+	}
+}
+
+// Closing the only unread entry (here by deleting its channel) settles the
+// outstanding wake-up, so the next normal message still wakes.
+func TestClosureSettlesTheOutstandingWake(t *testing.T) {
+	room := newWakeRoom(t, 0)
+	channel, err := room.repo.CreateChannel(room.ctx, room.actor, "settle-channel", "settle", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := basicMessageRequest(room.roomFixture, "settle-to-channel", []string{room.agent.Member.ID})
+	request.ChannelID = channel.ID
+	mustSend(t, room.roomFixture, request)
+	if got := room.wakes(t); len(got) != 1 {
+		t.Fatalf("first wakes = %#v", got)
+	}
+	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, channel.Revision, nil); err != nil {
+		t.Fatal(err)
+	}
+	room.send(t, "settle-after-close", "normal")
+	if got := room.wakes(t); len(got) != 1 {
+		t.Fatalf("next normal after channel deletion = %#v", got)
+	}
+}

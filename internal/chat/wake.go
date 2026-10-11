@@ -39,13 +39,28 @@ func (r *Repository) queueWakeLocked(memberID, kind string) {
 	r.pendingWakes = append(r.pendingWakes, pendingWake{memberID: memberID, kind: kind})
 }
 
-// flushWakesLocked sends the wake-ups a committed transaction triggered.
-// They belong to the server, not to the caller: a request canceled after its
-// commit must not lose them.
+// queueSettleLocked records, inside a write transaction, a member whose
+// unread entries it acknowledged or closed. It is settled only after commit.
+func (r *Repository) queueSettleLocked(memberID string) {
+	r.pendingSettles = append(r.pendingSettles, memberID)
+}
+
+// flushWakesLocked settles the members a committed transaction left with
+// nothing unread, then sends the wake-ups it triggered. Both belong to the
+// server, not to the caller: a request canceled after its commit must not
+// lose them.
 func (r *Repository) flushWakesLocked(ctx context.Context) {
 	pending := r.pendingWakes
-	r.pendingWakes = nil
+	settles := r.pendingSettles
+	r.pendingWakes, r.pendingSettles = nil, nil
 	ctx = context.WithoutCancel(ctx)
+	settled := make(map[string]bool, len(settles))
+	for _, memberID := range settles {
+		if !settled[memberID] {
+			settled[memberID] = true
+			r.settleWakeIfReadLocked(ctx, memberID)
+		}
+	}
 	for _, wake := range pending {
 		r.wakeLocked(ctx, wake.memberID, wake.kind, WakeReasonAdmission)
 	}
@@ -115,12 +130,12 @@ func (r *Repository) NoteInboxRead(memberID, sessionID string) {
 }
 
 // settleWakeIfReadLocked ends a member's outstanding wake-ups once nothing is
-// unread. A connector may drop a held hint whose mail was acknowledged before
+// unread, after an acknowledgment or a closure committed. A connector may drop a held hint whose mail was acknowledged before
 // it could be submitted, and the agent then has no reason to list its inbox;
 // without this, the outstanding flag would suppress the next normal wake-up
 // until the reminder.
 //
-// Decision: settle on zero unread after an acknowledgment. Serves: the next
+// Decision: settle on zero unread after an acknowledgment or closure. Serves: the next
 // admission always wakes an agent that has handled everything. Evidence: on
 // 2026-10-11 a Codex BYOC agent missed three normal messages after its
 // connector correctly dropped a stale reminder hint. Alternatives: connectors
@@ -132,7 +147,8 @@ func (r *Repository) settleWakeIfReadLocked(ctx context.Context, memberID string
 	if state == nil || (!state.normal && !state.priority && state.reminder == nil) {
 		return
 	}
-	summary, ok := r.wakeSummaryLocked(ctx, memberID)
+	// Settling is server-owned post-commit cleanup, never the caller's.
+	summary, ok := r.wakeSummaryLocked(context.WithoutCancel(ctx), memberID)
 	if !ok || summary.Counts.UnreadTotal != 0 {
 		return
 	}
