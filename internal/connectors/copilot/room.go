@@ -27,7 +27,7 @@ type attachment = connectorchat.Attachment
 
 // copilotRoom adds only Copilot's own behaviour to the shared session engine:
 // the bound project root and its room check, native status with its
-// freshness decay, size-gated instruction presentation, and the bridge's
+// freshness decay, the bridge result budget, and the bridge's
 // mailbox wake-ups. Lease, pin, epoch, generation, reconnect,
 // dormant recovery, events and cleanup have one owner: localroom.Room.
 type copilotRoom struct {
@@ -35,11 +35,9 @@ type copilotRoom struct {
 	subject     string
 	projectRoot string
 
-	mu                  sync.Mutex
-	status              nativeStatus
-	pendingInstructions []instruction
-	instructionsChanged bool
-	statusWake          chan struct{}
+	mu         sync.Mutex
+	status     nativeStatus
+	statusWake chan struct{}
 
 	// publishMu orders status publishes: each one reads the latest
 	// observation and hands it to the shared room before the next starts, so
@@ -236,41 +234,6 @@ func (room *copilotRoom) decayStatus(ctx context.Context) {
 	}
 }
 
-// Instructions: the shared room records every change. Copilot coalesces them
-// per channel, presents removals as {channel_id, removed}, and drains only
-// what fits the bridge payload.
-
-// collectInstructionUpdatesLocked moves the shared room's recorded changes
-// into Copilot's coalescing queue.
-func (room *copilotRoom) collectInstructionUpdatesLocked() {
-	for _, value := range room.Room.TakeInstructionUpdates() {
-		if value.Removed {
-			value = instruction{ChannelID: value.ChannelID, Removed: true}
-		}
-		room.instructionsChanged = true
-		replaced := false
-		for index, pending := range room.pendingInstructions {
-			if pending.ChannelID == value.ChannelID {
-				room.pendingInstructions[index] = value
-				replaced = true
-				break
-			}
-		}
-		if !replaced {
-			room.pendingInstructions = append(room.pendingInstructions, value)
-		}
-	}
-}
-
-func (room *copilotRoom) takeInstructionUpdate() bool {
-	room.mu.Lock()
-	defer room.mu.Unlock()
-	room.collectInstructionUpdatesLocked()
-	changed := room.instructionsChanged
-	room.instructionsChanged = false
-	return changed
-}
-
 func (room *copilotRoom) refreshContext(ctx context.Context) error {
 	return room.RefreshContext(ctx)
 }
@@ -280,23 +243,6 @@ func (room *copilotRoom) refreshAndAttachment(ctx context.Context) (attachment, 
 		return attachment{}, err
 	}
 	return room.Attachment(), nil
-}
-
-// presentInstructions returns the current context in full, which supersedes
-// every pending update.
-func (room *copilotRoom) presentInstructions(ctx context.Context) (attachment, error) {
-	if err := room.refreshContext(ctx); err != nil {
-		return attachment{}, err
-	}
-	room.mu.Lock()
-	defer room.mu.Unlock()
-	room.collectInstructionUpdatesLocked()
-	value := room.Attachment()
-	if err := checkBridgeResponseSize(modelAttachment(value)); err != nil {
-		return attachment{}, err
-	}
-	room.pendingInstructions = nil
-	return value, nil
 }
 
 type sendInput = connectorchat.SendRequest
@@ -355,33 +301,6 @@ func bridgeResultSize(result any) (int, error) {
 	}
 	frame, err := json.Marshal(Frame{Version: BridgeProtocolVersion, Kind: "response", ID: longestFrameID, Payload: payload})
 	return len(frame) + 1, err
-}
-
-// consumePresented removes pending updates that a read presented: the same
-// channel and removal state at the same revision and text, or a newer
-// revision. Channels it did not show stay pending.
-func (room *copilotRoom) consumePresented(shown []instruction) {
-	if len(shown) == 0 {
-		return
-	}
-	room.mu.Lock()
-	defer room.mu.Unlock()
-	room.collectInstructionUpdatesLocked()
-	kept := room.pendingInstructions[:0]
-	for _, update := range room.pendingInstructions {
-		presented := false
-		for _, value := range shown {
-			if value.ChannelID == update.ChannelID && value.Removed == update.Removed && value.Revision >= update.Revision &&
-				(value.Revision > update.Revision || value.Text == update.Text) {
-				presented = true
-				break
-			}
-		}
-		if !presented {
-			kept = append(kept, update)
-		}
-	}
-	room.pendingInstructions = kept
 }
 
 // resultPresentation is the budget and measurement for one bridge result.

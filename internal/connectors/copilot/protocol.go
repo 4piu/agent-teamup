@@ -434,12 +434,6 @@ func RunBridge(ctx context.Context, input io.Reader, output io.Writer) (resultEr
 	}
 }
 
-func handleBridgeRequest(ctx context.Context, room *copilotRoom, frame Frame) Frame {
-	return encodeBridgeResult(frame, func(ctx context.Context, method string, payload json.RawMessage) (any, error) {
-		return dispatchBridgeRequest(ctx, room, method, payload)
-	}, ctx)
-}
-
 func encodeBridgeResult(frame Frame, dispatch func(context.Context, string, json.RawMessage) (any, error), ctx context.Context) Frame {
 	response := Frame{Version: BridgeProtocolVersion, Kind: "response", ID: frame.ID}
 	result, err := dispatch(ctx, frame.Method, frame.Payload)
@@ -469,38 +463,6 @@ func encodeBridgeResult(frame Frame, dispatch func(context.Context, string, json
 	}
 	response.Payload = payload
 	return response
-}
-
-func dispatchBridgeRequest(ctx context.Context, room *copilotRoom, method string, payload json.RawMessage) (any, error) {
-	result, err := dispatchBridgeOperation(ctx, room, method, payload)
-	// Hook/private operations never consume context intended for a model-facing
-	// response. An explicit instruction read already presents the full context.
-	if err == nil {
-		switch method {
-		case "chat.status", "chat.snapshot", "chat.history", "chat.inbox", "chat.send", "chat.acknowledge":
-			if value, ok := result.(map[string]any); ok {
-				room.presentPendingInstructions(value)
-			}
-		}
-	}
-	return result, err
-}
-
-// Drain only when the decorated payload fits the existing bridge boundary.
-// Optional context must not turn an already-committed operation into a failure.
-func (room *copilotRoom) presentPendingInstructions(value map[string]any) {
-	room.mu.Lock()
-	defer room.mu.Unlock()
-	room.collectInstructionUpdatesLocked()
-	if len(room.pendingInstructions) == 0 {
-		return
-	}
-	value["instruction_updates"] = append([]instruction(nil), room.pendingInstructions...)
-	if err := checkBridgeResponseSize(value); err != nil {
-		delete(value, "instruction_updates")
-		return
-	}
-	room.pendingInstructions = nil
 }
 
 func checkBridgeResponseSize(value any) error {
@@ -544,13 +506,7 @@ func dispatchBridgeOperation(ctx context.Context, room *copilotRoom, method stri
 		if err != nil {
 			return nil, err
 		}
-		room.consumePresented(rendered.PresentedInstructions)
 		return rendered.Text, nil
-	case "chat.instruction_updates":
-		if err := requireEmptyPayload(payload); err != nil {
-			return nil, err
-		}
-		return map[string]any{"changed": room.takeInstructionUpdate()}, nil
 	case "chat.send":
 		var input sendInput
 		if err := DecodePayload(payload, &input); err != nil {

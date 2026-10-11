@@ -297,15 +297,6 @@ func roomFenced(room *copilotRoom) bool {
 	}
 }
 
-// pendingInstructionsOf collects the shared room's recorded changes and
-// returns a copy of Copilot's pending presentation queue.
-func pendingInstructionsOf(room *copilotRoom) []instruction {
-	room.mu.Lock()
-	defer room.mu.Unlock()
-	room.collectInstructionUpdatesLocked()
-	return append([]instruction(nil), room.pendingInstructions...)
-}
-
 // recorder is an http.RoundTripper over a handler function, for fakes that
 // are easier to write as handlers.
 type recorder func(http.ResponseWriter, *http.Request)

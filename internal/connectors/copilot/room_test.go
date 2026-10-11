@@ -3,6 +3,7 @@ package copilot
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -13,38 +14,44 @@ import (
 )
 
 func TestInstructionUpdatesCoalesceToChangedMarker(t *testing.T) {
-	room, transport, _ := instructionRoom(t)
-	room.takeInstructionUpdate() // the initial context
-	room.mu.Lock()
-	room.pendingInstructions = nil
-	room.mu.Unlock()
+	o, r, wire, _ := ownerWithRoom(t)
+	ownerCall(t, o, "chat.status", json.RawMessage(`{}`)) // the initial context
+	changed := func() bool {
+		t.Helper()
+		return ownerCall(t, o, "chat.instruction_updates", json.RawMessage(`{}`)).(map[string]any)["changed"] == true
+	}
+	pending := func() []instruction {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return append([]instruction(nil), o.pendingInstructions...)
+	}
 	for revision := int64(2); revision <= 50; revision++ {
-		transport.mu.Lock()
-		transport.instructions = []instruction{{ChannelID: "chn_00000000000000000000000040", Text: "replacement", Revision: revision}}
-		transport.mu.Unlock()
-		if err := room.refreshContext(context.Background()); err != nil {
+		wire.mu.Lock()
+		wire.instructions = []instruction{{ChannelID: "chn_00000000000000000000000040", Text: "replacement", Revision: revision}}
+		wire.mu.Unlock()
+		if err := r.refreshContext(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if !room.takeInstructionUpdate() {
+	if !changed() {
 		t.Fatal("instruction revisions did not set the changed marker")
 	}
-	if room.takeInstructionUpdate() {
+	if changed() {
 		t.Fatal("instruction changed marker was not consumed")
 	}
-	if pending := pendingInstructionsOf(room); len(pending) != 1 || pending[0].Revision != 50 {
+	if pending := pending(); len(pending) != 1 || pending[0].Revision != 50 {
 		t.Fatalf("unread revisions were not coalesced to current settings: %+v", pending)
 	}
-	transport.mu.Lock()
-	transport.instructions = nil
-	transport.mu.Unlock()
-	if err := room.refreshContext(context.Background()); err != nil {
+	wire.mu.Lock()
+	wire.instructions = nil
+	wire.mu.Unlock()
+	if err := r.refreshContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !room.takeInstructionUpdate() {
+	if !changed() {
 		t.Fatal("instruction removal did not set the changed marker")
 	}
-	if pending := pendingInstructionsOf(room); len(pending) != 1 || !pending[0].Removed {
+	if pending := pending(); len(pending) != 1 || !pending[0].Removed {
 		t.Fatalf("removal did not replace the pending revision: %+v", pending)
 	}
 }

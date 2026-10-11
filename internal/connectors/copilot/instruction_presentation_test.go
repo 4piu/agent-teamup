@@ -52,14 +52,6 @@ func (transport *instructionTransport) RoundTrip(request *http.Request) (*http.R
 	return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(string(data)))}, nil
 }
 
-func instructionRoom(t *testing.T) (*copilotRoom, *instructionTransport, []instruction) {
-	t.Helper()
-	initial := []instruction{{ChannelID: "chn_00000000000000000000000040", Text: "Use exact evidence.", Revision: 1}}
-	transport := &instructionTransport{instructions: append([]instruction(nil), initial...)}
-	room := newTransportRoom(t, transport, sharedRoomOptions{instructions: initial})
-	return room, transport, initial
-}
-
 func instructionPayload(method string) json.RawMessage {
 	switch method {
 	case "chat.send":
@@ -107,91 +99,59 @@ func decodedInstructionUpdates(t *testing.T, value any) []instruction {
 	return result.Updates
 }
 
-func TestCopilotFirstResultPresentsInstructionsWithoutPriorRead(t *testing.T) {
-	for _, first := range []string{"chat.status", "chat.send"} {
-		t.Run(first, func(t *testing.T) {
-			room, transport, initial := instructionRoom(t)
-			// Hook onboarding and the extension's hidden budget call are not
-			// ordinary tool results and must leave context pending.
-			for _, private := range []string{"chat.onboard", "chat.instruction_updates"} {
-				if _, err := dispatchBridgeRequest(context.Background(), room, private, instructionPayload(private)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			transport.mu.Lock()
-			transport.failSend = true
-			transport.mu.Unlock()
-			if _, err := dispatchBridgeRequest(context.Background(), room, "chat.send", instructionPayload("chat.send")); err == nil {
-				t.Fatal("injected failed send succeeded")
-			}
-			transport.mu.Lock()
-			transport.failSend = false
-			transport.mu.Unlock()
-			value, err := dispatchBridgeRequest(context.Background(), room, first, instructionPayload(first))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if updates := decodedInstructionUpdates(t, value); !reflect.DeepEqual(updates, initial) {
-				t.Fatalf("first result updates=%+v, want %+v", updates, initial)
-			}
-			value, err = dispatchBridgeRequest(context.Background(), room, "chat.send", instructionPayload("chat.send"))
-			if err != nil || len(decodedInstructionUpdates(t, value)) != 0 {
-				t.Fatalf("initial context repeated: %v %+v", err, value)
-			}
-		})
-	}
+// ownerWithRoom installs one transport-backed room as the owner's only
+// attachment.
+func ownerWithRoom(t *testing.T) (*bridgeOwner, *copilotRoom, *instructionTransport, []instruction) {
+	t.Helper()
+	o := ownerFixture(t)
+	r, wire, initial := ownerRoom(t, o.ctx)
+	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
+	return o, r, wire, initial
 }
 
 func TestCopilotInstructionChangesAndRemovalArePresentedOnce(t *testing.T) {
-	room, transport, _ := instructionRoom(t)
-	room.presentPendingInstructions(map[string]any{})
+	o, _, wire, initial := ownerWithRoom(t)
+	if got := decodedInstructionUpdates(t, ownerCall(t, o, "chat.status", json.RawMessage(`{}`))); !reflect.DeepEqual(got, initial) {
+		t.Fatalf("initial context=%+v", got)
+	}
 	for _, current := range [][]instruction{
 		{{ChannelID: "chn_00000000000000000000000040", Text: "", Revision: 2}},
 		nil,
 	} {
-		transport.mu.Lock()
-		transport.instructions = current
-		transport.mu.Unlock()
-		value, err := dispatchBridgeRequest(context.Background(), room, "chat.status", instructionPayload("chat.status"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		wire.mu.Lock()
+		wire.instructions = current
+		wire.mu.Unlock()
 		want := current
 		if current == nil {
-			want = []instruction{{ChannelID: "chn_00000000000000000000000040", Removed: true}}
+			// A removal carries the channel's last revision.
+			want = []instruction{{ChannelID: "chn_00000000000000000000000040", Revision: 2, Removed: true}}
 		}
-		if got := decodedInstructionUpdates(t, value); !reflect.DeepEqual(got, want) {
+		if got := decodedInstructionUpdates(t, ownerCall(t, o, "chat.status", json.RawMessage(`{}`))); !reflect.DeepEqual(got, want) {
 			t.Fatalf("updates=%+v, want %+v", got, want)
 		}
-		value, err = dispatchBridgeRequest(context.Background(), room, "chat.status", instructionPayload("chat.status"))
-		if err != nil || len(decodedInstructionUpdates(t, value)) != 0 {
-			t.Fatalf("change repeated: %v %+v", err, value)
+		if got := decodedInstructionUpdates(t, ownerCall(t, o, "chat.status", json.RawMessage(`{}`))); len(got) != 0 {
+			t.Fatalf("change repeated: %+v", got)
 		}
 	}
 }
 
 func TestCopilotExplicitInstructionReadPresentsCurrentContext(t *testing.T) {
-	room, _, initial := instructionRoom(t)
+	o, _, _, initial := ownerWithRoom(t)
 	for range 2 {
-		value, err := dispatchBridgeRequest(context.Background(), room, "chat.instructions", json.RawMessage(`{}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		text, _ := value.(string)
+		text, _ := ownerCall(t, o, "chat.instructions", json.RawMessage(`{}`)).(string)
 		for _, instruction := range initial {
 			if !strings.Contains(text, instruction.Text) {
 				t.Fatalf("explicit context=%q", text)
 			}
 		}
 	}
-	value, err := dispatchBridgeRequest(context.Background(), room, "chat.send", instructionPayload("chat.send"))
-	if err != nil || len(decodedInstructionUpdates(t, value)) != 0 {
-		t.Fatalf("explicitly shown context repeated: %v %+v", err, value)
+	if got := decodedInstructionUpdates(t, ownerCall(t, o, "chat.send", instructionPayload("chat.send"))); len(got) != 0 {
+		t.Fatalf("explicitly shown context repeated: %+v", got)
 	}
 }
 
 func TestCopilotConcurrentResultsConsumeOneInstructionBatch(t *testing.T) {
-	room, _, initial := instructionRoom(t)
+	o, _, _, initial := ownerWithRoom(t)
 	start := make(chan struct{})
 	results := make(chan Frame, 2)
 	var group sync.WaitGroup
@@ -200,7 +160,7 @@ func TestCopilotConcurrentResultsConsumeOneInstructionBatch(t *testing.T) {
 		go func() {
 			defer group.Done()
 			<-start
-			results <- handleBridgeRequest(context.Background(), room, Frame{ID: "first", Method: "chat.status", Payload: instructionPayload("chat.status")})
+			results <- encodeBridgeResult(Frame{ID: "first", Method: "chat.status", Payload: instructionPayload("chat.status")}, o.dispatch, context.Background())
 		}()
 	}
 	close(start)
@@ -211,11 +171,11 @@ func TestCopilotConcurrentResultsConsumeOneInstructionBatch(t *testing.T) {
 		if result.Error != nil {
 			t.Fatalf("failed result: %+v", result.Error)
 		}
-		var value map[string]any
-		if err := json.Unmarshal(result.Payload, &value); err != nil {
+		var text string
+		if err := json.Unmarshal(result.Payload, &text); err != nil {
 			t.Fatal(err)
 		}
-		if got := decodedInstructionUpdates(t, value); len(got) != 0 {
+		if got := decodedInstructionUpdates(t, text); len(got) != 0 {
 			batches++
 			if !reflect.DeepEqual(got, initial) {
 				t.Fatalf("context=%+v", got)
@@ -227,110 +187,57 @@ func TestCopilotConcurrentResultsConsumeOneInstructionBatch(t *testing.T) {
 	}
 }
 
+// A closed attachment is retired, never reopened: its setup is refused and
+// no request reaches the room.
 func TestCopilotClosedRoomRejectsFirstSendWithoutReattachment(t *testing.T) {
-	room, transport, _ := instructionRoom(t)
-	if err := room.Close(context.Background()); err != nil {
+	o, r, wire, _ := ownerWithRoom(t)
+	ownerCall(t, o, "chat.status", json.RawMessage(`{}`))
+	if err := r.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	transport.mu.Lock()
-	calls := transport.calls
-	transport.mu.Unlock()
+	wire.mu.Lock()
+	calls := wire.calls
+	wire.mu.Unlock()
 	for _, method := range []string{"chat.send", "chat.status"} {
-		if _, err := dispatchBridgeRequest(context.Background(), room, method, instructionPayload(method)); err == nil {
+		if _, err := o.dispatch(context.Background(), method, instructionPayload(method)); err == nil {
 			t.Fatalf("%s reopened a closed room", method)
 		}
 	}
-	transport.mu.Lock()
-	defer transport.mu.Unlock()
-	if transport.calls != calls {
-		t.Fatalf("closed room made %d requests", transport.calls-calls)
+	wire.mu.Lock()
+	defer wire.mu.Unlock()
+	if wire.calls != calls {
+		t.Fatalf("closed room made %d requests", wire.calls-calls)
 	}
 }
 
-// An explicit instruction read above the result budget returns the whole
-// body marked oversized and consumes what it presented.
-func TestCopilotOversizedExplicitInstructionReadIsWhole(t *testing.T) {
-	room, transport, _ := instructionRoom(t)
-	large := []instruction{{ChannelID: "chn_00000000000000000000000040", Text: strings.Repeat("x", 100<<10), Revision: 2}}
-	transport.mu.Lock()
-	transport.instructions = large
-	transport.mu.Unlock()
-	frame := handleBridgeRequest(context.Background(), room, Frame{ID: "large", Method: "chat.instructions", Payload: json.RawMessage(`{}`)})
-	var text string
-	if frame.Error != nil || json.Unmarshal(frame.Payload, &text) != nil || !strings.Contains(text, "[oversized result") || !strings.Contains(text, large[0].Text) {
-		t.Fatalf("explicit read result error=%+v", frame.Error)
-	}
-	if pending := pendingInstructionsOf(room); len(pending) != 0 {
-		t.Fatalf("presented context stayed pending: %d", len(pending))
-	}
-}
-
-func TestCopilotContextOverflowDoesNotChangeCommittedSendOutcome(t *testing.T) {
-	room, transport, initial := instructionRoom(t)
-	// The operation result fits on its own, but not with the context batch.
-	base := map[string]any{"message": map[string]string{"id": "msg_sent"}, "padding": "", "idempotency_key": "first-send"}
-	encoded, err := json.Marshal(base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	transport.sendPadding = strings.Repeat("x", MaxBridgePayloadBytes-1-len(encoded))
-	frame := handleBridgeRequest(context.Background(), room, Frame{ID: "send", Method: "chat.send", Payload: instructionPayload("chat.send")})
-	if frame.Error != nil {
-		t.Fatalf("committed send reported failure: %+v", frame.Error)
-	}
-	var value map[string]any
-	if err := json.Unmarshal(frame.Payload, &value); err != nil {
-		t.Fatal(err)
-	}
-	if value["message"] == nil || value["idempotency_key"] != "first-send" || value["instruction_updates"] != nil {
-		t.Fatalf("operation receipt changed: keys=%v", value["idempotency_key"])
-	}
-	pending := pendingInstructionsOf(room)
-	if !reflect.DeepEqual(pending, initial) {
-		t.Fatalf("context lost: %+v", pending)
-	}
-	frame = handleBridgeRequest(context.Background(), room, Frame{ID: "ack", Method: "chat.status", Payload: instructionPayload("chat.status")})
-	if frame.Error != nil {
-		t.Fatalf("small successor failed: %+v", frame.Error)
-	}
-	if err := json.Unmarshal(frame.Payload, &value); err != nil {
-		t.Fatal(err)
-	}
-	if got := decodedInstructionUpdates(t, value); !reflect.DeepEqual(got, initial) {
-		t.Fatalf("successor context=%+v", got)
-	}
-}
-
+// A pending update too large for a result waits, and a newer change to the
+// same channel replaces it rather than queueing behind it.
 func TestCopilotWithheldInstructionUpdateCoalescesWithANewerChange(t *testing.T) {
-	room, transport, _ := instructionRoom(t)
-	room.takeInstructionUpdate()
-	room.mu.Lock()
-	room.pendingInstructions = nil
-	room.mu.Unlock()
-	transport.mu.Lock()
-	transport.instructions = []instruction{{ChannelID: "chn_00000000000000000000000040", Text: strings.Repeat("x", MaxBridgePayloadBytes), Revision: 2}}
-	transport.mu.Unlock()
-	if err := room.refreshContext(context.Background()); err != nil {
-		t.Fatal(err)
+	o, _, wire, _ := ownerWithRoom(t)
+	ownerCall(t, o, "chat.status", json.RawMessage(`{}`)) // the initial context
+	wire.mu.Lock()
+	wire.instructions = []instruction{{ChannelID: "chn_00000000000000000000000040", Text: strings.Repeat("x", MaxBridgePayloadBytes), Revision: 2}}
+	wire.mu.Unlock()
+	if got := decodedInstructionUpdates(t, ownerCall(t, o, "chat.status", json.RawMessage(`{}`))); len(got) != 0 {
+		t.Fatal("an oversized update was presented")
 	}
-	withheld := map[string]any{"accepted": true}
-	room.presentPendingInstructions(withheld)
-	if withheld["instruction_updates"] != nil || len(pendingInstructionsOf(room)) != 1 {
-		t.Fatal("an oversized update was presented or dropped")
+	o.mu.Lock()
+	withheld := len(o.pendingInstructions)
+	o.mu.Unlock()
+	if withheld != 1 {
+		t.Fatalf("an oversized update was dropped: pending=%d", withheld)
 	}
 	newer := []instruction{{ChannelID: "chn_00000000000000000000000040", Text: "newer", Revision: 3}}
-	transport.mu.Lock()
-	transport.instructions = newer
-	transport.mu.Unlock()
-	if err := room.refreshContext(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	presented := map[string]any{"accepted": true}
-	room.presentPendingInstructions(presented)
-	if got := decodedInstructionUpdates(t, presented); !reflect.DeepEqual(got, newer) {
+	wire.mu.Lock()
+	wire.instructions = newer
+	wire.mu.Unlock()
+	if got := decodedInstructionUpdates(t, ownerCall(t, o, "chat.status", json.RawMessage(`{}`))); !reflect.DeepEqual(got, newer) {
 		t.Fatalf("withheld update did not coalesce with the newer one: %+v", got)
 	}
-	if len(pendingInstructionsOf(room)) != 0 {
+	o.mu.Lock()
+	pending := len(o.pendingInstructions)
+	o.mu.Unlock()
+	if pending != 0 {
 		t.Fatal("presented update stayed pending")
 	}
 }

@@ -469,21 +469,18 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 	}
 	// A concurrent event or replacement may be newer than this result. Add
 	// pending changes only where they fit, and clear only those presented.
+	// Selection and consumption share one critical section (decoration is
+	// pure measurement), so concurrent results never present one change twice.
 	o.mu.Lock()
+	defer o.mu.Unlock()
 	if o.active == a {
 		o.syncInstructionsLocked(a.room.Attachment().Instructions)
 	}
-	pending := append([]instruction(nil), o.pendingInstructions...)
-	o.mu.Unlock()
-	result, err := connectorchat.DecorateMailboxInstructions(base, pending, presentation)
+	result, err := connectorchat.DecorateMailboxInstructions(base, o.pendingInstructions, presentation)
 	if err != nil {
 		return nil, err
 	}
-	if len(result.PresentedInstructions) > 0 {
-		o.mu.Lock()
-		o.consumeSelectedLocked(result.PresentedInstructions)
-		o.mu.Unlock()
-	}
+	o.consumeSelectedLocked(result.PresentedInstructions)
 	return result.Text, nil
 }
 
@@ -526,7 +523,7 @@ func (o *bridgeOwner) syncInstructionsLocked(current []instruction) {
 	}
 	for _, v := range o.currentInstructions {
 		if !present[v.ChannelID] {
-			queue(instruction{ChannelID: v.ChannelID, Removed: true})
+			queue(instruction{ChannelID: v.ChannelID, Revision: v.Revision, Removed: true})
 			o.instructionsChanged = true
 		}
 	}

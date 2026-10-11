@@ -16,8 +16,20 @@ import (
 
 const testCopilotSession = "db75235b-866a-4541-b93a-2858b8306a24"
 
+// unattachedOwner is a bridge owner whose setup fails the test if reached.
+func unattachedOwner(t *testing.T) *bridgeOwner {
+	t.Helper()
+	o := ownerFixture(t)
+	o.factory = func(context.Context, context.Context) (*copilotRoom, error) {
+		t.Error("request used a room")
+		return nil, errors.New("unexpected setup")
+	}
+	return o
+}
+
 func TestRetiredReplyReturnsReinstallErrorWithoutRoomUse(t *testing.T) {
-	response := handleBridgeRequest(context.Background(), nil, Frame{Version: 1, Kind: "request", ID: "retired", Method: "chat.reply", Payload: json.RawMessage(`{}`)})
+	o := unattachedOwner(t)
+	response := encodeBridgeResult(Frame{Version: 1, Kind: "request", ID: "retired", Method: "chat.reply", Payload: json.RawMessage(`{}`)}, o.dispatch, context.Background())
 	if response.Error == nil || response.Error.Code != "unsupported_method" || !strings.Contains(response.Error.Message, "reinstall") || response.ID != "retired" {
 		t.Fatalf("retired method response = %+v", response)
 	}
@@ -223,10 +235,11 @@ func TestRunBridgeRejectsNonParentLauncher(t *testing.T) {
 }
 
 func TestBridgePingRequiresEmptyPayload(t *testing.T) {
-	if _, err := dispatchBridgeRequest(context.Background(), nil, "bridge.ping", json.RawMessage(`{"unexpected":true}`)); err == nil {
+	o := unattachedOwner(t)
+	if _, err := o.dispatch(context.Background(), "bridge.ping", json.RawMessage(`{"unexpected":true}`)); err == nil {
 		t.Fatal("bridge ping accepted an unexpected payload field")
 	}
-	result, err := dispatchBridgeRequest(context.Background(), nil, "bridge.ping", json.RawMessage(`{}`))
+	result, err := o.dispatch(context.Background(), "bridge.ping", json.RawMessage(`{}`))
 	if err != nil || result == nil {
 		t.Fatalf("empty bridge ping = %#v, %v", result, err)
 	}
