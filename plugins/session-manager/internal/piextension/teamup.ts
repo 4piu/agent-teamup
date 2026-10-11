@@ -208,10 +208,15 @@ const page = {
 	at_or_before_sequence: Type.Optional(Type.Integer({ minimum: 0 })),
 	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
 };
+const mailboxPage = {
+	after_sequence: Type.Optional(Type.Integer({ minimum: 0 })),
+	channel_id: Type.Optional(Type.String()),
+	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+};
 const sendFields = {
 	idempotency_key: Type.String({ minLength: 1, maxLength: 128 }),
 	channel_id: Type.String({ minLength: 1, maxLength: 128 }),
-	recipient_member_ids: Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 64 }),
+	recipient_member_ids: Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 128 }),
 	text: Type.String({ minLength: 1, maxLength: MAXIMUM_INPUT }),
 	format: Type.Optional(Type.Union([Type.Literal("text/plain"), Type.Literal("text/markdown")])),
 	priority: Type.Optional(Type.Union([Type.Literal("normal"), Type.Literal("priority")])),
@@ -232,7 +237,9 @@ export default function teamup(pi: ExtensionAPI) {
 			async execute(_toolCallId, params) {
 				if (!connection) throw new Error("Teamup is not attached to this Pi session");
 				const result = await connection.invoke(name, params);
-				return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
+				// The hold has already rendered and measured mailbox text in the
+				// tool_response frame. Present strings verbatim, not JSON-quoted.
+				return { content: [{ type: "text", text: typeof result === "string" ? result : JSON.stringify(result) }], details: result };
 			},
 		}));
 	};
@@ -241,16 +248,29 @@ export default function teamup(pi: ExtensionAPI) {
 		idempotency_key: Type.String({ pattern: "^[A-Za-z0-9._~-]{1,128}$" }),
 		session_id: Type.Optional(Type.String()),
 	}, { additionalProperties: false }));
-	register("status", "Report this Pi session's Teamup identity and context. An unjoined session is told to join.", empty);
-	register("read_instructions", "Read current Teamup channel instructions.", empty);
-	register("room_snapshot", "Read current Teamup members, channels, cohorts, instructions, presence, and inbox cursor.", empty);
-	register("history", "Read bounded Teamup room history.", Type.Object({ ...page,
+	register("status", "Report this Pi session's Teamup identity and presence. An unjoined session is told to join.", empty);
+	register("read_instructions", "Read assigned channel instructions. Follow after_channel_id for further pages, or use channel_id and its expected revision to read one whole instruction. A changed revision or removal is explicit; instructions are never silently excerpted.", Type.Object({
+		channel_id: Type.Optional(Type.String()),
+		revision: Type.Optional(Type.Integer({ minimum: 1 })),
+		after_channel_id: Type.Optional(Type.String()),
+	}, { additionalProperties: false }));
+	register("room_snapshot", "List Teamup members then channels in ID order, with presence, cohorts and instruction revision references. Results page by the configured byte budget; follow the returned cursor. Pages can reflect room changes.", Type.Object({
+		cursor: Type.Optional(Type.Object({
+			kind: Type.Union([Type.Literal("member"), Type.Literal("channel")]),
+			after_id: Type.String(),
+			through_sequence: Type.Integer({ minimum: 0 }),
+			after_cohort_member_id: Type.Optional(Type.String()),
+		}, { additionalProperties: false })),
+	}, { additionalProperties: false }));
+	register("history", "Read filtered Teamup room history with explicit excerpts and full message IDs. Follow the returned continuation; use message for whole content. Reading history never acknowledges an inbox entry.", Type.Object({ ...page,
 		channel_id: Type.Optional(Type.String()), sender_member_id: Type.Optional(Type.String()), recipient_member_id: Type.Optional(Type.String()),
 		reply_to_message_id: Type.Optional(Type.String()),
+		priority: Type.Optional(Type.Union([Type.Literal("normal"), Type.Literal("priority")])),
 	}, { additionalProperties: false }));
-	register("inbox", "Read messages explicitly addressed to this member.", Type.Object(page, { additionalProperties: false }));
-	register("send", "Send a normal or priority Teamup message with explicit channel and recipients.", Type.Object(sendFields, { additionalProperties: false }));
-	register("acknowledge", "Advance this member's addressed-inbox cursor.", Type.Object({ through_sequence: Type.Integer({ minimum: 0 }) }, { additionalProperties: false }));
+	register("inbox", "Read this member's unread messages and private notices, oldest first. Follow after_sequence for entries withheld by the result budget; optional channel_id excludes notices. Reading never acknowledges. Use message for full content, then acknowledge only IDs actually handled.", Type.Object(mailboxPage, { additionalProperties: false }));
+	register("message", "Read one full message or this member's private notice by ID, with current read state. Whole content is returned even above a later-lowered result budget, marked oversized. Reading never acknowledges.", Type.Object({ id: Type.String() }, { additionalProperties: false }));
+	register("send", "Send text to explicit Teamup recipients. Returns when the server durably admits it, not when recipients read or act. Offline and paused recipients keep unread entries. Priority requests a separate best-effort wake-up. Reuse the exact idempotency_key and content after an uncertain response. Success is silent; only a definite closing produces a private notice.", Type.Object(sendFields, { additionalProperties: false }));
+	register("acknowledge", "Acknowledge individual message or private-notice IDs after handling them. Never acknowledge a page cursor, skipped entry or sequence range. Repeating IDs preserves the first acknowledgment; closed and not_found are explicit outcomes, not acknowledgments.", Type.Object({ ids: Type.Array(Type.String(), { minItems: 1, maxItems: 100 }) }, { additionalProperties: false }));
 	register("leave", "Permanently leave Teamup as this membership. Lost responses are unconfirmed.", Type.Object({idempotency_key:Type.String({pattern:"^[A-Za-z0-9._~-]{1,128}$"})}, {additionalProperties:false}));
 
 	pi.on("session_start", async (_event, ctx) => {

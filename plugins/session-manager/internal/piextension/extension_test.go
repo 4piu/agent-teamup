@@ -43,7 +43,7 @@ func TestMaterializeExactIdempotentSource(t *testing.T) {
 	}
 }
 
-func TestMaterializedToolsForwardOptionalReplyTarget(t *testing.T) {
+func TestMaterializedMailboxToolsAndReplyTargets(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is required for the Pi extension fixture")
@@ -99,7 +99,10 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
 	  fs.appendFileSync(process.env.TEAMUP_TEST_HELLOS, JSON.stringify(frame)+"\n");
 	  process.stdout.write(JSON.stringify({kind:"membership",child_generation:frame.child_generation,pinned_member:frame.pinned_member??{member_id:"mem_00000000000000000000000000",authority_epoch:3}})+"\n");
 	}
-  else if (frame.kind === "tool_request") process.stdout.write(JSON.stringify({ kind: "tool_response", id: frame.id, result: frame.input }) + "\n");
+  else if (frame.kind === "tool_request") {
+    const result = frame.method === "message" ? '[msg_full] Sender → you\n"whole" content <&>\n[oversized]' : frame.input;
+    process.stdout.write(JSON.stringify({ kind: "tool_response", id: frame.id, result }) + "\n");
+  }
   else if (frame.kind !== "delivery_enable" && frame.kind !== "hello") process.exit(2);
 });
 `
@@ -114,16 +117,46 @@ const tools = new Map();
 const events = new Map();
 const pi = { registerTool: tool => tools.set(tool.name, tool), on: (name, handler) => events.set(name, handler) };
 extension(pi);
-if (tools.size !== 9 || tools.has("reply") || !tools.has("join")) throw new Error("unexpected tool surface");
-for (const name of ["status", "room_snapshot", "history", "inbox", "send", "acknowledge", "leave"]) if (!tools.has(name)) throw new Error("missing common tool " + name);
+if (tools.size !== 10 || tools.has("reply") || !tools.has("join")) throw new Error("unexpected tool surface");
+for (const name of ["status", "read_instructions", "room_snapshot", "history", "inbox", "message", "send", "acknowledge", "leave"]) if (!tools.has(name)) throw new Error("missing common tool " + name);
+const fields = name => Object.keys(tools.get(name).parameters.properties).sort().join(",");
+for (const [name, expected] of [
+  ["inbox", "after_sequence,channel_id,limit"],
+  ["acknowledge", "ids"],
+  ["message", "id"],
+  ["room_snapshot", "cursor"],
+  ["read_instructions", "after_channel_id,channel_id,revision"],
+]) {
+  if (fields(name) !== expected || tools.get(name).parameters.additionalProperties !== false) throw new Error("wrong mailbox schema: " + name + " " + fields(name));
+}
+const cursor = tools.get("room_snapshot").parameters.properties.cursor;
+if (Object.keys(cursor.properties).sort().join(",") !== "after_cohort_member_id,after_id,kind,through_sequence" || cursor.additionalProperties !== false) throw new Error("missing cohort continuation");
+if (!tools.get("history").parameters.properties.at_or_before_sequence || !tools.get("history").parameters.properties.priority) throw new Error("history lost its backward cursor or priority filter");
+if (tools.get("acknowledge").parameters.properties.ids.minItems !== 1 || tools.get("acknowledge").parameters.properties.ids.maxItems !== 100) throw new Error("wrong acknowledgment batch bound");
 const send = tools.get("send");
 if (!send.parameters.properties.reply_to_message_id || send.parameters.required.includes("reply_to_message_id")) throw new Error("optional reply target missing");
+if (send.parameters.properties.recipient_member_ids.maxItems !== 128) throw new Error("send differs from the server recipient maximum");
 await events.get("session_start")({}, { cwd: process.cwd(), sessionManager: { getSessionId: () => "123e4567-e89b-12d3-a456-426614174000" } });
 try {
   for (const target of ["", "msg_parent"]) {
     const result = await send.execute("call-" + target, { idempotency_key: "send-" + target, channel_id: "chn_global", recipient_member_ids: ["mem_peer"], text: "hello", ...(target ? { reply_to_message_id: target } : {}) });
     if ((result.details.reply_to_message_id ?? "") !== target) throw new Error("reply target not forwarded");
   }
+  // Only the harness API is stubbed: the shipped connection and tool path
+  // must preserve every new continuation and the explicit acknowledgment IDs.
+  for (const [name, input] of [
+    ["inbox", { after_sequence: 42, channel_id: "chn_work", limit: 3 }],
+    ["acknowledge", { ids: ["msg_handled", "ntc_handled"] }],
+    ["read_instructions", { channel_id: "chn_work", revision: 7 }],
+    ["read_instructions", { after_channel_id: "chn_work" }],
+    ["room_snapshot", { cursor: { kind: "channel", after_id: "chn_work", through_sequence: 42, after_cohort_member_id: "mem_peer" } }],
+  ]) {
+    const result = await tools.get(name).execute("call-" + name, input);
+    if (JSON.stringify(result.details) !== JSON.stringify(input) || result.content.length !== 1 || result.content[0].text !== JSON.stringify(input)) throw new Error("mailbox request was changed: " + name);
+  }
+  const whole = await tools.get("message").execute("full-read", { id: "msg_full" });
+  const expected = '[msg_full] Sender → you\n"whole" content <&>\n[oversized]';
+  if (whole.content.length !== 1 || whole.content[0].type !== "text" || whole.content[0].text !== expected || whole.details !== expected) throw new Error("rendered text was JSON quoted, duplicated or truncated");
 } finally { await events.get("session_shutdown")(); }
 // The same extension owner survives session shutdown/start and A -> B -> A.
 const start = id => events.get("session_start")({}, {cwd:process.cwd(),sessionManager:{getSessionId:()=>id}});
