@@ -359,9 +359,20 @@ func TestAgentStatusPersistsUntilReplacedAndProjectByteCap(t *testing.T) {
 
 	// An observer that loses trust publishes unknown, which replaces the
 	// known state; old evidence is kept as published, not decayed.
-	lost := AgentStatusRequest{Status: "unknown"}
+	lostAt := room.clock.Now()
+	lost := AgentStatusRequest{Status: "unknown", ObservedAt: &lostAt, Reason: &Reason{Code: "observer_reset", Summary: "The observer lost its lifecycle record."}}
 	if status, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, lost); err != nil || status.Status != "unknown" {
 		t.Fatalf("observer loss = %#v, %v", status, err)
+	}
+	for step := 0; step < 5; step++ {
+		room.clock.Advance(45 * time.Second)
+		if _, err := room.repo.Heartbeat(room.ctx, agent.Issued.Handle); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status := currentAgentStatus(t, room, agent.Member.ID); status == nil || status.Status != "unknown" ||
+		status.Reason == nil || status.Reason.Code != "observer_reset" || status.ObservedAt == nil || !status.ObservedAt.Equal(lostAt) {
+		t.Fatalf("observer loss did not persist with its reason and time: %#v", status)
 	}
 	old := validAgentStatus(room.clock.Now().Add(-10 * time.Minute))
 	if status, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, old); err != nil ||
