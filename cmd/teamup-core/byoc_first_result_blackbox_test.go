@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -47,64 +48,84 @@ func TestCodexAndCopilotFirstToolPresentsChannelInstructions(t *testing.T) {
 				case "send":
 					arguments = map[string]any{"idempotency_key": "first-send", "channel_id": roster.globalID, "recipient_member_ids": []string{roster.humanID}, "text": "first"}
 				case "acknowledge":
-					arguments = map[string]any{"through_sequence": 0}
+					arguments = map[string]any{"ids": []string{"msg_00000000000000000000000000"}}
 				default:
 					arguments = map[string]any{}
 				}
-				var call func(string, map[string]any) []byte
+				var call func(string, map[string]any) string
 				if harnessName == "codex" {
 					const subject = "123e4567-e89b-12d3-a456-426614174000"
 					writeCodexSessionMeta(t, harness, subject, `"exec"`)
 					client := connectCodexMCPProcess(t, harness, projectPath, "/bin/true")
 					joinCodexMCP(t, client, subject, "first-result-join")
-					call = func(name string, args map[string]any) []byte {
+					call = func(name string, args map[string]any) string {
 						t.Helper()
 						result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Meta: mcp.Meta{"threadId": subject}, Arguments: args})
-						if err != nil || result.IsError {
+						if err != nil || result == nil || result.IsError {
 							t.Fatalf("%s: %v %+v", name, err, result)
 						}
-						data, err := json.Marshal(result.StructuredContent)
-						if err != nil {
-							t.Fatal(err)
-						}
-						return data
+						return externalMailboxMCPText(t, result)
 					}
 				} else {
 					peer := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, "11111111-1111-4111-8111-111111111111")
 					defer peer.close(t)
 					peer.onboard(t) // explicit join, no prior ordinary read
-					call = func(name string, args map[string]any) []byte {
+					call = func(name string, args map[string]any) string {
 						t.Helper()
 						result := peer.request(t, "chat."+name, args)
 						if result.Error != nil {
 							t.Fatalf("%s: %+v", name, result.Error)
 						}
-						return result.Payload
+						var text string
+						if err := json.Unmarshal(result.Payload, &text); err != nil {
+							t.Fatalf("%s must return one rendered string: %v %s", name, err, result.Payload)
+						}
+						return text
 					}
 				}
-				var result struct {
-					Updates []struct {
-						ChannelID string `json:"channel_id"`
-						Text      string `json:"text"`
-						Revision  int64  `json:"revision"`
-					} `json:"instruction_updates"`
-				}
 				raw := call(first, arguments)
-				if err := json.Unmarshal(raw, &result); err != nil {
-					t.Fatal(err)
-				}
-				if len(result.Updates) != 1 || result.Updates[0].ChannelID != roster.globalID || result.Updates[0].Text != instruction || result.Updates[0].Revision != 1 {
+				updates := externalMailboxInstructionUpdates(t, raw)
+				if len(updates) != 1 || updates[0].ChannelID != roster.globalID || updates[0].Text != instruction || updates[0].Revision != 1 || updates[0].State != "current" {
 					t.Fatalf("first result missing current context: %s", raw)
 				}
-				raw = call("acknowledge", map[string]any{"through_sequence": 0})
-				result.Updates = nil
-				if err := json.Unmarshal(raw, &result); err != nil {
-					t.Fatal(err)
-				}
-				if len(result.Updates) != 0 {
+				raw = call("acknowledge", map[string]any{"ids": []string{"msg_00000000000000000000000000"}})
+				if len(externalMailboxInstructionUpdates(t, raw)) != 0 {
 					t.Fatalf("initial context repeated: %s", raw)
 				}
 			})
 		}
 	}
+}
+
+func externalMailboxMCPText(t *testing.T, result *mcp.CallToolResult) string {
+	t.Helper()
+	if result == nil || result.IsError || result.StructuredContent != nil || len(result.Content) != 1 {
+		t.Fatalf("expected one rendered text result, without a structured duplicate: %+v", result)
+	}
+	content, ok := result.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("expected text, got %T", result.Content[0])
+	}
+	return content.Text
+}
+
+type externalMailboxInstruction struct {
+	ChannelID string `json:"channel_id"`
+	Text      string `json:"text"`
+	Revision  int64  `json:"revision"`
+	State     string `json:"state"`
+}
+
+func externalMailboxInstructionUpdates(t *testing.T, text string) []externalMailboxInstruction {
+	t.Helper()
+	_, updates, found := strings.Cut(text, "# Channel instruction updates\n")
+	if !found {
+		return nil
+	}
+	line, _, _ := strings.Cut(updates, "\n")
+	var result []externalMailboxInstruction
+	if err := json.Unmarshal([]byte(line), &result); err != nil {
+		t.Fatalf("invalid rendered instruction updates: %v %s", err, text)
+	}
+	return result
 }

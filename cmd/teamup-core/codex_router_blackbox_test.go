@@ -134,7 +134,7 @@ func TestCodexLatestEnrolledCallOwnsPushBlackBox(t *testing.T) {
 
 // This exercises the core lifecycle used by a temporary foreground Room, not
 // native selection. Live presence notifications are allowed; they must not
-// manufacture durable events, messages, deliveries or native inputs.
+// manufacture durable events, messages, mailbox entries or notices.
 func TestCodexTransientAttachmentChurnHasNoDurableMessageNoiseBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("process fixture")
@@ -166,7 +166,7 @@ func TestCodexTransientAttachmentChurnHasNoDurableMessageNoiseBlackBox(t *testin
 	counts := func() [4]int64 {
 		t.Helper()
 		var values [4]int64
-		for i, table := range []string{"durable_events", "messages", "deliveries", "delivery_inputs"} {
+		for i, table := range []string{"durable_events", "messages", "mailbox_entries", "mailbox_notices"} {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			err := database.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&values[i])
 			cancel()

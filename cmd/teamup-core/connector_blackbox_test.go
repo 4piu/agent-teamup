@@ -177,8 +177,8 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 			Name: "status", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{},
 		})
 		var encoded []byte
-		if statusResult != nil {
-			encoded, _ = json.Marshal(statusResult.StructuredContent)
+		if statusErr == nil && statusResult != nil && !statusResult.IsError {
+			encoded = []byte(externalMailboxMCPText(t, statusResult))
 		}
 		if statusErr == nil && statusResult != nil && !statusResult.IsError && bytes.Contains(encoded, []byte("Review changes before reporting completion.")) {
 			break
@@ -244,28 +244,20 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		t.Fatalf("send output = %s, err %v", sentOutput, err)
 	}
 	deadline := time.Now().Add(3 * time.Second)
+	var queueArguments []byte
 	for {
-		deliveries := harness.mustRun(t, projectPath, "chat", "deliveries", "--recipient", memberID, "--state", "succeeded", "--json")
-		var envelope struct {
-			Deliveries []json.RawMessage `json:"deliveries"`
-		}
-		if err := json.Unmarshal([]byte(deliveries), &envelope); err != nil {
-			t.Fatal(err)
-		}
-		if len(envelope.Deliveries) == 1 {
+		queueArguments, err = os.ReadFile(queueLog)
+		if err == nil && bytes.Contains(queueArguments, []byte("Read inbox.")) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("queue delivery did not succeed: %s", deliveries)
+			t.Fatalf("native wake did not arrive: %v %q", err, queueArguments)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	queueArguments, err := os.ReadFile(queueLog)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if !bytes.Contains(queueArguments, []byte("queue\n--thread\n"+threadID+"\n--message\n")) ||
-		!bytes.Contains(queueArguments, []byte("Review the current change.")) {
+		!bytes.Contains(queueArguments, []byte("Teamup: 1 unread")) ||
+		bytes.Contains(queueArguments, []byte("Review the current change.")) {
 		t.Fatalf("native queue arguments = %q", queueArguments)
 	}
 	inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{
@@ -274,11 +266,25 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	if err != nil || inbox.IsError {
 		t.Fatalf("inbox failed: err=%v result=%+v", err, inbox)
 	}
+	inboxText := externalMailboxMCPText(t, inbox)
+	if !strings.Contains(inboxText, sent.Message.ID) || !strings.Contains(inboxText, "Review the current change.") {
+		t.Fatalf("agent inbox omitted message content: %s", inboxText)
+	}
+	// A read does not acknowledge. The same entry is returned until explicit ack.
+	repeatedInbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "inbox", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{"limit": 10},
+	})
+	if err != nil || repeatedInbox == nil || repeatedInbox.IsError || !strings.Contains(externalMailboxMCPText(t, repeatedInbox), sent.Message.ID) {
+		t.Fatalf("read consumed unread entry: %v %+v", err, repeatedInbox)
+	}
 	acknowledged, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "acknowledge", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{"through_sequence": sent.Message.AcceptedSequence},
+		Name: "acknowledge", Meta: mcp.Meta{"threadId": threadID}, Arguments: map[string]any{"ids": []string{sent.Message.ID}},
 	})
 	if err != nil || acknowledged.IsError {
 		t.Fatalf("acknowledge failed: err=%v result=%+v", err, acknowledged)
+	}
+	if text := externalMailboxMCPText(t, acknowledged); !strings.Contains(text, sent.Message.ID) || !strings.Contains(text, `"state":"acknowledged"`) {
+		t.Fatalf("acknowledge omitted per-entry truth: %s", text)
 	}
 	replied, err := session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "send", Meta: mcp.Meta{"threadId": threadID},
@@ -298,8 +304,8 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		},
 	})
 	var replayedJSON []byte
-	if replayedReply != nil {
-		replayedJSON, _ = json.Marshal(replayedReply.StructuredContent)
+	if err == nil && replayedReply != nil && !replayedReply.IsError {
+		replayedJSON = []byte(externalMailboxMCPText(t, replayedReply))
 	}
 	if err != nil || replayedReply == nil || replayedReply.IsError || !bytes.Contains(replayedJSON, []byte(`"idempotency_replayed":true`)) {
 		t.Fatalf("idempotent reply replay failed: err=%v result=%s", err, replayedJSON)
