@@ -302,7 +302,7 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   const recipientCheckbox = page.getByRole("checkbox", {name: new RegExp(recipient!.display_name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))});
   await recipientCheckbox.check();
   await page.getByRole("combobox", {name:"Priority",exact:true}).selectOption("normal");
-  const taskText = `Reply with READY only. Teamup live gate ${bindingID}.`;
+  const taskText = `Acknowledge this Teamup message with the acknowledge tool, then reply with READY only. Teamup live gate ${bindingID}.`;
   await page.getByRole("textbox", {name: "Plain-text message"}).fill(taskText);
   const admitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/messages") && response.request().method() === "POST");
   await page.getByRole("button", {name: "Send message"}).click();
@@ -320,8 +320,16 @@ test("WebUI starts and stops a busy task on the exact managed Codex conversation
   expect(admission.recipient_results).toBeUndefined();
   expect(admission.message.read_state).toEqual([{member_id: memberID, state: "unread"}]);
   recordPhase("ready-admission", `message=${admission.message.id} read_state=unread`);
-  // The content-free wake-up starts a turn on the idle managed Codex: a fresh
-  // idle observation after the admission shows that turn ran and ended.
+  // The content-free wake-up starts a turn on the idle managed Codex. Only the
+  // agent acknowledging this exact entry proves that turn read it; status
+  // polling refreshes observations whether or not a wake ever ran.
+  await expect.poll(async () => {
+    const response = await browserGetJSON<{read_state: Array<{member_id: string; state: string}> | null}>(page,
+      `api/v1/messages/${encodeURIComponent(admission.message.id)}`);
+    return response.status === 200 ? response.body.read_state : undefined;
+  }, {timeout: 120_000}).toEqual([{member_id: memberID, state: "acknowledged"}]);
+  recordPhase("ready-acknowledged", `message=${admission.message.id} read_state=acknowledged`);
+  // Readiness for the next task: a fresh idle observation after the admission.
   let readyIdleObservedAt = "";
   await expect.poll(async () => {
     const response = await browserGetJSON<{members: Array<{id: string; status: string; observed_at: string | null; delivery_paused: boolean; control_mode: string | null}>}>(page, "api/v1/snapshot");
