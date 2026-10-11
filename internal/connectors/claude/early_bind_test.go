@@ -453,11 +453,11 @@ func TestDetachedRoomCannotBecomeReady(t *testing.T) {
 }
 
 // Initial channel instructions are presented exactly once, in the first
-// successful room-tool result of any kind; hooks and failed calls do not
-// consume them.
+// successful structured room-tool result; hooks and failed calls do not
+// consume them. Mailbox text results leave them pending.
 func TestBYOCFirstToolResultPresentsInitialInstructions(t *testing.T) {
 	initial := connectorchat.Instruction{ChannelID: "chn_global", Text: "Be brief.", Revision: 1}
-	for _, first := range []string{"status", "send", "acknowledge"} {
+	for _, first := range []string{"status", "send"} {
 		t.Run(first, func(t *testing.T) {
 			room := &failOnceRoom{fakeRoom: byocRoom()}
 			room.updates = []connectorchat.Instruction{initial}
@@ -479,8 +479,6 @@ func TestBYOCFirstToolResultPresentsInitialInstructions(t *testing.T) {
 			switch first {
 			case "send":
 				arguments = sendArguments("first")
-			case "acknowledge":
-				arguments = map[string]any{"through_sequence": 0}
 			}
 			result := callTool(t, client, first, arguments)
 			body, ok := result.StructuredContent.(map[string]any)

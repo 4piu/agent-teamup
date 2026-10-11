@@ -250,7 +250,7 @@ func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	want := "acknowledge history inbox join leave room_snapshot send session_check session_event status"
+	want := "acknowledge history inbox join leave message read_instructions room_snapshot send session_check session_event status"
 	if strings.Join(names, " ") != want {
 		t.Fatalf("Teamup MCP tools = %v, want %s; scan=%v stderr=%s", names, want, scanner.Err(), stderr.String())
 	}

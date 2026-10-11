@@ -267,9 +267,9 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "inbox", Arguments: map[string]any{"session_id": sessionID, "after_sequence": 0, "limit": 10},
 	})
-	inboxJSON, _ := json.Marshal(inbox.StructuredContent)
-	if err != nil || inbox.IsError || !strings.Contains(string(inboxJSON), "pull-only instruction") {
-		t.Fatalf("pull-only inbox = %s %s, %v", inboxJSON, claudeToolText(inbox), err)
+	inboxText := blackboxInboxText(inbox, err)
+	if err != nil || inbox.IsError || !strings.Contains(inboxText, "pull-only instruction") {
+		t.Fatalf("pull-only inbox = %s, %v", inboxText, err)
 	}
 	// Reading is not acknowledging.
 	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
@@ -396,9 +396,9 @@ func TestClaudeBYOCConnectorUsesNativeSessionSocketForWakeUps(t *testing.T) {
 	inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "inbox", Arguments: map[string]any{"session_id": sessionID, "after_sequence": 0, "limit": 10},
 	})
-	inboxJSON, _ := json.Marshal(inbox.StructuredContent)
-	if err != nil || inbox.IsError || !strings.Contains(string(inboxJSON), "native process fixture") {
-		t.Fatalf("inbox = %s %s, %v", inboxJSON, claudeToolText(inbox), err)
+	inboxText := blackboxInboxText(inbox, err)
+	if err != nil || inbox.IsError || !strings.Contains(inboxText, "native process fixture") {
+		t.Fatalf("inbox = %s, %v", inboxText, err)
 	}
 	// Reading is not acknowledging, and a read starts no further wake-up.
 	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
@@ -599,12 +599,20 @@ func TestManagedClaudeConnectorWakeUpBlackBox(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 	inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "inbox", Arguments: map[string]any{"after_sequence": 0, "limit": 10}})
-	inboxJSON, _ := json.Marshal(inbox.StructuredContent)
-	if err != nil || inbox.IsError || !strings.Contains(string(inboxJSON), "Perform the managed Claude fixture task.") {
-		t.Fatalf("managed inbox = %s %s, %v", inboxJSON, claudeToolText(inbox), err)
+	inboxText := blackboxInboxText(inbox, err)
+	if err != nil || inbox.IsError || !strings.Contains(inboxText, "Perform the managed Claude fixture task.") {
+		t.Fatalf("managed inbox = %s, %v", inboxText, err)
 	}
 	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
 		t.Fatalf("read state after restart and inbox read = %q", state)
+	}
+	// Only an explicit acknowledge of the exact ID marks it read.
+	acknowledged, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "acknowledge", Arguments: map[string]any{"ids": []string{sent.Message.ID}}})
+	if receipt := blackboxInboxText(acknowledged, err); err != nil || acknowledged.IsError || !strings.Contains(receipt, `"acknowledged"`) {
+		t.Fatalf("managed acknowledge = %s, %v", receipt, err)
+	}
+	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "acknowledged" {
+		t.Fatalf("read state after acknowledge = %q", state)
 	}
 }
 
@@ -682,9 +690,9 @@ func TestManagedClaudeConnectorDriverFailureBlackBox(t *testing.T) {
 				t.Fatalf("read state after driver failure = %q", state)
 			}
 			inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "inbox", Arguments: map[string]any{"after_sequence": 0, "limit": 10}})
-			inboxJSON, _ := json.Marshal(inbox.StructuredContent)
-			if err != nil || inbox.IsError || !strings.Contains(string(inboxJSON), "Exercise the private driver failure boundary.") {
-				t.Fatalf("inbox after driver failure = %s %s, %v", inboxJSON, claudeToolText(inbox), err)
+			inboxText := blackboxInboxText(inbox, err)
+			if err != nil || inbox.IsError || !strings.Contains(inboxText, "Exercise the private driver failure boundary.") {
+				t.Fatalf("inbox after driver failure = %s, %v", inboxText, err)
 			}
 		})
 	}
@@ -1042,4 +1050,16 @@ func (fixture *claudeDriverFixture) close() {
 		_ = fixture.listener.Close()
 		<-fixture.done
 	})
+}
+
+// blackboxInboxText is a mailbox tool's single text result; mailbox tools
+// return no structured content.
+func blackboxInboxText(result *mcp.CallToolResult, err error) string {
+	if err != nil || result == nil {
+		return ""
+	}
+	if result.StructuredContent != nil {
+		return "unexpected structured content"
+	}
+	return claudeToolText(result)
 }

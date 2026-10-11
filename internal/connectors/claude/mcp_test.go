@@ -28,6 +28,9 @@ type fakeRoom struct {
 	sendCalls   int
 	closed      int
 	statuses    []localroom.AgentStatus
+
+	mailbox      connectorchat.MailboxPage
+	acknowledged []string
 }
 
 func (room *fakeRoom) Attachment() connectorchat.Attachment { return room.attachment }
@@ -62,8 +65,29 @@ func (room *fakeRoom) Send(context.Context, connectorchat.SendRequest) (map[stri
 	return map[string]any{}, nil
 }
 
-func (room *fakeRoom) Acknowledge(context.Context, int64) (map[string]any, error) {
-	return map[string]any{}, nil
+func (room *fakeRoom) Mailbox(context.Context, connectorchat.MailboxRequest) (connectorchat.MailboxPage, error) {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	return room.mailbox, nil
+}
+
+func (room *fakeRoom) Message(context.Context, string) (map[string]any, error) {
+	return nil, errors.New("fake room has no messages")
+}
+
+func (room *fakeRoom) Notice(context.Context, string) (map[string]any, error) {
+	return nil, errors.New("fake room has no notices")
+}
+
+func (room *fakeRoom) AcknowledgeEntries(_ context.Context, ids []string) (connectorchat.MailboxAcknowledgment, error) {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	room.acknowledged = append(room.acknowledged, ids...)
+	receipt := connectorchat.MailboxAcknowledgment{}
+	for _, id := range ids {
+		receipt.Items = append(receipt.Items, connectorchat.MailboxAcknowledgedItem{ID: id, State: "not_found"})
+	}
+	return receipt, nil
 }
 
 func (room *fakeRoom) TakeInstructionUpdates() []connectorchat.Instruction {
@@ -133,10 +157,10 @@ func TestBYOCConnectorUsesFencedIdentityWithoutReadGate(t *testing.T) {
 	}
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 10 {
+	if listErr != nil || len(listed.Tools) != 12 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
-	connectortest.AssertToolSurface(t, listed.Tools, "attach", "session_check", "session_event")
+	connectortest.AssertToolSurface(t, listed.Tools, "attach", "session_check", "session_event", "read_instructions", "message")
 	for _, tool := range listed.Tools {
 		if tool.Name == "reply" {
 			t.Fatal("retired reply tool advertised")
@@ -316,10 +340,10 @@ func TestManagedConnectorRequiresExactAttachBeforeRoomTools(t *testing.T) {
 	}
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 8 {
+	if listErr != nil || len(listed.Tools) != 10 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
-	connectortest.AssertToolSurface(t, listed.Tools, "attach")
+	connectortest.AssertToolSurface(t, listed.Tools, "attach", "read_instructions", "message")
 	for _, tool := range listed.Tools {
 		if tool.Name == "reply" {
 			t.Fatal("retired reply tool advertised")

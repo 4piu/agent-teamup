@@ -57,7 +57,7 @@ func TestDismissedAndManagedRefusalsAreExplained(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _, err = connector.roomSnapshot(context.Background(), nil, connectorchat.EmptyInput{})
+		_, _, err = connector.roomSnapshot(context.Background(), nil, connectorchat.SnapshotRequest{})
 		if !errors.Is(err, test.cause) || !strings.Contains(err.Error(), test.text) {
 			t.Fatalf("refusal %v explained as %v", test.cause, err)
 		}
@@ -425,7 +425,7 @@ func TestManagedReplacementCannotUseThePreviousOnboarding(t *testing.T) {
 	if _, err := connector.bind(); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := connector.roomSnapshot(context.Background(), nil, connectorchat.EmptyInput{}); err == nil {
+	if _, _, err := connector.roomSnapshot(context.Background(), nil, connectorchat.SnapshotRequest{}); err == nil {
 		t.Fatal("replacement used room tools through the previous room's onboarding")
 	}
 }

@@ -384,7 +384,19 @@ type sessionHistoryInput struct {
 }
 type sessionInboxInput struct {
 	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
-	connectorchat.InboxRequest
+	connectorchat.MailboxRequest
+}
+type sessionMessageInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.MessageRequest
+}
+type sessionSnapshotInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.SnapshotRequest
+}
+type sessionInstructionsInput struct {
+	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
+	connectorchat.ReadInstructionsRequest
 }
 type sessionSendInput struct {
 	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
@@ -392,7 +404,7 @@ type sessionSendInput struct {
 }
 type sessionAcknowledgeInput struct {
 	SessionID string `json:"session_id" jsonschema:"your Claude session ID, from the latest 'Teamup session_id' context line"`
-	connectorchat.AcknowledgeInput
+	connectorchat.AcknowledgeEntriesInput
 }
 
 type sessionLeaveInput struct {
@@ -441,15 +453,23 @@ func (router *Router) NewServer() *mcp.Server {
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "session_check", Description: "Claude SessionStart hook entry: records the conversation Claude now shows in this process. Not for model use."}, router.sessionCheck)
 	mcp.AddTool(server, &mcp.Tool{Name: "session_event", Description: "Claude lifecycle hook entry for Teamup availability. Not for model use."}, router.sessionEvent)
-	mcp.AddTool(server, &mcp.Tool{Name: "room_snapshot", Description: "List current Teamup members, channels, channel cohorts and instructions, presence, and this caller's inbox cursor."},
-		func(ctx context.Context, request *mcp.CallToolRequest, input sessionInput) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "room_snapshot", Description: connectorchat.MailboxToolDescription("room_snapshot")},
+		func(ctx context.Context, request *mcp.CallToolRequest, input sessionSnapshotInput) (*mcp.CallToolResult, any, error) {
 			connector, err := router.resolve(input.SessionID)
 			if err != nil {
 				return nil, nil, err
 			}
-			return connector.roomSnapshot(ctx, request, connectorchat.EmptyInput{})
+			return connector.roomSnapshot(ctx, request, input.SnapshotRequest)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "history", Description: "Read bounded Teamup room history. All members may read all channels; channel organizes role and topic context."},
+	mcp.AddTool(server, &mcp.Tool{Name: "read_instructions", Description: connectorchat.MailboxToolDescription("read_instructions")},
+		func(ctx context.Context, request *mcp.CallToolRequest, input sessionInstructionsInput) (*mcp.CallToolResult, any, error) {
+			connector, err := router.resolve(input.SessionID)
+			if err != nil {
+				return nil, nil, err
+			}
+			return connector.readInstructions(ctx, request, input.ReadInstructionsRequest)
+		})
+	mcp.AddTool(server, &mcp.Tool{Name: "history", Description: connectorchat.MailboxToolDescription("history")},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionHistoryInput) (*mcp.CallToolResult, any, error) {
 			connector, err := router.resolve(input.SessionID)
 			if err != nil {
@@ -457,15 +477,23 @@ func (router *Router) NewServer() *mcp.Server {
 			}
 			return connector.history(ctx, request, input.HistoryRequest)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "inbox", Description: "Read messages explicitly addressed to this Teamup member. Use acknowledge after processing them."},
+	mcp.AddTool(server, &mcp.Tool{Name: "inbox", Description: connectorchat.MailboxToolDescription("inbox")},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionInboxInput) (*mcp.CallToolResult, any, error) {
 			connector, err := router.resolve(input.SessionID)
 			if err != nil {
 				return nil, nil, err
 			}
-			return connector.inbox(ctx, request, input.InboxRequest)
+			return connector.inbox(ctx, request, input.MailboxRequest)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "send", Description: "Send a Teamup message with explicit channel, recipients, and normal or priority intent. Offline and paused recipients retain queued messages. Reuse the exact idempotency_key and content after an uncertain tool result. Acceptance is not task completion."},
+	mcp.AddTool(server, &mcp.Tool{Name: "message", Description: connectorchat.MailboxToolDescription("message")},
+		func(ctx context.Context, request *mcp.CallToolRequest, input sessionMessageInput) (*mcp.CallToolResult, any, error) {
+			connector, err := router.resolve(input.SessionID)
+			if err != nil {
+				return nil, nil, err
+			}
+			return connector.message(ctx, request, input.MessageRequest)
+		})
+	mcp.AddTool(server, &mcp.Tool{Name: "send", Description: connectorchat.MailboxToolDescription("send")},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionSendInput) (*mcp.CallToolResult, any, error) {
 			connector, err := router.resolve(input.SessionID)
 			if err != nil {
@@ -473,13 +501,13 @@ func (router *Router) NewServer() *mcp.Server {
 			}
 			return connector.send(ctx, request, input.SendRequest)
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "acknowledge", Description: "Advance this member's addressed-inbox cursor through a processed durable sequence."},
+	mcp.AddTool(server, &mcp.Tool{Name: "acknowledge", Description: connectorchat.MailboxToolDescription("acknowledge")},
 		func(ctx context.Context, request *mcp.CallToolRequest, input sessionAcknowledgeInput) (*mcp.CallToolResult, any, error) {
 			connector, err := router.resolve(input.SessionID)
 			if err != nil {
 				return nil, nil, err
 			}
-			return connector.acknowledge(ctx, request, input.AcknowledgeInput)
+			return connector.acknowledge(ctx, request, input.AcknowledgeEntriesInput)
 		})
 	return server
 }

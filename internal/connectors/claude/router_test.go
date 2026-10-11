@@ -514,7 +514,7 @@ func TestRouterToolsOverMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	connectortest.AssertToolSurface(t, tools.Tools, "join", "session_check", "session_event")
+	connectortest.AssertToolSurface(t, tools.Tools, "join", "session_check", "session_event", "read_instructions", "message")
 	for _, tool := range tools.Tools {
 		if tool.Name == "session_check" || tool.Name == "session_event" {
 			continue
