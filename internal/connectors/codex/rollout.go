@@ -25,9 +25,8 @@ var rolloutLifecycleTypes = [][]byte{[]byte(`"task_started"`), []byte(`"task_com
 
 // rolloutObserver derives BYOC activity from the thread's native rollout, the
 // only observed source that records every tested turn ending. It reads a
-// bounded tail once, then follows appended bytes. Durable history alone never
-// becomes current busy: an open turn found at startup stays unknown until a
-// record observed live settles it.
+// bounded tail once, then follows appended bytes. Routing uses raw evidence;
+// display retains the last observation, including a historical root start.
 type rolloutObserver struct {
 	locate func() (string, error)
 
@@ -41,12 +40,14 @@ type rolloutObserver struct {
 	skippedLifecycle bool
 	carry            []byte
 
-	open     map[string]bool // turn ID -> started as a root turn
-	liveOpen map[string]bool // open turns whose start was read after startup
-	settled  bool            // a known root turn's start and end were both seen
-	live     bool            // records are now being read as they are appended
+	open     map[string]*rolloutRecord // turn ID -> its start record
+	roots    map[string]*rolloutRecord // root starts still referenced by open turns
+	liveOpen map[string]bool           // open turns whose start was read after startup
+	settled  bool                      // a known root turn's start and end were both seen
+	live     bool                      // records are now being read as they are appended
 	lastPoll time.Time
 	status   nativeActivity
+	display  nativeActivity
 	read     int64 // bytes read, for bounding tests
 }
 
@@ -68,15 +69,30 @@ func newRolloutObserver(subject string) *rolloutObserver {
 }
 
 // poll refreshes the observation at most once per interval and reports
-// whether the published status changed.
+// whether the display publication changed. The returned status is raw routing
+// evidence, never the retained display state.
 func (observer *rolloutObserver) poll(now time.Time) (nativeActivity, bool) {
 	if !observer.lastPoll.IsZero() && now.Sub(observer.lastPoll) < rolloutPollInterval {
 		return observer.status, false
 	}
 	observer.lastPoll = now
-	previous := observer.status
+	previous := observer.display
 	observer.status = observer.observe()
-	return observer.status, !sameActivity(previous, observer.status)
+	candidate := observer.status
+	if start := observer.busyRoot(); start != nil {
+		candidate = busyActivity(start)
+	}
+	// Decision: retain display evidence independently of routing, and publish
+	// a historical root start at its original time. Serves: last-known activity
+	// survives reader loss without changing native wake gates. Evidence: a
+	// malformed or missing rollout currently erases a dated observation.
+	// Alternative: return retained state as routing evidence (can strand hints
+	// or claim readiness). Cost: one display record and tracked root starts;
+	// missed transitions remain visible at their original observation time.
+	if observer.display.ObservedAt == nil || candidate.ObservedAt != nil && candidate.ObservedAt.After(*observer.display.ObservedAt) {
+		observer.display = candidate
+	}
+	return observer.status, !sameActivity(previous, observer.display)
 }
 
 func (observer *rolloutObserver) observe() nativeActivity {
@@ -104,7 +120,8 @@ func (observer *rolloutObserver) observe() nativeActivity {
 func (observer *rolloutObserver) reset() {
 	observer.info, observer.offset, observer.partial, observer.skipping = nil, 0, nil, false
 	observer.skippedLifecycle, observer.carry = false, nil
-	observer.open, observer.liveOpen, observer.settled, observer.live = map[string]bool{}, map[string]bool{}, false, false
+	observer.open, observer.roots = map[string]*rolloutRecord{}, map[string]*rolloutRecord{}
+	observer.liveOpen, observer.settled, observer.live = map[string]bool{}, false, false
 	observer.status = nativeActivity{}
 }
 
@@ -157,7 +174,8 @@ func (observer *rolloutObserver) project(last *rolloutRecord) nativeActivity {
 		// A possibly-lifecycle line was discarded: forget turn state until a
 		// root turn is again observed from start to end.
 		observer.skippedLifecycle = false
-		observer.open, observer.liveOpen, observer.settled = map[string]bool{}, map[string]bool{}, false
+		observer.open, observer.roots = map[string]*rolloutRecord{}, map[string]*rolloutRecord{}
+		observer.liveOpen, observer.settled = map[string]bool{}, false
 		return unknownActivity()
 	}
 	if last == nil {
@@ -276,22 +294,52 @@ func (observer *rolloutObserver) apply(record *rolloutRecord) bool {
 	turn := record.Payload.TurnID
 	switch record.Payload.Type {
 	case "task_started":
-		observer.open[turn] = record.Payload.RootTurnID == "" || record.Payload.RootTurnID == turn
+		observer.open[turn] = record
+		if record.Payload.RootTurnID == "" || record.Payload.RootTurnID == turn {
+			observer.roots[turn] = record
+		}
 		if observer.live {
 			observer.liveOpen[turn] = true
 		}
 	default:
-		root, known := observer.open[turn]
+		start, known := observer.open[turn]
 		if !known {
 			return false // Untracked, duplicate, or its start precedes the window.
 		}
 		delete(observer.open, turn)
 		delete(observer.liveOpen, turn)
-		if root {
+		if start.Payload.RootTurnID == "" || start.Payload.RootTurnID == turn {
 			observer.settled = true
+		}
+		// Keep a completed root's start while a child is still open, so child
+		// events never re-date the displayed busy observation.
+		for root := range observer.roots {
+			referenced := false
+			for id, open := range observer.open {
+				if id == root || open.Payload.RootTurnID == root {
+					referenced = true
+					break
+				}
+			}
+			if !referenced {
+				delete(observer.roots, root)
+			}
 		}
 	}
 	return true
+}
+
+// busyRoot preserves the first root-start observation while its work remains
+// open. A child without a validated root start cannot invent one.
+func (observer *rolloutObserver) busyRoot() *rolloutRecord {
+	var first *rolloutRecord
+	for _, start := range observer.roots {
+		if first == nil || recordTime(start).Before(*recordTime(first)) ||
+			recordTime(start).Equal(*recordTime(first)) && start.Payload.TurnID < first.Payload.TurnID {
+			first = start
+		}
+	}
+	return first
 }
 
 // parseRolloutLifecycle returns nil for any non-lifecycle line. A line that

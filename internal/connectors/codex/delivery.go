@@ -228,7 +228,7 @@ func (room *localRoom) refreshRolloutActivity(ctx context.Context) {
 		return
 	}
 	publishCtx, cancel := context.WithTimeout(connectorchat.Passive(ctx), localRequestTimeout)
-	_ = room.UpdateStatus(publishCtx, status)
+	_ = room.UpdateStatus(publishCtx, room.rollout.display)
 	cancel()
 }
 

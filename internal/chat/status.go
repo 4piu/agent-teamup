@@ -60,7 +60,7 @@ func prepareAgentStatus(memberID string, request AgentStatusRequest, nowUTC time
 		return preparedAgentStatus{}, fmt.Errorf("%w: idle, busy or waiting status requires evidence time", ErrInvalidRequest)
 	}
 	// Decision: a published status is the last observed native state and
-	// stays current until a newer publication or evidence loss; offline
+	// stays current until a newer dated publication; offline
 	// members retain it as historical. It does not expire with time.
 	// Serves: readers see the last observation
 	// and its time instead of unknown. Evidence: most connectors publish only

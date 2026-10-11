@@ -137,6 +137,11 @@ func (hub *liveHub) publishStatus(memberID, sessionID string, prepared preparedA
 		return CurrentAgentStatus{}, ErrSessionFence
 	}
 	current := hub.statuses[memberID]
+	// Missing evidence does not erase a last observation, including history
+	// from a previous session. Keep its original session binding and time.
+	if current != nil && current.current.ObservedAt != nil && prepared.status.ObservedAt == nil {
+		return cloneCurrentAgentStatus(current.current), nil
+	}
 	if current != nil && current.sessionID == sessionID && current.current.ObservedAt != nil && prepared.status.ObservedAt != nil &&
 		!prepared.status.ObservedAt.After(*current.current.ObservedAt) {
 		return cloneCurrentAgentStatus(current.current), nil

@@ -175,14 +175,14 @@ func TestAgentStatusCanonicalValidationAndReplacement(t *testing.T) {
 	if current := currentAgentStatus(t, room, agent.Member.ID); current.Status != "busy" || current.Reason != nil || current.NativeSupport != (NativeSupport{}) {
 		t.Fatalf("canonical replacement retained old reason/support: %#v", current)
 	}
-	if stale, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, AgentStatusRequest{Status: "unavailable", Reason: &Reason{Code: "quota", Summary: "Native quota unavailable."}, NativeSupport: NativeSupport{Queue: true}}); err != nil || stale.Status != "unknown" || stale.Reason != nil {
-		t.Fatalf("unavailability without evidence must project unknown: %#v, %v", stale, err)
+	if stale, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, AgentStatusRequest{Status: "unavailable", Reason: &Reason{Code: "quota", Summary: "Native quota unavailable."}, NativeSupport: NativeSupport{Queue: true}}); err != nil || stale.Status != "busy" || stale.Reason != nil || !stale.ObservedAt.Equal(room.clock.Now()) {
+		t.Fatalf("unavailability without evidence erased the dated observation: %#v, %v", stale, err)
 	}
 	if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, AgentStatusRequest{Status: "unknown", NativeSupport: NativeSupport{Queue: true}}); err != nil {
 		t.Fatalf("unknown without work evidence = %v", err)
 	}
-	if current := currentAgentStatus(t, room, agent.Member.ID); current.Status != "unknown" || current.ObservedAt != nil || !current.NativeSupport.Queue {
-		t.Fatalf("unknown evidence/support = %#v", current)
+	if current := currentAgentStatus(t, room, agent.Member.ID); current.Status != "busy" || !current.ObservedAt.Equal(room.clock.Now()) || current.NativeSupport != (NativeSupport{}) {
+		t.Fatalf("missing evidence replaced the retained publication: %#v", current)
 	}
 }
 

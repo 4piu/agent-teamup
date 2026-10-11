@@ -92,7 +92,7 @@ func writeHumanMembers(writer io.Writer, value any) error {
 			if historical, _ := activity["historical"].(bool); historical {
 				label = "last_activity"
 			}
-			if _, err := fmt.Fprintf(writer, " %s=%v", label, activity["status"]); err != nil {
+			if _, err := fmt.Fprintf(writer, " %s=%s", label, humanActivityStatus(activity)); err != nil {
 				return err
 			}
 			if observed := activity["observed_at"]; observed != nil {
@@ -116,6 +116,13 @@ func writeHumanMembers(writer io.Writer, value any) error {
 		}
 	}
 	return nil
+}
+
+func humanActivityStatus(activity map[string]any) string {
+	if activity["status"] == "unknown" && activity["observed_at"] == nil {
+		return "Not reported yet"
+	}
+	return fmt.Sprint(activity["status"])
 }
 
 // writeHumanReadState prints each recipient's mailbox state. A message from

@@ -138,7 +138,7 @@ func promptChatChoice(reader *bufio.Reader, output io.Writer, choices []map[stri
 			if historical, _ := activity["historical"].(bool); historical {
 				label = "last_activity"
 			}
-			_, _ = fmt.Fprintf(output, "; %s=%v", label, activity["status"])
+			_, _ = fmt.Fprintf(output, "; %s=%s", label, humanActivityStatus(activity))
 		}
 		if paused, ok := choice["delivery_paused"].(bool); ok {
 			_, _ = fmt.Fprintf(output, "; paused=%t", paused)

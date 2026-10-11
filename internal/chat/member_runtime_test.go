@@ -43,6 +43,15 @@ func TestMemberRuntimeRetainsHistoryUntilNewSessionPublishes(t *testing.T) {
 	if err != nil || current.Presence != "online" || !reflect.DeepEqual(current.Activity, offline.Activity) {
 		t.Fatalf("history before first new publication = %#v, %v", current, err)
 	}
+	// Bootstrap has no native observation yet. It must neither erase the
+	// earlier session's evidence nor relabel it as current.
+	if _, err := room.repo.PublishAgentStatus(room.ctx, replacement.Issued.Handle, AgentStatusRequest{Status: "unknown"}); err != nil {
+		t.Fatal(err)
+	}
+	current, err = room.repo.GetMember(room.ctx, agent.Member.ID)
+	if err != nil || !reflect.DeepEqual(current.Activity, offline.Activity) || currentAgentStatus(t, room, agent.Member.ID) != nil {
+		t.Fatalf("bootstrap unknown replaced or rebound history: %#v, %v", current, err)
+	}
 	// A new session's first observation wins even when older than the old
 	// session's last observation; ordering is scoped to a session.
 	earlier := observed.Add(-time.Hour)
@@ -76,6 +85,10 @@ func TestMemberRuntimePublicationOrderingAndLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer room.repo.UnregisterLive(observer)
+	initial, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, AgentStatusRequest{Status: "unknown"})
+	if err != nil || initial.Status != "unknown" || initial.ObservedAt != nil {
+		t.Fatalf("unknown before any dated evidence = %#v, %v", initial, err)
+	}
 	latest := room.clock.Now()
 	stored, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, validAgentStatus(latest))
 	if err != nil {
@@ -95,18 +108,26 @@ func TestMemberRuntimePublicationOrderingAndLoss(t *testing.T) {
 			t.Fatalf("stale publication emitted: %#v, %v", events, err)
 		}
 	}
-	// A null-time loss is accepted even after dated evidence.
+	// A null-time loss retains the dated publication and emits nothing.
 	lost, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, AgentStatusRequest{Status: "unknown"})
-	if err != nil || lost.Status != "unknown" || lost.ObservedAt != nil || lost.Reason != nil {
+	if err != nil || !reflect.DeepEqual(lost, stored) {
 		t.Fatalf("loss = %#v, %v", lost, err)
 	}
-	if events, err := room.repo.DrainLive(observer); err != nil || len(events) != 1 {
+	if events, err := room.repo.DrainLive(observer); err != nil || len(events) != 0 {
 		t.Fatalf("loss events: %#v, %v", events, err)
 	}
 	older := latest.Add(-time.Hour)
 	got, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, validAgentStatus(older))
-	if err != nil || got.Status != "idle" || !got.ObservedAt.Equal(older) {
+	if err != nil || !reflect.DeepEqual(got, stored) {
 		t.Fatalf("dated publication after null = %#v, %v", got, err)
+	}
+	// A definite dated failure is an observation, not missing evidence.
+	later := room.clock.Now()
+	failure := AgentStatusRequest{Status: "unknown", ObservedAt: &later,
+		Reason: &Reason{Code: "unknown_failure", Summary: "Native turn failed."}}
+	got, err = room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, failure)
+	if err != nil || got.Status != "unknown" || !got.ObservedAt.Equal(later) || !reflect.DeepEqual(got.Reason, failure.Reason) {
+		t.Fatalf("dated failure did not replace evidence: %#v, %v", got, err)
 	}
 }
 
