@@ -86,7 +86,7 @@ class FakeTransport implements RoomTransport {
 const live = (state = "ready"): LiveSnapshot => ({members: [], runtime: {state, idle_grace_active: false}});
 const snapshot = (through: number, liveState = "ready"): RoomSnapshot => ({
   project: {project_id: "prj_test"}, through_sequence: through,
-  members: [{id: "mem_human", kind: "human", display_name: "Boss", membership:"active", authority_epoch:1, status:"online", delivery_paused:false, reason:null, observed_at:null, last_online_at:null, control_mode:null, revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
+  members: [{id: "mem_human", kind: "human", display_name: "Boss", membership:"active", authority_epoch:1, presence:"online", activity:null, delivery_paused:false, last_online_at:null, control_mode:null, revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
   channels: [
     {id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"},
     {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}
@@ -462,12 +462,20 @@ describe("canonical member updates and view-scoped submission",()=>{
     const transport=new FakeTransport();transport.responses=[snapshot(2),page(1)];
     const controller=new RoomController(transport);await controller.start();
     transport.sources[0].emit("live.snapshot",live());
-    const member={...snapshot(2).members[0],id:"mem_agent",kind:"agent",status:"busy" as const,delivery_paused:true,control_mode:"byoc" as const};
+    const member={...snapshot(2).members[0],id:"mem_agent",kind:"agent",activity:{status:"busy" as const,reason:null,observed_at:"2026-01-01T00:00:00Z",historical:false},delivery_paused:true,control_mode:"byoc" as const};
     transport.sources[0].emit("live.member",member);
     expect(controller.current().live?.members).toEqual([member]);
-    const changed={...member,status:"unavailable",reason:{code:"quota",summary:"Quota exhausted",retry_at:null}};
+    const changed={...member,presence:"offline" as const,activity:{status:"unavailable" as const,reason:{code:"quota",summary:"Quota exhausted",retry_at:null},observed_at:"2026-01-01T00:00:01Z",historical:true}};
     transport.sources[0].emit("live.member",changed);
     expect(controller.current().live?.members).toEqual([changed]);
+    // The removed flat status shape is refused like the older live encoding.
+    transport.sources[0].emit("live.member",{...member,activity:undefined,status:"busy"});
+    expect(controller.current().connection).toBe("disconnected");
+  });
+  it("rejects the removed live member encoding",async()=>{
+    const transport=new FakeTransport();transport.responses=[snapshot(2),page(1)];
+    const controller=new RoomController(transport);await controller.start();
+    transport.sources[0].emit("live.snapshot",live());
     transport.sources[0].emit("live.member",{member_id:"mem_agent",online:true});
     expect(controller.current().connection).toBe("disconnected");
   });
@@ -531,7 +539,7 @@ describe("canonical member updates and view-scoped submission",()=>{
 describe("managed-worker delivery fence",()=>{
   it("uses BYOC fence revision/token and never routes managed Pause through raw core fences",async()=>{
     const transport=new FakeTransport();
-    const room=snapshot(2);room.members.push({...room.members[0],id:"mem_agent",kind:"agent",status:"busy",delivery_paused:false,control_mode:"byoc"});
+    const room=snapshot(2);room.members.push({...room.members[0],id:"mem_agent",kind:"agent",activity:{status:"busy",reason:null,observed_at:"2026-01-01T00:00:00Z",historical:false},delivery_paused:false,control_mode:"byoc"});
     transport.responses=[room,page(1),{member_id:"mem_agent",state:"released",revision:3},{fence:{member_id:"mem_agent",state:"fenced",revision:4,operation_token:"new-pause"},replayed:false},room,page(1)];
     const controller=new RoomController(transport);await controller.start();
     await controller.setBYOCPause("mem_agent",true);

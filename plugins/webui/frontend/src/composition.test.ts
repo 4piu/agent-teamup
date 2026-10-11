@@ -3,7 +3,7 @@ import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, 
 import type {Member, Message, RoomSnapshot} from "./types";
 const now = "2026-01-01T00:00:00Z";
 const member = (id:string,kind:"human"|"agent",display:string,membership:Member["membership"]="active"):Member => ({
-  id,kind,display_name:display,membership, authority_epoch:1,status:kind==="human"?"offline":"unknown",delivery_paused:false,reason:null,observed_at:null,last_online_at:null,
+  id,kind,display_name:display,membership, authority_epoch:1,presence:"offline",activity:null,delivery_paused:false,last_online_at:null,
   control_mode:kind==="agent"?"byoc":null,revision:1,created_at:now,updated_at:now
 });
 const snapshot = (members:Member[],caller:RoomSnapshot["caller"]={role:"operator",member_id:"human_self"}):RoomSnapshot => ({
@@ -40,9 +40,11 @@ describe("normal/priority and canonical recipients",()=>{
     }
   });
   it("keeps paused busy/unavailable distinct from membership and control mode",()=>{
-    const busy = {...member("agent_a","agent","A"),status:"busy" as const,delivery_paused:true,control_mode:"managed" as const};
-    expect(memberCondition(busy)).toBe("busy · delivery paused");
-    expect(memberCondition({...busy,status:"unavailable",reason:{code:"quota",summary:"Quota exhausted",retry_at:now}})).toBe("unavailable · delivery paused · Quota exhausted");
+    const busy = {...member("agent_a","agent","A"),presence:"online" as const,activity:{status:"busy" as const,reason:null,observed_at:now,historical:false},delivery_paused:true,control_mode:"managed" as const};
+    expect(memberCondition(busy)).toBe("online · busy · delivery paused");
+    expect(memberCondition({...busy,activity:{status:"unavailable",reason:{code:"quota",summary:"Quota exhausted",retry_at:now},observed_at:now,historical:false}})).toBe("online · unavailable · delivery paused · Quota exhausted");
+    // An offline member's retained observation reads as its last state.
+    expect(memberCondition({...busy,presence:"offline",delivery_paused:false,activity:{status:"idle",reason:null,observed_at:now,historical:true}})).toBe("offline · last idle");
     expect(busy.membership).toBe("active");
   });
   it("prefills reply snapshots excluding self and dismissed members",()=>{

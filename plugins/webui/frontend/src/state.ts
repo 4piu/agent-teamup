@@ -57,8 +57,13 @@ function validLiveSnapshot(value: LiveSnapshot): boolean {
 
 function validLiveMember(value: LiveMember): boolean {
   return typeof value === "object" && value !== null && typeof value.id === "string" && value.id.length > 0 &&
-    ["active", "dismissed"].includes(value.membership) && ["idle", "busy", "unavailable", "offline", "unknown", "online"].includes(value.status) &&
-    typeof value.delivery_paused === "boolean";
+    ["active", "dismissed"].includes(value.membership) && ["online", "offline"].includes(value.presence) &&
+    validActivity(value.activity) && typeof value.delivery_paused === "boolean";
+}
+
+function validActivity(value: LiveMember["activity"]): boolean {
+  return value === null || (typeof value === "object" && ["idle", "busy", "waiting", "unavailable", "unknown"].includes(value.status) &&
+    typeof value.historical === "boolean");
 }
 
 function mergeMessages(current: Message[], older: Message[]): Message[] {

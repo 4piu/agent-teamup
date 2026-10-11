@@ -232,10 +232,13 @@ export function App({controller}: AppProps) {
         return <li key={member.id} className="person">
           <span className="avatar" aria-hidden="true">{initials(member)}</span>
           <div><strong>{member.display_name}</strong><span>{member.kind}{member.profile ? ` · ${member.profile}` : ""}</span>
-            <span className="presence"><i data-online={condition.status !== "offline"} />{humanize(condition.status)}{condition.delivery_paused ? " · Delivery paused" : ""}</span>
+            <span className="presence"><i data-online={condition.presence === "online"} />{humanize(condition.presence)}{condition.delivery_paused ? " · Delivery paused" : ""}</span>
+            {condition.activity && <span className="activity" data-historical={condition.activity.historical}
+              title={condition.activity.historical ? "Last observed state of an earlier session." : undefined}>
+              {condition.activity.historical ? "Last seen " : ""}{humanize(condition.activity.status)}</span>}
             {condition.control_mode && <span>{condition.control_mode === "managed" ? "Managed" : "BYOC"} control</span>}
-            {condition.reason && <span>{condition.reason.summary} ({condition.reason.code}){condition.reason.retry_at ? ` · Retry after ${formatTime(condition.reason.retry_at)}` : ""}</span>}
-            {condition.observed_at && <small title="Time of the last observation of this state, not how long it has lasted.">Last observed {formatTime(condition.observed_at)}</small>}
+            {condition.activity?.reason && <span>{condition.activity.reason.summary} ({condition.activity.reason.code}){condition.activity.reason.retry_at ? ` · Retry after ${formatTime(condition.activity.reason.retry_at)}` : ""}</span>}
+            {condition.activity?.observed_at && <small title="Time of the last observation of this state, not how long it has lasted.">Last observed {formatTime(condition.activity.observed_at)}</small>}
             {condition.last_online_at && <small>Last online {formatTime(condition.last_online_at)}</small>}
             {condition.kind === "agent" && snapshot?.caller.role === "operator" && <MemberControls member={condition} room={room} controller={controller} />}
           </div>

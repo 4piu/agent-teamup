@@ -68,7 +68,9 @@ export function replyRecipients(message: Message, snapshot: RoomSnapshot, replyA
     .filter((id) => id !== snapshot.caller.member_id && active.has(id));
 }
 export function memberCondition(member: Member): string {
-  return [member.status, member.delivery_paused ? "delivery paused" : "", member.reason?.summary ?? ""].filter(Boolean).join(" · ");
+  const activity = member.activity;
+  return [member.presence, activity ? `${activity.historical ? "last " : ""}${activity.status}` : "", member.delivery_paused ? "delivery paused" : "",
+    activity?.reason?.summary ?? ""].filter(Boolean).join(" · ");
 }
 // readReceipts is what a message shows of its read state: the recipients who
 // acknowledged it and the entries that closed unread. Unread recipients and

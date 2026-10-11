@@ -6,10 +6,11 @@ export interface Member {
   display_name: string;
   description?: string;
   membership: "active" | "dismissed";
-  status: "idle" | "busy" | "unavailable" | "offline" | "unknown" | "online";
+  /** Whether the member is connected; the server decides it. */
+  presence: "online" | "offline";
+  /** An agent's last observed state; null for humans and for offline agents with nothing retained. */
+  activity: MemberActivity | null;
   delivery_paused: boolean;
-  reason: Reason | null;
-  observed_at: string | null;
   control_mode: "byoc" | "managed" | null;
   revision: number;
   authority_epoch: number;
@@ -18,6 +19,15 @@ export interface Member {
   dismissed_at?: string;
   last_online_at: string | null;
   profile?: string;
+}
+
+export interface MemberActivity {
+  status: "idle" | "busy" | "waiting" | "unavailable" | "unknown";
+  reason: Reason | null;
+  /** Time of the last observation of this state, not how long it has lasted. */
+  observed_at: string | null;
+  /** True when this is the last observation of an earlier session. */
+  historical: boolean;
 }
 
 /** A member's one dismissal and the cleanup it owes. Dismissal is final. */
