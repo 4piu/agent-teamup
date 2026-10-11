@@ -87,6 +87,8 @@ type Connector struct {
 	// settings reads the project's effective settings for result budgets;
 	// nil reads them from the project at the working directory.
 	settings func(context.Context) (settings.Settings, error)
+	// presentMu serializes instruction presentation across results.
+	presentMu sync.Mutex
 
 	mu             sync.Mutex
 	room           Room
@@ -350,14 +352,28 @@ func (connector *Connector) receiptResult(ctx context.Context, room Room, value 
 		return nil, nil, err
 	}
 	if room != nil {
-		if rendered, err = connectorchat.DecorateMailboxInstructions(rendered, room.PendingInstructionUpdates(), presentation); err != nil {
+		if rendered, err = connector.present(room, rendered, presentation); err != nil {
 			return nil, nil, err
-		}
-		if len(rendered.PresentedInstructions) > 0 {
-			room.ConsumePresentedInstructions(rendered.PresentedInstructions)
 		}
 	}
 	return connectorchat.MailboxMCPText(rendered.Text)
+}
+
+// present adds the room's pending instruction changes that fit and consumes
+// exactly those. The copy, the pure decoration and the selective consume
+// share one critical section, so concurrent results never present the same
+// change twice. Settings, network reads and base rendering stay outside it.
+func (connector *Connector) present(room Room, rendered connectorchat.RenderedMailbox, presentation connectorchat.MailboxPresentation) (connectorchat.RenderedMailbox, error) {
+	connector.presentMu.Lock()
+	defer connector.presentMu.Unlock()
+	decorated, err := connectorchat.DecorateMailboxInstructions(rendered, room.PendingInstructionUpdates(), presentation)
+	if err != nil {
+		return connectorchat.RenderedMailbox{}, err
+	}
+	if len(decorated.PresentedInstructions) > 0 {
+		room.ConsumePresentedInstructions(decorated.PresentedInstructions)
+	}
+	return decorated, nil
 }
 
 type sessionCheckInput struct {
@@ -665,14 +681,8 @@ func (connector *Connector) mailboxEntry(ctx context.Context, method string, inp
 	if err != nil {
 		return nil, nil, err
 	}
-	// Pending instruction changes ride along only where they fit; exactly
-	// the ones this result presented stop being pending.
-	rendered, err = connectorchat.DecorateMailboxInstructions(rendered, room.PendingInstructionUpdates(), presentation)
-	if err != nil {
+	if rendered, err = connector.present(room, rendered, presentation); err != nil {
 		return nil, nil, err
-	}
-	if len(rendered.PresentedInstructions) > 0 {
-		room.ConsumePresentedInstructions(rendered.PresentedInstructions)
 	}
 	return connectorchat.MailboxMCPText(rendered.Text)
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/identity"
@@ -176,4 +177,83 @@ func textResult(t *testing.T, result *mcp.CallToolResult) (map[string]any, []map
 		}
 	}
 	return body, updates
+}
+
+// consumeBarrierRoom holds the first consumption until released.
+type consumeBarrierRoom struct {
+	*fakeRoom
+	calls   atomic.Int32
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (r *consumeBarrierRoom) ConsumePresentedInstructions(shown []connectorchat.Instruction) int {
+	if r.calls.Add(1) == 1 {
+		close(r.entered)
+		<-r.release
+	}
+	return r.fakeRoom.ConsumePresentedInstructions(shown)
+}
+
+// Concurrent results, receipts or rendered reads, present a pending change
+// once: a second result waits until the first has consumed what it showed.
+func TestClaudeConcurrentResultsPresentAnInstructionOnce(t *testing.T) {
+	channelID, err := identity.Generate("chn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, second := range []string{"receipt", "rendered"} {
+		t.Run(second, func(t *testing.T) {
+			room := &consumeBarrierRoom{fakeRoom: byocRoom(), entered: make(chan struct{}), release: make(chan struct{})}
+			room.attachment.MemberID = fakeSnapshotMemberID
+			room.updates = []connectorchat.Instruction{{ChannelID: channelID, Revision: 2, Text: "unique instruction"}}
+			connector := &Connector{settings: func(context.Context) (settings.Settings, error) { return settings.Defaults(), nil }}
+			type outcome struct {
+				text string
+				err  error
+			}
+			results := make(chan outcome, 2)
+			collect := func(result *mcp.CallToolResult, err error) {
+				text := ""
+				if err == nil {
+					text = result.Content[0].(*mcp.TextContent).Text
+				}
+				results <- outcome{text, err}
+			}
+			go func() {
+				result, _, err := connector.receiptResult(context.Background(), room, map[string]any{"attached": true})
+				collect(result, err)
+			}()
+			<-room.entered
+			go func() {
+				if second == "receipt" {
+					result, _, err := connector.receiptResult(context.Background(), room, map[string]any{"attached": true})
+					collect(result, err)
+					return
+				}
+				presentation := connectorchat.MailboxPresentation{MaxBytes: 65536, EncodedSize: mcpTextResultSize}
+				rendered, err := connector.present(room, connectorchat.RenderedMailbox{Text: "page"}, presentation)
+				results <- outcome{rendered.Text, err}
+			}()
+			select {
+			case early := <-results:
+				t.Fatalf("a second result finished while the first was presenting: %+v", early)
+			case <-time.After(200 * time.Millisecond):
+			}
+			close(room.release)
+			presented := 0
+			for range 2 {
+				result := <-results
+				if result.err != nil {
+					t.Fatal(result.err)
+				}
+				if strings.Contains(result.text, "unique instruction") {
+					presented++
+				}
+			}
+			if presented != 1 {
+				t.Fatalf("the pending change was presented %d times", presented)
+			}
+		})
+	}
 }
