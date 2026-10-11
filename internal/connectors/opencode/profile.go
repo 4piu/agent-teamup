@@ -25,14 +25,22 @@ type ProfileEvidence struct {
 	NativeRoutes     []NativeRoute `json:"native_routes"`
 }
 
+// Decision: report the wake routes with the evidence that exists for them.
+// Serves: diagnostics that never claim a native receipt or a model-run proof.
+// Evidence: the installed OpenCode 2.0.22 build's embedded source, checked
+// model-free by TestLiveOpenCodeWakeSourceEvidence: the plugin's session.prompt
+// admits one inbox item with the given delivery and wakes the session runner,
+// which starts a run when idle and promotes steer items between steps and
+// queue items after the turn. Alternative: keep the 2.0.10 delivery-receipt
+// claims, which describe a removed route. Cost: no live wake-up result is
+// reported until an account-backed gate runs.
 var profileEvidence = ProfileEvidence{
 	AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
-	Harness: "OpenCode", HarnessVersion: "2.0.10", Platform: "linux/amd64",
-	Surface:        "persistent root-session project plugin with native queue, steer, and interrupt-and-steer delivery",
-	EvidenceStatus: "passing", EvidenceDate: "2026-09-22", NativeRoutes: []NativeRoute{
-		{Route: QueueMethodID, SuccessBoundary: "OpenCode durably admitted the exact message to the bound session queue."},
-		{Route: SteerMethodID, SuccessBoundary: "OpenCode promoted the exact message as steering input for the bound session."},
-		{Route: InterruptSteerMethodID, SuccessBoundary: "OpenCode admitted the exact steering message, requested interrupt-and-resume, and promoted that message; the receipt reports whether an active execution was interrupted."},
+	Harness: "OpenCode", HarnessVersion: "2.0.22", Platform: "linux/amd64",
+	Surface:        "persistent root-session project plugin submitting content-free mailbox wake-ups as native prompts",
+	EvidenceStatus: "source-verified (model-free; no live wake-up run)", EvidenceDate: "2026-10-11", NativeRoutes: []NativeRoute{
+		{Route: QueueWakeRouteID, SuccessBoundary: "A normal wake-up is submitted as a queued prompt; OpenCode starts a turn when idle, otherwise after the current turn. Submission is not proof the agent read its inbox."},
+		{Route: SteerWakeRouteID, SuccessBoundary: "A priority wake-up is submitted as a steering prompt; OpenCode starts a turn when idle, otherwise promotes it between steps. Steering is best effort and not proof the agent read its inbox."},
 	},
 }
 

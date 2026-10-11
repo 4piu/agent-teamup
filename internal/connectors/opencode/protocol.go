@@ -23,9 +23,8 @@ import (
 )
 
 const (
-	QueueMethodID          = "opencode/queue-message"
-	SteerMethodID          = "opencode/steer-message"
-	InterruptSteerMethodID = "opencode/interrupt-and-steer"
+	QueueWakeRouteID = "opencode/queue-wake"
+	SteerWakeRouteID = "opencode/steer-wake"
 
 	bridgeProtocolVersion = 1
 	// The bridge carries whole model-facing results, so its frames are sized

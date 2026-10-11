@@ -113,11 +113,12 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		if connector.AdapterID == claude.AdapterID {
 			expectedRoutes = 3
 		}
+		expectedStatus := "passing"
 		if connector.AdapterID == teamupopencode.AdapterID {
-			expectedRoutes = 3
+			expectedRoutes, expectedStatus = 2, "source-verified (model-free; no live wake-up run)"
 		}
 		if connector.InstallState != "installed" ||
-			connector.EvidenceStatus != "passing" || len(connector.NativeRoutes) != expectedRoutes {
+			connector.EvidenceStatus != expectedStatus || len(connector.NativeRoutes) != expectedRoutes {
 			t.Fatalf("connector evidence = %#v", connector)
 		}
 	}
@@ -141,8 +142,8 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		"teamup.copilot/1: install installed",
 		"GitHub Copilot CLI 1.0.86 on linux/amd64", "Native route: copilot/enqueue-message —",
 		"teamup.opencode/1: install installed",
-		"OpenCode 2.0.10 on linux/amd64", "persistent root-session project plugin",
-		"Native route: opencode/interrupt-and-steer —", "Native route: opencode/queue-message —", "Native route: opencode/steer-message —",
+		"OpenCode 2.0.22 on linux/amd64", "persistent root-session project plugin",
+		"Native route: opencode/queue-wake —", "Native route: opencode/steer-wake —",
 	} {
 		if !strings.Contains(human, expected) {
 			t.Fatalf("human output missing %q: %q", expected, human)
