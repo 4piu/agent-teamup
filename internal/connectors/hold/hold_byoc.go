@@ -31,7 +31,7 @@ const (
 
 type holdRoom interface {
 	connectorchat.ToolRoom
-	connectorchat.MailboxEntryRoom
+	connectorchat.RenderedToolRoom
 	managedWakeStore
 	EnsureConnected(context.Context) error
 	Fenced() <-chan struct{}
@@ -569,9 +569,6 @@ func (o *holdOwner) tool(parent context.Context, method string, raw json.RawMess
 	}
 	defer a.operations.Done()
 	value, err := connectorchat.ExecuteTool(ctx, holdPresentingRoom{a.room}, method, raw)
-	if err == nil {
-		err = boundUnprojected(ctx, largestFrameID, method, value)
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -599,7 +596,7 @@ func (o *holdOwner) tool(parent context.Context, method string, raw json.RawMess
 // mailboxTool runs a mailbox entry tool on the current attachment. Invalid
 // input is refused before attaching.
 func (o *holdOwner) mailboxTool(parent context.Context, id uint64, method string, raw json.RawMessage) (json.RawMessage, error) {
-	if err := validateRenderedTool(method, raw); err != nil {
+	if err := connectorchat.ValidateRenderedTool(method, raw); err != nil {
 		return nil, err
 	}
 	ctx, done, err := o.admit(parent)
@@ -612,7 +609,13 @@ func (o *holdOwner) mailboxTool(parent context.Context, id uint64, method string
 		return nil, err
 	}
 	defer a.operations.Done()
-	return executeMailboxTool(ctx, a.room, id, method, raw)
+	result, shown, err := executeMailboxTool(ctx, a.room, id, method, raw)
+	if err == nil && len(shown) > 0 {
+		o.mu.Lock()
+		o.presentation.consumePresented(shown)
+		o.mu.Unlock()
+	}
+	return result, err
 }
 
 func holdFits(value map[string]any) bool {
@@ -821,7 +824,7 @@ func runBYOCHold(parent context.Context, input io.Reader, output io.Writer, subj
 				defer tools.Done()
 				reply := managedFrame{Kind: "tool_response", ID: frame.ID}
 				var err error
-				if mailboxEntryMethod(frame.Method) {
+				if connectorchat.RenderedToolMethod(frame.Method) {
 					reply.Result, err = owner.mailboxTool(ctx, frame.ID, frame.Method, frame.Input)
 				} else {
 					var result map[string]any
@@ -901,6 +904,20 @@ func (p *holdPresentation) consume(shown []connectorchat.Instruction) {
 		if p.pending[value.ChannelID] == value {
 			delete(p.pending, value.ChannelID)
 		}
+	}
+}
+
+// consumePresented removes pending updates that a partial read actually
+// presented: the same channel and removal state at the same revision and
+// text, or a newer revision. Channels the read did not show stay pending.
+func (p *holdPresentation) consumePresented(shown []connectorchat.Instruction) {
+	for _, value := range shown {
+		pending, ok := p.pending[value.ChannelID]
+		if !ok || pending.Removed != value.Removed || value.Revision < pending.Revision ||
+			value.Revision == pending.Revision && value.Text != pending.Text {
+			continue
+		}
+		delete(p.pending, value.ChannelID)
 	}
 }
 

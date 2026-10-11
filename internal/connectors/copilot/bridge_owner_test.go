@@ -34,7 +34,7 @@ func ownerFixture(t *testing.T) *bridgeOwner {
 
 func ownerRoom(t *testing.T, parent context.Context) (*copilotRoom, *instructionTransport, []instruction) {
 	t.Helper()
-	initial := []instruction{{ChannelID: "chn_global", Text: "Use exact evidence.", Revision: 1}}
+	initial := []instruction{{ChannelID: "chn_00000000000000000000000040", Text: "Use exact evidence.", Revision: 1}}
 	transport := &instructionTransport{instructions: append([]instruction(nil), initial...)}
 	room := newTransportRoomWithLifetime(t, parent, transport, sharedRoomOptions{instructions: initial})
 	return room, transport, initial
@@ -267,8 +267,8 @@ func TestCopilotBridgeReplacementKeepsInstructionsIndependentOfRoom(t *testing.T
 		t.Fatal("replacement repeated initial context")
 	}
 	o.mu.Lock()
-	o.syncInstructionsLocked([]instruction{{ChannelID: "chn_global", Text: "changed", Revision: 2}})
-	o.syncInstructionsLocked([]instruction{{ChannelID: "chn_global", Text: "latest", Revision: 3}})
+	o.syncInstructionsLocked([]instruction{{ChannelID: "chn_00000000000000000000000040", Text: "changed", Revision: 2}})
+	o.syncInstructionsLocked([]instruction{{ChannelID: "chn_00000000000000000000000040", Text: "latest", Revision: 3}})
 	o.mu.Unlock()
 	value := map[string]any{"accepted": true}
 	o.decorate(value, true)
@@ -311,7 +311,7 @@ func TestCopilotBridgeOwnerPresentationRetainsContextOnFailuresAndOverflow(t *te
 	}
 	o := ownerFixture(t)
 	o.mu.Lock()
-	o.syncInstructionsLocked([]instruction{{ChannelID: "chn_global", Text: strings.Repeat("x", MaxBridgePayloadBytes)}})
+	o.syncInstructionsLocked([]instruction{{ChannelID: "chn_00000000000000000000000040", Text: strings.Repeat("x", MaxBridgePayloadBytes)}})
 	o.mu.Unlock()
 	done := make(chan struct{})
 	close(done)
@@ -568,27 +568,22 @@ func TestCopilotBridgeAlreadyFencedSetupReturnsAndCachesItsTypedRefusal(t *testi
 	}
 }
 
-func TestCopilotBridgeExplicitInstructionReadIsSizeSafeAndConsumesOnlyOnSuccess(t *testing.T) {
+// An explicit instruction read returns a body above the result budget whole
+// and marked oversized, and consumes only the pending updates it presented.
+func TestCopilotBridgeExplicitInstructionReadPresentsWholeAndConsumesWhatItShowed(t *testing.T) {
 	o := ownerFixture(t)
-	r, wire, initial := ownerRoom(t, o.ctx)
-	large := []instruction{{ChannelID: "chn_global", Revision: 2, Text: strings.Repeat("x", MaxBridgePayloadBytes)}}
-	wire.instructions = large
+	r, wire, _ := ownerRoom(t, o.ctx)
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
-	_, err := o.dispatch(context.Background(), "chat.instructions", json.RawMessage(`{}`))
-	if !errors.Is(err, errProjectionPending) || len(o.pendingInstructions) != 1 {
-		t.Fatalf("oversized explicit read consumed context: %v", err)
-	}
+	large := strings.Repeat("x", 100<<10)
 	wire.mu.Lock()
-	wire.instructions = initial
+	wire.instructions = []instruction{{ChannelID: "chn_00000000000000000000000040", Revision: 2, Text: large}}
 	wire.mu.Unlock()
-	value := ownerCall(t, o, "chat.instructions", json.RawMessage(`{}`))
-	data, _ := json.Marshal(value)
-	var presented publicAttachment
-	if json.Unmarshal(data, &presented) != nil || !reflect.DeepEqual(presented.Instructions, initial) {
-		t.Fatalf("full explicit context: %s", data)
+	text, ok := ownerCall(t, o, "chat.instructions", json.RawMessage(`{}`)).(string)
+	if !ok || !strings.Contains(text, "[oversized result") || !strings.Contains(text, large) {
+		t.Fatalf("explicit read was not whole and marked: %.200q", text)
 	}
 	if updates := decodedInstructionUpdates(t, ownerCall(t, o, "chat.send", instructionPayload("chat.send"))); len(updates) != 0 {
-		t.Fatal("successfully read context repeated on send")
+		t.Fatalf("presented context repeated on send: %v", updates)
 	}
 }
 
@@ -611,8 +606,8 @@ func TestCopilotBridgeCommittedSendOverflowKeepsOwnerContextForTheNextResult(t *
 
 func TestCopilotBridgeOlderExplicitReadCannotConsumeANewerInstruction(t *testing.T) {
 	o := ownerFixture(t)
-	old := []instruction{{ChannelID: "chn_global", Text: "old", Revision: 1}}
-	newer := []instruction{{ChannelID: "chn_global", Text: "newer", Revision: 2}}
+	old := []instruction{{ChannelID: "chn_00000000000000000000000040", Text: "old", Revision: 1}}
+	newer := []instruction{{ChannelID: "chn_00000000000000000000000040", Text: "newer", Revision: 2}}
 	o.mu.Lock()
 	o.syncInstructionsLocked(old)
 	o.syncInstructionsLocked(newer)
@@ -655,7 +650,7 @@ func (transport *mailboxTransport) RoundTrip(request *http.Request) (*http.Respo
 	switch {
 	case request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/inbox"):
 		value = map[string]any{"messages": []map[string]any{{
-			"id": transport.messageID, "accepted_sequence": 3, "sender_member_id": "mem_owner", "channel_id": "chn_global",
+			"id": transport.messageID, "accepted_sequence": 3, "sender_member_id": "mem_owner", "channel_id": "chn_00000000000000000000000040",
 			"recipient_member_ids": []string{"mem_00000000000000000000000008"}, "priority": "normal", "created_at": "2026-10-11T01:00:00Z",
 			"content":    map[string]any{"format": "text/plain", "text": "Review <this> & \"that\"."},
 			"read_state": []map[string]any{{"member_id": "mem_00000000000000000000000008", "state": "unread"}},

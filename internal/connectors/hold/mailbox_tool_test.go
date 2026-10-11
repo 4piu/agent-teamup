@@ -91,35 +91,25 @@ func TestHoldToolResponseSizeIsTheEncodedFrame(t *testing.T) {
 	}
 }
 
-// An unprojected read is refused above the budget instead of being returned.
-func TestHoldUnprojectedReadAboveTheBudgetFails(t *testing.T) {
-	previous := holdProjectSettings
-	t.Cleanup(func() { holdProjectSettings = previous })
-	holdProjectSettings = func(context.Context) (settings.Settings, error) {
-		selected := settings.Defaults()
-		selected.MaxToolResultBytes = 32
-		return selected, nil
+// A partial instruction read consumes only the channels it presented at the
+// same or a newer revision; another channel's pending removal stays pending.
+func TestHoldPartialInstructionReadConsumesOnlyWhatItShowed(t *testing.T) {
+	p := &holdPresentation{pending: map[string]connectorchat.Instruction{
+		"chn_a": {ChannelID: "chn_a", Revision: 2, Text: "new"},
+		"chn_b": {ChannelID: "chn_b", Revision: 3, Removed: true},
+		"chn_c": {ChannelID: "chn_c", Revision: 5, Text: "newest"},
+	}}
+	p.consumePresented([]connectorchat.Instruction{
+		{ChannelID: "chn_a", Revision: 2, Text: "new"},
+		{ChannelID: "chn_c", Revision: 4, Text: "older"},
+	})
+	if _, ok := p.pending["chn_a"]; ok {
+		t.Fatal("the presented update stayed pending")
 	}
-	if err := boundUnprojected(context.Background(), 1, "room_snapshot", map[string]any{"members": strings.Repeat("x", 64)}); err == nil {
-		t.Fatal("an oversized snapshot was served")
+	if _, ok := p.pending["chn_b"]; !ok {
+		t.Fatal("an unshown removal was consumed")
 	}
-	if err := boundUnprojected(context.Background(), 1, "send", map[string]any{"message": strings.Repeat("x", 64)}); err != nil {
-		t.Fatalf("a mutation receipt was bounded: %v", err)
-	}
-}
-
-// History is rendered by the shared history renderer and returned as text.
-func TestHoldHistoryIsRenderedText(t *testing.T) {
-	owner, _ := newHoldFixture(t, true, true)
-	raw, err := owner.mailboxTool(context.Background(), 3, "history", json.RawMessage(`{"channel_id":"chn_global"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var text string
-	if err := json.Unmarshal(raw, &text); err != nil || !strings.Contains(text, "No messages in this history page.") {
-		t.Fatalf("history result = %s", raw)
-	}
-	if _, err := owner.mailboxTool(context.Background(), 4, "history", json.RawMessage(`{"after_sequence":1,"at_or_before_sequence":2}`)); err == nil {
-		t.Fatal("conflicting history cursors were accepted")
+	if _, ok := p.pending["chn_c"]; !ok {
+		t.Fatal("an older read consumed a newer pending update")
 	}
 }

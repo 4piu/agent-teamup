@@ -83,8 +83,7 @@ func TestClaudeMailboxToolsRenderTextAndAcknowledgeExactIDs(t *testing.T) {
 	}
 }
 
-// Invalid mailbox input is refused before the room is acquired; the paged
-// snapshot and instruction forms fail explicitly until they are projected.
+// Invalid input to any rendered tool is refused before the room is acquired.
 func TestClaudeMailboxToolsRefuseBeforeAcquisition(t *testing.T) {
 	connector, builds := mailboxTestConnector(t, byocRoom())
 	client := connectTestMCP(t, connector)
@@ -100,31 +99,33 @@ func TestClaudeMailboxToolsRefuseBeforeAcquisition(t *testing.T) {
 	if builds.Load() != 0 {
 		t.Fatalf("invalid input acquired the room %d times", builds.Load())
 	}
-	cursor := map[string]any{"cursor": map[string]any{"kind": "member", "after_id": "mem_claude", "through_sequence": 1}}
-	if result := callTool(t, client, "room_snapshot", cursor); !result.IsError {
-		t.Fatal("a snapshot continuation was served before its projection exists")
+	for name, arguments := range map[string]map[string]any{
+		"room_snapshot":     {"cursor": map[string]any{"kind": "edge", "after_id": "x", "through_sequence": 1}},
+		"read_instructions": {"channel_id": "chn_global", "after_channel_id": "chn_global"},
+		"history":           {"after_sequence": 1, "at_or_before_sequence": 2},
+	} {
+		if result := callTool(t, client, name, arguments); !result.IsError {
+			t.Fatalf("%s accepted invalid input: %+v", name, result)
+		}
 	}
-	if result := callTool(t, client, "read_instructions", map[string]any{"channel_id": "chn_global"}); !result.IsError {
-		t.Fatal("a per-channel instruction read was served before its projection exists")
+	if builds.Load() != 0 {
+		t.Fatalf("invalid projection input acquired the room %d times", builds.Load())
 	}
 }
 
-// An unprojected structured read is served only when its whole encoded result
-// fits the budget; a larger one fails explicitly instead of being returned.
-func TestClaudeUnprojectedReadsFailExplicitlyAboveTheBudget(t *testing.T) {
-	connector, _ := mailboxTestConnector(t, byocRoom())
+// Snapshot and instruction reads are rendered text from the shared
+// projections, measured as the MCP result that carries them.
+func TestClaudeSnapshotAndInstructionsAreRenderedText(t *testing.T) {
+	room := byocRoom()
+	room.attachment.MemberID = fakeSnapshotMemberID
+	connector, _ := mailboxTestConnector(t, room)
 	client := connectTestMCP(t, connector)
-	if result := callTool(t, client, "room_snapshot", map[string]any{}); result.IsError {
-		t.Fatalf("a small snapshot was refused: %+v", result)
+	snapshot := toolText(t, callTool(t, client, "room_snapshot", map[string]any{}))
+	if !strings.Contains(snapshot, `"id":"`+fakeSnapshotMemberID+`"`) || !strings.Contains(snapshot, `"has_more":false`) {
+		t.Fatalf("snapshot text = %q", snapshot)
 	}
-	connector.settings = func(context.Context) (settings.Settings, error) {
-		selected := settings.Defaults()
-		selected.MaxToolResultBytes = 64
-		return selected, nil
-	}
-	for _, name := range []string{"room_snapshot", "read_instructions"} {
-		if result := callTool(t, client, name, map[string]any{}); !result.IsError {
-			t.Fatalf("%s returned a result above the budget: %+v", name, result)
-		}
+	instructions := toolText(t, callTool(t, client, "read_instructions", map[string]any{}))
+	if !strings.Contains(instructions, `"instructions":[]`) {
+		t.Fatalf("instructions text = %q", instructions)
 	}
 }

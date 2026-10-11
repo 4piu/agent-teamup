@@ -539,20 +539,13 @@ func dispatchBridgeOperation(ctx context.Context, room *copilotRoom, method stri
 		value, err := room.refreshAndAttachment(requestCtx)
 		value.Instructions = nil // pending instructions accompany the result once
 		return map[string]any{"attached": err == nil, "connected": err == nil, "attachment": modelAttachment(value)}, err
-	case "chat.instructions":
-		if err := requireEmptyPayload(payload); err != nil {
+	case "chat.inbox", "chat.message", "chat.acknowledge", "chat.history", "chat.snapshot", "chat.instructions":
+		rendered, err := room.mailboxTool(requestCtx, renderedBridgeMethods[method], payload)
+		if err != nil {
 			return nil, err
 		}
-		value, err := room.presentInstructions(requestCtx)
-		return modelAttachment(value), err
-	case "chat.snapshot":
-		if err := requireEmptyPayload(payload); err != nil {
-			return nil, err
-		}
-		value, err := room.snapshot(requestCtx)
-		return value, err
-	case "chat.inbox", "chat.message", "chat.acknowledge", "chat.history":
-		return room.mailboxTool(requestCtx, strings.TrimPrefix(method, "chat."), payload)
+		room.consumePresented(rendered.PresentedInstructions)
+		return rendered.Text, nil
 	case "chat.instruction_updates":
 		if err := requireEmptyPayload(payload); err != nil {
 			return nil, err

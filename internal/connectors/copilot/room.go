@@ -357,64 +357,64 @@ func bridgeResultSize(result any) (int, error) {
 	return len(frame) + 1, err
 }
 
-// mailboxTool runs inbox, message and acknowledge through the shared
-// renderer. The result is the rendered text, which the extension presents
-// verbatim, measured in the bridge response frame carrying it.
-func (room *copilotRoom) mailboxTool(ctx context.Context, method string, payload json.RawMessage) (string, error) {
-	if err := validateRenderedTool(method, payload); err != nil {
-		return "", err
+// consumePresented removes pending updates that a read presented: the same
+// channel and removal state at the same revision and text, or a newer
+// revision. Channels it did not show stay pending.
+func (room *copilotRoom) consumePresented(shown []instruction) {
+	if len(shown) == 0 {
+		return
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	room.collectInstructionUpdatesLocked()
+	kept := room.pendingInstructions[:0]
+	for _, update := range room.pendingInstructions {
+		presented := false
+		for _, value := range shown {
+			if value.ChannelID == update.ChannelID && value.Removed == update.Removed && value.Revision >= update.Revision &&
+				(value.Revision > update.Revision || value.Text == update.Text) {
+				presented = true
+				break
+			}
+		}
+		if !presented {
+			kept = append(kept, update)
+		}
+	}
+	room.pendingInstructions = kept
+}
+
+// renderedBridgeMethods maps the bridge's rendered chat methods to the
+// shared tool names.
+var renderedBridgeMethods = map[string]string{
+	"chat.inbox": "inbox", "chat.message": "message", "chat.acknowledge": "acknowledge",
+	"chat.history": "history", "chat.snapshot": "room_snapshot", "chat.instructions": "read_instructions",
+}
+
+// mailboxTool runs a rendered tool through the shared renderers. The result
+// text is presented verbatim by the extension and measured in the bridge
+// response frame carrying it.
+func (room *copilotRoom) mailboxTool(ctx context.Context, method string, payload json.RawMessage) (connectorchat.RenderedMailbox, error) {
+	if err := connectorchat.ValidateRenderedTool(method, payload); err != nil {
+		return connectorchat.RenderedMailbox{}, err
 	}
 	policy, err := copilotProjectSettings(ctx, room.projectRoot)
 	if err != nil {
-		return "", err
+		return connectorchat.RenderedMailbox{}, err
 	}
 	// Acknowledging renders only its receipt, so it reads no names.
 	snapshot := map[string]any{}
 	if method != "acknowledge" {
 		if snapshot, err = room.Snapshot(ctx); err != nil {
-			return "", err
+			return connectorchat.RenderedMailbox{}, err
 		}
 	}
 	presentation, err := connectorchat.MailboxPresentationFromSnapshot(room.Attachment().MemberID, snapshot, policy,
 		func(text string) (int, error) { return bridgeResultSize(text) })
 	if err != nil {
-		return "", err
+		return connectorchat.RenderedMailbox{}, err
 	}
-	var rendered connectorchat.RenderedMailbox
-	if method == "history" {
-		rendered, err = connectorchat.ExecuteMailboxHistoryTool(ctx, room, payload, presentation)
-	} else {
-		rendered, err = connectorchat.ExecuteMailboxEntryTool(ctx, room, method, payload, presentation)
-	}
-	return rendered.Text, err
-}
-
-func validateRenderedTool(method string, raw []byte) error {
-	if method == "history" {
-		return connectorchat.ValidateMailboxHistoryTool(raw)
-	}
-	return connectorchat.ValidateMailboxEntryTool(method, raw)
-}
-
-// errProjectionPending refuses unprojected snapshot and instruction reads that
-// would not fit one result; their paged projections are not in this build.
-var errProjectionPending = errors.New("Teamup cannot page this read in this build: its result exceeds max_tool_result_bytes")
-
-// boundUnprojected refuses a snapshot, history or instruction read whose
-// response would exceed the configured result budget.
-func (room *copilotRoom) boundUnprojected(ctx context.Context, value any) error {
-	policy, err := copilotProjectSettings(ctx, room.projectRoot)
-	if err != nil {
-		return err
-	}
-	size, err := bridgeResultSize(value)
-	if err != nil {
-		return err
-	}
-	if int64(size) > policy.MaxToolResultBytes {
-		return errProjectionPending
-	}
-	return nil
+	return connectorchat.ExecuteRenderedTool(ctx, room, method, payload, presentation)
 }
 
 func validIdempotencyKey(value string) bool {

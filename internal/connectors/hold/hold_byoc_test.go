@@ -128,6 +128,9 @@ func (r *holdFakeRoom) Mailbox(context.Context, connectorchat.MailboxRequest) (c
 func (r *holdFakeRoom) Message(context.Context, string) (map[string]any, error) {
 	return nil, errors.New("fake room has no messages")
 }
+func (r *holdFakeRoom) Instruction(context.Context, string) (*connectorchat.Instruction, error) {
+	return nil, nil
+}
 func (r *holdFakeRoom) Notice(context.Context, string) (map[string]any, error) {
 	return nil, errors.New("fake room has no notices")
 }

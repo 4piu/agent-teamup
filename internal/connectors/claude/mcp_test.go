@@ -10,6 +10,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
+	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -33,6 +34,10 @@ type fakeRoom struct {
 	acknowledged []string
 }
 
+// fakeSnapshotMemberID is a valid member ID for snapshot projections; the
+// fake attachments use readable IDs that the projection would reject.
+var fakeSnapshotMemberID, _ = identity.Generate("mem")
+
 func (room *fakeRoom) Attachment() connectorchat.Attachment { return room.attachment }
 
 func (room *fakeRoom) EnsureConnected(context.Context) error {
@@ -51,7 +56,7 @@ func (room *fakeRoom) Snapshot(context.Context) (map[string]any, error) {
 	if len(room.statuses) > 0 {
 		status = room.statuses[len(room.statuses)-1].Status
 	}
-	return map[string]any{"members": []any{map[string]any{"id": room.attachment.MemberID, "status": status, "delivery_paused": false}}}, nil
+	return map[string]any{"through_sequence": 1, "members": []any{map[string]any{"id": fakeSnapshotMemberID, "status": status, "delivery_paused": false}}}, nil
 }
 
 func (room *fakeRoom) History(context.Context, connectorchat.HistoryRequest, bool) (map[string]any, error) {
@@ -73,6 +78,10 @@ func (room *fakeRoom) Mailbox(context.Context, connectorchat.MailboxRequest) (co
 
 func (room *fakeRoom) Message(context.Context, string) (map[string]any, error) {
 	return nil, errors.New("fake room has no messages")
+}
+
+func (room *fakeRoom) Instruction(context.Context, string) (*connectorchat.Instruction, error) {
+	return nil, nil
 }
 
 func (room *fakeRoom) Notice(context.Context, string) (map[string]any, error) {

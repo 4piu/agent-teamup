@@ -27,7 +27,7 @@ func (transport *instructionTransport) RoundTrip(request *http.Request) (*http.R
 	var value any = map[string]any{}
 	switch {
 	case request.Method == http.MethodGet && request.URL.Path == "/v1/snapshot":
-		value = map[string]any{"through_sequence": 1, "send_wait_timeout_ms": 1000, "cohorts": []map[string]any{{"channel_id": "chn_global", "member_ids": []string{"mem_00000000000000000000000008"}}}, "instructions": transport.instructions}
+		value = map[string]any{"through_sequence": 1, "send_wait_timeout_ms": 1000, "cohorts": []map[string]any{{"channel_id": "chn_00000000000000000000000040", "member_ids": []string{"mem_00000000000000000000000008"}}}, "instructions": transport.instructions}
 	case request.Method == http.MethodPost && request.URL.Path == "/v1/messages":
 		if transport.failSend {
 			status, value = http.StatusBadRequest, map[string]any{"error": map[string]string{"code": "test_failure"}}
@@ -54,7 +54,7 @@ func (transport *instructionTransport) RoundTrip(request *http.Request) (*http.R
 
 func instructionRoom(t *testing.T) (*copilotRoom, *instructionTransport, []instruction) {
 	t.Helper()
-	initial := []instruction{{ChannelID: "chn_global", Text: "Use exact evidence.", Revision: 1}}
+	initial := []instruction{{ChannelID: "chn_00000000000000000000000040", Text: "Use exact evidence.", Revision: 1}}
 	transport := &instructionTransport{instructions: append([]instruction(nil), initial...)}
 	room := newTransportRoom(t, transport, sharedRoomOptions{instructions: initial})
 	return room, transport, initial
@@ -63,7 +63,7 @@ func instructionRoom(t *testing.T) (*copilotRoom, *instructionTransport, []instr
 func instructionPayload(method string) json.RawMessage {
 	switch method {
 	case "chat.send":
-		return json.RawMessage(`{"idempotency_key":"first-send","channel_id":"chn_global","recipient_member_ids":["mem_human"],"text":"hello"}`)
+		return json.RawMessage(`{"idempotency_key":"first-send","channel_id":"chn_00000000000000000000000040","recipient_member_ids":["mem_human"],"text":"hello"}`)
 	default:
 		return json.RawMessage(`{}`)
 	}
@@ -123,7 +123,7 @@ func TestCopilotInstructionChangesAndRemovalArePresentedOnce(t *testing.T) {
 	room, transport, _ := instructionRoom(t)
 	room.presentPendingInstructions(map[string]any{})
 	for _, current := range [][]instruction{
-		{{ChannelID: "chn_global", Text: "", Revision: 2}},
+		{{ChannelID: "chn_00000000000000000000000040", Text: "", Revision: 2}},
 		nil,
 	} {
 		transport.mu.Lock()
@@ -135,7 +135,7 @@ func TestCopilotInstructionChangesAndRemovalArePresentedOnce(t *testing.T) {
 		}
 		want := current
 		if current == nil {
-			want = []instruction{{ChannelID: "chn_global", Removed: true}}
+			want = []instruction{{ChannelID: "chn_00000000000000000000000040", Removed: true}}
 		}
 		if got := decodedInstructionUpdates(t, value); !reflect.DeepEqual(got, want) {
 			t.Fatalf("updates=%+v, want %+v", got, want)
@@ -154,8 +154,11 @@ func TestCopilotExplicitInstructionReadPresentsCurrentContext(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := value.(publicAttachment).Instructions; !reflect.DeepEqual(got, initial) {
-			t.Fatalf("explicit context=%+v", got)
+		text, _ := value.(string)
+		for _, instruction := range initial {
+			if !strings.Contains(text, instruction.Text) {
+				t.Fatalf("explicit context=%q", text)
+			}
 		}
 	}
 	value, err := dispatchBridgeRequest(context.Background(), room, "chat.send", instructionPayload("chat.send"))
@@ -221,35 +224,21 @@ func TestCopilotClosedRoomRejectsFirstSendWithoutReattachment(t *testing.T) {
 	}
 }
 
-func TestCopilotResponseConstructionFailureKeepsInstructionsPending(t *testing.T) {
-	room, transport, initial := instructionRoom(t)
-	large := []instruction{{ChannelID: "chn_global", Text: strings.Repeat("x", MaxBridgePayloadBytes), Revision: 2}}
+// An explicit instruction read above the result budget returns the whole
+// body marked oversized and consumes what it presented.
+func TestCopilotOversizedExplicitInstructionReadIsWhole(t *testing.T) {
+	room, transport, _ := instructionRoom(t)
+	large := []instruction{{ChannelID: "chn_00000000000000000000000040", Text: strings.Repeat("x", 100<<10), Revision: 2}}
+	transport.mu.Lock()
 	transport.instructions = large
-	for _, method := range []string{"chat.status", "chat.instructions"} {
-		frame := handleBridgeRequest(context.Background(), room, Frame{ID: "large", Method: method, Payload: json.RawMessage(`{}`)})
-		if method == "chat.instructions" {
-			if frame.Error == nil || frame.Error.Code != "response_too_large" {
-				t.Fatalf("explicit read result=%+v", frame)
-			}
-		} else if frame.Error != nil || strings.Contains(string(frame.Payload), "instruction_updates") {
-			t.Fatalf("optional context changed status outcome: %+v", frame)
-		}
-		pending := pendingInstructionsOf(room)
-		if !reflect.DeepEqual(pending, large) {
-			t.Fatalf("oversized %s consumed pending context", method)
-		}
+	transport.mu.Unlock()
+	frame := handleBridgeRequest(context.Background(), room, Frame{ID: "large", Method: "chat.instructions", Payload: json.RawMessage(`{}`)})
+	var text string
+	if frame.Error != nil || json.Unmarshal(frame.Payload, &text) != nil || !strings.Contains(text, "[oversized result") || !strings.Contains(text, large[0].Text) {
+		t.Fatalf("explicit read result error=%+v", frame.Error)
 	}
-	transport.instructions = initial
-	frame := handleBridgeRequest(context.Background(), room, Frame{ID: "small", Method: "chat.status", Payload: json.RawMessage(`{}`)})
-	if frame.Error != nil {
-		t.Fatalf("bounded successor failed: %+v", frame.Error)
-	}
-	var value map[string]any
-	if err := json.Unmarshal(frame.Payload, &value); err != nil {
-		t.Fatal(err)
-	}
-	if got := decodedInstructionUpdates(t, value); !reflect.DeepEqual(got, initial) {
-		t.Fatalf("successor context=%+v", got)
+	if pending := pendingInstructionsOf(room); len(pending) != 0 {
+		t.Fatalf("presented context stayed pending: %d", len(pending))
 	}
 }
 
@@ -296,7 +285,7 @@ func TestCopilotWithheldInstructionUpdateCoalescesWithANewerChange(t *testing.T)
 	room.pendingInstructions = nil
 	room.mu.Unlock()
 	transport.mu.Lock()
-	transport.instructions = []instruction{{ChannelID: "chn_global", Text: strings.Repeat("x", MaxBridgePayloadBytes), Revision: 2}}
+	transport.instructions = []instruction{{ChannelID: "chn_00000000000000000000000040", Text: strings.Repeat("x", MaxBridgePayloadBytes), Revision: 2}}
 	transport.mu.Unlock()
 	if err := room.refreshContext(context.Background()); err != nil {
 		t.Fatal(err)
@@ -306,7 +295,7 @@ func TestCopilotWithheldInstructionUpdateCoalescesWithANewerChange(t *testing.T)
 	if withheld["instruction_updates"] != nil || len(pendingInstructionsOf(room)) != 1 {
 		t.Fatal("an oversized update was presented or dropped")
 	}
-	newer := []instruction{{ChannelID: "chn_global", Text: "newer", Revision: 3}}
+	newer := []instruction{{ChannelID: "chn_00000000000000000000000040", Text: "newer", Revision: 3}}
 	transport.mu.Lock()
 	transport.instructions = newer
 	transport.mu.Unlock()

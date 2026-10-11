@@ -68,7 +68,7 @@ func buildTransportRoom(t *testing.T, transport http.RoundTripper, options share
 		options.memberID = "mem_00000000000000000000000008"
 	}
 	if options.channelIDs == nil {
-		options.channelIDs = []string{"chn_global"}
+		options.channelIDs = []string{"chn_00000000000000000000000040"}
 	}
 	if options.lifetime == nil {
 		options.lifetime = context.Background()

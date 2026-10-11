@@ -157,31 +157,22 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 	return io.EOF
 }
 
-// executeManagedTool runs one managed tool call and encodes its result.
-// Unprojected reads present no instruction updates, so a refused oversized
-// read consumes none; the updates stay pending for the next result.
+// executeManagedTool runs one managed tool call and encodes its result. A
+// rendered instruction read stops presenting exactly the bodies it showed.
 func executeManagedTool(ctx context.Context, room *localroom.Room, id uint64, method string, raw []byte) (json.RawMessage, error) {
-	if mailboxEntryMethod(method) {
-		return executeMailboxTool(ctx, room, id, method, raw)
+	if connectorchat.RenderedToolMethod(method) {
+		result, shown, err := executeMailboxTool(ctx, room, id, method, raw)
+		if err == nil && len(shown) > 0 {
+			room.ConsumePresentedInstructions(shown)
+		}
+		return result, err
 	}
-	var target connectorchat.ToolRoom = room
-	if unprojectedRead(method) {
-		target = withheldUpdatesRoom{room}
-	}
-	value, err := connectorchat.ExecuteTool(ctx, target, method, raw)
-	if err == nil {
-		err = boundUnprojected(ctx, id, method, value)
-	}
+	value, err := connectorchat.ExecuteTool(ctx, room, method, raw)
 	if err != nil {
 		return nil, err
 	}
 	return encodeHoldJSON(value)
 }
-
-// withheldUpdatesRoom leaves instruction updates pending.
-type withheldUpdatesRoom struct{ connectorchat.ToolRoom }
-
-func (withheldUpdatesRoom) TakeInstructionUpdates() []connectorchat.Instruction { return nil }
 
 // canonicalUUID returns the canonical text form of a UUID session ID.
 func canonicalUUID(value string) (string, error) {

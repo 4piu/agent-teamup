@@ -68,7 +68,7 @@ type Room interface {
 	Snapshot(context.Context) (map[string]any, error)
 	History(context.Context, connectorchat.HistoryRequest, bool) (map[string]any, error)
 	Send(context.Context, connectorchat.SendRequest) (map[string]any, error)
-	connectorchat.MailboxEntryRoom
+	connectorchat.RenderedToolRoom
 	TakeInstructionUpdates() []connectorchat.Instruction
 	Close(context.Context) error
 }
@@ -580,68 +580,12 @@ func (connector *Connector) retireFenced(room Room, cause error) {
 	connector.finishRetire(room, deliver)
 }
 
-// errProjectionPending refuses room_snapshot and read_instructions forms that
-// need the shared paged projections, which this build lacks. A
-// first page is served only when its whole result fits the result budget.
-var errProjectionPending = errors.New("Teamup cannot page this read in this build: its result exceeds max_tool_result_bytes or needs cursor, channel_id, revision or after_channel_id")
-
-// boundedUnprojected serves an unprojected structured result only when its
-// encoded MCP result fits the configured budget; otherwise it fails
-// explicitly rather than returning an unbounded result.
-func (connector *Connector) boundedUnprojected(ctx context.Context, room Room, value any, err error) (*mcp.CallToolResult, any, error) {
-	if err != nil {
-		return nil, nil, err
-	}
-	encoded, err := mcpJSON(value)
-	if err != nil {
-		return nil, nil, err
-	}
-	policy, err := connector.projectSettings(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	// The MCP layer carries the value twice: as text and as structured content.
-	if size, err := mcpTextResultSize(string(encoded)); err != nil || int64(size+len(encoded)) > policy.MaxToolResultBytes {
-		return nil, nil, errors.Join(errProjectionPending, err)
-	}
-	if updates, ok := value.(map[string]any); ok {
-		decorate(room, updates, nil)
-	}
-	return nil, value, nil
-}
-
 func (connector *Connector) roomSnapshot(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.SnapshotRequest) (*mcp.CallToolResult, any, error) {
-	if input.Cursor != nil {
-		return nil, nil, errProjectionPending
-	}
-	room, err := connector.roomForTool()
-	if err != nil {
-		return nil, nil, err
-	}
-	value, err := room.Snapshot(ctx)
-	return connector.boundedUnprojected(ctx, room, value, err)
+	return connector.mailboxEntry(ctx, "room_snapshot", input)
 }
 
 func (connector *Connector) readInstructions(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.ReadInstructionsRequest) (*mcp.CallToolResult, any, error) {
-	if input.ChannelID != "" || input.Revision != nil || input.AfterChannelID != "" {
-		return nil, nil, errProjectionPending
-	}
-	room, err := connector.roomForTool()
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := room.EnsureConnected(ctx); err != nil {
-		return nil, nil, err
-	}
-	value := map[string]any{"instructions": room.Attachment().Instructions}
-	result, output, err := connector.boundedUnprojected(ctx, room, value, nil)
-	if err == nil {
-		// An explicit read presents the full current settings, so pending
-		// updates are shown by it rather than repeated later.
-		room.TakeInstructionUpdates()
-		delete(value, "instruction_updates")
-	}
-	return result, output, err
+	return connector.mailboxEntry(ctx, "read_instructions", input)
 }
 
 func (connector *Connector) history(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.HistoryRequest) (*mcp.CallToolResult, any, error) {
@@ -670,15 +614,14 @@ func (connector *Connector) acknowledge(ctx context.Context, _ *mcp.CallToolRequ
 	return connector.mailboxEntry(ctx, "acknowledge", input)
 }
 
-// mailboxEntry runs inbox, message, acknowledge and history through the
-// shared renderers. Invalid input is refused before the room is acquired.
+// mailboxEntry runs every rendered tool through the shared renderers. Invalid input is refused before the room is acquired.
 // The result is one text block measured as the MCP result that carries it.
 func (connector *Connector) mailboxEntry(ctx context.Context, method string, input any) (*mcp.CallToolResult, any, error) {
 	raw, err := json.Marshal(input)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := validateRenderedTool(method, raw); err != nil {
+	if err := connectorchat.ValidateRenderedTool(method, raw); err != nil {
 		return nil, nil, err
 	}
 	room, err := connector.roomForTool()
@@ -701,23 +644,18 @@ func (connector *Connector) mailboxEntry(ctx context.Context, method string, inp
 	if err != nil {
 		return nil, nil, err
 	}
-	var rendered connectorchat.RenderedMailbox
-	if method == "history" {
-		rendered, err = connectorchat.ExecuteMailboxHistoryTool(ctx, room, raw, presentation)
-	} else {
-		rendered, err = connectorchat.ExecuteMailboxEntryTool(ctx, room, method, raw, presentation)
-	}
+	rendered, err := connectorchat.ExecuteRenderedTool(ctx, room, method, raw, presentation)
 	if err != nil {
 		return nil, nil, err
 	}
-	return connectorchat.MailboxMCPText(rendered.Text)
-}
-
-func validateRenderedTool(method string, raw []byte) error {
-	if method == "history" {
-		return connectorchat.ValidateMailboxHistoryTool(raw)
+	// An explicit instruction read presents whole bodies; only those it showed
+	// stop being pending.
+	if consumer, ok := room.(interface {
+		ConsumePresentedInstructions([]connectorchat.Instruction) int
+	}); ok && len(rendered.PresentedInstructions) > 0 {
+		consumer.ConsumePresentedInstructions(rendered.PresentedInstructions)
 	}
-	return connectorchat.ValidateMailboxEntryTool(method, raw)
+	return connectorchat.MailboxMCPText(rendered.Text)
 }
 
 func (connector *Connector) projectSettings(ctx context.Context) (settings.Settings, error) {

@@ -20,7 +20,7 @@ func TestInstructionUpdatesCoalesceToChangedMarker(t *testing.T) {
 	room.mu.Unlock()
 	for revision := int64(2); revision <= 50; revision++ {
 		transport.mu.Lock()
-		transport.instructions = []instruction{{ChannelID: "chn_global", Text: "replacement", Revision: revision}}
+		transport.instructions = []instruction{{ChannelID: "chn_00000000000000000000000040", Text: "replacement", Revision: revision}}
 		transport.mu.Unlock()
 		if err := room.refreshContext(context.Background()); err != nil {
 			t.Fatal(err)

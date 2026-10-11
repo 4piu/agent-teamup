@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -429,10 +428,10 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 	default:
 		return nil, connectorchat.ErrUnsupportedToolMethod
 	}
-	mailbox := method == "chat.inbox" || method == "chat.message" || method == "chat.acknowledge" || method == "chat.history"
+	rendered, mailbox := renderedBridgeMethods[method]
 	if mailbox {
-		// Invalid mailbox or history input never attaches.
-		if err := validateRenderedTool(strings.TrimPrefix(method, "chat."), payload); err != nil {
+		// Invalid rendered-tool input never attaches.
+		if err := connectorchat.ValidateRenderedTool(rendered, payload); err != nil {
 			return nil, err
 		}
 	}
@@ -449,37 +448,24 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 	if err := a.room.closedErr(); err != nil {
 		return nil, copilotEnrollmentHint(err)
 	}
-	if method == "chat.instructions" {
-		if err := requireEmptyPayload(payload); err != nil {
-			return nil, err
-		}
-		value, err := a.room.refreshAndAttachment(ctx)
+	if mailbox {
+		result, err := a.room.mailboxTool(ctx, rendered, payload)
 		if err != nil {
 			return nil, err
 		}
-		result := modelAttachment(value)
-		if err := a.room.boundUnprojected(ctx, result); err != nil {
-			return nil, err
+		if len(result.PresentedInstructions) > 0 {
+			o.mu.Lock()
+			// A concurrent event or replacement may be newer than this read.
+			// Clear only updates this successful read actually presented.
+			if o.active == a {
+				o.syncInstructionsLocked(a.room.Attachment().Instructions)
+			}
+			o.consumeSelectedLocked(result.PresentedInstructions)
+			o.mu.Unlock()
 		}
-		o.mu.Lock()
-		// A concurrent event or replacement may be newer than this response.
-		// Never overwrite its cache with the captured older settings, and clear
-		// only updates actually represented by the successful explicit read.
-		if o.active == a {
-			o.syncInstructionsLocked(a.room.Attachment().Instructions)
-		}
-		o.consumePresentedLocked(value.Instructions)
-		o.mu.Unlock()
-		return result, nil
-	}
-	if mailbox {
-		// Rendered text carries no instruction updates; they stay pending.
-		return dispatchBridgeOperation(ctx, a.room, method, payload)
+		return result.Text, nil
 	}
 	value, err := dispatchBridgeOperation(ctx, a.room, method, payload)
-	if err == nil && method == "chat.snapshot" {
-		err = a.room.boundUnprojected(ctx, value)
-	}
 	if err == nil {
 		o.mu.Lock()
 		if o.active == a {
@@ -550,6 +536,27 @@ func (o *bridgeOwner) consumePresentedLocked(shown []instruction) {
 			continue
 		}
 		kept = append(kept, update)
+	}
+	o.pendingInstructions = kept
+}
+
+// consumeSelectedLocked removes pending updates that a partial read
+// presented: the same channel and removal state at the same revision and
+// text, or a newer revision. Channels it did not show stay pending.
+func (o *bridgeOwner) consumeSelectedLocked(shown []instruction) {
+	kept := o.pendingInstructions[:0]
+	for _, update := range o.pendingInstructions {
+		presented := false
+		for _, value := range shown {
+			if value.ChannelID == update.ChannelID && value.Removed == update.Removed && value.Revision >= update.Revision &&
+				(value.Revision > update.Revision || value.Text == update.Text) {
+				presented = true
+				break
+			}
+		}
+		if !presented {
+			kept = append(kept, update)
+		}
 	}
 	o.pendingInstructions = kept
 }
