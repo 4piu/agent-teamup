@@ -140,8 +140,9 @@ service commands. Git worktrees use their own worktree root.
 	case "destroy":
 		return simpleHelp(args, "teamup destroy [--dry-run|--yes]", `Preview owned targets, then stop the project server and remove connector
 stubs and .teamup. Any room history is deleted; native harness conversations
-are preserved. Entries under .teamup that are not Teamup state are kept,
-with a warning, together with .teamup itself. Without --yes, type yes to confirm. A dry run
+are preserved. Files and directories under .teamup with names Teamup does
+not use are kept, with a warning, together with .teamup itself; unknown
+entries inside installed plugin bundles or configuration still stop destroy. Without --yes, type yes to confirm. A dry run
 changes nothing. An init-only project can be destroyed before executable
 installation.`)
 	case "server":

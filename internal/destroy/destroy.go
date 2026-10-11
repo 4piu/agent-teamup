@@ -533,19 +533,25 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		// .teamup, which removes files Teamup never wrote. Cost: .teamup
 		// survives with the kept entries and its ignore file. Recognized
 		// names that are unsafe (symlinks, wrong owner) still stop destroy.
-		if entry.IsDir() {
-			if !allowedDirs[rel] {
-				plan.Retained = append(plan.Retained, path)
+		// Classify by name first: a recognized name must have its expected
+		// type, so owned state replaced by another type stops destroy.
+		knownDir := allowedDirs[rel]
+		knownFile := allowedFiles[rel] || filepath.Dir(rel) == filepath.Join("logs", "plugins") && plugins.IsServiceLogFile(filepath.Base(rel))
+		if !knownDir && !knownFile {
+			plan.Retained = append(plan.Retained, path)
+			if entry.IsDir() {
 				return fs.SkipDir
 			}
+			return nil
+		}
+		if knownDir != entry.IsDir() {
+			return fmt.Errorf("unexpected type for Teamup state %s", path)
+		}
+		if entry.IsDir() {
 			if err := ownedDirectory(path); err != nil {
 				return fmt.Errorf("unsafe directory %s: %w", path, err)
 			}
 			dirs = append(dirs, path)
-			return nil
-		}
-		if !allowedFiles[rel] && !(filepath.Dir(rel) == filepath.Join("logs", "plugins") && plugins.IsServiceLogFile(filepath.Base(rel))) {
-			plan.Retained = append(plan.Retained, path)
 			return nil
 		}
 		info, err := entry.Info()

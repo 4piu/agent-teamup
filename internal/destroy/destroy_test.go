@@ -683,3 +683,33 @@ func TestUnownedConnectorBlocksWholePlan(t *testing.T) {
 		t.Fatalf("foreign connector changed: %q, %v", contents, err)
 	}
 }
+
+// A recognized name with the wrong type is malformed owned state, never a
+// kept unknown entry.
+func TestRecognizedNameWithWrongTypeStopsDestroy(t *testing.T) {
+	for _, kind := range []string{"directory as file", "directory as symlink", "file as directory"} {
+		t.Run(kind, func(t *testing.T) {
+			root := testRoot(t)
+			state := filepath.Join(root, ".teamup")
+			var err error
+			switch kind {
+			case "directory as file":
+				err = os.WriteFile(filepath.Join(state, "logs"), []byte("not a directory"), 0o600)
+			case "directory as symlink":
+				err = os.Symlink(t.TempDir(), filepath.Join(state, "logs"))
+			case "file as directory":
+				path := filepath.Join(state, "config.json")
+				if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+				err = os.Mkdir(path, 0o700)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan, err := Preview(context.Background(), root); err == nil || !strings.Contains(err.Error(), "unexpected type for Teamup state") {
+				t.Fatalf("wrong-type owned state accepted: retained %v, %v", plan.Retained, err)
+			}
+		})
+	}
+}
