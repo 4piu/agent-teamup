@@ -1,0 +1,56 @@
+package connectorchat
+
+import (
+	"context"
+	"errors"
+)
+
+// RenderedToolRoom is everything the rendered model-facing reads and the
+// acknowledge mutation need from a room.
+type RenderedToolRoom interface {
+	MailboxEntryRoom
+	MailboxHistoryRoom
+	MailboxInstructionsRoom
+}
+
+// RenderedToolMethod reports the tools whose results are rendered text.
+func RenderedToolMethod(method string) bool {
+	switch method {
+	case "inbox", "message", "acknowledge", "history", "room_snapshot", "read_instructions":
+		return true
+	}
+	return false
+}
+
+// ValidateRenderedTool checks a rendered tool's input before any acquisition.
+func ValidateRenderedTool(method string, raw []byte) error {
+	switch method {
+	case "history":
+		return ValidateMailboxHistoryTool(raw)
+	case "room_snapshot":
+		return ValidateMailboxSnapshotTool(raw)
+	case "read_instructions":
+		return ValidateMailboxInstructionsTool(raw)
+	case "inbox", "message", "acknowledge":
+		return ValidateMailboxEntryTool(method, raw)
+	}
+	return ErrUnsupportedToolMethod
+}
+
+// ExecuteRenderedTool runs one rendered tool through its shared executor.
+func ExecuteRenderedTool(ctx context.Context, room RenderedToolRoom, method string, raw []byte, p MailboxPresentation) (RenderedMailbox, error) {
+	if room == nil {
+		return RenderedMailbox{}, errors.New("valid Teamup room is required")
+	}
+	switch method {
+	case "history":
+		return ExecuteMailboxHistoryTool(ctx, room, raw, p)
+	case "room_snapshot":
+		return ExecuteMailboxSnapshotTool(ctx, room, raw, p)
+	case "read_instructions":
+		return ExecuteMailboxInstructionsTool(ctx, room, raw, p)
+	case "inbox", "message", "acknowledge":
+		return ExecuteMailboxEntryTool(ctx, room, method, raw, p)
+	}
+	return RenderedMailbox{}, ErrUnsupportedToolMethod
+}
