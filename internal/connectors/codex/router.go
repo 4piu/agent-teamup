@@ -11,14 +11,16 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Only BYOC uses this router. Selection is a delivery policy: the latest
 // verified enrolled caller, not UI focus or evidence that another thread ended.
-// A queue receipt is durable, thread-addressed acceptance, not consumption.
+// The native queue receives content-free hints, never message content.
 type pushRoom interface {
 	chatRoom
+	mailboxRoom
 	startPush() error
 	Fenced() <-chan struct{}
 	TerminalCause() error
@@ -46,6 +48,7 @@ type byocRouter struct {
 	handoffWait  time.Duration
 	selection    chan struct{} // serializes selection; never router.mu across waits
 	operations   sync.WaitGroup
+	settings     func(context.Context) (settings.Settings, error)
 	drainOnce    sync.Once
 	drainDone    chan struct{}
 }
@@ -425,15 +428,6 @@ func (router *byocRouter) prepareAndBorrow(ctx context.Context, slot *threadSlot
 	return attachment, attachment.operations.Done, nil
 }
 
-func (router *byocRouter) call(ctx context.Context, request *mcp.CallToolRequest, effect func(context.Context, pushRoom) (map[string]any, error)) (map[string]any, error) {
-	ctx, slot, finish, err := router.begin(ctx, request)
-	if err != nil {
-		return nil, err
-	}
-	defer finish()
-	return router.callInSlot(ctx, slot, true, "", effect)
-}
-
 func (router *byocRouter) callInSlot(ctx context.Context, slot *threadSlot, present bool, expectedMember string, effect func(context.Context, pushRoom) (map[string]any, error)) (value map[string]any, err error) {
 	attachment, release, err := router.borrow(ctx, slot, expectedMember)
 	if err != nil {
@@ -478,11 +472,6 @@ func (router *byocRouter) callInSlot(ctx context.Context, slot *threadSlot, pres
 	}
 	value, err = effect(opCtx, attachment.room)
 	slot.cache.capture(attachment.room)
-	if err == nil && value != nil && present {
-		if updates := slot.cache.take(); len(updates) > 0 {
-			value["instruction_updates"] = updates
-		}
-	}
 	if err == nil && value != nil {
 		value["push"] = !attachment.transient
 		value["access"], value["presence_scope"] = "push", "latest_verified_call"
@@ -710,13 +699,14 @@ func (router *byocRouter) Close(ctx context.Context) error {
 }
 
 func (router *byocRouter) NewServer() *mcp.Server {
-	server := mcp.NewServer(&mcp.Implementation{Name: "teamup-codex", Version: AdapterVersion}, &mcp.ServerOptions{
-		Instructions: "Teamup is a local chatroom. Explicitly join this conversation once with join; room tools never enroll or restore it. Identity comes from Codex-owned thread metadata, not arguments. Push follows the latest verified enrolled room call or start/resume/clear SessionStart hook, ordered by arrival; thread-addressed queue acceptance is not consumption. Initial channel instructions arrive on the first successful ordinary result."})
+	implementation := codexMCPImplementation()
+	server := mcp.NewServer(&implementation, &mcp.ServerOptions{
+		Instructions: "Teamup is a local chatroom. Explicitly join this conversation once with join; room tools never enroll or restore it. Identity comes from Codex-owned thread metadata, not arguments. Push follows the latest verified enrolled room call or start/resume/clear SessionStart hook, ordered by arrival. A wake-up is only a hint: read inbox, then acknowledge explicit IDs after handling them. Send returns at durable admission. Channel instruction changes arrive with successful ordinary results where they fit."})
 	mcp.AddTool(server, &mcp.Tool{Name: "attach", Description: "SessionStart hook entry: explains join, and on start, resume or clear makes a best-effort passive reattach of an enrolled thread. It never enrolls, and compaction never reattaches."}, router.attach)
 	mcp.AddTool(server, &mcp.Tool{Name: "join", Description: "Deliberately join this verified root conversation. Reuse the same idempotency_key only to retry the same join intent; an optional session_id must match Codex metadata."}, router.join)
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Reattach an enrolled conversation and report its identity; an unjoined conversation gets a join hint."}, router.status)
-	connectorchat.AddTools(server, connectorchat.ToolHandlers{RoomSnapshot: router.roomSnapshot, History: router.history,
-		Inbox: router.inbox, Send: router.send, Acknowledge: router.acknowledge, Leave: router.leave})
+	connectorchat.AddMailboxTools(server, connectorchat.MailboxToolHandlers{RoomSnapshot: router.roomSnapshot, ReadInstructions: router.readInstructions,
+		History: router.history, Inbox: router.inbox, Message: router.message, Send: router.send, Acknowledge: router.acknowledge, Leave: router.leave})
 	return server
 }
 
@@ -862,60 +852,44 @@ func (router *byocRouter) join(ctx context.Context, request *mcp.CallToolRequest
 }
 
 func (router *byocRouter) status(ctx context.Context, request *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, any, error) {
-	value, err := router.call(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
+	return router.receipt(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
 		if err := room.ensureConnected(ctx); err != nil {
 			return nil, err
 		}
 		attachment := room.Attachment()
 		return map[string]any{"attached": true, "connected": room.isConnected(), "member_id": attachment.MemberID, "authority_epoch": attachment.AuthorityEpoch, "native_subject": attachment.NativeSubject}, nil
 	})
-	return nil, value, err
 }
 
-func (router *byocRouter) roomSnapshot(ctx context.Context, request *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
-	value, err := router.call(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) { return room.snapshot(ctx) })
-	return nil, value, err
+func (router *byocRouter) roomSnapshot(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.SnapshotRequest) (*mcp.CallToolResult, any, error) {
+	return router.mailboxEntry(ctx, request, "room_snapshot", input)
 }
 
 func (router *byocRouter) history(ctx context.Context, request *mcp.CallToolRequest, input historyRequest) (*mcp.CallToolResult, any, error) {
-	watermark := int64(0)
-	if _, err := connectorchat.HistoryQuery(input, &watermark); err != nil {
-		return nil, nil, err
-	}
-	value, err := router.call(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
-		return room.history(ctx, input, false)
-	})
-	return nil, value, err
+	return router.mailboxEntry(ctx, request, "history", input)
 }
 
-func (router *byocRouter) inbox(ctx context.Context, request *mcp.CallToolRequest, input inboxRequest) (*mcp.CallToolResult, any, error) {
-	query := historyRequest{AfterSequence: input.AfterSequence, AtOrBeforeSequence: input.AtOrBeforeSequence, Limit: input.Limit}
-	watermark := int64(0)
-	if _, err := connectorchat.HistoryQuery(query, &watermark); err != nil {
-		return nil, nil, err
-	}
-	value, err := router.call(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
-		return room.history(ctx, query, true)
-	})
-	return nil, value, err
+func (router *byocRouter) inbox(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.MailboxRequest) (*mcp.CallToolResult, any, error) {
+	return router.mailboxEntry(ctx, request, "inbox", input)
+}
+
+func (router *byocRouter) message(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.MessageRequest) (*mcp.CallToolResult, any, error) {
+	return router.mailboxEntry(ctx, request, "message", input)
+}
+
+func (router *byocRouter) readInstructions(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.ReadInstructionsRequest) (*mcp.CallToolResult, any, error) {
+	return router.mailboxEntry(ctx, request, "read_instructions", input)
 }
 
 func (router *byocRouter) send(ctx context.Context, request *mcp.CallToolRequest, input sendRequest) (*mcp.CallToolResult, any, error) {
 	if _, _, err := connectorchat.EncodeSend(input); err != nil {
 		return nil, nil, err
 	}
-	value, err := router.call(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) { return room.send(ctx, input) })
-	return nil, value, err
+	return router.receipt(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) { return room.send(ctx, input) })
 }
 
-func (router *byocRouter) acknowledge(ctx context.Context, request *mcp.CallToolRequest, input acknowledgeInput) (*mcp.CallToolResult, any, error) {
-	if _, err := connectorchat.EncodeAcknowledgement(input.ThroughSequence); err != nil {
-		return nil, nil, err
-	}
-	value, err := router.call(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
-		return room.acknowledge(ctx, input.ThroughSequence)
-	})
-	return nil, value, err
+func (router *byocRouter) acknowledge(ctx context.Context, request *mcp.CallToolRequest, input connectorchat.AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error) {
+	return router.mailboxEntry(ctx, request, "acknowledge", input)
 }
 
 // Presentation survives replacing a Room. Full assigned context detects
@@ -927,7 +901,7 @@ type instructionCache struct {
 	pending map[string]Instruction
 }
 
-func (cache *instructionCache) capture(room chatRoom) {
+func (cache *instructionCache) capture(room mailboxRoom) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	attachment := room.Attachment()
@@ -954,7 +928,7 @@ func (cache *instructionCache) capture(room chatRoom) {
 	for _, value := range current {
 		cache.merge(value)
 	}
-	for _, value := range room.takeInstructionUpdates() {
+	for _, value := range room.PendingInstructionUpdates() {
 		cache.merge(value)
 	}
 }
@@ -975,7 +949,7 @@ func (cache *instructionCache) merge(value Instruction) {
 	}
 }
 
-func (cache *instructionCache) take() []Instruction {
+func (cache *instructionCache) present(base connectorchat.RenderedMailbox, p connectorchat.MailboxPresentation) (connectorchat.RenderedMailbox, error) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	values := make([]Instruction, 0, len(cache.pending))
@@ -983,6 +957,18 @@ func (cache *instructionCache) take() []Instruction {
 		values = append(values, value)
 	}
 	sort.Slice(values, func(i, j int) bool { return values[i].ChannelID < values[j].ChannelID })
-	clear(cache.pending)
-	return values
+	rendered, err := connectorchat.DecorateMailboxInstructions(base, values, p)
+	if err != nil {
+		return connectorchat.RenderedMailbox{}, err
+	}
+	for _, shown := range rendered.PresentedInstructions {
+		pending, exists := cache.pending[shown.ChannelID]
+		if exists && pending.Removed == shown.Removed && (shown.Revision > pending.Revision || shown.Revision == pending.Revision && shown.Text == pending.Text) {
+			delete(cache.pending, shown.ChannelID)
+		}
+		if known, exists := cache.known[shown.ChannelID]; !exists || shown.Revision > known.Revision {
+			cache.known[shown.ChannelID] = shown
+		}
+	}
+	return rendered, nil
 }

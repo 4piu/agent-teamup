@@ -30,8 +30,7 @@ func (router *byocRouter) leave(ctx context.Context, request *mcp.CallToolReques
 	if err := connectorchat.ValidateJoinKey(input.IdempotencyKey); err != nil {
 		return nil, nil, err
 	}
-	value, err := router.call(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
+	return router.receipt(ctx, request, func(ctx context.Context, room pushRoom) (map[string]any, error) {
 		return connectorchat.ExecuteLeave(ctx, room, input)
 	})
-	return nil, value, err
 }

@@ -15,29 +15,25 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
-	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 	"github.com/4piu/agent-teamup/internal/identity"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const secondRouterThread = "223e4567-e89b-12d3-a456-426614174000"
 
-// The BYOC router's tool presentation is converted in its own component.
-// Keep its existing structured-output assertions separate from the managed
-// connector's single-text mailbox assertions during that conversion.
-func routerInstructionUpdates(t *testing.T, result *mcp.CallToolResult) []Instruction {
+func routerReceipt(t *testing.T, result *mcp.CallToolResult) map[string]any {
 	t.Helper()
-	data, err := json.Marshal(result.StructuredContent)
-	if err != nil {
+	text := codexMailboxText(t, result)
+	if strings.HasPrefix(text, "[oversized result:") {
+		_, text, _ = strings.Cut(text, "\n")
+	}
+	line, _, _ := strings.Cut(text, "\n")
+	var body map[string]any
+	if err := json.Unmarshal([]byte(line), &body); err != nil {
 		t.Fatal(err)
 	}
-	var body struct {
-		Updates []Instruction `json:"instruction_updates"`
-	}
-	if err := json.Unmarshal(data, &body); err != nil {
-		t.Fatal(err)
-	}
-	return body.Updates
+	return body
 }
 
 func codexRouterMember(subject string) string {
@@ -106,8 +102,8 @@ func TestRouterSlowHandoffUsesItsOwnBound(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, value, err := router.status(context.Background(), routerRequest(secondRouterThread), statusInput{})
-		if err == nil && value.(map[string]any)["push"] != true {
+		value, _, err := router.status(context.Background(), routerRequest(secondRouterThread), statusInput{})
+		if err == nil && routerReceipt(t, value)["push"] != true {
 			err = fmt.Errorf("normal slow handoff fell back: %+v", value)
 		}
 		done <- err
@@ -159,8 +155,8 @@ func TestRouterPromotesPullOnlyCallerWithoutAnotherCall(t *testing.T) {
 	if _, _, err := router.status(context.Background(), routerRequest(testThreadID), statusInput{}); err != nil {
 		t.Fatal(err)
 	}
-	_, value, err := router.send(context.Background(), routerRequest(secondRouterThread), sendRequest{IdempotencyKey: "one-b-send", ChannelID: "chn", RecipientMemberIDs: []string{"mem"}, Text: "one call"})
-	if err != nil || value.(map[string]any)["push"] != false || b.closed != 1 || b.pushCount() != 0 {
+	value, _, err := router.send(context.Background(), routerRequest(secondRouterThread), sendRequest{IdempotencyKey: "one-b-send", ChannelID: "chn", RecipientMemberIDs: []string{"mem"}, Text: "one call"})
+	if err != nil || routerReceipt(t, value)["push"] != false || b.closed != 1 || b.pushCount() != 0 {
 		t.Fatalf("foreground fallback: %+v, %v", value, err)
 	}
 	router.mu.Lock()
@@ -503,6 +499,9 @@ func routerAwait[T any](t *testing.T, channel <-chan T) T {
 }
 func routerTestCleanup(t *testing.T, router *byocRouter) {
 	t.Helper()
+	if router.settings == nil {
+		router.settings = func(context.Context) (settings.Settings, error) { return settings.Defaults(), nil }
+	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -529,7 +528,7 @@ func connectRouterMCP(t *testing.T, router *byocRouter) *mcp.ClientSession {
 
 func TestRouterHookIsPresentationOnlyAndJoinIsExplicit(t *testing.T) {
 	room := newRouterTestRoom(testThreadID)
-	initial := []Instruction{{ChannelID: "chn_global", Text: "precise", Revision: 1}}
+	initial := []Instruction{{ChannelID: codexMailboxChannel, Text: "precise", Revision: 1}}
 	room.attachment.Instructions, room.updates = initial, initial
 	factories, joins := 0, 0
 	enrolled := false
@@ -574,10 +573,10 @@ func TestRouterHookIsPresentationOnlyAndJoinIsExplicit(t *testing.T) {
 		t.Fatalf("join: %+v", result)
 	}
 	result := call("send", map[string]any{"idempotency_key": "send-1", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello"})
-	if result.IsError || !reflect.DeepEqual(routerInstructionUpdates(t, result), initial) {
+	if result.IsError || !reflect.DeepEqual(instructionUpdates(t, result), initial) {
 		t.Fatalf("first send=%+v", result)
 	}
-	if updates := routerInstructionUpdates(t, call("status", map[string]any{})); len(updates) != 0 {
+	if updates := instructionUpdates(t, call("status", map[string]any{})); len(updates) != 0 {
 		t.Fatalf("repeated instructions=%+v", updates)
 	}
 	if joins != 1 || room.pushCount() != 1 {
@@ -701,19 +700,19 @@ func TestRouterCompletedCleanupFailureDoesNotGateNewPush(t *testing.T) {
 	if _, _, err := router.status(context.Background(), routerRequest(testThreadID), statusInput{}); err != nil {
 		t.Fatal(err)
 	}
-	_, value, err := router.status(context.Background(), routerRequest(secondRouterThread), statusInput{})
+	value, _, err := router.status(context.Background(), routerRequest(secondRouterThread), statusInput{})
 	if err != nil {
 		t.Fatalf("completed failed cleanup blocked B: %v", err)
 	}
-	if diagnostic, _ := value.(map[string]any)["attachment_cleanup"].(string); !strings.Contains(diagnostic, "retained cleanup failure") {
+	if diagnostic, _ := routerReceipt(t, value)["attachment_cleanup"].(string); !strings.Contains(diagnostic, "retained cleanup failure") {
 		t.Fatalf("completed cleanup failure not reported alongside success: %+v", value)
 	}
 	if b.pushCount() != 1 {
 		t.Fatal("B pump not started")
 	}
 	for range 2 {
-		_, later, err := router.status(context.Background(), routerRequest(secondRouterThread), statusInput{})
-		if err != nil || later.(map[string]any)["attachment_cleanup"] != nil {
+		later, _, err := router.status(context.Background(), routerRequest(secondRouterThread), statusInput{})
+		if err != nil || routerReceipt(t, later)["attachment_cleanup"] != nil {
 			t.Fatalf("cleanup repeated on ordinary result: %+v, %v", later, err)
 		}
 	}
@@ -759,8 +758,8 @@ func TestRouterDelayedCleanupIsReportedOnceByJoin(t *testing.T) {
 	if _, _, err := router.status(context.Background(), routerRequest(testThreadID), statusInput{}); err != nil {
 		t.Fatal(err)
 	}
-	_, before, err := router.status(context.Background(), routerRequest(secondRouterThread), statusInput{})
-	if err != nil || before.(map[string]any)["attachment_cleanup"] != nil || before.(map[string]any)["push"] != false {
+	before, _, err := router.status(context.Background(), routerRequest(secondRouterThread), statusInput{})
+	if err != nil || routerReceipt(t, before)["attachment_cleanup"] != nil || routerReceipt(t, before)["push"] != false {
 		t.Fatalf("unfinished cleanup incorrectly reported or gated ordinary access: %+v, %v", before, err)
 	}
 	router.mu.Lock()
@@ -777,8 +776,8 @@ func TestRouterDelayedCleanupIsReportedOnceByJoin(t *testing.T) {
 			t.Fatalf("cleanup not presented exactly once: iteration %d: %+v", i, joined)
 		}
 	}
-	_, after, err := router.status(context.Background(), routerRequest(secondRouterThread), statusInput{})
-	if err != nil || after.(map[string]any)["attachment_cleanup"] != nil {
+	after, _, err := router.status(context.Background(), routerRequest(secondRouterThread), statusInput{})
+	if err != nil || routerReceipt(t, after)["attachment_cleanup"] != nil {
 		t.Fatalf("join consumed cleanup was repeated: %+v, %v", after, err)
 	}
 	for range 2 {
@@ -820,11 +819,11 @@ func TestRouterPullOnlyJoinAndSendKeepTheirOutcomeDespiteCleanupFailure(t *testi
 	if err != nil || joined.Outcome != "joined_ready" || joined.Access != "pull_only" || joined.PresenceScope != "tool_call" || !strings.Contains(joined.AttachmentCleanup, "join cleanup failure") {
 		t.Fatalf("pull-only join changed outcome: %+v, %v", joined, err)
 	}
-	_, sent, err := router.send(context.Background(), routerRequest(secondRouterThread), sendRequest{IdempotencyKey: "b-send", ChannelID: "chn", RecipientMemberIDs: []string{"mem"}, Text: "hello"})
+	sent, _, err := router.send(context.Background(), routerRequest(secondRouterThread), sendRequest{IdempotencyKey: "b-send", ChannelID: "chn", RecipientMemberIDs: []string{"mem"}, Text: "hello"})
 	if err != nil {
 		t.Fatalf("committed pull-only send failed: %v", err)
 	}
-	value := sent.(map[string]any)
+	value := routerReceipt(t, sent)
 	diagnostic, _ := value["attachment_cleanup"].(string)
 	if value["push"] != false || !strings.Contains(diagnostic, "send cleanup failure") || strings.Contains(diagnostic, "join cleanup failure") {
 		t.Fatalf("send cleanup context: %+v", value)
@@ -874,8 +873,8 @@ func TestRouterStuckRetirementAllowsPullOnlySendThenLaterPush(t *testing.T) {
 	}()
 	routerAwait(t, a.sendEntered)
 	go func() {
-		_, value, err := router.send(context.Background(), routerRequest(secondRouterThread), sendRequest{IdempotencyKey: "b", ChannelID: "chn", RecipientMemberIDs: []string{"mem"}, Text: "hello B"})
-		if err == nil && (value.(map[string]any)["push"] != false || value.(map[string]any)["access"] != "pull_only") {
+		value, _, err := router.send(context.Background(), routerRequest(secondRouterThread), sendRequest{IdempotencyKey: "b", ChannelID: "chn", RecipientMemberIDs: []string{"mem"}, Text: "hello B"})
+		if err == nil && (routerReceipt(t, value)["push"] != false || routerReceipt(t, value)["access"] != "pull_only") {
 			err = fmt.Errorf("B did not report pull-only access: %+v", value)
 		}
 		switchDone <- err
@@ -991,7 +990,7 @@ func TestRouterCloseCancelsJoinAndPreservesCommittedEnrollment(t *testing.T) {
 
 func TestRouterInstructionCacheSurvivesSwitchAndFailedResult(t *testing.T) {
 	a1, a2, b := newRouterTestRoom(testThreadID), newRouterTestRoom(testThreadID), newRouterTestRoom(secondRouterThread)
-	initial := []Instruction{{ChannelID: "chn", Revision: 1, Text: "initial"}}
+	initial := []Instruction{{ChannelID: codexMailboxChannel, Revision: 1, Text: "initial"}}
 	a1.attachment.Instructions, a1.updates = initial, initial
 	a2.attachment.Instructions, a2.updates = initial, initial
 	calls := 0
@@ -1010,25 +1009,25 @@ func TestRouterInstructionCacheSurvivesSwitchAndFailedResult(t *testing.T) {
 	if _, _, err := router.send(context.Background(), routerRequest(testThreadID), sendRequest{IdempotencyKey: "s", ChannelID: "chn", RecipientMemberIDs: []string{"mem"}, Text: "hello"}); err == nil {
 		t.Fatal("failed effect succeeded")
 	}
-	_, value, err := router.status(context.Background(), routerRequest(testThreadID), statusInput{})
-	if err != nil || !reflect.DeepEqual(value.(map[string]any)["instruction_updates"], initial) {
+	value, _, err := router.status(context.Background(), routerRequest(testThreadID), statusInput{})
+	if err != nil || !reflect.DeepEqual(instructionUpdates(t, value), initial) {
 		t.Fatalf("failure consumed context: %+v %v", value, err)
 	}
 	if _, _, err := router.status(context.Background(), routerRequest(secondRouterThread), statusInput{}); err != nil {
 		t.Fatal(err)
 	}
-	_, value, err = router.status(context.Background(), routerRequest(testThreadID), statusInput{})
-	if err != nil || value.(map[string]any)["instruction_updates"] != nil {
+	value, _, err = router.status(context.Background(), routerRequest(testThreadID), statusInput{})
+	if err != nil || len(instructionUpdates(t, value)) != 0 {
 		t.Fatalf("unchanged initial repeated after switch: %+v %v", value, err)
 	}
-	a2.attachment.Instructions = []Instruction{{ChannelID: "chn", Revision: 2, Text: "new"}}
-	_, value, err = router.status(context.Background(), routerRequest(testThreadID), statusInput{})
-	if err != nil || !reflect.DeepEqual(value.(map[string]any)["instruction_updates"], a2.attachment.Instructions) {
+	a2.attachment.Instructions = []Instruction{{ChannelID: codexMailboxChannel, Revision: 2, Text: "new"}}
+	value, _, err = router.status(context.Background(), routerRequest(testThreadID), statusInput{})
+	if err != nil || !reflect.DeepEqual(instructionUpdates(t, value), a2.attachment.Instructions) {
 		t.Fatalf("change lost: %+v %v", value, err)
 	}
 	a2.attachment.Instructions = nil
-	_, value, err = router.status(context.Background(), routerRequest(testThreadID), statusInput{})
-	if err != nil || !reflect.DeepEqual(value.(map[string]any)["instruction_updates"], []Instruction{{ChannelID: "chn", Revision: 2, Removed: true}}) {
+	value, _, err = router.status(context.Background(), routerRequest(testThreadID), statusInput{})
+	if err != nil || !reflect.DeepEqual(instructionUpdates(t, value), []Instruction{{ChannelID: codexMailboxChannel, Revision: 2, Removed: true}}) {
 		t.Fatalf("removal lost: %+v %v", value, err)
 	}
 }
@@ -1188,7 +1187,7 @@ func TestRouterJoinRefusalNeverAttachesAndFirstAckHasContext(t *testing.T) {
 		})
 	}
 	a := newRouterTestRoom(testThreadID)
-	initial := []Instruction{{ChannelID: "chn", Text: "first ack", Revision: 1}}
+	initial := []Instruction{{ChannelID: codexMailboxChannel, Text: "first ack", Revision: 1}}
 	a.attachment.Instructions, a.updates = initial, initial
 	router := newBYOCRouter(context.Background(), nil, func(context.Context, context.Context, string) (pushRoom, error) { return a, nil }, func(context.Context, string, string) (localroom.JoinResult, error) {
 		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: a.attachment.MemberID}, nil
@@ -1197,8 +1196,8 @@ func TestRouterJoinRefusalNeverAttachesAndFirstAckHasContext(t *testing.T) {
 	if _, _, err := router.join(context.Background(), routerRequest(testThreadID), connectorchat.JoinRequest{IdempotencyKey: "join"}); err != nil {
 		t.Fatal(err)
 	}
-	_, value, err := router.acknowledge(context.Background(), routerRequest(testThreadID), acknowledgeInput{})
-	if err != nil || !reflect.DeepEqual(value.(map[string]any)["instruction_updates"], initial) {
+	value, _, err := router.acknowledge(context.Background(), routerRequest(testThreadID), connectorchat.AcknowledgeEntriesInput{IDs: []string{codexMailboxMessage}})
+	if err != nil || !reflect.DeepEqual(instructionUpdates(t, value), initial) {
 		t.Fatalf("first ack lost context: %+v %v", value, err)
 	}
 }
@@ -1243,7 +1242,16 @@ func TestRouterJoinSchemaAndNullSubjectCrossCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	connectortest.AssertToolSurface(t, list.Tools, "attach", "join")
+	want := map[string]bool{"attach": true, "join": true, "status": true, "room_snapshot": true, "read_instructions": true, "history": true, "inbox": true, "message": true, "send": true, "acknowledge": true, "leave": true}
+	if len(list.Tools) != len(want) {
+		t.Fatalf("tool count %d, want %d", len(list.Tools), len(want))
+	}
+	for _, tool := range list.Tools {
+		if !want[tool.Name] {
+			t.Fatalf("undeclared tool %q", tool.Name)
+		}
+		delete(want, tool.Name)
+	}
 	for _, tool := range list.Tools {
 		schema := tool.InputSchema.(map[string]any)
 		properties, _ := schema["properties"].(map[string]any) // empty-input tools omit properties
@@ -1289,8 +1297,8 @@ func TestRouterLateOlderSetupCannotDisplaceNewerSelectedThread(t *testing.T) {
 	})
 	oldResult := make(chan error, 1)
 	go func() {
-		_, value, err := router.status(context.Background(), routerRequest(testThreadID), statusInput{})
-		if err == nil && value.(map[string]any)["push"] != false {
+		value, _, err := router.status(context.Background(), routerRequest(testThreadID), statusInput{})
+		if err == nil && routerReceipt(t, value)["push"] != false {
 			err = fmt.Errorf("older setup did not remain pull-only: %+v", value)
 		}
 		oldResult <- err
@@ -1318,7 +1326,7 @@ func TestRouterLateOlderSetupCannotDisplaceNewerSelectedThread(t *testing.T) {
 // and presents nothing: instructions stay for the first room-tool result.
 func TestRouterHookReattachesAnEnrolledThreadPassively(t *testing.T) {
 	room := newRouterTestRoom(testThreadID)
-	initial := []Instruction{{ChannelID: "chn_global", Text: "precise", Revision: 1}}
+	initial := []Instruction{{ChannelID: codexMailboxChannel, Text: "precise", Revision: 1}}
 	room.attachment.Instructions, room.updates = initial, initial
 	var passive []bool
 	router := newBYOCRouter(context.Background(), nil, func(setup context.Context, _ context.Context, _ string) (pushRoom, error) {
@@ -1346,7 +1354,7 @@ func TestRouterHookReattachesAnEnrolledThreadPassively(t *testing.T) {
 	if active == nil || active.room != room || room.pushCount() != 1 || len(passive) != 1 || !passive[0] {
 		t.Fatalf("hook reattach: active=%v pushes=%d passive=%v", active != nil, room.pushCount(), passive)
 	}
-	if updates := routerInstructionUpdates(t, call("status", map[string]any{})); !reflect.DeepEqual(updates, initial) {
+	if updates := instructionUpdates(t, call("status", map[string]any{})); !reflect.DeepEqual(updates, initial) {
 		t.Fatalf("the hook consumed instructions: first status updates=%+v", updates)
 	}
 }
