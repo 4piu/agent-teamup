@@ -128,21 +128,9 @@ FROM managed_delivery_fences WHERE member_id = ?`, memberID).Scan(
 	return fence, nil
 }
 
-func rejectManagedFenceTx(ctx context.Context, tx *sql.Tx, memberID string) error {
-	var fenced bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
-SELECT 1 FROM managed_delivery_fences WHERE member_id = ? AND state = 'fenced')`, memberID).Scan(&fenced); err != nil {
-		return fmt.Errorf("check managed delivery fence: %w", err)
-	}
-	if fenced {
-		return fmt.Errorf("%w: %s", ErrManagedDeliveryFenced, memberID)
-	}
-	return nil
-}
-
-// ManagedFence blocks new native effects and cancels only work that has not
-// started. The writer lock serializes this transaction with send, redelivery,
-// and input start; already-executing work remains untouched.
+// ManagedFence records Pause at an exact revision and token. It cancels
+// nothing: mailbox entries stay unread, and a fenced member gets no wake-ups
+// (P2 mailbox P-6). Native work already queued is not retracted.
 func (r *Repository) ManagedFence(ctx context.Context, actor ManagedServiceActor, memberID string, request ManagedFenceRequest) (ManagedFenceResult, error) {
 	if err := validateManagedFenceRequest(memberID, request); err != nil {
 		return ManagedFenceResult{}, err
@@ -258,9 +246,9 @@ WHERE member_id = ? AND state = 'fenced' AND revision = ? AND operation_token = 
 }
 
 // ManagedRecoverFence retires an uncertain release request under the same
-// writer lock as release and delivery admission. If release committed first,
-// pending work is cancelled while the fence is restored. If recovery commits
-// first, rotating the token makes a delayed release stale.
+// writer lock as release. If release committed first, the fence is restored
+// at a new revision. If recovery commits first, rotating the token makes a
+// delayed release stale.
 func (r *Repository) ManagedRecoverFence(ctx context.Context, actor ManagedServiceActor, memberID string, request ManagedFenceRecoveryRequest) (ManagedFenceResult, error) {
 	if err := validateManagedFenceRecoveryRequest(memberID, request); err != nil {
 		return ManagedFenceResult{}, err

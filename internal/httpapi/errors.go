@@ -120,10 +120,6 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusConflict, Code: "channel_deleted", Message: "channel was deleted; the original create request cannot be replayed"}
 	case errors.Is(err, chat.ErrChannelCleanupPending):
 		return apiError{Status: http.StatusServiceUnavailable, Code: "channel_cleanup_pending", Message: "channel data was deleted from the room, but bridge-private cleanup is pending"}
-	case errors.Is(err, chat.ErrAgentOffline):
-		return apiError{Status: http.StatusConflict, Code: "recipient_offline", Message: "an agent recipient is offline"}
-	case errors.Is(err, chat.ErrManagedDeliveryFenced):
-		return apiError{Status: http.StatusConflict, Code: "recipient_paused", Message: "managed agent delivery is paused"}
 	case errors.Is(err, chat.ErrConflict), errors.Is(err, chat.ErrGlobalChannel):
 		return apiError{Status: http.StatusConflict, Code: "resource_conflict", Message: "resource conflicts with current state"}
 	case errors.Is(err, chat.ErrCursorBeyondWatermark):

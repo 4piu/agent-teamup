@@ -196,7 +196,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 	for _, code := range []string{
 		"invalid_request", "unauthenticated", "forbidden", "not_found", "method_not_allowed",
 		"idempotency_conflict", "revision_conflict", "member_already_online", "member_dismissed",
-		"stale_session", "channel_archived", "recipient_offline", "recipient_paused", "resource_conflict",
+		"stale_session", "channel_archived", "resource_conflict",
 		"plugin_unavailable", "plugin_incompatible", "service_unavailable",
 		"rate_limited", "content_too_large", "server_stopping", "internal_error", "storage_unavailable",
 		"not_admitted_draining", "hold_released",
