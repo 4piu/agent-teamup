@@ -70,11 +70,17 @@ func (s *Store) Complete(ctx context.Context, commandID, terminal string, patch 
 			return Binding{}, err
 		}
 	}
+	fenced, fencedState := removalFenced(b), b.BindingState
 	transition, transitionErr := completeTransition(b, j, terminal, patch)
 	if transitionErr != nil {
 		return Binding{}, transitionErr
 	}
 	b = transition.binding
+	if fenced {
+		// The operation's own outcome is recorded unchanged; removal keeps the
+		// binding out of managed and out of automatic recovery.
+		b.BindingState, b.DesiredRunning, b.DesiredSourceAcquisitionID = fencedState, false, ""
+	}
 	b.Revision++
 	nowTime := time.Now().UTC()
 	now := nowTime.Format(time.RFC3339Nano)

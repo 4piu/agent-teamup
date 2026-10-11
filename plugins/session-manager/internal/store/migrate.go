@@ -10,7 +10,7 @@ import (
 	"sync"
 )
 
-const managerSchemaVersion = 12
+const managerSchemaVersion = 13
 
 // schemaV9 is the last pre-migrator schema, retained for exact validation and
 // fresh creation. No IF NOT EXISTS statements can silently repair a bad store.
@@ -118,6 +118,23 @@ INSERT INTO binding_registrations(binding_id,origin,registered,member_id)
 const upgradeV12 = `ALTER TABLE binding_reservations RENAME COLUMN attempt_hash TO attempt_nonce;
 ALTER TABLE worker_launch_attempts RENAME COLUMN owner_hash TO owner_nonce;`
 
+// upgradeV13 adds worker removal. A binding control is one remove obligation,
+// from a member dismissal (consumed from the core's control outbox) or an
+// operator. core_retired records the second, core-side fence. A tombstone
+// refuses any later reserve, launch or registration of a removed binding;
+// it has no foreign key, because a control can name a binding this store
+// never finished creating.
+const upgradeV13 = `CREATE TABLE binding_controls (
+ control_id TEXT PRIMARY KEY, binding_id TEXT NOT NULL,
+ source TEXT NOT NULL CHECK(source IN ('dismissal','operator')),
+ options_json TEXT NOT NULL, received_at TEXT NOT NULL,
+ core_retired INTEGER NOT NULL DEFAULT 0 CHECK(core_retired IN (0,1)),
+ state TEXT NOT NULL CHECK(state IN ('pending','proved','reported')),
+ result_json TEXT, updated_at TEXT NOT NULL,
+ CHECK(state = 'pending' OR (core_retired = 1 AND result_json IS NOT NULL)));
+CREATE INDEX binding_controls_open ON binding_controls(binding_id) WHERE state != 'reported';
+CREATE TABLE binding_tombstones (binding_id TEXT PRIMARY KEY, removed_at TEXT NOT NULL);`
+
 type migrationQuery interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -169,7 +186,14 @@ var canonicalManagerSchemas = sync.OnceValues(func() (map[int][]schemaObject, er
 		return nil, err
 	}
 	v12, err := managerSchemaObjects(ctx, db)
-	return map[int][]schemaObject{9: v9, 10: v10, 11: v11, 12: v12}, err
+	if err != nil {
+		return nil, err
+	}
+	if _, err = db.ExecContext(ctx, upgradeV13); err != nil {
+		return nil, err
+	}
+	v13, err := managerSchemaObjects(ctx, db)
+	return map[int][]schemaObject{9: v9, 10: v10, 11: v11, 12: v12, 13: v13}, err
 })
 
 func managerSchemaObjects(ctx context.Context, q migrationQuery) ([]schemaObject, error) {
@@ -246,7 +270,7 @@ func validateManagerStore(ctx context.Context, q migrationQuery, projectID strin
 	if err := q.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return 0, err
 	}
-	if version != 0 && version != 9 && version != 10 && version != 11 && version != managerSchemaVersion {
+	if version != 0 && version != 9 && version != 10 && version != 11 && version != 12 && version != managerSchemaVersion {
 		return 0, errors.New("state database schema is incompatible with this manager")
 	}
 	rows, err := q.QueryContext(ctx, `PRAGMA integrity_check`)
@@ -323,6 +347,9 @@ func managerMigrations() []managerMigration {
 		return err
 	}}, {11, 12, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, upgradeV12)
+		return err
+	}}, {12, 13, func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, upgradeV13)
 		return err
 	}}}
 }

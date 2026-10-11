@@ -53,6 +53,10 @@ func (s *Store) PrepareControlClaim(ctx context.Context, claim ControlClaim) (Bi
 	if err != nil {
 		return Binding{}, err
 	}
+	// A claim after the removal cutoff is an ordinary commit the fence refuses.
+	if removalFenced(binding) {
+		return Binding{}, ErrWorkerRemoving
+	}
 	journal, found, err := getJournalTx(ctx, tx, claim.CommandID)
 	if err != nil {
 		return Binding{}, err

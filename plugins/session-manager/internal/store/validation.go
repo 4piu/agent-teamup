@@ -132,7 +132,7 @@ func validatePatch(p Patch) error {
 		}
 		return false
 	}
-	if !allowed(p.BindingState, "creating", "managed", "failed") || !allowed(p.ConversationState, "available", "unavailable", "unknown") || !allowed(p.ControllerState, "none", "starting", "ready", "stopping", "unknown") || !allowed(p.TurnState, "idle", "working", "unknown") || !allowed(p.AttachmentState, "offline", "pending", "online", "unknown") || !allowed(p.AvailabilityCode, "ready", "busy", "setup_required", "auth_required", "quota_exhausted", "provider_unavailable", "context_mismatch", "unverified", "unknown") {
+	if !allowed(p.BindingState, "creating", "managed", "failed", "removing", "removed") || !allowed(p.ConversationState, "available", "unavailable", "unknown") || !allowed(p.ControllerState, "none", "starting", "ready", "stopping", "unknown") || !allowed(p.TurnState, "idle", "working", "unknown") || !allowed(p.AttachmentState, "offline", "pending", "online", "unknown") || !allowed(p.AvailabilityCode, "ready", "busy", "setup_required", "auth_required", "quota_exhausted", "provider_unavailable", "context_mismatch", "unverified", "unknown") {
 		return errors.New("patch contains an invalid state")
 	}
 	if p.MemberID != nil && !validText(*p.MemberID, 132) {

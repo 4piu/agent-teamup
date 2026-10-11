@@ -22,7 +22,15 @@ var (
 	ErrAlreadyAcquired = errors.New("binding controller is already acquired")
 	ErrIdentity        = errors.New("native conversation is already bound")
 	ErrPhase           = errors.New("operation journal phase conflict")
+	ErrWorkerRemoving  = errors.New("worker is being removed")
 )
+
+// removalFenced reports whether a binding is being or has been removed: no
+// ordinary operation, claim, recovery or completion may make it managed
+// again.
+func removalFenced(b Binding) bool {
+	return b.BindingState == "removing" || b.BindingState == "removed"
+}
 
 type Store struct {
 	db                       *sql.DB

@@ -58,6 +58,9 @@ func (s *Store) Reserve(ctx context.Context, request MutationRequest) (Binding, 
 	if err != nil {
 		return Binding{}, Journal{}, false, err
 	}
+	if removalFenced(b) {
+		return Binding{}, Journal{}, false, ErrWorkerRemoving
+	}
 	if b.Revision != request.ExpectedRevision {
 		return Binding{}, Journal{}, false, ErrRevision
 	}

@@ -106,6 +106,9 @@ func (s *Store) ReservePause(ctx context.Context, request MutationRequest) (Bind
 	if err != nil {
 		return Binding{}, Journal{}, false, err
 	}
+	if removalFenced(binding) {
+		return Binding{}, Journal{}, false, ErrWorkerRemoving
+	}
 	if binding.Revision != request.ExpectedRevision {
 		return Binding{}, Journal{}, false, ErrRevision
 	}

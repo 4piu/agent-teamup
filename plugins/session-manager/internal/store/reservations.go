@@ -140,6 +140,11 @@ func (s *Store) RegisterReservation(ctx context.Context, commandID, memberID str
 	if !found {
 		return ErrNotFound
 	}
+	if tombstoned, err := bindingTombstonedTx(ctx, tx, r.BindingID); err != nil {
+		return err
+	} else if tombstoned {
+		return ErrWorkerRemoving
+	}
 	if r.Operation == "worker.spawn" && memberID != "" {
 		return ErrIdentity
 	}

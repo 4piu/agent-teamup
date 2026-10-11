@@ -1,0 +1,158 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+)
+
+var keepOptions = json.RawMessage(`{"delete_native_session":false}`)
+
+// Admission is the first boundary: the binding leaves managed, automatic
+// recovery stops wanting it, and no ordinary operation is admitted.
+func TestAdmitRemovalFencesTheBindingAndReplays(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	b := managed(t, s, "cmd_remove_admit")
+	control, replay, err := s.AdmitRemoval(ctx, "ctl_admit", b.ID, "dismissal", keepOptions)
+	if err != nil || replay || control.State != "pending" || control.CoreRetired {
+		t.Fatalf("admit = %+v replay=%v err=%v", control, replay, err)
+	}
+	fenced, err := s.Get(ctx, b.ID)
+	if err != nil || fenced.BindingState != "removing" || fenced.DesiredRunning || fenced.Revision <= b.Revision {
+		t.Fatalf("fenced binding = %+v, %v", fenced, err)
+	}
+	if _, _, _, err := s.Reserve(ctx, MutationRequest{CommandID: "cmd_after_fence", InputDigest: digest("after"), BindingID: b.ID, Operation: "controller.release", ExpectedRevision: fenced.Revision}); !errors.Is(err, ErrWorkerRemoving) {
+		t.Fatalf("ordinary operation after the fence: %v", err)
+	}
+	if again, replay, err := s.AdmitRemoval(ctx, "ctl_admit", b.ID, "dismissal", keepOptions); err != nil || !replay || again.ControlID != control.ControlID {
+		t.Fatalf("replay = %+v %v %v", again, replay, err)
+	}
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_admit", b.ID, "operator", keepOptions); !errors.Is(err, ErrCommandConflict) {
+		t.Fatalf("conflicting replay: %v", err)
+	}
+	if after, _ := s.Get(ctx, b.ID); after.Revision != fenced.Revision {
+		t.Fatal("a replay advanced the binding again")
+	}
+}
+
+// An operation admitted before the cutoff completes with its own outcome,
+// but never makes the binding managed or wanted again.
+func TestCompletionAfterRemovalKeepsTheFence(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	b, _, _, err := s.CreateSpawn(ctx, spawn("cmd_remove_inflight"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	beginThreadStart(t, s, "cmd_remove_inflight")
+	if err := s.SetNativeIdentity(ctx, "cmd_remove_inflight", "codex", "thread-inflight"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_inflight", b.ID, "dismissal", keepOptions); err != nil {
+		t.Fatal(err)
+	}
+	member := "member-inflight"
+	completed, err := s.Complete(ctx, "cmd_remove_inflight", "succeeded", Patch{MemberID: &member, Result: json.RawMessage(`{"ok":true}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if completed.BindingState != "removing" || completed.DesiredRunning {
+		t.Fatalf("completion revived the binding: %+v", completed)
+	}
+	journal, _, err := s.Journal(ctx, "cmd_remove_inflight")
+	if err != nil || journal.Terminal != "succeeded" {
+		t.Fatalf("the operation's own outcome changed: %+v, %v", journal, err)
+	}
+	if candidates, err := s.ListRecoveryCandidates(ctx); err != nil || len(candidates) != 0 {
+		t.Fatalf("a removing binding is a recovery candidate: %+v, %v", candidates, err)
+	}
+}
+
+// Proof needs the core-side fence and no operation in flight; it removes and
+// tombstones the binding, after which registration is refused.
+func TestFinishRemovalNeedsBothFencesAndTombstones(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	b := managed(t, s, "cmd_remove_finish")
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_finish", b.ID, "operator", keepOptions); err != nil {
+		t.Fatal(err)
+	}
+	result := json.RawMessage(`{"controller_process":"proved","native_session":"retained","deletion":"not_requested","creators":{"resolved":0}}`)
+	if _, err := s.FinishRemoval(ctx, "ctl_finish", result); !errors.Is(err, ErrUnsafeState) {
+		t.Fatalf("proof before the core fence: %v", err)
+	}
+	if err := s.MarkControlCoreRetired(ctx, "ctl_finish"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkControlCoreRetired(ctx, "ctl_finish"); err != nil {
+		t.Fatalf("core retirement is not idempotent: %v", err)
+	}
+	if err := s.MarkControlReported(ctx, "ctl_finish"); !errors.Is(err, ErrUnsafeState) {
+		t.Fatalf("reported before proof: %v", err)
+	}
+	proved, err := s.FinishRemoval(ctx, "ctl_finish", result)
+	if err != nil || proved.State != "proved" || !jsonEquivalent(proved.Result, result) {
+		t.Fatalf("finish = %+v, %v", proved, err)
+	}
+	if again, err := s.FinishRemoval(ctx, "ctl_finish", result); err != nil || again.State != "proved" {
+		t.Fatalf("identical proof is not idempotent: %+v, %v", again, err)
+	}
+	if _, err := s.FinishRemoval(ctx, "ctl_finish", json.RawMessage(`{"controller_process":"pending"}`)); !errors.Is(err, ErrCommandConflict) {
+		t.Fatalf("a different result replaced the proof: %v", err)
+	}
+	removed, err := s.Get(ctx, b.ID)
+	if err != nil || removed.BindingState != "removed" {
+		t.Fatalf("binding after proof = %+v, %v", removed, err)
+	}
+	if tombstoned, err := s.BindingTombstoned(ctx, b.ID); err != nil || !tombstoned {
+		t.Fatalf("tombstone = %v, %v", tombstoned, err)
+	}
+	if err := s.RecordBindingRegistration(ctx, b.ID, "spawn", "", 0); !errors.Is(err, ErrWorkerRemoving) {
+		t.Fatalf("registration of a removed binding: %v", err)
+	}
+	if err := s.MarkControlReported(ctx, "ctl_finish"); err != nil {
+		t.Fatal(err)
+	}
+	if open, err := s.OpenBindingControls(ctx); err != nil || len(open) != 0 {
+		t.Fatalf("open controls after report = %+v, %v", open, err)
+	}
+}
+
+// Proof waits for an operation still in flight.
+func TestFinishRemovalWaitsForAnInFlightOperation(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	b, _, _, err := s.CreateSpawn(ctx, spawn("cmd_remove_wait"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_wait", b.ID, "dismissal", keepOptions); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkControlCoreRetired(ctx, "ctl_wait"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishRemoval(ctx, "ctl_wait", json.RawMessage(`{}`)); !errors.Is(err, ErrReserved) {
+		t.Fatalf("proof with an operation in flight: %v", err)
+	}
+}
+
+// A control can name a binding this store never finished creating.
+func TestRemovalOfAnUnknownBinding(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t, testProjectID)
+	if _, _, err := s.AdmitRemoval(ctx, "ctl_unknown", "bnd_unknown", "dismissal", keepOptions); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkControlCoreRetired(ctx, "ctl_unknown"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishRemoval(ctx, "ctl_unknown", json.RawMessage(`{"controller_process":"proved"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if tombstoned, _ := s.BindingTombstoned(ctx, "bnd_unknown"); !tombstoned {
+		t.Fatal("unknown binding was not tombstoned")
+	}
+}

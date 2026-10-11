@@ -54,6 +54,11 @@ func (s *Store) RecordBindingRegistration(ctx context.Context, bindingID, origin
 		return err
 	}
 	defer tx.Rollback()
+	if tombstoned, err := bindingTombstonedTx(ctx, tx, bindingID); err != nil {
+		return err
+	} else if tombstoned {
+		return ErrWorkerRemoving
+	}
 	r, err := bindingRegistration(ctx, tx, bindingID)
 	if err != nil {
 		return err

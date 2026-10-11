@@ -38,6 +38,9 @@ func (s *Store) ReserveStopTask(ctx context.Context, request MutationRequest) (B
 	if err != nil {
 		return Binding{}, Journal{}, false, err
 	}
+	if removalFenced(binding) {
+		return Binding{}, Journal{}, false, ErrWorkerRemoving
+	}
 	if binding.Revision != request.ExpectedRevision {
 		return Binding{}, Journal{}, false, ErrRevision
 	}

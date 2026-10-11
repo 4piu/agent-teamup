@@ -15,6 +15,7 @@ func (s *Store) ListRecoveryCandidates(ctx context.Context) ([]Binding, error) {
 	rows, err := s.db.QueryContext(ctx, bindingSelect+` WHERE desired_running=1 AND recovery_attempt_consumed=0
 AND controller_state='none' AND turn_state='idle' AND attachment_state='unknown' AND pause_state='none'
 AND active_command_id IS NULL AND pending_control_claim IS NULL AND pending_owner_release IS NULL
+AND binding_state NOT IN ('removing','removed')
 AND json_extract(control_owner,'$.control_mode')='byoc'
 AND EXISTS(SELECT 1 FROM native_processes
  WHERE native_processes.binding_id=bindings.id AND native_processes.exited=1
