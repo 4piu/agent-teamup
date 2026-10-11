@@ -133,6 +133,9 @@ func (room *Room) observeEvent(ctx context.Context, source session, event server
 	if room.currentSession().generation != source.generation {
 		return nil
 	}
+	if event.kind == "mailbox.wake" {
+		return room.observeMailboxWake(source, event.data)
+	}
 	var cursor int64
 	if event.id != "" && (event.kind == "durable.event" || event.kind == "durable.cursor") {
 		parsed, err := strconv.ParseInt(event.id, 10, 64)

@@ -55,6 +55,11 @@ type Room struct {
 	connectSession func(context.Context, Options) (*http.Client, error)
 	// dormantWake starts the dormant loop after background contact is lost.
 	dormantWake chan struct{}
+	// Pending wake hints are bounded independently for normal and priority.
+	// They belong to session, and are retired with it under mu.
+	normalWake   *connectorchat.MailboxWake
+	priorityWake *connectorchat.MailboxWake
+	mailboxReady chan struct{}
 }
 
 var errClosed = errors.New("Teamup room is closed")
@@ -62,6 +67,7 @@ var errClosed = errors.New("Teamup room is closed")
 type session struct {
 	client     *http.Client
 	handle     string
+	id         string
 	generation uint64
 }
 
@@ -351,7 +357,8 @@ func (room *Room) commitSession(client *http.Client, response connectorchat.Boot
 	if !room.cursorSet {
 		room.eventCursor, room.cursorSet = snapshot.ThroughSequence, true
 	}
-	room.session = session{client: client, handle: response.SessionHandle, generation: current.generation + 1}
+	room.normalWake, room.priorityWake = nil, nil
+	room.session = session{client: client, handle: response.SessionHandle, id: response.Session.ID, generation: current.generation + 1}
 	room.connected = true
 	if snapshot.SendWaitTimeoutMS > 0 {
 		room.sendWait = time.Duration(snapshot.SendWaitTimeoutMS) * time.Millisecond
@@ -759,6 +766,7 @@ func (room *Room) markFenced(cause error) {
 	room.closed = true
 	room.terminal = cause
 	room.connected = false
+	room.normalWake, room.priorityWake = nil, nil
 	room.cleanupTarget = room.session
 	room.cleanupDone = make(chan struct{})
 	if room.fenced != nil {

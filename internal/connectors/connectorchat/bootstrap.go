@@ -19,7 +19,10 @@ type Profile struct {
 
 type BootstrapResponse struct {
 	SessionHandle string `json:"session_handle"`
-	Member        struct {
+	Session       struct {
+		ID string `json:"id"`
+	} `json:"session"`
+	Member struct {
 		ID             string `json:"id"`
 		AuthorityEpoch int64  `json:"authority_epoch"`
 	} `json:"member"`
