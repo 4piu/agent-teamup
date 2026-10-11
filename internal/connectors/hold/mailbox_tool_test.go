@@ -28,7 +28,7 @@ func TestHoldMailboxToolsReturnTextAndAcknowledgeExactIDs(t *testing.T) {
 	fixture.next = func() *holdFakeRoom {
 		room := newHoldFakeRoom()
 		room.mailbox = connectorchat.MailboxPage{Messages: []map[string]any{{
-			"id": messageID, "accepted_sequence": 4, "sender_member_id": "mem_owner", "channel_id": "chn_global",
+			"id": messageID, "accepted_sequence": 4, "sender_member_id": "mem_owner", "channel_id": "chn_00000000000000000000000040",
 			"recipient_member_ids": []any{room.member}, "priority": "priority", "created_at": "2026-10-11T01:00:00Z",
 			"content":    map[string]any{"format": "text/plain", "text": `Check "quotes" & <tags>.`},
 			"read_state": []any{map[string]any{"member_id": room.member, "state": "unread"}},

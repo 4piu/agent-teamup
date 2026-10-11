@@ -69,6 +69,8 @@ type Room interface {
 	History(context.Context, connectorchat.HistoryRequest, bool) (map[string]any, error)
 	Send(context.Context, connectorchat.SendRequest) (map[string]any, error)
 	connectorchat.RenderedToolRoom
+	PendingInstructionUpdates() []connectorchat.Instruction
+	ConsumePresentedInstructions([]connectorchat.Instruction) int
 	TakeInstructionUpdates() []connectorchat.Instruction
 	Close(context.Context) error
 }
@@ -299,31 +301,30 @@ func (connector *Connector) attach(_ context.Context, _ *mcp.CallToolRequest, in
 
 type statusInput struct{}
 type statusOutput struct {
-	Attached           bool                        `json:"attached"`
-	Connected          bool                        `json:"connected"`
-	MemberID           string                      `json:"member_id,omitempty"`
-	AuthorityEpoch     int64                       `json:"authority_epoch,omitempty"`
-	NativeSubject      string                      `json:"native_subject,omitempty"`
-	Member             map[string]any              `json:"member,omitempty"`
-	InstructionUpdates []connectorchat.Instruction `json:"instruction_updates,omitempty"`
+	Attached       bool           `json:"attached"`
+	Connected      bool           `json:"connected"`
+	MemberID       string         `json:"member_id,omitempty"`
+	AuthorityEpoch int64          `json:"authority_epoch,omitempty"`
+	NativeSubject  string         `json:"native_subject,omitempty"`
+	Member         map[string]any `json:"member,omitempty"`
 }
 
-func (connector *Connector) status(ctx context.Context, _ *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, statusOutput, error) {
+func (connector *Connector) status(ctx context.Context, _ *mcp.CallToolRequest, _ statusInput) (*mcp.CallToolResult, any, error) {
 	room, err := connector.boundRoom()
 	if connector.byoc {
 		room, err = connector.roomForTool()
 	}
 	if err != nil {
 		if connector.byoc {
-			return nil, statusOutput{}, err
+			return nil, nil, err
 		}
-		return nil, statusOutput{Attached: false}, nil
+		return connector.receiptResult(ctx, nil, statusOutput{Attached: false})
 	}
 	_ = room.EnsureConnected(ctx)
 	attachment := room.Attachment()
 	snapshot, snapshotErr := room.Snapshot(ctx)
 	if snapshotErr != nil {
-		return nil, statusOutput{}, snapshotErr
+		return nil, nil, snapshotErr
 	}
 	var member map[string]any
 	if members, ok := snapshot["members"].([]any); ok {
@@ -334,15 +335,38 @@ func (connector *Connector) status(ctx context.Context, _ *mcp.CallToolRequest, 
 			}
 		}
 	}
-	return nil, statusOutput{
-		Attached:           true,
-		Connected:          room.Connected(),
-		MemberID:           attachment.MemberID,
-		AuthorityEpoch:     attachment.AuthorityEpoch,
-		NativeSubject:      attachment.NativeSubject,
-		Member:             member,
-		InstructionUpdates: room.TakeInstructionUpdates(),
-	}, nil
+	return connector.receiptResult(ctx, room, statusOutput{
+		Attached:       true,
+		Connected:      room.Connected(),
+		MemberID:       attachment.MemberID,
+		AuthorityEpoch: attachment.AuthorityEpoch,
+		NativeSubject:  attachment.NativeSubject,
+		Member:         member,
+	})
+}
+
+// receiptResult presents a structured tool result whole as one text block,
+// with the room's pending instruction changes where they fit. Exactly the
+// changes it presented stop being pending. A nil room adds no changes.
+func (connector *Connector) receiptResult(ctx context.Context, room Room, value any) (*mcp.CallToolResult, any, error) {
+	policy, err := connector.projectSettings(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	presentation := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes), EncodedSize: mcpTextResultSize}
+	rendered, err := connectorchat.RenderMailboxReceipt(value, presentation)
+	if err != nil {
+		return nil, nil, err
+	}
+	if room != nil {
+		if rendered, err = connectorchat.DecorateMailboxInstructions(rendered, room.PendingInstructionUpdates(), presentation); err != nil {
+			return nil, nil, err
+		}
+		if len(rendered.PresentedInstructions) > 0 {
+			room.ConsumePresentedInstructions(rendered.PresentedInstructions)
+		}
+	}
+	return connectorchat.MailboxMCPText(rendered.Text)
 }
 
 type sessionCheckInput struct {
@@ -606,8 +630,10 @@ func (connector *Connector) send(ctx context.Context, _ *mcp.CallToolRequest, in
 		return nil, nil, err
 	}
 	value, err := room.Send(ctx, input)
-	decorate(room, value, err)
-	return nil, value, err
+	if err != nil {
+		return nil, nil, err
+	}
+	return connector.receiptResult(ctx, room, value)
 }
 
 func (connector *Connector) acknowledge(ctx context.Context, _ *mcp.CallToolRequest, input connectorchat.AcknowledgeEntriesInput) (*mcp.CallToolResult, any, error) {
@@ -648,12 +674,14 @@ func (connector *Connector) mailboxEntry(ctx context.Context, method string, inp
 	if err != nil {
 		return nil, nil, err
 	}
-	// An explicit instruction read presents whole bodies; only those it showed
-	// stop being pending.
-	if consumer, ok := room.(interface {
-		ConsumePresentedInstructions([]connectorchat.Instruction) int
-	}); ok && len(rendered.PresentedInstructions) > 0 {
-		consumer.ConsumePresentedInstructions(rendered.PresentedInstructions)
+	// Pending instruction changes ride along only where they fit; exactly
+	// the ones this result presented stop being pending.
+	rendered, err = connectorchat.DecorateMailboxInstructions(rendered, room.PendingInstructionUpdates(), presentation)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(rendered.PresentedInstructions) > 0 {
+		room.ConsumePresentedInstructions(rendered.PresentedInstructions)
 	}
 	return connectorchat.MailboxMCPText(rendered.Text)
 }
@@ -1013,14 +1041,6 @@ func (connector *Connector) roomForTool() (Room, error) {
 		return connector.readyBYOC()
 	}
 	return connector.onboardedRoom()
-}
-
-func decorate(room Room, value map[string]any, err error) {
-	if err == nil && value != nil {
-		if updates := room.TakeInstructionUpdates(); len(updates) > 0 {
-			value["instruction_updates"] = updates
-		}
-	}
 }
 
 func canonicalSubject(value string) (string, error) {

@@ -99,6 +99,31 @@ func (room *fakeRoom) AcknowledgeEntries(_ context.Context, ids []string) (conne
 	return receipt, nil
 }
 
+func (room *fakeRoom) PendingInstructionUpdates() []connectorchat.Instruction {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	return append([]connectorchat.Instruction(nil), room.updates...)
+}
+
+func (room *fakeRoom) ConsumePresentedInstructions(shown []connectorchat.Instruction) int {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	kept, consumed := room.updates[:0], 0
+	for _, update := range room.updates {
+		presented := false
+		for _, value := range shown {
+			presented = presented || value.ChannelID == update.ChannelID && value.Removed == update.Removed && value.Revision >= update.Revision
+		}
+		if presented {
+			consumed++
+		} else {
+			kept = append(kept, update)
+		}
+	}
+	room.updates = kept
+	return consumed
+}
+
 func (room *fakeRoom) TakeInstructionUpdates() []connectorchat.Instruction {
 	room.mu.Lock()
 	defer room.mu.Unlock()
@@ -149,7 +174,7 @@ func TestBYOCConnectorUsesFencedIdentityWithoutReadGate(t *testing.T) {
 		attachment: connectorchat.Attachment{
 			MemberID:      "mem_claude_byoc",
 			NativeSubject: testSessionID,
-			ChannelIDs:    []string{"chn_global"},
+			ChannelIDs:    []string{"chn_00000000000000000000000040"},
 		},
 		connected: true,
 	}
@@ -182,9 +207,9 @@ func TestBYOCConnectorUsesFencedIdentityWithoutReadGate(t *testing.T) {
 		t.Fatalf("first send without a prior read = %+v, factory calls = %d", mutation, factoryCalls)
 	}
 	status := callTool(t, client, "status", map[string]any{})
-	body, ok := status.StructuredContent.(map[string]any)
-	if status.IsError || !ok || body["attached"] != true || body["native_subject"] != testSessionID || body["delivery_method"] != nil || factoryCalls != 1 {
-		t.Fatalf("status = %+v body = %#v factory calls = %d", status, status.StructuredContent, factoryCalls)
+	body, _ := textResult(t, status)
+	if body["attached"] != true || body["native_subject"] != testSessionID || body["delivery_method"] != nil || factoryCalls != 1 {
+		t.Fatalf("status = %+v body = %#v factory calls = %d", status, body, factoryCalls)
 	}
 	if sent := callTool(t, client, "send", sendArguments("after status")); sent.IsError {
 		t.Fatalf("send after status = %+v", sent)
@@ -332,7 +357,7 @@ func TestManagedConnectorRequiresExactAttachBeforeRoomTools(t *testing.T) {
 		attachment: connectorchat.Attachment{
 			MemberID:      "mem_claude",
 			NativeSubject: testSessionID,
-			ChannelIDs:    []string{"chn_global"},
+			ChannelIDs:    []string{"chn_00000000000000000000000040"},
 		},
 		connected: true,
 	}
@@ -363,9 +388,8 @@ func TestManagedConnectorRequiresExactAttachBeforeRoomTools(t *testing.T) {
 	if status.IsError || factoryCalls != 0 {
 		t.Fatalf("unattached status = %+v, factory calls = %d", status, factoryCalls)
 	}
-	statusBody, ok := status.StructuredContent.(map[string]any)
-	if !ok || statusBody["attached"] != false {
-		t.Fatalf("unattached status body = %#v", status.StructuredContent)
+	if statusBody, _ := textResult(t, status); statusBody["attached"] != false {
+		t.Fatalf("unattached status body = %#v", statusBody)
 	}
 
 	preAttach := callTool(t, client, "send", sendArguments("pre-attach"))
@@ -390,9 +414,8 @@ func TestManagedConnectorRequiresExactAttachBeforeRoomTools(t *testing.T) {
 	}
 
 	status = callTool(t, client, "status", map[string]any{})
-	statusBody, ok = status.StructuredContent.(map[string]any)
-	if status.IsError || !ok || statusBody["attached"] != true || statusBody["delivery_method"] != nil {
-		t.Fatalf("attached status = %+v body = %#v", status, status.StructuredContent)
+	if statusBody, _ := textResult(t, status); statusBody["attached"] != true || statusBody["delivery_method"] != nil {
+		t.Fatalf("attached status = %+v body = %#v", status, statusBody)
 	}
 
 	sent := callTool(t, client, "send", sendArguments("after-attach"))
@@ -452,7 +475,7 @@ func TestNilRoomDoesNotBind(t *testing.T) {
 func sendArguments(key string) map[string]any {
 	return map[string]any{
 		"idempotency_key":      key,
-		"channel_id":           "chn_global",
+		"channel_id":           "chn_00000000000000000000000040",
 		"recipient_member_ids": []string{"mem_other"},
 		"text":                 "hello",
 	}

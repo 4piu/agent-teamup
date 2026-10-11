@@ -208,9 +208,12 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	}
 	claudeJoinSession(t, session, sessionID)
 	status, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{"session_id": sessionID}})
-	statusJSON, _ := json.Marshal(status.StructuredContent)
-	if err != nil || status.IsError || !strings.Contains(string(statusJSON), `"native_subject":"`+sessionID+`"`) ||
-		strings.Contains(string(statusJSON), `"delivery_method"`) {
+	if err != nil || status.IsError {
+		t.Fatalf("status = %+v, %v", status, err)
+	}
+	statusJSON := blackboxReceiptJSON(t, blackboxInboxText(status, err))
+	if !strings.Contains(statusJSON, `"native_subject":"`+sessionID+`"`) ||
+		strings.Contains(statusJSON, `"delivery_method"`) {
 		t.Fatalf("status = %s, %v", statusJSON, err)
 	}
 	membersOutput := harness.mustRun(t, projectPath, "chat", "members", "--json")
@@ -363,8 +366,11 @@ func TestClaudeBYOCConnectorUsesNativeSessionSocketForWakeUps(t *testing.T) {
 	// process's current conversation (here the startup one) gets native push.
 	claudeJoinSession(t, session, sessionID)
 	status, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{"session_id": sessionID}})
-	statusJSON, _ := json.Marshal(status.StructuredContent)
-	if err != nil || status.IsError || !strings.Contains(string(statusJSON), `"member":`) || strings.Contains(string(statusJSON), `"delivery_method"`) {
+	if err != nil || status.IsError {
+		t.Fatalf("status = %+v, %v", status, err)
+	}
+	statusJSON := blackboxReceiptJSON(t, blackboxInboxText(status, err))
+	if !strings.Contains(statusJSON, `"member":`) || strings.Contains(statusJSON, `"delivery_method"`) {
 		t.Fatalf("native status = %s, %v", statusJSON, err)
 	}
 	memberID := blackboxMemberID(t, harness, projectPath, "Claude "+sessionID[:8])
@@ -509,8 +515,11 @@ func TestManagedClaudeConnectorWakeUpBlackBox(t *testing.T) {
 		t.Fatalf("attach = %+v, %v", attached, err)
 	}
 	status, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "status", Arguments: map[string]any{}})
-	statusJSON, _ := json.Marshal(status.StructuredContent)
-	if err != nil || status.IsError || !strings.Contains(string(statusJSON), `"control_mode":"managed"`) || strings.Contains(string(statusJSON), `"delivery_method"`) {
+	if err != nil || status.IsError {
+		t.Fatalf("status = %+v, %v", status, err)
+	}
+	statusJSON := blackboxReceiptJSON(t, blackboxInboxText(status, err))
+	if !strings.Contains(statusJSON, `"control_mode":"managed"`) || strings.Contains(statusJSON, `"delivery_method"`) {
 		t.Fatalf("status = %s, %v", statusJSON, err)
 	}
 	memberID := blackboxMemberID(t, harness, projectPath, "Claude "+sessionID[:8])

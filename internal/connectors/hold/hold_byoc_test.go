@@ -38,7 +38,7 @@ type holdFakeRoom struct {
 func newHoldFakeRoom(senders ...string) *holdFakeRoom {
 	room := &holdFakeRoom{member: "mem_0000000000000000000000000c", fence: make(chan struct{}), generation: 1,
 		wakes:        make(chan connectorchat.MailboxWake, len(senders)),
-		instructions: []connectorchat.Instruction{{ChannelID: "chn_global", Text: "coordinate", Revision: 1}}}
+		instructions: []connectorchat.Instruction{{ChannelID: "chn_00000000000000000000000040", Text: "coordinate", Revision: 1}}}
 	for _, sender := range senders {
 		wake := connectorchat.MailboxWake{Type: "mailbox.wake", Kind: "normal", Generation: 1}
 		wake.UnreadTotal = 1
@@ -51,7 +51,7 @@ func newHoldFakeRoom(senders ...string) *holdFakeRoom {
 func (r *holdFakeRoom) Attachment() connectorchat.Attachment {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return connectorchat.Attachment{MemberID: r.member, AuthorityEpoch: 1, NativeSubject: holdSubject, ChannelIDs: []string{"chn_global"},
+	return connectorchat.Attachment{MemberID: r.member, AuthorityEpoch: 1, NativeSubject: holdSubject, ChannelIDs: []string{"chn_00000000000000000000000040"},
 		Instructions: append([]connectorchat.Instruction(nil), r.instructions...)}
 }
 func (r *holdFakeRoom) AcknowledgeInitialInstructions() connectorchat.Attachment {
@@ -362,13 +362,12 @@ func TestHoldOutstandingCallGatesTheNextAttachment(t *testing.T) {
 // consumes exactly what it showed.
 func TestHoldPresentationOnceAndExactExplicitRead(t *testing.T) {
 	owner, _ := newHoldFixture(t, true, true)
-	sent, err := holdTool(t, owner, "send", `{"idempotency_key":"k","channel_id":"chn_global","recipient_member_ids":["mem_peer"],"text":"hi"}`)
-	updates, _ := sent["instruction_updates"].([]connectorchat.Instruction)
-	if err != nil || len(updates) != 1 || updates[0].Text != "coordinate" {
-		t.Fatalf("first send = %v, %v", sent, err)
+	send := `{"idempotency_key":"k","channel_id":"chn_00000000000000000000000040","recipient_member_ids":["mem_peer"],"text":"hi"}`
+	if _, updates := holdTextResult(t, owner, 1, "send", send); len(updates) != 1 || updates[0]["text"] != "coordinate" {
+		t.Fatalf("first send updates = %v", updates)
 	}
-	if again, _ := holdTool(t, owner, "send", `{"idempotency_key":"k2","channel_id":"chn_global","recipient_member_ids":["mem_peer"],"text":"hi"}`); again["instruction_updates"] != nil {
-		t.Fatal("instructions repeated")
+	if _, updates := holdTextResult(t, owner, 2, "send", strings.Replace(send, `"k"`, `"k2"`, 1)); len(updates) != 0 {
+		t.Fatalf("instructions repeated: %v", updates)
 	}
 
 	reader, fixture := newHoldFixture(t, true, true)
@@ -376,23 +375,46 @@ func TestHoldPresentationOnceAndExactExplicitRead(t *testing.T) {
 		room := newHoldFakeRoom()
 		room.snapshotHook = func(r *holdFakeRoom) {
 			r.mu.Lock()
-			r.instructions = []connectorchat.Instruction{{ChannelID: "chn_global", Text: "new", Revision: 2}}
+			r.instructions = []connectorchat.Instruction{{ChannelID: "chn_00000000000000000000000040", Text: "new", Revision: 2}}
 			r.mu.Unlock()
 		}
 		return room
 	}
-	status, err := holdTool(t, reader, "status", `{}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shown, _ := status["instructions"].([]connectorchat.Instruction)
-	updates, _ = status["instruction_updates"].([]connectorchat.Instruction)
+	body, updates := holdTextResult(t, reader, 3, "status", `{}`)
+	shown, _ := body["instructions"].([]any)
 	reader.mu.Lock()
 	pending := reader.presentation.pendingList()
 	reader.mu.Unlock()
-	if len(shown) != 1 || shown[0].Revision != 1 || !(len(updates) == 1 && updates[0].Revision == 2 || len(pending) == 1 && pending[0].Revision == 2) {
+	if len(shown) != 1 || !(len(updates) == 1 && updates[0]["revision"] == float64(2) || len(pending) == 1 && pending[0].Revision == 2) {
 		t.Fatalf("explicit read consumed an unshown revision: shown=%v updates=%v pending=%v", shown, updates, pending)
 	}
+}
+
+// holdTextResult runs a structured tool through the text result path and
+// splits its receipt body from the instruction updates section.
+func holdTextResult(t *testing.T, owner *holdOwner, id uint64, method, input string) (map[string]any, []map[string]any) {
+	t.Helper()
+	raw, err := owner.toolResult(context.Background(), id, method, json.RawMessage(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		t.Fatalf("result is not text: %s", raw)
+	}
+	bodyText, updatesText, _ := strings.Cut(text, "\n\n# Channel instruction updates\n")
+	var body map[string]any
+	if err := json.Unmarshal([]byte(bodyText), &body); err != nil {
+		t.Fatalf("receipt %q: %v", bodyText, err)
+	}
+	var updates []map[string]any
+	if updatesText != "" {
+		updatesText, _, _ = strings.Cut(updatesText, "\n\n")
+		if err := json.Unmarshal([]byte(updatesText), &updates); err != nil {
+			t.Fatalf("updates %q: %v", updatesText, err)
+		}
+	}
+	return body, updates
 }
 
 // The real hold stream reports ready with no member before any attachment,

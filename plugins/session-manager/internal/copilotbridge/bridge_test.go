@@ -456,3 +456,18 @@ func TestToolTextPresentsRenderedStringsVerbatim(t *testing.T) {
 		t.Fatalf("structured text = %q", got)
 	}
 }
+
+// Attachment evidence is read from the status receipt line, whether the
+// result is a structured value or text with instruction changes after it.
+func TestStatusEvidenceReadsTheReceiptLine(t *testing.T) {
+	const subject = "123e4567-e89b-12d3-a456-426614174000"
+	text, _ := json.Marshal(`{"attached":true,"member_id":"mem_x","native_subject":"` + subject + `"}` + "\n\n# Channel instruction updates\n[]")
+	for _, output := range [][]byte{text, []byte(`{"attached":true,"member_id":"mem_x","native_subject":"` + subject + `"}`)} {
+		if member, ok := statusEvidence(output, subject); !ok || member != "mem_x" {
+			t.Fatalf("evidence from %s = %q, %v", output, member, ok)
+		}
+	}
+	if _, ok := statusEvidence([]byte(`{"attached":false}`), subject); ok {
+		t.Fatal("unattached status was accepted as evidence")
+	}
+}

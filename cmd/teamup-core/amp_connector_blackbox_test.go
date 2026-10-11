@@ -203,9 +203,13 @@ func TestAmpBootstrapAndPresenceBlackBox(t *testing.T) {
 			t.Fatal(err)
 		}
 		frame := awaitResponse(index + 5)
-		result, _ := frame["result"].(map[string]any)
+		if frame["kind"] != "tool_response" || frame["error"] != nil {
+			t.Fatalf("send response=%+v", frame)
+		}
+		resultText, _ := frame["result"].(string)
+		result, _ := parseBlackboxToolText(t, resultText)
 		message, _ := result["message"].(map[string]any)
-		if frame["kind"] != "tool_response" || frame["error"] != nil || message["id"] == nil {
+		if message["id"] == nil {
 			t.Fatalf("send response=%+v", frame)
 		}
 		if parentID != "" && message["reply_to_message_id"] != parentID {

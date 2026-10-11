@@ -382,7 +382,7 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 	case "chat.join":
 		value, err := o.join(ctx, payload)
 		if err == nil {
-			o.decorate(value, false)
+			o.decorate(value)
 		}
 		return value, err
 	case "chat.instruction_updates":
@@ -448,33 +448,43 @@ func (o *bridgeOwner) dispatch(parent context.Context, method string, payload js
 	if err := a.room.closedErr(); err != nil {
 		return nil, copilotEnrollmentHint(err)
 	}
+	presentation, err := a.room.resultPresentation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var base connectorchat.RenderedMailbox
 	if mailbox {
-		result, err := a.room.mailboxTool(ctx, rendered, payload)
+		if base, err = a.room.mailboxTool(ctx, rendered, payload); err != nil {
+			return nil, err
+		}
+	} else {
+		value, err := dispatchBridgeOperation(ctx, a.room, method, payload)
 		if err != nil {
 			return nil, err
 		}
-		if len(result.PresentedInstructions) > 0 {
-			o.mu.Lock()
-			// A concurrent event or replacement may be newer than this read.
-			// Clear only updates this successful read actually presented.
-			if o.active == a {
-				o.syncInstructionsLocked(a.room.Attachment().Instructions)
-			}
-			o.consumeSelectedLocked(result.PresentedInstructions)
-			o.mu.Unlock()
+		o.decorate(value)
+		if base, err = connectorchat.RenderMailboxReceipt(value, presentation); err != nil {
+			return nil, err
 		}
-		return result.Text, nil
 	}
-	value, err := dispatchBridgeOperation(ctx, a.room, method, payload)
-	if err == nil {
+	// A concurrent event or replacement may be newer than this result. Add
+	// pending changes only where they fit, and clear only those presented.
+	o.mu.Lock()
+	if o.active == a {
+		o.syncInstructionsLocked(a.room.Attachment().Instructions)
+	}
+	pending := append([]instruction(nil), o.pendingInstructions...)
+	o.mu.Unlock()
+	result, err := connectorchat.DecorateMailboxInstructions(base, pending, presentation)
+	if err != nil {
+		return nil, err
+	}
+	if len(result.PresentedInstructions) > 0 {
 		o.mu.Lock()
-		if o.active == a {
-			o.syncInstructionsLocked(a.room.Attachment().Instructions)
-		}
+		o.consumeSelectedLocked(result.PresentedInstructions)
 		o.mu.Unlock()
-		o.decorate(value, true)
 	}
-	return value, err
+	return result.Text, nil
 }
 
 func validateCopilotSignal(kind, errorType string) error {
@@ -524,22 +534,6 @@ func (o *bridgeOwner) syncInstructionsLocked(current []instruction) {
 	o.instructionsSeen = true
 }
 
-func (o *bridgeOwner) consumePresentedLocked(shown []instruction) {
-	byChannel := make(map[string]instruction, len(shown))
-	for _, v := range shown {
-		byChannel[v.ChannelID] = v
-	}
-	kept := o.pendingInstructions[:0]
-	for _, update := range o.pendingInstructions {
-		v, present := byChannel[update.ChannelID]
-		if (update.Removed && !present) || (present && v == update) {
-			continue
-		}
-		kept = append(kept, update)
-	}
-	o.pendingInstructions = kept
-}
-
 // consumeSelectedLocked removes pending updates that a partial read
 // presented: the same channel and removal state at the same revision and
 // text, or a newer revision. Channels it did not show stay pending.
@@ -561,21 +555,13 @@ func (o *bridgeOwner) consumeSelectedLocked(shown []instruction) {
 	o.pendingInstructions = kept
 }
 
-func (o *bridgeOwner) decorate(result any, instructions bool) {
+func (o *bridgeOwner) decorate(result any) {
 	value, ok := result.(map[string]any)
 	if !ok {
 		return
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if instructions && len(o.pendingInstructions) > 0 {
-		value["instruction_updates"] = append([]instruction(nil), o.pendingInstructions...)
-		if checkBridgeResponseSize(value) == nil {
-			o.pendingInstructions = nil
-		} else {
-			delete(value, "instruction_updates")
-		}
-	}
 	var cleanup []string
 	var presented []*bridgeAttachment
 	for _, a := range o.retired {

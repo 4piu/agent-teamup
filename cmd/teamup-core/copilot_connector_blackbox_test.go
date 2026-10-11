@@ -264,22 +264,21 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	if sent.Error != nil {
 		t.Fatalf("send failed: %+v", sent.Error)
 	}
-	var sentResult struct {
-		Message struct {
-			ID string `json:"id"`
-		} `json:"message"`
-	}
-	if err := json.Unmarshal(sent.Payload, &sentResult); err != nil || sentResult.Message.ID == "" {
-		t.Fatalf("send payload=%s err=%v", sent.Payload, err)
+	sentReceipt, _ := parseBlackboxToolString(t, sent.Payload)
+	sentMessage, _ := sentReceipt["message"].(map[string]any)
+	sentMessageID, _ := sentMessage["id"].(string)
+	if sentMessageID == "" {
+		t.Fatalf("send payload=%s", sent.Payload)
 	}
 	replied := resumed.request(t, "chat.send", map[string]any{
 		"idempotency_key": "copilot-process-reply", "channel_id": channelID,
-		"recipient_member_ids": []string{ownerID}, "text": "Copilot reply", "reply_to_message_id": sentResult.Message.ID,
+		"recipient_member_ids": []string{ownerID}, "text": "Copilot reply", "reply_to_message_id": sentMessageID,
 	})
 	if replied.Error != nil {
 		t.Fatalf("reply failed: %+v", replied.Error)
 	}
-	if !bytes.Contains(replied.Payload, []byte(`"reply_to_message_id":"`+sentResult.Message.ID+`"`)) {
+	repliedReceipt, _ := parseBlackboxToolString(t, replied.Payload)
+	if repliedMessage, _ := repliedReceipt["message"].(map[string]any); repliedMessage["reply_to_message_id"] != sentMessageID {
 		t.Fatalf("reply linkage omitted: %s", replied.Payload)
 	}
 	retired := resumed.request(t, "chat.reply", map[string]any{})

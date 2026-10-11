@@ -46,9 +46,10 @@ func toolResponseSize(id uint64, result any) (int, error) {
 // executeMailboxTool runs a rendered tool through the shared renderers. The
 // result is the rendered text as a JSON string, which plugins present
 // verbatim, measured in the exact tool_response frame carrying it. It also
-// returns the instruction bodies the result presented, for the caller to
-// consume once the result is delivered.
-func executeMailboxTool(ctx context.Context, room mailboxToolRoom, id uint64, method string, raw []byte) (json.RawMessage, []connectorchat.Instruction, error) {
+// returns the instruction bodies the result presented, including pending
+// changes it carried where they fit, for the caller to consume once the
+// result is delivered.
+func executeMailboxTool(ctx context.Context, room mailboxToolRoom, id uint64, method string, raw []byte, pending []connectorchat.Instruction) (json.RawMessage, []connectorchat.Instruction, error) {
 	if err := connectorchat.ValidateRenderedTool(method, raw); err != nil {
 		return nil, nil, err
 	}
@@ -70,6 +71,9 @@ func executeMailboxTool(ctx context.Context, room mailboxToolRoom, id uint64, me
 	}
 	rendered, err := connectorchat.ExecuteRenderedTool(ctx, room, method, raw, presentation)
 	if err != nil {
+		return nil, nil, err
+	}
+	if rendered, err = connectorchat.DecorateMailboxInstructions(rendered, pending, presentation); err != nil {
 		return nil, nil, err
 	}
 	result, err := encodeHoldJSON(rendered.Text)

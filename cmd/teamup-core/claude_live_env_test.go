@@ -482,20 +482,21 @@ func TestClaudeFirstSendPresentsChannelInstructions(t *testing.T) {
 		liveSessionID, roster.globalID, roster.humanID)
 	var result struct {
 		Result struct {
-			IsError           bool `json:"isError"`
-			StructuredContent struct {
-				InstructionUpdates []struct {
-					Text string `json:"text"`
-				} `json:"instruction_updates"`
-			} `json:"structuredContent"`
+			IsError bool `json:"isError"`
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+			StructuredContent json.RawMessage `json:"structuredContent"`
 		} `json:"result"`
 	}
 	raw := call(2, send)
-	if err := json.Unmarshal(raw, &result); err != nil || result.Result.IsError {
+	if err := json.Unmarshal(raw, &result); err != nil || result.Result.IsError ||
+		len(result.Result.Content) != 1 || result.Result.Content[0].Type != "text" || result.Result.StructuredContent != nil {
 		t.Fatalf("first send failed: %s; stderr=%s", raw, stderr.String())
 	}
-	updates := result.Result.StructuredContent.InstructionUpdates
-	if len(updates) != 1 || updates[0].Text != instruction {
+	_, updates := parseBlackboxToolText(t, result.Result.Content[0].Text)
+	if len(updates) != 1 || updates[0]["text"] != instruction {
 		t.Fatalf("first send did not present the channel instruction: %s", raw)
 	}
 }

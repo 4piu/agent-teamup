@@ -580,17 +580,44 @@ func (o *holdOwner) tool(parent context.Context, method string, raw json.RawMess
 			o.presentation.consumeShown(shown)
 		}
 	}
-	if updates := o.presentation.pendingList(); len(updates) > 0 {
-		value["instruction_updates"] = updates
-		if holdFits(value) {
-			o.presentation.consume(updates)
-		} else {
-			delete(value, "instruction_updates")
-		}
-	}
 	o.mu.Unlock()
 	o.presentCleanup(value)
 	return value, nil
+}
+
+// toolResult runs a structured tool and presents its whole receipt as text,
+// with pending instruction changes where they fit; exactly those it presented
+// stop being pending. Join keeps its structured result.
+func (o *holdOwner) toolResult(ctx context.Context, id uint64, method string, raw json.RawMessage) (json.RawMessage, error) {
+	value, err := o.tool(ctx, method, raw)
+	if err != nil {
+		return nil, err
+	}
+	if method == "join" {
+		return encodeHoldJSON(value)
+	}
+	policy, err := holdProjectSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	presentation := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes),
+		EncodedSize: func(text string) (int, error) { return toolResponseSize(id, text) }}
+	rendered, err := connectorchat.RenderMailboxReceipt(value, presentation)
+	if err != nil {
+		return nil, err
+	}
+	o.mu.Lock()
+	pending := o.presentation.pendingList()
+	o.mu.Unlock()
+	if rendered, err = connectorchat.DecorateMailboxInstructions(rendered, pending, presentation); err != nil {
+		return nil, err
+	}
+	if len(rendered.PresentedInstructions) > 0 {
+		o.mu.Lock()
+		o.presentation.consumePresented(rendered.PresentedInstructions)
+		o.mu.Unlock()
+	}
+	return encodeHoldJSON(rendered.Text)
 }
 
 // mailboxTool runs a mailbox entry tool on the current attachment. Invalid
@@ -609,7 +636,11 @@ func (o *holdOwner) mailboxTool(parent context.Context, id uint64, method string
 		return nil, err
 	}
 	defer a.operations.Done()
-	result, shown, err := executeMailboxTool(ctx, a.room, id, method, raw)
+	o.mu.Lock()
+	o.presentation.capture(a.room)
+	pending := o.presentation.pendingList()
+	o.mu.Unlock()
+	result, shown, err := executeMailboxTool(ctx, a.room, id, method, raw, pending)
 	if err == nil && len(shown) > 0 {
 		o.mu.Lock()
 		o.presentation.consumePresented(shown)
@@ -827,10 +858,7 @@ func runBYOCHold(parent context.Context, input io.Reader, output io.Writer, subj
 				if connectorchat.RenderedToolMethod(frame.Method) {
 					reply.Result, err = owner.mailboxTool(ctx, frame.ID, frame.Method, frame.Input)
 				} else {
-					var result map[string]any
-					if result, err = owner.tool(ctx, frame.Method, frame.Input); err == nil {
-						reply.Result, err = encodeHoldJSON(result)
-					}
+					reply.Result, err = owner.toolResult(ctx, frame.ID, frame.Method, frame.Input)
 				}
 				if err != nil {
 					reply.Result = nil
@@ -897,14 +925,6 @@ func (p *holdPresentation) pendingList() []connectorchat.Instruction {
 	}
 	sort.Slice(values, func(i, j int) bool { return values[i].ChannelID < values[j].ChannelID })
 	return values
-}
-
-func (p *holdPresentation) consume(shown []connectorchat.Instruction) {
-	for _, value := range shown {
-		if p.pending[value.ChannelID] == value {
-			delete(p.pending, value.ChannelID)
-		}
-	}
 }
 
 // consumePresented removes pending updates that a partial read actually

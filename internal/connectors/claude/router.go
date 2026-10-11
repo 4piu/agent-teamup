@@ -444,10 +444,10 @@ func (router *Router) NewServer() *mcp.Server {
 			return connector.leave(ctx, request, input.LeaveInput)
 		})
 	mcp.AddTool(server, &mcp.Tool{Name: "status", Description: "Report this Claude conversation's Teamup membership and connectivity."},
-		func(ctx context.Context, request *mcp.CallToolRequest, input sessionInput) (*mcp.CallToolResult, statusOutput, error) {
+		func(ctx context.Context, request *mcp.CallToolRequest, input sessionInput) (*mcp.CallToolResult, any, error) {
 			connector, err := router.resolve(input.SessionID)
 			if err != nil {
-				return nil, statusOutput{}, err
+				return nil, nil, err
 			}
 			return connector.status(ctx, request, statusInput{})
 		})

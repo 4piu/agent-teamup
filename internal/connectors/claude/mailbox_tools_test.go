@@ -2,6 +2,7 @@ package claude
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -58,7 +59,7 @@ func TestClaudeMailboxToolsRenderTextAndAcknowledgeExactIDs(t *testing.T) {
 	room := byocRoom()
 	room.mailbox = connectorchat.MailboxPage{Messages: []map[string]any{{
 		"id": messageID, "accepted_sequence": 7, "sender_member_id": "mem_owner",
-		"channel_id": "chn_global", "recipient_member_ids": []any{"mem_claude"}, "priority": "normal",
+		"channel_id": "chn_00000000000000000000000040", "recipient_member_ids": []any{"mem_claude"}, "priority": "normal",
 		"created_at": "2026-10-11T01:00:00Z", "content": map[string]any{"format": "text/plain", "text": "Ship it."},
 		"read_state": []any{map[string]any{"member_id": "mem_claude", "state": "unread"}},
 	}}}
@@ -101,7 +102,7 @@ func TestClaudeMailboxToolsRefuseBeforeAcquisition(t *testing.T) {
 	}
 	for name, arguments := range map[string]map[string]any{
 		"room_snapshot":     {"cursor": map[string]any{"kind": "edge", "after_id": "x", "through_sequence": 1}},
-		"read_instructions": {"channel_id": "chn_global", "after_channel_id": "chn_global"},
+		"read_instructions": {"channel_id": "chn_00000000000000000000000040", "after_channel_id": "chn_00000000000000000000000040"},
 		"history":           {"after_sequence": 1, "at_or_before_sequence": 2},
 	} {
 		if result := callTool(t, client, name, arguments); !result.IsError {
@@ -128,4 +129,51 @@ func TestClaudeSnapshotAndInstructionsAreRenderedText(t *testing.T) {
 	if !strings.Contains(instructions, `"instructions":[]`) {
 		t.Fatalf("instructions text = %q", instructions)
 	}
+}
+
+// A rendered result carries a pending instruction change that fits, and only
+// that change stops being pending.
+func TestClaudeRenderedResultPresentsFittingInstructionUpdates(t *testing.T) {
+	channelID, err := identity.Generate("chn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := byocRoom()
+	room.attachment.MemberID = fakeSnapshotMemberID
+	room.updates = []connectorchat.Instruction{{ChannelID: channelID, Revision: 2, Text: "Keep replies short."}}
+	connector, _ := mailboxTestConnector(t, room)
+	client := connectTestMCP(t, connector)
+	text := toolText(t, callTool(t, client, "inbox", map[string]any{}))
+	if !strings.Contains(text, "# Channel instruction updates") || !strings.Contains(text, "Keep replies short.") {
+		t.Fatalf("inbox text lacks the pending update: %q", text)
+	}
+	if pending := room.PendingInstructionUpdates(); len(pending) != 0 {
+		t.Fatalf("presented update stayed pending: %+v", pending)
+	}
+	if again := toolText(t, callTool(t, client, "inbox", map[string]any{})); strings.Contains(again, "Keep replies short.") {
+		t.Fatal("a presented update was repeated")
+	}
+}
+
+// textResult splits a receipt text result into its JSON body and the
+// instruction updates section, if any.
+func textResult(t *testing.T, result *mcp.CallToolResult) (map[string]any, []map[string]any) {
+	t.Helper()
+	if result.IsError || len(result.Content) != 1 || result.StructuredContent != nil {
+		t.Fatalf("result is not one text block: %+v", result)
+	}
+	text := result.Content[0].(*mcp.TextContent).Text
+	bodyText, updatesText, _ := strings.Cut(text, "\n\n# Channel instruction updates\n")
+	var body map[string]any
+	if err := json.Unmarshal([]byte(bodyText), &body); err != nil {
+		t.Fatalf("receipt body %q: %v", bodyText, err)
+	}
+	var updates []map[string]any
+	if updatesText != "" {
+		updatesText, _, _ = strings.Cut(updatesText, "\n\n")
+		if err := json.Unmarshal([]byte(updatesText), &updates); err != nil {
+			t.Fatalf("instruction updates %q: %v", updatesText, err)
+		}
+	}
+	return body, updates
 }

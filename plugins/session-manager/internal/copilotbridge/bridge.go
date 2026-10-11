@@ -780,20 +780,32 @@ func (bridge *Bridge) invoke(ctx context.Context, method string, input any) ([]b
 		return nil, errors.New("Teamup connector tool returned invalid JSON")
 	}
 	if method == "status" {
-		var status struct {
-			MemberID      string `json:"member_id"`
-			NativeSubject string `json:"native_subject"`
-			Attached      bool   `json:"attached"`
-		}
-		if json.Unmarshal(output, &status) != nil || !status.Attached || status.MemberID == "" || status.NativeSubject != sessionID {
+		memberID, ok := statusEvidence(output, sessionID)
+		if !ok {
 			return nil, errors.New("Teamup status returned mismatched attachment evidence")
 		}
 		select {
-		case bridge.attach <- AttachEvidence{SessionID: sessionID, MemberID: status.MemberID}:
+		case bridge.attach <- AttachEvidence{SessionID: sessionID, MemberID: memberID}:
 		default:
 		}
 	}
 	return output, nil
+}
+
+// statusEvidence reads the attachment evidence from a status result. The
+// status receipt is one compact JSON line; instruction changes may follow it
+// in the same text result.
+func statusEvidence(output []byte, sessionID string) (string, bool) {
+	var status struct {
+		MemberID      string `json:"member_id"`
+		NativeSubject string `json:"native_subject"`
+		Attached      bool   `json:"attached"`
+	}
+	receipt, _, _ := strings.Cut(toolText(output), "\n")
+	if json.Unmarshal([]byte(receipt), &status) != nil || !status.Attached || status.MemberID == "" || status.NativeSubject != sessionID {
+		return "", false
+	}
+	return status.MemberID, true
 }
 
 func randomToken(size int) (string, error) {

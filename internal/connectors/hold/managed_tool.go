@@ -157,22 +157,45 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 	return io.EOF
 }
 
-// executeManagedTool runs one managed tool call and encodes its result. A
-// rendered instruction read stops presenting exactly the bodies it showed.
+// executeManagedTool runs one managed tool call and presents its result as
+// text, with pending instruction changes where they fit. A result stops
+// presenting exactly the instructions it showed.
 func executeManagedTool(ctx context.Context, room *localroom.Room, id uint64, method string, raw []byte) (json.RawMessage, error) {
 	if connectorchat.RenderedToolMethod(method) {
-		result, shown, err := executeMailboxTool(ctx, room, id, method, raw)
+		result, shown, err := executeMailboxTool(ctx, room, id, method, raw, room.PendingInstructionUpdates())
 		if err == nil && len(shown) > 0 {
 			room.ConsumePresentedInstructions(shown)
 		}
 		return result, err
 	}
-	value, err := connectorchat.ExecuteTool(ctx, room, method, raw)
+	value, err := connectorchat.ExecuteTool(ctx, pendingKeptRoom{room}, method, raw)
 	if err != nil {
 		return nil, err
 	}
-	return encodeHoldJSON(value)
+	policy, err := holdProjectSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	presentation := connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes),
+		EncodedSize: func(text string) (int, error) { return toolResponseSize(id, text) }}
+	rendered, err := connectorchat.RenderMailboxReceipt(value, presentation)
+	if err != nil {
+		return nil, err
+	}
+	if rendered, err = connectorchat.DecorateMailboxInstructions(rendered, room.PendingInstructionUpdates(), presentation); err != nil {
+		return nil, err
+	}
+	if len(rendered.PresentedInstructions) > 0 {
+		room.ConsumePresentedInstructions(rendered.PresentedInstructions)
+	}
+	return encodeHoldJSON(rendered.Text)
 }
+
+// pendingKeptRoom leaves instruction updates pending for the size-gated
+// decoration instead of draining them into the structured result.
+type pendingKeptRoom struct{ connectorchat.ToolRoom }
+
+func (pendingKeptRoom) TakeInstructionUpdates() []connectorchat.Instruction { return nil }
 
 // canonicalUUID returns the canonical text form of a UUID session ID.
 func canonicalUUID(value string) (string, error) {

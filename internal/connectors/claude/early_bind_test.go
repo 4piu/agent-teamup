@@ -456,7 +456,7 @@ func TestDetachedRoomCannotBecomeReady(t *testing.T) {
 // successful structured room-tool result; hooks and failed calls do not
 // consume them. Mailbox text results leave them pending.
 func TestBYOCFirstToolResultPresentsInitialInstructions(t *testing.T) {
-	initial := connectorchat.Instruction{ChannelID: "chn_global", Text: "Be brief.", Revision: 1}
+	initial := connectorchat.Instruction{ChannelID: "chn_00000000000000000000000040", Text: "Be brief.", Revision: 1}
 	for _, first := range []string{"status", "send"} {
 		t.Run(first, func(t *testing.T) {
 			room := &failOnceRoom{fakeRoom: byocRoom()}
@@ -481,18 +481,17 @@ func TestBYOCFirstToolResultPresentsInitialInstructions(t *testing.T) {
 				arguments = sendArguments("first")
 			}
 			result := callTool(t, client, first, arguments)
-			body, ok := result.StructuredContent.(map[string]any)
-			updates, _ := body["instruction_updates"].([]any)
-			if result.IsError || !ok || len(updates) != 1 {
-				t.Fatalf("first %s result lacks the initial instructions: %+v", first, result.StructuredContent)
+			_, updates := textResult(t, result)
+			if len(updates) != 1 {
+				t.Fatalf("first %s result lacks the initial instructions: %+v", first, result.Content)
 			}
-			got, _ := updates[0].(map[string]any)
+			got := updates[0]
 			if got["channel_id"] != initial.ChannelID || got["text"] != initial.Text {
 				t.Fatalf("first %s presented %#v, want channel %s text %q", first, got, initial.ChannelID, initial.Text)
 			}
 			again := callTool(t, client, "send", sendArguments("second"))
-			if body, ok := again.StructuredContent.(map[string]any); again.IsError || !ok || body["instruction_updates"] != nil {
-				t.Fatalf("instructions repeated on a later result: %+v", again.StructuredContent)
+			if _, updates := textResult(t, again); len(updates) != 0 {
+				t.Fatalf("instructions repeated on a later result: %+v", updates)
 			}
 		})
 	}

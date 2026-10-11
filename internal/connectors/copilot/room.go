@@ -384,6 +384,16 @@ func (room *copilotRoom) consumePresented(shown []instruction) {
 	room.pendingInstructions = kept
 }
 
+// resultPresentation is the budget and measurement for one bridge result.
+func (room *copilotRoom) resultPresentation(ctx context.Context) (connectorchat.MailboxPresentation, error) {
+	policy, err := copilotProjectSettings(ctx, room.projectRoot)
+	if err != nil {
+		return connectorchat.MailboxPresentation{}, err
+	}
+	return connectorchat.MailboxPresentation{MaxBytes: int(policy.MaxToolResultBytes),
+		EncodedSize: func(text string) (int, error) { return bridgeResultSize(text) }}, nil
+}
+
 // renderedBridgeMethods maps the bridge's rendered chat methods to the
 // shared tool names.
 var renderedBridgeMethods = map[string]string{

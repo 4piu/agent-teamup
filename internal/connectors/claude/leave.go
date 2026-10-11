@@ -16,5 +16,8 @@ func (connector *Connector) leave(ctx context.Context, _ *mcp.CallToolRequest, i
 		return nil, nil, err
 	}
 	value, err := connectorchat.ExecuteLeave(ctx, room, input)
-	return nil, value, err
+	if err != nil {
+		return nil, nil, err
+	}
+	return connector.receiptResult(ctx, nil, value)
 }

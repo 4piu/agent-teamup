@@ -270,17 +270,17 @@ func TestCopilotBridgeReplacementKeepsInstructionsIndependentOfRoom(t *testing.T
 	o.syncInstructionsLocked([]instruction{{ChannelID: "chn_00000000000000000000000040", Text: "changed", Revision: 2}})
 	o.syncInstructionsLocked([]instruction{{ChannelID: "chn_00000000000000000000000040", Text: "latest", Revision: 3}})
 	o.mu.Unlock()
-	value := map[string]any{"accepted": true}
-	o.decorate(value, true)
-	if updates := decodedInstructionUpdates(t, value); len(updates) != 1 || updates[0].Revision != 3 {
-		t.Fatalf("coalesced context: %#v", updates)
+	o.mu.Lock()
+	coalesced := append([]instruction(nil), o.pendingInstructions...)
+	o.mu.Unlock()
+	if len(coalesced) != 1 || coalesced[0].Revision != 3 {
+		t.Fatalf("coalesced context: %#v", coalesced)
 	}
 	o.mu.Lock()
 	o.syncInstructionsLocked(nil)
+	removed := append([]instruction(nil), o.pendingInstructions...)
 	o.mu.Unlock()
-	removed := map[string]any{}
-	o.decorate(removed, true)
-	if updates := decodedInstructionUpdates(t, removed); len(updates) != 1 || !updates[0].Removed {
+	if len(removed) != 1 || !removed[0].Removed {
 		t.Fatal("removal lost")
 	}
 }
@@ -310,17 +310,14 @@ func TestCopilotBridgeOwnerPresentationRetainsContextOnFailuresAndOverflow(t *te
 		})
 	}
 	o := ownerFixture(t)
-	o.mu.Lock()
-	o.syncInstructionsLocked([]instruction{{ChannelID: "chn_00000000000000000000000040", Text: strings.Repeat("x", MaxBridgePayloadBytes)}})
-	o.mu.Unlock()
 	done := make(chan struct{})
 	close(done)
 	o.retired = append(o.retired, &bridgeAttachment{done: done, err: errors.New(strings.Repeat("y", MaxBridgePayloadBytes))})
 	defer func() { o.retired = nil }() // presentation-only record, even on failure
 	value := map[string]any{"accepted": true}
-	o.decorate(value, true)
-	if len(value) != 1 || len(o.pendingInstructions) != 1 || o.retired[0].reported {
-		t.Fatal("overflow changed success or consumed pending context/diagnostic")
+	o.decorate(value)
+	if len(value) != 1 || o.retired[0].reported {
+		t.Fatal("overflow changed success or consumed the cleanup diagnostic")
 	}
 }
 
@@ -421,8 +418,8 @@ func TestCopilotBridgeConcurrentCloseRetainsCleanupAndReportsItOnce(t *testing.T
 		t.Fatalf("completed Close with expired context: %v", err)
 	}
 	first, second := map[string]any{}, map[string]any{}
-	o.decorate(first, false)
-	o.decorate(second, false)
+	o.decorate(first)
+	o.decorate(second)
 	if first["attachment_cleanup"] == nil || second["attachment_cleanup"] != nil || deletes.Load() != 1 {
 		t.Fatalf("cleanup reporting repeated or missing: %#v %#v DELETEs=%d", first, second, deletes.Load())
 	}
@@ -587,17 +584,16 @@ func TestCopilotBridgeExplicitInstructionReadPresentsWholeAndConsumesWhatItShowe
 	}
 }
 
+// A committed send whose receipt fills the result budget stays whole and
+// successful; the pending context waits for the next result.
 func TestCopilotBridgeCommittedSendOverflowKeepsOwnerContextForTheNextResult(t *testing.T) {
 	o := ownerFixture(t)
 	r, wire, initial := ownerRoom(t, o.ctx)
-	wire.sendPadding = strings.Repeat("p", MaxBridgePayloadBytes-80)
+	wire.sendPadding = strings.Repeat("p", 70<<10)
 	o.factory = func(context.Context, context.Context) (*copilotRoom, error) { return r, nil }
-	value := ownerCall(t, o, "chat.send", instructionPayload("chat.send"))
-	if value.(map[string]any)["message"] == nil || len(decodedInstructionUpdates(t, value)) != 0 || len(o.pendingInstructions) != 1 {
+	text, ok := ownerCall(t, o, "chat.send", instructionPayload("chat.send")).(string)
+	if !ok || !strings.Contains(text, `"message"`) || len(decodedInstructionUpdates(t, text)) != 0 || len(o.pendingInstructions) != 1 {
 		t.Fatal("instruction overflow changed committed send or drained pending context")
-	}
-	if checkBridgeResponseSize(value) != nil {
-		t.Fatal("original committed result was made oversized")
 	}
 	if updates := decodedInstructionUpdates(t, ownerCall(t, o, "chat.status", json.RawMessage(`{}`))); !reflect.DeepEqual(updates, initial) {
 		t.Fatalf("retained context: %#v", updates)
@@ -611,16 +607,11 @@ func TestCopilotBridgeOlderExplicitReadCannotConsumeANewerInstruction(t *testing
 	o.mu.Lock()
 	o.syncInstructionsLocked(old)
 	o.syncInstructionsLocked(newer)
-	o.consumePresentedLocked(old)
+	o.consumeSelectedLocked(old)
 	pending := append([]instruction(nil), o.pendingInstructions...)
 	o.mu.Unlock()
 	if !reflect.DeepEqual(pending, newer) {
 		t.Fatalf("old read consumed newer update: %#v", pending)
-	}
-	value := map[string]any{}
-	o.decorate(value, true)
-	if !reflect.DeepEqual(decodedInstructionUpdates(t, value), newer) {
-		t.Fatal("newer instruction was not presented later")
 	}
 }
 

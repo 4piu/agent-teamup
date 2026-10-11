@@ -69,8 +69,31 @@ func instructionPayload(method string) json.RawMessage {
 	}
 }
 
+// decodedInstructionUpdates reads the instruction changes a result carried:
+// the text section of a rendered result, or a structured result's field.
 func decodedInstructionUpdates(t *testing.T, value any) []instruction {
 	t.Helper()
+	if text, ok := value.(string); ok {
+		_, section, found := strings.Cut(text, "\n\n# Channel instruction updates\n")
+		if !found {
+			return nil
+		}
+		section, _, _ = strings.Cut(section, "\n\n")
+		var rendered []struct {
+			ChannelID string `json:"channel_id"`
+			State     string `json:"state"`
+			Revision  int64  `json:"revision"`
+			Text      string `json:"text"`
+		}
+		if err := json.Unmarshal([]byte(section), &rendered); err != nil {
+			t.Fatalf("instruction updates %q: %v", section, err)
+		}
+		updates := make([]instruction, 0, len(rendered))
+		for _, value := range rendered {
+			updates = append(updates, instruction{ChannelID: value.ChannelID, Revision: value.Revision, Text: value.Text, Removed: value.State == "removed"})
+		}
+		return updates
+	}
 	data, err := json.Marshal(value)
 	if err != nil {
 		t.Fatal(err)

@@ -109,6 +109,12 @@ func (hold *holdProcess) tool(method, input string) (map[string]any, string) {
 		if message, _ := frame["error"].(string); message != "" {
 			return nil, message
 		}
+		// Join stays structured; every other tool result is one text whose
+		// receipt is parsed here.
+		if text, ok := frame["result"].(string); ok {
+			receipt, _ := parseBlackboxToolText(hold.t, text)
+			return receipt, ""
+		}
 		result, _ := frame["result"].(map[string]any)
 		return result, ""
 	}
