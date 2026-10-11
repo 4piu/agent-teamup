@@ -7,7 +7,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/operations"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 // fakeControlCore is the core's service-control surface: controls stay
@@ -247,5 +250,98 @@ func TestRestartRestoresRemovalHolds(t *testing.T) {
 	}
 	if !holds.isOpen(controlHoldID("ctl_restart")) {
 		t.Fatal("restart did not reopen the removal hold")
+	}
+}
+
+func operatorRemove(t *testing.T, manager *NativeManager, command string, b store.Binding, revision int64) service.Outcome {
+	t.Helper()
+	return manager.Mutate(context.Background(), MutationRequest{CommandID: command, InputDigest: "digest-" + command, Operation: "worker.remove",
+		Input: operations.MutationInput{BindingID: b.ID, ExpectedRevision: revision}})
+}
+
+// An operator remove is admitted at once and replays by command; a stale
+// revision is refused. Its cleanup is local: nothing is reported to the core.
+func TestOperatorRemoveAdmitsReplaysAndCleansUpLocally(t *testing.T) {
+	ctx := context.Background()
+	manager, state, holds, core := removalManager(t)
+	b := managedRemovalBinding(t, state, "cmd_operator_target")
+	if outcome := operatorRemove(t, manager, "cmd_0123456789abcdefghjkmnpqrs", b, b.Revision+5); outcome.Code != "revision_conflict" {
+		t.Fatalf("stale revision = %+v", outcome)
+	}
+	outcome := operatorRemove(t, manager, "cmd_0123456789abcdefghjkmnpqrs", b, b.Revision)
+	if outcome.Terminal != "succeeded" {
+		t.Fatalf("remove = %+v", outcome)
+	}
+	if replay := operatorRemove(t, manager, "cmd_0123456789abcdefghjkmnpqrs", b, b.Revision); replay.Terminal != "succeeded" {
+		t.Fatalf("replay = %+v", replay)
+	}
+	controlID := "ctl_0123456789abcdefghjkmnpqrs"
+	if !holds.isOpen(controlHoldID(controlID)) {
+		t.Fatal("the operator remove has no hold")
+	}
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	control, _, err := state.BindingControl(ctx, controlID)
+	if err != nil || control.State != "reported" || control.Source != "operator" {
+		t.Fatalf("control = %+v, %v", control, err)
+	}
+	if _, reported := core.result(controlID); reported {
+		t.Fatal("an operator remove was reported to the core")
+	}
+	if core.retired[b.ID] != 1 {
+		t.Fatal("an operator remove did not retire the binding in the core")
+	}
+	if removed, _ := state.Get(ctx, b.ID); removed.BindingState != "removed" {
+		t.Fatalf("binding = %+v", removed)
+	}
+}
+
+// An operator remove hands the recorded managed owner back by exact
+// compare-and-swap after retirement, even with no live controller.
+func TestOperatorRemoveHandsTheOwnerBack(t *testing.T) {
+	ctx := context.Background()
+	manager, state, _, _ := removalManager(t)
+	owners := newFakeControlOwnerClient()
+	manager.owners = owners
+	binding, journal, _, err := state.CreateSpawn(ctx, holdsSpawn("cmd_handback"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	acquisition := store.AcquisitionID(journal)
+	claim := store.ControlClaim{CommandID: journal.CommandID, SubjectNamespace: binding.SubjectNamespace, SubjectValue: binding.NativeLocator, DisplayName: "Worker",
+		BindingID: binding.ID, AcquisitionID: acquisition, ExpectedRevision: binding.Revision}
+	if _, err := state.PrepareControlClaim(ctx, claim); err != nil {
+		t.Fatal(err)
+	}
+	member := "mem_00000000000000000000000004"
+	owner := store.ControlOwner{ControlMode: "managed", ServiceID: "session-manager", EnablementRevision: 1, BindingID: binding.ID, AcquisitionID: acquisition, Revision: binding.Revision + 1}
+	if _, err := state.RecordControlOwner(ctx, binding.ID, acquisition, member, owner); err != nil {
+		t.Fatal(err)
+	}
+	wire := wireOwner(owner)
+	owners.owners["handback"] = teamup.ControlOwnerResult{MemberID: member, Owner: &wire}
+	if _, err := state.Complete(ctx, journal.CommandID, "failed", store.Patch{}); err != nil {
+		t.Fatal(err)
+	}
+	current, err := state.Get(ctx, binding.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome := operatorRemove(t, manager, "cmd_0123456789abcdefghjkmnpqrt", current, current.Revision); outcome.Terminal != "succeeded" {
+		t.Fatalf("remove = %+v", outcome)
+	}
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if owners.releaseCalls != 1 {
+		t.Fatalf("release calls = %d", owners.releaseCalls)
+	}
+	if released := owners.owners["handback"]; released.Owner == nil || released.Owner.ControlMode != "byoc" {
+		t.Fatalf("core owner after handback = %+v", released)
+	}
+	control, _, err := state.BindingControl(ctx, "ctl_0123456789abcdefghjkmnpqrt")
+	if err != nil || control.State != "reported" {
+		t.Fatalf("control = %+v, %v", control, err)
 	}
 }

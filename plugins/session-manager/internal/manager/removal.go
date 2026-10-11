@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/service"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/store"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
@@ -409,4 +410,54 @@ func (manager *NativeManager) handBackRetiredOwner(ctx context.Context, bindingI
 		return errors.New("the exact control handback is not yet confirmed")
 	}
 	return nil
+}
+
+// removeWorker admits an operator remove. The control ID derives from the
+// command ID, so a replay finds its own obligation. Admission is the result;
+// cleanup proof follows on the control path and shows on worker.inspect.
+func (manager *NativeManager) removeWorker(ctx context.Context, request MutationRequest) service.Outcome {
+	controlID, err := operatorControlID(request.CommandID)
+	if err != nil {
+		return failure("invalid_command", "the command identity is invalid")
+	}
+	if existing, found, err := manager.store.BindingControl(ctx, controlID); err != nil {
+		return storeFailure(err)
+	} else if found {
+		if existing.BindingID != request.Input.BindingID || existing.Source != "operator" {
+			return storeFailure(store.ErrCommandConflict)
+		}
+		return manager.removalAdmission(ctx, existing.BindingID)
+	}
+	binding, err := manager.store.Get(ctx, request.Input.BindingID)
+	if err != nil {
+		return storeFailure(err)
+	}
+	if binding.Revision != request.Input.ExpectedRevision {
+		return storeFailure(store.ErrRevision)
+	}
+	if err := manager.admitRemoval(ctx, controlID, binding.ID, "operator", json.RawMessage(`{"delete_native_session":false}`)); err != nil {
+		if errors.Is(err, store.ErrCommandConflict) {
+			return storeFailure(store.ErrCommandConflict)
+		}
+		return failure("state_unknown", "the remove could not be admitted")
+	}
+	return manager.removalAdmission(ctx, binding.ID)
+}
+
+func (manager *NativeManager) removalAdmission(ctx context.Context, bindingID string) service.Outcome {
+	binding, err := manager.store.Get(ctx, bindingID)
+	if err != nil {
+		return storeFailure(err)
+	}
+	return service.Outcome{Terminal: "succeeded", Result: binding.Projection()}
+}
+
+// operatorControlID maps a command ID (cmd_ plus 26 characters) to the
+// control ID of its remove (ctl_ plus the same characters).
+func operatorControlID(commandID string) (string, error) {
+	const prefix = "cmd_"
+	if len(commandID) != len(prefix)+26 || commandID[:len(prefix)] != prefix {
+		return "", errors.New("invalid command ID")
+	}
+	return "ctl_" + commandID[len(prefix):], nil
 }

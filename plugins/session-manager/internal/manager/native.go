@@ -578,6 +578,9 @@ func (manager *NativeManager) Mutate(ctx context.Context, request MutationReques
 	if request.Operation == "controller.acquire" && manager.owners == nil {
 		return failure("setup_required", "the native ownership service client is unavailable")
 	}
+	if request.Operation == "worker.remove" {
+		return manager.removeWorker(ctx, request)
+	}
 	if request.Operation == "controller.pause" {
 		return manager.pause(ctx, request)
 	}
@@ -964,6 +967,8 @@ func storeFailure(err error) service.Outcome {
 		return failure("invalid_command", "the command identity conflicts with an earlier operation")
 	case errors.Is(err, store.ErrIdentity):
 		return failure("context_mismatch", "the native conversation identity conflicts with another binding")
+	case errors.Is(err, store.ErrWorkerRemoving):
+		return failure("worker_removing", "the worker is being removed")
 	default:
 		return failure("internal_error", "the binding operation failed")
 	}

@@ -102,7 +102,7 @@
               "binding_id": {"type": "string", "minLength": 26, "maxLength": 128, "pattern": "^bnd_[A-Za-z0-9_-]+$"},
               "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"},
               "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
-              "binding_state": {"enum": ["creating", "managed", "failed"]},
+              "binding_state": {"enum": ["creating", "managed", "failed", "removing", "removed"]},
           "pause_state": {"enum": ["none", "fencing", "pausing", "paused", "resuming", "error"]},
               "profile_id": {"type": "string", "minLength": 1, "maxLength": 64},
               "member_id": {"$ref": "#/$defs/nullableString"},
@@ -203,7 +203,7 @@
               "binding_id": {"type": "string", "minLength": 26, "maxLength": 128, "pattern": "^bnd_[A-Za-z0-9_-]+$"},
               "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"},
               "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
-              "binding_state": {"enum": ["creating", "managed", "failed"]},
+              "binding_state": {"enum": ["creating", "managed", "failed", "removing", "removed"]},
           "pause_state": {"enum": ["none", "fencing", "pausing", "paused", "resuming", "error"]},
               "profile_id": {"type": "string", "minLength": 1, "maxLength": 64},
               "member_id": {"$ref": "#/$defs/nullableString"},
@@ -292,7 +292,7 @@
               "binding_id": {"type": "string", "minLength": 26, "maxLength": 128, "pattern": "^bnd_[A-Za-z0-9_-]+$"},
                 "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"},
                 "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
-                "binding_state": {"enum": ["creating", "managed", "failed"]},
+                "binding_state": {"enum": ["creating", "managed", "failed", "removing", "removed"]},
           "pause_state": {"enum": ["none", "fencing", "pausing", "paused", "resuming", "error"]},
                 "profile_id": {"type": "string", "minLength": 1, "maxLength": 64},
                 "member_id": {"type": ["string", "null"]},
@@ -343,7 +343,7 @@
               "binding_id": {"type": "string", "minLength": 26, "maxLength": 128, "pattern": "^bnd_[A-Za-z0-9_-]+$"},
           "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"},
           "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
-          "binding_state": {"enum": ["creating", "managed", "failed"]},
+          "binding_state": {"enum": ["creating", "managed", "failed", "removing", "removed"]},
           "pause_state": {"enum": ["none", "fencing", "pausing", "paused", "resuming", "error"]},
           "profile_id": {"type": "string", "minLength": 1, "maxLength": 64},
           "member_id": {"type": ["string", "null"]},
@@ -529,7 +529,7 @@
               "binding_id": {"type": "string", "minLength": 26, "maxLength": 128, "pattern": "^bnd_[A-Za-z0-9_-]+$"},
               "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"},
               "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
-              "binding_state": {"enum": ["creating", "managed", "failed"]},
+              "binding_state": {"enum": ["creating", "managed", "failed", "removing", "removed"]},
           "pause_state": {"enum": ["none", "fencing", "pausing", "paused", "resuming", "error"]},
               "profile_id": {"type": "string", "minLength": 1, "maxLength": 64},
               "member_id": {"$ref": "#/$defs/nullableString"},
@@ -611,7 +611,7 @@
               "binding_id": {"type": "string", "minLength": 26, "maxLength": 128, "pattern": "^bnd_[A-Za-z0-9_-]+$"},
           "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"},
           "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
-          "binding_state": {"enum": ["creating", "managed", "failed"]},
+          "binding_state": {"enum": ["creating", "managed", "failed", "removing", "removed"]},
           "pause_state": {"enum": ["none", "fencing", "pausing", "paused", "resuming", "error"]},
           "profile_id": {"type": "string", "minLength": 1, "maxLength": 64},
           "member_id": {"type": ["string", "null"]},
@@ -713,7 +713,109 @@
               "binding_id": {"type": "string", "minLength": 26, "maxLength": 128, "pattern": "^bnd_[A-Za-z0-9_-]+$"},
           "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"},
           "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
-          "binding_state": {"enum": ["creating", "managed", "failed"]},
+          "binding_state": {"enum": ["creating", "managed", "failed", "removing", "removed"]},
+          "pause_state": {"enum": ["none", "fencing", "pausing", "paused", "resuming", "error"]},
+          "profile_id": {"type": "string", "minLength": 1, "maxLength": 64},
+          "member_id": {"type": ["string", "null"]},
+          "adapter_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "adapter_version": {"type": "string", "minLength": 1, "maxLength": 128},
+          "subject_namespace": {"type": "string", "minLength": 1, "maxLength": 128},
+          "native_conversation_id": {"type": ["string", "null"]},
+          "requested_settings": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["model", "reasoning_effort", "sandbox", "account_context", "observed_at"],
+            "properties": {
+              "model": {"type": ["string", "null"]},
+              "reasoning_effort": {"type": ["string", "null"]},
+              "sandbox": {"type": ["string", "null"]},
+              "account_context": {"type": ["string", "null"]},
+              "observed_at": {"type": ["string", "null"]}
+            }
+          },
+          "effective_settings": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["model", "reasoning_effort", "sandbox", "account_context", "observed_at"],
+            "properties": {
+              "model": {"type": ["string", "null"]},
+              "reasoning_effort": {"type": ["string", "null"]},
+              "sandbox": {"type": ["string", "null"]},
+              "account_context": {"type": ["string", "null"]},
+              "observed_at": {"type": ["string", "null"]}
+            }
+          },
+          "conversation_state": {"enum": ["available", "unavailable", "unknown"]},
+          "controller_state": {"enum": ["none", "starting", "ready", "stopping", "unknown"]},
+          "turn_state": {"enum": ["idle", "working", "unknown"]},
+          "attachment_state": {"enum": ["offline", "pending", "online", "unknown"]},
+          "availability": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "observed_at", "retry_at", "summary"],
+            "properties": {
+              "code": {"enum": ["ready", "busy", "setup_required", "auth_required", "quota_exhausted", "provider_unavailable", "context_mismatch", "unverified", "unknown"]},
+              "observed_at": {"type": ["string", "null"]},
+              "retry_at": {"type": ["string", "null"]},
+              "summary": {"type": ["string", "null"]}
+            }
+          },
+          "timestamps": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["created_at", "last_acquired_at", "last_released_at", "last_online_at", "last_failure_at"],
+            "properties": {
+              "created_at": {"type": "string", "format": "date-time"},
+              "last_acquired_at": {"type": ["string", "null"]},
+              "last_released_at": {"type": ["string", "null"]},
+              "last_online_at": {"type": ["string", "null"]},
+              "last_failure_at": {"type": ["string", "null"]}
+            }
+          },
+          "last_failure": {
+            "anyOf": [
+              {"type": "null"},
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["code", "summary", "observed_at"],
+                "properties": {
+                  "code": {"type": "string", "minLength": 1, "maxLength": 64},
+                  "summary": {"type": "string", "minLength": 1, "maxLength": 1024},
+                  "observed_at": {"type": "string", "format": "date-time"}
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "worker.remove",
+      "version": 1,
+      "description": "Remove a managed worker: stop its controller and owned process without draining, retire the binding so it never runs again, and hand the conversation back as BYOC. The native conversation is kept. The result is the admitted binding; cleanup proof follows on worker.inspect.",
+      "destructive": true,
+      "allowed_callers": ["operator"],
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["binding_id", "expected_revision"],
+        "properties": {
+          "binding_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "expected_revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
+        }
+      },
+      "result_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["binding_id", "origin_command_id", "revision", "binding_state", "pause_state", "profile_id", "member_id", "adapter_id", "adapter_version", "subject_namespace", "native_conversation_id", "requested_settings", "effective_settings", "conversation_state", "controller_state", "turn_state", "attachment_state", "availability", "timestamps", "last_failure"],
+        "properties": {
+              "binding_id": {"type": "string", "minLength": 26, "maxLength": 128, "pattern": "^bnd_[A-Za-z0-9_-]+$"},
+          "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"},
+          "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+          "binding_state": {"enum": ["creating", "managed", "failed", "removing", "removed"]},
           "pause_state": {"enum": ["none", "fencing", "pausing", "paused", "resuming", "error"]},
           "profile_id": {"type": "string", "minLength": 1, "maxLength": 64},
           "member_id": {"type": ["string", "null"]},
@@ -815,7 +917,7 @@
               "binding_id": {"type": "string", "minLength": 26, "maxLength": 128, "pattern": "^bnd_[A-Za-z0-9_-]+$"},
           "origin_command_id": {"type": "string", "pattern": "^cmd_[0-9a-hjkmnp-tv-z]{26}$"},
           "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
-          "binding_state": {"enum": ["creating", "managed", "failed"]},
+          "binding_state": {"enum": ["creating", "managed", "failed", "removing", "removed"]},
           "pause_state": {"enum": ["none", "fencing", "pausing", "paused", "resuming", "error"]},
           "profile_id": {"type": "string", "minLength": 1, "maxLength": 64},
           "member_id": {"type": ["string", "null"]},
