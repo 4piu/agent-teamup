@@ -144,10 +144,9 @@ type Member struct {
 	DisplayName    string
 	Description    string
 	Membership     MemberStatus
-	Status         string
+	Presence       string
+	Activity       *MemberActivity
 	DeliveryPaused bool
-	Reason         *Reason
-	ObservedAt     *time.Time
 	ControlMode    string
 	Revision       int64
 	// AuthorityEpoch identifies the member's incarnation of authority. It
@@ -369,6 +368,15 @@ type AgentStatusRequest struct {
 	Reason        *Reason       `json:"reason"`
 	ObservedAt    *time.Time    `json:"observed_at"`
 	NativeSupport NativeSupport `json:"native_support"`
+}
+
+// MemberActivity is the last observed activity, independent of presence.
+// Historical observations belong to a session that is no longer current.
+type MemberActivity struct {
+	Status     string     `json:"status"`
+	Reason     *Reason    `json:"reason"`
+	ObservedAt *time.Time `json:"observed_at"`
+	Historical bool       `json:"historical"`
 }
 
 type CurrentAgentStatus struct {

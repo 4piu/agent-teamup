@@ -7,23 +7,22 @@ import (
 )
 
 type memberDocument struct {
-	ID             string       `json:"id"`
-	Kind           string       `json:"kind"`
-	DisplayName    string       `json:"display_name"`
-	Description    string       `json:"description,omitempty"`
-	Membership     string       `json:"membership"`
-	Status         string       `json:"status"`
-	DeliveryPaused bool         `json:"delivery_paused"`
-	Reason         *chat.Reason `json:"reason"`
-	ObservedAt     *time.Time   `json:"observed_at"`
-	ControlMode    *string      `json:"control_mode"`
-	Revision       int64        `json:"revision"`
-	AuthorityEpoch int64        `json:"authority_epoch"`
-	CreatedAt      string       `json:"created_at"`
-	UpdatedAt      string       `json:"updated_at"`
-	DismissedAt    string       `json:"dismissed_at,omitempty"`
-	LastOnlineAt   *string      `json:"last_online_at"`
-	Profile        string       `json:"profile,omitempty"`
+	ID             string               `json:"id"`
+	Kind           string               `json:"kind"`
+	DisplayName    string               `json:"display_name"`
+	Description    string               `json:"description,omitempty"`
+	Membership     string               `json:"membership"`
+	Presence       string               `json:"presence"`
+	Activity       *chat.MemberActivity `json:"activity"`
+	DeliveryPaused bool                 `json:"delivery_paused"`
+	ControlMode    *string              `json:"control_mode"`
+	Revision       int64                `json:"revision"`
+	AuthorityEpoch int64                `json:"authority_epoch"`
+	CreatedAt      string               `json:"created_at"`
+	UpdatedAt      string               `json:"updated_at"`
+	DismissedAt    string               `json:"dismissed_at,omitempty"`
+	LastOnlineAt   *string              `json:"last_online_at"`
+	Profile        string               `json:"profile,omitempty"`
 }
 
 type instructionDocument struct {
@@ -38,8 +37,8 @@ type instructionDocument struct {
 func memberToDocument(value chat.Member) memberDocument {
 	return memberDocument{
 		ID: value.ID, Kind: string(value.Kind), DisplayName: value.DisplayName,
-		Description: value.Description, Membership: string(value.Membership), Status: string(value.Status), Revision: value.Revision, AuthorityEpoch: value.AuthorityEpoch,
-		DeliveryPaused: value.DeliveryPaused, Reason: value.Reason, ObservedAt: value.ObservedAt, ControlMode: optionalString(value.ControlMode),
+		Description: value.Description, Membership: string(value.Membership), Presence: value.Presence, Activity: value.Activity, Revision: value.Revision, AuthorityEpoch: value.AuthorityEpoch,
+		DeliveryPaused: value.DeliveryPaused, ControlMode: optionalString(value.ControlMode),
 		CreatedAt: formatTime(value.CreatedAt), UpdatedAt: formatTime(value.UpdatedAt),
 		DismissedAt: formatOptionalTime(value.DismissedAt), LastOnlineAt: optionalString(formatOptionalTime(value.LastOnlineAt)),
 		Profile: string(value.Profile),

@@ -2,10 +2,12 @@ package chat
 
 import (
 	"testing"
+	"time"
 )
 
 func simplifiedStatus(t *testing.T, room *roomFixture, agent AgentAttachment, status string, support NativeSupport) {
 	t.Helper()
+	room.clock.Advance(time.Nanosecond)
 	observed := room.clock.Now()
 	request := AgentStatusRequest{Status: status, ObservedAt: &observed, NativeSupport: support}
 	if status == "unavailable" {

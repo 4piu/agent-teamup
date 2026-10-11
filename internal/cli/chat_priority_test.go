@@ -86,7 +86,7 @@ func TestGuidedChatSelectsCanonicalMembersAndOnlyMissingFields(t *testing.T) {
 		case "/v1/channels":
 			return chatTestResponse(`{"channels":[{"id":"chn_global","name":"global","status":"active"},{"id":"chn_old","name":"old","status":"archived"}]}`), nil
 		case "/v1/members":
-			return chatTestResponse(`{"members":[{"id":"mem_old","kind":"agent","membership":"dismissed","status":"offline","display_name":"gone"},{"id":"mem_busy","kind":"agent","membership":"active","status":"busy","delivery_paused":true,"display_name":"Worker","reason":{"summary":"Waiting for quota"}},{"id":"mem_h","kind":"human","membership":"active","status":"offline","delivery_paused":false,"display_name":"Owner"}]}`), nil
+			return chatTestResponse(`{"members":[{"id":"mem_old","kind":"agent","membership":"dismissed","presence":"offline","activity":null,"display_name":"gone"},{"id":"mem_busy","kind":"agent","membership":"active","presence":"online","activity":{"status":"busy","reason":{"summary":"Waiting for quota"},"observed_at":null,"historical":false},"delivery_paused":true,"display_name":"Worker"},{"id":"mem_h","kind":"human","membership":"active","presence":"offline","activity":null,"delivery_paused":false,"display_name":"Owner"}]}`), nil
 		default:
 			t.Fatalf("unexpected request %s", request.URL.Path)
 			return nil, nil
@@ -101,7 +101,7 @@ func TestGuidedChatSelectsCanonicalMembersAndOnlyMissingFields(t *testing.T) {
 	if one(options, "channel") != "chn_global" || strings.Join(options.values["to"], ",") != "mem_busy,mem_h" || one(options, "priority") != "priority" || one(options, "text") != "first line\nsecond line\n" {
 		t.Fatalf("selected=%#v", options)
 	}
-	if !strings.Contains(output.String(), "status=busy; paused=true; Waiting for quota") || strings.Contains(output.String(), "gone") || strings.Contains(output.String(), "chn_old") {
+	if !strings.Contains(output.String(), "presence=online; activity=busy; paused=true; Waiting for quota") || strings.Contains(output.String(), "gone") || strings.Contains(output.String(), "chn_old") {
 		t.Fatalf("choices=%s", output.String())
 	}
 	complete, _ := parseChat([]string{"send", "--channel", "chn_fixed", "--to", "mem_fixed", "--text", "fixed", "--priority", "normal"})
@@ -124,17 +124,31 @@ func TestGuidedChatRetainsTextAfterBufferedChoices(t *testing.T) {
 
 func TestCanonicalRosterHumanOutput(t *testing.T) {
 	var output bytes.Buffer
-	member := map[string]any{"id": "mem_x", "kind": "agent", "membership": "active", "display_name": "Worker", "status": "busy", "delivery_paused": true, "control_mode": "managed", "reason": map[string]any{"code": "quota", "summary": "Usage limit"}}
+	member := map[string]any{"id": "mem_x", "kind": "agent", "membership": "active", "display_name": "Worker", "presence": "online", "delivery_paused": true, "control_mode": "managed", "activity": map[string]any{"status": "busy", "historical": false, "reason": map[string]any{"code": "quota", "summary": "Usage limit"}}}
 	if err := writeChatOutput(&output, "members", map[string]any{"members": []any{member}}, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"membership=active", "status=busy", "paused=true", "control=managed", "quota: Usage limit"} {
+	for _, expected := range []string{"membership=active", "presence=online", "activity=busy", "paused=true", "control=managed", "quota: Usage limit"} {
 		if !strings.Contains(output.String(), expected) {
 			t.Errorf("roster omitted %s: %s", expected, output.String())
 		}
 	}
 	output.Reset()
-	humanMember := map[string]any{"id": "mem_h", "kind": "human", "membership": "active", "display_name": "Owner", "status": "offline", "delivery_paused": false, "control_mode": nil}
+	member["presence"] = "offline"
+	member["last_online_at"] = "2026-10-11T12:05:00Z"
+	activity := member["activity"].(map[string]any)
+	activity["historical"] = true
+	activity["observed_at"] = "2026-10-11T12:00:00Z"
+	if err := writeChatOutput(&output, "members", map[string]any{"members": []any{member}}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"presence=offline", "last_activity=busy", "observed_at=2026-10-11T12:00:00Z", "last_online_at=2026-10-11T12:05:00Z"} {
+		if !strings.Contains(output.String(), expected) {
+			t.Errorf("historical roster omitted %s: %s", expected, output.String())
+		}
+	}
+	output.Reset()
+	humanMember := map[string]any{"id": "mem_h", "kind": "human", "membership": "active", "display_name": "Owner", "presence": "offline", "activity": nil, "delivery_paused": false, "control_mode": nil}
 	if err := writeChatOutput(&output, "members", map[string]any{"members": []any{humanMember}}, false); err != nil {
 		t.Fatal(err)
 	}

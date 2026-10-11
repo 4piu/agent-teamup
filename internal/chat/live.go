@@ -119,7 +119,7 @@ func (hub *liveHub) replaceMember(memberID string, online bool, sessionID string
 	}
 	hub.members[memberID] = liveMemberState{online: online, sessionID: sessionID, active: active, member: member}
 	removedStatus := false
-	if status := hub.statuses[memberID]; status != nil && (!online || status.sessionID != sessionID) {
+	if status := hub.statuses[memberID]; status != nil && !active {
 		hub.removeStatusLocked(memberID)
 		removedStatus = true
 	}
@@ -137,18 +137,52 @@ func (hub *liveHub) publishStatus(memberID, sessionID string, prepared preparedA
 		return CurrentAgentStatus{}, ErrSessionFence
 	}
 	current := hub.statuses[memberID]
-	if current != nil {
-		if current.sessionID != sessionID {
-			return CurrentAgentStatus{}, ErrSessionFence
-		}
+	if current != nil && current.sessionID == sessionID && current.current.ObservedAt != nil && prepared.status.ObservedAt != nil &&
+		!prepared.status.ObservedAt.After(*current.current.ObservedAt) {
+		return cloneCurrentAgentStatus(current.current), nil
 	}
 	oldBytes := 0
 	if current != nil {
 		oldBytes = len(current.canonical)
 	}
 	newBytes := len(prepared.canonical)
-	if hub.statusBytes-oldBytes+newBytes > hub.config.MaxStatusBytes {
-		return CurrentAgentStatus{}, fmt.Errorf("%w: project agent-status bytes exceed %d", ErrResourceLimit, hub.config.MaxStatusBytes)
+	// Decide the entire eviction before changing any record. History may be
+	// forgotten to admit a current observation, but a refused publication
+	// must not discard it or the previous current observation.
+	projectedBytes := hub.statusBytes - oldBytes + newBytes
+	var evict []string
+	if projectedBytes > hub.config.MaxStatusBytes {
+		for id, record := range hub.statuses {
+			state := hub.members[id]
+			if id != memberID && (!state.active || !state.online || record.sessionID != state.sessionID) {
+				evict = append(evict, id)
+			}
+		}
+		sort.Slice(evict, func(i, j int) bool {
+			a, b := hub.statuses[evict[i]].current.ObservedAt, hub.statuses[evict[j]].current.ObservedAt
+			if a == nil || b == nil {
+				if (a == nil) != (b == nil) {
+					return a == nil
+				}
+			} else if !a.Equal(*b) {
+				return a.Before(*b)
+			}
+			return evict[i] < evict[j]
+		})
+		used := 0
+		for used < len(evict) && projectedBytes > hub.config.MaxStatusBytes {
+			projectedBytes -= len(hub.statuses[evict[used]].canonical)
+			used++
+		}
+		if projectedBytes > hub.config.MaxStatusBytes {
+			return CurrentAgentStatus{}, fmt.Errorf("%w: project agent-status bytes exceed %d", ErrResourceLimit, hub.config.MaxStatusBytes)
+		}
+		evict = evict[:used]
+	}
+	for _, id := range evict {
+		hub.removeStatusLocked(id)
+		projection := hub.memberProjectionLocked(id)
+		hub.emitLocked(LiveEvent{Kind: "live.member", Member: &projection})
 	}
 	hub.nextSequence++
 	publication := hub.nextSequence
@@ -184,7 +218,6 @@ func (hub *liveHub) allOffline() {
 		state.online = false
 		state.sessionID = ""
 		hub.members[memberID] = state
-		hub.removeStatusLocked(memberID)
 		if changed {
 			member := hub.memberProjectionLocked(memberID)
 			hub.emitLocked(LiveEvent{Kind: "live.member", Member: &member})
@@ -197,23 +230,16 @@ func (hub *liveHub) memberProjectionLocked(memberID string) LiveMember {
 	canonical := state.member
 	canonical.ID = memberID
 	canonical.Online = state.online && state.active
-	canonical.Status = "offline"
-	canonical.Reason = nil
-	canonical.ObservedAt = nil
+	canonical.CurrentSessionID = state.sessionID
+	canonical.Presence = "offline"
 	if canonical.Online {
-		if canonical.Kind == MemberHuman {
-			canonical.Status = "online"
-		} else {
-			canonical.Status = "unknown"
-		}
+		canonical.Presence = "online"
 	}
+	canonical.Activity = hub.memberActivityLocked(canonical)
 	member := LiveMember{MemberID: memberID, Online: canonical.Online, Member: canonical}
 	if record := hub.statuses[memberID]; record != nil && member.Online && record.sessionID == state.sessionID {
 		status := cloneCurrentAgentStatus(record.current)
 		member.AgentStatus = &status
-		member.Member.Status = status.Status
-		member.Member.Reason = cloneReason(status.Reason)
-		member.Member.ObservedAt = status.ObservedAt
 	}
 	return member
 }
@@ -467,6 +493,7 @@ func cloneLiveEvent(event LiveEvent) LiveEvent {
 	}
 	if event.Member != nil {
 		member := *event.Member
+		member.Member.Activity = cloneMemberActivity(member.Member.Activity)
 		if member.AgentStatus != nil {
 			status := cloneCurrentAgentStatus(*member.AgentStatus)
 			member.AgentStatus = &status
@@ -488,4 +515,17 @@ func cloneCurrentAgentStatus(status CurrentAgentStatus) CurrentAgentStatus {
 		result.ObservedAt = &t
 	}
 	return result
+}
+
+func cloneMemberActivity(activity *MemberActivity) *MemberActivity {
+	if activity == nil {
+		return nil
+	}
+	copy := *activity
+	copy.Reason = cloneReason(activity.Reason)
+	if activity.ObservedAt != nil {
+		at := *activity.ObservedAt
+		copy.ObservedAt = &at
+	}
+	return &copy
 }

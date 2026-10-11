@@ -253,9 +253,15 @@ Check the resulting setup:
 ```
 
 The first column of `members` and `channels` is the ID used by send commands.
-The member roster reports canonical `status` (such as `busy`, `offline`, or
-`unknown`) and `delivery_paused` separately. Members see the same roster
-through their connector tools.
+The member roster reports server-owned `presence` (`online` or `offline`) and
+an agent's last observed `activity` (`idle`, `busy`, `waiting`, `unavailable`
+or `unknown`). Humans have no agent activity. An offline agent can retain
+`last_activity`, with its original `observed_at` and `last_online_at`; this
+is history, not proof that it is still working. A newly attached session
+keeps that history until it publishes its own observation. History is
+in-memory and can disappear on restart, dismissal or memory pressure.
+`delivery_paused` is separate. Members see the same roster through their
+connector tools.
 
 ## 4. Communicate
 

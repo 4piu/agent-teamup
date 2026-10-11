@@ -177,7 +177,7 @@ func TestAdmissionUnderContentionKeepsLastObservedStatus(t *testing.T) {
 	}
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM messages", 1)
 	member, err := room.repo.GetMember(room.ctx, agent.Member.ID)
-	if err != nil || member.Status != "idle" {
+	if err != nil || member.Activity == nil || member.Activity.Status != "idle" {
 		t.Fatalf("last observed status = %#v, %v", member, err)
 	}
 }
@@ -199,7 +199,7 @@ func TestExpiredUnreapedAgentIsOfflineForAdmission(t *testing.T) {
 	if err != nil || len(result.Message.ReadState) != 1 || result.Message.ReadState[0].State != EntryUnread {
 		t.Fatalf("expired unreaped recipient=%#v err=%v", result, err)
 	}
-	if member, err := room.repo.GetMember(room.ctx, recipient.Member.ID); err != nil || member.Status != "offline" {
+	if member, err := room.repo.GetMember(room.ctx, recipient.Member.ID); err != nil || member.Presence != "offline" {
 		t.Fatalf("expired unreaped member=%#v err=%v", member, err)
 	}
 }

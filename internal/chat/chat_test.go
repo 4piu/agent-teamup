@@ -714,6 +714,9 @@ func TestConcurrentChannelCreateSameOperationCommitsOnce(t *testing.T) {
 func TestRestartReconciliationClearsDurablePresenceAndFences(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "restart")
+	if _, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, validAgentStatus(room.clock.Now())); err != nil {
+		t.Fatal(err)
+	}
 	if err := room.store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -732,7 +735,7 @@ func TestRestartReconciliationClearsDurablePresenceAndFences(t *testing.T) {
 		t.Fatal(err)
 	}
 	member, err := restarted.GetMember(room.ctx, agent.Member.ID)
-	if err != nil || member.Online || member.CurrentSessionID != "" || member.LastOnlineAt.IsZero() {
+	if err != nil || member.Online || member.CurrentSessionID != "" || member.LastOnlineAt.IsZero() || member.Presence != "offline" || member.Activity != nil {
 		t.Fatalf("restart member = %#v, %v", member, err)
 	}
 	assertString(t, store.DB(), "SELECT status FROM logical_sessions WHERE session_id = ?", "revoked", agent.Issued.Session.ID)

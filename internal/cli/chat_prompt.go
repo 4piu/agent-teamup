@@ -126,11 +126,24 @@ func promptChatChoice(reader *bufio.Reader, output io.Writer, choices []map[stri
 		if name == nil {
 			name = choice["name"]
 		}
-		_, _ = fmt.Fprintf(output, "  [%d] %v (%v; status=%v", index+1, name, choice["id"], choice["status"])
+		_, _ = fmt.Fprintf(output, "  [%d] %v (%v", index+1, name, choice["id"])
+		if choice["kind"] != nil {
+			_, _ = fmt.Fprintf(output, "; presence=%v", choice["presence"])
+		} else {
+			_, _ = fmt.Fprintf(output, "; status=%v", choice["status"])
+		}
+		activity, _ := choice["activity"].(map[string]any)
+		if activity != nil {
+			label := "activity"
+			if historical, _ := activity["historical"].(bool); historical {
+				label = "last_activity"
+			}
+			_, _ = fmt.Fprintf(output, "; %s=%v", label, activity["status"])
+		}
 		if paused, ok := choice["delivery_paused"].(bool); ok {
 			_, _ = fmt.Fprintf(output, "; paused=%t", paused)
 		}
-		if reason, ok := choice["reason"].(map[string]any); ok {
+		if reason, ok := activity["reason"].(map[string]any); ok {
 			_, _ = fmt.Fprintf(output, "; %v", reason["summary"])
 		}
 		_, _ = io.WriteString(output, ")\n")

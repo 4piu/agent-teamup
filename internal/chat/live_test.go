@@ -105,21 +105,21 @@ func TestLeaseAwarePresenceAndMultipleHumanSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	human, err := room.repo.GetMember(room.ctx, room.boot.Human.ID)
-	if err != nil || !human.Online || human.Status != "online" || human.DeliveryPaused || human.ControlMode != "" {
+	if err != nil || !human.Online || human.Presence != "online" || human.Activity != nil || human.DeliveryPaused || human.ControlMode != "" {
 		t.Fatalf("human with second attached session = %#v, %v", human, err)
 	}
 	if _, err := room.repo.CloseSession(room.ctx, second.Handle); err != nil {
 		t.Fatal(err)
 	}
 	human, err = room.repo.GetMember(room.ctx, room.boot.Human.ID)
-	if err != nil || human.Online || human.Status != "offline" {
+	if err != nil || human.Online || human.Presence != "offline" || human.Activity != nil {
 		t.Fatalf("human after final close = %#v, %v", human, err)
 	}
 
 	agent := mustAttachAgent(t, room, "lease-projection")
 	room.clock.Advance(session.DefaultLeaseDuration)
 	member, err := room.repo.GetMember(room.ctx, agent.Member.ID)
-	if err != nil || member.Online || member.Status != "offline" {
+	if err != nil || member.Online || member.Presence != "offline" {
 		t.Fatalf("expired-but-unreaped member projected online: %#v, %v", member, err)
 	}
 	snapshot, err := room.repo.ReadDurableSnapshot(room.ctx)
@@ -147,6 +147,9 @@ func TestAgentStatusCanonicalValidationAndReplacement(t *testing.T) {
 	}
 	retry := room.clock.Now().Add(-time.Second).In(time.FixedZone("fixture", -4*60*60))
 	request.Status = "unavailable"
+	room.clock.Advance(time.Second)
+	observed := room.clock.Now()
+	request.ObservedAt = &observed
 	request.Reason = &Reason{Code: "quota", Summary: "Native input is temporarily unavailable.", RetryAt: &retry}
 	request.NativeSupport = NativeSupport{Steer: true}
 	published, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, request)
@@ -162,6 +165,7 @@ func TestAgentStatusCanonicalValidationAndReplacement(t *testing.T) {
 	if current := currentAgentStatus(t, room, agent.Member.ID); current.Reason.Code != "quota" || current.Reason.Summary != "Native input is temporarily unavailable." {
 		t.Fatalf("mutable caller data changed retained status: %#v", current)
 	}
+	room.clock.Advance(time.Second)
 	request = validAgentStatus(room.clock.Now())
 	request.Status = "busy"
 	request.NativeSupport = NativeSupport{}
@@ -185,10 +189,10 @@ func TestAgentStatusCanonicalValidationAndReplacement(t *testing.T) {
 func TestCanonicalMemberLiveDurableStatusAndPauseProjection(t *testing.T) {
 	room := newRoomFixture(t)
 	agent := mustAttachAgent(t, room, "canonical-live")
-	check := func(status string, paused bool) {
+	check := func(presence, status string, historical, paused bool) {
 		t.Helper()
 		member, err := room.repo.GetMember(room.ctx, agent.Member.ID)
-		if err != nil || member.Status != status || member.DeliveryPaused != paused || member.Membership != MemberActive || member.ControlMode != "byoc" {
+		if err != nil || member.Presence != presence || member.Activity == nil || member.Activity.Status != status || member.Activity.Historical != historical || member.DeliveryPaused != paused || member.Membership != MemberActive || member.ControlMode != "byoc" {
 			t.Fatalf("ordinary member status = %#v, %v", member, err)
 		}
 		live, err := room.repo.ReadLiveSnapshot(room.ctx)
@@ -199,7 +203,7 @@ func TestCanonicalMemberLiveDurableStatusAndPauseProjection(t *testing.T) {
 		for _, candidate := range live.Members {
 			if candidate.MemberID == agent.Member.ID {
 				found = true
-				if candidate.Member.Status != status || candidate.Member.DeliveryPaused != paused {
+				if candidate.Member.Presence != presence || candidate.Member.Activity == nil || candidate.Member.Activity.Status != status || candidate.Member.Activity.Historical != historical || candidate.Member.DeliveryPaused != paused {
 					t.Fatalf("live status disagrees: %#v", candidate)
 				}
 			}
@@ -215,7 +219,7 @@ func TestCanonicalMemberLiveDurableStatusAndPauseProjection(t *testing.T) {
 		for _, candidate := range durable.Members {
 			if candidate.ID == agent.Member.ID {
 				found = true
-				if candidate.Status != status || candidate.DeliveryPaused != paused {
+				if candidate.Presence != presence || candidate.Activity == nil || candidate.Activity.Status != status || candidate.Activity.Historical != historical || candidate.DeliveryPaused != paused {
 					t.Fatalf("snapshot status disagrees: %#v", candidate)
 				}
 			}
@@ -224,25 +228,25 @@ func TestCanonicalMemberLiveDurableStatusAndPauseProjection(t *testing.T) {
 			t.Fatal("snapshot roster lost active agent")
 		}
 	}
-	check("unknown", false)
+	check("online", "unknown", false, false)
 	for _, status := range []string{"idle", "busy", "unavailable", "unknown"} {
 		simplifiedStatus(t, room, agent, status, NativeSupport{Start: true})
-		check(status, false)
+		check("online", status, false, false)
 	}
 	simplifiedStatus(t, room, agent, "busy", NativeSupport{Start: true})
 	fence, err := room.repo.ManagedFence(room.ctx, ManagedServiceActor{Actor: room.actor}, agent.Member.ID, ManagedFenceRequest{ExpectedRevision: 0, OperationToken: "canonical-pause"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	check("busy", true)
+	check("online", "busy", false, true)
 	if _, err := room.repo.CloseSession(room.ctx, agent.Issued.Handle); err != nil {
 		t.Fatal(err)
 	}
-	check("offline", true)
+	check("offline", "busy", true, true)
 	if _, err := room.repo.ManagedRelease(room.ctx, ManagedServiceActor{Actor: room.actor}, agent.Member.ID, ManagedFenceRequest{ExpectedRevision: fence.Fence.Revision, OperationToken: "canonical-pause"}); err != nil {
 		t.Fatal(err)
 	}
-	check("offline", false)
+	check("offline", "busy", true, false)
 }
 
 func TestAgentStatusAuthenticationAndReplacedSessionCallbacks(t *testing.T) {
@@ -282,7 +286,7 @@ func TestAgentStatusAuthenticationAndReplacedSessionCallbacks(t *testing.T) {
 	if current := currentAgentStatus(t, room, old.Member.ID); current != nil {
 		t.Fatalf("new session inherited the old status: %#v", current)
 	}
-	if member, err := room.repo.GetMember(room.ctx, old.Member.ID); err != nil || member.Status != "unknown" {
+	if member, err := room.repo.GetMember(room.ctx, old.Member.ID); err != nil || member.Activity == nil || member.Activity.Status != "idle" || !member.Activity.Historical {
 		t.Fatalf("new session member status = %#v, %v", member, err)
 	}
 	request.Status = "busy"
@@ -315,7 +319,7 @@ func TestAgentStatusPersistsUntilReplacedAndProjectByteCap(t *testing.T) {
 	if status := currentAgentStatus(t, room, agent.Member.ID); status != nil {
 		t.Fatalf("status before any publication = %#v", status)
 	}
-	if member, err := room.repo.GetMember(room.ctx, agent.Member.ID); err != nil || member.Status != "unknown" {
+	if member, err := room.repo.GetMember(room.ctx, agent.Member.ID); err != nil || member.Activity == nil || member.Activity.Status != "unknown" {
 		t.Fatalf("member before any publication = %#v, %v", member, err)
 	}
 	retry := room.clock.Now().Add(time.Hour)
@@ -326,6 +330,8 @@ func TestAgentStatusPersistsUntilReplacedAndProjectByteCap(t *testing.T) {
 		busy.Status = "busy"
 		return busy
 	}(), unavailable} {
+		observed := room.clock.Now()
+		request.ObservedAt = &observed
 		published, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, request)
 		if err != nil {
 			t.Fatal(err)
@@ -349,7 +355,7 @@ func TestAgentStatusPersistsUntilReplacedAndProjectByteCap(t *testing.T) {
 			t.Fatalf("%s status changed without a publication: %#v", request.Status, status)
 		}
 		member, err := room.repo.GetMember(room.ctx, agent.Member.ID)
-		if err != nil || member.Status != request.Status || !member.Online || !reflect.DeepEqual(member.Reason, published.Reason) {
+		if err != nil || member.Activity == nil || member.Activity.Status != request.Status || !member.Online || !reflect.DeepEqual(member.Activity.Reason, published.Reason) {
 			t.Fatalf("%s member projection = %#v, %v", request.Status, member, err)
 		}
 		if events, err := room.repo.DrainLive(observer); err != nil || len(events) != 0 {
@@ -376,7 +382,7 @@ func TestAgentStatusPersistsUntilReplacedAndProjectByteCap(t *testing.T) {
 	}
 	old := validAgentStatus(room.clock.Now().Add(-10 * time.Minute))
 	if status, err := room.repo.PublishAgentStatus(room.ctx, agent.Issued.Handle, old); err != nil ||
-		status.Status != "idle" || !status.ObservedAt.Equal(*old.ObservedAt) {
+		status.Status != "unknown" || !status.ObservedAt.Equal(lostAt) {
 		t.Fatalf("old observation = %#v, %v", status, err)
 	}
 

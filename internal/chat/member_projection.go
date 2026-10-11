@@ -5,41 +5,42 @@ import (
 	"fmt"
 )
 
-func (hub *liveHub) currentStatus(memberID, sessionID string) *CurrentAgentStatus {
+func (hub *liveHub) memberActivity(member Member) *MemberActivity {
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
-	record := hub.statuses[memberID]
-	if record == nil || record.sessionID != sessionID {
+	return hub.memberActivityLocked(member)
+}
+
+func (hub *liveHub) memberActivityLocked(member Member) *MemberActivity {
+	if member.Kind != MemberAgent || member.Membership != MemberActive {
+		return nil
+	}
+	record := hub.statuses[member.ID]
+	if record == nil {
+		if member.Online {
+			return &MemberActivity{Status: "unknown"}
+		}
 		return nil
 	}
 	status := cloneCurrentAgentStatus(record.current)
-	return &status
+	return &MemberActivity{Status: status.Status, Reason: status.Reason, ObservedAt: status.ObservedAt,
+		Historical: !member.Online || record.sessionID != member.CurrentSessionID}
 }
 
 func (r *Repository) projectMemberLocked(ctx context.Context, database queryer, member *Member) error {
-	member.Status = "offline"
-	member.Reason = nil
-	member.ObservedAt = nil
+	member.Presence = "offline"
+	if member.Online {
+		member.Presence = "online"
+	}
+	member.Activity = r.live.memberActivity(*member)
 	member.DeliveryPaused = false
 	if member.Kind == MemberHuman {
-		if member.Online {
-			member.Status = "online"
-		}
 		return nil
 	}
 	member.ControlMode = "byoc"
 	if err := database.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM managed_delivery_fences WHERE member_id=? AND state='fenced'),
  coalesce((SELECT control_mode FROM agent_control_owners WHERE member_id=?),'byoc')`, member.ID, member.ID).Scan(&member.DeliveryPaused, &member.ControlMode); err != nil {
 		return fmt.Errorf("project member delivery state: %w", err)
-	}
-	if !member.Online {
-		return nil
-	}
-	member.Status = "unknown"
-	if status := r.live.currentStatus(member.ID, member.CurrentSessionID); status != nil {
-		member.Status = status.Status
-		member.Reason = cloneReason(status.Reason)
-		member.ObservedAt = status.ObservedAt
 	}
 	return nil
 }

@@ -78,7 +78,7 @@ func writeHumanMembers(writer io.Writer, value any) error {
 	items, _ := value.([]any)
 	for _, item := range items {
 		member, _ := item.(map[string]any)
-		if _, err := fmt.Fprintf(writer, "%v %v (%v) membership=%v status=%v paused=%v", member["id"], member["display_name"], member["kind"], member["membership"], member["status"], member["delivery_paused"]); err != nil {
+		if _, err := fmt.Fprintf(writer, "%v %v (%v) membership=%v presence=%v paused=%v", member["id"], member["display_name"], member["kind"], member["membership"], member["presence"], member["delivery_paused"]); err != nil {
 			return err
 		}
 		// Control mode applies to agents only; humans omit it.
@@ -87,8 +87,27 @@ func writeHumanMembers(writer io.Writer, value any) error {
 				return err
 			}
 		}
-		if reason, ok := member["reason"].(map[string]any); ok {
-			if _, err := fmt.Fprintf(writer, " reason=%v: %v", reason["code"], reason["summary"]); err != nil {
+		if activity, ok := member["activity"].(map[string]any); ok {
+			label := "activity"
+			if historical, _ := activity["historical"].(bool); historical {
+				label = "last_activity"
+			}
+			if _, err := fmt.Fprintf(writer, " %s=%v", label, activity["status"]); err != nil {
+				return err
+			}
+			if observed := activity["observed_at"]; observed != nil {
+				if _, err := fmt.Fprintf(writer, " observed_at=%v", observed); err != nil {
+					return err
+				}
+			}
+			if reason, ok := activity["reason"].(map[string]any); ok {
+				if _, err := fmt.Fprintf(writer, " reason=%v: %v", reason["code"], reason["summary"]); err != nil {
+					return err
+				}
+			}
+		}
+		if lastOnline := member["last_online_at"]; lastOnline != nil {
+			if _, err := fmt.Fprintf(writer, " last_online_at=%v", lastOnline); err != nil {
 				return err
 			}
 		}

@@ -48,20 +48,21 @@ func cloneReason(reason *Reason) *Reason {
 }
 func prepareAgentStatus(memberID string, request AgentStatusRequest, nowUTC time.Time, config LiveConfig) (preparedAgentStatus, error) {
 	switch request.Status {
-	case "idle", "busy", "unavailable", "unknown":
+	case "idle", "busy", "waiting", "unavailable", "unknown":
 	default:
 		return preparedAgentStatus{}, fmt.Errorf("%w: invalid agent status", ErrInvalidRequest)
 	}
 	request.Reason = cloneReason(request.Reason)
-	if err := validateReason(request.Reason, request.Status == "unavailable"); err != nil {
+	if err := validateReason(request.Reason, request.Status == "unavailable" || request.Status == "waiting"); err != nil {
 		return preparedAgentStatus{}, err
 	}
-	if (request.Status == "idle" || request.Status == "busy") && (request.ObservedAt == nil || request.ObservedAt.IsZero()) {
-		return preparedAgentStatus{}, fmt.Errorf("%w: idle or busy status requires evidence time", ErrInvalidRequest)
+	if (request.Status == "idle" || request.Status == "busy" || request.Status == "waiting") && (request.ObservedAt == nil || request.ObservedAt.IsZero()) {
+		return preparedAgentStatus{}, fmt.Errorf("%w: idle, busy or waiting status requires evidence time", ErrInvalidRequest)
 	}
 	// Decision: a published status is the last observed native state and
-	// stays current until the same session publishes again or goes offline;
-	// it does not expire with time. Serves: readers see the last observation
+	// stays current until a newer publication or evidence loss; offline
+	// members retain it as historical. It does not expire with time.
+	// Serves: readers see the last observation
 	// and its time instead of unknown. Evidence: most connectors publish only
 	// on native lifecycle events, so a time limit expired unchanged states.
 	// Alternatives: a TTL (arbitrary), re-stamping old observations (fake

@@ -135,7 +135,7 @@ func TestDeliveryFenceHTTPOperatorWithoutManagerAndCanonicalProjection(t *testin
 	assertContractSchema(t, "/components/schemas/Member", r.Body.Bytes())
 	var member memberDocument
 	decodeResponse(t, r, &member)
-	if !member.DeliveryPaused || member.Status != "idle" || member.Membership != "active" || member.ControlMode == nil || *member.ControlMode != "byoc" {
+	if !member.DeliveryPaused || member.Activity == nil || member.Activity.Status != "idle" || member.Membership != "active" || member.ControlMode == nil || *member.ControlMode != "byoc" {
 		t.Fatalf("member=%#v", member)
 	}
 	r = f.api.request(http.MethodPost, path+":release-deliveries", `{"expected_revision":1,"operation_token":"byoc-pause"}`, f.operator, nil)
