@@ -62,8 +62,8 @@ func (repository *ProjectRepository) reserveHold(ctx context.Context) (done func
 	return reservation.Done, nil
 }
 
-func (repository *ProjectRepository) authenticateWorkHoldService(ctx context.Context, credential session.Credential, serviceID string) (ServiceSession, error) {
-	authenticated, err := repository.AuthenticateService(ctx, credential)
+func (repository *ProjectRepository) authenticateWorkHoldService(ctx context.Context, credential session.Credential, serviceID string, finalizer bool) (ServiceSession, error) {
+	authenticated, _, err := repository.authenticateService(ctx, credential, finalizer, false)
 	if err != nil {
 		return ServiceSession{}, err
 	}
@@ -79,7 +79,7 @@ func (repository *ProjectRepository) PutWorkHold(ctx context.Context, credential
 	if !workHoldIDPattern.MatchString(holdID) {
 		return WorkHold{}, false, fmt.Errorf("%w: hold_id", ErrWorkHoldInvalid)
 	}
-	authenticated, err := repository.authenticateWorkHoldService(ctx, credential, serviceID)
+	authenticated, err := repository.authenticateWorkHoldService(ctx, credential, serviceID, false)
 	if err != nil {
 		return WorkHold{}, false, err
 	}
@@ -90,7 +90,7 @@ func (repository *ProjectRepository) PutWorkHold(ctx context.Context, credential
 	defer releaseHold()
 	var hold WorkHold
 	created := false
-	err = repository.withWorkHoldWrite(ctx, authenticated, func(tx *sql.Tx, now time.Time) error {
+	err = repository.withWorkHoldWrite(ctx, authenticated, false, func(tx *sql.Tx, now time.Time) error {
 		existing, found, err := readWorkHold(ctx, tx, serviceID, holdID)
 		if err != nil {
 			return err
@@ -119,12 +119,12 @@ func (repository *ProjectRepository) DeleteWorkHold(ctx context.Context, credent
 	if !workHoldIDPattern.MatchString(holdID) {
 		return WorkHold{}, fmt.Errorf("%w: hold_id", ErrWorkHoldInvalid)
 	}
-	authenticated, err := repository.authenticateWorkHoldService(ctx, credential, serviceID)
+	authenticated, err := repository.authenticateWorkHoldService(ctx, credential, serviceID, true)
 	if err != nil {
 		return WorkHold{}, err
 	}
 	var hold WorkHold
-	err = repository.withWorkHoldWrite(ctx, authenticated, func(tx *sql.Tx, now time.Time) error {
+	err = repository.withWorkHoldWrite(ctx, authenticated, true, func(tx *sql.Tx, now time.Time) error {
 		existing, found, err := readWorkHold(ctx, tx, serviceID, holdID)
 		if err != nil {
 			return err
@@ -168,7 +168,7 @@ func (repository *ProjectRepository) ListWorkHolds(ctx context.Context, credenti
 		}
 		after = string(decoded)
 	}
-	if _, err := repository.authenticateWorkHoldService(ctx, credential, serviceID); err != nil {
+	if _, err := repository.authenticateWorkHoldService(ctx, credential, serviceID, false); err != nil {
 		return WorkHoldPage{}, err
 	}
 	rows, err := repository.store.DB().QueryContext(ctx, `SELECT hold_id, created_at_us FROM service_work_holds
@@ -197,10 +197,10 @@ ORDER BY hold_id LIMIT ?`, serviceID, after, limit+1)
 	return page, nil
 }
 
-func (repository *ProjectRepository) withWorkHoldWrite(ctx context.Context, authenticated ServiceSession, operation func(*sql.Tx, time.Time) error) error {
+func (repository *ProjectRepository) withWorkHoldWrite(ctx context.Context, authenticated ServiceSession, finalizer bool, operation func(*sql.Tx, time.Time) error) error {
 	repository.mu.Lock()
 	defer repository.mu.Unlock()
-	if repository.draining {
+	if repository.draining && !finalizer {
 		return ErrEnablementDraining
 	}
 	now := repository.now().UTC()

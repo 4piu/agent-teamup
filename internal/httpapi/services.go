@@ -20,6 +20,7 @@ type ServiceDirectory interface {
 
 type ServiceAuthentication interface {
 	AuthenticateService(context.Context, session.Credential) (plugins.ServiceSession, error)
+	AuthenticateServiceFinalizer(context.Context, session.Credential) (plugins.ServiceSession, error)
 	LookupService(context.Context, session.Credential) (plugins.ServiceSession, error)
 	ServiceContext(context.Context, session.Credential) (plugins.ServiceContext, error)
 }

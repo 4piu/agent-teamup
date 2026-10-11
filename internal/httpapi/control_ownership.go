@@ -11,7 +11,7 @@ import (
 
 func (server *Server) inspectManagedControl(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
-	actor, _, ok := server.managedFenceActor(writer, request)
+	actor, _, ok := server.cleanupServiceActor(writer, request, false)
 	if !ok {
 		return
 	}
@@ -64,7 +64,7 @@ func (server *Server) claimManagedControl(writer http.ResponseWriter, request *h
 
 func (server *Server) releaseManagedControl(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Cache-Control", "no-store")
-	actor, _, ok := server.managedFenceActor(writer, request)
+	actor, _, ok := server.cleanupServiceActor(writer, request, false)
 	if !ok {
 		return
 	}

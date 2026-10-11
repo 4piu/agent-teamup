@@ -1,10 +1,61 @@
 package chat
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
 )
+
+func TestDismissalNativeDeletionRefusedAfterHistoricalReplay(t *testing.T) {
+	room := newRoomFixture(t)
+	agent, _ := attachManagedForDismissal(t, room, "delete-refusal")
+	message := simplifiedSend(t, room, agent.Member.ID, "unread-refusal", "normal", "")
+	request := dismissRequest(agent.Member, "new-true", true)
+	if _, err := room.repo.DismissMember(room.ctx, room.actor, request); !errors.Is(err, ErrNativeDeletionUnsupported) {
+		t.Fatalf("new true: %v", err)
+	}
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM members WHERE member_id=? AND status='active' AND revision=?", 1, agent.Member.ID, agent.Member.Revision)
+	assertString(t, room.store.DB(), "SELECT state FROM mailbox_entries WHERE message_id=?", EntryUnread, message.Message.ID)
+	for _, table := range []string{"member_dismissals", "member_control_requests", "control_outbox", "mailbox_notices"} {
+		assertCount(t, room.store.DB(), "SELECT count(*) FROM "+table, 0)
+	}
+	if _, err := room.sessions.Authenticate(agent.Issued.Handle); err != nil {
+		t.Fatalf("refusal revoked agent: %v", err)
+	}
+	// Seed the exact transaction the former policy permitted. Do not rewrite
+	// an existing immutable request or weaken the new-request policy for setup.
+	var historical DismissalOutcome
+	err := room.repo.withWrite(room.ctx, func(tx *sql.Tx) error {
+		var err error
+		revision := agent.Member.Revision
+		scope := actorScope(room.actor)
+		historical, _, err = room.repo.cutoffTx(room.ctx, tx, room.actor, agent.Member, "dismiss", scope, &revision, true)
+		if err != nil {
+			return err
+		}
+		fingerprint, err := controlFingerprint(scope, request.MemberID, "dismiss", true, request.ExpectedRevision)
+		if err != nil {
+			return err
+		}
+		return recordControlRequestTx(room.ctx, tx, scope, "dismiss", request.IdempotencyKey, fingerprint, request.MemberID, true, &historical, room.clock.Now().UnixMicro())
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, err := room.repo.DismissMember(room.ctx, room.actor, request)
+	if err != nil || !replay.Replayed || string(replay.Response) != string(historical.Response) {
+		t.Fatalf("historical true replay: %+v %v", replay, err)
+	}
+	request.DeleteNativeSession = false
+	if _, err := room.repo.DismissMember(room.ctx, room.actor, request); !errors.Is(err, ErrIdempotencyConflict) {
+		t.Fatalf("changed historical key: %v", err)
+	}
+	request.IdempotencyKey, request.DeleteNativeSession = "another-true", true
+	if _, err := room.repo.DismissMember(room.ctx, room.actor, request); !errors.Is(err, ErrNativeDeletionUnsupported) {
+		t.Fatalf("new true after dismissal: %v", err)
+	}
+}
 
 func dismissRequest(member Member, key string, deleteNative bool) DismissRequest {
 	return DismissRequest{MemberID: member.ID, ExpectedRevision: member.Revision, Confirm: true, DeleteNativeSession: deleteNative, IdempotencyKey: key}
@@ -110,16 +161,16 @@ func TestDismissalCutsOffEveryOldEffect(t *testing.T) {
 func TestDismissalWritesTheControlOutbox(t *testing.T) {
 	room := newRoomFixture(t)
 	managed, owner := attachManagedForDismissal(t, room, "outbox")
-	outcome, err := room.repo.DismissMember(room.ctx, room.actor, dismissRequest(managed.Member, "outbox", true))
+	outcome, err := room.repo.DismissMember(room.ctx, room.actor, dismissRequest(managed.Member, "outbox", false))
 	if err != nil || outcome.Cleanup != CleanupPending {
 		t.Fatalf("dismiss = %#v, %v", outcome, err)
 	}
 	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM control_outbox WHERE dismissal_id = ? AND binding_id = ? AND member_id = ?
-AND member_epoch_captured = 1 AND kind = 'remove' AND options_json = '{"delete_native_session":true}' AND consumed_at_us IS NULL`,
+AND member_epoch_captured = 1 AND kind = 'remove' AND options_json = '{"delete_native_session":false}' AND consumed_at_us IS NULL`,
 		1, outcome.DismissalID, owner.BindingID, managed.Member.ID)
 	record, err := room.repo.GetDismissal(room.ctx, managed.Member.ID)
 	if err != nil || record.Cleanup != CleanupPending || len(record.Controls) != 1 || record.Controls[0].BindingID != owner.BindingID ||
-		record.Kind != "dismiss" || record.DeleteNativeSession == nil || !*record.DeleteNativeSession ||
+		record.Kind != "dismiss" || record.DeleteNativeSession == nil || *record.DeleteNativeSession ||
 		record.DeliveryDisposition != "entries_closed" || record.NoticeDisposition != "created" {
 		t.Fatalf("dismissal record = %#v, %v", record, err)
 	}
@@ -165,9 +216,9 @@ func TestDismissalReplayIsExactAndOptionsAreNotUpgraded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	upgrade, err := room.repo.DismissMember(room.ctx, room.actor, dismissRequest(current, "k2", true))
-	if err != nil || upgrade.Result != DismissalOptionNotApplied || upgrade.DismissalID != first.DismissalID {
-		t.Fatalf("option upgrade = %#v, %v", upgrade, err)
+	_, err = room.repo.DismissMember(room.ctx, room.actor, dismissRequest(current, "k2", true))
+	if !errors.Is(err, ErrNativeDeletionUnsupported) {
+		t.Fatalf("new deletion request = %v", err)
 	}
 	same, err := room.repo.DismissMember(room.ctx, room.actor, dismissRequest(current, "k3", false))
 	if err != nil || same.Result != DismissalAlreadyDismissed {

@@ -123,21 +123,19 @@ function MemberAdministration({member, owner, disabled, perform, controller}: {m
  */
 function DismissControl({member, disabled, perform, controller}: {member: Member; disabled: boolean; perform: (action: () => Promise<void>) => Promise<boolean>; controller: RoomController}) {
   const [request, setRequest] = useState<{revision: number; key: string} | null>(null);
-  const [deleteNative, setDeleteNative] = useState(false);
   const [submitted, setSubmitted] = useState<DismissBody | null>(null);
   if (!request) {
-    return <button className="danger" disabled={disabled} type="button" onClick={() => { setDeleteNative(false); setSubmitted(null); setRequest({revision: member.revision, key: `webui-dismiss-${crypto.randomUUID()}`}); }}>Dismiss from room…</button>;
+    return <button className="danger" disabled={disabled} type="button" onClick={() => { setSubmitted(null); setRequest({revision: member.revision, key: `webui-dismiss-${crypto.randomUUID()}`}); }}>Dismiss from room…</button>;
   }
   const submit = () => {
-    const body = dismissalRequest(submitted, request.revision, request.key, deleteNative);
+    const body = dismissalRequest(submitted, request.revision, request.key);
     setSubmitted(body);
     void perform(() => controller.dismissMember(member.id, body));
   };
   return <div className="notice warning" role="dialog" aria-label={`Dismiss ${member.display_name}`}>
     <p>Dismiss {member.display_name}? Dismissal is final: its sessions end, messages still queued for it are resolved, and its managed worker is queued for cleanup. A dismissed member never returns; if the room allows rejoin, a fresh join creates a new member.</p>
-    <label><input type="checkbox" checked={submitted ? submitted.options.delete_native_session : deleteNative} disabled={disabled || submitted !== null} onChange={(event) => setDeleteNative(event.target.checked)} /> Also delete the native session</label>
-    {(submitted ? submitted.options.delete_native_session : deleteNative) && <p><strong>Deleting the native session cannot be undone.</strong></p>}
-    {submitted && <p>Retrying repeats this exact request. To change the options, cancel and start a new dismissal.</p>}
+    <p>The native conversation is retained; deletion is not supported.</p>
+    {submitted && <p>Retrying repeats this exact request.</p>}
     <button className="danger" disabled={disabled} type="button" onClick={submit}>{submitted ? "Retry dismissal" : "Dismiss permanently"}</button>
     <button disabled={disabled} type="button" onClick={() => { setSubmitted(null); setRequest(null); }}>Cancel</button>
   </div>;
@@ -151,7 +149,7 @@ function DismissedStatus({member, controller}: {member: Member; controller: Room
     return () => { current = false; };
   }, [controller, member.id, member.revision]);
   const cleanup = record?.cleanup.state;
-  return <p>Dismissed{cleanup === "pending" ? "; cleaning up its managed worker…" : cleanup === "none" ? "; nothing to clean up." : cleanup === "not_recorded" ? "; dismissed before cleanup was recorded." : "."} A dismissed member never returns.</p>;
+  return <p>Dismissed{cleanup === "pending" ? "; cleaning up its managed worker…" : cleanup === "proved" ? "; managed worker cleanup proved." : cleanup === "partial" ? "; managed worker cleanup proved; requested native deletion was unsupported." : cleanup === "none" ? "; nothing to clean up." : cleanup === "not_recorded" ? "; dismissed before cleanup was recorded." : "."} A dismissed member never returns.</p>;
 }
 
 function sameIDs(left: string[], right: string[]): boolean {

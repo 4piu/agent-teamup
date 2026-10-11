@@ -32,6 +32,10 @@ func (auth *fixtureServiceAuthentication) AuthenticateService(_ context.Context,
 	return auth.project(snapshot)
 }
 
+func (auth *fixtureServiceAuthentication) AuthenticateServiceFinalizer(ctx context.Context, credential session.Credential) (plugins.ServiceSession, error) {
+	return auth.AuthenticateService(ctx, credential)
+}
+
 func (auth *fixtureServiceAuthentication) LookupService(_ context.Context, credential session.Credential) (plugins.ServiceSession, error) {
 	snapshot, err := auth.manager.Lookup(credential)
 	if err != nil {

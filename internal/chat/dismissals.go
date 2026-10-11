@@ -121,6 +121,9 @@ func (r *Repository) DismissMember(ctx context.Context, actor Actor, request Dis
 			outcome = replayed
 			return err
 		}
+		if request.DeleteNativeSession {
+			return ErrNativeDeletionUnsupported
+		}
 		member, err := getMemberTx(ctx, tx, request.MemberID, "")
 		if err != nil {
 			return err
@@ -141,6 +144,9 @@ func (r *Repository) DismissMember(ctx context.Context, actor Actor, request Dis
 			outcome, revoked, err = r.cutoffTx(ctx, tx, actor, member, "dismiss", scope, &revision, request.DeleteNativeSession)
 		}
 		if err != nil {
+			return err
+		}
+		if err := r.projectMemberLocked(ctx, tx, &outcome.Member); err != nil {
 			return err
 		}
 		return recordControlRequestTx(ctx, tx, scope, "dismiss", request.IdempotencyKey, fingerprint, request.MemberID,
@@ -187,6 +193,9 @@ func (r *Repository) LeaveRoom(ctx context.Context, actor Actor, idempotencyKey 
 		}
 		outcome, revoked, err = r.cutoffTx(ctx, tx, actor, member, "leave", scope, nil, false)
 		if err != nil {
+			return err
+		}
+		if err := r.projectMemberLocked(ctx, tx, &outcome.Member); err != nil {
 			return err
 		}
 		return recordControlRequestTx(ctx, tx, scope, "leave", idempotencyKey, fingerprint, member.ID, false, &outcome, r.now().UnixMicro())
@@ -267,8 +276,8 @@ result_code, dismissal_id, response_json, created_at_us
 }
 
 // existingDismissalOutcomeTx reports a distinct new request against a member
-// that is already dismissed. Options are reported as recorded; a different
-// delete option is not applied (upgrades arrive in P3).
+// that is already dismissed. Options are reported as recorded; a historical
+// delete option is never upgraded or applied by a new request.
 func existingDismissalOutcomeTx(ctx context.Context, tx *sql.Tx, member Member, deleteNative bool) (DismissalOutcome, error) {
 	record, err := loadDismissalTx(ctx, tx, member.ID)
 	if err != nil {

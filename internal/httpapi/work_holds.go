@@ -36,7 +36,11 @@ func newWorkHoldDocument(hold plugins.WorkHold) workHoldDocument {
 
 func (server *Server) workHoldCredential(writer http.ResponseWriter, request *http.Request, query bool) (session.Credential, bool) {
 	writer.Header().Set("Cache-Control", "no-store")
-	if !server.requireReady(writer) {
+	ready := server.requireReady
+	if request.Method == http.MethodDelete {
+		ready = server.requireCleanupReady
+	}
+	if !ready(writer) {
 		return "", false
 	}
 	if !query && request.URL.RawQuery != "" {

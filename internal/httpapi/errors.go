@@ -79,6 +79,18 @@ func invalidRequest(err error) apiError {
 
 func mapError(err error) apiError {
 	switch {
+	case errors.Is(err, chat.ErrBindingRetired):
+		return apiError{Status: http.StatusConflict, Code: "binding_retired", Message: err.Error()}
+	case errors.Is(err, chat.ErrCleanupHoldRequired):
+		return apiError{Status: http.StatusConflict, Code: "cleanup_hold_required", Message: err.Error()}
+	case errors.Is(err, chat.ErrControlNotConsumed):
+		return apiError{Status: http.StatusConflict, Code: "control_not_consumed", Message: err.Error()}
+	case errors.Is(err, chat.ErrBindingNotRetired):
+		return apiError{Status: http.StatusConflict, Code: "binding_not_retired", Message: err.Error()}
+	case errors.Is(err, chat.ErrControlResultConflict):
+		return apiError{Status: http.StatusConflict, Code: "control_result_conflict", Message: err.Error()}
+	case errors.Is(err, chat.ErrNativeDeletionUnsupported):
+		return apiError{Status: http.StatusBadRequest, Code: "native_deletion_unsupported", Message: "native conversation deletion is not supported; remove retains it"}
 	case errors.Is(err, chat.ErrServerStopping):
 		return apiError{Status: http.StatusServiceUnavailable, Code: "server_stopping", Message: "server is stopping"}
 	case errors.Is(err, chat.ErrInvalidRequest):

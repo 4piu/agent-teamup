@@ -31,13 +31,12 @@ describe("room administration", () => {
 
 describe("dismissal requests", () => {
   it("freeze the whole request at the first submission", () => {
-    const first = dismissalRequest(null, 3, "webui-dismiss-k", false);
+    const first = dismissalRequest(null, 3, "webui-dismiss-k");
     expect(first).toEqual({expected_revision: 3, confirm: true, options: {delete_native_session: false}, idempotency_key: "webui-dismiss-k"});
-    // A lost response is retried: even if the option changed in between and the
-    // member's revision moved, the identical request is sent under that key.
-    const retry = dismissalRequest(first, 4, "webui-dismiss-k", true);
+    // A lost response is retried even if the member's revision moved.
+    const retry = dismissalRequest(first, 4, "webui-dismiss-k");
     expect(retry).toEqual(first);
-    // Changing options needs a new dialog: a new key and the current revision.
-    expect(dismissalRequest(null, 4, "webui-dismiss-other", true)).toEqual({expected_revision: 4, confirm: true, options: {delete_native_session: true}, idempotency_key: "webui-dismiss-other"});
+    // New dialogs always retain the conversation.
+    expect(dismissalRequest(null, 4, "webui-dismiss-other")).toEqual({expected_revision: 4, confirm: true, options: {delete_native_session: false}, idempotency_key: "webui-dismiss-other"});
   });
 });

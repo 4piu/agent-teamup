@@ -27,7 +27,7 @@ export interface Dismissal {
   kind: "dismiss" | "leave" | "legacy";
   created_at: string;
   options: {delete_native_session: boolean} | null;
-  cleanup: {state: "pending" | "none" | "not_recorded"};
+  cleanup: {state: "pending" | "proved" | "partial" | "none" | "not_recorded"};
 }
 
 export interface DismissBody {

@@ -14,6 +14,25 @@ async function expectAccessible(page: Page) {
 
 test.beforeEach(async ({request}) => { await request.post("http://127.0.0.1:4179/test/reset"); });
 
+test("room dismissal retains the native conversation and offers no deletion", async ({page, request}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
+  const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
+  const worker = {id: "mem_dismiss", kind: "agent", display_name: "Dismiss worker", membership: "active", authority_epoch: 1,
+    status: "idle", delivery_paused: false, reason: null, observed_at: null, last_online_at: null, control_mode: "managed", revision: 1,
+    created_at: "2026-10-11T12:00:00Z", updated_at: "2026-10-11T12:00:00Z"};
+  await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, members: [...original.members, worker]}});
+  await loadRoom(page);
+  await page.getByRole("button", {name: "Room admin"}).click();
+  const card = page.locator("details.admin-card").filter({hasText: "Dismiss worker · agent"});
+  await card.locator("summary").click();
+  await card.getByRole("button", {name: "Dismiss from room…"}).click();
+  const dialog = page.getByRole("dialog", {name: "Dismiss Dismiss worker", exact: true});
+  await expect(dialog.getByText("The native conversation is retained; deletion is not supported.")).toBeVisible();
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await expect(dialog.getByRole("button", {name: "Dismiss permanently"})).toBeVisible();
+  await dialog.getByRole("button", {name: "Cancel"}).click();
+});
+
 test("proxy response loss after admission keeps the exact browser send", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   await loadRoom(page);

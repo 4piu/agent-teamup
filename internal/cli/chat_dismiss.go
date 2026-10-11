@@ -16,12 +16,8 @@ import (
 // request. A retry must repeat all of it: the revision is part of the
 // request's fingerprint, and the first dismissal changes the member's
 // revision, so a retry that refreshed it would conflict.
-func dismissInvocation(memberID string, revision int64, deleteNative bool, key string) string {
-	native := ""
-	if deleteNative {
-		native = " --delete-native-session"
-	}
-	return fmt.Sprintf("teamup chat dismiss %s --yes%s --expected-revision %d --idempotency-key %s", memberID, native, revision, key)
+func dismissInvocation(memberID string, revision int64, key string) string {
+	return fmt.Sprintf("teamup chat dismiss %s --yes --expected-revision %d --idempotency-key %s", memberID, revision, key)
 }
 
 // dismiss finally dismisses a member. A first run reads the current revision;
@@ -56,14 +52,13 @@ func (client *chatAPIClient) dismiss(ctx context.Context, options chatOptions, s
 			return nil, err
 		}
 	}
-	deleteNative := one(options, "delete-native-session") != ""
-	invocation := dismissInvocation(memberID, revision, deleteNative, key)
+	invocation := dismissInvocation(memberID, revision, key)
 	if _, err := fmt.Fprintf(retry, "To retry this exact request: %s\n", invocation); err != nil {
 		return nil, err
 	}
 	body, err := json.Marshal(map[string]any{
 		"expected_revision": revision, "confirm": true,
-		"options": map[string]bool{"delete_native_session": deleteNative}, "idempotency_key": key,
+		"options": map[string]bool{"delete_native_session": false}, "idempotency_key": key,
 	})
 	if err != nil {
 		return nil, err

@@ -101,6 +101,33 @@ func TestWorkHoldOpenReleaseTombstone(t *testing.T) {
 	}
 }
 
+func TestWorkHoldReleaseAuthenticatesAndWritesDuringDrain(t *testing.T) {
+	fixture, _, bootstrap := newServiceCommandFixture(t)
+	ctx := context.Background()
+	repository, handle, service := fixture.repository, bootstrap.Issued.Handle, bootstrap.ServiceID
+	if _, _, err := repository.PutWorkHold(ctx, handle, service, "launch:draining"); err != nil {
+		t.Fatal(err)
+	}
+	repository.BeginDrain()
+	if _, err := repository.AuthenticateService(ctx, handle); !errors.Is(err, ErrEnablementDraining) {
+		t.Fatalf("ordinary authentication during drain: %v", err)
+	}
+	if _, err := repository.AuthenticateServiceFinalizer(ctx, handle); err != nil {
+		t.Fatalf("finalizer authentication during drain: %v", err)
+	}
+	if _, _, err := repository.PutWorkHold(ctx, handle, service, "launch:new"); !errors.Is(err, ErrEnablementDraining) {
+		t.Fatalf("new hold during drain: %v", err)
+	}
+	for _, id := range []string{"launch:draining", "launch:draining", "probe:late"} {
+		if hold, err := repository.DeleteWorkHold(ctx, handle, service, id); err != nil || hold.ReleasedAt == nil {
+			t.Fatalf("release/tombstone %s: %+v %v", id, hold, err)
+		}
+	}
+	if _, err := repository.DeleteWorkHold(ctx, handle, "svc_foreign", "probe:late"); !errors.Is(err, ErrEnablementForbidden) {
+		t.Fatalf("drain bypassed service fence: %v", err)
+	}
+}
+
 func TestWorkHoldRejectsOtherServiceAndBadInput(t *testing.T) {
 	fixture, _, bootstrap := newServiceCommandFixture(t)
 	ctx := context.Background()

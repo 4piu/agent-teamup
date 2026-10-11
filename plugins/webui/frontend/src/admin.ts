@@ -54,6 +54,6 @@ export const adminBodies = {
  * exactly, so a lost response can be retried and the room returns the recorded
  * result. Changing options needs a new dialog, which takes a new key.
  */
-export function dismissalRequest(frozen: DismissBody | null, revision: number, key: string, deleteNative: boolean): DismissBody {
-  return frozen ?? {expected_revision: revision, confirm: true, options: {delete_native_session: deleteNative}, idempotency_key: key};
+export function dismissalRequest(frozen: DismissBody | null, revision: number, key: string): DismissBody {
+  return frozen ?? {expected_revision: revision, confirm: true, options: {delete_native_session: false}, idempotency_key: key};
 }

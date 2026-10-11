@@ -117,7 +117,7 @@ func parseChat(args []string) (chatOptions, error) {
 			continue
 		}
 		name := strings.TrimPrefix(argument, "--")
-		if name == "yes" || name == "delete-native-session" || name == "summary" {
+		if name == "yes" || name == "summary" {
 			result.values[name] = append(result.values[name], "true")
 			continue
 		}
@@ -226,9 +226,9 @@ func validateChatOptions(options chatOptions) error {
 		}
 	case "dismiss":
 		if len(options.args) != 1 {
-			return errors.New("usage: teamup chat dismiss MEMBER --yes [--delete-native-session] [--expected-revision N] [--idempotency-key KEY] [--json]")
+			return errors.New("usage: teamup chat dismiss MEMBER --yes [--expected-revision N] [--idempotency-key KEY] [--json]")
 		}
-		if err := allowed("yes", "delete-native-session", "expected-revision", "idempotency-key"); err != nil {
+		if err := allowed("yes", "expected-revision", "idempotency-key"); err != nil {
 			return err
 		}
 		if one(options, "yes") == "" {

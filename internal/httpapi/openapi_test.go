@@ -57,11 +57,15 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		t.Fatal(err)
 	}
 	expected := map[string][]string{
-		"/v1/managed/control-owners:inspect": {"post"},
-		"/v1/managed/control-owners:claim":   {"post"},
-		"/v1/managed/control-owners:release": {"post"},
-		"/v1/managed/bindings:register":      {"post"},
-		"/v1/sessions/operator":              {"post"}, "/v1/sessions/agent": {"post"}, "/v1/sessions/agent:join": {"post"},
+		"/v1/service-controls":                            {"get"},
+		"/v1/service-controls/{control_id}:consume":       {"post"},
+		"/v1/service-controls/{control_id}:report-result": {"post"},
+		"/v1/service-bindings/{binding_id}:retire":        {"post"},
+		"/v1/managed/control-owners:inspect":              {"post"},
+		"/v1/managed/control-owners:claim":                {"post"},
+		"/v1/managed/control-owners:release":              {"post"},
+		"/v1/managed/bindings:register":                   {"post"},
+		"/v1/sessions/operator":                           {"post"}, "/v1/sessions/agent": {"post"}, "/v1/sessions/agent:join": {"post"},
 		"/v1/session:heartbeat": {"post"}, "/v1/session": {"delete"}, "/v1/session:leave": {"post"}, "/v1/members/{member_id}/dismissal": {"get"}, "/v1/room/settings": {"get", "patch"},
 		"/v1/members": {"get"}, "/v1/members/{member_id}": {"get", "patch"},
 		"/v1/members/{member_id}:dismiss":                {"post"},
@@ -146,6 +150,8 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"ServiceCommand", "ServiceCommandSubmitRequest", "ServiceCommandResponse",
 		"ServiceCommandAdmissionResponse", "ServiceCommandPage",
 		"ManagedDeliveryFence", "ManagedFenceResponse", "WorkHold", "WorkHoldPage",
+		"ServiceControlOptions", "ServiceControl", "ServiceControlPage", "ServiceControlConsumed",
+		"CleanupNativeSession", "CleanupCreators", "ServiceControlSummary", "ServiceControlReported", "BindingRetirement", "BindingRetirementResult",
 	} {
 		schema, ok := schemas[name].(map[string]any)
 		if !ok || schema["additionalProperties"] != false {
@@ -200,6 +206,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"plugin_unavailable", "plugin_incompatible", "service_unavailable",
 		"rate_limited", "content_too_large", "server_stopping", "internal_error", "storage_unavailable",
 		"not_admitted_draining", "hold_released",
+		"cleanup_hold_required", "control_not_consumed", "binding_not_retired", "binding_retired", "control_result_conflict", "native_deletion_unsupported",
 	} {
 		if !errorCodes[code] {
 			t.Errorf("Error.code enum is missing HTTP literal %s", code)

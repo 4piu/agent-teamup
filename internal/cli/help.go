@@ -29,7 +29,7 @@ Message options:
   --idempotency-key KEY
 
 Send returns once the message is stored: it lands unread in each recipient's mailbox, and connected agents are woken to read it. It never waits for reading, task completion or a reply. A priority message wakes them with a priority hint. If the response is lost, retry the identical command with the printed --idempotency-key.`},
-	"dismiss":  {"teamup chat dismiss MEMBER --yes [--delete-native-session] [--expected-revision N] [--idempotency-key KEY] [--json]", "Finally dismiss an agent member: its sessions end, its unread mail is closed, and its managed worker is queued for cleanup. A dismissed member never returns; a rejoin, when the room allows it, is a new member. The full command to retry is printed before the request is sent."},
+	"dismiss":  {"teamup chat dismiss MEMBER --yes [--expected-revision N] [--idempotency-key KEY] [--json]", "Finally dismiss an agent member: its sessions end, its unread mail is closed, and its managed worker is queued for cleanup. The native conversation is retained. A dismissed member never returns; a rejoin, when the room allows it, is a new member. The full command to retry is printed before the request is sent."},
 	"settings": {"teamup chat settings [--allow-dismissed-rejoin on|off] [--json]", "Show the room settings, or change whether a dismissed conversation may join again. A rejoin always creates a new member that inherits nothing; turning it off never affects members already admitted. Operator only."},
 	"watch":    {"teamup chat watch [--after N] [--json]", "Follow the room's resumable live event stream until interrupted."},
 }

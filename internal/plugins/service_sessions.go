@@ -254,6 +254,13 @@ func (repository *ProjectRepository) AuthenticateService(
 	return service, err
 }
 
+// AuthenticateServiceFinalizer renews a current enabled service during drain
+// without authorizing any new work. Finalizer transactions recheck its fence.
+func (repository *ProjectRepository) AuthenticateServiceFinalizer(ctx context.Context, credential session.Credential) (ServiceSession, error) {
+	service, _, err := repository.authenticateService(ctx, credential, true, false)
+	return service, err
+}
+
 // ServiceContext authenticates and renews the current enabled service
 // generation, then reads its cumulative intentional-stop count in the same
 // repository transaction. Retained service-session rows are the sole source;

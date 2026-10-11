@@ -15,6 +15,7 @@ func TestChatDismissPrintsTheReproducibleRetryBeforeSending(t *testing.T) {
 		{"dismiss", "mem_x"},
 		{"dismiss", "--yes"},
 		{"dismiss", "mem_x", "--yes", "--idempotency-key", "bad key"},
+		{"dismiss", "mem_x", "--yes", "--delete-native-session"},
 	} {
 		if _, err := parseChat(invalid); err == nil {
 			t.Fatalf("invalid arguments accepted: %v", invalid)
@@ -43,19 +44,19 @@ func TestChatDismissPrintsTheReproducibleRetryBeforeSending(t *testing.T) {
 		return chatTestResponse(`{"result":"dismissed","replayed":true,"dismissal_id":"dsm_x","member":{"id":"mem_x","membership":"dismissed"},"cleanup":{"state":"pending"}}`), nil
 	})}}
 
-	first, _ := parseChat([]string{"dismiss", "mem_x", "--yes", "--delete-native-session", "--idempotency-key", "dismiss-k"})
+	first, _ := parseChat([]string{"dismiss", "mem_x", "--yes", "--idempotency-key", "dismiss-k"})
 	_, err := client.dismiss(context.Background(), first, chatSession{Handle: "private"}, &retry)
-	if err == nil || !strings.Contains(err.Error(), "teamup chat dismiss mem_x --yes --delete-native-session --expected-revision 7 --idempotency-key dismiss-k") {
+	if err == nil || !strings.Contains(err.Error(), "teamup chat dismiss mem_x --yes --expected-revision 7 --idempotency-key dismiss-k") {
 		t.Fatalf("lost response error = %v", err)
 	}
 
 	// The retry passes the printed revision: no GET, and the identical body.
-	retried, _ := parseChat([]string{"dismiss", "mem_x", "--yes", "--delete-native-session", "--expected-revision", "7", "--idempotency-key", "dismiss-k"})
+	retried, _ := parseChat([]string{"dismiss", "mem_x", "--yes", "--expected-revision", "7", "--idempotency-key", "dismiss-k"})
 	result, err := client.dismiss(context.Background(), retried, chatSession{Handle: "private"}, &retry)
 	if err != nil || posts != 2 || bodies[0] != bodies[1] {
 		t.Fatalf("retry posts=%d bodies=%q err=%v", posts, bodies, err)
 	}
-	if !strings.Contains(bodies[0], `"expected_revision":7`) || !strings.Contains(bodies[0], `"delete_native_session":true`) || !strings.Contains(bodies[0], `"confirm":true`) {
+	if !strings.Contains(bodies[0], `"expected_revision":7`) || !strings.Contains(bodies[0], `"delete_native_session":false`) || !strings.Contains(bodies[0], `"confirm":true`) {
 		t.Fatalf("dismiss body=%s", bodies[0])
 	}
 	var human bytes.Buffer
