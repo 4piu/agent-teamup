@@ -93,7 +93,6 @@ func TestR7ASessionManagerSpawnReleaseAndExactAcquire(t *testing.T) {
 		"PATH="+fixtureBin+":"+os.Getenv("PATH"),
 	)
 	project := harness.project(t, "managed-codex")
-	setSendWait(t, project, 2000)
 	harness.run(t, project, "server", "up", "-d")
 	harness.installBundle(t, project, manifestPath)
 	configPath := filepath.Join(pluginDirectory, "config.json")

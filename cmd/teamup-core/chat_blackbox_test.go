@@ -22,7 +22,6 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	}
 	harness := newRuntimeHarness(t)
 	project := harness.newProject(t, "chat-cli")
-	externalSetSendWait(t, project, 120)
 	harness.deferDown(t, project)
 
 	usage := harness.command(project, nil, "chat", "send", "--json", "--channel", "missing-recipients")

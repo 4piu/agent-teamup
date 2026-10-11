@@ -187,7 +187,6 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	}
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "copilot-identities")
-	externalSetSendWait(t, projectPath, 120)
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
 	harness.mustRun(t, projectPath, "server", "up", "-d")
@@ -359,7 +358,6 @@ func TestCopilotBridgeNativeEnqueueDeliveryBlackBox(t *testing.T) {
 	}
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "copilot-native-delivery")
-	externalSetSendWait(t, projectPath, 120)
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
 	harness.mustRun(t, projectPath, "server", "up", "-d")
@@ -472,7 +470,6 @@ func TestCopilotBridgeDeliveryLifecycleReconciliationBlackBox(t *testing.T) {
 	}
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "copilot-delivery-reconciliation")
-	externalSetSendWait(t, projectPath, 120)
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
 	harness.mustRun(t, projectPath, "server", "up", "-d")
@@ -675,7 +672,6 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 	}
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "copilot-generated-composition")
-	externalSetSendWait(t, projectPath, 120)
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
 	harness.mustRun(t, projectPath, "server", "up", "-d")

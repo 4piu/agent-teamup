@@ -149,20 +149,6 @@ func (harness *conformanceHarness) project(t *testing.T, name string) string {
 	if output, err := install.CombinedOutput(); err != nil {
 		t.Fatalf("install project executable: %v\n%s", err, output)
 	}
-	configPath := filepath.Join(project, ".teamup", "config.json")
-	configData, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config := decodeObject(t, configData)
-	config["send_wait_timeout_ms"] = 120
-	configData, err = json.Marshal(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(configPath, configData, 0600); err != nil {
-		t.Fatal(err)
-	}
 	t.Cleanup(func() {
 		command := exec.Command(harness.executableFor(project), "server", "down", "--force")
 		command.Dir, command.Env = project, harness.env
@@ -431,24 +417,6 @@ func (process *fixtureProcess) waitGate(requestID, subject, gate, deliveryID str
 	}
 }
 
-func setSendWait(t *testing.T, project string, milliseconds int) {
-	t.Helper()
-	path := filepath.Join(project, ".teamup", "config.json")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	value := decodeObject(t, data)
-	value["send_wait_timeout_ms"] = milliseconds
-	data, err = json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func (process *fixtureProcess) kill() {
 	process.t.Helper()
 	select {
@@ -695,7 +663,6 @@ func TestFixtureConnectorCrashRaceMatrix(t *testing.T) {
 
 	t.Run("competing starts authorize one effect", func(t *testing.T) {
 		project := harness.project(t, "competing-starts")
-		setSendWait(t, project, 2000)
 		fixture := harness.startFixture(t, project, filepath.Join(harness.root, "starts-ledger"))
 		memberID := attachAndPublish(t, fixture, "alpha", "start", "queue")
 		fixture.request(map[string]any{"request_id": "pause", "subject": "alpha", "command": "pause", "gate": "before_start"})

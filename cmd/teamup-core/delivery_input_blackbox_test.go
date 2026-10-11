@@ -6,32 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
-
-func externalSetSendWait(t *testing.T, project string, milliseconds int) {
-	t.Helper()
-	path := filepath.Join(project, ".teamup", "config.json")
-	body, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var config map[string]any
-	if err = json.Unmarshal(body, &config); err != nil {
-		t.Fatal(err)
-	}
-	config["send_wait_timeout_ms"] = milliseconds
-	body, err = json.Marshal(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(path, body, 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
 
 // The fixture captures a deferred whole input, not an independently started
 // delivery row. Tests complete that same captured input with exact evidence.

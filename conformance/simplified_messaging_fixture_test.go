@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -24,20 +23,6 @@ type simplifiedFixtureRoom struct {
 func newSimplifiedFixtureRoom(t *testing.T, harness *conformanceHarness, name string) *simplifiedFixtureRoom {
 	t.Helper()
 	project := harness.project(t, name)
-	config := filepath.Join(project, ".teamup", "config.json")
-	data, err := os.ReadFile(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	value := decodeObject(t, data)
-	value["send_wait_timeout_ms"] = 120
-	data, err = json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(config, data, 0600); err != nil {
-		t.Fatal(err)
-	}
 	api := harness.api(t, project)
 	api.client.Timeout = 3 * time.Second
 	status, operator := api.request(http.MethodPost, "/v1/sessions/operator", map[string]any{"attach_human": true}, "")
