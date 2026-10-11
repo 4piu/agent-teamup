@@ -30,6 +30,8 @@ type fakeHolds struct {
 	onOpen func(string)
 	// failList models a server drain, which refuses hold listing.
 	failList error
+	// failRelease fails the next release calls while it is non-zero.
+	failRelease int
 }
 
 func newFakeHolds() *fakeHolds {
@@ -58,6 +60,10 @@ func (f *fakeHolds) ReleaseWorkHold(_ context.Context, id string) (teamup.WorkHo
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.events = append(f.events, "release "+id)
+	if f.failRelease > 0 {
+		f.failRelease--
+		return teamup.WorkHold{}, errors.New("release response lost")
+	}
 	delete(f.open, id)
 	f.released[id] = true
 	now := time.Now()

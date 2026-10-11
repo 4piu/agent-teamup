@@ -124,16 +124,18 @@ ALTER TABLE worker_launch_attempts RENAME COLUMN owner_hash TO owner_nonce;`
 // refuses any later reserve, launch or registration of a removed binding;
 // it has no foreign key, because a control can name a binding this store
 // never finished creating. pending_reason says why an open control cannot
-// advance yet, so no hold is kept without a recorded reason.
+// advance yet, so no hold is kept without a recorded reason. reported means
+// the result is final and only the exact hold release remains; released
+// closes the control.
 const upgradeV13 = `CREATE TABLE binding_controls (
  control_id TEXT PRIMARY KEY, binding_id TEXT NOT NULL,
  source TEXT NOT NULL CHECK(source IN ('dismissal','operator')),
  options_json TEXT NOT NULL, received_at TEXT NOT NULL,
  core_retired INTEGER NOT NULL DEFAULT 0 CHECK(core_retired IN (0,1)),
- state TEXT NOT NULL CHECK(state IN ('pending','proved','reported')),
+ state TEXT NOT NULL CHECK(state IN ('pending','proved','reported','released')),
  result_json TEXT, pending_reason TEXT, updated_at TEXT NOT NULL,
  CHECK(state = 'pending' OR (core_retired = 1 AND result_json IS NOT NULL)));
-CREATE INDEX binding_controls_open ON binding_controls(binding_id) WHERE state != 'reported';
+CREATE INDEX binding_controls_open ON binding_controls(binding_id) WHERE state != 'released';
 CREATE TABLE binding_tombstones (binding_id TEXT PRIMARY KEY, removed_at TEXT NOT NULL);`
 
 type migrationQuery interface {

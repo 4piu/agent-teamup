@@ -18,7 +18,7 @@ type BindingControl struct {
 	ControlID, BindingID, Source string
 	Options                      json.RawMessage
 	CoreRetired                  bool
-	State                        string // pending, proved or reported
+	State                        string // pending, proved, reported or released
 	Result                       json.RawMessage
 	// PendingReason says why a pending control cannot advance yet.
 	PendingReason         string
@@ -184,7 +184,7 @@ func (s *Store) RecordRemovalPending(ctx context.Context, controlID, reason stri
 	if reason != "" {
 		value = reason
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE binding_controls SET pending_reason=?,updated_at=? WHERE control_id=? AND state!='reported' AND pending_reason IS NOT ?`,
+	_, err := s.db.ExecContext(ctx, `UPDATE binding_controls SET pending_reason=?,updated_at=? WHERE control_id=? AND state!='released' AND pending_reason IS NOT ?`,
 		value, time.Now().UTC().Format(time.RFC3339Nano), controlID, value)
 	return err
 }
@@ -202,9 +202,23 @@ func (s *Store) MarkControlReported(ctx context.Context, controlID string) error
 	return nil
 }
 
-// OpenBindingControls lists controls not yet reported, oldest first.
+// MarkControlReleased closes a reported control once the core acknowledged
+// the exact release of its hold.
+func (s *Store) MarkControlReleased(ctx context.Context, controlID string) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE binding_controls SET state='released',pending_reason=NULL,updated_at=? WHERE control_id=? AND state IN ('reported','released')`,
+		time.Now().UTC().Format(time.RFC3339Nano), controlID)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return ErrUnsafeState
+	}
+	return nil
+}
+
+// OpenBindingControls lists controls not yet released, oldest first.
 func (s *Store) OpenBindingControls(ctx context.Context) ([]BindingControl, error) {
-	rows, err := s.db.QueryContext(ctx, bindingControlSelect+` WHERE state != 'reported' ORDER BY received_at,control_id`)
+	rows, err := s.db.QueryContext(ctx, bindingControlSelect+` WHERE state != 'released' ORDER BY received_at,control_id`)
 	if err != nil {
 		return nil, err
 	}

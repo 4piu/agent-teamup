@@ -138,7 +138,7 @@ func TestDismissalControlEndToEnd(t *testing.T) {
 	// worker.inspect carries the removal detail the core summary omits.
 	inspected, err := operations.Inspect(ctx, state, operations.InspectInput{BindingID: &b.ID})
 	if err != nil || inspected.BindingState != "removed" || inspected.Removal == nil || len(inspected.Removal.Controls) != 1 ||
-		inspected.Removal.Controls[0].State != "reported" || inspected.Removal.Controls[0].Source != "dismissal" || len(inspected.Removal.Creators) != 0 {
+		inspected.Removal.Controls[0].State != "released" || inspected.Removal.Controls[0].Source != "dismissal" || len(inspected.Removal.Creators) != 0 {
 		t.Fatalf("inspect = %+v, %v", inspected, err)
 	}
 	if encoded, err := json.Marshal(inspected); err != nil || !json.Valid(encoded) || !strings.Contains(string(encoded), `"binding_id":"`+b.ID+`"`) || !strings.Contains(string(encoded), `"removal":{"controls":`) {
@@ -296,7 +296,7 @@ func TestOperatorRemoveAdmitsReplaysAndCleansUpLocally(t *testing.T) {
 		t.Fatal(err)
 	}
 	control, _, err := state.BindingControl(ctx, controlID)
-	if err != nil || control.State != "reported" || control.Source != "operator" {
+	if err != nil || control.State != "released" || control.Source != "operator" {
 		t.Fatalf("control = %+v, %v", control, err)
 	}
 	if _, reported := core.result(controlID); reported {
@@ -354,7 +354,7 @@ func TestOperatorRemoveHandsTheOwnerBack(t *testing.T) {
 		t.Fatalf("core owner after handback = %+v", released)
 	}
 	control, _, err := state.BindingControl(ctx, "ctl_0123456789abcdefghjkmnpqrt")
-	if err != nil || control.State != "reported" {
+	if err != nil || control.State != "released" {
 		t.Fatalf("control = %+v, %v", control, err)
 	}
 }
@@ -532,7 +532,7 @@ func TestOperatorHandbackWaitsForProcessProof(t *testing.T) {
 		t.Fatalf("release calls after proof = %d", owners.releaseCalls)
 	}
 	control, _, err := state.BindingControl(ctx, controlID)
-	if err != nil || control.State != "reported" || control.PendingReason != "" {
+	if err != nil || control.State != "released" || control.PendingReason != "" {
 		t.Fatalf("control = %+v, %v", control, err)
 	}
 }
@@ -587,5 +587,50 @@ func TestReportedRemovalReleasesItsHoldWithoutListing(t *testing.T) {
 	}
 	if holds.isOpen(controlHoldID("ctl_drain_release")) {
 		t.Fatal("a reported removal kept its hold while listing was refused")
+	}
+}
+
+// The exact hold release is a durable step: a failed release keeps the
+// control reported with a recorded reason, the next pass retries it, and a
+// restart never reopens a reported control's hold.
+func TestRemovalHoldReleaseIsRetriedAndNeverReopened(t *testing.T) {
+	ctx := context.Background()
+	manager, state, holds, core := removalManager(t)
+	b := managedRemovalBinding(t, state, "cmd_release_retry")
+	core.controls = []ServiceControl{{ControlID: "ctl_release_retry", BindingID: b.ID, Options: keepRemoval}}
+	holds.mu.Lock()
+	holds.failList = errors.New("server is stopping")
+	holds.failRelease = 1
+	holds.mu.Unlock()
+	if err := manager.RunRemovalPass(ctx); err == nil || !strings.Contains(err.Error(), "release removal hold") {
+		t.Fatalf("pass with a failed release = %v", err)
+	}
+	control, _, err := state.BindingControl(ctx, "ctl_release_retry")
+	if err != nil || control.State != "reported" || !strings.Contains(control.PendingReason, "release removal hold") {
+		t.Fatalf("control after a failed release = %+v, %v", control, err)
+	}
+	// A restart restores holds for open controls, but not this reported one.
+	holds.mu.Lock()
+	before := len(holds.events)
+	holds.mu.Unlock()
+	if err := manager.restoreWorkHolds(ctx); err != nil {
+		t.Fatal(err)
+	}
+	holds.mu.Lock()
+	for _, event := range holds.events[before:] {
+		if event == "open "+controlHoldID("ctl_release_retry") {
+			t.Fatalf("restart reopened a reported control's hold: %v", holds.events[before:])
+		}
+	}
+	holds.mu.Unlock()
+	if err := manager.RunRemovalPass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	control, _, err = state.BindingControl(ctx, "ctl_release_retry")
+	if err != nil || control.State != "released" || control.PendingReason != "" {
+		t.Fatalf("control after the retry = %+v, %v", control, err)
+	}
+	if holds.isOpen(controlHoldID("ctl_release_retry")) {
+		t.Fatal("the removal hold stayed open after the retried release")
 	}
 }

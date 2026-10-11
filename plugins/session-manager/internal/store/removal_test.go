@@ -115,8 +115,15 @@ func TestFinishRemovalNeedsBothFencesAndTombstones(t *testing.T) {
 	if err := s.MarkControlReported(ctx, "ctl_finish"); err != nil {
 		t.Fatal(err)
 	}
-	if open, err := s.OpenBindingControls(ctx); err != nil || len(open) != 0 {
+	// A reported control stays open until its hold release is acknowledged.
+	if open, err := s.OpenBindingControls(ctx); err != nil || len(open) != 1 || open[0].State != "reported" {
 		t.Fatalf("open controls after report = %+v, %v", open, err)
+	}
+	if err := s.MarkControlReleased(ctx, "ctl_finish"); err != nil {
+		t.Fatal(err)
+	}
+	if open, err := s.OpenBindingControls(ctx); err != nil || len(open) != 0 {
+		t.Fatalf("open controls after release = %+v, %v", open, err)
 	}
 }
 

@@ -180,12 +180,21 @@ func (manager *NativeManager) advanceRemoval(ctx context.Context, control store.
 		if err := manager.store.MarkControlReported(ctx, control.ControlID); err != nil {
 			return err
 		}
+		control.State = "reported"
 	}
-	// A reported control's hold is released by its exact ID, not only by the
-	// sweep: hold DELETE stays allowed during server drain, and listing does
-	// not. A failure leaves the release to the next sweep.
-	if client := manager.holdClient(); client != nil {
-		_, _ = client.ReleaseWorkHold(ctx, controlHoldID(control.ControlID))
+	if control.State == "reported" {
+		// The exact hold release is a durable step of its own: hold DELETE
+		// stays allowed during server drain while listing does not, and the
+		// core answers a repeated DELETE with the released hold. A failure
+		// keeps the control reported and is retried on the next pass.
+		if client := manager.holdClient(); client != nil {
+			if _, err := client.ReleaseWorkHold(ctx, controlHoldID(control.ControlID)); err != nil {
+				return fmt.Errorf("release removal hold: %w", err)
+			}
+		}
+		if err := manager.store.MarkControlReleased(ctx, control.ControlID); err != nil {
+			return err
+		}
 	}
 	manager.sweepQuietly()
 	return nil

@@ -354,7 +354,7 @@
                     "properties": {
                       "control_id": {"type": "string", "minLength": 1, "maxLength": 128},
                       "source": {"enum": ["dismissal", "operator"]},
-                      "state": {"enum": ["pending", "proved", "reported"]},
+                      "state": {"enum": ["pending", "proved", "reported", "released"]},
                       "core_retired": {"type": "boolean"},
                       "result": {"type": ["object", "null"]},
                       "pending_reason": {"type": ["string", "null"], "minLength": 1, "maxLength": 1024}

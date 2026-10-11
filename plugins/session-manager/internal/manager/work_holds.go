@@ -212,7 +212,7 @@ func (manager *NativeManager) holdSettled(ctx context.Context, holdID string, ac
 		if err != nil || !found {
 			return false, err
 		}
-		return control.State == "reported", nil
+		return control.State == "reported" || control.State == "released", nil
 	case strings.HasPrefix(holdID, holdPrefixAcquisition):
 		// Settled only when a local journal produced this acquisition and no
 		// store reference remains: no live process, no pending claim or
@@ -261,6 +261,11 @@ func (manager *NativeManager) restoreWorkHolds(ctx context.Context) error {
 		return err
 	}
 	for _, control := range controls {
+		// A reported control's hold may already be released (a tombstone);
+		// it is only ever released again, never reopened.
+		if control.State == "reported" {
+			continue
+		}
 		if err := manager.openHold(ctx, controlHoldID(control.ControlID)); err != nil {
 			return err
 		}
