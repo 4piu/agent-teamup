@@ -89,12 +89,34 @@ func (hold *holdProcess) next() map[string]any {
 }
 
 func (hold *holdProcess) tool(method, input string) (map[string]any, string) {
+	result, message := hold.toolResult(method, input)
+	if message != "" {
+		return nil, message
+	}
+	// Join stays structured; receipts arrive as one rendered text block.
+	if text, ok := result.(string); ok {
+		receipt, _ := parseBlackboxToolText(hold.t, text)
+		return receipt, ""
+	}
+	receipt, _ := result.(map[string]any)
+	return receipt, ""
+}
+
+func (hold *holdProcess) write(frame map[string]any) {
 	hold.t.Helper()
-	hold.serial++
-	request, _ := json.Marshal(map[string]any{"kind": "tool_request", "id": hold.serial, "method": method, "input": json.RawMessage(input)})
-	if _, err := hold.stdin.Write(append(request, '\n')); err != nil {
+	encoded, err := json.Marshal(frame)
+	if err != nil {
 		hold.t.Fatal(err)
 	}
+	if _, err := hold.stdin.Write(append(encoded, '\n')); err != nil {
+		hold.t.Fatal(err)
+	}
+}
+
+func (hold *holdProcess) toolResult(method, input string) (any, string) {
+	hold.t.Helper()
+	hold.serial++
+	hold.write(map[string]any{"kind": "tool_request", "id": hold.serial, "method": method, "input": json.RawMessage(input)})
 	for {
 		frame := hold.next()
 		if frame["kind"] != "tool_response" {
@@ -109,14 +131,7 @@ func (hold *holdProcess) tool(method, input string) (map[string]any, string) {
 		if message, _ := frame["error"].(string); message != "" {
 			return nil, message
 		}
-		// Join stays structured; every other tool result is one text whose
-		// receipt is parsed here.
-		if text, ok := frame["result"].(string); ok {
-			receipt, _ := parseBlackboxToolText(hold.t, text)
-			return receipt, ""
-		}
-		result, _ := frame["result"].(map[string]any)
-		return result, ""
+		return frame["result"], ""
 	}
 }
 
@@ -132,7 +147,7 @@ func (hold *holdProcess) stop() {
 // For both shared-hold harnesses: ready has no member, nothing is enrolled
 // until an explicit join, a restart of the same conversation reattaches
 // automatically, and a different conversation never inherits the enrollment.
-// Pi's native acceptance boundary is unproven, so its join reports pull-only.
+// Pi opts into content-free extension wake-ups, not native acceptance proofs.
 func TestSharedHoldExplicitJoinAndResumeBlackBox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("process fixture")
@@ -156,7 +171,7 @@ func TestSharedHoldExplicitJoinAndResumeBlackBox(t *testing.T) {
 			return []string{"amp", "hold", "--thread-id", id, "--expected-room-id", roomID}
 		},
 			"T-a9941a55-3765-421e-972f-05dc1138c3a3", "T-b9941a55-3765-421e-972f-05dc1138c3a3"},
-		{"pi", "pull_only", func(id string) []string { return []string{"pi", "hold", "--session-id", id} },
+		{"pi", "push", func(id string) []string { return []string{"pi", "hold", "--session-id", id} },
 			"c9941a55-3765-421e-972f-05dc1138c3a3", "d9941a55-3765-421e-972f-05dc1138c3a3"},
 	} {
 		t.Run(harnessCase.name, func(t *testing.T) {
@@ -195,4 +210,86 @@ func TestSharedHoldExplicitJoinAndResumeBlackBox(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The real core and hold choose the native route, but only the agent's
+// explicit inbox/ack calls read content and change read state. The extension's
+// actual Pi dispatch is covered separately by its model-free source probe.
+func TestPiMailboxWakesAndExplicitAcknowledgmentBlackBox(t *testing.T) {
+	if testing.Short() {
+		t.Skip("process fixture")
+	}
+	harness := newRuntimeHarness(t)
+	projectPath := harness.newProject(t, "pi-mailbox-wake")
+	harness.deferDown(t, projectPath)
+	// Materialize a room binding; Pi is shipped by the session-manager
+	// extension materializer, not by a `connector pi install` command.
+	harness.mustRun(t, projectPath, "connector", "amp", "install")
+	harness.mustRun(t, projectPath, "server", "up", "-d")
+	hold, _ := startHold(t, harness, projectPath, "pi", "hold", "--session-id", "e9941a55-3765-421e-972f-05dc1138c3a3")
+	joined, message := hold.tool("join", `{"idempotency_key":"pi-wake-join"}`)
+	memberID, _ := joined["member_id"].(string)
+	if message != "" || joined["access"] != "push" || memberID == "" {
+		t.Fatalf("join = %v %q", joined, message)
+	}
+	channelID := blackboxChannelID(t, harness, projectPath, "global")
+	hold.write(map[string]any{"kind": "native_status", "status": "idle", "observed_at": time.Now().UTC()})
+	hold.write(map[string]any{"kind": "delivery_enable"})
+	for _, route := range []struct{ activity, priority, method string }{
+		{"idle", "normal", "pi/start-wake"},
+		{"busy", "normal", "pi/follow-up"},
+		{"busy", "priority", "pi/steer-queued"},
+	} {
+		t.Run(route.method, func(t *testing.T) {
+			hold.write(map[string]any{"kind": "native_status", "status": route.activity, "observed_at": time.Now().UTC()})
+			// The input loop processes status synchronously before this tool.
+			if _, message := hold.tool("status", `{}`); message != "" {
+				t.Fatal(message)
+			}
+			body := "Private inbox content for " + route.method + ": quotes \" and a newline\nOnly an inbox read may expose this."
+			sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
+				"--to", memberID, "--text", body, "--priority", route.priority, "--json"), memberID)
+			summary := blackboxUnreadSummary(t, harness, projectPath, sent.Message.SenderMemberID)
+			if route.priority == "priority" {
+				summary = strings.Replace(summary, "1 unread;", "1 unread (1 priority);", 1)
+				summary = strings.Replace(summary, ". Read inbox.", "; priority IDs: "+sent.Message.ID+". Read inbox.", 1)
+			}
+			var wake map[string]any
+			for wake == nil {
+				frame := hold.next()
+				if frame["kind"] == "membership" {
+					continue
+				}
+				if frame["kind"] != "delivery_request" || frame["method"] != route.method || frame["text"] != summary {
+					t.Fatalf("wake = %v, want %s with %q", frame, route.method, summary)
+				}
+				wake = frame
+			}
+			inputID, _ := wake["input_id"].(string)
+			if !strings.HasPrefix(inputID, "inp_") {
+				t.Fatalf("wake input = %v", wake)
+			}
+			hold.write(map[string]any{"kind": "delivery_response", "id": wake["id"], "input_id": inputID,
+				"outcome": "succeeded", "code": "native_message_queued"})
+			if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
+				t.Fatalf("wake acknowledged content: %s", state)
+			}
+			result, message := hold.toolResult("inbox", `{"limit":10}`)
+			text, ok := result.(string)
+			if message != "" || !ok || !strings.Contains(text, body) || !strings.Contains(text, sent.Message.ID) {
+				t.Fatalf("inbox = %v %q", result, message)
+			}
+			if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unread" {
+				t.Fatalf("inbox read acknowledged content: %s", state)
+			}
+			ack, message := hold.tool("acknowledge", `{"ids":["`+sent.Message.ID+`"]}`)
+			if message != "" || ack == nil {
+				t.Fatalf("acknowledge = %v %q", ack, message)
+			}
+			if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "acknowledged" {
+				t.Fatalf("explicit acknowledge = %s", state)
+			}
+		})
+	}
+	hold.stop()
 }

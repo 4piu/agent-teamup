@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 
+	"github.com/google/uuid"
+
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/hold"
 )
@@ -47,10 +49,11 @@ var profiles = map[string]Profile{
 	"pi": {
 		Name: "pi", DisplayName: "Pi", AdapterID: "teamup.pi", AdapterVersion: "1",
 		SubjectNamespace: "pi",
-		Description:      "Pi managed RPC conversation",
+		Description:      "Pi extension conversation",
 		Methods: []hold.ManagedMethod{
-			{MethodID: "pi/follow-up", DisplayLabel: "Queue Pi follow-up", SuccessBoundary: "Pi accepted the message into its native follow-up queue.", ResponseKind: "queued", NativeAction: "queue"},
-			{MethodID: "pi/steer-queued", DisplayLabel: "Queue Pi steering message", SuccessBoundary: "Pi accepted the message into its native steering queue; receiver execution is not yet claimed.", ResponseKind: "queued", NativeAction: "steer"},
+			{MethodID: "pi/start-wake", DisplayLabel: "Wake idle Pi", SuccessBoundary: "The extension handed a content-free wake-up to Pi; no message read or native acceptance is claimed.", ResponseKind: "queued", NativeAction: "start"},
+			{MethodID: "pi/follow-up", DisplayLabel: "Queue Pi wake-up", SuccessBoundary: "The extension handed a content-free follow-up wake-up to Pi; no message read or native acceptance is claimed.", ResponseKind: "queued", NativeAction: "queue"},
+			{MethodID: "pi/steer-queued", DisplayLabel: "Prefer Pi steering wake-up", SuccessBoundary: "The extension handed a content-free steering wake-up to Pi; no message read or native acceptance is claimed.", ResponseKind: "queued", NativeAction: "steer"},
 		},
 	},
 }
@@ -69,6 +72,19 @@ func RunManagedHold(ctx context.Context, input io.Reader, output io.Writer, name
 		AdapterID: profile.AdapterID, AdapterVersion: profile.AdapterVersion,
 		SubjectNamespace: profile.SubjectNamespace, DisplayPrefix: profile.DisplayName,
 		Description: profile.Description,
+	}
+	if name == "pi" {
+		// Decision: opt the extension into best-effort BYOC waking, including
+		// idle start. Serves: unread mail can prompt an idle Pi to read its inbox.
+		// Evidence: Pi 1.1.0 sendUserMessage dispatches idle input to prompt and
+		// streaming input to follow-up/steer (the model-free source probe pins it).
+		// Alternative: RPC follow_up alone only queues, and pull-only never wakes.
+		// Cost: the void extension API proves no acceptance; a lost wake needs a
+		// later trigger or reminder. The stream reply is not a mailbox receipt.
+		return hold.RunPinnedHoldSubject(ctx, input, output, sessionID, chatProfile, profile.Methods, func(value string) bool {
+			parsed, err := uuid.Parse(value)
+			return err == nil && parsed.String() == value
+		}, "")
 	}
 	if len(profile.Methods) != 0 {
 		return hold.RunManagedHoldMethods(ctx, input, output, sessionID, chatProfile, profile.Methods)

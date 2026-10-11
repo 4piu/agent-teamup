@@ -28,8 +28,30 @@ func TestProfilesAreExactAndComplete(t *testing.T) {
 }
 
 func TestManagedHoldRejectsInvalidSessionBeforeAttachment(t *testing.T) {
-	err := RunManagedHold(context.Background(), strings.NewReader(""), &bytes.Buffer{}, "cursor", "not-a-session")
-	if err == nil || !strings.Contains(err.Error(), "session ID") {
-		t.Fatalf("err = %v", err)
+	for _, name := range []string{"cursor", "pi"} {
+		for _, session := range []string{"not-a-session", "C9941A55-3765-421E-972F-05DC1138C3A3"} {
+			var output bytes.Buffer
+			err := RunManagedHold(context.Background(), strings.NewReader(""), &output, name, session)
+			if err == nil || !strings.Contains(err.Error(), "session ID") || output.Len() != 0 {
+				t.Fatalf("%s session %q: err = %v, output = %q", name, session, err, output.String())
+			}
+		}
+	}
+}
+
+func TestPiWakeRoutes(t *testing.T) {
+	profile, _ := Lookup("pi")
+	want := map[string]string{"pi/start-wake": "start", "pi/follow-up": "queue", "pi/steer-queued": "steer"}
+	if len(profile.Methods) != len(want) {
+		t.Fatalf("Pi methods = %+v", profile.Methods)
+	}
+	for _, method := range profile.Methods {
+		if want[method.MethodID] != method.NativeAction || method.ResponseKind != "queued" {
+			t.Fatalf("Pi method = %+v", method)
+		}
+		delete(want, method.MethodID)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing Pi methods: %v", want)
 	}
 }
