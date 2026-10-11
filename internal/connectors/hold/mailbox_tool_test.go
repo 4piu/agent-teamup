@@ -113,3 +113,57 @@ func TestHoldPartialInstructionReadConsumesOnlyWhatItShowed(t *testing.T) {
 		t.Fatal("an older read consumed a newer pending update")
 	}
 }
+
+// drainingRoom records a draining initial-instruction read.
+type drainingRoom struct {
+	*holdFakeRoom
+	drained bool
+}
+
+func (r *drainingRoom) AcknowledgeInitialInstructions() connectorchat.Attachment {
+	r.drained = true
+	return r.Attachment()
+}
+
+// Nothing the managed hold forwards drains instructions before presenting.
+func TestManagedForwardingNeverDrainsInstructions(t *testing.T) {
+	room := &drainingRoom{holdFakeRoom: newHoldFakeRoom()}
+	for _, method := range []string{"status", "send"} {
+		input := `{}`
+		if method == "send" {
+			input = `{"idempotency_key":"k","channel_id":"chn_00000000000000000000000040","recipient_member_ids":["mem_peer"],"text":"hi"}`
+		}
+		if _, err := connectorchat.ExecuteTool(context.Background(), pendingKeptRoom{room}, method, []byte(input)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if room.drained {
+		t.Fatal("a forwarded call drained the initial instructions")
+	}
+}
+
+// Status never copies instruction bodies: a large legal instruction cannot
+// make it exceed the result budget.
+func TestHoldStatusCarriesNoInstructionBodies(t *testing.T) {
+	owner, fixture := newHoldFixture(t, true, true)
+	fixture.next = func() *holdFakeRoom {
+		room := newHoldFakeRoom()
+		room.instructions[0].Text = strings.Repeat("\"\x00", 10000)
+		return room
+	}
+	raw, err := owner.toolResult(context.Background(), 1, "status", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		t.Fatal(err)
+	}
+	size, err := toolResponseSize(1, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size > int(settings.Defaults().MaxToolResultBytes) || strings.Contains(text, `"instructions"`) {
+		t.Fatalf("status embedded instruction bodies: %d bytes", size)
+	}
+}
