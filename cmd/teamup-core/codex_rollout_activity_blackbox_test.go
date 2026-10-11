@@ -73,7 +73,11 @@ func TestCodexBYOCActivityFollowsNativeRolloutBlackBox(t *testing.T) {
 			var roster struct {
 				Members []struct {
 					DisplayName string `json:"display_name"`
-					Status      string `json:"status"`
+					Presence    string `json:"presence"`
+					Activity    *struct {
+						Status     string `json:"status"`
+						Historical bool   `json:"historical"`
+					} `json:"activity"`
 				} `json:"members"`
 			}
 			if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &roster); err != nil {
@@ -81,7 +85,10 @@ func TestCodexBYOCActivityFollowsNativeRolloutBlackBox(t *testing.T) {
 			}
 			for _, member := range roster.Members {
 				if member.DisplayName == "Codex "+threadID[:8] {
-					last = member.Status
+					last = ""
+					if member.Presence == "online" && member.Activity != nil && !member.Activity.Historical {
+						last = member.Activity.Status
+					}
 				}
 			}
 			if last == want {

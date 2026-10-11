@@ -140,9 +140,9 @@ func TestCopilotBridgeReadyBeforeEnrollmentAndLookupOnlyResumeBlackBox(t *testin
 	}
 	var members struct {
 		Members []struct {
-			ID     string `json:"id"`
-			Kind   string `json:"kind"`
-			Status string `json:"status"`
+			ID       string `json:"id"`
+			Kind     string `json:"kind"`
+			Presence string `json:"presence"`
 		} `json:"members"`
 	}
 	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &members); err != nil {
@@ -173,7 +173,7 @@ func TestCopilotBridgeReadyBeforeEnrollmentAndLookupOnlyResumeBlackBox(t *testin
 			t.Fatal(err)
 		}
 		for _, m := range members.Members {
-			if m.ID == member && m.Status != "offline" && m.Status != "" {
+			if m.ID == member && m.Presence == "online" {
 				return
 			}
 		}

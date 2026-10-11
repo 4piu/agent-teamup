@@ -632,8 +632,8 @@ func assertMemberOnline(t *testing.T, harness *conformanceHarness, project, memb
 	for _, value := range members["members"].([]any) {
 		member, _ := value.(map[string]any)
 		if member["id"] == memberID {
-			if (member["status"] != "offline") != want {
-				t.Fatalf("member %s status=%v, online wanted %v: %#v", memberID, member["status"], want, members)
+			if (member["presence"] != "offline") != want {
+				t.Fatalf("member %s presence=%v, online wanted %v: %#v", memberID, member["presence"], want, members)
 			}
 			return
 		}
@@ -648,7 +648,7 @@ func waitMemberOnline(t *testing.T, harness *conformanceHarness, project, member
 		members := decodeObject(t, harness.run(t, project, "chat", "members", "--json"))
 		for _, value := range members["members"].([]any) {
 			member, _ := value.(map[string]any)
-			if member["id"] == memberID && (member["status"] != "offline") == want {
+			if member["id"] == memberID && (member["presence"] != "offline") == want {
 				return
 			}
 		}

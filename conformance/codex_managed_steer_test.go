@@ -192,7 +192,9 @@ func waitOnlineAgentStatus(t *testing.T, harness *conformanceHarness, project, w
 		members, _ := snapshot["members"].([]any)
 		for _, rawMember := range members {
 			member, _ := rawMember.(map[string]any)
-			if member["kind"] != "agent" || member["status"] != wantedStatus {
+			activity, _ := member["activity"].(map[string]any)
+			if member["kind"] != "agent" || member["presence"] != "online" || activity == nil ||
+				activity["historical"] != false || activity["status"] != wantedStatus {
 				continue
 			}
 			memberID, _ := member["id"].(string)

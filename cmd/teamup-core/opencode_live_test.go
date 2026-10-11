@@ -196,7 +196,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 			ID          string `json:"id"`
 			Kind        string `json:"kind"`
 			Description string `json:"description"`
-			Status      string `json:"status"`
+			Presence    string `json:"presence"`
 			Membership  string `json:"membership"`
 		} `json:"members"`
 	}
@@ -210,7 +210,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, member := range members.Members {
-			if member.Kind == "agent" && member.Description == "OpenCode persistent project-plugin conversation" && (member.Membership == "active" && member.Status != "offline") {
+			if member.Kind == "agent" && member.Description == "OpenCode persistent project-plugin conversation" && (member.Membership == "active" && member.Presence != "offline") {
 				memberID = member.ID
 			}
 		}
@@ -239,7 +239,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 		}
 		onlineAgents := 0
 		for _, member := range members.Members {
-			if member.Kind == "agent" && member.Description == "OpenCode persistent project-plugin conversation" && (member.Membership == "active" && member.Status != "offline") {
+			if member.Kind == "agent" && member.Description == "OpenCode persistent project-plugin conversation" && (member.Membership == "active" && member.Presence != "offline") {
 				onlineAgents++
 			}
 		}
@@ -262,11 +262,11 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 		}
 		onlineAgents, firstOnline := 0, false
 		for _, member := range members.Members {
-			if member.Kind == "agent" && (member.Membership == "active" && member.Status != "offline") {
+			if member.Kind == "agent" && (member.Membership == "active" && member.Presence != "offline") {
 				onlineAgents++
 			}
 			if member.ID == memberID {
-				firstOnline = (member.Membership == "active" && member.Status != "offline")
+				firstOnline = (member.Membership == "active" && member.Presence != "offline")
 			}
 		}
 		if onlineAgents == 1 && firstOnline {
@@ -358,7 +358,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 		offline := false
 		for _, member := range members.Members {
 			if member.ID == memberID {
-				offline = !(member.Membership == "active" && member.Status != "offline")
+				offline = !(member.Membership == "active" && member.Presence != "offline")
 			}
 		}
 		if offline {

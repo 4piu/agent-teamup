@@ -172,6 +172,7 @@ test("real core preserves exact browser admission and shows live read state", as
   const memberID = created.body.member.id;
   expect(typeof handle).toBe("string");
   expect(typeof memberID).toBe("string");
+  let closed = false;
   try {
     const published = await coreCall(roomID, "PUT", "/v1/session/agent-status", {
       status: "busy", reason: null, observed_at: new Date().toISOString(),
@@ -190,8 +191,9 @@ test("real core preserves exact browser admission and shows live read state", as
     const snapshot = await snapshotResponse.json() as RoomSnapshot;
     expect(snapshot.members.find(value => value.id === memberID)).toEqual(member);
     expect(snapshot.live.members.find(value => value.id === memberID)).toEqual(member);
-    expect(member).toMatchObject({membership: "active", status: "busy", delivery_paused: false, control_mode: "byoc", reason: null});
-    for (const field of ["online", "work_state", "agent_status", "delivery_methods", "native_support"]) expect(member).not.toHaveProperty(field);
+    expect(member).toMatchObject({membership: "active", presence: "online", delivery_paused: false, control_mode: "byoc",
+      activity: {status: "busy", reason: null, historical: false}});
+    for (const field of ["status", "reason", "observed_at", "online", "work_state", "agent_status", "delivery_methods", "native_support"]) expect(member).not.toHaveProperty(field);
 
     await page.getByRole("checkbox", {name: /Protocol Worker/}).check();
     const readText = "Read state updates live after the agent acknowledges";
@@ -215,8 +217,19 @@ test("real core preserves exact browser admission and shows live read state", as
     await expect(page.getByRole("status").filter({hasText: "Connected"})).toBeVisible();
     await expect(page.getByRole("article", {name: /Message from/}).filter({hasText: readText}).getByLabel("Read by Protocol Worker")).toBeVisible();
     for (const removed of ["Queued in Teamup", "Steered", "Redeliver", "Clear pending queue"]) await expect(page.getByText(removed)).toHaveCount(0);
+    // When the agent's session ends, the roster keeps its last activity as
+    // history next to its presence and last-online time.
+    const ended = await coreCall(roomID, "DELETE", "/v1/session", undefined, handle);
+    expect(ended.status).toBe(204);
+    closed = true;
+    const offline = page.locator(".person").filter({hasText: "Protocol Worker"});
+    await expect(offline.getByText("Offline", {exact: true})).toBeVisible();
+    await expect(offline.getByText("Last seen Busy", {exact: true})).toBeVisible();
+    await expect(offline.getByText(/^Last online /)).toBeVisible();
   } finally {
-    const closed = await coreCall(roomID, "DELETE", "/v1/session", undefined, handle);
-    expect(closed.status).toBe(204);
+    if (!closed) {
+      const closedResponse = await coreCall(roomID, "DELETE", "/v1/session", undefined, handle);
+      expect(closedResponse.status).toBe(204);
+    }
   }
 });

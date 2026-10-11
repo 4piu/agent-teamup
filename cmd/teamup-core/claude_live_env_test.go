@@ -608,9 +608,9 @@ func TestClaudeConversationSwitchLeavesNoZombieMember(t *testing.T) {
 		}
 		var page struct {
 			Members []struct {
-				ID     string `json:"id"`
-				Kind   string `json:"kind"`
-				Status string `json:"status"`
+				ID       string `json:"id"`
+				Kind     string `json:"kind"`
+				Presence string `json:"presence"`
 			} `json:"members"`
 		}
 		if json.Unmarshal([]byte(members), &page) != nil {
@@ -622,7 +622,7 @@ func TestClaudeConversationSwitchLeavesNoZombieMember(t *testing.T) {
 				continue
 			}
 			agents++
-			if member.ID != before.agentID || member.Status != "offline" {
+			if member.ID != before.agentID || member.Presence != "offline" {
 				return false, members
 			}
 		}
@@ -660,15 +660,15 @@ func noAgentOnline(harness *runtimeHarness, projectPath string) bool {
 	}
 	var page struct {
 		Members []struct {
-			Kind   string `json:"kind"`
-			Status string `json:"status"`
+			Kind     string `json:"kind"`
+			Presence string `json:"presence"`
 		} `json:"members"`
 	}
 	if json.Unmarshal([]byte(output), &page) != nil {
 		return false
 	}
 	for _, member := range page.Members {
-		if member.Kind == "agent" && member.Status != "offline" {
+		if member.Kind == "agent" && member.Presence != "offline" {
 			return false
 		}
 	}
@@ -765,15 +765,15 @@ func agentOnline(harness *runtimeHarness, projectPath string) bool {
 	}
 	var page struct {
 		Members []struct {
-			Kind   string `json:"kind"`
-			Status string `json:"status"`
+			Kind     string `json:"kind"`
+			Presence string `json:"presence"`
 		} `json:"members"`
 	}
 	if json.Unmarshal([]byte(output), &page) != nil {
 		return false
 	}
 	for _, member := range page.Members {
-		if member.Kind == "agent" && member.Status != "offline" {
+		if member.Kind == "agent" && member.Presence != "offline" {
 			return true
 		}
 	}

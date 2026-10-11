@@ -487,7 +487,7 @@ func TestR7DExternalBridgeSSEDoesNotRenewLeaseOrPresence(t *testing.T) {
 	}
 	human := values[0].(map[string]any)
 	humanID := human["id"].(string)
-	if human["status"] != "offline" {
+	if human["presence"] != "offline" {
 		t.Fatalf("unattached human started online: %#v", human)
 	}
 	status, channels := api.request(http.MethodGet, "/v1/channels", nil, operator)
@@ -574,7 +574,7 @@ func TestR7DExternalBridgeSSEDoesNotRenewLeaseOrPresence(t *testing.T) {
 		t.Fatalf("expired service read status=%d", got)
 	}
 	status, member := api.request(http.MethodGet, "/v1/members/"+humanID, nil, operator)
-	if status != http.StatusOK || member["status"] != "offline" {
+	if status != http.StatusOK || member["presence"] != "offline" {
 		t.Fatalf("service/SSE created human presence status=%d member=%#v", status, member)
 	}
 }

@@ -219,12 +219,16 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	membersOutput := harness.mustRun(t, projectPath, "chat", "members", "--json")
 	var members struct {
 		Members []struct {
-			ID          string          `json:"id"`
-			DisplayName string          `json:"display_name"`
-			Membership  string          `json:"membership"`
-			ControlMode string          `json:"control_mode"`
-			Status      string          `json:"status"`
-			ObservedAt  json.RawMessage `json:"observed_at"`
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+			Membership  string `json:"membership"`
+			ControlMode string `json:"control_mode"`
+			Presence    string `json:"presence"`
+			Activity    *struct {
+				Status     string          `json:"status"`
+				ObservedAt json.RawMessage `json:"observed_at"`
+				Historical bool            `json:"historical"`
+			} `json:"activity"`
 		} `json:"members"`
 	}
 	if err := json.Unmarshal([]byte(membersOutput), &members); err != nil {
@@ -236,7 +240,8 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 			// No native lifecycle event has occurred: MCP attachment proves
 			// connectivity, not that this conversation is idle or working.
 			if memberID != "" || member.ID == "" || member.Membership != "active" || member.ControlMode != "byoc" ||
-				member.Status != "unknown" || string(member.ObservedAt) != "null" {
+				member.Presence != "online" || member.Activity == nil || member.Activity.Status != "unknown" ||
+				string(member.Activity.ObservedAt) != "null" || member.Activity.Historical {
 				t.Fatalf("BYOC attachment fabricated native activity or duplicate identity: %+v", member)
 			}
 			memberID = member.ID

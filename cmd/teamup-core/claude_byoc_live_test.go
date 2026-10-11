@@ -162,15 +162,15 @@ func waitForClaudeBYOCOffline(t *testing.T, harness *runtimeHarness, projectPath
 		output := harness.mustRun(t, projectPath, "chat", "members", "--json")
 		var page struct {
 			Members []struct {
-				ID     string `json:"id"`
-				Status string `json:"status"`
+				ID       string `json:"id"`
+				Presence string `json:"presence"`
 			} `json:"members"`
 		}
 		if err := json.Unmarshal([]byte(output), &page); err != nil {
 			t.Fatalf("decode Claude BYOC member state: %v (%s)", err, output)
 		}
 		for _, member := range page.Members {
-			if member.ID == memberID && member.Status == "offline" {
+			if member.ID == memberID && member.Presence == "offline" {
 				return
 			}
 		}

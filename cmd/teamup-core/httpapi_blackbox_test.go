@@ -313,7 +313,11 @@ func TestHTTPAPIExternalBlackBox(t *testing.T) {
 	if event := externalReadSSE(t, streamReader); !strings.Contains(event, "event: live.snapshot") || strings.Contains(event, "session_id") {
 		t.Fatalf("initial external SSE=%q", event)
 	}
-	code, statusBodyResponse := firstClient.request(t, http.MethodPut, "/v1/session/agent-status", statusBody, secondAgent.SessionHandle, nil)
+	// A republished observation with the same time is silent; only a newer
+	// observation changes the member and emits live.member.
+	newerStatusBody := fmt.Sprintf(`{"status":"busy","reason":null,"observed_at":%q,"native_support":{"start":false,"queue":false,"steer":false,"interrupt":false}}`,
+		time.Now().UTC().Format(time.RFC3339Nano))
+	code, statusBodyResponse := firstClient.request(t, http.MethodPut, "/v1/session/agent-status", newerStatusBody, secondAgent.SessionHandle, nil)
 	if code != http.StatusOK {
 		t.Fatalf("agent status status=%d body=%s", code, statusBodyResponse)
 	}

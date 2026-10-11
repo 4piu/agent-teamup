@@ -234,15 +234,20 @@ func waitForMemberIdle(t *testing.T, harness *runtimeHarness, projectPath, membe
 			var document struct {
 				Live struct {
 					Members []struct {
-						ID         string `json:"id"`
-						Status     string `json:"status"`
+						ID       string `json:"id"`
+						Presence string `json:"presence"`
+						Activity *struct {
+							Status     string `json:"status"`
+							Historical bool   `json:"historical"`
+						} `json:"activity"`
 						Membership string `json:"membership"`
 					} `json:"members"`
 				} `json:"live"`
 			}
 			if json.Unmarshal([]byte(snapshot), &document) == nil {
 				for _, member := range document.Live.Members {
-					if member.ID == memberID && member.Membership == "active" && member.Status == "idle" {
+					if member.ID == memberID && member.Membership == "active" && member.Presence == "online" &&
+						member.Activity != nil && !member.Activity.Historical && member.Activity.Status == "idle" {
 						return true
 					}
 				}

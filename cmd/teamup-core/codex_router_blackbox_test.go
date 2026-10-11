@@ -40,22 +40,22 @@ func TestCodexLatestEnrolledCallOwnsPushBlackBox(t *testing.T) {
 	}
 	client := connectCodexMCPProcess(t, harness, projectPath, binary)
 	joinCodexMCP(t, client, a, "join-A")
-	roster := func() map[string]struct{ ID, Status string } {
+	roster := func() map[string]struct{ ID, Presence string } {
 		t.Helper()
 		var body struct {
 			Members []struct {
 				ID          string `json:"id"`
 				DisplayName string `json:"display_name"`
-				Status      string `json:"status"`
+				Presence    string `json:"presence"`
 			} `json:"members"`
 		}
 		data := harness.mustRun(t, projectPath, "chat", "members", "--json")
 		if err := json.Unmarshal([]byte(data), &body); err != nil {
 			t.Fatal(err)
 		}
-		result := make(map[string]struct{ ID, Status string })
+		result := make(map[string]struct{ ID, Presence string })
 		for _, member := range body.Members {
-			result[member.DisplayName] = struct{ ID, Status string }{member.ID, member.Status}
+			result[member.DisplayName] = struct{ ID, Presence string }{member.ID, member.Presence}
 		}
 		return result
 	}
@@ -68,13 +68,13 @@ func TestCodexLatestEnrolledCallOwnsPushBlackBox(t *testing.T) {
 	if err != nil || !unjoined.IsError {
 		t.Fatalf("unjoined B status=%+v %v", unjoined, err)
 	}
-	if roster()["Codex "+a[:8]].Status == "offline" {
+	if roster()["Codex "+a[:8]].Presence == "offline" {
 		t.Fatal("unjoined B displaced A")
 	}
 	joinCodexMCP(t, client, b, "join-B")
 	current := roster()
 	bID := current["Codex "+b[:8]].ID
-	if current["Codex "+a[:8]].Status != "offline" || bID == "" || aID == bID {
+	if current["Codex "+a[:8]].Presence != "offline" || bID == "" || aID == bID {
 		t.Fatalf("selection did not retire A: %+v", current)
 	}
 	var channels struct {
@@ -127,7 +127,7 @@ func TestCodexLatestEnrolledCallOwnsPushBlackBox(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	current = roster()
-	if current["Codex "+a[:8]].ID != aID || current["Codex "+b[:8]].ID != bID || current["Codex "+b[:8]].Status != "offline" {
+	if current["Codex "+a[:8]].ID != aID || current["Codex "+b[:8]].ID != bID || current["Codex "+b[:8]].Presence != "offline" {
 		t.Fatalf("switch-back identity/presence: %+v", current)
 	}
 }
@@ -196,7 +196,7 @@ func TestCodexTransientAttachmentChurnHasNoDurableMessageNoiseBlackBox(t *testin
 		}
 		code, data = client.request(t, http.MethodGet, "/v1/snapshot", "", operator, nil)
 		var snapshot struct {
-			Members []struct{ ID, Status string } `json:"members"`
+			Members []struct{ ID, Presence string } `json:"members"`
 		}
 		if code != http.StatusOK || json.Unmarshal(data, &snapshot) != nil {
 			t.Fatalf("snapshot status=%d body=%s", code, data)
@@ -205,7 +205,7 @@ func TestCodexTransientAttachmentChurnHasNoDurableMessageNoiseBlackBox(t *testin
 		for _, member := range snapshot.Members {
 			if member.ID == attached.Member.ID {
 				found = true
-				if member.Status != "offline" {
+				if member.Presence != "offline" {
 					t.Fatalf("transient member remained present: %+v", member)
 				}
 			}

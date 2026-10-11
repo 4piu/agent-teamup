@@ -1193,7 +1193,7 @@ func TestCoreAlphaTwoAgentFlow(t *testing.T) {
 
 	// An agent writes to the offline human; the human reads it later (G).
 	status, human := api.request(http.MethodGet, "/v1/members/"+humanID, nil, operator)
-	if status != http.StatusOK || human["status"] != "offline" {
+	if status != http.StatusOK || human["presence"] != "offline" {
 		t.Fatalf("human was not offline before agent-authored admission: status=%d member=%#v", status, human)
 	}
 	toHuman := decodeObject(t, fixture.do("alpha", "send_message", map[string]any{"channel_id": channelID,

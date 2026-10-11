@@ -182,9 +182,9 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 			MemberID string `json:"member_id"`
 		} `json:"caller"`
 		Members []struct {
-			ID     string `json:"id"`
-			Kind   string `json:"kind"`
-			Status string `json:"status"`
+			ID       string `json:"id"`
+			Kind     string `json:"kind"`
+			Presence string `json:"presence"`
 		} `json:"members"`
 	}
 	if err := json.Unmarshal(snapshotBody, &snapshot); err != nil || snapshot.Caller.Role != "operator" || snapshot.Caller.MemberID == "" || !snapshotMemberOnline(snapshot.Members, snapshot.Caller.MemberID) {
@@ -219,7 +219,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	memberValues, _ := members["members"].([]any)
 	for _, value := range memberValues {
 		member, _ := value.(map[string]any)
-		if member["id"] == snapshot.Caller.MemberID && member["status"] != "offline" {
+		if member["id"] == snapshot.Caller.MemberID && member["presence"] != "offline" {
 			t.Fatalf("Web UI human remained online after launcher exit: %#v", member)
 		}
 	}
@@ -310,7 +310,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	memberValues, _ = members["members"].([]any)
 	for _, value := range memberValues {
 		member, _ := value.(map[string]any)
-		if member["id"] == secondSnapshot.Caller.MemberID && member["status"] != "offline" {
+		if member["id"] == secondSnapshot.Caller.MemberID && member["presence"] != "offline" {
 			t.Fatalf("SIGTERM Web UI human remained online: %#v", member)
 		}
 	}
@@ -406,13 +406,13 @@ func readWebUIBody(t *testing.T, response *http.Response) []byte {
 }
 
 func snapshotMemberOnline(members []struct {
-	ID     string `json:"id"`
-	Kind   string `json:"kind"`
-	Status string `json:"status"`
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Presence string `json:"presence"`
 }, memberID string) bool {
 	for _, member := range members {
 		if member.ID == memberID {
-			return member.Kind == "human" && member.Status == "online"
+			return member.Kind == "human" && member.Presence == "online"
 		}
 	}
 	return false
