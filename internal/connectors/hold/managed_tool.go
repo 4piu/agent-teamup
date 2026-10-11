@@ -52,13 +52,13 @@ func RunManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 
 // RunPinnedHoldSubject gives a BYOC plugin the same persistent hold protocol
 // while checking its installed room intent on initial attach and reconnect.
-// Its native delivery receipt is proven, so a joined BYOC thread gets push.
+// A joined BYOC thread is woken through the plugin's native wake route.
 func RunPinnedHoldSubject(ctx context.Context, input io.Reader, output io.Writer, subject string, profile connectorchat.Profile, methods []ManagedMethod, validSubject func(string) bool, expectedRoomID string) error {
 	return runManagedHoldSubject(ctx, input, output, subject, profile, methods, validSubject, expectedRoomID, true)
 }
 
-// byocPush enables native delivery for a user-started (BYOC) conversation;
-// it is false where the harness's native acceptance boundary is unproven.
+// byocPush enables native wake-ups for a user-started (BYOC) conversation;
+// it is false for a pull-only plugin with no native wake route.
 func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Writer, subject string, profile connectorchat.Profile, methods []ManagedMethod, validSubject func(string) bool, expectedRoomID string, byocPush bool) error {
 	if validSubject == nil || !validSubject(subject) {
 		return errors.New("managed native subject or session ID is invalid")

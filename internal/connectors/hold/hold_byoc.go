@@ -67,7 +67,7 @@ type holdOwner struct {
 	stream      *managedStream
 	methods     map[string]ManagedMethod
 	displayName string
-	push        bool // native delivery is proven for this harness
+	push        bool // the plugin has a native wake route
 	gate        chan struct{}
 	pins        *connectorchat.PinOwner
 	onPin       func(connectorchat.PinnedMember, bool) error
@@ -319,7 +319,7 @@ func (o *holdOwner) attachLocked(setup context.Context) (*holdAttachment, error)
 }
 
 // startPumpLocked starts native wake-ups for the current attachment only when
-// the plugin enabled them and this harness's native receipt is proven.
+// the plugin enabled them and has a native wake route.
 func (o *holdOwner) startPumpLocked(a *holdAttachment) {
 	if !o.push || !o.deliveryEnabled || a.retired || a.pumpStarted || o.active != a || !o.retirementsDoneLocked() {
 		return
