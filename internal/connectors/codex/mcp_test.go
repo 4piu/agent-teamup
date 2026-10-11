@@ -6,7 +6,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -61,7 +62,59 @@ func (room *fakeRoom) snapshot(ctx context.Context) (map[string]any, error) {
 	if room.snapshotErr != nil {
 		return nil, room.snapshotErr
 	}
-	return map[string]any{}, nil
+	return map[string]any{"through_sequence": 0, "members": []any{}, "channels": []any{}}, nil
+}
+
+func (room *fakeRoom) Snapshot(ctx context.Context) (map[string]any, error) {
+	return room.snapshot(ctx)
+}
+func (room *fakeRoom) History(ctx context.Context, input historyRequest, inbox bool) (map[string]any, error) {
+	return room.history(ctx, input, inbox)
+}
+func (room *fakeRoom) Instruction(context.Context, string) (*Instruction, error) { return nil, nil }
+func (room *fakeRoom) Mailbox(context.Context, connectorchat.MailboxRequest) (connectorchat.MailboxPage, error) {
+	return connectorchat.MailboxPage{}, nil
+}
+func (room *fakeRoom) Message(context.Context, string) (map[string]any, error) {
+	return nil, errors.New("not found")
+}
+func (room *fakeRoom) Notice(context.Context, string) (map[string]any, error) {
+	return nil, errors.New("not found")
+}
+func (room *fakeRoom) AcknowledgeEntries(_ context.Context, ids []string) (connectorchat.MailboxAcknowledgment, error) {
+	result := connectorchat.MailboxAcknowledgment{}
+	for _, id := range ids {
+		result.Items = append(result.Items, connectorchat.MailboxAcknowledgedItem{ID: id, State: "acknowledged"})
+	}
+	return result, nil
+}
+func (room *fakeRoom) PendingInstructionUpdates() []Instruction {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	return append([]Instruction(nil), room.updates...)
+}
+func (room *fakeRoom) ConsumePresentedInstructions(presented []Instruction) int {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	kept := room.updates[:0]
+	consumed := 0
+	for _, pending := range room.updates {
+		matched := false
+		for _, shown := range presented {
+			if shown.ChannelID == pending.ChannelID && shown.Removed == pending.Removed &&
+				(shown.Revision > pending.Revision || shown.Revision == pending.Revision && shown.Text == pending.Text) {
+				matched = true
+				break
+			}
+		}
+		if matched {
+			consumed++
+		} else {
+			kept = append(kept, pending)
+		}
+	}
+	room.updates = kept
+	return consumed
 }
 func (room *fakeRoom) history(context.Context, historyRequest, bool) (map[string]any, error) {
 	return map[string]any{}, nil
@@ -87,10 +140,18 @@ func TestEveryChatToolRequiresTheBoundTrustedThread(t *testing.T) {
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 8 {
+	if listErr != nil || len(listed.Tools) != 10 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
-	connectortest.AssertToolSurface(t, listed.Tools, "attach")
+	names := make(map[string]bool)
+	for _, tool := range listed.Tools {
+		names[tool.Name] = true
+	}
+	for _, name := range []string{"attach", "status", "room_snapshot", "read_instructions", "history", "inbox", "message", "send", "acknowledge", "leave"} {
+		if !names[name] {
+			t.Fatalf("missing mailbox tool %s", name)
+		}
+	}
 	for _, tool := range listed.Tools {
 		if tool.Name == "reply" {
 			t.Fatal("retired reply tool advertised")
@@ -108,7 +169,7 @@ func TestEveryChatToolRequiresTheBoundTrustedThread(t *testing.T) {
 		"history":       {},
 		"inbox":         {},
 		"send":          {"idempotency_key": "test-send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello", "reply_to_message_id": "msg_test"},
-		"acknowledge":   {"through_sequence": 0},
+		"acknowledge":   {"ids": []string{"msg_00000000000000000000000000"}},
 	}
 	for tool, values := range arguments {
 		for _, meta := range []mcp.Meta{nil, {"threadId": "223e4567-e89b-12d3-a456-426614174000"}} {
@@ -225,7 +286,7 @@ func TestFirstModelToolLazilyAttachesWithTrustedThread(t *testing.T) {
 func TestFirstMutatingToolAttachesWithoutPriorRead(t *testing.T) {
 	for tool, arguments := range map[string]map[string]any{
 		"send":        {"idempotency_key": "test-send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello", "reply_to_message_id": "msg_test"},
-		"acknowledge": {"through_sequence": 0},
+		"acknowledge": {"ids": []string{"msg_00000000000000000000000000"}},
 	} {
 		t.Run(tool, func(t *testing.T) {
 			calls := 0
@@ -401,6 +462,9 @@ func TestAttachFailureDoesNotBind(t *testing.T) {
 
 func connectTestMCP(t *testing.T, connector *Connector) *mcp.ClientSession {
 	t.Helper()
+	if connector.settings == nil {
+		connector.settings = func(context.Context) (settings.Settings, error) { return settings.Defaults(), nil }
+	}
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	ctx, cancel := context.WithCancel(context.Background())
 	serverDone := make(chan error, 1)

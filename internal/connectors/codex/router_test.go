@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -20,6 +21,24 @@ import (
 )
 
 const secondRouterThread = "223e4567-e89b-12d3-a456-426614174000"
+
+// The BYOC router's tool presentation is converted in its own component.
+// Keep its existing structured-output assertions separate from the managed
+// connector's single-text mailbox assertions during that conversion.
+func routerInstructionUpdates(t *testing.T, result *mcp.CallToolResult) []Instruction {
+	t.Helper()
+	data, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Updates []Instruction `json:"instruction_updates"`
+	}
+	if err := json.Unmarshal(data, &body); err != nil {
+		t.Fatal(err)
+	}
+	return body.Updates
+}
 
 func codexRouterMember(subject string) string {
 	sum := sha256.Sum256([]byte(subject))
@@ -555,10 +574,10 @@ func TestRouterHookIsPresentationOnlyAndJoinIsExplicit(t *testing.T) {
 		t.Fatalf("join: %+v", result)
 	}
 	result := call("send", map[string]any{"idempotency_key": "send-1", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello"})
-	if result.IsError || !reflect.DeepEqual(instructionUpdates(t, result), initial) {
+	if result.IsError || !reflect.DeepEqual(routerInstructionUpdates(t, result), initial) {
 		t.Fatalf("first send=%+v", result)
 	}
-	if updates := instructionUpdates(t, call("status", map[string]any{})); len(updates) != 0 {
+	if updates := routerInstructionUpdates(t, call("status", map[string]any{})); len(updates) != 0 {
 		t.Fatalf("repeated instructions=%+v", updates)
 	}
 	if joins != 1 || room.pushCount() != 1 {
@@ -1327,7 +1346,7 @@ func TestRouterHookReattachesAnEnrolledThreadPassively(t *testing.T) {
 	if active == nil || active.room != room || room.pushCount() != 1 || len(passive) != 1 || !passive[0] {
 		t.Fatalf("hook reattach: active=%v pushes=%d passive=%v", active != nil, room.pushCount(), passive)
 	}
-	if updates := instructionUpdates(t, call("status", map[string]any{})); !reflect.DeepEqual(updates, initial) {
+	if updates := routerInstructionUpdates(t, call("status", map[string]any{})); !reflect.DeepEqual(updates, initial) {
 		t.Fatalf("the hook consumed instructions: first status updates=%+v", updates)
 	}
 }

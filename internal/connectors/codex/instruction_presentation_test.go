@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -18,7 +19,7 @@ func callInstructionTool(t *testing.T, client *mcp.ClientSession, name string) *
 		arguments = map[string]any{"idempotency_key": "initial-send", "channel_id": "chn_global", "recipient_member_ids": []string{"mem_other"}, "text": "hello"}
 	}
 	if name == "acknowledge" {
-		arguments["through_sequence"] = 0
+		arguments["ids"] = []string{"msg_00000000000000000000000000"}
 	}
 	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Meta: mcp.Meta{"threadId": testThreadID}, Arguments: arguments})
 	if err != nil || result.IsError {
@@ -29,21 +30,36 @@ func callInstructionTool(t *testing.T, client *mcp.ClientSession, name string) *
 
 func instructionUpdates(t *testing.T, result *mcp.CallToolResult) []Instruction {
 	t.Helper()
-	data, err := json.Marshal(result.StructuredContent)
-	if err != nil {
+	if result.StructuredContent != nil || len(result.Content) != 1 {
+		t.Fatalf("result is not one text block: %+v", result)
+	}
+	text, ok := result.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatal("non-text result")
+	}
+	_, suffix, exists := strings.Cut(text.Text, "# Channel instruction updates\n")
+	if !exists {
+		return nil
+	}
+	line, _, _ := strings.Cut(suffix, "\n")
+	var body []struct {
+		ChannelID string `json:"channel_id"`
+		Revision  int64  `json:"revision"`
+		Text      string `json:"text"`
+		State     string `json:"state"`
+	}
+	if err := json.Unmarshal([]byte(line), &body); err != nil {
 		t.Fatal(err)
 	}
-	var body struct {
-		Updates []Instruction `json:"instruction_updates"`
+	updates := make([]Instruction, 0, len(body))
+	for _, value := range body {
+		updates = append(updates, Instruction{ChannelID: value.ChannelID, Revision: value.Revision, Text: value.Text, Removed: value.State == "removed"})
 	}
-	if err := json.Unmarshal(data, &body); err != nil {
-		t.Fatal(err)
-	}
-	return body.Updates
+	return updates
 }
 
 func TestBYOCFirstResultPresentsInstructionsAfterSessionStart(t *testing.T) {
-	initial := []Instruction{{ChannelID: "chn_global", Text: "Use exact evidence.", Revision: 3}}
+	initial := []Instruction{{ChannelID: "chn_00000000000000000000000000", Text: "Use exact evidence.", Revision: 3}}
 	for _, first := range []string{"status", "send", "acknowledge"} {
 		t.Run(first, func(t *testing.T) {
 			room := &fakeRoom{attachment: Attachment{MemberID: "mem_test", NativeSubject: testThreadID, Instructions: initial}, updates: append([]Instruction(nil), initial...)}
@@ -60,7 +76,7 @@ func TestBYOCFirstResultPresentsInstructionsAfterSessionStart(t *testing.T) {
 			if got := instructionUpdates(t, callInstructionTool(t, client, "send")); len(got) != 0 {
 				t.Fatalf("initial context repeated: %+v", got)
 			}
-			changed := []Instruction{{ChannelID: "chn_global", Text: "", Revision: 4}}
+			changed := []Instruction{{ChannelID: "chn_00000000000000000000000000", Text: "", Revision: 4}}
 			room.mu.Lock()
 			room.updates = changed
 			room.mu.Unlock()
@@ -72,7 +88,7 @@ func TestBYOCFirstResultPresentsInstructionsAfterSessionStart(t *testing.T) {
 }
 
 func TestFailedReadPreservesInstructionsForFirstSend(t *testing.T) {
-	initial := []Instruction{{ChannelID: "chn_global", Text: "Keep context.", Revision: 1}}
+	initial := []Instruction{{ChannelID: "chn_00000000000000000000000000", Text: "Keep context.", Revision: 1}}
 	room := &fakeRoom{attachment: Attachment{MemberID: "mem_test", NativeSubject: testThreadID}, updates: initial, snapshotErr: errors.New("failed read")}
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	client := connectTestMCP(t, connector)
@@ -93,7 +109,7 @@ func TestManagedConnectorRetainsReadBeforeMutation(t *testing.T) {
 	})
 	connector.managed = true
 	client := connectTestMCP(t, connector)
-	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "acknowledge", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{"through_sequence": 0}})
+	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "acknowledge", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{"ids": []string{"msg_00000000000000000000000000"}}})
 	if err != nil || !result.IsError || calls != 0 {
 		t.Fatalf("managed mutation bypassed existing gate: %v %+v calls=%d", err, result, calls)
 	}
@@ -111,14 +127,14 @@ func TestClosedConnectorCannotRebindOnFirstMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := connectTestMCP(t, connector)
-	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "acknowledge", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{"through_sequence": 0}})
+	result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "acknowledge", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{"ids": []string{"msg_00000000000000000000000000"}}})
 	if err != nil || !result.IsError || calls != 0 {
 		t.Fatalf("closed connector rebound: %v %+v calls=%d", err, result, calls)
 	}
 }
 
 func TestConcurrentBYOCToolResultsPresentOneInstructionBatch(t *testing.T) {
-	initial := []Instruction{{ChannelID: "chn_global", Text: "One batch.", Revision: 1}}
+	initial := []Instruction{{ChannelID: "chn_00000000000000000000000000", Text: "One batch.", Revision: 1}}
 	room := &fakeRoom{attachment: Attachment{MemberID: "mem_test", NativeSubject: testThreadID}, updates: initial}
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	client := connectTestMCP(t, connector)
@@ -131,7 +147,7 @@ func TestConcurrentBYOCToolResultsPresentOneInstructionBatch(t *testing.T) {
 		go func() {
 			defer group.Done()
 			<-start
-			result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "acknowledge", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{"through_sequence": 0}})
+			result, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "acknowledge", Meta: mcp.Meta{"threadId": testThreadID}, Arguments: map[string]any{"ids": []string{"msg_00000000000000000000000000"}}})
 			results <- result
 			errors <- err
 		}()
