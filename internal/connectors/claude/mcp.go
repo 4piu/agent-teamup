@@ -3,6 +3,7 @@ package claude
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -411,7 +412,37 @@ func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolReq
 	if err := updater.UpdateStatus(ctx, status); err != nil {
 		return nil, sessionEventOutput{}, err
 	}
+	if input.Event == "user_prompt_submit" {
+		if result := promptMailboxContext(ctx, room); result != nil {
+			return result, sessionEventOutput{Observed: true, Root: true}, nil
+		}
+	}
 	return nil, sessionEventOutput{Observed: true, Root: true}, nil
+}
+
+// promptMailboxContext adds the unread summary line to a submitted prompt.
+// Claude reads an mcp_tool hook's text result like command-hook stdout, so a
+// lone hookSpecificOutput object becomes additionalContext. The summary is a
+// passive read: it fetches no content and acknowledges nothing. Any failure
+// or an empty mailbox adds nothing, so the hook never fails Claude's prompt.
+func promptMailboxContext(ctx context.Context, room any) *mcp.CallToolResult {
+	reader, ok := room.(interface {
+		MailboxSummary(context.Context) (connectorchat.MailboxSummary, error)
+	})
+	if !ok {
+		return nil
+	}
+	summary, err := reader.MailboxSummary(ctx)
+	if err != nil || summary.UnreadTotal == 0 {
+		return nil
+	}
+	encoded, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
+		"hookEventName": "UserPromptSubmit", "additionalContext": connectorchat.FormatMailboxSummary(summary),
+	}})
+	if err != nil {
+		return nil
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(encoded)}}}
 }
 
 func claudeEventStatus(event, failure string) (localroom.AgentStatus, error) {
