@@ -1,9 +1,9 @@
 -- teamup:rebuild
--- P2 mailbox delivery (dev-notes implementation/2026-10-10-p2-mailbox-plan).
+-- Mailbox delivery.
 -- Teamup is a central exchange: one mailbox entry per message recipient,
 -- acknowledged by the recipient. Harness delivery rows, inputs and the inbox
 -- watermark are gone. Read tracking starts empty: existing messages get no
--- entries and read as "not tracked" (owner decision, P-2).
+-- entries and read as "not tracked".
 
 DROP TABLE dismissal_affected_deliveries;
 DROP TABLE delivery_input_start_keys;

@@ -13,8 +13,7 @@ type Reason struct {
 }
 
 // NativeSupport is what an agent's connector reports its native route can
-// do. It is status only; delivery no longer consults it (P2 mailbox P-10
-// replaces it with a wake mode in M2/M3).
+// do. It is status only; delivery does not consult it.
 type NativeSupport struct {
 	Start     bool `json:"start"`
 	Queue     bool `json:"queue"`

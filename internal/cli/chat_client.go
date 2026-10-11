@@ -64,7 +64,7 @@ func (client *chatAPIClient) request(ctx context.Context, method, path string, b
 	requestCtx := ctx
 	var cancel context.CancelFunc
 	if method != http.MethodGet || path != "/v1/events" && !strings.HasPrefix(path, "/v1/events?") {
-		// Send returns at admission (P2 mailbox), so it shares the ordinary
+		// Send returns at admission, so it shares the ordinary
 		// request bound.
 		requestCtx, cancel = context.WithTimeout(ctx, chatRequestTimeout)
 		defer cancel()

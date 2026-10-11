@@ -129,8 +129,8 @@ FROM managed_delivery_fences WHERE member_id = ?`, memberID).Scan(
 }
 
 // ManagedFence records Pause at an exact revision and token. It cancels
-// nothing: mailbox entries stay unread, and a fenced member gets no wake-ups
-// (P2 mailbox P-6). Native work already queued is not retracted.
+// nothing: mailbox entries stay unread, and a fenced member gets no wake-ups.
+// Native work already queued is not retracted.
 func (r *Repository) ManagedFence(ctx context.Context, actor ManagedServiceActor, memberID string, request ManagedFenceRequest) (ManagedFenceResult, error) {
 	if err := validateManagedFenceRequest(memberID, request); err != nil {
 		return ManagedFenceResult{}, err

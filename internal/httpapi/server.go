@@ -18,10 +18,16 @@ import (
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 const (
-	maxRequestBodyBytes     = 256 << 10
+	maxRequestBodyBytes = 256 << 10
+	// messageRequestBodyBytes admits a message body at the largest configurable
+	// text size, JSON-escaped in the worst case (6 bytes per input byte), plus
+	// its envelope. It does not follow the current setting, so an exact replay
+	// still reaches the replay lookup after the setting is lowered.
+	messageRequestBodyBytes = 6*settings.MaxMessageBytesCeiling + 64<<10
 	maxAgentStatusBodyBytes = 64 << 10
 	defaultMaxSnapshotBytes = 24 << 20
 	defaultSSEKeepalive     = 15 * time.Second

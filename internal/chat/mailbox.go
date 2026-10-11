@@ -14,7 +14,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/identity"
 )
 
-// Mailbox entry states (dev-notes P2 mailbox model §4). An entry leaves
+// Mailbox entry states. An entry leaves
 // unread once, by the recipient's acknowledgment or by closing.
 const (
 	EntryUnread       = "unread"
@@ -29,7 +29,7 @@ const (
 	AckNotFound = "not_found"
 
 	// mailboxHintLimit bounds the sender and priority hints of a summary. It
-	// is presentation only: the inbox lists every unread item (P-12).
+	// is presentation only: the inbox lists every unread item.
 	mailboxHintLimit = 3
 )
 

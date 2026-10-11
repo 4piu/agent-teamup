@@ -32,6 +32,11 @@ type Settings struct {
 	ExcerptBytes int64 `json:"excerpt_bytes"`
 }
 
+// MaxMessageBytesCeiling is the largest max_message_bytes a configuration
+// may set. Admission and request decoding bound work by it before an exact
+// replay lookup, so lowering the setting never breaks a valid replay.
+const MaxMessageBytesCeiling = 1 << 20
+
 // ToolResultReserveBytes is the room a result keeps beside one maximal
 // message for its envelope; max_tool_result_bytes must allow it.
 const ToolResultReserveBytes = 4096
@@ -74,7 +79,7 @@ func (s Settings) Validate() error {
 		{"operation_queue_capacity", s.OperationQueueCapacity, 1, 1000},
 		{"idle_timeout_ms", s.IdleTimeoutMS, 10000, 86400000},
 		{"dormant_probe_interval_ms", s.DormantProbeIntervalMS, 250, 60000},
-		{"max_message_bytes", s.MaxMessageBytes, 1024, 1 << 20},
+		{"max_message_bytes", s.MaxMessageBytes, 1024, MaxMessageBytesCeiling},
 		{"max_tool_result_bytes", s.MaxToolResultBytes, 8192, 16 << 20},
 		{"excerpt_bytes", s.ExcerptBytes, 64, 16384},
 	} {

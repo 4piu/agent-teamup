@@ -547,7 +547,7 @@ func (server *Server) createMessage(writer http.ResponseWriter, request *http.Re
 		return
 	}
 	var body messageCreateRequest
-	if err := decodeStrict(request, &body); err != nil {
+	if err := decodeStrictLimit(request, &body, messageRequestBodyBytes); err != nil {
 		writeError(writer, invalidRequest(err))
 		return
 	}
@@ -600,7 +600,7 @@ func (server *Server) createBridgeMessage(writer http.ResponseWriter, request *h
 		return
 	}
 	var body bridgeMessageCreateRequest
-	if err := decodeStrict(request, &body); err != nil {
+	if err := decodeStrictLimit(request, &body, messageRequestBodyBytes); err != nil {
 		writeError(writer, invalidRequest(err))
 		return
 	}

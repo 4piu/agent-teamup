@@ -249,7 +249,9 @@ func TestDeleteChannelEventFaultRollsBackAndReleasesFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := basicMessageRequest(room, "fault-message", []string{room.boot.Human.ID})
+	// A distinct recipient, so closing creates a notice for the sender.
+	recipient := mustAttachAgent(t, room, "fault-recipient")
+	request := basicMessageRequest(room, "fault-message", []string{recipient.Member.ID})
 	request.ChannelID = channel.ID
 	message := mustSend(t, room, request)
 	if _, err := room.store.DB().Exec(`CREATE TRIGGER fail_delete_event
@@ -264,7 +266,7 @@ BEGIN SELECT RAISE(ABORT, 'fixture delete fault'); END`); err != nil {
 		t.Fatalf("event fault removed message: %v", err)
 	}
 	// Closing and the notice rolled back with the purge.
-	if state := entryState(t, room, message.Message.ID, room.boot.Human.ID); state != EntryUnread {
+	if state := entryState(t, room, message.Message.ID, recipient.Member.ID); state != EntryUnread {
 		t.Fatalf("event fault left the entry %s", state)
 	}
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM mailbox_notices", 0)
@@ -281,4 +283,7 @@ BEGIN SELECT RAISE(ABORT, 'fixture delete fault'); END`); err != nil {
 	if err := room.repo.DeleteChannel(room.ctx, room.actor, channel.ID, channel.Revision, nil); err != nil {
 		t.Fatalf("retry after rollback: %v", err)
 	}
+	// The retry closes, notifies once and purges.
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM mailbox_notices WHERE owner_member_id = ?", 1, room.boot.Human.ID)
+	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM mailbox_entries WHERE message_id = ?", 0, message.Message.ID)
 }

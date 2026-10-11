@@ -21,9 +21,7 @@ import (
 )
 
 const (
-	// maxMessageContentBytes is the largest max_message_bytes a configuration
-	// may set; the configured limit itself is checked after replay lookup.
-	maxMessageContentBytes = 1 << 20
+	maxMessageContentBytes = settings.MaxMessageBytesCeiling
 	maxMessageRecipients   = 128
 	maxSelectorProvenance  = 16 << 10
 	maxCorrelationIDBytes  = 256

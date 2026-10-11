@@ -163,7 +163,7 @@ type ackItemDocument struct {
 }
 
 // acknowledgeInbox is a drain finalizer: content already read can still be
-// acknowledged while the server drains (M1 wire §10).
+// acknowledged while the server drains.
 func (server *Server) acknowledgeInbox(writer http.ResponseWriter, request *http.Request, snapshot session.Session, actor chat.Actor) {
 	memberID, ok := actingMember(writer, request, snapshot)
 	if !ok {

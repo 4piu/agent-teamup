@@ -119,7 +119,7 @@ func (r *Repository) DeleteChannel(
 			return ErrStaleRevision
 		}
 		// Closing, each sender's notice and the purge commit together, so a
-		// crash leaves all of them or none (P-8).
+		// crash leaves all of them or none.
 		if _, err := r.closeEntriesTx(ctx, tx, actor, ClosedChannelDeleted, "e.channel_id = ?", channelID); err != nil {
 			return err
 		}
