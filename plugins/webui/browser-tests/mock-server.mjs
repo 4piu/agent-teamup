@@ -7,8 +7,8 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const prefix = "/test-launch";
 const now = "2026-09-21T12:00:00Z";
 const members = [
-  {id: "human_self", kind: "human", display_name: "Local Boss", membership:"active",presence:"online",activity:null,delivery_paused:false,last_online_at:now,control_mode:null,revision:1,created_at:now,updated_at:now},
-  {id: "human_peer", kind: "human", display_name: "Remote Boss", membership:"active",presence:"offline",activity:null,delivery_paused:false,last_online_at:now,control_mode:null,revision:1,created_at:now,updated_at:now}
+  {id: "human_self", kind: "human", display_name: "Local Boss", membership:"active",presence:"online",runtime: null, activity:null,delivery_paused:false,last_online_at:now,control_mode:null,revision:1,created_at:now,updated_at:now},
+  {id: "human_peer", kind: "human", display_name: "Remote Boss", membership:"active",presence:"offline",runtime: null, activity:null,delivery_paused:false,last_online_at:now,control_mode:null,revision:1,created_at:now,updated_at:now}
 ];
 const live = {members: structuredClone(members), runtime: {state: "ready", idle_grace_active: false}};
 const baselineSnapshot = {

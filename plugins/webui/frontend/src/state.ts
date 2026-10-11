@@ -58,7 +58,11 @@ function validLiveSnapshot(value: LiveSnapshot): boolean {
 function validLiveMember(value: LiveMember): boolean {
   return typeof value === "object" && value !== null && typeof value.id === "string" && value.id.length > 0 &&
     ["active", "dismissed"].includes(value.membership) && ["online", "offline"].includes(value.presence) &&
-    validActivity(value.activity) && typeof value.delivery_paused === "boolean";
+    validActivity(value.activity) && validRuntime(value.runtime) && typeof value.delivery_paused === "boolean";
+}
+
+function validRuntime(value: LiveMember["runtime"]): boolean {
+  return value === null || (typeof value === "object" && Array.isArray(value.limits));
 }
 
 function validActivity(value: LiveMember["activity"]): boolean {

@@ -86,7 +86,7 @@ class FakeTransport implements RoomTransport {
 const live = (state = "ready"): LiveSnapshot => ({members: [], runtime: {state, idle_grace_active: false}});
 const snapshot = (through: number, liveState = "ready"): RoomSnapshot => ({
   project: {project_id: "prj_test"}, through_sequence: through,
-  members: [{id: "mem_human", kind: "human", display_name: "Boss", membership:"active", authority_epoch:1, presence:"online", activity:null, delivery_paused:false, last_online_at:null, control_mode:null, revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
+  members: [{id: "mem_human", kind: "human", display_name: "Boss", membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:null, delivery_paused:false, last_online_at:null, control_mode:null, revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
   channels: [
     {id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"},
     {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}
@@ -465,7 +465,7 @@ describe("canonical member updates and view-scoped submission",()=>{
     const member={...snapshot(2).members[0],id:"mem_agent",kind:"agent",activity:{status:"busy" as const,reason:null,observed_at:"2026-01-01T00:00:00Z",historical:false},delivery_paused:true,control_mode:"byoc" as const};
     transport.sources[0].emit("live.member",member);
     expect(controller.current().live?.members).toEqual([member]);
-    const changed={...member,presence:"offline" as const,activity:{status:"unavailable" as const,reason:{code:"quota",summary:"Quota exhausted",retry_at:null},observed_at:"2026-01-01T00:00:01Z",historical:true}};
+    const changed={...member,presence:"offline" as const,runtime: null, activity:{status:"unavailable" as const,reason:{code:"quota",summary:"Quota exhausted",retry_at:null},observed_at:"2026-01-01T00:00:01Z",historical:true}};
     transport.sources[0].emit("live.member",changed);
     expect(controller.current().live?.members).toEqual([changed]);
     // The removed flat status shape is refused like the older live encoding.

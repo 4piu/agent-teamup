@@ -87,3 +87,36 @@ export function closedReasonLabel(reason?: ClosedReason): string {
 export function unreadFor(message: Message, memberID?: string): boolean {
   return Boolean(memberID) && Array.isArray(message.read_state) && message.read_state.some((item) => item.member_id === memberID && item.state === "unread");
 }
+
+/** One compact piece of an agent's runtime line, with the item behind it. */
+export interface RuntimePart {
+  text: string;
+  /** Reset time to format beside a limit window, if any. */
+  resets_at?: string | null;
+  observed_at: string;
+  source: string;
+  historical: boolean;
+}
+
+/**
+ * runtimeParts turns retained runtime items into the roster's compact line:
+ * model and effort, context use, each limit window and the branch. Limit
+ * windows are shared account headroom and are listed, never summed.
+ */
+export function runtimeParts(runtime: Member["runtime"]): RuntimePart[] {
+  if (!runtime) return [];
+  const parts: RuntimePart[] = [];
+  const item = (text: string, value: {observed_at: string; source: string; historical: boolean}, resets_at?: string | null) =>
+    parts.push({text, resets_at, observed_at: value.observed_at, source: value.source, historical: value.historical});
+  if (runtime.model) item([runtime.model.id, runtime.model.effort].filter(Boolean).join(" "), runtime.model);
+  if (runtime.context) {
+    const {used_tokens, window_tokens} = runtime.context;
+    item(window_tokens ? `context ${Math.round(used_tokens / window_tokens * 100)}%` : `context ${used_tokens} tokens`, runtime.context);
+  }
+  for (const window of runtime.limits) {
+    const label = window.kind === "five_hour" ? "5h" : window.kind === "weekly" ? "weekly" : `${window.window_minutes} min`;
+    item(`${label} ${Math.round(window.used_percent)}%`, window, window.resets_at);
+  }
+  if (runtime.branch) item(`branch ${runtime.branch.name}`, runtime.branch);
+  return parts;
+}

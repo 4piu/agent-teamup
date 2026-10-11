@@ -29,7 +29,7 @@ describe("room shell", () => {
       live: {members: [], runtime: {state: "ready", idle_grace_active: false}},
       snapshot: {
         project: {project_id: "prj_test"}, through_sequence: 1,
-        members: [{id: "mem_x", kind: "agent", display_name: hostile, membership:"active", authority_epoch:1, presence:"online", activity:{status:"unknown", reason:null, observed_at:null, historical:false}, delivery_paused:false, last_online_at:null, control_mode:"byoc", revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
+        members: [{id: "mem_x", kind: "agent", display_name: hostile, membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:{status:"unknown", reason:null, observed_at:null, historical:false}, delivery_paused:false, last_online_at:null, control_mode:"byoc", revision:1, created_at:"2026-01-01T00:00:00Z", updated_at:"2026-01-01T00:00:00Z"}],
         channels: [{id: "chn_global", name: "global", global: true, status: "active", revision: 1, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z"}],
         cohorts: [], instructions: [{channel_id: "chn_global", text: hostile, revision: 1, author_role: "operator", updated_at: "2026-01-01T00:00:00Z"}],
         caller: {role: "operator"}, live: {members: [], runtime: {state: "ready", idle_grace_active: false}}
@@ -52,7 +52,7 @@ describe("room shell", () => {
   it("shows readers and closed entries, nothing for unread or untracked, and no old delivery UI", () => {
     const now = "2026-01-01T00:00:00Z";
     const person = (id: string, name: string, kind = "agent") => ({id, kind, display_name: name, membership: "active" as const, authority_epoch: 1, presence: "online" as const,
-      activity: kind === "agent" ? {status: "busy" as const, reason: null, observed_at: now, historical: false} : null,
+      runtime: null, activity: kind === "agent" ? {status: "busy" as const, reason: null, observed_at: now, historical: false} : null,
       delivery_paused: true, last_online_at: now, control_mode: kind === "agent" ? "byoc" as const : null, revision: 1, created_at: now, updated_at: now});
     const members = [person("mem_owner", "Owner", "human"), person("mem_ada", "Ada"), person("mem_bob", "Bob"), person("mem_cyd", "Cyd"), person("mem_dee", "Dee")];
     const message = (id: string, sequence: number, read_state: Message["read_state"]): Message => ({id, accepted_sequence: sequence, sender_member_id: "mem_owner", channel_id: "chn_global",

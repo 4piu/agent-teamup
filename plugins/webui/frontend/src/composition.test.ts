@@ -1,9 +1,9 @@
 import {describe, expect, it} from "vitest";
-import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients, unreadFor, validateServiceObject} from "./composition";
+import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients, unreadFor, validateServiceObject, runtimeParts} from "./composition";
 import type {Member, Message, RoomSnapshot} from "./types";
 const now = "2026-01-01T00:00:00Z";
 const member = (id:string,kind:"human"|"agent",display:string,membership:Member["membership"]="active"):Member => ({
-  id,kind,display_name:display,membership, authority_epoch:1,presence:"offline",activity:null,delivery_paused:false,last_online_at:null,
+  id,kind,display_name:display,membership, authority_epoch:1,presence:"offline",runtime: null, activity:null,delivery_paused:false,last_online_at:null,
   control_mode:kind==="agent"?"byoc":null,revision:1,created_at:now,updated_at:now
 });
 const snapshot = (members:Member[],caller:RoomSnapshot["caller"]={role:"operator",member_id:"human_self"}):RoomSnapshot => ({
@@ -40,11 +40,11 @@ describe("normal/priority and canonical recipients",()=>{
     }
   });
   it("keeps paused busy/unavailable distinct from membership and control mode",()=>{
-    const busy = {...member("agent_a","agent","A"),presence:"online" as const,activity:{status:"busy" as const,reason:null,observed_at:now,historical:false},delivery_paused:true,control_mode:"managed" as const};
+    const busy = {...member("agent_a","agent","A"),presence:"online" as const,runtime: null, activity:{status:"busy" as const,reason:null,observed_at:now,historical:false},delivery_paused:true,control_mode:"managed" as const};
     expect(memberCondition(busy)).toBe("online · busy · delivery paused");
     expect(memberCondition({...busy,activity:{status:"unavailable",reason:{code:"quota",summary:"Quota exhausted",retry_at:now},observed_at:now,historical:false}})).toBe("online · unavailable · delivery paused · Quota exhausted");
     // An offline member's retained observation reads as its last state.
-    expect(memberCondition({...busy,presence:"offline",delivery_paused:false,activity:{status:"idle",reason:null,observed_at:now,historical:true}})).toBe("offline · last idle");
+    expect(memberCondition({...busy,presence:"offline",runtime: null, delivery_paused:false,activity:{status:"idle",reason:null,observed_at:now,historical:true}})).toBe("offline · last idle");
     expect(busy.membership).toBe("active");
   });
   it("prefills reply snapshots excluding self and dismissed members",()=>{
@@ -72,7 +72,33 @@ describe("normal/priority and canonical recipients",()=>{
 describe("activity that was never reported", () => {
   it("reads as not reported yet, not unknown", () => {
     const fresh = {...member("agent_new", "agent", "New"), presence: "online" as const,
-      activity: {status: "unknown" as const, reason: null, observed_at: null, historical: false}};
+      runtime: null, activity: {status: "unknown" as const, reason: null, observed_at: null, historical: false}};
     expect(memberCondition(fresh)).toBe("online · not reported yet");
+  });
+});
+
+describe("runtime line", () => {
+  it("lists model, context, each limit window and branch, never summing windows", () => {
+    const at = "2026-10-11T23:00:00Z";
+    const item = {observed_at: at, source: "codex.rollout.token_count", historical: false};
+    const parts = runtimeParts({
+      harness: null, plan: null, credits: null, session_cost: null, cwd: null,
+      model: {...item, id: "gpt-x", effort: "high"},
+      context: {...item, used_tokens: 103360, window_tokens: 258400},
+      limits: [
+        {...item, bucket_id: "codex", bucket_label: null, slot: "primary", kind: "weekly", window_minutes: 10080, used_percent: 87, resets_at: at},
+        {...item, historical: true, bucket_id: "codex", bucket_label: null, slot: "secondary", kind: "five_hour", window_minutes: 300, used_percent: 12.4, resets_at: null},
+      ],
+      branch: {...item, name: "main"},
+    });
+    expect(parts.map((part) => part.text)).toEqual(["gpt-x high", "context 40%", "weekly 87%", "5h 12%", "branch main"]);
+    expect(parts[2].resets_at).toBe(at);
+    expect(parts[3].historical).toBe(true);
+    expect(runtimeParts(null)).toEqual([]);
+  });
+  it("shows used tokens when the context window is unknown", () => {
+    const parts = runtimeParts({harness: null, model: null, plan: null, credits: null, session_cost: null, cwd: null, branch: null, limits: [],
+      context: {observed_at: "2026-10-11T23:00:00Z", source: "s", historical: false, used_tokens: 5000, window_tokens: null}});
+    expect(parts.map((part) => part.text)).toEqual(["context 5000 tokens"]);
   });
 });

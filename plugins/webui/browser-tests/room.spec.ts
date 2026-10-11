@@ -18,7 +18,7 @@ test("room dismissal retains the native conversation and offers no deletion", as
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
   const worker = {id: "mem_dismiss", kind: "agent", display_name: "Dismiss worker", membership: "active", authority_epoch: 1,
-    presence: "online", activity: {status: "idle", reason: null, observed_at: "2026-10-11T12:00:00Z", historical: false}, delivery_paused: false, last_online_at: null, control_mode: "managed", revision: 1,
+    presence: "online", runtime: null, activity: {status: "idle", reason: null, observed_at: "2026-10-11T12:00:00Z", historical: false}, delivery_paused: false, last_online_at: null, control_mode: "managed", revision: 1,
     created_at: "2026-10-11T12:00:00Z", updated_at: "2026-10-11T12:00:00Z"};
   await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, members: [...original.members, worker]}});
   await loadRoom(page);
@@ -163,7 +163,7 @@ test("unrelated snapshot keeps dirty cohort and a rejected create keeps its fiel
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
   const build = {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z"};
-  const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", membership:"active",presence:"offline",activity:null,delivery_paused:false,last_online_at:null,control_mode:"byoc",revision:1, created_at:"2026-09-21T12:00:00Z",updated_at:"2026-09-21T12:00:00Z"};
+  const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", membership:"active",presence:"offline",runtime: null, activity:null,delivery_paused:false,last_online_at:null,control_mode:"byoc",revision:1, created_at:"2026-09-21T12:00:00Z",updated_at:"2026-09-21T12:00:00Z"};
   const prepared = {...original, through_sequence: 1, channels: [...original.channels, build], members: [...original.members, worker]};
   await request.post("http://127.0.0.1:4179/test/snapshot", {data: prepared});
   await loadRoom(page);
@@ -236,7 +236,7 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
 test("managed Pause and separate Stop task require current adapter inspection", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   const original = await (await request.get("http://127.0.0.1:4179/test/snapshot")).json();
-  const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", membership:"active",presence:"online",activity:{status:"unknown",reason:null,observed_at:null,historical:false},delivery_paused:false,last_online_at:null,control_mode:"managed",revision:1,
+  const worker = {id: "mem_worker", kind: "agent", display_name: "Worker", membership:"active",presence:"online",runtime: null, activity:{status:"unknown",reason:null,observed_at:null,historical:false},delivery_paused:false,last_online_at:null,control_mode:"managed",revision:1,
     created_at:"2026-09-21T12:00:00Z",updated_at:"2026-09-21T12:00:00Z"};
   await request.post("http://127.0.0.1:4179/test/snapshot", {data: {...original, members: [...original.members, worker]}});
   const now = "2026-09-21T12:00:00Z";
@@ -328,9 +328,9 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   const original=await(await request.get("http://127.0.0.1:4179/test/snapshot")).json();
   const now="2026-09-21T12:00:00Z";
   const agents=[
-    {id:"agent_busy",kind:"agent",display_name:"Busy worker",membership:"active",presence:"online",activity:{status:"busy",reason:null,observed_at:now,historical:false},delivery_paused:true,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
-    {id:"agent_offline",kind:"agent",display_name:"Offline worker",membership:"active",presence:"offline",activity:{status:"idle",reason:null,observed_at:now,historical:true},delivery_paused:false,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
-    {id:"agent_unavailable",kind:"agent",display_name:"Quota worker",membership:"active",presence:"online",activity:{status:"unavailable",reason:{code:"quota",summary:"Quota exhausted",retry_at:now},observed_at:now,historical:false},delivery_paused:false,last_online_at:now,control_mode:"managed",revision:1,created_at:now,updated_at:now}
+    {id:"agent_busy",kind:"agent",display_name:"Busy worker",membership:"active",presence:"online",runtime:{harness:null,plan:null,credits:null,session_cost:null,cwd:null,model:{id:"gpt-x",effort:"high",observed_at:now,source:"codex.rollout.turn_context",historical:false},context:{used_tokens:103360,window_tokens:258400,observed_at:now,source:"codex.rollout.token_count",historical:false},limits:[{bucket_id:"codex",bucket_label:null,slot:"primary",kind:"weekly",window_minutes:10080,used_percent:87,resets_at:now,observed_at:now,source:"codex.rollout.token_count",historical:false}],branch:{name:"main",observed_at:now,source:"codex.rollout.session_meta",historical:false}}, activity:{status:"busy",reason:null,observed_at:now,historical:false},delivery_paused:true,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
+    {id:"agent_offline",kind:"agent",display_name:"Offline worker",membership:"active",presence:"offline",runtime: null, activity:{status:"idle",reason:null,observed_at:now,historical:true},delivery_paused:false,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now},
+    {id:"agent_unavailable",kind:"agent",display_name:"Quota worker",membership:"active",presence:"online",runtime: null, activity:{status:"unavailable",reason:{code:"quota",summary:"Quota exhausted",retry_at:now},observed_at:now,historical:false},delivery_paused:false,last_online_at:now,control_mode:"managed",revision:1,created_at:now,updated_at:now}
   ];
   const members=[...original.members,...agents];
   await request.post("http://127.0.0.1:4179/test/snapshot",{data:{...original,members,live:{...original.live,members}}});
@@ -340,6 +340,12 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   const busy=roster.locator(".person").filter({hasText:"Busy worker"});
   await expect(busy.getByText("Online · Delivery paused",{exact:true})).toBeVisible();
   await expect(busy.getByText("Busy",{exact:true})).toBeVisible();
+  // Runtime items render as one compact line; limit windows are listed, not summed.
+  const runtime=busy.locator(".runtime");
+  await expect(runtime).toContainText("gpt-x high");
+  await expect(runtime).toContainText("context 40%");
+  await expect(runtime).toContainText("weekly 87%");
+  await expect(runtime).toContainText("branch main");
   await expect(roster.getByText(/Quota exhausted/)).toBeVisible();
   // An offline member shows presence, its retained last state and when it was last online.
   const offline=roster.locator(".person").filter({hasText:"Offline worker"});
@@ -397,7 +403,7 @@ test("BYOC Pause/Resume uses generalized fence and leaves native Stop separate",
   test.skip(testInfo.project.name!=="desktop","desktop control flow");
   const original=await(await request.get("http://127.0.0.1:4179/test/snapshot")).json();
   const now="2026-09-21T12:00:00Z";
-  const agent={id:"agent_byoc",kind:"agent",display_name:"BYOC worker",membership:"active",presence:"online",activity:{status:"busy",reason:null,observed_at:now,historical:false},delivery_paused:false,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now};
+  const agent={id:"agent_byoc",kind:"agent",display_name:"BYOC worker",membership:"active",presence:"online",runtime: null, activity:{status:"busy",reason:null,observed_at:now,historical:false},delivery_paused:false,last_online_at:now,control_mode:"byoc",revision:1,created_at:now,updated_at:now};
   const members=[...original.members,agent];let current={...original,members,live:{...original.live,members}};
   await request.post("http://127.0.0.1:4179/test/snapshot",{data:current});
   let fence={member_id:agent.id,state:"released",revision:0,operation_token:""};

@@ -10,6 +10,8 @@ export interface Member {
   presence: "online" | "offline";
   /** An agent's last observed state; null for humans and for offline agents with nothing retained. */
   activity: MemberActivity | null;
+  /** An agent's retained runtime items; null for humans or when none is retained. */
+  runtime: MemberRuntime | null;
   delivery_paused: boolean;
   control_mode: "byoc" | "managed" | null;
   revision: number;
@@ -28,6 +30,36 @@ export interface MemberActivity {
   observed_at: string | null;
   /** True when this is the last observation of an earlier session. */
   historical: boolean;
+}
+
+/** One runtime observation: its own time, evidence source and session flag. */
+interface RuntimeItem {
+  observed_at: string;
+  source: string;
+  /** True when the member is offline or the item came from an earlier session. */
+  historical: boolean;
+}
+
+export interface RuntimeLimitWindow extends RuntimeItem {
+  bucket_id: string;
+  bucket_label: string | null;
+  slot: string;
+  kind: "five_hour" | "weekly" | "other";
+  window_minutes: number;
+  used_percent: number;
+  resets_at: string | null;
+}
+
+export interface MemberRuntime {
+  harness: (RuntimeItem & {id: string; version: string | null}) | null;
+  model: (RuntimeItem & {id: string; effort: string | null}) | null;
+  context: (RuntimeItem & {used_tokens: number; window_tokens: number | null}) | null;
+  limits: RuntimeLimitWindow[];
+  plan: (RuntimeItem & {name: string}) | null;
+  credits: (RuntimeItem & {balance: string | null; has_credits: boolean | null; unlimited: boolean | null}) | null;
+  session_cost: (RuntimeItem & {usd: number}) | null;
+  cwd: (RuntimeItem & {path: string}) | null;
+  branch: (RuntimeItem & {name: string}) | null;
 }
 
 /** A member's one dismissal and the cleanup it owes. Dismissal is final. */

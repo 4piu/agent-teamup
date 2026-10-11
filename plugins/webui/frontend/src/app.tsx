@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useRef, useState} from "react";
-import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients} from "./composition";
+import {closedReasonLabel, createMessageRequest, memberCondition, readReceipts, replyRecipients, runtimeParts} from "./composition";
 import type {Member, MemberActivity, Message, MessageCreateRequest, Notice, RoomView} from "./types";
 import type {RoomController} from "./state";
 import {roomPermissions} from "./admin";
@@ -236,6 +236,10 @@ export function App({controller}: AppProps) {
             {condition.activity && <span className="activity" data-historical={condition.activity.historical}
               title={condition.activity.historical ? "Last observed state of an earlier session." : undefined}>
               {activityLabel(condition.activity)}</span>}
+            {runtimeParts(condition.runtime).length > 0 && <span className="runtime">{runtimeParts(condition.runtime).map((part, index) =>
+              <span key={index} data-historical={part.historical}
+                title={`Observed ${formatTime(part.observed_at)} from ${part.source}${part.historical ? " (earlier session)" : ""}`}>
+                {index > 0 ? " · " : ""}{part.text}{part.resets_at ? `, resets ${formatTime(part.resets_at)}` : ""}</span>)}</span>}
             {condition.control_mode && <span>{condition.control_mode === "managed" ? "Managed" : "BYOC"} control</span>}
             {condition.activity?.reason && <span>{condition.activity.reason.summary} ({condition.activity.reason.code}){condition.activity.reason.retry_at ? ` · Retry after ${formatTime(condition.activity.reason.retry_at)}` : ""}</span>}
             {condition.activity?.observed_at && <small title="Time of the last observation of this state, not how long it has lasted.">Last observed {formatTime(condition.activity.observed_at)}</small>}
